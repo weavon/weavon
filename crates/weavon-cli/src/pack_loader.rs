@@ -56,14 +56,21 @@ pub(crate) fn has_root_key() -> bool {
 }
 
 pub(crate) fn trusted_roots() -> Result<RootKeyRing> {
-    if let Some(value) = std::env::var_os(ROOT_KEY_VARIABLE) {
+    configured_roots(
+        std::env::var_os(ROOT_KEY_VARIABLE).as_deref(),
+        OFFICIAL_ROOT_KEYS,
+    )
+}
+
+fn configured_roots(value: Option<&std::ffi::OsStr>, official: &[&str]) -> Result<RootKeyRing> {
+    if let Some(value) = value {
         return Ok(parse_root_keys(&value.to_string_lossy())
             .map_err(|error| failed(&ROOT_KEY_VARIABLE, &error))?);
     }
-    if OFFICIAL_ROOT_KEYS.is_empty() {
+    if official.is_empty() {
         return Err(app_err!("This build trusts no root key for signed packs. Set {} to the root public key of the pack index.", ROOT_KEY_VARIABLE).into());
     }
-    Ok(parse_root_keys(&OFFICIAL_ROOT_KEYS.join(" "))
+    Ok(parse_root_keys(&official.join(" "))
         .map_err(|error| failed(&cold!("the official root keys"), &error))?)
 }
 
@@ -440,8 +447,22 @@ mod tests {
 
     #[test]
     fn each_official_root_key_is_valid() {
-        if !OFFICIAL_ROOT_KEYS.is_empty() {
-            parse_root_keys(&OFFICIAL_ROOT_KEYS.join(" ")).unwrap();
+        for key in OFFICIAL_ROOT_KEYS {
+            parse_root_keys(key).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_malformed_explicit_root_does_not_select_another_key() {
+        let key = weavon::pack::SigningKey::from_seed([7; 32])
+            .public_key()
+            .to_string();
+        let trusted = [key.as_str()];
+        assert!(configured_roots(None, &[]).is_err());
+        assert!(configured_roots(None, &trusted).is_ok());
+        assert!(configured_roots(Some(key.as_ref()), &[]).is_ok());
+        for invalid in ["", "bad", &"0".repeat(64)] {
+            assert!(configured_roots(Some(invalid.as_ref()), &trusted).is_err());
         }
     }
 }
