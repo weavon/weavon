@@ -23,24 +23,20 @@ use macros::{MACROS, angle_link, auto_link, email, email_char, entity, has_schem
 pub(super) const REFERENCE: &str = "asciidoc-reference";
 pub(super) const NOTE: &str = "asciidoc-note";
 
-const DELIMITERS: &[(&str, &str)] = &[
-    ("+++", "+++"),
-    ("++", "++"),
-    ("+", "+"),
-    ("**", "**"),
-    ("*", "*"),
-    ("__", "__"),
-    ("_", "_"),
-    ("``", "``"),
-    ("`", "`"),
-    ("##", "##"),
-    ("#", "#"),
-    ("~", "~"),
-    ("^", "^"),
-    ("\"`", "`\""),
-    ("'`", "`'"),
-    ("<<", ">>"),
-];
+const DELIM_COUNT: usize = 16;
+
+const DELIMITERS: &str =
+    "+++=+++ ++=++ +=+ **=** *=* __=__ _=_ ``=`` `=` ##=## #=# ~=~ ^=^ \"`=`\" '`=`' <<=>>";
+
+fn delims() -> impl Iterator<Item = (usize, &'static str, &'static str)> {
+    DELIMITERS
+        .split(' ')
+        .enumerate()
+        .filter_map(|(kind, pair)| {
+            pair.split_once('=')
+                .map(|(open, close)| (kind, open, close))
+        })
+}
 
 // The scan adds offsets in descending order.
 struct Positions<T>(Vec<(usize, T)>);
@@ -71,11 +67,12 @@ const INDEXED: u8 = 4;
 
 static CLASSES: [u8; 256] = {
     let mut classes = [0; 256];
-    let groups: [(&[u8], u8); 4] = [
+    let groups: [(&[u8], u8); 5] = [
         (b" \t\n\x0c\r", ENDS_RUN),
         (b"[{", ENDS_RUN | INDEXED),
         (b"\\&(=-.", ENDS_RUN),
         (b":@]}", INDEXED),
+        (b"+*_`#~^\"'<>", ENDS_RUN | DELIMITER),
     ];
     let mut group = 0;
     while group < groups.len() {
@@ -86,13 +83,6 @@ static CLASSES: [u8; 256] = {
             i += 1;
         }
         group += 1;
-    }
-    let mut kind = 0;
-    while kind < DELIMITERS.len() {
-        let (opener, closer) = DELIMITERS[kind];
-        classes[opener.as_bytes()[0] as usize] = ENDS_RUN | DELIMITER;
-        classes[closer.as_bytes()[0] as usize] = ENDS_RUN | DELIMITER;
-        kind += 1;
     }
     classes
 };
@@ -112,7 +102,7 @@ fn first_from(descending: &[usize], from: usize) -> Option<usize> {
 
 #[derive(Default)]
 struct Index {
-    closing: [Positions<usize>; DELIMITERS.len()],
+    closing: [Positions<usize>; DELIM_COUNT],
     brackets: Positions<usize>,
     closers: Vec<usize>,
     attribute_ends: Positions<usize>,
@@ -121,10 +111,11 @@ struct Index {
 }
 
 impl Index {
+    #[inline(never)]
     fn new(text: &str) -> Self {
         let mut index = Self::default();
         // Keep enough closing positions to skip matches that overlap the opener.
-        let mut next = [[None; 4]; DELIMITERS.len()];
+        let mut next = [[None; 4]; DELIM_COUNT];
         let mut bracket_stack = Vec::new();
         let mut attribute_end = None;
         let bytes = text.as_bytes();
@@ -135,7 +126,7 @@ impl Index {
             }
             match byte {
                 b':' => {
-                    if let Some((start, name)) = MACROS.iter().find_map(|&name| {
+                    if let Some((start, name)) = MACROS.split(' ').find_map(|name| {
                         let start = (offset + 1).checked_sub(name.trim_end_matches('/').len())?;
                         weavon_core::shared::str_from(text, start)
                             .starts_with(name)
@@ -182,19 +173,20 @@ impl Index {
         index
     }
 
+    #[inline(never)]
     fn delimiter(
         &mut self,
         text: &str,
         offset: usize,
         byte: u8,
-        next: &mut [[Option<usize>; 4]; DELIMITERS.len()],
+        next: &mut [[Option<usize>; 4]; DELIM_COUNT],
     ) {
         let (head, tail) = text.split_at(offset);
         if head.ends_with('\\') && !head.ends_with("\\\\") {
             return;
         }
         let before = head.chars().next_back();
-        for (kind, &(opener, delimiter)) in DELIMITERS.iter().enumerate() {
+        for (kind, opener, delimiter) in delims() {
             let match_open = opener.as_bytes()[0] == byte;
             let match_close = delimiter.as_bytes()[0] == byte;
             if !match_open && !match_close {
@@ -389,6 +381,7 @@ impl State<'_> {
         Some(i + ch.len_utf8())
     }
 
+    #[inline(never)]
     fn markup_at(
         &mut self,
         text: &str,
@@ -500,6 +493,7 @@ impl State<'_> {
         }))
     }
 
+    #[inline(never)]
     fn delimited(
         &mut self,
         text: &str,
@@ -519,7 +513,7 @@ impl State<'_> {
             });
         let i = style.map_or(start, |close| close + 1);
         let tail = weavon_core::shared::str_range(text, i, end);
-        for (kind, &(opener, delimiter)) in DELIMITERS.iter().enumerate() {
+        for (kind, opener, delimiter) in delims() {
             if !begins(tail, opener) {
                 continue;
             }
@@ -673,6 +667,7 @@ impl State<'_> {
         self.inline_range(text, &Index::new(text), 0, text.len(), depth, hard)
     }
 
+    #[inline(never)]
     pub(super) fn resolve(&mut self, document: &mut Pandoc) -> Result<()> {
         let headings = std::mem::take(&mut self.headings);
         let mut stack = Vec::new();
@@ -716,6 +711,7 @@ impl State<'_> {
         result
     }
 
+    #[inline(never)]
     fn resolve_inline(&mut self, inline: &mut Inline, depth: usize) -> Result<()> {
         self.depth(depth)?;
         let Inline::RawInline(b) = inline else {
@@ -832,6 +828,7 @@ fn link(key: &str, label: Vec<Inline>) -> Inline {
     )
 }
 
+#[inline(never)]
 fn typography_at(at: Cursor<'_>, output: &mut Vec<Inline>) -> usize {
     let Cursor {
         i,
@@ -864,20 +861,19 @@ fn typography_at(at: Cursor<'_>, output: &mut Vec<Inline>) -> usize {
         push_char(output, ch);
         return i + 1;
     }
-    if let Some(&(token, replacement)) = [
-        ("(C)", '©'),
-        ("(R)", '®'),
-        ("(TM)", '™'),
-        ("=>", '⇒'),
-        ("->", '→'),
-        ("<=", '⇐'),
-        ("<-", '←'),
-    ]
-    .iter()
-    .find(|(token, _)| tail.starts_with(token))
-    {
+    let sym = match ch {
+        '(' if tail.starts_with("(C)") => Some((3, '©')),
+        '(' if tail.starts_with("(R)") => Some((3, '®')),
+        '(' if tail.starts_with("(TM)") => Some((4, '™')),
+        '=' if tail.starts_with("=>") => Some((2, '⇒')),
+        '-' if tail.starts_with("->") => Some((2, '→')),
+        '<' if tail.starts_with("<=") => Some((2, '⇐')),
+        '<' if tail.starts_with("<-") => Some((2, '←')),
+        _ => None,
+    };
+    if let Some((len, replacement)) = sym {
         push_char(output, replacement);
-        return i + token.len();
+        return i + len;
     }
     let skip = if tail.starts_with("...") {
         push_char(output, '…');

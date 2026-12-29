@@ -4,27 +4,11 @@ use weavon_ast::{Attr, Block, Format, Inline, MathType, Target};
 
 use super::{Index, NOTE, REFERENCE, State, attrs, first_from, html_inlines, link, strong_span};
 
-pub(super) const MACROS: &[&str] = &[
-    "footnote:",
-    "footnoteref:",
-    "latexmath:",
-    "asciimath:",
-    "stem:",
-    "image:",
-    "link:",
-    "mailto:",
-    "xref:",
-    "pass:",
-    "kbd:",
-    "btn:",
-    "menu:",
-    "icon:",
-    "http://",
-    "https://",
-    "ftp://",
-];
+pub(super) const MACROS: &str = "footnote: footnoteref: latexmath: asciimath: stem: image: link: \
+    mailto: xref: pass: kbd: btn: menu: icon: http:// https:// ftp://";
 
 impl State<'_> {
+    #[inline(never)]
     pub(super) fn inline_macro(
         &mut self,
         text: &str,
@@ -246,9 +230,7 @@ pub(super) fn angle_link(text: &str) -> Option<(&str, usize)> {
 }
 
 pub(super) fn has_scheme(text: &str) -> bool {
-    ["http://", "https://", "ftp://"]
-        .iter()
-        .any(|prefix| text.starts_with(prefix))
+    text.starts_with("http://") || text.starts_with("https://") || text.starts_with("ftp://")
 }
 
 pub(super) fn auto_link(url: &str) -> Inline {

@@ -107,9 +107,9 @@ fn opens_section(attr: &Attr, level: i64, rest: &[Block], top: bool) -> bool {
     }
     starts_with_class(attr, "section")
         || top
-            && !["column", "columns", "cell"]
-                .iter()
-                .any(|class| attr.has_class(class))
+            && !attr.has_class("column")
+            && !attr.has_class("columns")
+            && !attr.has_class("cell")
             && is_below(level, rest)
 }
 
@@ -190,6 +190,7 @@ impl Renderer<'_> {
     /// Asciidoctor reads as a list, such as `A. x` or `- x`. Both modes
     /// escape a `Para` that starts with `[` and ends with `]`, which
     /// Asciidoctor reads as a block attribute line.
+    #[inline(never)]
     fn emit_guarded(
         &self,
         place: Place,
@@ -218,6 +219,7 @@ impl Renderer<'_> {
         out.recycle(tape);
     }
 
+    #[inline(never)]
     pub(super) fn block_into(
         &mut self,
         block: &Block,
@@ -384,6 +386,7 @@ impl Renderer<'_> {
         }
     }
 
+    #[inline(never)]
     fn heading_into(
         &mut self,
         level: i64,
@@ -421,6 +424,7 @@ impl Renderer<'_> {
 
     /// Writes a caption as a block title. Native mode writes one line without
     /// hard breaks, because Asciidoctor reads only the first line as the title.
+    #[inline(never)]
     pub(super) fn caption_into(
         &self,
         caption: &Caption,
@@ -503,6 +507,7 @@ impl Renderer<'_> {
         self.inlines_into(inlines.at(start..), false, in_table, out);
     }
 
+    #[inline(never)]
     fn division_into(
         &mut self,
         attr: &Attr,
@@ -603,6 +608,7 @@ impl Renderer<'_> {
         v.text(out, marker);
     }
 
+    #[inline(never)]
     fn list_into(
         &mut self,
         items: &[Vec<Block>],
@@ -636,6 +642,7 @@ impl Renderer<'_> {
         outer.end(out, s);
     }
 
+    #[inline(never)]
     fn definition_into(
         &mut self,
         blocks: &[Block],
@@ -659,6 +666,7 @@ impl Renderer<'_> {
         out.close();
     }
 
+    #[inline(never)]
     fn item_into(&mut self, blocks: &[Block], level: ListDepth, table: usize, out: &mut Sink) {
         let opens_item = |block: &Block| {
             matches!(
@@ -686,29 +694,28 @@ impl Renderer<'_> {
                     Place::Inline
                 };
                 let mark = out.mark();
-                let checkbox = index == 0
-                    && self.dialect != Dialect::Legacy
-                    && matches!(inlines.first(), Some(Inline::Str(m)) if matches!(m.as_str(), "☒" | "☐"));
-                if self.needs_guard_check(place, inlines) {
-                    out.begin();
-                    if checkbox && let Some(Inline::Str(m)) = inlines.first() {
-                        out.text(if m == "☒" { "[x]" } else { "[ ]" });
-                        self.inlines_into(
-                            inlines.get(1..).unwrap_or_default(),
-                            false,
-                            table > 0,
-                            out,
-                        );
-                    } else {
-                        self.inlines_into(inlines, false, table > 0, out);
+                let checkbox = if index == 0 && self.dialect != Dialect::Legacy {
+                    match inlines.first() {
+                        Some(Inline::Str(m)) if m == "☒" => Some("[x]"),
+                        Some(Inline::Str(m)) if m == "☐" => Some("[ ]"),
+                        _ => None,
                     }
-                    let tape = out.end();
-                    self.emit_guarded(place, inlines, tape, out);
-                } else if checkbox && let Some(Inline::Str(m)) = inlines.first() {
-                    out.text(if m == "☒" { "[x]" } else { "[ ]" });
+                } else {
+                    None
+                };
+                let guarded = self.needs_guard_check(place, inlines);
+                if guarded {
+                    out.begin();
+                }
+                if let Some(box_mark) = checkbox {
+                    out.text(box_mark);
                     self.inlines_into(inlines.get(1..).unwrap_or_default(), false, table > 0, out);
                 } else {
                     self.inlines_into(inlines, false, table > 0, out);
+                }
+                if guarded {
+                    let tape = out.end();
+                    self.emit_guarded(place, inlines, tape, out);
                 }
                 written += usize::from(out.wrote_since(mark));
                 continue;

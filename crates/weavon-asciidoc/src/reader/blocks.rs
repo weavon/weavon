@@ -68,6 +68,7 @@ impl State<'_> {
         Ok(output)
     }
 
+    #[inline(never)]
     fn block(
         &mut self,
         lines: &[&str],
@@ -97,6 +98,7 @@ impl State<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn block_at(
         &mut self,
         lines: &[&str],
@@ -162,6 +164,7 @@ impl State<'_> {
         })
     }
 
+    #[inline(never)]
     fn fenced_block(
         &mut self,
         (lines, content): (&[&str], &[&str]),
@@ -246,6 +249,7 @@ impl State<'_> {
         self.with_title(attributes, block, depth, output)
     }
 
+    #[inline(never)]
     fn regular_block(
         &mut self,
         lines: &[&str],
@@ -273,9 +277,9 @@ impl State<'_> {
             *i += 1;
             return Ok(());
         }
-        if let Some((kind, (target, value))) = ["image::", "video::", "audio::"]
-            .iter()
-            .find_map(|kind| Some((*kind, attrs::macro_args(text, kind)?)))
+        if let Some((kind, (target, value))) = "image:: video:: audio::"
+            .split(' ')
+            .find_map(|kind| Some((kind, attrs::macro_args(text, kind)?)))
         {
             let mode = self.context.compat_mode();
             let compat = mode.is_compat();
@@ -392,6 +396,7 @@ impl State<'_> {
         self.paragraph_block(lines, i, sections, depth, attributes, output)
     }
 
+    #[inline(never)]
     fn section_heading(
         &mut self,
         lines: &[&str],
@@ -481,6 +486,7 @@ impl State<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn literal_paragraph(
         &mut self,
         lines: &[&str],
@@ -525,6 +531,7 @@ impl State<'_> {
         self.with_title(attributes, block, depth, output)
     }
 
+    #[inline(never)]
     fn paragraph_block(
         &mut self,
         lines: &[&str],
@@ -537,9 +544,9 @@ impl State<'_> {
         let line = lines[*i];
         let start = *i;
         *i += 1;
-        let conditional = ["ifdef::", "ifndef::", "ifeval::"]
-            .iter()
-            .any(|prefix| line.starts_with(prefix));
+        let conditional = line.starts_with("ifdef::")
+            || line.starts_with("ifndef::")
+            || line.starts_with("ifeval::");
         let mode = self.context.compat_mode();
         let headings = match sections {
             Sections::Item(_) => None,
@@ -622,6 +629,7 @@ impl State<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn with_title(
         &mut self,
         attributes: &mut attrs::Attributes<'_>,
@@ -702,6 +710,7 @@ impl State<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn styled(
         &mut self,
         attributes: &mut attrs::Attributes<'_>,
@@ -717,6 +726,7 @@ impl State<'_> {
         Ok(Block::div(attr, self.add_title(title, blocks, depth)?))
     }
 
+    #[inline(never)]
     fn listing_text(&mut self, lines: &[&str], parent: &Path, depth: usize) -> Result<String> {
         self.depth(depth)?;
         let cap: usize = lines.iter().map(|line| line.len() + 1).sum();
@@ -748,6 +758,7 @@ impl State<'_> {
         Ok(output)
     }
 
+    #[inline(never)]
     fn code(
         &self,
         attributes: &attrs::Attributes<'_>,
@@ -809,6 +820,7 @@ fn heading_text(title: &[Inline]) -> Text {
 
 /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> reads an anchor line
 /// that ends in a space as text.
+#[inline(never)]
 fn pending<'a>(lines: &[&'a str], i: &mut usize, mode: CompatMode) -> attrs::Attributes<'a> {
     let mut attributes = attrs::Attributes {
         first: lines.get(*i).copied(),

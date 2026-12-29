@@ -19,9 +19,6 @@ use weavon_ast::Inline;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::parse_roman_numeral;
 
-/// The values that one roman letter has.
-const LETTER_VALUES: [u64; 7] = [1, 5, 10, 50, 100, 500, 1000];
-
 /// Whether a paragraph with these inlines can start with a marker. It saves
 /// rendering the paragraph twice. A paragraph that starts with a `Str` whose
 /// first letters and digits cannot begin a marker, as in `The`, cannot. More
@@ -124,7 +121,7 @@ fn letter_like(number: &str) -> Option<bool> {
         return Some(upper);
     }
     let value = parse_roman_numeral(number)?;
-    Some(upper && LETTER_VALUES.contains(&value))
+    Some(upper && matches!(value, 1 | 5 | 10 | 50 | 100 | 500 | 1000))
 }
 
 #[cfg(test)]

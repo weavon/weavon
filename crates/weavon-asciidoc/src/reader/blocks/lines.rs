@@ -99,6 +99,7 @@ pub(super) fn horizontal(line: &str, mode: CompatMode) -> bool {
 
 /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> continues the text
 /// over the start of each block that has no blank line before it.
+#[inline(never)]
 pub(in crate::reader) fn interrupt(line: &str, sections: Option<bool>, mode: CompatMode) -> bool {
     let text = line.trim_end();
     let native = mode.is_native();
@@ -116,8 +117,8 @@ pub(in crate::reader) fn interrupt(line: &str, sections: Option<bool>, mode: Com
                 || sections == Some(true) && heading(text).is_some()
                 || text.starts_with("[[") && text.ends_with("]]")
                 || title_line(text).is_some()
-                || ["image::", "video::", "audio::", "toc::"]
-                    .into_iter()
+                || "image:: video:: audio:: toc::"
+                    .split(' ')
                     .any(|name| attrs::macro_args(text, name).is_some()))
 }
 
