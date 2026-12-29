@@ -33,7 +33,6 @@ use weavon_core::{
     CaptionPosition, Context, Diagnostic, HighlightMethod, LoadedFile, Result, WriterOptions,
 };
 use weavon_font::{Direction, reorder_bidi};
-use weavon_highlight::{MAX_THEME_BYTES, Registry, Style as HighlightStyle};
 use weavon_scene::{SceneContext as _, SceneDoc};
 use weavon_typeset::display::{Artifact, DisplayList, DrawOp, Saved};
 use weavon_typeset::font::{self, Font, FontFile, Fonts, Role, ShownText};
@@ -80,8 +79,8 @@ use options::{
 pub use render_setup::{EMBEDDED_FONT_FIELDS, embedded_font_pack_paths, embedded_font_path};
 use render_setup::{
     apply_preamble_page, apply_running_texts, apply_sheet_options, apply_source_page,
-    check_attachment_standards, check_preamble, document_css, explicit_fonts, first_text,
-    load_highlight_style, parse_bates, resolve_fallback, resolve_standards, settings,
+    check_attachment_standards, check_preamble, configure_highlighting, document_css,
+    explicit_fonts, first_text, parse_bates, resolve_fallback, resolve_standards, settings,
 };
 use stamps::build_page_stamps;
 
@@ -401,31 +400,6 @@ fn header_includes(doc: &Pandoc, writer_options: Option<&WriterOptions>) -> Vec<
     out
 }
 
-fn configure_highlighting(
-    settings: &mut layout::Settings,
-    options: &EmbeddedPdfOptions,
-    context: &mut Context,
-) -> PdfResult<()> {
-    settings.highlight_style = load_highlight_style(
-        options.highlight_style.as_deref(),
-        options.highlight_theme.as_ref(),
-        context,
-    )?;
-    if settings.highlight_style.is_some() && !options.syntax_definitions.is_empty() {
-        let mut registry = Registry::embedded().clone();
-        registry
-            .add_definitions(
-                options
-                    .syntax_definitions
-                    .iter()
-                    .map(|file| (file.path.as_str(), &*file.bytes)),
-            )
-            .map_err(pdf_err)?;
-        settings.highlight_registry = Some(registry);
-    }
-    Ok(())
-}
-
 /// Reads the metadata settings of the new features and renders.
 #[expect(
     clippy::too_many_arguments,
@@ -465,6 +439,7 @@ fn render(
     let doc: &Pandoc = &prepared.doc;
     let scene = scene_pages::source_pages(context, doc, &options, &css, lookup);
     let mut sheet = css::parse_sheet(&css);
+    drop(css);
     let mut source = SourceLayout::for_context(context, doc, native);
     let word_defaults = source.page.is_some() && preset.is_none();
     if word_defaults {
@@ -484,7 +459,7 @@ fn render(
     let pdfa = standards
         .iter()
         .any(|standard| matches!(standard, PdfStandard::A2b | PdfStandard::A2u));
-    settings.macros = preamble.macros.clone();
+    settings.macros = preamble.macros;
     settings.lang = hyphen::HyphenLang::from_bcp47(&info.lang);
     settings.notes_title = translated_notes_title(&info.lang, context);
     settings.notes = layout::note_placement(notes.as_deref(), native, context);
@@ -543,19 +518,25 @@ fn render(
     // Only native mode searches the system fonts for the text, so only
     // native mode walks the document for it.
     let marks = [watermark.as_deref(), bates_raw.as_deref()];
-    let word = context.scene_arc();
-    let word = word.filter(|_| settings.source.page.is_some());
+    let word = context
+        .scene_arc()
+        .filter(|_| settings.source.page.is_some());
     let shown = scene.as_deref().or(word.as_deref()).map(ShownText::of);
     let mut shown = shown.unwrap_or_default();
     if native {
         let text = collect_document_text(doc, &effective_info, &options, marks);
-        shown.text.insert_str(0, &text);
+        if shown.text.is_empty() {
+            shown.text = text;
+        } else {
+            shown.text.insert_str(0, &text);
+        }
     }
     if word.is_some() && !lookup("mainfont").is_empty() {
         settings.source.use_main_font();
         shown.fonts.clear();
     }
     let mut fonts = Fonts::load_for_text(context, &explicit, cjk, &shown, &css_families)?;
+    drop((shown, explicit, css_families));
     if let Some(word) = &word {
         settings.source.use_fonts(word, &fonts, context);
     }
@@ -572,16 +553,12 @@ fn render(
         &new_store,
         context,
     )?;
-    let total_pages = attached_pages.saturating_add(rendered.pages.len());
-    if total_pages > options.max_pages {
-        return Err(pdf_err(say!(
-            "The assembled PDF has {} pages, exceeding the {}-page limit. Increase the limit with -V pdf-max-pages=N (up to {}) or shorten the document.",
-            total_pages,
-            options.max_pages,
-            MAX_EMBEDDED_MAX_PAGES
-        )));
-    }
-
+    let threads = settings.threads;
+    drop((settings, scene, word));
+    check_page_count(
+        attached_pages.saturating_add(rendered.pages.len()),
+        options.max_pages,
+    )?;
     let stamps = build_page_stamps(
         &mut rendered,
         &attachments,
@@ -599,37 +576,45 @@ fn render(
             effective_info.title = Some(heading_title);
         }
     }
-    let file = pdf::assemble(
-        &rendered,
-        &images,
-        &effective_info,
-        &stamp,
-        profile,
-        &attachments,
-        &stamps,
-        settings.threads,
-        context,
-    )?;
-
-    let next_profile =
-        verify_profile(&file, profile, explicit_standards, has_attachments, context)?;
-    if next_profile != profile {
-        let mut scratch = controlled_by(context);
-        scratch.set_conversion_limits(context.conversion_limits());
-        let file = pdf::assemble(
+    drop(prepared.doc);
+    let assemble = |profile, context: &mut Context| {
+        pdf::assemble(
             &rendered,
             &images,
             &effective_info,
             &stamp,
-            next_profile,
+            profile,
             &attachments,
             &stamps,
-            settings.threads,
-            &mut scratch,
-        )?;
+            threads,
+            context,
+        )
+    };
+    let file = assemble(profile, context)?;
+
+    let next_profile =
+        verify_profile(&file, profile, explicit_standards, has_attachments, context)?;
+    if next_profile != profile {
+        drop(file);
+        let mut scratch = controlled_by(context);
+        scratch.set_conversion_limits(context.conversion_limits());
+        let file = assemble(next_profile, &mut scratch)?;
         return Ok(file.bytes);
     }
     Ok(file.bytes)
+}
+
+fn check_page_count(total_pages: usize, limit: usize) -> PdfResult<()> {
+    if total_pages > limit {
+        return Err(pdf_err(say!(
+            "The assembled PDF has {} pages, exceeding the {}-page limit. Increase the limit with -V pdf-max-pages=N (up to {}) or shorten the document.",
+            total_pages,
+            limit,
+            MAX_EMBEDDED_MAX_PAGES
+        )));
+    }
+
+    Ok(())
 }
 
 fn shown_info(

@@ -1,5 +1,6 @@
 use super::*;
 use std::path::{Path, PathBuf};
+use weavon_highlight::{MAX_THEME_BYTES, Registry, Style as HighlightStyle};
 use weavon_typeset::source::FirstSectionPage;
 
 /// Returns `true` for a path of a TrueType or OpenType font file.
@@ -144,7 +145,7 @@ pub(super) fn settings(
 }
 
 /// Resolves the requested highlight style name or KDE `.theme` JSON file.
-pub(super) fn load_highlight_style(
+fn load_highlight_style(
     name: Option<&str>,
     preloaded: Option<&LoadedFile>,
     context: &mut Context,
@@ -604,4 +605,29 @@ pub(super) fn apply_running_texts(
         running(&options.footer_left),
         running(&options.footer_right),
     ];
+}
+
+pub(super) fn configure_highlighting(
+    settings: &mut layout::Settings,
+    options: &EmbeddedPdfOptions,
+    context: &mut Context,
+) -> PdfResult<()> {
+    settings.highlight_style = load_highlight_style(
+        options.highlight_style.as_deref(),
+        options.highlight_theme.as_ref(),
+        context,
+    )?;
+    if settings.highlight_style.is_some() && !options.syntax_definitions.is_empty() {
+        let mut registry = Registry::embedded().clone();
+        registry
+            .add_definitions(
+                options
+                    .syntax_definitions
+                    .iter()
+                    .map(|file| (file.path.as_str(), &*file.bytes)),
+            )
+            .map_err(pdf_err)?;
+        settings.highlight_registry = Some(registry);
+    }
+    Ok(())
 }

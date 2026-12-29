@@ -198,11 +198,12 @@ fn read_parts(
     let facts = conv.take_facts();
     let needs_post_trim =
         facts.needs_post_trim || facts.has_meta_divs || facts.has_tracked_changes || loose_added;
-    let mut ref_pairs = conv.references;
+    let shadow = conv.shadow.take();
+    let mut ref_pairs = std::mem::take(&mut conv.references);
+    drop(conv);
+    drop((parts, archive));
     ref_pairs.sort_cold_by(|a, b| a.0.cmp(&b.0));
     let references: Vec<MetaValue> = ref_pairs.into_iter().map(|(_, v)| v).collect();
-    let shadow = conv.shadow.take();
-
     let pre_metadata_len = blocks.len();
     let mut meta = if facts.has_meta_divs {
         extract_metadata(&mut blocks, !native)
