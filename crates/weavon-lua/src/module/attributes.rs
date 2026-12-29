@@ -47,7 +47,7 @@ pub(super) fn attributes(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
         "newindex" => {
             let value = argument(arguments, 3);
             let updated = set_attribute(cx, pairs, &key, &value)?;
-            let node = Node::AttributeList(SAttributeList::new(cx, updated)?);
+            let node = Node::new(cx, Kind::AttributeList, [Field::Pairs(updated)])?;
             replace_node(lua, &object, node);
             Ok(Vec::new())
         }

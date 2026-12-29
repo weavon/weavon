@@ -18,26 +18,15 @@
 
 use mlua::{Function, Lua, MultiValue, ObjectLike, Value};
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Block, Caption, Inline, Meta, MetaValue, OrderedMap, Pandoc, Row};
+use weavon_ast::source::NodeRef;
+use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 
-use crate::object::Node;
 use crate::peek::{Cx, Peek, PeekError, depth_message, lua_type_name};
 use crate::push;
-use crate::tree::{
-    ListStats, SBlock, SBlockKind, SCaption, SCaptionData, SCell, SCellData, SCitation,
-    SCitationData, SInline, SInlineKind, SMeta, SMetaValue, SPandoc, SPandocData, SRow, SRowData,
-    STable, STableBody, STableBodyData, STableSection, STableSectionData, Stats, blocks_stats,
-    inlines_stats,
-};
+use crate::tree::{Field, Kind, List, Map, Node, Stats, list_stats, value_stats};
 use crate::typed::{cache_of, with_node};
 
-mod children;
 mod traversal;
-
-use children::{
-    WalkBlocksFn, WalkInlinesFn, walk_block_children, walk_cell, walk_inline_children, walk_row,
-};
-use traversal::{bottom_up, top_down};
 
 /// How a filter walks the tree: the field `traverse` of the filter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,13 +51,18 @@ const PASSES: [Pass; 4] = [
     Pass::BlockLists,
 ];
 
-/// One filter: its traversal order and each field whose value is a Lua
-/// function and whose name is a filter function name.
+// The filter functions that are no element have these positions after the
+// elements in `src/meta_tables.txt`. `List` is an offset for the first four.
+const LISTS: usize = Kind::Str as usize + 1;
+const ANY_ELEMENT: usize = LISTS + 2;
+const META: usize = ANY_ELEMENT + 2;
+const PANDOC: usize = META + 1;
+
+/// One filter: its traversal order and the function for each name of
+/// `src/meta_tables.txt`. The names of the elements have the order of `Kind`.
 pub(crate) struct Filter {
     order: Order,
-    functions: Vec<(&'static str, Function)>,
-    has_blocks: bool,
-    has_inlines: bool,
+    functions: Vec<Option<Function>>,
 }
 
 impl Filter {
@@ -92,177 +86,44 @@ impl Filter {
             Value::String(text) if text.as_bytes() == b"topdown" => Order::Topdown,
             _ => Order::Typewise,
         };
-        let mut functions = Vec::new();
-        let mut has_blocks = false;
-        let mut has_inlines = false;
-        for (idx, name) in crate::chunks::lookup_order().split(' ').enumerate() {
-            if let Value::Function(function) = get(name)? {
-                if idx < 14 || name == "Block" {
-                    has_blocks = true;
-                } else if idx < 34 || name == "Inline" {
-                    has_inlines = true;
-                }
-                functions.push((name, function));
-            }
+        let mut functions = Vec::with_capacity(PANDOC + 1);
+        for name in crate::chunks::lookup_order().split(' ') {
+            functions.push(match get(name)? {
+                Value::Function(function) => Some(function),
+                _ => None,
+            });
         }
-        Ok(Filter {
-            order,
-            functions,
-            has_blocks,
-            has_inlines,
-        })
+        Ok(Filter { order, functions })
     }
 
-    fn function(&self, name: &str) -> Option<&Function> {
-        self.functions
-            .iter()
-            .find(|(k, _)| *k == name)
-            .map(|(_, f)| f)
+    fn function(&self, position: usize) -> Option<&Function> {
+        self.functions.get(position)?.as_ref()
     }
 
-    fn for_inline(&self, inline: &SInline) -> Option<&Function> {
-        self.function(inline.tag())
-            .or_else(|| self.function("Inline"))
+    fn for_list(&self, list: List) -> Option<&Function> {
+        self.function(LISTS + list as usize)
     }
 
-    fn for_block(&self, block: &SBlock) -> Option<&Function> {
-        self.function(block.tag())
-            .or_else(|| self.function("Block"))
+    fn for_element(&self, list: List, element: &Node) -> Option<&Function> {
+        self.function(element.kind() as usize)
+            .or_else(|| self.function(ANY_ELEMENT + list as usize))
     }
 
     fn runs(&self, pass: Pass) -> bool {
-        match pass {
-            Pass::InlineElements => self.has_inlines,
-            Pass::InlineLists => self.function("Inlines").is_some(),
-            Pass::BlockElements => self.has_blocks,
-            Pass::BlockLists => self.function("Blocks").is_some(),
-        }
-    }
-}
-
-/// The part of a tree that a `walk` method or a filter changes.
-pub(crate) enum Subject<'a> {
-    Inline(&'a mut SInline),
-    Block(&'a mut SBlock),
-    Inlines(&'a mut Vec<SInline>),
-    Blocks(&'a mut Vec<SBlock>),
-    Cell(&'a mut SCell),
-    Row(&'a mut SRow),
-}
-
-/// A list of a raw `weavon_ast` tree, for validating untrusted input before
-/// converting to `crate::tree`.
-enum ListRef<'a> {
-    Inlines(&'a [Inline]),
-    Blocks(&'a [Block]),
-}
-
-fn inline_lists(inline: &Inline) -> Vec<ListRef<'_>> {
-    match inline {
-        Inline::Emph(content)
-        | Inline::Underline(content)
-        | Inline::Strong(content)
-        | Inline::Strikeout(content)
-        | Inline::Superscript(content)
-        | Inline::Subscript(content)
-        | Inline::SmallCaps(content)
-        | Inline::Quoted(_, content) => vec![ListRef::Inlines(content)],
-        Inline::Link(b) | Inline::Image(b) => {
-            let (_, content, _) = &**b;
-            vec![ListRef::Inlines(content)]
-        }
-        Inline::Span(b) => {
-            let (_, content) = &**b;
-            vec![ListRef::Inlines(content)]
-        }
-        Inline::Cite(b) => {
-            let (citations, content) = &**b;
-            let mut lists = Vec::new();
-            for citation in citations {
-                lists.push(ListRef::Inlines(&citation.prefix));
-                lists.push(ListRef::Inlines(&citation.suffix));
-            }
-            lists.push(ListRef::Inlines(content));
-            lists
-        }
-        Inline::Note(content) => vec![ListRef::Blocks(content)],
-        Inline::Str(_)
-        | Inline::Code(..)
-        | Inline::Space
-        | Inline::SoftBreak
-        | Inline::LineBreak
-        | Inline::Math(..)
-        | Inline::RawInline(..) => Vec::new(),
-    }
-}
-
-fn caption_lists<'a>(caption: &'a Caption, lists: &mut Vec<ListRef<'a>>) {
-    if let Some(short) = &caption.short {
-        lists.push(ListRef::Inlines(short));
-    }
-    lists.push(ListRef::Blocks(&caption.long));
-}
-
-fn row_lists<'a>(row: &'a Row, lists: &mut Vec<ListRef<'a>>) {
-    for cell in &row.cells {
-        lists.push(ListRef::Blocks(&cell.content));
-    }
-}
-
-fn block_lists(block: &Block) -> Vec<ListRef<'_>> {
-    match block {
-        Block::Plain(content) | Block::Para(content) => vec![ListRef::Inlines(content)],
-        Block::Header(b) => {
-            let (_, _, content) = &**b;
-            vec![ListRef::Inlines(content)]
-        }
-        Block::LineBlock(lines) => lines.iter().map(|line| ListRef::Inlines(line)).collect(),
-        Block::BlockQuote(content) => vec![ListRef::Blocks(content)],
-        Block::Div(b) => {
-            let (_, content) = &**b;
-            vec![ListRef::Blocks(content)]
-        }
-        Block::BulletList(items) => items.iter().map(|item| ListRef::Blocks(item)).collect(),
-        Block::OrderedList(b) => {
-            let (_, items) = &**b;
-            items.iter().map(|item| ListRef::Blocks(item)).collect()
-        }
-        Block::DefinitionList(items) => {
-            let mut lists = Vec::new();
-            for (term, definitions) in items {
-                lists.push(ListRef::Inlines(term));
-                lists.extend(definitions.iter().map(|item| ListRef::Blocks(item)));
-            }
-            lists
-        }
-        Block::Table(table) => {
-            let mut lists = Vec::new();
-            let table = &**table;
-            caption_lists(&table.caption, &mut lists);
-            for row in &table.head.rows {
-                row_lists(row, &mut lists);
-            }
-            for body in &table.bodies {
-                for row in &body.head {
-                    row_lists(row, &mut lists);
-                }
-                for row in &body.body {
-                    row_lists(row, &mut lists);
-                }
-            }
-            for row in &table.foot.rows {
-                row_lists(row, &mut lists);
-            }
-            lists
-        }
-        Block::Figure(b) => {
-            let (_, caption, content) = &**b;
-            let mut lists = Vec::new();
-            caption_lists(caption, &mut lists);
-            lists.push(ListRef::Blocks(content));
-            lists
-        }
-        Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => Vec::new(),
+        let first_inline = Kind::Plain as usize + 1;
+        let elements = match pass {
+            Pass::InlineElements => first_inline..LISTS,
+            Pass::BlockElements => 0..first_inline,
+            Pass::InlineLists => return self.for_list(List::Inlines).is_some(),
+            Pass::BlockLists => return self.for_list(List::Blocks).is_some(),
+        };
+        let any = if pass == Pass::InlineElements {
+            List::Inlines
+        } else {
+            List::Blocks
+        };
+        let any = self.function(ANY_ELEMENT + any as usize);
+        any.is_some() || self.functions.at(elements).iter().any(Option::is_some)
     }
 }
 
@@ -278,108 +139,77 @@ fn enter_level(cx: &Cx, level: usize) -> Peek<()> {
     Ok(())
 }
 
-/// Checks that each element of `list` is at most at the depth limit when
-/// the list is at `level`. The recursion stops at the limit.
-fn check_list(cx: &Cx, list: ListRef, level: usize) -> Peek<()> {
-    let empty = match &list {
-        ListRef::Inlines(items) => items.is_empty(),
-        ListRef::Blocks(items) => items.is_empty(),
-    };
-    if empty {
-        return Ok(());
+/// Checks that each element of a raw `weavon_ast` tree is at most at the
+/// depth limit when `nodes` are at `level`. The recursion stops at the limit.
+fn check_nodes(cx: &Cx, nodes: &[NodeRef], level: usize) -> Peek<()> {
+    for node in nodes {
+        let mut children = node.children();
+        match node {
+            NodeRef::Inline(Inline::Cite(cite)) => {
+                for citation in &cite.0 {
+                    children.push(NodeRef::Term(&citation.prefix));
+                    children.push(NodeRef::Term(&citation.suffix));
+                }
+            }
+            NodeRef::Caption(caption) => {
+                children.extend(caption.short.iter().map(|short| NodeRef::Term(short)));
+            }
+            _ => {}
+        }
+        // An item, a cell or a caption is no level of its own.
+        let mut below = level;
+        if !node.kind().is_part() {
+            enter_level(cx, level)?;
+            below += 1;
+        }
+        check_nodes(cx, &children, below)?;
     }
-    enter_level(cx, level)?;
-    let children: Vec<ListRef> = match list {
-        ListRef::Inlines(items) => items.iter().flat_map(inline_lists).collect(),
-        ListRef::Blocks(items) => items.iter().flat_map(block_lists).collect(),
-    };
-    children
-        .into_iter()
-        .try_for_each(|child| check_list(cx, child, level + 1))
+    Ok(())
 }
 
 fn check_meta_value(cx: &Cx, value: &MetaValue, level: usize) -> Peek<()> {
     enter_level(cx, level)?;
+    let nested = |item| check_meta_value(cx, item, level + 1);
     match value {
-        MetaValue::MetaMap(map) => map
-            .values()
-            .try_for_each(|item| check_meta_value(cx, item, level + 1)),
-        MetaValue::MetaList(items) => items
-            .iter()
-            .try_for_each(|item| check_meta_value(cx, item, level + 1)),
-        MetaValue::MetaInlines(items) => check_list(cx, ListRef::Inlines(items), level),
-        MetaValue::MetaBlocks(items) => check_list(cx, ListRef::Blocks(items), level),
+        MetaValue::MetaMap(map) => map.values().try_for_each(nested),
+        MetaValue::MetaList(items) => items.iter().try_for_each(nested),
+        MetaValue::MetaInlines(items) => check_nodes(cx, &[NodeRef::Term(items)], level),
+        MetaValue::MetaBlocks(items) => check_nodes(cx, &[NodeRef::Item(items)], level),
         MetaValue::MetaBool(_) | MetaValue::MetaString(_) => Ok(()),
     }
 }
 
-fn check_meta(cx: &Cx, meta: &Meta) -> Peek<()> {
-    meta.0
-        .values()
-        .try_for_each(|value| check_meta_value(cx, value, 1))
-}
-
 /// Checks that a list of raw `weavon_ast` blocks is not nested deeper than the limit.
 pub(crate) fn check_blocks(cx: &Cx, blocks: &[Block]) -> Peek<()> {
-    check_list(cx, ListRef::Blocks(blocks), 1)
+    check_nodes(cx, &[NodeRef::Item(blocks)], 1)
 }
 
 /// Checks that a raw `weavon_ast` document is not nested deeper than the limit.
 pub(crate) fn check_document(cx: &Cx, doc: &Pandoc) -> Peek<()> {
-    check_meta(cx, &doc.meta)?;
-    check_list(cx, ListRef::Blocks(&doc.blocks), 1)
-}
-
-/// Checks that a shared document is not nested deeper than the limit in `O(1)`.
-pub(crate) fn check_spandoc(cx: &Cx, doc: &SPandoc) -> Peek<()> {
-    if doc.stats().child_height as usize > cx.max_depth {
-        return Err(depth_error(cx));
-    }
-    Ok(())
+    let Meta(meta) = &doc.meta;
+    meta.values()
+        .try_for_each(|value| check_meta_value(cx, value, 1))?;
+    check_blocks(cx, &doc.blocks)
 }
 
 /// Checks that a value of the `pandoc` module is not nested deeper than the
-/// limit, using cached node height in `O(1)`.
+/// limit, using the height that the node has.
 pub(crate) fn check_node(cx: &Cx, node: &Node) -> Peek<()> {
-    let height = match node {
-        Node::Inline(inline) => 1usize.saturating_add(inline.stats().child_height as usize),
-        Node::Block(block) => 1usize.saturating_add(block.stats().child_height as usize),
-        _ => node.stats().child_height as usize,
-    };
-    if height > cx.max_depth {
+    check_height(cx, usize::from(node.kind().is_element()), node.stats())
+}
+
+/// Checks a subtree or a list whose parent is at `level`.
+fn check_height(cx: &Cx, level: usize, stats: Stats) -> Peek<()> {
+    if level.saturating_add(stats.height as usize) > cx.max_depth {
         return Err(depth_error(cx));
     }
     Ok(())
 }
 
-fn check_smeta(cx: &Cx, meta: &SMeta) -> Peek<()> {
-    let (depth, nodes, bytes, _) = meta.stats();
-    if depth as usize > cx.max_depth {
-        return Err(depth_error(cx));
-    }
-    cx.check_stats(Stats {
-        child_height: depth,
-        expanded_nodes: nodes,
-        expanded_bytes: bytes,
-    })
-}
-
-fn check_items_at<T: Item>(cx: &Cx, items: &[T], level: usize) -> Peek<()> {
-    let stats = T::list_stats(items);
-    if stats.list_height > 0
-        && level
-            .saturating_sub(1)
-            .saturating_add(stats.list_height as usize)
-            > cx.max_depth
-    {
-        return Err(depth_error(cx));
-    }
-    cx.check_list_stats(stats)
-}
-
-fn check_item_at(cx: &Cx, stats: Stats, level: usize) -> Peek<()> {
-    if level.saturating_add(stats.child_height as usize) > cx.max_depth {
-        return Err(depth_error(cx));
+fn check_items_at(cx: &Cx, items: &[Node], level: usize) -> Peek<()> {
+    let stats = list_stats(items);
+    if !items.is_empty() {
+        check_height(cx, level.saturating_sub(1), stats)?;
     }
     cx.check_stats(stats)
 }
@@ -407,126 +237,36 @@ fn is_unchanged_userdata(lua: &Lua, value: &Value, predicate: impl FnOnce(&Node)
     with_node(lua, value, predicate).unwrap_or(false)
 }
 
-/// An inline or a block, with the parts of a walk that depend on its type.
-trait Item: Clone {
-    /// The filter function for a list of these items.
-    const LIST: &'static str;
-    const ELEMENT_PASS: Pass;
-    const LIST_PASS: Pass;
-
-    fn function<'a>(&self, filter: &'a Filter) -> Option<&'a Function>;
-    fn to_value(&self, lua: &Lua) -> Peek<Value>;
-    fn list_value(lua: &Lua, items: &[Self]) -> Peek<Value>;
-    fn peek_list(cx: &Cx, value: &Value) -> Peek<Vec<Self>>;
-    fn same(&self, other: &Self) -> bool;
-    fn is_node(&self, node: &Node) -> bool;
-    fn item_stats(&self) -> Stats;
-    fn list_stats(items: &[Self]) -> ListStats;
-    fn walk_children(
-        &self,
-        cx: &Cx,
-        level: usize,
-        walk_inlines: WalkInlinesFn<'_>,
-        walk_blocks: WalkBlocksFn<'_>,
-    ) -> Peek<Option<Self>>;
-}
-
-macro_rules! item {
-    ($type:ty, $node:ident, $list:literal, $element_pass:ident, $list_pass:ident,
-     $function:ident, $push:path, $push_list:path, $peek_list:ident, $stats:path, $walk:path) => {
-        impl Item for $type {
-            const LIST: &'static str = $list;
-            const ELEMENT_PASS: Pass = Pass::$element_pass;
-            const LIST_PASS: Pass = Pass::$list_pass;
-
-            fn function<'a>(&self, filter: &'a Filter) -> Option<&'a Function> {
-                filter.$function(self)
-            }
-            fn to_value(&self, lua: &Lua) -> Peek<Value> {
-                $push(lua, self)
-            }
-            fn list_value(lua: &Lua, items: &[Self]) -> Peek<Value> {
-                $push_list(lua, items)
-            }
-            fn peek_list(cx: &Cx, value: &Value) -> Peek<Vec<Self>> {
-                cx.$peek_list(value)
-            }
-            fn same(&self, other: &Self) -> bool {
-                self.ptr_eq(other)
-            }
-            fn is_node(&self, node: &Node) -> bool {
-                matches!(node, Node::$node(inner) if inner.ptr_eq(self))
-            }
-            fn item_stats(&self) -> Stats {
-                self.stats()
-            }
-            fn list_stats(items: &[Self]) -> ListStats {
-                $stats(items)
-            }
-            fn walk_children(
-                &self,
-                cx: &Cx,
-                level: usize,
-                walk_inlines: WalkInlinesFn<'_>,
-                walk_blocks: WalkBlocksFn<'_>,
-            ) -> Peek<Option<Self>> {
-                $walk(cx, self, level, walk_inlines, walk_blocks)
-            }
-        }
-    };
-}
-
-item!(
-    SInline,
-    Inline,
-    "Inlines",
-    InlineElements,
-    InlineLists,
-    for_inline,
-    push::sinline,
-    push::sinlines,
-    sinlines_fuzzy,
-    inlines_stats,
-    walk_inline_children
-);
-item!(
-    SBlock,
-    Block,
-    "Blocks",
-    BlockElements,
-    BlockLists,
-    for_block,
-    push::sblock,
-    push::sblocks,
-    sblocks_fuzzy,
-    blocks_stats,
-    walk_block_children
-);
-
 /// Calls the function of an element. The new elements are `None` when the
 /// function returns `nil` or the unchanged element.
-fn splice<T: Item>(cx: &Cx, function: &Function, item: &T) -> Peek<(Option<Vec<T>>, bool)> {
-    let (result, descend) = call(cx, function, item.to_value(cx.lua)?)?;
-    if result.is_nil() || is_unchanged_userdata(cx.lua, &result, |node| item.is_node(node)) {
+fn splice(
+    cx: &Cx,
+    list: List,
+    function: &Function,
+    item: &Node,
+) -> Peek<(Option<Vec<Node>>, bool)> {
+    let (result, descend) = call(cx, function, push::node(cx.lua, item)?)?;
+    if result.is_nil() || is_unchanged_userdata(cx.lua, &result, |node| node.ptr_eq(item)) {
         return Ok((None, descend));
     }
-    Ok((Some(T::peek_list(cx, &result)?), descend))
+    Ok((Some(list.peek(cx, &result)?), descend))
 }
 
 /// Applies the `Inlines` or `Blocks` callback to a list. Returns
 /// `(Some(new), descend)` only when the list actually changed.
-fn apply_to_list<T: Item>(
+fn apply_to_list(
     cx: &Cx,
+    list: List,
     function: &Function,
-    items: &[T],
+    items: &[Node],
     level: usize,
-) -> Peek<(Option<Vec<T>>, bool)> {
-    let (result, descend) = call(cx, function, T::list_value(cx.lua, items)?)?;
+) -> Peek<(Option<Vec<Node>>, bool)> {
+    let (result, descend) = call(cx, function, push::nodes(cx.lua, list.name(), items)?)?;
     if result.is_nil() {
         return Ok((None, descend));
     }
-    let new = T::peek_list(cx, &result)?;
-    let unchanged = new.len() == items.len() && new.iter().zip(items).all(|(a, b)| a.same(b));
+    let new = list.peek(cx, &result)?;
+    let unchanged = new.len() == items.len() && new.iter().zip(items).all(|(a, b)| a.ptr_eq(b));
     if unchanged {
         return Ok((None, descend));
     }
@@ -580,155 +320,167 @@ fn walk_vec<T: Clone>(
     Ok(edit.out)
 }
 
-/// Walks the lists of a shared metadata value, returning `Some` only when changed.
-fn walk_meta_value(
-    cx: &Cx,
-    value: &SMetaValue,
-    level: usize,
-    walk_inlines: WalkInlinesFn<'_>,
-    walk_blocks: WalkBlocksFn<'_>,
-) -> Peek<Option<SMetaValue>> {
-    enter_level(cx, level)?;
-    match value {
-        SMetaValue::MetaMap(map) => {
-            let mut out: Option<OrderedMap<SMetaValue>> = None;
-            for (k, v) in map {
-                if let Some(changed) = walk_meta_value(cx, v, level + 1, walk_inlines, walk_blocks)?
-                {
-                    let new_map = out.get_or_insert_with(|| map.clone());
-                    new_map.insert(k.clone(), changed);
+/// One walk of a filter over a tree.
+pub(crate) struct Walk<'a> {
+    cx: &'a Cx<'a>,
+    filter: &'a Filter,
+    /// The pass of a typewise walk. A topdown walk has no pass.
+    pass: Option<Pass>,
+}
+
+impl Walk<'_> {
+    /// Applies the filter to the inlines and the blocks below a node, but not
+    /// to the node itself. The lists of the node are at `level`. The result is
+    /// `None` when nothing changes.
+    fn node(&self, node: &Node, level: usize) -> Peek<Option<Node>> {
+        let mut changed: Option<Vec<Field>> = None;
+        let count = node.fields().len();
+        for step in 0..count {
+            // Pandoc goes through the other types from their last field to
+            // their first: the citations of a `Cite` come before its content.
+            let index = match node.kind() {
+                Kind::Table | Kind::Citation => step,
+                _ => count - 1 - step,
+            };
+            if let Some(field) = node.fields().get(index)
+                && let Some(new) = self.field(field, level)?
+                && let Some(slot) =
+                    (changed.get_or_insert_with(|| node.fields().to_vec())).get_mut(index)
+            {
+                *slot = new;
+            }
+        }
+        match changed {
+            Some(fields) => Node::from_fields(self.cx, node.kind(), fields).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    fn field(&self, field: &Field, level: usize) -> Peek<Option<Field>> {
+        let inlines = |items: &Vec<Node>| self.list(List::Inlines, items, level);
+        let blocks = |items: &Vec<Node>| self.list(List::Blocks, items, level);
+        Ok(match field {
+            Field::Inlines(items) => inlines(items)?.map(Field::Inlines),
+            Field::Blocks(items) => blocks(items)?.map(Field::Blocks),
+            Field::Lines(lines) => walk_vec(lines, inlines)?.map(Field::Lines),
+            Field::Items(items) => walk_vec(items, blocks)?.map(Field::Items),
+            Field::Definitions(items) => walk_vec(items, |(term, definitions)| {
+                let new_term = inlines(term)?;
+                let new_definitions = walk_vec(definitions, blocks)?;
+                if new_term.is_none() && new_definitions.is_none() {
+                    return Ok(None);
                 }
+                Ok(Some((
+                    new_term.unwrap_or_else(|| term.clone()),
+                    new_definitions.unwrap_or_else(|| definitions.clone()),
+                )))
+            })?
+            .map(Field::Definitions),
+            Field::Node(node) => self.node(node, level)?.map(Field::Node),
+            Field::Nodes(nodes) => {
+                walk_vec(nodes, |node| self.node(node, level))?.map(Field::Nodes)
             }
-            Ok(out.map(SMetaValue::MetaMap))
+            Field::List(values) => {
+                walk_vec(values, |value| self.value(value, level + 1))?.map(Field::List)
+            }
+            Field::Map(map) => self.map(map, level + 1)?.map(Field::Map),
+            Field::Meta(map) => self.map(map, level)?.map(Field::Meta),
+            _ => None,
+        })
+    }
+
+    /// Walks a metadata value at `level`.
+    fn value(&self, value: &Field, level: usize) -> Peek<Option<Field>> {
+        enter_level(self.cx, level)?;
+        self.field(value, level)
+    }
+
+    fn map(&self, map: &Map, level: usize) -> Peek<Option<Box<Map>>> {
+        let mut changed: Option<Box<Map>> = None;
+        for (key, value) in map {
+            if let Some(new) = self.value(value, level)? {
+                (changed.get_or_insert_with(|| Box::new(map.clone()))).insert(key.clone(), new);
+            }
         }
-        SMetaValue::MetaList(items) => Ok(walk_vec(items, |item| {
-            walk_meta_value(cx, item, level + 1, walk_inlines, walk_blocks)
-        })?
-        .map(SMetaValue::MetaList)),
-        SMetaValue::MetaInlines(items) => {
-            Ok(walk_inlines(items, level)?.map(SMetaValue::MetaInlines))
+        Ok(changed)
+    }
+
+    fn list(&self, list: List, items: &[Node], level: usize) -> Peek<Option<Vec<Node>>> {
+        match self.pass {
+            Some(pass) => self.bottom_up(pass, list, items, level),
+            None => self.top_down(list, items, level),
         }
-        SMetaValue::MetaBlocks(items) => Ok(walk_blocks(items, level)?.map(SMetaValue::MetaBlocks)),
-        SMetaValue::MetaBool(_) | SMetaValue::MetaString(_) => Ok(None),
     }
 }
 
-fn walk_smeta(
+/// Calls `walk` for each pass of a filter.
+pub(crate) fn passes(
     cx: &Cx,
-    meta: &SMeta,
-    walk_inlines: WalkInlinesFn<'_>,
-    walk_blocks: WalkBlocksFn<'_>,
-) -> Peek<Option<SMeta>> {
-    if meta.0.is_empty() {
-        return Ok(None);
-    }
-    let mut out: Option<OrderedMap<SMetaValue>> = None;
-    for (k, v) in &meta.0 {
-        if let Some(changed) = walk_meta_value(cx, v, 1, walk_inlines, walk_blocks)? {
-            let new_map = out.get_or_insert_with(|| meta.0.clone());
-            new_map.insert(k.clone(), changed);
-        }
-    }
-    Ok(out.map(SMeta))
-}
-
-fn walk_subject_once(
-    cx: &Cx,
-    subject: &mut Subject,
-    walk_inlines: WalkInlinesFn<'_>,
-    walk_blocks: WalkBlocksFn<'_>,
+    filter: &Filter,
+    mut walk: impl FnMut(&Walk) -> Peek<()>,
 ) -> Peek<()> {
-    match subject {
-        Subject::Inline(inline) => {
-            if let Some(changed) = walk_inline_children(cx, inline, 2, walk_inlines, walk_blocks)? {
-                **inline = changed;
-            }
-        }
-        Subject::Block(block) => {
-            if let Some(changed) = walk_block_children(cx, block, 2, walk_inlines, walk_blocks)? {
-                **block = changed;
-            }
-        }
-        Subject::Inlines(items) => {
-            if let Some(changed) = walk_inlines(items, 1)? {
-                **items = changed;
-            }
-        }
-        Subject::Blocks(items) => {
-            if let Some(changed) = walk_blocks(items, 1)? {
-                **items = changed;
-            }
-        }
-        Subject::Cell(cell) => {
-            if let Some(changed) = walk_cell(cx, cell, 1, walk_blocks)? {
-                **cell = changed;
-            }
-        }
-        Subject::Row(row) => {
-            if let Some(changed) = walk_row(cx, row, 1, walk_blocks)? {
-                **row = changed;
-            }
-        }
+    if filter.order == Order::Topdown {
+        return walk(&Walk {
+            cx,
+            filter,
+            pass: None,
+        });
+    }
+    for pass in PASSES.into_iter().filter(|pass| filter.runs(*pass)) {
+        walk(&Walk {
+            cx,
+            filter,
+            pass: Some(pass),
+        })?;
     }
     Ok(())
 }
 
-/// Applies a filter to the inlines and the blocks of a subject, but not to
-/// the subject itself.
-pub(crate) fn walk_blocks_and_inlines(cx: &Cx, filter: &Filter, mut subject: Subject) -> Peek<()> {
-    match filter.order {
-        Order::Topdown => walk_subject_once(
-            cx,
-            &mut subject,
-            &mut |c, l| top_down(cx, filter, c, l),
-            &mut |c, l| top_down(cx, filter, c, l),
-        ),
-        Order::Typewise => {
-            for pass in PASSES.into_iter().filter(|pass| filter.runs(*pass)) {
-                walk_subject_once(
-                    cx,
-                    &mut subject,
-                    &mut |c, l| bottom_up(cx, filter, pass, c, l),
-                    &mut |c, l| bottom_up(cx, filter, pass, c, l),
-                )?;
-            }
-            Ok(())
+/// Applies a filter to the inlines and the blocks below a node.
+pub(crate) fn walk_below(cx: &Cx, filter: &Filter, node: &mut Node) -> Peek<()> {
+    let level = 1 + usize::from(node.kind().is_element());
+    passes(cx, filter, |walk| {
+        if let Some(changed) = walk.node(node, level)? {
+            *node = changed;
         }
-    }
+        Ok(())
+    })
+}
+
+/// Applies a filter to a list and to the elements below it.
+pub(crate) fn walk_list(cx: &Cx, filter: &Filter, list: List, items: &mut Vec<Node>) -> Peek<()> {
+    passes(cx, filter, |walk| {
+        if let Some(changed) = walk.list(list, items, 1)? {
+            *items = changed;
+        }
+        Ok(())
+    })
 }
 
 /// Applies the function `Meta` of a filter.
-fn apply_meta(cx: &Cx, filter: &Filter, doc: &mut SPandoc) -> Peek<()> {
-    if let Some(function) = filter.function("Meta") {
-        let (result, _) = call(cx, function, push::smeta(cx.lua, &doc.data().meta)?)?;
+fn apply_meta(cx: &Cx, filter: &Filter, doc: &mut Node) -> Peek<()> {
+    if let Some(function) = filter.function(META)
+        && let [blocks, meta] = doc.fields()
+    {
+        let (result, _) = call(cx, function, push::field(cx.lua, meta)?)?;
         if !result.is_nil() {
-            let meta = cx.smeta(&result)?;
-            check_smeta(cx, &meta)?;
-            *doc = SPandoc::new(
-                cx,
-                SPandocData {
-                    meta,
-                    blocks: doc.data().blocks.clone(),
-                },
-            )?;
+            let meta = Field::Meta(cx.smeta(&result)?);
+            let stats = value_stats(&meta);
+            check_height(cx, 0, stats)?;
+            cx.check_stats(stats)?;
+            *doc = Node::new(cx, Kind::Pandoc, [blocks.clone(), meta])?;
         }
     }
     Ok(())
 }
 
 /// Applies the function `Pandoc` of a filter.
-fn apply_pandoc(cx: &Cx, filter: &Filter, doc: &mut SPandoc) -> Peek<()> {
-    if let Some(function) = filter.function("Pandoc") {
-        let (result, _) = call(cx, function, push::spandoc(cx.lua, doc)?)?;
-        if !result.is_nil()
-            && !is_unchanged_userdata(
-                cx.lua,
-                &result,
-                |node| matches!(node, Node::Pandoc(inner) if inner.ptr_eq(doc)),
-            )
-        {
+fn apply_pandoc(cx: &Cx, filter: &Filter, doc: &mut Node) -> Peek<()> {
+    if let Some(function) = filter.function(PANDOC) {
+        let (result, _) = call(cx, function, push::node(cx.lua, doc)?)?;
+        if !result.is_nil() && !is_unchanged_userdata(cx.lua, &result, |node| node.ptr_eq(doc)) {
             let new = cx.spandoc(&result)?;
-            check_spandoc(cx, &new)?;
+            check_node(cx, &new)?;
             *doc = new;
         }
     }
@@ -737,50 +489,13 @@ fn apply_pandoc(cx: &Cx, filter: &Filter, doc: &mut SPandoc) -> Peek<()> {
 
 /// Applies a filter to a whole shared document: the walk of the metadata and
 /// the blocks, and the functions `Meta` and `Pandoc`.
-pub(crate) fn apply_fully(cx: &Cx, filter: &Filter, doc: &mut SPandoc) -> Peek<()> {
-    match filter.order {
-        Order::Topdown => {
-            apply_pandoc(cx, filter, doc)?;
-            apply_meta(cx, filter, doc)?;
-            let new_meta = walk_smeta(
-                cx,
-                &doc.data().meta,
-                &mut |c, l| top_down(cx, filter, c, l),
-                &mut |c, l| top_down(cx, filter, c, l),
-            )?;
-            let new_blocks = top_down(cx, filter, &doc.data().blocks, 1)?;
-            if new_meta.is_some() || new_blocks.is_some() {
-                *doc = SPandoc::new(
-                    cx,
-                    SPandocData {
-                        meta: new_meta.unwrap_or_else(|| doc.data().meta.clone()),
-                        blocks: new_blocks.unwrap_or_else(|| doc.data().blocks.clone()),
-                    },
-                )?;
-            }
-        }
-        Order::Typewise => {
-            for pass in PASSES.into_iter().filter(|pass| filter.runs(*pass)) {
-                let new_meta = walk_smeta(
-                    cx,
-                    &doc.data().meta,
-                    &mut |c, l| bottom_up(cx, filter, pass, c, l),
-                    &mut |c, l| bottom_up(cx, filter, pass, c, l),
-                )?;
-                let new_blocks = bottom_up(cx, filter, pass, &doc.data().blocks, 1)?;
-                if new_meta.is_some() || new_blocks.is_some() {
-                    *doc = SPandoc::new(
-                        cx,
-                        SPandocData {
-                            meta: new_meta.unwrap_or_else(|| doc.data().meta.clone()),
-                            blocks: new_blocks.unwrap_or_else(|| doc.data().blocks.clone()),
-                        },
-                    )?;
-                }
-            }
-            apply_meta(cx, filter, doc)?;
-            apply_pandoc(cx, filter, doc)?;
-        }
+pub(crate) fn apply_fully(cx: &Cx, filter: &Filter, doc: &mut Node) -> Peek<()> {
+    if filter.order == Order::Topdown {
+        apply_pandoc(cx, filter, doc)?;
+        apply_meta(cx, filter, doc)?;
+        return walk_below(cx, filter, doc);
     }
-    Ok(())
+    walk_below(cx, filter, doc)?;
+    apply_meta(cx, filter, doc)?;
+    apply_pandoc(cx, filter, doc)
 }

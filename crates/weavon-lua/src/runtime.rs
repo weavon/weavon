@@ -7,6 +7,7 @@ use weavon_ast::slicing::CellExt as _;
 
 use crate::peek::{Peek, PeekError};
 use crate::push;
+use crate::tree::AstMemory;
 use mlua::{Lua, LuaOptions, StdLib};
 use weavon_core::{CancelToken, Error};
 
@@ -117,8 +118,7 @@ pub(crate) struct VmControl {
     remaining_instructions: Cell<Option<u64>>,
     stopped: Cell<Option<&'static str>>,
     fatal: RefCell<Option<String>>,
-    max_memory: Cell<Option<usize>>,
-    host_used: RefCell<Option<Rc<Cell<usize>>>>,
+    memory: RefCell<Option<AstMemory>>,
     tainted: Cell<bool>,
     #[cfg(test)]
     steps_charged: Cell<u64>,
@@ -132,8 +132,7 @@ impl VmControl {
             remaining_instructions: Cell::new(None),
             stopped: Cell::new(None),
             fatal: RefCell::new(None),
-            max_memory: Cell::new(None),
-            host_used: RefCell::new(None),
+            memory: RefCell::new(None),
             tainted: Cell::new(false),
             #[cfg(test)]
             steps_charged: Cell::new(0),
@@ -145,23 +144,20 @@ impl VmControl {
         self.steps_charged.get()
     }
 
-    fn set_memory(&self, limit: Option<usize>, host_used: Rc<Cell<usize>>) {
-        self.max_memory.set(limit);
-        *self.host_used.write_ref() = Some(host_used);
+    fn set_memory(&self, memory: AstMemory) {
+        *self.memory.write_ref() = Some(memory);
     }
 
     /// Returns `true` when `lua_used + host_used + extra_bytes` fits inside
     /// `max_memory` (or when no memory limit is set).
     pub(crate) fn check_alloc(&self, lua_used: usize, extra_bytes: usize) -> bool {
-        let Some(limit) = self.max_memory.get() else {
+        let Ok(memory) = self.memory.try_borrow() else {
             return true;
         };
-        let host = self
-            .host_used
-            .try_borrow()
-            .ok()
-            .and_then(|slot| slot.as_ref().map(|c| c.get()))
-            .unwrap_or(0);
+        let Some((limit, host)) = (memory.as_ref()).and_then(|m| Some((m.limit()?, m.used())))
+        else {
+            return true;
+        };
         lua_used.saturating_add(host).saturating_add(extra_bytes) <= limit
     }
 
@@ -372,8 +368,8 @@ impl LuaRuntime {
             lua.set_app_data(NoFinalizers);
         }
         let control = Rc::new(VmControl::new());
-        let ast_memory = crate::tree::AstMemory::new(limits.max_memory);
-        control.set_memory(limits.max_memory, ast_memory.used_rc());
+        let ast_memory = AstMemory::new(&lua, limits.max_memory);
+        control.set_memory(ast_memory.clone());
         lua.set_app_data(ast_memory);
         lua.set_app_data(Rc::clone(&control));
         crate::bridge::install_control(&lua, Rc::clone(&control))?;

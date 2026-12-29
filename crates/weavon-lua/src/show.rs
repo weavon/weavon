@@ -13,8 +13,8 @@ use weavon_ast::{
 use weavon_core::shared::IntoText;
 use weavon_native::{show_block, show_inline};
 
-use crate::object::Node;
 use crate::peek::Peek;
+use crate::tree::{Kind, List, Node, to_ast};
 
 /// Returns the part of `text` between a prefix and a suffix.
 fn between(text: &str, prefix: &str, suffix: &str) -> String {
@@ -212,7 +212,7 @@ pub(crate) trait Element: Sync {
 }
 
 macro_rules! elements {
-    ($($element:ident: $show:expr, $json:expr;)*) => {$(
+    ($($element:ty: $show:expr, $json:expr;)*) => {$(
         impl Element for $element {
             fn show(&self, max_depth: usize) -> String {
                 $show(self, max_depth)
@@ -228,6 +228,8 @@ macro_rules! elements {
 elements! {
     Inline: |inline, depth| show_inline(inline, depth).into_string(), value_to_json;
     Block: |block, depth| show_block(block, depth).into_string(), value_to_json;
+    Vec<Inline>: |items: &Vec<Inline>, depth| show_inlines(items, depth), value_to_json;
+    Vec<Block>: |items: &Vec<Block>, depth| show_blocks(items, depth), value_to_json;
     Pandoc: show_pandoc, to_json;
     Attr: show_attr, value_to_json;
     Citation: show_citation, value_to_json;
@@ -239,36 +241,41 @@ elements! {
     Caption: show_caption, value_to_json;
 }
 
+pub(crate) fn list_element(list: List, items: &[Node]) -> Box<dyn Element> {
+    match list {
+        List::Inlines => Box::new(to_ast::<Inline>(items)),
+        List::Blocks => Box::new(to_ast::<Block>(items)),
+    }
+}
+
 pub(crate) fn element(node: &Node) -> Option<Box<dyn Element>> {
-    Some(match node {
-        Node::Inline(inline) => Box::new(inline.to_ast()),
-        Node::Block(block) => Box::new(block.to_ast()),
-        Node::Pandoc(doc) => Box::new(doc.to_ast()),
-        Node::Attr(attr) => Box::new(attr.get().clone()),
-        Node::Citation(citation) => Box::new(citation.to_ast()),
-        Node::Cell(cell) => Box::new(cell.to_ast()),
-        Node::Row(row) => Box::new(row.to_ast()),
-        Node::TableHead(head) => Box::new(head.to_head()),
-        Node::TableFoot(foot) => Box::new(foot.to_foot()),
-        Node::TableBody(body) => Box::new(body.to_ast()),
-        Node::Caption(caption) => Box::new(caption.to_ast()),
-        Node::AttributeList(_) | Node::ListAttributes(_) | Node::Version(_) => return None,
+    Some(match node.kind() {
+        kind if kind.is_block() => Box::new(Block::from(node)),
+        kind if kind.is_inline() => Box::new(Inline::from(node)),
+        Kind::Pandoc => Box::new(Pandoc::from(node)),
+        Kind::Attr => Box::new(Attr::from(node)),
+        Kind::Citation => Box::new(Citation::from(node)),
+        Kind::Cell => Box::new(Cell::from(node)),
+        Kind::Row => Box::new(Row::from(node)),
+        Kind::TableHead => Box::new(TableHead::from(node)),
+        Kind::TableFoot => Box::new(TableFoot::from(node)),
+        Kind::TableBody => Box::new(TableBody::from(node)),
+        Kind::Caption => Box::new(Caption::from(node)),
+        _ => return None,
     })
 }
 
 /// Shows the value of an object. `ListAttributes` has no such text in
 /// Pandoc, so its result is `None`.
 pub(crate) fn show_node(node: &Node, max_depth: usize) -> Peek<Option<String>> {
-    let levels = node.stats().child_height as usize;
+    let levels = node.stats().height as usize;
     if let Some(element) = element(node) {
         return crate::bridge::on_enough_stack(levels, || element.show(max_depth)).map(Some);
     }
-    Ok(match node {
-        Node::AttributeList(pairs) => {
-            let attr = Attr::new("", Vec::new(), pairs.get().to_vec());
-            Some(between(&show_attr(&attr, max_depth), "(\"\",[],", ")"))
-        }
-        Node::Version(parts) => Some(show_version(parts.get())),
-        _ => None,
-    })
+    if let Some(pairs) = node.pairs() {
+        let attr = Attr::new("", Vec::new(), pairs.to_vec());
+        let text = show_attr(&attr, max_depth);
+        return Ok(Some(between(&text, "(\"\",[],", ")")));
+    }
+    Ok(node.parts().map(show_version))
 }

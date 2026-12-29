@@ -293,13 +293,8 @@ pub(crate) fn read(call: &Call, lookup: ReaderLookup, context: &mut Context) -> 
     context.limits = saved_limits;
     let doc = doc?;
     let pushed = push::pandoc(cx.lua, &doc)?;
-    if let Some(stats) = crate::typed::with_node(cx.lua, &pushed, crate::object::Node::stats) {
-        crate::runtime::charge_host_work(
-            cx.lua,
-            (stats.expanded_nodes as u64)
-                .saturating_mul(1_024)
-                .saturating_add((stats.expanded_bytes as u64).saturating_mul(16)),
-        )?;
+    if let Some(stats) = crate::typed::with_node(cx.lua, &pushed, crate::tree::Node::stats) {
+        crate::runtime::charge_host_work(cx.lua, stats.weigh(1_024, 16) as u64)?;
     }
     Ok(pushed)
 }
@@ -392,9 +387,7 @@ pub(crate) fn write(call: &Call, lookup: WriterLookup, context: &mut Context) ->
     let stats = sdoc.stats();
     crate::runtime::charge_host_work(
         cx.lua,
-        100_000u64
-            .saturating_add((stats.expanded_nodes as u64).saturating_mul(1_024))
-            .saturating_add((stats.expanded_bytes as u64).saturating_mul(16)),
+        100_000u64.saturating_add(stats.weigh(1_024, 16) as u64),
     )?;
     let format = call
         .optional(1, "formatspec", |value| flavored(cx, value))?
@@ -408,9 +401,9 @@ pub(crate) fn write(call: &Call, lookup: WriterLookup, context: &mut Context) ->
     let Some(writer) = lookup(&format.name) else {
         return Err(thrown(&Error::UnknownWriter(format.name)));
     };
-    let levels = sdoc.stats().child_height as usize;
+    let levels = stats.height as usize;
     if crate::tree::remaining_memory(cx.lua).is_some() {
-        let (indent_work, table_padding) = sdoc.write_work_estimate();
+        let (indent_work, table_padding) = crate::tree::write_work_estimate(&sdoc);
         let indent_factor = if FormatId::from_name(format.name.as_str()) == Some(FormatId::Native) {
             10usize
         } else {
@@ -422,9 +415,7 @@ pub(crate) fn write(call: &Call, lookup: WriterLookup, context: &mut Context) ->
             0
         };
         let est_mem = stats
-            .expanded_nodes
-            .saturating_mul(64)
-            .saturating_add(stats.expanded_bytes.saturating_mul(2))
+            .weigh(64, 2)
             .saturating_add(indent_work.saturating_mul(indent_factor))
             .saturating_add(table_padding)
             .saturating_add(stack_est);
@@ -434,7 +425,7 @@ pub(crate) fn write(call: &Call, lookup: WriterLookup, context: &mut Context) ->
     if let Some(remaining) = crate::tree::remaining_memory(cx.lua) {
         clamp_limits_to_memory(&mut context.limits, remaining);
     }
-    let doc = sdoc.to_ast();
+    let doc = weavon_ast::Pandoc::from(&sdoc);
     let result = crate::bridge::on_enough_stack(levels, || match writer {
         Writer::Text(writer) => writer
             .write(&doc, &options, context)

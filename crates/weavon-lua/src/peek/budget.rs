@@ -3,9 +3,8 @@ use std::cell::Cell;
 use weavon_core::Limits;
 
 use super::{Cx, Peek, PeekError};
-use crate::object::Node;
 use crate::runtime::{Mode, RuntimeLimits};
-use crate::tree::{ListStats, Stats};
+use crate::tree::{Node, Stats};
 
 /// The error when document tree conversion reaches the node limit.
 pub const AST_NODE_LIMIT_MESSAGE: &str = "the Lua AST reached the node limit";
@@ -128,13 +127,13 @@ impl Budget {
     /// Checks a node's logical expanded size in `O(1)` against the per-call cap
     /// so DAG bombs (`e = Emph{e, e}`) and repeated-string bombs fail immediately
     /// without traversing shared subtrees.
-    fn check_expanded(&self, expanded_nodes: usize, expanded_bytes: usize) -> Peek<()> {
+    fn check_expanded(&self, stats: Stats) -> Peek<()> {
         self.check()?;
-        if expanded_nodes > self.max_call_nodes {
+        if stats.nodes > self.max_call_nodes {
             self.error.set(Some(AST_NODE_LIMIT_MESSAGE));
             return self.check();
         }
-        if expanded_bytes > self.max_call_bytes {
+        if stats.bytes > self.max_call_bytes {
             self.error.set(Some(AST_BYTE_LIMIT_MESSAGE));
             return self.check();
         }
@@ -168,14 +167,7 @@ impl Cx<'_> {
 
     pub(crate) fn check_stats(&self, stats: Stats) -> Peek<()> {
         if let Some(budget) = self.lua.app_data_ref::<Budget>() {
-            budget.check_expanded(stats.expanded_nodes, stats.expanded_bytes)?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn check_list_stats(&self, stats: ListStats) -> Peek<()> {
-        if let Some(budget) = self.lua.app_data_ref::<Budget>() {
-            budget.check_expanded(stats.expanded_nodes, stats.expanded_bytes)?;
+            budget.check_expanded(stats)?;
         }
         Ok(())
     }
@@ -186,8 +178,7 @@ impl Cx<'_> {
 
     pub(crate) fn clone_node(&self, node: &Node) -> Peek<Node> {
         if let Some(budget) = self.lua.app_data_ref::<Budget>() {
-            let stats = node.stats();
-            budget.check_expanded(stats.expanded_nodes, stats.expanded_bytes)?;
+            budget.check_expanded(node.stats())?;
             budget.charge(1, 0)?;
         }
         Ok(node.clone())

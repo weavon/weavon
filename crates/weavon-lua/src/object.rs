@@ -16,116 +16,23 @@ use weavon_ast::slicing::CellExt as _;
 use crate::bridge::ChangedObjects;
 use crate::peek::{Cx, LuaText, Peek, PeekError, depth_message, mismatch};
 use crate::properties::set_property;
-use crate::tree::{
-    SAttr, SAttributeList, SBlock, SCaption, SCell, SCitation, SInline, SPandoc, SRow, STableBody,
-    STableSection, SVersion, Stats,
-};
+use crate::tree::{Field, Kind, Node};
 use crate::typed::{cache_of, node_type_name, with_node};
 use crate::walk::check_node;
 
 use mlua::{Lua, Table, Value};
-use weavon_ast::{Block, ListAttributes, Text};
-
-/// The Rust value behind one userdata value (reference-counted CoW).
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Node {
-    Inline(SInline),
-    Block(SBlock),
-    Pandoc(SPandoc),
-    Attr(SAttr),
-    AttributeList(SAttributeList),
-    Citation(SCitation),
-    ListAttributes(ListAttributes),
-    Cell(SCell),
-    Row(SRow),
-    TableHead(STableSection),
-    TableFoot(STableSection),
-    TableBody(STableBody),
-    Caption(SCaption),
-    Version(SVersion),
-}
-
-impl Node {
-    /// Returns the cached structural stats of this node in `O(1)`.
-    pub(crate) fn stats(&self) -> Stats {
-        match self {
-            Node::Inline(inline) => inline.stats(),
-            Node::Block(block) => block.stats(),
-            Node::Pandoc(doc) => doc.stats(),
-            Node::Attr(attr) => attr.stats(),
-            Node::AttributeList(pairs) => pairs.stats(),
-            Node::Citation(citation) => citation.stats(),
-            Node::ListAttributes(_) => Stats {
-                child_height: 0,
-                expanded_nodes: 1,
-                expanded_bytes: 0,
-            },
-            Node::Cell(cell) => cell.stats(),
-            Node::Row(row) => row.stats(),
-            Node::TableHead(head) => head.stats(),
-            Node::TableFoot(foot) => foot.stats(),
-            Node::TableBody(body) => body.stats(),
-            Node::Caption(caption) => caption.stats(),
-            Node::Version(parts) => parts.stats(),
-        }
-    }
-
-    /// Returns the type name that `pandoc.utils.type` and the error
-    /// messages show.
-    pub(crate) fn type_name(&self) -> &'static str {
-        match self {
-            Node::Inline(_) => "Inline",
-            Node::Block(_) => "Block",
-            Node::Pandoc(_) => "Pandoc",
-            Node::Attr(_) => "Attr",
-            Node::AttributeList(_) => "AttributeList",
-            Node::Citation(_) => "Citation",
-            Node::ListAttributes(_) => "ListAttributes",
-            Node::Cell(_) => "Cell",
-            Node::Row(_) => "Row",
-            Node::TableHead(_) => "TableHead",
-            Node::TableFoot(_) => "TableFoot",
-            Node::TableBody(_) => "TableBody",
-            Node::Caption(_) => "Caption",
-            Node::Version(_) => "Version",
-        }
-    }
-}
+use weavon_ast::Text;
 
 /// Reads the key-value pairs of an `AttributeList` object.
 #[inline(never)]
 pub(crate) fn attribute_list_pairs(lua: &Lua, value: &Value) -> Option<Vec<(Text, Text)>> {
-    with_node(lua, value, |node| match node {
-        Node::AttributeList(pairs) => Some(pairs.get().to_vec()),
-        _ => None,
-    })
-    .flatten()
-}
-
-/// Returns the constructor name of a block, which is its `tag`.
-pub(crate) fn block_tag(block: &Block) -> &'static str {
-    match block {
-        Block::Plain(_) => "Plain",
-        Block::Para(_) => "Para",
-        Block::LineBlock(_) => "LineBlock",
-        Block::CodeBlock(..) => "CodeBlock",
-        Block::RawBlock(..) => "RawBlock",
-        Block::BlockQuote(_) => "BlockQuote",
-        Block::OrderedList(..) => "OrderedList",
-        Block::BulletList(_) => "BulletList",
-        Block::DefinitionList(_) => "DefinitionList",
-        Block::Header(..) => "Header",
-        Block::HorizontalRule => "HorizontalRule",
-        Block::Table(_) => "Table",
-        Block::Figure(..) => "Figure",
-        Block::Div(..) => "Div",
-    }
+    with_node(lua, value, |node| node.pairs().map(<[_]>::to_vec)).flatten()
 }
 
 impl Cx<'_> {
     pub(crate) fn object(&self, type_name: &str, value: &Value) -> Peek<Node> {
         let node = self.object_value(type_name, value)?;
-        crate::bridge::ensure_stack(node.stats().child_height as usize)?;
+        crate::bridge::ensure_stack(node.stats().height as usize)?;
         Ok(node)
     }
 
@@ -154,7 +61,7 @@ impl Cx<'_> {
                 }
                 parts.push(self.integral(&item)?);
             }
-            return Ok(Node::Version(SVersion::new_lua(self.lua, parts)?));
+            return Node::trusted(self.lua, Kind::Version, [Field::Parts(parts)]);
         }
         let address = value.to_pointer() as usize;
         let Some(active) = active_objects(self.lua) else {

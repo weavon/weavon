@@ -235,7 +235,7 @@ fn render_limit(lua: &Lua) -> usize {
     live_limit.min(rem)
 }
 
-fn alloc_node_bytes(lua: &Lua, bytes: usize) -> Peek<(LiveBytes, Option<crate::tree::AstAlloc>)> {
+fn alloc_node_bytes(lua: &Lua, bytes: usize) -> Peek<(LiveBytes, crate::tree::AstAlloc)> {
     let live = live_bytes(lua);
     if bytes > live.limit {
         return Err(size_error());
@@ -267,7 +267,7 @@ fn leaf_node(lua: &Lua, doc: Doc) -> Peek<Rc<DocNode>> {
         own_bytes: bytes,
         expanded_bytes: bytes,
         live,
-        _alloc: alloc,
+        _alloc: Some(alloc),
     }))
 }
 
@@ -288,7 +288,7 @@ fn join_nodes(lua: &Lua, left: Rc<DocNode>, right: Rc<DocNode>) -> Peek<Rc<DocNo
         own_bytes: CONCAT_NODE_BYTES,
         expanded_bytes,
         live,
-        _alloc: alloc,
+        _alloc: Some(alloc),
     }))
 }
 

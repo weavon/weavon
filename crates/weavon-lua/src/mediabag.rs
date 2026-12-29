@@ -35,7 +35,7 @@ fn ensure_media_allocs(lua: &Lua) {
     }
 }
 
-fn account_media_insert(cx: &Cx, path: &Text, new_bytes: usize) -> Peek<Option<AstAlloc>> {
+fn account_media_insert(cx: &Cx, path: &Text, new_bytes: usize) -> Peek<AstAlloc> {
     ensure_media_allocs(cx.lua);
     let old_bytes = cx
         .lua
@@ -51,12 +51,10 @@ fn account_media_insert(cx: &Cx, path: &Text, new_bytes: usize) -> Peek<Option<A
     alloc_lua(cx.lua, new_bytes)
 }
 
-fn record_media_alloc(lua: &Lua, path: Text, alloc: Option<AstAlloc>) {
-    if let Some(alloc) = alloc {
-        ensure_media_allocs(lua);
-        if let Some(mut allocs) = lua.app_data_mut::<MediaAllocs>() {
-            allocs.0.insert(path, alloc);
-        }
+fn record_media_alloc(lua: &Lua, path: Text, alloc: AstAlloc) {
+    ensure_media_allocs(lua);
+    if let Some(mut allocs) = lua.app_data_mut::<MediaAllocs>() {
+        allocs.0.insert(path, alloc);
     }
 }
 

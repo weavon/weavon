@@ -213,13 +213,13 @@ pub(crate) fn apply_pooled(
     let run_result = filter::in_scope(&state.runtime, environment, context, |cx| {
         check_document(cx, doc)?;
         filter::run_init(cx, environment)?;
-        let mut sdoc = crate::tree::SPandoc::from_ast(cx.lua, doc)?;
+        let mut sdoc = crate::tree::pandoc_from_ast(cx.lua, doc)?;
         let chunk = push::registry_function(cx.lua, POOL_CHUNK)?;
         let filters = filter::run_chunk(cx, chunk, cx.lua.globals())?;
         for item in filters {
             apply_fully(cx, &item, &mut sdoc)?;
         }
-        *doc = sdoc.to_ast();
+        *doc = Pandoc::from(&sdoc);
         Ok(())
     });
 

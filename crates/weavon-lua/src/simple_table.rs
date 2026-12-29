@@ -9,7 +9,6 @@ use weavon_ast::{
 };
 
 use crate::construct::Call;
-use crate::object::block_tag;
 use crate::peek::{Cx, Peek, PeekError, mismatch, retrieving};
 use crate::push;
 use crate::show::{show_blocks, show_inlines};
@@ -71,7 +70,7 @@ fn read(cx: &Cx, value: &Value) -> Peek<SimpleTable> {
     let field = |name| get_field(cx.lua, value, &data.0, &push::text(cx.lua, name)?);
     Ok(SimpleTable {
         caption: cx.inlines_fuzzy(&field("caption")?)?,
-        aligns: cx.list(&field("aligns")?, |v| cx.alignment(v))?,
+        aligns: cx.list(&field("aligns")?, |v| Ok((&cx.field(b'g', v)?).into()))?,
         widths: cx.list(&field("widths")?, |v| cx.real_float(v))?,
         headers: read_cells(cx, &field("headers")?, &budget)?,
         rows: read_rows(cx, &field("rows")?, &budget)?,
@@ -291,19 +290,23 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             lua,
             SimpleTable {
                 caption: call.inlines(0, "caption")?,
-                aligns: call.required(1, "align", |v| cx.list(v, |v| cx.alignment(v)))?,
+                aligns: call.required(1, "align", |v| cx.list(v, |v| Ok((&cx.field(b'g', v)?).into())))?,
                 widths: call.required(2, "widths", |v| cx.list(v, |v| cx.real_float(v)))?,
                 headers: call.required(3, "header", |v| read_cells(cx, v, &budget))?,
                 rows: call.required(4, "rows", |v| read_rows(cx, v, &budget))?,
             },
         ),
         "to_simple_table" => {
-            let table = call.required(0, "tbl", |v| match cx.block(v)? {
-                Block::Table(table) => Ok(table),
-                other => Err(PeekError::failure(format!(
-                    "Expected Table, got {}.",
-                    block_tag(&other)
-                ))),
+            let table = call.required(0, "tbl", |v| {
+                let node = cx.sblock(v)?;
+                match Block::from(&node) {
+                    Block::Table(table) => Ok(table),
+                    _ => Err(PeekError::failure(weavon_ast::join_text!(
+                        "Expected Table, got ",
+                        node.kind().name(),
+                        "."
+                    ))),
+                }
             })?;
             userdata(lua, to_simple(&table, budget.get())?)
         },

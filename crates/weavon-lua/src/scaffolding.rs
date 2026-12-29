@@ -15,21 +15,21 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
     // Pandoc gives these functions no name, so their messages end with a space.
     let call = &Call { name: "", ..*call };
     weavon_ast::match_name! { name,
-        "inline" => push::sinline(lua, &call.required(0, name, |v| cx.sinline_fuzzy(v))?),
-        "block" => push::sblock(lua, &call.required(0, name, |v| cx.sblock_fuzzy(v))?),
+        "inline" => push::node(lua, &call.required(0, name, |v| cx.sinline_fuzzy(v))?),
+        "block" => push::node(lua, &call.required(0, name, |v| cx.sblock_fuzzy(v))?),
         "inlines" => {
             let items = call.required(0, name, |v| cx.list(v, |v| cx.sinline(v)))?;
-            push::sinlines(lua, &items)
+            push::nodes(lua, "Inlines", &items)
         },
         "blocks" => {
             let items = call.required(0, name, |v| cx.list(v, |v| cx.sblock(v)))?;
-            push::sblocks(lua, &items)
+            push::nodes(lua, "Blocks", &items)
         },
         "sep" => {
             let sep = call.optional(1, name, |v| layout::read_result(cx, v))?;
             layout::userdata(lua, sep.unwrap_or_else(weavon_layout::blankline))
         },
-        "doc" => push::spandoc(lua, &call.spandoc(0, name)?),
+        "doc" => push::node(lua, &call.spandoc(0, name)?),
         "opts" => {
             let opts = call.optional(1, name, |v| options::writer_argument(cx, v))?;
             let (opts, extensions) = opts.unwrap_or_default();

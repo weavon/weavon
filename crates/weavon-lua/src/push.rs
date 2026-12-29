@@ -5,16 +5,12 @@
 //! `Blocks`. Metadata becomes plain Lua values, as in `pandoc-lua-marshal`.
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
-use weavon_ast::{
-    Alignment, Attr, Block, CitationMode, ColSpec, ColWidth, Inline, ListAttributes,
-    ListNumberDelim, ListNumberStyle, MathType, Meta, Pandoc, QuoteType,
-};
+use weavon_ast::{Alignment, Block, ColSpec, ColWidth, Inline, Meta, Pandoc};
 
-use crate::object::Node;
 use crate::peek::{Peek, PeekError};
 use crate::tree::{
-    SAttr, SBlock, SCaption, SCell, SCitation, SInline, SMeta, SMetaValue, SPandoc, SRow,
-    STableBody, STableSection,
+    Constructor, Definition, Field, Kind, Map, Node, block_from_ast, blocks_from_ast,
+    inlines_from_ast, meta_from_ast, pandoc_from_ast,
 };
 use crate::typed::new_object;
 
@@ -234,123 +230,43 @@ fn pair(lua: &Lua, first: Value, second: Value) -> Peek<Value> {
     seq(lua, vec![first, second]).map(Value::Table)
 }
 
-/// Makes an `Inline` object from a shared CoW inline (`O(1)` `Rc::clone`).
-pub(crate) fn sinline(lua: &Lua, inline: &SInline) -> Peek<Value> {
-    new_object(lua, Node::Inline(inline.clone()))
+/// Makes an object from a shared node (`O(1)` `Rc::clone`).
+pub(crate) fn node(lua: &Lua, node: &Node) -> Peek<Value> {
+    new_object(lua, node.clone())
 }
 
-/// Makes a `Block` object from a shared CoW block (`O(1)` `Rc::clone`).
-pub(crate) fn sblock(lua: &Lua, block: &SBlock) -> Peek<Value> {
-    new_object(lua, Node::Block(block.clone()))
-}
-
-/// Makes an `Inlines` list from shared CoW inlines (`O(len)` shallow `Rc::clone`).
+/// Makes a list with the metatable `name` from shared nodes (`O(len)`).
 #[inline(never)]
-pub(crate) fn sinlines(lua: &Lua, items: &[SInline]) -> Peek<Value> {
+pub(crate) fn nodes(lua: &Lua, name: &str, items: &[Node]) -> Peek<Value> {
     let mut values = Vec::with_capacity(items.len());
     for item in items {
-        values.push(sinline(lua, item)?);
+        values.push(node(lua, item)?);
     }
-    list_of(lua, "Inlines", values)
-}
-
-/// Makes a `Blocks` list from shared CoW blocks (`O(len)` shallow `Rc::clone`).
-#[inline(never)]
-pub(crate) fn sblocks(lua: &Lua, items: &[SBlock]) -> Peek<Value> {
-    let mut values = Vec::with_capacity(items.len());
-    for item in items {
-        values.push(sblock(lua, item)?);
-    }
-    list_of(lua, "Blocks", values)
-}
-
-/// Makes an `Inline` object from `weavon_ast::Inline`.
-pub(crate) fn inline(lua: &Lua, inline: &Inline) -> Peek<Value> {
-    sinline(lua, &SInline::from_ast(lua, inline)?)
+    list_of(lua, name, values)
 }
 
 /// Makes a `Block` object from `weavon_ast::Block`.
 pub(crate) fn block(lua: &Lua, block: &Block) -> Peek<Value> {
-    sblock(lua, &SBlock::from_ast(lua, block)?)
+    new_object(lua, block_from_ast(lua, block)?)
 }
 
 /// Makes an `Inlines` list from `weavon_ast::Inline`.
-#[inline(never)]
 pub(crate) fn inlines(lua: &Lua, items: &[Inline]) -> Peek<Value> {
-    let mut values = Vec::with_capacity(items.len());
-    for item in items {
-        values.push(inline(lua, item)?);
-    }
-    list_of(lua, "Inlines", values)
+    nodes(lua, "Inlines", &inlines_from_ast(lua, items)?)
 }
 
 /// Makes a `Blocks` list from `weavon_ast::Block`.
-#[inline(never)]
 pub(crate) fn blocks(lua: &Lua, items: &[Block]) -> Peek<Value> {
-    let mut values = Vec::with_capacity(items.len());
-    for item in items {
-        values.push(block(lua, item)?);
-    }
-    list_of(lua, "Blocks", values)
-}
-
-/// Makes an `Attr` object.
-pub(crate) fn attr(lua: &Lua, attr: &Attr) -> Peek<Value> {
-    new_object(lua, Node::Attr(SAttr::new_lua(lua, attr.clone())?))
-}
-
-/// Makes a `Citation` object from a shared CoW citation (`O(1)`).
-pub(crate) fn scitation(lua: &Lua, citation: &SCitation) -> Peek<Value> {
-    new_object(lua, Node::Citation(citation.clone()))
-}
-
-/// Makes a `ListAttributes` object.
-pub(crate) fn list_attributes(lua: &Lua, attributes: &ListAttributes) -> Peek<Value> {
-    new_object(lua, Node::ListAttributes(*attributes))
-}
-
-/// Makes a `Caption` object from a shared CoW caption (`O(1)`).
-pub(crate) fn scaption(lua: &Lua, caption: &SCaption) -> Peek<Value> {
-    new_object(lua, Node::Caption(caption.clone()))
-}
-
-/// Makes a `Cell` object from a shared CoW cell (`O(1)`).
-pub(crate) fn scell(lua: &Lua, cell: &SCell) -> Peek<Value> {
-    new_object(lua, Node::Cell(cell.clone()))
-}
-
-/// Makes a `Row` object from a shared CoW row (`O(1)`).
-pub(crate) fn srow(lua: &Lua, row: &SRow) -> Peek<Value> {
-    new_object(lua, Node::Row(row.clone()))
-}
-
-/// Makes a `TableHead` object from a shared CoW table head (`O(1)`).
-pub(crate) fn stable_head(lua: &Lua, head: &STableSection) -> Peek<Value> {
-    new_object(lua, Node::TableHead(head.clone()))
-}
-
-/// Makes a `TableFoot` object from a shared CoW table foot (`O(1)`).
-pub(crate) fn stable_foot(lua: &Lua, foot: &STableSection) -> Peek<Value> {
-    new_object(lua, Node::TableFoot(foot.clone()))
-}
-
-/// Makes a `TableBody` object from a shared CoW table body (`O(1)`).
-pub(crate) fn stable_body(lua: &Lua, body: &STableBody) -> Peek<Value> {
-    new_object(lua, Node::TableBody(body.clone()))
-}
-
-/// Makes a `Pandoc` object from a shared CoW document (`O(1)`).
-pub(crate) fn spandoc(lua: &Lua, doc: &SPandoc) -> Peek<Value> {
-    new_object(lua, Node::Pandoc(doc.clone()))
+    nodes(lua, "Blocks", &blocks_from_ast(lua, items)?)
 }
 
 /// Makes a `Pandoc` object from `weavon_ast::Pandoc`.
 pub(crate) fn pandoc(lua: &Lua, doc: &Pandoc) -> Peek<Value> {
-    spandoc(lua, &SPandoc::from_ast(lua, doc)?)
+    new_object(lua, pandoc_from_ast(lua, doc)?)
 }
 
 /// Makes the pair of an alignment and a width. The default width is `nil`.
-pub(crate) fn col_spec(lua: &Lua, spec: &ColSpec) -> Peek<Value> {
+fn col_spec(lua: &Lua, spec: &ColSpec) -> Peek<Value> {
     let width = match spec.width {
         ColWidth::ColWidth(width) => Value::Number(width),
         ColWidth::ColWidthDefault => Value::Nil,
@@ -358,10 +274,10 @@ pub(crate) fn col_spec(lua: &Lua, spec: &ColSpec) -> Peek<Value> {
     pair(lua, text(lua, alignment_name(spec.align))?, width)
 }
 
-/// Makes the pair of a term and its definitions (shared CoW form).
-pub(crate) fn sdefinition_item(lua: &Lua, item: &(Vec<SInline>, Vec<Vec<SBlock>>)) -> Peek<Value> {
-    let definitions = list(lua, &item.1, |lua, definition| sblocks(lua, definition))?;
-    pair(lua, sinlines(lua, &item.0)?, definitions)
+/// Makes the pair of a term and its definitions.
+fn definition(lua: &Lua, item: &Definition) -> Peek<Value> {
+    let definitions = list(lua, &item.1, |lua, item| nodes(lua, "Blocks", item))?;
+    pair(lua, nodes(lua, "Inlines", &item.0)?, definitions)
 }
 
 /// The registry name of the key positions of each metadata table.
@@ -391,89 +307,59 @@ pub(crate) fn set_ordered<K: AsRef<str>, V>(
     Ok(())
 }
 
-/// Makes the Lua value of a shared metadata value.
-pub(crate) fn smeta_value(lua: &Lua, value: &SMetaValue) -> Peek<Value> {
-    match value {
-        SMetaValue::MetaBlocks(items) => sblocks(lua, items),
-        SMetaValue::MetaBool(flag) => Ok(Value::Boolean(*flag)),
-        SMetaValue::MetaInlines(items) => sinlines(lua, items),
-        SMetaValue::MetaList(items) => list(lua, items, smeta_value),
-        SMetaValue::MetaMap(map) => {
-            let table = lua.create_table_with_capacity(0, map.len())?;
-            set_ordered(lua, &table, map.iter(), |item| smeta_value(lua, item))?;
-            Ok(Value::Table(table))
-        }
-        SMetaValue::MetaString(string) => text(lua, string),
-    }
+fn map(lua: &Lua, map: &Map) -> Peek<Table> {
+    let table = lua.create_table_with_capacity(0, map.len())?;
+    set_ordered(lua, &table, map.iter(), |item| field(lua, item))?;
+    Ok(table)
 }
 
-/// Makes the table of shared document metadata, with the metatable `Meta`.
-pub(crate) fn smeta(lua: &Lua, meta: &SMeta) -> Peek<Value> {
-    let table = lua.create_table_with_capacity(0, meta.0.len())?;
-    set_ordered(lua, &table, meta.0.iter(), |item| smeta_value(lua, item))?;
-    table.set_metatable(Some(metatable(lua, "Meta")?))?;
-    Ok(Value::Table(table))
+/// Makes the Lua value of a field or of a metadata value.
+pub(crate) fn field(lua: &Lua, value: &Field) -> Peek<Value> {
+    match value {
+        Field::Nil | Field::Parts(_) => Ok(Value::Nil),
+        Field::Bool(flag) => Ok(Value::Boolean(*flag)),
+        Field::Int(number) => Ok(Value::Integer(*number)),
+        Field::Constructor(constructor) => text(lua, constructor.name()),
+        Field::Text(string) => text(lua, string),
+        Field::Format(format) => text(lua, &format.0),
+        Field::Attr(Some(attr)) => node(lua, attr),
+        Field::Attr(None) => {
+            let fields = [
+                Field::Text(weavon_ast::Text::default()),
+                Field::Texts(Vec::new()),
+                Field::Pairs(Vec::new()),
+            ];
+            new_object(lua, Node::trusted(lua, Kind::Attr, fields)?)
+        }
+        Field::Node(item) => node(lua, item),
+        Field::Nodes(items) => nodes(lua, "List", items),
+        Field::Inlines(items) => nodes(lua, "Inlines", items),
+        Field::Blocks(items) => nodes(lua, "Blocks", items),
+        Field::Lines(lines) => list(lua, lines, |lua, line| nodes(lua, "Inlines", line)),
+        Field::Items(items) => list(lua, items, |lua, item| nodes(lua, "Blocks", item)),
+        Field::Definitions(items) => list(lua, items, definition),
+        Field::Texts(texts) => list(lua, texts, |lua, item| text(lua, item)),
+        Field::Pairs(_) => {
+            let list = Node::trusted(lua, Kind::AttributeList, [value.clone()])?;
+            new_object(lua, list)
+        }
+        Field::ColSpecs(specs) => list(lua, specs, col_spec),
+        Field::List(values) => list(lua, values, field),
+        Field::Map(values) => map(lua, values).map(Value::Table),
+        Field::Meta(values) => {
+            let table = map(lua, values)?;
+            table.set_metatable(Some(metatable(lua, "Meta")?))?;
+            Ok(Value::Table(table))
+        }
+    }
 }
 
 /// Makes the table of `weavon_ast::Meta`, with the metatable `Meta`.
 pub(crate) fn meta(lua: &Lua, meta: &Meta) -> Peek<Value> {
-    smeta(lua, &SMeta::from_ast(lua, meta)?)
+    field(lua, &Field::Meta(meta_from_ast(lua, &meta.0)?))
 }
 
 /// Returns the constructor name of an alignment.
 pub(crate) fn alignment_name(alignment: Alignment) -> &'static str {
-    match alignment {
-        Alignment::AlignLeft => "AlignLeft",
-        Alignment::AlignRight => "AlignRight",
-        Alignment::AlignCenter => "AlignCenter",
-        Alignment::AlignDefault => "AlignDefault",
-    }
-}
-
-/// Returns the constructor name of a citation mode.
-pub(crate) fn citation_mode_name(mode: CitationMode) -> &'static str {
-    match mode {
-        CitationMode::AuthorInText => "AuthorInText",
-        CitationMode::SuppressAuthor => "SuppressAuthor",
-        CitationMode::NormalCitation => "NormalCitation",
-    }
-}
-
-/// Returns the constructor name of a math type.
-pub(crate) fn math_type_name(math_type: MathType) -> &'static str {
-    match math_type {
-        MathType::DisplayMath => "DisplayMath",
-        MathType::InlineMath => "InlineMath",
-    }
-}
-
-/// Returns the constructor name of a quote type.
-pub(crate) fn quote_type_name(quote_type: QuoteType) -> &'static str {
-    match quote_type {
-        QuoteType::SingleQuote => "SingleQuote",
-        QuoteType::DoubleQuote => "DoubleQuote",
-    }
-}
-
-/// Returns the constructor name of a number style.
-pub(crate) fn number_style_name(style: ListNumberStyle) -> &'static str {
-    match style {
-        ListNumberStyle::DefaultStyle => "DefaultStyle",
-        ListNumberStyle::Example => "Example",
-        ListNumberStyle::Decimal => "Decimal",
-        ListNumberStyle::LowerRoman => "LowerRoman",
-        ListNumberStyle::UpperRoman => "UpperRoman",
-        ListNumberStyle::LowerAlpha => "LowerAlpha",
-        ListNumberStyle::UpperAlpha => "UpperAlpha",
-    }
-}
-
-/// Returns the constructor name of a number delimiter.
-pub(crate) fn number_delim_name(delim: ListNumberDelim) -> &'static str {
-    match delim {
-        ListNumberDelim::DefaultDelim => "DefaultDelim",
-        ListNumberDelim::Period => "Period",
-        ListNumberDelim::OneParen => "OneParen",
-        ListNumberDelim::TwoParens => "TwoParens",
-    }
+    Constructor::Align(alignment).name()
 }

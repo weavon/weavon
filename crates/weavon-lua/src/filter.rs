@@ -199,11 +199,11 @@ pub fn apply_filter(
         with_state(environment, globals, context, |cx| {
             check_document(cx, doc)?;
             run_init(cx, environment)?;
-            let mut sdoc = crate::tree::SPandoc::from_ast(cx.lua, doc)?;
+            let mut sdoc = crate::tree::pandoc_from_ast(cx.lua, doc)?;
             for filter in load_filters(cx, filter, environment.mode)? {
                 apply_fully(cx, &filter, &mut sdoc)?;
             }
-            *doc = sdoc.to_ast();
+            *doc = Pandoc::from(&sdoc);
             Ok(())
         })
     };
@@ -504,18 +504,10 @@ fn run_scoped_op(
             let stats = sdoc.stats();
             crate::runtime::charge_host_work(
                 lua,
-                10_000u64
-                    .saturating_add((stats.expanded_nodes as u64).saturating_mul(128))
-                    .saturating_add((stats.expanded_bytes as u64).saturating_mul(4)),
+                10_000u64.saturating_add(stats.weigh(128, 4) as u64),
             )?;
-            crate::tree::check_can_alloc_lua(
-                lua,
-                stats
-                    .expanded_nodes
-                    .saturating_mul(64)
-                    .saturating_add(stats.expanded_bytes.saturating_mul(2)),
-            )?;
-            let mut doc = sdoc.to_ast();
+            crate::tree::check_can_alloc_lua(lua, stats.weigh(64, 2))?;
+            let mut doc = Pandoc::from(&sdoc);
             let process = environment
                 .citeproc
                 .ok_or_else(|| PeekError::throw("pandoc.utils.citeproc is not available".into()))?;

@@ -1,27 +1,67 @@
 use mlua::{Table, Value};
-use weavon_ast::{
-    Alignment, Attr, CitationMode, ColSpec, ColWidth, Format, ListAttributes, ListNumberDelim,
-    ListNumberStyle, MathType, Meta, MetaValue, Pandoc, QuoteType, Text,
-};
+use weavon_ast::{ColSpec, ColWidth, Format, Meta, MetaValue, Pandoc, Text};
 use weavon_core::shared::IntoText;
 
 use super::{
-    Cx, Peek, PeekError, all_choices, depth_message, haskell_type_name, is_none_or_nil,
-    metatable_name, mismatch, optional, or_else, retrieving,
+    Cx, Peek, PeekError, all_choices, could_not_read, depth_message, haskell_type_name,
+    is_none_or_nil, metatable_name, mismatch, optional, or_else, retrieving,
 };
-use crate::object::Node;
-use crate::tree::{
-    SCaption, SCaptionData, SCell, SCellData, SCitation, SMeta, SMetaValue, SPandoc, SRow,
-    SRowData, STableBody, STableBodyData, STableSection,
-};
+use crate::tree::{Constructor, Field, Kind, Map, Node, value_stats};
 
 impl Cx<'_> {
+    /// Reads a value as the field type with this letter in the table of
+    /// `tree/kind.rs`.
+    pub(crate) fn field(&self, letter: u8, value: &Value) -> Peek<Field> {
+        Ok(match letter {
+            b'a' => self.attr(value)?.into_attr_field(),
+            b'b' => Field::Nodes(self.stable_bodies(value)?),
+            b'c' => Field::Nodes(self.list(value, |item| self.object("Citation", item))?),
+            b'e' => Field::Meta(self.smeta(value)?),
+            b'f' => Field::Node(self.object("TableFoot", value)?),
+            b'h' => Field::Node(self.object("TableHead", value)?),
+            b'k' => Field::Node(self.scaption_fuzzy(value)?),
+            b'l' => Field::Node(self.list_attributes(value)?),
+            b'n' => Field::Int(self.integral(value)?),
+            b'p' => Field::Pairs(self.attribute_list(value)?),
+            b'r' => Field::Format(Format(self.text(value)?)),
+            b's' => Field::ColSpecs(self.list(value, |item| self.col_spec(item))?),
+            b't' => Field::Text(self.text(value)?),
+            b'x' => Field::Texts(self.list(value, |item| self.text(item))?),
+            b'B' => Field::Blocks(self.sblocks_fuzzy(value)?),
+            b'C' => Field::Nodes(self.list(value, |item| self.scell_fuzzy(item))?),
+            b'D' => Field::Definitions(self.definitions(value)?),
+            b'I' | b'S' => Field::Inlines(self.sinlines_fuzzy(value)?),
+            b'L' => Field::Lines(self.list(value, |line| self.sinlines_fuzzy(line))?),
+            b'M' => Field::Items(self.sitems_fuzzy(value)?),
+            b'R' => Field::Nodes(self.list(value, |item| self.srow_fuzzy(item))?),
+            letter => Field::Constructor(self.constructor(letter, value)?),
+        })
+    }
+
+    /// Reads a constructor name of a type with no fields.
+    pub(crate) fn constructor(&self, letter: u8, value: &Value) -> Peek<Constructor> {
+        let text = self.text(value)?;
+        Constructor::read(letter, text.trim()).ok_or_else(|| could_not_read(&text))
+    }
+
+    /// Reads a table that has the fields of a type. `order` gives the order in
+    /// which Pandoc reads them.
+    fn table_node(&self, kind: Kind, value: &Value, order: &[usize]) -> Peek<Node> {
+        let mut fields = vec![Field::Nil; order.len()];
+        for &index in order {
+            if let Some(spec) = kind.fields().nth(index)
+                && let Some(field) = fields.get_mut(index)
+            {
+                *field = self.table_field(value, spec.name, |v| self.field(spec.letter, v))?;
+            }
+        }
+        Node::from_fields(self, kind, fields)
+    }
+
     pub(crate) fn attribute_list(&self, value: &Value) -> Peek<Vec<(Text, Text)>> {
         match value {
-            Value::UserData(_) => match self.object("AttributeList", value)? {
-                Node::AttributeList(pairs) => Ok(pairs.get().to_vec()),
-                _ => Err(mismatch(self.lua, "AttributeList", value)),
-            },
+            Value::UserData(_) => (self.object("AttributeList", value))
+                .map(|node| node.pairs().unwrap_or_default().to_vec()),
             Value::Table(table) if table.raw_len() == 0 => {
                 self.key_value_pairs(value, |k| self.text(k), |v| self.text(v))
             }
@@ -32,48 +72,52 @@ impl Cx<'_> {
         }
     }
 
-    fn attr_table(&self, value: &Value, table: &Table) -> Peek<Attr> {
+    fn attr_node(&self, id: Text, classes: Vec<Text>, attributes: Vec<(Text, Text)>) -> Peek<Node> {
+        let fields = [
+            Field::Text(id),
+            Field::Texts(classes),
+            Field::Pairs(attributes),
+        ];
+        Node::new(self, Kind::Attr, fields)
+    }
+
+    fn attr_table(&self, value: &Value, table: &Table) -> Peek<Node> {
         if table.raw_len() > 0 {
             let id = self.index(table, 1, |item| self.text(item))?;
             let classes =
                 optional(self.index(table, 2, |item| self.list(item, |class| self.text(class))))?;
             let attributes = optional(self.index(table, 3, |item| self.attribute_list(item)))?;
-            return Ok(Attr::new(
+            return self.attr_node(
                 id,
                 classes.unwrap_or_default(),
                 attributes.unwrap_or_default(),
-            ));
+            );
         }
         let pairs = retrieving(
             "HTML-like attributes",
             self.key_value_pairs(value, |k| self.text(k), |v| self.text(v)),
         )?;
-        let mut attr = Attr::default();
-        if let Some((_, id)) = pairs.iter().find(|(key, _)| key == "id") {
-            attr.id = id.clone();
-        }
-        if let Some((_, class)) = pairs.iter().find(|(key, _)| key == "class") {
+        let find = |name: &str| pairs.iter().find(|(key, _)| key == name);
+        let id = find("id").map(|(_, id)| id.clone()).unwrap_or_default();
+        let mut classes = Vec::new();
+        if let Some((_, class)) = find("class") {
             for class in class.split_whitespace() {
                 self.charge(1, class.len())?;
-                attr.classes.push(class.into_text());
+                classes.push(class.into_text());
             }
         }
-        attr.attributes = pairs
-            .into_iter()
+        let attributes = (pairs.into_iter())
             .filter(|(key, _)| key != "id" && key != "class")
             .collect();
-        Ok(attr)
+        self.attr_node(id, classes, attributes)
     }
 
     /// Reads an attribute set: an `Attr` object, a string (the identifier)
     /// or a table.
-    pub(crate) fn attr(&self, value: &Value) -> Peek<Attr> {
+    pub(crate) fn attr(&self, value: &Value) -> Peek<Node> {
         let read = || match value {
-            Value::String(text) => Ok(Attr::new(self.lua_text(text)?, Vec::new(), Vec::new())),
-            Value::UserData(_) => match self.object("Attr", value)? {
-                Node::Attr(attr) => Ok(attr.into_attr()),
-                _ => Err(mismatch(self.lua, "Attr", value)),
-            },
+            Value::String(text) => self.attr_node(self.lua_text(text)?, Vec::new(), Vec::new()),
+            Value::UserData(_) => self.object("Attr", value),
             Value::Table(table) => self.attr_table(value, table),
             other => Err(PeekError::failure(weavon_ast::join_text!(
                 "Cannot get Attr from ",
@@ -84,29 +128,21 @@ impl Cx<'_> {
     }
 
     /// Reads the argument of the constructor `pandoc.Attr`.
-    pub(crate) fn attr_arguments(&self, id: &Value, classes: &Value, pairs: &Value) -> Peek<Attr> {
+    pub(crate) fn attr_arguments(&self, id: &Value, classes: &Value, pairs: &Value) -> Peek<Node> {
         match id {
-            Value::String(text) => Ok(Attr::new(
+            Value::String(text) => self.attr_node(
                 self.lua_text(text)?,
                 optional(self.list(classes, |class| self.text(class)))?.unwrap_or_default(),
                 optional(self.attribute_list(pairs))?.unwrap_or_default(),
-            )),
+            ),
             Value::Table(table) => self.attr_table(id, table).map_err(PeekError::thrown),
-            Value::UserData(_) => {
-                let attr = match self.object("Attr", id) {
-                    Ok(Node::Attr(attr)) => Ok(attr.into_attr()),
-                    Ok(_) => Err(mismatch(self.lua, "Attr", id)),
-                    Err(error) => Err(error),
-                };
-                or_else(attr, || match self.object("AttributeList", id)? {
-                    Node::AttributeList(pairs) => {
-                        Ok(Attr::new("", Vec::new(), pairs.get().to_vec()))
-                    }
-                    _ => Err(mismatch(self.lua, "AttributeList", id)),
-                })
-                .map_err(PeekError::thrown)
+            Value::UserData(_) => or_else(self.object("Attr", id), || {
+                self.attr_node(Text::default(), Vec::new(), self.attribute_list(id)?)
+            })
+            .map_err(PeekError::thrown),
+            other if is_none_or_nil(other) => {
+                self.attr_node(Text::default(), Vec::new(), Vec::new())
             }
-            other if is_none_or_nil(other) => Ok(Attr::default()),
             other => Err(PeekError::throw(weavon_ast::join_text!(
                 "Cannot create Attr from ",
                 haskell_type_name(other)
@@ -114,118 +150,30 @@ impl Cx<'_> {
         }
     }
 
-    pub(crate) fn citation_mode(&self, value: &Value) -> Peek<CitationMode> {
-        self.read(value, |name| {
-            weavon_ast::match_name! { name,
-                "AuthorInText" => Some(CitationMode::AuthorInText),
-                "SuppressAuthor" => Some(CitationMode::SuppressAuthor),
-                "NormalCitation" => Some(CitationMode::NormalCitation),
-                _ => None,
-            }
-        })
-    }
-
-    pub(crate) fn math_type(&self, value: &Value) -> Peek<MathType> {
-        self.read(value, |name| match name {
-            "DisplayMath" => Some(MathType::DisplayMath),
-            "InlineMath" => Some(MathType::InlineMath),
-            _ => None,
-        })
-    }
-
-    pub(crate) fn quote_type(&self, value: &Value) -> Peek<QuoteType> {
-        self.read(value, |name| match name {
-            "SingleQuote" => Some(QuoteType::SingleQuote),
-            "DoubleQuote" => Some(QuoteType::DoubleQuote),
-            _ => None,
-        })
-    }
-
-    pub(crate) fn alignment(&self, value: &Value) -> Peek<Alignment> {
-        self.read(value, |name| {
-            weavon_ast::match_name! { name,
-                "AlignLeft" => Some(Alignment::AlignLeft),
-                "AlignRight" => Some(Alignment::AlignRight),
-                "AlignCenter" => Some(Alignment::AlignCenter),
-                "AlignDefault" => Some(Alignment::AlignDefault),
-                _ => None,
-            }
-        })
-    }
-
-    pub(crate) fn number_style(&self, value: &Value) -> Peek<ListNumberStyle> {
-        self.read(value, |name| {
-            weavon_ast::match_name! { name,
-                "DefaultStyle" => Some(ListNumberStyle::DefaultStyle),
-                "Example" => Some(ListNumberStyle::Example),
-                "Decimal" => Some(ListNumberStyle::Decimal),
-                "LowerRoman" => Some(ListNumberStyle::LowerRoman),
-                "UpperRoman" => Some(ListNumberStyle::UpperRoman),
-                "LowerAlpha" => Some(ListNumberStyle::LowerAlpha),
-                "UpperAlpha" => Some(ListNumberStyle::UpperAlpha),
-                _ => None,
-            }
-        })
-    }
-
-    pub(crate) fn number_delim(&self, value: &Value) -> Peek<ListNumberDelim> {
-        self.read(value, |name| {
-            weavon_ast::match_name! { name,
-                "DefaultDelim" => Some(ListNumberDelim::DefaultDelim),
-                "Period" => Some(ListNumberDelim::Period),
-                "OneParen" => Some(ListNumberDelim::OneParen),
-                "TwoParens" => Some(ListNumberDelim::TwoParens),
-                _ => None,
-            }
-        })
-    }
-
-    pub(crate) fn format(&self, value: &Value) -> Peek<Format> {
-        self.text(value).map(Format)
-    }
-
-    /// Reads a shared `Citation` object.
-    pub(crate) fn scitation(&self, value: &Value) -> Peek<SCitation> {
-        match self.object("Citation", value)? {
-            Node::Citation(citation) => Ok(citation),
-            _ => Err(mismatch(self.lua, "Citation", value)),
-        }
-    }
-
     /// Reads list attributes: an object or a table of three items.
-    pub(crate) fn list_attributes(&self, value: &Value) -> Peek<ListAttributes> {
-        let object = match self.object("ListAttributes", value) {
-            Ok(Node::ListAttributes(attributes)) => Ok(attributes),
-            Ok(_) => Err(mismatch(self.lua, "ListAttributes", value)),
-            Err(error) => Err(error),
-        };
-        let result = or_else(object, || {
+    fn list_attributes(&self, value: &Value) -> Peek<Node> {
+        let result = or_else(self.object("ListAttributes", value), || {
             let table = self.raw_table(value)?;
-            Ok(ListAttributes {
-                start: self.integral(&crate::push::raw_get_index(table, 1)?)?,
-                style: self.number_style(&crate::push::raw_get_index(table, 2)?)?,
-                delim: self.number_delim(&crate::push::raw_get_index(table, 3)?)?,
-            })
+            let mut fields = Vec::with_capacity(3);
+            for (index, spec) in Kind::ListAttributes.fields().enumerate() {
+                let item = crate::push::raw_get_index(table, index + 1)?;
+                fields.push(self.field(spec.letter, &item)?);
+            }
+            Node::from_fields(self, Kind::ListAttributes, fields)
         });
         retrieving("ListAttributes", all_choices(result))
     }
 
     /// Reads a shared caption: an object, a table with the field `long`, or blocks.
-    pub(crate) fn scaption_fuzzy(&self, value: &Value) -> Peek<SCaption> {
-        let object = match self.object("Caption", value) {
-            Ok(Node::Caption(caption)) => Ok(caption),
-            Ok(_) => Err(mismatch(self.lua, "Caption", value)),
-            Err(error) => Err(error),
-        };
-        let result = or_else(object, || {
-            let short = optional(self.field(value, "short", |item| self.sinlines_fuzzy(item)))?;
-            let long = self.field(value, "long", |item| self.sblocks_fuzzy(item))?;
-            SCaption::new(self, SCaptionData { short, long })
+    fn scaption_fuzzy(&self, value: &Value) -> Peek<Node> {
+        let caption = |long, short| Node::new(self, Kind::Caption, [Field::Blocks(long), short]);
+        let result = or_else(self.object("Caption", value), || {
+            let short =
+                optional(self.table_field(value, "short", |item| self.sinlines_fuzzy(item)))?;
+            let long = self.table_field(value, "long", |item| self.sblocks_fuzzy(item))?;
+            caption(long, short.map_or(Field::Nil, Field::Inlines))
         });
-        let result = or_else(result, || {
-            let long = self.sblocks_fuzzy(value)?;
-            SCaption::new(self, SCaptionData { short: None, long })
-        });
+        let result = or_else(result, || caption(self.sblocks_fuzzy(value)?, Field::Nil));
         let result = or_else(result, || {
             Err(mismatch(
                 self.lua,
@@ -237,158 +185,112 @@ impl Cx<'_> {
     }
 
     /// Reads a shared table cell: an object or a table with the cell fields.
-    pub(crate) fn scell_fuzzy(&self, value: &Value) -> Peek<SCell> {
+    fn scell_fuzzy(&self, value: &Value) -> Peek<Node> {
         match value {
-            Value::UserData(_) => match self.object("Cell", value)? {
-                Node::Cell(cell) => Ok(cell),
-                _ => Err(mismatch(self.lua, "Cell", value)),
-            },
+            Value::UserData(_) => self.object("Cell", value),
             Value::Table(_) => {
                 self.charge(1, 0)?;
-                let data = SCellData {
-                    attr: self.field(value, "attr", |item| self.attr(item))?,
-                    align: self.field(value, "alignment", |item| self.alignment(item))?,
-                    row_span: self.field(value, "row_span", |item| self.integral(item))?,
-                    col_span: self.field(value, "col_span", |item| self.integral(item))?,
-                    content: self.field(value, "contents", |item| self.sblocks_fuzzy(item))?,
-                };
-                SCell::new(self, data)
+                self.table_node(Kind::Cell, value, &[4, 1, 2, 3, 0])
             }
             _ => Err(mismatch(self.lua, "Cell or table", value)),
         }
     }
 
     /// Reads a shared table row: an object or a pair of attributes and cells.
-    pub(crate) fn srow_fuzzy(&self, value: &Value) -> Peek<SRow> {
+    fn srow_fuzzy(&self, value: &Value) -> Peek<Node> {
         match value {
-            Value::UserData(_) => match self.object("Row", value)? {
-                Node::Row(row) => Ok(row),
-                _ => Err(mismatch(self.lua, "Row", value)),
-            },
+            Value::UserData(_) => self.object("Row", value),
             Value::Table(_) => {
                 self.charge(1, 0)?;
                 let (attr, cells) = self.pair(
                     value,
-                    |item| self.attr(item),
-                    |item| self.list(item, |cell| self.scell_fuzzy(cell)),
+                    |item| self.field(b'a', item),
+                    |item| self.field(b'C', item),
                 )?;
-                SRow::new(self, SRowData { attr, cells })
+                Node::new(self, Kind::Row, [cells, attr])
             }
             _ => Err(mismatch(self.lua, "Row or table", value)),
         }
     }
 
-    pub(crate) fn srows(&self, value: &Value) -> Peek<Vec<SRow>> {
-        self.list(value, |item| self.srow_fuzzy(item))
-    }
-
-    /// Reads a shared `TableHead` object.
-    pub(crate) fn stable_head(&self, value: &Value) -> Peek<STableSection> {
-        match self.object("TableHead", value)? {
-            Node::TableHead(head) => Ok(head),
-            _ => Err(mismatch(self.lua, "TableHead", value)),
-        }
-    }
-
-    /// Reads a shared `TableFoot` object.
-    pub(crate) fn stable_foot(&self, value: &Value) -> Peek<STableSection> {
-        match self.object("TableFoot", value)? {
-            Node::TableFoot(foot) => Ok(foot),
-            _ => Err(mismatch(self.lua, "TableFoot", value)),
-        }
-    }
-
     /// Reads a shared table body: an object or a table with the body fields.
-    pub(crate) fn stable_body_fuzzy(&self, value: &Value) -> Peek<STableBody> {
-        let read = || match value {
-            Value::UserData(_) => match self.object("TableBody", value)? {
-                Node::TableBody(body) => Ok(body),
-                _ => Err(mismatch(self.lua, "TableBody", value)),
-            },
-            Value::Table(_) => {
-                let attr = self.field(value, "attr", |item| self.attr(item))?;
-                let body = self.field(value, "body", |item| self.srows(item))?;
-                let head = self.field(value, "head", |item| self.srows(item))?;
-                let row_head_columns =
-                    self.field(value, "row_head_columns", |item| self.integral(item))?;
-                STableBody::new(
-                    self,
-                    STableBodyData {
-                        attr,
-                        row_head_columns,
-                        head,
-                        body,
-                    },
-                )
-            }
+    pub(crate) fn stable_body_fuzzy(&self, value: &Value) -> Peek<Node> {
+        let result = match value {
+            Value::UserData(_) => self.object("TableBody", value),
+            Value::Table(_) => self.table_node(Kind::TableBody, value, &[3, 0, 1, 2]),
             _ => Err(mismatch(self.lua, "Cell or table", value)),
         };
-        retrieving("TableBody", read())
+        retrieving("TableBody", result)
     }
 
     /// Reads the `bodies` argument of `pandoc.Table`: one table body, or
     /// else a list of table bodies. <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> gives "all choices failed"
     /// when neither form converts.
-    pub(crate) fn stable_bodies(&self, value: &Value) -> Peek<Vec<STableBody>> {
+    fn stable_bodies(&self, value: &Value) -> Peek<Vec<Node>> {
         let one = self.stable_body_fuzzy(value).map(|body| vec![body]);
         all_choices(or_else(one, || {
             self.list(value, |body| self.stable_body_fuzzy(body))
         }))
     }
 
+    /// Reads the items of a definition list, or one item.
+    fn definitions(&self, value: &Value) -> Peek<Vec<super::Definition>> {
+        all_choices(or_else(
+            self.list(value, |item| self.sdefinition_item(item)),
+            || self.sdefinition_item(value).map(|item| vec![item]),
+        ))
+    }
+
     /// Reads a column specification: a pair of an alignment and a width.
     pub(crate) fn col_spec(&self, value: &Value) -> Peek<ColSpec> {
         let (align, width) = self.pair(
             value,
-            |item| self.alignment(item),
+            |item| self.constructor(b'g', item),
             |item| {
                 let width = retrieving("ColWidth", optional(self.real_float(item)))?;
                 Ok(width.map_or(ColWidth::ColWidthDefault, ColWidth::ColWidth))
             },
         )?;
-        Ok(ColSpec { align, width })
+        Ok(ColSpec {
+            align: (&Field::Constructor(align)).into(),
+            width,
+        })
     }
 
-    pub(crate) fn smeta_value(&self, value: &Value, depth: usize) -> Peek<SMetaValue> {
+    pub(crate) fn smeta_value(&self, value: &Value, depth: usize) -> Peek<Field> {
         let mut seen = Vec::new();
         self.smeta_value_seen(value, depth, &mut seen)
     }
 
     pub(crate) fn meta_value(&self, value: &Value, depth: usize) -> Peek<MetaValue> {
-        let smeta = self.smeta_value(value, depth)?;
-        let (_, expanded_nodes, expanded_bytes, _) = smeta.stats();
-        crate::tree::check_materialize_ast(self.lua, expanded_nodes, expanded_bytes)?;
-        Ok(smeta.to_ast())
+        let value = self.smeta_value(value, depth)?;
+        crate::tree::check_materialize_ast(self.lua, value_stats(&value))?;
+        Ok(MetaValue::from(&value))
     }
 
-    fn smeta_value_seen(
-        &self,
-        value: &Value,
-        depth: usize,
-        seen: &mut Vec<usize>,
-    ) -> Peek<SMetaValue> {
+    fn smeta_value_seen(&self, value: &Value, depth: usize, seen: &mut Vec<usize>) -> Peek<Field> {
         if depth > self.max_depth {
             return Err(PeekError::throw(depth_message(self.max_depth)));
         }
         self.charge(1, 0)?;
         let mut read = || match value {
-            Value::Boolean(flag) => Ok(SMetaValue::MetaBool(*flag)),
-            Value::String(text) => self.lua_text(text).map(SMetaValue::MetaString),
+            Value::Boolean(flag) => Ok(Field::Bool(*flag)),
+            Value::String(text) => self.lua_text(text).map(Field::Text),
             Value::Integer(number) => {
                 let text = number.to_string();
                 self.charge(1, text.len())?;
-                Ok(SMetaValue::MetaString(text.into_text()))
+                Ok(Field::Text(text.into_text()))
             }
             Value::Number(number) => {
                 let text = weavon_ast::json::show_double(*number);
                 self.charge(1, text.len())?;
-                Ok(SMetaValue::MetaString(text.into_text()))
+                Ok(Field::Text(text.into_text()))
             }
-            Value::UserData(_) => or_else(
-                self.sinline(value)
-                    .map(|x| SMetaValue::MetaInlines(vec![x])),
-                || self.sblock(value).map(|x| SMetaValue::MetaBlocks(vec![x])),
-            ),
+            Value::UserData(_) => {
+                or_else(self.sinline(value).map(|x| Field::Inlines(vec![x])), || {
+                    self.sblock(value).map(|x| Field::Blocks(vec![x]))
+                })
+            }
             Value::Table(table) => {
                 let ptr = table.to_pointer() as usize;
                 let mt = metatable_name(table);
@@ -404,25 +306,25 @@ impl Cx<'_> {
                 }
                 seen.push(ptr);
                 let result = match mt.as_deref() {
-                    Some("Inlines") => self.sinlines_fuzzy(value).map(SMetaValue::MetaInlines),
-                    Some("Blocks") => self.sblocks_fuzzy(value).map(SMetaValue::MetaBlocks),
+                    Some("Inlines") => self.sinlines_fuzzy(value).map(Field::Inlines),
+                    Some("Blocks") => self.sblocks_fuzzy(value).map(Field::Blocks),
                     Some("List") => self
                         .list(value, |item| self.smeta_value_seen(item, depth + 1, seen))
-                        .map(SMetaValue::MetaList),
+                        .map(Field::List),
                     _ if table.raw_len() == 0 => self
                         .map(value, |item| self.smeta_value_seen(item, depth + 1, seen))
-                        .map(SMetaValue::MetaMap),
+                        .map(|map| Field::Map(Box::new(map))),
                     _ => {
                         let inlines = self
                             .list(value, |item| self.sinline(item))
-                            .map(SMetaValue::MetaInlines);
+                            .map(Field::Inlines);
                         let result = or_else(inlines, || {
                             self.list(value, |item| self.sblock(item))
-                                .map(SMetaValue::MetaBlocks)
+                                .map(Field::Blocks)
                         });
                         or_else(result, || {
                             self.list(value, |item| self.smeta_value_seen(item, depth + 1, seen))
-                                .map(SMetaValue::MetaList)
+                                .map(Field::List)
                         })
                     }
                 };
@@ -435,7 +337,7 @@ impl Cx<'_> {
     }
 
     /// Reads shared metadata of a document: a table with string keys.
-    pub(crate) fn smeta(&self, value: &Value) -> Peek<SMeta> {
+    pub(crate) fn smeta(&self, value: &Value) -> Peek<Box<Map>> {
         let _scope = self.begin_conversion();
         let mut seen = Vec::new();
         if let Value::Table(table) = value {
@@ -445,29 +347,24 @@ impl Cx<'_> {
             "Meta",
             self.map(value, |item| self.smeta_value_seen(item, 1, &mut seen)),
         )
-        .map(SMeta)
+        .map(Box::new)
     }
 
     /// Reads the metadata of a document as `weavon_ast::Meta`.
     pub(crate) fn meta(&self, value: &Value) -> Peek<Meta> {
-        let smeta = self.smeta(value)?;
-        let (_, expanded_nodes, expanded_bytes, _) = smeta.stats();
-        crate::tree::check_materialize_ast(self.lua, expanded_nodes, expanded_bytes)?;
-        Ok(smeta.to_ast())
+        let meta = Field::Meta(self.smeta(value)?);
+        crate::tree::check_materialize_ast(self.lua, value_stats(&meta))?;
+        Ok(Meta::from(&meta))
     }
 
     /// Reads a shared `Pandoc` object (`O(1)` when unmodified).
-    pub(crate) fn spandoc(&self, value: &Value) -> Peek<SPandoc> {
+    pub(crate) fn spandoc(&self, value: &Value) -> Peek<Node> {
         let _scope = self.begin_conversion();
-        let read = || match self.object("Pandoc", value)? {
-            Node::Pandoc(doc) => Ok(doc),
-            _ => Err(mismatch(self.lua, "Pandoc", value)),
-        };
-        retrieving("Pandoc", read())
+        retrieving("Pandoc", self.object("Pandoc", value))
     }
 
     /// Reads a `Pandoc` object as `weavon_ast::Pandoc`.
     pub(crate) fn pandoc(&self, value: &Value) -> Peek<Pandoc> {
-        self.spandoc(value).map(|doc| doc.to_ast())
+        self.spandoc(value).map(|doc| Pandoc::from(&doc))
     }
 }

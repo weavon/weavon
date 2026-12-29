@@ -48,7 +48,7 @@ pub(crate) struct LuaTemplate {
     template: Template,
     live: LiveBytes,
     bytes: usize,
-    _alloc: Option<crate::tree::AstAlloc>,
+    _alloc: crate::tree::AstAlloc,
 }
 
 impl Drop for LuaTemplate {

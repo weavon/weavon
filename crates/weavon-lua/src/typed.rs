@@ -12,9 +12,9 @@ use std::rc::Rc;
 use mlua::{FromLua as _, IntoLua as _, Lua, Table, Value};
 use mlua_sys::lua_State;
 
-use crate::object::Node;
 use crate::peek::{LuaText as _, Peek, PeekError};
 use crate::push;
+use crate::tree::Node;
 
 enum Payload {
     Node(Node),

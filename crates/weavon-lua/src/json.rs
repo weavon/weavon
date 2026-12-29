@@ -10,16 +10,17 @@ use weavon_ast::SortCold as _;
 use weavon_ast::json::{
     JsonKind, JsonValue, parse_value, value_from_json_with_limit, value_to_json,
 };
-use weavon_ast::{Block, Inline, Pandoc};
+use weavon_ast::{Block, Inline, ListAttributes, Pandoc};
 
 use crate::construct::Call;
-use crate::object::Node;
 use crate::peek::{
     Cx, LuaText, Peek, PeekError, depth_message, is_none_or_nil, lua_type_name, mismatch, none,
     retrieving,
 };
 use crate::push;
 use crate::runtime;
+use crate::show::{element, list_element};
+use crate::tree::{Kind, List, Stats, inline_from_ast, list_stats};
 use crate::typed::{metatable, node_type_name, type_name};
 pub(crate) use weavon_core::shared::meta_context::write_string;
 
@@ -101,21 +102,12 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             // is, without the key order of `encode`.
             let kind = call.text(0, "kind")?;
             let list = call.argument(1);
-            let text = if kind == "Inlines" {
-                let items = cx
-                    .sinlines_fuzzy(&list)
-                    .map_err(PeekError::thrown_if_failure)?;
-                let stats = crate::tree::inlines_stats(&items);
-                check_ast_json_text_alloc(lua, stats.expanded_nodes, stats.expanded_bytes)?;
-                value_to_json(&crate::tree::inlines_to_ast(&items))
-            } else {
-                let items = cx
-                    .sblocks_fuzzy(&list)
-                    .map_err(PeekError::thrown_if_failure)?;
-                let stats = crate::tree::blocks_stats(&items);
-                check_ast_json_text_alloc(lua, stats.expanded_nodes, stats.expanded_bytes)?;
-                value_to_json(&crate::tree::blocks_to_ast(&items))
-            };
+            let kind = List::from_name(&kind);
+            let items = (kind.peek(cx, &list)).map_err(PeekError::thrown_if_failure)?;
+            let stats = list_stats(&items);
+            crate::tree::check_can_alloc_lua(lua, stats.weigh(96, 4))?;
+            runtime::charge_host_work(lua, stats.weigh(32, 1).max(1) as u64)?;
+            let text = list_element(kind, &items).json();
             crate::tree::check_can_alloc_lua(lua, text.len().saturating_mul(2))?;
             push::one(push::text(lua, &text)?)
         }
@@ -180,61 +172,20 @@ fn json_depth(max_depth: usize) -> usize {
 const JSON_TREE_BYTES_PER_AST_NODE: usize = 256;
 const JSON_ENCODE_TEMP_BYTES_PER_AST_NODE: usize = 160;
 
-fn ast_json_tree_bytes(expanded_nodes: usize, expanded_bytes: usize) -> usize {
-    expanded_nodes
-        .saturating_mul(JSON_TREE_BYTES_PER_AST_NODE)
-        .saturating_add(expanded_bytes.saturating_mul(2))
+fn ast_json_tree_bytes(stats: Stats) -> usize {
+    stats.weigh(JSON_TREE_BYTES_PER_AST_NODE, 2)
 }
 
-fn ast_json_temp_bytes(expanded_nodes: usize, expanded_bytes: usize) -> usize {
-    expanded_nodes
-        .saturating_mul(JSON_ENCODE_TEMP_BYTES_PER_AST_NODE)
-        .saturating_add(expanded_bytes.saturating_mul(3))
+fn ast_json_temp_bytes(stats: Stats) -> usize {
+    stats.weigh(JSON_ENCODE_TEMP_BYTES_PER_AST_NODE, 3)
 }
 
-fn check_ast_json_alloc(
-    cx: &Cx,
-    tracker: &EncodeTracker,
-    expanded_nodes: usize,
-    expanded_bytes: usize,
-) -> Peek<usize> {
-    let est_tree = ast_json_tree_bytes(expanded_nodes, expanded_bytes);
-    let est_temp = ast_json_temp_bytes(expanded_nodes, expanded_bytes);
-    crate::tree::check_can_alloc_lua(
-        cx.lua,
-        tracker
-            .bytes
-            .saturating_add(est_tree)
-            .saturating_add(est_temp),
-    )?;
-    runtime::charge_host_work(
-        cx.lua,
-        (expanded_nodes as u64)
-            .saturating_mul(32)
-            .saturating_add(expanded_bytes as u64)
-            .max(1),
-    )?;
-    Ok(est_tree)
-}
-
-fn check_ast_json_text_alloc(
-    lua: &mlua::Lua,
-    expanded_nodes: usize,
-    expanded_bytes: usize,
-) -> Peek<()> {
-    crate::tree::check_can_alloc_lua(
-        lua,
-        expanded_nodes
-            .saturating_mul(96)
-            .saturating_add(expanded_bytes.saturating_mul(4)),
-    )?;
-    runtime::charge_host_work(
-        lua,
-        (expanded_nodes as u64)
-            .saturating_mul(32)
-            .saturating_add(expanded_bytes as u64)
-            .max(1),
-    )
+fn check_ast_json_alloc(cx: &Cx, tracker: &EncodeTracker, stats: Stats) -> Peek<usize> {
+    let tree = ast_json_tree_bytes(stats);
+    let bytes = (tracker.bytes.saturating_add(tree)).saturating_add(ast_json_temp_bytes(stats));
+    crate::tree::check_can_alloc_lua(cx.lua, bytes)?;
+    runtime::charge_host_work(cx.lua, stats.weigh(32, 1).max(1) as u64)?;
+    Ok(tree)
 }
 
 struct EncodeEstimate {
@@ -308,11 +259,7 @@ fn preflight_value(cx: &Cx, value: &Value, depth: usize, est: &mut EncodeEstimat
                 return Ok(false);
             };
             let stats = node.stats();
-            est.add(
-                cx,
-                ast_json_tree_bytes(stats.expanded_nodes, stats.expanded_bytes),
-                ast_json_temp_bytes(stats.expanded_nodes, stats.expanded_bytes),
-            )?;
+            est.add(cx, ast_json_tree_bytes(stats), ast_json_temp_bytes(stats))?;
             Ok(true)
         }
         Value::Table(table) => {
@@ -419,17 +366,14 @@ fn to_json(cx: &Cx, value: &Value, depth: usize, tracker: &mut EncodeTracker) ->
                 .object(type_name, value)
                 .map_err(PeekError::thrown_if_failure)?;
             let stats = node.stats();
-            let est_tree =
-                check_ast_json_alloc(cx, tracker, stats.expanded_nodes, stats.expanded_bytes)?;
-            let levels = stats.child_height as usize;
-            let (bytes, json) = match &node {
-                Node::ListAttributes(attributes) => {
-                    element_json(cx, levels, &|| value_to_json(attributes))?
-                }
-                node => {
-                    let element = crate::show::element(node).ok_or_else(no_tojson)?;
-                    element_json(cx, levels, &|| element.json())?
-                }
+            let est_tree = check_ast_json_alloc(cx, tracker, stats)?;
+            let levels = stats.height as usize;
+            let (bytes, json) = if node.kind() == Kind::ListAttributes {
+                let attributes = ListAttributes::from(&node);
+                element_json(cx, levels, &|| value_to_json(&attributes))?
+            } else {
+                let element = element(&node).ok_or_else(no_tojson)?;
+                element_json(cx, levels, &|| element.json())?
             };
             tracker.account(cx, bytes.max(est_tree))?;
             json
@@ -565,33 +509,13 @@ fn table_json(cx: &Cx, table: &Table, depth: usize, tracker: &mut EncodeTracker)
             _ => None,
         };
         let value = Value::Table(table.clone());
-        let elements = match list_name.as_deref() {
-            Some("Inlines") => {
-                let items = cx
-                    .sinlines_fuzzy(&value)
-                    .map_err(PeekError::thrown_if_failure)?;
-                let stats = crate::tree::inlines_stats(&items);
-                let est_tree =
-                    check_ast_json_alloc(cx, tracker, stats.expanded_nodes, stats.expanded_bytes)?;
-                let ast = crate::tree::inlines_to_ast(&items);
-                let (bytes, json) = element_json(cx, cx.max_depth, &|| value_to_json(&ast))?;
-                Some((bytes.max(est_tree), json))
-            }
-            Some("Blocks") => {
-                let items = cx
-                    .sblocks_fuzzy(&value)
-                    .map_err(PeekError::thrown_if_failure)?;
-                let stats = crate::tree::blocks_stats(&items);
-                let est_tree =
-                    check_ast_json_alloc(cx, tracker, stats.expanded_nodes, stats.expanded_bytes)?;
-                let ast = crate::tree::blocks_to_ast(&items);
-                let (bytes, json) = element_json(cx, cx.max_depth, &|| value_to_json(&ast))?;
-                Some((bytes.max(est_tree), json))
-            }
-            _ => None,
-        };
-        if let Some((bytes, json)) = elements {
-            tracker.account(cx, bytes)?;
+        if let Some(name @ ("Inlines" | "Blocks")) = list_name.as_deref() {
+            let list = List::from_name(name);
+            let items = (list.peek(cx, &value)).map_err(PeekError::thrown_if_failure)?;
+            let est_tree = check_ast_json_alloc(cx, tracker, list_stats(&items))?;
+            let element = list_element(list, &items);
+            let (bytes, json) = element_json(cx, cx.max_depth, &|| element.json())?;
+            tracker.account(cx, bytes.max(est_tree))?;
             return Ok(json);
         }
         let tojson = push::raw_get_value(&metatable, "__tojson")?;
@@ -855,7 +779,7 @@ fn decode_typed(cx: &Cx, text: &str) -> Peek<Option<Value>> {
         }
     })?;
     Ok(match typed {
-        Some(Typed::Inline(inline)) => Some(push::inline(lua, &inline)?),
+        Some(Typed::Inline(inline)) => Some(push::node(lua, &inline_from_ast(lua, &inline)?)?),
         Some(Typed::Block(block)) => Some(push::block(lua, &block)?),
         Some(Typed::Pandoc(doc)) => Some(push::pandoc(lua, &doc)?),
         Some(Typed::Inlines(inlines)) => Some(push::inlines(lua, &inlines)?),

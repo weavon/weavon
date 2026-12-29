@@ -905,7 +905,7 @@ fn deep_tree_walk_shares_subtrees_and_stays_linear() {
         max_depth: 128,
     };
     let doc = nested_inlines_doc(40, 100);
-    let mut sdoc = crate::tree::SPandoc::from_ast(lua, &doc).unwrap();
+    let mut sdoc = crate::tree::pandoc_from_ast(lua, &doc).unwrap();
     let before_walk = lua
         .app_data_ref::<crate::tree::AstMemory>()
         .unwrap()
@@ -924,7 +924,7 @@ fn deep_tree_walk_shares_subtrees_and_stays_linear() {
         after_unchanged_walk, before_walk,
         "unchanged CoW walk must not allocate new Rust AST nodes"
     );
-    assert_eq!(sdoc.to_ast(), doc);
+    assert_eq!(Pandoc::from(&sdoc), doc);
 
     // Mutating 1 leaf in 1 of the 40 deep chains only allocates the 1 modified path,
     // not the other 39 chains.
@@ -971,7 +971,7 @@ fn deep_tree_walk_shares_subtrees_and_stays_linear() {
                 lua,
                 max_depth: 128,
             };
-            let mut sdoc = crate::tree::SPandoc::from_ast(lua, template).unwrap();
+            let mut sdoc = crate::tree::pandoc_from_ast(lua, template).unwrap();
             let filter_val: Value = lua.load(filter_code).eval().unwrap();
             let filter = crate::walk::Filter::peek(&filter_val).unwrap();
             let alloc_before = lua
@@ -994,7 +994,7 @@ fn deep_tree_walk_shares_subtrees_and_stays_linear() {
                 .steps_charged()
                 - steps_before;
             let calls: i64 = lua.globals().get("calls").unwrap();
-            assert_eq!(sdoc.to_ast(), *template, "{name}");
+            assert_eq!(Pandoc::from(&sdoc), *template, "{name}");
             (alloc_delta, steps_delta, calls)
         };
         let (alloc_shallow, steps_shallow, calls_shallow) = measure(&shallow);
@@ -1023,7 +1023,7 @@ fn deep_tree_walk_shares_subtrees_and_stays_linear() {
             lua,
             max_depth: 128,
         };
-        let mut sdoc = crate::tree::SPandoc::from_ast(lua, template).unwrap();
+        let mut sdoc = crate::tree::pandoc_from_ast(lua, template).unwrap();
         let filter_val: Value = lua
             .load("local done = false; return { Str = function(s) if not done then done = true; s.text = 'changed'; return s end end }")
             .eval()
@@ -1062,7 +1062,7 @@ fn a_mut_walk_over_deep_divs_needs_linear_steps() {
             lua,
             max_depth: 128,
         };
-        let mut sdoc = crate::tree::SPandoc::from_ast(lua, &template).unwrap();
+        let mut sdoc = crate::tree::pandoc_from_ast(lua, &template).unwrap();
         let filter_val: Value = lua
             .load(
                 "return { Str = function(s) s.text = s.text .. '!'; return s end, \
@@ -1079,7 +1079,7 @@ fn a_mut_walk_over_deep_divs_needs_linear_steps() {
         let before = control();
         crate::walk::apply_fully(&cx, &filter, &mut sdoc).unwrap();
         let steps = control() - before;
-        let Block::Div(div) = &sdoc.to_ast().blocks[0] else {
+        let Block::Div(div) = &Pandoc::from(&sdoc).blocks[0] else {
             panic!("expected a Div");
         };
         assert_eq!(div.0.classes, ["k"]);
@@ -1324,8 +1324,7 @@ fn layout_doubling_stops_within_max_memory() {
         .lua()
         .app_data_ref::<crate::tree::AstMemory>()
         .unwrap()
-        .used_rc()
-        .get();
+        .used();
     assert!(
         used <= (8 << 20),
         "tracked layout bytes exceeded limit: {used}"
@@ -1374,8 +1373,7 @@ fn userdata_str_loop_stops_within_max_memory() {
         .lua()
         .app_data_ref::<crate::tree::AstMemory>()
         .unwrap()
-        .used_rc()
-        .get();
+        .used();
     let total = runtime.lua().used_memory().saturating_add(host_used);
     assert!(
         total <= (8 << 20),
