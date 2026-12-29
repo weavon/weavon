@@ -132,54 +132,14 @@ impl<W: Write> NdjsonWriter<W> {
     /// the stream already has [`u32::MAX`] pages or the page has more than
     /// [`u32::MAX`] blocks.
     pub fn write_page(&mut self, page: &PageUnderstanding, label: Option<&str>) -> Result<()> {
-        let position = self
-            .pages
-            .checked_add(1)
-            .ok_or_else(|| Error::Option("a stream has at most u32::MAX pages".into()))?;
-        let place = Place {
-            position,
+        write_page_to(
+            &mut self.out,
+            &self.source,
+            &mut self.pages,
+            &mut self.open_table,
             page,
             label,
-        };
-        let page_locator = locator(&self.source, page.page, None)?;
-        let mut json = JsonWriter::new();
-        json.object(|w| {
-            place.fields(w, "page", None, &page_locator);
-            w.field_usize("blocks", page.blocks.len());
-        });
-        self.emit(json)?;
-        let mut body =
-            (0..page.blocks.len()).filter(|&index| !is_furniture(page.blocks[index].source.kind));
-        let first = body.next();
-        let last = body.next_back().or(first);
-        let continues = self.continued(page, first.map(|index| &page.blocks[index]));
-        let mut open_table = None;
-        let locators = block_locators(&self.source, page)?;
-        for (index, (block, block_locator)) in page.blocks.iter().zip(locators).enumerate() {
-            let link = (first == Some(index))
-                .then_some(continues.as_deref())
-                .flatten();
-            let mut json = JsonWriter::new();
-            json.object(|w| {
-                place.fields(w, "block", Some(block.source.bbox), &block_locator);
-                block_fields(w, block, link);
-            });
-            self.emit(json)?;
-            if last == Some(index) {
-                open_table = block
-                    .table
-                    .as_ref()
-                    .filter(|table| table.columns_in_order)
-                    .map(|table| OpenTable {
-                        original_page: page.page.get(),
-                        locator: block_locator,
-                        columns: table.columns.clone(),
-                    });
-            }
-        }
-        self.open_table = open_table;
-        self.pages = position;
-        Ok(())
+        )
     }
 
     /// The number of pages written.
@@ -191,29 +151,87 @@ impl<W: Write> NdjsonWriter<W> {
     pub fn into_inner(self) -> W {
         self.out
     }
+}
 
-    fn continued(
-        &self,
-        page: &PageUnderstanding,
-        first: Option<&PositionedBlock>,
-    ) -> Option<String> {
-        let open = self.open_table.as_ref()?;
-        let table = first?.table.as_ref()?;
-        let next_page = open.original_page.checked_add(1) == Some(page.page.get());
-        (next_page && table.columns_in_order && same_columns(&open.columns, &table.columns))
-            .then(|| open.locator.clone())
+#[inline(never)]
+fn write_page_to(
+    out: &mut dyn Write,
+    source: &str,
+    pages: &mut u32,
+    open_table_slot: &mut Option<OpenTable>,
+    page: &PageUnderstanding,
+    label: Option<&str>,
+) -> Result<()> {
+    let position = pages
+        .checked_add(1)
+        .ok_or_else(|| Error::Option("a stream has at most u32::MAX pages".into()))?;
+    let place = Place {
+        position,
+        page,
+        label,
+    };
+    let page_locator = locator(source, page.page, None)?;
+    let mut json = JsonWriter::new();
+    json.object(|w| {
+        place.fields(w, "page", None, &page_locator);
+        w.field_usize("blocks", page.blocks.len());
+    });
+    emit_line(out, json)?;
+    let mut body =
+        (0..page.blocks.len()).filter(|&index| !is_furniture(page.blocks[index].source.kind));
+    let first = body.next();
+    let last = body.next_back().or(first);
+    let continues = continued(
+        open_table_slot.as_ref(),
+        page,
+        first.map(|index| &page.blocks[index]),
+    );
+    let mut open_table = None;
+    let locators = block_locators(source, page)?;
+    for (index, (block, block_locator)) in page.blocks.iter().zip(locators).enumerate() {
+        let link = (first == Some(index))
+            .then_some(continues.as_deref())
+            .flatten();
+        let mut json = JsonWriter::new();
+        json.object(|w| {
+            place.fields(w, "block", Some(block.source.bbox), &block_locator);
+            block_fields(w, block, link);
+        });
+        emit_line(out, json)?;
+        if last == Some(index) {
+            open_table = block
+                .table
+                .as_ref()
+                .filter(|table| table.columns_in_order)
+                .map(|table| OpenTable {
+                    original_page: page.page.get(),
+                    locator: block_locator,
+                    columns: table.columns.clone(),
+                });
+        }
     }
+    *open_table_slot = open_table;
+    *pages = position;
+    Ok(())
+}
 
-    fn emit(&mut self, mut json: JsonWriter) -> Result<()> {
-        json.raw("\n");
-        self.out
-            .write_all(json.as_str().as_bytes())
-            .map_err(|error| {
-                Error::Io(
-                    weavon_ast::join_text!("cannot write a provenance record: ", error).into(),
-                )
-            })
-    }
+fn continued(
+    open_table: Option<&OpenTable>,
+    page: &PageUnderstanding,
+    first: Option<&PositionedBlock>,
+) -> Option<String> {
+    let open = open_table?;
+    let table = first?.table.as_ref()?;
+    let next_page = open.original_page.checked_add(1) == Some(page.page.get());
+    (next_page && table.columns_in_order && same_columns(&open.columns, &table.columns))
+        .then(|| open.locator.clone())
+}
+
+fn emit_line(out: &mut dyn Write, mut json: JsonWriter) -> Result<()> {
+    json.raw("\n");
+    out.write_all(json.as_str().as_bytes()).map_err(|error| {
+        Error::Io(weavon_ast::join_text!("cannot write a provenance record: ", error).into())
+    })
 }
 
 impl Place<'_> {
@@ -221,7 +239,11 @@ impl Place<'_> {
         let (width, height) = self.page.display_size;
         let analysis = &self.page.analysis;
         let analysis_id = match &analysis.fingerprint {
-            Some(fingerprint) => format!("{}:{fingerprint}", analysis.segmentation_version),
+            Some(fingerprint) => weavon_data::concat3(
+                &analysis.segmentation_version,
+                ":",
+                &fingerprint.to_string(),
+            ),
             None => analysis.segmentation_version.clone(),
         };
         w.field_u64("schema_version", SCHEMA_VERSION)
@@ -322,8 +344,12 @@ pub(crate) fn block_locators(source: &str, page: &PageUnderstanding) -> Result<V
 }
 
 pub(crate) fn locator(source: &str, page: PageNumber, block: Option<usize>) -> Result<String> {
-    let invalid =
-        || Error::Option(format!("no locator for page {} of {source}", page.get()).into());
+    let invalid = || {
+        let mut msg = String::from("no locator for page ");
+        weavon_data::push_u64(&mut msg, u64::from(page.get()));
+        weavon_data::push2(&mut msg, " of ", source);
+        Error::Option(msg.into())
+    };
     let page = PageNo::new(page.get()).ok_or_else(invalid)?;
     let part = match block {
         None => Part::Page { page },
@@ -337,7 +363,11 @@ pub(crate) fn locator(source: &str, page: PageNumber, block: Option<usize>) -> R
     };
     Locator::new(source, part)
         .map(|locator| locator.to_string())
-        .map_err(|error| Error::Option(format!("no locator for {source:?}: {error}").into()))
+        .map_err(|error| {
+            let mut msg = weavon_data::wrap_debug_str("no locator for ", source, ": ");
+            msg.push_str(&error.to_string());
+            Error::Option(msg.into())
+        })
 }
 
 fn same_columns(before: &[Rect], after: &[Rect]) -> bool {

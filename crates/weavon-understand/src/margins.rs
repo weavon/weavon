@@ -122,17 +122,17 @@ fn has_page_number_at_an_end(text: &str) -> bool {
     false
 }
 
-const DIVISIONS: [&str; 7] = [
-    "appendix", "article", "chapter", "lesson", "part", "section", "unit",
-];
+const DIVISIONS: &str = "appendix article chapter lesson part section unit";
 
 /// Whether the text names one numbered division of a document, for example
 /// `Chapter 3`, `Section 12 Results` or `Part 2: Methods`.
 fn is_numbered_division(text: &str) -> bool {
     let words = || text.split_whitespace();
-    let division = words()
-        .next()
-        .is_some_and(|word| DIVISIONS.iter().any(|name| word.eq_ignore_ascii_case(name)));
+    let division = words().next().is_some_and(|word| {
+        DIVISIONS
+            .split(' ')
+            .any(|name| word.eq_ignore_ascii_case(name))
+    });
     let numbers = words().filter(|word| word.bytes().any(|byte| byte.is_ascii_digit()));
     division && numbers.count() == 1
 }
@@ -234,26 +234,14 @@ fn is_numeral(token: &str) -> bool {
 }
 
 fn is_roman_numeral(token: &str) -> bool {
-    const LETTERS: [(u64, &str); 13] = [
-        (1000, "M"),
-        (900, "CM"),
-        (500, "D"),
-        (400, "CD"),
-        (100, "C"),
-        (90, "XC"),
-        (50, "L"),
-        (40, "XL"),
-        (10, "X"),
-        (9, "IX"),
-        (5, "V"),
-        (4, "IV"),
-        (1, "I"),
-    ];
+    const VALUES: [u16; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+    const LETTERS: &str = "M CM D CD C XC L XL X IX V IV I";
     let Some(mut value) = parse_roman_numeral(token) else {
         return false;
     };
     let mut canonical = String::new();
-    for (unit, letters) in LETTERS {
+    for (unit, letters) in VALUES.into_iter().zip(LETTERS.split(' ')) {
+        let unit = u64::from(unit);
         while value >= unit {
             canonical.push_str(letters);
             value -= unit;

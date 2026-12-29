@@ -5,22 +5,8 @@ const CURRENCY: &[char] = &[
 ];
 const GROUP_SPACES: &[char] = &[' ', '\u{a0}', '\u{202f}', '\''];
 const MAX_DIGITS: usize = 30;
-const TOTAL_LABELS: &[&str] = &[
-    "grand total",
-    "subtotal",
-    "sub-total",
-    "total",
-    "sum",
-    "合计",
-    "总计",
-    "小计",
-    "合計",
-    "総計",
-    "小計",
-    "합계",
-    "총계",
-    "소계",
-];
+const TOTAL_LABELS: &str =
+    "grand total|subtotal|sub-total|total|sum|合计|总计|小计|合計|総計|小計|합계|총계|소계";
 
 /// An exact decimal number that the text of a table cell shows.
 ///
@@ -102,15 +88,26 @@ impl Amount {
 
 impl fmt::Display for Amount {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let sign = if self.units < 0 { "-" } else { "" };
+        if self.units < 0 {
+            f.write_str("-")?;
+        }
         let digits = self.units.unsigned_abs().to_string();
         let scale = self.scale as usize;
         if scale == 0 {
-            return write!(f, "{sign}{digits}");
+            return f.write_str(&digits);
         }
-        let padded = format!("{digits:0>width$}", width = scale + 1);
-        let (whole, fraction) = padded.split_at(padded.len() - scale);
-        write!(f, "{sign}{whole}.{fraction}")
+        if digits.len() > scale {
+            let (whole, fraction) = digits.split_at(digits.len() - scale);
+            f.write_str(whole)?;
+            f.write_str(".")?;
+            f.write_str(fraction)
+        } else {
+            f.write_str("0.")?;
+            for _ in digits.len()..scale {
+                f.write_str("0")?;
+            }
+            f.write_str(&digits)
+        }
     }
 }
 
@@ -283,7 +280,7 @@ fn sum(cells: &[&String]) -> Option<Amount> {
 
 fn is_total(text: &str) -> bool {
     let label = text.trim().to_lowercase();
-    TOTAL_LABELS.iter().any(|word| {
+    TOTAL_LABELS.split('|').any(|word| {
         label.strip_prefix(word).is_some_and(|rest| {
             !word.is_ascii() || !rest.starts_with(|c: char| c.is_alphanumeric())
         })

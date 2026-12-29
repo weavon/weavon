@@ -8,21 +8,12 @@ use crate::equations::is_math_font;
 
 const DESCENT_RATIO: f32 = 0.2;
 
-const BOLD_MARKS: &[&str] = &["bold", "black", "heavy", "semibold", "demi"];
-const ITALIC_MARKS: &[&str] = &["italic", "oblique", "slanted"];
-const MONO_MARKS: &[&str] = &[
-    "mono",
-    "courier",
-    "consolas",
-    "cousine",
-    "menlo",
-    "typewriter",
-    "code",
-    "fixed",
-];
-const TEX_BOLD: &[&str] = &["cmbx", "cmb", "sfbx", "ecbx"];
-const TEX_ITALIC: &[&str] = &["cmti", "cmsl", "sfti", "sfsl", "ecti"];
-const TEX_MONO: &[&str] = &["cmtt", "sftt", "ectt"];
+const BOLD_MARKS: &str = "bold black heavy semibold demi";
+const ITALIC_MARKS: &str = "italic oblique slanted";
+const MONO_MARKS: &str = "mono courier consolas cousine menlo typewriter code fixed";
+const TEX_BOLD: &str = "cmbx cmb sfbx ecbx";
+const TEX_ITALIC: &str = "cmti cmsl sfti sfsl ecti";
+const TEX_MONO: &str = "cmtt sftt ectt";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FontStyle {
@@ -35,9 +26,9 @@ impl FontStyle {
     pub(crate) fn of_font(font: &str) -> Self {
         let name = font.to_ascii_lowercase();
         let family = name.split_once('+').map_or(name.as_str(), |(_, rest)| rest);
-        let has = |marks: &[&str], tex: &[&str]| {
-            marks.iter().any(|mark| family.contains(mark))
-                || tex.iter().any(|prefix| family.starts_with(prefix))
+        let has = |marks: &str, tex: &str| {
+            marks.split(' ').any(|mark| family.contains(mark))
+                || tex.split(' ').any(|prefix| family.starts_with(prefix))
         };
         Self {
             bold: has(BOLD_MARKS, TEX_BOLD),

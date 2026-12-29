@@ -10,15 +10,18 @@ const SUPERSCRIPT_RISE: f32 = 0.15;
 const SUBSCRIPT_DROP: f32 = 0.1;
 const SOFT_HYPHEN: char = '\u{ad}';
 const HYPHENS: [char; 2] = ['-', '\u{2010}'];
-const LIGATURES: &[(char, &str)] = &[
-    ('\u{fb00}', "ff"),
-    ('\u{fb01}', "fi"),
-    ('\u{fb02}', "fl"),
-    ('\u{fb03}', "ffi"),
-    ('\u{fb04}', "ffl"),
-    ('\u{fb05}', "st"),
-    ('\u{fb06}', "st"),
-];
+
+fn ligature_expansion(c: char) -> Option<&'static str> {
+    Some(match c {
+        '\u{fb00}' => "ff",
+        '\u{fb01}' => "fi",
+        '\u{fb02}' => "fl",
+        '\u{fb03}' => "ffi",
+        '\u{fb04}' => "ffl",
+        '\u{fb05}' | '\u{fb06}' => "st",
+        _ => return None,
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Script {
@@ -82,9 +85,7 @@ impl Tokens {
                     self.word(std::mem::take(&mut word), style);
                 }
                 self.space();
-            } else if let Some((_, expansion)) =
-                LIGATURES.iter().find(|(ligature, _)| *ligature == c)
-            {
+            } else if let Some(expansion) = ligature_expansion(c) {
                 word.push_str(expansion);
             } else {
                 word.push(c);
