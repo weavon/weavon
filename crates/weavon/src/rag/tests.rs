@@ -640,8 +640,8 @@ fn split_code_and_tables_enforce_max_tokens_and_preserve_links_and_image_alt() {
     for chunk in &link_chunks {
         assert!(
             !chunk.markdown.contains("[Weavon documentation]")
-                && !(chunk.markdown.contains("[Weavon")
-                    && !chunk
+                && (!chunk.markdown.contains("[Weavon")
+                    || chunk
                         .markdown
                         .contains("](https://weavon.org/docs/guide.html)")),
             "link was split mid-syntax: {}",

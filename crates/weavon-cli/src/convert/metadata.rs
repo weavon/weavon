@@ -375,7 +375,7 @@ fn load_translation_table(
         .script
         .as_ref()
         .filter(|_| lang.region.is_some())
-        .map(|script| weavon_data::concat3(&*base, "-", script));
+        .map(|script| weavon_data::concat3(base, "-", script));
     let likely_script = if context.compat_mode().is_native()
         && base.eq_ignore_ascii_case("zh")
         && lang.script.is_none()

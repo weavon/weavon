@@ -270,8 +270,8 @@ pub(super) fn findings(
                 let base_dir = (input != "-").then(|| crate::native::config::parent_folder(input));
                 let own_keys = bibliography_meta(&loaded.doc.meta)
                     .filter(|meta| {
-                        !disabled.contains("W009")
-                            && !(sandbox && meta.get("bibliography").is_some())
+                        !(disabled.contains("W009")
+                            || sandbox && meta.get("bibliography").is_some())
                     })
                     .map_or(Keys::NoBibliography, |meta| {
                         let span = context

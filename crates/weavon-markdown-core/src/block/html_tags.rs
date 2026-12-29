@@ -319,6 +319,6 @@ pub fn is_mid_line_block_tag_name(s: &str) -> bool {
         weavon_ast::is_name!(name, in BLOCK_TAGS)
             && !NON_INTERRUPTING_TAGS.contains(&name)
             && !MID_LINE_INLINE_TAGS.contains(&name)
-            && !(closing && name == "script")
+            && (!closing || name != "script")
     })
 }

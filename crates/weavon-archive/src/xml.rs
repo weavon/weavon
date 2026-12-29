@@ -1125,8 +1125,7 @@ mod tests {
                 format!("lol{}", i - 1)
             };
             bomb.push_str(&format!(
-                "<!ENTITY lol{i} \"&{p};&{p};&{p};&{p};&{p};&{p};&{p};&{p};&{p};&{p};\">\n",
-                p = prev
+                "<!ENTITY lol{i} \"&{prev};&{prev};&{prev};&{prev};&{prev};&{prev};&{prev};&{prev};&{prev};&{prev};\">\n"
             ));
         }
         bomb.push_str("]><lolz>&lol20;</lolz>");

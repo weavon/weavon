@@ -18,7 +18,7 @@ pub(super) fn joined(text: &str) -> String {
             continue;
         }
         let single = word.chars().nth(1).is_none();
-        if !(single && letter) && !out.is_empty() {
+        if !(out.is_empty() || single && letter) {
             out.push(' ');
         }
         letter = single;

@@ -829,7 +829,7 @@ fn sandbox_font_permission_does_not_extend_to_other_document_paths() {
         ),
     )
     .unwrap();
-    let variable = format!("mainfont={}", COUSINE_PATH);
+    let variable = format!("mainfont={COUSINE_PATH}");
     let output = fixture.convert(&["--sandbox", "-V", &variable]);
     let errors = stderr(&output);
     assert!(output.status.success(), "{errors}");

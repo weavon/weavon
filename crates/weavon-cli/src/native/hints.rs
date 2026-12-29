@@ -226,7 +226,7 @@ fn typed_extension(args: &[String], extension: &str) -> Option<String> {
     args.iter().find_map(|arg| {
         let lower = arg.to_lowercase();
         ["+", "-"].iter().find_map(|sign| {
-            let start = lower.find(&weavon_data::concat2(sign, &*extension))? + 1;
+            let start = lower.find(&weavon_data::concat2(sign, extension))? + 1;
             let tail = lower.at(start..);
             let end = tail.find('+').unwrap_or(tail.len());
             (end > extension.len()).then(|| tail.at(..end).to_owned())

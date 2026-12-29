@@ -690,8 +690,8 @@ impl Html<'_> {
         match attr.attributes.as_slice() {
             [] => {}
             [(key, value)] => {
-                if !key.is_empty()
-                    && !(self.version == Version::Epub2
+                if !(key.is_empty()
+                    || self.version == Version::Epub2
                         && matches!(key.as_str(), "number" | "epub:type"))
                 {
                     out.push((self.attribute_name(key), value.to_string()));

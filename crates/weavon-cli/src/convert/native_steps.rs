@@ -188,7 +188,7 @@ pub(super) fn alias_extracted_latex_svgs(dir: &str, context: &mut Context) {
             let aliased = if clean_dir.is_empty() {
                 weavon_data::concat2("/", &safe_key)
             } else {
-                weavon_data::concat3(&*clean_dir, "/", &safe_key)
+                weavon_data::concat3(clean_dir, "/", &safe_key)
             };
             (
                 aliased,

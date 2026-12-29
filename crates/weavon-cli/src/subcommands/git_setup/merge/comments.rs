@@ -734,9 +734,7 @@ pub(super) fn settle(
         let markers = our_markers.into_iter().chain(their_markers);
         let is_start =
             |inline: &Inline| marker(inline).is_some_and(|(kind, _)| kind == Marker::Start);
-        let (starts, ends) = markers
-            .map(|(_, inline)| inline)
-            .partition(|inline| is_start(inline));
+        let (starts, ends) = markers.map(|(_, inline)| inline).partition(is_start);
         join_texts(ours);
         join_texts(theirs);
         return Settled::Conflict { starts, ends };

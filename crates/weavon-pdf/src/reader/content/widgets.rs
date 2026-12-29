@@ -34,9 +34,9 @@ impl Interpreter<'_, '_> {
             }
             // Only a widget of the form is read, so other annotations cost
             // nothing.
-            if !annotation
+            if annotation
                 .ref_id()
-                .is_some_and(|id| nodes.binary_search(&id).is_ok())
+                .is_none_or(|id| nodes.binary_search(&id).is_err())
             {
                 continue;
             }

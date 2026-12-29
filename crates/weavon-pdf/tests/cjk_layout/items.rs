@@ -1516,19 +1516,19 @@ fn item6_mutation_killers_prove_indivisible_pairs_emphasis_coords_and_kanjiskip_
     for line in &pages1[0].0 {
         let t = line.text();
         assert!(
-            !(t.ends_with('—') && !t.ends_with("——")),
+            !t.ends_with('—') || t.ends_with("——"),
             "indivisible pair —— was split at end of line: {t:?}"
         );
         assert!(
-            !(t.starts_with('—') && !t.starts_with("——")),
+            !t.starts_with('—') || t.starts_with("——"),
             "indivisible pair —— was split at start of line: {t:?}"
         );
         assert!(
-            !(t.ends_with('…') && !t.ends_with("……")),
+            !t.ends_with('…') || t.ends_with("……"),
             "indivisible pair …… was split at end of line: {t:?}"
         );
         assert!(
-            !(t.starts_with('…') && !t.starts_with("……")),
+            !t.starts_with('…') || t.starts_with("……"),
             "indivisible pair …… was split at start of line: {t:?}"
         );
     }

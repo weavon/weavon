@@ -128,7 +128,7 @@ impl Linter<'_> {
             return diagnostic.with_suggestion(replacement);
         }
         let help = diagnostic.help.clone().unwrap_or_default();
-        diagnostic.with_help(format!("{} (did you mean {}?)", help, replacement))
+        diagnostic.with_help(format!("{help} (did you mean {replacement}?)"))
     }
 
     fn emit(&mut self, diagnostic: Diagnostic, span: Option<ByteSpan>) {
@@ -149,10 +149,7 @@ impl Linter<'_> {
             {
                 let diagnostic = Diagnostic::warning(
                     "W001",
-                    format!(
-                        "heading level skips from H{} to H{}: \"{}\"",
-                        before, level, text
-                    ),
+                    format!("heading level skips from H{before} to H{level}: \"{text}\""),
                 )
                 .with_help(format!(
                     "use H{} here, or add the missing heading levels",
@@ -177,11 +174,9 @@ impl Linter<'_> {
                 } else {
                     "describe the image in the brackets: ![A chart of sales](chart.png)"
                 };
-                let diagnostic = Diagnostic::warning(
-                    "W002",
-                    format!("the image {} has no alternative text", url),
-                )
-                .with_help(help);
+                let diagnostic =
+                    Diagnostic::warning("W002", format!("the image {url} has no alternative text"))
+                        .with_help(help);
                 self.emit(diagnostic, span);
             }
         }
@@ -194,26 +189,23 @@ impl Linter<'_> {
         for (text, has_image, url, exact) in &facts.links {
             let trimmed = text.trim();
             if trimmed.is_empty() && !has_image {
-                let span = exact.or_else(|| self.find(&format!("]({}", url)));
+                let span = exact.or_else(|| self.find(&format!("]({url}")));
                 let help = if self.is_html_context(span) {
                     "write link text inside the anchor: <a href=\"guide.md\">Read the guide</a>"
                 } else {
                     "write the link text in the brackets: [Read the guide](guide.md)"
                 };
                 let diagnostic =
-                    Diagnostic::warning("W003", format!("the link to {} has no text", url))
+                    Diagnostic::warning("W003", format!("the link to {url} has no text"))
                         .with_help(help);
                 self.emit(diagnostic, span);
             } else if !has_image && is_generic_link_text(trimmed) {
                 let span = exact
-                    .or_else(|| self.find(&format!("[{}]({}", trimmed, url)))
+                    .or_else(|| self.find(&format!("[{trimmed}]({url}")))
                     .or_else(|| self.find(trimmed));
                 let diagnostic = Diagnostic::warning(
                     "W003",
-                    format!(
-                        "the link to {} uses generic non-descriptive text \"{}\"",
-                        url, trimmed
-                    ),
+                    format!("the link to {url} uses generic non-descriptive text \"{trimmed}\""),
                 )
                 .with_help("replace generic link text with a description of the link destination");
                 self.emit(diagnostic, span);
@@ -234,13 +226,10 @@ impl Linter<'_> {
                 Some(&first) => {
                     let diagnostic = Diagnostic::warning(
                         "W004",
-                        format!(
-                            "the identifier \"{}\" of a {} is already used by a {}",
-                            id, kind, first
-                        ),
+                        format!("the identifier \"{id}\" of a {kind} is already used by a {first}"),
                     )
                     .with_help("give each element a unique identifier");
-                    let span = exact.or_else(|| self.find(&format!("#{}", id)));
+                    let span = exact.or_else(|| self.find(&format!("#{id}")));
                     self.emit(diagnostic, span);
                 }
                 None => {
@@ -270,10 +259,7 @@ impl Linter<'_> {
             }
             let mut diagnostic = Diagnostic::warning(
                 "W005",
-                format!(
-                    "the link target #{} is not an identifier of the document",
-                    fragment
-                ),
+                format!("the link target #{fragment} is not an identifier of the document"),
             )
             .with_help("link to an existing heading or element identifier");
             // The finding has the span of the destination, so that the
@@ -281,7 +267,7 @@ impl Linter<'_> {
             // `[text](dest "title")` and `<a href="dest">`, the destination
             // is the first match after `(`, `<`, `{`, a quote or `=`. A match
             // in the text comes after `[` or a space, and the title is later.
-            let link = exact.or_else(|| self.find(&format!("]({}", url)));
+            let link = exact.or_else(|| self.find(&format!("]({url}")));
             let target_span = link.map(|span| {
                 if let Some(text) = sources
                     .file_content(span.file)
@@ -297,7 +283,7 @@ impl Linter<'_> {
             let destination =
                 target_span.and_then(|link| self.part(sources, link, url, "(<{\"'=", " )>}\"'"));
             if let Some(near) = weavon_core::did_you_mean(&target, candidates.clone()) {
-                diagnostic = self.suggest(diagnostic, destination, format!("#{}", near));
+                diagnostic = self.suggest(diagnostic, destination, format!("#{near}"));
             }
             self.emit(diagnostic, destination.or(link));
         }
@@ -342,7 +328,7 @@ impl Linter<'_> {
             if let Ok(PathKind::Missing) = context.host().path_kind(&full, true) {
                 let diagnostic = Diagnostic::warning(
                     "W006",
-                    format!("the {} target {} is not a file ({})", kind, path, full),
+                    format!("the {kind} target {path} is not a file ({full})"),
                 )
                 .with_help("fix the path; a relative path starts at the folder of the document");
                 let span = exact.or_else(|| self.find(path));
@@ -357,7 +343,7 @@ impl Linter<'_> {
         }
         for (number, exact) in &facts.headless_tables {
             self.emit(
-                Diagnostic::warning("W007", format!("table {} has no header row", number))
+                Diagnostic::warning("W007", format!("table {number} has no header row"))
                     .with_help("add a header row, so that screen readers can name the columns"),
                 *exact,
             );
@@ -390,7 +376,7 @@ impl Linter<'_> {
                 None => None,
             };
             let diagnostic =
-                Diagnostic::warning("W008", format!("the cross-reference @{} has no target", id))
+                Diagnostic::warning("W008", format!("the cross-reference @{id} has no target"))
                     .with_help(crate::util::cat3(
                         "add the label {#",
                         &target,
@@ -450,16 +436,16 @@ impl Linter<'_> {
             }
             let mut diagnostic = Diagnostic::warning(
                 "W009",
-                format!("the citation @{} is not in the bibliography", id),
+                format!("the citation @{id} is not in the bibliography"),
             )
             .with_help("add the entry to the bibliography, or fix the key");
             // A citation can be one of several in brackets, so the finding
             // has the span of its key.
-            let key = format!("@{}", id);
+            let key = format!("@{id}");
             let cite = exact.or_else(|| self.find(&key));
             let key_span = cite.and_then(|cite| self.part(sources, cite, &key, " [;-", " ];,"));
             if let Some(near) = weavon_core::did_you_mean(id, known.iter().map(String::as_str)) {
-                diagnostic = self.suggest(diagnostic, key_span, format!("@{}", near));
+                diagnostic = self.suggest(diagnostic, key_span, format!("@{near}"));
             }
             self.emit(diagnostic, key_span.or(cite));
         }
@@ -482,10 +468,9 @@ impl Linter<'_> {
                 ),
             )
             .with_help(format!(
-                "put the value in quotes to keep the text: \"{}\"",
-                value
+                "put the value in quotes to keep the text: \"{value}\""
             ))
-            .with_suggestion(format!("\"{}\"", value));
+            .with_suggestion(format!("\"{value}\""));
             let span = self.span(start, end);
             self.emit(diagnostic, span);
         }

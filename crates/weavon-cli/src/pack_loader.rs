@@ -20,7 +20,7 @@ use weavon_wasm_filter::{PluginError, PluginLimits, run_plugin_with_context};
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
-const OFFICIAL_ROOT_KEYS: &[&str] = &[];
+static OFFICIAL_ROOT_KEYS: &[&str] = &[];
 
 pub(crate) const ROOT_KEY_VARIABLE: &str = "WEAVON_PACK_ROOT_KEY";
 pub(crate) const PACK_PATH_VARIABLE: &str = "WEAVON_PACK_PATH";

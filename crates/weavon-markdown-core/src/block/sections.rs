@@ -846,7 +846,7 @@ impl Parser {
             // parser keeps each raw block after a `\graphicspath`.
             if section.span.line == line
                 && std::iter::zip(section.part.used, self.budgets()).all(|(used, left)| used < left)
-                && !(section.part.raw_tex && !self.graphicspath_texts.is_empty())
+                && (!section.part.raw_tex || self.graphicspath_texts.is_empty())
             {
                 if let Some(pending) = self.defs.pending.get_mut(section.span.number) {
                     *pending = std::mem::take(&mut section.part.pending);

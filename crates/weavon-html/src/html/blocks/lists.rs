@@ -92,7 +92,7 @@ impl Html<'_> {
         depth: usize,
         extra: Attrs,
     ) -> Result<()> {
-        let no_dl_class = !(self.incremental && !self.revealjs()) && extra.is_empty();
+        let no_dl_class = (!self.incremental || self.revealjs()) && extra.is_empty();
         let no_item_class = !(self.incremental && self.revealjs());
         let open = if no_dl_class {
             "<dl>"
@@ -260,7 +260,7 @@ impl Html<'_> {
         };
         if list_attrs.start == 1
             && list_attrs.style != ListNumberStyle::Example
-            && !(self.incremental && !self.revealjs())
+            && (!self.incremental || self.revealjs())
             && extra.is_empty()
         {
             let open = match style {

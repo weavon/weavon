@@ -730,11 +730,7 @@ pub fn resolve_document_citations(
                     count => weavon_ast::join_text!(" (", count, " keys are missing)"),
                 };
                 return Err(Error::App(
-                    format!(
-                        "the citation @{} is not in the lockfile {}{}",
-                        cite, path, more
-                    )
-                    .into_text(),
+                    format!("the citation @{cite} is not in the lockfile {path}{more}").into_text(),
                 ));
             }
         }

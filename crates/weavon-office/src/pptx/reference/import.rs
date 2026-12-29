@@ -600,7 +600,7 @@ fn kept_unreached(name: &str) -> bool {
             name.strip_prefix(prefix)
                 .and_then(|rest| rest.strip_suffix(suffix))
                 .is_some_and(|star| {
-                    !star.contains('/') && !(prefix.ends_with('/') && star.starts_with('.'))
+                    !(star.contains('/') || prefix.ends_with('/') && star.starts_with('.'))
                 })
         })
 }

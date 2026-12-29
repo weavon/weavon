@@ -277,7 +277,7 @@ fn default_template(format: &str, depth: usize) -> Result<Template> {
     let source = weavon_data::default_template(format).ok_or_else(|| {
         Error::Template(weavon_core::shared::text_owned(weavon_data::concat3(
             "No template is available for ",
-            &*format,
+            format,
             ".",
         )))
     })?;
@@ -285,9 +285,7 @@ fn default_template(format: &str, depth: usize) -> Result<Template> {
         weavon_data::data_file(&weavon_data::concat2("templates/", name))
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
             .map(str::to_owned)
-            .ok_or_else(|| {
-                weavon_data::concat3("The template partial ", &*name, " is unavailable.")
-            })
+            .ok_or_else(|| weavon_data::concat3("The template partial ", name, " is unavailable."))
     })
     .map_err(|error| Error::Template(error.to_string().into()))
 }

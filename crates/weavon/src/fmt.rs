@@ -292,7 +292,7 @@ fn fence_plain_code_blocks(doc: &mut Pandoc) {
         let fenced = if body.is_empty() {
             weavon_ast::join_text!(fence, "\n", fence)
         } else {
-            format!("{}\n{}\n{}", fence, body, fence)
+            format!("{fence}\n{body}\n{fence}")
         };
         *block = Block::raw_block(Format::new("markdown"), fenced.into_text());
     });

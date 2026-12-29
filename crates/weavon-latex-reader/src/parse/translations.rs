@@ -146,10 +146,8 @@ fn label_scalar(text: &str) -> Option<Text> {
                 chars.next();
             } else if c == quote {
                 let suffix = text.get(index + 1..)?;
-                if !suffix.trim().is_empty()
-                    && !(suffix.starts_with(char::is_whitespace)
-                        && suffix.trim_start().starts_with('#'))
-                {
+                let rest = suffix.trim_start();
+                if !(rest.is_empty() || rest.len() < suffix.len() && rest.starts_with('#')) {
                     return None;
                 }
                 return if quote == '"' {

@@ -95,7 +95,7 @@ pub fn version_text_with_data_dirs(
     text
 }
 
-pub(crate) const COMMAND_FEATURES: &[&str] = &[
+pub(crate) static COMMAND_FEATURES: &[&str] = &[
     #[cfg(feature = "pdf-edit")]
     "pdf-edit",
     #[cfg(feature = "office-edit")]

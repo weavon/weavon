@@ -168,7 +168,7 @@ impl<'a> Book<'a> {
         let (mut strings_part, mut styles_part) = (None, None);
         for rel in &self.parts {
             let shared = rel_kind(rel, "sharedStrings");
-            if !shared && !(styles && rel_kind(rel, "styles")) {
+            if !(shared || styles && rel_kind(rel, "styles")) {
                 continue;
             }
             let path = target(&self.package, &self.workbook, rel)?;

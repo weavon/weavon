@@ -246,12 +246,18 @@ mod tests {
             let (owned_ref, text_ref) = (&owned, &text);
             assert_eq!(FormatId::from_name(name), Some(id));
             assert_eq!(name.parse::<FormatId>().ok(), Some(id));
-            assert!(name == id && id == name, "{name}");
-            assert!(*name == id && id == *name, "{name}");
-            assert!(owned == id && id == owned, "{name}");
-            assert!(owned_ref == id && id == owned_ref, "{name}");
-            assert!(text == id && id == text, "{name}");
-            assert!(text_ref == id && id == text_ref, "{name}");
+            assert!(name == id, "{name}");
+            assert!(id == name, "{name}");
+            assert!(*name == id, "{name}");
+            assert!(id == *name, "{name}");
+            assert!(owned == id, "{name}");
+            assert!(id == owned, "{name}");
+            assert!(owned_ref == id, "{name}");
+            assert!(id == owned_ref, "{name}");
+            assert!(text == id, "{name}");
+            assert!(id == text, "{name}");
+            assert!(text_ref == id, "{name}");
+            assert!(id == text_ref, "{name}");
         }
     }
 
@@ -274,12 +280,12 @@ mod tests {
             assert_eq!(FormatId::from_name(text), None, "{text:?}");
             assert!(text.parse::<FormatId>().is_err(), "{text:?}");
             let owned = weavon_ast::Text::from(text);
-            assert!(
-                FormatId::ALL
-                    .iter()
-                    .all(|&id| text != id && id != text && owned != id && id != owned),
-                "{text:?}"
-            );
+            for &id in FormatId::ALL {
+                assert!(text != id, "{text:?}");
+                assert!(id != text, "{text:?}");
+                assert!(owned != id, "{text:?}");
+                assert!(id != owned, "{text:?}");
+            }
         }
     }
 }

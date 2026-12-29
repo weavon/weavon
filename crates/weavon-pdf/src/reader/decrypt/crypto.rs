@@ -174,8 +174,8 @@ impl Aes {
     /// Encrypts one block (FIPS 197, 5.1).
     fn encrypt(&self, block: &mut [u8; 16]) {
         let rounds = self.rounds as usize;
-        for round in 0..rounds {
-            add_round_key(block, &self.round_keys[round]);
+        for (round, key) in self.round_keys.iter().take(rounds).enumerate() {
+            add_round_key(block, key);
             for byte in block.iter_mut() {
                 *byte = SBOX[usize::from(*byte)];
             }

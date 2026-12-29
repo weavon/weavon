@@ -298,8 +298,8 @@ impl Parser {
                 boundary = ParagraphBoundary::Paragraph;
                 break;
             }
-            if !inside
-                && !(self.no_final_newline
+            if !(inside
+                || self.no_final_newline
                     && at + j + 1 == all.len()
                     && self.needs_line_end(line.t()))
             {

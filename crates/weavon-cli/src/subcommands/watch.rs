@@ -77,7 +77,7 @@ fn parse(arguments: &[String]) -> Result<WatchOptions> {
             inline
                 .clone()
                 .or_else(|| iter.next().cloned())
-                .ok_or_else(|| option_error(&say!("{} needs a value.", &*name)))
+                .ok_or_else(|| option_error(&say!("{} needs a value.", name)))
         };
         weavon::ast::match_name! { name,
             "--once" => options.once = true,

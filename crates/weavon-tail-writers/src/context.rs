@@ -601,7 +601,7 @@ impl Renderer<'_> {
                     .filter_map(|name| {
                         attr.get(name)
                             .and_then(|value| dimension(value, self.options.dpi))
-                            .map(|value| weavon_data::concat3(&*name, "=", &value))
+                            .map(|value| weavon_data::concat3(name, "=", &value))
                     })
                     .collect();
                 let suffix = if dims.is_empty() {

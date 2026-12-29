@@ -627,8 +627,7 @@ fn assert_pandoc_table_grid_invariant(table: &Table) {
             for cell in &row.cells {
                 assert!(
                     cell.col_span >= 1 && cell.row_span >= 1,
-                    "{label} row {ri}: non-positive span {:?}",
-                    cell
+                    "{label} row {ri}: non-positive span {cell:?}"
                 );
                 let cs = cell.col_span as usize;
                 let rs = cell.row_span as usize;

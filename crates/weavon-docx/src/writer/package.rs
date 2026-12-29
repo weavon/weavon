@@ -557,7 +557,7 @@ fn parse_part(bytes: &[u8], name: &str, context: &Context) -> Result<XmlDoc> {
 /// [`XmlBudget::for_document`], so native mode refuses an external entity.
 fn parse_part_with(bytes: &[u8], name: &str, budget: &XmlBudget) -> Result<XmlDoc> {
     let error = |message| Error::Xml {
-        file: weavon_data::concat3("'", &*name, "'").into_text(),
+        file: weavon_data::concat3("'", name, "'").into_text(),
         message,
     };
     let source = xml::decode_utf8(bytes).map_err(|err| error(err.format_pandoc()))?;

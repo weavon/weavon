@@ -436,10 +436,8 @@ impl Vp8Frame {
                 3 => 1, // TM_PRED -> B_TM_PRED
                 _ => 0, // DC_PRED -> B_DC_PRED
             };
-            for c in 0..4 {
-                *self.above_bmode.at_mut(mbx * 4 + c) = bm;
-                left.bmode[c] = bm;
-            }
+            self.above_bmode.at_mut(mbx * 4..mbx * 4 + 4).fill(bm);
+            left.bmode.fill(bm);
         }
         let uv_mode = hdr.read_tree(&VP8_UV_MODE_TREE, &VP8_KF_UV_PROBS) as u8;
         Vp8Macroblock {
