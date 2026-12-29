@@ -1,4 +1,5 @@
 //! The host owns the calculator. An edit owns the input, overlay and output.
+mod groups;
 use std::collections::HashSet;
 use weavon_archive::xml::Splice;
 use weavon_core::revision::Sha256Digest;
@@ -39,6 +40,9 @@ pub struct Request<'a> {
     pub package: &'a [u8],
     /// Candidate values and formula graph.
     pub workbook: &'a Workbook,
+    /// Original array extents. Each stored member needs an individual result.
+    /// The workbook graph links members to the master for refusal propagation.
+    pub arrays: &'a [model::Reference],
     /// The overwritten values, in edit order.
     pub changes: &'a [Change],
     /// Formula refusals of the adapter before calculation.
@@ -190,8 +194,11 @@ impl Calculation<'_> {
         let mut changes = Vec::with_capacity(writes.len());
         let strings = book.strings(&mut session.parts)?;
         let mut count = 0usize;
+        let mut arrays = Vec::new();
+        let mut budget = limits.max_archive_size;
         for sheet in book.sheets.iter().filter(|s| s.worksheet) {
             let mut model = model::Sheet::new(&sheet.name);
+            let mut groups = groups::Groups::default();
             let xml = session.parts.xml(&sheet.path)?;
             let tree = &xml.tree;
             let grid = Grid::read(tree)?;
@@ -205,6 +212,7 @@ impl Calculation<'_> {
                         CellPos::new(row.number - 1, u32::from(c.col) - 1).ok_or_else(invalid)?;
                     let shown = sheet::show(tree, Some(c.node), &strings)?;
                     let content = if let Shown::Formula(expr) = shown {
+                        groups.observe(tree, c.node, at)?;
                         let cached = value(sheet::cached_value(tree, Some(c.node), &strings)?)?;
                         Some(CellContent::formula(
                             &expr,
@@ -217,6 +225,7 @@ impl Calculation<'_> {
                     model.cells.insert(at, model::Cell { content, style });
                 }
             }
+            groups.expand(&mut model, &mut arrays, &mut budget)?;
             if sheet.path == target.path {
                 for &(at, new) in writes {
                     let at = pos(at)?;
@@ -263,6 +272,7 @@ impl Calculation<'_> {
                 revision,
                 package: bytes,
                 workbook: &workbook,
+                arrays: &arrays,
                 changes: &changes,
                 preflight: &preflight,
                 date_1904,
@@ -370,7 +380,6 @@ impl Plan {
             let tree = &part.tree;
             let grid = Grid::read(tree)?;
             let mut edits = Vec::new();
-            let mut arrays = Vec::new();
             for (&at, cell) in &model.cells {
                 let Some(CellContent::Formula { state, .. }) = cell.content.as_ref() else {
                     continue;
@@ -378,14 +387,7 @@ impl Plan {
                 let key =
                     sheet::cell_at((at.column() + 1) as u16, at.row() + 1).ok_or_else(invalid)?;
                 let node = grid.cell(key).ok_or_else(invalid)?;
-                let formula = tree
-                    .child(node, Vocab::Spreadsheet, "f")
-                    .ok_or_else(invalid)?;
-                if tree.attr(formula, "t") == Some("array")
-                    && let Some(range) = tree.attr(formula, "ref").and_then(Area::parse)
-                {
-                    arrays.push(range);
-                }
+                let formula = tree.child(node, Vocab::Spreadsheet, "f");
                 let expected = match state {
                     FormulaState::Evaluated(v) => Some(v),
                     FormulaState::StaleUncomputed => None,
@@ -411,36 +413,27 @@ impl Plan {
                     Value::Text(s) => ("str", markup::text(s)),
                     Value::Error(v) => ("e", markup::text(v.as_str())),
                 };
-                if tree.attr(node, "t").unwrap_or("n") != kind {
+                let name = tree.sibling_name(formula.unwrap_or(node), "v");
+                let bytes = format!("<{name}>{text}</{name}>").into_bytes();
+                let set_type = tree.attr(node, "t").unwrap_or("n") != kind;
+                if formula.is_none() && old.is_none() {
+                    let attrs = set_type.then(|| ("t", kind.to_owned()));
+                    edits.extend(markup::extend(tree, node, attrs.as_slice(), &bytes)?);
+                    continue;
+                }
+                if set_type {
                     edits.push(markup::set_attr(tree, node, "t", kind));
                 }
-                let name = tree.sibling_name(formula, "v");
-                let bytes = format!("<{name}>{text}</{name}>").into_bytes();
                 if let Some(index) = old {
                     let range = tree.outer(index);
                     if tree.slice(range.clone()) != bytes {
                         edits.push(Splice { range, bytes });
                     }
                 } else {
-                    edits.push(markup::insert(tree.outer(formula).end, bytes));
-                }
-            }
-            if !arrays.is_empty() {
-                for row in grid.rows {
-                    for cell in row.cells {
-                        let Some(index) = tree.child(cell.node, Vocab::Spreadsheet, "v") else {
-                            continue;
-                        };
-                        let at = sheet::cell_at(cell.col, row.number).ok_or_else(invalid)?;
-                        if tree.child(cell.node, Vocab::Spreadsheet, "f").is_none()
-                            && arrays.iter().any(|range| range.contains(at))
-                        {
-                            if verify {
-                                return Err(invalid());
-                            }
-                            edits.push(markup::remove(tree, index));
-                        }
-                    }
+                    edits.push(markup::insert(
+                        tree.outer(formula.ok_or_else(invalid)?).end,
+                        bytes,
+                    ));
                 }
             }
             if !edits.is_empty() {

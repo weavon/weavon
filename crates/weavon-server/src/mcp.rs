@@ -183,6 +183,23 @@ pub struct McpServer {
     children: AtomicUsize,
     scan: InjectionScan,
     companion: Option<std::sync::Arc<dyn weavon_companion_ipc::CompanionHost>>,
+    #[cfg(feature = "office-edit")]
+    calculator: Option<CalculatorService>,
+}
+
+#[cfg(feature = "office-edit")]
+struct CalculatorService {
+    service: Box<dyn weavon::edit::calculation::Calculator + Send + Sync>,
+    max_steps: u64,
+}
+
+#[cfg(feature = "office-edit")]
+impl std::fmt::Debug for CalculatorService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CalculatorService")
+            .field("max_steps", &self.max_steps)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Adds source text and injection diagnostics for one input.
@@ -304,6 +321,8 @@ impl McpServer {
             children: AtomicUsize::new(0),
             scan,
             companion: None,
+            #[cfg(feature = "office-edit")]
+            calculator: None,
         }
     }
 
@@ -323,6 +342,19 @@ impl McpServer {
         self.companion.as_deref()
     }
 
+    /// Supply the host calculator and the work allowed for each edit request.
+    #[cfg(feature = "office-edit")]
+    pub fn with_calculator(
+        mut self,
+        service: impl weavon::edit::calculation::Calculator + Send + Sync + 'static,
+        max_steps: u64,
+    ) -> Self {
+        self.calculator = Some(CalculatorService {
+            service: Box::new(service),
+            max_steps,
+        });
+        self
+    }
     /// Returns the settings.
     pub fn config(&self) -> &McpConfig {
         &self.config

@@ -172,6 +172,14 @@ fn checkout(args: &[String]) -> Result<i32> {
 
 #[inline(never)]
 pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
+    run_calculated(args, mode, Default::default())
+}
+
+pub(super) fn run_calculated(
+    args: &[String],
+    mode: crate::JsonMode,
+    mut calculation: weavon::edit::calculation::Calculation<'_>,
+) -> Result<i32> {
     if let Some((command, rest)) = args.split_first()
         && command == "checkout"
     {
@@ -288,8 +296,7 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     if ops.is_empty() && job.checkout.is_some() {
         return report("unchanged", &original, "[]", None);
     }
-    let mut calculation =
-        weavon::edit::calculation::Calculation::new(None, job.require_calculation, 0);
+    calculation.required |= job.require_calculation;
     let edited = match weavon::edit::execute_calculated(
         &source,
         &job.file,

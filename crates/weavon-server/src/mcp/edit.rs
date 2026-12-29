@@ -118,7 +118,7 @@ impl McpServer {
         ) = if office {
             #[cfg(feature = "office-edit")]
             {
-                write_office(path, &bytes, a, cx)?
+                write_office(path, &bytes, a, cx, self.calculator.as_ref())?
             }
             #[cfg(not(feature = "office-edit"))]
             return Err(ToolError::option(
@@ -330,6 +330,7 @@ fn write_office(
     bytes: &[u8],
     a: Args<'_>,
     cx: &Context,
+    calculator: Option<&super::CalculatorService>,
 ) -> Result<(Edited, Option<&'static str>), ToolError> {
     use weavon::edit::{self, CellValue, Decision, calculation::Calculation};
     let raw = a.need("value")?;
@@ -359,7 +360,11 @@ fn write_office(
         return Err(ToolError::option("The checkout has no changes."));
     }
     cx.check_deadline()?;
-    let mut calc = Calculation::new(None, a.flag("recalculate"), 0);
+    let mut calc = Calculation::new(
+        calculator.map(|c| c.service.as_ref() as &dyn edit::calculation::Calculator),
+        a.flag("recalculate"),
+        calculator.map_or(0, |c| c.max_steps),
+    );
     let Decision::Complete(result) = edit::execute_calculated(
         bytes,
         path,
