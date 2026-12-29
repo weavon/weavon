@@ -854,31 +854,38 @@ fn write_package(
     context: &Context,
     stamp: i64,
 ) -> Result<Vec<u8>> {
-    let limit = context.limits.max_archive_size;
-    let mut writer = ArchiveWriter::with_input_limit(limit);
     let mut changed_sorted: Vec<(&String, &Vec<u8>)> =
         changed.iter().map(|(k, v)| (k, v)).collect();
     changed_sorted.sort_cold_by(|a, b| a.0.cmp(b.0));
-    let mut index = 0usize;
-    let mut write_entry = |name: &str, bytes: &[u8]| -> Result<()> {
+    let updates = changed_sorted
+        .into_iter()
+        .map(|(name, bytes)| (name.as_str(), std::borrow::Cow::Borrowed(bytes.as_slice())));
+    let existing = package
+        .entries
+        .iter()
+        .filter(|(name, _)| !changed.iter().any(|(k, _)| k == *name))
+        .map(|(name, bytes)| (name.as_str(), std::borrow::Cow::Borrowed(bytes.as_ref())));
+    write_entries(updates.chain(existing), context, stamp)
+}
+
+pub(in crate::writer) fn write_entries<'a>(
+    entries: impl Iterator<Item = (&'a str, std::borrow::Cow<'a, [u8]>)>,
+    context: &Context,
+    stamp: i64,
+) -> Result<Vec<u8>> {
+    let limit = context.limits.max_archive_size;
+    let mut writer = ArchiveWriter::with_input_limit(limit);
+    for (index, (name, bytes)) in entries.enumerate() {
         if index >= context.limits.max_archive_entries {
             return Err(
                 crate::writer::parse_err(crate::cold::get(crate::cold::ERR_ENTRY_LIMIT)).into(),
             );
         }
-        index += 1;
         writer
-            .write_deflated_checked(name, bytes, Some(stamp), || context.check_deadline())?
+            .write_deflated_checked(name, bytes.as_ref(), Some(stamp), || {
+                context.check_deadline()
+            })?
             .map_err(zip_error)?;
-        Ok(())
-    };
-    for (name, bytes) in changed_sorted {
-        write_entry(name, bytes)?;
-    }
-    for (name, bytes) in &package.entries {
-        if !changed.iter().any(|(k, _)| k == name) {
-            write_entry(name, bytes)?;
-        }
     }
     let bytes = writer.finish().map_err(zip_error)?;
     if bytes.len() > to_usize(limit) {

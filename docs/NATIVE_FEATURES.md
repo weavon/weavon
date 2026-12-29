@@ -235,6 +235,12 @@ weavon -f markdown+x_criticmarkup draft.md -t docx+x_criticmarkup -o review.docx
 weavon review.docx --track-changes=all -t markdown+x_criticmarkup -o draft-reviewed.md
 ```
 
+To rebuild a Word document from its layout, run
+`weavon source.docx -V docx-reconstruct -o rebuilt.docx`. This recreates
+the sections, tables, paragraphs and fields. It reports changes to style
+definitions and refuses content it cannot rebuild. Omit the variable to
+preserve the original package when the document is unchanged.
+
 To preserve citations and cross-references as updatable Word fields (`REF`, `SEQ`, and Zotero citation fields), enable `+x_crossref` alongside `--docx-live-fields` so `--citeproc` does not treat `@sec:intro` or `@fig:chart` as a citation.
 
 ```sh

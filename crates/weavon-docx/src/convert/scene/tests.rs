@@ -584,3 +584,37 @@ fn direct_mark_size_and_grid_survive_capture() {
         Length::twips(360)
     );
 }
+
+#[test]
+fn requested_reconstruction_preserves_sections_links_and_refuses_changed_text() {
+    use crate::writer::DocxWriter;
+    use weavon_core::{BinaryWriter, WriterOptions};
+    let (mut doc, scene) = read(CompatMode::Native, true);
+    let mut context = Context::pure().with_compat(CompatMode::Native);
+    context.set_scene(scene);
+    let mut options = WriterOptions::default();
+    options
+        .variables
+        .0
+        .insert("docx-reconstruct".into(), weavon_templates::Val::Bool(true));
+    let bytes = DocxWriter.write(&doc, &options, &mut context).unwrap();
+    let (again, reopened) = read_word(&bytes);
+    assert_eq!(again.blocks.len(), doc.blocks.len());
+    assert_eq!(reopened.sections().len(), 2);
+    assert!(word(&reopened, 0).footers.default.is_some());
+    assert!(word(&reopened, 1).page.size().width > word(&reopened, 1).page.size().height);
+    assert_eq!(
+        reopened.para(source(&reopened, 0)).runs[0].kind,
+        RunKind::Text {
+            text: "Title".into()
+        }
+    );
+    doc.blocks.pop();
+    assert!(DocxWriter.write(&doc, &options, &mut context).is_err());
+    context.set_compat_mode(CompatMode::Pandoc);
+    let with = DocxWriter.write(&doc, &options, &mut context).unwrap();
+    let without = DocxWriter
+        .write(&doc, &WriterOptions::default(), &mut context)
+        .unwrap();
+    assert_eq!(with, without);
+}
