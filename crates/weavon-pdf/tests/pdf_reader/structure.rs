@@ -751,3 +751,32 @@ fn a_stream_subsection_past_the_last_object_number_takes_no_more_rows() {
     let (doc, _) = read(&file);
     assert_eq!(doc.blocks, vec![Block::Para(words("Older text"))]);
 }
+
+#[test]
+fn a_damaged_previous_section_keeps_the_pages_and_ordered_stream_warnings() {
+    let mut pdf = classic_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /Contents [4 0 R 5 0 R 6 0 R] /Resources << /Font << /F1 7 0 R >> >> >>".to_vec(),
+        stream("/Filter /BadA", b"x"),
+        stream("", b"BT /F1 12 Tf 72 720 Td (Kept) Tj ET"),
+        stream("/Filter /BadB", b"y"),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+    ], "/Root 1 0 R /Prev 1");
+    pdf.splice(..0, *b"preamble\n");
+    let (doc, context) = read(&pdf);
+    assert_eq!(
+        doc,
+        Pandoc {
+            meta: Meta::default(),
+            blocks: vec![Block::Para(words("Kept"))]
+        }
+    );
+    let warnings = context.diagnostics();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].code, weavon_pdf::STREAM_SKIPPED_DIAGNOSTIC_CODE);
+    let message = &warnings[0].message;
+    assert!(message.contains("page 1: the reader skipped 2 content stream"));
+    let (_, rest) = message.split_once("/BadA").expect("first skipped stream");
+    assert!(rest.contains("/BadB"), "{message}");
+}
