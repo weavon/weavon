@@ -1,11 +1,37 @@
+mod format;
+
+use std::borrow::Cow;
+
+use super::xml::{Arg, Budget, DECL, R, W, Xml};
 use super::{Context, Pandoc, Result, archive_timestamp, package, parse_err};
 use weavon_core::Diagnostic;
 use weavon_scene::{self as src, SceneContext as _};
-use weavon_scene_docx::{
-    self as out,
-    units::{HalfPoints, SignedTwips, Twips},
-};
+use weavon_templates::{Context as Variables, Val};
 
+const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
+const CT_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
+const RELS_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+const REL_BASE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
+const WORD_CT: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.";
+
+pub(super) fn is_enabled(variables: &Variables) -> bool {
+    variables.get("docx-reconstruct").is_some_and(val_enabled)
+}
+
+fn val_enabled(value: &Val) -> bool {
+    match value {
+        Val::Bool(flag) => *flag,
+        Val::Null => false,
+        Val::Simple(doc) => !matches!(
+            doc.render(None).trim().to_ascii_lowercase().as_str(),
+            "" | "0" | "false" | "off" | "no"
+        ),
+        Val::List(items) => items.last().is_some_and(val_enabled),
+        Val::Map(entries) => !entries.0.is_empty(),
+    }
+}
+
+#[inline(never)]
 pub(super) fn write(doc: &Pandoc, context: &mut Context) -> Result<Vec<u8>> {
     let scene = context
         .scene()
@@ -21,295 +47,714 @@ pub(super) fn write(doc: &Pandoc, context: &mut Context) -> Result<Vec<u8>> {
             parse_err("The edited document no longer matches its Word source layout.").into(),
         );
     }
-    let mut model = out::SceneDoc::default();
-    let settings = scene.settings();
-    model.settings.mirror_margins = settings.mirror_margins;
-    model.settings.even_and_odd_headers = settings.even_and_odd_headers;
-    model.settings.default_tab = twips(settings.default_tab);
-    model.settings.layout_rules = match settings.compatibility_mode.unwrap_or(12) {
-        0..=12 => out::LayoutRules::Word2007,
-        13..=14 => out::LayoutRules::Word2010,
-        _ => out::LayoutRules::Word2013,
-    };
-    let mut adapter = Adapter {
+    let limit = usize::try_from(context.limits.max_archive_size).unwrap_or(usize::MAX);
+    let mut emitter = Emitter {
         scene,
+        budget: Budget::new(limit),
+        parts: Vec::new(),
+        headers: Vec::new(),
+        fonts: Vec::new(),
         style_loss: false,
     };
-    for (index, section) in scene.sections().iter().enumerate() {
-        context.check_deadline()?;
-        let src::SectionKind::Word { section } = &section.kind else {
-            return Err(unsupported().into());
-        };
-        let id = scene.section_id(index).ok_or_else(unsupported)?;
-        let range = scene.section_body(id);
-        let items = scene
-            .story(scene.body())
-            .items()
-            .get(range.start as usize..range.end as usize)
-            .ok_or_else(unsupported)?;
-        let mut target = out::Section::default();
-        let props = &mut target.props;
-        let size = section.page.size();
-        props.page = out::PageSize::new(
-            twips(size.width.get()).get(),
-            twips(size.height.get()).get(),
-        );
-        let m = section.page.margins();
-        props.margins = out::Margins {
-            top: signed(m.top),
-            bottom: signed(m.bottom),
-            left: twips(m.left),
-            right: twips(m.right),
-            header: twips(m.header),
-            footer: twips(m.footer),
-            gutter: twips(m.gutter),
-            gutter_at_top: false,
-        };
-        props.title_page = section.title_page;
-        props.page_numbers.start = section.numbering.start;
-        props.start = match section.start {
-            src::SectionStart::Continuous => out::SectionStart::Continuous,
-            src::SectionStart::EvenPage => out::SectionStart::EvenPage,
-            src::SectionStart::OddPage => out::SectionStart::OddPage,
-            _ => out::SectionStart::NextPage,
-        };
-        props.grid = section.line_grid.map(|grid| out::LineGrid {
-            kind: out::GridKind::Lines,
-            line_pitch: twips(grid.line_pitch),
-            char_space: 0,
-        });
-        props.headers = adapter.headers(&section.headers)?;
-        props.footers = adapter.headers(&section.footers)?;
-        target.blocks = adapter.blocks(items, 0)?;
-        model.sections.push(target);
+    let entries = emitter.build(context)?;
+    if emitter.style_loss {
+        context.emit_diagnostic(Diagnostic::warning(
+            "docx-reconstructed-style",
+            "The reconstructed file uses resolved formatting in place of source styles, borders and shading.",
+        ));
     }
-    if adapter.style_loss {
-        context.emit_diagnostic(Diagnostic::warning("docx-reconstructed-style","The reconstructed file uses resolved formatting in place of source styles, borders and shading."));
-    }
-    let model = out::decompile(model, &out::SceneFitTable::default());
-    let out::Route::Scene(job) = out::route(out::WriteMode::NativeScene, Some(&model), true) else {
-        return Err(unsupported().into());
-    };
-    let package = job
-        .write(&out::EmitOptions {
-            max_part_bytes: context.limits.max_archive_size as usize,
-            ..Default::default()
-        })
-        .map_err(|error| parse_err(&error.to_string()))?;
     let stamp = archive_timestamp(context);
-    package::write_entries(package.entries(), context, stamp)
+    package::write_entries(
+        entries
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), Cow::Borrowed(bytes.as_slice()))),
+        context,
+        stamp,
+    )
 }
 
-fn unsupported() -> weavon_core::Error {
+#[cold]
+#[inline(never)]
+pub(super) fn unsupported() -> weavon_core::Error {
     parse_err(
         "The Word source contains content that cannot be reconstructed. Use the original DOCX package to preserve it.",
     )
 }
-fn twips(value: src::Length) -> Twips {
-    Twips::new((value.half_emu() / 1270).min(u64::from(u32::MAX)) as u32)
+
+pub(super) fn twips(value: src::Length) -> u64 {
+    (value.half_emu() / 1270).min(u64::from(u32::MAX))
 }
-fn signed(value: src::SignedLength) -> SignedTwips {
-    SignedTwips::new(
-        (value.half_emu() / 1270).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
-    )
+
+pub(super) fn half_points(value: src::Length) -> u64 {
+    (value.half_emu() / 12700).min(u64::from(u16::MAX))
 }
-fn space(value: src::Space) -> out::Space {
-    match value {
-        src::Space::Abs { length } => out::Space::Twips(twips(length)),
-        src::Space::Lines { lines } => out::Space::Lines(Twips::new(lines.get())),
-        _ => out::Space::Auto,
+
+pub(super) fn signed_twips(value: src::SignedLength) -> i64 {
+    (value.half_emu() / 1270).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+}
+
+#[inline(never)]
+pub(super) fn attr(xml: &mut Xml, name: &str, value: Arg<'_>) {
+    xml.fill(" \0=\"\0\"", &[Arg::Raw(name), value]);
+}
+
+#[inline(never)]
+pub(super) fn empty_val(xml: &mut Xml, tag: &str, value: Arg<'_>) {
+    xml.fill("<\0 w:val=\"\0\"/>", &[Arg::Raw(tag), value]);
+}
+
+fn rgb_hex(color: src::Color) -> [u8; 6] {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    [
+        HEX[(color.r >> 4) as usize],
+        HEX[(color.r & 0xF) as usize],
+        HEX[(color.g >> 4) as usize],
+        HEX[(color.g & 0xF) as usize],
+        HEX[(color.b >> 4) as usize],
+        HEX[(color.b & 0xF) as usize],
+    ]
+}
+
+#[inline(never)]
+pub(super) fn highlight_name(color: src::Color) -> Option<&'static str> {
+    const RGB: [[u8; 3]; 16] = [
+        [0, 0, 0],
+        [0, 0, 255],
+        [0, 255, 255],
+        [0, 0, 128],
+        [0, 128, 128],
+        [128, 128, 128],
+        [0, 128, 0],
+        [128, 0, 128],
+        [128, 0, 0],
+        [128, 128, 0],
+        [0, 255, 0],
+        [192, 192, 192],
+        [255, 0, 255],
+        [255, 0, 0],
+        [255, 255, 255],
+        [255, 255, 0],
+    ];
+    const NAMES: &str = "black,blue,cyan,darkBlue,darkCyan,darkGray,darkGreen,darkMagenta,darkRed,darkYellow,green,lightGray,magenta,red,white,yellow";
+    let needle = [color.r, color.g, color.b];
+    for (rgb, name) in RGB.into_iter().zip(NAMES.split(',')) {
+        if rgb == needle {
+            return Some(name);
+        }
+    }
+    None
+}
+
+#[derive(Default)]
+pub(super) struct Rels {
+    items: Vec<(&'static str, String, bool)>,
+}
+
+impl Rels {
+    #[inline(never)]
+    pub(super) fn add(&mut self, kind: &'static str, target: String, external: bool) -> String {
+        if let Some(pos) = self
+            .items
+            .iter()
+            .position(|(k, t, e)| *k == kind && *t == target && *e == external)
+        {
+            return format!("rId{}", pos + 1);
+        }
+        self.items.push((kind, target, external));
+        format!("rId{}", self.items.len())
+    }
+
+    #[inline(never)]
+    fn write(&self, budget: &Budget) -> Result<Vec<u8>> {
+        let mut xml = budget.xml();
+        xml.fill(
+            "\0<Relationships xmlns=\"\0\">",
+            &[Arg::Raw(DECL), Arg::Raw(RELS_NS)],
+        );
+        for (idx, (kind, target, external)) in self.items.iter().enumerate() {
+            xml.fill(
+                "<Relationship Id=\"rId\0\" Type=\"\0\0\" Target=\"\0\"",
+                &[
+                    Arg::U64(idx as u64 + 1),
+                    Arg::Raw(REL_BASE),
+                    Arg::Raw(kind),
+                    Arg::Esc(target),
+                ],
+            );
+            if *external {
+                xml.raw(" TargetMode=\"External\"");
+            }
+            xml.raw("/>");
+        }
+        xml.raw("</Relationships>");
+        Ok(xml.into_string()?.into_bytes())
     }
 }
 
-struct Adapter<'a> {
-    scene: &'a src::SceneDoc,
-    style_loss: bool,
+struct Part {
+    name: String,
+    content_type: &'static str,
+    bytes: Vec<u8>,
 }
-impl Adapter<'_> {
-    fn headers(&mut self, set: &src::HeaderSet) -> Result<out::HeaderSet> {
-        let mut story = |id| self.blocks(self.scene.story(id).items(), 0);
-        Ok(out::HeaderSet {
-            first: set.first.map(&mut story).transpose()?,
-            even: set.even.map(&mut story).transpose()?,
-            default: set.default.map(story).transpose()?,
-        })
+
+struct HeaderCache {
+    is_footer: bool,
+    bytes: Vec<u8>,
+    rels: Vec<(&'static str, String, bool)>,
+    file: String,
+}
+
+pub(super) struct Emitter<'a> {
+    pub(super) scene: &'a src::SceneDoc,
+    budget: Budget,
+    parts: Vec<Part>,
+    headers: Vec<HeaderCache>,
+    fonts: Vec<&'a str>,
+    pub(super) style_loss: bool,
+}
+
+struct TableCtx<'a> {
+    id: src::TableId,
+    grid: &'a [u64],
+    depth: usize,
+}
+
+impl<'a> Emitter<'a> {
+    pub(super) fn note_font(&mut self, id: src::FontId) -> &'a str {
+        let name = self.scene.font(id).name.as_str();
+        if let Err(pos) = self.fonts.binary_search(&name) {
+            self.fonts.insert(pos, name);
+        }
+        name
     }
-    fn blocks(&mut self, items: &[src::Content], depth: usize) -> Result<Vec<out::Block>> {
+
+    #[inline(never)]
+    pub(super) fn color_attr(&mut self, xml: &mut Xml, key: &str, color: src::ColorRef) {
+        match color {
+            src::ColorRef::Auto => attr(xml, key, Arg::Raw("auto")),
+            src::ColorRef::Rgb { color } => {
+                let buf = rgb_hex(color);
+                if let Ok(hex) = std::str::from_utf8(&buf) {
+                    attr(xml, key, Arg::Raw(hex));
+                }
+            }
+            _ => self.style_loss = true,
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn color_elem(&mut self, xml: &mut Xml, tag: &str, color: src::ColorRef) {
+        match color {
+            src::ColorRef::Auto => empty_val(xml, tag, Arg::Raw("auto")),
+            src::ColorRef::Rgb { color } => {
+                let buf = rgb_hex(color);
+                if let Ok(hex) = std::str::from_utf8(&buf) {
+                    empty_val(xml, tag, Arg::Raw(hex));
+                }
+            }
+            _ => self.style_loss = true,
+        }
+    }
+
+    pub(super) fn indent(&mut self, value: src::Indent) -> Option<i64> {
+        match value {
+            src::Indent::Abs { length } => Some(signed_twips(length)),
+            _ => {
+                self.style_loss = true;
+                None
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn build(&mut self, context: &Context) -> Result<Vec<(String, Vec<u8>)>> {
+        let mut doc_rels = Rels::default();
+        let mut body = self.budget.xml();
+        body.fill(
+            "\0<w:document xmlns:w=\"\0\" xmlns:r=\"\0\" xmlns:xml=\"\0\"><w:body>",
+            &[Arg::Raw(DECL), Arg::Raw(W), Arg::Raw(R), Arg::Raw(XML_NS)],
+        );
+        let section_count = self.scene.sections().len();
+        for (index, section) in self.scene.sections().iter().enumerate() {
+            context.check_deadline()?;
+            let src::SectionKind::Word { section } = &section.kind else {
+                return Err(unsupported().into());
+            };
+            let id = self.scene.section_id(index).ok_or_else(unsupported)?;
+            let range = self.scene.section_body(id);
+            let items = self
+                .scene
+                .story(self.scene.body())
+                .items()
+                .get(range.start as usize..range.end as usize)
+                .ok_or_else(unsupported)?;
+            let refs = self.section_headers(section, &mut doc_rels)?;
+            let mut sect_xml = self.budget.xml();
+            self.write_sect_pr(&mut sect_xml, section, &refs);
+            let sect_str = sect_xml.into_string()?;
+            let is_last = index + 1 == section_count;
+            if is_last {
+                self.blocks(&mut body, items, 0, None, &mut doc_rels)?;
+                body.raw(&sect_str);
+            } else if let Some((last, before)) = items.split_last() {
+                self.blocks(&mut body, before, 0, None, &mut doc_rels)?;
+                match *last {
+                    src::Content::Para { para } => {
+                        self.paragraph(
+                            &mut body,
+                            self.scene.para(para),
+                            Some(&sect_str),
+                            &mut doc_rels,
+                        )?;
+                    }
+                    _ => {
+                        self.blocks(
+                            &mut body,
+                            std::slice::from_ref(last),
+                            0,
+                            None,
+                            &mut doc_rels,
+                        )?;
+                        body.fill("<w:p><w:pPr>\0</w:pPr></w:p>", &[Arg::Raw(&sect_str)]);
+                    }
+                }
+            } else {
+                body.fill("<w:p><w:pPr>\0</w:pPr></w:p>", &[Arg::Raw(&sect_str)]);
+            }
+        }
+        body.raw("</w:body></w:document>");
+        let doc_bytes = body.into_string()?.into_bytes();
+
+        for (rel, file, ct, bytes) in [
+            ("styles", "styles.xml", "styles+xml", self.styles_xml()?),
+            (
+                "settings",
+                "settings.xml",
+                "settings+xml",
+                self.settings_xml()?,
+            ),
+            (
+                "fontTable",
+                "fontTable.xml",
+                "fontTable+xml",
+                self.fonts_xml()?,
+            ),
+        ] {
+            doc_rels.add(rel, file.to_owned(), false);
+            self.parts.push(Part {
+                name: format!("word/{file}"),
+                content_type: ct,
+                bytes,
+            });
+        }
+        self.parts.push(Part {
+            name: "word/document.xml".to_owned(),
+            content_type: "document.main+xml",
+            bytes: doc_bytes,
+        });
+        let doc_rels_bytes = doc_rels.write(&self.budget)?;
+
+        let mut root_rels = Rels::default();
+        root_rels.add("officeDocument", "word/document.xml".to_owned(), false);
+        let root_rels_bytes = root_rels.write(&self.budget)?;
+
+        let ct_bytes = self.content_types_xml()?;
+        let mut out = Vec::with_capacity(self.parts.len() + 3);
+        out.push(("[Content_Types].xml".to_owned(), ct_bytes));
+        out.push(("_rels/.rels".to_owned(), root_rels_bytes));
+        out.push(("word/_rels/document.xml.rels".to_owned(), doc_rels_bytes));
+        for part in std::mem::take(&mut self.parts) {
+            out.push((part.name, part.bytes));
+        }
+        Ok(out)
+    }
+
+    #[inline(never)]
+    fn section_headers(
+        &mut self,
+        section: &src::WordSection,
+        doc_rels: &mut Rels,
+    ) -> Result<Vec<(bool, &'static str, String)>> {
+        let mut refs = Vec::new();
+        for (is_footer, set) in [(false, &section.headers), (true, &section.footers)] {
+            for (kind, story) in [
+                ("first", set.first),
+                ("even", set.even),
+                ("default", set.default),
+            ] {
+                let Some(story) = story else { continue };
+                let file = self.write_header(is_footer, story)?;
+                let rel_kind = if is_footer { "footer" } else { "header" };
+                let rid = doc_rels.add(rel_kind, file, false);
+                refs.push((is_footer, kind, rid));
+            }
+        }
+        Ok(refs)
+    }
+
+    #[inline(never)]
+    fn write_header(&mut self, is_footer: bool, story: src::StoryId) -> Result<String> {
+        let tag = if is_footer { "w:ftr" } else { "w:hdr" };
+        let mut rels = Rels::default();
+        let mut xml = self.budget.xml();
+        xml.fill(
+            "\0<\0 xmlns:w=\"\0\" xmlns:r=\"\0\" xmlns:xml=\"\0\">",
+            &[
+                Arg::Raw(DECL),
+                Arg::Raw(tag),
+                Arg::Raw(W),
+                Arg::Raw(R),
+                Arg::Raw(XML_NS),
+            ],
+        );
+        let items = self.scene.story(story).items();
+        self.blocks(&mut xml, items, 0, None, &mut rels)?;
+        xml.fill("</\0>", &[Arg::Raw(tag)]);
+        let bytes = xml.into_string()?.into_bytes();
+        if let Some(existing) = self
+            .headers
+            .iter()
+            .find(|h| h.is_footer == is_footer && h.bytes == bytes && h.rels == rels.items)
+        {
+            return Ok(existing.file.clone());
+        }
+        let number = self
+            .headers
+            .iter()
+            .filter(|h| h.is_footer == is_footer)
+            .count()
+            + 1;
+        let prefix = if is_footer { "footer" } else { "header" };
+        let file = format!("{prefix}{number}.xml");
+        let ct = if is_footer {
+            "footer+xml"
+        } else {
+            "header+xml"
+        };
+        if !rels.items.is_empty() {
+            let rels_bytes = rels.write(&self.budget)?;
+            self.parts.push(Part {
+                name: format!("word/_rels/{file}.rels"),
+                content_type: "",
+                bytes: rels_bytes,
+            });
+        }
+        self.parts.push(Part {
+            name: format!("word/{file}"),
+            content_type: ct,
+            bytes: bytes.clone(),
+        });
+        self.headers.push(HeaderCache {
+            is_footer,
+            bytes,
+            rels: rels.items,
+            file: file.clone(),
+        });
+        Ok(file)
+    }
+
+    #[inline(never)]
+    fn write_sect_pr(
+        &self,
+        xml: &mut Xml,
+        section: &src::WordSection,
+        refs: &[(bool, &'static str, String)],
+    ) {
+        xml.raw("<w:sectPr>");
+        for (is_footer, kind, rid) in refs {
+            let tag = if *is_footer {
+                "w:footerReference"
+            } else {
+                "w:headerReference"
+            };
+            xml.fill(
+                "<\0 w:type=\"\0\" r:id=\"\0\"/>",
+                &[Arg::Raw(tag), Arg::Raw(kind), Arg::Raw(rid)],
+            );
+        }
+        let start = match section.start {
+            src::SectionStart::Continuous => Some("continuous"),
+            src::SectionStart::EvenPage => Some("evenPage"),
+            src::SectionStart::OddPage => Some("oddPage"),
+            _ => None,
+        };
+        if let Some(start) = start {
+            empty_val(xml, "w:type", Arg::Raw(start));
+        }
+        let size = section.page.size();
+        let w = twips(size.width.get()).max(1);
+        let h = twips(size.height.get()).max(1);
+        let orient = if w > h { "landscape" } else { "portrait" };
+        xml.fill(
+            "<w:pgSz w:w=\"\0\" w:h=\"\0\" w:orient=\"\0\"/>",
+            &[Arg::U64(w), Arg::U64(h), Arg::Raw(orient)],
+        );
+        let m = section.page.margins();
+        xml.fill(
+            "<w:pgMar w:top=\"\0\" w:right=\"\0\" w:bottom=\"\0\" w:left=\"\0\" w:header=\"\0\" w:footer=\"\0\" w:gutter=\"\0\"/>",
+            &[
+                Arg::I64(signed_twips(m.top)),
+                Arg::U64(twips(m.right)),
+                Arg::I64(signed_twips(m.bottom)),
+                Arg::U64(twips(m.left)),
+                Arg::U64(twips(m.header)),
+                Arg::U64(twips(m.footer)),
+                Arg::U64(twips(m.gutter)),
+            ],
+        );
+        if let Some(start) = section.numbering.start {
+            xml.raw("<w:pgNumType");
+            attr(xml, "w:start", Arg::U64(u64::from(start)));
+            xml.raw("/>");
+        }
+        if section.title_page {
+            xml.raw("<w:titlePg/>");
+        }
+        if let Some(grid) = section.line_grid {
+            xml.raw("<w:docGrid w:type=\"lines\"");
+            attr(xml, "w:linePitch", Arg::U64(twips(grid.line_pitch)));
+            xml.raw("/>");
+        }
+        xml.raw("</w:sectPr>");
+    }
+
+    #[inline(never)]
+    fn blocks(
+        &mut self,
+        xml: &mut Xml,
+        items: &[src::Content],
+        depth: usize,
+        sect_pr: Option<&str>,
+        rels: &mut Rels,
+    ) -> Result<()> {
         if depth >= 64 {
             return Err(unsupported().into());
         }
-        let mut blocks = Vec::with_capacity(items.len());
         for item in items {
-            blocks.push(match *item {
+            match *item {
                 src::Content::Para { para } => {
-                    out::Block::Paragraph(self.paragraph(self.scene.para(para))?)
+                    self.paragraph(xml, self.scene.para(para), sect_pr, rels)?;
                 }
                 src::Content::Table { table } => {
-                    let source = self.scene.table(table);
-                    self.style_loss = true;
-                    let mut target = out::Table {
-                        grid: out::Grid::Widths(source.grid().iter().copied().map(twips).collect()),
-                        ..Default::default()
-                    };
-                    for row in source.rows() {
-                        target.rows.push(out::Row {
-                            header: row.header,
-                            keep_whole: row.cant_split,
-                            height: match row.height {
-                                src::RowHeight::AtLeast { length } => {
-                                    out::RowHeight::AtLeast(twips(length))
-                                }
-                                src::RowHeight::Exact { length } => {
-                                    out::RowHeight::Exact(twips(length))
-                                }
-                                _ => out::RowHeight::Auto,
-                            },
-                            cells: Vec::new(),
-                        });
-                    }
-                    for (index, cell) in source.cells().iter().enumerate() {
-                        let story = self
-                            .scene
-                            .cell_story(table, index as u32)
-                            .ok_or_else(unsupported)?;
-                        let mut out = out::Cell::new(
-                            self.blocks(self.scene.story(story).items(), depth + 1)?,
-                        );
-                        out.columns = u16::try_from(cell.cols.get()).map_err(|_| unsupported())?;
-                        out.rows = u16::try_from(cell.rows.get()).map_err(|_| unsupported())?;
-                        target
-                            .rows
-                            .get_mut(cell.row as usize)
-                            .ok_or_else(unsupported)?
-                            .cells
-                            .push(out);
-                    }
-                    out::Block::Table(target)
+                    self.table(xml, table, depth, rels)?;
                 }
                 _ => return Err(unsupported().into()),
-            });
+            }
         }
-        Ok(blocks)
+        Ok(())
     }
-    fn paragraph(&mut self, para: &src::Paragraph) -> Result<out::Paragraph> {
-        let p = self.scene.para_format(para.format);
-        let mut target = out::Paragraph::default();
-        if para.list.is_some() || para.revision.is_some() {
+
+    #[inline(never)]
+    fn table(
+        &mut self,
+        xml: &mut Xml,
+        table_id: src::TableId,
+        depth: usize,
+        rels: &mut Rels,
+    ) -> Result<()> {
+        let source = self.scene.table(table_id);
+        self.style_loss = true;
+        let grid: Vec<u64> = source.grid().iter().copied().map(twips).collect();
+        if grid.len() > 63 {
             return Err(unsupported().into());
         }
-        self.style_loss |=
-            para.style.is_some() || p.shading.is_some() || p.borders != Default::default();
-        let props = &mut target.props;
-        props.keep_lines = Some(p.keep_lines);
-        props.keep_next = Some(p.keep_next);
-        props.page_break_before = Some(p.page_break_before);
-        props.widow_control = Some(p.widow_control);
-        props.space_before = Some(space(p.space_before));
-        props.space_after = Some(space(p.space_after));
-        props.contextual_spacing = Some(p.contextual_spacing);
-        let indent = |i| {
-            if let src::Indent::Abs { length } = i {
-                Some(signed(length))
-            } else {
-                None
-            }
+        let sum = grid.iter().copied().fold(0_u64, u64::saturating_add);
+        xml.fill(
+            "<w:tbl><w:tblPr><w:tblW w:w=\"\0\" w:type=\"dxa\"/><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid>",
+            &[Arg::U64(sum)],
+        );
+        for &w in &grid {
+            xml.raw("<w:gridCol");
+            attr(xml, "w:w", Arg::U64(w));
+            xml.raw("/>");
+        }
+        xml.raw("</w:tblGrid>");
+        let mut by_row: Vec<Vec<(usize, &src::Cell)>> = vec![Vec::new(); source.rows().len()];
+        for (idx, cell) in source.cells().iter().enumerate() {
+            by_row
+                .get_mut(cell.row as usize)
+                .ok_or_else(unsupported)?
+                .push((idx, cell));
+        }
+        let ctx = TableCtx {
+            id: table_id,
+            grid: &grid,
+            depth,
         };
-        props.indent_start = indent(p.start);
-        props.indent_end = indent(p.end);
-        props.indent_first = indent(p.first_line);
-        props.line = Some(match p.line {
-            src::LineSpacing::Auto { lines } => out::LineSpacing::Multiple(Twips::new(lines.get())),
-            src::LineSpacing::Exact { length } => out::LineSpacing::Exact(twips(length.get())),
-            src::LineSpacing::AtLeast { length } => out::LineSpacing::AtLeast(twips(length)),
-            _ => out::LineSpacing::SINGLE,
-        });
-        props.align = Some(match p.align {
-            src::Align::Center => out::Align::Center,
-            src::Align::End => out::Align::End,
-            src::Align::Both => out::Align::Justify,
-            src::Align::Distribute => out::Align::Distribute,
-            _ => out::Align::Start,
-        });
-        let mut link = None;
-        let mut field: Option<out::Field> = None;
-        for run in &para.runs {
-            if run.revision.is_some() {
-                return Err(unsupported().into());
-            }
-            let format = self.scene.run_format(run.format);
-            let inline = match &run.kind {
-                src::RunKind::Text { text } => {
-                    out::Inline::formatted(text.to_string(), self.run(format))
+        let mut carried: Vec<(u32, u32, u32)> = Vec::new();
+        for (row, cells) in source.rows().iter().zip(by_row) {
+            xml.raw("<w:tr>");
+            let has_tr_pr =
+                row.header || row.cant_split || !matches!(row.height, src::RowHeight::Auto);
+            if has_tr_pr {
+                xml.raw("<w:trPr>");
+                if row.cant_split {
+                    xml.raw("<w:cantSplit/>");
                 }
-                src::RunKind::Tab => out::Inline::text("\t"),
-                src::RunKind::Break { kind } => out::Inline::Break(match kind {
-                    src::BreakKind::Page => out::BreakKind::Page,
-                    src::BreakKind::Column => out::BreakKind::Column,
-                    _ => out::BreakKind::Line,
-                }),
-                src::RunKind::HyperlinkStart { target: dest } if link.is_none() => {
-                    let dest = match dest {
-                        src::LinkTarget::External { url } => out::LinkTarget::Url(url.to_string()),
-                        src::LinkTarget::Bookmark { name } => {
-                            out::LinkTarget::Bookmark(name.to_string())
-                        }
-                        _ => return Err(unsupported().into()),
-                    };
-                    link = Some((dest, target.content.len()));
-                    continue;
+                if row.header {
+                    xml.raw("<w:tblHeader/>");
                 }
-                src::RunKind::HyperlinkEnd => {
-                    let (dest, start) = link.take().ok_or_else(unsupported)?;
-                    out::Inline::Link {
-                        target: dest,
-                        content: target.content.split_off(start),
+                match row.height {
+                    src::RowHeight::AtLeast { length } => {
+                        xml.raw("<w:trHeight");
+                        attr(xml, "w:val", Arg::U64(twips(length)));
+                        xml.raw(" w:hRule=\"atLeast\"/>");
                     }
+                    src::RowHeight::Exact { length } => {
+                        xml.raw("<w:trHeight");
+                        attr(xml, "w:val", Arg::U64(twips(length)));
+                        xml.raw(" w:hRule=\"exact\"/>");
+                    }
+                    _ => {}
                 }
-                src::RunKind::FieldBegin { instruction, .. } if field.is_none() => {
-                    field = Some(out::Field {
-                        instruction: instruction.to_string(),
-                        result: Vec::new(),
-                    });
-                    continue;
-                }
-                src::RunKind::FieldSeparate if field.is_some() => continue,
-                src::RunKind::FieldEnd => out::Inline::Field(field.take().ok_or_else(unsupported)?),
-                _ => return Err(unsupported().into()),
-            };
-            if let Some(f) = &mut field {
-                let out::Inline::Run(run) = inline else {
-                    return Err(unsupported().into());
-                };
-                f.result.push(run);
-            } else {
-                target.content.push(inline);
+                xml.raw("</w:trPr>");
             }
+            let mut row_cells = cells.into_iter().peekable();
+            let mut next_carried = Vec::new();
+            for &(start, span, left) in &carried {
+                while let Some(&(idx, cell)) = row_cells.peek() {
+                    if cell.col >= start {
+                        break;
+                    }
+                    row_cells.next();
+                    self.write_cell(xml, &ctx, idx, cell, rels, &mut next_carried)?;
+                }
+                let width: u64 = grid
+                    .get(start as usize..(start + span) as usize)
+                    .map_or(0, |s| s.iter().copied().sum());
+                xml.raw("<w:tc><w:tcPr><w:tcW");
+                attr(xml, "w:w", Arg::U64(width));
+                xml.raw(" w:type=\"dxa\"/>");
+                if span > 1 {
+                    empty_val(xml, "w:gridSpan", Arg::U64(u64::from(span)));
+                }
+                xml.raw("<w:vMerge/></w:tcPr><w:p/></w:tc>");
+                if left > 1 {
+                    let pos = next_carried.partition_point(|&(s, _, _)| s <= start);
+                    next_carried.insert(pos, (start, span, left - 1));
+                }
+            }
+            for (idx, cell) in row_cells {
+                self.write_cell(xml, &ctx, idx, cell, rels, &mut next_carried)?;
+            }
+            carried = next_carried;
+            xml.raw("</w:tr>");
         }
-        if link.is_some() || field.is_some() {
-            return Err(unsupported().into());
-        }
-        Ok(target)
+        xml.raw("</w:tbl>");
+        Ok(())
     }
-    fn run(&self, r: &src::RunFormat) -> out::RunProps {
-        let name = |font| self.scene.font(font).name.to_string();
-        let mut props = out::RunProps::default().with_size(HalfPoints::new(
-            (r.size.get().half_emu() / 12700).min(u64::from(u16::MAX)) as u16,
-        ));
-        props.font = r.fonts.ascii.map(name);
-        props.font_high_ansi = r.fonts.h_ansi.map(name);
-        props.font_east_asia = r.fonts.east_asia.map(name);
-        props.font_complex = r.fonts.cs.map(name);
-        props.bold = Some(r.bold);
-        props.italic = Some(r.italic);
-        props.caps = Some(r.caps);
-        props.small_caps = Some(r.small_caps);
-        props.hidden = Some(r.hidden);
-        props.letter_spacing = Some(signed(r.spacing));
-        if let src::ColorRef::Rgb { color } = r.color {
-            props.color = Some(out::units::Color::Rgb(out::units::Rgb(
-                color.r, color.g, color.b,
-            )));
+
+    #[inline(never)]
+    fn write_cell(
+        &mut self,
+        xml: &mut Xml,
+        ctx: &TableCtx<'_>,
+        cell_idx: usize,
+        cell: &src::Cell,
+        rels: &mut Rels,
+        next_carried: &mut Vec<(u32, u32, u32)>,
+    ) -> Result<()> {
+        let story = self
+            .scene
+            .cell_story(ctx.id, cell_idx as u32)
+            .ok_or_else(unsupported)?;
+        let cols = cell.cols.get();
+        let rows = cell.rows.get();
+        let width: u64 = ctx
+            .grid
+            .get(cell.col as usize..(cell.col + cols) as usize)
+            .map_or(0, |s| s.iter().copied().sum());
+        xml.raw("<w:tc><w:tcPr><w:tcW");
+        attr(xml, "w:w", Arg::U64(width));
+        xml.raw(" w:type=\"dxa\"/>");
+        if cols > 1 {
+            empty_val(xml, "w:gridSpan", Arg::U64(u64::from(cols)));
         }
-        props
+        if rows > 1 {
+            xml.raw("<w:vMerge w:val=\"restart\"/>");
+            let pos = next_carried.partition_point(|&(s, _, _)| s <= cell.col);
+            next_carried.insert(pos, (cell.col, cols, rows - 1));
+        }
+        xml.raw("</w:tcPr>");
+        let items = self.scene.story(story).items();
+        self.blocks(xml, items, ctx.depth + 1, None, rels)?;
+        if items.is_empty() || matches!(items.last(), Some(src::Content::Table { .. })) {
+            xml.raw("<w:p/>");
+        }
+        xml.raw("</w:tc>");
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn styles_xml(&self) -> Result<Vec<u8>> {
+        let mut xml = self.budget.xml();
+        xml.fill(
+            "\0<w:styles xmlns:w=\"\0\"><w:docDefaults><w:rPrDefault><w:rPr/></w:rPrDefault><w:pPrDefault><w:pPr/></w:pPrDefault></w:docDefaults></w:styles>",
+            &[Arg::Raw(DECL), Arg::Raw(W)],
+        );
+        Ok(xml.into_string()?.into_bytes())
+    }
+
+    #[inline(never)]
+    fn settings_xml(&self) -> Result<Vec<u8>> {
+        let s = self.scene.settings();
+        let compat = match s.compatibility_mode.unwrap_or(12) {
+            0..=12 => 12_u64,
+            13..=14 => 14,
+            _ => 15,
+        };
+        let mut xml = self.budget.xml();
+        xml.fill(
+            "\0<w:settings xmlns:w=\"\0\">",
+            &[Arg::Raw(DECL), Arg::Raw(W)],
+        );
+        if s.mirror_margins {
+            xml.raw("<w:mirrorMargins/>");
+        }
+        if s.even_and_odd_headers {
+            xml.raw("<w:evenAndOddHeaders/>");
+        }
+        xml.fill(
+            "<w:defaultTabStop w:val=\"\0\"/><w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"\0\"/></w:compat></w:settings>",
+            &[Arg::U64(twips(s.default_tab)), Arg::U64(compat)],
+        );
+        Ok(xml.into_string()?.into_bytes())
+    }
+
+    #[inline(never)]
+    fn fonts_xml(&self) -> Result<Vec<u8>> {
+        let mut xml = self.budget.xml();
+        xml.fill("\0<w:fonts xmlns:w=\"\0\">", &[Arg::Raw(DECL), Arg::Raw(W)]);
+        for &name in &self.fonts {
+            xml.raw("<w:font");
+            attr(&mut xml, "w:name", Arg::Esc(name));
+            xml.raw("/>");
+        }
+        xml.raw("</w:fonts>");
+        Ok(xml.into_string()?.into_bytes())
+    }
+
+    #[inline(never)]
+    fn content_types_xml(&self) -> Result<Vec<u8>> {
+        let mut xml = self.budget.xml();
+        xml.fill(
+            "\0<Types xmlns=\"\0\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>",
+            &[Arg::Raw(DECL), Arg::Raw(CT_NS)],
+        );
+        for part in &self.parts {
+            if part.content_type.is_empty() {
+                continue;
+            }
+            xml.fill(
+                "<Override PartName=\"/\0\" ContentType=\"\0\0\"/>",
+                &[
+                    Arg::Esc(&part.name),
+                    Arg::Raw(WORD_CT),
+                    Arg::Raw(part.content_type),
+                ],
+            );
+        }
+        xml.raw("</Types>");
+        Ok(xml.into_string()?.into_bytes())
     }
 }

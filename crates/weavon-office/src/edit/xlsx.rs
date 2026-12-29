@@ -199,6 +199,66 @@ pub fn cell_spans(
     Ok(result)
 }
 
+#[inline(never)]
+fn finish_cells(
+    session: Session<'_>,
+    bytes: &[u8],
+    written: &Written,
+    plan: Option<calculation::Plan>,
+    calculation: &mut Calculation<'_>,
+) -> EditResult<EditOutcome> {
+    let output = session.finish(read_without_tables, bytes, &|output, limits| {
+        check_cells(output, limits, std::slice::from_ref(written))?;
+        if let Some(plan) = &plan {
+            let mut parts = Parts::open(output, limits)?;
+            let book = Book::open(&mut parts)?;
+            plan.apply(&mut parts, &book, true)?;
+        }
+        Ok(())
+    })?;
+    if let Some(plan) = plan {
+        calculation.reports.push(plan.report());
+    }
+    Ok(output)
+}
+
+#[inline(never)]
+fn apply_replace_text(
+    mut session: Session<'_>,
+    book: &Book,
+    bytes: &[u8],
+    target: &CellTarget,
+    change: cell_text::TextChange<'_>,
+    calculation: &mut Calculation<'_>,
+) -> EditResult<EditOutcome> {
+    let (sheet, area) = resolve(&session, book, target)?;
+    let sheet = sheet.clone();
+    let located = session.locate(area.part(&sheet.name))?;
+    let mut plan = None;
+    let written = cell_text::apply(
+        &mut session,
+        book,
+        &sheet,
+        area,
+        change,
+        |session, writes| {
+            let refs: Vec<(Cell, &CellValue)> =
+                writes.iter().map(|(cell, value)| (*cell, value)).gather();
+            plan = calculation.prepare(session, book, &sheet, &refs, bytes)?;
+            Ok(())
+        },
+    )
+    .map_err(|error| error.at(located))?;
+    if let Some(plan) = &plan {
+        plan.apply(&mut session.parts, book, false)?;
+        book::recalculate(&mut session, book, false)?;
+    } else {
+        book::values_changed(&mut session, book, false)?;
+    }
+    finish_cells(session, bytes, &written, plan, calculation)
+}
+
+#[inline(never)]
 fn apply(
     bytes: &[u8],
     edit: &XlsxEdit,
@@ -238,19 +298,7 @@ fn apply(
                 calculation,
             )
             .map_err(|error| at(error, &located))?;
-            let output = session.finish(read_without_tables, bytes, &|output, limits| {
-                check_cells(output, limits, std::slice::from_ref(&written))?;
-                if let Some(plan) = &plan {
-                    let mut parts = Parts::open(output, limits)?;
-                    let book = Book::open(&mut parts)?;
-                    plan.apply(&mut parts, &book, true)?;
-                }
-                Ok(())
-            })?;
-            if let Some(plan) = plan {
-                calculation.reports.push(plan.report());
-            }
-            return Ok(output);
+            return finish_cells(session, bytes, &written, plan, calculation);
         }
         XlsxEdit::ReplaceText {
             target,
@@ -258,15 +306,18 @@ fn apply(
             replace,
             all,
         } => {
-            let (sheet, area) = resolve(&session, &book, target)?;
-            let sheet = sheet.clone();
-            let located = session.locate(area.part(&sheet.name))?;
-            let written = cell_text::apply(&mut session, &book, &sheet, area, find, replace, *all)
-                .map_err(|error| error.at(located))?;
-            book::values_changed(&mut session, &book, false)?;
-            return session.finish(read_without_tables, bytes, &|output, limits| {
-                check_cells(output, limits, std::slice::from_ref(&written))
-            });
+            return apply_replace_text(
+                session,
+                &book,
+                bytes,
+                target,
+                cell_text::TextChange {
+                    find,
+                    replace,
+                    all: *all,
+                },
+                calculation,
+            );
         }
         XlsxEdit::InsertRows { sheet, at, count } => (
             sheet,
@@ -284,6 +335,19 @@ fn apply(
         ),
     };
     let sheet = book.sheet(&session, sheet, None)?.clone();
+    if calculation.required && book.has_formulas(&mut session.parts)? {
+        return Err(if calculation.service.is_none() {
+            edit_err!(
+                CalculationUnavailable,
+                "Install press with weavon pack install press to recalculate formulas"
+            )
+        } else {
+            edit_err!(
+                Unsupported,
+                "Row edits cannot recalculate formulas with --recalculate"
+            )
+        });
+    }
     let rows = rows::apply(&mut session, &book, &sheet, row_edit)?;
     session.finish(read_without_tables, bytes, &|output, limits| {
         rows::check(output, limits, &rows)

@@ -203,6 +203,7 @@ impl Parser<'_> {
     /// Arithmetic binds tighter than `&` and the comparisons. So a unary `+`
     /// with an arithmetic operator on either side gives its result to
     /// arithmetic, which converts text in the same way with or without the `+`.
+    #[inline(never)]
     fn expression(&mut self) -> Parsed<TextSources> {
         let mut after_arithmetic = false;
         let (mut concats, mut compares, mut calculates) = (false, false, false);
@@ -251,6 +252,7 @@ impl Parser<'_> {
         }
     }
 
+    #[inline(never)]
     fn unary_plus(&mut self, first: usize, sources: &TextSources) {
         let operand = self.text_from(first);
         let is_range = |cell: &Reference| cell.single_cell().is_none();
@@ -302,6 +304,7 @@ impl Parser<'_> {
         self.cause(UnevaluatedCause::UnsupportedFunction { name: name.into() });
     }
 
+    #[inline(never)]
     fn atom(&mut self) -> Parsed<TextSources> {
         while self.eat(&Kind::At) {
             self.unsupported("SINGLE");
@@ -360,6 +363,7 @@ impl Parser<'_> {
         self.cause(UnevaluatedCause::SheetQualifiedError { text });
     }
 
+    #[inline(never)]
     fn scoped(&mut self, first: usize, scope: Scope) -> Parsed<TextSources> {
         let Some(target) = self.peek_adjacent().cloned() else {
             return Err(self.unexpected());
@@ -393,6 +397,7 @@ impl Parser<'_> {
         })
     }
 
+    #[inline(never)]
     fn group_or_union(&mut self) -> Parsed<TextSources> {
         let mut sources = self.expression()?;
         while self.eat(&Kind::Comma) {
@@ -406,6 +411,7 @@ impl Parser<'_> {
         }
     }
 
+    #[inline(never)]
     fn array_constant(&mut self) -> Parsed<TextSources> {
         let mut sources = TextSources::never();
         let mut width = None;
@@ -483,6 +489,7 @@ impl Parser<'_> {
         }
     }
 
+    #[inline(never)]
     fn call(&mut self, name: String) -> Parsed<TextSources> {
         let cause_index = self.found.causes.len();
         let arguments = self.arguments()?;

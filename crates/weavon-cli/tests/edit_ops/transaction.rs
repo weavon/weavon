@@ -164,3 +164,203 @@ fn cli_and_mcp_publish_the_same_host_calculated_workbook() {
         "{xml}"
     );
 }
+
+#[test]
+fn replace_text_row_edits_and_empty_cell_enforce_recalculate_and_shorthand() {
+    let work = Work::with_rows(
+        "recalc-rt",
+        "Sales",
+        Some(
+            r#"<row r="4"><c r="A4" t="str"><f>A2</f><v>North</v></c><c r="B4"><f>B2*2</f><v>24</v></c></row>"#,
+        ),
+    );
+    let original = work.read("book.xlsx");
+    let failure = work.fails(&[
+        "edit",
+        "replace-text",
+        "book.xlsx",
+        "--at",
+        "Sales/A2",
+        "--find",
+        "North",
+        "--replace",
+        "West",
+        "--recalculate",
+        "-o",
+        "refused-rt.xlsx",
+    ]);
+    assert!(failure.contains("E_CAPABILITY_MISSING"), "{failure}");
+    assert!(!work.exists("refused-rt.xlsx"));
+    assert_eq!(work.read("book.xlsx"), original);
+
+    let row_failure = work.fails(&[
+        "edit",
+        "insert-row",
+        "book.xlsx",
+        "--sheet",
+        "Sales",
+        "--row",
+        "2",
+        "--recalculate",
+        "-o",
+        "refused-row.xlsx",
+    ]);
+    assert!(
+        row_failure.contains("E_CAPABILITY_MISSING"),
+        "{row_failure}"
+    );
+    assert!(!work.exists("refused-row.xlsx"));
+
+    work.ok(&[
+        "edit",
+        "cell",
+        "book.xlsx",
+        "Sales/B2",
+        "--type",
+        "empty",
+        "-o",
+        "empty-short.xlsx",
+    ]);
+    work.ok(&[
+        "edit",
+        "set-cell",
+        "book.xlsx",
+        "--at",
+        "Sales/B2",
+        "--type",
+        "empty",
+        "-o",
+        "empty-long.xlsx",
+    ]);
+    assert_eq!(work.read("empty-short.xlsx"), work.read("empty-long.xlsx"));
+}
+
+#[test]
+fn replace_text_with_calculator_writes_escaped_xstring_and_preserve() {
+    use weavon::edit::calculation::{
+        Calculator, CellAddress, CellContent, Evaluation, Request, Response, Value,
+    };
+    use weavon_archive::zip::{Archive, ArchiveLimits};
+
+    struct EchoText;
+    impl Calculator for EchoText {
+        fn calculate(&self, request: Request<'_>) -> Option<Response> {
+            let a2 = CellAddress::new("Sales", "A2".parse().unwrap());
+            let a4 = CellAddress::new("Sales", "A4".parse().unwrap());
+            let CellContent::Literal(Value::Text(text)) = request.workbook.content(&a2)? else {
+                return None;
+            };
+            let mut evaluation = Evaluation::default();
+            evaluation
+                .values
+                .insert(a4, Value::Text(format!("  {text}_x000D_  ")));
+            Some(Response {
+                id: request.id,
+                evaluation,
+                steps: 1,
+            })
+        }
+    }
+    let work = Work::with_rows(
+        "recalc-xstr",
+        "Sales",
+        Some(r#"<row r="4"><c r="A4" t="str"><f>A2</f><v>North</v></c></row>"#),
+    );
+    let input = work.0.join("book.xlsx");
+    let output = work.0.join("out.xlsx");
+    let args = [
+        "replace-text",
+        input.to_str().unwrap(),
+        "--at",
+        "Sales/A2",
+        "--find",
+        "North",
+        "--replace",
+        "West",
+        "--recalculate",
+        "-o",
+        output.to_str().unwrap(),
+    ]
+    .map(str::to_owned);
+    assert_eq!(
+        weavon_cli::subcommands::edit_with_calculator(&args, &EchoText, 4).unwrap(),
+        0
+    );
+    let bytes = work.read("out.xlsx");
+    let mut zip = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+    let xml = String::from_utf8(zip.read("xl/worksheets/sheet1.xml").unwrap().unwrap()).unwrap();
+    assert!(
+        xml.contains(r#"<v xml:space="preserve">  West_x005F_x000D_  </v>"#),
+        "{xml}"
+    );
+}
+
+#[test]
+fn checkout_commit_fills_empty_word_paragraph_and_clears_non_empty() {
+    use weavon_archive::zip::ArchiveWriter;
+
+    let work = Work::new("empty-para");
+    let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let doc_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{w}"><w:body><w:p><w:r><w:t>Marked</w:t></w:r></w:p><w:p/><w:p><w:pPr><w:jc w:val="center"/></w:pPr></w:p><w:p><w:r><w:t>Tail</w:t></w:r></w:p></w:body></w:document>"#
+    );
+    let ct = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#;
+    let rels = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{rel}/officeDocument" Target="word/document.xml"/></Relationships>"#
+    );
+    let mut zip = ArchiveWriter::new();
+    zip.write_deflated("[Content_Types].xml", ct.as_bytes())
+        .unwrap();
+    zip.write_deflated("_rels/.rels", rels.as_bytes()).unwrap();
+    zip.write_deflated("word/document.xml", doc_xml.as_bytes())
+        .unwrap();
+    work.write("empty.docx", &zip.finish().unwrap());
+
+    let view = work.ok(&["edit", "checkout", "empty.docx"]);
+    assert!(view.contains("#p0002 \n#p0003 \n"), "{view}");
+    let edited = view
+        .replace("#p0001 Marked\n", "#p0001 \n")
+        .replace("#p0002 \n", "#p0002 Filled self-closing\n")
+        .replace("#p0003 \n", "#p0003 Filled open\n");
+    work.ok_with(
+        &["edit", "commit", "empty.docx", "-", "-o", "filled.docx"],
+        edited.as_bytes(),
+    );
+    let after = work.ok(&["edit", "checkout", "filled.docx"]);
+    assert!(after.contains("#p0001 \n"), "{after}");
+    assert!(after.contains("#p0002 Filled self-closing\n"), "{after}");
+    assert!(after.contains("#p0003 Filled open\n"), "{after}");
+    assert!(after.contains("#p0004 Tail\n"), "{after}");
+}
+
+#[cfg(feature = "server")]
+#[test]
+fn mcp_set_cell_accepts_nan_inf_as_text_and_empty_without_value() {
+    use weavon_server::{McpConfig, McpServer};
+
+    let work = Work::with_book("mcp-edge", "Sales");
+    let server = McpServer::new(McpConfig {
+        root: Some(work.0.clone()),
+        allow_write: true,
+        ..Default::default()
+    })
+    .unwrap();
+    for (id, value, out) in [(1, "NaN", "nan.xlsx"), (2, "inf", "inf.xlsx")] {
+        let msg = serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": "edit", "arguments": {"operation": "set-cell", "path": "book.xlsx", "address": "Sales/B2", "value": value, "output": out}}
+        });
+        let reply = server.handle(msg.to_string().as_bytes()).unwrap();
+        assert!(!reply.contains("\"isError\":true"), "{reply}");
+        let view = work.ok(&["edit", "checkout", out, "--at", "Sales/B2"]);
+        assert!(view.contains(&format!("text {value}")), "{view}");
+    }
+    let clear = serde_json::json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "edit", "arguments": {"operation": "set-cell", "path": "book.xlsx", "address": "Sales/B2", "type": "empty", "output": "cleared.xlsx"}}
+    });
+    let reply = server.handle(clear.to_string().as_bytes()).unwrap();
+    assert!(!reply.contains("\"isError\":true"), "{reply}");
+    assert!(work.exists("cleared.xlsx"));
+}

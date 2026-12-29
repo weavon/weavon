@@ -42,6 +42,7 @@ pub(super) fn rgb(c::Rgb([r, g, b]): c::Rgb) -> Color {
     Color::rgb(r, g, b)
 }
 
+#[inline(never)]
 pub(super) fn color(source: c::Paint) -> ColorRef {
     match source.color {
         c::ColorRef::Rgb(value) => ColorRef::Rgb { color: rgb(value) },
@@ -76,6 +77,7 @@ pub(super) fn paint(source: c::Paint) -> Paint {
     new
 }
 
+#[inline(never)]
 pub(super) fn background(source: &p::Background) -> Background {
     match source {
         p::Background::Inherit => Background::Inherit,
@@ -84,6 +86,7 @@ pub(super) fn background(source: &p::Background) -> Background {
     }
 }
 
+#[inline(never)]
 pub(super) fn fill(source: &p::Fill) -> Fill {
     match source {
         p::Fill::Solid(source) => Fill::Solid {
@@ -118,6 +121,7 @@ pub(super) fn fill(source: &p::Fill) -> Fill {
     }
 }
 
+#[inline(never)]
 pub(super) fn gradient_path(source: &p::GradientPath) -> GradientPath {
     match source {
         p::GradientPath::Linear { angle, scaled } => GradientPath::Linear {
@@ -164,6 +168,7 @@ pub(super) fn scale(source: Percent) -> Scale {
     value.and_then(Scale::new).unwrap_or_default()
 }
 
+#[inline(never)]
 pub(super) fn image_fill(source: &p::Image) -> Fill {
     let mut image = ImageFill::new(text(&source.src));
     image.crop = sides(&source.crop);
@@ -198,6 +203,7 @@ pub(super) fn image_fill(source: &p::Image) -> Fill {
     Fill::Image { image }
 }
 
+#[inline(never)]
 pub(super) fn line(source: &p::Line) -> Line {
     let mut new = Line::default();
     new.width = length(source.width);
@@ -224,6 +230,7 @@ pub(super) fn line(source: &p::Line) -> Line {
     new
 }
 
+#[inline(never)]
 pub(super) fn line_end(source: p::LineEnd) -> Option<LineEnd> {
     use weavon_pptx_scene::source as s;
     let size = |size| match size {
@@ -245,6 +252,7 @@ pub(super) fn line_end(source: p::LineEnd) -> Option<LineEnd> {
     Some(new)
 }
 
+#[inline(never)]
 pub(super) fn geometry(source: &p::Geometry) -> Geometry {
     let (name, adjust) = match source {
         p::Geometry::Preset(preset) => (preset.name.as_str(), preset.adjust.as_slice()),
@@ -268,6 +276,7 @@ pub(super) fn geometry(source: &p::Geometry) -> Geometry {
     }
 }
 
+#[inline(never)]
 fn shape_path(source: &p::ShapePath) -> Option<ShapePath> {
     let steps = source.steps.iter().map(|step| match *step {
         p::PathStep::Move { to } => PathStep::Move { to: point(to) },
@@ -316,6 +325,7 @@ fn shape_path(source: &p::ShapePath) -> Option<ShapePath> {
     Some(new)
 }
 
+#[inline(never)]
 pub(super) fn shape_format(source: &p::ShapeFormat) -> ShapeFormat {
     let mut new = ShapeFormat::default();
     new.geometry = geometry(&source.geometry);
@@ -324,6 +334,7 @@ pub(super) fn shape_format(source: &p::ShapeFormat) -> ShapeFormat {
     new
 }
 
+#[inline(never)]
 pub(super) fn content(source: &p::Content) -> DrawingContent {
     match source {
         p::Content::TextBox { shape, frame, .. } => DrawingContent::TextBox {
@@ -337,9 +348,17 @@ pub(super) fn content(source: &p::Content) -> DrawingContent {
             geometry: outline,
             line: border,
         } => {
-            let is_plain = *image == p::Image::new(&image.src)
+            let is_plain = image.crop == p::Sides::default()
+                && image.opacity == Percent::FULL
+                && matches!(
+                    image.fit,
+                    p::ImageFit::Stretch { area } if area == p::Sides::default()
+                )
                 && border.is_none()
-                && *outline == p::Geometry::default();
+                && matches!(
+                    outline,
+                    p::Geometry::Preset(preset) if preset.name == "rect" && preset.adjust.is_empty()
+                );
             if is_plain {
                 return DrawingContent::Picture {
                     src: text(&image.src),
@@ -367,6 +386,7 @@ pub(super) fn insets(source: &p::Sides<g::Emu>) -> Insets {
     new
 }
 
+#[inline(never)]
 pub(super) fn text_box(shape: &p::ShapeFormat, frame: &p::TextFrame) -> TextBoxFormat {
     let mut new = TextBoxFormat::default();
     new.shape = shape_format(shape);
@@ -407,6 +427,7 @@ pub(super) fn text_box(shape: &p::ShapeFormat, frame: &p::TextFrame) -> TextBoxF
     new
 }
 
+#[inline(never)]
 pub(super) fn cell_format(source: &p::Cell) -> CellFormat {
     let mut new = CellFormat::default();
     new.margins = Some(insets(&source.insets));
@@ -433,6 +454,7 @@ pub(super) fn cell_format(source: &p::Cell) -> CellFormat {
     new
 }
 
+#[inline(never)]
 pub(super) fn border(source: &p::Line) -> Border {
     let mut new = Border::default();
     new.width = length(source.width);
@@ -473,6 +495,7 @@ pub(super) fn line_spacing(source: p::Spacing) -> LineSpacing {
 
 /// `a:pPr/@algn` names a side of the page, and `Align` names a side of the
 /// text. `@marL` is the margin at the start of the text in both directions.
+#[inline(never)]
 pub(super) fn para_format(source: &p::Paragraph) -> ParaFormat {
     let indent = |by| Indent::Abs { length: signed(by) };
     let mut new = ParaFormat::default();
@@ -507,6 +530,7 @@ pub(super) fn para_format(source: &p::Paragraph) -> ParaFormat {
     new
 }
 
+#[inline(never)]
 pub(super) fn underline(source: p::Underline) -> Option<Underline> {
     let mut new = Underline::default();
     new.style = match source {
@@ -543,6 +567,7 @@ pub(super) fn add_text(source: &str, add: &mut impl FnMut(RunKind)) {
     }
 }
 
+#[inline(never)]
 pub(super) fn placeholder_kind(source: p::PlaceholderKind) -> PlaceholderKind {
     use p::PlaceholderKind as From;
     match source {

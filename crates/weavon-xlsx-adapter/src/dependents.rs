@@ -1,6 +1,6 @@
 //! Finds the formulas that can read a refused cell.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 use crate::position::CellPos;
 
@@ -27,17 +27,20 @@ impl Area {
     }
 }
 
+#[inline(never)]
 pub(crate) fn refusal_origins(nodes: &[Node], refused: &[usize]) -> Vec<Option<usize>> {
     let mut origins = vec![None; nodes.len()];
     let Some(&any_refused) = refused.first() else {
         return origins;
     };
-    let reads_unnamed = (0..nodes.len())
-        .filter(|&node| nodes.get(node).is_some_and(|node| node.reads_unnamed_cells));
     let mut queue = VecDeque::new();
-    let sources = refused.iter().map(|&node| (node, node));
-    for (node, origin) in sources.chain(reads_unnamed.map(|node| (node, any_refused))) {
-        mark(&mut origins, &mut queue, node, origin);
+    for &node in refused {
+        mark(&mut origins, &mut queue, node, node);
+    }
+    for (node, info) in nodes.iter().enumerate() {
+        if info.reads_unnamed_cells {
+            mark(&mut origins, &mut queue, node, any_refused);
+        }
     }
 
     let mut readers = Readers::new(nodes);
@@ -63,26 +66,36 @@ fn mark(
     }
 }
 
+type CellKey = (usize, CellPos);
+type ColumnKey = (usize, u32);
+type ColumnAreas = Vec<(Area, usize)>;
+
 #[derive(Default)]
 struct Readers {
-    cells: HashMap<(usize, CellPos), Vec<usize>>,
-    columns: HashMap<(usize, u32), Vec<(Area, usize)>>,
+    cells: Vec<(CellKey, Vec<usize>)>,
+    columns: Vec<(ColumnKey, ColumnAreas)>,
     wide: Vec<(Area, usize)>,
 }
 
+fn push_grouped<K: Ord, V>(entries: &mut Vec<(K, Vec<V>)>, key: K, value: V) {
+    match entries.binary_search_by(|(k, _)| k.cmp(&key)) {
+        Ok(idx) => entries[idx].1.push(value),
+        Err(idx) => entries.insert(idx, (key, vec![value])),
+    }
+}
+
 impl Readers {
+    #[inline(never)]
     fn new(nodes: &[Node]) -> Self {
         let mut readers = Self::default();
         for (index, node) in nodes.iter().enumerate() {
             for &area in &node.reads {
                 let columns = area.first.column()..=area.last.column();
                 if area.first == area.last {
-                    let key = (area.sheet, area.first);
-                    readers.cells.entry(key).or_default().push(index);
+                    push_grouped(&mut readers.cells, (area.sheet, area.first), index);
                 } else if columns.end() - columns.start() < MAX_INDEXED_COLUMNS {
                     for column in columns {
-                        let key = (area.sheet, column);
-                        readers.columns.entry(key).or_default().push((area, index));
+                        push_grouped(&mut readers.columns, (area.sheet, column), (area, index));
                     }
                 } else {
                     readers.wide.push((area, index));
@@ -92,8 +105,12 @@ impl Readers {
         readers
     }
 
+    #[inline(never)]
     fn take_readers_of(&mut self, sheet: usize, pos: CellPos) -> Vec<usize> {
-        let mut found = self.cells.remove(&(sheet, pos)).unwrap_or_default();
+        let mut found = match self.cells.binary_search_by_key(&(sheet, pos), |(k, _)| *k) {
+            Ok(idx) => std::mem::take(&mut self.cells[idx].1),
+            Err(_) => Vec::new(),
+        };
         let mut take_from = |ranges: &mut Vec<(Area, usize)>| {
             ranges.retain(|(area, node)| {
                 let reads = area.sheet == sheet && area.contains(pos);
@@ -103,8 +120,11 @@ impl Readers {
                 !reads
             });
         };
-        if let Some(ranges) = self.columns.get_mut(&(sheet, pos.column())) {
-            take_from(ranges);
+        if let Ok(idx) = self
+            .columns
+            .binary_search_by_key(&(sheet, pos.column()), |(k, _)| *k)
+        {
+            take_from(&mut self.columns[idx].1);
         }
         take_from(&mut self.wide);
         found

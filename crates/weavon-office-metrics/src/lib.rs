@@ -29,7 +29,10 @@ pub mod runs;
 pub mod sfnt;
 pub mod word_leading;
 
-pub use aliases::{Fit, OfficeFamily, Source, Substitute, line_metrics, office_family};
+pub use aliases::{
+    Fit, OfficeFamily, Source, Substitute, line_metrics, office_family, office_line_metrics,
+    visit_office_substitutes,
+};
 pub use runs::{
     EastAsiaHint, Run, RunFonts, RunFormat, Segment, SlotFormat, TextStyle, line_boxes, segments,
 };

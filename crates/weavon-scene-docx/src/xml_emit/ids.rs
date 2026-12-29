@@ -1,8 +1,5 @@
 //! Identifiers and names that must be unique or have a form that Word accepts.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
-
 use crate::model::{Block, Inline, SceneDoc, for_each_block, for_each_inline};
 use crate::units::ParaId;
 
@@ -10,34 +7,41 @@ use crate::units::ParaId;
 #[derive(Debug, Default)]
 pub(super) struct ParaIds {
     /// The identifiers that the scene has. No other paragraph gets one of them.
-    reserved: BTreeSet<ParaId>,
-    used: BTreeSet<ParaId>,
+    reserved: Vec<ParaId>,
+    used: Vec<ParaId>,
     count: u32,
 }
 
 impl ParaIds {
     pub(super) fn new(scene: &SceneDoc) -> Self {
         let mut ids = Self::default();
+        let mut reserve = |block: &Block| {
+            if let Block::Paragraph(paragraph) = block
+                && let Some(id) = paragraph.id
+                && let Err(pos) = ids.reserved.binary_search(&id)
+            {
+                ids.reserved.insert(pos, id);
+            }
+        };
         for story in scene.stories() {
-            for_each_block(story, &mut |block| {
-                if let Block::Paragraph(paragraph) = block {
-                    ids.reserved.extend(paragraph.id);
-                }
-            });
+            for_each_block(story, &mut reserve);
         }
         ids
     }
 
     /// The identifier of the scene when no paragraph has it yet, or a new one.
     pub(super) fn take(&mut self, own: Option<ParaId>) -> ParaId {
-        if let Some(id) = own.filter(|id| self.used.insert(*id)) {
+        if let Some(id) = own
+            && let Err(pos) = self.used.binary_search(&id)
+        {
+            self.used.insert(pos, id);
             return id;
         }
         loop {
             self.count = self.count.wrapping_add(1);
             let id = ParaId::new(self.count.wrapping_mul(0x2545_F491) & ParaId::MAX);
             if let Some(id) = id
-                && !self.reserved.contains(&id)
+                && self.reserved.binary_search(&id).is_err()
             {
                 return id;
             }
@@ -56,14 +60,16 @@ pub(super) fn hash(text: &str) -> u64 {
 const MAX_BOOKMARK: usize = 40;
 
 /// Allocate names before emission so a link can precede its bookmark.
-pub(super) fn bookmarks(scene: &SceneDoc) -> BTreeMap<&str, String> {
-    let mut names = BTreeMap::new();
-    let mut used = BTreeSet::new();
-    let mut referenced = BTreeSet::new();
+pub(super) fn bookmarks(scene: &SceneDoc) -> Vec<(&str, String)> {
+    let mut names: Vec<(&str, String)> = Vec::new();
+    let mut used: Vec<String> = Vec::new();
+    let mut referenced: Vec<usize> = Vec::new();
     for section in &scene.sections {
         for_each_inline(&section.blocks, &mut |inline| {
-            if let Inline::Note(index) = inline {
-                referenced.insert(*index as usize);
+            if let Inline::Note(index) = inline
+                && let Err(pos) = referenced.binary_search(&(*index as usize))
+            {
+                referenced.insert(pos, *index as usize);
             }
         });
     }
@@ -76,25 +82,31 @@ pub(super) fn bookmarks(scene: &SceneDoc) -> BTreeMap<&str, String> {
             let Inline::Bookmark { name, .. } = inline else {
                 return;
             };
-            names.entry(name.as_str()).or_insert_with(|| {
-                let allowed = |c: char| c.is_alphanumeric() || c == '_';
-                let starts = |c: char| c.is_alphabetic() || c == '_';
-                if name.encode_utf16().count() <= MAX_BOOKMARK
-                    && name.chars().all(allowed)
-                    && name.starts_with(starts)
-                    && used.insert(name.to_lowercase())
-                {
-                    return name.clone();
-                }
+            if names.iter().any(|(known, _)| *known == name.as_str()) {
+                return;
+            }
+            let allowed = |c: char| c.is_alphanumeric() || c == '_';
+            let starts = |c: char| c.is_alphabetic() || c == '_';
+            let lower = name.to_lowercase();
+            let chosen = if name.encode_utf16().count() <= MAX_BOOKMARK
+                && name.chars().all(allowed)
+                && name.starts_with(starts)
+                && !used.contains(&lower)
+            {
+                used.push(lower);
+                name.clone()
+            } else {
                 let mut candidate = hash(name);
                 loop {
                     let id = format!("b_{candidate:016x}");
-                    if used.insert(id.clone()) {
-                        return id;
+                    if !used.contains(&id) {
+                        used.push(id.clone());
+                        break id;
                     }
                     candidate = candidate.wrapping_add(1);
                 }
-            });
+            };
+            names.push((name.as_str(), chosen));
         });
     }
     names
@@ -103,6 +115,7 @@ pub(super) fn bookmarks(scene: &SceneDoc) -> BTreeMap<&str, String> {
 /// An address with only the characters that a URI has. Word reports a file with
 /// other characters as damaged.
 pub(super) fn uri(address: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(address.len());
     let bytes = address.trim().as_bytes();
     for (at, &byte) in bytes.iter().enumerate() {
@@ -113,7 +126,9 @@ pub(super) fn uri(address: &str) -> String {
         if keep {
             out.push(char::from(byte));
         } else {
-            let _ = write!(out, "%{byte:02X}");
+            out.push('%');
+            out.push(char::from(HEX[(byte >> 4) as usize]));
+            out.push(char::from(HEX[(byte & 0xF) as usize]));
         }
     }
     out

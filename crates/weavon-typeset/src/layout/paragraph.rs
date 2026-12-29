@@ -473,7 +473,8 @@ impl<'d> Layout<'d, '_> {
             let (above, below) = cur_line.line_vertical_extra(base, line_height, &self.ts);
             let (above, below) = (above.max(0.0), below.max(0.0));
             let page_before = self.page;
-            if breaks.next_if_eq(&idx).is_some() && !self.at_fresh_top() {
+            let planned = breaks.next_if_eq(&idx).is_some();
+            if planned && !self.at_fresh_top() {
                 self.new_page()?;
             }
             self.ensure(line_height + above + below)?;
@@ -490,6 +491,15 @@ impl<'d> Layout<'d, '_> {
                     idx = 0;
                     breaks = self.word_breaks(&lines, base, lh)?.into_iter().peekable();
                     continue;
+                }
+                if !planned {
+                    breaks = self
+                        .word_breaks(lines.get(idx..).unwrap_or(&[]), base, lh)?
+                        .into_iter()
+                        .map(|b| b + idx)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .peekable();
                 }
             }
             if !admitted {

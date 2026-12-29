@@ -4,8 +4,6 @@
 //! index, and that one joins the placeholder of the master with the same role.
 //! For each property, the nearest value counts.
 
-use std::collections::HashMap;
-
 use crate::color::Palette;
 use crate::geometry::{Emu, GroupScale, Point, Rect, Size, Xfrm};
 use crate::source::{
@@ -50,43 +48,48 @@ impl Role {
 /// The placeholders of a layout or a master. When two have the same key, the
 /// first one counts.
 #[derive(Debug, Default)]
-struct Places<'a> {
-    by_role_and_index: HashMap<(Role, u32), &'a Element>,
-    by_index: HashMap<u32, &'a Element>,
-    by_kind: HashMap<PlaceholderKind, &'a Element>,
-    by_role: HashMap<Role, &'a Element>,
-}
+struct Places<'a>(Vec<(Placeholder, Role, &'a Element)>);
 
 impl<'a> Places<'a> {
+    #[inline(never)]
     fn new(elements: &'a [Element]) -> Self {
-        let mut places = Self::default();
+        let mut places = Vec::new();
         for element in elements {
-            if let Some(Placeholder { kind, index }) = element.placeholder {
-                let role = Role::of(kind);
-                let key = (role, index);
-                places.by_role_and_index.entry(key).or_insert(element);
-                places.by_index.entry(index).or_insert(element);
-                places.by_kind.entry(kind).or_insert(element);
-                places.by_role.entry(role).or_insert(element);
+            if let Some(ph) = element.placeholder {
+                places.push((ph, Role::of(ph.kind), element));
             }
         }
-        places
+        Self(places)
     }
 
     /// The placeholder of a layout that a placeholder of a slide fills. One
     /// with no type (`p:ph/@type`) takes the type from the layout.
+    #[inline(never)]
     fn filled_by(&self, own: Placeholder) -> Option<&'a Element> {
         let role = Role::of(own.kind);
-        let same_index = || match own.kind {
-            PlaceholderKind::Object => self.by_index.get(&own.index),
-            _ => None,
-        };
-        let same_kind = || match role {
-            Role::Body => self.by_kind.get(&own.kind),
-            _ => self.by_role.get(&role),
-        };
-        let found = self.by_role_and_index.get(&(role, own.index));
-        found.or_else(same_index).or_else(same_kind).copied()
+        self.0
+            .iter()
+            .find(|(ph, r, _)| *r == role && ph.index == own.index)
+            .or_else(|| {
+                (own.kind == PlaceholderKind::Object)
+                    .then(|| self.0.iter().find(|(ph, _, _)| ph.index == own.index))
+                    .flatten()
+            })
+            .or_else(|| {
+                if role == Role::Body {
+                    self.0.iter().find(|(ph, _, _)| ph.kind == own.kind)
+                } else {
+                    self.0.iter().find(|(_, r, _)| *r == role)
+                }
+            })
+            .map(|(_, _, element)| *element)
+    }
+
+    fn by_role(&self, role: Role) -> Option<&'a Element> {
+        self.0
+            .iter()
+            .find(|(_, r, _)| *r == role)
+            .map(|(_, _, element)| *element)
     }
 }
 
@@ -192,13 +195,14 @@ impl<'a> Bases<'a> {
     }
 
     /// The element and the placeholders from which it inherits.
+    #[inline(never)]
     pub fn lineage(&self, element: &'a Element) -> Lineage<'a> {
         let place = element.placeholder;
         let layout = place.and_then(|place| self.layout?.filled_by(place));
         let near = layout.and_then(|element| element.placeholder).or(place);
         let master = near.and_then(|near| {
             let (_, places) = self.master?;
-            places.by_role.get(&Role::of(near.kind)).copied()
+            places.by_role(Role::of(near.kind))
         });
         Lineage {
             own: element,
@@ -321,6 +325,7 @@ impl<'a> Lineage<'a> {
 
 /// The box of a placeholder for which no part has a transform: its box in the
 /// default master of PowerPoint, at the scale of the slide.
+#[inline(never)]
 pub fn default_box(kind: PlaceholderKind, slide: Size) -> Xfrm {
     let [x, y, width, height] = match kind {
         PlaceholderKind::Title => [457_200, 274_638, 8_229_600, 1_143_000],
@@ -374,6 +379,7 @@ impl TextCascade<'_> {
     }
 
     /// Adds the values that a paragraph inherits. `level` is 0 to 8.
+    #[inline(never)]
     pub fn complete(&self, own: &ParaSource, level: u8) -> ParaSource {
         let mut format = own.clone();
         let inherit = |format: &mut ParaSource, styles: &[Option<&TextStyle>]| {
@@ -401,6 +407,7 @@ macro_rules! inherit {
 
 impl ParaSource {
     /// Takes each value that `self` does not have.
+    #[inline(never)]
     pub fn inherit(&mut self, base: &Self) {
         inherit!(
             self,
@@ -425,6 +432,7 @@ impl ParaSource {
 
 impl RunSource {
     /// Takes each value that `self` does not have.
+    #[inline(never)]
     pub fn inherit(&mut self, base: &Self) {
         inherit!(
             self,
@@ -450,6 +458,7 @@ impl RunSource {
 
 impl FrameSource {
     /// Takes each value that `self` does not have.
+    #[inline(never)]
     pub fn inherit(&mut self, base: &Self) {
         inherit!(
             self,

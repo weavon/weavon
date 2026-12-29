@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::num::NonZeroU16;
 
+use weavon_ast::Text;
 use weavon_scene::{
-    Align, Baseline, Color, ColorRef, Column, ColumnLayout, Columns, Direction, Indent, Length,
-    LineFraction, LineHundredths, LineSpacing, NonEmpty, Orientation, OutlineLevel, PageMargins,
-    PageNumbering, PageSetup, PageSize, ParaFormat, PositiveLength, RunFormat, SectionStart,
-    Shading, SignedLength, Space, Strike, TabAlign, TabLeader, TabStop, TabStops, Underline,
-    UnderlineStyle, VerticalAlign, WordSection,
+    Align, Baseline, Color, ColorRef, Column, ColumnLayout, Columns, Direction, Indent, LangSet,
+    Length, LineFraction, LineHundredths, LineSpacing, NonEmpty, Orientation, OutlineLevel,
+    PageMargins, PageNumbering, PageSetup, PageSize, ParaFormat, PositiveLength, RunFormat,
+    SectionStart, Shading, SignedLength, Space, Strike, TabAlign, TabLeader, TabStop, TabStops,
+    ThemeColor, Underline, UnderlineStyle, VerticalAlign, WordSection,
 };
 
 use super::table::{self, BOTTOM, END, INSIDE_H, START, Sides, TOP};
@@ -47,6 +48,7 @@ pub(super) struct RunProps {
     size: Option<PositiveLength>,
     size_cs: Option<PositiveLength>,
     color: Option<ColorRef>,
+    highlight: Option<Option<Color>>,
     bold: Option<bool>,
     italic: Option<bool>,
     caps: Option<bool>,
@@ -54,7 +56,12 @@ pub(super) struct RunProps {
     strike: Option<Strike>,
     underline: Option<Option<Underline>>,
     baseline: Option<Baseline>,
+    position: Option<SignedLength>,
+    spacing: Option<SignedLength>,
+    kerning: Option<Option<Length>>,
     hidden: Option<bool>,
+    rtl: Option<bool>,
+    lang: Option<LangSet>,
     font: Option<FontRef>,
 }
 
@@ -239,8 +246,8 @@ impl ParaProps {
 impl RunProps {
     pub(super) fn over(&mut self, top: &Self) {
         over!(
-            self, top, size, size_cs, color, bold, italic, caps, small_caps, strike, underline,
-            baseline, hidden, font
+            self, top, size, size_cs, color, highlight, bold, italic, caps, small_caps, strike,
+            underline, baseline, position, spacing, kerning, hidden, rtl, lang, font
         );
     }
 
@@ -269,8 +276,12 @@ impl RunProps {
             };
         }
         set!(
-            color, bold, italic, caps, small_caps, strike, underline, baseline, hidden
+            color, highlight, bold, italic, caps, small_caps, strike, underline, baseline,
+            position, spacing, kerning, hidden, rtl
         );
+        if let Some(lang) = &self.lang {
+            f.lang = lang.clone();
+        }
         f
     }
 
@@ -281,7 +292,23 @@ impl RunProps {
             weavon_ast::match_name! { child.local(),
                 "sz" => r.size = val.and_then(half_points),
                 "szCs" => r.size_cs = val.and_then(half_points),
-                "color" => r.color = val.and_then(color),
+                "color" => {
+                    let theme = child.attr_w(ns.w_uri, "themeColor").and_then(theme_color);
+                    r.color = val.and_then(color).or_else(|| {
+                        theme.map(|theme| ColorRef::Theme {
+                            theme,
+                            tint: child
+                                .attr_w(ns.w_uri, "themeTint")
+                                .and_then(|v| u8::from_str_radix(v.trim(), 16).ok())
+                                .unwrap_or(u8::MAX),
+                            shade: child
+                                .attr_w(ns.w_uri, "themeShade")
+                                .and_then(|v| u8::from_str_radix(v.trim(), 16).ok())
+                                .unwrap_or(u8::MAX),
+                        })
+                    });
+                },
+                "highlight" => r.highlight = val.and_then(highlight_color),
                 "b" => r.bold = Some(on(ns, child)),
                 "i" => r.italic = Some(on(ns, child)),
                 "caps" => r.caps = Some(on(ns, child)),
@@ -298,7 +325,14 @@ impl RunProps {
                         r.strike = Some(Strike::Double);
                     }
                 },
-                "u" => r.underline = Some(val.and_then(underline)),
+                "u" => {
+                    r.underline = Some(val.and_then(underline).map(|mut line| {
+                        if let Some(c) = child.attr_w(ns.w_uri, "color").and_then(color) {
+                            line.color = c;
+                        }
+                        line
+                    }));
+                },
                 "vertAlign" => {
                     r.baseline = Some(match val {
                         Some("superscript") => Baseline::Super,
@@ -306,7 +340,33 @@ impl RunProps {
                         _ => Baseline::Normal,
                     });
                 },
+                "position" => {
+                    r.position = val
+                        .and_then(|v| v.trim().parse::<i16>().ok())
+                        .map(SignedLength::half_points);
+                },
+                "spacing" => r.spacing = val.and_then(twips).map(signed_length),
+                "kern" => {
+                    r.kerning = val.and_then(|v| v.trim().parse::<u16>().ok()).map(|half| {
+                        (half > 0).then(|| Length::half_points(half))
+                    });
+                },
                 "vanish" => r.hidden = Some(on(ns, child)),
+                "rtl" => r.rtl = Some(on(ns, child)),
+                "lang" => {
+                    let text = |name| {
+                        child
+                            .attr_w(ns.w_uri, name)
+                            .map(str::trim)
+                            .filter(|v| !v.is_empty())
+                            .map(Text::from)
+                    };
+                    let mut lang = LangSet::default();
+                    lang.latin = text("val");
+                    lang.east_asia = text("eastAsia");
+                    lang.bidi = text("bidi");
+                    r.lang = Some(lang);
+                },
                 "rFonts" => {
                     let w = |name: &str| child.attr_w(ns.w_uri, name);
                     r.font = font_ref(w("asciiTheme"), w("ascii"))
@@ -778,6 +838,47 @@ pub(super) fn color(value: &str) -> Option<ColorRef> {
     Some(ColorRef::Rgb {
         color: Color::rgb(r, g, b),
     })
+}
+
+fn theme_color(value: &str) -> Option<ThemeColor> {
+    Some(weavon_ast::match_name! { value.trim(),
+        "dark1" | "text1" => ThemeColor::Dark1,
+        "light1" | "background1" => ThemeColor::Light1,
+        "dark2" | "text2" => ThemeColor::Dark2,
+        "light2" | "background2" => ThemeColor::Light2,
+        "accent1" => ThemeColor::Accent1,
+        "accent2" => ThemeColor::Accent2,
+        "accent3" => ThemeColor::Accent3,
+        "accent4" => ThemeColor::Accent4,
+        "accent5" => ThemeColor::Accent5,
+        "accent6" => ThemeColor::Accent6,
+        "hyperlink" => ThemeColor::Hyperlink,
+        "followedHyperlink" => ThemeColor::FollowedHyperlink,
+        _ => return None,
+    })
+}
+
+fn highlight_color(value: &str) -> Option<Option<Color>> {
+    Some(Some(weavon_ast::match_name! { value.trim(),
+        "none" => return Some(None),
+        "black" => Color::rgb(0, 0, 0),
+        "blue" => Color::rgb(0, 0, 255),
+        "cyan" => Color::rgb(0, 255, 255),
+        "darkBlue" => Color::rgb(0, 0, 128),
+        "darkCyan" => Color::rgb(0, 128, 128),
+        "darkGray" => Color::rgb(128, 128, 128),
+        "darkGreen" => Color::rgb(0, 128, 0),
+        "darkMagenta" => Color::rgb(128, 0, 128),
+        "darkRed" => Color::rgb(128, 0, 0),
+        "darkYellow" => Color::rgb(128, 128, 0),
+        "green" => Color::rgb(0, 255, 0),
+        "lightGray" => Color::rgb(192, 192, 192),
+        "magenta" => Color::rgb(255, 0, 255),
+        "red" => Color::rgb(255, 0, 0),
+        "white" => Color::rgb(255, 255, 255),
+        "yellow" => Color::rgb(255, 255, 0),
+        _ => return None,
+    }))
 }
 
 /// The font of a theme attribute, else of a name attribute of `w:rFonts`.

@@ -66,13 +66,14 @@ fn share(part: u16) -> f64 {
 }
 
 impl Metrics {
+    #[inline(never)]
     pub(crate) fn of(name: &str) -> Self {
         let key = normalize_font_key(name);
         let row = crate::cold_tables::text(crate::cold_tables::OFFICE_SHAPES)
             .lines()
             .position(|words| words.split(' ').any(|word| key.contains(word)));
-        match row {
-            Some(i) => SHAPE_METRICS[i],
+        match row.and_then(|i| SHAPE_METRICS.get(i).copied()) {
+            Some(metrics) => metrics,
             None if classify_font_name(name) == Some(FontClass::Serif) => TIMES,
             None => ARIAL,
         }
@@ -98,12 +99,8 @@ pub(crate) fn is_symbol_font(name: &str) -> bool {
     key == "symbol" || pictures.iter().any(|prefix| key.starts_with(prefix))
 }
 
-const ALIASES: [(&str, &str); 4] = [
-    ("Calibri Light", "Calibri"),
-    ("Courier", "Courier New"),
-    ("Helvetica", "Arial"),
-    ("Times", "Times New Roman"),
-];
+const ALIASES: &str =
+    "Calibri Light=Calibri\nCourier=Courier New\nHelvetica=Arial\nTimes=Times New Roman";
 
 /// A file from a web page can have a list of CSS families as the name, and
 /// Word then uses the first family.
@@ -115,17 +112,19 @@ pub(crate) fn first_name(name: &str) -> &str {
 pub(crate) fn is_expected_face(drawn: &str, name: &str) -> bool {
     let open = office_font(name).map(|font| font.open);
     let same = |other: &str| drawn.eq_ignore_ascii_case(other);
-    same(name)
-        || open.is_some_and(same)
-        || tinos(name).is_some_and(same)
-        || weavon_office_metrics::office_family(name).is_some_and(|family| {
-            same(family.name)
-                || family.substitutes.iter().any(|s| {
-                    s.source == weavon_office_metrics::Source::Compatifont
-                        && s.fit == weavon_office_metrics::Fit::Widths
-                        && same(s.family)
-                })
-        })
+    if same(name) || open.is_some_and(same) || tinos(name).is_some_and(same) {
+        return true;
+    }
+    let mut matched = false;
+    let canonical = weavon_office_metrics::visit_office_substitutes(name, |sub, source, fit| {
+        if source == weavon_office_metrics::Source::Compatifont
+            && fit == weavon_office_metrics::Fit::Widths
+            && same(sub)
+        {
+            matched = true;
+        }
+    });
+    canonical.is_some_and(same) || matched
 }
 
 fn tinos(name: &str) -> Option<&'static str> {
@@ -133,31 +132,35 @@ fn tinos(name: &str) -> Option<&'static str> {
         .then_some("Tinos")
 }
 
-fn families(font: &FontFace) -> impl Iterator<Item = &str> {
+fn families(font: &FontFace) -> Vec<&str> {
     let name = first_name(&font.name);
-    let alias = ALIASES
-        .iter()
-        .find(|(from, _)| name.eq_ignore_ascii_case(from));
-    let office = alias.map(|(_, office)| *office);
+    let office = ALIASES.split('\n').find_map(|entry| {
+        let (from, to) = entry.split_once('=')?;
+        name.eq_ignore_ascii_case(from).then_some(to)
+    });
     let known = office.unwrap_or(name);
-    let open = office_font(known).map(|font| font.open);
-    let family = weavon_office_metrics::office_family(known);
-    let names = [
-        Some(name),
-        font.alt_name.as_deref(),
-        office,
-        family.map(|f| f.name),
-    ];
-    names
-        .into_iter()
-        .flatten()
-        .chain(
-            family
-                .into_iter()
-                .flat_map(|f| f.substitutes.iter().map(|s| s.family)),
-        )
-        .chain(open)
-        .chain(tinos(known))
+    let mut out = Vec::with_capacity(8);
+    out.push(name);
+    if let Some(alt) = font.alt_name.as_deref() {
+        out.push(alt);
+    }
+    if let Some(office) = office {
+        out.push(office);
+    }
+    let mut subs = Vec::new();
+    if let Some(canonical) = weavon_office_metrics::visit_office_substitutes(known, |sub, _, _| {
+        subs.push(sub);
+    }) {
+        out.push(canonical);
+        out.extend(subs);
+    }
+    if let Some(open) = office_font(known).map(|font| font.open) {
+        out.push(open);
+    }
+    if let Some(tinos) = tinos(known) {
+        out.push(tinos);
+    }
+    out
 }
 
 #[derive(Clone)]

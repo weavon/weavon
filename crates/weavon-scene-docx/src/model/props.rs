@@ -366,13 +366,17 @@ pub struct TabStop {
 impl TabStop {
     /// The stops of a style with the stops of the layer over it.
     fn merge(below: &[Self], top: &[Self]) -> Vec<Self> {
-        let mut stops = top.to_vec();
-        for stop in below {
+        let mut stops = Vec::with_capacity(below.len() + top.len());
+        for &stop in top {
+            let pos = stops.partition_point(|other: &Self| other.position <= stop.position);
+            stops.insert(pos, stop);
+        }
+        for &stop in below {
             if !top.iter().any(|other| other.position == stop.position) {
-                stops.push(*stop);
+                let pos = stops.partition_point(|other| other.position <= stop.position);
+                stops.insert(pos, stop);
             }
         }
-        stops.sort_by_key(|stop| stop.position);
         stops
     }
 }

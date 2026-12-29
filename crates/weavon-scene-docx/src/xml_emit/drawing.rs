@@ -5,7 +5,7 @@ use super::story::{Emitter, media_name};
 use crate::model::{
     Anchor, AnchorBase, AnchorPlace, AnchorPosition, Inline, Picture, Placement, Wrap,
 };
-use crate::xml_write::XmlWriter;
+use crate::xml_write::{Attr, XmlWriter};
 
 const PICTURE: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 
@@ -25,7 +25,9 @@ impl<'a> Emitter<'a> {
             }
             return;
         };
-        self.media.insert(index, media);
+        if let Err(pos) = self.media.binary_search_by_key(&index, |(at, _)| *at) {
+            self.media.insert(pos, (index, media));
+        }
         let target = media_name(index, media.format.extension());
         let image = part.relationships.add("image", &target, false);
         self.pictures += 1;
@@ -37,7 +39,12 @@ impl<'a> Emitter<'a> {
             Placement::Inline => {
                 xml.start(
                     "wp:inline",
-                    &[("distT", &0), ("distB", &0), ("distL", &0), ("distR", &0)],
+                    &[
+                        ("distT", Attr::Uint(0)),
+                        ("distB", Attr::Uint(0)),
+                        ("distL", Attr::Uint(0)),
+                        ("distR", Attr::Uint(0)),
+                    ],
                 );
                 extent(xml, "wp:extent", picture);
             }
@@ -47,33 +54,41 @@ impl<'a> Emitter<'a> {
         let description = &picture.description;
         xml.empty(
             "wp:docPr",
-            &[("id", &id), ("name", &name), ("descr", description)],
+            &[
+                ("id", Attr::Uint(u64::from(id))),
+                ("name", Attr::Str(&name)),
+                ("descr", Attr::Str(description)),
+            ],
         );
         xml.start("wp:cNvGraphicFramePr", &[]);
-        xml.empty("a:graphicFrameLocks", &[("noChangeAspect", &1)]);
+        xml.empty("a:graphicFrameLocks", &[("noChangeAspect", Attr::Uint(1))]);
         xml.end();
         xml.start("a:graphic", &[]);
-        xml.start("a:graphicData", &[("uri", &PICTURE)]);
+        xml.start("a:graphicData", &[("uri", Attr::Str(PICTURE))]);
         xml.start("pic:pic", &[]);
         xml.start("pic:nvPicPr", &[]);
         xml.empty(
             "pic:cNvPr",
-            &[("id", &id), ("name", &name), ("descr", description)],
+            &[
+                ("id", Attr::Uint(u64::from(id))),
+                ("name", Attr::Str(&name)),
+                ("descr", Attr::Str(description)),
+            ],
         );
         xml.empty("pic:cNvPicPr", &[]);
         xml.end();
         xml.start("pic:blipFill", &[]);
-        xml.empty("a:blip", &[("r:embed", &image)]);
+        xml.empty("a:blip", &[("r:embed", Attr::Str(&image))]);
         xml.start("a:stretch", &[]);
         xml.empty("a:fillRect", &[]);
         xml.end();
         xml.end();
         xml.start("pic:spPr", &[]);
         xml.start("a:xfrm", &[]);
-        xml.empty("a:off", &[("x", &0), ("y", &0)]);
+        xml.empty("a:off", &[("x", Attr::Uint(0)), ("y", Attr::Uint(0))]);
         extent(xml, "a:ext", picture);
         xml.end();
-        xml.start("a:prstGeom", &[("prst", &"rect")]);
+        xml.start("a:prstGeom", &[("prst", Attr::Str("rect"))]);
         xml.empty("a:avLst", &[]);
         xml.end();
         for _ in 0..7 {
@@ -83,8 +98,11 @@ impl<'a> Emitter<'a> {
 }
 
 fn extent(xml: &mut XmlWriter, name: &'static str, picture: &Picture) {
-    let [width, height] = [picture.width, picture.height].map(|side| side.get().max(1));
-    xml.empty(name, &[("cx", &width), ("cy", &height)]);
+    let [width, height] = [picture.width, picture.height].map(|side| u64::from(side.get().max(1)));
+    xml.empty(
+        name,
+        &[("cx", Attr::Uint(width)), ("cy", Attr::Uint(height))],
+    );
 }
 
 fn anchor_start(xml: &mut XmlWriter, anchor: &Anchor, picture: &Picture) {
@@ -92,19 +110,22 @@ fn anchor_start(xml: &mut XmlWriter, anchor: &Anchor, picture: &Picture) {
     xml.start(
         "wp:anchor",
         &[
-            ("distT", &above),
-            ("distB", &below),
-            ("distL", &left),
-            ("distR", &right),
-            ("simplePos", &0),
-            ("relativeHeight", &anchor.order),
-            ("behindDoc", &u8::from(anchor.behind_text)),
-            ("locked", &0),
-            ("layoutInCell", &1),
-            ("allowOverlap", &1),
+            ("distT", Attr::Uint(u64::from(above.get()))),
+            ("distB", Attr::Uint(u64::from(below.get()))),
+            ("distL", Attr::Uint(u64::from(left.get()))),
+            ("distR", Attr::Uint(u64::from(right.get()))),
+            ("simplePos", Attr::Uint(0)),
+            ("relativeHeight", Attr::Uint(u64::from(anchor.order))),
+            ("behindDoc", Attr::Uint(u64::from(anchor.behind_text))),
+            ("locked", Attr::Uint(0)),
+            ("layoutInCell", Attr::Uint(1)),
+            ("allowOverlap", Attr::Uint(1)),
         ],
     );
-    xml.empty("wp:simplePos", &[("x", &0), ("y", &0)]);
+    xml.empty(
+        "wp:simplePos",
+        &[("x", Attr::Uint(0)), ("y", Attr::Uint(0))],
+    );
     position(
         xml,
         "wp:positionH",
@@ -119,7 +140,7 @@ fn anchor_start(xml: &mut XmlWriter, anchor: &Anchor, picture: &Picture) {
     );
     extent(xml, "wp:extent", picture);
     match anchor.wrap {
-        Wrap::Square => xml.empty("wp:wrapSquare", &[("wrapText", &"bothSides")]),
+        Wrap::Square => xml.empty("wp:wrapSquare", &[("wrapText", Attr::Str("bothSides"))]),
         Wrap::TopAndBottom => xml.empty("wp:wrapTopAndBottom", &[]),
         Wrap::None => xml.empty("wp:wrapNone", &[]),
     }
@@ -138,7 +159,7 @@ fn position(
         AnchorBase::Page => "page",
         AnchorBase::Margin => "margin",
     };
-    xml.start(element, &[("relativeFrom", &from)]);
+    xml.start(element, &[("relativeFrom", Attr::Str(from))]);
     let align = match position.place {
         AnchorPlace::Offset(offset) => {
             xml.start("wp:posOffset", &[]);

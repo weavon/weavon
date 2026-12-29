@@ -94,6 +94,26 @@ pub enum VarValue {
     Json(VarJson),
 }
 
+impl VarValue {
+    pub(crate) fn is_truthy(&self) -> bool {
+        let text_enabled = |text: &str| {
+            !matches!(
+                text.trim().to_ascii_lowercase().as_str(),
+                "" | "0" | "false" | "off" | "no"
+            )
+        };
+        match self {
+            Self::Text(text) => text_enabled(text),
+            Self::Json(VarJson::Bool(flag)) => *flag,
+            Self::Json(VarJson::Null) => false,
+            Self::Json(VarJson::Number(number)) => number != "0",
+            Self::Json(VarJson::String(text)) => text_enabled(text),
+            Self::Json(VarJson::Array(items)) => !items.is_empty(),
+            Self::Json(VarJson::Object(entries)) => !entries.is_empty(),
+        }
+    }
+}
+
 /// The settings of one run.
 #[derive(Debug, Clone, PartialEq)]
 #[allow(

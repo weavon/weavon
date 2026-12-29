@@ -419,3 +419,210 @@ fn strip_suffix<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
     let (base, end) = name.split_at_checked(name.len().checked_sub(suffix.len())?)?;
     end.eq_ignore_ascii_case(suffix).then_some(base)
 }
+
+const PACKED_FAMILIES: &str = concat!(
+    "Calibri||cwCeleborn CF,owCarlito,@S\n",
+    "Calibri Light||ckCeleborn CF,okCarlito,@S\n",
+    "Cambria||cwCaladea CF,owCaladea,@R\n",
+    "Arial|Helvetica|cwArimo CF,owLiberation Sans,rwArimo\n",
+    "Arial Narrow||cwArimo Narrow CF,@S\n",
+    "Arial Black||cwArimo Black CF,@S\n",
+    "Times New Roman|Times|cwTinos CF,owLiberation Serif,rwTinos\n",
+    "Courier New|Courier|cwCurunír CF,owLiberation Mono,rwCousine\n",
+    "Georgia||cwGelasio CF,owGelasio,@R\n",
+    "Segoe UI||cwSindar CF,owSelawik,@S\n",
+    "Aptos||cwIntos CF,@S\n",
+    "Aptos Display||cwIntos Display CF,ckIntos CF,@S\n",
+    "Verdana||cwVarda CF,@S\n",
+    "Tahoma||cwTulkas CF,@S\n",
+    "Comic Sans MS||cwComic Relief CF,@S\n",
+    "Consolas||@M\n",
+    "Trebuchet MS||@S\n",
+    "Palatino Linotype||@R\n",
+    "Cambria Math||cwCaladea Math CF\n",
+    "Leelawadee UI||cwPlumeria CF\n",
+    "DengXian||cwNoto Clean SC CF\n",
+    "MS Gothic||cwNoto Gothic JP CF\n",
+    "SimHei||cwNoto Hei SC CF\n",
+    "Yu Gothic||cwNoto Sans JP CF\n",
+    "Malgun Gothic||cwNoto Sans KR CF\n",
+    "Microsoft YaHei||cwNoto Sans SC CF\n",
+    "Microsoft JhengHei||cwNoto Sans TC CF\n",
+    "MS Mincho||cwNoto Serif JP CF\n",
+    "SimSun||cwNoto Serif SC CF\n",
+    "PMingLiU||cwNoto Serif TC CF\n",
+    "Symbol|SymbolMT|@Y\n",
+    "Wingdings|Wingdings 2,Wingdings 3|@Y\n",
+    "Webdings||@Y",
+);
+
+const PACKED_LINES: [LineMetrics; 33] = [
+    line(1950, 550, 0),
+    line(1950, 550, 0),
+    line(1946, 455, 0),
+    line(1854, 434, 67),
+    line(1888, 431, 31),
+    line(2254, 634, 0),
+    line(1825, 443, 87),
+    line(1705, 615, 0),
+    line(1878, 449, 0),
+    line(2210, 514, 0),
+    line(1923, 577, 0),
+    line(1923, 577, 0),
+    line(2059, 430, 0),
+    line(2049, 423, 0),
+    line(2257, 597, 0),
+    line(1884, 514, 0),
+    line(1923, 455, 0),
+    line(2150, 613, 0),
+    line(6383, 5045, 0),
+    line(2210, 514, 0),
+    line(1659, 475, 0),
+    line(1760, 288, 0),
+    line(1760, 288, 288),
+    line(2017, 619, 645),
+    line(2229, 495, 0),
+    line(2167, 536, 0),
+    line(2203, 521, 0),
+    line(1760, 288, 0),
+    line(1760, 288, 288),
+    line(1640, 408, 408),
+    SYMBOL_LINE,
+    SYMBOL_LINE,
+    SYMBOL_LINE,
+];
+
+const PACKED_CODE_PAGES: &str = " Baltic\n CE\n CYR\n Greek\n TUR";
+
+#[inline(never)]
+fn lookup_packed(name: &str) -> Option<(usize, &'static str, &'static str)> {
+    let find = |needle: &str| {
+        for (index, line) in PACKED_FAMILIES.split('\n').enumerate() {
+            let (canonical, rest) = line.split_once('|')?;
+            let (aliases, subs) = rest.split_once('|')?;
+            if canonical.eq_ignore_ascii_case(needle)
+                || (!aliases.is_empty()
+                    && aliases
+                        .split(',')
+                        .any(|alias| alias.eq_ignore_ascii_case(needle)))
+            {
+                return Some((index, canonical, subs));
+            }
+        }
+        None
+    };
+    let name = first_name(name);
+    find(name).or_else(|| {
+        for page in PACKED_CODE_PAGES.split('\n') {
+            if let Some(base) = strip_suffix(name, page)
+                && let Some(found) = find(base)
+                && matches!(found.1, "Arial" | "Courier New" | "Times New Roman")
+            {
+                return Some(found);
+            }
+        }
+        None
+    })
+}
+
+/// Returns the regular-face line metrics of an Office family without
+/// referencing the full substitute table.
+#[inline(never)]
+pub fn office_line_metrics(name: &str) -> Option<LineMetrics> {
+    let (index, _, _) = lookup_packed(name)?;
+    PACKED_LINES.get(index).copied()
+}
+
+/// Visits the ordered open substitutes for an Office family name without
+/// referencing the full metric table, returning the canonical Office family name.
+pub fn visit_office_substitutes(
+    name: &str,
+    mut visit: impl FnMut(&'static str, Source, Fit),
+) -> Option<&'static str> {
+    visit_office_substitutes_dyn(name, &mut visit)
+}
+
+#[inline(never)]
+fn visit_office_substitutes_dyn(
+    name: &str,
+    visit: &mut dyn FnMut(&'static str, Source, Fit),
+) -> Option<&'static str> {
+    let (_, canonical, subs) = lookup_packed(name)?;
+    for token in subs.split(',') {
+        match token {
+            "@S" => {
+                visit("Arimo CF", Source::Compatifont, Fit::Kind);
+                visit("Liberation Sans", Source::OfficePack, Fit::Kind);
+                visit("Arimo", Source::Croscore, Fit::Kind);
+            }
+            "@R" => {
+                visit("Tinos CF", Source::Compatifont, Fit::Kind);
+                visit("Liberation Serif", Source::OfficePack, Fit::Kind);
+                visit("Tinos", Source::Croscore, Fit::Kind);
+            }
+            "@M" => {
+                visit("Curunír CF", Source::Compatifont, Fit::Kind);
+                visit("Liberation Mono", Source::OfficePack, Fit::Kind);
+                visit("Cousine", Source::Croscore, Fit::Kind);
+            }
+            "@Y" => visit("Noto Symbols CF", Source::Compatifont, Fit::Kind),
+            _ => {
+                let Some((tag, family)) = token.split_at_checked(2) else {
+                    continue;
+                };
+                let (source, fit) = match tag {
+                    "cw" => (Source::Compatifont, Fit::Widths),
+                    "ck" => (Source::Compatifont, Fit::Kind),
+                    "ow" => (Source::OfficePack, Fit::Widths),
+                    "ok" => (Source::OfficePack, Fit::Kind),
+                    "rw" => (Source::Croscore, Fit::Widths),
+                    "rk" => (Source::Croscore, Fit::Kind),
+                    _ => continue,
+                };
+                visit(family, source, fit);
+            }
+        }
+    }
+    Some(canonical)
+}
+
+#[cfg(test)]
+mod packed_tests {
+    use super::*;
+
+    #[test]
+    fn packed_substitutes_match_office_families_table() {
+        for family in OFFICE_FAMILIES {
+            let names = std::iter::once(family.name).chain(family.aliases.iter().copied());
+            for name in names {
+                let mut got = Vec::new();
+                let canonical = visit_office_substitutes(name, |sub, source, fit| {
+                    got.push(Substitute {
+                        family: sub,
+                        source,
+                        fit,
+                    });
+                });
+                assert_eq!(canonical, Some(family.name), "{name}");
+                assert_eq!(office_line_metrics(name), Some(family.line), "{name}");
+                assert_eq!(got.as_slice(), family.substitutes, "{name}");
+            }
+        }
+        for suffix in CODE_PAGES {
+            for base in ["Arial", "Courier New", "Times New Roman"] {
+                let query = format!("{base}{suffix}");
+                let expected = office_family(&query).unwrap();
+                let mut got = Vec::new();
+                let canonical = visit_office_substitutes(&query, |sub, source, fit| {
+                    got.push(Substitute {
+                        family: sub,
+                        source,
+                        fit,
+                    });
+                });
+                assert_eq!(canonical, Some(expected.name), "{query}");
+                assert_eq!(got.as_slice(), expected.substitutes, "{query}");
+            }
+        }
+    }
+}

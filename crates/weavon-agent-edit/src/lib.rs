@@ -6,8 +6,7 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![warn(missing_docs)]
 
-use std::collections::HashSet;
-use std::fmt::{self, Write as _};
+use std::fmt;
 use weavon_base::hash::{Digest32, Sha256};
 
 /// A resolved span. Its target stays with the host and is never read from edited text.
@@ -109,7 +108,7 @@ pub fn checkout<R: Resolver>(
     field(&mut hash, source.as_bytes());
     field(&mut hash, &revision);
     field(&mut hash, selection.as_bytes());
-    let mut seen = HashSet::new();
+    let mut seen: Vec<&str> = Vec::with_capacity(spans.len());
     let mut length = 0usize;
     for span in &spans {
         if !span.anchor.starts_with('#')
@@ -118,8 +117,9 @@ pub fn checkout<R: Resolver>(
         {
             return Err(R::refuse(Refusal::Malformed));
         }
-        if !seen.insert(&span.anchor) {
-            return Err(R::refuse(Refusal::Ambiguous));
+        match seen.binary_search(&span.anchor.as_str()) {
+            Ok(_) => return Err(R::refuse(Refusal::Ambiguous)),
+            Err(pos) => seen.insert(pos, span.anchor.as_str()),
         }
         field(&mut hash, span.anchor.as_bytes());
         field(&mut hash, span.text.as_bytes());
@@ -165,7 +165,9 @@ impl<T> Checkout<T> {
         for span in &self.spans {
             text.push_str(&span.anchor);
             for line in span.text.split('\n') {
-                let _ = writeln!(text, " {line}");
+                text.push(' ');
+                text.push_str(line);
+                text.push('\n');
             }
         }
         text

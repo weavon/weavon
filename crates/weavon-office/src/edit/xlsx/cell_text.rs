@@ -10,7 +10,7 @@ use super::{CellChange, Written, table_headers};
 use crate::edit::markup;
 use crate::edit::session::Session;
 use crate::edit::tree::{Tree, Vocab};
-use crate::edit::types::EditResult;
+use crate::edit::types::{CellValue, EditResult};
 use crate::gather::Gather as _;
 use crate::texts::Quoted;
 
@@ -27,15 +27,21 @@ struct Found {
     count: usize,
 }
 
+pub(super) struct TextChange<'a> {
+    pub(super) find: &'a str,
+    pub(super) replace: &'a str,
+    pub(super) all: bool,
+}
+
 pub(super) fn apply(
     session: &mut Session<'_>,
     book: &Book,
     sheet: &SheetRef,
     area: Area,
-    find: &str,
-    replace: &str,
-    all: bool,
+    change: TextChange<'_>,
+    prepare: impl FnOnce(&mut Session<'_>, &[(Cell, CellValue)]) -> EditResult<()>,
 ) -> EditResult<Written> {
+    let TextChange { find, replace, all } = change;
     if find.is_empty() {
         return Err(edit_err!(InvalidValue, "The text to find is empty"));
     }
@@ -78,6 +84,7 @@ pub(super) fn apply(
     let mut new_index = vec![0; strings.len()];
     let mut changed = Vec::new();
     let mut cells = Vec::with_capacity(found.len());
+    let mut writes = Vec::with_capacity(found.len());
     for cell in &found {
         locks.check(cell.cell)?;
         let after = cell.before.replace(find, replace);
@@ -102,12 +109,15 @@ pub(super) fn apply(
         }
         let locator = session.locate(Area::cell(cell.cell).part(&sheet.name))?;
         session.replaced(locator, &cell.before, &after);
+        writes.push((cell.cell, CellValue::Text(after.clone())));
         cells.push(CellChange {
             cell: cell.cell,
             before: Shown::Text(cell.before.clone()),
             after: Shown::Text(after),
         });
     }
+    drop(grid);
+    prepare(session, &writes)?;
     if let Some(path) = strings_path.filter(|_| !changed.is_empty()) {
         add_strings(session, &path, &changed, find, replace)?;
     }

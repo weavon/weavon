@@ -1299,7 +1299,14 @@ mod tests {
         let names: BTreeSet<&str> = all_tools().flat_map(documents).collect();
         assert_eq!(
             names,
-            BTreeSet::from(["bibliography", "input", "new", "old", "value"])
+            BTreeSet::from([
+                "bibliography",
+                "input",
+                "new",
+                "old",
+                #[cfg(feature = "office-edit")]
+                "value",
+            ])
         );
         let server = McpServer::new(McpConfig {
             max_input: MIB,

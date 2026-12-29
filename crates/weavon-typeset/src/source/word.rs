@@ -5,12 +5,12 @@ use weavon_office_pagination as pages;
 fn bounds(scene: &SceneDoc, run: &RunFormat) -> metrics::LineBox {
     let size = points(run.size.get()).clamp(1.0, MAX_SIZE);
     let name = latin_font(run).map_or("", |id| &*scene.font(id).name);
-    if let Some(family) = metrics::office_family(name) {
+    if let Some(line) = metrics::office_line_metrics(name) {
         let compat = metrics::Compat {
             no_leading: scene.settings().no_leading,
             ..Default::default()
         };
-        return family.line.line_box(size, &compat);
+        return line.line_box(size, &compat);
     }
     let (above, below) = Metrics::of(name).line();
     metrics::LineBox {

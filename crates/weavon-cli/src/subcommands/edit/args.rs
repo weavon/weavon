@@ -125,6 +125,13 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
         fields.push(("at", Field::Text(at)));
         fields.push(("value", Field::Text(value)));
         positional = vec!["set-cell", file];
+    } else if let ["cell", file, at] = positional.as_slice()
+        && fields
+            .iter()
+            .any(|(name, value)| *name == "type" && matches!(value, Field::Text("empty")))
+    {
+        fields.push(("at", Field::Text(at)));
+        positional = vec!["set-cell", file];
     } else if let ["cell", file] = positional.as_slice() {
         positional = vec!["set-cell", file];
     }

@@ -62,6 +62,7 @@ fn spacing(value: Spacing) -> Spacing {
 }
 
 impl Writer<'_> {
+    #[inline(never)]
     pub(super) fn paragraphs(
         &self,
         source: &[source::Paragraph],
@@ -77,6 +78,7 @@ impl Writer<'_> {
             .collect()
     }
 
+    #[inline(never)]
     fn paragraph(
         &self,
         source: &source::Paragraph,
@@ -107,8 +109,11 @@ impl Writer<'_> {
                 self.label(&format, first, numbers.next(level, format.bullet.as_ref())?)
             })
             .flatten();
-        let mut tabs = format.tabs.unwrap_or_default();
-        tabs.sort_by_key(|tab| tab.at);
+        let mut tabs = Vec::new();
+        for tab in format.tabs.unwrap_or_default() {
+            let pos = tabs.partition_point(|other: &crate::source::Tab| other.at <= tab.at);
+            tabs.insert(pos, tab);
+        }
         Paragraph {
             level,
             margin_left: format.margin_left.unwrap_or_default(),
@@ -148,6 +153,7 @@ impl Writer<'_> {
         }
     }
 
+    #[inline(never)]
     fn run(&self, inherited: &RunSource, own: &RunSource) -> RunFormat {
         let mut source = own.clone();
         source.inherit(inherited);
@@ -191,6 +197,7 @@ impl Writer<'_> {
 
     /// The name of a font. A theme can have an empty name for a script class
     /// that it does not use.
+    #[inline(never)]
     fn font(&self, name: Option<String>) -> Option<String> {
         let name = name?;
         let Some(reference) = name.strip_prefix('+') else {
@@ -213,6 +220,7 @@ impl Writer<'_> {
         (!self.painter.meter.is_over()).then(|| font.clone())
     }
 
+    #[inline(never)]
     fn label(&self, format: &ParaSource, first: &RunFormat, item: Item) -> Option<Label> {
         let (text, number) = match item {
             Item::Char(text) => (text, None),
@@ -275,6 +283,7 @@ impl Numbers {
     /// The label of the next paragraph with text. A deeper level starts again
     /// after a paragraph of this level, and a level starts again after a
     /// paragraph with a different kind of number.
+    #[inline(never)]
     fn next(&mut self, level: u8, bullet: Option<&Bullet>) -> Option<Item> {
         let mut levels = self.0.iter_mut().skip(usize::from(level));
         let count = levels.next()?;

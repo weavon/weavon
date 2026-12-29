@@ -3,12 +3,12 @@
 use super::story::{WORD, list_mark};
 use super::{EmitError, EmitOptions, finish, format};
 use crate::model::{SceneDoc, Style, StyleKind, TablePart, TableStyle};
-use crate::xml_write::XmlWriter;
+use crate::xml_write::{Attr, XmlWriter};
 
 pub(super) fn part(scene: &SceneDoc, options: &EmitOptions) -> Result<Vec<u8>, EmitError> {
     let sheet = &scene.styles;
     let mut xml = XmlWriter::new(options.max_part_bytes);
-    xml.start("w:styles", &[("xmlns:w", &WORD)]);
+    xml.start("w:styles", &[("xmlns:w", Attr::Str(WORD))]);
     xml.start("w:docDefaults", &[]);
     xml.start("w:rPrDefault", &[]);
     xml.start("w:rPr", &[]);
@@ -41,22 +41,23 @@ fn style(xml: &mut XmlWriter, scene: &SceneDoc, style: &Style, default: bool) {
         StyleKind::Character => "character",
         StyleKind::Table(_) => "table",
     };
-    let mut attributes: Vec<(&'static str, &dyn std::fmt::Display)> = vec![("w:type", &kind)];
+    xml.open_tag("w:style");
+    xml.attr("w:type", Attr::Str(kind));
     if default {
-        attributes.push(("w:default", &1));
+        xml.attr("w:default", Attr::Uint(1));
     }
     if style.custom {
-        attributes.push(("w:customStyle", &1));
+        xml.attr("w:customStyle", Attr::Uint(1));
     }
-    attributes.push(("w:styleId", &style.id));
-    xml.start("w:style", &attributes);
-    xml.value("w:name", &style.name);
+    xml.attr("w:styleId", Attr::Str(style.id.as_str()));
+    xml.close_start("w:style");
+    xml.value("w:name", Attr::Str(&style.name));
     let sheet = &scene.styles;
     if let Some(parent) = sheet.parent(style) {
-        xml.value("w:basedOn", &parent.id);
+        xml.value("w:basedOn", Attr::Str(parent.id.as_str()));
     }
     if let Some(next) = style.next.as_ref().filter(|next| sheet.get(next).is_some()) {
-        xml.value("w:next", next);
+        xml.value("w:next", Attr::Str(next.as_str()));
     }
     if style.quick {
         xml.empty("w:qFormat", &[]);
@@ -83,7 +84,7 @@ fn table_style(xml: &mut XmlWriter, style: &TableStyle) {
         .any(|part| style.parts.contains_key(part));
     xml.group("w:tblPr", |xml| {
         if banded {
-            xml.value("w:tblStyleRowBandSize", &1);
+            xml.value("w:tblStyleRowBandSize", Attr::Uint(1));
         }
         format::table(xml, &style.table, None);
     });
@@ -97,7 +98,7 @@ fn table_style(xml: &mut XmlWriter, style: &TableStyle) {
             TablePart::OddRows => "band1Horz",
             TablePart::EvenRows => "band2Horz",
         };
-        xml.start("w:tblStylePr", &[("w:type", &name)]);
+        xml.start("w:tblStylePr", &[("w:type", Attr::Str(name))]);
         xml.group("w:pPr", |xml| {
             format::paragraph(xml, None, None, &look.para)
         });

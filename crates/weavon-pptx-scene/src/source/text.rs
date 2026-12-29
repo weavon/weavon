@@ -163,9 +163,9 @@ pub struct TextStyle {
 }
 
 impl TextStyle {
-    /// The style with a format for a level, 0 to 8 (`a:lvl1pPr` to
-    /// `a:lvl9pPr`). A larger level changes nothing.
-    pub fn with_level(mut self, level: u8, format: ParaSource) -> Self {
+    /// Sets the format for a level, 0 to 8 (`a:lvl1pPr` to `a:lvl9pPr`), in place.
+    #[inline(never)]
+    pub fn set_level(&mut self, level: u8, format: ParaSource) {
         let index = usize::from(level);
         if level <= 8 {
             let count = self.levels.len().max(index + 1);
@@ -174,6 +174,12 @@ impl TextStyle {
                 *slot = format;
             }
         }
+    }
+
+    /// The style with a format for a level, 0 to 8 (`a:lvl1pPr` to
+    /// `a:lvl9pPr`). A larger level changes nothing.
+    pub fn with_level(mut self, level: u8, format: ParaSource) -> Self {
+        self.set_level(level, format);
         self
     }
 

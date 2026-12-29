@@ -36,6 +36,7 @@ impl Painter<'_> {
         self.fill_with(source, None, of_group)
     }
 
+    #[inline(never)]
     fn fill_with(
         &self,
         source: &FillSource,
@@ -70,13 +71,14 @@ impl Painter<'_> {
         fill
     }
 
+    #[inline(never)]
     fn gradient(&self, source: &GradientSource, placeholder: Option<Paint>) -> Option<Fill> {
-        let mut stops: Vec<_> = source
-            .stops
-            .iter()
-            .map(|(at, color)| (*at, self.resolve(color, placeholder)))
-            .collect();
-        stops.sort_by_key(|(at, _)| *at);
+        let mut stops: Vec<_> = Vec::with_capacity(source.stops.len());
+        for (at, color) in &source.stops {
+            let paint = self.resolve(color, placeholder);
+            let pos = stops.partition_point(|&(other, _)| other <= *at);
+            stops.insert(pos, (*at, paint));
+        }
         match stops.as_slice() {
             [] => None,
             [(_, paint)] => Some(Fill::Solid(*paint)),
@@ -90,6 +92,7 @@ impl Painter<'_> {
 
     /// The fill of a reference to a style of the theme. A reference to a style
     /// that the theme does not have gives its own colour.
+    #[inline(never)]
     pub(super) fn styled_fill(&self, reference: &StyleRef) -> Option<Fill> {
         let index = match reference.index {
             0 | 1000 => return None,
@@ -110,6 +113,7 @@ impl Painter<'_> {
     }
 
     /// The line of a reference to a style of the theme.
+    #[inline(never)]
     pub(super) fn styled_line(&self, reference: &StyleRef) -> LineParts {
         let mut parts = LineParts::default();
         if reference.index == 0 {
@@ -146,6 +150,7 @@ pub(super) struct LineParts {
 impl LineParts {
     /// Replaces each attribute that `over` has. A reference to the theme
     /// replaces all of them.
+    #[inline(never)]
     pub(super) fn apply(&mut self, painter: &Painter<'_>, over: &LineSource) {
         if let Some(reference) = &over.style {
             *self = painter.styled_line(reference);
@@ -153,6 +158,7 @@ impl LineParts {
         self.apply_own(painter, over, None);
     }
 
+    #[inline(never)]
     fn apply_own(&mut self, painter: &Painter<'_>, over: &LineSource, placeholder: Option<Paint>) {
         self.width = over.width.or(self.width);
         self.dash = over.dash.or(self.dash);
@@ -171,6 +177,7 @@ impl LineParts {
     }
 
     /// The line, or `None` when no part gives it a colour.
+    #[inline(never)]
     pub(super) fn finish(self) -> Option<Line> {
         let arrow = |end: Option<LineEnd>| end.filter(LineEnd::is_shown);
         Some(Line {
