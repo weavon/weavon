@@ -128,9 +128,10 @@ impl Runs {
         let mut inlines = Vec::new();
         let mut outer = 0;
         for (style, span, mut items) in self.parts.drain(..) {
-            for (flag, mark) in MARKS {
-                if style & !self.plain & flag != 0 {
-                    items = vec![mark(items)];
+            let active = style & !self.plain;
+            for flag in [UNDERLINE, CAPS, SUPER, SUB, STRIKE, ITALIC, BOLD] {
+                if active & flag != 0 {
+                    items = vec![wrap_mark(flag, items)];
                 }
             }
             let traced = &mut self.traced;
@@ -182,19 +183,18 @@ fn nested_kinds(items: &[Inline]) -> Vec<NodeKind> {
     kinds
 }
 
-type Mark = fn(Vec<Inline>) -> Inline;
-
-/// Pandoc nests the marks of a run in this order, from the innermost mark to the
-/// outermost mark.
-const MARKS: [(u8, Mark); 7] = [
-    (UNDERLINE, Inline::Underline),
-    (CAPS, Inline::SmallCaps),
-    (SUPER, Inline::Superscript),
-    (SUB, Inline::Subscript),
-    (STRIKE, Inline::Strikeout),
-    (ITALIC, Inline::Emph),
-    (BOLD, Inline::Strong),
-];
+/// Pandoc nests the marks of a run from the innermost mark to the outermost.
+fn wrap_mark(flag: u8, items: Vec<Inline>) -> Inline {
+    match flag {
+        UNDERLINE => Inline::Underline(items),
+        CAPS => Inline::SmallCaps(items),
+        SUPER => Inline::Superscript(items),
+        SUB => Inline::Subscript(items),
+        STRIKE => Inline::Strikeout(items),
+        ITALIC => Inline::Emph(items),
+        _ => Inline::Strong(items),
+    }
+}
 
 fn extend(items: &mut Vec<Inline>, mut run: Vec<Inline>) {
     if items.is_empty() {

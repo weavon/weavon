@@ -199,12 +199,8 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    fn blocks<'b>(
-        &mut self,
-        out: &mut String,
-        blocks: impl IntoIterator<Item = &'b Block>,
-        mut p: Paragraph<'_>,
-    ) -> Result<()> {
+    #[inline(never)]
+    fn blocks(&mut self, out: &mut String, blocks: &[Block], mut p: Paragraph<'_>) -> Result<()> {
         for block in blocks {
             let start = out.len();
             self.block(out, block, p)?;
@@ -288,7 +284,13 @@ impl Renderer<'_> {
             }
             Block::Figure(b) => {
                 let (_, caption, items) = &**b;
-                self.blocks(out, items.iter().chain(&caption.long), nested)?;
+                let start = out.len();
+                self.blocks(out, items, nested)?;
+                let mut rest = nested;
+                if out.len() > start {
+                    rest.lead = "";
+                }
+                self.blocks(out, &caption.long, rest)?;
             }
             Block::BulletList(items) => self.list(out, items, None, nested)?,
             Block::OrderedList(b) => {
