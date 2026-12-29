@@ -233,11 +233,21 @@ const TOOLS: &[Listed] = &[
             name: "edit",
             params: &[
                 required(PATH),
+                #[cfg(not(feature = "office-edit"))]
+                required(document("old", InputKind::Text)),
+                #[cfg(not(feature = "office-edit"))]
+                required(document("new", InputKind::Text)),
+                #[cfg(feature = "office-edit")]
                 document("old", InputKind::Text),
+                #[cfg(feature = "office-edit")]
                 document("new", InputKind::Text),
+                #[cfg(feature = "office-edit")]
                 text("operation"),
+                #[cfg(feature = "office-edit")]
                 document("value", InputKind::Text),
+                #[cfg(feature = "office-edit")]
                 text("type"),
+                #[cfg(feature = "office-edit")]
                 boolean("recalculate"),
                 text("output"),
                 boolean("in_place"),

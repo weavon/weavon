@@ -61,10 +61,17 @@ impl McpServer {
             let bytes = self.read_file(path, cx)?;
             let limit = cx.limits.max_output_size.min(16 << 20) as usize;
             let text = weavon::edit::checkout(path, &bytes, a.str("address"), limit)?;
+            let tokens = document_tools::upper_token_estimate(&text);
+            if tokens > a.num("tokens").unwrap_or(DEFAULT_TOKENS) {
+                return Err(ToolError::option(
+                    "Choose a smaller selection or increase tokens for checkout.",
+                ));
+            }
             let revision = document_tools::revision(path, &bytes);
             return Ok(Out::Members(say!(
-                r#""text":{},"truncated":false,"revision":{}"#,
+                r#""text":{},"tokens":{},"truncated":false,"revision":{}"#,
                 &q(&text),
+                &tokens.to_string(),
                 &document_tools::revision_json(&revision)
             )));
         }
@@ -72,7 +79,7 @@ impl McpServer {
         let address = a.str("address");
         let tokens = a.num("tokens").unwrap_or(DEFAULT_TOKENS);
         let result = parsed
-            .extract(address, tokens, false, cx)
+            .extract_exact(address, tokens, cx)
             .map_err(|error| refusal(&parsed, error, cx))?;
         Ok(Out::object(&result))
     }

@@ -37,7 +37,22 @@ Each item in `findings` has `code`, `severity`, `message`, `help`, `revision` an
 4. Call `edit` with `path`, `address`, `old` and `new`. Set `expect_sha256` to `revision.source_sha256` and `analysis_id` to `revision.analysis_id`. The address must name one block. If the file or the block analysis changed, the server returns `E_ADDRESS_STALE` and writes nothing.
 5. Check `changes` for the line and address of each replacement. Call `read` on `output_path` to check the result.
 
-The edit tool changes UTF-8 text files. It refuses a PDF file, a spreadsheet and a presentation. It writes a copy by default. Without an address, the tool searches the whole file. To replace the original, set `in_place` to `true` and supply `expect_sha256`.
+The default edit operation replaces text in UTF-8 files and Word documents. It refuses PDF files. It writes a copy by default. Without an address, the tool searches the whole file. To replace the original, set `in_place` to `true` and supply `expect_sha256`.
+
+## Edit a workbook or check out an Office selection
+
+Set `operation` to `cell` and supply `path`, `address` and `value`. For example,
+`{"operation":"cell","path":"costs.xlsx","address":"Costs/B4","value":"90"}`
+writes a number. Use `type` to select `text`, `number`, `bool`, `formula` or
+`empty`. Set `recalculate` to true to require fresh formula results.
+With no calculator, a change that leaves formulas to evaluate reports
+`StaleUncomputed` or fails if recalculation was required.
+
+For Word, Excel and PowerPoint, call `read` with `path`, `checkout` set to
+true and an optional `address`. A checkout must fit the token limit.
+Preserve the two header lines and each anchor. Pass the edited text as
+`value` to `edit` with the same `path` and `operation` set to `commit`.
+A change of revision or selection stops the commit.
 
 ## Edit a DOCX file
 
