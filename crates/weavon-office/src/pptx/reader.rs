@@ -20,8 +20,13 @@ use crate::package::{
     A, P, Package, RelIndex, internal_target, rel_attr, rel_index, rel_kind, table,
 };
 
+use weavon_core::Diagnostic;
+use weavon_scene::{DocSettings, Family, SceneBuilder, SceneContext as _};
+
 mod bullets;
+mod from_xml;
 mod rich;
+mod to_scene;
 
 use bullets::{Bullets, Design};
 use rich::RichText;
@@ -107,20 +112,88 @@ fn read_pptx_inner(bytes: &[u8], options: &ReaderOptions, context: &mut Context)
         designs: Vec::new(),
     };
     let mut blocks = Vec::new();
+    let indices;
+    let mut capture = if reader.context.capture_scene() {
+        indices = paths.iter().cloned().zip(0..).collect();
+        Some(from_xml::begin(
+            &mut reader,
+            &part,
+            &presentation.root,
+            &indices,
+        )?)
+    } else {
+        None
+    };
     for (number, path) in paths.iter().enumerate() {
-        let slide = reader.slide(path, number + 1, &mut blocks)?;
+        reader.context.check_deadline()?;
+        let slide = reader.slide(path, number + 1, &mut blocks, capture.as_mut())?;
         if let (Some(shadow), Some(slide)) = (&mut shadow, slide) {
             shadow.push_slide(slide);
+        }
+    }
+    let doc = Pandoc {
+        blocks,
+        ..Pandoc::default()
+    };
+    reader.context.set_scene(None);
+    if let Some(capture) = capture {
+        let max_bytes = reader.context.conversion_limits().max_xml_memory;
+        let limits = weavon_pptx_scene::Limits {
+            max_bytes,
+            ..Default::default()
+        };
+        let result = weavon_pptx_scene::lower(&capture.deck, &limits);
+        drop(capture);
+        match result {
+            Ok(lowered) => {
+                for warning in lowered.warnings {
+                    reader
+                        .context
+                        .emit_diagnostic(Diagnostic::warning(warning.kind.name(), warning.detail));
+                }
+                let mut builder =
+                    SceneBuilder::new(Family::Pptx, DocSettings::default(), max_bytes);
+                match to_scene::add(&mut builder, &lowered.scene) {
+                    Ok(()) => {
+                        drop(lowered.scene);
+                        let built = builder.finish(&doc);
+                        for warning in built.warnings {
+                            reader.context.emit_diagnostic(Diagnostic::warning(
+                                warning.name,
+                                warning.detail.to_string(),
+                            ));
+                        }
+                        for error in built.faults {
+                            reader.context.emit_diagnostic(Diagnostic::warning(
+                                "pptx-scene-layout",
+                                error.to_string(),
+                            ));
+                        }
+                        if built.scene.mirror().is_empty() && !doc.blocks.is_empty() {
+                            reader.context.emit_diagnostic(Diagnostic::warning(
+                                "pptx-scene-budget",
+                                "The slide layout exceeds the document memory limit.",
+                            ));
+                        } else {
+                            reader.context.set_scene(Some(Arc::new(built.scene)));
+                        }
+                    }
+                    Err(error) => reader.context.emit_diagnostic(Diagnostic::warning(
+                        "pptx-scene-layout",
+                        error.to_string(),
+                    )),
+                }
+            }
+            Err(error) => reader
+                .context
+                .emit_diagnostic(Diagnostic::warning("pptx-scene-budget", error.to_string())),
         }
     }
     if let Some(mut shadow) = shadow {
         shadow.keep_archive(bytes);
         context.set_office_shadow(Some(shadow));
     }
-    Ok(Pandoc {
-        blocks,
-        ..Pandoc::default()
-    })
+    Ok(doc)
 }
 
 struct SlideReader<'a, 'b> {
@@ -174,6 +247,7 @@ impl SlideReader<'_, '_> {
         path: &str,
         number: usize,
         output: &mut Vec<Block>,
+        capture: Option<&mut from_xml::Reader<'_>>,
     ) -> Result<Option<SlideShadow>> {
         let xml = self.package.xml(path)?;
         let show = xml.root.attr_unqualified("show");
@@ -183,6 +257,9 @@ impl SlideReader<'_, '_> {
                 self.emit_omitted(number, " was omitted because it is hidden.");
             }
             return Ok(None);
+        }
+        if let Some(capture) = capture {
+            capture.slide(self, path, &xml.root)?;
         }
         let tree = xml
             .root
@@ -498,18 +575,7 @@ impl SlideReader<'_, '_> {
         Ok(())
     }
 
-    fn image(&mut self, path: &str, rels: &RelIndex, shape: &XmlElement) -> Result<Option<Inline>> {
-        let Some(rel) = shape
-            .child(P, "blipFill")
-            .and_then(|fill| fill.child(A, "blip"))
-            .and_then(|blip| rel_attr(blip, "embed"))
-            .and_then(|id| rels.get(id))
-        else {
-            return Ok(None);
-        };
-        let Some(part) = internal_target(path, rel) else {
-            return Ok(None);
-        };
+    fn media_part(&mut self, part: String) -> Result<String> {
         let url = if let Some((_, name)) = self.media.iter().find(|(k, _)| k == &part) {
             name.clone()
         } else {
@@ -533,6 +599,22 @@ impl SlideReader<'_, '_> {
             self.media.push((part, name.to_string()));
             name.into_string()
         };
+        Ok(url)
+    }
+
+    fn image(&mut self, path: &str, rels: &RelIndex, shape: &XmlElement) -> Result<Option<Inline>> {
+        let Some(rel) = shape
+            .child(P, "blipFill")
+            .and_then(|fill| fill.child(A, "blip"))
+            .and_then(|blip| rel_attr(blip, "embed"))
+            .and_then(|id| rels.get(id))
+        else {
+            return Ok(None);
+        };
+        let Some(part) = internal_target(path, rel) else {
+            return Ok(None);
+        };
+        let url = self.media_part(part)?;
         let properties = shape
             .child(P, "nvPicPr")
             .and_then(|props| props.child(P, "cNvPr"));

@@ -584,3 +584,17 @@ pub(crate) fn deck() -> (Pandoc, Arc<SceneDoc>) {
     assert!(built.faults.is_empty() && built.warnings.is_empty());
     (doc, Arc::new(built.scene))
 }
+
+#[test]
+fn a_modified_document_or_missing_mirror_cannot_reuse_source_slides() {
+    let (mut doc, scene) = deck();
+    assert!(weavon_typeset::unchanged_scene(&scene, &doc, 1 << 20));
+    doc.blocks[0] = Block::Para(vec![Inline::Str("Changed".into())]);
+    assert!(!weavon_typeset::unchanged_scene(&scene, &doc, 1 << 20));
+    let mut deck = Deck::new();
+    deck.slide(SlideBase::None, Vec::new(), true);
+    let doc = Pandoc::default();
+    let scene = deck.scene.finish(&doc).scene;
+    assert!(weavon_typeset::has_scene_sections(&scene));
+    assert!(!weavon_typeset::unchanged_scene(&scene, &doc, 1 << 20));
+}
