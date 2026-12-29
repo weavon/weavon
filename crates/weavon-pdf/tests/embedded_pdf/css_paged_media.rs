@@ -1276,3 +1276,189 @@ fn a_style_sheet_file_is_found_beside_the_input_and_on_the_resource_path() {
         assert!(missing && width != 330.0, "{outside}");
     }
 }
+
+#[test]
+fn css_page_box_padding_border_background_and_margin_boxes() {
+    let css = r#"
+        @page {
+            size: 300pt 420pt;
+            margin: 40pt;
+            padding: 6pt;
+            border: 2pt solid #ff0000;
+            background-color: #eeeeee;
+            @top-left {
+                content: "Head";
+                background-color: #ffeeee;
+                border: 1pt solid #000000;
+                padding: 3pt;
+                width: 100%;
+                vertical-align: bottom;
+            }
+            @top-left-corner { content: "TLC"; }
+            @left-top { content: "LT"; }
+        }
+    "#;
+    let document = doc(&[("pdf-css", meta_text(css))], vec![para("BodyText")]);
+    let mut ctx = Context::pure();
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
+    check_structure(&pdf);
+    assert!(ctx.diagnostics().is_empty(), "{:?}", codes(&ctx));
+    let pages = content_streams(&pdf);
+    assert_eq!(pages.len(), 1);
+    let page = &pages[0];
+    assert!(
+        page.contains("0.93 0.93 0.93 rg"),
+        "page background:\n{page}"
+    );
+    assert!(page.contains("1 0 0 rg"), "page border:\n{page}");
+    assert!(
+        page.contains("1 0.93 0.93 rg"),
+        "margin box background:\n{page}"
+    );
+    assert!(page.contains("(Head) Tj") && page.contains("TLC") && page.contains("LT"));
+    let (x, _) = find_text_xy(page, "BodyText").expect("body text");
+    assert!(
+        (x - 48.0).abs() < 1.0,
+        "page border and padding move the content to 48pt, got {x}"
+    );
+}
+
+#[test]
+fn css_blank_nth_page_and_named_group_reset_with_custom_counters() {
+    let css = r#"
+        @page {
+            size: 300pt 420pt;
+            margin: 36pt;
+            @top-center { content: "P" counter(page); }
+            @bottom-center { content: counter(page) "-" counter(section, upper-roman); }
+            counter-increment: section;
+        }
+        @page :blank { @top-center { content: "BLANK"; } }
+        @page :nth(2) { @top-right { content: "SECOND"; } }
+        @page :nth(2 of body) { counter-reset: page 5; }
+        .cover { page: cover; break-after: page; }
+        .body { page: body; break-before: page; }
+    "#;
+    let document = doc(
+        &[("pdf-css", meta_text(css))],
+        vec![
+            para("FirstPageText"),
+            Block::div(
+                Attr::new(
+                    "",
+                    vec![],
+                    vec![("style".into(), "break-before: right".into())],
+                ),
+                vec![para("RightPageText")],
+            ),
+        ],
+    );
+    let mut ctx = Context::pure();
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
+    check_structure(&pdf);
+    assert!(ctx.diagnostics().is_empty(), "{:?}", codes(&ctx));
+    let pages = content_streams(&pdf);
+    assert_eq!(pages.len(), 3, "{pages:?}");
+    assert!(pages[0].contains("FirstPageText"));
+    assert!(
+        pages[1].contains("BLANK") && pages[1].contains("SECOND"),
+        "blank page boxes:\n{}",
+        pages[1]
+    );
+    assert!(pages[2].contains("RightPageText"));
+    assert!(
+        pages[0].contains("(1-I) Tj"),
+        "page counters:\n{}",
+        pages[0]
+    );
+    assert!(
+        pages[1].contains("(2-II) Tj"),
+        "page counters:\n{}",
+        pages[1]
+    );
+    assert!(
+        pages[2].contains("(3-III) Tj"),
+        "page counters:\n{}",
+        pages[2]
+    );
+
+    let document = doc(
+        &[("pdf-css", meta_text(css))],
+        vec![
+            Block::div(
+                Attr::new("", vec!["cover".into()], vec![]),
+                vec![para("CoverText")],
+            ),
+            Block::div(
+                Attr::new("", vec!["body".into()], vec![]),
+                vec![para("BodyOne")],
+            ),
+            Block::div(
+                Attr::new("", vec!["body".into()], vec![]),
+                vec![para("BodyTwo")],
+            ),
+        ],
+    );
+    let mut ctx = Context::pure();
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
+    let pages = content_streams(&pdf);
+    assert_eq!(pages.len(), 3, "{pages:?}");
+    assert!(pages[0].contains("(1-I) Tj"), "{}", pages[0]);
+    assert!(pages[1].contains("(2-II) Tj"), "{}", pages[1]);
+    assert!(
+        pages[2].contains("(5-III) Tj"),
+        "the second body page resets the page counter and counts its own section:\n{}",
+        pages[2]
+    );
+}
+
+#[test]
+fn css_string_set_attr_and_content_before() {
+    let css = r#"
+        @page {
+            margin: 36pt;
+            @top-left { content: string(pre); }
+            @top-right { content: string(short); }
+            @bottom-center { content: string(first); }
+        }
+        .cover { break-after: page; }
+        .titled::before { content: "PreMarker"; }
+        .titled {
+            string-set: pre content(before), short attr(data-short), first content(first-letter);
+        }
+    "#;
+    let document = doc(
+        &[("pdf-css", meta_text(css))],
+        vec![
+            Block::div(
+                Attr::new("", vec!["cover".into()], vec![]),
+                vec![para("CoverText")],
+            ),
+            Block::div(
+                Attr::new(
+                    "",
+                    vec!["titled".into()],
+                    vec![
+                        ("data-short".into(), "ShortMarker".into()),
+                        ("style".into(), "break-before: page".into()),
+                    ],
+                ),
+                vec![para("AlphaBody")],
+            ),
+        ],
+    );
+    let mut ctx = Context::pure();
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
+    check_structure(&pdf);
+    assert!(ctx.diagnostics().is_empty(), "{:?}", codes(&ctx));
+    let pages = content_streams(&pdf);
+    assert_eq!(pages.len(), 2, "{pages:?}");
+    assert!(
+        pages[1].contains("PreMarker")
+            && pages[1].contains("ShortMarker")
+            && pages[1].contains("(A) Tj"),
+        "string-set values:\n{}",
+        pages[1]
+    );
+    assert!(!pages[0].contains("ShortMarker"));
+}

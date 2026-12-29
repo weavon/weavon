@@ -297,9 +297,9 @@ pub(super) fn parse_link_pseudo_body(
         }
         weavon_ast::match_name! { name.as_str(),
             "content" => {
-                match parse_content(value) {
+                match parse_content_with(value,notes,label) {
                     Some(Some(items)) => content = Some(items),
-                    Some(None) => {}
+                    Some(None) => content = None,
                     None => notes.value(label, name, value),
                 }
             },

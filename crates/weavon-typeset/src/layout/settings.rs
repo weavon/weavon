@@ -51,7 +51,7 @@ pub struct HeadingStyle {
     pub(crate) fill: Option<Rgb>,
     pub(crate) break_before: Option<BreakBefore>,
     pub(crate) break_after: Option<BreakAfter>,
-    pub(crate) string_set: Option<StringSet>,
+    pub(crate) string_set: Option<Vec<StringSet>>,
 }
 
 impl HeadingStyle {

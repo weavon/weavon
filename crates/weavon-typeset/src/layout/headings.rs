@@ -538,9 +538,9 @@ impl<'d> Layout<'d, '_> {
                 .resolve_element_box_rule(HTAGS[index], attr)
                 .string_set
                 .or_else(|| heading.string_set.clone());
-            if let Some(set) = string_set {
-                let value = set.literal.as_deref().unwrap_or(&title);
-                self.record_string_set(&set.name, page, value);
+            if let Some(sets) = string_set {
+                let at_top = self.at_physical_page_top();
+                self.record_string_sets(&sets, page, HTAGS[index], attr, &title, at_top);
             }
             self.outlines.push(Outline {
                 level: index + 1,

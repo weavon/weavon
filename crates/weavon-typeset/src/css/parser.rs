@@ -87,40 +87,15 @@ impl SheetParser {
         if !targets.pages.is_empty() {
             let mut parsed = PageRule::default();
             parse_page_block(body, &mut parsed, notes, rule_label);
-            for target in &targets.pages {
-                let page = &mut self.sheet.page;
-                let slot = match target {
-                    PageTarget::Named(None) => &mut page.default,
-                    PageTarget::Named(Some(name)) => &mut page.named_rule_mut(name).base,
-                    PageTarget::Pseudo(None, PagePseudo::First) => &mut page.first,
-                    PageTarget::Pseudo(None, PagePseudo::Left) => &mut page.left,
-                    PageTarget::Pseudo(None, PagePseudo::Right) => &mut page.right,
-                    PageTarget::Pseudo(None, PagePseudo::Nth(nth, of_name)) => {
-                        page.nth.push((*nth, Some(of_name.clone()), parsed.clone()));
-                        continue;
-                    }
-                    PageTarget::Pseudo(Some(name), pseudo) => {
-                        let named = page.named_rule_mut(name);
-                        match pseudo {
-                            PagePseudo::First => &mut named.first,
-                            PagePseudo::Left => &mut named.left,
-                            PagePseudo::Right => &mut named.right,
-                            PagePseudo::Nth(nth, _) => {
-                                named.nth.push((*nth, parsed.clone()));
-                                continue;
-                            }
-                        }
-                    }
-                };
-                slot.merge(&parsed);
-            }
+            self.sheet.page.insert(targets.pages, parsed);
         }
 
         let need_decls = targets.body
             || targets.para
             || targets.headings.contains(&true)
             || !targets.box_selectors.is_empty()
-            || !targets.link_pseudos.is_empty();
+            || !targets.link_pseudos.is_empty()
+            || !targets.pseudo_content.is_empty();
         if need_decls {
             let paired = targets.para || targets.headings.contains(&true);
             let (decls, truncated) = declarations_with(body, notes);
@@ -163,6 +138,21 @@ impl SheetParser {
                             );
                         }
                     }
+                }
+            }
+            if !targets.pseudo_content.is_empty()
+                && let Some(content) = parse_pseudo_content_body(&decls, notes, rule_label)
+            {
+                for (selector, pos) in targets.pseudo_content {
+                    if self.sheet.pseudo_content.len() >= MAX_LINK_PSEUDO_RULES {
+                        notes.limit("pseudo-element rule");
+                        break;
+                    }
+                    self.sheet.pseudo_content.push(PseudoContentRule {
+                        selector,
+                        pos,
+                        content: content.clone(),
+                    });
                 }
             }
             if !targets.link_pseudos.is_empty() {

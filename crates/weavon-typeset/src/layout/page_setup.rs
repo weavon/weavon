@@ -1,6 +1,8 @@
 use super::*;
 
-/// Resolved dimensions and four-sided margins of one page.
+/// Resolved dimensions and insets of one page. `top`, `right`, `bottom` and
+/// `left` are the content insets: the page margin plus the page border and
+/// padding. `margin_*` are the page margins alone, where margin boxes sit.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct PageGeom {
     pub(crate) width: f64,
@@ -9,6 +11,10 @@ pub(crate) struct PageGeom {
     pub(crate) right: f64,
     pub(crate) bottom: f64,
     pub(crate) left: f64,
+    pub(crate) margin_top: f64,
+    pub(crate) margin_right: f64,
+    pub(crate) margin_bottom: f64,
+    pub(crate) margin_left: f64,
 }
 
 /// The page names of each page of a document, sorted by page index.
@@ -84,65 +90,116 @@ impl PageNames {
         Some(end.saturating_sub(self.group_start(page_index)))
     }
 
-    pub(super) fn group(&self, page_index: usize) -> PageGroup<'_> {
+    pub(super) fn group_with_blank(&self, page_index: usize, blank: bool) -> PageGroup<'_> {
         PageGroup {
             name: self.name(page_index),
             position: self.group_position(page_index),
+            blank,
         }
     }
 }
 
-/// The printed number of each page, from `counter-reset: page` rules.
-///
-/// The page counter counts up from 1. The first page of a named group takes
-/// the `counter-reset: page N` value of its `@page` rules, and the pages
-/// after it count on from there.
+/// The printed number of each page, from the `counter-reset: page` rules,
+/// and the named page counters of each page from `counter-reset` and
+/// `counter-increment` declarations on `@page` rules.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct PageCounter(pub(super) Vec<u64>);
+pub(super) struct PageCounter {
+    pub(super) pages: Vec<u64>,
+    pub(super) named: Vec<Vec<(String, i64)>>,
+}
+
+/// The most named page counters that one page keeps.
+const MAX_PAGE_COUNTERS: usize = 64;
 
 impl PageCounter {
-    pub(super) fn compute(rules: &PageRules, names: &PageNames, count: usize) -> Self {
+    pub(super) fn compute(
+        rules: &PageRules,
+        names: &PageNames,
+        count: usize,
+        blank: &[bool],
+    ) -> Self {
         let mut values = Vec::with_capacity(count);
+        let mut named_pages = Vec::with_capacity(count);
+        let mut current: Vec<(String, i64)> = Vec::new();
         for page_index in 0..count {
-            let group = names.group(page_index);
-            // The reset of a named group applies to its first page only.
-            let named_start = group.name.filter(|_| group.position == 1).and_then(|name| {
-                rules
-                    .named_rule(name)
-                    .and_then(|rule| rule.first.page_counter_start)
-                    .map(|start| (Some(name), start))
-            });
-            let first_page_start = (page_index == 0)
-                .then_some(rules.first.page_counter_start)
-                .flatten()
-                .map(|start| (None, start));
-            let value = match named_start.or(first_page_start) {
-                Some((_, start)) => start,
-                None => values
-                    .last()
-                    .map_or(1, |previous: &u64| previous.saturating_add(1)),
-            };
-            values.push(value);
+            let is_blank = blank.get(page_index).copied().unwrap_or(false);
+            let group = names.group_with_blank(page_index, is_blank);
+            let (start, resets, increments) = rules.page_counters(page_index, group);
+            for (name, value) in resets {
+                set_counter(&mut current, name, *value);
+            }
+            let mut step = None;
+            for (name, value) in increments {
+                if name.eq_ignore_ascii_case("page") {
+                    step = Some(step.unwrap_or(0i64).saturating_add(*value));
+                } else {
+                    add_counter(&mut current, name, *value);
+                }
+            }
+            let previous: u64 = values.last().copied().unwrap_or(0);
+            values.push(start.unwrap_or_else(|| previous.saturating_add_signed(step.unwrap_or(1))));
+            named_pages.push(current.clone());
         }
-        PageCounter(values)
+        PageCounter {
+            pages: values,
+            named: named_pages,
+        }
     }
 
     pub(super) fn get(&self, page_index: usize) -> u64 {
-        self.0.get(page_index).copied().unwrap_or(1)
+        self.pages.get(page_index).copied().unwrap_or(1)
+    }
+
+    /// The value of the named page counter `name` on `page_index`.
+    pub(super) fn named_value(&self, page_index: usize, name: &str) -> Option<i64> {
+        self.named
+            .get(page_index)?
+            .binary_search_by(|(key, _)| key.as_str().cmp(name))
+            .ok()
+            .map(|i| self.named[page_index][i].1)
+    }
+}
+
+fn set_counter(counters: &mut Vec<(String, i64)>, name: &str, value: i64) {
+    match counters.binary_search_by(|(key, _)| key.as_str().cmp(name)) {
+        Ok(i) => counters[i].1 = value,
+        Err(i) if counters.len() < MAX_PAGE_COUNTERS => {
+            counters.insert(i, (name.to_owned(), value))
+        }
+        Err(_) => {}
+    }
+}
+
+fn add_counter(counters: &mut Vec<(String, i64)>, name: &str, delta: i64) {
+    match counters.binary_search_by(|(key, _)| key.as_str().cmp(name)) {
+        Ok(i) => counters[i].1 = counters[i].1.saturating_add(delta),
+        Err(i) if counters.len() < MAX_PAGE_COUNTERS => {
+            counters.insert(i, (name.to_owned(), delta))
+        }
+        Err(_) => {}
     }
 }
 
 impl Settings {
     /// Resolves the geometry for 0-based `page_index`, applying `@page`,
-    /// `@page :left` / `@page :right`, `@page :first`, and named page rules
-    /// while preserving at least a 72 pt content box.
+    /// `@page :left` / `@page :right`, `@page :first`, `@page :blank` and
+    /// named page rules while preserving at least a 72 pt content box.
     pub(crate) fn page_geom(&self, page_index: usize, names: &PageNames) -> PageGeom {
+        self.page_geom_with_blank(page_index, names, false)
+    }
+
+    pub(crate) fn page_geom_with_blank(
+        &self,
+        page_index: usize,
+        names: &PageNames,
+        blank: bool,
+    ) -> PageGeom {
         let mut width = self.width;
         let mut height = self.height;
         let dims = self
             .sheet
             .page
-            .page_dims(page_index, names.group(page_index));
+            .page_dims(page_index, names.group_with_blank(page_index, blank));
         // The lines of a vertical document have one length on all pages.
         if let Some(size) = dims.size.filter(|_| !self.vertical) {
             let (rw, rh) = size.dimensions();
@@ -155,10 +212,14 @@ impl Settings {
                 height = rh;
             }
         }
-        let mut top = dims.margin_top.unwrap_or(self.margin);
-        let mut right = dims.margin_right.unwrap_or(self.margin);
-        let mut bottom = dims.margin_bottom.unwrap_or(self.margin);
-        let mut left = dims.margin_left.unwrap_or(self.margin);
+        let mut margin_top = dims.margin_top.unwrap_or(self.margin);
+        let mut margin_right = dims.margin_right.unwrap_or(self.margin);
+        let mut margin_bottom = dims.margin_bottom.unwrap_or(self.margin);
+        let mut margin_left = dims.margin_left.unwrap_or(self.margin);
+        let mut top = margin_top + dims.border[0] + dims.pad[0];
+        let mut right = margin_right + dims.border[1] + dims.pad[1];
+        let mut bottom = margin_bottom + dims.border[2] + dims.pad[2];
+        let mut left = margin_left + dims.border[3] + dims.pad[3];
         if !left.is_finite()
             || !right.is_finite()
             || left < 0.0
@@ -168,6 +229,8 @@ impl Settings {
             let fallback = self.margin.min(((width - 72.0) * 0.5).max(0.0));
             left = fallback;
             right = fallback;
+            margin_left = fallback;
+            margin_right = fallback;
         }
         if !top.is_finite()
             || !bottom.is_finite()
@@ -178,6 +241,8 @@ impl Settings {
             let fallback = self.margin.min(((height - 72.0) * 0.5).max(0.0));
             top = fallback;
             bottom = fallback;
+            margin_top = fallback;
+            margin_bottom = fallback;
         }
         let page = PageGeom {
             width,
@@ -186,6 +251,10 @@ impl Settings {
             right,
             bottom,
             left,
+            margin_top,
+            margin_right,
+            margin_bottom,
+            margin_left,
         };
         if self.vertical { page.turned() } else { page }
     }

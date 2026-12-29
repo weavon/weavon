@@ -6,7 +6,7 @@ use weavon_scene::{
     VRef, Width,
 };
 
-use crate::css::{ContentItem, CounterStyle, StringPolicy};
+use crate::css::{ContentItem, CounterStyle, MarginBoxPos, StringPolicy};
 use crate::font::Font;
 use crate::font::office::Metrics;
 use crate::layout::PageGeom;
@@ -146,8 +146,11 @@ struct Section {
 const STORIES: &str = "-weavon-stories";
 
 /// Tells whether the margin boxes come from [`SourceLayout::running`].
-pub(crate) fn has_stories(boxes: &[Option<MarginBoxRule>; 6]) -> bool {
-    let content = boxes[0].as_ref().and_then(|rule| rule.content.as_ref());
+pub(crate) fn has_stories(boxes: &[Option<MarginBoxRule>]) -> bool {
+    let content = boxes
+        .get(MarginBoxPos::TopLeft.index())
+        .and_then(|box_rule| box_rule.as_ref())
+        .and_then(|rule| rule.style.content.as_ref());
     let items = content.and_then(Option::as_ref);
     matches!(items.and_then(|items| items.first()), Some(ContentItem::StringRef(name, _)) if name == STORIES)
 }
@@ -230,6 +233,10 @@ impl Running {
                     right: points(margins.right),
                     bottom: signed_points(margins.bottom),
                     left,
+                    margin_top: signed_points(margins.top),
+                    margin_right: points(margins.right),
+                    margin_bottom: signed_points(margins.bottom),
+                    margin_left: left,
                 },
                 start: section.numbering.start.map(u64::from),
                 style: weavon_ast::match_name! { format,
@@ -250,10 +257,7 @@ impl Running {
         let mut boxes: [Option<MarginBoxRule>; 6] = Default::default();
         if !self.stories.is_empty() {
             let content = ContentItem::StringRef(STORIES.to_owned(), StringPolicy::First);
-            boxes[0] = Some(MarginBoxRule {
-                content: Some(Some(vec![content])),
-                ..MarginBoxRule::default()
-            });
+            boxes[MarginBoxPos::TopLeft.index()] = Some(MarginBoxRule::with_content(content));
         }
         boxes
     }
@@ -317,13 +321,17 @@ impl Running {
             _ => margin.abs(),
         };
         let (page, [above, below]) = (section.page, section.distance);
+        let top = room(page.top, above, self.pick(at, |section| &section.headers));
+        let bottom = room(
+            page.bottom,
+            below,
+            self.pick(at, |section| &section.footers),
+        );
         Some(PageGeom {
-            top: room(page.top, above, self.pick(at, |section| &section.headers)),
-            bottom: room(
-                page.bottom,
-                below,
-                self.pick(at, |section| &section.footers),
-            ),
+            top,
+            bottom,
+            margin_top: top,
+            margin_bottom: bottom,
             ..page
         })
     }

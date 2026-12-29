@@ -45,15 +45,24 @@ impl<'d> Layout<'d, '_> {
     /// The printed page number of 0-based `page_index`: the page counter of
     /// the final layout, plus the pages prepended before the body.
     pub(super) fn printed_page(&self, page_index: usize) -> u64 {
-        let count = self.known_page_count.max(self.pages.len());
-        let counters = PageCounter::compute(&self.s.sheet.page, &self.page_names, count);
+        let counters = self.current_counters();
         if page_index <= self.page {
             return self.s.prepend_pages as u64 + counters.get(page_index);
         }
         // A forward reference lands on a page this pass has not laid out yet,
         // so take its counter from the previous pass's names.
-        let known = PageCounter::compute(&self.s.sheet.page, &self.known_page_names, count);
+        let count = self.known_page_count.max(self.pages.len());
+        let known = PageCounter::compute(&self.s.sheet.page, &self.known_page_names, count, &[]);
         self.s.prepend_pages as u64 + known.get(page_index)
+    }
+
+    /// The page counters of the pages that this pass has finished.
+    pub(super) fn current_counters(&self) -> PageCounter {
+        let count = self.known_page_count.max(self.pages.len());
+        let blank: Vec<bool> = (0..count)
+            .map(|index| index < self.page && self.pages.get(index).is_some_and(PageBuf::is_blank))
+            .collect();
+        PageCounter::compute(&self.s.sheet.page, &self.page_names, count, &blank)
     }
 
     /// Appends CSS `::before` / `::after` generated content for a link,
@@ -131,21 +140,45 @@ impl<'d> Layout<'d, '_> {
                         MAX_GENERATED_TEXT_BYTES,
                     );
                 }
-                ContentItem::CounterPages => {
+                ContentItem::CounterPages(style) => {
                     let total = self.known_page_count.max(self.pages.len()).max(1);
-                    push_u64(&mut text, total as u64);
+                    push_bounded(
+                        &mut text,
+                        &style.format(total as u64),
+                        MAX_GENERATED_TEXT_BYTES,
+                    );
                 }
-                ContentItem::CounterGroupPages => {
+                ContentItem::CounterGroupPages(style) => {
                     let total = self.known_page_count.max(self.pages.len()).max(1);
                     let len = self
                         .page_names
                         .group_len(self.page_index(), total)
                         .unwrap_or(total);
-                    push_u64(&mut text, len as u64);
+                    push_bounded(
+                        &mut text,
+                        &style.format(len as u64),
+                        MAX_GENERATED_TEXT_BYTES,
+                    );
                 }
                 ContentItem::StringRef(name, policy) => {
                     let resolved = self.resolve_string(name, *policy, self.page_index());
                     push_bounded(&mut text, &resolved, MAX_GENERATED_TEXT_BYTES);
+                }
+                ContentItem::CounterNamed(name, style) => {
+                    let value = self
+                        .current_counters()
+                        .named_value(self.page_index(), name)
+                        .unwrap_or(0);
+                    push_bounded(
+                        &mut text,
+                        &style.format_signed(value),
+                        MAX_GENERATED_TEXT_BYTES,
+                    );
+                }
+                ContentItem::Attr(name) => {
+                    if let Some(value) = attribute_value(link_attr, name) {
+                        push_bounded(&mut text, value, MAX_GENERATED_TEXT_BYTES);
+                    }
                 }
             }
         }

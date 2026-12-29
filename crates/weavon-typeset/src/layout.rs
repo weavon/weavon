@@ -47,8 +47,9 @@ use super::cold_tables::{self, message};
 use super::css::{
     self, AlignItems, BoxRule, BreakAfter, BreakBefore, BreakInside, ContentItem, CounterStyle,
     Display, ElementChain, ElementData, FlexBasis, FlexDirection, FlexWrap, FontFamily,
-    JustifyContent, LeaderKind, LinkPseudoPos, MarginBoxPos, MarginBoxRule, PageGroup, PageRules,
-    Sheet, Size, StringPolicy, StringSet, VerticalAlign,
+    JustifyContent, LeaderKind, LinkPseudoPos, MarginBoxPos, MarginBoxRule, MarginVAlign, Overflow,
+    PageGroup, PageRule, PageRules, Sheet, Size, StringPiece, StringPolicy, StringSet,
+    TextOverflow, VerticalAlign,
 };
 use super::display::{Canvas, DisplayList, DrawOp};
 use super::font::{FamilyId, Font, Fonts, Rgb};
@@ -64,7 +65,6 @@ use super::source::{BlankLine, BlockFormat, Edge, Pad, SourceLayout};
 use super::tags::{Attributes, HEADINGS, HeaderScope, Mark, StructTree, Tagger};
 use super::text::{cat_u, cat_u2, cat_us, cat2, cat3, push_num};
 use super::workers::serve;
-use weavon_data::push_u64;
 
 mod bidi;
 mod blocks;
@@ -86,6 +86,7 @@ mod line_draw;
 mod line_run;
 mod links;
 mod lists;
+mod margins;
 mod measure;
 mod media;
 mod multicol;
@@ -172,6 +173,36 @@ const MARK: Rgb = [1.0, 0.95, 0.55];
 const TABLE_HEAD: Rgb = [0.92, 0.94, 0.97];
 const GRID: Rgb = [0.8, 0.82, 0.85];
 const RULE: Rgb = [0.78, 0.8, 0.83];
+
+/// Returns the value of an attribute of an element, matching the name
+/// without regard to ASCII case. The HTML reader stores `data-x` as `x`, so
+/// an `attr(data-x)` lookup also finds `x` and `attr(x)` also finds `data-x`.
+pub(super) fn attribute_value<'a>(attr: &'a Attr, name: &str) -> Option<&'a str> {
+    if name.eq_ignore_ascii_case("id") && !attr.id.is_empty() {
+        return Some(attr.id.as_str());
+    }
+    if name.eq_ignore_ascii_case("class") && attr.classes.len() == 1 {
+        return Some(attr.classes[0].as_str());
+    }
+    let bare = name
+        .as_bytes()
+        .get(..5)
+        .filter(|prefix| prefix.eq_ignore_ascii_case(b"data-"))
+        .and_then(|_| name.get(5..));
+    attr.attributes.iter().find_map(|(key, value)| {
+        let key = key.as_str();
+        let matches = key.eq_ignore_ascii_case(name)
+            || bare.is_some_and(|bare| key.eq_ignore_ascii_case(bare))
+            || (key
+                .as_bytes()
+                .get(..5)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"data-"))
+                && key
+                    .get(5..)
+                    .is_some_and(|rest| rest.eq_ignore_ascii_case(name)));
+        matches.then_some(value.as_str())
+    })
+}
 
 /// The most raw HTML tag names in the warning.
 const MAX_SHOWN_TAGS: usize = 8;
@@ -350,7 +381,7 @@ struct DivStyle {
     flex_basis: Option<FlexBasis>,
     width: Option<FlexBasis>,
     min_width: Option<f64>,
-    string_set: Option<StringSet>,
+    string_set: Option<Vec<StringSet>>,
     direction: Option<Direction>,
     page: Option<Option<String>>,
 }
@@ -549,6 +580,12 @@ impl PageBuf {
             fg: self.fg.empty_like(),
             ..Self::new(*self.fg.canvas())
         }
+    }
+
+    /// Returns `true` when the page has no foreground and no background
+    /// content, as a page that a forced break skipped.
+    fn is_blank(&self) -> bool {
+        self.fg.is_empty() && self.bg.iter().all(|(_, _, ops)| ops.is_empty())
     }
 
     fn byte_len(&self) -> usize {
@@ -783,6 +820,14 @@ fn render_passes<'d>(
     }
 }
 
+/// One CSS `string-set` assignment, recorded on the page where its element starts.
+struct PageString {
+    page: usize,
+    text: String,
+    /// Whether the element starts at the top of the page, before any other content.
+    at_top: bool,
+}
+
 struct Layout<'d, 'c> {
     s: &'c Settings,
     ctx: &'c mut Context,
@@ -847,7 +892,7 @@ struct Layout<'d, 'c> {
     /// Open inline element ancestors, from outer to inner.
     inline_ancestors: Vec<ElementData>,
     /// Named running strings captured by CSS `string-set`, per string name.
-    page_strings: Vec<(String, Vec<(usize, String)>)>,
+    page_strings: Vec<(String, Vec<PageString>)>,
     /// Resolved 0-based page indices for anchors from an earlier pass (`target-counter`).
     anchor_pages: HashMap<String, usize>,
     /// Resolved total page count from an earlier pass (`counter(pages)` in inline content).

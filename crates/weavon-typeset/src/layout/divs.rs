@@ -18,6 +18,27 @@ pub(super) fn callout_colors(kind: &CalloutKind) -> (Rgb, Rgb) {
     }
 }
 
+/// Resolves the generated content of a `::before` / `::after` rule to text
+/// for `string-set: ... content(before|after)`.
+fn resolve_pseudo_items(items: &[ContentItem], attr: &Attr) -> String {
+    let mut out = String::new();
+    for item in items {
+        if out.len() >= MAX_GENERATED_TEXT_BYTES {
+            break;
+        }
+        match item {
+            ContentItem::Text(text) => push_bounded(&mut out, text, MAX_GENERATED_TEXT_BYTES),
+            ContentItem::Attr(name) => {
+                if let Some(value) = attribute_value(attr, name) {
+                    push_bounded(&mut out, value, MAX_GENERATED_TEXT_BYTES);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Returns `true` when `block` is a `Div` with the `column` class.
 pub(super) fn is_column_div(block: &Block) -> bool {
     matches!(block, Block::Div(b) if b.0.classes.iter().any(|class| class == "column"))
@@ -180,7 +201,7 @@ impl<'d> Layout<'d, '_> {
         Ok(true)
     }
 
-    pub(super) fn record_string_set(&mut self, name: &str, page: usize, value: &str) {
+    pub(super) fn record_string_set(&mut self, name: &str, page: usize, value: &str, at_top: bool) {
         let pos = self
             .page_strings
             .binary_search_by(|(k, _)| k.as_str().cmp(name));
@@ -197,11 +218,88 @@ impl<'d> Layout<'d, '_> {
                 break;
             }
         }
+        let entry = PageString {
+            page,
+            text: clean,
+            at_top,
+        };
         match pos {
-            Ok(i) => self.page_strings[i].1.push((page, clean)),
+            Ok(i) => self.page_strings[i].1.push(entry),
             Err(i) => self
                 .page_strings
-                .insert_at(i, (name.to_owned(), vec![(page, clean)])),
+                .insert_at(i, (name.to_owned(), vec![entry])),
+        }
+    }
+
+    /// Records each CSS `string-set` assignment of an element with tag `tag`,
+    /// attributes `attr` and text content `text`.
+    pub(super) fn record_string_sets(
+        &mut self,
+        sets: &[StringSet],
+        page: usize,
+        tag: &str,
+        attr: &Attr,
+        text: &str,
+        at_top: bool,
+    ) {
+        for set in sets {
+            let mut value = String::new();
+            for piece in &set.pieces {
+                if value.len() >= MAX_GENERATED_TEXT_BYTES {
+                    break;
+                }
+                match piece {
+                    StringPiece::Text(s) => {
+                        push_bounded(&mut value, s, MAX_GENERATED_TEXT_BYTES);
+                    }
+                    StringPiece::Attr(name) => {
+                        if let Some(attr_value) = attribute_value(attr, name) {
+                            push_bounded(&mut value, attr_value, MAX_GENERATED_TEXT_BYTES);
+                        }
+                    }
+                    StringPiece::ContentText => {
+                        push_bounded(&mut value, text, MAX_GENERATED_TEXT_BYTES);
+                    }
+                    StringPiece::FirstLetter => {
+                        if let Some(ch) = text.trim_start().chars().next() {
+                            let mut buf = [0u8; 4];
+                            push_bounded(
+                                &mut value,
+                                ch.encode_utf8(&mut buf),
+                                MAX_GENERATED_TEXT_BYTES,
+                            );
+                        }
+                    }
+                    StringPiece::Before | StringPiece::After => {
+                        let pos = if matches!(piece, StringPiece::Before) {
+                            LinkPseudoPos::Before
+                        } else {
+                            LinkPseudoPos::After
+                        };
+                        let chain = css_tree::CssChain::new(
+                            inline_element(tag, attr),
+                            &[],
+                            None,
+                            &self.css_tree,
+                        );
+                        let items = match self.css_tree.node_for_attr(attr) {
+                            Some(node) => {
+                                self.s
+                                    .sheet
+                                    .pseudo_element_content(pos, &self.css_tree, node)
+                            }
+                            None => self.s.sheet.pseudo_element_content(
+                                pos,
+                                &chain,
+                                chain.target_cursor(),
+                            ),
+                        };
+                        let pseudo = resolve_pseudo_items(items, attr);
+                        push_bounded(&mut value, &pseudo, MAX_GENERATED_TEXT_BYTES);
+                    }
+                }
+            }
+            self.record_string_set(&set.name, page, &value, at_top);
         }
     }
 
@@ -218,34 +316,32 @@ impl<'d> Layout<'d, '_> {
             return String::new();
         };
         let entries = &self.page_strings[i].1;
+        let carried = || {
+            entries
+                .iter()
+                .rev()
+                .find(|entry| entry.page < page_index)
+                .map(|entry| entry.text.clone())
+                .unwrap_or_default()
+        };
         match policy {
-            StringPolicy::First => {
-                if let Some((_, text)) = entries.iter().find(|(p, _)| *p == page_index) {
-                    return text.clone();
-                }
-                entries
-                    .iter()
-                    .rev()
-                    .find(|(p, _)| *p < page_index)
-                    .map(|(_, text)| text.clone())
-                    .unwrap_or_default()
-            }
-            StringPolicy::FirstExcept if entries.iter().any(|(p, _)| *p == page_index) => {
+            StringPolicy::First => entries
+                .iter()
+                .find(|entry| entry.page == page_index)
+                .map_or_else(carried, |entry| entry.text.clone()),
+            StringPolicy::FirstExcept if entries.iter().any(|entry| entry.page == page_index) => {
                 String::new()
             }
             StringPolicy::Last | StringPolicy::FirstExcept => entries
                 .iter()
                 .rev()
-                .find(|(p, _)| *p <= page_index)
-                .map(|(_, text)| text.clone())
+                .find(|entry| entry.page <= page_index)
+                .map(|entry| entry.text.clone())
                 .unwrap_or_default(),
             StringPolicy::Start => entries
                 .iter()
-                .rev()
-                .find(|(p, _)| *p < page_index)
-                .or_else(|| entries.iter().find(|(p, _)| *p == page_index))
-                .map(|(_, text)| text.clone())
-                .unwrap_or_default(),
+                .find(|entry| entry.page == page_index && entry.at_top)
+                .map_or_else(carried, |entry| entry.text.clone()),
         }
     }
 
@@ -645,14 +741,11 @@ impl<'d> Layout<'d, '_> {
         let start_page = self.page;
         let start_col = self.col;
         let (cx, cw, framed) = self.open_div_box(attr, style, x, w, None, pushed)?;
-        if let Some(set) = &style.string_set {
+        if let Some(sets) = &style.string_set {
             let page = self.page_index();
-            if let Some(literal) = &set.literal {
-                self.record_string_set(&set.name, page, literal);
-            } else {
-                let text = stringify_blocks(children);
-                self.record_string_set(&set.name, page, &text);
-            }
+            let at_top = self.at_physical_page_top();
+            let text = stringify_blocks(children);
+            self.record_string_sets(sets, page, "div", attr, &text, at_top);
         }
         let result = if multicol {
             self.flow_columns(style, children, cx, cw, depth + 1)

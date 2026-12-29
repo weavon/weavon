@@ -158,6 +158,22 @@ fn two_chapters() -> Vec<Block> {
     ]
 }
 
+/// A page whose text precedes the element that sets the running string, then a
+/// second page that carries the value without setting it again.
+fn string_after_content() -> Vec<Block> {
+    vec![
+        para("LeadText"),
+        Block::div(
+            Attr::new("", vec!["mark".into()], vec![]),
+            vec![para("BodyText")],
+        ),
+        Block::div(
+            Attr::new("", vec!["next".into()], vec![]),
+            vec![para("NextPage")],
+        ),
+    ]
+}
+
 fn flex_cards() -> Vec<Block> {
     let card =
         |text: &str| Block::div(Attr::new("", vec!["card".into()], vec![]), vec![para(text)]);
@@ -352,6 +368,70 @@ fn named_margin_target() -> Vec<Block> {
     ]
 }
 
+/// A link with a `data-tag` attribute and the heading that it targets.
+fn tagged_link_doc() -> Vec<Block> {
+    let attr = Attr::new("", vec![], vec![("data-tag".into(), "TagValue".into())]);
+    vec![
+        Block::Para(vec![Inline::link(
+            attr,
+            words("LinkText"),
+            Target::new("#target", ""),
+        )]),
+        header(1, "target", "Target"),
+    ]
+}
+
+/// Two pages: `Two` must start on a right-hand page, so page 2 is blank.
+fn blank_page_doc() -> Vec<Block> {
+    vec![
+        para("One"),
+        Block::div(
+            Attr::new(
+                "",
+                vec![],
+                vec![("style".into(), "break-before: right".into())],
+            ),
+            vec![para("Two")],
+        ),
+    ]
+}
+
+/// A cover page and a div with a `data-short` attribute on the second page.
+fn attr_string_doc() -> Vec<Block> {
+    vec![
+        Block::div(
+            Attr::new("", vec!["cover".into()], vec![]),
+            vec![para("CoverText")],
+        ),
+        Block::div(
+            Attr::new(
+                "",
+                vec!["named".into()],
+                vec![
+                    ("data-short".into(), "ShortMarker".into()),
+                    ("style".into(), "break-before: page".into()),
+                ],
+            ),
+            vec![para("LongBodyText")],
+        ),
+    ]
+}
+
+/// A paragraph and a div with generated `::before` content and its text.
+fn pseudo_string_doc() -> Vec<Block> {
+    vec![
+        para("FirstPage"),
+        Block::div(
+            Attr::new(
+                "",
+                vec!["titled".into()],
+                vec![("style".into(), "break-before: page".into())],
+            ),
+            vec![para("AlphaBody")],
+        ),
+    ]
+}
+
 // ── observations ───────────────────────────────────────────────────
 
 fn shifted_x(rendered: &Rendered) -> String {
@@ -421,6 +501,22 @@ fn string_first(rendered: &Rendered) -> String {
 
 fn string_last(rendered: &Rendered) -> String {
     second_page_string(rendered)
+}
+
+fn string_start(rendered: &Rendered) -> String {
+    second_page_string(rendered)
+}
+
+fn string_start_after_content(rendered: &Rendered) -> String {
+    let first = rendered.page(0);
+    let second = rendered.page(1);
+    if !first.contains("MarkValue") && second.contains("MarkValue") {
+        "carried".into()
+    } else if first.contains("MarkValue") {
+        "set-on-page".into()
+    } else {
+        "missing".into()
+    }
 }
 
 fn flex_row(rendered: &Rendered) -> String {
@@ -643,6 +739,119 @@ fn named_page_margin_target_counter(rendered: &Rendered) -> String {
     }
 }
 
+fn link_pseudo_attr(rendered: &Rendered) -> String {
+    if rendered.page(0).contains("[TagValue]") {
+        "applied".into()
+    } else {
+        "ignored".into()
+    }
+}
+
+fn page_blank_margin_box(rendered: &Rendered) -> String {
+    if rendered.page(1).contains("BLANK") && !rendered.page(0).contains("BLANK") {
+        "applied".into()
+    } else {
+        "ignored".into()
+    }
+}
+
+fn page_nth_unnamed(rendered: &Rendered) -> String {
+    if rendered.page(1).contains("NTH2") && !rendered.page(0).contains("NTH2") {
+        "second".into()
+    } else {
+        "missing".into()
+    }
+}
+
+fn nth_second_page_reset(rendered: &Rendered) -> String {
+    if rendered.page(2).contains("(7) Tj") {
+        "reset".into()
+    } else {
+        "not-reset".into()
+    }
+}
+
+fn margin_box_corners_and_sides(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let marks = [
+        "TLC", "TRC", "BLC", "BRC", "LT", "LM", "LB", "RT", "RM", "RB",
+    ];
+    if marks.iter().all(|mark| page.contains(mark)) {
+        "all".into()
+    } else {
+        let missing: Vec<&str> = marks
+            .iter()
+            .copied()
+            .filter(|mark| !page.contains(mark))
+            .collect();
+        format!("missing:{}", missing.join(","))
+    }
+}
+
+fn page_background_border(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let background = page.contains("0.93 0.93 0.93 rg");
+    let border = page.contains("1 0 0 rg");
+    let shifted = rendered
+        .xy("Marker")
+        .is_some_and(|(x, _)| (x - 48.0).abs() < 1.0);
+    if background && border && shifted {
+        "applied".into()
+    } else {
+        format!("background={background} border={border} shifted={shifted}")
+    }
+}
+
+fn margin_box_properties(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let background = page.contains("1 0.93 0.93 rg");
+    let border = page.contains("0 0 0 RG") && page.matches(" l S").count() >= 4;
+    let placed =
+        find_text_xy(page, "Head").is_some_and(|(x, y)| (110.0..190.0).contains(&x) && y < 385.0);
+    if background && border && placed {
+        "styled".into()
+    } else {
+        format!("background={background} border={border} placed={placed}")
+    }
+}
+
+fn margin_box_overflow(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let clipped = page.contains('\u{2026}');
+    let full = page.contains("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    if clipped && !full {
+        "clipped".into()
+    } else if !clipped {
+        "unclipped".into()
+    } else {
+        "not-clipped".into()
+    }
+}
+
+fn string_set_attr(rendered: &Rendered) -> String {
+    if rendered.page(1).contains("ShortMarker") && !rendered.page(0).contains("ShortMarker") {
+        "attr".into()
+    } else {
+        "missing".into()
+    }
+}
+
+fn string_set_content_before(rendered: &Rendered) -> String {
+    if rendered.page(1).contains("PreMarker") && rendered.page(1).contains("(A) Tj") {
+        "applied".into()
+    } else {
+        "missing".into()
+    }
+}
+
+fn margin_box_custom_counter(rendered: &Rendered) -> String {
+    if rendered.page(1).contains("(XI) Tj") && rendered.page(0).contains("(I) Tj") {
+        "custom".into()
+    } else {
+        "missing".into()
+    }
+}
+
 // ── probes ─────────────────────────────────────────────────────────
 
 fn probes() -> Vec<Probe> {
@@ -691,7 +900,7 @@ fn probes() -> Vec<Probe> {
                   .body { page: body; break-before: page; }",
             blocks: page_groups,
             observe: first_body_footer,
-            expected: "not-reset",
+            expected: "reset",
         },
         Probe {
             id: "named-page-first-reset",
@@ -737,6 +946,23 @@ fn probes() -> Vec<Probe> {
             blocks: two_chapters,
             observe: string_last,
             expected: "picks-new",
+        },
+        Probe {
+            id: "string-start",
+            css: "@page { margin: 36pt; @top-left { content: string(ch, start); } } \
+                  h1 { string-set: ch content(text); }",
+            blocks: two_chapters,
+            observe: string_start,
+            expected: "picks-new",
+        },
+        Probe {
+            id: "string-start-after-content",
+            css: "@page { margin: 36pt; @top-left { content: string(ch, start); } } \
+                  .mark { string-set: ch \"MarkValue\"; } \
+                  .next { break-before: page; }",
+            blocks: string_after_content,
+            observe: string_start_after_content,
+            expected: "carried",
         },
         Probe {
             id: "flex-row",
@@ -898,6 +1124,104 @@ fn probes() -> Vec<Probe> {
             blocks: named_margin_target,
             observe: named_page_margin_target_counter,
             expected: "stable",
+        },
+        Probe {
+            id: "link-pseudo-attr",
+            css: "a::after { content: \"[\" attr(data-tag) \"]\"; }",
+            blocks: tagged_link_doc,
+            observe: link_pseudo_attr,
+            expected: "applied",
+        },
+        Probe {
+            id: "page-blank-margin-box",
+            css: "@page { margin: 36pt; @top-center { content: \"D\" counter(page); } } \
+                  @page :blank { @top-center { content: \"BLANK\"; } }",
+            blocks: blank_page_doc,
+            observe: page_blank_margin_box,
+            expected: "applied",
+        },
+        Probe {
+            id: "page-nth-unnamed",
+            css: "@page { margin: 36pt; @top-left { content: \"P\" counter(page); } } \
+                  @page :nth(2) { @top-right { content: \"NTH2\"; } }",
+            blocks: three_pages,
+            observe: page_nth_unnamed,
+            expected: "second",
+        },
+        Probe {
+            id: "nth-second-page-counter-reset",
+            css: "@page { margin: 36pt; @bottom-center { content: counter(page); } } \
+                  @page cover { @bottom-center { content: none; } } \
+                  @page :nth(2 of body) { counter-reset: page 7; } \
+                  .cover { page: cover; break-after: page; } \
+                  .body { page: body; break-before: page; }",
+            blocks: page_groups,
+            observe: nth_second_page_reset,
+            expected: "reset",
+        },
+        Probe {
+            id: "margin-box-corners-and-sides",
+            css: "@page { margin: 36pt; \
+                  @top-left-corner { content: \"TLC\"; } @top-right-corner { content: \"TRC\"; } \
+                  @bottom-left-corner { content: \"BLC\"; } @bottom-right-corner { content: \"BRC\"; } \
+                  @left-top { content: \"LT\"; } @left-middle { content: \"LM\"; } @left-bottom { content: \"LB\"; } \
+                  @right-top { content: \"RT\"; } @right-middle { content: \"RM\"; } @right-bottom { content: \"RB\"; } }",
+            blocks: marker,
+            observe: margin_box_corners_and_sides,
+            expected: "all",
+        },
+        Probe {
+            id: "page-background-border",
+            css: "@page { size: 300pt 420pt; margin: 40pt; background-color: #eeeeee; \
+                  border: 2pt solid #ff0000; padding: 6pt; }",
+            blocks: marker,
+            observe: page_background_border,
+            expected: "applied",
+        },
+        Probe {
+            id: "margin-box-properties",
+            css: "@page { size: 300pt 420pt; margin: 50pt; \
+                  @top-center { content: \"Head\"; font-size: 10pt; background-color: #ffeeee; \
+                  border: 1pt solid #000000; padding: 3pt; width: 100%; vertical-align: bottom; } }",
+            blocks: marker,
+            observe: margin_box_properties,
+            expected: "styled",
+        },
+        Probe {
+            id: "margin-box-overflow",
+            css: "@page { size: 300pt 420pt; margin: 50pt; \
+                  @top-left { content: \"ABCDEFGHIJKLMNOPQRSTUVWXYZ\"; font-size: 10pt; \
+                  width: 30pt; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }",
+            blocks: marker,
+            observe: margin_box_overflow,
+            expected: "clipped",
+        },
+        Probe {
+            id: "string-set-attr",
+            css: "@page { margin: 36pt; @top-right { content: string(ch, last); } } \
+                  .cover { break-after: page; } \
+                  .named { string-set: ch attr(data-short); }",
+            blocks: attr_string_doc,
+            observe: string_set_attr,
+            expected: "attr",
+        },
+        Probe {
+            id: "string-set-content-before",
+            css: "@page { margin: 36pt; @top-left { content: string(ch); } @top-right { content: string(first); } } \
+                  .titled::before { content: \"PreMarker\"; } \
+                  .titled { string-set: ch content(before), first content(first-letter); }",
+            blocks: pseudo_string_doc,
+            observe: string_set_content_before,
+            expected: "applied",
+        },
+        Probe {
+            id: "margin-box-custom-counter",
+            css: "@page { margin: 36pt; counter-increment: section; \
+                  @bottom-center { content: counter(section, upper-roman); } } \
+                  @page :nth(2) { counter-reset: section 10; }",
+            blocks: three_pages,
+            observe: margin_box_custom_counter,
+            expected: "custom",
         },
     ]
 }
