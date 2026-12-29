@@ -6,7 +6,7 @@ use weavon_ast::SortCold as _;
 use crate::CrateResult as Result;
 use weavon_archive::gather::{Gather as _, Keep as _, Put as _, one};
 use weavon_archive::media::{image_size_and_mime, mime_from_extension};
-use weavon_archive::xml::{self, XmlElement, XmlError, XmlOptions, XmlParseError};
+use weavon_archive::xml::{XmlElement, XmlOptions, XmlParseError};
 use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_ast::walk::{VisitorMut, walk_mut};
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, OrderedMap, Pandoc, Target, Text};
@@ -58,21 +58,26 @@ fn missing(name: &str) -> Error {
     crate::parse_err_fmt(format_args!("No entry on path: {name}"))
 }
 
-fn utf8(bytes: &[u8]) -> Result<&str> {
-    (xml::decode_utf8(bytes).map_err(|err| match err {
-        XmlError::NotUtf8 { byte, .. } => {
-            let mut msg = String::from("Cannot decode byte '\\x");
-            weavon_data::push_hex(&mut msg, u64::from(byte), 2, false);
-            msg.push_str("': Data.Text.Internal.Encoding: Invalid UTF-8 stream");
-            Error::Fatal(weavon_core::shared::text_owned(msg))
-        }
-        other => Error::Fatal(other.format_pandoc()),
-    }))
-    .map_err(Into::into)
+fn utf8(bytes: Vec<u8>) -> Result<String> {
+    let mut text = String::from_utf8(bytes).map_err(|err| {
+        let byte = err
+            .as_bytes()
+            .get(err.utf8_error().valid_up_to())
+            .copied()
+            .unwrap_or(0);
+        let mut msg = String::from("Cannot decode byte '\\x");
+        weavon_data::push_hex(&mut msg, u64::from(byte), 2, false);
+        msg.push_str("': Data.Text.Internal.Encoding: Invalid UTF-8 stream");
+        Error::Fatal(weavon_core::shared::text_owned(msg))
+    })?;
+    if text.starts_with('\u{feff}') {
+        text.remove(0);
+    }
+    Ok(text)
 }
 
-fn document(bytes: &[u8], name: &str, xml: &mut BookXml) -> Result<XmlElement> {
-    xml.parse(utf8(bytes)?, XmlOptions::default())
+fn document(bytes: Vec<u8>, name: &str, xml: &mut BookXml) -> Result<XmlElement> {
+    xml.parse(&utf8(bytes)?, XmlOptions::default())
         .map_err(|error| xml_error(&error, name).into())
 }
 
@@ -101,7 +106,7 @@ impl<'a> Package<'a> {
                         .unwrap_or_else(|| archive_error(err))
                 })?;
         let mut xml = BookXml::new(context, max_depth);
-        let container = document(&entry(&mut archive, CONTAINER)?, CONTAINER, &mut xml)?;
+        let container = document(entry(&mut archive, CONTAINER)?, CONTAINER, &mut xml)?;
         let rootfile = container
             .child(CONTAINER_NS, "rootfiles")
             .and_then(|files| files.child(CONTAINER_NS, "rootfile"))
@@ -114,7 +119,7 @@ impl<'a> Package<'a> {
             })?;
         let opf = rootfile.attr_unqualified("full-path").unwrap_or_default();
         let opf = path::resolve("", opf).ok_or_else(|| missing(opf))?;
-        let root = document(&entry(&mut archive, &opf)?, &opf, &mut xml)?;
+        let root = document(entry(&mut archive, &opf)?, &opf, &mut xml)?;
         Ok(Self {
             archive,
             xml,
@@ -223,24 +228,26 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
         }
         let original = context.limits;
         let depth = original.max_nesting_depth.min(tree::STACK_DEPTH);
-        let text = utf8(&bytes)?;
-        xml.charge_chapter(text)
+        let mut text = utf8(bytes)?;
+        xml.charge_chapter(&text)
             .map_err(|error| xml_error(&error, &archive_path))?;
         if context.compat_mode().is_native() {
-            xml.check_entities(text)
+            xml.check_entities(&text)
                 .map_err(|error| xml_error(&error, &archive_path))?;
         }
-        let sources = if options.extensions.contains(Extension::EpubHtmlExts) {
-            Sources::from_text(xhtml::select_switches(text, depth)?.into_owned())
-        } else {
-            Sources::from_text(text)
-        };
-        let may_have_title_page = options.extensions.contains(Extension::EpubHtmlExts)
-            && xhtml::may_have_title_page(&sources.as_cow());
+        let extensions = options.extensions.contains(Extension::EpubHtmlExts);
+        if extensions
+            && let std::borrow::Cow::Owned(selected) = xhtml::select_switches(&text, depth)?
+        {
+            text = selected;
+        }
+        let may_have_title_page = extensions && xhtml::may_have_title_page(&text);
+        let sources = Sources::from_text(text);
         context.limits.max_table_cells = remaining;
         context.limits.max_nesting_depth = depth;
         let chapter = html.read(&sources, options, context);
         context.limits = original;
+        drop(sources);
         let mut chapter = chapter?;
         let used = tree::inspect(&chapter.blocks, None, original.max_nesting_depth)?;
         remaining = remaining.checked_sub(used).ok_or_else(|| {

@@ -208,3 +208,12 @@ fn compat_mode_reads_each_local_entry_before_a_central_entry() {
         malformed(Malformed::UnknownMethod(99))
     );
 }
+
+#[test]
+fn compat_reads_the_whole_stream_despite_an_incorrect_central_size() {
+    for hint in [0, 1, 5, 6, 7, u32::MAX] {
+        let zip = Fixture::new();
+        let offset = zip.centrals[1] + 24;
+        assert_eq!(zip.set32(offset, hint).compat().unwrap(), b"second");
+    }
+}
