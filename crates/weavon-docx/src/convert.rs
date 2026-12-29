@@ -43,9 +43,10 @@ use self::formatting::{
     flatten_code_inlines, push_run_text, push_text_tokens, trim_para_edges_in_place,
 };
 use self::package::{
-    DocParts, PartSource, has_revisions, main_part_path, map_open_error, map_read_error,
-    map_xml_error, optional_part, record_shadow, snapshot_package,
+    DocParts, PartSource, has_revisions, main_part_path, map_read_error, map_xml_error,
+    optional_part, record_shadow,
 };
+pub(crate) use self::package::{read_docx, read_source};
 use self::parts::{
     CommentsPart, NoteKind, NotesPart, PartRels, PartScope, choose_alternate_content, is_vml_rule,
     load_comments_part, load_notes_part, load_optional_part, load_optional_part_bytes,
@@ -79,36 +80,13 @@ fn relationship_base(main_part: &str, native: bool) -> String {
     }
 }
 
-/// Reads a DOCX binary archive into a [`Pandoc`] document.
-pub(crate) fn read_docx(
-    bytes: &[u8],
+fn read_parts(
+    mut archive: PartSource<'_>,
+    source: Option<(&Arc<weavon_core::SourcePackage>, &[u8])>,
     options: &ReaderOptions,
     context: &mut Context,
 ) -> weavon_core::Result<Pandoc> {
-    if bytes.len() as u64 > context.limits.max_input_size {
-        return Err(Error::Parse(
-            weavon_ast::join_text!(
-                "DOCX input size ",
-                bytes.len(),
-                " exceeds limit of ",
-                context.limits.max_input_size,
-                " bytes"
-            )
-            .into_text(),
-        ));
-    }
-
     let mode = context.compat_mode();
-    let mut zip = Archive::open_in_mode(bytes, ArchiveLimits::from_limits(&context.limits), mode)
-        .map_err(|err| {
-        err.native_refusal("DOCX", mode)
-            .unwrap_or_else(|| map_open_error(err))
-    })?;
-    let source = snapshot_package(&mut zip, context)?;
-    let mut archive = match &source {
-        Some(source) => PartSource::Snapshot(source),
-        None => PartSource::Zip(Box::new(zip)),
-    };
     let xml_budget = XmlBudget::for_document(context);
 
     let main_part = main_part_path(&mut archive, &xml_budget)?;
@@ -127,7 +105,7 @@ pub(crate) fn read_docx(
     // Accept and reject modes must regenerate revision-bearing documents.
     // Replaying the package could also restore revisions outside the body.
     let shadow = source
-        .as_ref()
+        .map(|(package, _)| package)
         .filter(|source| {
             options.track_changes == TrackChanges::AllChanges || !has_revisions(source, &main_part)
         })
@@ -267,7 +245,9 @@ pub(crate) fn read_docx(
         let top = origins.get(meta_blocks..).unwrap_or_default();
         context.set_scene(scene.finish(&doc, top).map(Arc::new));
     }
-    if let (Some(shadow), Some(raw), Some(origins)) = (shadow, raw_xml, provenance) {
+    if let (Some(shadow), Some(raw), Some(origins), Some((_, bytes))) =
+        (shadow, raw_xml, provenance, source)
+    {
         context.set_office_shadow(Some(record_shadow(
             shadow,
             &raw,

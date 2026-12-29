@@ -25,6 +25,7 @@ pub(crate) struct Package<'a> {
 
 enum PackageSource<'a> {
     Zip(Box<Archive<'a>>),
+    Indexed(Box<weavon_archive::zip::SourceArchive<'a>>),
     Shadow(&'a SourcePackage),
 }
 
@@ -60,6 +61,18 @@ impl<'a> Package<'a> {
         })
     }
 
+    pub(crate) fn indexed(
+        archive: weavon_archive::zip::SourceArchive<'a>,
+        context: &Context,
+        format: &'static str,
+    ) -> Self {
+        Self {
+            source: PackageSource::Indexed(Box::new(archive)),
+            xml_budget: XmlBudget::for_document(context),
+            format,
+        }
+    }
+
     pub(crate) fn from_shadow(source: &'a SourcePackage, context: &Context) -> Self {
         Self::from_entries(source, context, "PPTX")
     }
@@ -91,6 +104,7 @@ impl<'a> Package<'a> {
     pub(crate) fn entry_names(&self) -> Vec<&str> {
         match &self.source {
             PackageSource::Zip(archive) => archive.entry_names(),
+            PackageSource::Indexed(archive) => archive.entry_names(),
             PackageSource::Shadow(package) => package.entries.keys().map(String::as_str).gather(),
         }
     }
@@ -98,6 +112,7 @@ impl<'a> Package<'a> {
     pub(crate) fn contains(&self, name: &str) -> bool {
         match &self.source {
             PackageSource::Zip(archive) => archive.contains(name),
+            PackageSource::Indexed(archive) => archive.contains(name),
             PackageSource::Shadow(package) => package.entries.contains_key(name),
         }
     }
@@ -115,6 +130,9 @@ impl<'a> Package<'a> {
     pub(crate) fn read(&mut self, name: &str) -> Result<Vec<u8>> {
         let entry = match &mut self.source {
             PackageSource::Zip(archive) => archive.read(name).map_err(|error| self.error(error))?,
+            PackageSource::Indexed(archive) => {
+                archive.read(name).map_err(|error| self.error(error))?
+            }
             PackageSource::Shadow(package) => package.entries.get(name).cloned(),
         };
         (entry.ok_or_else(|| self.error(format_args!("Entry not found: {name}"))))

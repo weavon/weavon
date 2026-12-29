@@ -2,7 +2,98 @@ use super::*;
 use std::collections::BTreeMap;
 use weavon_core::shared::IntoText;
 
-pub(super) fn snapshot_package(
+/// Reads a DOCX binary archive into a [`Pandoc`] document.
+pub(crate) fn read_docx(
+    bytes: &[u8],
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Pandoc> {
+    if bytes.len() as u64 > context.limits.max_input_size {
+        return Err(Error::Parse(
+            weavon_ast::join_text!(
+                "DOCX input size ",
+                bytes.len(),
+                " exceeds limit of ",
+                context.limits.max_input_size,
+                " bytes"
+            )
+            .into_text(),
+        ));
+    }
+
+    let mode = context.compat_mode();
+    let mut limits = ArchiveLimits::from_limits(&context.limits);
+    if context.preserve_office_shadow() {
+        limits.max_total = limits
+            .max_total
+            .checked_sub(bytes.len() as u64)
+            .ok_or_else(|| Error::Parse("the DOCX shadow exceeds the archive size limit".into()))?;
+    }
+    let mut zip = Archive::open_in_mode(bytes, limits, mode).map_err(|err| {
+        err.native_refusal("DOCX", mode)
+            .unwrap_or_else(|| map_open_error(err))
+    })?;
+    if mode.is_native() {
+        check_names(zip.entry_names())?;
+    }
+    let source = snapshot_package(&mut zip, context)?;
+    let archive = match &source {
+        Some(source) => PartSource::Snapshot(source),
+        None => PartSource::Zip(Box::new(zip)),
+    };
+    read_parts(
+        archive,
+        source.as_ref().map(|package| (package, bytes)),
+        options,
+        context,
+    )
+}
+
+pub(crate) fn read_source(
+    input: &dyn weavon_core::byte_source::ByteSource,
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> weavon_core::Result<Pandoc> {
+    use weavon_archive::zip::{KernelSource, SourceArchive};
+    let source = KernelSource::new(input);
+    let mut stop = SourceArchive::stop(context);
+    if !context.preserve_office_shadow()
+        && let Some(archive) = SourceArchive::open(&source, context, &mut stop)?
+    {
+        if context.compat_mode().is_native() {
+            check_names(archive.entry_names())?;
+        }
+        let doc = read_parts(
+            PartSource::Indexed(Box::new(archive)),
+            None,
+            options,
+            context,
+        );
+        context.check_deadline()?;
+        return doc;
+    }
+    if context.preserve_office_shadow() && input.len() > context.limits.max_archive_size {
+        return Err(Error::Parse(
+            "the DOCX shadow exceeds the archive size limit".into(),
+        ));
+    }
+    let bytes = weavon_core::byte_source::collect_source(input, context)?;
+    read_docx(&bytes, options, context)
+}
+
+fn check_names(names: Vec<&str>) -> weavon_core::Result<()> {
+    if let Some(name) = names
+        .into_iter()
+        .find(|name| !weavon_core::is_relative_entry_name(name.as_bytes()))
+    {
+        return Err(Error::Parse(text_from(&format!(
+            "The DOCX file has the unsafe ZIP entry name '{name}'. An entry name must be a relative path with no .. segment and no backslash, so Weavon refuses the file."
+        ))));
+    }
+    Ok(())
+}
+
+fn snapshot_package(
     zip: &mut Archive<'_>,
     context: &mut Context,
 ) -> Result<Option<Arc<SourcePackage>>> {
@@ -71,6 +162,7 @@ pub(super) fn record_shadow(
 
 pub(super) enum PartSource<'a> {
     Zip(Box<Archive<'a>>),
+    Indexed(Box<weavon_archive::zip::SourceArchive<'a>>),
     Snapshot(&'a SourcePackage),
 }
 
@@ -81,6 +173,7 @@ impl PartSource<'_> {
     ) -> std::result::Result<Option<Vec<u8>>, ArchiveError> {
         match self {
             Self::Zip(zip) => zip.read(path),
+            Self::Indexed(zip) => zip.read(path),
             Self::Snapshot(source) => Ok(source.entries.get(path).cloned()),
         }
     }

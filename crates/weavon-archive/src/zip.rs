@@ -23,12 +23,14 @@ mod overlay;
 mod raw;
 mod reader;
 mod sequential;
+mod source;
 mod writer;
 
 pub use kernel::{FlateCodec, KernelSource};
 pub use overlay::{ArchiveOverlay, OverlayOutput};
 pub use raw::RawEntry;
 pub use reader::Archive;
+pub use source::SourceArchive;
 pub use writer::ArchiveWriter;
 
 #[cfg(test)]

@@ -48,11 +48,11 @@ fn read_pptx_inner(
     context: &mut Context,
 ) -> Result<Pandoc> {
     let native = context.compat_mode().is_native();
-    let mut package = Package::open(bytes, context, "PPTX")?;
+    let mut original = Package::open(bytes, context, "PPTX")?;
     let preserve_shadow = context.preserve_office_shadow();
     let source = if preserve_shadow {
         context.set_office_shadow(None);
-        let names: Vec<_> = package
+        let names: Vec<_> = original
             .entry_names()
             .into_iter()
             .map(str::to_owned)
@@ -60,13 +60,14 @@ fn read_pptx_inner(
         let mut entries = BTreeMap::new();
         for name in names {
             context.check_deadline()?;
-            let bytes = package.read(&name)?;
+            let bytes = original.read(&name)?;
             entries.insert(name, bytes);
         }
         Some(Arc::new(SourcePackage { entries }))
     } else {
         None
     };
+    let mut package = original;
     let mut shadow = source.as_ref().map(|source| {
         package = Package::from_shadow(source, context);
         OfficeShadow::new(OfficeFamily::Pptx, Arc::clone(source))

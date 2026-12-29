@@ -145,8 +145,17 @@ struct End {
 
 fn end_record(source: Source<'_>, s: &mut Session<'_>) -> Result<End> {
     let size = source.len();
-    let tail_len = size.min((LOCATOR + END + usize::from(u16::MAX)) as u64) as usize;
-    let tail_start = size - tail_len as u64;
+    let scan = (LOCATOR + END + usize::from(u16::MAX)) as u64;
+    let mut tail_start = size.saturating_sub(scan);
+    if matches!(source, Source::Reader(_))
+        && tail_start == 0
+        && size >= (LOCAL + END) as u64
+        && source.fetch(0, 4, &mut s.input, &mut s.fuel)? == b"PK\x03\x04"
+    {
+        // The local header signature cannot contain the end record.
+        tail_start = 4;
+    }
+    let tail_len = (size - tail_start) as usize;
     s.checkpoint(tail_len.max(1))?;
     let tail = source.fetch(tail_start, tail_len, &mut s.input, &mut s.fuel)?;
     let mut found = None;
@@ -417,11 +426,20 @@ pub struct Index<'a> {
 impl<'a> Index<'a> {
     /// Reads and checks the directory and the local headers.
     pub fn open(source: impl Into<Source<'a>>, s: &mut Session<'_>) -> Result<Self> {
-        Self::open_source(source.into(), s)
+        Self::open_limited(source, s, usize::MAX)
     }
 
-    fn open_source(source: Source<'a>, s: &mut Session<'_>) -> Result<Self> {
+    /// Opens an index only if the end record fits the caller's entry limit.
+    pub fn open_limited(
+        source: impl Into<Source<'a>>,
+        s: &mut Session<'_>,
+        limit: usize,
+    ) -> Result<Self> {
+        let source = source.into();
         let end = end_record(source, s)?;
+        if end.count > limit as u64 {
+            return Err(BudgetError::BytesExhausted.into());
+        }
         let directory = directory_bytes(source, end.directory.clone(), s)?;
         s.fuel.step(directory.len())?;
         let count = usize::try_from(end.count).map_err(|_| BudgetError::BytesExhausted)?;
@@ -491,6 +509,14 @@ impl<'a> Index<'a> {
         self.records.is_empty()
     }
 
+    /// Whether a stored entry uses a trailing data descriptor. Sequential
+    /// readers have to locate the signature in the uncompressed bytes.
+    pub fn has_stored_descriptor(&self) -> bool {
+        self.records
+            .iter()
+            .any(|entry| !entry.content.deflated && entry.flags & DESCRIPTOR != 0)
+    }
+
     /// Returns the entries in the order of the directory.
     pub fn members(&self) -> impl ExactSizeIterator<Item = Member<'_>> {
         self.records.iter().map(|record| Member {
@@ -556,6 +582,12 @@ impl<'i> Member<'i> {
     /// Returns the size of the content that the directory gives.
     pub fn len(self) -> u64 {
         self.record.content.length
+    }
+
+    /// Returns the byte count on disk, without the headers or descriptor.
+    pub fn compressed_len(self) -> u64 {
+        let range = &self.record.content.range;
+        range.end - range.start
     }
 
     /// Returns `true` when the directory says that there is no content.

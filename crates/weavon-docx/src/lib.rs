@@ -74,6 +74,15 @@ impl BinaryReader for DocxReader {
     ) -> weavon_core::Result<Pandoc> {
         convert::read_docx(bytes, options, context)
     }
+
+    fn read_source(
+        &self,
+        source: &dyn weavon_core::byte_source::ByteSource,
+        options: &ReaderOptions,
+        context: &mut Context,
+    ) -> weavon_core::Result<Pandoc> {
+        convert::read_source(source, options, context)
+    }
 }
 
 #[cfg(test)]

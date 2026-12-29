@@ -70,7 +70,18 @@ pub(super) struct Book<'a> {
 
 impl<'a> Book<'a> {
     pub(super) fn open(bytes: &'a [u8], context: &Context) -> Result<Self> {
-        let mut package = Package::open(bytes, context, "XLSX")?;
+        Self::from_package(
+            Package::open(bytes, context, "XLSX")?,
+            bytes.len() as u64,
+            context,
+        )
+    }
+
+    pub(super) fn from_package(
+        mut package: Package<'a>,
+        size: u64,
+        context: &Context,
+    ) -> Result<Self> {
         let root = package.relationships("")?;
         let workbook = match root.iter().find(|rel| rel_kind(rel, "officeDocument")) {
             Some(rel) => target(&package, "", rel)?,
@@ -105,7 +116,7 @@ impl<'a> Book<'a> {
             .limits
             .max_input_size
             .min(package.xml_budget.limits.max_dom_bytes as u64)
-            .min((bytes.len() as u64).saturating_mul(256));
+            .min(size.saturating_mul(256));
         Ok(Book {
             ns: ns.to_owned(),
             date1904,

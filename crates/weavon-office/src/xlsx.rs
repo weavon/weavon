@@ -126,6 +126,29 @@ impl BinaryReader for XlsxReader {
     ) -> weavon_core::Result<Pandoc> {
         read_xlsx_inner(bytes, context, Tables::Dense).map_err(Into::into)
     }
+
+    fn read_source(
+        &self,
+        source: &dyn weavon_core::byte_source::ByteSource,
+        options: &ReaderOptions,
+        context: &mut Context,
+    ) -> weavon_core::Result<Pandoc> {
+        use weavon_archive::zip::{KernelSource, SourceArchive};
+        let input = KernelSource::new(source);
+        let mut stop = SourceArchive::stop(context);
+        let Some(zip) = SourceArchive::open(&input, context, &mut stop)? else {
+            let bytes = weavon_core::byte_source::collect_source(source, context)?;
+            return self.read(&bytes, options, context);
+        };
+        let book = Book::from_package(
+            Package::indexed(zip, context, "XLSX"),
+            source.len(),
+            context,
+        )?;
+        let doc = read_book(book, context, Tables::Dense);
+        context.check_deadline()?;
+        doc.map_err(Into::into)
+    }
 }
 
 pub(crate) fn read_without_tables(bytes: &[u8], context: &mut Context) -> weavon_core::Result<()> {
@@ -135,7 +158,10 @@ pub(crate) fn read_without_tables(bytes: &[u8], context: &mut Context) -> weavon
 }
 
 fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Result<Pandoc> {
-    let mut book = Book::open(bytes, context)?;
+    read_book(Book::open(bytes, context)?, context, tables)
+}
+
+fn read_book(mut book: Book<'_>, context: &mut Context, tables: Tables) -> Result<Pandoc> {
     let form = TextForm::native(book.native);
     let mut scene = if tables == Tables::Dense && context.capture_scene() {
         book.load_scene(form, context.conversion_limits().max_xml_memory)?
@@ -146,6 +172,7 @@ fn read_xlsx_inner(bytes: &[u8], context: &mut Context, tables: Tables) -> Resul
     let mut remaining_cells = context.limits.max_table_cells;
     let mut blocks = Vec::new();
     for (index, sheet) in std::mem::take(&mut book.sheets).into_iter().enumerate() {
+        context.check_deadline()?;
         let SheetRef {
             name,
             rel_id,
