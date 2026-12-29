@@ -98,6 +98,7 @@ LOOP_SETUP = (
 # has no "z" level. The default is a limit for speed. Conversions are slower with
 # the lower limit in the build of each crate, so only LTO has this limit.
 LTO_INLINE_HINTS = ("-Cllvm-args=-inlinehint-threshold=50",)
+SHORT_TAILS = ("-Cllvm-args=-tail-merge-size=1",)
 LAZY_IMPORTS = (f"-Clinker={Path(__file__).resolve().with_name('lazy_link.py')}", "--cfg=weavon_lazy_imports")
 
 SIZE_STEPS = (
@@ -110,13 +111,16 @@ SIZE_STEPS = (
     SizeStep("block-layout", "x86_64-pc-windows-msvc", BLOCK_LAYOUT),
     SizeStep("aarch64-outliner", "aarch64-", AARCH64_OUTLINER),
     SizeStep("share-generics", "aarch64-apple-darwin"),
+    SizeStep("share-generics", "x86_64-unknown-linux-gnu"),
     SizeStep("small-std", "aarch64-apple-darwin"),
+    SizeStep("small-std", "x86_64-unknown-linux-gnu"),
     SizeStep("apple-silicon-copies", "aarch64-apple-darwin", ("-Cllvm-args=-max-store-memcpy=2",)),
     SizeStep("function-alignment", "aarch64-apple-darwin", FUNCTION_ALIGNMENT),
     SizeStep("loop-setup", "aarch64-apple-darwin", (*LOOP_SETUP, "-Cllvm-args=-disable-lsr")),
     SizeStep("loop-setup", "x86_64-unknown-linux-gnu", LOOP_SETUP),
     SizeStep("lto-inline-hints", "aarch64-apple-darwin", LTO_INLINE_HINTS, lto_only=True),
-    SizeStep("short-tails", "aarch64-apple-darwin", ("-Cllvm-args=-tail-merge-size=1",), lto_only=True),
+    SizeStep("short-tails", "aarch64-apple-darwin", SHORT_TAILS, lto_only=True),
+    SizeStep("short-tails", "x86_64-unknown-linux-gnu", SHORT_TAILS, lto_only=True),
     SizeStep("lazy-imports", "aarch64-apple-darwin", LAZY_IMPORTS),
     SizeStep(
         "linux-frame-pointers",

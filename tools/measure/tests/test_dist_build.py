@@ -334,29 +334,30 @@ class PublishedBuild(unittest.TestCase):
                 with self.subTest(target=target, step=step):
                     self.assertFalse(flags & set(dist_build.rustflags(target, without=step)))
 
-    def test_only_apple_silicon_shares_generics_and_uses_z_for_the_standard_library(self) -> None:
+    def test_generic_sharing_and_standard_library_levels_by_target(self) -> None:
         _, targets = build_step(".github/workflows/release.yml")
         for target in targets:
-            apple = target == "aarch64-apple-darwin"
+            small = target in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu")
             for without in (None, "share-generics", "small-std"):
                 with self.subTest(target=target, without=without):
                     command = dist_build.cargo_command(target, without=without)
                     flags = ["-Zinline-mir=yes"]
-                    if not apple or without == "share-generics":
+                    if not small or without == "share-generics":
                         flags.append("-Zshare-generics=no")
                     for crate in dist_build.HOT_CRATES:
                         self.assertIn(f"--config=profile.dist.package.{crate}.rustflags={json.dumps(flags)}", command)
                     for crate, default in (("core", 3), ("alloc", 3), ("std", "s")):
-                        level = "z" if apple and without != "small-std" else default
+                        level = "z" if small and without != "small-std" else default
                         self.assertIn(f"--config=profile.dist.package.{crate}.opt-level={json.dumps(level)}", command)
 
-    def test_only_the_apple_silicon_program_merges_short_tails(self) -> None:
+    def test_short_tails_merge_only_at_link_time_on_selected_targets(self) -> None:
         flag = "-tail-merge-size=1"
         _, targets = build_step(".github/workflows/release.yml")
         for target in targets:
             with self.subTest(target=target):
                 command = dist_build.cargo_command(target)
-                self.assertEqual(flag in " ".join(command), target == "aarch64-apple-darwin")
+                enabled = target in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu")
+                self.assertEqual(flag in " ".join(command), enabled)
                 self.assertNotIn(flag, " ".join(dist_build.rustflags(target)))
                 self.assertNotIn(flag, " ".join(dist_build.cargo_command(target, without="short-tails")))
 
@@ -394,10 +395,11 @@ class PublishedBuild(unittest.TestCase):
                 self.assertEqual(published(run, target, program, host=target).code, status)
 
     def test_the_program_crate_has_no_symbols_unless_the_caller_keeps_them(self) -> None:
-        for environ, stripped in (({}, True), ({"CARGO_PROFILE_DIST_STRIP": "false"}, False)):
-            with self.subTest(environ=environ), mock.patch.dict(os.environ, environ):
-                command = " ".join(dist_build.cargo_command("aarch64-apple-darwin"))
-                self.assertEqual('weavon-cli.strip="symbols"' in command, stripped)
+        for target in ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu"):
+            for environ, stripped in (({}, True), ({"CARGO_PROFILE_DIST_STRIP": "false"}, False)):
+                with self.subTest(target=target, environ=environ), mock.patch.dict(os.environ, environ):
+                    command = " ".join(dist_build.cargo_command(target))
+                    self.assertEqual('weavon-cli.strip="symbols"' in command, stripped)
 
     def test_linux_x86_64_gnu_keeps_short_sequences_inline_with_frame_pointers(self) -> None:
         flags = ("-Cforce-frame-pointers=yes", "-Cllvm-args=-outliner-benefit-threshold=10")
