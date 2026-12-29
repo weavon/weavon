@@ -73,6 +73,13 @@ impl From<PartError> for ExtractError {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadMode {
+    Markdown,
+    Envelope,
+    Exact,
+}
+
 /// A document in native mode with the source range of each top-level block.
 pub struct AddressedDocument {
     revision: Revision,
@@ -401,7 +408,7 @@ impl AddressedDocument {
     fn part_text(
         &self,
         part: &Part,
-        envelope: bool,
+        mode: ReadMode,
         cx: &mut Context,
     ) -> Result<String, ExtractError> {
         let found = match self.find(part, cx)? {
@@ -420,7 +427,7 @@ impl AddressedDocument {
         if let Some(text) = source() {
             return Ok(text.to_owned());
         }
-        if !envelope {
+        if mode == ReadMode::Exact {
             return Ok(selection::block_text(&blocks[found]));
         }
         let blocks = Pandoc {
@@ -566,15 +573,44 @@ impl AddressedDocument {
         envelope: bool,
         cx: &mut Context,
     ) -> Result<String, ExtractError> {
+        let mode = if envelope {
+            ReadMode::Envelope
+        } else {
+            ReadMode::Markdown
+        };
+        self.read_mode(address, tokens, mode, cx)
+    }
+
+    /// Return text for a literal edit without adding Markdown delimiters.
+    ///
+    /// # Errors
+    ///
+    /// Returns the address or read error for an unresolved selection.
+    pub fn extract_exact(
+        &self,
+        address: Option<&str>,
+        tokens: usize,
+        cx: &mut Context,
+    ) -> Result<String, ExtractError> {
+        self.read_mode(address, tokens, ReadMode::Exact, cx)
+    }
+
+    fn read_mode(
+        &self,
+        address: Option<&str>,
+        tokens: usize,
+        mode: ReadMode,
+        cx: &mut Context,
+    ) -> Result<String, ExtractError> {
         let source = self.revision.source_id.as_str();
         let (text, address) = match address {
             Some(address) => {
                 let part = self.part(address)?;
-                (self.part_text(&part, envelope, cx)?, self.locator(&part))
+                (self.part_text(&part, mode, cx)?, self.locator(&part))
             }
             None => match &self.text {
                 Some(text) => (text.clone(), Some(source.to_owned())),
-                None if !envelope => (
+                None if mode == ReadMode::Exact => (
                     selection::block_text(&self.doc.blocks),
                     Some(source.to_owned()),
                 ),
@@ -586,7 +622,7 @@ impl AddressedDocument {
             truncated,
             estimate,
         } = cap_tokens(&text, tokens, &mut || cx.check_deadline())?;
-        let text = if envelope {
+        let text = if mode == ReadMode::Envelope {
             let mut meta = EnvelopeMeta::unscanned(&[]);
             meta.source_sha256 = self.revision.digest;
             if source != UNNAMED_SOURCE {
