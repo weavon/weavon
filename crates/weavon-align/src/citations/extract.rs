@@ -47,7 +47,9 @@ pub fn quotes_of(doc: &Pandoc) -> Vec<Quote> {
                 }
             }
             let mut cited: Vec<Citation> = Vec::new();
-            cited.extend(line.cites.into_iter().flat_map(|cite| cite.citations));
+            for cite in line.cites {
+                cited.extend(cite.citations);
+            }
             if cited.is_empty() {
                 cited.clone_from(&last);
             }

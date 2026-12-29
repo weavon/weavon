@@ -110,10 +110,11 @@ fn pick(groups: &Groups, like: Slot) -> Groups {
 }
 
 fn members(groups: Groups) -> Vec<u32> {
-    groups
-        .into_iter()
-        .flat_map(|(_, members)| members)
-        .collect()
+    let mut out = Vec::new();
+    for (_, members) in groups {
+        out.extend(members);
+    }
+    out
 }
 
 fn key_of(members: &[u32], keys: &[u64]) -> u64 {
@@ -513,8 +514,9 @@ impl<'s, 't, 'c> Linker<'s, 't, 'c> {
                 .child_list(Side::Tree, d)
                 .iter()
                 .filter_map(|&child| self.placed.at(child as usize).as_ref())
-                .map(|placed| placed.at)
-                .reduce(merge_at);
+                .fold(None, |at: Option<At>, placed| {
+                    Some(at.map_or(placed.at, |at| merge_at(at, placed.at)))
+                });
             let role = self.nodes.at(d as usize).role;
             self.set(d, Format::New { role, style: None }, at.unwrap_or(ctx.at));
         }
@@ -840,19 +842,20 @@ fn nth_note(scene: &SceneDoc, s: u32, n: u32) -> Option<NoteId> {
     let Some(Attach::Paras { pieces }) = &scene.mirror().get(s as usize)?.attach else {
         return None;
     };
-    pieces
-        .get()
-        .iter()
-        .flat_map(|piece| {
-            let runs = &scene.para(piece.para).runs;
-            let range = piece.runs.start as usize..(piece.runs.end as usize).min(runs.len());
-            runs.get(range).unwrap_or(&[]).iter()
-        })
-        .filter_map(|run| match run.kind {
-            RunKind::NoteRef { note } => Some(note),
-            _ => None,
-        })
-        .nth(n as usize)
+    let mut left = n;
+    for piece in pieces.get().iter() {
+        let runs = &scene.para(piece.para).runs;
+        let range = piece.runs.start as usize..(piece.runs.end as usize).min(runs.len());
+        for run in runs.get(range).unwrap_or(&[]) {
+            if let RunKind::NoteRef { note } = run.kind {
+                if left == 0 {
+                    return Some(note);
+                }
+                left -= 1;
+            }
+        }
+    }
+    None
 }
 
 fn node_bag(

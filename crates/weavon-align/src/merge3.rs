@@ -203,14 +203,11 @@ pub fn merge(
     let mut first = 1;
     for doc in [base, ours, theirs] {
         let nodes = checked_nodes(doc, &options.limits)?;
-        let bytes = nodes
-            .iter()
-            .filter_map(weavon_scene::tokens::node_tokens)
-            .try_fold(0usize, |sum, tokens| {
-                let sum = sum + tokens.text().len();
-                cap("bytes of text", sum, options.limits.max_text_bytes).map(|()| sum)
-            });
-        bytes?;
+        let mut bytes = 0;
+        for tokens in nodes.iter().filter_map(weavon_scene::tokens::node_tokens) {
+            bytes += tokens.text().len();
+            cap("bytes of text", bytes, options.limits.max_text_bytes)?;
+        }
         first = first.max(places::last_number(&nodes).saturating_add(1));
     }
     let mut budget = Budget::new(options.limits.max_steps, check);
@@ -458,10 +455,11 @@ impl<P: Part> Lists for Parts<'_, P> {
 
     fn conflict(&mut self, number: u32, kind: ConflictKind, at: Three<&[u32]>) {
         let items = SIDES.map(|side| {
-            let items = at.of(side).iter();
+            let mut items = Vec::new();
+            for &at in *at.of(side) {
+                items.push(self.item(side, at as usize).clone());
+            }
             items
-                .map(|&at| self.item(side, at as usize).clone())
-                .collect()
         });
         self.out.push(P::conflict(number, kind, items));
     }

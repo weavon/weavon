@@ -30,12 +30,10 @@ impl<'t> Grid<'t> {
             sections.extend([body.head.as_slice(), body.body.as_slice()]);
         }
         sections.push(&table.foot.rows);
-        let cells = sections
-            .iter()
-            .copied()
-            .flatten()
-            .map(|row| row.cells.len());
-        let columns = cells.max().unwrap_or(0).max(table.col_specs.len());
+        let mut columns = table.col_specs.len();
+        for row in sections.iter().copied().flatten() {
+            columns = columns.max(row.cells.len());
+        }
         Self {
             table,
             sections,

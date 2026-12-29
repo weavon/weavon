@@ -313,8 +313,10 @@ fn drawings(
         ));
     }
     out.sort_cold_by_key(|&(section, z, _)| (section, z));
-    linked.drawn_sections = out.iter().map(|&(s, _, _)| s).collect();
-    linked.drawn = out.into_iter().map(|(_, _, d)| d).collect();
+    for (section, _, drawn) in out {
+        linked.drawn_sections.push(section);
+        linked.drawn.push(drawn);
+    }
 }
 
 type GapKey = (Option<u32>, Slot);

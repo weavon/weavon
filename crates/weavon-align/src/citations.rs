@@ -588,12 +588,14 @@ impl Checker<'_, '_, '_, '_> {
         let confidence = shared
             .saturating_sub(lost)
             .min(if is_altered { 99 } else { 100 });
-        let changes = if is_altered {
-            found.changes().cloned().collect()
-        } else {
-            let drifted = found.parts.iter().flat_map(|part| &part.drifted);
-            drifted.cloned().collect()
-        };
+        let mut changes = Vec::new();
+        for part in &found.parts {
+            changes.extend_from_slice(if is_altered {
+                &part.changes
+            } else {
+                &part.drifted
+            });
+        }
         QuoteCheck {
             verdict,
             confidence: confidence as u32,
@@ -605,17 +607,22 @@ impl Checker<'_, '_, '_, '_> {
     }
 
     fn check_reference(&self, is_known: bool) -> QuoteCheck {
-        let mut places = (0..self.sources.len())
-            .filter(|&source| self.is_cited(source))
-            .flat_map(|source| &self.sources.at(source).segments)
-            .map(|segment| self.check_place(std::iter::once(&segment.place)));
         let place = if self.quote.place.is_empty() {
             PlaceCheck::NotChecked
         } else {
-            let found: Vec<PlaceCheck> = places.by_ref().collect();
-            let order = [PlaceCheck::Correct, PlaceCheck::Unknown];
-            let best = order.into_iter().find(|place| found.contains(place));
-            best.unwrap_or(PlaceCheck::Wrong)
+            let mut best = PlaceCheck::Wrong;
+            for source in (0..self.sources.len()).filter(|&source| self.is_cited(source)) {
+                for segment in &self.sources.at(source).segments {
+                    match self.check_place(std::iter::once(&segment.place)) {
+                        PlaceCheck::Correct => best = PlaceCheck::Correct,
+                        PlaceCheck::Unknown if best == PlaceCheck::Wrong => {
+                            best = PlaceCheck::Unknown;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            best
         };
         let verdict = if !is_known {
             Verdict::UnknownSource
@@ -680,8 +687,9 @@ impl Checker<'_, '_, '_, '_> {
                 all.push(match &everywhere {
                     _ if !exact.is_empty() => matches(&exact),
                     Some(found) => {
-                        let inside = |m: &&Match| range.contains(&m.tokens.start);
-                        found.at(at).iter().filter(inside).cloned().collect()
+                        let mut inside = found.at(at).clone();
+                        inside.retain(|m| range.contains(&m.tokens.start));
+                        inside
                     }
                     None => similar(self.index, &range, part, WINDOWS, self.budget),
                 });

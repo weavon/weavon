@@ -51,11 +51,11 @@ impl Bag {
     }
 
     pub(crate) fn union<'a>(bags: impl IntoIterator<Item = &'a Bag>) -> Self {
-        Self::from_tokens(
-            bags.into_iter()
-                .flat_map(|bag| bag.0.iter().copied())
-                .collect(),
-        )
+        let mut tokens = Vec::new();
+        for bag in bags {
+            tokens.extend_from_slice(&bag.0);
+        }
+        Self::from_tokens(tokens)
     }
 
     pub(crate) fn tokens(&self) -> &[u64] {
@@ -94,12 +94,16 @@ impl Rarity {
     pub(crate) fn new<'a>(bags: impl IntoIterator<Item = &'a Bag>) -> Self {
         let mut rarity = Self::default();
         for bag in bags {
-            rarity.leaves += 1;
-            for &token in bag.tokens() {
-                *rarity.df.entry(token).or_default() += 1;
-            }
+            rarity.add(bag);
         }
         rarity
+    }
+
+    fn add(&mut self, bag: &Bag) {
+        self.leaves += 1;
+        for &token in bag.tokens() {
+            *self.df.entry(token).or_default() += 1;
+        }
     }
 
     pub(crate) fn weight(&self, token: u64) -> u64 {
@@ -340,12 +344,12 @@ pub(crate) fn pair_gap(
         }
     }
     budget.spend(gap_src.len() + gap_tree.len());
-    let mut left_src: Vec<u32> = gap_src
-        .iter()
-        .zip(used)
-        .filter(|&(_, used)| !used)
-        .map(|(&s, _)| s)
-        .collect();
+    let mut left_src = Vec::new();
+    for (&s, used) in gap_src.iter().zip(&used) {
+        if !used {
+            left_src.push(s);
+        }
+    }
     if left_tree.is_empty() || left_src.is_empty() {
         return out;
     }

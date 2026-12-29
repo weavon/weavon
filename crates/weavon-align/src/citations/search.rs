@@ -41,10 +41,13 @@ pub(super) fn verbatim(
     quote: &[QuoteWord],
     budget: &mut Budget<'_>,
 ) -> Vec<Range<usize>> {
-    let forms: Option<Vec<u32>> = quote.iter().map(|word| word.form).collect();
-    let Some(forms) = forms else {
-        return Vec::new();
-    };
+    let mut forms = Vec::with_capacity(quote.len());
+    for word in quote {
+        let Some(form) = word.form else {
+            return Vec::new();
+        };
+        forms.push(form);
+    }
     let count = |form: u32| index.places(form, range).len();
     let rarest = forms
         .iter()
@@ -88,12 +91,13 @@ pub(super) fn similar(
     if quote.len() > MAX_WORDS {
         return Vec::new();
     }
-    let mut seeds: Vec<(&[u32], usize)> = quote
-        .iter()
-        .enumerate()
-        .filter_map(|(at, word)| Some((index.places(word.form?, range), at)))
-        .filter(|(places, _)| !places.is_empty())
-        .collect();
+    let mut seeds: Vec<(&[u32], usize)> = Vec::new();
+    for (at, word) in quote.iter().enumerate() {
+        let places = word.form.map_or(&[][..], |form| index.places(form, range));
+        if !places.is_empty() {
+            seeds.push((places, at));
+        }
+    }
     seeds.sort_cold_by_key(|(places, at)| (places.len(), *at));
     let width = (quote.len() / 4).max(8);
     let mut votes: HashMap<u64, u32> = HashMap::new();

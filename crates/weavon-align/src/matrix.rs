@@ -289,12 +289,10 @@ impl Rows<'_> {
             if !budget.spend(1) {
                 break;
             }
-            let samples = state.cells.iter().take(MAX_SAMPLES);
-            let best = samples
-                .filter_map(|&(document, clause)| {
-                    self.score(item, self.item(document, clause), budget)
-                })
-                .max();
+            let mut best = None;
+            for &(document, clause) in state.cells.iter().take(MAX_SAMPLES) {
+                best = best.max(self.score(item, self.item(document, clause), budget));
+            }
             if let Some(score) = best {
                 let same_parent = parent.is_some() && parent == state.parent;
                 let score = score + if same_parent { SAME_PARENT_SCORE } else { 0 };
@@ -412,33 +410,36 @@ impl ClauseMatrix {
                 ..Cell::default()
             }
         };
-        let make_row = |first: &str, rest: &mut dyn Iterator<Item = String>| Row {
-            cells: std::iter::once(cell(first))
-                .chain(rest.map(|text| cell(&text)))
-                .collect(),
-            ..Row::default()
-        };
-        let rows = self.rows.iter().map(|row| {
+        let mut rows = Vec::with_capacity(self.rows.len());
+        for row in &self.rows {
             let label = [row.number.as_deref().unwrap_or(""), &row.title].join(" ");
-            let mut cells = row.cells.iter().map(|cell| match cell {
-                None => String::new(),
-                Some(cell) => {
-                    let place = cell.number.clone();
-                    let place = place.unwrap_or_else(|| cell.address.to_string());
-                    if cell.same {
-                        place
-                    } else {
-                        format!("{place} ({} %)", cell.similarity)
+            let mut out = Row::default();
+            out.cells.push(cell(label.trim()));
+            for clause in &row.cells {
+                out.cells.push(match clause {
+                    None => cell(""),
+                    Some(clause) => {
+                        let place = clause.number.clone();
+                        let place = place.unwrap_or_else(|| clause.address.to_string());
+                        if clause.same {
+                            cell(&place)
+                        } else {
+                            cell(&format!("{place} ({} %)", clause.similarity))
+                        }
                     }
-                }
-            });
-            make_row(label.trim(), &mut cells)
-        });
-        let head = make_row("Clause", &mut self.documents.iter().cloned());
+                });
+            }
+            rows.push(out);
+        }
+        let mut head = Row::default();
+        head.cells.push(cell("Clause"));
+        for document in &self.documents {
+            head.cells.push(cell(document));
+        }
         Block::Table(Box::new(Table {
             col_specs: vec![ColSpec::default(); self.documents.len() + 1],
             bodies: vec![TableBody {
-                body: rows.collect(),
+                body: rows,
                 ..TableBody::default()
             }],
             head: TableHead {

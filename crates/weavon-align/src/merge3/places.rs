@@ -66,8 +66,13 @@ fn markers(node: &TreeNode<'_>) -> Vec<(u32, Option<Step>)> {
 
 /// The largest number of a marker, or 0.
 pub(super) fn last_number(nodes: &[TreeNode<'_>]) -> u32 {
-    let numbers = nodes.iter().flat_map(markers).map(|(number, _)| number);
-    numbers.max().unwrap_or(0)
+    let mut last = 0;
+    for node in nodes {
+        for (number, _) in markers(node) {
+            last = last.max(number);
+        }
+    }
+    last
 }
 
 pub(super) fn set_addresses(conflicts: &mut [Conflict], doc: &Pandoc) {
