@@ -9,12 +9,13 @@ mod names;
 mod ris;
 mod syntax;
 mod write;
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::source::{NodeKind, NodePath, SourceSpan};
-use weavon_ast::{Citation, CitationMode, Inline, Meta, MetaValue, OrderedMap, Pandoc, Text};
+use weavon_ast::{Citation, CitationMode, Inline, Meta, MetaValue, OrderedMap, Pandoc};
 use weavon_citeproc::filter::BibFormat;
 use weavon_core::{
     Context, Error, FormatId, Limits, Reader, ReaderOptions, Sources, TemplateWriter, Writer,
@@ -76,8 +77,8 @@ pub fn writer(format: &str) -> Option<Writer> {
     ))))
 }
 
-fn joined(sources: &Sources, context: &Context) -> CrateResult<Text> {
-    let text = sources.concat();
+fn joined<'a>(sources: &'a Sources, context: &Context) -> CrateResult<Cow<'a, str>> {
+    let text = sources.as_cow();
     let mut remaining = context.limits.max_input_size;
     charge(&mut remaining, text.len())?;
     crate::check_deadline(context)?;
