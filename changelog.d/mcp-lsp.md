@@ -5,3 +5,7 @@
 - MCP find rejects a zero limit. An unknown address returns a null fix.
 - To replace a file through MCP, grant both `--allow-write` and `--allow-in-place` and send the source revision.
 - The language server ignores stale edits, reports diagnostic versions and completes anchors and footnotes.
+
+### Fixed
+
+- The MCP HTTP listener stops promptly when you interrupt it.
