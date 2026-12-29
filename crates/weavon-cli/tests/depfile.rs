@@ -155,6 +155,10 @@ fn rule_path(dir: &Path) -> String {
     }
 }
 
+fn escaped_rule_path(dir: &Path) -> String {
+    rule_path(dir).replace(' ', "\\ ")
+}
+
 #[test]
 fn the_rule_names_the_output_and_each_file_that_the_run_read() {
     let work = Work::with_every_input("all");
@@ -297,7 +301,10 @@ fn a_file_in_the_working_folder_is_relative_and_another_file_is_absolute() {
     ]);
     assert_eq!(
         rule,
-        format!("out.html: {}/meta.yaml doc.md\n", rule_path(&outside.0))
+        format!(
+            "out.html: {}/meta.yaml doc.md\n",
+            escaped_rule_path(&outside.0)
+        )
     );
 
     let sub = work.0.join("sub");
@@ -310,7 +317,7 @@ fn a_file_in_the_working_folder_is_relative_and_another_file_is_absolute() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(
         work.text("sub/out.d"),
-        format!("out.html: {}/doc.md\n", rule_path(&work.0))
+        format!("out.html: {}/doc.md\n", escaped_rule_path(&work.0))
     );
 }
 
@@ -770,7 +777,7 @@ fn the_sandbox_rule_keeps_a_symbolic_link_as_the_run_named_it() {
     );
     assert_eq!(
         work.rule(&["link.md", "-o", "out.html", "--depfile", "out.d"]),
-        format!("out.html: {}/real.md\n", rule_path(&outside.0))
+        format!("out.html: {}/real.md\n", escaped_rule_path(&outside.0))
     );
 }
 

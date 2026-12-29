@@ -802,8 +802,8 @@ mod tests {
         let _ = std::fs::remove_file(&link);
         std::os::unix::fs::symlink(dir.join("b.md"), &link).unwrap();
         let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
-        let real = real_path(&dir, true).to_string_lossy().into_owned();
-        let given = real_path(&dir, false).to_string_lossy().into_owned();
+        let real = real_path(&dir, true).to_string_lossy().replace(' ', r"\ ");
+        let given = real_path(&dir, false).to_string_lossy().replace(' ', r"\ ");
         for (sandboxed, expected) in [
             (
                 false,
@@ -836,7 +836,10 @@ mod tests {
             };
             let mut context = Context::new(Box::new(host));
             rule.add_prerequisites(&settings, &mut context).unwrap();
-            assert_eq!(rule.text, format!("{}: {expected}\n", path("out.html")));
+            assert_eq!(
+                rule.text,
+                format!("{}: {expected}\n", path("out.html").replace(' ', r"\ "))
+            );
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

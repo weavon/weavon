@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, reason = "a fixture error must stop the test")]
 
 mod packs;
+mod shell_path;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -124,8 +125,8 @@ fn each_spelling_installs_reports_and_removes_the_ocr_pack() {
         assert!(folder.join("manifest.json").is_file());
         assert!(ocr_status(&work).ends_with(&format!(
             "  OCR           {} --pack {}",
-            program.display(),
-            folder.display()
+            shell_path::quoted(&program),
+            shell_path::quoted(folder)
         )));
         #[cfg(unix)]
         {

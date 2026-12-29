@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[cfg(unix)]
+mod shell_path;
+#[cfg(unix)]
 mod tool_path;
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
@@ -599,9 +601,10 @@ fn setup_pandoc_links_and_undo_removes_the_link() {
             "Created {}, which runs weavon as pandoc.\n\
              Drop-in mode is on. The command pandoc now runs Weavon in Pandoc {} mode.\n\
              PDF note: 'pandoc notes.md -o notes.pdf' keeps Pandoc's pdflatex default; run 'weavon notes.md -o notes.pdf' to use the built-in PDF engine with no TeX.\n\
-             To undo, run 'weavon setup pandoc --undo --dir {dir}'.\n",
+             To undo, run 'weavon setup pandoc --undo --dir {}'.\n",
             pandoc.display(),
-            weavon::PANDOC_VERSION
+            weavon::PANDOC_VERSION,
+            shell_path::quoted(&bin)
         )
     );
     assert_eq!(
@@ -788,8 +791,9 @@ fn setup_pandoc_saves_another_pandoc_and_undo_restores_its_bytes() {
     assert!(
         old_refused.stderr.starts_with(&format!(
             "weavon setup: {} is another program, so weavon setup left it in place.\n\
-             Run 'weavon setup pandoc --dir {dir}' to move it to pandoc.weavon-saved and make the link.\n",
-            pandoc.display()
+             Run 'weavon setup pandoc --dir {}' to move it to pandoc.weavon-saved and make the link.\n",
+            pandoc.display(),
+            shell_path::quoted(&bin)
         )),
         "{}",
         old_refused.stderr
@@ -897,7 +901,7 @@ fn setup_as_pandoc_keeps_its_old_folder_and_leaves_another_pandoc_alone() {
     assert!(
         linked.stdout.ends_with(&format!(
             "To undo, run 'weavon setup pandoc --undo --dir {}'.\n",
-            tools.display()
+            shell_path::quoted(&tools)
         )),
         "{}",
         linked.stdout
