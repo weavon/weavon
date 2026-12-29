@@ -88,6 +88,11 @@ impl EditOutcome {
         self.bytes
     }
 
+    /// Takes the verified package and its receipt without copying the changes.
+    pub fn into_bytes_and_receipt(self) -> (Vec<u8>, Receipt) {
+        (self.bytes, self.receipt)
+    }
+
     /// Returns the receipt. It lists the input and output revisions, the
     /// changed parts, and the parts with a new locator.
     pub fn receipt(&self) -> &Receipt {

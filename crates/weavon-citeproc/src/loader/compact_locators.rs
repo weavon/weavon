@@ -1,5 +1,6 @@
 //! Per-locale locator terms for compact built-in locales.
 
+use weavon_ast::keyword::Column;
 use weavon_ast::slicing::EditExt as _;
 
 use crate::types::{Locale, Term, TermForm};
@@ -132,15 +133,37 @@ const MASKS: [(&str, u64); 60] = [
     ("zh-TW", 0x0f00000020000000),
 ];
 
+const LABELS: Column = weavon_ast::word_column!(TERMS, 0);
+const NAMES: Column = weavon_ast::word_column!(TERMS, 1);
+const TAGS: Column = weavon_ast::word_column!(MASKS, 0);
+const FORMS: [TermForm; TERMS.len()] = {
+    let mut forms = [TermForm::Long; TERMS.len()];
+    let mut i = 0;
+    while i < TERMS.len() {
+        forms[i] = TERMS[i].2;
+        i += 1;
+    }
+    forms
+};
+const BITS: [u64; MASKS.len()] = {
+    let mut bits = [0; MASKS.len()];
+    let mut i = 0;
+    while i < MASKS.len() {
+        bits[i] = MASKS[i].1;
+        i += 1;
+    }
+    bits
+};
+
 pub(super) fn extend(locale: &mut Locale, tag: &str) {
-    let Ok(index) = MASKS.binary_search_by_key(&tag, |&(key, _)| key) else {
+    let Some(index) = TAGS.find(tag) else {
         return;
     };
-    let mut mask = MASKS[index].1;
+    let mut mask = BITS[index];
     while mask != 0 {
         let bit = mask.trailing_zeros() as usize;
         mask &= mask - 1;
-        let (text, name, form) = TERMS[bit];
+        let (text, name, form) = (LABELS.get(bit), NAMES.get(bit), FORMS[bit]);
         let entry = (
             Term {
                 name: name.to_owned(),
@@ -173,6 +196,13 @@ mod tests {
 
     #[test]
     fn masks_are_sorted_valid_and_match_embedded_locale_tags() {
+        for (i, &term) in TERMS.iter().enumerate() {
+            assert_eq!((LABELS.get(i), NAMES.get(i), FORMS[i]), term);
+        }
+        for (i, &(tag, mask)) in MASKS.iter().enumerate() {
+            assert_eq!(TAGS.find(tag), Some(i));
+            assert_eq!(BITS[i], mask);
+        }
         for pair in MASKS.windows(2) {
             assert!(pair[0].0 < pair[1].0, "{} >= {}", pair[0].0, pair[1].0);
         }

@@ -247,6 +247,91 @@ macro_rules! is_name {
     }};
 }
 
+/// UTF-8 strings stored back to back with a two-byte boundary per entry.
+/// A column has no per-string pointers for the loader to relocate.
+pub struct Column {
+    offsets: &'static [u16],
+    text: &'static str,
+}
+
+impl Column {
+    pub const fn new(offsets: &'static [u16], bytes: &'static [u8]) -> Self {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            unreachable!()
+        };
+        Self { offsets, text }
+    }
+
+    pub fn get(&self, index: usize) -> &'static str {
+        &self.text[self.offsets[index] as usize..self.offsets[index + 1] as usize]
+    }
+
+    /// Finds an exact match in a column sorted by its UTF-8 strings.
+    pub fn find(&self, key: &str) -> Option<usize> {
+        let mut start = 0;
+        let mut end = self.offsets.len() - 1;
+        while start < end {
+            let mid = start + (end - start) / 2;
+            match self.get(mid).cmp(key) {
+                std::cmp::Ordering::Equal => return Some(mid),
+                std::cmp::Ordering::Less => start = mid + 1,
+                std::cmp::Ordering::Greater => end = mid,
+            }
+        }
+        None
+    }
+}
+
+pub const fn boundaries<const N: usize>(words: &[&str]) -> [u16; N] {
+    let mut offsets = [0; N];
+    let mut i = 0;
+    while i < words.len() {
+        let end = offsets[i] as usize + words[i].len();
+        assert!(end <= u16::MAX as usize);
+        offsets[i + 1] = end as u16;
+        i += 1;
+    }
+    offsets
+}
+
+pub const fn concatenate<const N: usize>(words: &[&str]) -> [u8; N] {
+    let mut bytes = [0; N];
+    let mut pos = 0;
+    let mut i = 0;
+    while i < words.len() {
+        let word = words[i].as_bytes();
+        bytes
+            .split_at_mut(pos)
+            .1
+            .split_at_mut(word.len())
+            .0
+            .copy_from_slice(word);
+        pos += word.len();
+        i += 1;
+    }
+    bytes
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! word_column {
+    ($rows:ident $(, $field:tt)?) => {{
+        const N: usize = $rows.len();
+        const WORDS: [&str; N] = {
+            let mut words = [""; N];
+            let mut i = 0;
+            while i < N {
+                words[i] = $rows[i]$(.$field)?;
+                i += 1;
+            }
+            words
+        };
+        const OFFSETS: [u16; N + 1] = $crate::keyword::boundaries(&WORDS);
+        const BYTES: [u8; OFFSETS[N] as usize] = $crate::keyword::concatenate(&WORDS);
+        $crate::keyword::Column::new(&OFFSETS, &BYTES)
+    }};
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

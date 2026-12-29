@@ -1,4 +1,5 @@
 use super::*;
+use weavon::ast::SortCold as _;
 use weavon::error;
 use weavon::shared::sha256_hex;
 
@@ -148,7 +149,7 @@ pub(in crate::subcommands) fn run(wording: &Wording, args: &[String], json: bool
             found.push((hash.to_owned(), backup));
         }
     }
-    found.sort_unstable();
+    found.sort_cold();
     if !list {
         let [(hash, backup)] = found.as_slice() else {
             return Err(error::conflict().into());

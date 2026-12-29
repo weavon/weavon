@@ -59,7 +59,7 @@ impl AnalysisInputs {
             {
                 let mut values: Vec<_> = list.iter().collect();
                 if index != 0 {
-                    values.sort_unstable();
+                    values.sort_cold();
                 }
                 w.item(|w| {
                     w.array(|w| {
@@ -78,6 +78,28 @@ impl AnalysisInputs {
             .with_fingerprint(Sha256Digest::of(w.into_string().as_bytes()));
         revision
     }
+}
+
+fn span_text(spans: &[TextSpan], separator: &str) -> String {
+    let mut text = String::new();
+    for (i, span) in spans.iter().enumerate() {
+        if i != 0 {
+            text.push_str(separator);
+        }
+        text.push_str(&span.text);
+    }
+    text
+}
+
+fn block_text(blocks: &[Block]) -> String {
+    let mut text = String::new();
+    for (i, block) in blocks.iter().enumerate() {
+        if i != 0 {
+            text.push_str("\n\n");
+        }
+        text.push_str(&parts::block_text(block));
+    }
+    text
 }
 
 impl AddressedDocument {
@@ -175,12 +197,7 @@ impl AddressedDocument {
     pub fn editable_text(&self, part: Option<&Part>, cx: &Context) -> Result<String, ExtractError> {
         #[cfg(feature = "format-office")]
         if self.family == FormatId::Docx.as_str() {
-            return Ok(self
-                .word_spans(part, cx)?
-                .into_iter()
-                .map(|s| s.text)
-                .collect::<Vec<_>>()
-                .join("\n\n"));
+            return Ok(span_text(&self.word_spans(part, cx)?, "\n\n"));
         }
         let blocks = match part {
             None => {
@@ -191,20 +208,10 @@ impl AddressedDocument {
             }
             Some(part) => match self.selection(part, cx)? {
                 Selected::Cells(_, text) => return Ok(text),
-                Selected::Spans(spans) => {
-                    return Ok(spans
-                        .into_iter()
-                        .map(|s| s.text)
-                        .collect::<Vec<_>>()
-                        .join("\n"));
-                }
+                Selected::Spans(spans) => return Ok(span_text(&spans, "\n")),
                 Selected::Page(_, blocks) => {
                     if let Layout::Pages(pages) = self.layout(cx)? {
-                        return Ok(pages.blocks[blocks]
-                            .iter()
-                            .map(parts::block_text)
-                            .collect::<Vec<_>>()
-                            .join("\n\n"));
+                        return Ok(block_text(&pages.blocks[blocks]));
                     }
                     blocks
                 }
@@ -219,11 +226,7 @@ impl AddressedDocument {
         {
             return Ok(selected.to_owned());
         }
-        Ok(self.doc.blocks[blocks]
-            .iter()
-            .map(parts::block_text)
-            .collect::<Vec<_>>()
-            .join("\n\n"))
+        Ok(block_text(&self.doc.blocks[blocks]))
     }
 }
 

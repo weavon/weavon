@@ -1,15 +1,22 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::super::docx_parts::{is_wml_element, open_docx, read_xml_part};
 use crate::Result;
 use crate::lists::CollectVec as _;
 use weavon::Context;
 use weavon::ast::json::value_to_json;
-use weavon::ast::{Block, Inline, MetaValue, Pandoc, Text};
+use weavon::ast::{Block, Inline, MetaValue, Pandoc, SortCold as _, Text};
 use weavon::shared::{IntoText, stringify_meta};
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlNode};
 
 pub(super) type Parts = BTreeMap<String, (String, String)>;
+
+fn unique_keys<'a>(keys: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut keys = keys.collect_vec();
+    keys.sort_cold();
+    keys.dedup();
+    keys
+}
 
 pub(super) fn docx_parts(bytes: &[u8], context: &Context) -> Result<Parts> {
     let mut archive = open_docx(bytes, context)?;
@@ -172,7 +179,7 @@ pub(super) fn append_changes(
         labels.push(label);
     };
     if old.meta != new.meta {
-        let keys: BTreeSet<_> = old.meta.0.keys().chain(new.meta.0.keys()).collect();
+        let keys = unique_keys(old.meta.0.keys().chain(new.meta.0.keys()).map(Text::as_str));
         let mut changed = false;
         for key in keys {
             let before = old.meta.get(key);
@@ -207,7 +214,7 @@ pub(super) fn append_changes(
         }
     }
     if let (Some(before), Some(after)) = (old_parts, new_parts) {
-        let keys: BTreeSet<_> = before.keys().chain(after.keys()).collect();
+        let keys = unique_keys(before.keys().chain(after.keys()).map(String::as_str));
         for key in keys {
             let a = before.get(key);
             let b = after.get(key);

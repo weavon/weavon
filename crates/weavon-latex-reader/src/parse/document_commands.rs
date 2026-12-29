@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, text_from};
 
@@ -658,7 +659,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .split(',')
             .map(|word| weavon_core::shared::text_owned(word.trim().to_lowercase()))
             .collect();
-        exclusions.sort_unstable();
+        exclusions.sort_cold();
         exclusions.dedup();
         self.titlecase_exclusions = exclusions;
         Ok(true)

@@ -135,7 +135,7 @@ fn is_epub2_attr(key: &str) -> bool {
     if key.starts_with("xml:") {
         is_xml_qname(key)
     } else {
-        EPUB2_HTML4_ATTRS.binary_search(&key).is_ok()
+        weavon_ast::is_name!(key, in EPUB2_HTML4_ATTRS)
     }
 }
 
@@ -691,6 +691,7 @@ mod tests {
     #[test]
     fn epub2_html4_attrs_table_is_strictly_sorted() {
         assert!(EPUB2_HTML4_ATTRS.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(EPUB2_HTML4_ATTRS.iter().all(|name| is_epub2_attr(name)));
         assert!(is_epub2_attr("title"));
         assert!(is_epub2_attr("xml:lang"));
         assert!(!is_epub2_attr("xml:1abc"));

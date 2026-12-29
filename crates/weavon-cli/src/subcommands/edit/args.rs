@@ -3,6 +3,7 @@ use crate::Result;
 use crate::lists::PushAll as _;
 use std::collections::BTreeMap;
 use std::path::Path;
+use weavon::ast::SortCold as _;
 use weavon::locator::parse_locator;
 
 use weavon::ast::json::{DEFAULT_MAX_DEPTH, JsonKind, JsonWriter, parse_value};
@@ -126,7 +127,7 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
     let spec = if let Some(source) = ops {
         read_spec(source)?
     } else {
-        fields.sort_by_key(|(key, _)| *key);
+        fields.sort_cold_by_key(|(key, _)| *key);
         fields_json(positional[0], &fields)
     };
     if output == Some("-") || request == Some("") {

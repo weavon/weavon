@@ -2,6 +2,7 @@
 //! `\ang`, `\numrange`, `\SIrange`, `\qtyrange`, `\numlist`).
 
 use weavon_ast::Text;
+use weavon_ast::keyword::Column;
 
 use super::commands::{ITALIC, MEDIUM};
 use super::failure::{Expect, Follow, NumberPart, Parsed};
@@ -461,10 +462,12 @@ fn si_unit_macro(name: &str) -> Option<Exp> {
         "planckbar" => return Some(Exp::Text(Some(&ITALIC), Text::const_new("\u{210f}"))),
         _ => {}
     }
-    let idx = SI_UNITS.binary_search_by_key(&name, |&(key, _)| key).ok()?;
-    let (_, text) = SI_UNITS.get(idx)?;
-    Some(Exp::Text(None, Text::const_new(text)))
+    let index = UNIT_NAMES.find(name)?;
+    Some(Exp::Text(None, Text::const_new(UNIT_SYMBOLS.get(index))))
 }
+
+const UNIT_NAMES: Column = weavon_ast::word_column!(SI_UNITS, 0);
+const UNIT_SYMBOLS: Column = weavon_ast::word_column!(SI_UNITS, 1);
 
 const SI_UNITS: &[(&str, &str)] = &[
     ("A", "A"),
@@ -643,10 +646,17 @@ fn times() -> Exp {
 
 #[cfg(test)]
 mod tests {
-    use super::SI_UNITS;
+    use super::{SI_UNITS, UNIT_NAMES, UNIT_SYMBOLS};
 
     #[test]
     fn si_units_table_is_strictly_sorted() {
+        for (index, &(name, symbol)) in SI_UNITS.iter().enumerate() {
+            assert_eq!(UNIT_NAMES.find(name), Some(index));
+            assert_eq!(UNIT_SYMBOLS.get(index), symbol);
+        }
+        assert_eq!(UNIT_NAMES.find(""), None);
+        assert_eq!(UNIT_NAMES.find("GHz!"), None);
+        assert_eq!(UNIT_NAMES.find("zz"), None);
         assert!(SI_UNITS.windows(2).all(|pair| pair[0].0 < pair[1].0));
     }
 }

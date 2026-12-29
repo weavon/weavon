@@ -1,3 +1,5 @@
+use weavon_core::SortCold as _;
+
 use super::scale::{RANGE_ERROR, format_value};
 use super::{category_count, has_slot_numbers, slot};
 use crate::charts::{ChartKind, ResolvedChart};
@@ -108,7 +110,7 @@ fn five_numbers(points: &[(f64, f64)]) -> Option<[f64; 5]> {
         .map(|&(_, y)| y)
         .filter(|y| y.is_finite())
         .collect();
-    values.sort_by(f64::total_cmp);
+    values.sort_cold_by(f64::total_cmp);
     let (&min, &max) = (values.first()?, values.last()?);
     let quantile = |p: f64| {
         let pos = p * (values.len() - 1) as f64;

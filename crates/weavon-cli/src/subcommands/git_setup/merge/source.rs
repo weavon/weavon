@@ -115,7 +115,7 @@ impl Side {
                     let id = attributes(xml, "w:id").next().unwrap_or_default();
                     !self.comments.contains_key(id)
                 });
-                unseen.unmarked_comments = unmarked.map(run_text).collect();
+                unseen.unmarked_comments.extend(unmarked.map(run_text));
             } else if path == EXTENDED_COMMENTS {
                 let xml = String::from_utf8_lossy(bytes);
                 unseen.resolved_comments = xml.matches("w15:done=\"1\"").count();

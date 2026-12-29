@@ -155,11 +155,8 @@ fn docx(result: Result<DocxEditOutput, DocxEditError>) -> Result<Edited, Error> 
 }
 
 fn office(result: Result<EditOutcome, EditError>) -> Result<Edited, Error> {
-    let out = result.map_err(app)?;
-    Ok(Edited {
-        receipt: out.receipt().clone(),
-        bytes: out.into_bytes(),
-    })
+    let (bytes, receipt) = result.map_err(app)?.into_bytes_and_receipt();
+    Ok(Edited { bytes, receipt })
 }
 
 fn paragraph(id: u32, bytes: &[u8], source: &str) -> Result<Sha256Digest, Error> {
