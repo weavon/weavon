@@ -24,7 +24,7 @@ impl LatexWriter<'_> {
         key: &str,
         biblatex: bool,
     ) -> Result<()> {
-        let prefix_tape = self.record(|w| w.write_inlines(prefix))?;
+        let prefix_tape = record!(self, self.write_inlines(prefix))?;
         if inlines_deeper(suffix, self.max_depth.saturating_sub(self.depth)) {
             return Err(crate::too_deep());
         }
@@ -33,7 +33,7 @@ impl LatexWriter<'_> {
                 .get_or_init(|| LocatorLabels::new(self.citation_lang.as_deref()))
         });
         let suffix = clean_suffix(suffix, labels);
-        let suffix_tape = self.record(|w| w.write_inlines(&suffix))?;
+        let suffix_tape = record!(self, self.write_inlines(&suffix))?;
         // A prefix without a suffix still needs both pairs of brackets.
         let mut shown = false;
         for tape in [prefix_tape, suffix_tape] {

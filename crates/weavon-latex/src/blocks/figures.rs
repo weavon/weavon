@@ -117,13 +117,17 @@ impl LatexWriter<'_> {
         // The caption comes first, also when the figure writes no caption, for
         // the numbers of the notes, the order of the warnings and the line of
         // the body.
-        let (long, caption) = self.with_note_marks(|w| {
-            let long = w.record_caption_text(caption)?;
-            let caption = w.record(|w| w.write_caption(caption, &long, &attr.id))?;
+        let was_in_minipage = std::mem::replace(&mut self.in_minipage, true);
+        let cap_res = (|| -> Result<(Tape, Tape)> {
+            let long = self.record_caption_text(caption)?;
+            let caption = record!(self, self.write_caption(caption, &long, &attr.id))?;
             Ok((long, caption))
-        })?;
-        let holds_table = |block: &Block| matches!(block, Block::Table(_));
-        if blocks_any(blocks, self.max_depth, &|_| false, &holds_table) {
+        })();
+        self.in_minipage = was_in_minipage;
+        let (long, caption) = cap_res?;
+        if blocks_any(blocks, self.max_depth, crate::shared::no_inline, |b| {
+            matches!(b, Block::Table(_))
+        }) {
             self.out.recycle(caption);
             self.out.recycle(long);
             // A `longtable` cannot be in a float, so the figure gives no float
@@ -131,7 +135,7 @@ impl LatexWriter<'_> {
             self.out.cr();
             return self.write_figure_body(blocks);
         }
-        let contents = self.record(|w| w.write_figure_body(blocks))?;
+        let contents = record!(self, self.write_figure_body(blocks))?;
         if self.in_minipage_env {
             self.out.recycle(caption);
             // A float cannot be in a minipage: the figure is centered text.
@@ -221,7 +225,7 @@ impl LatexWriter<'_> {
     /// empty.
     pub(crate) fn record_caption_text(&mut self, caption: &Caption) -> Result<Tape> {
         self.in_caption = true;
-        self.record(|w| w.write_caption_text(&caption.long))
+        record!(self, self.write_caption_text(&caption.long))
     }
 
     /// Renders `\caption[short]{long}\label{id}`. The end of a caption in a
@@ -234,14 +238,18 @@ impl LatexWriter<'_> {
     ) -> Result<()> {
         // A note anywhere in the caption gives a short caption, also a note
         // that is not rendered.
-        let note = |inline: &Inline| matches!(inline, Inline::Note(_));
-        let has_note = blocks_any(&caption.long, self.max_depth, &note, &|_| false);
+        let has_note = blocks_any(
+            &caption.long,
+            self.max_depth,
+            |i| matches!(i, Inline::Note(_)),
+            crate::shared::no_block,
+        );
         self.out.text("\\caption");
         if caption.short.is_some() || has_note {
             self.out.text("[");
             match &caption.short {
                 Some(short) => self.write_inlines(short)?,
-                None => self.without_notes(|w| w.write_caption_text(&caption.long))?,
+                None => self.write_caption_text_without_notes(&caption.long)?,
             }
             self.out.text("]");
         }
@@ -261,28 +269,24 @@ impl LatexWriter<'_> {
         let was_in_caption = std::mem::replace(&mut self.in_caption, true);
         self.empty_line = true;
         self.out.text("\\caption[]{");
-        let result = self.without_notes(|w| w.write_caption_text(&caption.long));
+        let result = self.write_caption_text_without_notes(&caption.long);
         self.in_caption = was_in_caption;
         result?;
         self.out.text("}");
         Ok(())
     }
 
+    fn write_caption_text_without_notes(&mut self, blocks: &[Block]) -> Result<()> {
+        let was_skipping = std::mem::replace(&mut self.skip_notes, true);
+        let result = self.write_caption_text(blocks);
+        self.skip_notes = was_skipping;
+        result
+    }
+
     pub(crate) fn write_caption_text(&mut self, blocks: &[Block]) -> Result<()> {
         let mut inlines: Vec<Cow<'_, Inline>> = Vec::new();
         let budget = self.max_depth.saturating_sub(self.depth);
         caption_blocks(blocks, &mut inlines, budget)?;
-        self.write_inline_seq(&mut inlines.iter().map(AsRef::as_ref))
-    }
-
-    /// Renders with notes left out, for a short caption.
-    pub(crate) fn without_notes<T>(
-        &mut self,
-        render: impl FnOnce(&mut Self) -> Result<T>,
-    ) -> Result<T> {
-        let was_skipping = std::mem::replace(&mut self.skip_notes, true);
-        let result = render(self);
-        self.skip_notes = was_skipping;
-        result
+        self.write_inline_seq(&inlines)
     }
 }

@@ -27,22 +27,25 @@ pub(crate) use languages::{
 static LINE_BREAK: Inline = Inline::LineBreak;
 static SPACE: Inline = Inline::Space;
 
+enum SectionHead<'a> {
+    Block(&'a Block),
+    Header(i64, &'a Attr, &'a [Inline]),
+}
+
 impl LatexWriter<'_> {
-    /// Wraps the output of `body` in the environments of `attr`'s `lang` and `dir`.
-    pub(crate) fn write_language_and_direction(
+    /// Opens the environments for `attr`'s `lang` and `dir`.
+    pub(crate) fn open_attr_envs(
         &mut self,
         attr: &Attr,
-        body: impl FnOnce(&mut Self) -> Result<()>,
-    ) -> Result<()> {
-        self.write_environments(attr.get("lang"), attr.get("dir"), body)
+    ) -> (Option<&'static str>, Option<&'static str>) {
+        self.open_raw_envs(attr.get("lang"), attr.get("dir"))
     }
 
-    fn write_environments(
+    fn open_raw_envs(
         &mut self,
         lang: Option<&str>,
         dir: Option<&str>,
-        body: impl FnOnce(&mut Self) -> Result<()>,
-    ) -> Result<()> {
+    ) -> (Option<&'static str>, Option<&'static str>) {
         let lang = lang.and_then(crate::lang::babel_name);
         let dir = match dir {
             Some("rtl") => Some("RTL"),
@@ -50,9 +53,7 @@ impl LatexWriter<'_> {
             _ => None,
         };
         self.open_environments(lang, dir);
-        let result = body(self);
-        self.close_environments(lang, dir);
-        result
+        (lang, dir)
     }
 
     #[inline(never)]
@@ -68,7 +69,8 @@ impl LatexWriter<'_> {
     }
 
     #[inline(never)]
-    fn close_environments(&mut self, lang: Option<&str>, dir: Option<&str>) {
+    pub(crate) fn close_environments(&mut self, envs: (Option<&str>, Option<&str>)) {
+        let (lang, dir) = envs;
         if lang.is_some() {
             self.out.blankline();
             self.out.text("\\end{otherlanguage}");
@@ -79,43 +81,21 @@ impl LatexWriter<'_> {
         }
     }
 
-    /// Writes one item of a `vsep` sequence into `self.out`.
-    ///
-    /// Streams directly without temporary tapes by deferring the separating
-    /// blank line in [`LatexSink`] until the first event that emits output.
-    pub(crate) fn write_vsep_item(
-        &mut self,
-        wrote: &mut bool,
-        render: impl FnOnce(&mut Self) -> Result<()>,
-    ) -> Result<()> {
-        if !*wrote {
-            let mark = self.out.mark();
-            render(self)?;
-            if self.out.wrote_since(mark) {
-                *wrote = true;
-            }
-            return Ok(());
-        }
-        let sep = self.out.defer_blankline();
-        let result = render(self);
-        self.out.end_deferred_sep(sep);
-        result
-    }
-
     /// Renders a slice of blocks into `self.out`, separated by blank lines.
     pub(crate) fn write_blocks(&mut self, blocks: &[Block]) -> Result<()> {
         let mut wrote = false;
-        self.write_blocks_after(&mut wrote, &mut blocks.iter())
+        self.write_blocks_after(&mut wrote, crate::BlockSlice::Direct(blocks))
     }
 
     /// Appends blocks to a `vsep` sequence already tracked by `wrote`.
     pub(crate) fn write_blocks_after(
         &mut self,
         wrote: &mut bool,
-        blocks: &mut dyn Iterator<Item = &Block>,
+        blocks: crate::BlockSlice<'_>,
     ) -> Result<()> {
-        let mut blocks = blocks.peekable();
-        while let Some(block) = blocks.next() {
+        let mut i = 0;
+        while let Some(block) = blocks.get(i) {
+            i += 1;
             match block {
                 Block::Header(b)
                     if self.language_sections
@@ -123,40 +103,61 @@ impl LatexWriter<'_> {
                 {
                     let (level, attr, _) = &**b;
                     let depth = self.max_depth;
-                    let mut section = Vec::new();
-                    while let Some(next) = blocks.next_if(|next| {
-                        leading_heading(next, depth).is_none_or(|next| next > *level)
-                    }) {
-                        section.push(next);
+                    let start = i;
+                    while let Some(next) = blocks.get(i)
+                        && leading_heading(next, depth).is_none_or(|next| next > *level)
+                    {
+                        i += 1;
                     }
-                    self.write_vsep_item(wrote, |w| {
-                        w.write_section(
+                    let section = blocks.slice(start..i);
+                    vsep_item!(
+                        self,
+                        wrote,
+                        self.write_section(
                             attr.get("lang"),
                             attr.get("dir"),
-                            &mut |w| w.write_block_with_notes(block),
-                            &mut section.into_iter(),
+                            SectionHead::Block(block),
+                            section,
                         )
-                    })?;
+                    )?;
                 }
-                _ => self.write_vsep_item(wrote, |w| w.write_block_with_notes(block))?,
+                _ => vsep_item!(self, wrote, self.write_block_with_notes(block))?,
             }
         }
         Ok(())
     }
 
-    fn write_section<'b>(
+    #[inline(never)]
+    fn write_section(
         &mut self,
         lang: Option<&str>,
         dir: Option<&str>,
-        heading: &mut dyn FnMut(&mut Self) -> Result<()>,
-        blocks: &mut dyn Iterator<Item = &'b Block>,
+        head: SectionHead<'_>,
+        blocks: crate::BlockSlice<'_>,
     ) -> Result<()> {
         self.enter()?;
-        let result = self.write_environments(lang, dir, |w| {
-            let mut wrote = false;
-            w.write_vsep_item(&mut wrote, heading)?;
-            w.write_blocks_after(&mut wrote, blocks)
-        });
+        let envs = self.open_raw_envs(lang, dir);
+        let mut wrote = false;
+        let head_res = vsep_item!(
+            self,
+            &mut wrote,
+            match head {
+                SectionHead::Block(block) => self.write_block_with_notes(block),
+                SectionHead::Header(level, heading, title) => {
+                    self.empty_line = true;
+                    self.enter()?;
+                    let sections = std::mem::take(&mut self.language_sections);
+                    let first = self.write_header_command(level, heading, title);
+                    self.language_sections = sections;
+                    self.leave();
+                    first?;
+                    self.flush_block_notes();
+                    Ok(())
+                }
+            }
+        );
+        let result = head_res.and_then(|()| self.write_blocks_after(&mut wrote, blocks));
+        self.close_environments(envs);
         self.leave();
         result
     }
@@ -229,14 +230,14 @@ impl LatexWriter<'_> {
                 }
             }
             Block::LineBlock(lines) => {
-                let mut inlines: Vec<&Inline> = Vec::new();
+                let mut inlines: Vec<Cow<'_, Inline>> = Vec::new();
                 for (index, line) in lines.iter().enumerate() {
                     if index > 0 {
-                        inlines.push(&LINE_BREAK);
+                        inlines.push(Cow::Borrowed(&LINE_BREAK));
                     }
-                    inlines.extend(line);
+                    inlines.extend(line.iter().map(Cow::Borrowed));
                 }
-                self.write_inline_seq(&mut inlines.into_iter())
+                self.write_inline_seq(&inlines)
             }
             Block::CodeBlock(b) => {
                 let (attr, code) = &**b;
@@ -311,9 +312,9 @@ impl LatexWriter<'_> {
 
     fn listings_block_option(&self, key: &str, value: &str) -> String {
         if value.chars().all(char::is_alphanumeric) {
-            weavon_ast::join_text!(key, "=", value)
+            weavon_data::concat3(key, "=", value)
         } else {
-            format!("{key}={{{}}}", self.escape(StringContext::Text, value))
+            weavon_data::concat4(key, "={", &self.escape(StringContext::Text, value), "}")
         }
     }
 
@@ -557,12 +558,12 @@ impl LatexWriter<'_> {
             }
             return Ok(());
         }
-        let text = self.record(|w| w.write_inlines(inlines))?;
+        let text = record!(self, self.write_inlines(inlines))?;
         let bookmark = self.bookmark_inlines(inlines);
         // The short form holds the other inlines, also when they render as nothing.
         let optional = match &bookmark {
             Some(kept) if !unnumbered && !kept.is_empty() => {
-                Some(self.record(|w| w.write_inlines(kept))?)
+                Some(record!(self, self.write_inlines(kept))?)
             }
             _ => None,
         };
@@ -642,9 +643,10 @@ impl LatexWriter<'_> {
             // The contents come before the anchor, so a heading in them ends
             // the heading state first.
             let was_in_heading = self.in_heading;
-            let heading = |block: &Block| matches!(block, Block::Header(_));
-            self.in_heading =
-                was_in_heading && !blocks_any(blocks, self.max_depth, &|_| false, &heading);
+            self.in_heading = was_in_heading
+                && !blocks_any(blocks, self.max_depth, crate::shared::no_inline, |b| {
+                    matches!(b, Block::Header(_))
+                });
             self.write_anchor(&attr.id);
             self.in_heading = was_in_heading;
             Some(self.out.defer_cr())
@@ -655,83 +657,85 @@ impl LatexWriter<'_> {
         if wrap_csl {
             self.usage.csl_refs = true;
         }
-        let mut render_body = |w: &mut Self| -> Result<()> {
-            let render_blocks = |w: &mut Self| -> Result<()> {
-                let Some((Block::Header(b), rest)) =
-                    blocks.split_first().filter(|_| moved_id || section)
-                else {
-                    return w.write_blocks(blocks);
-                };
-                let (level, heading, title) = &**b;
-                let mut heading = heading.clone();
-                if moved_id {
-                    heading.id.clone_from(&attr.id);
-                }
-                let key = |key| {
-                    heading
-                        .get(key)
-                        .or_else(|| attr.get(key).filter(|_| section))
-                };
-                let (lang, dir, end) = if w.language_sections {
-                    let end = rest.iter().position(|next| {
-                        leading_heading(next, w.max_depth).is_some_and(|next| next <= *level)
-                    });
-                    (key("lang"), key("dir"), end.unwrap_or(rest.len()))
-                } else {
-                    (None, None, 0)
-                };
-                let mut wrote = false;
-                w.write_vsep_item(&mut wrote, |w| {
-                    w.write_section(
-                        lang,
-                        dir,
-                        &mut |w| {
-                            w.empty_line = true;
-                            w.enter()?;
-                            let sections = std::mem::take(&mut w.language_sections);
-                            let first = w.write_header_command(*level, &heading, title);
-                            w.language_sections = sections;
-                            w.leave();
-                            first?;
-                            w.flush_block_notes();
-                            Ok(())
-                        },
-                        &mut rest.at(..end).iter(),
-                    )
-                })?;
-                w.write_blocks_after(&mut wrote, &mut rest.at(end..).iter())
-            };
-            if wrap_csl {
-                let hanging = if attr.has_class("hanging-indent") {
-                    "1"
-                } else {
-                    "0"
-                };
-                let spacing = attr.get("entry-spacing").unwrap_or("1");
-                w.out
-                    .text_parts(&["\\begin{CSLReferences}{", hanging, "}{", spacing, "}"]);
-                w.out.cr();
-                let res = render_blocks(w);
-                w.out.blankline();
-                w.out.text("\\end{CSLReferences}");
-                res
-            } else {
-                render_blocks(w)
-            }
-        };
-        let result = if self.beamer {
-            self.write_beamer_div(attr, &mut render_body)
-        } else if section {
-            render_body(self)
+        let beamer_envs = if self.beamer {
+            Some(self.open_beamer_div(attr))
+        } else if !section {
+            Some(self.open_attr_envs(attr))
         } else {
-            self.write_language_and_direction(attr, render_body)
+            None
         };
+        if wrap_csl {
+            let hanging = if attr.has_class("hanging-indent") {
+                "1"
+            } else {
+                "0"
+            };
+            let spacing = attr.get("entry-spacing").unwrap_or("1");
+            self.out
+                .text_parts(&["\\begin{CSLReferences}{", hanging, "}{", spacing, "}"]);
+            self.out.cr();
+        }
+        let result = self.write_div_blocks(attr, blocks, section, moved_id);
+        if wrap_csl {
+            self.out.blankline();
+            self.out.text("\\end{CSLReferences}");
+        }
+        if let Some(envs) = beamer_envs {
+            if self.beamer {
+                self.close_beamer_div(attr, envs);
+            } else {
+                self.close_environments(envs);
+            }
+        }
         self.in_references = was_in_references;
         self.incremental = was_incremental;
         if let Some(deferred) = anchor_deferred {
             self.out.end_deferred_cr(deferred);
         }
         result
+    }
+
+    fn write_div_blocks(
+        &mut self,
+        attr: &Attr,
+        blocks: &[Block],
+        section: bool,
+        moved_id: bool,
+    ) -> Result<()> {
+        let Some((Block::Header(b), rest)) = blocks.split_first().filter(|_| moved_id || section)
+        else {
+            return self.write_blocks(blocks);
+        };
+        let (level, heading, title) = &**b;
+        let mut heading = heading.clone();
+        if moved_id {
+            heading.id.clone_from(&attr.id);
+        }
+        let key = |key| {
+            heading
+                .get(key)
+                .or_else(|| attr.get(key).filter(|_| section))
+        };
+        let (lang, dir, end) = if self.language_sections {
+            let end = rest.iter().position(|next| {
+                leading_heading(next, self.max_depth).is_some_and(|next| next <= *level)
+            });
+            (key("lang"), key("dir"), end.unwrap_or(rest.len()))
+        } else {
+            (None, None, 0)
+        };
+        let mut wrote = false;
+        vsep_item!(
+            self,
+            &mut wrote,
+            self.write_section(
+                lang,
+                dir,
+                SectionHead::Header(*level, &heading, title),
+                crate::BlockSlice::Direct(rest.at(..end)),
+            )
+        )?;
+        self.write_blocks_after(&mut wrote, crate::BlockSlice::Direct(rest.at(end..)))
     }
 }
 

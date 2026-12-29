@@ -10,20 +10,8 @@ use crate::shared::{Dimension, blocks_any, inlines_any, parse_dimension};
 use crate::{LatexWriter, Result};
 
 /// The frame options that a class or an attribute of a slide heading can set.
-const FRAME_OPTIONS: &[&str] = &[
-    "allowdisplaybreaks",
-    "allowframebreaks",
-    "b",
-    "c",
-    "t",
-    "environment",
-    "label",
-    "plain",
-    "shrink",
-    "standout",
-    "noframenumbering",
-    "squeeze",
-];
+const FRAME_OPTIONS: &str = "allowdisplaybreaks allowframebreaks b c t environment label plain \
+    shrink standout noframenumbering squeeze";
 
 /// A part of the document: a block, a section that a heading starts, or a
 /// div that holds headings but is not a section.
@@ -64,14 +52,17 @@ type Frame<'b> = (i64, Option<(&'b Attr, &'b [Inline])>, Vec<Node<'b>>);
 /// at some level of divs is a [`Node::Div`].
 ///
 /// Fails when the sections or the divs are nested deeper than `max_depth`.
+#[inline(never)]
 fn sections<'b>(
-    blocks: impl IntoIterator<Item = &'b Block>,
+    blocks: crate::BlockSlice<'b>,
     slide_level: i64,
     max_depth: usize,
     split_rules: bool,
 ) -> Result<Vec<Node<'b>>> {
     let mut stack: Vec<Frame<'b>> = vec![(i64::MIN, None, Vec::new())];
-    for block in blocks {
+    let mut i = 0;
+    while let Some(block) = blocks.get(i) {
+        i += 1;
         let node = match block {
             Block::Header(b) => {
                 let (level, attr, title) = &**b;
@@ -88,7 +79,8 @@ fn sections<'b>(
                     .checked_sub(stack.len())
                     .ok_or_else(crate::too_deep)?;
                 // A rule in a div is a block.
-                let mut children = sections(inner, slide_level, depth, false)?;
+                let mut children =
+                    sections(crate::BlockSlice::Direct(inner), slide_level, depth, false)?;
                 let holds_heading = children
                     .iter()
                     .any(|child| matches!(child, Node::Section { .. } | Node::Div { .. }));
@@ -217,7 +209,7 @@ impl LatexWriter<'_> {
         if blocks.is_empty() {
             return self.write_untitled_frame(&[]);
         }
-        let tree = sections(blocks.iter().copied(), level, self.max_depth, true)?;
+        let tree = sections(crate::BlockSlice::Refs(blocks), level, self.max_depth, true)?;
         self.slide_level = level;
         let mut wrote = false;
         // A document that does not start with a slide or a section starts
@@ -279,7 +271,7 @@ impl LatexWriter<'_> {
                 } if *div_level <= level && (outer_title.is_none() || opened_by_rule) => {
                     self.write_end_run(&mut run, wrote, outer_title, opened_by_rule, false, bare)?;
                     opened_by_rule = false;
-                    self.write_vsep_item(wrote, |w| w.write_div_node(attr, children))?;
+                    vsep_item!(self, wrote, self.write_div_node(attr, children))?;
                     bare = true;
                 }
                 Node::Section {
@@ -310,20 +302,21 @@ impl LatexWriter<'_> {
                         if heading.id.is_empty() && !attr.id.is_empty() {
                             heading.to_mut().id.clone_from(&attr.id);
                         }
-                        let result = self.write_vsep_item(wrote, |w| {
-                            w.write_anchored_div(attr, own_id, &mut |w| {
-                                let mut inner_wrote = false;
-                                w.write_vsep_item(&mut inner_wrote, |w| {
-                                    w.empty_line = true;
-                                    w.enter()?;
-                                    let header =
-                                        w.write_header_command(*section_level, &heading, title);
-                                    w.leave();
-                                    header?;
-                                    w.flush_pending_notes();
-                                    Ok(())
-                                })?;
-                                w.write_top_level(
+                        let result = vsep_item!(self, wrote, {
+                            let guard = self.open_anchored_div(attr, own_id);
+                            let mut inner_wrote = false;
+                            let res = vsep_item!(self, &mut inner_wrote, {
+                                self.empty_line = true;
+                                self.enter()?;
+                                let header =
+                                    self.write_header_command(*section_level, &heading, title);
+                                self.leave();
+                                header?;
+                                self.flush_pending_notes();
+                                Ok(())
+                            })
+                            .and_then(|()| {
+                                self.write_top_level(
                                     children,
                                     level,
                                     Some((attr, title)),
@@ -331,7 +324,9 @@ impl LatexWriter<'_> {
                                     false,
                                     &mut inner_wrote,
                                 )
-                            })
+                            });
+                            self.close_anchored_div(attr, guard);
+                            res
                         });
                         self.incremental = was_incremental;
                         result?;
@@ -394,7 +389,7 @@ impl LatexWriter<'_> {
             _ => false,
         };
         if bare || (title.is_some() && only_notes) {
-            return self.write_vsep_item(wrote, |w| w.write_nodes(&nodes));
+            return vsep_item!(self, wrote, self.write_nodes(&nodes));
         }
         if *wrote {
             self.out.blankline();
@@ -423,7 +418,10 @@ impl LatexWriter<'_> {
             self.write_anchor(&attr.id);
         }
         self.out.cr();
-        self.write_columns(attr, &mut |w| w.write_nodes(nodes))?;
+        let envs = self.open_columns_and_envs(attr);
+        let res = self.write_nodes(nodes);
+        self.close_columns_and_envs(attr, envs);
+        res?;
         self.out.cr();
         self.out.text("\\end{frame}");
         self.flush_pending_notes();
@@ -483,7 +481,7 @@ impl LatexWriter<'_> {
     fn write_nodes(&mut self, nodes: &[&Node<'_>]) -> Result<()> {
         let mut wrote = false;
         for node in nodes {
-            self.write_vsep_item(&mut wrote, |w| w.write_node(node))?;
+            vsep_item!(self, &mut wrote, self.write_node(node))?;
         }
         Ok(())
     }
@@ -507,22 +505,24 @@ impl LatexWriter<'_> {
                 } else {
                     "block"
                 };
-                let result = self.write_columns(attr, &mut |w| {
-                    w.empty_line = true;
-                    w.out.text_parts(&["\\begin{", environment, "}{"]);
-                    w.write_inlines(title)?;
-                    w.out.text("}");
+                let envs = self.open_columns_and_envs(attr);
+                let result = (|| -> Result<()> {
+                    self.empty_line = true;
+                    self.out.text_parts(&["\\begin{", environment, "}{"]);
+                    self.write_inlines(title)?;
+                    self.out.text("}");
                     if !attr.id.is_empty() {
-                        w.out.cr();
-                        w.write_anchor(&attr.id);
+                        self.out.cr();
+                        self.write_anchor(&attr.id);
                     }
-                    w.out.cr();
+                    self.out.cr();
                     let child_refs: Vec<&Node<'_>> = children.iter().collect();
-                    w.write_nodes(&child_refs)?;
-                    w.out.cr();
-                    w.out.text_parts(&["\\end{", environment, "}"]);
+                    self.write_nodes(&child_refs)?;
+                    self.out.cr();
+                    self.out.text_parts(&["\\end{", environment, "}"]);
                     Ok(())
-                });
+                })();
+                self.close_columns_and_envs(attr, envs);
                 self.leave();
                 result?;
                 self.flush_block_notes();
@@ -544,59 +544,91 @@ impl LatexWriter<'_> {
     fn write_div_node(&mut self, attr: &Attr, children: &[Node<'_>]) -> Result<()> {
         let was_incremental = self.incremental;
         self.apply_incremental_class(attr);
-        let result = self.write_anchored_div(attr, true, &mut |w| {
-            w.enter()?;
+        let guard = self.open_anchored_div(attr, true);
+        let result = self.enter().and_then(|()| {
             let mut wrote = false;
-            let res = w.write_top_level(children, w.slide_level, None, false, true, &mut wrote);
-            w.leave();
+            let res =
+                self.write_top_level(children, self.slide_level, None, false, true, &mut wrote);
+            self.leave();
             res
         });
+        self.close_anchored_div(attr, guard);
         self.incremental = was_incremental;
         result
     }
 
-    fn write_anchored_div(
+    fn open_anchored_div(
         &mut self,
         attr: &Attr,
         anchored: bool,
-        body: &mut dyn FnMut(&mut Self) -> Result<()>,
-    ) -> Result<()> {
+    ) -> (
+        Option<weavon_layout::sink::DeferredCr>,
+        (Option<&'static str>, Option<&'static str>),
+    ) {
         let deferred = if anchored && !attr.has_class("notes") && !attr.id.is_empty() {
             self.write_anchor(&attr.id);
             Some(self.out.defer_cr())
         } else {
             None
         };
-        let result = self.write_beamer_div(attr, body);
-        if let Some(deferred) = deferred {
+        let envs = self.open_beamer_div(attr);
+        (deferred, envs)
+    }
+
+    fn close_anchored_div(
+        &mut self,
+        attr: &Attr,
+        guard: (
+            Option<weavon_layout::sink::DeferredCr>,
+            (Option<&'static str>, Option<&'static str>),
+        ),
+    ) {
+        self.close_beamer_div(attr, guard.1);
+        if let Some(deferred) = guard.0 {
             self.out.end_deferred_cr(deferred);
         }
-        result
     }
 
-    pub(crate) fn write_beamer_div(
+    #[inline(never)]
+    pub(crate) fn open_beamer_div(
         &mut self,
         attr: &Attr,
-        body: &mut dyn FnMut(&mut Self) -> Result<()>,
-    ) -> Result<()> {
+    ) -> (Option<&'static str>, Option<&'static str>) {
         if attr.has_class("notes") {
             self.out.text("\\note{");
-            let res = self.write_columns(attr, body);
-            self.out.text("}");
-            return res;
         }
-        self.write_columns(attr, body)
+        self.open_columns_and_envs(attr)
     }
 
-    fn write_columns(
+    #[inline(never)]
+    pub(crate) fn close_beamer_div(
         &mut self,
         attr: &Attr,
-        body: &mut dyn FnMut(&mut Self) -> Result<()>,
-    ) -> Result<()> {
+        envs: (Option<&'static str>, Option<&'static str>),
+    ) {
+        self.close_columns_and_envs(attr, envs);
+        if attr.has_class("notes") {
+            self.out.text("}");
+        }
+    }
+
+    #[inline(never)]
+    fn open_columns_and_envs(
+        &mut self,
+        attr: &Attr,
+    ) -> (Option<&'static str>, Option<&'static str>) {
         self.open_columns(attr);
-        let res = self.write_language_and_direction(attr, body);
+        self.open_attr_envs(attr)
+    }
+
+    #[inline(never)]
+    fn close_columns_and_envs(
+        &mut self,
+        attr: &Attr,
+        envs: (Option<&'static str>, Option<&'static str>),
+    ) {
+        self.close_environments(envs);
         self.close_columns(attr);
-        res
     }
 
     fn open_columns(&mut self, attr: &Attr) {
@@ -645,19 +677,31 @@ impl LatexWriter<'_> {
 /// `true` when the nodes of a frame hold code, also code that the writer
 /// does not render.
 fn nodes_hold_code(nodes: &[&Node<'_>], depth: usize) -> bool {
-    let inline = |inline: &Inline| matches!(inline, Inline::Code(_));
-    let block = |block: &Block| matches!(block, Block::CodeBlock(_));
+    fn is_code_inline(inline: &Inline) -> bool {
+        matches!(inline, Inline::Code(_))
+    }
+    fn is_code_block(block: &Block) -> bool {
+        matches!(block, Block::CodeBlock(_))
+    }
     let mut nodes = nodes.to_vec();
     while let Some(node) = nodes.pop() {
         let (holds, children): (_, &[Node<'_>]) = match node {
             Node::Block(one) => (
-                blocks_any(std::slice::from_ref(*one), depth, &inline, &block),
+                blocks_any(
+                    std::slice::from_ref(*one),
+                    depth,
+                    is_code_inline,
+                    is_code_block,
+                ),
                 &[],
             ),
             Node::Rule => (false, &[]),
             Node::Section {
                 title, children, ..
-            } => (inlines_any(title, depth, &inline, &block), children),
+            } => (
+                inlines_any(title, depth, is_code_inline, is_code_block),
+                children,
+            ),
             Node::Div { children, .. } => (false, children),
         };
         if holds {
@@ -683,7 +727,7 @@ fn column_align(align: Option<&str>) -> Option<&str> {
 /// The frame options of a slide heading: `fragile` for code, the classes
 /// and attributes that Beamer knows, and the `frameoptions` attribute.
 fn frame_options(attr: &Attr, has_code: bool) -> String {
-    let is_option = |name: &str| weavon_ast::is_name!(name, in FRAME_OPTIONS);
+    let is_option = |name: &str| FRAME_OPTIONS.split(' ').any(|opt| opt == name);
     let mut options: Vec<String> = Vec::new();
     // A `fragile` class keeps its place among the classes.
     if has_code && !attr.has_class("fragile") && attr.get("fragile").is_none() {

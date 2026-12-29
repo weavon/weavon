@@ -25,7 +25,7 @@ use weavon_ast::slicing::CellExt as _;
 use weavon_core::shared::IntoText as _;
 
 use weavon_ast::walk::query_inlines;
-use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc};
+use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::shared::stringify_meta;
 use weavon_core::{CiteMethod, Context, Error, LogMessage, TopLevelDivision};
@@ -62,52 +62,18 @@ pub(crate) struct Usage {
 }
 
 /// The classes that have chapters.
-const CHAPTER_CLASSES: &[&str] = &[
-    "book",
-    "memoir",
-    "report",
-    "scrreprt",
-    "scrbook",
-    "extbook",
-    "extreport",
-    "tufte-book",
-];
+const CHAPTER_CLASSES: &str = "book memoir report scrreprt scrbook extbook extreport tufte-book";
 
 /// The classes that have `\frontmatter`.
-const FRONTMATTER_CLASSES: &[&str] = &["book", "memoir", "scrbook", "extbook", "tufte-book"];
+const FRONTMATTER_CLASSES: &str = "book memoir scrbook extbook tufte-book";
 
 /// The flags that `add_writer_fields` always sets, in its order.
-const FLAGS: [&str; 20] = [
-    "toc",
-    "lof",
-    "lot",
-    "numbersections",
-    "beamer",
-    "listings",
-    "lhs",
-    "tables",
-    "multirow",
-    "graphics",
-    "svg",
-    "subfigure",
-    "strikeout",
-    "url",
-    "verbatim-in-note",
-    "csl-refs",
-    "cancel",
-    "deferred-notes",
-    "zero-width-non-joiner",
-    "section-titles",
-];
+const FLAGS: &str = "toc lof lot numbersections beamer listings lhs tables multirow graphics svg \
+    subfigure strikeout url verbatim-in-note csl-refs cancel deferred-notes zero-width-non-joiner \
+    section-titles";
 
 /// The template variables that make links colored.
-const LINK_COLORS: &[&str] = &[
-    "linkcolor",
-    "filecolor",
-    "citecolor",
-    "urlcolor",
-    "toccolor",
-];
+const LINK_COLORS: &str = "linkcolor filecolor citecolor urlcolor toccolor";
 
 /// The document class that the variables or the metadata give, for the
 /// choice of chapters. A variable wins. A metadata string (from `-M`)
@@ -130,7 +96,7 @@ pub(crate) fn document_class(meta: &Meta, variables: &TemplateContext) -> Option
 
 /// `true` when the class has chapters.
 pub(crate) fn has_chapters(class: Option<&str>) -> bool {
-    class.is_some_and(|class| weavon_ast::is_name!(class, in CHAPTER_CLASSES))
+    class.is_some_and(|class| CHAPTER_CLASSES.split(' ').any(|name| name == class))
 }
 
 /// The text of a template value: a list gives its first item. The loop
@@ -212,8 +178,10 @@ fn pdf_standard(value: &Val, warnings: &mut Vec<LogMessage>) -> Val {
             | "x-6p" | "x-6n" => {},
             _ => {
                 warnings.push(LogMessage::MakePdfWarning(
-                    format!(
-                        "PDF standard '{standard}' is not supported by LaTeX and will be ignored."
+                    weavon_data::concat3(
+                        "PDF standard '",
+                        &standard,
+                        "' is not supported by LaTeX and will be ignored.",
                     )
                     .into_text(),
                 ));
@@ -246,14 +214,14 @@ impl LatexWriter<'_> {
             max_depth,
             &mut |blocks| {
                 let mut w = writer.write_ref();
-                let tape = w.record(|w| w.write_blocks(blocks))?;
+                let tape = record!(w, w.write_blocks(blocks))?;
                 let doc = weavon_layout::tape_to_doc(&tape);
                 w.out.recycle(tape);
                 Ok(doc)
             },
             &mut |inlines| {
                 let mut w = writer.write_ref();
-                let tape = w.record(|w| w.write_inlines(inlines))?;
+                let tape = record!(w, w.write_inlines(inlines))?;
                 let doc = weavon_layout::tape_to_doc(&tape);
                 w.out.recycle(tape);
                 Ok(doc)
@@ -276,25 +244,27 @@ impl LatexWriter<'_> {
             *value = pdf_standard(value, &mut self.warnings);
         }
         let fixed = match context.source_date_epoch() {
-            Some(seconds) => Some(seconds.to_string()),
+            Some(seconds) => Some(weavon_data::i64_str(seconds)),
             None => context
                 .host()
                 .environment_variable("SOURCE_DATE_EPOCH")
                 .map(|epoch| {
-                    epoch_seconds(&epoch)
-                        .unwrap_or_else(|| context.host().current_time().unix_seconds.to_string())
+                    epoch_seconds(&epoch).unwrap_or_else(|| {
+                        weavon_data::i64_str(context.host().current_time().unix_seconds)
+                    })
                 }),
         };
         if let Some(seconds) = fixed {
-            let digest: String = weavon_core::shared::md5_parts(&[
+            let hash = weavon_core::shared::md5_parts(&[
                 seconds.as_bytes(),
                 b"s",
                 body.render(None).as_bytes(),
-            ])
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-            let id = weavon_ast::join_text!("<", digest, "> <", digest, ">");
+            ]);
+            let mut digest = String::with_capacity(32);
+            for byte in hash {
+                weavon_data::push_hex(&mut digest, u64::from(byte), 2, false);
+            }
+            let id = weavon_data::concat5("<", &digest, "> <", &digest, ">");
             set_text(fields, "pdf-trailer-id", &id);
         }
         let mut zero_width_non_joiner = false;
@@ -343,12 +313,16 @@ impl LatexWriter<'_> {
         set_default(
             fields,
             "has-frontmatter",
-            Val::Bool(weavon_ast::is_name!(frontmatter_class, in FRONTMATTER_CLASSES)),
+            Val::Bool(
+                FRONTMATTER_CLASSES
+                    .split(' ')
+                    .any(|name| name == frontmatter_class),
+            ),
         );
         // Pandoc's `Int` arithmetic wraps.
         let toc_depth = options.toc_depth.wrapping_sub(i64::from(chapters));
-        set_text(fields, "toc-depth", &toc_depth.to_string());
-        for (name, on) in FLAGS.into_iter().zip([
+        set_text(fields, "toc-depth", &weavon_data::i64_str(toc_depth));
+        for (name, on) in FLAGS.split(' ').zip([
             options.table_of_contents,
             options.list_of_figures,
             options.list_of_tables,
@@ -391,11 +365,13 @@ impl LatexWriter<'_> {
             )?);
             set_text(fields, "highlighting-macros", &macros);
         }
-        let colored = LINK_COLORS.iter().any(|name| fields.get(name).is_some());
+        let colored = LINK_COLORS
+            .split(' ')
+            .any(|name| fields.get(name).is_some());
         set_default(fields, "colorlinks", Val::Bool(colored));
         if options.cite_method != CiteMethod::Citeproc {
             if let Some(title) = bibliography_title(&doc.blocks) {
-                let tape = self.record(|w| w.write_inlines(title))?;
+                let tape = record!(self, self.write_inlines(title))?;
                 let title_doc = weavon_layout::tape_to_doc(&tape);
                 self.out.recycle(tape);
                 set_default(fields, "biblio-title", Val::from(title_doc));
@@ -542,9 +518,9 @@ fn decimal_digits(digits: &str, radix: u32) -> Option<String> {
     }
     let mut text = String::new();
     if let Some((last, rest)) = limbs.split_last() {
-        text.push_str(&last.to_string());
+        weavon_data::push_u64(&mut text, *last);
         for limb in rest.iter().rev() {
-            text.push_str(&format!("{limb:09}"));
+            weavon_data::push_u64_padded(&mut text, *limb, 9);
         }
     }
     Some(text)
@@ -598,30 +574,10 @@ fn language_tag(value: &MetaValue) -> Option<String> {
 /// deeper than `max_depth`: the writer does not render a `refs` div that it
 /// drops, so this walk is the first to see its depth.
 fn attribute_languages(blocks: &[Block], max_depth: usize) -> Result<(Vec<String>, bool)> {
-    let found = RefCell::new((Vec::new(), false));
-    let note = |attr: &Attr| {
-        let mut found = found.write_ref();
-        if let Some(lang) = attr.get("lang") {
-            found.0.push(lang.to_owned());
-        }
-        found.1 |= attr.get("dir").is_some();
-    };
-    let is_whole = crate::shared::visit(
-        blocks,
-        max_depth,
-        &|inline| {
-            if let Inline::Span(b) = inline {
-                note(&b.0);
-            }
-        },
-        &|block| {
-            if let Block::Div(b) = block {
-                note(&b.0);
-            }
-        },
-    );
-    if is_whole {
-        Ok(found.into_inner())
+    let mut langs = Vec::new();
+    let mut has_dir = false;
+    if crate::shared::collect_attr_languages(blocks, max_depth, &mut langs, &mut has_dir) {
+        Ok((langs, has_dir))
     } else {
         Err(crate::too_deep())
     }

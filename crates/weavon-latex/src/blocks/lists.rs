@@ -22,23 +22,11 @@ fn task_marker(inlines: &[Inline]) -> Option<(&'static str, &[Inline])> {
 
 /// Writes a number in lower-case Roman numerals, for LaTeX counter names.
 fn roman(mut number: usize) -> String {
-    const NUMERALS: [(usize, &str); 13] = [
-        (1000, "m"),
-        (900, "cm"),
-        (500, "d"),
-        (400, "cd"),
-        (100, "c"),
-        (90, "xc"),
-        (50, "l"),
-        (40, "xl"),
-        (10, "x"),
-        (9, "ix"),
-        (5, "v"),
-        (4, "iv"),
-        (1, "i"),
-    ];
+    const VALUES: [u16; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+    const NUMERALS: &str = "m cm d cd c xc l xl x ix v iv i";
     let mut out = String::new();
-    for (value, numeral) in NUMERALS {
+    for (value, numeral) in VALUES.into_iter().zip(NUMERALS.split(' ')) {
+        let value = usize::from(value);
         while number >= value {
             out.push_str(numeral);
             number -= value;
@@ -77,7 +65,7 @@ impl LatexWriter<'_> {
                     if self.out.wrote_since(mark) {
                         wrote = true;
                     }
-                    self.write_blocks_after(&mut wrote, &mut tail.iter())
+                    self.write_blocks_after(&mut wrote, crate::BlockSlice::Direct(tail))
                 });
             self.out.close();
             self.out.end_deferred_cr(deferred);
@@ -229,10 +217,13 @@ impl LatexWriter<'_> {
         }
         if attributes.start != 1 && level <= 4 {
             self.out.cr();
-            self.out.text(&format!(
-                "\\setcounter{{{counter}}}{{{}}}",
-                attributes.start.wrapping_sub(1)
-            ));
+            self.out.text_parts(&[
+                "\\setcounter{",
+                &counter,
+                "}{",
+                &weavon_data::i64_str(attributes.start.wrapping_sub(1)),
+                "}",
+            ]);
         }
         if is_tight(items, self.max_depth) {
             self.out.cr();
@@ -295,7 +286,9 @@ impl LatexWriter<'_> {
                     _ => false,
                 });
                 self.in_term = true;
-                let term = self.with_note_marks(|writer| writer.record(|w| w.write_inlines(term)));
+                let was_in_minipage = std::mem::replace(&mut self.in_minipage, true);
+                let term = record!(self, self.write_inlines(term));
+                self.in_minipage = was_in_minipage;
                 self.in_term = false;
                 let term_tape = term?;
                 if braced {
@@ -320,13 +313,14 @@ impl LatexWriter<'_> {
                 self.in_definition = index == 0;
                 let first_res = match first {
                     [block] if index == 0 => {
-                        self.write_vsep_item(&mut wrote, |w| w.write_block_on_line(block))
+                        vsep_item!(self, &mut wrote, self.write_block_on_line(block))
                     }
-                    _ => self.write_blocks_after(&mut wrote, &mut first.iter()),
+                    _ => self.write_blocks_after(&mut wrote, crate::BlockSlice::Direct(first)),
                 };
                 self.in_definition = false;
-                let rest_res =
-                    first_res.and_then(|()| self.write_blocks_after(&mut wrote, &mut rest.iter()));
+                let rest_res = first_res.and_then(|()| {
+                    self.write_blocks_after(&mut wrote, crate::BlockSlice::Direct(rest))
+                });
                 if let Err(err) = rest_res {
                     self.out.end_deferred_cr(deferred);
                     return Err(err);

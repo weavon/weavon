@@ -3,18 +3,66 @@
 
 use weavon_ast::{Attr, Block, Caption, Inline, Row};
 
-/// A test of one inline or of one block.
-pub(crate) type Test<'t, T> = &'t dyn Fn(&T) -> bool;
+pub(crate) fn no_inline(_: &Inline) -> bool {
+    false
+}
+
+pub(crate) fn no_block(_: &Block) -> bool {
+    false
+}
+
+enum WalkMode<'a> {
+    Test(fn(&Inline) -> bool, fn(&Block) -> bool),
+    Attrs(&'a mut Vec<String>, &'a mut bool),
+}
+
+impl WalkMode<'_> {
+    fn check_inline(&mut self, inline: &Inline) -> bool {
+        match self {
+            Self::Test(f, _) => f(inline),
+            Self::Attrs(langs, has_dir) => {
+                if let Inline::Span(b) = inline {
+                    record_attr(&b.0, langs, has_dir);
+                }
+                false
+            }
+        }
+    }
+
+    fn check_block(&mut self, block: &Block) -> bool {
+        match self {
+            Self::Test(_, f) => f(block),
+            Self::Attrs(langs, has_dir) => {
+                if let Block::Div(b) = block {
+                    record_attr(&b.0, langs, has_dir);
+                }
+                false
+            }
+        }
+    }
+}
+
+fn record_attr(attr: &Attr, langs: &mut Vec<String>, has_dir: &mut bool) {
+    if let Some(lang) = attr.get("lang") {
+        langs.push(lang.to_owned());
+    }
+    *has_dir |= attr.get("dir").is_some();
+}
 
 /// Returns `true` when an element of the inlines passes a test, down to
 /// `depth` levels. The search looks into notes, citations and each block.
 pub(crate) fn inlines_any(
     inlines: &[Inline],
     depth: usize,
-    inline_test: Test<'_, Inline>,
-    block_test: Test<'_, Block>,
+    inline_test: fn(&Inline) -> bool,
+    block_test: fn(&Block) -> bool,
 ) -> bool {
-    search_inlines(inlines, depth, false, inline_test, block_test)
+    search_inlines(
+        inlines,
+        depth,
+        false,
+        &mut WalkMode::Test(inline_test, block_test),
+    )
 }
 
 /// Returns `true` when an element of the blocks passes a test, down to
@@ -22,145 +70,153 @@ pub(crate) fn inlines_any(
 pub(crate) fn blocks_any(
     blocks: &[Block],
     depth: usize,
-    inline_test: Test<'_, Inline>,
-    block_test: Test<'_, Block>,
+    inline_test: fn(&Inline) -> bool,
+    block_test: fn(&Block) -> bool,
 ) -> bool {
-    search_blocks(blocks, depth, false, inline_test, block_test)
+    search_blocks(
+        blocks,
+        depth,
+        false,
+        &mut WalkMode::Test(inline_test, block_test),
+    )
 }
 
-/// Gives each inline and each block to a visitor, in document order. Returns
-/// `false` when the blocks have more than `depth` levels.
-pub(crate) fn visit(
+/// Collects `lang` attributes and whether any `dir` attribute is present across
+/// all divs and spans in document order. Returns `false` when `blocks` exceeds `depth`.
+pub(crate) fn collect_attr_languages(
     blocks: &[Block],
     depth: usize,
-    inline: &dyn Fn(&Inline),
-    block: &dyn Fn(&Block),
+    langs: &mut Vec<String>,
+    has_dir: &mut bool,
 ) -> bool {
-    let inline = |item: &Inline| {
-        inline(item);
-        false
-    };
-    let block = |item: &Block| {
-        block(item);
-        false
-    };
-    !search_blocks(blocks, depth, true, &inline, &block)
+    !search_blocks(blocks, depth, true, &mut WalkMode::Attrs(langs, has_dir))
 }
 
 /// Returns `true` when the inlines have more than `depth` levels.
 pub(crate) fn inlines_deeper(inlines: &[Inline], depth: usize) -> bool {
-    search_inlines(inlines, depth, true, &|_| false, &|_| false)
+    search_inlines(
+        inlines,
+        depth,
+        true,
+        &mut WalkMode::Test(no_inline, no_block),
+    )
 }
 
 /// Returns `true` when the blocks have more than `depth` levels.
 pub(crate) fn blocks_deeper(blocks: &[Block], depth: usize) -> bool {
-    search_blocks(blocks, depth, true, &|_| false, &|_| false)
+    search_blocks(
+        blocks,
+        depth,
+        true,
+        &mut WalkMode::Test(no_inline, no_block),
+    )
 }
 
 /// Searches inlines. Gives `below` for an element below the last level.
-fn search_inlines(
-    inlines: &[Inline],
-    depth: usize,
-    below: bool,
-    inline_test: Test<'_, Inline>,
-    block_test: Test<'_, Block>,
-) -> bool {
+#[inline(never)]
+fn search_inlines(inlines: &[Inline], depth: usize, below: bool, mode: &mut WalkMode<'_>) -> bool {
     let Some(depth) = depth.checked_sub(1) else {
         return below && !inlines.is_empty();
     };
-    let any = |items: &[Inline]| search_inlines(items, depth, below, inline_test, block_test);
-    inlines.iter().any(|inline| {
-        inline_test(inline)
-            || match inline {
-                Inline::Emph(items)
-                | Inline::Underline(items)
-                | Inline::Strong(items)
-                | Inline::Strikeout(items)
-                | Inline::Superscript(items)
-                | Inline::Subscript(items)
-                | Inline::SmallCaps(items)
-                | Inline::Quoted(_, items) => any(items),
-                Inline::Link(b) | Inline::Image(b) => {
-                    let (_, items, _) = &**b;
-                    any(items)
-                }
-                Inline::Span(b) => {
-                    let (_, items) = &**b;
-                    any(items)
-                }
-                Inline::Cite(b) => {
-                    let (citations, items) = &**b;
-                    citations
-                        .iter()
-                        .any(|citation| any(&citation.prefix) || any(&citation.suffix))
-                        || any(items)
-                }
-                Inline::Note(blocks) => {
-                    search_blocks(blocks, depth, below, inline_test, block_test)
-                }
-                _ => false,
+    for inline in inlines {
+        if mode.check_inline(inline) {
+            return true;
+        }
+        let matched = match inline {
+            Inline::Emph(items)
+            | Inline::Underline(items)
+            | Inline::Strong(items)
+            | Inline::Strikeout(items)
+            | Inline::Superscript(items)
+            | Inline::Subscript(items)
+            | Inline::SmallCaps(items)
+            | Inline::Quoted(_, items) => search_inlines(items, depth, below, mode),
+            Inline::Link(b) | Inline::Image(b) => search_inlines(&b.1, depth, below, mode),
+            Inline::Span(b) => search_inlines(&b.1, depth, below, mode),
+            Inline::Cite(b) => {
+                let (citations, items) = &**b;
+                citations.iter().any(|c| {
+                    search_inlines(&c.prefix, depth, below, mode)
+                        || search_inlines(&c.suffix, depth, below, mode)
+                }) || search_inlines(items, depth, below, mode)
             }
-    })
+            Inline::Note(blocks) => search_blocks(blocks, depth, below, mode),
+            _ => false,
+        };
+        if matched {
+            return true;
+        }
+    }
+    false
 }
 
 /// Searches blocks. Gives `below` for an element below the last level.
-fn search_blocks(
-    blocks: &[Block],
-    depth: usize,
-    below: bool,
-    inline_test: Test<'_, Inline>,
-    block_test: Test<'_, Block>,
-) -> bool {
+#[inline(never)]
+fn search_blocks(blocks: &[Block], depth: usize, below: bool, mode: &mut WalkMode<'_>) -> bool {
     let Some(depth) = depth.checked_sub(1) else {
         return below && !blocks.is_empty();
     };
-    let inlines = |items: &[Inline]| search_inlines(items, depth, below, inline_test, block_test);
-    let any = |items: &[Block]| search_blocks(items, depth, below, inline_test, block_test);
-    let caption =
-        |caption: &Caption| caption.short.as_deref().is_some_and(inlines) || any(&caption.long);
-    let rows = |rows: &[Row]| {
+    fn check_caption(
+        caption: &Caption,
+        depth: usize,
+        below: bool,
+        mode: &mut WalkMode<'_>,
+    ) -> bool {
+        caption
+            .short
+            .as_deref()
+            .is_some_and(|s| search_inlines(s, depth, below, mode))
+            || search_blocks(&caption.long, depth, below, mode)
+    }
+    fn check_rows(rows: &[Row], depth: usize, below: bool, mode: &mut WalkMode<'_>) -> bool {
         rows.iter()
             .flat_map(|row| &row.cells)
-            .any(|cell| any(&cell.content))
-    };
-    blocks.iter().any(|block| {
-        block_test(block)
-            || match block {
-                Block::Plain(items) | Block::Para(items) => inlines(items),
-                Block::Header(b) => {
-                    let (_, _, items) = &**b;
-                    inlines(items)
-                }
-                Block::LineBlock(lines) => lines.iter().any(|line| inlines(line)),
-                Block::BlockQuote(items) => any(items),
-                Block::Div(b) => {
-                    let (_, items) = &**b;
-                    any(items)
-                }
-                Block::BulletList(items) => items.iter().any(|item| any(item)),
-                Block::OrderedList(b) => {
-                    let (_, items) = &**b;
-                    items.iter().any(|item| any(item))
-                }
-                Block::DefinitionList(items) => items.iter().any(|(term, definitions)| {
-                    inlines(term) || definitions.iter().any(|definition| any(definition))
-                }),
-                Block::Figure(b) => {
-                    let (_, figure_caption, items) = &**b;
-                    caption(figure_caption) || any(items)
-                }
-                Block::Table(table) => {
-                    caption(&table.caption)
-                        || rows(&table.head.rows)
-                        || table
-                            .bodies
-                            .iter()
-                            .any(|body| rows(&body.head) || rows(&body.body))
-                        || rows(&table.foot.rows)
-                }
-                Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => false,
+            .any(|cell| search_blocks(&cell.content, depth, below, mode))
+    }
+    for block in blocks {
+        if mode.check_block(block) {
+            return true;
+        }
+        let matched = match block {
+            Block::Plain(items) | Block::Para(items) => search_inlines(items, depth, below, mode),
+            Block::Header(b) => search_inlines(&b.2, depth, below, mode),
+            Block::LineBlock(lines) => lines
+                .iter()
+                .any(|line| search_inlines(line, depth, below, mode)),
+            Block::BlockQuote(items) => search_blocks(items, depth, below, mode),
+            Block::Div(b) => search_blocks(&b.1, depth, below, mode),
+            Block::BulletList(items) => items
+                .iter()
+                .any(|item| search_blocks(item, depth, below, mode)),
+            Block::OrderedList(b) => {
+                b.1.iter()
+                    .any(|item| search_blocks(item, depth, below, mode))
             }
-    })
+            Block::DefinitionList(items) => items.iter().any(|(term, definitions)| {
+                search_inlines(term, depth, below, mode)
+                    || definitions
+                        .iter()
+                        .any(|d| search_blocks(d, depth, below, mode))
+            }),
+            Block::Figure(b) => {
+                check_caption(&b.1, depth, below, mode) || search_blocks(&b.2, depth, below, mode)
+            }
+            Block::Table(table) => {
+                check_caption(&table.caption, depth, below, mode)
+                    || check_rows(&table.head.rows, depth, below, mode)
+                    || table.bodies.iter().any(|body| {
+                        check_rows(&body.head, depth, below, mode)
+                            || check_rows(&body.body, depth, below, mode)
+                    })
+                    || check_rows(&table.foot.rows, depth, below, mode)
+            }
+            Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => false,
+        };
+        if matched {
+            return true;
+        }
+    }
+    false
 }
 
 /// Decodes `%XX` escapes in a URI. Invalid escapes stay as they are.

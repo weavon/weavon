@@ -25,7 +25,9 @@ impl LatexWriter<'_> {
         // One table level uses the stack of several block levels.
         self.enter_levels(TABLE_LEVELS)?;
         let columns = columns(table);
-        let result = self.with_note_marks(|writer| writer.write_table_body(table, &columns));
+        let was_in_minipage = std::mem::replace(&mut self.in_minipage, true);
+        let result = self.write_table_body(table, &columns);
+        self.in_minipage = was_in_minipage;
         self.leave_levels(TABLE_LEVELS);
         result?;
         self.flush_pending_notes();
@@ -50,7 +52,10 @@ impl LatexWriter<'_> {
         let mut caption = None;
         if has_caption {
             let id = &table.attr.id;
-            caption = Some(self.record(|w| w.write_caption(&table.caption, &long, id))?);
+            caption = Some(record!(
+                self,
+                self.write_caption(&table.caption, &long, id)
+            )?);
         } else {
             self.in_caption = was_in_caption && empty;
         }
@@ -136,7 +141,10 @@ impl LatexWriter<'_> {
             let foot_rows = if table.foot.rows.is_empty() {
                 None
             } else {
-                Some(self.record(|w| w.write_rows(&table.foot.rows, columns, false))?)
+                Some(record!(
+                    self,
+                    self.write_rows(&table.foot.rows, columns, false)
+                )?)
             };
             self.out.cr();
             self.write_table_body_rows(table, columns)?;
@@ -192,10 +200,18 @@ impl LatexWriter<'_> {
     /// A copy of rows with an empty span for each note and with split emphasis.
     /// Returns `None` for rows with no notes or with cells that are too deep.
     fn rows_without_notes(&self, rows: &[Row]) -> Option<Vec<Row>> {
-        let note = |inline: &Inline| matches!(inline, Inline::Note(_));
+        fn is_note(inline: &Inline) -> bool {
+            matches!(inline, Inline::Note(_))
+        }
         let mut cells = rows.iter().flat_map(|row| &row.cells);
-        if !cells.any(|cell| blocks_any(&cell.content, self.max_depth, &note, &|_| false))
-            || cells_deeper(rows, self.max_depth)
+        if !cells.any(|cell| {
+            blocks_any(
+                &cell.content,
+                self.max_depth,
+                is_note,
+                crate::shared::no_block,
+            )
+        }) || cells_deeper(rows, self.max_depth)
         {
             return None;
         }
@@ -205,7 +221,7 @@ impl LatexWriter<'_> {
                 cell.content.walk_mut(&mut SplitEmphasis);
             }
             walk_inlines_mut(&mut cell.content, |inline| {
-                if note(inline) {
+                if is_note(inline) {
                     *inline = Inline::span(Attr::default(), Vec::new());
                 }
             });
@@ -304,29 +320,32 @@ impl LatexWriter<'_> {
             .iter()
             .all(|row| row.cells.iter().all(|c| c.row_span <= 1 && c.col_span <= 1));
         if simple_grid {
+            let mut slots = Vec::with_capacity(columns.len());
             for (row_index, row) in rows.iter().enumerate() {
-                let mut slots = (0..columns.len()).map(|column| {
-                    Some(Slot {
+                slots.clear();
+                for column in 0..columns.len() {
+                    slots.push(Some(Slot {
                         cell: row.cells.get(column).unwrap_or(&EMPTY_CELL),
                         column,
                         span: 1,
                         row_span: 1,
-                    })
-                });
-                self.write_row(row_index, &mut slots, columns, header)?;
+                    }));
+                }
+                self.write_row(row_index, &slots, columns, header)?;
             }
             return Ok(());
         }
         for (row_index, slots) in layout(rows, columns.len()).into_iter().enumerate() {
-            self.write_row(row_index, &mut slots.into_iter(), columns, header)?;
+            self.write_row(row_index, &slots, columns, header)?;
         }
         Ok(())
     }
 
-    fn write_row<'c>(
+    #[inline(never)]
+    fn write_row(
         &mut self,
         row_index: usize,
-        slots: &mut dyn Iterator<Item = Option<Slot<'c>>>,
+        slots: &[Option<Slot<'_>>],
         columns: &[Column],
         header: bool,
     ) -> Result<()> {
@@ -334,7 +353,7 @@ impl LatexWriter<'_> {
             self.out.cr();
         }
         let mut wrote_part = false;
-        for (index, slot) in slots.enumerate() {
+        for (index, slot) in slots.iter().enumerate() {
             if index > 0 {
                 if wrote_part {
                     self.out.space();
@@ -342,7 +361,7 @@ impl LatexWriter<'_> {
                 self.out.text("&");
                 wrote_part = true;
             }
-            let Some(slot) = slot else { continue };
+            let Some(slot) = *slot else { continue };
             if !wrote_part {
                 let mark = self.out.mark();
                 self.write_cell(&slot, columns, header)?;
@@ -416,18 +435,21 @@ impl LatexWriter<'_> {
             } else {
                 ""
             };
-            let body = match width {
-                Some(width) => format!(
-                    ">{{{}\\arraybackslash}}p{{(\\linewidth - {}\\tabcolsep) * \\real{{{width:.4}}} + {}\\tabcolsep}}",
-                    align_command(align),
+            let mut buf = String::new();
+            weavon_data::push_wrap_u64(&mut buf, "\\multicolumn{", span as u64, "}{");
+            buf.push_str(left);
+            match width {
+                Some(width) => push_p_col(
+                    &mut buf,
+                    align,
                     2 * columns.len().saturating_sub(1),
-                    2 * (span - 1)
+                    width,
+                    Some(2 * (span - 1)),
                 ),
-                None => align_letter(align).to_string(),
-            };
-            self.out.text(&format!(
-                "\\multicolumn{{{span}}}{{{left}{body}{right}}}{{%"
-            ));
+                None => buf.push(align_letter(align)),
+            }
+            weavon_data::push2(&mut buf, right, "}{%");
+            self.out.text(&buf);
             self.out.cr();
         }
         if row_span > 1 {
@@ -442,8 +464,14 @@ impl LatexWriter<'_> {
                 Alignment::AlignRight => "\\raggedright\\arraybackslash ",
                 _ => "",
             };
-            self.out
-                .text(&format!("\\multirow{{{row_span}}}{{{width}}}{{{alignment}"));
+            self.out.text_parts(&[
+                "\\multirow{",
+                &weavon_data::i64_str(row_span),
+                "}{",
+                width,
+                "}{",
+                alignment,
+            ]);
         }
         if header_minipage {
             self.out
@@ -547,12 +575,22 @@ const MAX_SCAN_DEPTH: usize = 64;
 
 /// Returns `true` when inlines hold a line break, also in notes.
 fn inlines_have_line_break(inlines: &[Inline]) -> bool {
-    inlines_any(inlines, MAX_SCAN_DEPTH, &is_line_break, &|_| false)
+    inlines_any(
+        inlines,
+        MAX_SCAN_DEPTH,
+        is_line_break,
+        crate::shared::no_block,
+    )
 }
 
 /// Returns `true` when blocks hold a line break, also in notes.
 fn blocks_have_line_break(blocks: &[Block]) -> bool {
-    blocks_any(blocks, MAX_SCAN_DEPTH, &is_line_break, &|_| false)
+    blocks_any(
+        blocks,
+        MAX_SCAN_DEPTH,
+        is_line_break,
+        crate::shared::no_block,
+    )
 }
 
 fn is_line_break(inline: &Inline) -> bool {
@@ -663,26 +701,52 @@ fn layout(rows: &[Row], count: usize) -> Vec<Vec<Option<Slot<'_>>>> {
     out
 }
 
+#[inline(never)]
+fn push_p_col(
+    out: &mut String,
+    align: Alignment,
+    separators: usize,
+    width: f64,
+    extra_sep: Option<usize>,
+) {
+    use std::fmt::Write as _;
+    weavon_data::push3(
+        out,
+        ">{",
+        align_command(align),
+        "\\arraybackslash}p{(\\linewidth - ",
+    );
+    weavon_data::push_usize(out, separators);
+    out.push_str("\\tabcolsep) * \\real{");
+    let _ = write!(out, "{width:.4}");
+    out.push('}');
+    if let Some(extra) = extra_sep {
+        weavon_data::push_wrap_u64(out, " + ", extra as u64, "\\tabcolsep");
+    }
+    out.push('}');
+}
+
 fn column_spec(columns: &[Column]) -> String {
     if columns.is_empty() {
         return "{@{}l@{}}".to_owned();
     }
     if columns.iter().all(|c| c.width.is_none()) {
-        let letters: String = columns.iter().map(|c| align_letter(c.align)).collect();
-        return format!("{{@{{}}{letters}@{{}}}}");
+        let mut out = String::with_capacity(columns.len() + 8);
+        out.push_str("{@{}");
+        for c in columns {
+            out.push(align_letter(c.align));
+        }
+        out.push_str("@{}}");
+        return out;
     }
     let separators = 2 * columns.len().saturating_sub(1);
-    let lines: Vec<String> = columns
-        .iter()
-        .map(|c| {
-            format!(
-                "  >{{{}\\arraybackslash}}p{{(\\linewidth - {separators}\\tabcolsep) * \\real{{{:.4}}}}}",
-                align_command(c.align),
-                c.width.unwrap_or(0.0)
-            )
-        })
-        .collect();
-    format!("{{@{{}}\n{}@{{}}}}", lines.join("\n"))
+    let mut out = String::from("{@{}");
+    for c in columns {
+        out.push_str("\n  ");
+        push_p_col(&mut out, c.align, separators, c.width.unwrap_or(0.0), None);
+    }
+    out.push_str("@{}}");
+    out
 }
 
 fn align_letter(align: Alignment) -> char {

@@ -12,6 +12,23 @@
 
 use weavon_core::shared::IntoText as _;
 
+macro_rules! record {
+    ($w:expr, $body:expr) => {{
+        $w.out.begin();
+        let res = $body;
+        $w.finish_record(res)
+    }};
+}
+
+macro_rules! vsep_item {
+    ($w:expr, $wrote:expr, $body:expr) => {{
+        let guard = $w.begin_vsep(*$wrote);
+        let res = $body;
+        $w.end_vsep($wrote, guard, res.is_ok());
+        res
+    }};
+}
+
 mod beamer;
 mod blocks;
 mod highlight;
@@ -186,7 +203,7 @@ fn write_document(
             if beamer {
                 writer.write_slides(blocks)
             } else {
-                writer.write_blocks_after(&mut wrote, &mut blocks.iter().copied())
+                writer.write_blocks_after(&mut wrote, BlockSlice::Refs(blocks))
             }
         };
         let start = if live {
@@ -371,6 +388,34 @@ pub(crate) fn too_deep() -> weavon_core::error::BoxError {
         "the document is nested too deeply for the LaTeX writer",
     ))
     .into()
+}
+
+/// A uniform view over `&[Block]` or `&[&Block]` without `dyn Iterator` or generic duplication.
+#[derive(Clone, Copy)]
+pub(crate) enum BlockSlice<'b> {
+    Direct(&'b [Block]),
+    Refs(&'b [&'b Block]),
+}
+
+impl<'b> BlockSlice<'b> {
+    pub(crate) fn get(self, index: usize) -> Option<&'b Block> {
+        match self {
+            Self::Direct(s) => s.get(index),
+            Self::Refs(s) => s.get(index).copied(),
+        }
+    }
+
+    pub(crate) fn slice(self, range: std::ops::Range<usize>) -> Self {
+        match self {
+            Self::Direct(s) => Self::Direct(s.get(range).unwrap_or_default()),
+            Self::Refs(s) => Self::Refs(s.get(range).unwrap_or_default()),
+        }
+    }
+}
+
+pub(crate) enum VsepGuard {
+    First(weavon_layout::sink::Mark),
+    Sep(weavon_latex_core::sink::DeferredSep),
 }
 
 /// The state of one run of the writer.
@@ -561,10 +606,8 @@ impl<'a> LatexWriter<'a> {
         Ok(true)
     }
 
-    /// Records the output of `render` into a [`Tape`].
-    pub(crate) fn record(&mut self, render: impl FnOnce(&mut Self) -> Result<()>) -> Result<Tape> {
-        self.out.begin();
-        let result = render(self);
+    #[inline(never)]
+    pub(crate) fn finish_record(&mut self, result: Result<()>) -> Result<Tape> {
         let tape = self.out.end();
         match result {
             Ok(()) => Ok(tape),
@@ -575,7 +618,31 @@ impl<'a> LatexWriter<'a> {
         }
     }
 
+    #[inline(never)]
+    pub(crate) fn begin_vsep(&mut self, wrote: bool) -> VsepGuard {
+        if wrote {
+            VsepGuard::Sep(self.out.defer_blankline())
+        } else {
+            VsepGuard::First(self.out.mark())
+        }
+    }
+
+    #[inline(never)]
+    pub(crate) fn end_vsep(&mut self, wrote: &mut bool, guard: VsepGuard, ok: bool) {
+        match guard {
+            VsepGuard::First(mark) => {
+                if ok && self.out.wrote_since(mark) {
+                    *wrote = true;
+                }
+            }
+            VsepGuard::Sep(sep) => {
+                self.out.end_deferred_sep(sep);
+            }
+        }
+    }
+
     /// Replays `tape` into `self.out` and returns it to the sink pool.
+    #[inline(never)]
     pub(crate) fn emit(&mut self, tape: Tape) {
         self.out.append(&tape);
         self.out.recycle(tape);
@@ -588,13 +655,15 @@ impl<'a> LatexWriter<'a> {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn write_pending_notes(&mut self) {
         let notes = std::mem::take(&mut self.pending_notes);
         for (index, (id, note)) in notes.into_iter().enumerate() {
             if index > 0 {
                 self.out.cr();
             }
-            self.out.text(&format!("\\pandocfootnotetext{{{id}}}{{"));
+            self.out
+                .text_parts(&["\\pandocfootnotetext{", &weavon_data::usize_str(id), "}{"]);
             self.emit(note);
             self.out.text("}");
         }
@@ -656,16 +725,6 @@ impl<'a> LatexWriter<'a> {
             TopLevelDivision::TopLevelDefault if self.chapter_class => 0,
             TopLevelDivision::TopLevelSection | TopLevelDivision::TopLevelDefault => 1,
         }
-    }
-
-    pub(crate) fn with_note_marks<T>(
-        &mut self,
-        render: impl FnOnce(&mut Self) -> Result<T>,
-    ) -> Result<T> {
-        let was_in_minipage = std::mem::replace(&mut self.in_minipage, true);
-        let result = render(self);
-        self.in_minipage = was_in_minipage;
-        result
     }
 }
 

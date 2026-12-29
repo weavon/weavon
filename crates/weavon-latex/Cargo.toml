@@ -13,6 +13,7 @@ authors.workspace = true
 weavon-ast = { workspace = true }
 weavon-citeproc = { workspace = true }
 weavon-core = { workspace = true }
+weavon-data = { workspace = true }
 weavon-highlight = { workspace = true }
 weavon-latex-core = { workspace = true }
 weavon-layout = { workspace = true }

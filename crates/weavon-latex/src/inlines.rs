@@ -164,23 +164,23 @@ impl LatexWriter<'_> {
 
     /// Renders a sequence of inlines, for example the lines of a line block
     /// with line breaks between them.
-    pub(crate) fn write_inline_seq(
-        &mut self,
-        inlines: &mut dyn Iterator<Item = &Inline>,
-    ) -> Result<()> {
-        let mut rest = inlines.peekable();
+    #[inline(never)]
+    pub(crate) fn write_inline_seq(&mut self, inlines: &[Cow<'_, Inline>]) -> Result<()> {
+        let mut i = 0;
         // `\\` at the start of a paragraph is an error in LaTeX.
-        while rest
-            .next_if(|inline| matches!(inline, Inline::LineBreak))
-            .is_some()
-        {
+        while let Some(inline) = inlines.get(i) {
+            if !matches!(inline.as_ref(), Inline::LineBreak) {
+                break;
+            }
             self.out.text("\\hfill\\break\n");
             // A line break after it needs no strut.
             self.empty_line = false;
+            i += 1;
         }
         let mut after_break = false;
         let mut previous: Option<&Inline> = None;
-        for inline in rest {
+        for inline in inlines.get(i..).unwrap_or_default() {
+            let inline = inline.as_ref();
             if (matches!(previous, Some(Inline::Quoted(..)))
                 || matches!(inline, Inline::Quoted(..)))
                 && quote_meets_quote(previous, inline)
@@ -440,7 +440,7 @@ impl LatexWriter<'_> {
         }
         // The text comes before the anchor, so a heading in a note of the
         // text ends the heading state first.
-        let link = self.record(|w| w.write_link_target(inlines, target))?;
+        let link = record!(self, self.write_link_target(inlines, target))?;
         self.write_anchor(&attr.id);
         self.emit(link);
         Ok(())
@@ -522,11 +522,11 @@ impl LatexWriter<'_> {
         self.verbatim_note = true;
         if self.in_minipage || nested {
             let queued_before = self.pending_notes.len();
-            let tape = self.record(|w| {
-                w.out.open_nest(2);
-                let res = w.write_blocks(blocks);
-                w.out.close();
-                w.end_note_code(blocks);
+            let tape = record!(self, {
+                self.out.open_nest(2);
+                let res = self.write_blocks(blocks);
+                self.out.close();
+                self.end_note_code(blocks);
                 res
             });
             self.in_note = nested;
@@ -536,7 +536,8 @@ impl LatexWriter<'_> {
             self.usage.deferred_notes = true;
             let place = queued_before.min(self.pending_notes.len());
             self.pending_notes.insert(place, (id, tape));
-            self.out.text(&format!("\\pandocfootnotemark{{{id}}}"));
+            self.out
+                .text_parts(&["\\pandocfootnotemark{", &weavon_data::usize_str(id), "}"]);
             return Ok(());
         }
         let open = if self.beamer && self.incremental {
@@ -567,9 +568,9 @@ impl LatexWriter<'_> {
     }
 
     fn write_span(&mut self, attr: &Attr, inlines: &[Inline]) -> Result<()> {
-        for (class, command) in CSL_SPANS {
+        for (class, command) in CSL_SPANS.split(' ').filter_map(|p| p.split_once('=')) {
             if attr.has_class(class) {
-                if *class == "csl-right-inline" {
+                if class == "csl-right-inline" {
                     // No space may come between the margin and the text.
                     self.out.text("%");
                 }
@@ -600,7 +601,7 @@ impl LatexWriter<'_> {
             commands.push("hl".into());
         }
         if let Some(name) = attr.get("lang").and_then(crate::lang::babel_name) {
-            commands.push(format!("foreignlanguage{{{name}}}").into());
+            commands.push(weavon_data::concat3("foreignlanguage{", name, "}").into());
         }
         self.write_anchor(&attr.id);
         if commands.is_empty() {
@@ -637,12 +638,7 @@ fn quoted_at_edge(mut inlines: &[Inline], edge: fn(&[Inline]) -> Option<&Inline>
 }
 
 /// The span classes of citation processor output and their commands.
-const CSL_SPANS: &[(&str, &str)] = &[
-    ("csl-block", "CSLBlock"),
-    ("csl-left-margin", "CSLLeftMargin"),
-    ("csl-right-inline", "CSLRightInline"),
-    ("csl-indent", "CSLIndent"),
-];
+const CSL_SPANS: &str = "csl-block=CSLBlock csl-left-margin=CSLLeftMargin csl-right-inline=CSLRightInline csl-indent=CSLIndent";
 
 /// Two quotes that meet need a thin space between them.
 fn quote_meets_quote(previous: Option<&Inline>, current: &Inline) -> bool {
@@ -670,15 +666,18 @@ fn is_complex_note(blocks: &[Block]) -> bool {
 impl LatexWriter<'_> {
     /// Notes, images and spans with an identifier cannot be in a PDF bookmark.
     fn holds_invalid_in_bookmark(&self, inline: &Inline) -> bool {
-        inlines_any(
-            std::slice::from_ref(inline),
-            self.max_depth,
-            &|inline| match inline {
+        fn invalid(inline: &Inline) -> bool {
+            match inline {
                 Inline::Note(_) | Inline::Image(..) => true,
                 Inline::Span(b) => !b.0.id.is_empty(),
                 _ => false,
-            },
-            &|_| false,
+            }
+        }
+        inlines_any(
+            std::slice::from_ref(inline),
+            self.max_depth,
+            invalid,
+            crate::shared::no_block,
         )
     }
 
@@ -756,31 +755,41 @@ fn ends_in_comment(math: &str) -> bool {
 }
 
 fn listings_inline(attr: &Attr, code: &str) -> String {
-    let delimiter = "!\"'()*,-./:;?@_|~"
-        .chars()
-        .find(|c| !code.contains(*c))
-        .unwrap_or('!');
+    let delimiter = b"!\"'()*,-./:;?@_|~"
+        .iter()
+        .copied()
+        .find(|b| !code.as_bytes().contains(b))
+        .unwrap_or(b'!') as char;
     let mut escaped = String::with_capacity(code.len());
     for c in code.chars() {
-        if "\\{}%~_&#^".contains(c) {
+        if matches!(c, '\\' | '{' | '}' | '%' | '~' | '_' | '&' | '#' | '^') {
             escaped.push('\\');
         }
         escaped.push(c);
     }
     let options: Vec<_> = crate::blocks::listings_language(attr)
-        .map(|language| weavon_ast::join_text!("language=", language))
+        .map(|language| weavon_data::concat2("language=", language))
         .into_iter()
         .chain(
             crate::blocks::listings_attributes(attr)
-                .map(|(key, value)| weavon_ast::join_text!(key, "=", value)),
+                .map(|(key, value)| weavon_data::concat3(key, "=", value)),
         )
         .collect();
     let options = if options.is_empty() {
         String::new()
     } else {
-        weavon_ast::join_text!("[", options.join(", "), "]")
+        weavon_data::concat3("[", &options.join(", "), "]")
     };
-    format!("\\passthrough{{\\lstinline{options}{delimiter}{escaped}{delimiter}}}")
+    let mut delim_buf = [0u8; 4];
+    let delim = delimiter.encode_utf8(&mut delim_buf);
+    weavon_data::concat_slices(&[
+        "\\passthrough{\\lstinline",
+        &options,
+        delim,
+        &escaped,
+        delim,
+        "}",
+    ])
 }
 
 pub(crate) use weavon_latex_core::is_plain_text;

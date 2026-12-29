@@ -122,15 +122,17 @@ struct WithoutBraces;
 
 impl VisitorMut for WithoutBraces {
     fn inlines(&mut self, inlines: &mut Vec<Inline>) {
-        let has_brace =
-            |inline: &Inline| matches!(inline, Inline::Str(text) if text.contains(['{', '}']));
+        let has_brace = |inline: &Inline| matches!(inline, Inline::Str(text) if text.as_bytes().iter().any(|&b| b == b'{' || b == b'}'));
         if !inlines.iter().any(has_brace) {
             return;
         }
         let mut rest = std::mem::take(inlines).into_iter().peekable();
         while let Some(mut inline) = rest.next() {
             if let Inline::Str(text) = &mut inline {
-                *text = text_owned(text.replace(['{', '}'], ""));
+                if text.as_bytes().iter().any(|&b| b == b'{' || b == b'}') {
+                    let stripped: String = text.chars().filter(|&c| c != '{' && c != '}').collect();
+                    *text = text_owned(stripped);
+                }
                 let is_break = |next: Option<&Inline>| next == Some(&Inline::LineBreak);
                 if text.is_empty() && !is_break(inlines.last()) && !is_break(rest.peek()) {
                     continue;
