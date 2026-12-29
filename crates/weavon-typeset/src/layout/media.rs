@@ -2,6 +2,7 @@ use super::story::{Column, float_x};
 use super::*;
 use crate::display::Saved;
 use crate::graphics::uncropped;
+use crate::source::BodyPicture;
 use weavon_font::{grapheme_clusters, is_cluster_visible};
 use weavon_scene::{HPos, RelativeRect};
 
@@ -422,5 +423,39 @@ impl<'d> Layout<'d, '_> {
             emit_caption(self)?;
         }
         Ok(true)
+    }
+
+    /// Returns the sides that an image asks for. Its attributes give the sides
+    /// on the paper.
+    pub(super) fn image_size(&self, attr: &Attr, natural: (f64, f64)) -> (f64, f64) {
+        let (_, content_w) = self.content_box();
+        let content = (content_w, self.top() - self.bottom());
+        if !self.s.vertical {
+            return requested_size(attr, natural, content);
+        }
+        let swap = |(inline, block)| (block, inline);
+        swap(requested_size(attr, swap(natural), swap(content)))
+    }
+
+    pub(super) fn image_view(&self, index: usize, attr: &Attr) -> ImageView {
+        let BodyPicture { crop, place } = self.s.source.picture(attr);
+        if !self.s.vertical {
+            return ImageView { index, crop, place };
+        }
+        let turned = RelativeRect::new(crop.top(), crop.right(), crop.bottom(), crop.left());
+        ImageView {
+            crop: turned.unwrap_or_default(),
+            ..ImageView::full(index)
+        }
+    }
+
+    pub(super) fn image_align(&self, attr: &Attr) -> Option<VerticalAlign> {
+        let mut align = None;
+        for (key, value) in &attr.attributes {
+            if key.eq_ignore_ascii_case("style") {
+                align = BoxRule::of_style(value).vertical_align.or(align);
+            }
+        }
+        align.or_else(|| self.resolve_element_box_rule("img", attr).vertical_align)
     }
 }

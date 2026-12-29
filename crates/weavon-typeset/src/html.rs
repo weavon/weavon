@@ -76,6 +76,9 @@ pub struct HtmlTables {
     origins: Origins,
     roles: HashMap<usize, CellRole>,
     decorative: HashSet<usize>,
+    /// The attributes of a paragraph that came from a `wrapper="1"` `Div`
+    /// around one `Para`, by the address of the `Para`.
+    para_attrs: HashMap<usize, Attr>,
 }
 
 impl HtmlTables {
@@ -93,6 +96,12 @@ impl HtmlTables {
     /// decoration. `attr` is the attribute set of the image node.
     pub(crate) fn is_decorative(&self, attr: &Attr) -> bool {
         self.decorative.contains(&std::ptr::from_ref(attr).addr())
+    }
+
+    /// Returns the attributes that a wrapper `Div` carried into the paragraph
+    /// `block`, when `block` came from one.
+    pub(crate) fn para_attr(&self, block: &Block) -> Option<&Attr> {
+        self.para_attrs.get(&std::ptr::from_ref(block).addr())
     }
 }
 
@@ -116,6 +125,8 @@ impl<'d> Prepared<'d> {
     }
 }
 
+type ConvertedTables = (Origins, Vec<(NodePath, Vec<CellRole>)>, Vec<NodePath>);
+
 /// Changes the common raw HTML of `doc` to native nodes.
 ///
 /// The step reads no file and opens no URL. It stops with an error when
@@ -123,44 +134,158 @@ impl<'d> Prepared<'d> {
 /// `max_nesting_depth`, makes more than `max_table_cells` cells, or when the
 /// deadline passes.
 pub fn prepare<'d>(doc: &'d Pandoc, context: &Context) -> PdfResult<Prepared<'d>> {
-    if !has_raw_html(doc) {
+    let raw_html = has_raw_html(doc);
+    let wrappers = has_para_wrapper(&doc.blocks);
+    if !raw_html && !wrappers {
         return Ok(Prepared::unchanged(doc));
     }
     let mut owned = doc.clone();
-    let mut converter = Converter::new(context);
-    converter.block_list(&mut owned.blocks, &Place::root(), 0, 0)?;
-    let Converter {
-        changed,
-        origins,
-        roles,
-        decorative,
-        effects,
-        ..
-    } = converter;
-    if !changed {
-        return Ok(Prepared {
-            effects,
-            ..Prepared::unchanged(doc)
-        });
+    let mut effects = Vec::new();
+    let mut converted: Option<ConvertedTables> = None;
+    if raw_html {
+        let mut converter = Converter::new(context);
+        converter.block_list(&mut owned.blocks, &Place::root(), 0, 0)?;
+        let Converter {
+            changed,
+            origins,
+            roles,
+            decorative,
+            effects: converter_effects,
+            ..
+        } = converter;
+        effects = converter_effects;
+        if changed {
+            converted = Some((origins, roles, decorative));
+        } else if !wrappers {
+            return Ok(Prepared {
+                effects,
+                ..Prepared::unchanged(doc)
+            });
+        }
     }
-    let tables = HtmlTables {
-        origins: origins.finish(),
-        roles: table::cell_addresses(&owned.blocks, roles),
-        decorative: decorative
-            .iter()
-            .filter_map(|path| match resolve(&owned.blocks, path) {
-                Some(NodeRef::Inline(Inline::Image(image))) => {
-                    Some(std::ptr::from_ref(&image.0).addr())
-                }
-                _ => None,
-            })
-            .collect(),
+    let mut para_attrs = HashMap::new();
+    normalize_para_wrappers(&mut owned.blocks, &mut para_attrs);
+    let tables = match converted {
+        Some((origins, roles, decorative)) => HtmlTables {
+            origins: origins.finish(),
+            roles: table::cell_addresses(&owned.blocks, roles),
+            decorative: decorative
+                .iter()
+                .filter_map(|path| match resolve(&owned.blocks, path) {
+                    Some(NodeRef::Inline(Inline::Image(image))) => {
+                        Some(std::ptr::from_ref(&image.0).addr())
+                    }
+                    _ => None,
+                })
+                .collect(),
+            para_attrs,
+        },
+        None => HtmlTables {
+            para_attrs,
+            ..HtmlTables::default()
+        },
     };
     Ok(Prepared {
         doc: Cow::Owned(owned),
         tables,
         effects,
     })
+}
+
+fn is_para_wrapper(attr: &Attr, blocks: &[Block]) -> bool {
+    attr.get("wrapper") == Some("1") && matches!(blocks, [Block::Para(_)])
+}
+
+fn has_para_wrapper(blocks: &[Block]) -> bool {
+    blocks.iter().any(|block| match block {
+        Block::Div(b) => is_para_wrapper(&b.0, &b.1) || has_para_wrapper(&b.1),
+        Block::BlockQuote(children) => has_para_wrapper(children),
+        Block::BulletList(items) => items.iter().any(|item| has_para_wrapper(item)),
+        Block::OrderedList(b) => b.1.iter().any(|item| has_para_wrapper(item)),
+        Block::DefinitionList(items) => items
+            .iter()
+            .any(|(_, defs)| defs.iter().any(|def| has_para_wrapper(def))),
+        Block::Figure(b) => has_para_wrapper(&b.1.long) || has_para_wrapper(&b.2),
+        Block::Table(t) => {
+            has_para_wrapper(&t.caption.long)
+                || t.head.rows.iter().any(row_has_wrapper)
+                || t.bodies.iter().any(|body| {
+                    body.head.iter().any(row_has_wrapper) || body.body.iter().any(row_has_wrapper)
+                })
+                || t.foot.rows.iter().any(row_has_wrapper)
+        }
+        _ => false,
+    })
+}
+
+fn row_has_wrapper(row: &weavon_ast::Row) -> bool {
+    row.cells.iter().any(|cell| has_para_wrapper(&cell.content))
+}
+
+fn normalize_para_wrappers(blocks: &mut [Block], out: &mut HashMap<usize, Attr>) {
+    for block in blocks.iter_mut() {
+        let wrapper = match block {
+            Block::Div(b) => is_para_wrapper(&b.0, &b.1),
+            _ => false,
+        };
+        if wrapper {
+            let old = std::mem::replace(block, Block::HorizontalRule);
+            let Block::Div(mut b) = old else {
+                continue;
+            };
+            let Some(Block::Para(inlines)) = b.1.pop() else {
+                continue;
+            };
+            b.0.attributes.retain(|(key, _)| key != "wrapper");
+            *block = Block::Para(inlines);
+            out.insert(std::ptr::from_ref(block).addr(), b.0);
+            continue;
+        }
+        match block {
+            Block::Div(b) => normalize_para_wrappers(&mut b.1, out),
+            Block::BlockQuote(children) => normalize_para_wrappers(children, out),
+            Block::BulletList(items) => {
+                for item in items {
+                    normalize_para_wrappers(item, out);
+                }
+            }
+            Block::OrderedList(b) => {
+                for item in &mut b.1 {
+                    normalize_para_wrappers(item, out);
+                }
+            }
+            Block::DefinitionList(items) => {
+                for (_, defs) in items {
+                    for def in defs {
+                        normalize_para_wrappers(def, out);
+                    }
+                }
+            }
+            Block::Figure(b) => {
+                normalize_para_wrappers(&mut b.1.long, out);
+                normalize_para_wrappers(&mut b.2, out);
+            }
+            Block::Table(t) => {
+                normalize_para_wrappers(&mut t.caption.long, out);
+                for row in t
+                    .head
+                    .rows
+                    .iter_mut()
+                    .chain(
+                        t.bodies
+                            .iter_mut()
+                            .flat_map(|body| body.head.iter_mut().chain(body.body.iter_mut())),
+                    )
+                    .chain(t.foot.rows.iter_mut())
+                {
+                    for cell in &mut row.cells {
+                        normalize_para_wrappers(&mut cell.content, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Calls `visit` with the path, the coverage and the URLs of each raw HTML

@@ -1647,6 +1647,31 @@ mod gdocs_integration_tests {
     }
 
     #[test]
+    fn paragraph_attributes_get_a_wrapper_in_native_mode_and_stay_a_para_in_compat_mode() {
+        let html = r#"<p class="note" data-role="lead">Hello</p><p>Plain</p>"#;
+        let opts = ReaderOptions::default();
+
+        let mut native_ctx = Context::pure().with_compat(CompatMode::Native);
+        let native_doc = read_html(html, "", &opts, &mut native_ctx).unwrap();
+        let [Block::Div(wrapper), Block::Para(_)] = native_doc.blocks.as_slice() else {
+            panic!("{:?}", native_doc.blocks);
+        };
+        assert_eq!(wrapper.0.get("wrapper"), Some("1"));
+        assert_eq!(wrapper.0.get("data-role"), Some("lead"));
+        assert!(wrapper.0.classes.iter().any(|class| class == "note"));
+        assert!(matches!(wrapper.1.as_slice(), [Block::Para(_)]));
+
+        let mut compat_ctx = Context::pure().with_compat(CompatMode::Pandoc);
+        let compat_doc = read_html(html, "", &opts, &mut compat_ctx).unwrap();
+        assert!(matches!(
+            compat_doc.blocks.as_slice(),
+            [Block::Para(_), Block::Para(_)]
+        ));
+        let compat_json = json::value_to_json(&compat_doc.blocks);
+        assert!(!compat_json.contains("wrapper"), "{compat_json}");
+    }
+
+    #[test]
     fn note_ref_with_null_byte_warns_and_preserves_later_valid_note() {
         let html = concat!(
             r##"<p><a href="#n&#0;x" role="doc-noteref">1</a> "##,

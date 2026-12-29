@@ -94,7 +94,8 @@ impl<'d> Layout<'d, '_> {
         match block {
             Block::Para(inlines) | Block::Plain(inlines) => {
                 let source = self.s.source.block(block).copied();
-                let (size, lh, align) = self.paragraph_metrics(source.as_ref());
+                let rule = self.paragraph_box_rule(block);
+                let (size, lh, align) = self.paragraph_metrics_with(Some(&rule), source.as_ref());
                 let gap = match source {
                     Some(format) => format.after,
                     None if matches!(block, Block::Plain(_)) => size * 0.25,
@@ -107,35 +108,34 @@ impl<'d> Layout<'d, '_> {
                 }
                 let w = source.map_or(w, |f| f.frame(0.0, w).3);
                 let gap = self
-                    .s
-                    .sheet
-                    .para
-                    .margin_bottom
-                    .map_or(gap, |margin| margin.resolve(size));
-                let style = self.para_style(size, source);
-                let h: f64 =
+                    .paragraph_margin_bottom(Some(&rule), size)
+                    .unwrap_or(gap);
+                let mut style = self.para_style(size, source);
+                self.apply_box_text(&rule, &mut style);
+                let inline_block = self.css_tree.node_for_block(block);
+                let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
+                let measured =
                     self.measure_lines(inlines, &style, w, size, align, |layout, lines| {
                         let height = |line: &Line| {
                             let (a, b) = line.line_vertical_extra(size, lh, &layout.ts);
                             lh + a.max(0.0) + b.max(0.0)
                         };
                         lines.iter().map(height).sum()
-                    })?;
+                    });
+                self.inline_block = prev_inline_block;
+                let h: f64 = measured?;
                 let top = source.map_or(0.0, |f| f.before);
                 let top = self
-                    .s
-                    .sheet
-                    .para
-                    .margin_top
-                    .map_or(top, |margin| top + margin.resolve(size));
+                    .paragraph_margin_top(Some(&rule), size)
+                    .map_or(top, |margin| top + margin);
                 Ok((top + h, gap))
             }
             Block::LineBlock(lines) => Ok((lines.len() as f64 * lh, para_gap)),
             Block::Header(b) => {
-                let (level, _, inlines) = &**b;
+                let (level, attr, inlines) = &**b;
                 let (idx, heading_lh, line_count) =
-                    self.measure_heading_lines(*level, inlines, w)?;
-                let heading = &self.s.headings[idx];
+                    self.measure_heading_lines(*level, attr, inlines, w)?;
+                let heading = self.heading_style_for(idx, attr);
                 let before = if self.at_top() { 0.0 } else { heading.before };
                 Ok((before + line_count as f64 * heading_lh, heading.after))
             }
@@ -179,12 +179,14 @@ impl<'d> Layout<'d, '_> {
                 Ok((2.0 * pad + inner_h, para_gap))
             }
             Block::BulletList(items) => {
-                let h = self.measure_list_height(items, w, 22.0, depth)?;
+                let node = self.css_tree.node_for_block(block);
+                let h = self.measure_list_height(items, w, 22.0, depth, node)?;
                 Ok((h, para_gap))
             }
             Block::OrderedList(b) => {
                 let (_, items) = &**b;
-                let h = self.measure_list_height(items, w, 26.0, depth)?;
+                let node = self.css_tree.node_for_block(block);
+                let h = self.measure_list_height(items, w, 26.0, depth, node)?;
                 Ok((h, para_gap))
             }
             Block::DefinitionList(items) => {
@@ -340,20 +342,33 @@ impl<'d> Layout<'d, '_> {
     pub(super) fn measure_heading_lines(
         &mut self,
         level: i64,
+        attr: &Attr,
         inlines: &'d [Inline],
         w: f64,
     ) -> Result<(usize, f64, usize)> {
         let idx = usize::try_from(level.clamp(1, 6)).unwrap_or(1) - 1;
-        let heading = self.s.headings[idx].clone();
+        let heading = self.heading_style_for(idx, attr);
         let heading_lh = heading.size * heading.line_height;
         let mut style = self.style(heading.size);
-        style.bold = true;
+        style.bold = heading.bold.unwrap_or(true);
+        if let Some(italic) = heading.italic {
+            style.italic = italic;
+        }
+        style.underline |= heading.underline;
+        style.strike |= heading.strike;
+        if let Some(fill) = heading.fill {
+            style.bg = Some(fill);
+        }
         style.color = heading.color;
         if let Some(family) = &heading.family {
             style.set_family(self.ts.fonts_mut(), family);
         }
+        let inline_block = self.css_tree.node_for_attr(attr);
+        let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
         let mut pieces = Vec::new();
-        self.measure_inlines_into(inlines, &style, 0, &mut pieces)?;
+        let measured = self.measure_inlines_into(inlines, &style, 0, &mut pieces);
+        self.inline_block = prev_inline_block;
+        measured?;
         let line_count =
             wrap_with_soft_hyphens(&pieces, w, self.s.hyphens != Hyphens::None, &mut self.ts)?
                 .len()
@@ -367,14 +382,50 @@ impl<'d> Layout<'d, '_> {
         w: f64,
         gutter: f64,
         depth: usize,
+        list_node: Option<u32>,
     ) -> Result<f64> {
         let cw = (w - gutter).max(MIN_LIST_BODY_WIDTH.min(w));
+        let list_rule = list_node
+            .map(|node| self.resolve_node_rule(node))
+            .unwrap_or_default();
+        let list_text = DivTextStyle::of(&list_rule);
+        let list_pushed = if list_text.has_any() {
+            self.mods.push(Mod::Style(list_text));
+            1
+        } else {
+            0
+        };
         let mut h = 0.0f64;
-        for (i, item) in items.iter().enumerate() {
-            if i > 0 {
+        let mut visible = 0usize;
+        for item in items {
+            let li_rule = self
+                .css_tree
+                .node_for_item(item)
+                .map(|node| self.resolve_node_rule(node))
+                .unwrap_or_default();
+            if li_rule.display == Some(Display::None) {
+                continue;
+            }
+            if visible > 0 {
                 h += self.s.font_size * 0.25;
             }
+            visible += 1;
+            let li_text = DivTextStyle::of(&li_rule);
+            let li_pushed = if li_text.has_any() {
+                self.mods.push(Mod::Style(li_text));
+                1
+            } else {
+                0
+            };
             h += self.measure_blocks_height(item, cw, depth + 1)?;
+            if li_pushed > 0 {
+                self.mods
+                    .truncate(self.mods.len().saturating_sub(li_pushed));
+            }
+        }
+        if list_pushed > 0 {
+            self.mods
+                .truncate(self.mods.len().saturating_sub(list_pushed));
         }
         Ok(h)
     }

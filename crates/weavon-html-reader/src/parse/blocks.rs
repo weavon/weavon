@@ -342,9 +342,30 @@ impl<'a> Parser<'a> {
     }
 
     fn para(&mut self, out: &mut Vec<Block>) -> Parse<()> {
+        let wrapper = if self.native {
+            match self.peek() {
+                Some(Node::Open(Tag::P, range)) => {
+                    let cleaned = self.clean_attrs(range);
+                    let mut attr = to_attr(&cleaned);
+                    if attr.is_empty() {
+                        None
+                    } else {
+                        attr.attributes.push((text_from("wrapper"), text_from("1")));
+                        Some(attr)
+                    }
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         let exact = self.inlines_in_trimmed_exact()?;
         if !exact.is_empty() || self.has(Extension::EmptyParagraphs) {
-            out.push(Block::Para(exact));
+            let para = Block::Para(exact);
+            match wrapper {
+                Some(attr) => out.push(Block::div(attr, vec![para])),
+                None => out.push(para),
+            }
         }
         Ok(())
     }

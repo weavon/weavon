@@ -46,9 +46,9 @@ use super::cjk::{self, EmphasisPosition, EmphasisStyle, TextAutospace, TextSpaci
 use super::cold_tables::{self, message};
 use super::css::{
     self, AlignItems, BoxRule, BreakAfter, BreakBefore, BreakInside, ContentItem, CounterStyle,
-    Display, FlexBasis, FlexDirection, FlexWrap, FontFamily, JustifyContent, LeaderKind,
-    LinkPseudoPos, MarginBoxPos, MarginBoxRule, PageGroup, PageRules, Sheet, Size, StringPolicy,
-    StringSet, VerticalAlign,
+    Display, ElementChain, ElementData, FlexBasis, FlexDirection, FlexWrap, FontFamily,
+    JustifyContent, LeaderKind, LinkPseudoPos, MarginBoxPos, MarginBoxRule, PageGroup, PageRules,
+    Sheet, Size, StringPolicy, StringSet, VerticalAlign,
 };
 use super::display::{Canvas, DisplayList, DrawOp};
 use super::font::{FamilyId, Font, Fonts, Rgb};
@@ -71,6 +71,7 @@ mod blocks;
 mod checkbox;
 mod code;
 mod columns;
+mod css_tree;
 mod divs;
 mod finish;
 mod fit_height;
@@ -118,6 +119,7 @@ use code::{
     token_run_style,
 };
 use columns::{column_gap, side_by_side, track_widths};
+use css_tree::{CssTree, inline_element};
 #[cfg(test)]
 use divs::div_style_with_base;
 use divs::{is_column_div, parse_non_negative_points};
@@ -838,6 +840,12 @@ struct Layout<'d, 'c> {
     /// Active ancestor Div classes and ids for CSS selector matching.
     ancestor_classes: Vec<String>,
     ancestor_ids: Vec<String>,
+    /// The document element tree for CSS selector matching.
+    css_tree: CssTree,
+    /// The node of the block whose inline content is being built.
+    inline_block: Option<u32>,
+    /// Open inline element ancestors, from outer to inner.
+    inline_ancestors: Vec<ElementData>,
     /// Named running strings captured by CSS `string-set`, per string name.
     page_strings: Vec<(String, Vec<(usize, String)>)>,
     /// Resolved 0-based page indices for anchors from an earlier pass (`target-counter`).

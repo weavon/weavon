@@ -170,12 +170,12 @@ impl<'d> Layout<'d, '_> {
         }
         match block {
             Block::Header(b) => {
-                let (level, _, inlines) = &**b;
+                let (level, attr, inlines) = &**b;
                 let (idx, heading_lh, line_count) =
-                    self.measure_heading_lines(*level, inlines, w)?;
+                    self.measure_heading_lines(*level, attr, inlines, w)?;
                 let force_break = idx < self.s.heading_break;
-                let heading = &self.s.headings[idx];
-                let keep = line_count as f64 * heading_lh + self.heading_follow_height(heading);
+                let heading = self.heading_style_for(idx, attr);
+                let keep = line_count as f64 * heading_lh + self.heading_follow_height(&heading);
                 let before = if self.at_top() && extra_pad == 0.0 {
                     0.0
                 } else {
@@ -185,15 +185,18 @@ impl<'d> Layout<'d, '_> {
             }
             Block::Para(inlines) | Block::Plain(inlines) => {
                 let source = self.s.source.block(block).copied();
+                let rule = self.paragraph_box_rule(block);
                 let w = source.map_or(w, |format| format.frame(0.0, w).3);
-                let (height, force) = self.para_fit_height(inlines, w, extra_pad, source)?;
+                let inline_block = self.css_tree.node_for_block(block);
+                let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
+                let measured = self.para_fit_height(inlines, w, extra_pad, source, &rule);
+                self.inline_block = prev_inline_block;
+                let (height, force) = measured?;
                 let top = source.map_or(0.0, |format| format.before);
-                let top =
-                    self.s.sheet.para.margin_top.map_or(top, |margin| {
-                        top + margin.resolve(self.inherited_font_size(
-                            source.map_or(self.s.font_size, |format| format.size),
-                        ))
-                    });
+                let (size, _, _) = self.paragraph_metrics_with(Some(&rule), source.as_ref());
+                let top = self
+                    .paragraph_margin_top(Some(&rule), size)
+                    .map_or(top, |margin| top + margin);
                 Ok((top + height, force))
             }
             Block::Figure(b) => {
@@ -211,8 +214,14 @@ impl<'d> Layout<'d, '_> {
                     self.first_fit_height(children, cw, extra_pad + pad, depth, 0.0)?;
                 Ok(((2.0 * pad + child_h).max(2.0 * lh), fb))
             }
-            Block::BulletList(items) => self.bullet_list_fit_height(items, w, extra_pad, depth, lh),
-            Block::OrderedList(b) => self.ordered_list_fit_height(b, w, extra_pad, depth, lh),
+            Block::BulletList(items) => {
+                let node = self.css_tree.node_for_block(block);
+                self.bullet_list_fit_height(items, node, w, extra_pad, depth, lh)
+            }
+            Block::OrderedList(b) => {
+                let node = self.css_tree.node_for_block(block);
+                self.ordered_list_fit_height(b, node, w, extra_pad, depth, lh)
+            }
             Block::DefinitionList(items) => {
                 let Some((term, _)) = items.first() else {
                     return Ok((0.0, false));
@@ -248,6 +257,7 @@ impl<'d> Layout<'d, '_> {
         w: f64,
         extra_pad: f64,
         source: Option<BlockFormat>,
+        rule: &BoxRule,
     ) -> Result<(f64, bool)> {
         if let Some((attr, _, target)) = single_image(inlines)
             && let Some(ih) = self.measure_block_image_height(attr, &target.url, w, extra_pad)?
@@ -266,8 +276,9 @@ impl<'d> Layout<'d, '_> {
                 return Ok((ih, false));
             }
         }
-        let (size, lh, _) = self.paragraph_metrics(source.as_ref());
-        let style = self.para_style(size, source);
+        let (size, lh, _) = self.paragraph_metrics_with(Some(rule), source.as_ref());
+        let mut style = self.para_style(size, source);
+        self.apply_box_text(rule, &mut style);
         let lines = self.measure_inlines_lines(inlines, &style, w, 0)?;
         Ok((if lines >= 2 { 2.0 * lh } else { lh }, false))
     }
@@ -275,15 +286,33 @@ impl<'d> Layout<'d, '_> {
     fn bullet_list_fit_height(
         &mut self,
         items: &'d [Vec<Block>],
+        list_node: Option<u32>,
         w: f64,
         extra_pad: f64,
         depth: usize,
         lh: f64,
     ) -> Result<(f64, bool)> {
-        let Some(first_item) = items.first() else {
+        let list_rule = list_node
+            .map(|node| self.resolve_node_rule(node))
+            .unwrap_or_default();
+        let Some(first_item) = items.iter().find(|item| {
+            self.css_tree
+                .node_for_item(item)
+                .map(|node| self.resolve_node_rule(node))
+                .unwrap_or_default()
+                .display
+                != Some(Display::None)
+        }) else {
             return Ok((0.0, false));
         };
-        let style = self.style(self.s.font_size);
+        let li_rule = self
+            .css_tree
+            .node_for_item(first_item)
+            .map(|node| self.resolve_node_rule(node))
+            .unwrap_or_default();
+        let mut style = self.style(self.s.font_size);
+        self.apply_inline_box_style(&list_rule, &mut style);
+        self.apply_inline_box_style(&li_rule, &mut style);
         let id = self.ts.intern(&style)?;
         let marker_size = self.ts.style(id).font_size();
         let bullet = if self.list_depth.is_multiple_of(2) {
@@ -331,16 +360,34 @@ impl<'d> Layout<'d, '_> {
     fn ordered_list_fit_height(
         &mut self,
         b: &'d (ListAttributes, Vec<Vec<Block>>),
+        list_node: Option<u32>,
         w: f64,
         extra_pad: f64,
         depth: usize,
         lh: f64,
     ) -> Result<(f64, bool)> {
         let (attributes, items) = b;
-        let Some(first_item) = items.first() else {
+        let list_rule = list_node
+            .map(|node| self.resolve_node_rule(node))
+            .unwrap_or_default();
+        let Some(first_item) = items.iter().find(|item| {
+            self.css_tree
+                .node_for_item(item)
+                .map(|node| self.resolve_node_rule(node))
+                .unwrap_or_default()
+                .display
+                != Some(Display::None)
+        }) else {
             return Ok((0.0, false));
         };
-        let style = self.style(self.s.font_size);
+        let li_rule = self
+            .css_tree
+            .node_for_item(first_item)
+            .map(|node| self.resolve_node_rule(node))
+            .unwrap_or_default();
+        let mut style = self.style(self.s.font_size);
+        self.apply_inline_box_style(&list_rule, &mut style);
+        self.apply_inline_box_style(&li_rule, &mut style);
         let id = self.ts.intern(&style)?;
         let widest = ordered_markers(attributes, items.len())
             .iter()

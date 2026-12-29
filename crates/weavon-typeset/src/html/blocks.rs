@@ -138,7 +138,31 @@ impl Converter<'_> {
                     .generated(path, sequence.original(elem.open.item));
                 out.blocks.push(Block::div(attr, blocks));
             }
-            Element::P | Element::FigCaption => {
+            Element::P => {
+                let attr = self.open_attr(sequence, &elem, &BOX_KEYS);
+                let para = std::mem::replace(&mut out.para, true);
+                let start = out.blocks.len();
+                self.block_parts(sequence, elem.parts, out, depth)?;
+                self.flush_run(sequence, out, depth)?;
+                out.para = para;
+                if !attr.is_empty()
+                    && out.blocks.len() == start + 1
+                    && matches!(out.blocks.get(start), Some(Block::Para(_)))
+                {
+                    let old = std::mem::replace(&mut out.blocks[start], Block::HorizontalRule);
+                    if let Block::Para(inlines) = old {
+                        let mut attr = attr;
+                        attr.attributes.push((
+                            weavon_ast::Text::from("wrapper"),
+                            weavon_ast::Text::from("1"),
+                        ));
+                        out.blocks[start] = Block::div(attr, vec![Block::Para(inlines)]);
+                    } else {
+                        out.blocks[start] = old;
+                    }
+                }
+            }
+            Element::FigCaption => {
                 self.mark_elem(sequence, &elem, true);
                 let para = std::mem::replace(&mut out.para, true);
                 self.block_parts(sequence, elem.parts, out, depth)?;

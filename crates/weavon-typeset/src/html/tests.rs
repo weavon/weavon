@@ -395,6 +395,30 @@ fn an_empty_alt_marks_decoration_and_a_fig_title_stays_a_title() {
 }
 
 #[test]
+fn a_paragraph_wrapper_becomes_a_para_with_its_attributes_preserved() {
+    let wrapper = Block::div(
+        Attr::new(
+            "note",
+            vec!["lead".into()],
+            vec![("wrapper".into(), "1".into())],
+        ),
+        vec![Block::Para(words("Hello"))],
+    );
+    let doc = doc(vec![wrapper]);
+    let prepared = prepare(&doc, &native()).unwrap();
+    let [Block::Para(_)] = prepared.doc.blocks.as_slice() else {
+        panic!("{:?}", prepared.doc.blocks);
+    };
+    let attr = prepared
+        .tables
+        .para_attr(&prepared.doc.blocks[0])
+        .expect("paragraph attributes");
+    assert_eq!(attr.id, "note");
+    assert!(attr.classes.iter().any(|class| class == "lead"));
+    assert_eq!(attr.get("wrapper"), None);
+}
+
+#[test]
 fn compat_mode_and_documents_without_html_stay_borrowed() {
     let doc = doc(markdown_figure());
     let mut calls = 0;

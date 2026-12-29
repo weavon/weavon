@@ -109,14 +109,27 @@ impl<'d> Layout<'d, '_> {
         x: f64,
         w: f64,
         depth: usize,
+        list_node: Option<u32>,
     ) -> Result<()> {
-        let style = self.style(self.s.font_size);
-        let id = self.ts.intern(&style)?;
-        let marker_size = self.ts.style(id).font_size();
+        let list_rule = list_node
+            .map(|node| self.resolve_node_rule(node))
+            .unwrap_or_default();
+        let list_text = DivTextStyle::of(&list_rule);
+        let list_pushed = if list_text.has_any() {
+            self.mods.push(Mod::Style(list_text));
+            1
+        } else {
+            0
+        };
+        let list_size = self.inherited_font_size(self.s.font_size);
+        let mut base_style = self.style(list_size);
+        self.apply_box_text(&list_rule, &mut base_style);
+        let base_id = self.ts.intern(&base_style)?;
+        let marker_size = self.ts.style(base_id).font_size();
         let widest = entries
             .iter()
             .map(|(_, marker)| match marker {
-                MarkerKind::Text(text) => self.ts.measure(text, id),
+                MarkerKind::Text(text) => self.ts.measure(text, base_id),
                 MarkerKind::Checkbox(_) => Checkbox::advance(marker_size),
             })
             .fold(0.0, f64::max);
@@ -151,44 +164,31 @@ impl<'d> Layout<'d, '_> {
         };
         self.list_depth += 1;
         self.tags.begin("L");
-        for (body, marker) in entries {
+        for (item, (body, marker)) in items.iter().zip(entries) {
+            let li_node = self.css_tree.node_for_item(item);
+            let li_rule = li_node
+                .map(|node| self.resolve_node_rule(node))
+                .unwrap_or_default();
+            if li_rule.display == Some(Display::None) {
+                continue;
+            }
+            let li_text = DivTextStyle::of(&li_rule);
+            let li_pushed = if li_text.has_any() {
+                self.mods.push(Mod::Style(li_text));
+                1
+            } else {
+                0
+            };
+            let item_size = self.inherited_font_size(self.s.font_size);
+            let mut style = self.style(item_size);
+            self.apply_box_text(&li_rule, &mut style);
+            let id = self.ts.intern(&style)?;
             self.ctx.check_deadline()?;
             let list_item = self.tags.begin("LI");
             let lbl_elem = self.tags.create("Lbl", list_item);
             let (kind, style, pos) = if stacked_marker {
-                let (body_h, body_break) = match &body {
-                    ListBody::Blocks(blocks) => match blocks.first() {
-                        Some(first) => self.block_initial_fit_height(first, cw, 0.0, depth + 1)?,
-                        None => (0.0, false),
-                    },
-                    ListBody::Task {
-                        rest_str,
-                        rest_inlines,
-                        tail,
-                        ..
-                    } => {
-                        if !rest_str.is_empty() || !rest_inlines.is_empty() {
-                            (
-                                self.task_first_fit_height(
-                                    rest_str,
-                                    rest_inlines,
-                                    &style,
-                                    id,
-                                    cw,
-                                    0.0,
-                                )?,
-                                false,
-                            )
-                        } else {
-                            match tail.first() {
-                                Some(first) => {
-                                    self.block_initial_fit_height(first, cw, 0.0, depth + 1)?
-                                }
-                                None => (0.0, false),
-                            }
-                        }
-                    }
-                };
+                let (body_h, body_break) =
+                    self.list_body_fit_height(&body, &style, id, cw, depth)?;
                 self.flush_gap();
                 if body_break && !self.at_top() {
                     self.new_page()?;
@@ -271,14 +271,56 @@ impl<'d> Layout<'d, '_> {
             }
             self.tags.end();
             self.gap(item_gap);
+            if li_pushed > 0 {
+                self.mods
+                    .truncate(self.mods.len().saturating_sub(li_pushed));
+            }
         }
         self.tags.end();
+        if list_pushed > 0 {
+            self.mods
+                .truncate(self.mods.len().saturating_sub(list_pushed));
+        }
         self.list_depth -= 1;
         if !word {
             let gap = self.para_gap();
             self.gap(gap);
         }
         Ok(())
+    }
+
+    fn list_body_fit_height(
+        &mut self,
+        body: &ListBody<'d>,
+        style: &RunStyle,
+        id: StyleId,
+        cw: f64,
+        depth: usize,
+    ) -> Result<(f64, bool)> {
+        match body {
+            ListBody::Blocks(blocks) => match blocks.first() {
+                Some(first) => self.block_initial_fit_height(first, cw, 0.0, depth + 1),
+                None => Ok((0.0, false)),
+            },
+            ListBody::Task {
+                rest_str,
+                rest_inlines,
+                tail,
+                ..
+            } => {
+                if !rest_str.is_empty() || !rest_inlines.is_empty() {
+                    Ok((
+                        self.task_first_fit_height(rest_str, rest_inlines, style, id, cw, 0.0)?,
+                        false,
+                    ))
+                } else {
+                    match tail.first() {
+                        Some(first) => self.block_initial_fit_height(first, cw, 0.0, depth + 1),
+                        None => Ok((0.0, false)),
+                    }
+                }
+            }
+        }
     }
 
     /// Moves the first line of the Word list paragraph `block` with the

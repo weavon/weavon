@@ -410,6 +410,10 @@ impl<'d> Layout<'d, '_> {
             for (row_idx, &(row, heads)) in section.iter().enumerate() {
                 tree_row += 1;
                 self.ctx.check_deadline()?;
+                let row_rule = self.resolve_element_box_rule("tr", &row.attr);
+                if row_rule.display == Some(Display::None) {
+                    continue;
+                }
                 let remaining_in_section = sec_len - row_idx;
                 let max_occ = active_spans
                     .iter()
@@ -423,7 +427,6 @@ impl<'d> Layout<'d, '_> {
                     }
                 }
 
-                let row_rule = self.resolve_element_box_rule("tr", &row.attr);
                 let row_text = DivTextStyle::of(&row_rule);
                 let mut col = 0usize;
                 let mut cells = Vec::new();
@@ -482,6 +485,7 @@ impl<'d> Layout<'d, '_> {
                     };
                     let cell_tag = if header.is_some() { "th" } else { "td" };
                     let cell_rule = self.resolve_element_box_rule(cell_tag, &cell.attr);
+                    let cell_hidden = cell_rule.display == Some(Display::None);
                     let mut cell_style = base_style.clone();
                     cell_style.bold = header.is_some() && source.is_none();
                     self.apply_text_classes(&row.attr, &mut cell_style);
@@ -495,12 +499,23 @@ impl<'d> Layout<'d, '_> {
                         (cell_fill, row_fill) => cell_fill.flatten().or(row_fill.flatten()),
                     };
                     let word = source.map(|source| source.cell(tree_row - 1, index));
-                    let fill = word.map_or(fill, |cell| cell.fill);
-                    let edges = word.map(|cell| cell.edges);
+                    let fill = if cell_hidden {
+                        None
+                    } else {
+                        word.map_or(fill, |cell| cell.fill)
+                    };
+                    let edges = if cell_hidden {
+                        None
+                    } else {
+                        word.map(|cell| cell.edges)
+                    };
                     let valign = word.map_or(0.0, |cell| cell.valign);
                     let plain = word.map(|_| LineBox::plain(size, self.body_lh(), align));
-                    let (pieces, mut paras) =
-                        self.cell_flow(&cell.content, &cell_style, plain, depth, measure)?;
+                    let (pieces, mut paras) = if cell_hidden {
+                        (Vec::new(), Vec::new())
+                    } else {
+                        self.cell_flow(&cell.content, &cell_style, plain, depth, measure)?
+                    };
                     if let (Some(word), Some(last)) = (word, paras.last_mut()) {
                         last.line.after += word.tail;
                     }
