@@ -163,10 +163,14 @@ pub(crate) fn new_object(lua: &Lua, node: Node) -> Peek<Value> {
 }
 
 pub(crate) fn new_host<T: HostType>(lua: &Lua, value: T) -> Peek<Value> {
-    create(lua, T::NAME, Payload::Host(T::NAME, Rc::new(value)))
+    new_named_host(lua, T::NAME, Rc::new(value))
 }
 
-pub(crate) fn host<T: HostType>(lua: &Lua, value: &Value) -> Option<Rc<T>> {
+pub(crate) fn new_named_host(lua: &Lua, name: &'static str, value: Rc<dyn Any>) -> Peek<Value> {
+    create(lua, name, Payload::Host(name, value))
+}
+
+pub(crate) fn host<T: Any>(lua: &Lua, value: &Value) -> Option<Rc<T>> {
     any_host(lua, value)?.downcast().ok()
 }
 
