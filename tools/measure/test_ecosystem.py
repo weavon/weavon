@@ -818,11 +818,15 @@ class LinuxPackageTest(unittest.TestCase):
         for required in ("README.md", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md",
                          "target/release/THIRD_PARTY_LICENSES.html", "third_party/licences/*",
                          "target/release/completions/weavon.bash", "target/release/completions/_weavon",
-                         "target/release/completions/weavon.fish"):
+                         "target/release/completions/weavon.fish", "target/release/man/*.1"):
             self.assertIn(required, sources)
 
     def test_each_source_is_in_the_repository_or_made_by_the_release_job(self):
         made = {"weavon"} | set(re.findall(r'"\$dist/([^"]+)"', self.package_step["run"]))
+        archive = next(step["run"] for step in self.build_steps if step.get("name") == "Package the binary and licences")
+        self.assertIn('dist_build.py stage-man "target/$TARGET/dist"', archive)
+        self.assertIn('cp -R "target/$TARGET/dist/man" "$name/"', archive)
+        made.add("man/*.1")
         for kind, source, _, mode in self.all_assets():
             with self.subTest(package=kind, source=source):
                 self.assertIn(mode, ("644", "755"))
@@ -1146,6 +1150,7 @@ def find_deprecated_form_hits(root: Path) -> list[str]:
         "plugins/*/README.md",
         "crates/weavon-data/data/cold/*.txt",
         "crates/weavon-cli/cold_texts.txt",
+        "crates/weavon-buildutil/src/cli_spec.tsv",
         "site/*.html",
         "site/*.txt",
         "site/*.xml",

@@ -108,6 +108,7 @@ def _build_minimal_repo_copy(dst_root: Path) -> None:
         "crates/weavon-highlight/data/replay.txt",
         "crates/weavon-lua/MODULES.md",
         "crates/weavon-cli/cold_texts.txt",
+        "crates/weavon-buildutil/src/cli_spec.tsv",
     ]
     copied: set[str] = set()
     for rel in static_files:
@@ -1216,10 +1217,9 @@ class TestSingleSourceFacts(unittest.TestCase):
             self.assertEqual(
                 stale_lines,
                 [
-                    ("crates/weavon-cli/cold_texts.txt", 99),
-                    ("crates/weavon-cli/cold_texts.txt", 110),
-                    ("crates/weavon-cli/cold_texts.txt", 119),
-                    ("crates/weavon-data/data/cold/cli_usage_setup.txt", 7),
+                    ("crates/weavon-buildutil/src/cli_spec.tsv", 185),
+                    ("crates/weavon-buildutil/src/cli_spec.tsv", 193),
+                    ("crates/weavon-buildutil/src/cli_spec.tsv", 231),
                 ],
             )
 

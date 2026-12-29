@@ -146,5 +146,10 @@ fn compat_mode_treats_watch_as_an_input_file() {
     let native = work.run(&["--help-all"], "");
     let (_, pandoc_options) = help[0].stdout.split_once('\n').expect("a usage line");
     assert!(native.stdout.ends_with(pandoc_options));
-    assert!(native.stdout.contains("    watch "));
+    assert!(native.stdout.contains("--watch"));
+    assert!(
+        work.run(&["help", "old"], "")
+            .stdout
+            .contains("watch  ->  convert")
+    );
 }

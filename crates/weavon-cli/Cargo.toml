@@ -46,6 +46,7 @@ section = "text"
 priority = "optional"
 assets = [
     ["target/release/weavon", "usr/bin/", "755"],
+    ["target/release/man/*.1", "usr/share/man/man1/", "644"],
     ["target/release/completions/weavon.bash", "usr/share/bash-completion/completions/weavon", "644"],
     ["target/release/completions/_weavon", "usr/share/zsh/vendor-completions/_weavon", "644"],
     ["target/release/completions/weavon.fish", "usr/share/fish/vendor_completions.d/weavon.fish", "644"],
@@ -62,6 +63,7 @@ name = "weavon"
 license = "MIT OR Apache-2.0"
 assets = [
     { source = "target/release/weavon", dest = "/usr/bin/weavon", mode = "755" },
+    { source = "target/release/man/*.1", dest = "/usr/share/man/man1/", mode = "644" },
     { source = "target/release/completions/weavon.bash", dest = "/usr/share/bash-completion/completions/weavon", mode = "644" },
     { source = "target/release/completions/_weavon", dest = "/usr/share/zsh/site-functions/_weavon", mode = "644" },
     { source = "target/release/completions/weavon.fish", dest = "/usr/share/fish/vendor_completions.d/weavon.fish", mode = "644" },

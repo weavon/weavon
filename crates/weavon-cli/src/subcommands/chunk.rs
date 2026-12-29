@@ -1,7 +1,6 @@
 //! `weavon chunk`: JSON Lines chunks for retrieval (ADR 34 item 6).
 
 use crate::Result;
-use crate::cold_text::MessageId;
 use weavon::rag::{ChunkOptions, chunk_document, chunks_to_jsonl};
 
 use crate::envelope::Facts;
@@ -13,12 +12,9 @@ use super::document::{
 };
 use super::extract::load_scanned;
 
-const KNOWN: MessageId =
-    text_id!("from max-tokens overlap main-content clean base-url output envelope help");
-
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new("chunk", KNOWN, arguments);
+    let mut args = Args::new("chunk", arguments);
     let mut load_options = LoadOptions::default();
     let mut chunk_options = ChunkOptions::default();
     let mut input = None;
@@ -27,28 +23,28 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut envelope = false;
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-f" | "--from" => load_options.from = Some(args.text(name, value)?),
-                "--max-tokens" => chunk_options.max_tokens = args.number(name, value)?,
+            Arg::Option(name) => weavon::ast::match_name! { name,
+                "-f" | "--from" => load_options.from = Some(args.text()?),
+                "--max-tokens" => chunk_options.max_tokens = args.number()?,
                 "--overlap" => {
-                    chunk_options.overlap_tokens = args.number(name, value)?;
+                    chunk_options.overlap_tokens = args.number()?;
                     overlap_given = true;
                 },
                 "--main-content" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     load_options.main_content = true;
                 },
                 "--clean" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     load_options.clean = true;
                 },
-                "--base-url" => load_options.base_url = Some(args.text(name, value)?),
+                "--base-url" => load_options.base_url = Some(args.text()?),
                 "--envelope" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     envelope = true;
                 },
-                "-o" | "--output" => output = Some(args.text(name, value)?),
-                _ => return Err(args.unknown(name)),
+                "-o" | "--output" => output = Some(args.text()?),
+                _ => return Err(args.unknown()),
             },
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(path)),

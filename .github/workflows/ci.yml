@@ -253,6 +253,7 @@ jobs:
           dist=target/dist
           out=target/linux-packages
           mkdir -p "$dist/completions" "$out"
+          python3 -B tools/measure/dist_build.py stage-man "$dist"
           "$dist/weavon" completions bash > "$dist/completions/weavon.bash"
           "$dist/weavon" completions zsh > "$dist/completions/_weavon"
           "$dist/weavon" completions fish > "$dist/completions/weavon.fish"

@@ -32,23 +32,6 @@ impl Job {
     }
 }
 
-pub(super) fn summary(command: Subcommand) -> Option<&'static str> {
-    Some(match command {
-        Subcommand::Index => "Build or update the search index of a folder",
-        Subcommand::Grep => "Find the documents and blocks that hold words",
-        Subcommand::Read => "Read a document or one part of it in a token limit",
-        _ => return None,
-    })
-}
-
-pub(super) fn built(command: Subcommand) -> bool {
-    cfg!(feature = "index")
-        || !matches!(
-            command,
-            Subcommand::Index | Subcommand::Grep | Subcommand::Read
-        )
-}
-
 pub(super) fn option_job(command: Subcommand, arguments: &[String]) -> Option<Job> {
     let mut options = arguments.iter().take_while(|arg| *arg != "--");
     match command {
@@ -98,47 +81,16 @@ pub(super) fn run(job: Job, arguments: &[String]) -> Result<i32> {
 }
 
 pub(super) fn usage(job: Job) -> &'static str {
-    #[cfg(feature = "index")]
-    return find::usage(job);
-    #[cfg(not(feature = "index"))]
-    {
-        let _ = job;
-        cold!(
-            "This weavon program has no `index` feature. The default build has it, but this program was built with `--no-default-features`.\nInstall the default build with `cargo install weavon-cli`, or add `--features index`.\n"
-        )
-    }
-}
-
-pub(super) fn options(command: Subcommand) -> &'static str {
     if !cfg!(feature = "index") {
-        return "";
+        return super::topic("noindex");
     }
-    match command {
-        Subcommand::Build => {
-            cold!(
-                "\
-\x20     --to vault           Write an offline search page for a folder.
-      --title TEXT         With --to vault, the title of the search page.
-"
-            )
-        }
-        Subcommand::Inspect => {
-            cold!(
-                "\
-\x20     --citations      Print the citation graph of a folder.
-  -t, --to FORMAT      With --citations, json or dot. The default is json.
-  -o, --output FILE    With --citations, write to FILE.
-"
-            )
-        }
-        Subcommand::Extract => {
-            cold!(
-                "\
-\x20     --schema SCHEMA     Print the fields of a JSON Schema as a JSON object.
-"
-            )
-        }
-        _ => "",
+    match job {
+        Job::Index => Subcommand::Index.usage(),
+        Job::Grep => Subcommand::Grep.usage(),
+        Job::Read => Subcommand::Read.usage(),
+        Job::Vault => super::topic("vault"),
+        Job::Citations => super::topic("citations"),
+        Job::Schema => super::topic("schema"),
     }
 }
 

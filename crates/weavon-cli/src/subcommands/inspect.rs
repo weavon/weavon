@@ -2,7 +2,6 @@
 //! (ADR 34 item 5).
 
 use crate::Result;
-use crate::cold_text::MessageId;
 use crate::lists::CollectVec as _;
 use std::fmt::Write as _;
 
@@ -16,8 +15,6 @@ use weavon::{CompatMode, FormatId, Host as _, NativeHost, SniffConfidence, share
 use super::args::{Arg, Args};
 use super::document::{LoadOptions, Loaded, native_context};
 use weavon::shared::block_kind_name as block_kind;
-
-const KNOWN: MessageId = text_id!("from extensions meta ast json help password-env at");
 
 /// The counts of the elements of a document.
 #[derive(Debug, Default)]
@@ -62,26 +59,26 @@ struct Sections {
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new("inspect", KNOWN, arguments);
+    let mut args = Args::new("inspect", arguments);
     let mut load_options = LoadOptions::default();
     let (mut extensions, mut meta, mut ast, mut json) = (false, false, false, false);
     let mut input = None;
     let mut at = None;
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => {
+            Arg::Option(name) => {
                 let target = weavon::ast::match_name! { name,
                     "-f" | "--from" => {
-                        load_options.from = Some(args.text(name, value)?);
+                        load_options.from = Some(args.text()?);
                         continue;
                     },
-                    "--at" => { if at.is_some() {return Err(args.unknown(name));}
-                        at=Some(args.text(name,value)?);
+                    "--at" => { if at.is_some() {return Err(args.unknown());}
+                        at=Some(args.text()?);
                         continue;
                     },
                     "--password-env" => {
                         load_options.password = weavon::Password::new(crate::native::password_env(
-                            args.text(name, value)?,
+                            args.text()?,
                         )?);
                         continue;
                     },
@@ -89,9 +86,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     "--meta" => &mut meta,
                     "--ast" => &mut ast,
                     "--json" => &mut json,
-                    _ => return Err(args.unknown(name)),
+                    _ => return Err(args.unknown()),
                 };
-                args.flag(name, value)?;
+                args.flag()?;
                 *target = true;
             }
             Arg::Positional(path) if input.is_none() => input = Some(path),
@@ -151,7 +148,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                 } else {
                     doc.editable_text(Some(&part), &context).map_err(failed)?
                 };
-                crate::write_stdout(text.as_bytes())?;
+                crate::write_output(text.as_bytes())?;
                 return Ok(0);
             }
         }
@@ -180,7 +177,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     } else {
         report_text(&loaded, config.as_deref(), &sections)
     };
-    crate::write_stdout(text.as_bytes())?;
+    crate::write_output(text.as_bytes())?;
     Ok(0)
 }
 

@@ -3,7 +3,6 @@
 #![forbid(unsafe_code)]
 
 use crate::Result;
-use crate::cold_text::MessageId;
 use crate::lists::CollectVec as _;
 use std::time::{Duration, Instant};
 use weavon::shared::IntoText;
@@ -34,13 +33,9 @@ use super::document::{
     write_regular_output,
 };
 
-const OPTIONS: MessageId = text_id!(
-    "from output to format max-tokens overlap clean main-content ocr ocr-max-pages allow-network timeout envelope password-env stream pages overlay"
-);
-
 #[inline(never)]
 pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
-    let mut args = Args::new("extract", OPTIONS, arguments);
+    let mut args = Args::new("extract", arguments);
     let mut load = LoadOptions::default();
     let mut chunks = ChunkOptions::default();
     let (mut input, mut output, mut ocr, mut ocr_max_pages) = (None, None, None, None);
@@ -54,34 +49,34 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(path)),
             #[cfg(feature = "pdf-edit")]
-            Arg::Option(name, value) if request.take(name, value, &mut args)? => {}
+            Arg::Option(name) if request.take(name, &mut args)? => {}
             #[cfg(not(feature = "pdf-edit"))]
-            Arg::Option(name, _)
+            Arg::Option(name)
                 if weavon::ast::is_name!(name, "--stream" | "--pages" | "--overlay") =>
             {
                 return Err(opt_err!(
                     "--stream, --pages and --overlay need the `pdf-edit` feature. The default build has it, but this weavon program was built with `--no-default-features`.\nInstall the default build with `cargo install weavon-cli`, or add `--features pdf-edit`."
                 ));
             }
-            Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-f" | "--from" => load.from = Some(args.text(name, value)?),
-                "-o" | "--output" => output = Some(args.text(name, value)?),
-                "-t" | "--to" | "--format" => format = args.text(name, value)?,
+            Arg::Option(name) => weavon::ast::match_name! { name,
+                "-f" | "--from" => load.from = Some(args.text()?),
+                "-o" | "--output" => output = Some(args.text()?),
+                "-t" | "--to" | "--format" => format = args.text()?,
                 "--password-env" => {
                     load.password = weavon::Password::new(crate::native::password_env(
-                        args.text(name, value)?,
+                        args.text()?,
                     )?)
                 },
-                "--max-tokens" => chunks.max_tokens = args.number(name, value)?,
+                "--max-tokens" => chunks.max_tokens = args.number()?,
                 "--overlap" => {
-                    chunks.overlap_tokens = args.number(name, value)?;
+                    chunks.overlap_tokens = args.number()?;
                     overlap_given = true;
                 },
-                "--timeout" => timeout = args.number(name, value)?,
-                "--ocr" => ocr = Some(command_words(args.text(name, value)?)?),
-                "--ocr-max-pages" => ocr_max_pages = Some(args.number(name, value)?),
+                "--timeout" => timeout = args.number()?,
+                "--ocr" => ocr = Some(command_words(args.text()?)?),
+                "--ocr-max-pages" => ocr_max_pages = Some(args.number()?),
                 "--clean" | "--main-content" | "--allow-network" | "--envelope" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     weavon::ast::match_name! { name,
                         "--clean" => load.clean = true,
                         "--main-content" => load.main_content = true,
@@ -89,17 +84,17 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                         _ => allow_network = true,
                     }
                 },
-                _ => return Err(args.unknown(name)),
+                _ => return Err(args.unknown()),
             },
         }
     }
     if !matches!(
         FormatId::from_name(format),
         Some(FormatId::Markdown | FormatId::LlmMarkdown | FormatId::Json)
-    ) && format != "chunks"
+    ) && !matches!(format, "chunks" | "tables")
     {
         return Err(opt_err!(
-            "Use markdown, llm-markdown, json or chunks with --format."
+            "Use markdown, llm-markdown, json, tables or chunks with --format."
         ));
     }
     if format == "chunks" {
@@ -114,9 +109,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         (None, Some(_)) => return Err(opt_err!("Use --ocr-max-pages with --ocr.")),
         (None, None) => None,
     };
-    if json.enabled()
-        && let Some(program) = ocr.as_ref().and_then(|(argv, _)| argv.first())
-    {
+    if let Some(program) = ocr.as_ref().and_then(|(argv, _)| argv.first()) {
         require_tool(program)?;
     }
     let deadline = Instant::now()
@@ -146,7 +139,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         request.run(input, output, &load.password, &context)?;
         return Ok(0);
     }
-    let needs_ocr = json.enabled() && ocr.is_none();
+    let needs_ocr = ocr.is_none();
     let ReadDocument {
         doc,
         format: source_format,
@@ -164,6 +157,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         return Err(Error::ocr_pack_missing().into());
     }
     let mut result = match (FormatId::from_name(format), format) {
+        (_, "tables") => tables_csv(&doc),
         (_, "chunks") => chunks_to_jsonl(&chunk_document(&doc, &chunks, &mut context)?),
         (Some(FormatId::Json), _) => {
             let markdown = markdown(&doc, "markdown", load.clean, &mut context)?;
@@ -183,7 +177,22 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         let json = format == FormatId::Json || format == "chunks";
         result = crate::envelope::wrap(&result, &facts.into_meta(), source, json)?;
     }
-    write_regular_output(output, result.as_bytes(), "-o takes")?;
+    if format == "tables" && json == crate::JsonMode::Output {
+        if output.is_some() {
+            write_regular_output(output, result.as_bytes(), "-o takes")?;
+            crate::write_output(super::topic("receipt extract tables").as_bytes())?;
+        } else {
+            let mut w = JsonWriter::new();
+            w.object(|w| {
+                w.field_str("schema", super::topic("schema extract tables"))
+                    .field_str("schema_version", "1.0")
+                    .field_str("csv", &result);
+            });
+            crate::write_output((w.into_string() + "\n").as_bytes())?;
+        }
+    } else {
+        write_regular_output(output, result.as_bytes(), "-o takes")?;
+    }
     Ok(0)
 }
 
@@ -195,13 +204,14 @@ fn has_scanned_page(diagnostics: &[weavon::Diagnostic]) -> bool {
 
 fn installed_ocr(json: bool) -> Result<Option<Vec<Text>>> {
     let (command, refused) = crate::pack_loader::ocr::installed_command();
+    if command.is_none() && !refused.is_empty() {
+        let messages: Vec<String> = refused.iter().map(ToString::to_string).collect_vec();
+        return Err(Error::ocr_pack_refused(&messages.join("\n")).into());
+    }
     if !json {
         for error in refused {
             note(&weavon_data::concat2("Warning: ", &error.to_string()));
         }
-    } else if command.is_none() && !refused.is_empty() {
-        let messages: Vec<String> = refused.iter().map(ToString::to_string).collect_vec();
-        return Err(Error::ocr_pack_refused(&messages.join("\n")).into());
     }
     Ok(command)
 }
@@ -324,7 +334,6 @@ fn read_document(
         host: Context::new(NativeHost.boxed()),
         batch: Vec::new().into_iter(),
         facts: envelope_facts.as_mut(),
-        json,
         failure: None,
     };
     if max_pages > 1
@@ -454,7 +463,10 @@ impl PdfPageFallback for InstalledOcr<'_> {
     fn extract_page(&mut self, page: &PdfPageInfo) -> Option<Vec<Block>> {
         let ocr = self.ocr.get_or_insert_with(|| {
             Some(Ocr {
-                argv: installed_ocr(false).ok().flatten()?,
+                argv: installed_ocr(false).unwrap_or_else(|error| {
+                    note(&weavon_data::concat2("Warning: ", &error.to_string()));
+                    None
+                })?,
                 pages_left: usize::MAX,
                 skipped: 0,
                 source: self.source,
@@ -467,7 +479,6 @@ impl PdfPageFallback for InstalledOcr<'_> {
                 host: Context::new(NativeHost.boxed()),
                 batch: Vec::new().into_iter(),
                 facts: None,
-                json: false,
                 failure: None,
             })
         });
@@ -496,18 +507,13 @@ struct Ocr<'a> {
     host: Context,
     batch: std::vec::IntoIter<String>,
     facts: Option<&'a mut Facts>,
-    json: bool,
     failure: Option<Error>,
 }
 
 impl Ocr<'_> {
     fn fail(&mut self, message: &str) {
-        if self.json {
-            self.failure
-                .get_or_insert_with(|| Error::ocr_failed(message));
-        } else {
-            note(&weavon_data::concat2("Warning: ", message));
-        }
+        self.failure
+            .get_or_insert_with(|| Error::ocr_failed(message));
     }
 
     fn context(&self) -> Context {
@@ -842,6 +848,35 @@ fn extraction_json(doc: &Pandoc, format: &str, markdown: &str, context: &Context
     let mut result = json.into_string();
     result.push('\n');
     result
+}
+
+fn tables_csv(doc: &Pandoc) -> String {
+    let mut csv = String::new();
+    walk::query_blocks(&doc.blocks, |b| {
+        if let Block::Table(table) = b {
+            let body = table
+                .bodies
+                .iter()
+                .flat_map(|b| b.head.iter().chain(&b.body));
+            for row in table.head.rows.iter().chain(body).chain(&table.foot.rows) {
+                for (i, cell) in row.cells.iter().enumerate() {
+                    if i > 0 {
+                        csv.push(',');
+                    }
+                    csv.push('"');
+                    for ch in stringify_blocks(&cell.content).chars() {
+                        if ch == '"' {
+                            csv.push(ch);
+                        }
+                        csv.push(ch);
+                    }
+                    csv.push('"');
+                }
+                csv.push('\n');
+            }
+        }
+    });
+    csv
 }
 
 fn rows<'a>(w: &mut JsonWriter, mut rows: impl Iterator<Item = &'a Row>) {

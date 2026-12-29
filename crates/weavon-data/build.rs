@@ -34,7 +34,7 @@ fn main() -> io::Result<()> {
     let cold_ids = pack_cold_tables(&data, &mut texts)?;
     fs::write(out.join("cold-tables.rs"), cold_ids)?;
     fs::write(out.join("texts.rs"), texts.index())?;
-    fs::write(out.join("texts.zlib"), &texts.blob)
+    fs::write(out.join("texts.lzma"), &texts.blob)
 }
 
 fn read(path: &Path) -> io::Result<String> {
@@ -168,10 +168,13 @@ fn cold_group(name: &str) -> usize {
     if name.ends_with("_languages.txt") {
         return 2;
     }
-    [&["docx_", "epub_", "odt_", "pptx_"][..], &["cli_", "srv_"]]
-        .iter()
-        .take_while(|group| !group.iter().any(|start| name.starts_with(start)))
-        .count()
+    [
+        &["docx_", "epub_", "odt_", "pptx_"][..],
+        &["program_", "srv_"],
+    ]
+    .iter()
+    .take_while(|group| !group.iter().any(|start| name.starts_with(start)))
+    .count()
 }
 
 fn pack_cold_tables(data: &Path, texts: &mut Texts) -> io::Result<String> {
@@ -187,12 +190,15 @@ fn pack_cold_tables(data: &Path, texts: &mut Texts) -> io::Result<String> {
             tables.push((name, read(&dir.join(name))?));
         }
         let (group_names, tables) = similar_together(tables);
-        ordered.extend(group_names);
+        ordered.extend(group_names.into_iter().cloned());
         let slot = texts.add(&tables)?;
         first.get_or_insert(slot);
     }
+    let (actions, redirects) = weavon_buildutil::cli_spec::shared()?;
+    texts.add(&[redirects])?;
+    ordered.push("COMMAND_REDIRECTS".to_owned());
     texts.number("COLD", first.unwrap_or_default());
-    let mut ids = String::new();
+    let mut ids = format!("pub const COMMAND_ACTIONS: &str = {actions:?};\n");
     for (id, name) in ordered.iter().enumerate() {
         let name = name.trim_end_matches(".txt").to_ascii_uppercase();
         ids += &format!("pub const {name}: usize = {id};\n");

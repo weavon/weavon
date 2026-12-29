@@ -1,27 +1,24 @@
 use crate::Result;
-use crate::cold_text::MessageId;
 use crate::lists::CollectVec as _;
 use weavon::Host;
 
 use super::args::{Arg, Args};
 use crate::native::trust::{PathStyle, RecordState, Store, config_identity, trust_file};
 
-const KNOWN: MessageId = text_id!("help list remove");
-
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new("trust", KNOWN, arguments);
+    let mut args = Args::new("trust", arguments);
     let (mut list, mut remove, mut file) = (false, false, None);
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name @ "--list", value) => {
-                args.flag(name, value)?;
+            Arg::Option("--list") => {
+                args.flag()?;
                 list = true;
             }
-            Arg::Option(name @ "--remove", value) => {
-                args.flag(name, value)?;
+            Arg::Option("--remove") => {
+                args.flag()?;
                 remove = true;
             }
-            Arg::Option(name, _) => return Err(args.unknown(name)),
+            Arg::Option(_) => return Err(args.unknown()),
             Arg::Positional(path) if file.is_none() => file = Some(path),
             Arg::Positional(path) => return Err(args.extra(path)),
         }
@@ -138,6 +135,6 @@ fn show_records(store: &Store, cwd: &str, host: &mut dyn Host) -> Result<i32> {
 }
 
 fn write(text: &str) -> Result<i32> {
-    crate::write_stdout(text.as_bytes())?;
+    crate::write_output(text.as_bytes())?;
     Ok(0)
 }

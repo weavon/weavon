@@ -863,7 +863,7 @@ fn native_help_and_lists_show_the_native_features() {
     let work = Work::new("native-help");
     let native = work.run(&["--help"], "");
     assert_eq!(native.code, 0);
-    for word in ["Commands:", "  build ", "weavon --help-all"] {
+    for word in ["More commands", "weavon help building", "weavon help all"] {
         assert!(native.stdout.contains(word), "{word}");
     }
     let native_all = work.run(&["--help-all"], "");

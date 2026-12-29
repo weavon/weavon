@@ -5,14 +5,12 @@
 
 use crate::BoxError;
 use crate::Result;
-use crate::cold_text::MessageId;
 use weavon::did_you_mean;
 
 /// One argument.
 pub(super) enum Arg<'a> {
-    /// An option as the user typed its name (`--from`, `-f`) and the value
-    /// after `=` or after a short name.
-    Option(&'a str, Option<&'a str>),
+    /// The exact spelling used on the command line, such as `--from` or `-f`.
+    Option(&'a str),
     /// An input.
     Positional(&'a str),
 }
@@ -21,18 +19,20 @@ pub(super) enum Arg<'a> {
 pub(super) struct Args<'a> {
     rest: std::slice::Iter<'a, String>,
     only_inputs: bool,
+    name: &'a str,
+    inline: Option<&'a str>,
     command: &'static str,
-    known: MessageId,
 }
 
 impl<'a> Args<'a> {
     #[inline(never)]
-    pub(super) fn new(command: &'static str, known: MessageId, args: &'a [String]) -> Self {
+    pub(super) fn new(command: &'static str, args: &'a [String]) -> Self {
         Args {
             rest: args.iter(),
             only_inputs: false,
+            name: "",
+            inline: None,
             command,
-            known,
         }
     }
 
@@ -46,59 +46,68 @@ impl<'a> Args<'a> {
             self.only_inputs = true;
             return self.next_arg();
         }
-        if arg.starts_with("--") {
-            let (name, value) = arg
-                .split_once('=')
-                .map_or((arg.as_str(), None), |(name, value)| (name, Some(value)));
-            return Some(Arg::Option(name, value));
-        }
-        let end = arg.char_indices().nth(2).map_or(arg.len(), |(i, _)| i);
-        let (name, tail) = arg.split_at(end);
-        Some(Arg::Option(name, (!tail.is_empty()).then_some(tail)))
+        (self.name, self.inline) = if arg.starts_with("--") {
+            arg.split_once('=')
+                .map_or((arg.as_str(), None), |(name, value)| (name, Some(value)))
+        } else {
+            let end = arg.char_indices().nth(2).map_or(arg.len(), |(i, _)| i);
+            let (name, tail) = arg.split_at(end);
+            (name, (!tail.is_empty()).then_some(tail))
+        };
+        Some(Arg::Option(self.name))
     }
 
-    pub(super) fn text(&mut self, name: &str, inline: Option<&'a str>) -> Result<&'a str> {
-        inline
+    pub(super) fn inline(&self) -> Option<&'a str> {
+        self.inline
+    }
+
+    pub(super) fn text(&mut self) -> Result<&'a str> {
+        self.inline()
             .or_else(|| self.rest.next().map(String::as_str))
             .ok_or_else(|| {
                 opt_err!(
                     "weavon {}: option `{}' requires an argument",
                     self.command,
-                    name
+                    self.name
                 )
             })
     }
 
     /// Returns the value of an option as a whole number.
-    pub(super) fn number(&mut self, name: &str, inline: Option<&'a str>) -> Result<usize> {
-        let value = self.text(name, inline)?;
+    pub(super) fn number(&mut self) -> Result<usize> {
+        let value = self.text()?;
         value.parse().map_err(|_| {
             opt_err!(
                 "weavon {}: option `{}' needs a whole number, not '{}'",
                 self.command,
-                name,
+                self.name,
                 value
             )
         })
     }
 
     /// Checks that a flag has no value.
-    pub(super) fn flag(&self, name: &str, inline: Option<&str>) -> Result<()> {
-        match inline {
+    pub(super) fn flag(&self) -> Result<()> {
+        match self.inline() {
             None => Ok(()),
             Some(_) => Err(opt_err!(
                 "weavon {}: option `{}' doesn't allow an argument",
                 self.command,
-                name
+                self.name
             )),
         }
     }
 
     /// Returns the error for an unknown option, with a "did you mean?" hint.
-    pub(super) fn unknown(&self, name: &str) -> BoxError {
+    pub(super) fn unknown(&self) -> BoxError {
+        let name = self.name;
         let mut message = say!("weavon {}: unknown option {}.", self.command, name);
         if let Some(near) = name.strip_prefix("--").and_then(|long| {
-            let mut known = crate::cold_text::message(self.known).split_ascii_whitespace();
+            let mut flags = super::topic(&weavon_data::concat2("flags +", self.command));
+            if flags.is_empty() {
+                flags = super::topic(&weavon_data::concat2("flags ", self.command));
+            }
+            let mut known = flags.split(' ').filter_map(|flag| flag.strip_prefix("--"));
             did_you_mean(long, known.clone()).or_else(|| known.find(|name| name.starts_with(long)))
         }) {
             message.push_str(&say!("\nDid you mean '--{}'?", near));

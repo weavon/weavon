@@ -1,7 +1,6 @@
 //! `weavon doctor`: the environment checks (ADR 34 item 5).
 
 use crate::Result;
-use crate::cold_text::MessageId;
 use crate::lists::CollectVec as _;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -12,8 +11,6 @@ use weavon::{Host as _, NativeHost, WEAVON_VERSION};
 
 use super::args::{Arg, Args};
 use crate::info::COMMAND_FEATURES;
-
-const KNOWN: MessageId = text_id!("json help");
 
 /// The status of the embedded engine. It is part of the program, so it is
 /// always present.
@@ -148,15 +145,15 @@ pub(super) fn is_this_program(path: &Path) -> bool {
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new("doctor", KNOWN, arguments);
+    let mut args = Args::new("doctor", arguments);
     let mut json = false;
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name @ "--json", value) => {
-                args.flag(name, value)?;
+            Arg::Option("--json") => {
+                args.flag()?;
                 json = true;
             }
-            Arg::Option(name, _) => return Err(args.unknown(name)),
+            Arg::Option(_) => return Err(args.unknown()),
             Arg::Positional(path) => return Err(args.extra(path)),
         }
     }
@@ -166,7 +163,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     } else {
         report_text(&report)
     };
-    crate::write_stdout(text.as_bytes())?;
+    crate::write_output(text.as_bytes())?;
     Ok(0)
 }
 

@@ -1,8 +1,6 @@
 //! `weavon mcp`: the Model Context Protocol server.
 
 use crate::Result;
-#[cfg(feature = "server")]
-use crate::cold_text::MessageId;
 
 #[cfg(not(feature = "server"))]
 #[inline(never)]
@@ -18,10 +16,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 
     use super::args::{Arg, Args};
 
-    const KNOWN: MessageId = text_id!(
-        "http token root sandbox allow-write allow-network timeout max-input max-memory help"
-    );
-    let mut args = Args::new("mcp", KNOWN, arguments);
+    let mut args = Args::new("mcp", arguments);
     let mut config = McpConfig {
         root: Some(".".into()),
         token: std::env::var("WEAVON_MCP_TOKEN")
@@ -32,21 +27,21 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let (mut http, mut sandbox) = (None, false);
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "--http" => http = Some(args.text(name, value)?),
+            Arg::Option(name) => weavon::ast::match_name! { name,
+                "--http" => http = Some(args.text()?),
                 "--token" => {
-                    let token = args.text(name, value)?;
+                    let token = args.text()?;
                     if token.trim().is_empty() {
                         return Err(opt_err!("weavon mcp: --token cannot be empty"));
                     }
                     config.token = Some(token.to_owned());
                 },
-                "--root" => config.root = Some(args.text(name, value)?.into()),
+                "--root" => config.root = Some(args.text()?.into()),
                 "--timeout" => {
-                    config.timeout = Duration::from_secs(args.number(name, value)? as u64)
+                    config.timeout = Duration::from_secs(args.number()? as u64)
                 },
                 "--max-input" => {
-                    let mebibytes = args.number(name, value)? as u64;
+                    let mebibytes = args.number()? as u64;
                     if mebibytes == 0 {
                         return Err(opt_err!("weavon mcp: --max-input must be 1 or more"));
                     }
@@ -56,24 +51,27 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     config.max_input = mebibytes << 20;
                 },
                 "--max-memory" => {
-                    let value = args.text(name, value)?;
+                    let value = args.text()?;
                     let limit = MemoryLimit::parse_mib(value).map_err(|message| {
                         opt_err!("weavon mcp: {}", message)
                     })?;
                     config.max_memory = Some(limit);
                 },
                 "--sandbox" | "--allow-write" | "--allow-network" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     match name {
                         "--sandbox" => sandbox = true,
                         "--allow-write" => config.allow_write = true,
                         _ => config.allow_network = true,
                     }
                 },
-                _ => return Err(args.unknown(name)),
+                _ => return Err(args.unknown()),
             },
             Arg::Positional(input) => return Err(args.extra(input)),
         }
+    }
+    if crate::native::offline_from_env() || sandbox {
+        config.allow_network = false;
     }
     if sandbox {
         config.root = None;

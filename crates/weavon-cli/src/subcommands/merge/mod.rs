@@ -7,7 +7,6 @@
 #![forbid(unsafe_code)]
 
 use crate::Result;
-use crate::cold_text::MessageId;
 use weavon::shared::IntoText;
 mod data;
 mod paths;
@@ -52,10 +51,6 @@ use template::{CompiledTemplate, Escape, MAX_RENDERED_BYTES, RowContext};
 /// Default maximum number of worker threads when `--jobs` is omitted.
 const MAX_DEFAULT_JOBS: usize = 8;
 
-const OPTIONS: MessageId = text_id!(
-    "data data-format sheet range output-dir filename from to pdf-engine pdf-preset pdf-standard template css standalone strict jobs keep-going dry-run sandbox json"
-);
-
 /// Parsed CLI options for `weavon merge`.
 #[derive(Debug, Default)]
 struct MergeCli<'a> {
@@ -85,11 +80,10 @@ struct MergeCli<'a> {
 #[inline(never)]
 pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32> {
     let started = Instant::now();
-    let mut cli = parse_args(arguments)?;
+    let cli = parse_args(arguments)?;
     if cli.json {
         json = crate::JsonMode::Output;
     }
-    cli.keep_going |= json.enabled();
 
     let template_path = cli.template_path.ok_or_else(|| {
         opt_err!("weavon merge: specify a TEMPLATE input file.\nTry weavon merge --help for more information.")
@@ -290,7 +284,7 @@ fn filename_pattern(cli: &MergeCli<'_>, explicit_to: Option<&str>) -> Result<Str
 }
 
 fn parse_args(arguments: &[String]) -> Result<MergeCli<'_>> {
-    let mut args = Args::new("merge", OPTIONS, arguments);
+    let mut args = Args::new("merge", arguments);
     let mut cli = MergeCli::default();
     while let Some(arg) = args.next_arg() {
         match arg {
@@ -298,55 +292,55 @@ fn parse_args(arguments: &[String]) -> Result<MergeCli<'_>> {
                 cli.template_path = Some(path);
             }
             Arg::Positional(path) => return Err(args.extra(path)),
-            Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-d" | "--data" => cli.data_path = Some(args.text(name, value)?),
-                "--data-format" => cli.data_format = Some(args.text(name, value)?),
-                "--sheet" => cli.sheet = Some(args.text(name, value)?),
-                "--range" => cli.range = Some(args.text(name, value)?),
-                "--output-dir" => cli.output_dir = Some(args.text(name, value)?),
-                "--filename" => cli.filename = Some(args.text(name, value)?),
-                "-f" | "--from" => cli.from = Some(args.text(name, value)?),
-                "-t" | "--to" => cli.to = Some(args.text(name, value)?),
-                "--pdf-engine" => cli.pdf_engine = Some(args.text(name, value)?),
+            Arg::Option(name) => weavon::ast::match_name! { name,
+                "-d" | "--data" => cli.data_path = Some(args.text()?),
+                "--data-format" => cli.data_format = Some(args.text()?),
+                "--sheet" => cli.sheet = Some(args.text()?),
+                "--range" => cli.range = Some(args.text()?),
+                "--output-dir" => cli.output_dir = Some(args.text()?),
+                "--filename" => cli.filename = Some(args.text()?),
+                "-f" | "--from" => cli.from = Some(args.text()?),
+                "-t" | "--to" => cli.to = Some(args.text()?),
+                "--pdf-engine" => cli.pdf_engine = Some(args.text()?),
                 "--pdf-preset" => {
-                    let raw = args.text(name, value)?;
+                    let raw = args.text()?;
                     cli.pdf_preset = Some(crate::native::parse_pdf_preset(raw)?);
                 },
                 "--pdf-standard" => {
-                    let raw = args.text(name, value)?;
+                    let raw = args.text()?;
                     cli.pdf_standard = Some(crate::native::parse_pdf_standard(raw)?);
                 },
-                "--template" => cli.layout_template = Some(args.text(name, value)?),
-                "--css" => cli.css.push(args.text(name, value)?),
+                "--template" => cli.layout_template = Some(args.text()?),
+                "--css" => cli.css.push(args.text()?),
                 "-j" | "--jobs" => {
-                    let raw = args.text(name, value)?;
+                    let raw = args.text()?;
                     cli.jobs = Some(crate::native::parse_jobs(raw)?);
                 },
                 "-s" | "--standalone" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     cli.standalone = true;
                 },
                 "--strict" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     cli.strict = true;
                 },
                 "--keep-going" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     cli.keep_going = true;
                 },
                 "--dry-run" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     cli.dry_run = true;
                 },
                 "--sandbox" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     cli.sandbox = true;
                 },
                 "--json" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     cli.json = true;
                 },
-                _ => return Err(args.unknown(name)),
+                _ => return Err(args.unknown()),
             },
         }
     }

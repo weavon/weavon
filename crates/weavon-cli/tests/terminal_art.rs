@@ -434,7 +434,7 @@ fn the_first_welcome_comes_after_the_help_and_stays_on_the_last_screen() {
     assert!(work.marker().is_file());
     let mut all = screen.history.clone();
     all.extend(screen.lines());
-    let last_help_line = "or 'weavon help COMMAND' (or 'weavon COMMAND --help') for command help.";
+    let last_help_line = "Pandoc scripts  weavon setup pandoc";
     assert!(
         all.iter().any(|line| line == last_help_line),
         "the greeting erases no help"
@@ -1062,3 +1062,30 @@ fn has_sequence_finds_moves_and_erases_but_not_styles() {
 
 #[path = "terminal_art/document.rs"]
 mod document;
+
+#[test]
+fn only_an_interactive_rename_prints_a_notice() {
+    let work = Work::new("alias");
+    let (status, text) = run(&work, (90, 32), &["chunk", "--help"], &[]);
+    assert!(status.success(), "{text}");
+    assert!(
+        text.contains("Use weavon extract chunks for weavon chunk."),
+        "{text}"
+    );
+    for (args, env) in [
+        (&["chunk", "--help"][..], &[("CI", "true")][..]),
+        (&["chunk", "--help", "--json"], &[]),
+        (&["chunk", "--help", "--non-interactive"], &[]),
+        (&["fmt", "--help"], &[]),
+        (&["init", "--help"], &[]),
+        (&["find", "--help"], &[]),
+        (&["completions", "--help"], &[]),
+        (&["trust", "--help"], &[]),
+    ] {
+        let (status, text) = run(&work, (90, 32), args, env);
+        assert!(
+            status.success() && !text.contains(" for weavon "),
+            "{args:?} {text}"
+        );
+    }
+}

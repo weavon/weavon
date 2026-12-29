@@ -22,7 +22,6 @@ pub(super) mod x509;
 use super::Predicate;
 use crate::BoxError;
 use crate::Result;
-use crate::cold_text::MessageId;
 use crate::lists::{CollectVec as _, PushAll as _};
 use std::io::IsTerminal as _;
 
@@ -47,28 +46,6 @@ use super::document::{
 use super::lint::{self, Lint};
 use crate::convert::RunHooks;
 use crate::settings::{Settings, VarValue};
-
-const KNOWN: MessageId = text_id!(
-    "from to checks preflight overlay contact-sheet evidence signing-key verify-key signatures trust pdfx facturx citations source format diagnostics fail-on sandbox data-dir variable metadata help"
-);
-
-pub(super) fn option_lines() -> &'static str {
-    cold!(
-        "\
-\x20 --signatures               Check each signature of a PDF file, its certificate,
-                             and the changes after it
-  --trust FILE               With --signatures, the PEM or DER file of the
-                             certificates that you trust
-  --pdfx[=PROFILE]           Check a PDF file against PDF/X. PROFILE is x-1a, x-3,
-                             x-4 or x-6 (default: the profile in the file)
-  --facturx                  Check the Factur-X or ZUGFeRD invoice of a PDF file
-  --citations                Check the citation keys and the cross-references
-  --source [KEY=]FILE        With --citations, check the quotes of the citation KEY
-                             against FILE (default KEY: the file name). With
-                             --sandbox, FILE must be in the current folder
-"
-    )
-}
 
 const LINT: u8 = 1;
 const AUDIT: u8 = 2;
@@ -170,7 +147,7 @@ impl Report {
         if format == DiagnosticFormat::Human {
             crate::write_exact_stdout(text.as_bytes())?;
         } else {
-            crate::write_stdout(text.as_bytes())?;
+            crate::write_output(text.as_bytes())?;
         }
         Ok(Predicate::completed(fail_on.fails(self)).status())
     }
@@ -208,35 +185,42 @@ fn write_with_details(
     format: DiagnosticFormat,
     fail_on: FailOn,
     names: &[&str],
+    structured: bool,
 ) -> Result<i32> {
     match format {
-        DiagnosticFormat::Json if !details.is_empty() => {
+        DiagnosticFormat::Json if structured || !details.is_empty() => {
             let mut json = JsonWriter::new();
             json.object(|out| {
+                if structured {
+                    out.field_str("schema", "weavon.check")
+                        .field_str("schema_version", "1.0");
+                }
                 for (name, text) in [
                     ("findings", report.findings(format)),
                     ("audit", report.audit(format)),
                 ] {
                     if let Some(text) = text {
                         out.field_raw(name, text.trim_ascii_end());
+                    } else if structured {
+                        out.field_raw(name, if name == "findings" { "[]" } else { "null" });
                     }
                 }
                 for detail in details {
                     out.field_raw(detail.name, &detail.json);
                 }
             });
-            crate::write_stdout(weavon_data::concat2(&json.into_string(), "\n").as_bytes())?;
+            crate::write_output(weavon_data::concat2(&json.into_string(), "\n").as_bytes())?;
             return Ok(Predicate::completed(fail_on.fails(report)).status());
         }
         DiagnosticFormat::Human => {
             let details: String = details.iter().map(|detail| &*detail.text).collect();
-            crate::write_stdout(details.as_bytes())?;
+            crate::write_output(details.as_bytes())?;
             if let Some((diagnostics, _)) = &report.diagnostics
                 && diagnostics.is_empty()
             {
                 let audit = report.audit(format).unwrap_or_default();
                 let text = say!("{}No findings (checked: {}).\n", audit, names.join(", "));
-                crate::write_stdout(text.as_bytes())?;
+                crate::write_output(text.as_bytes())?;
                 return Ok(Predicate::completed(fail_on.fails(report)).status());
             }
         }
@@ -296,6 +280,7 @@ struct Request<'a> {
     format: DiagnosticFormat,
     fail_on: Option<FailOn>,
     checks: Option<u8>,
+    standard: Option<weavon_pdf::ComplianceStandard>,
     pdf_checks: PdfChecks<'a>,
     citations: CitationCheck<'a>,
     preflight: bool,
@@ -308,12 +293,13 @@ struct Request<'a> {
 
 #[inline(never)]
 fn parse(arguments: &[String]) -> Result<Request<'_>> {
-    let mut args = Args::new("check", KNOWN, arguments);
+    let mut args = Args::new("check", arguments);
     let mut request = Request {
         settings: Settings::default(),
         format: DiagnosticFormat::Human,
         fail_on: None,
         checks: None,
+        standard: None,
         pdf_checks: PdfChecks::default(),
         citations: CitationCheck::default(),
         preflight: false,
@@ -325,46 +311,54 @@ fn parse(arguments: &[String]) -> Result<Request<'_>> {
     };
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-f" | "--from" => request.settings.from = Some(args.text(name, value)?.to_owned()),
-                "-t" | "--to" => request.settings.to = Some(args.text(name, value)?.to_owned()),
+            Arg::Option(name) => weavon::ast::match_name! { name,
+                "-f" | "--from" => request.settings.from = Some(args.text()?.to_owned()),
+                "-t" | "--to" => request.settings.to = Some(args.text()?.to_owned()),
                 "--preflight" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     request.preflight = true;
                 },
-                "--overlay" => request.overlay = Some(args.text(name, value)?),
+                "--overlay" => request.overlay = Some(args.text()?),
                 "--contact-sheet" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     request.settings.native.contact_sheet = true;
                 },
-                "--evidence" => request.bundle = Some(evidence::bundle(args.text(name, value)?)?),
-                "--signing-key" => request.signing_key = Some(args.text(name, value)?),
-                "--verify-key" => request.verify_key = Some(args.text(name, value)?),
-                "--checks" => request.checks = Some(parse_checks(args.text(name, value)?)?),
+                "--evidence" => request.bundle = Some(evidence::bundle(args.text()?)?),
+                "--signing-key" => request.signing_key = Some(args.text()?),
+                "--verify-key" => request.verify_key = Some(args.text()?),
+                "--checks" => {
+                    let value=args.text()?;
+                    request.standard=match value{
+                        "access"=>Some(weavon_pdf::ComplianceStandard::PdfUa1),
+                        "archive"=>Some(weavon_pdf::ComplianceStandard::PdfA2u),
+                        _=>None,
+                    };
+                    request.checks=Some(if request.standard.is_some(){PDF}else{parse_checks(value)?});
+                },
                 "--format" | "--diagnostics" => {
-                    let value = args.text(name, value)?;
+                    let value = args.text()?;
                     request.format = DiagnosticFormat::parse(value).ok_or_else(|| {
                         option_error(say!("weavon check: unknown {} value '{}'. The values are human, json and sarif.", name, value))
                     })?;
                 },
                 "--fail-on" => {
-                    request.fail_on = Some(FailOn::parse("check", args.text(name, value)?)?);
+                    request.fail_on = Some(FailOn::parse("check", args.text()?)?);
                 },
                 "--sandbox" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     request.settings.sandbox = true;
                 },
                 "--data-dir" => {
-                    request.settings.data_dir = Some(args.text(name, value)?.to_owned());
+                    request.settings.data_dir = Some(args.text()?.to_owned());
                 },
                 "-V" | "--variable" | "-M" | "--metadata" => {
-                    push_value(&mut request.settings, name, args.text(name, value)?);
+                    push_value(&mut request.settings, name, args.text()?);
                 },
                 _ => {
-                    if !request.pdf_checks.option(&mut args, name, value)?
-                        && !request.citations.option(&mut args, name, value)?
+                    if !request.pdf_checks.option(&mut args, name)?
+                        && !request.citations.option(&mut args, name)?
                     {
-                        return Err(args.unknown(name));
+                        return Err(args.unknown());
                     }
                 },
             },
@@ -376,11 +370,7 @@ fn parse(arguments: &[String]) -> Result<Request<'_>> {
 
 #[inline(never)]
 pub(crate) fn verify_evidence(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
-    let mut args = Args::new(
-        "verify evidence",
-        const { text_id!("verify-key format help") },
-        arguments,
-    );
+    let mut args = Args::new("verify evidence", arguments);
     let mut file = None;
     let mut pin = None;
     let mut format = if json == crate::JsonMode::Output {
@@ -392,14 +382,12 @@ pub(crate) fn verify_evidence(arguments: &[String], json: crate::JsonMode) -> Re
         match arg {
             Arg::Positional(path) if file.is_none() => file = Some(path),
             Arg::Positional(extra) => return Err(args.extra(extra)),
-            Arg::Option("--verify-key", value) if pin.is_none() => {
-                pin = Some(args.text("--verify-key", value)?)
-            }
-            Arg::Option("--format", value) => {
-                format = DiagnosticFormat::parse(args.text("--format", value)?)
+            Arg::Option("--verify-key") if pin.is_none() => pin = Some(args.text()?),
+            Arg::Option("--format") => {
+                format = DiagnosticFormat::parse(args.text()?)
                     .ok_or_else(|| opt_err!("Give a valid format."))?
             }
-            Arg::Option(name, _) => return Err(args.unknown(name)),
+            Arg::Option(_) => return Err(args.unknown()),
         }
     }
     evidence::verify(
@@ -410,7 +398,7 @@ pub(crate) fn verify_evidence(arguments: &[String], json: crate::JsonMode) -> Re
 }
 
 #[inline(never)]
-pub(super) fn run_all(arguments: &[String]) -> Result<i32> {
+pub(super) fn run_all(arguments: &[String], structured: bool) -> Result<i32> {
     let mut request = parse(arguments)?;
     let inputs = std::mem::take(&mut request.inputs);
     if inputs.is_empty() && (request.bundle.is_some() || request.verify_key.is_some()) {
@@ -424,7 +412,7 @@ pub(super) fn run_all(arguments: &[String]) -> Result<i32> {
         ));
     }
     if inputs.len() < 2 {
-        return run(request, inputs.first().copied().unwrap_or("-"));
+        return run(request, inputs.first().copied().unwrap_or("-"), structured);
     }
     if request.bundle.is_some()
         || request.overlay.is_some()
@@ -436,35 +424,36 @@ pub(super) fn run_all(arguments: &[String]) -> Result<i32> {
     }
     let array = request.format == DiagnosticFormat::Json;
     if array {
-        crate::write_stdout(b"[")?;
+        crate::write_output(b"[")?;
     }
     let mut status = 0;
     for (i, input) in inputs.into_iter().enumerate() {
         if array && i > 0 {
-            crate::write_stdout(b",")?;
+            crate::write_output(b",")?;
         }
-        match run(parse(arguments)?, input) {
+        match run(parse(arguments)?, input, structured) {
             Ok(code) => status = status.max(code),
             Err(error) => {
                 if array {
-                    crate::write_stdout(b"null]")?;
+                    crate::write_output(b"null]")?;
                 }
                 return Err(error);
             }
         }
     }
     if array {
-        crate::write_stdout(b"]\n")?;
+        crate::write_output(b"]\n")?;
     }
     Ok(status)
 }
 
-fn run(request: Request<'_>, input: &str) -> Result<i32> {
+fn run(request: Request<'_>, input: &str, structured: bool) -> Result<i32> {
     let Request {
         mut settings,
         format,
         fail_on: wanted_fail_on,
         checks,
+        standard,
         pdf_checks,
         citations,
         preflight,
@@ -521,6 +510,21 @@ fn run(request: Request<'_>, input: &str) -> Result<i32> {
         .from
         .as_deref()
         .is_some_and(|s| FormatSpec::parse(s).name == FormatId::Pdf);
+    if let Some(standard) = standard {
+        if !pdf_input {
+            return Err(opt_err!("Give a PDF file to check."));
+        }
+        let report = weavon_pdf::check_pdf_compliance(&bytes, standard);
+        let text = match format {
+            DiagnosticFormat::Json => report.format_json(),
+            DiagnosticFormat::Human => report.format_human(),
+            DiagnosticFormat::Sarif => {
+                return Err(opt_err!("Choose human or json for PDF compliance."));
+            }
+        };
+        crate::write_output(text.as_bytes())?;
+        return Ok(i32::from(!report.passed));
+    }
     if preflight {
         return preflight::check(
             settings,
@@ -627,7 +631,7 @@ fn run(request: Request<'_>, input: &str) -> Result<i32> {
     if let (Some(path), Some(bytes)) = (bundle, snapshot) {
         evidence::write(path, signing_key, sandbox, input, &bytes, &report, &names)?;
     }
-    write_with_details(&details, &report, format, fail_on, &names)
+    write_with_details(&details, &report, format, fail_on, &names, structured)
 }
 
 fn enforce_check_sandbox(

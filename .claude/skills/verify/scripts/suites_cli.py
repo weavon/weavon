@@ -53,7 +53,9 @@ def suite_cli(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path)
         pv.returncode == 0
         and pv.stdout.startswith("pandoc 3.15\n")
         and all(h.returncode == 0 for h in help_texts)
-        and help_versions == [{"3.15"}, {"3.15"}]
+        and help_versions == [set(), {"3.15"}]
+        and len(help_texts[0].stdout.splitlines()) == 23
+        and max(map(len, help_texts[0].stdout.splitlines())) == 80
         and pc.returncode == 0
         and pc.stdout.strip() == "<p><em>compat</em></p>"
     )

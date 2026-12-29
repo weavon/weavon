@@ -546,8 +546,9 @@ fn extract_reads_a_scan_with_the_installed_ocr_pack() {
     );
     fs::write(work.path("scan.pdf"), scanned_pdf()).unwrap();
     let before = work.weavon(&["extract", "scan.pdf"]);
-    assert!(before.status.success(), "{}", stderr(&before));
-    assert!(!stdout(&before).contains("ocr of"), "{}", stdout(&before));
+    assert_eq!(before.status.code(), Some(4), "{}", stderr(&before));
+    assert!(stderr(&before).contains("The scan needs an OCR model."));
+    assert!(before.stdout.is_empty());
 
     let install = work.weavon(INSTALLS[0]);
     assert!(install.status.success(), "{}", stderr(&install));
@@ -784,10 +785,13 @@ fn extract_json_gives_one_json_error_for_a_refused_ocr_pack() {
         );
         assert_ne!(error["message"], "The scan needs an OCR model.", "{case}");
         assert_eq!(error["fix"], "weavon setup --models ocr", "{case}");
-        let warned = command(&["extract", "scan.pdf"]);
-        assert!(warned.status.success(), "{case}: {}", stderr(&warned));
-        assert!(stderr(&warned).contains("Warning: "), "{case}");
-        assert!(!stdout(&warned).contains("ocr of"), "{case}");
+        let failed = command(&["extract", "scan.pdf"]);
+        assert_eq!(failed.status.code(), Some(4), "{case}: {}", stderr(&failed));
+        assert!(
+            stderr(&failed).contains(error["message"].as_str().unwrap()),
+            "{case}"
+        );
+        assert!(failed.stdout.is_empty(), "{case}");
         for args in [
             &["extract", "text.md"][..],
             &["extract", "text.md", "--json"],
@@ -812,11 +816,8 @@ fn extract_json_gives_one_json_error_when_the_ocr_program_fails() {
         error["message"].as_str().unwrap().contains("exit code 1"),
         "{error}"
     );
-    let warned = work.weavon(&["extract", "scan.pdf"]);
-    assert!(warned.status.success(), "{}", stderr(&warned));
-    assert!(
-        stderr(&warned).contains("Warning: OCR failed on page 1 with exit code 1."),
-        "{}",
-        stderr(&warned)
-    );
+    let failed = work.weavon(&["extract", "scan.pdf"]);
+    assert_eq!(failed.status.code(), Some(4), "{}", stderr(&failed));
+    assert!(failed.stdout.is_empty());
+    assert!(stderr(&failed).contains(error["message"].as_str().unwrap()));
 }

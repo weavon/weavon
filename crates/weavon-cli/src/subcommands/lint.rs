@@ -1,7 +1,6 @@
 //! `weavon lint`: document checks (ADR 34 item 9).
 
 use crate::Result;
-use crate::cold_text::MessageId;
 use crate::lists::{CollectVec as _, PushAll as _};
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -23,21 +22,6 @@ use super::args::{Arg, Args};
 use super::check::{FailOn, Report};
 use super::document::{LoadOptions, Loaded, is_stdin, load_bytes, read_input, run_context};
 use crate::native::config::Loaded as Project;
-
-const KNOWN: MessageId = text_id!(
-    "from diagnostics disable no-check-files fail-on bibliography config no-config sandbox help"
-);
-
-pub(super) fn option_lines() -> &'static str {
-    cold!(
-        "\
-\x20     --sandbox              Read only the inputs, and only from the current
-                             folder. This also gives --no-check-files and
-                             --no-config. W009 uses only the references of
-                             the front matter.
-"
-    )
-}
 
 /// Maximum sibling book chapters scanned for cross-chapter target resolution.
 const MAX_BOOK_CHAPTERS: usize = 4096;
@@ -82,7 +66,7 @@ impl<'a> Lint<'a> {
     }
 
     fn parse(arguments: &'a [String]) -> Result<(DiagnosticFormat, FailOn, Self)> {
-        let mut args = Args::new("lint", KNOWN, arguments);
+        let mut args = Args::new("lint", arguments);
         let mut from = None;
         let mut format = DiagnosticFormat::Human;
         let mut disabled = BTreeSet::new();
@@ -94,26 +78,26 @@ impl<'a> Lint<'a> {
         let mut inputs = Vec::new();
         while let Some(arg) = args.next_arg() {
             match arg {
-                Arg::Option(name, value) => weavon::ast::match_name! { name,
-                    "-f" | "--from" => from = Some(args.text(name, value)?),
-                    "--config" => config_path = Some(args.text(name, value)?.to_owned()),
-                    "--bibliography" => bibliographies.push(args.text(name, value)?.to_owned()),
+                Arg::Option(name) => weavon::ast::match_name! { name,
+                    "-f" | "--from" => from = Some(args.text()?),
+                    "--config" => config_path = Some(args.text()?.to_owned()),
+                    "--bibliography" => bibliographies.push(args.text()?.to_owned()),
                     "--no-config" => {
-                        args.flag(name, value)?;
+                        args.flag()?;
                         no_config = true;
                     },
                     "--sandbox" => {
-                        args.flag(name, value)?;
+                        args.flag()?;
                         sandbox = true;
                     },
                     "--diagnostics" => {
-                        let value = args.text(name, value)?;
+                        let value = args.text()?;
                         format = DiagnosticFormat::parse(value).ok_or_else(|| {
                             opt_err!("weavon lint: unknown --diagnostics value '{}'. The values are human, json and sarif.", value)
                         })?;
                     },
                     "--disable" => {
-                        let rules = args.text(name, value)?;
+                        let rules = args.text()?;
                         for rule in rules
                             .split(',')
                             .map(str::trim)
@@ -127,11 +111,11 @@ impl<'a> Lint<'a> {
                         }
                     },
                     "--no-check-files" => {
-                        args.flag(name, value)?;
+                        args.flag()?;
                         check_files = false;
                     },
-                    "--fail-on" => fail_on = FailOn::parse("lint", args.text(name, value)?)?,
-                    _ => return Err(args.unknown(name)),
+                    "--fail-on" => fail_on = FailOn::parse("lint", args.text()?)?,
+                    _ => return Err(args.unknown()),
                 },
                 Arg::Positional(path) => inputs.push(path.to_owned()),
             }
@@ -805,7 +789,18 @@ mod tests {
     #[test]
     fn the_help_names_each_option() {
         let usage = super::super::Subcommand::Lint.usage();
-        for name in crate::cold_text::message(KNOWN).split_whitespace() {
+        for name in [
+            "from",
+            "diagnostics",
+            "disable",
+            "no-check-files",
+            "fail-on",
+            "bibliography",
+            "config",
+            "no-config",
+            "sandbox",
+            "help",
+        ] {
             assert!(
                 usage.contains(&format!("--{name}")),
                 "weavon lint --help does not name --{name}"

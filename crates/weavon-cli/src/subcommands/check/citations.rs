@@ -36,19 +36,14 @@ pub(super) struct CitationCheck<'a> {
 
 impl<'a> CitationCheck<'a> {
     /// Reads an option of this check. Returns `false` for another option.
-    pub(super) fn option(
-        &mut self,
-        args: &mut Args<'a>,
-        name: &str,
-        value: Option<&'a str>,
-    ) -> Result<bool> {
+    pub(super) fn option(&mut self, args: &mut Args<'a>, name: &str) -> Result<bool> {
         match name {
             "--citations" => {
-                args.flag(name, value)?;
+                args.flag()?;
                 self.wanted = true;
             }
             "--source" => {
-                let value = args.text(name, value)?;
+                let value = args.text()?;
                 let stem = || Path::new(value).file_stem()?.to_str();
                 let source = value.split_once('=');
                 self.sources

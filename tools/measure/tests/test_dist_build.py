@@ -473,6 +473,21 @@ class PublishedBuild(unittest.TestCase):
                     self.assertEqual(build.code, 0, build.stderr)
 
 
+class ManualStaging(unittest.TestCase):
+    def test_pages_follow_the_executable_across_feature_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp) / "build with spaces"
+            for suffix, name in (("abc", "read"), ("def", "edit")):
+                out = dist / "build" / f"weavon-cli-{suffix}" / "out"
+                (out / "man").mkdir(parents=True)
+                (out / "man/weavon.1").write_text("help")
+                (out / f"man/weavon-{name}.1").write_text(name)
+                (dist / "weavon.d").write_text(f"weavon: {out}/commands.rs other\n")
+                dist_build.stage_man(dist)
+                pages = {p.name: p.read_text() for p in (dist / "man").iterdir()}
+                self.assertEqual(pages, {"weavon.1": "help", f"weavon-{name}.1": name})
+
+
 class Arm64LinuxPages(unittest.TestCase):
     TARGETS = ("aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl")
 

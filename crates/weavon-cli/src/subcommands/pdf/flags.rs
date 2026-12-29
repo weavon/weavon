@@ -1,8 +1,6 @@
 use crate::BoxError;
 use crate::Result;
 
-use super::usage_text;
-
 const SWITCHES: [&str; 2] = ["--in-place", "--flatten"];
 
 const REPEATS: [&str; 3] = ["--set", "--term", "--rect"];
@@ -13,11 +11,12 @@ pub(super) struct Flags<'a> {
 }
 
 pub(super) fn usage() -> BoxError {
-    crate::opt_err(usage_text())
+    crate::opt_err(crate::subcommands::Subcommand::Pdf.usage())
 }
 
 impl<'a> Flags<'a> {
-    pub(super) fn parse(args: &'a [String], allowed: &[&'static str]) -> Result<Self> {
+    pub(super) fn parse(args: &'a [String], command: &str) -> Result<Self> {
+        let allowed = super::super::topic(&weavon_data::concat2("allowed pdf ", command));
         let mut args = args.iter().map(String::as_str);
         let mut flags = Flags {
             files: Vec::new(),
@@ -36,9 +35,9 @@ impl<'a> Flags<'a> {
                 .split_once('=')
                 .map_or((arg, None), |(k, v)| (k, Some(v)));
             let key = if key == "-o" { "--output" } else { key };
-            let &name = allowed
-                .iter()
-                .find(|&&name| name == key)
+            let name = allowed
+                .split(' ')
+                .find(|&name| name == key)
                 .ok_or_else(|| opt_err!("This command has no option {}.", key))?;
             if flags.on(name) && !REPEATS.contains(&name) {
                 return Err(opt_err!("Give {} one time.", name));

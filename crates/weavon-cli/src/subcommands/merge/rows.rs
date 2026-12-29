@@ -328,13 +328,13 @@ pub(super) fn emit_summary(
         });
         let mut text = out.into_string();
         text.push('\n');
-        crate::write_stdout(text.as_bytes())?;
+        crate::write_output(text.as_bytes())?;
     } else if dry_run {
         let mut text = String::new();
         for item in results {
             let _ = writeln!(text, "{}", item.display_path);
         }
-        crate::write_stdout(text.as_bytes())?;
+        crate::write_output(text.as_bytes())?;
         if !json.enabled() {
             note(&say!(
                 "Dry run: planned {}/{} documents into {} in {} ms",

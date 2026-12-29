@@ -2,7 +2,7 @@
 //! suffix so the static table stays compact.
 
 fn group(index: usize) -> &'static str {
-    weavon_data::cold::get(weavon_data::cold::CLI_DATA_FILES)
+    weavon_data::cold::get(weavon_data::cold::PROGRAM_DATA_FILES)
         .lines()
         .nth(index)
         .unwrap_or_default()

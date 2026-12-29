@@ -147,7 +147,7 @@ pub(crate) fn redact_in_place(
 }
 
 pub(super) fn check(args: &[String]) -> Result<i32> {
-    let flags = Flags::parse(args, &["--term", "--rect"])?;
+    let flags = Flags::parse(args, "verify-redaction")?;
     let [file] = flags.files[..] else {
         return Err(usage());
     };
@@ -164,7 +164,7 @@ pub(super) fn check(args: &[String]) -> Result<i32> {
         .iter()
         .any(|target| matches!(target, RedactTarget::Text { .. }))
     {
-        crate::write_stdout(
+        crate::write_output(
             b"The specified terms were not found in file bytes, object strings, decoded streams or page text.\n",
         )?;
         if report.shows_text {
@@ -182,7 +182,7 @@ pub(super) fn check(args: &[String]) -> Result<i32> {
         .iter()
         .any(|target| matches!(target, RedactTarget::Region { .. }))
     {
-        crate::write_stdout(
+        crate::write_output(
             b"No glyph, image, shading or annotation overlaps the specified page rectangles.\n",
         )?;
     }

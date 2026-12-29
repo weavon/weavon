@@ -67,7 +67,7 @@ fn validate_command(command: &Value) -> Result {
 
 #[test]
 fn help_json_matches_the_screen_and_every_topic() -> Result {
-    let screen = String::from_utf8(run(&["--help"])?.stdout)?;
+    let screen = String::from_utf8(run(&["help", "all"])?.stdout)?;
     let root = help(&["--help", "--json"])?;
     let mut names = BTreeSet::new();
     for command in root["commands"].as_array().ok_or("commands")? {
@@ -119,13 +119,18 @@ fn help_json_matches_the_screen_and_every_topic() -> Result {
             }
         }
     }
-    let shown: BTreeSet<_> = screen
-        .lines()
-        .filter_map(|line| line.strip_prefix("    "))
-        .filter_map(|line| line.split_ascii_whitespace().next())
-        .collect();
-    assert!(shown.contains("convert") && shown.contains("inspect"));
-    assert_eq!(names, shown);
+    let tree = root["tree"].as_array().ok_or("tree")?;
+    let paths: BTreeSet<_> = tree.iter().filter_map(|row| row["path"].as_str()).collect();
+    assert_eq!(paths.len(), tree.len());
+    assert!(paths.contains("convert") && paths.contains("inspect"));
+    for path in paths {
+        assert!(
+            screen
+                .lines()
+                .any(|s| s.strip_prefix("    ").is_some_and(|s| s.starts_with(path))),
+            "{path}"
+        );
+    }
     for name in ["index", "grep", "read"] {
         assert_eq!(names.contains(name), cfg!(feature = "index"), "{name}");
     }

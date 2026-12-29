@@ -25,15 +25,17 @@ fn converts_one_document(args: &[String]) -> bool {
     };
     let name = std::path::Path::new(program).file_stem();
     name.is_some_and(|name| name == "weavon" || name == "pandoc")
+        && !Subcommand::is_command(rest)
         && !rest.iter().any(|arg| {
-            Subcommand::from_name(arg).is_some()
-                || Subcommand::from_alias(arg).is_some()
-                || matches!(arg.as_str(), "server" | "serve" | "lua")
-                || arg.ends_with(".lua")
+            arg.ends_with(".lua")
                 || ["__weavon", "-L", "--lua", "--output-d"]
                     .iter()
                     .any(|start| arg.starts_with(start))
         })
+        && !rest
+            .iter()
+            .take_while(|arg| arg.as_str() != "--")
+            .any(|arg| arg == "--watch")
 }
 
 #[cfg(test)]
@@ -49,6 +51,9 @@ mod tests {
     fn only_the_command_line_of_one_conversion_opens_the_arena() {
         for line in [
             "weavon",
+            "weavon a.md -o edit",
+            "weavon a.md grep",
+            "weavon -- read",
             "/usr/bin/pandoc -f markdown -t html a.md -o b.html",
             "weavon convert a.docx -o a.md",
             "weavon --compat=pandoc -s a.md b.md",
@@ -61,6 +66,9 @@ mod tests {
             "weavon --json lsp",
             "weavon mcp",
             "weavon watch a.md -o a.html",
+            "weavon --watch a.md -o a.html",
+            "weavon convert --watch a.md -o a.html",
+            "weavon a.md -o a.html --watch",
             "weavon preview a.md",
             "weavon build docs",
             "weavon scan a.md",

@@ -1,7 +1,6 @@
 //! `weavon init`: a starter `weavon.yaml` or project template.
 
 use crate::Result;
-use crate::cold_text::MessageId;
 use crate::lists::CollectVec as _;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
@@ -10,8 +9,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use weavon::did_you_mean;
 
 use super::args::{Arg, Args};
-
-const KNOWN: MessageId = text_id!("dir force help template");
 
 /// The name of the file that `weavon init` writes.
 const FILE_NAME: &str = "weavon.yaml";
@@ -63,23 +60,23 @@ fn template_files(name: &str) -> Result<(&'static str, Vec<TemplateFile>)> {
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new("init", KNOWN, arguments);
+    let mut args = Args::new("init", arguments);
     let mut dir = None;
     let mut force = false;
     let mut template = None;
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name @ "--dir", value) => {
-                dir = Some(PathBuf::from(args.text(name, value)?));
+            Arg::Option("--dir") => {
+                dir = Some(PathBuf::from(args.text()?));
             }
-            Arg::Option(name @ "--force", value) => {
-                args.flag(name, value)?;
+            Arg::Option("--force") => {
+                args.flag()?;
                 force = true;
             }
-            Arg::Option(name @ ("--template" | "-t"), value) => {
-                template = Some(args.text(name, value)?);
+            Arg::Option("--template" | "-t") => {
+                template = Some(args.text()?);
             }
-            Arg::Option(name, _) => return Err(args.unknown(name)),
+            Arg::Option(_) => return Err(args.unknown()),
             Arg::Positional(path) => return Err(args.extra(path)),
         }
     }
@@ -91,7 +88,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             .iter()
             .map(|f| display_path(&base, f.path))
             .collect_vec();
-        crate::write_stdout(
+        crate::write_output(
             say!(
                 "Created '{}' project ({} files):\n  {}\n\n\
                  Build with:\n  weavon build\n",
@@ -116,7 +113,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     }
     write_starter(&path, force)?;
     let shown = path.display();
-    crate::write_stdout(
+    crate::write_output(
         say!(
             "Created {} with the profiles web, pdf and llm.\n\
              \n\

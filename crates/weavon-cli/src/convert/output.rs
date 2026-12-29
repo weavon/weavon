@@ -86,7 +86,7 @@ pub(super) fn write_output(
 ) -> Result<()> {
     match output {
         Some(path) => write_file(path, &|file| file.write_all(bytes)),
-        None if mode.is_native() => Ok(crate::write_stdout(bytes)?),
+        None if mode.is_native() => crate::write_output(bytes),
         None => {
             crate::memory::check_peak();
             let mut stdout = std::io::stdout().lock();

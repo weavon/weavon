@@ -673,11 +673,18 @@ impl CustomScript {
 /// Runs the Lua interpreter as `pandoc lua [OPTIONS] [SCRIPT ARGS]` does.
 /// `program` is `pandoc lua`, or `pandoc-lua` for a program of that name.
 #[cfg(feature = "lua")]
-pub(crate) fn interpreter(program: &str, args: &[String]) -> Result<()> {
+pub(crate) fn interpreter(program: &str, args: &[String], sandbox: bool) -> Result<()> {
     use std::io::IsTerminal as _;
 
     let request = weavon_lua::parse_interpreter_args(program, args)?;
-    let mut context = Context::native();
+    let mut context = if crate::native::offline_from_env() {
+        let host = weavon::GuardedNativeHost::for_mode(weavon::CompatMode::Native, true, &[]);
+        let mut ctx = Context::new(host.boxed());
+        ctx.set_compat_mode(weavon::CompatMode::Native);
+        ctx
+    } else {
+        Context::native()
+    };
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     let max_bytes = max_script_bytes(&context);
     let stdin_is_terminal = std::io::stdin().is_terminal();
@@ -708,7 +715,11 @@ pub(crate) fn interpreter(program: &str, args: &[String]) -> Result<()> {
     let script = script_buf
         .as_ref()
         .map(|(name, source)| weavon_lua::LuaFilter { path: name, source });
-    let settings = Settings::default();
+    let mut settings = Settings::default();
+    if sandbox {
+        settings.sandbox = true;
+        settings.native.mode = weavon::CompatMode::Native;
+    }
     let data_dir = crate::default_user_data_dir();
     context.state.user_data_dir = Some(data_dir.as_str().into_text());
     context.state.data_dirs = crate::pandoc_data_dirs()
@@ -722,13 +733,15 @@ pub(crate) fn interpreter(program: &str, args: &[String]) -> Result<()> {
         writer: &writer,
     };
     let environment = environment("", &settings, &data_dir, options, &context);
-    Ok(weavon_lua::run_interpreter(
-        &request,
-        script.as_ref(),
-        &environment,
-        &mut context,
-        stdin_is_terminal,
-    )?)
+    Ok(with_sandbox_deadline(sandbox, &mut context, |context| {
+        weavon_lua::run_interpreter(
+            &request,
+            script.as_ref(),
+            &environment,
+            context,
+            stdin_is_terminal,
+        )
+    })?)
 }
 
 /// A program without the Cargo feature `lua` (for example a WebAssembly
@@ -849,8 +862,75 @@ impl CustomScript {
 
 /// Without Lua, `pandoc lua` gives the error of a Pandoc without Lua.
 #[cfg(not(feature = "lua"))]
-pub(crate) fn interpreter(_program: &str, _args: &[String]) -> Result<()> {
+pub(crate) fn interpreter(_program: &str, _args: &[String], _sandbox: bool) -> Result<()> {
     Err(weavon::Error::NoScriptingEngine.into())
+}
+
+fn is_help(program: &str, arguments: &[String]) -> bool {
+    program == "weavon"
+        && arguments
+            .iter()
+            .any(|s| matches!(s.as_str(), "-h" | "--help"))
+        && arguments.iter().all(|s| {
+            matches!(
+                s.as_str(),
+                "-h" | "--help" | "--json" | "--sandbox" | "--offline" | "--non-interactive"
+            )
+        })
+}
+
+#[inline(never)]
+pub(crate) fn try_run(program: &str, rest: &[String]) -> Option<i32> {
+    let leading = rest.len() - crate::subcommands::command_args(rest).len();
+    let tail = &rest[leading..];
+    if tail.first().map(String::as_str) != Some("lua") || (leading > 0 && program != "weavon") {
+        return None;
+    }
+    let arguments = &tail[1..];
+    if is_help(program, arguments) {
+        return None;
+    }
+    if leading == 0 {
+        crate::native::OFFLINE.set(false);
+        return Some(crate::exit_code(
+            interpreter("pandoc lua", arguments, false).map(|()| 0),
+            None,
+        ));
+    }
+    let prefix = &rest[..leading];
+    let variable = std::env::var(crate::native::COMPAT_VARIABLE).ok();
+    let (mode, mut prefix_rest, _) =
+        match crate::native::resolve_mode_with_origin(prefix, variable.as_deref(), program) {
+            Ok(resolved) => resolved,
+            Err(error) if crate::JsonMode::requested(prefix) => {
+                return Some(crate::report::exit(&error));
+            }
+            Err(error) => return Some(crate::exit_code(Err(error.into()), None)),
+        };
+    if !mode.is_native() {
+        if prefix_rest.is_empty() {
+            crate::native::OFFLINE.set(false);
+            return Some(crate::exit_code(
+                interpreter("pandoc lua", arguments, false).map(|()| 0),
+                None,
+            ));
+        }
+        return None;
+    }
+    let json = match crate::JsonMode::take(&mut prefix_rest) {
+        Ok(mode) => mode,
+        Err(error) => return Some(crate::exit_code(Err(error), None)),
+    };
+    let offline = prefix_rest.iter().any(|a| a == "--offline");
+    let sandbox = prefix_rest.iter().any(|a| a == "--sandbox");
+    crate::native::OFFLINE.set(offline);
+    let result = interpreter("pandoc lua", arguments, sandbox).map(|()| 0);
+    crate::native::OFFLINE.set(false);
+    Some(if json.enabled() {
+        result.unwrap_or_else(|e| crate::report::exit(&e))
+    } else {
+        crate::exit_code(result, None)
+    })
 }
 
 #[cfg(all(test, feature = "lua"))]

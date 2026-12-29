@@ -31,25 +31,6 @@ const CACHE_KEY: &str = "diff.weavon.cachetextconv";
 const MERGE_NAME_KEY: &str = "merge.weavon.name";
 const MERGE_DRIVER_KEY: &str = "merge.weavon.driver";
 
-pub(super) fn option_lines() -> &'static str {
-    cold!(
-        "\
-\x20     --merge BASE OURS THEIRS PATH
-                      The command that Git runs to merge a .docx file. Writes the
-                      result to OURS. A conflict gives exit code 1, and the document
-                      then has the texts of both sides as tracked changes.
-"
-    )
-}
-pub(super) fn setup_command() -> &'static str {
-    cold!(
-        "\
-\x20 git              Let Git show the changes of documents, and merge Word files.
-                   See weavon setup git --help.
-"
-    )
-}
-
 fn check_script() -> &'static str {
     crate::cold_text::get(crate::cold_text::GIT_SETUP_CHECK)
 }
@@ -68,21 +49,17 @@ fn program() -> String {
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new(
-        "git-setup",
-        const { text_id!("global pre-commit dry-run dir merge help") },
-        arguments,
-    );
+    let mut args = Args::new("git-setup", arguments);
     let (mut global, mut hook, mut dry, mut merges) = (false, false, false, false);
     let mut files = Vec::new();
     let mut dir = PathBuf::from(".");
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) => files.push(path),
-            Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "--dir" => dir = PathBuf::from(args.text(name, value)?),
+            Arg::Option(name) => weavon::ast::match_name! { name,
+                "--dir" => dir = PathBuf::from(args.text()?),
                 "--global" | "--pre-commit" | "--dry-run" | "--merge" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     match name {
                         "--global" => global = true,
                         "--pre-commit" => hook = true,
@@ -90,7 +67,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                         _ => dry = true,
                     }
                 },
-                _ => return Err(args.unknown(name)),
+                _ => return Err(args.unknown()),
             },
         }
     }
@@ -180,7 +157,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 }
 
 fn report(text: &str) -> Result<()> {
-    crate::write_stdout(text.as_bytes()).map_err(Into::into)
+    crate::write_output(text.as_bytes())
 }
 
 fn git_text(dir: &Path, args: &[&str], optional: bool) -> Result<Option<String>> {

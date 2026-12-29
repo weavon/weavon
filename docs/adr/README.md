@@ -4,7 +4,7 @@ Each record in this folder answers where code goes or what a public output promi
 
 | Record | Question that it answers |
 | --- | --- |
-| [0001. Commands](0001-commands.md) | Which commands are on the first help screen, and what happens to the old names? |
+| [0001. Commands](0001-commands.md) | How do users find commands and keep using older names? |
 | [0002. Locators](0002-locators.md) | How does a user or a program name one part of a document, and which fields does a chunk have? |
 | [0003. Stability of structured output](0003-stability.md) | What can change in JSON output, boxes and MCP schemas between versions? |
 | [0004. Seams](0004-seams.md) | Which four homes can code have, and which licence and size rules apply? |

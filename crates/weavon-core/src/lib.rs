@@ -48,7 +48,7 @@ pub mod spine;
 /// Output helpers shared by Weavon's native hosts.
 #[doc(hidden)]
 pub mod host {
-    pub use crate::diagnostics::terminal_bytes;
+    pub use crate::diagnostics::{command_hint, terminal_bytes};
 }
 
 pub use bwt::decompress_bwt;

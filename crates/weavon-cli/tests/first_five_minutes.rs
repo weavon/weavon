@@ -783,10 +783,10 @@ fn version_formats_and_options_hints_preserve_compat_parity() {
         compat_opt.stderr,
         "Unknown option --clean.\nTry pandoc --help for more information.\n"
     );
-    let help = work.run(&["--help"]);
+    let help = work.run(&["help", "all"]);
     assert_eq!(help.code, 0);
     assert!(
-        help.stdout.contains("--compat=pandoc") && help.stdout.contains("turns off native options"),
+        help.stdout.contains("--compat=native|pandoc"),
         "{}",
         help.stdout
     );
@@ -925,11 +925,7 @@ fn subcommand_and_version_words_ignore_same_named_directories() {
     // `weavon help` with a directory named `help` prints help.
     let help = work.run(&["help"]);
     assert_eq!(help.code, 0, "stderr: {}", help.stderr);
-    let usage = if cfg!(windows) {
-        "Usage:\r\n  weavon"
-    } else {
-        "Usage:\n  weavon"
-    };
+    let usage = "Weavon converts, reads, edits and checks documents.";
     assert!(help.stdout.contains(usage), "{}", help.stdout);
 
     // Every other subcommand word with a directory of the same name still dispatches cleanly.

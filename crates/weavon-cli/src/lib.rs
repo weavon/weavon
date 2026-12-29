@@ -162,6 +162,12 @@ pub fn main_executable(args: Vec<String>) -> i32 {
 
 fn main_impl(mut args: Vec<String>, process: bool) -> i32 {
     let program = program_name(&args);
+    if program == "weavon"
+        && args.get(1).is_some_and(|v| v == "__complete")
+        && resolve_fast_version_mode(&program).is_some_and(CompatMode::is_native)
+    {
+        return exit_code(subcommands::complete(&args[2..]), None);
+    }
     #[cfg(feature = "server")]
     if let Some((first, arguments)) = args.get(1..).unwrap_or_default().split_first()
         && weavon_server::worker::is_worker_start(first)
@@ -240,14 +246,14 @@ fn is_main_thread_info_request(program: &str, rest: &[String]) -> bool {
 
 #[cfg(feature = "server")]
 fn write_native_server_help(program: &str) -> Result<()> {
-    let text = cold_text::get(cold_text::LIB_NATIVE_SERVER_HELP);
+    let text = subcommands::topic("server");
     if program == "weavon-server" {
-        Ok(write_stdout(
+        write_output(
             text.replacen("weavon server", "weavon-server", 1)
                 .as_bytes(),
-        )?)
+        )
     } else {
-        Ok(write_stdout(text.as_bytes())?)
+        write_output(text.as_bytes())
     }
 }
 
@@ -258,10 +264,11 @@ fn run(args: &[String]) -> i32 {
     // interpreter. Its arguments belong to the script, so no `--compat`
     // is removed from them.
     if program == "pandoc-lua" {
-        return exit_code(lua_interpreter(program, rest).map(|()| 0), None);
+        native::OFFLINE.set(false);
+        return exit_code(lua::interpreter(program, rest, false).map(|()| 0), None);
     }
-    if let Some(("lua", arguments)) = rest.split_first().map(|(a, r)| (a.as_str(), r)) {
-        return exit_code(lua_interpreter("pandoc lua", arguments).map(|()| 0), None);
+    if let Some(code) = lua::try_run(program, rest) {
+        return code;
     }
     let variable = std::env::var(native::COMPAT_VARIABLE).ok();
     let (mode, mut rest, compat_explicit) =
@@ -272,19 +279,48 @@ fn run(args: &[String]) -> i32 {
             }
             Err(error) => return exit_code(Err(error.into()), None),
         };
-    if mode.is_native()
-        && let Some(code) = JsonMode::dispatch(program, compat_explicit, &mut rest)
-    {
-        return code;
+    if !mode.is_native() {
+        return exit_code(
+            run_checked(program, mode, compat_explicit, &rest, JsonMode::Off),
+            None,
+        );
     }
-    let result = run_checked(program, mode, compat_explicit, &rest, JsonMode::Off);
-    exit_code(result, mode.is_native().then_some(rest.as_slice()))
+    let json = match JsonMode::take(&mut rest) {
+        Ok(mode) => mode,
+        Err(error) => return exit_code(Err(error), None),
+    };
+    let policy = subcommands::policy(&mut rest);
+    let original = rest.first().cloned().unwrap_or_default();
+    let result = policy
+        .and_then(|policy| subcommands::normalize(&mut rest, json, policy))
+        .and_then(|()| {
+            if json.enabled() {
+                json.run(program, compat_explicit, &mut rest)
+            } else {
+                run_checked(program, mode, compat_explicit, &rest, json)
+            }
+        })
+        .map_err(|e| {
+            if e.exit_code() == 6
+                && subcommands::words().any(|w| w == original)
+                && std::path::Path::new(&original).exists()
+            {
+                opt_err!("{}\nFix: weavon ./{}",display:e,original)
+            } else {
+                e
+            }
+        });
+    if json.enabled() {
+        result.unwrap_or_else(|e| report::exit(&e))
+    } else {
+        exit_code(result, Some(&rest))
+    }
 }
 
 /// Prints the error of a run and returns the exit code. In native mode
 /// (`native_args` is the command line), an unknown format or extension gets
 /// a "did you mean?" line.
-fn exit_code(result: Result<i32>, native_args: Option<&[String]>) -> i32 {
+pub(crate) fn exit_code(result: Result<i32>, native_args: Option<&[String]>) -> i32 {
     let error = match result {
         Ok(code) => return code,
         Err(error) => error,
@@ -570,11 +606,27 @@ fn check_mistyped_subcommand(positional: &[String]) -> Result<()> {
     {
         return Ok(());
     }
+    if let Some(redirect) = weavon_data::cold::lookup(weavon_data::cold::COMMAND_REDIRECTS, first) {
+        return Err(opt_err!(
+            "error: no file or command '{}'\nFix: weavon {}",
+            first,
+            redirect
+        ));
+    }
     if let Some(near) = native::hints::subcommand_hint(first) {
         return Err(opt_err!(
             "error: no file or command '{}'\nhint: did you mean 'weavon {}'?",
             first,
             near
+        ));
+    }
+    if !first.is_empty()
+        && first.bytes().all(|b| b.is_ascii_alphabetic())
+        && !std::path::Path::new(first).exists()
+    {
+        return Err(opt_err!(
+            "error: no file or command '{}'\nFix: weavon help all",
+            first
         ));
     }
     Ok(())
@@ -602,20 +654,22 @@ fn run_checked(
         if let Some((name, arguments)) = rest.split_first() {
             let is_word = || !std::path::Path::new(name).is_file();
             match name.as_str() {
+                #[cfg(feature = "server")]
+                "server" => {
+                    return Ok(server::dispatch_http(
+                        program,
+                        mode,
+                        arguments,
+                        json.enabled(),
+                    ));
+                }
                 "verify" if arguments.first().is_some_and(|arg| arg == "evidence") => {
                     return subcommands::check::verify_evidence(&arguments[1..], json);
-                }
-                "find" => {
-                    return subcommands::run_with_mode(
-                        subcommands::Subcommand::Grep,
-                        arguments,
-                        json,
-                    );
                 }
                 "help" => return help::run(arguments),
                 "version" if arguments.is_empty() && is_word() => {
                     let text = info::version_text("weavon", &user_data_dir_text());
-                    write_stdout(text.as_bytes())?;
+                    write_output(text.as_bytes())?;
                     return Ok(0);
                 }
                 "licenses" | "licences" if is_word() => return licenses::run(arguments),
@@ -629,7 +683,7 @@ fn run_checked(
                     if json == JsonMode::Output {
                         return help::json(Some("convert"));
                     }
-                    write_stdout(cold_text::local(cold_text::LOCAL_CONVERT_HELP).as_bytes())?;
+                    write_output(subcommands::topic("convert").as_bytes())?;
                     return Ok(0);
                 }
                 return run_native_with_origin(program, arguments, compat_explicit, false, json);
@@ -637,13 +691,6 @@ fn run_checked(
             if let Some(command) = subcommands::Subcommand::from_name(name) {
                 let _sandbox_walk = reset_sandbox_walk();
                 return subcommands::run_with_mode(command, arguments, json);
-            }
-            if let Some((command, option)) = subcommands::Subcommand::from_alias(name) {
-                let arguments: Vec<String> = std::iter::once(option.to_owned())
-                    .chain(arguments.iter().cloned())
-                    .collect_vec();
-                let _sandbox_walk = reset_sandbox_walk();
-                return subcommands::run_with_mode(command, &arguments, json);
             }
         }
         return run_native_with_origin(program, rest, compat_explicit, true, json);
@@ -680,7 +727,7 @@ fn run_info(command: &cli::InfoCommand, program: &str, settings: &Settings) -> R
         bytes
     };
     if settings.native.mode.is_native() {
-        Ok(write_stdout(&bytes)?)
+        write_output(&bytes)
     } else {
         write_exact_stdout(&bytes)
     }
@@ -711,12 +758,12 @@ fn run_native_with_origin(
     match run {
         NativeRun::Exit(code) => Ok(code),
         NativeRun::Convert(mut settings, positional, _) => {
-            subcommands::extract::use_installed_ocr();
             settings.native.json = json;
             convert::native_steps::set_machine_format(settings.native.diagnostics);
             if allow_subcommand_hint && !after_separator {
                 check_mistyped_subcommand(&positional)?;
             }
+            subcommands::extract::use_installed_ocr();
             if settings.native.output_dir.is_some() {
                 return Ok(subcommands::batch::run_conversion_batch(
                     *settings, positional,
@@ -878,7 +925,7 @@ fn native_settings_with_origin(
         }
     }
     if settings.native.print_config {
-        write_stdout(native::config::print(config, &parsed, &settings).as_bytes())?;
+        write_output(native::config::print(config, &parsed, &settings).as_bytes())?;
         return Ok((NativeRun::Exit(0), false));
     }
     let after_separator = parsed.first_positional_after_separator;
@@ -896,19 +943,18 @@ fn version_requested(arguments: &[String]) -> bool {
         .any(|arg| arg == "-v" || arg == "--version")
 }
 
-/// Runs the Lua interpreter with the arguments after `pandoc lua`.
-fn lua_interpreter(program: &str, arguments: &[String]) -> Result<()> {
-    lua::interpreter(program, arguments)
-}
-
 /// Writes bytes to standard output. A closed downstream pipe (`BrokenPipe`)
 /// exits cleanly like standard Unix CLI tools.
 pub fn write_stdout(bytes: &[u8]) -> weavon::Result<()> {
+    Ok(write_output(bytes)?)
+}
+
+fn write_output(bytes: &[u8]) -> Result<()> {
     memory::check_peak();
     let mut stdout = terminal::TextStdout;
     let result = stdout.write_all(bytes).and_then(|()| stdout.flush());
     memory::finish_staging();
-    Ok(stdout_result(result)?)
+    stdout_result(result)
 }
 
 fn write_exact_stdout(bytes: &[u8]) -> Result<()> {

@@ -163,6 +163,8 @@ jobs:
             binary="weavon.exe"
           fi
           cp "target/$TARGET/dist/$binary" "$name/"
+          python -B tools/measure/dist_build.py stage-man "target/$TARGET/dist"
+          cp -R "target/$TARGET/dist/man" "$name/"
           cp LICENSE-MIT LICENSE-APACHE README.md THIRD_PARTY_NOTICES.md \
             target/THIRD_PARTY_LICENSES.html "$name/"
           cp -R third_party/licences/* "$name/third_party/licences/"

@@ -24,34 +24,23 @@ impl JsonMode {
         Self::take(&mut args.to_vec()).is_ok_and(Self::enabled)
     }
 
-    pub(crate) fn dispatch(program: &str, explicit: bool, args: &mut Vec<String>) -> Option<i32> {
-        match Self::take(args) {
-            Ok(Self::Off) => None,
-            Ok(json) => Some(
-                json.run(program, explicit, std::mem::take(args))
-                    .unwrap_or_else(|error| exit(&error)),
-            ),
-            Err(error) => Some(crate::exit_code(Err(error), None)),
-        }
-    }
-
     pub(crate) fn take(args: &mut Vec<String>) -> Result<Self> {
         let mut mode = Self::Off;
-        crate::opts::take_options(args, &["--json", "--error-format"], |arg, words| {
+        crate::opts::take_options(args, &mut |arg, words| {
             if arg == "--json" {
                 mode = Self::Output;
                 return Ok(true);
             }
             let format = match arg.strip_prefix("--error-format") {
-                Some("") => Some(words.next().unwrap_or_default()),
-                Some(value) => value.strip_prefix('=').map(str::to_owned),
+                Some("") => Some(words.next().map_or("", String::as_str)),
+                Some(value) => value.strip_prefix('='),
                 None => None,
             };
-            if let Some(format) = &format {
+            if let Some(format) = format {
                 if DiagnosticFormat::parse(format) == Some(DiagnosticFormat::Json) {
                     mode = mode.max(Self::Errors);
                 } else if format != "text" {
-                    return Err(opt_err!("Use text or json with --error-format.").into());
+                    return Err(opt_err!("Use text or json with --error-format."));
                 }
             }
             Ok(format.is_some())
@@ -59,9 +48,16 @@ impl JsonMode {
         Ok(mode)
     }
 
-    pub(crate) fn run(self, program: &str, explicit: bool, mut args: Vec<String>) -> Result<i32> {
+    pub(crate) fn run(self, program: &str, explicit: bool, args: &mut Vec<String>) -> Result<i32> {
         if self == Self::Output {
             let command = args.first().map(String::as_str).unwrap_or_default();
+            let before_end = |check: fn(&str) -> bool| {
+                args.get(1..)
+                    .unwrap_or_default()
+                    .iter()
+                    .take_while(|a| a.as_str() != "--")
+                    .any(|a| check(a))
+            };
             let flag = match command {
                 "--help" | "-h" => return help::json(None),
                 "help"
@@ -70,17 +66,21 @@ impl JsonMode {
                         Some("licenses" | "licences")
                     ) =>
                 {
-                    return help::json(args.get(1).map(String::as_str));
+                    return help::json((args.len() > 1).then(|| args[1..].join(" ")).as_deref());
                 }
                 #[cfg(feature = "index")]
                 "index" | "grep" | "find" | "read" => Some("--json"),
-                #[cfg(feature = "server")]
-                "server" | "serve" if crate::subcommands::asks_help(&args) => {
-                    return help::json(Some("server"));
-                }
+                "inspect" if before_end(|a| a == "--citations") => None,
                 "inspect" | "doctor" | "licenses" | "licences" => Some("--json"),
                 "help" => {
                     args.push("--json".to_owned());
+                    None
+                }
+                "extract"
+                    if before_end(|a| {
+                        a == "--format=tables" || a == "--schema" || a.starts_with("--schema=")
+                    }) =>
+                {
                     None
                 }
                 "check" | "preflight" | "audit" | "extract" => Some("--format=json"),
@@ -91,8 +91,7 @@ impl JsonMode {
                 args.insert(1, flag.to_owned());
             }
         }
-        let status =
-            crate::run_checked(program, weavon::CompatMode::Native, explicit, &args, self)?;
+        let status = crate::run_checked(program, weavon::CompatMode::Native, explicit, args, self)?;
         if status == 1
             && matches!(
                 args.first().map(String::as_str),

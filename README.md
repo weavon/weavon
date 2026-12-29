@@ -270,10 +270,11 @@ weavon build notes.md data.csv chart.svg -o report.docx
 weavon diff contract-v1.docx contract-v2.docx -o redline.docx
 ```
 
-Run `weavon --help` to list commands by task. For help with one command,
-run `weavon help convert` or `weavon convert --help`. Use `weavon --help-all`
-for the full option list. Run `weavon help agent` to read the
-[CLI and MCP guide](skills/weavon/SKILL.md) offline.
+Run `weavon --help` to see examples. Use `weavon help reading` to browse commands
+for reading documents or `weavon help old` to look up an older name. For help
+with one command, run `weavon help convert` or `weavon convert --help`. Use
+`weavon --help-all` for the full option list. Run `weavon help agent` to read
+the [CLI and MCP guide](skills/weavon/SKILL.md) offline.
 
 ### Understand an error
 

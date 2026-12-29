@@ -2,27 +2,31 @@
 
 use crate::BoxError;
 use crate::Result;
-use std::borrow::Cow;
 use std::fmt::Write as _;
 use weavon::ast::json::JsonWriter;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::error::pandoc_exit_codes;
 
-use crate::cold_text::{LOCAL_AGENT_HELP, LOCAL_CONVERT_HELP, local};
+use crate::cold_text::{LOCAL_AGENT_HELP, local};
 #[cfg(feature = "server")]
 use crate::write_native_server_help;
-use crate::{info, licenses, native, selftest, subcommands, write_stdout, write_stdout_text};
+use crate::{info, licenses, native, subcommands, write_output, write_stdout_text};
 
 pub(crate) fn run(arguments: &[String]) -> Result<i32> {
-    let Some(topic) = arguments.first().map(String::as_str) else {
+    let Some(first) = arguments.first().map(String::as_str) else {
         write_stdout_text(&info::native_help())?;
         return Ok(0);
     };
+    let path = arguments.join(" ");
+    let topic = match first {
+        "licenses" | "licences" => first,
+        _ => path.as_str(),
+    };
     if topic == "agent" {
-        write_stdout(local(LOCAL_AGENT_HELP).as_bytes())?;
+        write_output(local(LOCAL_AGENT_HELP).as_bytes())?;
         return Ok(0);
     }
-    if topic == "exit-codes" {
+    if matches!(topic, "exit-codes" | "codes" | "exits") {
         let mut out = String::new();
         for &(name, code) in EXIT_CODES {
             let _ = writeln!(out, "{code} {name}");
@@ -49,29 +53,13 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
     if matches!(topic, "licenses" | "licences") {
         return licenses::run(arguments.at(1..));
     }
-    if topic == "version" {
-        write_stdout(
-            cold!("Usage: weavon version\n\nPrints the Weavon version, features, and default user data directory.\nIf a regular file named 'version' exists in the current directory, weavon converts that file instead.\nUse 'weavon --version' to always print the version.\n").as_bytes(),
-        )?;
-        return Ok(0);
-    }
-    if topic == "selftest" {
-        write_stdout(selftest::usage_text().as_bytes())?;
-        return Ok(0);
-    }
-    if topic == "convert" {
-        write_stdout(local(LOCAL_CONVERT_HELP).as_bytes())?;
-        return Ok(0);
-    }
     #[cfg(feature = "server")]
     if matches!(topic, "server" | "serve") {
         write_native_server_help("weavon")?;
         return Ok(0);
     }
-    if let Some(command) = subcommands::Subcommand::from_name(topic)
-        .or_else(|| subcommands::Subcommand::from_alias(topic).map(|(command, _)| command))
-    {
-        write_stdout(command.usage().as_bytes())?;
+    if let Some(text) = page(topic) {
+        write_output(text.as_bytes())?;
         return Ok(0);
     }
     Err(unknown(topic))
@@ -102,31 +90,49 @@ const EXIT_CODES: &[(&str, i32)] = &[
 
 pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
     let mut w = JsonWriter::new();
-    let mut found = topic.is_none() || topic == Some("exit-codes");
+    let requested = topic.map(subcommands::legacy_name);
+    let mut found = topic.is_none_or(|name| {
+        matches!(name, "agent" | "exit-codes" | "exits" | "codes") || page(name).is_some()
+    });
     w.object(|w| {
         w.field_usize("schema_version", 1)
             .field_str("version", weavon::WEAVON_VERSION);
         w.field("commands", |w| {
             w.array(|w| {
-                info::commands(&mut |_, name, summary| {
-                    if topic.is_none_or(|requested| requested == name) {
-                        found = true;
-                        command(w, name, summary);
+                let mut emit = |name: &str| {
+                    let get = |key| subcommands::topic(&weavon_data::concat2(key, name));
+                    let arguments = get("args ");
+                    if arguments.is_empty() {
+                        return;
                     }
-                });
-                if let Some(hidden) = topic
-                    .and_then(|word| {
-                        subcommands::Subcommand::from_name(word).or_else(|| {
-                            subcommands::Subcommand::from_alias(word).map(|(command, _)| command)
-                        })
-                    })
-                    .filter(|_| !found)
-                {
                     found = true;
-                    command(w, hidden.name(), hidden.summary());
+                    w.item(|w| {
+                        w.object(|w| {
+                            w.field_str("name", name)
+                                .field_str("summary", get("summary "))
+                                .field_str("usage", subcommands::topic(name).trim_end())
+                                .field_raw("arguments", arguments);
+                            w.field("options", |w| {
+                                w.array(|w| {
+                                    for flag in get("flags ").split(' ') {
+                                        w.item_str(flag);
+                                    }
+                                });
+                            });
+                            w.field_raw("examples", get("example "));
+                        });
+                    });
+                };
+                if let Some(name) = requested {
+                    emit(name);
+                } else {
+                    for name in subcommands::topic("legacy").split(' ') {
+                        emit(name);
+                    }
                 }
             });
         });
+        w.field_raw("tree", subcommands::topic("tree"));
         w.field("exit_codes", |w| {
             w.object(|w| {
                 for &(name, code) in EXIT_CODES {
@@ -148,140 +154,36 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
     }
     let mut text = w.into_string();
     text.push('\n');
-    write_stdout(text.as_bytes())?;
+    write_output(text.as_bytes())?;
     Ok(0)
 }
 
-pub(crate) fn usage(word: &str) -> Cow<'static, str> {
-    use weavon_data::cold;
-    match word {
-        "convert" => local(LOCAL_CONVERT_HELP).into(),
-        "server" | "serve" => cold::get(cold::CLI_LIB_NATIVE_SERVER_HELP).into(),
-        _ => subcommands::Subcommand::from_name(word)
-            .or_else(|| subcommands::Subcommand::from_alias(word).map(|(command, _)| command))
-            .map(subcommands::Subcommand::usage)
-            .unwrap_or_default(),
+fn page(name: &str) -> Option<&'static str> {
+    if [
+        "args ", "example ", "summary ", "flags ", "schema ", "receipt ", "allowed ",
+    ]
+    .iter()
+    .any(|s| name.starts_with(s))
+        || weavon::ast::is_name!(
+            name,
+            "legacy"
+                | "paths"
+                | "choices"
+                | "tree"
+                | "screen"
+                | "pdfinfo"
+                | "noedit"
+                | "noindex"
+                | "native-options"
+        )
+    {
+        return None;
     }
-}
-
-fn information_options() -> &'static str {
-    cold!(
-        "--bash-completion --completion --help-all --list-extensions \
-     --list-highlight-languages --list-highlight-styles --list-input-formats \
-     --list-output-formats --print-default-data-file --print-default-template -D \
-     --print-highlight-style --version -v"
-    )
-}
-
-fn refused(command: &str) -> &'static str {
-    match command {
-        "watch" => cold!("--output-dir --depfile --jobs -j"),
-        _ => "",
-    }
-}
-
-fn command(w: &mut JsonWriter, name: &str, summary: &str) {
-    use weavon_data::cold;
-    let usage = usage(name);
-    let (arguments, example) = cold::lookup(cold::CLI_EXAMPLES, name)
-        .and_then(|s| s.split_once('\t'))
-        .unwrap_or_default();
-    w.item(|w| {
-        w.object(|w| {
-            w.field_str("name", name)
-                .field_str("summary", summary)
-                .field_str("usage", usage.trim_end());
-            w.field("arguments", |w| {
-                w.array(|w| {
-                    for arg in arguments.split_ascii_whitespace() {
-                        w.item_str(arg);
-                    }
-                });
-            });
-            w.field("options", |w| {
-                w.array(|w| {
-                    let mut flags = ["--json", "--error-format", "--help", "--compat"]
-                        .map(|flag| (flag, false))
-                        .to_vec();
-                    collect_flags(&mut flags, &usage);
-                    let own = flags.len();
-                    let all;
-                    if matches!(name, "convert" | "build" | "watch") {
-                        all = crate::opts::help_text();
-                        collect_flags(&mut flags, &all);
-                        collect_flags(
-                            &mut flags,
-                            local(crate::cold_text::LOCAL_NATIVE_OPTIONS_HELP),
-                        );
-                    }
-                    let hidden = |flag| {
-                        name != "convert"
-                            && [information_options(), refused(name)]
-                                .iter()
-                                .any(|list| list.split(' ').any(|option| option == flag))
-                    };
-                    for (at, (flag, _)) in flags.into_iter().enumerate() {
-                        if at < own || !hidden(flag) {
-                            w.item_str(flag);
-                        }
-                    }
-                });
-            });
-            w.field("examples", |w| {
-                w.array(|w| {
-                    w.item_str(&format!("weavon {name} {example}"));
-                });
-            });
-        });
-    });
-}
-
-pub(crate) fn takes_value(usage: &str, arg: &str) -> bool {
-    let mut flags = Vec::new();
-    collect_flags(&mut flags, usage);
-    flags
-        .iter()
-        .find(|(flag, _)| *flag == arg)
-        .map_or_else(|| crate::opts::requires_value(arg), |(_, value)| *value)
-}
-
-fn collect_flags<'a>(flags: &mut Vec<(&'a str, bool)>, text: &'a str) {
-    for line in text.lines() {
-        let entry = line.trim_start();
-        if !entry.starts_with(['-', '['])
-            && !entry.starts_with("Usage:")
-            && !entry.starts_with("weavon ")
-            && line.len() - entry.len() != 2
-        {
-            continue;
-        }
-        let options = if entry.starts_with('-') && !entry.starts_with("--") {
-            entry
-        } else {
-            entry.split_once("  ").map_or(entry, |(options, _)| options)
-        };
-        let in_flag = |b: &u8| b.is_ascii_alphanumeric() || *b == b'-';
-        for (at, _) in options.match_indices('-') {
-            if at > 0 && !matches!(options.as_bytes()[at - 1], b' ' | b'[' | b'(' | b'`') {
-                continue;
-            }
-            let end = at + options[at..].bytes().take_while(in_flag).count();
-            let (flag, mut rest) = (&options[at..end], &options[end..]);
-            let placeholder = matches!(flag.as_bytes(), [b'-', b'-', b'A'..=b'Z', ..]);
-            if placeholder || matches!(flag, "-" | "--") {
-                continue;
-            }
-            while let Some(next) = rest.strip_prefix(", -") {
-                rest = next.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '-');
-            }
-            let value = rest.starts_with('=')
-                || rest
-                    .strip_prefix(' ')
-                    .is_some_and(|word| word.starts_with(|c: char| c.is_ascii_alphanumeric()));
-            match flags.iter_mut().find(|(known, _)| *known == flag) {
-                Some(known) => known.1 &= value,
-                None => flags.push((flag, value)),
-            }
-        }
-    }
+    let text = subcommands::topic(name);
+    let text = if text.is_empty() {
+        subcommands::topic(subcommands::legacy_name(name))
+    } else {
+        text
+    };
+    (!text.is_empty()).then_some(text)
 }

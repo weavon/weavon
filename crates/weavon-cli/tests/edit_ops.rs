@@ -229,11 +229,11 @@ fn compat_mode_reads_edit_as_an_input_file() {
         );
     }
     assert_eq!(
-        work.ok(&["--help"]).contains("    edit "),
+        work.ok(&["help", "changing"]).contains("    edit cell "),
         cfg!(feature = "office-edit")
     );
     assert_eq!(
-        work.ok(&["completions", "zsh"]).contains("'edit:"),
+        work.ok(&["__complete", "edit", "ce"]).contains("cell"),
         cfg!(feature = "office-edit")
     );
     assert_eq!(work.ok(&["help", "edit"]), work.ok(&["edit", "--help"]));

@@ -843,7 +843,15 @@ pub fn did_you_mean<'a>(
     candidates: impl IntoIterator<Item = &'a str>,
 ) -> Option<&'a str> {
     let mut iter = candidates.into_iter();
-    did_you_mean_dyn(input, &mut iter)
+    did_you_mean_dyn(input, &mut iter, usize::MAX)
+}
+
+/// Return a close spelling within two edits of a command word.
+pub fn command_hint<'a>(
+    input: &str,
+    mut candidates: impl Iterator<Item = &'a str>,
+) -> Option<&'a str> {
+    did_you_mean_dyn(input, &mut candidates, 2)
 }
 
 #[cold]
@@ -851,12 +859,13 @@ pub fn did_you_mean<'a>(
 fn did_you_mean_dyn<'a>(
     input: &str,
     candidates: &mut dyn Iterator<Item = &'a str>,
+    ceiling: usize,
 ) -> Option<&'a str> {
     let wanted = normalize_name(input);
     if wanted.is_empty() {
         return None;
     }
-    let limit = (wanted.len() / 3).max(2);
+    let limit = (wanted.len() / 3).max(2).min(ceiling);
     let mut best: Option<(usize, &'a str)> = None;
     for candidate in candidates {
         let normalized = normalize_name(candidate);

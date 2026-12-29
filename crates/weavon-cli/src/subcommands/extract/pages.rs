@@ -34,23 +34,18 @@ impl<'a> Request<'a> {
         }
     }
 
-    pub(super) fn take(
-        &mut self,
-        name: &'a str,
-        value: Option<&'a str>,
-        args: &mut Args<'a>,
-    ) -> Result<bool> {
+    pub(super) fn take(&mut self, name: &'a str, args: &mut Args<'a>) -> Result<bool> {
         match name {
             "--stream" => {
-                args.flag(name, value)?;
+                args.flag()?;
                 self.stream = true;
             }
-            "--pages" => self.pages = Some(args.text(name, value)?),
-            "--overlay" => self.overlay = Some(args.text(name, value)?),
+            "--pages" => self.pages = Some(args.text()?),
+            "--overlay" => self.overlay = Some(args.text()?),
             "-o" | "--output" | "-f" | "--from" | "--password-env" | "--timeout" => {
                 return Ok(false);
             }
-            "--format" if self.json == JsonMode::Output && names(value, FormatId::Json) => {
+            "--format" if self.json == JsonMode::Output && names(args.inline(), FormatId::Json) => {
                 return Ok(false);
             }
             _ => {
@@ -175,7 +170,7 @@ impl<'a> Request<'a> {
         if let Some(overlay) = overlay.filter(|_| !self.stream) {
             let count = numbers.len();
             if self.json == JsonMode::Output {
-                crate::write_stdout(summary(&overlay, &numbers).as_str().as_bytes())?;
+                crate::write_output(summary(&overlay, &numbers).as_str().as_bytes())?;
             } else if !self.json.enabled() {
                 let files = if count == 1 { "file" } else { "files" };
                 note(&say!("Wrote {} SVG {} to {}.", display: count, files, overlay.path));

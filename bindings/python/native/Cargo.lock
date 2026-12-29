@@ -728,6 +728,7 @@ name = "weavon-buildutil"
 version = "0.3.3"
 dependencies = [
  "flate2",
+ "serde_json",
  "zopfli",
 ]
 

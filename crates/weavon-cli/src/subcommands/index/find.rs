@@ -12,138 +12,9 @@ use weavon_index::{
 
 use super::super::args::{Arg, Args};
 use super::super::document::{native_context, note, read_bytes};
-use super::Job;
 use super::corpus::{Folder, Source, current_index, index_error, store};
 
-fn index_usage() -> &'static str {
-    cold!(
-        "Usage: weavon index [DIR] [OPTIONS]
-
-Builds or updates the search index of the folder DIR in DIR/.weavon/index.
-DIR is the current folder by default. A new run reads again only the files
-that changed. weavon grep --index searches this index.
-
-Options:
-      --rebuild         Read each file again and write a new index.
-      --json            Print the summary as a JSON object.
-  -h, --help            Show this text.
-"
-    )
-}
-
-fn grep_usage() -> &'static str {
-    cold!(
-        "Usage: weavon grep QUERY [DIR] [OPTIONS]
-
-Finds the documents in the folder DIR that hold each word of QUERY, best
-first. DIR is the current folder by default. Each line gives the address of
-the best block, for example docs/terms.md#b4, a tab and the text around the
-words. Letter case never counts. The exit code is 1 when no document
-matches.
-
-Options:
-      --index           Search the index of weavon index DIR, and do not
-                        read the files again.
-      --kind KIND       Find the words only in title, heading or body
-                        blocks.
-      --any             Find the documents that hold one word or more.
-      --limit N         The largest number of documents (20).
-      --json            Print a JSON object.
-  -i, --ignore-case     Ignore letter case (always on).
-  -h, --help            Show this text.
-"
-    )
-}
-
-fn read_usage() -> &'static str {
-    cold!(
-        "Usage: weavon read INPUT[#PART] [OPTIONS]
-
-Prints the text of a document, or of one part of it. weavon grep prints
-the address of a part. PART has one of these forms:
-  bM                Block M of a document with no pages.
-  pN, pN/bM         Page N of a PDF file or slide N, and its block M.
-  SHEET/CELL:CELL   A cell range of a spreadsheet, such as Sales/B2:C9.
-  hNUMBER           The section of a numbered heading, such as h4.2.
-
-With --max-tokens, a long text keeps its headings, the first sentence of
-each paragraph and the first and last rows of each table. Each part that
-is left out gives the address that reads it, for example
-[3 blocks omitted -> read notes.md#b7].
-
-Options:
-      --at PART         Select one part instead of appending #PART.
-      --destination FILE Bind the Office analysis to this edit destination.
-      --max-tokens N    The largest token estimate of the text.
-      --json            Include omitted parts and exact text for complete reads.
-  -h, --help            Show this text.
-"
-    )
-}
-
-fn vault_usage() -> &'static str {
-    cold!(
-        "Usage: weavon build DIR --to vault [OPTIONS]
-
-Writes an offline search page for the documents in the folder DIR. Open
-index.html in a browser. The page needs no server and no network.
-
-Options:
-      --output-dir DIR  The folder of the vault (vault). A new vault
-                        replaces an old vault in this folder.
-      --title TEXT      The title of the search page (Search).
-  -h, --help            Show this text.
-"
-    )
-}
-
-fn citations_usage() -> &'static str {
-    cold!(
-        "Usage: weavon inspect DIR --citations [OPTIONS]
-
-Prints the citation graph of the documents in the folder DIR. The graph
-tells which document cites which, by DOI, arXiv identifier or title, and
-where. It also gives the cross-references in each document. Each path is
-relative to DIR.
-
-Options:
-  -t, --to FORMAT       json, or dot for Graphviz (json).
-  -o, --output FILE     Write to FILE instead of standard output.
-  -h, --help            Show this text.
-"
-    )
-}
-
-fn schema_usage() -> &'static str {
-    cold!(
-        "Usage: weavon extract INPUT --schema SCHEMA [OPTIONS]
-
-Finds the fields of the JSON Schema in the file SCHEMA in a document, and
-prints a JSON object. data holds each value found, and evidence gives the
-address and the text of each value. missing_required lists each required
-field that data does not hold, and conflicts lists each field with two
-different values. A field that the document does not give has no value.
-
-Options:
-      --schema SCHEMA   The JSON Schema of the fields.
-  -o, --output FILE     Write to FILE instead of standard output.
-  -h, --help            Show this text.
-"
-    )
-}
-
 const DEFAULT_HITS: usize = 20;
-
-pub(super) fn usage(job: Job) -> &'static str {
-    match job {
-        Job::Index => index_usage(),
-        Job::Grep => grep_usage(),
-        Job::Read => read_usage(),
-        Job::Vault => vault_usage(),
-        Job::Citations => citations_usage(),
-        Job::Schema => schema_usage(),
-    }
-}
 
 pub(super) fn existing_folder<'a>(command: &str, dir: Option<&'a str>) -> Result<&'a str> {
     let dir = dir.unwrap_or(".");
@@ -183,19 +54,19 @@ fn json_line(write: impl FnOnce(&mut JsonWriter)) -> String {
 
 #[inline(never)]
 pub(super) fn index(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new("index", const { text_id!("rebuild json help") }, arguments);
+    let mut args = Args::new("index", arguments);
     let (mut dir, mut rebuild, mut json) = (None, false, false);
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) if dir.is_none() => dir = Some(path),
             Arg::Positional(path) => return Err(args.extra(path)),
-            Arg::Option(name, value) => {
+            Arg::Option(name) => {
                 let flag = match name {
                     "--rebuild" => &mut rebuild,
                     "--json" => &mut json,
-                    _ => return Err(args.unknown(name)),
+                    _ => return Err(args.unknown()),
                 };
-                args.flag(name, value)?;
+                args.flag()?;
                 *flag = true;
             }
         }
@@ -228,7 +99,7 @@ pub(super) fn index(arguments: &[String]) -> Result<i32> {
     } else {
         index_text(dir, &stats, folder.failed.len())
     };
-    crate::write_stdout(report.as_bytes())?;
+    crate::write_output(report.as_bytes())?;
     Ok(0)
 }
 
@@ -295,6 +166,7 @@ struct GrepOptions<'a> {
     query: &'a str,
     dir: Option<&'a str>,
     stored: bool,
+    literal: bool,
     kind: Option<BlockKind>,
     mode: QueryMode,
     limit: usize,
@@ -302,15 +174,12 @@ struct GrepOptions<'a> {
 }
 
 fn grep_options(arguments: &[String]) -> Result<GrepOptions<'_>> {
-    let mut args = Args::new(
-        "grep",
-        const { text_id!("index kind any limit json ignore-case help") },
-        arguments,
-    );
+    let mut args = Args::new("grep", arguments);
     let mut options = GrepOptions {
         query: "",
         dir: None,
         stored: false,
+        literal: false,
         kind: None,
         mode: QueryMode::All,
         limit: DEFAULT_HITS,
@@ -322,23 +191,27 @@ fn grep_options(arguments: &[String]) -> Result<GrepOptions<'_>> {
             Arg::Positional(words) if query.is_none() => query = Some(words),
             Arg::Positional(path) if options.dir.is_none() => options.dir = Some(path),
             Arg::Positional(path) => return Err(args.extra(path)),
-            Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "--kind" => options.kind = Some(block_kind(args.text(name, value)?)?),
-                "--limit" => options.limit = args.number(name, value)?,
+            Arg::Option(name) => weavon::ast::match_name! { name,
+                "--kind" => options.kind = Some(block_kind(args.text()?)?),
+                "--limit" => options.limit = args.number()?,
+                "--literal" => {
+                    args.flag()?;
+                    options.literal=true;
+                },
                 "--index" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     options.stored = true;
                 },
                 "--any" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     options.mode = QueryMode::Any;
                 },
                 "--json" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     options.json = true;
                 },
-                "-i" | "--ignore-case" => args.flag(name, value)?,
-                _ => return Err(args.unknown(name)),
+                "-i" | "--ignore-case" => args.flag()?,
+                _ => return Err(args.unknown()),
             },
         }
     }
@@ -411,13 +284,57 @@ pub(super) fn grep(arguments: &[String]) -> Result<i32> {
         kind: options.kind,
         ..Query::new(options.query)
     };
-    let hits = index.search(&query, &none).map_err(index_error)?;
+    let hits = if options.literal {
+        if options.mode != QueryMode::All {
+            return Err(opt_err!("Use --literal without --any."));
+        }
+        let mut hits = Vec::new();
+        for doc in index.documents() {
+            if hits.len() == query.limit {
+                break;
+            }
+            let title = (BlockKind::Title, "", doc.title(), None);
+            for (kind, part, text, source_span) in doc.blocks().chain([title]) {
+                if query.kind.is_some_and(|k| k != kind) {
+                    continue;
+                }
+                let Some(start) = text.find(query.text) else {
+                    continue;
+                };
+                let left = text[..start]
+                    .char_indices()
+                    .rev()
+                    .nth(59)
+                    .map_or(0, |(at, _)| at);
+                let right = text[left..]
+                    .char_indices()
+                    .nth(200)
+                    .map_or(text.len(), |(n, _)| n + left);
+                let snippet = text[left..right].to_owned();
+                let highlight = start - left..(start + query.text.len()).min(right) - left;
+                hits.push(SearchHit {
+                    path: doc.path(),
+                    score: 1.,
+                    phrase: true,
+                    locator: (!part.is_empty()).then_some(part),
+                    kind,
+                    source_span,
+                    snippet,
+                    highlights: std::iter::once(highlight).collect(),
+                });
+                break;
+            }
+        }
+        hits
+    } else {
+        index.search(&query, &none).map_err(index_error)?
+    };
     let report = if options.json {
         grep_json(dir, options.query, &hits)
     } else {
         grep_text(dir, &hits)
     };
-    crate::write_stdout(report.as_bytes())?;
+    crate::write_output(report.as_bytes())?;
     use super::super::Predicate;
     Ok(if incomplete {
         Predicate::Incomplete
@@ -487,28 +404,22 @@ fn grep_json(dir: &str, query: &str, hits: &[SearchHit<'_>]) -> String {
 
 #[inline(never)]
 pub(super) fn read(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new(
-        "read",
-        const { text_id!("max-tokens at destination json help") },
-        arguments,
-    );
+    let mut args = Args::new("read", arguments);
     let mut destination = None;
     let (mut input, mut max_tokens, mut json, mut at) = (None, None, false, None);
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(path)),
-            Arg::Option(name, value) => match name {
-                "--destination" if destination.is_none() => {
-                    destination = Some(args.text(name, value)?)
-                }
-                "--at" if at.is_none() => at = Some(args.text(name, value)?),
-                "--max-tokens" => max_tokens = Some(args.number(name, value)?),
+            Arg::Option(name) => match name {
+                "--destination" if destination.is_none() => destination = Some(args.text()?),
+                "--at" if at.is_none() => at = Some(args.text()?),
+                "--max-tokens" => max_tokens = Some(args.number()?),
                 "--json" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     json = true;
                 }
-                _ => return Err(args.unknown(name)),
+                _ => return Err(args.unknown()),
             },
         }
     }
@@ -605,7 +516,7 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
     } else {
         read.text + "\n"
     };
-    crate::write_stdout(report.as_bytes())?;
+    crate::write_output(report.as_bytes())?;
     Ok(0)
 }
 

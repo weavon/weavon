@@ -4,7 +4,6 @@ mod fields;
 mod matrix;
 
 use crate::Result;
-use crate::cold_text::MessageId;
 use std::collections::HashMap;
 use std::io::IsTerminal;
 use weavon::shared::IntoText;
@@ -24,21 +23,6 @@ use super::document::{
     LoadOptions, is_stdin, load_bytes, note, note_diagnostics, read_input,
     refuse_output_over_input, refuse_outside_current_folder, run_context, write_regular_output,
 };
-
-const KNOWN: MessageId = text_id!(
-    "from from-old from-new to author date no-word-level stats standalone output exit-code matrix sandbox help"
-);
-
-pub(super) fn option_lines() -> &'static str {
-    cold!(
-        "\
-\x20     --matrix            Put the clauses of two or more documents side by side, and
-                          compare the pages of PDF files. The first document that
-                          has a clause is the reference. json gives the texts.
-      --sandbox           Read only the inputs, and only from the current folder.
-"
-    )
-}
 
 /// The output forms of a diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,7 +83,7 @@ fn refuse_binary_terminal(format: DiffFormat, output: Option<&str>) -> Result<()
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
-    let mut args = Args::new("diff", KNOWN, arguments);
+    let mut args = Args::new("diff", arguments);
     let (mut from, mut from_old, mut from_new) = (None, None, None);
     let mut to = None;
     let mut options = DiffOptions::default();
@@ -109,44 +93,44 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let mut inputs = Vec::new();
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-f" | "--from" => from = Some(args.text(name, value)?),
-                "--from-old" => from_old = Some(args.text(name, value)?),
-                "--from-new" => from_new = Some(args.text(name, value)?),
+            Arg::Option(name) => weavon::ast::match_name! { name,
+                "-f" | "--from" => from = Some(args.text()?),
+                "--from-old" => from_old = Some(args.text()?),
+                "--from-new" => from_new = Some(args.text()?),
                 "-t" | "--to" => {
-                    let format = args.text(name, value)?;
+                    let format = args.text()?;
                     to = Some(DiffFormat::parse(format).ok_or_else(|| {
                         opt_err!("weavon diff: unknown output format '{}'. The formats are criticmarkup, html, markdown, docx, json and pdf.", format)
                     })?);
                 },
-                "--author" => options.author = Some(args.text(name, value)?.into_text()),
-                "--date" => options.date = Some(args.text(name, value)?.into_text()),
+                "--author" => options.author = Some(args.text()?.into_text()),
+                "--date" => options.date = Some(args.text()?.into_text()),
                 "--no-word-level" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     options.word_level = false;
                 },
                 "--stats" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     stats = true;
                 },
                 "-s" | "--standalone" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     standalone = true;
                 },
                 "--exit-code" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     exit_code = true;
                 },
                 "--matrix" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     matrix = true;
                 },
                 "--sandbox" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     sandbox = true;
                 },
-                "-o" | "--output" => output = Some(args.text(name, value)?),
-                _ => return Err(args.unknown(name)),
+                "-o" | "--output" => output = Some(args.text()?),
+                _ => return Err(args.unknown()),
             },
             Arg::Positional(path) => inputs.push(path),
         }
@@ -181,6 +165,9 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             output,
             sandbox,
         })?;
+        if output.is_some() && json == crate::JsonMode::Output {
+            crate::write_output(super::topic("receipt diff matrix").as_bytes())?;
+        }
         return Ok(super::Predicate::completed(exit_code && differs).status());
     }
     if let Some(extra) = inputs.get(2) {
@@ -243,6 +230,9 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     context.media = media.bag;
     let bytes = render(&result.document, format, standalone, context)?;
     write_regular_output(output, &bytes, "-o takes")?;
+    if output.is_some() && json == crate::JsonMode::Output {
+        crate::write_output(super::topic("receipt diff").as_bytes())?;
+    }
     let differs = !fields.is_empty()
         || result.stats.blocks_added > 0
         || result.stats.blocks_removed > 0

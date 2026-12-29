@@ -203,10 +203,10 @@ pub(in crate::subcommands) fn run(wording: &Wording, args: &[String], json: bool
                 });
             });
         });
-        crate::write_stdout(w.into_string().as_bytes())?;
+        crate::write_output(w.into_string().as_bytes())?;
     } else if list {
         for (hash, _) in found {
-            crate::write_stdout(format!("{hash}\n").as_bytes())?;
+            crate::write_output(format!("{hash}\n").as_bytes())?;
         }
     } else {
         super::super::document::note(&format!("{status} {file}"));

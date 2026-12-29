@@ -37,9 +37,12 @@ pub fn offline_env_enabled(value: Option<&str>) -> bool {
     })
 }
 
-/// Returns `true` when `WEAVON_OFFLINE` requests offline mode.
+thread_local! {
+    pub(crate) static OFFLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub(crate) fn offline_from_env() -> bool {
-    offline_env_enabled(std::env::var(OFFLINE_VARIABLE).ok().as_deref())
+    OFFLINE.get() || offline_env_enabled(std::env::var(OFFLINE_VARIABLE).ok().as_deref())
 }
 
 /// The Pandoc JSON API version written to external JSON filters in native mode.
@@ -333,9 +336,9 @@ pub fn resolve_mode_with_origin(
 ) -> weavon::Result<(CompatMode, Vec<String>, bool)> {
     let mut rest = args.to_vec();
     let mut explicit = None;
-    crate::opts::take_options(&mut rest, &["--compat"], |arg, words| {
+    crate::opts::take_options(&mut rest, &mut |arg, words| {
         let value = if let Some(value) = arg.strip_prefix("--compat=") {
-            value.to_owned()
+            value
         } else if arg == "--compat" {
             words
                 .next()
@@ -343,7 +346,7 @@ pub fn resolve_mode_with_origin(
         } else {
             return Ok(false);
         };
-        explicit = Some(parse_mode(&value, "--compat")?);
+        explicit = Some(parse_mode(value, "--compat")?);
         Ok(true)
     })?;
     if explicit.is_some()

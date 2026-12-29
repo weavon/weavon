@@ -26,9 +26,6 @@ mod pandoc;
 
 use pandoc::Spelling;
 
-const KNOWN: MessageId =
-    text_id!("undo fonts plugins models from dir root-key force help as-pandoc unlink");
-
 /// What `weavon setup` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Action {
@@ -42,7 +39,7 @@ enum Action {
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new("setup", KNOWN, arguments);
+    let mut args = Args::new("setup", arguments);
     let mut action = Action::Status;
     let mut undo = false;
     let mut dir = None;
@@ -67,47 +64,45 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             }
             Arg::Positional("ocr") => Action::Packs(Packs::Ocr),
             Arg::Positional("pandoc") => Action::Link(Spelling::New),
-            Arg::Option(name @ "--as-pandoc", value) => {
-                args.flag(name, value)?;
-                Action::Link(Spelling::Old { force: false })
-            }
-            Arg::Option(name @ "--unlink", value) => {
-                args.flag(name, value)?;
-                Action::Undo(Spelling::Old { force: false })
-            }
-            Arg::Option(name @ "--fonts", value) => {
-                Action::Fonts(args.text(name, value)?.to_owned())
-            }
-            Arg::Option(name @ "--plugins", value) => {
-                Action::Packs(Packs::Plugins(args.text(name, value)?.to_owned()))
-            }
-            Arg::Option(name @ "--models", value) => match args.text(name, value)? {
-                "ocr" => Action::Packs(Packs::Ocr),
-                _ => return Err(usage_error(cold!("--models accepts only ocr"))),
+            Arg::Option(name) => weavon::ast::match_name! { name,
+                "--as-pandoc" => {
+                    args.flag()?;
+                    Action::Link(Spelling::Old { force: false })
+                },
+                "--unlink" => {
+                    args.flag()?;
+                    Action::Undo(Spelling::Old { force: false })
+                },
+                "--fonts" => Action::Fonts(args.text()?.to_owned()),
+                "--plugins" => Action::Packs(Packs::Plugins(args.text()?.to_owned())),
+                "--models" => match args.text()? {
+                    "ocr" => Action::Packs(Packs::Ocr),
+                    _ => return Err(usage_error(cold!("--models accepts only ocr"))),
+                },
+                "--undo" => {
+                    args.flag()?;
+                    undo = true;
+                    continue;
+                },
+                "--dir" => {
+                    dir = Some(PathBuf::from(args.text()?));
+                    continue;
+                },
+                "--from" => {
+                    from = Some(PathBuf::from(args.text()?));
+                    continue;
+                },
+                "--root-key" => {
+                    root_key = Some(PathBuf::from(args.text()?));
+                    continue;
+                },
+                "--force" => {
+                    args.flag()?;
+                    force = true;
+                    continue;
+                },
+                _ => return Err(args.unknown()),
             },
-            Arg::Option(name @ "--undo", value) => {
-                args.flag(name, value)?;
-                undo = true;
-                continue;
-            }
-            Arg::Option(name @ "--dir", value) => {
-                dir = Some(PathBuf::from(args.text(name, value)?));
-                continue;
-            }
-            Arg::Option(name @ "--from", value) => {
-                from = Some(PathBuf::from(args.text(name, value)?));
-                continue;
-            }
-            Arg::Option(name @ "--root-key", value) => {
-                root_key = Some(PathBuf::from(args.text(name, value)?));
-                continue;
-            }
-            Arg::Option(name @ "--force", value) => {
-                args.flag(name, value)?;
-                force = true;
-                continue;
-            }
-            Arg::Option(name, _) => return Err(args.unknown(name)),
             Arg::Positional(path) => return Err(args.extra(path)),
         };
         if action != Action::Status && action != chosen {
@@ -181,7 +176,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         Action::Link(spelling) => pandoc::make(dir, spelling)?,
         Action::Undo(spelling) => pandoc::undo(dir, spelling)?,
     };
-    crate::write_stdout(text.as_bytes())?;
+    crate::write_output(text.as_bytes())?;
     Ok(0)
 }
 

@@ -16,7 +16,7 @@ const MAX_DATA: usize = 16 << 20;
 pub(super) use weavon::pdf_tools::forms::{Setting, UntypedValue, confirm, kind_name};
 #[inline(never)]
 pub(super) fn list(args: &[String], json: bool) -> Result<i32> {
-    let flags = Flags::parse(args, &["--format"])?;
+    let flags = Flags::parse(args, "forms")?;
     let [file] = flags.files[..] else {
         return Err(usage());
     };
@@ -37,7 +37,7 @@ pub(super) fn list(args: &[String], json: bool) -> Result<i32> {
     } else {
         fields_text(&fields)
     };
-    crate::write_stdout(text.as_bytes())?;
+    crate::write_output(text.as_bytes())?;
     Ok(0)
 }
 

@@ -43,15 +43,11 @@ struct Options<'a> {
 #[cold]
 #[inline(never)]
 fn parse(args: &[String]) -> Result<Options<'_>> {
-    let mut args = Args::new(
-        "pdf sign",
-        const { text_id!("key cert field reason allow-p256 output in-place expect-sha256 help") },
-        args,
-    );
+    let mut args = Args::new("pdf sign", args);
     let mut options = Options::default();
     while let Some(arg) = args.next_arg() {
-        let (name, inline) = match arg {
-            Arg::Option(name, inline) => (name, inline),
+        let name = match arg {
+            Arg::Option(name) => name,
             Arg::Positional(file) if options.file.is_none() => {
                 options.file = Some(file);
                 continue;
@@ -60,7 +56,7 @@ fn parse(args: &[String]) -> Result<Options<'_>> {
         };
         let text = match name {
             "--in-place" | "--allow-p256" => {
-                args.flag(name, inline)?;
+                args.flag()?;
                 match name {
                     "--in-place" => options.in_place = true,
                     _ => options.policy.allow_p256 = true,
@@ -73,9 +69,9 @@ fn parse(args: &[String]) -> Result<Options<'_>> {
             "--reason" => &mut options.reason,
             "-o" | "--output" => &mut options.output,
             "--expect-sha256" => &mut options.expected,
-            _ => return Err(args.unknown(name)),
+            _ => return Err(args.unknown()),
         };
-        *text = Some(args.text(name, inline)?);
+        *text = Some(args.text()?);
     }
     Ok(options)
 }

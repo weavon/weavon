@@ -79,7 +79,7 @@ pub(super) fn part_names(archive: &Archive) -> Vec<String> {
 }
 
 /// The Open Packaging Conventions ignore the letter case of a part name.
-const OMITTED_KINDS: MessageId = text_id!(
+const OMITTED_KINDS: crate::cold_text::MessageId = text_id!(
     "\
 headers|header|word/header
 footers|footer|word/footer

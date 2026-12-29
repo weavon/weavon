@@ -7,7 +7,12 @@ use crate::{
 
 pub(super) fn try_run(program: &str, rest: &[String]) -> Option<i32> {
     let variable = std::env::var(native::COMPAT_VARIABLE).ok();
-    Some(match server_dispatch(program, rest, variable.as_deref())? {
+    let dispatch = server_dispatch(program, rest, variable.as_deref())?;
+    if matches!(dispatch, ServerDispatch::Http(CompatMode::Native, _)) && program != "weavon-server"
+    {
+        return None;
+    }
+    Some(match dispatch {
         ServerDispatch::Cgi(arguments) => {
             let result = if version_requested(arguments) {
                 write_stdout_text(&info::version_text(
@@ -78,16 +83,24 @@ fn server_program(program: &str) -> &str {
 }
 
 fn run_server(program: &str, mode: CompatMode, mut arguments: Vec<String>) -> i32 {
-    use weavon_server::ServerCliAction;
-
     let json = match mode.is_native().then(|| JsonMode::take(&mut arguments)) {
         Some(Err(error)) => return exit_code(Err(error), None),
         json => json.is_some_and(|json| json.is_ok_and(JsonMode::enabled)),
     };
+    dispatch_http(program, mode, &arguments, json)
+}
+
+pub(super) fn dispatch_http(
+    program: &str,
+    mode: CompatMode,
+    arguments: &[String],
+    json: bool,
+) -> i32 {
+    use weavon_server::ServerCliAction;
     let parsed = if mode.is_native() {
-        weavon_server::parse_native_server_args(&arguments)
+        weavon_server::parse_native_server_args(arguments)
     } else {
-        weavon_server::parse_server_args(&arguments)
+        weavon_server::parse_server_args(arguments)
     };
     let result = match parsed {
         Ok(ServerCliAction::Run(config)) => memory::child_isolation().and_then(|isolation| {

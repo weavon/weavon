@@ -166,7 +166,7 @@ pub(super) fn check(
         let failed = findings
             .iter()
             .any(|f| fail.0 & FailOn::severity(&f.diagnostic) != 0);
-        crate::write_stdout(json(&findings).as_bytes())?;
+        crate::write_output(json(&findings).as_bytes())?;
         return Ok(i32::from(failed));
     }
     let mut diagnostics = Vec::new();

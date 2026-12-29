@@ -163,6 +163,7 @@ fn folder_errors_match_stderr_and_keep_the_next_file() -> Result {
         "--output-dir",
         "out",
         "-j1",
+        "--keep-going",
         "--json",
     ])?;
     assert_eq!(out.status.code(), Some(1), "{out:?}");
@@ -247,6 +248,7 @@ fn merge_errors_retain_the_row_address_and_continue() -> Result {
             "--filename",
             "{{name}}.html",
             "--dry-run",
+            "--keep-going",
             flag,
         ])?;
         assert_eq!(out.status.code(), Some(1));
@@ -285,7 +287,9 @@ fn checks_report_the_failure_without_replacing_the_findings() -> Result {
     ])?;
     assert_eq!(out.status.code(), Some(1));
     let findings: Value = serde_json::from_slice(&out.stdout)?;
-    assert_eq!(findings[0]["code"], "W001");
+    assert_eq!(findings["schema"], "weavon.check");
+    assert_eq!(findings["schema_version"], "1.0");
+    assert_eq!(findings["findings"][0]["code"], "W001");
     validate(&serde_json::from_slice(&out.stderr)?, "E_CHECK")
 }
 
@@ -421,6 +425,12 @@ fn json_selects_the_json_form_of_a_diff_and_keeps_a_given_format() -> Result {
     let out = work.run(&["diff", "a.md", "b.md", "--json"])?;
     let doc: Value = serde_json::from_slice(&out.stdout)?;
     assert!(doc["blocks"].is_array(), "{doc}");
+    let saved = work.run(&["diff", "a.md", "b.md", "--json", "-o", "changes.md"])?;
+    assert!(saved.status.success());
+    assert!(work.0.join("changes.md").is_file());
+    let report: Value = serde_json::from_slice(&saved.stdout)?;
+    assert_eq!(report["schema"], "weavon.diff");
+    assert_eq!(report["schema_version"], "1.0");
     let out = work.run(&["diff", "a.md", "b.md", "--json", "-t", "criticmarkup"])?;
     assert_eq!(String::from_utf8(out.stdout)?, "One {~~two.~>three.~~}\n");
     Ok(())

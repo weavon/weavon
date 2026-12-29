@@ -3,7 +3,6 @@
 #![forbid(unsafe_code)]
 
 use crate::Result;
-use crate::cold_text::MessageId;
 use crate::lists::CollectVec as _;
 use weavon::shared::IntoText;
 mod docx;
@@ -48,10 +47,6 @@ use docx::{
 };
 pub use verify::{VerificationReport, verify_redacted_output};
 
-const OPTIONS: MessageId = text_id!(
-    "from to output profile scrub-metadata term terms-file ignore-case case-insensitive pattern replacement typed-placeholders report dry-run verify"
-);
-
 pub(super) fn private_error(error: crate::BoxError, machine: bool) -> crate::BoxError {
     if error.native_code() == "E_NO_MATCH" {
         return error;
@@ -79,7 +74,7 @@ pub(super) fn receipt(id: &str, status: &str) -> Result<i32> {
             .field_str("job_id", id)
             .field_str("status", status);
     });
-    crate::write_stdout(w.into_string().as_bytes())?;
+    crate::write_output(w.into_string().as_bytes())?;
     Ok(i32::from(status == "failed"))
 }
 
@@ -115,7 +110,7 @@ fn destination<'a>(
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
-    let mut args = Args::new("redact", OPTIONS, arguments);
+    let mut args = Args::new("redact", arguments);
     let mut rule = RedactOptions::default();
     let mut read = LoadOptions::default();
     let (mut input, mut output, mut to) = (None, None, None);
@@ -129,12 +124,12 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(path)),
-            Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-f" | "--from" => read.from = Some(args.text(name, value)?),
-                "-t" | "--to" => to = Some(args.text(name, value)?),
-                "-o" | "--output" => output = Some(args.text(name, value)?),
+            Arg::Option(name) => weavon::ast::match_name! { name,
+                "-f" | "--from" => read.from = Some(args.text()?),
+                "-t" | "--to" => to = Some(args.text()?),
+                "-o" | "--output" => output = Some(args.text()?),
                 "--profile" => {
-                    rule.profile = weavon::ast::match_name! { args.text(name, value)?,
+                    rule.profile = weavon::ast::match_name! { args.text()?,
                         "pii" => RedactProfile::Pii,
                         "secrets" => RedactProfile::Secrets,
                         "metadata" => RedactProfile::Metadata,
@@ -144,20 +139,20 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                         }
                     };
                 },
-                "--term" => match args.text(name, value)? {
+                "--term" => match args.text()? {
                     term if term.trim().is_empty() => {
                         return Err(opt_err!("--term needs a value."));
                     }
                     term => rule.terms.push(term.to_owned()),
                 },
                 "--terms-file" => {
-                    let mut terms = terms_of_file(args.text(name, value)?, &mut context)?;
+                    let mut terms = terms_of_file(args.text()?, &mut context)?;
                     rule.terms.append(&mut terms);
                 },
-                "--pattern" => rule.patterns.push(args.text(name, value)?.to_owned()),
-                "--replacement" => rule.replacement = Some(args.text(name, value)?.to_owned()),
+                "--pattern" => rule.patterns.push(args.text()?.to_owned()),
+                "--replacement" => rule.replacement = Some(args.text()?.to_owned()),
                 "--report" => {
-                    report_format = Some(match args.text(name, value)? {
+                    report_format = Some(match args.text()? {
                         "text" => false,
                         "json" => true,
                         _ => return Err(opt_err!("Use text or json with --report.")),
@@ -169,7 +164,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 | "--dry-run"
                 | "--scrub-metadata"
                 | "--verify" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     weavon::ast::match_name! { name,
                         "--ignore-case" | "--case-insensitive" => rule.case_insensitive = true,
                         "--typed-placeholders" => rule.typed_placeholders = true,
@@ -178,7 +173,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                         _ => dry_run = true,
                     }
                 },
-                _ => return Err(args.unknown(name)),
+                _ => return Err(args.unknown()),
             },
         }
     }
@@ -249,7 +244,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             return receipt(&job, "dry_run");
         }
         let text = text_of(None, report_format == Some(true));
-        crate::write_stdout(text.as_bytes())?;
+        crate::write_output(text.as_bytes())?;
         return Ok(0);
     }
     let mut reads = CapabilityPolicy::deny_all();
@@ -301,7 +296,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     };
     if let Some(text) = text {
         if output_file.is_some() && (passed || report_format.is_some()) {
-            crate::write_stdout(text.as_bytes())?;
+            crate::write_output(text.as_bytes())?;
         } else {
             crate::stderr::text(&text).map_err(|e| crate::io_error("<stderr>", "hPutStr", &e))?;
         }

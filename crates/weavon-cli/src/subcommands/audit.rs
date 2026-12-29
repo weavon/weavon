@@ -2,14 +2,11 @@
 
 use crate::BoxError;
 use crate::Result;
-use crate::cold_text::MessageId;
 use weavon::{DiagnosticFormat, TrackChanges};
 
 use super::args::{Arg, Args};
 use super::check::{FailOn, Report, convert};
 use crate::settings::Settings;
-
-const KNOWN: MessageId = text_id!("to from format fail-on track-changes sandbox help");
 
 fn option_error(text: String) -> BoxError {
     crate::opt_err(&text)
@@ -17,25 +14,25 @@ fn option_error(text: String) -> BoxError {
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new("audit", KNOWN, arguments);
+    let mut args = Args::new("audit", arguments);
     let mut settings = Settings::default();
     let mut format = DiagnosticFormat::Human;
     let mut fail_on = FailOn::DROPPED;
     let mut input = None;
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-t" | "--to" => settings.to = Some(args.text(name, value)?.to_owned()),
-                "-f" | "--from" => settings.from = Some(args.text(name, value)?.to_owned()),
+            Arg::Option(name) => weavon::ast::match_name! { name,
+                "-t" | "--to" => settings.to = Some(args.text()?.to_owned()),
+                "-f" | "--from" => settings.from = Some(args.text()?.to_owned()),
                 "--format" => {
-                    let value = args.text(name, value)?;
+                    let value = args.text()?;
                     format = DiagnosticFormat::parse(value).ok_or_else(|| {
                         option_error(say!("weavon audit: unknown --format value '{}'. The values are human, json and sarif.", value))
                     })?;
                 },
-                "--fail-on" => fail_on = FailOn::parse("audit", args.text(name, value)?)?,
+                "--fail-on" => fail_on = FailOn::parse("audit", args.text()?)?,
                 "--track-changes" => {
-                    let value = args.text(name, value)?;
+                    let value = args.text()?;
                     settings.track_changes = weavon::ast::match_name! { value,
                         "accept" => TrackChanges::AcceptChanges,
                         "reject" => TrackChanges::RejectChanges,
@@ -46,10 +43,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     };
                 },
                 "--sandbox" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     settings.sandbox = true;
                 },
-                _ => return Err(args.unknown(name)),
+                _ => return Err(args.unknown()),
             },
             Arg::Positional(path) => {
                 if input.is_some() {

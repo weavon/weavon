@@ -1,4 +1,4 @@
-//! Lazily inflated zlib-compressed cold static texts and lookup tables
+//! Lazily decoded LZMA-compressed cold static texts and lookup tables
 //! shared across Weavon crates.
 
 #![allow(

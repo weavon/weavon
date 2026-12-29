@@ -1901,14 +1901,11 @@ fn alias_scan() {
 fn help_one_name() {
     let work = Work::new("help");
     let screens = [
-        (&["--help"][..], "lint"),
-        (&["help"], "lint"),
+        (&["--help"][..], "check"),
+        (&["help"], "check"),
         (&["help", "--all"], "lint"),
         (&["--help-all"], "lint"),
-        (&["completions", "bash"], "check"),
-        (&["completions", "zsh"], "check"),
-        (&["completions", "fish"], "check"),
-        (&["completions", "powershell"], "check"),
+        (&["__complete", ""], "check"),
     ];
     for (args, listed) in screens {
         let out = work.run(args);
@@ -1916,7 +1913,14 @@ fn help_one_name() {
         let screen = text(&out.stdout);
         let words: Vec<&str> = screen.split(|c: char| !c.is_ascii_alphanumeric()).collect();
         assert!(words.contains(&listed), "{args:?}");
-        assert!(!words.contains(&"scan"), "{args:?}: {screen}");
+        assert!(
+            !screen.lines().any(|line| {
+                let mut words = line.split_whitespace();
+                let first = words.next();
+                first == Some("scan") || (first == Some("weavon") && words.next() == Some("scan"))
+            }),
+            "{args:?}: {screen}"
+        );
     }
 }
 

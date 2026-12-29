@@ -412,7 +412,7 @@ fn load_ods(bytes: &[u8], context: &Context) -> Result<Loaded> {
 
 pub(super) fn write_regular_output(path: Option<&str>, bytes: &[u8], needs: &str) -> Result<()> {
     let Some(path) = path.filter(|path| *path != "-") else {
-        return Ok(crate::write_stdout(bytes)?);
+        return crate::write_output(bytes);
     };
     let mut outputs = StagedOutputs::default();
     outputs.stage(path, bytes, needs)?;

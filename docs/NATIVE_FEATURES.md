@@ -4,6 +4,20 @@ Weavon starts in native mode when you run the `weavon` program. Native mode acce
 
 In native mode, Weavon reads <!-- fact:native_inputs -->67<!-- /fact --> input formats and writes <!-- fact:native_outputs -->86<!-- /fact --> output formats. In <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatibility mode, it reads <!-- fact:compat_inputs -->52<!-- /fact --> input formats and writes <!-- fact:compat_outputs -->77<!-- /fact --> output formats.
 
+## Finding a command
+
+Run `weavon --help` for examples. To browse a group, run `weavon help` followed by
+`reading`, `changing`, `checking`, `building`, `connecting` or `installing`.
+For one operation, use its full name, such as `weavon help edit cell`.
+`weavon help all` lists the commands and options in this build.
+`weavon help old` shows the new form of each older command.
+
+If a file has the name of a command, use a path such as `weavon ./read -o read.html`.
+The shell scripts from `weavon setup completions SHELL` ask the installed program
+which words and options it accepts.
+`weavon --help --json` lists those operations under `tree` and keeps the
+older `commands` list for scripts.
+
 ## Data charts with `x_charts`
 
 The `x_charts` extension renders fenced `chart` or `weavon-chart` code blocks into vector SVG charts in pure Rust. Enable it on the input format with `-f markdown+x_charts`.
@@ -998,7 +1012,7 @@ Text in an equation stays text. Weavon does not change an equation to LaTeX. A t
 
 The PDF reader has no optical character recognition (OCR) model. A page with images and no text is a scanned page, and the reader gives it the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `weavon extract` reads scanned pages in two ways:
 
-- When you give no `--ocr`, `weavon extract` uses the installed [signed OCR pack](#signed-plugins-and-the-ocr-pack). With no OCR pack, the scanned pages keep the warning. `weavon read`, `inspect`, `index`, `grep`, `mcp` and a conversion also read scanned pages with the installed pack.
+- When you give no `--ocr`, `weavon extract` uses the installed [signed OCR pack](#signed-plugins-and-the-ocr-pack). If a scanned page needs OCR and the pack is missing or refused, extraction exits with code 4. `weavon read`, `inspect`, `index`, `grep`, `mcp` and a conversion also read scanned pages with the installed pack.
 - `weavon extract --ocr CMD` uses the output of `CMD` as the content of each scanned page.
 
 ```sh
@@ -1017,7 +1031,7 @@ Weavon reads the output as Pandoc JSON when it starts with `{`, as HTML when it 
 
 After you set `WEAVON_PACK_ROOT_KEY`, `weavon setup ocr --from DIR` installs the signed OCR pack for this computer. `weavon extract` then uses the pack for scanned pages, and `weavon setup` shows the command for `--ocr`. See [Signed plugins and the OCR pack](#signed-plugins-and-the-ocr-pack).
 
-When the program fails, exits with a code that is not 0, or writes no text, Weavon prints a warning and the page gives the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. The other pages do not change. `--ocr-max-pages N` runs `CMD` on the first N scanned pages only, and each scanned page after them gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `--timeout` is the time limit of the full command with each OCR run, and its default is 30 seconds.
+If the OCR program fails or writes no text, extraction exits with code 4. These rules apply with and without `--json`. `--ocr-max-pages N` runs `CMD` on the first N scanned pages only, and each scanned page after them gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `--timeout` is the time limit of the full command with each OCR run, and its default is 30 seconds.
 
 This adapter makes an image of the page with `pdftoppm` of Poppler and reads the image with Tesseract:
 

@@ -141,7 +141,7 @@ pub(super) fn run_conversion_batch_inner(
                 force,
                 &mut messages,
             );
-            if done.is_err() && !settings.native.keep_going && !json.enabled() {
+            if done.is_err() && !settings.native.keep_going {
                 stop.store(true, Ordering::Relaxed);
             }
             if let Some(progress) = &progress {

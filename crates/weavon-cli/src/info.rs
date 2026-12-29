@@ -295,100 +295,15 @@ pub fn completion_script(shell: Shell) -> String {
     }
 }
 
-fn push_cmd_line(text: &mut String, name: &str, summary: &str) {
-    weavon_data::push2(text, "    ", name);
-    for _ in name.len()..13 {
-        text.push(' ');
-    }
-    weavon_data::push2(text, summary, "\n");
-}
-
-fn push_grouped_commands(text: &mut String) {
-    commands(&mut |heading, name, summary| {
-        text.push_str(heading);
-        push_cmd_line(text, name, summary);
-    });
-}
-
-pub(crate) fn commands(visit: &mut dyn FnMut(&str, &str, &str)) {
-    use crate::subcommands::Subcommand as S;
-    visit(
-        "  Convert:\n",
-        "convert",
-        "Convert files or stdin (explicit alias for default action)",
-    );
-    let search: &[S] = if cfg!(feature = "index") {
-        &[S::Index, S::Grep, S::Read]
-    } else {
-        &[]
-    };
-    let groups: &[(&str, &[S])] = &[
-        ("", &[S::Build, S::Watch, S::Preview, S::Merge]),
-        (
-            "  Check and compare:\n",
-            &[
-                S::Check,
-                S::Lint,
-                S::Fmt,
-                S::Diff,
-                S::Audit,
-                S::Inspect,
-                S::Pdf,
-                S::Edit,
-            ],
-        ),
-        (
-            "  AI and retrieval:\n",
-            &[S::Extract, S::Chunk, S::Redact, S::Mcp],
-        ),
-        (
-            "  Project and setup:\n",
-            &[
-                S::Init,
-                S::Trust,
-                S::Doctor,
-                S::Setup,
-                S::Completions,
-                S::GitSetup,
-            ],
-        ),
-        ("  Search:\n", search),
-        ("  Servers:\n", &[S::Lsp]),
-    ];
-    for &(heading, items) in groups {
-        let mut title = heading;
-        for &command in items.iter().filter(|command| !command.hidden()) {
-            visit(title, command.name(), command.summary());
-            title = "";
-        }
-    }
-    if cfg!(feature = "server") {
-        let (name, summary) = crate::subcommands::SERVER;
-        visit("", name, summary);
-    }
-}
-
 pub(crate) fn native_help() -> String {
-    let mut text = String::from(crate::cold_text::local(
-        crate::cold_text::LOCAL_NATIVE_HELP_START,
-    ));
-    push_grouped_commands(&mut text);
-    text.push_str(crate::cold_text::local(
-        crate::cold_text::LOCAL_NATIVE_HELP_FOOTER,
-    ));
-    text
+    crate::subcommands::topic("screen").to_owned()
 }
 
-/// Returns `weavon --help-all`: quick start, grouped commands, all native
-/// options with descriptions, and the full Pandoc option table.
 pub(crate) fn native_help_all() -> String {
-    let mut text = String::from(crate::cold_text::local(
-        crate::cold_text::LOCAL_NATIVE_HELP_START,
-    ));
-    push_grouped_commands(&mut text);
-    text.push_str(crate::cold_text::local(
-        crate::cold_text::LOCAL_NATIVE_OPTIONS_HELP,
-    ));
+    let mut text = native_help();
+    for name in ["all", "native-options"] {
+        text.push_str(crate::subcommands::topic(name));
+    }
     let pandoc = crate::opts::help_text();
     text.push_str(pandoc.split_once('\n').map_or("", |(_, options)| options));
     text
@@ -596,37 +511,30 @@ mod tests {
         let native = text(InfoCommand::Help, CompatMode::Native);
         let native_all = text(InfoCommand::HelpAll, CompatMode::Native);
         assert_eq!(compat, crate::opts::help_text());
-        assert!(native.starts_with("Weavon converts documents"), "{native}");
-        let search_group_lines = if cfg!(feature = "index") { 4 } else { 0 };
         assert!(
-            native.lines().count()
-                <= 46 + search_group_lines + usize::from(cfg!(feature = "office-edit")),
-            "concise native --help should stay compact, got {} lines:\n{native}",
-            native.lines().count()
+            native.starts_with("Weavon converts, reads, edits and checks documents."),
+            "{native}"
         );
+        assert!(native.lines().count() <= 23);
         let (_, pandoc_options) = compat.split_once('\n').unwrap_or_default();
         assert!(native_all.ends_with(pandoc_options));
-        assert!(native.find("Quick start:") < native.find("Commands:"));
+        assert!(native.find("  weavon report.docx") < native.find("More commands"));
         assert!(!native.contains("pandoc [OPTIONS]"));
         assert!(!native_all.contains("pandoc [OPTIONS]"));
-        assert!(native.contains("weavon --help-all"));
-        assert!(native.contains("weavon help COMMAND"));
+        assert!(native.contains("weavon help all"));
+        assert!(native.contains("weavon help agent"));
         // No duplicate `--pdf-engine=embedded` in native options block.
         assert!(!native_all.contains("--pdf-engine=embedded"));
         for word in [
             "Commands:",
-            "    completions  Print a shell completion script",
-            "    build        Convert many files or multi-target books in parallel",
-            "    watch ",
-            "    mcp          Run the Model Context Protocol (MCP) server",
-            "    lsp          Run the Language Server Protocol (LSP) server",
-            "    preview      Start a live preview server with hot reload",
-            "    extract      Extract documents or URLs to Markdown, JSON or chunks",
-            "    redact       Redact PII, secrets and metadata deterministically",
-            "    git-setup    Configure Git textconv diffs for Office and PDF files",
-            "    merge        Generate documents in parallel from a template and dataset",
+            "    setup completions ",
+            "    build ",
+            "    extract ",
+            "    redact ",
+            "    setup git ",
+            "    merge ",
         ] {
-            assert!(native.contains(word), "{word}");
+            assert!(native_all.contains(word), "{word}");
             assert!(!compat.contains(word), "{word}");
         }
         for word in [

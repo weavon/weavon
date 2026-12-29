@@ -655,7 +655,11 @@ fn errors_before_the_reader_follow_pandoc() {
     );
     assert_eq!(
         error(|s| s.filters = vec![Filter::Lua("f.lua".to_owned())]),
-        "Error running filter 'f.lua':\ncannot open f.lua: No such file or directory"
+        if cfg!(feature = "lua") {
+            "Error running filter 'f.lua':\ncannot open f.lua: No such file or directory"
+        } else {
+            "This version of pandoc has been compiled without Lua support."
+        }
     );
     assert_eq!(
         error(|s| s.filters = vec![Filter::Json("nosuch-filter".to_owned())]),

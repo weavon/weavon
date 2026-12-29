@@ -6,12 +6,6 @@ use weavon::ast::json::JsonWriter;
 
 use crate::JsonMode;
 
-pub(crate) fn usage_text() -> &'static str {
-    cold!(
-        "Usage: weavon selftest\n\nChecks that this system has each function that weavon finds at its first call.\nThe exit code is 1 when a function is missing.\nIf a regular file named 'selftest' exists in the current directory, weavon converts that file instead.\n"
-    )
-}
-
 pub(crate) fn requested(arguments: &[String]) -> bool {
     let words: Vec<_> = arguments
         .iter()

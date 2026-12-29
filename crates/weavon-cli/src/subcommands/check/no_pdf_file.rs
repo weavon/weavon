@@ -12,7 +12,7 @@ use crate::subcommands::args::Args;
 pub(super) struct PdfChecks<'a>(PhantomData<&'a str>);
 
 impl<'a> PdfChecks<'a> {
-    pub(super) fn option(&mut self, _: &mut Args<'_>, name: &str, _: Option<&str>) -> Result<bool> {
+    pub(super) fn option(&mut self, _: &mut Args<'_>, name: &str) -> Result<bool> {
         match name {
             "--signatures" | "--trust" | "--pdfx" | "--facturx" => Err(opt_err!(
                 "weavon check: {} needs a build with the pdf-edit feature.",

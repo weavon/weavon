@@ -2,8 +2,6 @@
 
 use crate::Result;
 #[cfg(feature = "server")]
-use crate::cold_text::MessageId;
-#[cfg(feature = "server")]
 use crate::lists::CollectVec as _;
 #[cfg(feature = "server")]
 use weavon::ast::slicing::SliceExt as _;
@@ -50,21 +48,20 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 
     use super::args::{Arg, Args};
 
-    const KNOWN: MessageId = text_id!("from format port open help");
-    let mut args = Args::new("preview", KNOWN, arguments);
+    let mut args = Args::new("preview", arguments);
     let (mut input, mut from, mut format, mut port, mut open) =
         (None, None, Format::default(), 0, false);
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "-f" | "--from" => from = Some(args.text(name, value)?),
-                "--format" => format = Format::parse(args.text(name, value)?)?,
-                "--port" => port = args.number(name, value)?,
+            Arg::Option(name) => weavon::ast::match_name! { name,
+                "-f" | "--from" => from = Some(args.text()?),
+                "--format" => format = Format::parse(args.text()?)?,
+                "--port" => port = args.number()?,
                 "--open" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     open = true;
                 },
-                _ => return Err(args.unknown(name)),
+                _ => return Err(args.unknown()),
             },
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(path)),

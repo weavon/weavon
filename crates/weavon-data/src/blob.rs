@@ -3,7 +3,7 @@
 use std::io::{self, Read};
 use std::sync::OnceLock;
 
-static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/texts.zlib"));
+static BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/texts.lzma"));
 
 include!(concat!(env!("OUT_DIR"), "/texts.rs"));
 
@@ -45,7 +45,10 @@ pub(crate) fn text(slot: usize) -> &'static str {
         if slot < end {
             let texts = texts.get_or_init(|| {
                 let stream = BLOB.get(group.start as usize..).unwrap_or_default();
-                let texts = inflate_text(stream, group.text_len as usize).leak();
+                let texts = crate::lzma_decompress_prefix(stream, group.text_len as usize)
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+                    .unwrap_or_default()
+                    .leak();
                 texts.split(SEPARATOR).collect()
             });
             return texts.get(slot - first).copied().unwrap_or_default();

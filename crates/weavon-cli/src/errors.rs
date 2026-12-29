@@ -1,4 +1,5 @@
 use crate::cold_text::MessageId;
+use std::fmt::Display;
 use weavon::Error;
 pub(crate) use weavon::error::BoxError;
 use weavon::shared::IntoText as _;
@@ -26,50 +27,124 @@ message_errors! {
     data_file_err => CouldNotFindDataFile,
 }
 
-macro_rules! packed_errors {
-    ($($name:ident, $shown:ident => $plain:ident),* $(,)?) => {
-        packed_errors!(@each ($) $($name, $shown => $plain),*);
+pub(crate) struct Diagnostic(u16);
+
+impl Diagnostic {
+    const KIND_BITS: u32 = 3;
+
+    pub(crate) const fn new(kind: Kind, message: MessageId) -> Self {
+        assert!(message.0 <= u16::MAX >> Self::KIND_BITS);
+        assert!((kind as u16) < (1 << Self::KIND_BITS));
+        Self((message.0 << Self::KIND_BITS) | kind as u16)
+    }
+
+    fn message(&self) -> MessageId {
+        MessageId(self.0 >> Self::KIND_BITS)
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn plain(self) -> BoxError {
+        self.error(crate::cold_text::message(self.message()))
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn one(self, value: &str) -> BoxError {
+        self.strings(&[value])
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn two(self, a: &str, b: &str) -> BoxError {
+        self.strings(&[a, b])
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn strings(self, values: &[&str]) -> BoxError {
+        self.error(&crate::cold_text::filled_message(self.message(), values))
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn show_one(self, a: &dyn Display) -> BoxError {
+        self.shown(&[a])
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn show_two(self, a: &dyn Display, b: &dyn Display) -> BoxError {
+        self.shown(&[a, b])
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn shown(self, values: &[&dyn Display]) -> BoxError {
+        self.error(&crate::cold_text::shown_message(self.message(), values))
+    }
+}
+
+macro_rules! diagnostic {
+    ($kind:ident, $text:literal $(, $value:expr)*) => {
+        const {
+            $crate::errors::Diagnostic::new(
+                $crate::errors::Kind::$kind,
+                $crate::cold_text::message_id($text, <[&str]>::len(&[$(stringify!($value)),*])),
+            )
+        }
     };
-    (@each ($d:tt) $($name:ident, $shown:ident => $plain:ident),*) => {$(
-        #[cold]
-        #[inline(never)]
-        pub(crate) fn $name(id: MessageId, values: &[&str]) -> BoxError {
-            $plain(&crate::cold_text::filled_message(id, values))
+}
+
+macro_rules! packed_errors {
+    ($($name:ident => $kind:ident),* $(,)?) => {
+        #[derive(Clone, Copy)]
+        pub(crate) enum Kind { $($kind),* }
+
+        impl Diagnostic {
+            #[cold]
+            #[inline(never)]
+            fn error(&self, text: &str) -> BoxError {
+                const CONSTRUCTORS: &[fn(&str) -> BoxError] = &[$($name),*];
+                CONSTRUCTORS[usize::from(self.0 & ((1 << Self::KIND_BITS) - 1))](text)
+            }
         }
 
-        #[cold]
-        #[inline(never)]
-        pub(crate) fn $shown(id: MessageId, values: &[&dyn std::fmt::Display]) -> BoxError {
-            $plain(&crate::cold_text::shown_message(id, values))
-        }
-
-        macro_rules! $plain {
-            ($d text:literal, display: $d($d value:expr),+ $d(,)?) => {
-                $crate::errors::$shown(
-                    const {
-                        $crate::cold_text::message_id($d text, <[&str]>::len(&[$d(stringify!($d value)),+]))
-                    },
-                    &[$d(&$d value),+],
-                )
+        packed_errors!(@each ($) $($name => $kind),*);
+    };
+    (@each ($d:tt) $($name:ident => $kind:ident),*) => {$(
+        macro_rules! $name {
+            ($d text:literal, display: $d a:expr $d(,)?) => {
+                diagnostic!($kind, $d text, $d a).show_one(&$d a)
             };
-            ($d text:literal $d(, $d value:expr)* $d(,)?) => {
-                $crate::errors::$name(
-                    const {
-                        $crate::cold_text::message_id($d text, <[&str]>::len(&[$d(stringify!($d value)),*]))
-                    },
-                    &[$d(&$d value),*],
-                )
+            ($d text:literal, display: $d a:expr, $d b:expr $d(,)?) => {
+                diagnostic!($kind, $d text, $d a, $d b).show_two(&$d a, &$d b)
+            };
+            ($d text:literal, display: $d($d value:expr),+ $d(,)?) => {
+                diagnostic!($kind, $d text, $d($d value),+).shown(&[$d(&$d value),+])
+            };
+            ($d text:literal $d(,)?) => {
+                diagnostic!($kind, $d text).plain()
+            };
+            ($d text:literal, $d a:expr $d(,)?) => {
+                diagnostic!($kind, $d text, $d a).one(&$d a)
+            };
+            ($d text:literal, $d a:expr, $d b:expr $d(,)?) => {
+                diagnostic!($kind, $d text, $d a, $d b).two(&$d a, &$d b)
+            };
+            ($d text:literal, $d($d value:expr),+ $d(,)?) => {
+                diagnostic!($kind, $d text, $d($d value),+).strings(&[$d(&$d value),+])
             };
         }
     )*};
 }
 
 packed_errors! {
-    packed_opt_err, shown_opt_err => opt_err,
-    packed_app_err, shown_app_err => app_err,
-    packed_parse_err, shown_parse_err => parse_err,
-    packed_io_err, shown_io_err => io_err,
-    packed_pdf_err, shown_pdf_err => pdf_err,
+    opt_err => Option,
+    app_err => App,
+    parse_err => Parse,
+    io_err => Io,
+    pdf_err => Pdf,
 }
 
 macro_rules! formatted_errors {

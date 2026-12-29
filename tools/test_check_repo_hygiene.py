@@ -893,7 +893,7 @@ class RustCountTests(unittest.TestCase):
         )
 
     def test_format_names_are_the_format_id_names_and_not_cargo_features(self) -> None:
-        write(self.root, "crates/weavon-data/data/cold/cli_info_input_formats.txt", "html\n")
+        write(self.root, "crates/weavon-data/data/cold/program_info_input_formats.txt", "html\n")
         write(
             self.root,
             "crates/weavon-core/src/format_id.rs",

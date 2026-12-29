@@ -99,42 +99,10 @@ fn with_damage(op: &Edit<'_>, source: &SliceSource<Vec<u8>>, error: BoxError) ->
     error
 }
 
-fn allowed(command: &str) -> &'static [&'static str] {
-    weavon::ast::match_name! { command,
-        "rotate" | "crop" => &["--output", "--expect-sha256", "--in-place", "--pages"],
-        "fill" => &[
-            "--output",
-            "--expect-sha256",
-            "--in-place",
-            "--set",
-            "--data",
-            "--flatten",
-        ],
-        "stamp" => &[
-            "--output",
-            "--expect-sha256",
-            "--in-place",
-            "--text",
-            "--pages",
-            "--position",
-            "--opacity",
-            "--size",
-        ],
-        "redact" => &[
-            "--output",
-            "--expect-sha256",
-            "--in-place",
-            "--term",
-            "--rect",
-        ],
-        _ => &["--output", "--expect-sha256", "--in-place"],
-    }
-}
-
 #[inline(never)]
 fn parse(args: &[String]) -> Result<Job<'_>> {
     let (command, rest) = args.split_first().ok_or_else(usage)?;
-    let flags = Flags::parse(rest, allowed(command))?;
+    let flags = Flags::parse(rest, command)?;
     let files = &flags.files;
     let &file = files.first().ok_or_else(usage)?;
     let expected = flags.one("--expect-sha256");

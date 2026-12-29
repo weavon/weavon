@@ -156,12 +156,10 @@ fn extract_calls_ocr_for_scanned_pdf() {
 
     let w = Work::new();
     w.put("scan.pdf", scanned_pdf());
-    let data: Value =
-        from_slice(&w.run(&["extract", "scan.pdf", "--format=json"])).expect("PDF diagnostics");
-    assert_eq!(
-        data["diagnostics"][0]["code"],
-        "W_PDF_SCANNED_PAGE_NEEDS_OCR"
-    );
+    let unavailable = w.command(&["extract", "scan.pdf", "--format=json"]);
+    assert_eq!(unavailable.status.code(), Some(4));
+    assert!(unavailable.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&unavailable.stderr).contains("The scan needs an OCR model."));
     w.put(
         "mock ocr",
         tool_path::sh_script(
@@ -179,10 +177,12 @@ printf 'Recognized text from the scan.\n'
     fs::set_permissions(w.0.join("mock ocr"), fs::Permissions::from_mode(0o755))
         .expect("make OCR script executable");
     for (cmd, detail) in [
-        ("./missing-ocr", "OCR failed on page 1"),
+        ("./missing-ocr", "Cannot find the program './missing-ocr'"),
         ("sh -c 'exit 7'", "exit code 7"),
     ] {
         let failed = w.command(&["extract", "scan.pdf", "--ocr", cmd]);
+        assert_eq!(failed.status.code(), Some(4));
+        assert!(failed.stdout.is_empty());
         assert!(String::from_utf8_lossy(&failed.stderr).contains(detail));
     }
     let result = w.run(&[

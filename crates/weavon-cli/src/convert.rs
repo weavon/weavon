@@ -569,7 +569,7 @@ pub(crate) fn run_with(
         None => convert(&mut context),
     };
     if result.is_ok()
-        && settings.native.json.enabled()
+        && context.compat_mode().is_native()
         && context
             .diagnostics()
             .iter()

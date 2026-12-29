@@ -112,6 +112,7 @@ fn main() -> io::Result<()> {
     let out_dir = PathBuf::from(
         std::env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is missing"))?,
     );
+    weavon_buildutil::cli_spec::generate(&out_dir)?;
     pack_cold_texts(&manifest, &out_dir)?;
     pack_messages(&manifest, &out_dir)?;
     pack_licenses(&manifest, &out_dir)?;

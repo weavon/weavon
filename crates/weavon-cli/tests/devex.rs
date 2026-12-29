@@ -74,10 +74,7 @@ fn completions_prints_a_script_for_each_shell() {
     let markers = [
         ("bash", "complete -o default -F _weavon weavon"),
         ("zsh", "#compdef weavon"),
-        (
-            "fish",
-            "complete -c weavon -s f -s r -l from -l read -x -a '",
-        ),
+        ("fish", "complete -c weavon -a"),
         (
             "powershell",
             "Register-ArgumentCompleter -Native -CommandName 'weavon'",
@@ -86,32 +83,30 @@ fn completions_prints_a_script_for_each_shell() {
     for (shell, marker) in markers {
         let script = completions(&work, shell);
         assert!(script.contains(marker), "{shell}: {script}");
-        for word in [
-            "init",
-            "setup",
-            "build",
-            "watch",
-            "chunk",
-            "inspect",
-            "doctor",
-            "completions",
-            "server",
-            "--pdf-engine",
-            "--citeproc",
-            "--lua-filter",
-            "--compat",
-            "--math-svg",
-            "--main-content",
-            "--sandbox",
-            "gfm",
-            "llm-markdown",
-            "embedded",
-        ] {
-            let word = match word.strip_prefix("--") {
-                Some(long) if shell == "fish" => format!("-l {long}"),
-                _ => word.to_owned(),
-            };
-            assert!(script.contains(&word), "{shell}: {word}");
+        assert!(script.contains("weavon __complete"), "{shell}: {script}");
+        assert!(!script.contains("eval "), "{shell}: {script}");
+    }
+    for (prefix, expected) in [
+        (
+            "--",
+            &[
+                "--pdf-engine",
+                "--citeproc",
+                "--lua-filter",
+                "--compat",
+                "--math-svg",
+                "--main-content",
+                "--sandbox",
+            ][..],
+        ),
+        ("--from=", &["--from=gfm"][..]),
+        ("--to=", &["--to=llm-markdown"][..]),
+        ("--pdf-engine=", &["--pdf-engine=embedded"][..]),
+    ] {
+        let query = run(&work, &["__complete", prefix], |_| {});
+        assert_eq!(query.code, 0);
+        for word in expected {
+            assert!(query.stdout.lines().any(|item| item == *word), "{word}");
         }
     }
 }
@@ -119,6 +114,14 @@ fn completions_prints_a_script_for_each_shell() {
 #[cfg(unix)]
 fn bash_complete(script: &Path, words: &[&str]) -> Vec<String> {
     let output = Command::new("bash")
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                Path::new(WEAVON).parent().expect("binary dir").display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
         .arg("-c")
         .arg(
             "source \"$1\"; shift; COMP_WORDS=(\"$@\"); COMP_CWORD=$(( $# - 1 )); \
@@ -385,45 +388,22 @@ fn native_help_leads_with_the_quick_start_and_compat_help_is_unchanged() {
     let native = run(&work, &["--help"], |_| {});
     assert_eq!(native.code, 0);
     assert!(
-        native.stdout.starts_with("Weavon converts documents"),
-        "{}",
-        native.stdout
+        native
+            .stdout
+            .starts_with("Weavon converts, reads, edits and checks documents.")
     );
-    let quick = native.stdout.find("Quick start:").expect("a quick start");
-    let commands = native.stdout.find("Commands:").expect("a command list");
-    assert!(quick < commands);
-    let edit_lines = native
-        .stdout
-        .lines()
-        .filter(|line| line.starts_with("    edit "))
-        .count();
-    assert_eq!(edit_lines, usize::from(cfg!(feature = "office-edit")));
-    let search_group_lines = if cfg!(feature = "index") { 4 } else { 0 };
-    let edit = "    edit         Edit DOCX, XLSX and PPTX files";
+    assert!(native.stdout.lines().count() <= 23);
+    assert!(native.stdout.lines().all(|line| line.len() <= 80));
+    assert!(native.stdout.contains("weavon help all"));
+    assert!(native.stdout.contains("weavon setup pandoc"));
     assert_eq!(
-        native.stdout.lines().any(|line| line == edit),
+        native.stdout.contains("weavon edit cell"),
         cfg!(feature = "office-edit")
     );
-    assert!(
-        native.stdout.lines().count() <= 46 + search_group_lines + edit_lines,
-        "{}",
-        native.stdout
+    assert_eq!(
+        native.stdout.contains("weavon read report.pdf"),
+        cfg!(feature = "index")
     );
-    let native_stdout = native.stdout.replace("\r\n", "\n");
-    for line in [
-        "  weavon notes.md -s -o notes.html",
-        "  weavon notes.md -o notes.pdf",
-        "  weavon build docs --output-dir site",
-        "  weavon setup pandoc",
-        "    init         Write a starter weavon.yaml or project template\n",
-        "    setup        Set up pandoc mode, fonts, and signed plugin or OCR packs\n",
-        "    completions  Print a shell completion script\n",
-        "    server       Run the HTTP conversion server\n",
-        "weavon --help-all",
-        "weavon help COMMAND",
-    ] {
-        assert!(native_stdout.contains(line), "{line}\n{}", native.stdout);
-    }
     let native_all = run(&work, &["--help-all"], |_| {});
     assert_eq!(native_all.code, 0, "{}", native_all.stderr);
     let native_all_stdout = native_all.stdout.replace("\r\n", "\n");

@@ -8,7 +8,8 @@ use weavon_index::{CitationGraph, IndexConfig, Interrupt, Schema, Vault, VaultFi
 
 use super::super::args::{Arg, Args};
 use super::super::document::{
-    check_output_file, first_non_folder, native_context, note, read_bytes, write_regular_output,
+    check_output_file, first_non_folder, native_context, note, read_bytes,
+    refuse_output_over_input, write_regular_output,
 };
 use super::corpus::{Source, current_index, index_error};
 use super::find::{existing_folder, in_folder, note_failed};
@@ -18,26 +19,22 @@ const VAULT_FILES: [&str; 3] = ["index.html", "vault.js", "data/meta.js"];
 const NEEDS: &str = "The vault needs";
 
 pub(super) fn vault(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new(
-        "build",
-        const { text_id!("to output-dir title help") },
-        arguments,
-    );
+    let mut args = Args::new("build", arguments);
     let (mut dir, mut output, mut options) = (None, None, VaultOptions::default());
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) if dir.is_none() => dir = Some(path),
             Arg::Positional(path) => return Err(args.extra(path)),
-            Arg::Option(name, value) => weavon::ast::match_name! { name,
+            Arg::Option(name) => weavon::ast::match_name! { name,
                 "-t" | "--to" => {
-                    let format = args.text(name, value)?;
+                    let format = args.text()?;
                     if format != "vault" {
                         return Err(opt_err!("weavon build: --to vault writes only a vault, not '{}' too.", format));
                     }
                 },
-                "--output-dir" => output = Some(args.text(name, value)?),
-                "--title" => options.title = args.text(name, value)?.to_owned(),
-                _ => return Err(args.unknown(name)),
+                "--output-dir" => output = Some(args.text()?),
+                "--title" => options.title = args.text()?.to_owned(),
+                _ => return Err(args.unknown()),
             },
         }
     }
@@ -142,20 +139,16 @@ fn remove_old_files(folder: &Path, files: &[VaultFile]) -> Result<()> {
 }
 
 pub(super) fn citations(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new(
-        "inspect",
-        const { text_id!("citations to output help") },
-        arguments,
-    );
+    let mut args = Args::new("inspect", arguments);
     let (mut dir, mut output, mut dot) = (None, None, false);
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) if dir.is_none() => dir = Some(path),
             Arg::Positional(path) => return Err(args.extra(path)),
-            Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "--citations" => args.flag(name, value)?,
+            Arg::Option(name) => weavon::ast::match_name! { name,
+                "--citations" => args.flag()?,
                 "-t" | "--to" => {
-                    let format = args.text(name, value)?;
+                    let format = args.text()?;
                     dot = match FormatId::from_name(format) {
                         Some(FormatId::Json) => false,
                         _ if format == "dot" => true,
@@ -164,8 +157,8 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
                         }
                     };
                 },
-                "-o" | "--output" => output = Some(args.text(name, value)?),
-                _ => return Err(args.unknown(name)),
+                "-o" | "--output" => output = Some(args.text()?),
+                _ => return Err(args.unknown()),
             },
         }
     }
@@ -182,25 +175,23 @@ pub(super) fn citations(arguments: &[String]) -> Result<i32> {
 }
 
 pub(super) fn schema(arguments: &[String]) -> Result<i32> {
-    let mut args = Args::new(
-        "extract",
-        const { text_id!("schema output help") },
-        arguments,
-    );
+    let mut args = Args::new("extract", arguments);
     let (mut input, mut schema, mut output) = (None, None, None);
     while let Some(arg) = args.next_arg() {
         match arg {
             Arg::Positional(path) if input.is_none() => input = Some(path),
             Arg::Positional(path) => return Err(args.extra(path)),
-            Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "--schema" => schema = Some(args.text(name, value)?),
-                "-o" | "--output" => output = Some(args.text(name, value)?),
-                _ => return Err(args.unknown(name)),
+            Arg::Option(name) => weavon::ast::match_name! { name,
+                "--schema" => schema = Some(args.text()?),
+                "-o" | "--output" => output = Some(args.text()?),
+                _ => return Err(args.unknown()),
             },
         }
     }
     let input = input.ok_or_else(|| opt_err!("weavon extract: give a file to read."))?;
     let schema = schema.ok_or_else(|| opt_err!("weavon extract: --schema needs a file."))?;
+    refuse_output_over_input(input, output)?;
+    refuse_output_over_input(schema, output)?;
     let mut context = native_context();
     let schema_bytes = read_bytes(Some(schema), &mut context)?;
     let schema_text = std::str::from_utf8(&schema_bytes)

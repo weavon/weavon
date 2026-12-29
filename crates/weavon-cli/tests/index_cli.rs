@@ -93,11 +93,11 @@ fn without_the_feature_each_job_names_the_feature() {
             "{args:?}: {error}"
         );
     }
-    let help = work.run(&["--help"]);
+    let help = work.run(&["help", "reading"]);
     assert!(
         !String::from_utf8(help.stdout)
             .unwrap()
-            .contains("  Search:\n")
+            .contains("    index ")
     );
 }
 
@@ -1029,8 +1029,10 @@ mod with_index {
     #[test]
     fn the_help_lists_the_search_commands_and_each_job_has_its_help() {
         let work = Work::new();
-        let help = work.ok(&["--help"]).replace("\r\n", "\n");
-        assert!(help.contains("  Search:\n    index "), "{help}");
+        let help = work.ok(&["help", "reading"]).replace("\r\n", "\n");
+        for word in ["index", "grep", "read"] {
+            assert!(help.contains(&format!("    {word} ")), "{help}");
+        }
         for (args, first) in [
             (&["index", "--help"][..], "Usage: weavon index [DIR]"),
             (&["grep", "-h"], "Usage: weavon grep QUERY [DIR]"),

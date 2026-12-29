@@ -122,7 +122,7 @@ fn pdf_info_reports_the_revision_and_never_writes() {
     work.fails(&["pdf", "invalid", "input.pdf"]);
     assert!(!work.0.join("copy.pdf").exists());
     assert_eq!(bytes, work.read("input.pdf"));
-    assert!(work.ok(&["--help"]).contains("    pdf "));
+    assert!(work.ok(&["help", "changing"]).contains("    pdf info "));
     assert!(work.ok(&["help", "pdf"]).contains("weavon pdf info FILE"));
     assert_eq!(work.ok(&["help", "pdf"]), work.ok(&["pdf", "--help"]));
     work.write("pdf", b"Ordinary input\n");
@@ -370,7 +370,19 @@ fn an_in_place_edit_stops_while_another_edit_holds_the_lock() {
 #[test]
 fn page_operations_keep_tags_and_follow_the_requested_order() {
     let work = Work::new("pages");
-    work.ok(&["pdf", "rotate", "input.pdf", "180", "-o", "other.pdf"]);
+    let saved = work.ok(&[
+        "pdf",
+        "rotate",
+        "input.pdf",
+        "180",
+        "-o",
+        "other.pdf",
+        "--json",
+    ]);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&saved).unwrap(),
+        serde_json::json!({"schema":"weavon.pdf.rotate","schema_version":"1.0","status":"written"})
+    );
     let merge = ["pdf", "merge", "input.pdf", "other.pdf", "-o", "pair.pdf"];
     work.ok(&merge);
     let pair = work.read("pair.pdf");

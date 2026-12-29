@@ -423,9 +423,8 @@ fn main_cli_css_flag_wires_into_embedded_pdf_and_pdf_standard_aliases_work() {
         );
     }
 
-    // --help, --help-all, and `help convert` document --css and -V pdf-css.
     for args in [
-        &["--help"][..],
+        &["help", "all"][..],
         &["--help-all"][..],
         &["help", "convert"][..],
     ] {
@@ -938,7 +937,11 @@ fn cli_polish_math_svg_sniffing_broken_pipe_diagnostics_completions_doctor_setup
         let comp = run_in(&work.0, &["completions", shell]);
         assert_eq!(comp.code, 0, "{shell}: {}", comp.stderr);
         assert!(
-            comp.stdout.contains("convert"),
+            comp.stdout.contains("weavon __complete")
+                && run_in(&work.0, &["__complete", "conv"])
+                    .stdout
+                    .lines()
+                    .any(|s| s == "convert"),
             "{shell} completions missing 'convert'"
         );
     }

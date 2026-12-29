@@ -342,9 +342,10 @@ def build_fact_tokens(repo: dict) -> dict[str, FactToken]:
 # Explicit path exclusions: only recorded data/fixtures/sources, generated site outputs
 # (verified byte-for-byte by build_site.py), non-text binaries/CSS, and the checker/test
 # files themselves. User-visible CLI help and server message texts (`cold_texts.txt`,
-# `crates/weavon-data/data/cold/cli_*.txt`, `srv_cli_*.txt`, `srv_mcp_*.txt`) are NEVER excluded.
+# `crates/weavon-data/data/cold/program_*.txt`, `srv_cli_*.txt`, `srv_mcp_*.txt`) are NEVER excluded.
 _USER_VISIBLE_DATA_PREFIXES = (
-    "crates/weavon-data/data/cold/cli_",
+    "crates/weavon-buildutil/src/cli_spec.tsv",
+    "crates/weavon-data/data/cold/program_",
     "crates/weavon-data/data/cold/srv_cli_",
     "crates/weavon-data/data/cold/srv_mcp_",
     "crates/weavon-data/data/cold/srv_lsp_",
@@ -1307,6 +1308,14 @@ def scan_unbound_quantities(
             for ln in range(1, len(masked_lines) + 1)
         ]
 
+    if rel == "crates/weavon-buildutil/src/cli_spec.tsv":
+        candidates = [
+            (ln, line, line)
+            for ln, row, _ in candidates
+            for field in row.split("\t")
+            for line in field.strip('"').split(r"\n")
+        ]
+
     def record_hit(ln: int, raw_line: str, found: str) -> None:
         allow_key = (allowlist_path(rel), raw_line.strip())
         entry = allowlist.get(allow_key)
@@ -1381,8 +1390,7 @@ def scan_unbound_quantities(
 # so present help bytes stay unchanged while version bumps update them in place.
 _USER_HELP_PANDOC_FILES: tuple[str, ...] = (
     "crates/weavon-cli/cold_texts.txt",
-    "crates/weavon-data/data/cold/cli_lib_native_server_help.txt",
-    "crates/weavon-data/data/cold/cli_usage_setup.txt",
+    "crates/weavon-buildutil/src/cli_spec.tsv",
 )
 
 # Files whose Pandoc version strings cannot use Markdown `<!-- fact:... -->`
@@ -1844,6 +1852,8 @@ def _check_structured_manifests(
                 sep, found_ver = m.group(1), m.group(2)
                 # Preserve explicit backward-compatible `pandoc-3.13` alias and multi-oracle `("pandoc 3.13", ...)`
                 if _is_alias(sep, found_ver) or found_ver == "3.13" and ("alias" in line.lower() or "3.14" in line or "pandoc-3.13" in line):
+                    if rel == "crates/weavon-buildutil/src/cli_spec.tsv" and line.startswith("option\t") and "\t--compat\t" in line:
+                        mark_checked(rel, ln, re.compile(rf"\bpandoc-{re.escape(found_ver)}\b"))
                     if "pandoc-3.13 alias" in line.lower():
                         has_313_alias = True
                     continue

@@ -5,7 +5,7 @@ use std::io;
 
 const SEPARATOR: char = '\u{1}';
 
-/// Puts similar texts side by side, so that zlib finds the shared parts in its window.
+/// Places similar texts together for the compressor.
 pub(super) fn similar_together<K>(mut rest: Vec<(K, String)>) -> (Vec<K>, Vec<String>) {
     let (mut keys, mut texts) = (Vec::new(), Vec::new());
     while let Some(at) = most_similar(&texts, &rest) {
@@ -70,7 +70,8 @@ impl Texts {
         let (start, text_len, end_slot) = (self.blob.len(), raw.len(), self.count);
         self.groups +=
             &format!("Group {{ start: {start}, text_len: {text_len}, end_slot: {end_slot} }},\n");
-        self.blob.extend(weavon_buildutil::zlib(raw.as_bytes())?);
+        self.blob
+            .extend(weavon_buildutil::lzma_compress(raw.as_bytes())?);
         Ok(first)
     }
 

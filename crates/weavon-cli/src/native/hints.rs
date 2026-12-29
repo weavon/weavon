@@ -18,17 +18,29 @@ use super::native_options;
 
 /// Suggests a close native subcommand name for a mistyped word.
 pub fn subcommand_hint(typed: &str) -> Option<&'static str> {
-    let mut names: Vec<&'static str> = crate::subcommands::Subcommand::ALL
-        .iter()
-        .map(|cmd| cmd.name())
-        .collect_vec();
-    names.push("help");
-    names.push("version");
-    names.push("convert");
-    if cfg!(feature = "server") {
-        names.push("server");
+    if typed.len() > 16 || !typed.is_ascii() {
+        return None;
     }
-    did_you_mean(typed, names)
+    let typed = typed.to_ascii_lowercase();
+    let candidates = crate::subcommands::enabled_words().filter(|name| {
+        if *name == typed {
+            return false;
+        }
+        let mut counts = [0u8; 256];
+        for b in name.bytes() {
+            counts[usize::from(b)] += 1;
+        }
+        let mut shared = 0;
+        for b in typed.bytes() {
+            let n = &mut counts[usize::from(b)];
+            if *n != 0 {
+                *n -= 1;
+                shared += 1;
+            }
+        }
+        2 * shared >= typed.len().max(name.len())
+    });
+    weavon::host::command_hint(&typed, candidates)
 }
 
 /// Looks in the parent directory of `path` for an existing entry whose name
@@ -189,7 +201,7 @@ pub fn error_hint(error: &Error, args: &[String]) -> Option<String> {
     }
     match error {
         Error::Parse(text) if text.contains("the file is encrypted and needs a password") => {
-            let command = args.first().map(|word| crate::help::usage(word));
+            let command = args.first().map(|word| crate::subcommands::topic(word));
             command
                 .is_none_or(|usage| usage.is_empty() || usage.contains("--password-env"))
                 .then(|| {

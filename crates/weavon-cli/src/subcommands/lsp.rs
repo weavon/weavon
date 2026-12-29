@@ -2,8 +2,6 @@
 
 use crate::Result;
 #[cfg(feature = "server")]
-use crate::cold_text::MessageId;
-#[cfg(feature = "server")]
 use weavon::ast::slicing::{CopyExt as _, SliceExt as _};
 
 #[cfg(not(feature = "server"))]
@@ -18,20 +16,19 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 
     use super::args::{Arg, Args};
 
-    const KNOWN: MessageId = text_id!("stdio preview port format help");
-    let mut args = Args::new("lsp", KNOWN, arguments);
+    let mut args = Args::new("lsp", arguments);
     let (mut preview, mut port, mut format) = (false, 0, super::preview::Format::default());
     while let Some(arg) = args.next_arg() {
         match arg {
-            Arg::Option(name, value) => weavon::ast::match_name! { name,
-                "--stdio" => args.flag(name, value)?,
+            Arg::Option(name) => weavon::ast::match_name! { name,
+                "--stdio" => args.flag()?,
                 "--preview" => {
-                    args.flag(name, value)?;
+                    args.flag()?;
                     preview = true;
                 },
-                "--port" => port = args.number(name, value)?,
-                "--format" => format = super::preview::Format::parse(args.text(name, value)?)?,
-                _ => return Err(args.unknown(name)),
+                "--port" => port = args.number()?,
+                "--format" => format = super::preview::Format::parse(args.text()?)?,
+                _ => return Err(args.unknown()),
             },
             Arg::Positional(input) => return Err(args.extra(input)),
         }

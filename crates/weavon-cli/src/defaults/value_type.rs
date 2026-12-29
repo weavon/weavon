@@ -134,7 +134,7 @@ pub(super) enum Decoded {
 /// The types come from the oracle matrix in `conformance/cases/cli/defaults-types.toml`.
 pub fn value_type(key: &str) -> Option<ValueType> {
     // Packed as `key\0<tag>\0` where `<tag>` is a single ASCII byte.
-    let mut it = weavon_data::cold::get(weavon_data::cold::CLI_DEFAULTS_TYPES).split('\0');
+    let mut it = weavon_data::cold::get(weavon_data::cold::PROGRAM_DEFAULTS_TYPES).split('\0');
     let tag = loop {
         let (Some(k), Some(t)) = (it.next(), it.next()) else {
             return None;

@@ -228,7 +228,10 @@ fn a_file_that_conforms_to_the_profile_it_names_passes() {
         let result = json!({"profile": profile, "conforming": true, "findings": []});
         let (code, found) = report(&path, &["--pdfx"]);
         assert_eq!(code, 0);
-        assert_eq!(found, json!({"findings": [], "pdfx": result}));
+        assert_eq!(
+            found,
+            json!({"schema":"weavon.check","schema_version":"1.0","findings": [], "audit":null,"pdfx": result})
+        );
         assert_eq!(report(&path, &[option]).0, 0);
     }
 }
@@ -377,5 +380,16 @@ fn the_pdf_checks_need_a_pdf_file_and_go_together() {
     let path = write("both.pdf", &x1a(BLACK));
     let (_, found) = report(&path, &["--pdfx", "--facturx", "--signatures"]);
     let keys: Vec<_> = found.as_object().unwrap().keys().collect();
-    assert_eq!(keys, ["facturx", "findings", "pdfx", "signatures"]);
+    assert_eq!(
+        keys,
+        [
+            "audit",
+            "facturx",
+            "findings",
+            "pdfx",
+            "schema",
+            "schema_version",
+            "signatures"
+        ]
+    );
 }

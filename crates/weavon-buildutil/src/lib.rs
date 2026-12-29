@@ -5,6 +5,7 @@
 use std::io::{self, Write};
 use std::num::NonZeroU64;
 
+pub mod cli_spec;
 mod lzma;
 pub use lzma::lzma_compress;
 

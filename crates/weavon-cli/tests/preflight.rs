@@ -156,9 +156,10 @@ fn alias_preflight() -> Result {
         output.stdout,
         work.run(&["preflight", "doc.pdf", "--json"])?
     );
-    let help = String::from_utf8(work.run(&["--help"])?)?;
+    let help = String::from_utf8(work.run(&["help", "checking"])?)?;
     assert!(help.lines().any(|s| s.starts_with("    check ")));
-    assert!(!help.contains("preflight"));
+    assert!(help.contains("    check preflight "));
+    assert!(!help.contains("    preflight "));
     Ok(())
 }
 
@@ -412,7 +413,7 @@ fn word(body: &str) -> Result<Vec<u8>> {
 fn layout_messages(work: &Work, file: &str) -> Result<Vec<String>> {
     let audit: Value =
         serde_json::from_slice(&work.run(&["check", "--checks", "audit", "--json", file])?)?;
-    let events = audit["events"].as_array().ok_or("events")?;
+    let events = audit["audit"]["events"].as_array().ok_or("events")?;
     Ok(events
         .iter()
         .filter(|event| event["code"] == "W_LAYOUT_UNSUPPORTED")

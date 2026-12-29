@@ -1,9 +1,0 @@
-Usage: weavon doctor [--json]
-
-Reports the version, the mode, the Lua and server support, the highlight
-syntaxes, the user data folder, the project file, the pandoc program on
-the PATH, the built-in PDF engine and the PDF engines on the PATH.
-
-Options:
-      --json    Print a JSON object.
-  -h, --help    Show this text.

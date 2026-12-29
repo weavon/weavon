@@ -494,7 +494,7 @@ fn run_multi_target_book(
 
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
-    let keep_going = cli.json.enabled() || cli.keep_going || config.keep_going.unwrap_or(false);
+    let keep_going = cli.keep_going || config.keep_going.unwrap_or(false);
     let results: Vec<Mutex<Option<Result<()>>>> =
         plans.iter().map(|_| Mutex::new(None)).collect_vec();
     let progress = book_progress_status(cli, plans.len())
@@ -766,7 +766,7 @@ fn report_cache_and_summary(
             w.field("cache", |w| stats.write_json(w));
         }
     });
-    crate::write_stdout(weavon_data::concat2(&writer.into_string(), "\n").as_bytes())?;
+    crate::write_output(weavon_data::concat2(&writer.into_string(), "\n").as_bytes())?;
     Ok(())
 }
 

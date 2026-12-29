@@ -8,7 +8,6 @@ use weavon::locator::parse_locator;
 
 use weavon::ast::json::{DEFAULT_MAX_DEPTH, JsonKind, JsonWriter, parse_value};
 
-use super::usage_text;
 use crate::subcommands::publish::{Destination, read};
 
 const MAX_SPEC_BYTES: usize = 16 << 20;
@@ -32,7 +31,7 @@ pub(super) struct Job<'a> {
 }
 
 fn usage() -> BoxError {
-    crate::opt_err(usage_text())
+    crate::opt_err(crate::subcommands::Subcommand::Edit.usage())
 }
 
 fn set<'a>(slot: &mut Option<&'a str>, value: &'a str) -> Result<()> {

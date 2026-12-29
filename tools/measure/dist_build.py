@@ -365,6 +365,24 @@ def import_faults(program: bytes) -> list[str]:
     return faults
 
 
+def stage_man(dist: Path) -> None:
+    """Copy the manuals from the build script that supplied this executable."""
+    deps = (dist / "weavon.d").read_text(encoding="utf-8").splitlines()[0].replace("\\", "/")
+    outputs = set(re.findall(r"/build/(weavon-cli-[a-f0-9]+)/out/commands\.rs(?: |$)", deps))
+    if len(outputs) != 1:
+        raise OSError("expected one CLI registry in weavon.d")
+    source = dist / "build" / outputs.pop() / "out" / "man"
+    if not (source / "weavon.1").is_file():
+        raise OSError("missing weavon.1")
+    target = dist / "man"
+    target.mkdir(exist_ok=True)
+    for obsolete in target.glob("weavon*.1"):
+        if not (source / obsolete.name).is_file():
+            obsolete.unlink()
+    for page in source.glob("weavon*.1"):
+        shutil.copyfile(page, target / page.name)
+
+
 def build(target: str, features: str) -> int:
     env = command_env(ROOT, target, os.environ)
     code = subprocess.run(cargo_command(target, features), cwd=ROOT, env=env).returncode
@@ -388,11 +406,16 @@ def main() -> int:
     command.add_argument("--features", choices=("default", "next"), default="default", help="Feature set of the build")
     flags = commands.add_parser("library-rustflags", help="Print RUSTFLAGS for the C and WebAssembly libraries")
     flags.add_argument("--target", required=True)
+    stage = commands.add_parser("stage-man", help="Stage the generated manual pages beside the binary")
+    stage.add_argument("dist", type=Path)
     args = parser.parse_args()
     if args.command == "library-rustflags":
         print(library_rustflags(args.target, os.environ))
         return 0
     try:
+        if args.command == "stage-man":
+            stage_man(args.dist)
+            return 0
         return build(args.target, args.features)
     except OSError as error:
         print(f"error: {error}", file=sys.stderr)

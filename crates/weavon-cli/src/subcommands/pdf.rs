@@ -21,64 +21,7 @@ mod sign;
 #[cfg(feature = "pdf-edit")]
 mod verify;
 
-#[cfg(not(feature = "pdf-edit"))]
-pub(super) const SUMMARY: &str = "Inspect PDF files";
-#[cfg(not(feature = "pdf-edit"))]
-pub(super) fn usage_text() -> &'static str {
-    cold!(
-        "Usage: weavon pdf info FILE [--expect-sha256 HASH]\nBuild with the pdf-edit feature to edit PDF files.\n"
-    )
-}
-
 const MAX_BYTES: usize = 256 << 20;
-
-#[cfg(feature = "pdf-edit")]
-pub(super) const SUMMARY: &str = "Inspect and edit PDF files";
-#[cfg(feature = "pdf-edit")]
-pub(super) fn usage_text() -> &'static str {
-    cold!(
-        "Usage: weavon pdf info FILE [--expect-sha256 HASH]
-       weavon pdf rotate FILE DEGREES [--pages LIST]
-       weavon pdf crop FILE LEFT BOTTOM RIGHT TOP [--pages LIST]
-       weavon pdf set-info FILE KEY TEXT
-       weavon pdf extract FILE LIST
-       weavon pdf reorder FILE LIST
-       weavon pdf merge FILE FILE...
-       weavon pdf repair FILE
-       weavon pdf forms FILE [--format human|json]
-       weavon pdf fill FILE [--set NAME=VALUE]... [--data FILE] [--flatten]
-       weavon pdf stamp FILE --text TEXT [--pages LIST] [--position PLACE]
-                        [--opacity N] [--size N]
-       weavon pdf optimize FILE
-       weavon pdf redact FILE [--term TEXT]... [--rect PAGE:LEFT,BOTTOM,RIGHT,TOP]...
-       weavon pdf verify-redaction FILE [--term TEXT]...
-                        [--rect PAGE:LEFT,BOTTOM,RIGHT,TOP]...
-       weavon pdf sign FILE --key KEY [--cert FILE] [--reason TEXT]
-                        [--field NAME] [--allow-p256]
-
-Use page numbers and ranges such as 3,1-2. Rotation sets the clockwise angle.
-KEY is Title, Author, Subject, Keywords, Creator or Producer.
-PLACE is center, diagonal, header, footer or X,Y.
-The --data file holds a JSON object of field names and values.
-A signature has the PAdES level B-B. KEY is a P-384 or Ed25519 key in a PEM
-or DER file. --cert is not necessary when that file also has the certificates.
-A P-256 key needs --allow-p256. `weavon check FILE --signatures` checks the
-signatures of a file.
-Each edit checks its result before it writes the file.
-Each job accepts up to 256 MiB.
-
-Options of each edit:
-  -o, --output OUT        Write to the new file OUT. The default is
-                          input.edited.pdf for input.pdf. The default of sign
-                          is input.signed.pdf.
-      --in-place          Except for redact, replace the first input and keep
-                          the undo copy
-                          input.HASH.undo. --expect-sha256 is necessary.
-      --expect-sha256 HASH
-                          Stop when HASH is not the SHA-256 of the first input.
-  -h, --help              Show this text.\n"
-    )
-}
 
 pub(super) fn run(args: &[String], json: crate::JsonMode) -> Result<i32> {
     let json = json == crate::JsonMode::Output;
@@ -87,7 +30,6 @@ pub(super) fn run(args: &[String], json: crate::JsonMode) -> Result<i32> {
         None | Some("info") => {}
         Some("forms") => return forms::list(&args[1..], json),
         Some("verify-redaction") => return redact::check(&args[1..]),
-        Some("sign") => return sign::run(&args[1..]),
         Some("redact") => {
             let job = super::redact::job_id()?;
             edit::run(args).map_err(|e| super::redact::private_error(e, json))?;
@@ -97,19 +39,30 @@ pub(super) fn run(args: &[String], json: crate::JsonMode) -> Result<i32> {
                 Ok(0)
             };
         }
-        Some(_) => return edit::run(args),
+        Some(action) => {
+            let status = if action == "sign" {
+                sign::run(&args[1..])?
+            } else {
+                edit::run(args)?
+            };
+            if json {
+                let receipt = super::topic(&weavon_data::concat2("receipt pdf ", action));
+                crate::write_output(receipt.as_bytes())?;
+            }
+            return Ok(status);
+        }
     }
     let [op, file, rest @ ..] = args else {
-        return Err(crate::opt_err(usage_text()));
+        return Err(crate::opt_err(super::Subcommand::Pdf.usage()));
     };
     if op != "info" || file.starts_with('-') {
-        return Err(crate::opt_err(usage_text()));
+        return Err(crate::opt_err(super::Subcommand::Pdf.usage()));
     }
     let expected = match rest {
         [] => None,
         [key, value] if key == "--expect-sha256" => Some(value.as_str()),
         [arg] if arg.starts_with("--expect-sha256=") => arg.strip_prefix("--expect-sha256="),
-        _ => return Err(crate::opt_err(usage_text())),
+        _ => return Err(crate::opt_err(super::Subcommand::Pdf.usage())),
     };
     let bytes = weavon::read_regular_nofollow_file(file.as_ref(), Some(MAX_BYTES))
         .map_err(|e| crate::native::hints::native_io_error(file, &e))?;
@@ -154,7 +107,7 @@ pub(super) fn run(args: &[String], json: crate::JsonMode) -> Result<i32> {
         }
         text
     };
-    crate::write_stdout(text.as_bytes())?;
+    crate::write_output(text.as_bytes())?;
     Ok(0)
 }
 

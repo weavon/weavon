@@ -21,21 +21,16 @@ pub(super) struct PdfChecks<'a> {
 
 impl<'a> PdfChecks<'a> {
     /// Reads an option of these checks. Returns `false` for another option.
-    pub(super) fn option(
-        &mut self,
-        args: &mut Args<'a>,
-        name: &str,
-        value: Option<&'a str>,
-    ) -> Result<bool> {
+    pub(super) fn option(&mut self, args: &mut Args<'a>, name: &str) -> Result<bool> {
         match name {
-            "--trust" => self.trusted = Some(args.text(name, value)?),
-            "--pdfx" => self.profile = Some(Profile::parse(value)?),
+            "--trust" => self.trusted = Some(args.text()?),
+            "--pdfx" => self.profile = Some(Profile::parse(args.inline())?),
             "--signatures" => {
-                args.flag(name, value)?;
+                args.flag()?;
                 self.signatures = true;
             }
             "--facturx" => {
-                args.flag(name, value)?;
+                args.flag()?;
                 self.facturx = true;
             }
             _ => return Ok(false),

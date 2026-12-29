@@ -1,8 +1,14 @@
 {
   "entries": [
     {
-      "path": "crates/weavon-cli/cold_texts.txt",
-      "text": "                             Key files hold 32 bytes or 64 hex digits.",
+      "path": "crates/weavon-buildutil/src/cli_spec.tsv",
+      "text": "Each job accepts up to 256 MiB.",
+      "class": "not-a-fact",
+      "reason": "The input cap applies to one Office or PDF edit job."
+    },
+    {
+      "path": "crates/weavon-buildutil/src/cli_spec.tsv",
+      "text": "Key files hold 32 bytes or 64 hex digits.",
       "class": "not-a-fact",
       "reason": "The Ed25519 key file has a fixed encoding."
     },
@@ -1303,19 +1309,19 @@
       "reason": "third-party upstream version or prose (version 1.23)"
     },
     {
-      "path": "crates/weavon-data/data/cold/cli_batch_book_html.txt",
+      "path": "crates/weavon-data/data/cold/program_batch_book_html.txt",
       "text": "#book-search{width:100%;padding:.45rem .6rem;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit;font-size:.9rem}",
       "class": "not-a-fact",
       "reason": "embedded weavon book HTML CSS layout width percentage"
     },
     {
-      "path": "crates/weavon-data/data/cold/cli_batch_book_html.txt",
+      "path": "crates/weavon-data/data/cold/program_batch_book_html.txt",
       "text": "main.content{max-width:74ch;width:100%;margin:0 auto;padding:2rem 1.75rem 4rem}",
       "class": "not-a-fact",
       "reason": "embedded weavon book HTML CSS layout width percentage"
     },
     {
-      "path": "crates/weavon-data/data/cold/cli_batch_book_html.txt",
+      "path": "crates/weavon-data/data/cold/program_batch_book_html.txt",
       "text": "table{border-collapse:collapse;width:100%;margin:1.25rem 0;font-size:.94rem}",
       "class": "not-a-fact",
       "reason": "embedded weavon book HTML CSS layout width percentage"
@@ -3932,7 +3938,7 @@
     },
     {
       "path": "docs/NATIVE_FEATURES.md",
-      "text": "When the program fails, exits with a code that is not 0, or writes no text, Weavon prints a warning and the page gives the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. The other pages do not change. `--ocr-max-pages N` runs `CMD` on the first N scanned pages only, and each scanned page after them gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `--timeout` is the time limit of the full command with each OCR run, and its default is 30 seconds.",
+      "text": "If the OCR program fails or writes no text, extraction exits with code 4. These rules apply with and without `--json`. `--ocr-max-pages N` runs `CMD` on the first N scanned pages only, and each scanned page after them gives `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `--timeout` is the time limit of the full command with each OCR run, and its default is 30 seconds.",
       "class": "not-a-fact",
       "reason": "documentation example, parser/resource limit, or specification note"
     },
@@ -6415,7 +6421,7 @@
       "reason": "The test names the count of input formats in its fixture."
     },
     {
-      "path": "crates/weavon-data/data/cold/cli_batch_book_html.txt",
+      "path": "crates/weavon-data/data/cold/program_batch_book_html.txt",
       "text": "main svg,main img{max-width:100%;height:auto}",
       "class": "not-a-fact",
       "reason": "This is a CSS rule of the HTML book style."
