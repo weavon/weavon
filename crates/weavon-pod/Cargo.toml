@@ -12,6 +12,7 @@ authors.workspace = true
 [dependencies]
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
+weavon-data = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

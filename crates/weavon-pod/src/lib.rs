@@ -12,7 +12,6 @@ mod inlines;
 mod tests;
 mod trace;
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -110,12 +109,14 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
 }
 
 fn resolve_section_links(blocks: &mut Vec<Block>, native: bool) {
-    let mut ids = BTreeMap::new();
+    let mut ids: Vec<(weavon_ast::Text, weavon_ast::Text)> = Vec::new();
     if native {
         query_blocks(blocks, |block| {
             if let Block::Header(header) = block {
-                ids.entry(stringify(&header.2))
-                    .or_insert_with(|| header.1.id.clone());
+                let key = stringify(&header.2);
+                if !ids.iter().any(|(existing, _)| *existing == key) {
+                    ids.push((key, header.1.id.clone()));
+                }
             }
         });
     }
@@ -129,8 +130,8 @@ fn resolve_section_links(blocks: &mut Vec<Block>, native: bool) {
                 .position(|(key, _)| key == "section")
         {
             let (_, section) = link.0.attributes.remove_at(index);
-            if let Some(id) = ids.get(&section) {
-                link.2.url = weavon_ast::join_text!("#", id).into_text();
+            if let Some((_, id)) = ids.iter().find(|(key, _)| *key == section) {
+                link.2.url = weavon_data::concat2("#", id).into_text();
             }
         }
     });
@@ -626,6 +627,7 @@ impl<'a> Parser<'a> {
         Err(self.unexpected(self.pos, line.len() - tail.len() + common, None))
     }
 
+    #[inline(never)]
     fn inline(
         &mut self,
         text: &str,
@@ -666,12 +668,10 @@ impl<'a> Parser<'a> {
     }
 
     fn unknown_command(&self, command: &str) -> BoxError {
-        let commands = [
-            "pod", "encoding", "cut", "head1", "head2", "head3", "head4", "head5", "head6", "over",
-            "item", "back", "begin", "for", "end",
-        ];
-        let longest = commands
-            .into_iter()
+        const COMMANDS: &str =
+            "pod encoding cut head1 head2 head3 head4 head5 head6 over item back begin for end";
+        let longest = COMMANDS
+            .split(' ')
             .map(|known| common_prefix_length(known, command))
             .max()
             .unwrap_or(0);
@@ -719,18 +719,25 @@ impl<'a> Parser<'a> {
                 .bytes()
                 .filter(|&byte| byte == b'\n')
                 .count();
-        let name = if name.is_empty() {
-            String::new()
-        } else {
-            format!("{name:?} ")
-        };
-        let mut message =
-            format!("Error at {name}(line {row}, column {column}):\nunexpected {unexpected}");
-        if let Some(expected) = expected {
-            message.push_str("\nexpecting ");
-            message.push_str(expected);
+        let mut message = String::from("Error at ");
+        if !name.is_empty() {
+            weavon_data::push_debug_str(&mut message, name);
+            message.push(' ');
         }
-        message.push_str(&format!("\n{text}\n{:>column$}", "^"));
+        message.push_str("(line ");
+        weavon_data::push_usize(&mut message, row);
+        message.push_str(", column ");
+        weavon_data::push_usize(&mut message, column);
+        weavon_data::push2(&mut message, "):\nunexpected ", unexpected);
+        if let Some(expected) = expected {
+            weavon_data::push2(&mut message, "\nexpecting ", expected);
+        }
+        weavon_data::push2(&mut message, "\n", text);
+        message.push('\n');
+        for _ in 1..column {
+            message.push(' ');
+        }
+        message.push('^');
         Error::Parse(weavon_core::shared::text_owned(message)).into()
     }
 }
