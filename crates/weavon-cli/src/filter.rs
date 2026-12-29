@@ -240,6 +240,12 @@ pub(crate) fn run(
     depfile: Option<&crate::convert::Depfile>,
     context: &mut Context,
 ) -> Result<Pandoc> {
+    if weavon_migrate_rules::filter_scan::warns_citeproc(path) {
+        context.report(LogMessage::Deprecated(
+            "pandoc-citeproc filter".into(),
+            "Use --citeproc instead.".into(),
+        ));
+    }
     let Some(found) = find(path, data_dir, context) else {
         report_progress(context, LogMessage::RunningFilter(path.into_text()));
         return Err(failure(path, say!("Could not find executable {}", path)));
@@ -247,13 +253,13 @@ pub(crate) fn run(
     let label = found.label.as_str();
     report_progress(context, LogMessage::RunningFilter(label.into_text()));
     let started = std::time::Instant::now();
-    let use_v1_22 = context.compat_mode().is_native() && filter_api.is_v1_22();
+    let use_v1_22 = filter_api.is_v1_22();
     let input = if use_v1_22 {
         weavon::ast::json::to_json_v1_22(doc).into_bytes()
     } else {
         weavon::ast::json::to_json(doc).into_bytes()
     };
-    let pandoc_version = if use_v1_22 {
+    let pandoc_version = if use_v1_22 && context.compat_mode().is_native() {
         LEGACY_PANDOC_VERSION_1_22
     } else {
         weavon::PANDOC_VERSION
@@ -300,7 +306,7 @@ pub(crate) fn run(
         return Err(failure(label, message));
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    let doc = if context.compat_mode().is_native() {
+    let doc = if use_v1_22 || context.compat_mode().is_native() {
         read_output(label, &text, use_v1_22, context)?
     } else {
         weavon::ast::json::from_json_with_limit(&text, context.limits.max_nesting_depth).map_err(

@@ -314,6 +314,19 @@ Compatibility mode makes no network request that Pandoc does not make.
 If you compare output with Pandoc 3.10 or older, add
 `--math-method=plain` for the older `<span>` math.
 
+To check an older job without running it, use `weavon doctor --migrate build.sh`
+or `weavon doctor --migrate --from 2.19 -- pandoc -F filter.py -t html`.
+Use `--json` before `--` for one report object. The scanner reads local files
+under the current folder, up to <!-- fact:migration_limit -->1 MiB<!-- /fact --> each. It never executes a filter.
+The exit code is 0 for a clean scan, 1 for findings, 2 for an incomplete scan
+and 6 for invalid options.
+
+For a conversion, `--legacy-preset=2.19` and `--legacy-preset=3.1` select
+compatibility mode. Both use plain HTML math unless you set a method.
+The 2.19 preset sends JSON API `1.22.2.1` to external filters. The 3.1 preset
+sends `1.24`. Both keep the current `PANDOC_VERSION`. An explicit native
+mode conflicts with either preset.
+
 We compare Weavon with <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. The table gives the <!-- fact:weavon_version_v -->v0.3.3<!-- /fact --> results.
 
 | Test | Result | Evidence |
@@ -703,7 +716,7 @@ The table below lists every user-visible difference from Pandoc, and
 ## Safety
 
 Weavon treats each input as untrusted. Its readers stop at limits instead of
-stopping the program with a panic. The workspace has <!-- fact:crates -->75<!-- /fact --> crates, and the publish workflow publishes <!-- fact:crates_published -->74<!-- /fact --> of
+stopping the program with a panic. The workspace has <!-- fact:crates -->76<!-- /fact --> crates, and the publish workflow publishes <!-- fact:crates_published -->75<!-- /fact --> of
 them to crates.io. Each pure Rust crate sets
 `#![forbid(unsafe_code)]`. <!-- fact:crates_unsafe_boundary -->4<!-- /fact --> crates permit audited `unsafe` code at a
 boundary.

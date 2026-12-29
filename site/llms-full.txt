@@ -44,6 +44,7 @@ The output formats are ansi, asciidoc, asciidoc_legacy, asciidoctor, bbcode, bbc
 
 ## Compat mode and native mode
 
+- `weavon doctor --migrate build.sh` checks a job without executing it. For conversions, `--legacy-preset=2.19` and `--legacy-preset=3.1` select plain HTML math by default and the corresponding external JSON filter API.
 - Compat mode starts when you run the program as pandoc through a link, or when you give --compat=pandoc. Weavon then behaves as Pandoc 3.15 and the native features are off. Versioned --compat aliases remain accepted for older scripts. Compat mode reads no configuration file and makes no network request that Pandoc would not make.
 - Native mode starts when you run the program as weavon. Weavon accepts the same command line and adds native workflows. Each native extension has the prefix x_.
 
@@ -123,7 +124,7 @@ On a GitHub Actions macOS ARM64 runner (`tools/bench/suite.py`, measured 2026-12
 
 ## Safety
 
-Weavon treats each input as untrusted. 71 of 75 workspace crates enforce `#![forbid(unsafe_code)]`, and readers enforce strict nesting, size, table, and archive limits without panicking. The `dist` CLI and published container image use `panic = "abort"` (exit code 62 on internal error), while `dist-lib` keeps `panic = "unwind"` for the C ABI, Python bindings, and source-built containers.
+Weavon treats each input as untrusted. 72 of 76 workspace crates enforce `#![forbid(unsafe_code)]`, and readers enforce strict nesting, size, table, and archive limits without panicking. The `dist` CLI and published container image use `panic = "abort"` (exit code 62 on internal error), while `dist-lib` keeps `panic = "unwind"` for the C ABI, Python bindings, and source-built containers.
 
 ## Install
 

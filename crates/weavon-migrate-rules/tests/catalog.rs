@@ -1,0 +1,475 @@
+//! Exercise each migration rule with a hit and a near miss.
+use weavon_migrate_rules::{
+    doctor::*,
+    filter_scan::*,
+    rules::{Id::*, *},
+    *,
+};
+
+fn fuel() -> Fuel {
+    Fuel::new(16 << 20, 32 << 20, 64)
+}
+
+#[test]
+fn every_rule_has_a_positive_and_a_negative_control() -> Result<()> {
+    use Script::*;
+    enum Input {
+        Args,
+        Yaml,
+        Json,
+        Shell,
+        Code(Script),
+    }
+    use Input::*;
+    let fixtures = [
+        (M01, Args, "-S", "-s"),
+        (M02, Args, "--normalize", "--normalize-x"),
+        (M03, Args, "--latex-engine=xelatex", "--pdf-engine=xelatex"),
+        (M04, Args, "-R", "-r markdown"),
+        (M05, Args, "--chapters", "--top-level-division=chapter"),
+        (
+            M06,
+            Args,
+            "--reference-odt=style.odt",
+            "--reference-doc=style.odt",
+        ),
+        (M07, Args, "-Fpandoc-citeproc", "-Fmy-pandoc-citeproc"),
+        (
+            M08,
+            Args,
+            "--bibliography=books.bib",
+            "--bibliography=books.bib --citeproc",
+        ),
+        (M09, Yaml, "csl: ~/.csl/style.csl", "csl: styles/style.csl"),
+        (
+            M10,
+            Args,
+            "--bibliography=foo.RIS",
+            "--bibliography=foo.bib",
+        ),
+        (M11, Code(LuaFilter), "return el.headers", "return el.head"),
+        (
+            M12,
+            Args,
+            "-t markdown",
+            "-t markdown --markdown-headings=atx",
+        ),
+        (
+            M13,
+            Code(LuaFilter),
+            "pandoc.InlineMath(x)",
+            "pandoc.Math('InlineMath',x)",
+        ),
+        (M14, Args, "-t html", "-t html --wrap=none"),
+        (
+            M15,
+            Code(LuaFilter),
+            "function Doc(d)",
+            "function Pandoc(d)",
+        ),
+        (M16, Yaml, "self-contained: true", "embed-resources: true"),
+        (M17, Args, "--atx-headers", "--markdown-headings=atx"),
+        (M18, Args, "--strip-empty-paragraphs", "--strip-comments"),
+        (
+            M19,
+            Code(LuaFilter),
+            "return pandoc.Null()",
+            "-- return pandoc.Null()",
+        ),
+        (
+            M20,
+            Code(LuaFilter),
+            "if p.content[1].t == 'Image' then",
+            "function Figure(p) return p end",
+        ),
+        (M21, Args, "--epub-chapter-level=2", "--split-level=2"),
+        (
+            M22,
+            Code(LuaWriter),
+            "function Doc(d) end",
+            "function Writer(d) end",
+        ),
+        (
+            M23,
+            Shell,
+            "pandoc --version | grep texmath",
+            "pandoc --version",
+        ),
+        (M24, Args, "-N", "--number-offset=0"),
+        (
+            M25,
+            Code(Stylesheet),
+            "tr.odd { color: red }",
+            "/* tr.odd */ tr:nth-child(odd) {}",
+        ),
+        (
+            M26,
+            Args,
+            "--highlight-style=tango",
+            "--syntax-highlighting=tango",
+        ),
+        (M27, Args, "-thtml", "-thtml --mathml"),
+        (M28, Args, "--mathjax", "--math-method=mathjax"),
+        (M29, Yaml, "html-math-method: plain", "math-method: plain"),
+        (M30, Args, "-5", "-t html"),
+        (
+            M31,
+            Json,
+            r#"{"to":"pdf","to":"html"}"#,
+            r#"{"to":"pdf","metadata":{"to":"html"}}"#,
+        ),
+        (
+            M32,
+            Code(External),
+            "Table(caption, aligns, widths, headers, rows)",
+            "Table(attr, caption, colspecs, head, bodies, foot)",
+        ),
+    ];
+    let ctx = Context {
+        source: Source::parse("2.9.2.1")?,
+        first_heading: Some(2),
+        ..Context::default()
+    };
+    assert_eq!(fixtures.len(), RULES.len());
+    for ((id, input, yes, no), r) in fixtures.into_iter().zip(&RULES) {
+        assert_eq!(id, r.id);
+        for (text, expected) in [(yes, true), (no, false)] {
+            let f = &mut fuel();
+            let report = match input {
+                Args => argv("argv", &text.split_whitespace().collect::<Vec<_>>(), ctx, f)?,
+                Yaml => defaults("a.yaml", text, ctx, f)?,
+                Json => defaults("a.json", text, ctx, f)?,
+                Shell => script("build.sh", text, ctx, f)?,
+                Code(kind) => scan("filter", text.as_bytes(), kind, ctx.source, f)?,
+            };
+            assert_eq!(
+                report.findings.iter().any(|x| x.rule == id),
+                expected,
+                "{id:?} {text} {report:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn warning_and_removed_option_compatibility() {
+    for path in [
+        "pandoc-citeproc",
+        "/usr/bin/pandoc-citeproc",
+        "pandoc-citeproc.py",
+        "pandoc-citeproc.exe",
+        "./pandoc-citeproc.bak",
+        r"bin\pandoc-citeproc.rb",
+    ] {
+        assert!(warns_citeproc(path), "{path}")
+    }
+    for path in [
+        "PANDOC-CITEPROC",
+        "pandoc-citeproc.tar.gz",
+        "my-pandoc-citeproc",
+        "pandoc-citeproc/foo",
+        "pandoc-citeproc.py.bak",
+        "",
+    ] {
+        assert!(!warns_citeproc(path), "{path}")
+    }
+    assert_eq!(
+        removed_option_hint("--chapters"),
+        Some("--chapters has been removed. Use --top-level-division=chapter instead.")
+    );
+    assert_eq!(removed_option_hint("--smart"), removed_option_hint("-S"));
+    for key in [
+        "--atx-headers",
+        "--strip-empty-paragraphs",
+        "--html5",
+        "--smartest",
+        "-s",
+    ] {
+        assert_eq!(removed_option_hint(key), None)
+    }
+}
+
+#[test]
+fn versions_and_job_evidence() -> Result<()> {
+    for bad in ["3.10", "3.1.", "3.1.x", "1.19", "3", "2.-1"] {
+        assert_eq!(
+            Source::parse(bad),
+            Err(Error::Usage(UsageError::InvalidSource))
+        )
+    }
+    for (version, alerts, heading) in [
+        ("3.1", true, true),
+        ("3.1.9", true, true),
+        ("3.1.10", false, true),
+        ("3.1.12.1", false, false),
+    ] {
+        let ctx = Context {
+            source: Source::parse(version)?,
+            first_heading: Some(2),
+            ..Context::default()
+        };
+        let r = argv("a", &["-f", "gfm", "-N", "--smart"], ctx, &mut fuel())?;
+        assert_eq!(r.findings.iter().any(|f| f.rule == M20), alerts);
+        assert_eq!(r.findings.iter().any(|f| f.rule == M24), heading);
+        assert_eq!(r.findings[0].conditional, version == "3.1");
+        assert!(r.findings.iter().any(|f| f.rule == M01));
+    }
+    let ctx = Context {
+        source: Source::parse("2.10")?,
+        ..Context::default()
+    };
+    for arg in ["--natbib", "--biblatex", "--citeproc", "-Fpandoc-citeproc"] {
+        assert!(
+            !argv("x", &[arg, "--bibliography=r.bib"], ctx, &mut fuel())?
+                .findings
+                .iter()
+                .any(|f| f.rule == M08)
+        )
+    }
+    assert_eq!(
+        argv(
+            "x",
+            &["--bibliography=r.bib"],
+            Context {
+                metadata_only: true,
+                ..ctx
+            },
+            &mut fuel()
+        )?
+        .exit_code(),
+        0
+    );
+    assert_eq!(
+        argv("x", &["-t", "html"], Context::default(), &mut fuel())?.exit_code(),
+        0
+    );
+    assert_eq!(
+        argv(
+            "x",
+            &["--metadata", "--smart", "--", "--chapters"],
+            ctx,
+            &mut fuel()
+        )?
+        .exit_code(),
+        0
+    );
+    assert_eq!(
+        script("Makefile", "weavon -t html", ctx, &mut fuel())?.exit_code(),
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn physical_spans_and_canonical_report() -> Result<()> {
+    let f = &mut fuel();
+    let text = "# pandoc --normalize\r\n\techo 'pandoc --smart'\r\n\t@$(PANDOC) a.md \\\r\n\t'é' '--chapters' -- --normalize\r\ncat <<'END'\npandoc --smart\nEND\n";
+    let report = script("Makefile", text, Context::default(), f)?;
+    assert_eq!(report.exit_code(), 1);
+    assert_eq!(report.findings.len(), 1);
+    let hit = &report.findings[0];
+    assert_eq!((hit.rule, hit.line, hit.column), (M05, 4, 6));
+    let json = report.json(f)?;
+    assert_eq!(json, report.json(f)?);
+    let parsed = weavon_base::json::JsonValue::parse(&json, f).unwrap();
+    assert_eq!(parsed.canonical(f).unwrap(), json);
+    assert_eq!(
+        report.human(f)?,
+        "Makefile:4:6 [M05] --top-level-division=chapter\n"
+    );
+    assert_eq!(
+        script(
+            "a.sh",
+            "pandoc --latex-engine=$ENGINE",
+            Context::default(),
+            f
+        )?
+        .exit_code(),
+        2
+    );
+    assert_eq!(
+        report.json(&mut Fuel::new(0, 1000, 1)),
+        Err(Error::Budget(BudgetError::BytesExhausted))
+    );
+    Ok(())
+}
+
+#[test]
+fn yaml_lists_and_json_only_duplicates() -> Result<()> {
+    let f = &mut fuel();
+    for text in [
+        "filters:\n  - a.py\n  - 'pandoc-citeproc' # note\n  - b.rb",
+        "filters: [a.py, pandoc-citeproc, b.rb]",
+    ] {
+        let r = defaults("a.yaml", text, Context::default(), f)?;
+        assert_eq!(r.findings.len(), 1);
+        assert_eq!(r.findings[0].replacement.as_deref(), Some("citeproc"));
+    }
+    let r = defaults(
+        "a.yaml",
+        "to: html\nto: docx\nmetadata:\n  smart: true",
+        Context::default(),
+        f,
+    )?;
+    assert_eq!(r.exit_code(), 0);
+    let r = defaults(
+        "a.json",
+        "{\n \"to\":\"html\",\n \"to\":\"pdf\"}",
+        Context::default(),
+        f,
+    )?;
+    assert_eq!(r.findings[0].line, 3);
+    Ok(())
+}
+
+#[test]
+fn filter_languages_and_boundaries() -> Result<()> {
+    for (name, text) in [
+        ("a.py", "# import panflute\nfrom pandocfilters import Table"),
+        ("a.js", "/* Table(a,b,c,d,e) */\nrequire('pandocfilters')"),
+        (
+            "a.cjs",
+            "// import panflute\nnode['pandoc-api-version'] = [1,22,2,1]",
+        ),
+        ("a.mjs", "// example\nHeader(level, inlines)"),
+        ("a.rb", "# commented\nAttr(name, classes)"),
+        ("a.sh", "#!/bin/sh\npandoc-citeproc -f json"),
+        ("a", "#!/usr/bin/python\nimport panflute"),
+    ] {
+        let r = scan_filter(name, text.as_bytes(), &mut fuel())?;
+        assert_eq!(r.findings.len(), 1, "{name}");
+        assert_eq!((r.findings[0].rule, r.findings[0].line), (M32, 2));
+    }
+    let mut bytes = vec![b' '; MAX_BYTES];
+    assert_eq!(scan_filter("a.py", &bytes, &mut fuel())?.exit_code(), 0);
+    bytes.push(b' ');
+    assert_eq!(
+        scan_filter("a.py", &bytes, &mut fuel()),
+        Err(Error::TooLarge)
+    );
+    assert_eq!(
+        scan_filter("a.py", b"panflute", &mut Fuel::new(1024, 1, 1)),
+        Err(Error::Budget(BudgetError::StepsExhausted))
+    );
+    assert_eq!(
+        scan_filter("a.py", b"panflute", &mut Fuel::new(0, 1024, 1)),
+        Err(Error::Budget(BudgetError::BytesExhausted))
+    );
+    assert_eq!(
+        scan_filter("../a.py", b"", &mut fuel()),
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(
+        scan_filter("a.py", &[255], &mut fuel()),
+        Err(Error::InvalidInput)
+    );
+    Ok(())
+}
+
+#[test]
+fn references_are_local_and_scanned_only_on_demand() -> Result<()> {
+    let f = &mut fuel();
+    let ctx = Context::default();
+    let r = defaults(
+        "chapter.yaml",
+        "filters: [before.lua, legacy.py, ../outside.js, citeproc, after.rb]",
+        ctx,
+        f,
+    )?;
+    assert_eq!(
+        r.references
+            .iter()
+            .map(|r| r.path.as_str())
+            .collect::<Vec<_>>(),
+        ["before.lua", "legacy.py", "after.rb"]
+    );
+    let src=b"def go():\n    return Table(\n        caption, [left, right], widths,\n        head, rows,\n    )\n";
+    let report = r.references[1].scan(src, r.source, f)?;
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(
+        (report.findings[0].line, report.findings[0].column),
+        (2, 12)
+    );
+    assert_eq!(report.findings[0].rule, M32);
+    let s = "PANDOC := /bin/echo\n\t$(PANDOC) --smart\nPANDOC = /bin/pandoc\n\t$(PANDOC) -F 'filters/do it.cjs' --chapters\n";
+    let r = script("Makefile", s, ctx, f)?;
+    assert_eq!(r.references[0].path, "filters/do it.cjs");
+    assert_eq!(r.findings.len(), 1);
+    assert_eq!(r.findings[0].line, 4);
+    Ok(())
+}
+
+#[test]
+fn filter_near_misses_and_api_versions() -> Result<()> {
+    let f = &mut fuel();
+    for clean in [
+        "print('panflute')",
+        "print('Table(a,b,c,d,e)')",
+        "api_version = [1, 220]",
+        "api_version = '1.220'",
+        "my_pandocfilters = 1",
+        "Header(level,attr,content)",
+        "Table(a,b,c,d,e,f)",
+        "Attr(name,classes,pairs)",
+        "'''import panflute\nTable(a,b,c,d,e)'''",
+    ] {
+        assert_eq!(
+            scan_filter("legacy.py", clean.as_bytes(), f)?.exit_code(),
+            0,
+            "{clean}"
+        );
+    }
+    for legacy in [
+        "PANDOC_API_VERSION = (1, 22, 2, 1)",
+        "api_version = '1.22.2.1'",
+        "doc['pandoc-api-version'] = [1,22]",
+        "if tag == 'Header':\n    text = el['c'][1]",
+        "subprocess.run(['pandoc-citeproc'])",
+    ] {
+        assert_eq!(
+            scan_filter("legacy.py", legacy.as_bytes(), f)?.exit_code(),
+            1,
+            "{legacy}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn bounded_failures_are_not_clean_reports() -> Result<()> {
+    let ctx = Context::default();
+    for result in [
+        script("a.sh", "pandoc --smart", ctx, &mut Fuel::new(0, 1000, 1)),
+        defaults("a.yml", "smart: true", ctx, &mut Fuel::new(0, 1000, 1)),
+        argv("a", &["--smart"], ctx, &mut Fuel::new(0, 1000, 1)),
+    ] {
+        assert_eq!(result, Err(Error::Budget(BudgetError::BytesExhausted)))
+    }
+    let text = "import panflute\n".repeat(MAX_FINDINGS + 1);
+    assert_eq!(
+        scan_filter("a.py", text.as_bytes(), &mut fuel()),
+        Err(Error::TooManyFindings)
+    );
+    assert_eq!(Error::TooManyFindings.exit_code(), 2);
+    Ok(())
+}
+
+#[test]
+fn named_filter_entries_and_json_ast_shapes() -> Result<()> {
+    let f = &mut fuel();
+    let r = defaults(
+        "docs.yaml",
+        "filters:\n  - type: json\n    path: fix.py\n  - type: lua\n    path: notes.lua",
+        Context::default(),
+        f,
+    )?;
+    assert_eq!(r.references.len(), 2);
+    assert_eq!(r.references[0].kind, Script::External);
+    assert_eq!(r.references[1].kind, Script::LuaFilter);
+    let legacy = br#"node = {"t":"Table","c":[[], [1,2], [], [], []]}"#;
+    let modern = br#"node = {"t":"Table","c":[[], [1,2], [], [], [], []]}"#;
+    assert_eq!(r.references[0].scan(legacy, r.source, f)?.exit_code(), 1);
+    assert_eq!(r.references[0].scan(modern, r.source, f)?.exit_code(), 0);
+    Ok(())
+}

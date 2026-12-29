@@ -26,6 +26,7 @@ mod envelope;
 mod filter;
 mod help;
 pub mod info;
+mod legacy;
 mod licenses;
 mod lists;
 mod lua;
@@ -271,6 +272,9 @@ fn run(args: &[String]) -> i32 {
         return code;
     }
     let variable = std::env::var(native::COMPAT_VARIABLE).ok();
+    if let Some(result) = legacy::selected(program, rest, variable.as_deref()) {
+        return exit_code(result, None);
+    }
     let (mode, mut rest, compat_explicit) =
         match native::resolve_mode_with_origin(rest, variable.as_deref(), program) {
             Ok(resolved) => resolved,
@@ -476,6 +480,7 @@ pub(crate) fn strip_verbatim_prefix(path: &std::path::Path) -> String {
 /// The system services of the option phase.
 #[derive(Default)]
 struct NativeEnvironment {
+    legacy: Option<legacy::Job>,
     defaults_stack: Vec<String>,
     defaults_read: Vec<String>,
 }
@@ -487,7 +492,9 @@ impl Environment for NativeEnvironment {
 
     fn apply_defaults(&mut self, settings: &mut Settings, name: &str) -> weavon::Result<()> {
         let mut stack = std::mem::take(&mut self.defaults_stack);
-        let result = defaults::apply(settings, name, self, &mut stack);
+        let mut legacy = self.legacy.take();
+        let result = defaults::apply_job(settings, name, self, &mut stack, legacy.as_mut());
+        self.legacy = legacy;
         self.defaults_stack = stack;
         result
     }
@@ -564,6 +571,11 @@ fn check_parsed(parsed: &opts::Parsed, mode: CompatMode) -> Result<()> {
     }
     let mut message = parsed.errors.concat();
     for name in &parsed.unknown {
+        if let Some(hint) = weavon_migrate_rules::rules::removed_option_hint(name) {
+            message.push_str(hint);
+            message.push('\n');
+            continue;
+        }
         message.push_str(&say!("Unknown option {}.\n", name));
         if let Some(hint) = mode
             .is_native()

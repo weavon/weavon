@@ -398,3 +398,259 @@ fn an_output_to_a_closed_pipe_fails_from_8192_bytes() {
         assert_eq!(run("--compat=native", "large.md", to), silent, "{to}");
     }
 }
+
+#[test]
+fn migration_scans_references_without_running_a_job() {
+    let work = Work::new(
+        "migration",
+        &[
+            (
+                "src/recipe.sh",
+                "pandoc --chapters --lua-filter=old.lua --filter=old.py -o output.html\n",
+            ),
+            (
+                "src/old.lua",
+                "-- function Doc()\nfunction Doc() io.open('ran', 'w') end\n",
+            ),
+            (
+                "src/old.py",
+                "open('ran', 'w')\nfrom pandocfilters import Table\nTable(caption, aligns, widths, headers, rows)\n",
+            ),
+            ("src/outer.yaml", "defaults: [inner.yaml]\n"),
+            ("src/inner.yaml", "atx-headers: true\n"),
+        ],
+    );
+    let flags = [
+        "doctor",
+        "--migrate",
+        "--json",
+        "--from=2.9",
+        "src/recipe.sh",
+        "src/outer.yaml",
+        "--",
+        "pandoc",
+        "--help",
+        "--version",
+        "--smart",
+        "-o",
+        "ran",
+    ];
+    let result = work.run(&flags);
+    assert_eq!(result.0, Some(1), "{result:?}");
+    assert_eq!(result, work.run(&flags));
+    let json: serde_json::Value = serde_json::from_str(&result.1).expect("one JSON object");
+    assert_eq!(json["schema"], "weavon.migration");
+    assert_eq!(json["schema_version"], "1.0");
+    let reports = json["reports"].as_array().expect("report list");
+    let names: Vec<_> = reports
+        .iter()
+        .map(|r| r["file"].as_str().expect("file"))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "argv",
+            "src/inner.yaml",
+            "src/old.lua",
+            "src/old.py",
+            "src/outer.yaml",
+            "src/recipe.sh"
+        ]
+    );
+    for rule in ["M01", "M05", "M15", "M17", "M32"] {
+        assert!(result.1.contains(rule), "{result:?}");
+    }
+    let human = work.run(&["doctor", "--migrate", "src/recipe.sh"]);
+    assert_eq!(human.0, Some(1), "{human:?}");
+    assert!(
+        human.1.contains("src/old.lua:2:") && human.1.contains("[M15]"),
+        "{human:?}"
+    );
+    assert!(!work.0.join("ran").exists());
+    assert!(!work.0.join("output.html").exists());
+}
+
+#[test]
+fn migration_distinguishes_clean_incomplete_and_invalid() {
+    let work = Work::new(
+        "migration-bound",
+        &[
+            (
+                "clean.lua",
+                "-- pandoc.Null()\nlocal comment = 'pandoc.Null()'",
+            ),
+            ("cycle.yaml", "defaults: cycle.yaml"),
+            ("dynamic.sh", "pandoc -F \"$FILTER\""),
+            ("bad.yaml", "filters: [missing.py]"),
+        ],
+    );
+    let scan = |file| work.run(&["doctor", "--migrate", "--json", file]);
+    assert_eq!(scan("clean.lua").0, Some(0));
+    assert_eq!(scan("cycle.yaml").1.matches("cycle.yaml").count(), 1);
+    for file in [
+        "cycle.yaml",
+        "dynamic.sh",
+        "missing.py",
+        "bad.yaml",
+        "../secret",
+    ] {
+        let result = scan(file);
+        assert_eq!(result.0, Some(2), "{file}: {result:?}");
+        assert!(result.1.contains("\"complete\":false"));
+    }
+    for bytes in [vec![b' '; 1 << 20], vec![b' '; (1 << 20) + 1], vec![255]] {
+        std::fs::write(work.0.join("bounded.lua"), &bytes).expect("filter");
+        let result = scan("bounded.lua");
+        assert_eq!(
+            result.0,
+            Some(if bytes.len() == 1 << 20 { 0 } else { 2 }),
+            "{result:?}"
+        );
+    }
+    assert_eq!(
+        work.run(&["doctor", "--migrate", "--from=3.2", "clean.lua"])
+            .0,
+        Some(6)
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("clean.lua", work.0.join("link.lua")).expect("link");
+        assert_eq!(scan("link.lua").0, Some(2));
+    }
+}
+
+#[test]
+fn presets_guard_option_boundaries_and_use_plain_math_only_as_a_fallback() {
+    let work = Work::new(
+        "legacy",
+        &[
+            ("a.md", "$x^2$\n"),
+            ("math.yaml", "defaults: [math-inner.yaml]\n"),
+            ("math-inner.yaml", "math-method: mathml\n"),
+            ("other.yaml", "top-level-division: section\n"),
+            ("chapters.yaml", "chapters: true\n"),
+            ("--legacy-preset=2.19", "hello\n"),
+        ],
+    );
+    let plain = work.run(&[COMPAT, "-t", "html", "--math-method=plain", "a.md"]);
+    let mathml = work.run(&[COMPAT, "-t", "html", "--math-method=mathml", "a.md"]);
+    assert_eq!(plain.0, Some(0));
+    assert_ne!(plain.1, mathml.1);
+    for p in ["--legacy-preset=2.19", "--legacy-preset=3.1"] {
+        assert_eq!(work.run(&[p, "-t", "html", "a.md"]), plain);
+        assert_eq!(work.run(&["--mathml", p, "-t", "html", "a.md"]), mathml);
+        assert_eq!(
+            work.run(&[p, "-d", "math.yaml", "-t", "html", "a.md"]),
+            mathml
+        );
+        assert_eq!(
+            work.run(&[p, "-d", "chapters.yaml", "-t", "html", "a.md"]),
+            plain
+        );
+        assert_eq!(
+            work.run(&[p, "--chapters", "-d", "other.yaml", "a.md"]).0,
+            Some(6)
+        );
+        assert_eq!(work.run(&["--compat=native", p, "a.md"]).0, Some(6));
+        assert_eq!(work.run(&["--compat=weavon", p, COMPAT, "a.md"]).0, Some(6));
+        assert_eq!(
+            work.run_with(&[("WEAVON_COMPAT", "native")], &[p, "a.md"])
+                .0,
+            Some(6)
+        );
+        assert_eq!(
+            work.run_with(
+                &[("WEAVON_COMPAT", "native")],
+                &[COMPAT, p, "-t", "html", "a.md"]
+            ),
+            plain
+        );
+    }
+    assert_eq!(
+        work.run(&["--legacy-preset=3.1", "--legacy-preset=2.19"]).0,
+        Some(6)
+    );
+    assert_eq!(work.run(&["--legacy-preset=3.10"]).0, Some(6));
+    assert_eq!(
+        work.run(&[COMPAT, "-M", "--legacy-preset=bogus", "a.md"]).0,
+        Some(0)
+    );
+    assert_eq!(work.run(&[COMPAT, "--", "--legacy-preset=2.19"]).0, Some(0));
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_selected_external_json_protocol_changes() {
+    let work = Work::new(
+        "legacy-echo",
+        &[
+            ("a.md", "Hello.\n"),
+            (
+                "echo.sh",
+                "#!/bin/sh\nprintf '%s|%s' \"$PANDOC_VERSION\" \"$PANDOC_API_VERSION\" > versions\ncat > input.json\ncat input.json\n",
+            ),
+        ],
+    );
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(
+        work.0.join("echo.sh"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .expect("executable");
+    for (flag, api, versions) in [
+        (COMPAT, serde_json::json!([1, 24]), "3.15|"),
+        (
+            "--legacy-preset=2.19",
+            serde_json::json!([1, 22, 2, 1]),
+            "3.15|",
+        ),
+        ("--legacy-preset=3.1", serde_json::json!([1, 24]), "3.15|"),
+        (
+            "--filter-api=1.22",
+            serde_json::json!([1, 22, 2, 1]),
+            "2.19.2|1.22.2.1",
+        ),
+    ] {
+        let result = work.run(&[flag, "-F", "./echo.sh", "-t", "plain", "a.md"]);
+        assert_eq!(result.0, Some(0), "{flag}: {result:?}");
+        assert_eq!(result.1, "Hello.\n");
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(work.0.join("input.json")).expect("input"))
+                .expect("filter JSON");
+        assert_eq!(json["pandoc-api-version"], api);
+        assert_eq!(
+            std::fs::read_to_string(work.0.join("versions")).expect("versions"),
+            versions
+        );
+    }
+}
+
+#[test]
+fn a_citeproc_warning_depends_on_the_original_basename() {
+    let work = Work::new(
+        "warning",
+        &[("job.yaml", "filters: [./pandoc-citeproc.py]\n")],
+    );
+    let warning = weavon_migrate_rules::filter_scan::CITEPROC_WARNING;
+    for (path, warn) in [
+        ("./pandoc-citeproc", true),
+        ("./pandoc-citeproc.bak", true),
+        ("./pandoc-citeproc.py.old", false),
+        ("./PANDOC-CITEPROC", false),
+    ] {
+        let (_, _, stderr) = work.run(&[COMPAT, "-F", path]);
+        assert_eq!(
+            stderr.matches(warning).count(),
+            usize::from(warn),
+            "{stderr}"
+        );
+    }
+    let (_, _, stderr) = work.run(&[COMPAT, "-d", "job.yaml"]);
+    assert_eq!(stderr.matches(warning).count(), 1, "{stderr}");
+    assert!(
+        !work
+            .run(&[COMPAT, "--quiet", "-d", "job.yaml"])
+            .2
+            .contains(warning)
+    );
+}

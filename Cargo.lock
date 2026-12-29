@@ -969,6 +969,7 @@ dependencies = [
  "weavon-index",
  "weavon-layout",
  "weavon-lua",
+ "weavon-migrate-rules",
  "weavon-native",
  "weavon-office",
  "weavon-pages",
@@ -1361,6 +1362,13 @@ dependencies = [
  "flate2",
  "weavon-ast",
  "weavon-buildutil",
+]
+
+[[package]]
+name = "weavon-migrate-rules"
+version = "0.3.3"
+dependencies = [
+ "weavon-base",
 ]
 
 [[package]]

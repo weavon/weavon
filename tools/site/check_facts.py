@@ -126,6 +126,8 @@ def build_fact_tokens(repo: dict) -> dict[str, FactToken]:
     add("msrv", "msrv", msrv, "Cargo.toml")
     add("rust_toolchain", "rust_toolchain", toolchain, "rust-toolchain.toml")
 
+    add("migration_limit", "migration", repo["migrationLimit"], "crates/weavon-migrate-rules/src/lib.rs")
+
     # Workspace and release targets
     add("crates", "crates", str(repo["crates"]), "Cargo.toml")
     add("crates_published", "crates", str(repo["cratesPublished"]), "Cargo.toml")

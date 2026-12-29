@@ -12,6 +12,7 @@ use weavon::{Host as _, NativeHost, WEAVON_VERSION};
 use super::args::{Arg, Args};
 use crate::info::COMMAND_FEATURES;
 
+mod migrate;
 /// The status of the embedded engine. It is part of the program, so it is
 /// always present.
 const EMBEDDED_STATUS: &str = "built-in (pure Rust)";
@@ -145,6 +146,15 @@ pub(super) fn is_this_program(path: &Path) -> bool {
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
+    let (flags, job) = arguments.split_at(
+        arguments
+            .iter()
+            .position(|arg| arg == "--")
+            .unwrap_or(arguments.len()),
+    );
+    if flags.iter().any(|arg| arg == "--migrate") {
+        return migrate::run(flags, job.get(1..));
+    }
     let mut args = Args::new("doctor", arguments);
     let mut json = false;
     while let Some(arg) = args.next_arg() {

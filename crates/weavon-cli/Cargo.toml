@@ -107,6 +107,7 @@ weavon-index = { workspace = true, optional = true }
 weavon-layout = { workspace = true }
 weavon-native = { workspace = true }
 weavon-office = { workspace = true }
+weavon-migrate-rules = { workspace = true }
 weavon-pages = { workspace = true }
 weavon-pdf = { workspace = true }
 weavon-server = { workspace = true, optional = true }

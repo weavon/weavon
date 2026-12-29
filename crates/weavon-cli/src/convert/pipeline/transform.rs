@@ -228,7 +228,7 @@ fn scan_filters(
                         std::slice::from_ref(format),
                         data_dir,
                         reader_options,
-                        settings.native.effective_filter_api(),
+                        settings.native.filter_api.unwrap_or_default(),
                         settings.native.depfile.as_ref(),
                         context,
                     )

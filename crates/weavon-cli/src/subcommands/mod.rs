@@ -101,7 +101,7 @@ pub(crate) fn run_with_mode(
         crate::write_output(usage.as_bytes())?;
         return Ok(0);
     }
-    if command != Subcommand::Extract {
+    if !matches!(command, Subcommand::Extract | Subcommand::Doctor) {
         extract::use_installed_ocr();
     }
     if let Some(job) = job {

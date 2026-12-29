@@ -8,7 +8,7 @@ Weavon converts a document in three steps, as Pandoc does.
 
 ## Workspace crates
 
-The <!-- fact:crates -->75<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->74 of 75<!-- /fact -->).
+The <!-- fact:crates -->76<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->75 of 76<!-- /fact -->).
 
 ### Core and library
 
@@ -18,6 +18,7 @@ The <!-- fact:crates -->75<!-- /fact --> workspace members are in [`Cargo.toml`]
 | [`weavon-ast`](../crates/weavon-ast/Cargo.toml) | Document tree, JSON codec, and tree traversal. |
 | [`weavon-companion-ipc`](../crates/weavon-companion-ipc/Cargo.toml) | Bounded frames and typed sessions for Weavon companions and browser workers. |
 | [`weavon-base`](../crates/weavon-base/Cargo.toml) | Resource limits, digests, JSON, XML, and document math with no dependencies and no `std`. A Deflate codec is behind the feature `deflate`, which only tests turn on. |
+| [`weavon-migrate-rules`](../crates/weavon-migrate-rules/Cargo.toml) | Static migration checks and legacy preset planning. The CLI reads local files and passes their bytes to the rules. |
 | [`weavon-buildutil`](../crates/weavon-buildutil/Cargo.toml) | Build-time compression helper for embedded data tables. |
 | [`weavon-core`](../crates/weavon-core/Cargo.toml) | Reader and writer interfaces, conversion context, host access, hosts, and limits. |
 | [`weavon-data`](../crates/weavon-data/Cargo.toml) | Embedded templates, document labels, language aliases, and citation data. |

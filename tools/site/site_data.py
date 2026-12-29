@@ -682,6 +682,10 @@ def load_repo_facts(root: Path = ROOT) -> dict:
         "regressions": len(set(suite_baseline["passing"]) - set(suite_data["passing"])),
     }
 
+    migration = (root / "crates/weavon-migrate-rules/src/lib.rs").read_text(encoding="utf-8")
+    limit = re.search(r"pub const MAX_BYTES: usize = ([0-9]+) << 20;", migration)
+    if limit is None:
+        raise ValueError("Cannot read the migration scanner's per-file limit")
     release_yml = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
     release_targets = re.findall(r"^\s*- target:\s*(\S+)\s*$", release_yml, re.M)
 
@@ -694,6 +698,7 @@ def load_repo_facts(root: Path = ROOT) -> dict:
         "rustToolchain": toolchain,
         "crates": len(members),
         "cratesPublished": published,
+        "migrationLimit": f"{limit[1]} MiB",
         "cratesForbidUnsafe": forbid_unsafe,
         "cratesUnsafeBoundary": tuple(unsafe_boundary),
         "workspaceMembers": [Path(m).name for m in members],
@@ -796,6 +801,7 @@ NATIVE_INPUT_FORMATS = _REPO["inputFormats"]["nativeTotal"]
 NATIVE_OUTPUT_FORMATS = _REPO["outputFormats"]["nativeTotal"]
 WASM_OPERATIONS = wasm_operations(ROOT)
 CRATES = _REPO["crates"]
+MIGRATION_LIMIT = _REPO["migrationLimit"]
 CRATES_PUBLISHED = _REPO["cratesPublished"]
 CRATES_FORBID_UNSAFE = _REPO["cratesForbidUnsafe"]
 CRATES_UNSAFE_BOUNDARY = _REPO["cratesUnsafeBoundary"]

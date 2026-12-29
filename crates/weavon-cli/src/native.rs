@@ -334,6 +334,15 @@ pub fn resolve_mode_with_origin(
     env_value: Option<&str>,
     program: &str,
 ) -> weavon::Result<(CompatMode, Vec<String>, bool)> {
+    resolve_job_mode(args, env_value, program, false)
+}
+
+pub(crate) fn resolve_job_mode(
+    args: &[String],
+    env_value: Option<&str>,
+    program: &str,
+    legacy: bool,
+) -> weavon::Result<(CompatMode, Vec<String>, bool)> {
     let mut rest = args.to_vec();
     let mut explicit = None;
     crate::opts::take_options(&mut rest, &mut |arg, words| {
@@ -346,7 +355,11 @@ pub fn resolve_mode_with_origin(
         } else {
             return Ok(false);
         };
-        explicit = Some(parse_mode(value, "--compat")?);
+        let mode = parse_mode(value, "--compat")?;
+        if legacy && mode.is_native() {
+            return Err(opt_err!("Cannot combine --legacy-preset with native mode."));
+        }
+        explicit = Some(mode);
         Ok(true)
     })?;
     if explicit.is_some()

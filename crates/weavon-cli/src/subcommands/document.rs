@@ -133,7 +133,15 @@ pub(crate) fn read_beneath_current_folder(
     path: &str,
     limit: u64,
 ) -> std::io::Result<CurrentFolder<Vec<u8>>> {
-    let CurrentFolder::Inside(below) = path_beneath_current_folder(path)? else {
+    read_under_root(path, limit, MAX_LINKS)
+}
+
+pub(super) fn read_under_root(
+    path: &str,
+    limit: u64,
+    links: u8,
+) -> std::io::Result<CurrentFolder<Vec<u8>>> {
+    let CurrentFolder::Inside(below) = path_beneath_current_folder(path, links)? else {
         return Ok(CurrentFolder::Outside);
     };
     #[cfg(unix)]
@@ -144,7 +152,7 @@ pub(crate) fn read_beneath_current_folder(
 }
 
 pub(super) fn refuse_outside_current_folder(path: &str) -> Result<()> {
-    match path_beneath_current_folder(path) {
+    match path_beneath_current_folder(path, MAX_LINKS) {
         Ok(CurrentFolder::Inside(_)) => Ok(()),
         Ok(CurrentFolder::Outside) => Err(outside_current_folder(path)),
         Err(error) => Err(crate::native::hints::native_io_error(path, &error).into()),
@@ -153,16 +161,18 @@ pub(super) fn refuse_outside_current_folder(path: &str) -> Result<()> {
 
 pub(crate) fn is_in_current_folder(path: &str) -> bool {
     matches!(
-        path_beneath_current_folder(path),
+        path_beneath_current_folder(path, MAX_LINKS),
         Ok(CurrentFolder::Inside(_))
     )
 }
 
 /// A path that leaves the folder and comes back is outside, because the result
 /// would show the names and the links of other folders.
-fn path_beneath_current_folder(path: &str) -> std::io::Result<CurrentFolder<PathBuf>> {
+fn path_beneath_current_folder(
+    path: &str,
+    mut links: u8,
+) -> std::io::Result<CurrentFolder<PathBuf>> {
     let folder = std::env::current_dir()?.canonicalize()?;
-    let mut links = MAX_LINKS;
     let below = follow_beneath(&folder, PathBuf::new(), Path::new(path), &mut links);
     let Some(below) = below else {
         return Ok(CurrentFolder::Outside);

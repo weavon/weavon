@@ -69,6 +69,16 @@ pub fn apply(
     loader: &mut dyn Loader,
     stack: &mut Vec<String>,
 ) -> weavon::Result<()> {
+    apply_job(settings, name, loader, stack, None)
+}
+
+pub(crate) fn apply_job(
+    settings: &mut Settings,
+    name: &str,
+    loader: &mut dyn Loader,
+    stack: &mut Vec<String>,
+    legacy: Option<&mut crate::legacy::Job>,
+) -> weavon::Result<()> {
     let data_dir = settings.data_dir.clone();
     Ok(apply_file(
         settings,
@@ -76,6 +86,7 @@ pub fn apply(
         data_dir.as_deref(),
         loader,
         stack,
+        legacy,
     )?)
 }
 
@@ -87,6 +98,7 @@ fn apply_file(
     data_dir: Option<&str>,
     loader: &mut dyn Loader,
     stack: &mut Vec<String>,
+    mut legacy: Option<&mut crate::legacy::Job>,
 ) -> Result<()> {
     // Pandoc reads NAME, then NAME.yaml, also when NAME has an extension,
     // first in the working directory, then in the `defaults` folder of the
@@ -161,6 +173,11 @@ fn apply_file(
     let Kind::Mapping(mut entries) = root.kind else {
         return Err(source.error("", cold!("Expected a mapping"), root.mark));
     };
+    let collecting = if let Some(job) = legacy.as_deref_mut() {
+        job.defaults(&path, &bytes, &mut entries)?
+    } else {
+        false
+    };
     let mut cursor = Cursor::new(text);
     for (key, value) in &mut entries {
         if let Some(mark) = empty_value_mark(&mut cursor, key, value) {
@@ -172,10 +189,11 @@ fn apply_file(
     // Nested defaults files apply first, so that the keys of this file win.
     stack.push(path);
     // Pandoc reports the first key in sorted order that it does not know.
-    if let Some((key, value)) = entries
-        .iter()
-        .filter(|(key, _)| value_type(key.as_str().unwrap_or_default()).is_none())
-        .min_by_key(|(key, _)| key.as_str().unwrap_or_default().to_owned())
+    if !collecting
+        && let Some((key, value)) = entries
+            .iter()
+            .filter(|(key, _)| value_type(key.as_str().unwrap_or_default()).is_none())
+            .min_by_key(|(key, _)| key.as_str().unwrap_or_default().to_owned())
     {
         let key = key.as_str().unwrap_or_default();
         return Err(source.error(key, &say!("Unknown option \"{}\"", key), value.mark()));
@@ -221,6 +239,7 @@ fn apply_file(
                     own_data_dir.as_deref(),
                     context.loader,
                     stack,
+                    legacy.as_deref_mut(),
                 )?;
             }
         }
@@ -228,7 +247,7 @@ fn apply_file(
     stack.pop();
     for (key, value) in &entries {
         let key = key.as_str().unwrap_or_default();
-        if key == "defaults" {
+        if key == "defaults" || collecting && key != "data-dir" {
             continue;
         }
         apply_key(settings, key, value, &mut context)
