@@ -1121,6 +1121,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-for"
+version = "0.3.3"
+dependencies = [
+ "weavon-base",
+]
+
+[[package]]
 name = "weavon-harness"
 version = "0.3.3"
 dependencies = [
@@ -1411,6 +1418,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-office-layout-rules"
+version = "0.3.3"
+
+[[package]]
+name = "weavon-office-metrics"
+version = "0.3.3"
+
+[[package]]
+name = "weavon-office-pagination"
+version = "0.3.3"
+dependencies = [
+ "weavon-office-metrics",
+]
+
+[[package]]
 name = "weavon-opc-kernel"
 version = "0.3.3"
 dependencies = [
@@ -1467,6 +1489,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-pptx-scene"
+version = "0.3.3"
+
+[[package]]
 name = "weavon-roff"
 version = "0.3.3"
 dependencies = [
@@ -1514,6 +1540,10 @@ dependencies = [
  "weavon-ast",
  "weavon-core",
 ]
+
+[[package]]
+name = "weavon-scene-docx"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-server"
@@ -1694,6 +1724,10 @@ dependencies = [
  "weavon-math",
  "weavon-templates",
 ]
+
+[[package]]
+name = "weavon-xlsx-adapter"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-xmlformats"

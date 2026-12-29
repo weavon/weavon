@@ -22,6 +22,13 @@ The <!-- fact:crates -->75<!-- /fact --> workspace members are in [`Cargo.toml`]
 | [`weavon-core`](../crates/weavon-core/Cargo.toml) | Reader and writer interfaces, conversion context, host access, hosts, and limits. |
 | [`weavon-data`](../crates/weavon-data/Cargo.toml) | Embedded templates, document labels, language aliases, and citation data. |
 | [`weavon-layout`](../crates/weavon-layout/Cargo.toml) | Text layout, indentation, and line wrapping. |
+| [`weavon-office-metrics`](../crates/weavon-office-metrics/Cargo.toml) | Word font selection and line metrics. |
+| [`weavon-office-pagination`](../crates/weavon-office-pagination/Cargo.toml) | Word paragraph spacing, keep rules and page breaks. |
+| [`weavon-office-layout-rules`](../crates/weavon-office-layout-rules/Cargo.toml) | Word tables, drawings, sections and fields. |
+| [`weavon-scene-docx`](../crates/weavon-scene-docx/Cargo.toml) | Word XML parts for reconstructed pages. |
+| [`weavon-pptx-scene`](../crates/weavon-pptx-scene/Cargo.toml) | PowerPoint theme, placeholder and shape resolution. |
+| [`weavon-xlsx-adapter`](../crates/weavon-xlsx-adapter/Cargo.toml) | Spreadsheet formula analysis and typed calculation results. |
+| [`weavon-for`](../crates/weavon-for/Cargo.toml) | Destination rules and validation reports. |
 | [`weavon-opc-kernel`](../crates/weavon-opc-kernel/Cargo.toml) | ZIP archives, Office packages, exact XML edits, and part identities with no `std` and no system access. It copies each entry that an edit does not change byte for byte. |
 | [`weavon`](../crates/weavon/Cargo.toml) | Public library, registry of document formats, Cargo format features, and batch cache. |
 | [`weavon-scene`](../crates/weavon-scene/Cargo.toml) | Format-neutral layout model of a source document, its link to the document tree, and the access to it through the conversion context. |
