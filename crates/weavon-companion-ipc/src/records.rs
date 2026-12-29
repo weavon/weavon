@@ -9,7 +9,8 @@ use weavon_base::{
     try_reserve_exact,
 };
 
-const RECORD_HEADER: usize = 36;
+/// Bytes occupied by a digest and its little-endian length.
+pub const RECORD_HEADER: usize = 36;
 /// Maximum primary XML length in bytes.
 pub const MAX_XML: u64 = 16 * 1024 * 1024;
 /// Maximum combined PDF and transcript length in bytes.

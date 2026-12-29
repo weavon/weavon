@@ -9,7 +9,7 @@ use weavon::byte_source::SliceSource;
 use weavon::pack::{PackBuilder, PackKind, PackName, PackProduct, ProductPolicy, RootKeyRing};
 use weavon_cli::companion::InstalledHost;
 use weavon_companion_ipc::{
-    CompanionHost, Error, Fuel, Request, encode_frame,
+    CompanionHost, Digest32, Error, Fuel, Request, encode_frame,
     protocol::{FailCode, Grant, JobMeta, Peer},
 };
 
@@ -51,9 +51,13 @@ fn output(header: &str, body: &[u8]) -> String {
 }
 
 fn hello() -> Vec<u8> {
+    hello_for("pdf.brotli")
+}
+
+fn hello_for(op: &str) -> Vec<u8> {
     frame(
         &format!(
-            r#"{{"t":"hello","protocol":"companion-ipc-v1","core":"{}","ops":{{"pdf.brotli":1}}}}"#,
+            r#"{{"t":"hello","protocol":"companion-ipc-v1","core":"{}","ops":{{"{op}":1}}}}"#,
             weavon::WEAVON_VERSION
         ),
         b"",
@@ -72,9 +76,23 @@ fn target() -> String {
 }
 
 fn publish(work: &Work, program: &str, triple: &str, min: &str, sequence: u64) -> Vec<u8> {
+    let pack = sign(work, "press", DESCRIPTOR, program, triple, min);
+    let index = index_of(sequence, vec![pack]);
+    work.publish(&index, &root());
+    index
+}
+
+fn sign(
+    work: &Work,
+    peer: &str,
+    descriptor: &str,
+    program: &str,
+    triple: &str,
+    min: &str,
+) -> serde_json::Value {
     let mut bytes = Vec::new();
     PackBuilder::new(
-        PackName::new("press").unwrap(),
+        PackName::new(peer).unwrap(),
         "1.0.0",
         PackKind::Executable,
         KEY_ID,
@@ -85,23 +103,169 @@ fn publish(work: &Work, program: &str, triple: &str, min: &str, sequence: u64) -
         "companion.json",
         "MIT",
         "",
-        &SliceSource(DESCRIPTOR.as_bytes()),
+        &SliceSource(descriptor.as_bytes()),
     )
     .file(
-        "bin/weavon-press",
+        format!("bin/weavon-{peer}"),
         "MIT",
         "",
         &SliceSource(program.as_bytes()),
     )
     .write_to(&signer(), &mut bytes)
     .unwrap();
-    fs::write(work.path("from/press.wvpk"), &bytes).unwrap();
-    let index = index_of(
-        sequence,
-        vec![entry("press", "1.0.0", PackKind::Executable, &bytes)],
+    fs::write(work.path(&format!("from/{peer}.wvpk")), &bytes).unwrap();
+    entry(peer, "1.0.0", PackKind::Executable, &bytes)
+}
+
+fn job_peer(work: &Work, meta: JobMeta<'_>, result: &[u8], revision: u64) -> serde_json::Value {
+    let op = meta.operation();
+    let name = op.name();
+    let peer = op.owner().name();
+    let ready = READY
+        .replace("press", peer)
+        .replace("pdf.brotli", name)
+        .replace(":1}", &format!(":{revision}}}"));
+    let program = format!(
+        "#!/bin/sh\nset -eu\n/bin/dd bs=1 count={} >../{peer}.in 2>/dev/null\n{}\n/bin/cat >>../{peer}.in\n{}\n",
+        hello_for(name).len(),
+        output(&ready, b""),
+        output(DONE, result)
     );
-    work.publish(&index, &root());
-    index
+    sign(
+        work,
+        peer,
+        &DESCRIPTOR.replace("pdf.brotli", name),
+        &program,
+        &target(),
+        "0.3.3",
+    )
+}
+
+fn digest(bytes: &[u8]) -> Digest32 {
+    Digest32::from_bytes(*weavon::revision::Sha256Digest::of(bytes).as_bytes())
+}
+
+fn result(meta: JobMeta<'_>, body: &[u8], rows: &str) -> Vec<u8> {
+    format!(
+        r#"{{"op":"{}","schema":1,"input_sha256":"{}","{rows}":[]}}"#,
+        meta.operation().name(),
+        digest(body)
+    )
+    .into_bytes()
+}
+
+#[test]
+fn press_methods_reject_another_revision_before_the_job() {
+    let key = digest(b"revision");
+    for (meta, rows) in [
+        (
+            JobMeta::CurrentConsolidate {
+                as_of: "2026-01-01",
+            },
+            "amendments",
+        ),
+        (JobMeta::ChartExtract { panel: 2 }, "panels"),
+        (
+            JobMeta::ReportRollover {
+                period: "Q4",
+                workbook_sha256: key,
+            },
+            "edits",
+        ),
+        (
+            JobMeta::IxbrlCheck {
+                relations_sha256: key,
+            },
+            "relationships",
+        ),
+        (
+            JobMeta::XlsxCalculate {
+                changes_sha256: key,
+                date_system: 1904,
+            },
+            "cells",
+        ),
+    ] {
+        let job = Request { meta, ..request() };
+        let body = result(meta, job.body, rows);
+        for revision in [1, 2] {
+            let work = Work::new(rows);
+            let pack = job_peer(&work, meta, &body, revision);
+            work.publish(&index_of(1, vec![pack]), &root());
+            let host = host(&work);
+            host.install_from(Peer::Press, &work.path("from")).unwrap();
+            let mut expected = hello_for(meta.operation().name());
+            if revision == 1 {
+                assert_eq!(host.call(job).unwrap(), body);
+                expected.extend(frame(&job.header().unwrap(), job.body));
+            } else {
+                assert_eq!(host.call(job), Err(Error::VersionMismatch));
+            }
+            assert_eq!(fs::read(work.packs().join("press.in")).unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn only_host_generated_or_replayed_stages_reach_proof() {
+    let work = Work::new("glyphs");
+    let coded = b"coded";
+    let decoded = b"decoded";
+    let meta = |transcript_bytes| JobMeta::PdfGlyphs {
+        policy_sha256: digest(b"policy"),
+        references_sha256: digest(b"references"),
+        transcript_bytes,
+    };
+    let body = [
+        request().body,
+        digest(coded).as_bytes(),
+        &7_u32.to_le_bytes(),
+        decoded,
+    ]
+    .concat();
+    let response = result(meta(43), &body, "glyphs");
+    let press = job_peer(&work, JobMeta::PdfBrotli, decoded, 1);
+    let proof = job_peer(&work, meta(43), &response, 1);
+    work.publish(&index_of(1, vec![press, proof]), &root());
+    let host = host(&work);
+    for peer in [Peer::Press, Peer::Proof] {
+        host.install_from(peer, &work.path("from")).unwrap();
+    }
+    let stages = [(coded.as_slice(), 128), (coded.as_slice(), 7)];
+    let job = Request {
+        meta: meta(0),
+        ..request()
+    };
+    assert_eq!(host.glyphs(job, &stages).unwrap(), response);
+    let replay = Request {
+        meta: meta(43),
+        body: &body,
+        ..job
+    };
+    let expected = [
+        hello_for("pdf.glyphs"),
+        frame(&replay.header().unwrap(), &body),
+    ]
+    .concat();
+    assert_eq!(fs::read(work.packs().join("proof.in")).unwrap(), expected);
+    assert_eq!(host.glyphs(replay, &stages).unwrap(), response);
+    assert_eq!(host.call(replay), Err(Error::ForeignRecord));
+    assert_eq!(
+        host.glyphs(replay, &[(coded, 128), (coded, 6)]),
+        Err(Error::DecodedLimit)
+    );
+    let mut changed = body.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    assert_eq!(
+        host.glyphs(
+            Request {
+                body: &changed,
+                ..replay
+            },
+            &stages
+        ),
+        Err(Error::ReplayMismatch)
+    );
 }
 
 fn host(work: &Work) -> InstalledHost {

@@ -1,6 +1,7 @@
 //! Local, single-job processes from the signed pack store.
 
 use crate::pack_loader::{self, ocr};
+use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -18,7 +19,7 @@ use weavon_companion_ipc::{
     encode_frame,
     frame::MAX_HEADER,
     protocol::{Identity, Installation, JobMeta, Message, Operation, Peer, Sender, Session},
-    records::{self, BrotliStage, RecordLimits},
+    records::{self, BrotliStage, Record, RecordLimits},
     schema::{SignedOperations, signed_operations},
 };
 
@@ -112,19 +113,59 @@ impl InstalledHost {
         result.map(drop)
     }
 
-    /// Replay the coded stages through the installed press peer. No transcript
-    /// supplied by a document or by proof can authorize a glyph job.
+    /// Decode each distinct stage with press and pass the checked transcript to proof.
+    /// A supplied transcript must match the replay at every use site.
     pub fn glyphs(&self, request: Request<'_>, stages: &[(&[u8], usize)]) -> Result<Vec<u8>> {
         let JobMeta::PdfGlyphs {
-            transcript_bytes, ..
+            policy_sha256,
+            references_sha256,
+            transcript_bytes,
         } = request.meta
         else {
             return Err(Error::UnsupportedOperation);
         };
         let deadline = deadline(request)?;
-        let mut decoded = Vec::new();
-        let mut remaining = transcript_bytes;
+        let mut fuel = budget(request);
+        let mut distinct = BTreeMap::new();
+        fuel.reserve(std::mem::size_of_val(stages))?;
+        let mut uses = Vec::new();
         for &(coded, cap) in stages {
+            fuel.step(coded.len())?;
+            let key = Digest32::from_bytes(*weavon::revision::Sha256Digest::of(coded).as_bytes());
+            let entry = distinct.entry(key).or_insert((coded, cap));
+            entry.1 = entry.1.min(cap);
+            if transcript_bytes != 0 {
+                uses.push(BrotliStage {
+                    coded,
+                    decoded_cap: cap,
+                    regenerated: None,
+                });
+            }
+        }
+        let primary = if transcript_bytes == 0 {
+            request.body
+        } else {
+            records::verify_pdf_glyphs(
+                request.body,
+                transcript_bytes,
+                limits(request),
+                &uses,
+                &mut fuel,
+            )?
+            .primary
+        };
+        if distinct.is_empty() {
+            return self.run(request, deadline);
+        }
+        let max = records::MAX_PDF_BODY.min(request.grant.bytes);
+        let mut remaining = max
+            .checked_sub(primary.len() as u64)
+            .ok_or(Error::BodyLimit)?;
+        let mut decoded = Vec::with_capacity(distinct.len());
+        for (key, (coded, cap)) in distinct {
+            remaining = remaining
+                .checked_sub(records::RECORD_HEADER as u64)
+                .ok_or(Error::SuffixLimit)?;
             let mut grant = request.grant;
             grant.ms = time_left(deadline)?
                 .as_millis()
@@ -144,31 +185,40 @@ impl InstalledHost {
             remaining = remaining
                 .checked_sub(bytes.len() as u64)
                 .ok_or(Error::SuffixLimit)?;
-            decoded.push(bytes);
+            decoded.push((key, bytes));
         }
-        let stages = stages
+        let records = decoded
             .iter()
-            .zip(&decoded)
-            .map(|(&(coded, decoded_cap), bytes)| BrotliStage {
-                coded,
-                decoded_cap,
-                regenerated: Some(bytes),
-            })
+            .map(|(key, bytes)| Record { key: *key, bytes })
             .collect::<Vec<_>>();
-        records::verify_pdf_glyphs(
-            request.body,
-            transcript_bytes,
-            limits(request),
-            &stages,
-            &mut budget(request),
-        )?;
-        self.run(request, deadline)
+        let limits = RecordLimits {
+            max_suffix: max as usize,
+            max_record: max as usize,
+        };
+        let body = records::encode_records(primary, &records, limits, max, &mut fuel)?;
+        if transcript_bytes != 0 && request.body != body {
+            return Err(Error::ReplayMismatch);
+        }
+        let meta = JobMeta::PdfGlyphs {
+            policy_sha256,
+            references_sha256,
+            transcript_bytes: (body.len() - primary.len()) as u64,
+        };
+        self.run(
+            Request {
+                meta,
+                body: &body,
+                ..request
+            },
+            deadline,
+        )
     }
 
     fn run(&self, request: Request<'_>, deadline: Instant) -> Result<Vec<u8>> {
         if std::env::var_os(CHILD).is_some() {
             return Err(Error::NestedCall);
         }
+        check_job(request)?;
         let op = request.meta.operation();
         let peer = op.owner();
         let dir = std::path::absolute(&self.dir).map_err(|_| Error::Io)?;
@@ -273,11 +323,26 @@ fn limits(request: Request<'_>) -> RecordLimits {
     }
 }
 
-fn deadline(request: Request<'_>) -> Result<Instant> {
+fn check_job(request: Request<'_>) -> Result<()> {
     let (input, output) = request.meta.operation().limits();
-    if request.body.len() as u64 > input || request.grant.max_out > output {
+    let grant = request.grant;
+    if grant.bytes == 0
+        || grant.depth == 0
+        || grant.steps == 0
+        || grant.ms == 0
+        || grant.max_out == 0
+        || grant.max_out > output
+    {
+        return Err(Error::InvalidGrant);
+    }
+    if request.body.len() as u64 > input {
         return Err(Error::BodyLimit);
     }
+    Ok(())
+}
+
+fn deadline(request: Request<'_>) -> Result<Instant> {
+    check_job(request)?;
     Instant::now()
         .checked_add(Duration::from_millis(request.grant.ms))
         .ok_or(Error::InvalidGrant)
