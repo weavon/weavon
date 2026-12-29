@@ -71,6 +71,40 @@ impl StagedFile {
         Ok((staged, file))
     }
 
+    pub(crate) fn directory(target: &Path) -> io::Result<Self> {
+        if std::fs::symlink_metadata(target).is_ok() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let temporary = temp_path(TEMPORARY, target)?;
+        crate::memory::child::record_output(&temporary);
+        std::fs::create_dir(&temporary)?;
+        register(&temporary);
+        Ok(Self {
+            temporary,
+            target: target.to_owned(),
+        })
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.temporary
+    }
+
+    pub(crate) fn spool() -> io::Result<(Self, File)> {
+        let target = std::env::temp_dir().join("stdout");
+        let temporary = temp_path(TEMPORARY, &target)?;
+        crate::memory::child::record_output(&temporary);
+        let mut options = File::options();
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        register(&temporary);
+        Ok((Self { temporary, target }, file))
+    }
+
     /// As [`StagedFile::create`], with the missing folders and with `bytes` in
     /// the file.
     pub(crate) fn write(

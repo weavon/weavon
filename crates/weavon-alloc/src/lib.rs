@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::Relaxed};
 pub struct CountingAllocator {
     ceiling: AtomicUsize,
     net_bytes: AtomicIsize,
+    peak: AtomicUsize,
 }
 
 impl CountingAllocator {
@@ -34,6 +35,7 @@ impl CountingAllocator {
         Self {
             ceiling: AtomicUsize::new(0),
             net_bytes: AtomicIsize::new(0),
+            peak: AtomicUsize::new(0),
         }
     }
 
@@ -49,6 +51,17 @@ impl CountingAllocator {
     /// Returns the live heap in bytes since the first [`limit`](Self::limit).
     pub fn live(&self) -> usize {
         usize::try_from(self.net_bytes.load(Relaxed)).unwrap_or(0)
+    }
+
+    /// Starts a new peak measurement at the current live heap.
+    pub fn reset_peak(&self) {
+        self.peak.store(self.live(), Relaxed);
+    }
+
+    /// Largest live heap reserved since the last reset, including allocations
+    /// released between two samples of the watcher.
+    pub fn peak(&self) -> usize {
+        self.peak.load(Relaxed)
     }
 
     fn counting(&self) -> bool {
@@ -86,7 +99,13 @@ impl CountingAllocator {
                 .net_bytes
                 .compare_exchange_weak(live, next, Relaxed, Relaxed)
             {
-                Ok(_) => return true,
+                Ok(_) => {
+                    let reserved = next.max(0).cast_unsigned();
+                    if reserved > self.peak.load(Relaxed) {
+                        self.peak.fetch_max(reserved, Relaxed);
+                    }
+                    return true;
+                }
                 Err(now) => live = now,
             }
         }
@@ -302,6 +321,9 @@ mod tests {
         assert_eq!(allocator.live(), 200 * KIB);
         drop(second);
         assert_eq!(allocator.live(), 0);
+        assert_eq!(allocator.peak(), 300 * KIB);
+        allocator.reset_peak();
+        assert_eq!(allocator.peak(), 0);
     }
 
     #[test]

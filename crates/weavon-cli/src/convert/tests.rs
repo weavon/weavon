@@ -1423,20 +1423,36 @@ fn json_output_probe() {
     let Some(path) = std::env::var_os(OUTPUT_PROBE) else {
         return;
     };
-    let limit = crate::memory::live_bytes() as u64 + (4 << 20);
+    let late = std::env::var_os("WEAVON_OUTPUT_RECORD").is_some();
+    if late {
+        crate::memory::child::enter(
+            ["weavon", "__weavon-limited", "weavon", "pipe"]
+                .map(str::to_owned)
+                .into(),
+        );
+    }
+    let limit = crate::memory::live_bytes() as u64 + if late { 1 << 20 } else { 4 << 20 };
     crate::memory::start_watch(
         weavon::memory::MemoryLimit::from_bytes(limit),
         crate::memory::OnStop::Report(b"stopped by the watcher\n".to_vec().into()),
     )
     .unwrap();
+    let document = Pandoc::default();
+    let retained = if late {
+        let remaining = limit as usize - crate::memory::live_bytes();
+        vec![0_u8; remaining - (48 << 10)]
+    } else {
+        Vec::new()
+    };
     super::stream_json_output(
         weavon::CompatMode::Native,
-        &Pandoc::default(),
-        path.to_str(),
+        &document,
+        path.to_str().filter(|name| *name != "-"),
         false,
         Eol::Lf,
     )
     .unwrap();
+    std::hint::black_box(&retained);
     let grown = vec![1_u8; 6 << 20];
     std::thread::sleep(std::time::Duration::from_millis(100));
     std::hint::black_box(&grown);
@@ -1444,7 +1460,45 @@ fn json_output_probe() {
 }
 
 #[test]
-fn the_memory_watch_ends_before_the_json_output_starts() {
+fn a_json_buffer_over_the_limit_publishes_neither_file_nor_pipe() {
+    let dir = std::env::temp_dir().join(format!("weavon-json-late-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("out.json");
+    let record = dir.join("outputs");
+    std::fs::write(&path, b"previous").unwrap();
+    for target in [path.as_path(), std::path::Path::new("-")] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "convert::tests::json_output_probe",
+                "--nocapture",
+            ])
+            .env(OUTPUT_PROBE, target)
+            .env("WEAVON_OUTPUT_RECORD", &record)
+            .env("TMPDIR", &dir)
+            .env("TEMP", &dir)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(251), "{stderr}");
+        assert!(stderr.contains("stopped by the watcher"), "{stderr}");
+        assert!(!output.stdout.contains(&b'{'));
+        assert_eq!(std::fs::read(&path).unwrap(), b"previous");
+        let names = std::fs::read(&record).unwrap();
+        assert!(names.windows(8).any(|part| part == b".weavon-"));
+        crate::memory::child::remove_recorded(&record);
+        std::fs::remove_file(&record).unwrap();
+        assert!(
+            std::fs::read_dir(&dir)
+                .unwrap()
+                .all(|entry| entry.unwrap().path() == path)
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_memory_watch_ends_after_the_json_output_is_staged() {
     let dir = std::env::temp_dir().join(format!("weavon-json-watch-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("out.json");

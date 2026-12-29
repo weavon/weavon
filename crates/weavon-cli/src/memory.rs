@@ -6,7 +6,7 @@ pub(crate) mod rts;
 
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, Thread};
 use std::time::Duration;
@@ -45,7 +45,6 @@ pub enum OnStop {
 
 struct State {
     phase: AtomicU8,
-    peak: AtomicUsize,
     limit: usize,
 }
 
@@ -71,7 +70,6 @@ impl Watcher {
         ALLOCATOR.limit(NonZeroUsize::new(ceiling).unwrap_or(NonZeroUsize::MAX));
         let state = Arc::new(State {
             phase: AtomicU8::new(IDLE),
-            peak: AtomicUsize::new(0),
             limit: limit_bytes,
         });
         let watched = Arc::clone(&state);
@@ -85,7 +83,7 @@ impl Watcher {
 
     /// Starts to watch a conversion.
     pub fn arm(&self) {
-        self.state.peak.store(live_bytes(), Ordering::Relaxed);
+        ALLOCATOR.reset_peak();
         self.state.phase.store(WATCHING, Ordering::Release);
         self.thread.unpark();
     }
@@ -104,8 +102,7 @@ impl Watcher {
             Ok(_) | Err(WRITING) => {}
             Err(_) => return None,
         }
-        let live = live_bytes();
-        Some(self.state.peak.fetch_max(live, Ordering::Relaxed).max(live))
+        Some(ALLOCATOR.peak())
     }
 
     /// Lets the watcher sleep until the next [`Watcher::arm`].
@@ -120,9 +117,7 @@ fn watch(state: &State, on_stop: &OnStop) {
             thread::park();
             continue;
         }
-        let live = live_bytes();
-        state.peak.fetch_max(live, Ordering::Relaxed);
-        if live > state.limit
+        if ALLOCATOR.peak() > state.limit
             && state
                 .phase
                 .compare_exchange(WATCHING, STOPPED, Ordering::AcqRel, Ordering::Acquire)
@@ -165,12 +160,37 @@ pub(crate) fn start_watch(limit: MemoryLimit, on_stop: OnStop) -> io::Result<()>
     Ok(())
 }
 
-pub(crate) fn end_watch_before_output() {
+pub(crate) fn limited() -> bool {
+    PROCESS_WATCHER.get().is_some()
+}
+
+/// Do not release buffered output when a transient allocation crossed the
+/// limit between samples. The watcher owns the diagnostic and exit status.
+pub(crate) fn check_peak() {
     if let Some(watcher) = PROCESS_WATCHER.get()
-        && watcher.finish().is_none()
+        && watcher.state.phase.load(Ordering::Acquire) == WATCHING
+        && ALLOCATOR.peak() > watcher.state.limit
     {
-        loop {
-            thread::park();
+        watcher.thread.unpark();
+        wait_for_stop();
+    }
+}
+
+fn wait_for_stop() -> ! {
+    loop {
+        thread::park();
+    }
+}
+
+pub(crate) fn finish_staging() {
+    if let Some(watcher) = PROCESS_WATCHER.get() {
+        let Some(peak) = watcher.finish() else {
+            wait_for_stop();
+        };
+        if peak > watcher.state.limit {
+            watcher.state.phase.store(WATCHING, Ordering::Release);
+            watcher.thread.unpark();
+            wait_for_stop();
         }
     }
 }

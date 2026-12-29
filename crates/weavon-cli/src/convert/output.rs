@@ -85,22 +85,58 @@ pub(super) fn write_output(
     bytes: &[u8],
 ) -> Result<()> {
     match output {
-        // The output file is written also in sandbox mode, so it bypasses the host.
-        Some(path) => {
-            crate::memory::end_watch_before_output();
-            let target = decode(path);
-            crate::memory::child::record_output(&target);
-            create_parent_dirs(path)?;
-            std::fs::write(target, bytes).map_err(|error| write_error(path, "withFile", &error))
-        }
+        Some(path) => write_file(path, &|file| file.write_all(bytes)),
         None if mode.is_native() => Ok(crate::write_stdout(bytes)?),
         None => {
-            crate::memory::end_watch_before_output();
+            crate::memory::check_peak();
             let mut stdout = std::io::stdout().lock();
             let written = stdout.write_all(bytes).and_then(|()| stdout.flush());
+            crate::memory::finish_staging();
             stdout_result(mode, written, bytes.len())
         }
     }
+}
+
+type FileWriter<'a> = dyn Fn(&mut std::fs::File) -> std::io::Result<()> + 'a;
+
+fn spool(write: &FileWriter<'_>) -> std::io::Result<(StagedFile, std::fs::File)> {
+    use std::io::Seek as _;
+    let (stage, mut file) = StagedFile::spool()?;
+    write(&mut file)?;
+    file.rewind()?;
+    crate::memory::check_peak();
+    Ok((stage, file))
+}
+
+fn write_file(path: &str, write: &FileWriter<'_>) -> Result<()> {
+    let target = decode(path);
+    crate::memory::child::record_output(&target);
+    create_parent_dirs(path)?;
+    let failed = |error| write_error(path, "withFile", &error);
+    if std::fs::symlink_metadata(&target).is_ok_and(|m| !m.is_file()) {
+        if crate::memory::limited() {
+            let (_stage, mut source) = spool(write).map_err(failed)?;
+            let mut output = std::fs::File::create(target).map_err(failed)?;
+            std::io::copy(&mut source, &mut output).map_err(failed)?;
+        } else {
+            write(&mut std::fs::File::create(target).map_err(failed)?).map_err(failed)?;
+        }
+        crate::memory::finish_staging();
+        return Ok(());
+    }
+    let replaced = replaced_permissions(&target, OUTPUT_NEEDS)?;
+    let (staged, mut file) = StagedFile::create(TEMPORARY, &target, replaced).map_err(failed)?;
+    write(&mut file).map_err(failed)?;
+    drop(file);
+    publish(&mut [staged])
+}
+
+fn publish(staged: &mut [StagedFile]) -> Result<()> {
+    crate::memory::finish_staging();
+    for file in staged {
+        file.publish()?;
+    }
+    Ok(())
 }
 
 /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps a shorter output in a buffer, and does not report a failed
@@ -146,12 +182,16 @@ fn new_folder_error(dir: &str, error: &std::io::Error) -> BoxError {
 #[cold]
 #[inline(never)]
 pub(super) fn write_chunked_html_dir(dir: &str, zip: &[u8]) -> Result<()> {
+    publish(&mut [stage_chunked_html(dir, zip)?])
+}
+
+fn stage_chunked_html(dir: &str, zip: &[u8]) -> Result<StagedFile> {
     use weavon_archive::zip::{Archive, ArchiveLimits};
-    crate::memory::end_watch_before_output();
-    let folder = decode(dir);
-    crate::memory::child::record_output(&folder);
+    let target = decode(dir);
+    crate::memory::child::record_output(&target);
     create_parent_dirs(dir)?;
-    std::fs::create_dir(&folder).map_err(|error| new_folder_error(dir, &error))?;
+    let staged = StagedFile::directory(&target).map_err(|error| new_folder_error(dir, &error))?;
+    let folder = staged.path();
     let archive_error = |error: weavon_archive::zip::ArchiveError| {
         crate::io_err(&weavon_data::concat3(dir, ": ", &error.to_string()))
     };
@@ -178,8 +218,9 @@ pub(super) fn write_chunked_html_dir(dir: &str, zip: &[u8]) -> Result<()> {
                 name
             ));
         }
+        crate::termination::check()?;
         let path = folder.join(&name);
-        let shown = path.to_string_lossy().into_owned();
+        let shown = target.join(&name).to_string_lossy().into_owned();
         crate::memory::child::record_output(&path);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
@@ -196,7 +237,7 @@ pub(super) fn write_chunked_html_dir(dir: &str, zip: &[u8]) -> Result<()> {
             .and_then(|mut file| file.write_all(&contents))
             .map_err(|error| write_error(&shown, "withFile", &error))?;
     }
-    Ok(())
+    Ok(staged)
 }
 
 /// Opens standard output without the line buffer of `Stdout`, which looks for
@@ -229,17 +270,13 @@ pub(super) fn stream_json_output(
     } else {
         b"\n"
     };
-    crate::memory::end_watch_before_output();
     match output {
-        Some(path) => {
-            let target = decode(path);
-            crate::memory::child::record_output(&target);
-            create_parent_dirs(path)?;
-            let file = std::fs::File::create(target)
-                .map_err(|error| write_error(path, "withFile", &error))?;
-            stream_json(doc, trailer, file).map_err(|error| write_error(path, "withFile", &error))
-        }
+        Some(path) => write_file(path, &|file| stream_json(doc, trailer, file)),
         None => {
+            let spool = crate::memory::limited()
+                .then(|| spool(&|file| stream_json(doc, trailer, file)))
+                .transpose()
+                .map_err(|error| write_error("<stdout>", "withFile", &error))?;
             let output = match stdout_stream() {
                 Ok(output) => output,
                 Err(error) => return crate::stdout_result(Err(error)),
@@ -249,7 +286,12 @@ pub(super) fn stream_json_output(
                 accepted: 0,
                 offered: 0,
             };
-            let written = stream_json(doc, trailer, &mut stdout);
+            let written = if let Some((_stage, mut file)) = spool {
+                std::io::copy(&mut file, &mut stdout).and_then(|_| stdout.flush())
+            } else {
+                stream_json(doc, trailer, &mut stdout)
+            };
+            crate::memory::finish_staging();
             stdout_result(mode, written, stdout.offered)
         }
     }
@@ -393,38 +435,25 @@ pub(super) fn commit(
     media: Vec<StagedMedia>,
     context: &mut Context,
 ) -> Result<()> {
-    crate::memory::end_watch_before_output();
     let mut staged = Vec::with_capacity(outputs.len());
-    let mut folders = Vec::new();
     for (path, converted) in outputs {
         let target = decode(&path);
         crate::memory::child::record_output(&target);
         match converted {
-            Converted::ChunkedHtml(zip) if !is_zip_path(&path) => folders.push((path, zip)),
+            Converted::ChunkedHtml(zip) if !is_zip_path(&path) => {
+                staged.push(stage_chunked_html(&path, &zip)?)
+            }
             Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes) => {
                 staged.push(stage(&target, &bytes)?);
             }
             Converted::Streamed | Converted::Targets { .. } => {}
         }
     }
-    if let Some((dir, _)) = folders
-        .iter()
-        .find(|(dir, _)| std::fs::symlink_metadata(decode(dir)).is_ok())
-    {
-        let exists = std::io::ErrorKind::AlreadyExists.into();
-        return Err(new_folder_error(dir, &exists));
-    }
     for StagedMedia { dir, path, bytes } in media {
         write_media(None, &dir, &path, bytes, context)
             .map_err(|error| write_error(&path, "withBinaryFile", &error))?;
     }
-    for (dir, zip) in &folders {
-        write_chunked_html_dir(dir, zip)?;
-    }
-    for mut file in staged {
-        file.publish()?;
-    }
-    Ok(())
+    publish(&mut staged)
 }
 
 #[cfg(test)]

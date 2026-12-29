@@ -144,10 +144,7 @@ impl<'a> Request<'a> {
                     None => {
                         let out: Box<dyn Write> = match &mut file_out {
                             Some(file) => Box::new(file.create(&mut rollback)?),
-                            None => {
-                                crate::memory::end_watch_before_output();
-                                Box::new(crate::terminal::TextStdout)
-                            }
+                            None => Box::new(crate::terminal::TextStdout),
                         };
                         let pipe = Pipe {
                             out,
@@ -184,6 +181,7 @@ impl<'a> Request<'a> {
                 note(&say!("Wrote {} SVG {} to {}.", display: count, files, overlay.path));
             }
         }
+        crate::memory::finish_staging();
         if let Some(file) = file_out {
             file.publish()?;
         }

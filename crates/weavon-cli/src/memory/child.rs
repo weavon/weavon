@@ -159,7 +159,7 @@ pub(crate) fn record_output(path: &Path) {
         .and_then(|mut file| file.write_all(&bytes));
 }
 
-fn remove_recorded(record: &Path) {
+pub(crate) fn remove_recorded(record: &Path) {
     let Ok(bytes) = fs::read(record) else {
         return;
     };

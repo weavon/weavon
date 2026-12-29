@@ -903,17 +903,19 @@ fn lua_interpreter(program: &str, arguments: &[String]) -> Result<()> {
 /// Writes bytes to standard output. A closed downstream pipe (`BrokenPipe`)
 /// exits cleanly like standard Unix CLI tools.
 pub fn write_stdout(bytes: &[u8]) -> weavon::Result<()> {
-    memory::end_watch_before_output();
+    memory::check_peak();
     let mut stdout = terminal::TextStdout;
-    Ok(stdout_result(
-        stdout.write_all(bytes).and_then(|()| stdout.flush()),
-    )?)
+    let result = stdout.write_all(bytes).and_then(|()| stdout.flush());
+    memory::finish_staging();
+    Ok(stdout_result(result)?)
 }
 
 fn write_exact_stdout(bytes: &[u8]) -> Result<()> {
-    memory::end_watch_before_output();
+    memory::check_peak();
     let mut stdout = std::io::stdout().lock();
-    stdout_result(stdout.write_all(bytes).and_then(|()| stdout.flush()))
+    let result = stdout.write_all(bytes).and_then(|()| stdout.flush());
+    memory::finish_staging();
+    stdout_result(result)
 }
 
 /// A closed pipe is not an error. `EBADF` is not an error either, because `Stdout`
