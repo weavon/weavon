@@ -14,6 +14,7 @@ exclude = ["tests/", "tools/", "examples/"]
 flate2 = { workspace = true, features = ["runtime_detection"] }
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
+weavon-data = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["fs", "std"] }

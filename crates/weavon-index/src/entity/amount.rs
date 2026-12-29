@@ -8,12 +8,14 @@ use crate::error::Result;
 const SIGNS: &str =
     "US$ usd HK$ hkd C$ cad A$ aud S$ sgd $ usd \u{20AC} eur \u{A3} gbp \u{A5} jpy \u{20B9} inr";
 const CODES: &str = "aud brl cad chf cny dkk eur gbp hkd inr jpy krw mxn nok nzd sek sgd usd zar";
-pub(crate) const SCALES: [(&str, u32); 4] = [
-    ("thousand", 3),
-    ("million", 6),
-    ("billion", 9),
-    ("trillion", 12),
-];
+const SCALES: &str = "thousand million billion trillion";
+
+pub(crate) fn scales() -> impl Iterator<Item = (&'static str, u32)> {
+    SCALES
+        .split(' ')
+        .enumerate()
+        .map(|(i, word)| (word, (i as u32 + 1) * 3))
+}
 
 pub(crate) fn signs() -> impl Iterator<Item = (&'static str, &'static str)> {
     let mut parts = SIGNS.split(' ');
@@ -93,7 +95,7 @@ pub(super) fn amounts(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
         }
         found.push(scan.entity(
             EntityKind::Amount,
-            format!("{code} {}", value(number, scale as usize)),
+            weavon_data::concat3(code, " ", &value(number, scale as usize)),
             span,
         ))
     };
@@ -194,12 +196,11 @@ fn scale_after(scan: &Scan<'_>, end: usize) -> (u32, usize) {
     if at == end {
         return (0, end);
     }
-    SCALES
-        .iter()
-        .find(|(word, _)| {
+    scales()
+        .find(|&(word, _)| {
             scan.lower.at(at..).starts_with(word) && scan.boundary_after(at + word.len())
         })
-        .map_or((0, end), |&(word, power)| (power, at + word.len()))
+        .map_or((0, end), |(word, power)| (power, at + word.len()))
 }
 
 fn number_before(scan: &Scan<'_>, code: usize) -> Option<(Number, u32)> {
@@ -207,9 +208,8 @@ fn number_before(scan: &Scan<'_>, code: usize) -> Option<(Number, u32)> {
     if head.len() == code {
         return None;
     }
-    let (head, scale) = SCALES
-        .iter()
-        .find_map(|&(word, power)| {
+    let (head, scale) = scales()
+        .find_map(|(word, power)| {
             let rest = scan.lower.at(..head.len()).strip_suffix(word)?;
             (rest.len() < head.len() && rest.ends_with(' ')).then(|| (rest.trim_end(), power))
         })
@@ -253,8 +253,8 @@ fn value(number: &Number, scale: usize) -> String {
         ""
     };
     if fraction.is_empty() {
-        format!("{sign}{whole}")
+        weavon_data::concat2(sign, whole)
     } else {
-        format!("{sign}{whole}.{fraction}")
+        weavon_data::concat4(sign, whole, ".", fraction)
     }
 }

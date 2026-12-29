@@ -397,7 +397,7 @@ impl Resolver<'_, '_> {
         let mut missing = Vec::new();
         for &child in &self.fields.slots[slot].children {
             let node = self.fields.slots[child].node;
-            let child_pointer = format!("{pointer}/{}", escape_pointer(&node.name));
+            let child_pointer = weavon_data::concat3(pointer, "/", &escape_pointer(&node.name));
             let tree = match &node.shape {
                 Shape::Object(_) => self.object(child, &child_pointer),
                 Shape::Array(item) if matches!(item.shape, Shape::Object(_)) => {
@@ -477,7 +477,7 @@ impl Resolver<'_, '_> {
         };
         let mut items = Vec::new();
         for (index, row) in rows.iter().enumerate() {
-            let item_pointer = format!("{pointer}/{index}");
+            let item_pointer = weavon_data::concat3(pointer, "/", &weavon_data::usize_str(index));
             let mut entries = Vec::new();
             for (child, node) in children.iter().enumerate() {
                 let Some(Cell { value, span, .. }) =
@@ -485,7 +485,8 @@ impl Resolver<'_, '_> {
                 else {
                     continue;
                 };
-                let child_pointer = format!("{item_pointer}/{}", escape_pointer(&node.name));
+                let child_pointer =
+                    weavon_data::concat3(&item_pointer, "/", &escape_pointer(&node.name));
                 let evidence =
                     self.evidence(&child_pointer, leaf_value(value), row.block, span.clone());
                 self.evidence.push(evidence);
@@ -503,7 +504,7 @@ impl Resolver<'_, '_> {
             let Some(own) = object.get(&node.name) else {
                 continue;
             };
-            let child_pointer = format!("{pointer}/{}", escape_pointer(&node.name));
+            let child_pointer = weavon_data::concat3(pointer, "/", &escape_pointer(&node.name));
             for check in &node.checks {
                 let failure = match (check, own) {
                     (Check::Sum(operands), Tree::Leaf(Value::Number(found))) => {

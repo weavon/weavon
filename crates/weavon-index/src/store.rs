@@ -223,7 +223,10 @@ enum Start {
 fn temp_name() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let seed = RandomState::new().hash_one(COUNTER.fetch_add(1, Ordering::Relaxed));
-    format!("{TEMP_PREFIX}{seed:0TEMP_ID_DIGITS$x}{TEMP_SUFFIX}")
+    let mut out = String::from(TEMP_PREFIX);
+    weavon_data::push_hex(&mut out, seed, TEMP_ID_DIGITS, false);
+    out.push_str(TEMP_SUFFIX);
+    out
 }
 
 fn is_temp_name(name: &str) -> bool {
@@ -349,7 +352,7 @@ fn open_index(path: &Path) -> io::Result<File> {
     if !is_plain_file(&file.metadata()?) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{INDEX_FILE} is not a regular file"),
+            weavon_data::concat2(INDEX_FILE, " is not a regular file"),
         ));
     }
     Ok(file)
@@ -392,7 +395,7 @@ fn lock(path: &Path, interrupt: &Interrupt) -> Result<File, IndexError> {
 fn not_a_lock_file() -> IndexError {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        format!("{LOCK_FILE} is not a regular file"),
+        weavon_data::concat2(LOCK_FILE, " is not a regular file"),
     )
     .into()
 }

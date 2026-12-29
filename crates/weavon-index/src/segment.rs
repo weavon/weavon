@@ -161,21 +161,23 @@ impl DictCjkSegmenter {
         let mut sorted: Vec<(&str, u32)> = words.iter().map(|(w, &f)| (&**w, f)).collect();
         sorted.sort_cold();
         let mut listing = Vec::new();
+        let mut freq_buf = String::new();
         for (word, freq) in &sorted {
             listing.extend_from_slice(word.as_bytes());
             listing.push(b'\t');
-            listing.extend_from_slice(freq.to_string().as_bytes());
+            freq_buf.clear();
+            weavon_data::push_u64(&mut freq_buf, u64::from(*freq));
+            listing.extend_from_slice(freq_buf.as_bytes());
             listing.push(b'\n');
         }
         let fingerprint = sha256_parts(&[b"weavon-index dictionary segmenter 1\n", &listing]);
-        let label = format!(
-            "dictionary of {} words ({:02x}{:02x}{:02x}{:02x})",
-            sorted.len(),
-            fingerprint[0],
-            fingerprint[1],
-            fingerprint[2],
-            fingerprint[3]
-        );
+        let mut label = String::from("dictionary of ");
+        weavon_data::push_usize(&mut label, sorted.len());
+        label.push_str(" words (");
+        for &b in &fingerprint[..4] {
+            weavon_data::push_hex(&mut label, u64::from(b), 2, false);
+        }
+        label.push(')');
         let mut entries: FastHashMap<Box<str>, Entry> = FastHashMap::default();
         let mut longest = 1;
         for (word, freq) in &sorted {

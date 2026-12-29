@@ -13,14 +13,7 @@ const MAX_PARTIES: usize = 8;
 
 const FILLER: &str = "a also an and as called collectively each hereinafter herein individually \
     jointly known or referred separately severally the this to together";
-const MEANS: [&str; 6] = [
-    "means",
-    "shall mean",
-    "will mean",
-    "shall have the meaning",
-    "has the meaning",
-    "refers to",
-];
+const MEANS: &str = "means|shall mean|will mean|shall have the meaning|has the meaning|refers to";
 const NAME_CONNECTORS: &str = "of and & de du la le von van der den for";
 const LOWERCASE_FORMS: &str = "plc p.l.c.";
 
@@ -153,7 +146,7 @@ fn means_follows(scan: &Scan<'_>, end: usize) -> bool {
     } else {
         at
     };
-    MEANS.iter().any(|phrase| {
+    MEANS.split('|').any(|phrase| {
         scan.lower.at(at..).starts_with(phrase) && scan.boundary_after(at + phrase.len())
     })
 }

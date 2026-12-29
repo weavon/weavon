@@ -14,8 +14,8 @@ const MAX_LABEL_BYTES: usize = 64;
 const MAX_LABEL_WORDS: usize = 8;
 const MAX_HITS: usize = 256;
 const MAX_ROWS: usize = 10_000;
-const LEADING_WORDS: [&str; 4] = ["the", "this", "our", "your"];
-const LINKS: [&str; 6] = ["shall be", "will be", "equals", "is", "of", "="];
+const LEADING_WORDS: &str = "the this our your";
+const LINKS: &str = "shall be|will be|equals|is|of|=";
 const MIN_TABLE_COLUMNS: usize = 2;
 pub(super) const ROOT: usize = 0;
 const AMBIGUOUS: usize = usize::MAX;
@@ -421,11 +421,10 @@ impl Reader<'_, '_> {
             .into_iter()
             .map(|word| sentence.start + word.start..sentence.start + word.end)
             .collect();
-        let first = usize::from(
-            words
-                .first()
-                .is_some_and(|word| LEADING_WORDS.contains(&fold(text.at(word.clone())).as_str())),
-        );
+        let first = usize::from(words.first().is_some_and(|word| {
+            let folded = fold(text.at(word.clone()));
+            LEADING_WORDS.split(' ').any(|lead| lead == folded)
+        }));
         let last = words.len().saturating_sub(1).min(first + MAX_LABEL_WORDS);
         for end in (first + 1..=last).rev() {
             let label = words.at(first).start..words.at(end - 1).end;
@@ -441,7 +440,7 @@ impl Reader<'_, '_> {
             }
             let mut rest = words.at(end).start..sentence.end;
             let tail = text.at(rest.clone());
-            if let Some(link) = LINKS.iter().find(|link| {
+            if let Some(link) = LINKS.split('|').find(|link| {
                 tail.get(..link.len())
                     .is_some_and(|head| head.eq_ignore_ascii_case(link))
                     && tail.at(link.len()..).starts_with(char::is_whitespace)

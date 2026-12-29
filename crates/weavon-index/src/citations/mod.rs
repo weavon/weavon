@@ -10,10 +10,10 @@ use weavon_ast::json::JsonWriter;
 use weavon_ast::slicing::SliceExt as _;
 
 use self::parse::{Entry, Word};
-use crate::document::{BlockKind, DocumentText, address};
+use crate::document::{BlockKind, address};
 use crate::entity::{EntityKind, extract_entities};
 use crate::error::{IndexError, Result};
-use crate::index::CorpusIndex;
+use crate::index::{CorpusIndex, DocumentInfo};
 use crate::limits::Interrupt;
 
 const OWN_ID_BLOCKS: usize = 3;
@@ -219,6 +219,7 @@ impl Titles {
         titles
     }
 
+    #[inline(never)]
     fn find(&self, text: &str, words: &[Word], marked: bool) -> Vec<(usize, Range<usize>)> {
         let mut out: Vec<(usize, Range<usize>)> = Vec::new();
         let mut key = String::new();
@@ -265,7 +266,25 @@ impl Titles {
 }
 
 fn stands_alone(text: &str, start: usize, end: usize) -> bool {
-    let mark = |c| ".,;:\"\u{201C}\u{201D}?!()[]_*".contains::<char>(c);
+    let mark = |c: char| {
+        matches!(
+            c,
+            '.' | ','
+                | ';'
+                | ':'
+                | '"'
+                | '\u{201C}'
+                | '\u{201D}'
+                | '?'
+                | '!'
+                | '('
+                | ')'
+                | '['
+                | ']'
+                | '_'
+                | '*'
+        )
+    };
     let before = text.at(..start).trim_end_matches(' ').chars().next_back();
     let after = text.at(end..).trim_start_matches(' ').chars().next();
     before.is_none_or(mark) && after.is_none_or(mark)
@@ -278,19 +297,16 @@ impl CitationGraph {
     ///
     /// [`IndexError::Cancelled`] or [`IndexError::Timeout`] from `interrupt`.
     pub fn build(index: &CorpusIndex, interrupt: &Interrupt) -> Result<Self, IndexError> {
-        let mut texts = Vec::with_capacity(index.len());
         let mut documents = Vec::with_capacity(index.len());
         for info in index.documents() {
             interrupt.poll()?;
-            let text = info.text();
-            let (doi, arxiv) = own_ids(&text);
+            let (doi, arxiv) = own_ids(info);
             documents.push(GraphDocument {
                 path: info.path().to_owned(),
-                title: text.title.clone(),
+                title: info.title().to_owned(),
                 doi,
                 arxiv,
             });
-            texts.push(text);
         }
         let titles = Titles::new(&documents);
         let dois = unique(&documents, |document| document.doi.as_ref());
@@ -299,12 +315,15 @@ impl CitationGraph {
             documents,
             ..CitationGraph::default()
         };
-        for (from, text) in texts.iter().enumerate() {
+        let mut blocks: Vec<(BlockKind, &str, &str)> = Vec::new();
+        for (from, info) in index.documents().enumerate() {
             interrupt.poll()?;
+            blocks.clear();
+            blocks.extend(info.blocks().map(|(kind, loc, text, _)| (kind, loc, text)));
             let reader = Reader {
                 graph: &graph,
                 from,
-                text,
+                blocks: &blocks,
                 titles: &titles,
                 dois: &dois,
                 arxiv: &arxiv,
@@ -443,7 +462,9 @@ impl CitationGraph {
         let mut references: Vec<&CrossReference> = self.cross_references.iter().collect();
         references.sort_cold_by(|a, b| a.path.cmp(&b.path));
         for (cluster, references) in references.chunk_by(|a, b| a.path == b.path).enumerate() {
-            out.push_str(&format!("  subgraph \"cluster_{cluster}\" {{\n    label="));
+            out.push_str("  subgraph \"cluster_");
+            weavon_data::push_usize(&mut out, cluster);
+            out.push_str("\" {\n    label=");
             dot_id(&mut out, &references[0].path);
             out.push_str(";\n");
             for reference in references {
@@ -519,23 +540,28 @@ fn unique(
     found
 }
 
-fn own_ids(text: &DocumentText) -> (Option<String>, Option<String>) {
+fn starts_with_ci(text: &str, prefix: &str) -> bool {
+    text.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+fn own_ids(info: DocumentInfo<'_>) -> (Option<String>, Option<String>) {
     let [mut doi, mut arxiv] = [None, None];
-    let front = text
-        .blocks
-        .iter()
-        .skip_while(|block| block.text == text.title)
+    let title = info.title();
+    let front = info
+        .blocks()
+        .skip_while(|(_, _, text, _)| *text == title)
         .take(OWN_ID_BLOCKS)
-        .flat_map(|block| block.text.lines());
-    for line in text.ids.lines().chain(front) {
-        let lower = line.trim_start().to_ascii_lowercase();
+        .flat_map(|(_, _, text, _)| text.lines());
+    for line in info.ids().lines().chain(front) {
+        let trimmed = line.trim_start();
         let ids: [(_, _, fn(&str) -> _, _); 2] = [
             ("doi", "https://doi.org/", parse::dois, &mut doi),
             ("arxiv", "https://arxiv.org/", parse::arxiv_ids, &mut arxiv),
         ];
         for (label, link, read, id) in ids {
             if id.is_none()
-                && (lower.starts_with(label) || lower.starts_with(link))
+                && (starts_with_ci(trimmed, label) || starts_with_ci(trimmed, link))
                 && let Some((_, key)) = read(line).into_iter().next()
             {
                 *id = Some(key);
@@ -564,7 +590,7 @@ struct Findings {
 struct Reader<'a> {
     graph: &'a CitationGraph,
     from: usize,
-    text: &'a DocumentText,
+    blocks: &'a [(BlockKind, &'a str, &'a str)],
     titles: &'a Titles,
     dois: &'a HashMap<String, usize>,
     arxiv: &'a HashMap<String, usize>,
@@ -572,10 +598,10 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn place(&self, block: usize, span: Range<usize>) -> Place {
-        let block = &self.text.blocks[block];
+        let (_, locator, text) = self.blocks[block];
         Place {
-            locator: address(self.path(), block.locator.as_str()),
-            text: block.text.get(span.clone()).unwrap_or_default().to_owned(),
+            locator: address(self.path(), locator),
+            text: text.get(span.clone()).unwrap_or_default().to_owned(),
             span,
         }
     }
@@ -593,28 +619,29 @@ impl Reader<'_> {
         &self.graph.documents[self.from].path
     }
 
+    #[inline(never)]
     fn read(&self, interrupt: &Interrupt) -> Result<Findings> {
         let mut out = Findings::default();
-        let blocks = &self.text.blocks;
+        let blocks = self.blocks;
         let mut entries: Vec<Entry> = Vec::new();
         let mut in_references = false;
-        for (index, block) in blocks.iter().enumerate() {
-            if block.kind == BlockKind::Heading {
-                in_references = parse::is_reference_heading(&block.text);
+        for (index, &(kind, _, text)) in blocks.iter().enumerate() {
+            if kind == BlockKind::Heading {
+                in_references = parse::is_reference_heading(text);
             } else if in_references && entries.len() < MAX_ENTRIES {
-                parse::entries(index, &block.text, &mut entries);
+                parse::entries(index, text, &mut entries);
             }
         }
         let resolved: Vec<Target> = entries
             .iter()
-            .map(|entry| self.resolve(&self.text.blocks[entry.block].text[entry.span.clone()]))
+            .map(|entry| self.resolve(&blocks[entry.block].2[entry.span.clone()]))
             .collect();
         let mut mentions: Vec<Vec<Place>> = entries.iter().map(|_| Vec::new()).collect();
         let mut in_references = false;
-        for (index, block) in blocks.iter().enumerate() {
+        for (index, &(kind, _, text)) in blocks.iter().enumerate() {
             interrupt.poll()?;
-            if block.kind == BlockKind::Heading {
-                in_references = parse::is_reference_heading(&block.text);
+            if kind == BlockKind::Heading {
+                in_references = parse::is_reference_heading(text);
             }
             if in_references {
                 continue;
@@ -623,7 +650,7 @@ impl Reader<'_> {
             if entries.is_empty() {
                 continue;
             }
-            for (span, numbers) in parse::markers(&block.text) {
+            for (span, numbers) in parse::markers(text) {
                 for number in numbers {
                     match entries
                         .iter()
@@ -638,11 +665,11 @@ impl Reader<'_> {
                     }
                 }
             }
-            for cite in parse::author_years(&block.text) {
+            for cite in parse::author_years(text) {
                 let mut named = Vec::new();
                 for (index, entry) in entries.iter().enumerate() {
-                    let text = &blocks[entry.block].text[entry.span.clone()];
-                    if parse::entry_matches(text, &cite.surname, &cite.year) {
+                    let entry_text = &blocks[entry.block].2[entry.span.clone()];
+                    if parse::entry_matches(entry_text, &cite.surname, &cite.year) {
                         named.push(index);
                     }
                 }
@@ -717,10 +744,10 @@ impl Reader<'_> {
     }
 
     fn inline_citations(&self, index: usize, out: &mut Findings) {
-        let block = &self.text.blocks[index];
+        let text = self.blocks[index].2;
         let mut found = Vec::new();
-        self.identified(&block.text, &mut found);
-        self.titled(&block.text, false, &mut found);
+        self.identified(text, &mut found);
+        self.titled(text, false, &mut found);
         for (to, by, span) in found {
             if to != self.from {
                 out.citations
@@ -729,12 +756,13 @@ impl Reader<'_> {
         }
     }
 
+    #[inline(never)]
     fn cross_references(&self, out: &mut Findings) {
-        let blocks = &self.text.blocks;
+        let blocks = self.blocks;
         let mut headings: HashMap<String, usize> = HashMap::new();
-        for (index, block) in blocks.iter().enumerate() {
-            if block.kind == BlockKind::Heading {
-                for key in heading_keys(&block.text) {
+        for (index, &(kind, _, text)) in blocks.iter().enumerate() {
+            if kind == BlockKind::Heading {
+                for key in heading_keys(text) {
                     let place = headings.entry(key).or_insert(index);
                     if *place != index {
                         *place = NO_BLOCK;
@@ -742,10 +770,10 @@ impl Reader<'_> {
                 }
             }
         }
-        for (index, block) in blocks.iter().enumerate() {
-            for entity in extract_entities(&block.text) {
+        for (index, &(kind, _, text)) in blocks.iter().enumerate() {
+            for entity in extract_entities(text) {
                 if entity.kind != EntityKind::CrossReference
-                    || (block.kind == BlockKind::Heading && entity.span.start == 0)
+                    || (kind == BlockKind::Heading && entity.span.start == 0)
                 {
                     continue;
                 }
@@ -761,11 +789,11 @@ impl Reader<'_> {
                 };
                 match blocks.get(target) {
                     Some(_) if target == index => {}
-                    Some(heading) => out.cross_references.push(CrossReference {
+                    Some(&(_, locator, _)) => out.cross_references.push(CrossReference {
                         path: self.path().to_owned(),
                         key: key.to_owned(),
                         from: self.place(index, entity.span),
-                        to: address(self.path(), heading.locator.as_str()),
+                        to: address(self.path(), locator),
                     }),
                     None => out.unresolved.push(self.unresolved(
                         UnresolvedKind::CrossReference,
@@ -790,8 +818,8 @@ fn heading_keys(heading: &str) -> Vec<String> {
         .unwrap_or(heading.len());
     let number = heading.at(..number_end).trim_end_matches('.');
     if number.starts_with(|c: char| c.is_ascii_digit()) {
-        keys.push(format!("section {number}"));
-        keys.push(format!("clause {number}"));
+        keys.push(weavon_data::concat2("section ", number));
+        keys.push(weavon_data::concat2("clause ", number));
     }
     keys
 }

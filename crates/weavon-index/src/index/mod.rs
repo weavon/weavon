@@ -407,6 +407,10 @@ impl<'a> DocumentInfo<'a> {
         self.row.title.get(&self.index.tables.strings)
     }
 
+    pub(crate) fn ids(&self) -> &'a str {
+        self.row.ids.get(&self.index.tables.strings)
+    }
+
     /// Returns the number of indexed tokens.
     pub fn token_count(&self) -> u32 {
         self.row.tokens

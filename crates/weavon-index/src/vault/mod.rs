@@ -12,10 +12,10 @@ use weavon_ast::json::JsonWriter;
 use weavon_core::inflate_text;
 
 use crate::analyze::{CharClass, char_class};
-use crate::document::{BlockKind, DocumentText};
+use crate::document::BlockKind;
 use crate::error::IndexError;
 use crate::fold::fold;
-use crate::index::CorpusIndex;
+use crate::index::{CorpusIndex, DocumentInfo};
 use crate::limits::Interrupt;
 
 static ASSETS: LazyLock<String> = LazyLock::new(|| {
@@ -106,27 +106,35 @@ struct NonAsciiSet(Vec<u64>);
 
 impl NonAsciiSet {
     fn new() -> Self {
-        NonAsciiSet(vec![0; char::MAX as usize / 64 + 1])
+        NonAsciiSet(Vec::new())
     }
 
     fn add(&mut self, text: &str) {
         for c in text.chars() {
             if !c.is_ascii() {
-                self.0[c as usize / 64] |= 1 << (c as u32 % 64);
+                let word = c as usize / 64;
+                if word >= self.0.len() {
+                    self.0.resize(word + 1, 0);
+                }
+                self.0[word] |= 1 << (c as u32 % 64);
             }
         }
     }
 
-    fn each(&self, visit: &mut dyn FnMut(char)) {
-        for (base, &word) in (0u32..).step_by(64).zip(&self.0) {
+    fn iter(&self) -> impl Iterator<Item = char> + '_ {
+        (0u32..).step_by(64).zip(&self.0).flat_map(|(base, &word)| {
             let mut left = word;
-            while left != 0 {
-                if let Some(c) = char::from_u32(base + left.trailing_zeros()) {
-                    visit(c);
+            std::iter::from_fn(move || {
+                while left != 0 {
+                    let bit = left.trailing_zeros();
+                    left &= left - 1;
+                    if let Some(c) = char::from_u32(base + bit) {
+                        return Some(c);
+                    }
                 }
-                left &= left - 1;
-            }
-        }
+                None
+            })
+        })
     }
 }
 
@@ -148,7 +156,6 @@ impl Vault {
         let mut documents = Vec::new();
         for (number, info) in (0u32..).zip(index.documents()) {
             interrupt.poll()?;
-            let text = info.text();
             let mut add = |block: u32, part: &str| {
                 raw_chars.add(part);
                 let folded = fold(part);
@@ -181,15 +188,15 @@ impl Vault {
                     }
                 }
             };
-            add(0, &text.title);
-            for (block, part) in (1u32..).zip(&text.blocks) {
-                add(block, &part.text);
+            add(0, info.title());
+            for (block, (_, _, text, _)) in (1u32..).zip(info.blocks()) {
+                add(block, text);
             }
             files.push(VaultFile {
                 path: page_path(number),
-                bytes: page(&options.title, info.path(), &text).into_bytes(),
+                bytes: page(&options.title, info).into_bytes(),
             });
-            documents.push((info.path().to_owned(), text.title.clone(), lead(&text)));
+            documents.push((info.path().to_owned(), info.title().to_owned(), lead(info)));
         }
         let shard_count = postings
             .len()
@@ -216,8 +223,11 @@ impl Vault {
         ];
         for (number, terms) in shards.iter().enumerate() {
             interrupt.poll()?;
+            let mut path = String::from("data/s/");
+            weavon_data::push_u64_padded(&mut path, number as u64, 4);
+            path.push_str(".js");
             out.push(VaultFile {
-                path: format!("data/s/{number:04}.js"),
+                path,
                 bytes: shard(number, terms).into_bytes(),
             });
         }
@@ -277,20 +287,21 @@ fn shard_of(term: &str, shard_count: usize) -> usize {
 }
 
 fn page_path(number: u32) -> String {
-    format!("docs/{:05}.html", number + 1)
+    let mut out = String::from("docs/");
+    weavon_data::push_u64_padded(&mut out, u64::from(number) + 1, 5);
+    out.push_str(".html");
+    out
 }
 
-fn lead(text: &DocumentText) -> String {
-    let body = text
-        .blocks
-        .iter()
-        .find(|block| block.kind == BlockKind::Body)
-        .map_or("", |block| block.text.as_str());
+fn lead(info: DocumentInfo<'_>) -> String {
+    let body = info
+        .blocks()
+        .find(|(kind, _, _, _)| *kind == BlockKind::Body)
+        .map_or("", |(_, _, text, _)| text);
     body.chars().take(LEAD_CHARS).collect()
 }
 
-fn html(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+fn push_html(out: &mut String, text: &str) {
     for c in text.chars() {
         match c {
             '&' => out.push_str("&amp;"),
@@ -301,17 +312,34 @@ fn html(text: &str) -> String {
             c => out.push(c),
         }
     }
+}
+
+fn html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    push_html(&mut out, text);
     out
 }
 
 /// Makes JSON safe to place in a script file or in HTML. These characters
 /// can only be in strings, so their escapes keep the same value.
+fn push_hardened(out: &mut String, json: &str) {
+    for c in json.chars() {
+        match c {
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '&' => out.push_str("\\u0026"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            c => out.push(c),
+        }
+    }
+}
+
+#[cfg(test)]
 fn harden(json: &str) -> String {
-    json.replace('<', "\\u003c")
-        .replace('>', "\\u003e")
-        .replace('&', "\\u0026")
-        .replace('\u{2028}', "\\u2028")
-        .replace('\u{2029}', "\\u2029")
+    let mut out = String::with_capacity(json.len());
+    push_hardened(&mut out, json);
+    out
 }
 
 enum Asset {
@@ -334,30 +362,32 @@ fn search_page(title: &str) -> String {
     head(title, SEARCH_POLICY) + &asset(Asset::Search).replace("{title}", &html(title))
 }
 
-fn page(vault_title: &str, path: &str, text: &DocumentText) -> String {
-    let title = if text.title.is_empty() {
+fn page(vault_title: &str, info: DocumentInfo<'_>) -> String {
+    let path = info.path();
+    let title = if info.title().is_empty() {
         path
     } else {
-        &text.title
+        info.title()
     };
     let mut out = head(title, PAGE_POLICY);
-    out.push_str(&format!(
-        "<body>\n<main>\n<p><a href=\"../index.html\">{}</a></p>\n\
-         <section id=\"k0\"><h1>{}</h1><p class=\"path\">{}</p></section>\n",
-        html(vault_title),
-        html(title),
-        html(path)
-    ));
-    for (number, block) in (1u32..).zip(&text.blocks) {
-        let tag = if block.kind == BlockKind::Heading {
+    out.push_str("<body>\n<main>\n<p><a href=\"../index.html\">");
+    push_html(&mut out, vault_title);
+    out.push_str("</a></p>\n<section id=\"k0\"><h1>");
+    push_html(&mut out, title);
+    out.push_str("</h1><p class=\"path\">");
+    push_html(&mut out, path);
+    out.push_str("</p></section>\n");
+    for (number, (kind, _, text, _)) in (1u32..).zip(info.blocks()) {
+        let tag = if kind == BlockKind::Heading {
             "h2"
         } else {
             "p"
         };
-        out.push_str(&format!(
-            "<section id=\"k{number}\"><{tag}>{}</{tag}></section>\n",
-            html(&block.text)
-        ));
+        out.push_str("<section id=\"k");
+        weavon_data::push_u64(&mut out, u64::from(number));
+        weavon_data::push_slices(&mut out, &["\"><", tag, ">"]);
+        push_html(&mut out, text);
+        weavon_data::push_slices(&mut out, &["</", tag, "></section>\n"]);
     }
     out.push_str("</main>\n</body>\n</html>\n");
     out
@@ -376,23 +406,25 @@ fn meta(
         out.field_usize("maxTokenBytes", MAX_TOKEN_BYTES);
         out.field("fold", |out| {
             out.object(|out| {
-                raw_chars.each(&mut |c| {
-                    let key = c.to_string();
-                    out.field_str(&key, &fold(&key));
-                });
+                let mut buf = [0u8; 4];
+                for c in raw_chars.iter() {
+                    let key = c.encode_utf8(&mut buf);
+                    out.field_str(key, &fold(key));
+                }
             });
         });
         out.field("classes", |out| {
             out.object(|out| {
-                folded_chars.each(&mut |c| {
+                let mut buf = [0u8; 4];
+                for c in folded_chars.iter() {
                     let class = match char_class(c) {
                         CharClass::Word => "w",
                         CharClass::Mark => "m",
                         CharClass::Cjk => "c",
                         CharClass::Gap => "g",
                     };
-                    out.field_str(&c.to_string(), class);
-                });
+                    out.field_str(c.encode_utf8(&mut buf), class);
+                }
             });
         });
         out.field("docs", |out| {
@@ -410,7 +442,10 @@ fn meta(
             });
         });
     });
-    format!("window.WEAVON_VAULT_META = {};\n", harden(out.as_str()))
+    let mut js = String::from("window.WEAVON_VAULT_META = ");
+    push_hardened(&mut js, out.as_str());
+    js.push_str(";\n");
+    js
 }
 
 fn shard(number: usize, terms: &[&(String, Vec<Posting>)]) -> String {
@@ -433,7 +468,12 @@ fn shard(number: usize, terms: &[&(String, Vec<Posting>)]) -> String {
             });
         }
     });
-    format!("WEAVON_VAULT_SHARD({number}, {});\n", harden(out.as_str()))
+    let mut js = String::from("WEAVON_VAULT_SHARD(");
+    weavon_data::push_usize(&mut js, number);
+    js.push_str(", ");
+    push_hardened(&mut js, out.as_str());
+    js.push_str(");\n");
+    js
 }
 
 fn numbers(out: &mut JsonWriter, values: &[u32]) {

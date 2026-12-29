@@ -138,5 +138,6 @@ fn date_key(year: u32, month: u32, day: u32) -> Option<String> {
         2 => 28,
         _ => return None,
     };
-    (year >= 1000 && (1..=days).contains(&day)).then(|| format!("{year:04}-{month:02}-{day:02}"))
+    (year >= 1000 && (1..=days).contains(&day))
+        .then(|| weavon_data::iso_date(i64::from(year), month as u8, day as u8))
 }

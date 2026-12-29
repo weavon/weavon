@@ -10,14 +10,7 @@ const MAX_SCHEMA_VALUES: usize = 1 << 16;
 const MAX_FIELDS: usize = 4096;
 const MAX_DEPTH: usize = 16;
 const MAX_DESCRIPTION_WORDS: usize = 6;
-const SYNONYMS: [(&str, &str); 6] = [
-    ("amt", "amount"),
-    ("nbr", "number"),
-    ("no", "number"),
-    ("num", "number"),
-    ("pct", "percent"),
-    ("qty", "quantity"),
-];
+const SYNONYMS: &str = "amt=amount nbr=number no=number num=number pct=percent qty=quantity";
 
 pub(super) struct Node {
     pub(super) name: String,
@@ -112,16 +105,10 @@ fn string<'a>(value: JsonValue<'a>, pointer: &str, reason: &str) -> Result<&'a s
     }
 }
 
-fn each_string<'a>(
-    list: JsonValue<'a>,
-    pointer: &str,
-    reason: &str,
-    each: &mut dyn FnMut(&'a str) -> Result<()>,
-) -> Result<()> {
-    for item in list.items() {
-        each(string(item, pointer, reason)?)?;
-    }
-    Ok(())
+fn strings<'a>(list: JsonValue<'a>, pointer: &str, reason: &str) -> Result<Vec<&'a str>> {
+    list.items()
+        .map(|item| string(item, pointer, reason))
+        .collect()
 }
 
 pub(super) fn parse(text: &str) -> Result<Node> {
@@ -160,7 +147,7 @@ fn node(
     let shape = match schema_type(value, pointer)? {
         "object" => Shape::Object(properties(value, pointer, depth, fields)?),
         "array" => {
-            let items_pointer = format!("{pointer}/items");
+            let items_pointer = weavon_data::concat2(pointer, "/items");
             let Some(items) = value.lookup("items") else {
                 return Err(invalid(pointer, "an array has no items schema"));
             };
@@ -191,11 +178,9 @@ fn node(
         add(description);
     }
     if let Some(extra) = value.lookup("x-labels") {
-        let reason = "a label of x-labels is not a string";
-        each_string(extra, pointer, reason, &mut |label| {
+        for label in strings(extra, pointer, "a label of x-labels is not a string")? {
             add(label);
-            Ok(())
-        })?;
+        }
     }
     Ok(Node {
         name: name.to_owned(),
@@ -214,12 +199,15 @@ fn schema_type<'a>(value: JsonValue<'a>, pointer: &str) -> Result<&'a str> {
             types += 1;
             kind = name;
         }
-        Ok(())
     };
     if let Some(found) = value.lookup("type") {
         match found.kind() {
-            JsonKind::String(only) => name(only)?,
-            JsonKind::Array => each_string(found, pointer, "a type is not a string", &mut name)?,
+            JsonKind::String(only) => name(only),
+            JsonKind::Array => {
+                for item in strings(found, pointer, "a type is not a string")? {
+                    name(item);
+                }
+            }
             _ => return Err(invalid(pointer, "type is not a string or an array")),
         }
     } else if value.lookup("properties").is_some() {
@@ -252,25 +240,29 @@ fn properties(
             return Err(invalid(pointer, "properties is not an object"));
         }
         for (name, child) in properties.entries() {
-            let child_pointer = format!("{pointer}/properties/{}", escape_pointer(name));
+            let child_pointer =
+                weavon_data::concat3(pointer, "/properties/", &escape_pointer(name));
             children.push(node(child, &child_pointer, name, depth + 1, fields)?);
         }
     }
     if let Some(required) = value.lookup("required") {
-        let reason = "a required name is not a string";
-        each_string(required, pointer, reason, &mut |name| {
+        for name in strings(required, pointer, "a required name is not a string")? {
             match children.iter_mut().find(|child| child.name == name) {
                 Some(child) => child.required = true,
                 None => {
-                    let reason = format!("required names {name:?}, which is not a property");
+                    let reason = weavon_data::wrap_debug_str(
+                        "required names ",
+                        name,
+                        ", which is not a property",
+                    );
                     return Err(invalid(pointer, &reason));
                 }
             }
-            Ok(())
-        })?;
+        }
     }
     for (index, child) in children.iter().enumerate() {
-        let child_pointer = format!("{pointer}/properties/{}", escape_pointer(&child.name));
+        let child_pointer =
+            weavon_data::concat3(pointer, "/properties/", &escape_pointer(&child.name));
         for check in &child.checks {
             check_operands(&children, index, check, &child_pointer)?;
         }
@@ -325,8 +317,8 @@ fn checks(value: JsonValue<'_>, pointer: &str) -> Result<Vec<Check>> {
             continue;
         };
         let mut operands = Vec::new();
-        let reason = format!("an operand of {key} is not a string");
-        each_string(found, pointer, &reason, &mut |text| {
+        let reason = weavon_data::concat3("an operand of ", key, " is not a string");
+        for text in strings(found, pointer, &reason)? {
             let (negative, text) = match text.strip_prefix('-') {
                 Some(rest) => (true, rest),
                 None => (false, text),
@@ -339,10 +331,12 @@ fn checks(value: JsonValue<'_>, pointer: &str) -> Result<Vec<Check>> {
                 None => Source::Field(text.to_owned()),
             };
             operands.push(Operand { negative, source });
-            Ok(())
-        })?;
+        }
         if operands.is_empty() {
-            return Err(invalid(pointer, &format!("{key} has no operands")));
+            return Err(invalid(
+                pointer,
+                &weavon_data::concat2(key, " has no operands"),
+            ));
         }
         checks.push(if key == "x-sum" {
             Check::Sum(operands)
@@ -365,9 +359,9 @@ fn check_operands(siblings: &[Node], index: usize, check: &Check, pointer: &str)
     match check {
         Check::Sum(operands) | Check::Product(operands) => {
             if !want_numeric(own) {
-                return fails(&format!(
-                    "{} is on a field that is not a number",
-                    check.rule()
+                return fails(&weavon_data::concat2(
+                    check.rule(),
+                    " is on a field that is not a number",
                 ));
             }
             for operand in operands {
@@ -383,9 +377,10 @@ fn check_operands(siblings: &[Node], index: usize, check: &Check, pointer: &str)
                     }
                 };
                 if !want_numeric(kind) {
-                    return fails(&format!(
-                        "an operand of {} is not a number field",
-                        check.rule()
+                    return fails(&weavon_data::concat3(
+                        "an operand of ",
+                        check.rule(),
+                        " is not a number field",
                     ));
                 }
             }
@@ -444,10 +439,12 @@ pub(super) fn label_words(text: &str) -> Vec<String> {
 }
 
 pub(super) fn canonical_word(word: &str) -> String {
-    match SYNONYMS.binary_search_by(|(short, _)| (*short).cmp(word)) {
-        Ok(found) => SYNONYMS[found].1.to_owned(),
-        Err(_) => word.to_owned(),
-    }
+    SYNONYMS
+        .split(' ')
+        .filter_map(|pair| pair.split_once('='))
+        .find_map(|(short, full)| (short == word).then_some(full))
+        .unwrap_or(word)
+        .to_owned()
 }
 
 #[cfg(test)]

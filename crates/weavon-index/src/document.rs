@@ -206,7 +206,7 @@ impl DocumentText {
             };
             blocks.push(TextBlock {
                 kind,
-                locator: BlockLocator(format!("b{}", blocks.len() + 1)),
+                locator: BlockLocator(weavon_data::prefix_u64("b", (blocks.len() + 1) as u64)),
                 text: body.to_owned(),
                 source_span: Some(start as u64..(start + trimmed.len()) as u64),
             });

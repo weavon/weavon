@@ -13,6 +13,7 @@ enum IdForm {
     Letter,
 }
 
+#[derive(Clone, Copy)]
 struct RefWord {
     singular: &'static str,
     plural: &'static str,
@@ -20,72 +21,52 @@ struct RefWord {
     verb: bool,
 }
 
-const WORDS: [RefWord; 7] = [
-    RefWord {
-        singular: "section",
-        plural: "sections",
-        form: IdForm::Number,
-        verb: false,
-    },
-    RefWord {
-        singular: "clause",
-        plural: "clauses",
-        form: IdForm::Number,
-        verb: false,
-    },
-    RefWord {
-        singular: "article",
-        plural: "articles",
-        form: IdForm::Roman,
-        verb: false,
-    },
-    RefWord {
-        singular: "exhibit",
-        plural: "exhibits",
-        form: IdForm::Letter,
-        verb: true,
-    },
-    RefWord {
-        singular: "schedule",
-        plural: "schedules",
-        form: IdForm::Letter,
-        verb: true,
-    },
-    RefWord {
-        singular: "appendix",
-        plural: "appendices",
-        form: IdForm::Letter,
-        verb: false,
-    },
-    RefWord {
-        singular: "annex",
-        plural: "annexes",
-        form: IdForm::Letter,
-        verb: true,
-    },
-];
-const LIST_JOINS: [&str; 5] = [", and ", ", or ", ", ", " and ", " or "];
+const WORDS: &str = "section/sections/N/0 clause/clauses/N/0 article/articles/R/0 \
+    exhibit/exhibits/L/1 schedule/schedules/L/1 appendix/appendices/L/0 annex/annexes/L/1";
+const LIST_JOINS: &str = ", and |, or |, | and | or ";
 const SECTION_SIGN: char = '\u{A7}';
 
+fn ref_words() -> impl Iterator<Item = RefWord> {
+    WORDS.split(' ').filter_map(|row| {
+        let mut p = row.split('/');
+        Some(RefWord {
+            singular: p.next()?,
+            plural: p.next()?,
+            form: match p.next()? {
+                "R" => IdForm::Roman,
+                "L" => IdForm::Letter,
+                _ => IdForm::Number,
+            },
+            verb: p.next()? == "1",
+        })
+    })
+}
+
 pub(super) fn cross_references(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
-    for entry in &WORDS {
+    let mut section = None;
+    for entry in ref_words() {
+        if section.is_none() {
+            section = Some(entry);
+        }
         for (word, list) in [(entry.singular, false), (entry.plural, true)] {
             for start in scan.words(word) {
                 let capital = scan.text.at(start..).starts_with(char::is_uppercase);
                 let at = spaces_end(scan.text, start + word.len());
                 if at > start + word.len() && (capital || !entry.verb) {
-                    references(scan, entry, start..at, list, found)?;
+                    references(scan, &entry, start..at, list, found)?;
                 }
             }
         }
     }
-    for (start, _) in scan.text.match_indices(SECTION_SIGN) {
-        if !scan.text.at(..start).ends_with(SECTION_SIGN) {
-            let after = start + SECTION_SIGN.len_utf8();
-            let list = scan.text.at(after..).starts_with(SECTION_SIGN);
-            let label_end = after + usize::from(list) * SECTION_SIGN.len_utf8();
-            let at = spaces_end(scan.text, label_end);
-            references(scan, &WORDS[0], start..at, list, found)?;
+    if let Some(section) = section {
+        for (start, _) in scan.text.match_indices(SECTION_SIGN) {
+            if !scan.text.at(..start).ends_with(SECTION_SIGN) {
+                let after = start + SECTION_SIGN.len_utf8();
+                let list = scan.text.at(after..).starts_with(SECTION_SIGN);
+                let label_end = after + usize::from(list) * SECTION_SIGN.len_utf8();
+                let at = spaces_end(scan.text, label_end);
+                references(scan, &section, start..at, list, found)?;
+            }
         }
     }
     Ok(())
@@ -103,11 +84,11 @@ fn references(
     };
     found.push(scan.entity(
         EntityKind::CrossReference,
-        format!("{} {key}", entry.singular),
+        weavon_data::concat3(entry.singular, " ", &key),
         label.start..end,
     ))?;
     while list
-        && let Some(next) = LIST_JOINS.iter().find_map(|join| {
+        && let Some(next) = LIST_JOINS.split('|').find_map(|join| {
             scan.lower
                 .at(end..)
                 .starts_with(join)
@@ -117,7 +98,7 @@ fn references(
     {
         found.push(scan.entity(
             EntityKind::CrossReference,
-            format!("{} {key}", entry.singular),
+            weavon_data::concat3(entry.singular, " ", &key),
             next..next_end,
         ))?;
         end = next_end;
@@ -137,7 +118,10 @@ fn identifier(scan: &Scan<'_>, at: usize, form: IdForm) -> Option<(String, usize
         number(text, at)
     } else if form == IdForm::Roman && letters > at && scan.boundary_after(letters) {
         let roman = text.at(at..letters);
-        (parse_roman_numeral(roman)?.to_string(), letters)
+        (
+            weavon_data::u64_str(parse_roman_numeral(roman)?),
+            letters,
+        )
     } else if form == IdForm::Letter && letters == at + 1 {
         let mut end = letters;
         if text.at(end..).starts_with('-') && digits_end(text, end + 1) > end + 1 {

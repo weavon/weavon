@@ -4,7 +4,7 @@ use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
 
 use super::model::{Kind, Scalar};
-use crate::entity::amount::{SCALES, is_code, signs};
+use crate::entity::amount::{is_code, scales, signs};
 use crate::entity::{EntityKind, extract_entities};
 use crate::fold::fold;
 
@@ -12,8 +12,8 @@ const MAX_DIGITS: usize = 30;
 const MAX_STRING_BYTES: usize = 4096;
 const CODE_BYTES: usize = 3;
 const GROUP_SPACES: [char; 4] = [' ', '\u{A0}', '\u{202F}', '\u{2009}'];
-const TRUE_WORDS: [&str; 7] = ["yes", "y", "true", "x", "[x]", "\u{2611}", "\u{2612}"];
-const FALSE_WORDS: [&str; 5] = ["no", "n", "false", "[ ]", "\u{2610}"];
+const TRUE_WORDS: &str = "yes|y|true|x|[x]|\u{2611}|\u{2612}";
+const FALSE_WORDS: &str = "no|n|false|[ ]|\u{2610}";
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Decimal {
@@ -129,14 +129,25 @@ impl std::fmt::Display for Decimal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let value = self.normalized();
         let digits = value.mantissa.unsigned_abs().to_string();
-        let sign = if value.mantissa < 0 { "-" } else { "" };
+        if value.mantissa < 0 {
+            f.write_str("-")?;
+        }
         let scale = value.scale as usize;
         if scale == 0 {
-            return write!(f, "{sign}{digits}");
+            return f.write_str(&digits);
         }
-        let padded = format!("{digits:0>width$}", width = scale + 1);
-        let (whole, fraction) = padded.split_at(padded.len() - scale);
-        write!(f, "{sign}{whole}.{fraction}")
+        if digits.len() > scale {
+            let (whole, fraction) = digits.split_at(digits.len() - scale);
+            f.write_str(whole)?;
+            f.write_str(".")?;
+            f.write_str(fraction)
+        } else {
+            f.write_str("0.")?;
+            for _ in digits.len()..scale {
+                f.write_str("0")?;
+            }
+            f.write_str(&digits)
+        }
     }
 }
 
@@ -245,9 +256,9 @@ pub(super) fn trimmed(text: &str, strip_period: bool) -> Range<usize> {
 
 fn parse_bool(text: &str) -> Option<bool> {
     let folded = fold(text);
-    if TRUE_WORDS.contains(&folded.as_str()) {
+    if TRUE_WORDS.split('|').any(|w| w == folded) {
         Some(true)
-    } else if FALSE_WORDS.contains(&folded.as_str()) {
+    } else if FALSE_WORDS.split('|').any(|w| w == folded) {
         Some(false)
     } else {
         None
@@ -282,7 +293,12 @@ pub(super) fn parse_date(text: &str) -> Option<String> {
             _ => return None,
         }
     };
-    let key = format!("{year:04}-{month:02}-{day:02}");
+    let mut key = String::with_capacity(10);
+    weavon_data::push_u64_padded(&mut key, u64::from(year), 4);
+    key.push('-');
+    weavon_data::push_u64_padded(&mut key, u64::from(month), 2);
+    key.push('-');
+    weavon_data::push_u64_padded(&mut key, u64::from(day), 2);
     match extract_entities(&key).as_slice() {
         [date] if date.key == key => Some(key),
         _ => None,
@@ -325,8 +341,8 @@ pub(super) fn parse_number(text: &str, decimal_comma: bool, money: bool) -> Opti
         && word.chars().all(char::is_alphabetic)
     {
         let lower = word.to_lowercase();
-        match SCALES.iter().find(|(name, _)| *name == lower) {
-            Some(&(_, scale)) => power = scale,
+        match scales().find(|&(name, _)| name == lower) {
+            Some((_, scale)) => power = scale,
             None if money || currency => return None,
             None => {}
         }

@@ -1,16 +1,10 @@
-use std::fmt::Write as _;
-
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::document::{BlockKind, DocumentText, address};
 use crate::error::{IndexError, Result};
 use crate::limits::Interrupt;
 
-const ABBREVIATIONS: [&str; 31] = [
-    "al", "apr", "art", "aug", "co", "corp", "dec", "dr", "e.g", "eq", "etc", "feb", "fig", "i.e",
-    "inc", "jan", "jul", "jun", "ltd", "mar", "mr", "mrs", "ms", "no", "nov", "oct", "prof", "sec",
-    "sep", "sept", "vs",
-];
+const ABBREVIATIONS: &str = "al apr art aug co corp dec dr e.g eq etc feb fig i.e inc jan jul jun ltd mar mr mrs ms no nov oct prof sec sep sept vs";
 
 /// Counts the tokens of a text for [`read_within`].
 ///
@@ -132,7 +126,7 @@ pub fn read_within(
         units.push(Unit {
             heading: true,
             locator: None,
-            full: format!("# {}", document.title),
+            full: weavon_data::concat2("# ", &document.title),
             short: None,
             level: Level::Full,
         });
@@ -141,7 +135,9 @@ pub fn read_within(
         interrupt.poll()?;
         let retry = address(path, block.locator.as_str());
         let (full, short) = match block.kind {
-            BlockKind::Title | BlockKind::Heading => (format!("## {}", block.text), None),
+            BlockKind::Title | BlockKind::Heading => {
+                (weavon_data::concat2("## ", &block.text), None)
+            }
             BlockKind::Body => (block.text.clone(), shorten(&block.text, &retry)),
         };
         units.push(Unit {
@@ -187,8 +183,8 @@ pub fn read_within(
         }
         omit(&mut units, low);
         if low == 0 {
-            let given = give_back(&mut units, max_tokens, counter, &tokens_of, interrupt)?;
-            take_back_until_fits(&mut units, given, max_tokens, &tokens_of, interrupt)?;
+            let given = give_back(&mut units, max_tokens, path, counter, interrupt)?;
+            take_back_until_fits(&mut units, given, max_tokens, path, counter, interrupt)?;
         }
     }
     let (mut text, omissions) = render(path, &units);
@@ -207,11 +203,11 @@ pub fn read_within(
 fn give_back(
     units: &mut [Unit],
     max_tokens: usize,
+    path: &str,
     counter: &dyn TokenCounter,
-    tokens_of: &dyn Fn(&[Unit]) -> usize,
     interrupt: &Interrupt,
 ) -> Result<Vec<usize>> {
-    let mut spare = max_tokens.saturating_sub(tokens_of(units));
+    let mut spare = max_tokens.saturating_sub(counter.count(&render(path, units).0));
     let mut given = Vec::new();
     for (at, unit) in units.iter_mut().enumerate() {
         let Some((short, _)) = &unit.short else {
@@ -234,10 +230,11 @@ fn take_back_until_fits(
     units: &mut [Unit],
     mut given: Vec<usize>,
     max_tokens: usize,
-    tokens_of: &dyn Fn(&[Unit]) -> usize,
+    path: &str,
+    counter: &dyn TokenCounter,
     interrupt: &Interrupt,
 ) -> Result<()> {
-    while tokens_of(units) > max_tokens {
+    while counter.count(&render(path, units).0) > max_tokens {
         interrupt.poll()?;
         let Some(at) = given.pop() else {
             break;
@@ -274,10 +271,9 @@ fn render(path: &str, units: &[Unit]) -> (String, Vec<Omission>) {
                     .take_while(|unit| unit.level == Level::Omitted)
                     .count();
                 let noun = if count == 1 { "block" } else { "blocks" };
-                piece(
-                    &mut text,
-                    &format!("[{count} {noun} omitted -> read {retry}]"),
-                );
+                let mut marker = String::from("[");
+                push_omitted(&mut marker, count, noun, retry);
+                piece(&mut text, &marker);
                 omissions.push(Omission {
                     kind: OmissionKind::Blocks,
                     count,
@@ -299,12 +295,17 @@ fn piece(text: &mut String, part: &str) {
     text.push_str(part);
 }
 
+fn push_omitted(out: &mut String, count: usize, noun: &str, retry: &str) {
+    weavon_data::push_usize(out, count);
+    weavon_data::push_slices(out, &[" ", noun, " omitted -> read ", retry, "]"]);
+}
+
 fn shorten(text: &str, retry: &str) -> Option<(String, Omission)> {
     if let Some(table) = table_frame(text, retry) {
         return Some(table);
     }
     let end = first_sentence_end(text)?;
-    let short = format!("{} [rest omitted -> read {retry}]", text.at(..end));
+    let short = weavon_data::concat4(text.at(..end), " [rest omitted -> read ", retry, "]");
     let omission = Omission {
         kind: OmissionKind::Rest,
         count: 1,
@@ -331,11 +332,10 @@ fn table_frame(text: &str, retry: &str) -> Option<(String, Omission)> {
     let rows = lines.len().checked_sub(header + 2).filter(|&n| n > 0)?;
     let mut short = lines[..=header].join("\n");
     let noun = if rows == 1 { "row" } else { "rows" };
-    let _ = write!(
-        short,
-        "\n[{rows} {noun} omitted -> read {retry}]\n{}",
-        lines[lines.len() - 1]
-    );
+    short.push_str("\n[");
+    push_omitted(&mut short, rows, noun, retry);
+    short.push('\n');
+    short.push_str(lines[lines.len() - 1]);
     let omission = Omission {
         kind: OmissionKind::Rows,
         count: rows,
@@ -356,8 +356,11 @@ fn first_sentence_end(text: &str) -> Option<usize> {
                 let gap = after.len() - after.trim_start().len();
                 let next = after.trim_start().chars().next();
                 gap > 0
-                    && next
-                        .is_some_and(|n| n.is_uppercase() || n.is_numeric() || "\"'([“".contains(n))
+                    && next.is_some_and(|n| {
+                        n.is_uppercase()
+                            || n.is_numeric()
+                            || matches!(n, '"' | '\'' | '(' | '[' | '\u{201C}')
+                    })
                     && !(c == '.' && is_abbreviation(text.at(..at)))
             }
             _ => false,
@@ -381,7 +384,7 @@ fn is_abbreviation(head: &str) -> bool {
     let mut letters = word.chars();
     letters.next().is_some_and(char::is_alphabetic) && letters.next().is_none()
         || ABBREVIATIONS
-            .iter()
+            .split(' ')
             .any(|abbreviation| word.eq_ignore_ascii_case(abbreviation))
 }
 
