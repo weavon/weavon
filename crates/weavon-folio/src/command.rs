@@ -64,23 +64,20 @@ impl Motion {
         let mut cells = [0; WIDTH * HEIGHT];
         let at = self as usize * 2;
         let mut i = usize::from(u16::from_le_bytes([CLIPS[at], CLIPS[at + 1]]));
-        for _ in 0..=tick.min(TICKS) {
+        for _ in 0..=tick {
             let mut next = 0;
             loop {
                 let byte = CLIPS[i];
                 i += 1;
-                if byte == 1 {
+                if byte == 0 {
                     break;
                 }
-                let value = if byte == 0 {
-                    next = usize::from(CLIPS[i]);
-                    i += 2;
-                    CLIPS[i - 1]
-                } else {
-                    next += usize::from(byte >> 5) - 1;
-                    byte & 31
-                };
-                cells[next] = value;
+                if byte < 32 {
+                    next += 7 * usize::from(byte);
+                    continue;
+                }
+                next += usize::from(byte >> 5) - 1;
+                cells[next] = byte & 31;
                 next += 1;
             }
         }
@@ -91,8 +88,12 @@ impl Motion {
     /// repeat. Short reactions settle on their last frame.
     pub fn rows(self, seconds: f32, width: usize, palette: Palette) -> Vec<String> {
         let tick = (seconds * SAMPLES_PER_SECOND) as usize;
-        let repeat = matches!(self, Self::Convert | Self::Build | Self::Wait);
-        let cells = self.cells(if repeat { tick % TICKS } else { tick });
+        let repeat = self.last_tick() < TICKS;
+        let cells = self.cells(if repeat {
+            tick % TICKS
+        } else {
+            tick.min(TICKS)
+        });
         let height = height(width);
         let mut rows = Vec::new();
         for y in 0..height {

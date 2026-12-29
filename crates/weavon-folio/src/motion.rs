@@ -21,3 +21,12 @@ pub enum Motion {
 const WIDTH: usize = 20;
 const HEIGHT: usize = 12;
 const TICKS: usize = 16;
+
+impl Motion {
+    const fn last_tick(self) -> usize {
+        match self {
+            Self::Convert | Self::Build | Self::Wait => TICKS - 1,
+            _ => TICKS,
+        }
+    }
+}

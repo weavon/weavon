@@ -27,7 +27,7 @@ fn clip(motion: Motion, event: Event, data: &mut Vec<u8>) -> io::Result<()> {
     let mut artist = Director::new(Folio::new(COMPACT_COLS), 7, Life::default());
     artist.react(event);
     let mut previous = [0; WIDTH * HEIGHT];
-    for frame in 0..=TICKS {
+    for frame in 0..=motion.last_tick() {
         let steps = if motion == Motion::Welcome { 10 } else { 6 };
         for _ in 0..steps {
             artist.step(false);
@@ -53,17 +53,20 @@ fn clip(motion: Motion, event: Event, data: &mut Vec<u8>) -> io::Result<()> {
                 )
             };
             if value != *old {
-                let gap = i - start;
-                if gap < 7 {
-                    data.push((((gap + 1) as u8) << 5) | value);
-                } else {
-                    data.extend([0, i as u8, value]);
+                // Each change holds five glyph bits and a gap of zero to six.
+                // Longer gaps start with a count of seven-cell skips.
+                let mut gap = i - start;
+                while gap >= 7 {
+                    let skips = (gap / 7).min(31);
+                    data.push(skips as u8);
+                    gap -= skips * 7;
                 }
+                data.push((((gap + 1) as u8) << 5) | value);
                 *old = value;
                 start = i + 1;
             }
         }
-        data.push(1);
+        data.push(0);
     }
     Ok(())
 }

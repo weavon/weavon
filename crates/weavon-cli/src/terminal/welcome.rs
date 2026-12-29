@@ -7,8 +7,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use weavon::ast::slicing::SliceExt as _;
 
-use weavon::ast::SortCold as _;
-
 use super::Surface;
 use super::canvas::screen;
 use super::line::{BOLD, FAINT, NORMAL};
@@ -127,7 +125,7 @@ fn remember(path: &Path) {
 }
 
 /// A line of text of the greeting, in the order of the screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Text {
     /// The name and the version.
     Title,
@@ -138,12 +136,12 @@ enum Text {
 }
 
 impl Text {
-    fn line(self) -> String {
+    const fn line(self) -> &'static str {
         match self {
-            Text::Title => weavon::ast::join_text!("weavon ", weavon::WEAVON_VERSION),
-            Text::Example => EXAMPLE.to_owned(),
-            Text::Help => HELP.to_owned(),
-            Text::ShortHelp => SHORT_HELP.to_owned(),
+            Text::Title => concat!("weavon ", env!("CARGO_PKG_VERSION")),
+            Text::Example => EXAMPLE,
+            Text::Help => HELP,
+            Text::ShortHelp => SHORT_HELP,
         }
     }
 
@@ -235,14 +233,12 @@ fn compose(at: f32, columns: usize, rows: usize, largest: usize) -> Vec<String> 
 fn text_only(at: f32, columns: usize, room: usize) -> Vec<String> {
     let fits = |text: &Text| text.line().len() + 3 <= columns;
     let help = [Text::Help, Text::ShortHelp].into_iter().find(fits);
-    let mut shown: Vec<Text> = help
+    [Text::Title, Text::Example]
         .into_iter()
-        .chain([Text::Title, Text::Example].into_iter().filter(fits))
+        .filter(fits)
+        .take(room.saturating_sub(usize::from(help.is_some())))
+        .chain(help)
         .take(room)
-        .collect_vec();
-    shown.sort_cold();
-    shown
-        .into_iter()
         .map(|text| weavon::ast::join_text!("  ", typed(text, at)))
         .collect_vec()
 }

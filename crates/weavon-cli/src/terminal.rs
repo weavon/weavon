@@ -63,8 +63,9 @@ impl Surface {
             .into_iter()
             .find_map(|name| var(name).filter(|value| !value.is_empty()))
             .is_some_and(|locale| {
-                let locale = locale.to_string_lossy().to_ascii_lowercase();
-                locale.contains("utf-8") || locale.contains("utf8")
+                let locale = locale.as_encoded_bytes();
+                locale.windows(5).any(|s| s.eq_ignore_ascii_case(b"utf-8"))
+                    || locale.windows(4).any(|s| s.eq_ignore_ascii_case(b"utf8"))
             });
         let windows_terminal = windows && set("WT_SESSION");
         if ci || still || !(utf8 || windows_terminal) {

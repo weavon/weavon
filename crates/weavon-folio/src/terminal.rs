@@ -142,7 +142,7 @@ impl TerminalEnv {
         if matches!(colorterm, "truecolor" | "24bit") {
             return ColorDepth::TrueColor;
         }
-        if term.contains("256") {
+        if term.as_bytes().windows(3).any(|part| part == b"256") {
             return ColorDepth::Color256;
         }
         ColorDepth::Color16
