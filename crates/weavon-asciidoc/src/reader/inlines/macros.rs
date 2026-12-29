@@ -4,11 +4,25 @@ use weavon_ast::{Attr, Block, Format, Inline, MathType, Target};
 
 use super::{Index, NOTE, REFERENCE, State, attrs, first_from, html_inlines, link, strong_span};
 
-pub(super) const MACROS: &str = "footnote: footnoteref: latexmath: asciimath: stem: image: link: \
-    mailto: xref: pass: kbd: btn: menu: icon: http:// https:// ftp://";
+const MACRO_BYTES: &str = "footnote:footnoteref:latexmath:asciimath:stem:image:link:mailto:xref:pass:kbd:btn:menu:icon:http://https://ftp://";
+const MACRO_OFF: [u8; 18] = [
+    0, 9, 21, 31, 41, 46, 52, 57, 64, 69, 74, 78, 82, 87, 92, 99, 107, 113,
+];
+
+pub(super) fn macro_at(text: &str, colon_offset: usize) -> Option<(usize, &'static str)> {
+    for idx in 0..MACRO_OFF.len() - 1 {
+        let name = &MACRO_BYTES[usize::from(MACRO_OFF[idx])..usize::from(MACRO_OFF[idx + 1])];
+        let prefix_len = name.len() - usize::from(name.ends_with("//")) * 2;
+        if let Some(start) = (colon_offset + 1).checked_sub(prefix_len)
+            && weavon_core::shared::str_from(text, start).starts_with(name)
+        {
+            return Some((start, name));
+        }
+    }
+    None
+}
 
 impl State<'_> {
-    #[inline(never)]
     pub(super) fn inline_macro(
         &mut self,
         text: &str,

@@ -1,26 +1,5 @@
 use super::*;
 
-/// The language names that the highlighter of the oracle knows
-/// (`pandoc --list-highlight-languages`).
-const LANGUAGES: &str = "\
-    abc abnf actionscript ada agda apache asciidoc asn1 asp ats awk bash bibtex boo c \
-    cabal changelog clojure cmake cobol coffee coldfusion comments commonlisp context \
-    cpp crystal cs css csv curry d dart debiancontrol default desktop diff \
-    djangotemplate dockerfile dosbat dot doxygen doxygenlua dtd eiffel elixir elixireex \
-    elixirheex elm email erlang fasm fortranfixed fortranfree fsharp gap gcc gdscript \
-    gleam glsl gnuassembler go gpr graphql groovy haml hamlet haskell haxe html idl \
-    idris ini isocpp j java javadoc javascript javascriptreact jinja jira json jsp julia \
-    k kotlin latex lex lilypond literatecurry literatehaskell llvm logfile lua m4 \
-    makefile mandoc markdown mathematica matlab maxima mediawiki mermaid meson metafont \
-    mips modelines modula2 modula3 monobasic mustache nasm nginx nim ninja nix noweb \
-    objectivec objectivecpp ocaml ocamllex ocamlyacc octave odin opencl orgmode pascal \
-    perl php pike postscript povray powershell prolog protobuf pure purebasic purescript \
-    python q qml quarto r racket raku rdoc relaxng relaxngcompact rest rhtml rmarkdown \
-    roff rtf ruby rust sas sass scala scheme sci scss sed sgml sml sparql spdxcomments \
-    sql sqlmysql sqlpostgresql stan stata swift systemverilog tcl tcsh terraform texinfo \
-    textile tlaplus todo toml typescript typst verilog vhdl vue xml xorg xslt xul yacc \
-    yaml zig zsh";
-
 /// The `listings` names of languages, from black-box tests of the oracle
 /// with `--listings`. A row is `CLASS=NAME`, or `NAME` alone when the class is
 /// the name in lower case. `tools/listings.py` makes this table.
@@ -70,9 +49,10 @@ pub(crate) fn has_number_lines(attr: &Attr) -> bool {
 
 /// Returns `true` when the highlighter knows the language name.
 pub(crate) fn is_known_language(name: &str) -> bool {
-    LANGUAGES
-        .split(' ')
-        .any(|known| known.eq_ignore_ascii_case(name))
+    !name.eq_ignore_ascii_case("alert")
+        && weavon_data::cold::get(weavon_data::cold::CLI_INFO_HIGHLIGHT_LANGUAGES)
+            .lines()
+            .any(|known| known.eq_ignore_ascii_case(name))
 }
 
 #[cfg(test)]
@@ -82,12 +62,16 @@ mod tests {
     #[test]
     fn the_language_tables_match_their_fingerprints() {
         let mut fp: u64 = 0xcbf2_9ce4_8422_2325;
-        for name in LANGUAGES.split(' ') {
+        for name in weavon_data::cold::get(weavon_data::cold::CLI_INFO_HIGHLIGHT_LANGUAGES)
+            .lines()
+            .filter(|name| *name != "alert")
+        {
             assert!(is_known_language(name), "{name}");
             for byte in name.bytes().chain([0xFF]) {
                 fp = (fp ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
             }
         }
+        assert!(!is_known_language("alert"));
         assert_eq!(fp, 0xc01e_7ec8_9366_7429);
         let mut lfp: u64 = 0xcbf2_9ce4_8422_2325;
         for (class, name) in listings_rows() {

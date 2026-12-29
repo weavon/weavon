@@ -157,7 +157,6 @@ impl<'a> Render<'a> {
         Ok(())
     }
 
-    #[inline(never)]
     fn blocks(&mut self, blocks: &'a [Block], depth: usize) -> Result<()> {
         self.depth(depth)?;
         let saved_tail = self.in_tight_tail;
@@ -187,7 +186,6 @@ impl<'a> Render<'a> {
         Ok(())
     }
 
-    #[inline(never)]
     fn block_body(&mut self, block: &'a Block, next: usize) -> Result<()> {
         match block {
             Block::Plain(nodes) | Block::Para(nodes) => self.inlines(nodes, next)?,
@@ -375,7 +373,6 @@ impl<'a> Render<'a> {
         self.out.text(&fence);
     }
 
-    #[inline(never)]
     fn heading(
         &mut self,
         level: i64,
@@ -423,7 +420,6 @@ impl<'a> Render<'a> {
         Ok(())
     }
 
-    #[inline(never)]
     fn list(
         &mut self,
         items: &'a [Vec<Block>],
@@ -494,7 +490,6 @@ impl<'a> Render<'a> {
     }
 
     /// Renders `nodes`, which `then` follows in the output.
-    #[inline(never)]
     fn inlines_then(
         &mut self,
         nodes: &'a [Inline],
@@ -586,7 +581,6 @@ impl<'a> Render<'a> {
         Ok(())
     }
 
-    #[inline(never)]
     fn inline(&mut self, node: &'a Inline, depth: usize) -> Result<()> {
         let next = depth + 1;
         match node {
@@ -671,7 +665,6 @@ impl<'a> Render<'a> {
     /// positions, adding braces (`{_ x_}`) where Pandoc does: when the content
     /// is empty or has whitespace at its edges, or when the same delimiter is
     /// already open.
-    #[inline(never)]
     fn delimited(&mut self, slot: usize, nodes: &'a [Inline], depth: usize) -> Result<()> {
         const MARKS: [u8; 6] = *b"_*^~\"'";
         let ch = MARKS[slot];
@@ -691,7 +684,6 @@ impl<'a> Render<'a> {
         Ok(())
     }
 
-    #[inline(never)]
     fn link(
         &mut self,
         image: bool,

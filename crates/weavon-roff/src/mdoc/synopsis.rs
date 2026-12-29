@@ -55,7 +55,7 @@ fn is_first(tokens: &VecDeque<Arg<'_>>, name: &str) -> bool {
 
 /// Removes the first token and the tokens after it, up to the next token that `ends` accepts. A
 /// token inside an enclosure does not end them.
-fn take<'a>(tokens: &mut VecDeque<Arg<'a>>, ends: impl Fn(&Arg<'a>) -> bool) -> Vec<Arg<'a>> {
+fn take<'a>(tokens: &mut VecDeque<Arg<'a>>, ends: fn(&Arg<'a>) -> bool) -> Vec<Arg<'a>> {
     let mut closes = Vec::new();
     let mut taken = Vec::new();
     while let Some(token) = tokens.pop_front() {
@@ -71,7 +71,7 @@ fn take<'a>(tokens: &mut VecDeque<Arg<'a>>, ends: impl Fn(&Arg<'a>) -> bool) -> 
                 taken.extend(tokens.drain(..));
             }
         }
-        if closes.is_empty() && tokens.front().is_some_and(&ends) {
+        if closes.is_empty() && tokens.front().is_some_and(ends) {
             break;
         }
     }

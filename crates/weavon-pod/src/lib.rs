@@ -627,7 +627,6 @@ impl<'a> Parser<'a> {
         Err(self.unexpected(self.pos, line.len() - tail.len() + common, None))
     }
 
-    #[inline(never)]
     fn inline(
         &mut self,
         text: &str,

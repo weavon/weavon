@@ -304,7 +304,7 @@ impl Write<'_> {
         let docbook = self.dialect.docbook();
         let jats = self.dialect.jats();
         let (list, attrs, entry, term_tag, item) = if docbook {
-            let tight = is_tight(items.iter().flat_map(|(_, defs)| defs));
+            let tight = items.iter().all(|(_, defs)| is_tight(defs));
             let attrs = if tight { " spacing=\"compact\"" } else { "" };
             ("variablelist", attrs, "varlistentry", "term", "listitem")
         } else if jats {

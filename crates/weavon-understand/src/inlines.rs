@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 use weavon_ast::{Attr, Inline};
 
@@ -42,12 +42,12 @@ enum Token {
 }
 
 pub(crate) struct Lexicon {
-    compounds: BTreeSet<String>,
+    compounds: HashSet<String>,
 }
 
 impl Lexicon {
     pub(crate) fn new(runs: &[TextRun<'_>]) -> Self {
-        let mut compounds = BTreeSet::new();
+        let mut compounds = HashSet::new();
         for run in runs {
             for word in run.text.split_whitespace() {
                 let word = word.trim_matches(|c: char| !c.is_alphanumeric());

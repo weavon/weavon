@@ -66,7 +66,6 @@ impl Out {
         self.sink.into_tape()
     }
 
-    #[inline(never)]
     pub(super) fn text(&mut self, text: &str) {
         if self.scopes == 0 {
             self.sink.text(text);
@@ -87,7 +86,6 @@ impl Out {
         self.sink.after_break(text);
     }
 
-    #[inline(never)]
     pub(super) fn put(&mut self, item: Held) {
         if self.scopes == 0 {
             self.send(item);
@@ -117,7 +115,6 @@ impl Out {
         self.held = held;
     }
 
-    #[inline(never)]
     pub(super) fn open(&mut self, leads: &[Held]) -> Scope {
         self.scopes += 1;
         self.held.extend(leads);
@@ -164,7 +161,6 @@ impl Out {
         matches!(self.chomped(scope).stop, ChompStop::ScopeStart)
     }
 
-    #[inline(never)]
     pub(super) fn chomp(&mut self, scope: &Scope) {
         let end = self.chomped(scope);
         self.held.truncate(end.kept);
@@ -174,7 +170,6 @@ impl Out {
         self.held.extend((0..end.closes).map(|_| Held::Close));
     }
 
-    #[inline(never)]
     pub(super) fn close(&mut self, scope: &Scope, keep: bool) {
         if !keep {
             self.held.truncate(scope.first - scope.lead_count);

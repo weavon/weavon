@@ -169,6 +169,8 @@ fn text_run<'p>(run: &'p GlyphRun, frame: &ReadingFrame, artifact: bool) -> Opti
     })
 }
 
+use weavon_ast::SortCold as _;
+
 pub(crate) fn modal_size(runs: &[TextRun<'_>]) -> Option<f32> {
     let mut weights: Vec<u64> = Vec::with_capacity(runs.len());
     for run in runs {
@@ -178,7 +180,7 @@ pub(crate) fn modal_size(runs: &[TextRun<'_>]) -> Option<f32> {
             weights.push(u64::from(quarters as u32) << 32 | u64::from(chars));
         }
     }
-    weights.sort_unstable();
+    weights.sort_cold();
     let (mut best, mut most) = (None, 0);
     for same_size in weights.chunk_by(|a, b| a >> 32 == b >> 32) {
         let weight: u64 = same_size.iter().map(|entry| entry & 0xFFFF_FFFF).sum();

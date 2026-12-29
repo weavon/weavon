@@ -390,7 +390,6 @@ pub(crate) fn too_deep() -> weavon_core::error::BoxError {
     .into()
 }
 
-/// A uniform view over `&[Block]` or `&[&Block]` without `dyn Iterator` or generic duplication.
 #[derive(Clone, Copy)]
 pub(crate) enum BlockSlice<'b> {
     Direct(&'b [Block]),

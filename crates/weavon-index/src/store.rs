@@ -137,6 +137,40 @@ impl IndexStore {
         })
     }
 
+    fn prepare_commit(
+        &self,
+        config: &IndexConfig,
+        interrupt: &Interrupt,
+        start: Start,
+    ) -> Result<(LockGuard, Option<Vec<u8>>, IndexBuilder), IndexError> {
+        fs::create_dir_all(&self.dir)?;
+        let guard = lock(&self.dir.join(LOCK_FILE), interrupt)?;
+        interrupt.check()?;
+        self.remove_temp_files()?;
+        let committed = match start {
+            Start::Committed => self.read(config, interrupt)?,
+            Start::Empty => None,
+        };
+        let builder = match &committed {
+            Some(bytes) => CorpusIndex::open(bytes, config, interrupt)?.to_builder(),
+            None => IndexBuilder::new(config.clone()),
+        };
+        Ok((guard, committed, builder))
+    }
+
+    fn finish_commit(
+        &self,
+        committed: Option<&[u8]>,
+        builder: IndexBuilder,
+        interrupt: &Interrupt,
+    ) -> Result<(), IndexError> {
+        let bytes = builder.encode(interrupt)?;
+        if committed != Some(&bytes[..]) {
+            self.write(&bytes, interrupt)?;
+        }
+        Ok(())
+    }
+
     fn commit<T>(
         &self,
         config: &IndexConfig,
@@ -144,23 +178,9 @@ impl IndexStore {
         start: Start,
         edit: impl FnOnce(&mut IndexBuilder) -> Result<T, IndexError>,
     ) -> Result<T, IndexError> {
-        fs::create_dir_all(&self.dir)?;
-        let _lock = lock(&self.dir.join(LOCK_FILE), interrupt)?;
-        interrupt.check()?;
-        self.remove_temp_files()?;
-        let committed = match start {
-            Start::Committed => self.read(config, interrupt)?,
-            Start::Empty => None,
-        };
-        let mut builder = match &committed {
-            Some(bytes) => CorpusIndex::open(bytes, config, interrupt)?.to_builder(),
-            None => IndexBuilder::new(config.clone()),
-        };
+        let (_lock, committed, mut builder) = self.prepare_commit(config, interrupt, start)?;
         let value = edit(&mut builder)?;
-        let bytes = builder.encode(interrupt)?;
-        if committed.as_deref() != Some(&bytes[..]) {
-            self.write(&bytes, interrupt)?;
-        }
+        self.finish_commit(committed.as_deref(), builder, interrupt)?;
         Ok(value)
     }
 
@@ -294,6 +314,9 @@ fn lock(_path: &Path, _interrupt: &Interrupt) -> Result<File, IndexError> {
 }
 
 #[cfg(unix)]
+type LockGuard = Lock;
+
+#[cfg(unix)]
 struct Lock(File);
 
 #[cfg(unix)]
@@ -332,6 +355,9 @@ fn lock(path: &Path, interrupt: &Interrupt) -> Result<Lock, IndexError> {
         }
     }
 }
+
+#[cfg(windows)]
+type LockGuard = File;
 
 #[cfg(windows)]
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;

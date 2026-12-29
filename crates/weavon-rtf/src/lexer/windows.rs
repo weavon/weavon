@@ -1,6 +1,3 @@
-// Zlib-compressed RTF code page tables (MAC, PC, PCA, CP1250, CP1251, CP1253..CP1258).
-// Generated from the exact 11 x [u16; 128] mappings (2,816 B -> 1114 B).
-
 use std::sync::LazyLock;
 
 pub(super) const PAGE_COUNT: usize = 11;

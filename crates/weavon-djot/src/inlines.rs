@@ -57,7 +57,6 @@ fn pos_get(map: &[(usize, usize)], key: usize) -> Option<usize> {
     Some(map[idx].1)
 }
 
-#[inline(never)]
 pub(crate) fn parse(
     source: &str,
     limit: usize,
@@ -248,7 +247,6 @@ impl Scan<'_> {
         None
     }
 
-    #[inline(never)]
     fn verbatim_at(&mut self, at: At<'_>) -> Option<usize> {
         let At {
             mut pos, text, c, ..
@@ -327,7 +325,6 @@ impl Scan<'_> {
         Ok(Some(pos + width))
     }
 
-    #[inline(never)]
     fn close_bracket_at(&mut self, at: At<'_>) -> Option<usize> {
         let At { pos, after, .. } = at;
         let index = self.tops[16].max(self.tops[17])?;
@@ -387,7 +384,6 @@ impl Scan<'_> {
         Some(pos + 1)
     }
 
-    #[inline(never)]
     fn brace_at(&mut self, at: At<'_>) -> Result<Option<usize>> {
         let At {
             pos, text, next, ..
@@ -408,7 +404,6 @@ impl Scan<'_> {
         Ok(None)
     }
 
-    #[inline(never)]
     fn delimiter_at(&mut self, at: At<'_>) -> Result<Option<usize>> {
         let At {
             pos, text, c, next, ..
@@ -469,7 +464,6 @@ impl Scan<'_> {
         Ok(None)
     }
 
-    #[inline(never)]
     fn autolink_at(&mut self, at: At<'_>) -> Option<usize> {
         let after = at.after;
         let (link, rest) = bounded_suffix(after, '>', |c| c.is_whitespace() || c == '<')?;
@@ -504,7 +498,6 @@ impl Scan<'_> {
         Some(self.source.len() - rest.len())
     }
 
-    #[inline(never)]
     fn symbol_at(&mut self, at: At<'_>) -> Option<usize> {
         let after = at.after;
         let (name, rest) = bounded_suffix(after, ':', |c| {
@@ -548,7 +541,6 @@ impl Scan<'_> {
         Some(self.source.len() - rest.len())
     }
 
-    #[inline(never)]
     fn plain_char_at(&mut self, at: At<'_>) -> usize {
         let At {
             pos,
@@ -607,7 +599,6 @@ impl Scan<'_> {
         }
     }
 
-    #[inline(never)]
     fn apply_attribute(&mut self, attr: Attr) {
         if let Some(opening) = self.open.last().copied()
             && opening.index + 1 == self.nodes.len()
@@ -730,7 +721,6 @@ fn delimited(marker: char, children: Vec<Inline>) -> Inline {
     }
 }
 
-#[inline(never)]
 fn bounded_suffix(text: &str, close: char, invalid: fn(char) -> bool) -> Option<(&str, &str)> {
     let end = text.find(|c| c == close || invalid(c))?;
     (weavon_core::shared::str_from(text, end).starts_with(close)).then(|| {
@@ -801,7 +791,6 @@ fn destination(text: &str) -> String {
     url
 }
 
-#[inline(never)]
 fn collect(tokens: Drain<'_, Token>, positions: Option<&Positions<'_>>) -> Vec<Inline> {
     let mut out = Vec::<Inline>::with_capacity(tokens.len());
     let (mut plain_start, mut start, mut end) = (0, 0, 0);

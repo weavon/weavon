@@ -1,5 +1,3 @@
-use std::fmt::Write as _;
-
 use crate::CrateResult as Result;
 use weavon_ast::{Block, ListAttributes, ListNumberDelim, ListNumberStyle};
 
@@ -88,10 +86,20 @@ impl Renderer<'_> {
             weavon_data::push_prefix_u64(&mut table, "{\\list\\listtemplateid", (id) as u64);
             for level in 0..=level {
                 let indent = (level + 1) * 360;
-                let _ = write!(
-                    table,
-                    "{{\\listlevel\\levelnfc{kind}\\levelnfcn{kind}\\leveljc0\\leveljcn0\\levelfollow0\\levelstartat{start}\\levelindent0{{\\leveltext\\'01\\u8226 ?;}}{{\\levelnumbers;}}\\fi-360\\li{indent}\\lin{indent} }}"
+                weavon_data::push_wrap_u64(
+                    &mut table,
+                    "{\\listlevel\\levelnfc",
+                    kind,
+                    "\\levelnfcn",
                 );
+                weavon_data::push_u64(&mut table, kind);
+                table.push_str("\\leveljc0\\leveljcn0\\levelfollow0\\levelstartat");
+                weavon_data::push_i64(&mut table, start);
+                table.push_str(
+                    "\\levelindent0{\\leveltext\\'01\\u8226 ?;}{\\levelnumbers;}\\fi-360\\li",
+                );
+                weavon_data::push_usize(&mut table, indent);
+                weavon_data::push_wrap_u64(&mut table, "\\lin", indent as u64, " }");
             }
             weavon_data::push_wrap_u64(&mut table, "{\\listname ;}\\listid", (id) as u64, "}\n");
         }
@@ -164,27 +172,17 @@ fn delimited_marker(delim: ListNumberDelim, value: &str) -> String {
     weavon_data::concat3(open, value, close)
 }
 
-#[inline(never)]
 fn roman(mut number: i64) -> String {
     if !(1..=3999).contains(&number) {
-        return number.to_string();
+        return weavon_data::i64_str(number);
     }
+    const VALUES: [u16; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
     let mut result = String::new();
-    for &(value, digit) in &[
-        (1000, "M"),
-        (900, "CM"),
-        (500, "D"),
-        (400, "CD"),
-        (100, "C"),
-        (90, "XC"),
-        (50, "L"),
-        (40, "XL"),
-        (10, "X"),
-        (9, "IX"),
-        (5, "V"),
-        (4, "IV"),
-        (1, "I"),
-    ] {
+    for (value, digit) in VALUES
+        .into_iter()
+        .zip("M CM D CD C XC L XL X IX V IV I".split(' '))
+    {
+        let value = i64::from(value);
         while number >= value {
             result.push_str(digit);
             number -= value;

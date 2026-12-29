@@ -426,7 +426,6 @@ fn analyse_page(
     })
 }
 
-#[inline(never)]
 fn analysis_id(
     summary: Option<&DocumentSummary>,
     options: &UnderstandOptions,
@@ -453,7 +452,6 @@ fn analysis_id(
     AnalysisId::new(SEGMENTATION_VERSION).with_fingerprint(Sha256Digest::of(&settings))
 }
 
-#[inline(never)]
 fn flow_drafts(
     elements: Vec<Element<'_>>,
     facts: &PageFacts<'_>,
@@ -475,7 +473,6 @@ fn text_elements(runs: Vec<TextRun<'_>>) -> Result<Vec<Element<'_>>> {
     Ok(elements)
 }
 
-#[inline(never)]
 fn vertical_drafts(
     vertical: &[TextRun<'_>],
     direction: WritingDirection,
@@ -496,7 +493,6 @@ fn vertical_drafts(
     Ok(drafts)
 }
 
-#[inline(never)]
 fn running_draft(margin: MarginLine<'_>, lexicon: &Lexicon) -> Draft {
     let (kind, class) = match margin.band {
         Band::Header => (BlockKind::RunningHeader, "running-header"),

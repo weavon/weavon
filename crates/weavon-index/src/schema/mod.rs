@@ -193,7 +193,7 @@ impl Extraction {
             let part = part.replace("~1", "/").replace("~0", "~");
             at = match at {
                 FieldValue::Object(entries) => &entries.iter().find(|(name, _)| *name == part)?.1,
-                FieldValue::Array(items) => items.get(part.parse::<usize>().ok()?)?,
+                FieldValue::Array(items) => items.get(weavon_data::parse_usize(&part)?)?,
                 _ => return None,
             };
         }

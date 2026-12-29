@@ -1,6 +1,3 @@
-//! Streaming decoder from Haskell `Read` tokens straight into Pandoc AST nodes
-//! without building an intermediate `Value` tree.
-
 use weavon_ast::{
     Attr, Block, Caption, Cell, Citation, ColSpec, ColWidth, Format, Inline, ListAttributes, Meta,
     MetaValue, OrderedMap, Pandoc, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
@@ -63,6 +60,7 @@ pub(crate) fn read_document(text: &str, levels: usize, max_depth: usize) -> Opti
             decoder.enter_depth().ok()?;
             decoder.next().ok()?;
             let blocks = if decoder.accept(&Token::CloseBracket).ok()? {
+                decoder.depth -= 1;
                 Vec::new()
             } else if decoder.peek_list_is_blocks() {
                 decoder.list_tail(Decoder::block).ok()?
@@ -70,7 +68,6 @@ pub(crate) fn read_document(text: &str, levels: usize, max_depth: usize) -> Opti
                 decoder.levels_left = levels.saturating_sub(1);
                 vec![Block::Plain(decoder.list_tail(Decoder::inline).ok()?)]
             };
-            decoder.depth -= 1;
             Pandoc {
                 meta: Meta::default(),
                 blocks,
@@ -247,32 +244,59 @@ impl<'a> Decoder<'a> {
         self.expect(&Token::Equals)
     }
 
-    fn list<T>(&mut self, elem: fn(&mut Self) -> Parsed<T>) -> Parsed<Vec<T>> {
-        let parens = self.peel_parens()?;
-        let items = self.list_raw(elem)?;
+    #[inline(never)]
+    fn list_begin(&mut self, raw: bool) -> Parsed<Option<usize>> {
+        let parens = if raw { 0 } else { self.peel_parens()? };
+        self.enter_depth()?;
+        self.expect(&Token::OpenBracket)?;
+        if self.accept(&Token::CloseBracket)? {
+            self.depth -= 1;
+            self.close_parens(parens)?;
+            return Ok(None);
+        }
+        Ok(Some(parens))
+    }
+
+    #[inline(never)]
+    fn list_more(&mut self, parens: usize) -> Parsed<bool> {
+        if self.accept(&Token::Comma)? {
+            return Ok(true);
+        }
+        self.expect(&Token::CloseBracket)?;
+        self.depth -= 1;
         self.close_parens(parens)?;
-        Ok(items)
+        Ok(false)
+    }
+
+    fn list<T>(&mut self, elem: fn(&mut Self) -> Parsed<T>) -> Parsed<Vec<T>> {
+        self.list_mode(elem, false)
     }
 
     fn list_raw<T>(&mut self, elem: fn(&mut Self) -> Parsed<T>) -> Parsed<Vec<T>> {
-        self.enter_depth()?;
-        self.expect(&Token::OpenBracket)?;
-        let items = if self.accept(&Token::CloseBracket)? {
-            Vec::new()
-        } else {
-            self.list_tail(elem)?
+        self.list_mode(elem, true)
+    }
+
+    fn list_mode<T>(&mut self, elem: fn(&mut Self) -> Parsed<T>, raw: bool) -> Parsed<Vec<T>> {
+        let Some(parens) = self.list_begin(raw)? else {
+            return Ok(Vec::new());
         };
-        self.depth -= 1;
-        Ok(items)
+        let mut items = Vec::new();
+        loop {
+            items.push(elem(self)?);
+            if !self.list_more(parens)? {
+                return Ok(items);
+            }
+        }
     }
 
     fn list_tail<T>(&mut self, elem: fn(&mut Self) -> Parsed<T>) -> Parsed<Vec<T>> {
-        let mut items = vec![elem(self)?];
-        while self.accept(&Token::Comma)? {
+        let mut items = Vec::new();
+        loop {
             items.push(elem(self)?);
+            if !self.list_more(0)? {
+                return Ok(items);
+            }
         }
-        self.expect(&Token::CloseBracket)?;
-        Ok(items)
     }
 
     fn text(&mut self) -> Parsed<Text> {
@@ -346,16 +370,34 @@ impl<'a> Decoder<'a> {
         Ok(value)
     }
 
-    fn variant<T>(&mut self, from: fn(&str) -> Option<T>) -> Parsed<T> {
+    fn ident_in_parens(&mut self) -> Parsed<Text> {
         let parens = self.peel_parens()?;
-        let value = self.variant_raw(from)?;
+        let name = self.ident()?;
         self.close_parens(parens)?;
-        Ok(value)
+        Ok(name)
+    }
+
+    fn variant<T>(&mut self, from: fn(&str) -> Option<T>) -> Parsed<T> {
+        from(&self.ident_in_parens()?).ok_or(ParseError)
     }
 
     fn variant_raw<T>(&mut self, from: fn(&str) -> Option<T>) -> Parsed<T> {
-        let name = self.ident()?;
-        from(&name).ok_or(ParseError)
+        from(&self.ident()?).ok_or(ParseError)
+    }
+
+    fn con_int(&mut self, expected: &str) -> Parsed<i64> {
+        let p = self.open_con(expected, Ctx::Arg)?;
+        let n = self.int()?;
+        self.close_parens(p)?;
+        Ok(n)
+    }
+
+    fn table_section(&mut self, expected: &str) -> Parsed<(Attr, Vec<Row>)> {
+        let p = self.open_con(expected, Ctx::Arg)?;
+        let attr = self.attr()?;
+        let rows = self.rows()?;
+        self.close_parens(p)?;
+        Ok((attr, rows))
     }
 
     fn attr(&mut self) -> Parsed<Attr> {
@@ -447,7 +489,6 @@ impl<'a> Decoder<'a> {
         self.block_after_parens(parens, Ctx::Expr)
     }
 
-    #[inline(never)]
     fn block_after_parens(&mut self, parens: usize, ctx: Ctx) -> Parsed<Block> {
         if self.levels_left == 0 {
             return Err(ParseError);
@@ -458,8 +499,10 @@ impl<'a> Decoder<'a> {
             return Err(ParseError);
         }
         let block = weavon_ast::match_name! { name.as_str(),
-            "Plain" => Block::Plain(self.inlines()?),
-            "Para" => Block::Para(self.inlines()?),
+            "Plain" | "Para" => {
+                let items = self.inlines()?;
+                if name == "Plain" { Block::Plain(items) } else { Block::Para(items) }
+            },
             "LineBlock" => Block::LineBlock(self.list(Self::inlines)?),
             "CodeBlock" => Block::code_block(self.attr()?, self.text()?),
             "RawBlock" => Block::raw_block(self.format()?, self.text()?),
@@ -503,33 +546,26 @@ impl<'a> Decoder<'a> {
         Ok((term, defs))
     }
 
-    #[inline(never)]
     fn table(&mut self) -> Parsed<Table> {
         let attr = self.attr()?;
         let caption = self.caption()?;
         let col_specs = self.list(Self::col_spec)?;
-        let head = {
-            let p = self.open_con("TableHead", Ctx::Arg)?;
-            let attr = self.attr()?;
-            let rows = self.rows()?;
-            self.close_parens(p)?;
-            TableHead { attr, rows }
-        };
+        let (h_attr, h_rows) = self.table_section("TableHead")?;
         let bodies = self.list(Self::table_body)?;
-        let foot = {
-            let p = self.open_con("TableFoot", Ctx::Arg)?;
-            let attr = self.attr()?;
-            let rows = self.rows()?;
-            self.close_parens(p)?;
-            TableFoot { attr, rows }
-        };
+        let (f_attr, f_rows) = self.table_section("TableFoot")?;
         Ok(Table {
             attr,
             caption,
             col_specs,
-            head,
+            head: TableHead {
+                attr: h_attr,
+                rows: h_rows,
+            },
             bodies,
-            foot,
+            foot: TableFoot {
+                attr: f_attr,
+                rows: f_rows,
+            },
         })
     }
 
@@ -565,9 +601,7 @@ impl<'a> Decoder<'a> {
     fn table_body(&mut self) -> Parsed<TableBody> {
         let parens = self.open_con("TableBody", Ctx::Expr)?;
         let attr = self.attr()?;
-        let rp = self.open_con("RowHeadColumns", Ctx::Arg)?;
-        let row_head_columns = self.int()?;
-        self.close_parens(rp)?;
+        let row_head_columns = self.con_int("RowHeadColumns")?;
         let head = self.rows()?;
         let body = self.rows()?;
         self.close_parens(parens)?;
@@ -595,12 +629,8 @@ impl<'a> Decoder<'a> {
         let parens = self.open_con("Cell", Ctx::Expr)?;
         let attr = self.attr()?;
         let align = self.variant(align_from)?;
-        let rp = self.open_con("RowSpan", Ctx::Arg)?;
-        let row_span = self.int()?;
-        self.close_parens(rp)?;
-        let cp = self.open_con("ColSpan", Ctx::Arg)?;
-        let col_span = self.int()?;
-        self.close_parens(cp)?;
+        let row_span = self.con_int("RowSpan")?;
+        let col_span = self.con_int("ColSpan")?;
         let content = self.blocks()?;
         self.close_parens(parens)?;
         Ok(Cell {
@@ -621,7 +651,6 @@ impl<'a> Decoder<'a> {
         self.inline_after_parens(parens, Ctx::Expr)
     }
 
-    #[inline(never)]
     fn inline_after_parens(&mut self, parens: usize, ctx: Ctx) -> Parsed<Inline> {
         if self.levels_left == 0 {
             return Err(ParseError);
@@ -636,13 +665,18 @@ impl<'a> Decoder<'a> {
         }
         let inline = weavon_ast::match_name! { name.as_str(),
             "Str" => Inline::Str(self.text()?),
-            "Emph" => Inline::Emph(self.inlines()?),
-            "Underline" => Inline::Underline(self.inlines()?),
-            "Strong" => Inline::Strong(self.inlines()?),
-            "Strikeout" => Inline::Strikeout(self.inlines()?),
-            "Superscript" => Inline::Superscript(self.inlines()?),
-            "Subscript" => Inline::Subscript(self.inlines()?),
-            "SmallCaps" => Inline::SmallCaps(self.inlines()?),
+            "Emph" | "Underline" | "Strong" | "Strikeout" | "Superscript" | "Subscript" | "SmallCaps" => {
+                let items = self.inlines()?;
+                match name.as_bytes()[0] {
+                    b'E' => Inline::Emph(items),
+                    b'U' => Inline::Underline(items),
+                    b'S' if name == "Strong" => Inline::Strong(items),
+                    b'S' if name == "Strikeout" => Inline::Strikeout(items),
+                    b'S' if name == "Superscript" => Inline::Superscript(items),
+                    b'S' if name == "Subscript" => Inline::Subscript(items),
+                    _ => Inline::SmallCaps(items),
+                }
+            },
             "Quoted" => Inline::Quoted(self.variant(quote_from)?, self.inlines()?),
             "Cite" => Inline::cite(self.list(Self::citation)?, self.inlines()?),
             "Code" => Inline::code(self.attr()?, self.text()?),
@@ -651,8 +685,10 @@ impl<'a> Decoder<'a> {
             "LineBreak" => Inline::LineBreak,
             "Math" => Inline::Math(self.variant(math_from)?, self.text()?),
             "RawInline" => Inline::raw_inline(self.format()?, self.text()?),
-            "Link" => Inline::link(self.attr()?, self.inlines()?, self.target()?),
-            "Image" => Inline::image(self.attr()?, self.inlines()?, self.target()?),
+            "Link" | "Image" => {
+                let (attr, label, target) = (self.attr()?, self.inlines()?, self.target()?);
+                if name == "Link" { Inline::link(attr, label, target) } else { Inline::image(attr, label, target) }
+            },
             "Note" => Inline::Note(self.blocks()?),
             "Span" => Inline::span(self.attr()?, self.inlines()?),
             _ => return Err(ParseError),

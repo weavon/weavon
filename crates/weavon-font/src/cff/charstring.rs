@@ -458,7 +458,6 @@ impl<'f, 'a> Run<'f, 'a> {
 
     /// Applies `blend` at the default instance: of `n * (k + 1)` values
     /// and the count `n`, the first `n` values stay.
-    #[inline(never)]
     fn blend(&mut self) -> Result<()> {
         let k = usize::from(
             *self
@@ -479,7 +478,6 @@ impl<'f, 'a> Run<'f, 'a> {
     }
 
     /// Runs a two-byte operator `12 b1`.
-    #[inline(never)]
     fn escape(&mut self, b1: u8) -> Result<()> {
         match b1 {
             // dotsection: obsolete, no effect.
@@ -623,7 +621,6 @@ impl<'f, 'a> Run<'f, 'a> {
     /// Writes a path operator, and moves the current point. An operator
     /// with more operands than Type 2 allows becomes `rlineto` and
     /// `rrcurveto` operators.
-    #[inline(never)]
     fn path(&mut self, op: &[u8], args: &[i32]) -> Result<()> {
         if !self.moved && matches!(self.mode, Mode::Component { .. }) {
             return Err(Fault::Bad("a seac component draws before its first moveto"));

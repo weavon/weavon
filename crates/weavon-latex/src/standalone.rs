@@ -230,7 +230,6 @@ impl LatexWriter<'_> {
     }
 
     /// Adds the fields of the writer to a context from `meta_context`.
-    #[inline(never)]
     pub(crate) fn add_writer_fields(
         &mut self,
         fields: &mut TemplateContext,

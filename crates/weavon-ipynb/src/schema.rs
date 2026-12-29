@@ -312,9 +312,7 @@ fn number(source: &str, mode: NumberFormat, budget: &mut usize) -> Result<String
     let (sign, unsigned) = source.strip_prefix('-').map_or(("", source), |s| ("-", s));
     let (mantissa, exponent) = unsigned.split_once(['e', 'E']).unwrap_or((unsigned, "0"));
     let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let exponent = exponent
-        .parse::<i64>()
-        .ok()
+    let exponent = weavon_data::parse_i64(exponent)
         .and_then(|n| n.checked_sub(fraction.len() as i64))
         .ok_or_else(budget_error)?;
     let digits = weavon_ast::join_text!(whole, fraction);

@@ -9,7 +9,6 @@ use super::out::{Held, widest_line};
 use super::{Render, other_bullet};
 
 impl<'a> Render<'a> {
-    #[inline(never)]
     pub(super) fn table(&mut self, table: &'a Table, depth: usize) -> Result<()> {
         self.depth(depth)?;
         let head = table.head.rows.len();
@@ -50,7 +49,6 @@ impl<'a> Render<'a> {
         result
     }
 
-    #[inline(never)]
     fn pipe_table(
         &mut self,
         table: &'a Table,
@@ -162,7 +160,6 @@ impl<'a> Render<'a> {
         Ok(())
     }
 
-    #[inline(never)]
     fn list_table(
         &mut self,
         rows: &[Vec<Option<&'a Cell>>],

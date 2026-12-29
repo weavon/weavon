@@ -22,14 +22,16 @@ fn measure(value: &Value, table: &mut Vec<usize>) -> usize {
             name.len() + 1 + widths + args.len() - 1
         }
         Value::Rec(name, fields) => {
-            let fields = fields
-                .iter()
-                .filter_map(Value::field)
-                .map(|(field, value)| field.len() + 3 + measure(value, table));
-            name.len() + 1 + block_width(fields)
+            let (mut count, mut sum) = (0, 0);
+            for (field, value) in fields.iter().filter_map(Value::field) {
+                count += 1;
+                sum += field.len() + 3 + measure(value, table);
+            }
+            name.len() + 1 + block_width(count, sum)
         }
         Value::List(items) | Value::Tuple(items) => {
-            block_width(items.iter().map(|item| measure(item, table)))
+            let sum = items.iter().map(|item| measure(item, table)).sum();
+            block_width(items.len(), sum)
         }
         Value::Num { negative, digits } => usize::from(*negative) + digits.len(),
     };
@@ -41,8 +43,7 @@ fn atom_width(value: &Value, table: &mut Vec<usize>) -> usize {
     measure(value, table) + if value.is_atom() { 0 } else { 2 }
 }
 
-fn block_width(items: impl Iterator<Item = usize>) -> usize {
-    let (count, sum) = items.fold((0, 0), |(count, sum), width| (count + 1, sum + width));
+fn block_width(count: usize, sum: usize) -> usize {
     if count == 0 { 2 } else { sum + 3 * count + 1 }
 }
 

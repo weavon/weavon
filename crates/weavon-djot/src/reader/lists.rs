@@ -150,7 +150,6 @@ fn takes_blank_line(block: &Block) -> bool {
 }
 
 impl<'s> State<'_, 's> {
-    #[inline(never)]
     pub(super) fn list(
         &mut self,
         lines: &[Line<'s>],
@@ -270,7 +269,6 @@ impl<'s> State<'_, 's> {
         Ok((list_block(marker, items), cursor))
     }
 
-    #[inline(never)]
     fn list_item(&mut self, lines: &[Line<'s>], depth: usize) -> Result<Vec<Block>> {
         let mut chain = Vec::new();
         let mut lines = lines.to_vec();

@@ -190,7 +190,6 @@ impl Renderer<'_> {
     /// Asciidoctor reads as a list, such as `A. x` or `- x`. Both modes
     /// escape a `Para` that starts with `[` and ends with `]`, which
     /// Asciidoctor reads as a block attribute line.
-    #[inline(never)]
     fn emit_guarded(
         &self,
         place: Place,
@@ -219,7 +218,6 @@ impl Renderer<'_> {
         out.recycle(tape);
     }
 
-    #[inline(never)]
     pub(super) fn block_into(
         &mut self,
         block: &Block,
@@ -386,7 +384,6 @@ impl Renderer<'_> {
         }
     }
 
-    #[inline(never)]
     fn heading_into(
         &mut self,
         level: i64,
@@ -424,7 +421,6 @@ impl Renderer<'_> {
 
     /// Writes a caption as a block title. Native mode writes one line without
     /// hard breaks, because Asciidoctor reads only the first line as the title.
-    #[inline(never)]
     pub(super) fn caption_into(
         &self,
         caption: &Caption,
@@ -507,7 +503,6 @@ impl Renderer<'_> {
         self.inlines_into(inlines.at(start..), false, in_table, out);
     }
 
-    #[inline(never)]
     fn division_into(
         &mut self,
         attr: &Attr,
@@ -608,7 +603,6 @@ impl Renderer<'_> {
         v.text(out, marker);
     }
 
-    #[inline(never)]
     fn list_into(
         &mut self,
         items: &[Vec<Block>],
@@ -642,7 +636,6 @@ impl Renderer<'_> {
         outer.end(out, s);
     }
 
-    #[inline(never)]
     fn definition_into(
         &mut self,
         blocks: &[Block],
@@ -666,7 +659,6 @@ impl Renderer<'_> {
         out.close();
     }
 
-    #[inline(never)]
     fn item_into(&mut self, blocks: &[Block], level: ListDepth, table: usize, out: &mut Sink) {
         let opens_item = |block: &Block| {
             matches!(

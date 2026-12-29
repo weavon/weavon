@@ -99,7 +99,6 @@ pub(super) fn horizontal(line: &str, mode: CompatMode) -> bool {
 
 /// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> continues the text
 /// over the start of each block that has no blank line before it.
-#[inline(never)]
 pub(in crate::reader) fn interrupt(line: &str, sections: Option<bool>, mode: CompatMode) -> bool {
     let text = line.trim_end();
     let native = mode.is_native();

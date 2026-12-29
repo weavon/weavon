@@ -81,8 +81,6 @@ pub(crate) fn blocks_any(
     )
 }
 
-/// Collects `lang` attributes and whether any `dir` attribute is present across
-/// all divs and spans in document order. Returns `false` when `blocks` exceeds `depth`.
 pub(crate) fn collect_attr_languages(
     blocks: &[Block],
     depth: usize,

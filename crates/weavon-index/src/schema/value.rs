@@ -279,7 +279,7 @@ pub(super) fn parse_date(text: &str) -> Option<String> {
     };
     let field = |part: &str, width: Range<usize>| {
         (width.contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| part.parse::<u32>().ok())
+            .then(|| weavon_data::parse_u32(part))
             .flatten()
     };
     let (year, month, day) = if let Some(year) = field(a, 4..5) {

@@ -88,7 +88,6 @@ impl Renderer<'_> {
         out.recycle(tape);
     }
 
-    #[inline(never)]
     fn marked_into(
         &self,
         spec: SpanMark<'_>,
@@ -143,7 +142,6 @@ impl Renderer<'_> {
         );
     }
 
-    #[inline(never)]
     fn inline_into(
         &self,
         inline: &Inline,
@@ -307,7 +305,6 @@ impl Renderer<'_> {
         }
     }
 
-    #[inline(never)]
     fn script_into(&self, mark: &str, body: &[Inline], marks: Marks, edges: Edges, out: &mut Sink) {
         let inside = inside(marks, marks::SCRIPT, '^', Form::Constrained);
         out.begin();
@@ -341,7 +338,6 @@ impl Renderer<'_> {
         }
     }
 
-    #[inline(never)]
     fn span_into(&self, attr: &Attr, body: &[Inline], marks: Marks, edges: Edges, out: &mut Sink) {
         if attr.id.is_empty() && attr.classes.is_empty() {
             self.through_into(body, edges.in_link, edges.in_table, marks, out);
@@ -391,7 +387,6 @@ impl Renderer<'_> {
     /// Writes emphasis around strong as strong around emphasis, because
     /// Asciidoctor cannot open a constrained `*` right after `_`. The new
     /// emphasis is written the same way, so the swap repeats at every level.
-    #[inline(never)]
     fn emph_into(
         &self,
         body: &[Inline],
@@ -479,7 +474,6 @@ impl Renderer<'_> {
         Cow::Owned(out)
     }
 
-    #[inline(never)]
     fn link_into(&self, body: &[Inline], target: &Target, in_table: bool, out: &mut Sink) {
         let url = &target.url;
         let autolink = body.len() == 1
@@ -507,7 +501,6 @@ impl Renderer<'_> {
         out.text("]");
     }
 
-    #[inline(never)]
     pub(super) fn image_into(
         &self,
         attr: &Attr,
@@ -659,7 +652,6 @@ fn mark_str(mark: char, form: Form) -> &'static str {
 
 /// Writes `body` in the marks of `form`. With `delimited`, trailing spaces
 /// move out as [`delimit`] does; the value is its `break_inside`.
-#[inline(never)]
 fn mark_up(form: Form, role: &str, mark: char, body: Doc, delimited: Option<bool>) -> Doc {
     let mark = mark_str(mark, form);
     let (before, after) = form.guards();
@@ -804,7 +796,6 @@ fn separates_words(inline: &Inline, at_end: bool) -> bool {
     }
 }
 
-#[inline(never)]
 fn escape(value: &str, in_link: bool, in_table: bool) -> String {
     let mut output = String::new();
     let mut passthrough = false;

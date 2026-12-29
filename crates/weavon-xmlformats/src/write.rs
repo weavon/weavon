@@ -2,11 +2,9 @@ use weavon_ast::slicing::{CellExt as _, SliceExt as _};
 
 macro_rules! line {
     ($w:expr, $start:expr, $body:expr) => {{
-        let _cr = (!$w.fb() && $w.out.wrote_since($start)).then(|| $w.out.defer_cr());
+        let _cr = $w.begin_deferred_line($start);
         let _res = $body;
-        if let Some(_cr) = _cr {
-            $w.out.end_deferred_cr(_cr);
-        }
+        $w.end_deferred_line(_cr);
         _res
     }};
 }
@@ -33,13 +31,7 @@ macro_rules! recorded {
     ($w:expr, $body:expr) => {{
         $w.out.begin();
         let _res: Result<()> = $body;
-        match _res {
-            Ok(()) => Ok($w.finish_recorded()),
-            Err(err) => {
-                let _ = $w.out.end();
-                Err(err)
-            }
-        }
+        $w.finish_recorded_result(_res)
     }};
 }
 
@@ -355,8 +347,8 @@ fn outline_block((index, block): (usize, &Block)) -> Block {
     )
 }
 
-fn is_tight<'a>(items: impl IntoIterator<Item = &'a Vec<Block>>) -> bool {
-    items.into_iter().all(|item| match item.as_slice() {
+fn is_tight(items: &[Vec<Block>]) -> bool {
+    items.iter().all(|item| match item.as_slice() {
         [] | [Block::Plain(_), ..] => true,
         [Block::BulletList(items)] => is_tight(items),
         [Block::OrderedList(b)] => is_tight(&b.1),
@@ -431,11 +423,31 @@ impl<'a> Write<'a> {
     }
 
     #[inline(never)]
-    fn finish_recorded(&mut self) -> Doc {
+    fn begin_deferred_line(&mut self, start: Mark) -> Option<weavon_layout::sink::DeferredCr> {
+        (!self.fb() && self.out.wrote_since(start)).then(|| self.out.defer_cr())
+    }
+
+    #[inline(never)]
+    fn end_deferred_line(&mut self, cr: Option<weavon_layout::sink::DeferredCr>) {
+        if let Some(cr) = cr {
+            self.out.end_deferred_cr(cr);
+        }
+    }
+
+    #[inline(never)]
+    fn finish_recorded_result(&mut self, res: Result<()>) -> Result<Doc> {
         let tape = self.out.end();
-        let doc = tape_to_doc(&tape);
-        self.out.recycle(tape);
-        doc
+        match res {
+            Ok(()) => {
+                let doc = tape_to_doc(&tape);
+                self.out.recycle(tape);
+                Ok(doc)
+            }
+            Err(err) => {
+                self.out.recycle(tape);
+                Err(err)
+            }
+        }
     }
 
     #[inline(never)]

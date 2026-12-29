@@ -61,7 +61,6 @@ impl Inliner {
         });
     }
 
-    #[inline(never)]
     pub(crate) fn expand<'a>(
         &'a self,
         attrs: &[BorrowedAttr<'a>],
@@ -150,7 +149,6 @@ fn open<'a>(
     TokenKind::Open(name.into(), range)
 }
 
-#[inline(never)]
 fn parse(bytes: &[u8]) -> Option<(AttrRange, Vec<TokenKind<'_>>, Attributes<'_>)> {
     let BorrowedTokens { tokens, attrs } = tokenize_borrowed(std::str::from_utf8(bytes).ok()?);
     let mut root = None;
@@ -244,7 +242,8 @@ fn dimensions(attributes: &mut Attributes<'_>) {
     let view_box = attribute(attributes, "viewBox");
     match (width, height, view_box) {
         (Some(width), Some(height), None)
-            if width.parse::<u32>().is_ok() && height.parse::<u32>().is_ok() =>
+            if weavon_data::parse_u32(width).is_some()
+                && weavon_data::parse_u32(height).is_some() =>
         {
             attributes.push((
                 "viewBox".into(),
@@ -254,8 +253,8 @@ fn dimensions(attributes: &mut Attributes<'_>) {
         (None, None, Some(view_box)) => {
             let mut fields = view_box.split_whitespace().skip(2);
             if let (Some(width), Some(height), None) = (fields.next(), fields.next(), fields.next())
-                && width.parse::<u32>().is_ok()
-                && height.parse::<u32>().is_ok()
+                && weavon_data::parse_u32(width).is_some()
+                && weavon_data::parse_u32(height).is_some()
             {
                 let (width, height) = (width.to_owned(), height.to_owned());
                 attributes.push(("width".into(), width.into()));
@@ -266,7 +265,6 @@ fn dimensions(attributes: &mut Attributes<'_>) {
     }
 }
 
-#[inline(never)]
 fn prefix_references(
     attributes: &mut [BorrowedAttr<'_>],
     prefix: &str,

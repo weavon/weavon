@@ -42,7 +42,7 @@ fn iso_dates(scan: &Scan<'_>, found: &mut Found<'_>) -> Result<()> {
         if !shape || !scan.boundary_before(start) || !scan.boundary_after(end) {
             continue;
         }
-        let number = |range: std::ops::Range<usize>| scan.text[range].parse::<u32>().ok();
+        let number = |range: std::ops::Range<usize>| weavon_data::parse_u32(&scan.text[range]);
         if let (Some(year), Some(month), Some(day)) = (
             number(start..start + 4),
             number(start + 5..start + 7),
@@ -90,11 +90,11 @@ fn day_number(scan: &Scan<'_>, at: usize) -> Option<(u32, usize)> {
     if end == at || end - at > 2 {
         return None;
     }
-    let day = scan.text.at(at..end).parse().ok()?;
-    let end = ["st", "nd", "rd", "th"]
-        .iter()
-        .find(|suffix| scan.lower.at(end..).starts_with(*suffix))
-        .map_or(end, |suffix| end + suffix.len());
+    let day = weavon_data::parse_u32(scan.text.at(at..end))?;
+    let end = match scan.lower.at(end..).get(..2) {
+        Some("st" | "nd" | "rd" | "th") => end + 2,
+        _ => end,
+    };
     scan.boundary_after(end).then_some((day, end))
 }
 
@@ -125,7 +125,10 @@ fn year_after(scan: &Scan<'_>, at: usize) -> Option<(u32, usize)> {
     if year_start == at || year_end - year_start != 4 || !scan.boundary_after(year_end) {
         return None;
     }
-    Some((text.at(year_start..year_end).parse().ok()?, year_end))
+    Some((
+        weavon_data::parse_u32(text.at(year_start..year_end))?,
+        year_end,
+    ))
 }
 
 fn date_key(year: u32, month: u32, day: u32) -> Option<String> {

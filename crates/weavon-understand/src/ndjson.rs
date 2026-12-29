@@ -132,14 +132,69 @@ impl<W: Write> NdjsonWriter<W> {
     /// the stream already has [`u32::MAX`] pages or the page has more than
     /// [`u32::MAX`] blocks.
     pub fn write_page(&mut self, page: &PageUnderstanding, label: Option<&str>) -> Result<()> {
-        write_page_to(
-            &mut self.out,
-            &self.source,
-            &mut self.pages,
-            &mut self.open_table,
+        let position = self
+            .pages
+            .checked_add(1)
+            .ok_or_else(|| Error::Option("a stream has at most u32::MAX pages".into()))?;
+        let place = Place {
+            position,
             page,
             label,
-        )
+        };
+        let page_locator = locator(&self.source, page.page, None)?;
+        let mut json = JsonWriter::new();
+        json.object(|w| {
+            place.fields(w, "page", None, &page_locator);
+            w.field_usize("blocks", page.blocks.len());
+        });
+        self.write_line(json)?;
+        let mut body =
+            (0..page.blocks.len()).filter(|&index| !is_furniture(page.blocks[index].source.kind));
+        let first = body.next();
+        let last = body.next_back().or(first);
+        let continues = continued(
+            self.open_table.as_ref(),
+            page,
+            first.map(|index| &page.blocks[index]),
+        );
+        let mut open_table = None;
+        let locators = block_locators(&self.source, page)?;
+        for (index, (block, block_locator)) in page.blocks.iter().zip(locators).enumerate() {
+            let link = (first == Some(index))
+                .then_some(continues.as_deref())
+                .flatten();
+            let mut json = JsonWriter::new();
+            json.object(|w| {
+                place.fields(w, "block", Some(block.source.bbox), &block_locator);
+                block_fields(w, block, link);
+            });
+            self.write_line(json)?;
+            if last == Some(index) {
+                open_table = block
+                    .table
+                    .as_ref()
+                    .filter(|table| table.columns_in_order)
+                    .map(|table| OpenTable {
+                        original_page: page.page.get(),
+                        locator: block_locator,
+                        columns: table.columns.clone(),
+                    });
+            }
+        }
+        self.open_table = open_table;
+        self.pages = position;
+        Ok(())
+    }
+
+    fn write_line(&mut self, mut json: JsonWriter) -> Result<()> {
+        json.raw("\n");
+        self.out
+            .write_all(json.as_str().as_bytes())
+            .map_err(|error| {
+                Error::Io(
+                    weavon_ast::join_text!("cannot write a provenance record: ", error).into(),
+                )
+            })
     }
 
     /// The number of pages written.
@@ -153,68 +208,6 @@ impl<W: Write> NdjsonWriter<W> {
     }
 }
 
-#[inline(never)]
-fn write_page_to(
-    out: &mut dyn Write,
-    source: &str,
-    pages: &mut u32,
-    open_table_slot: &mut Option<OpenTable>,
-    page: &PageUnderstanding,
-    label: Option<&str>,
-) -> Result<()> {
-    let position = pages
-        .checked_add(1)
-        .ok_or_else(|| Error::Option("a stream has at most u32::MAX pages".into()))?;
-    let place = Place {
-        position,
-        page,
-        label,
-    };
-    let page_locator = locator(source, page.page, None)?;
-    let mut json = JsonWriter::new();
-    json.object(|w| {
-        place.fields(w, "page", None, &page_locator);
-        w.field_usize("blocks", page.blocks.len());
-    });
-    emit_line(out, json)?;
-    let mut body =
-        (0..page.blocks.len()).filter(|&index| !is_furniture(page.blocks[index].source.kind));
-    let first = body.next();
-    let last = body.next_back().or(first);
-    let continues = continued(
-        open_table_slot.as_ref(),
-        page,
-        first.map(|index| &page.blocks[index]),
-    );
-    let mut open_table = None;
-    let locators = block_locators(source, page)?;
-    for (index, (block, block_locator)) in page.blocks.iter().zip(locators).enumerate() {
-        let link = (first == Some(index))
-            .then_some(continues.as_deref())
-            .flatten();
-        let mut json = JsonWriter::new();
-        json.object(|w| {
-            place.fields(w, "block", Some(block.source.bbox), &block_locator);
-            block_fields(w, block, link);
-        });
-        emit_line(out, json)?;
-        if last == Some(index) {
-            open_table = block
-                .table
-                .as_ref()
-                .filter(|table| table.columns_in_order)
-                .map(|table| OpenTable {
-                    original_page: page.page.get(),
-                    locator: block_locator,
-                    columns: table.columns.clone(),
-                });
-        }
-    }
-    *open_table_slot = open_table;
-    *pages = position;
-    Ok(())
-}
-
 fn continued(
     open_table: Option<&OpenTable>,
     page: &PageUnderstanding,
@@ -225,13 +218,6 @@ fn continued(
     let next_page = open.original_page.checked_add(1) == Some(page.page.get());
     (next_page && table.columns_in_order && same_columns(&open.columns, &table.columns))
         .then(|| open.locator.clone())
-}
-
-fn emit_line(out: &mut dyn Write, mut json: JsonWriter) -> Result<()> {
-    json.raw("\n");
-    out.write_all(json.as_str().as_bytes()).map_err(|error| {
-        Error::Io(weavon_ast::join_text!("cannot write a provenance record: ", error).into())
-    })
 }
 
 impl Place<'_> {
@@ -314,10 +300,10 @@ fn table_fields(w: &mut JsonWriter, table: &TableReport, continues: Option<&str>
 
 fn write_box(w: &mut JsonWriter, bbox: Rect) {
     w.object(|w| {
-        let sides = [bbox.x0(), bbox.y0(), bbox.x1(), bbox.y1()];
-        for (name, side) in ["l", "t", "r", "b"].into_iter().zip(sides) {
-            w.field_raw(name, &coordinate(side));
-        }
+        w.field_raw("l", &coordinate(bbox.x0()))
+            .field_raw("t", &coordinate(bbox.y0()))
+            .field_raw("r", &coordinate(bbox.x1()))
+            .field_raw("b", &coordinate(bbox.y1()));
     });
 }
 
@@ -365,11 +351,17 @@ pub(crate) fn locator(source: &str, page: PageNumber, block: Option<usize>) -> R
 
 fn same_columns(before: &[Rect], after: &[Rect]) -> bool {
     before.len() == after.len()
-        && (same_order(before, after, |column| (column.x0(), column.x1()))
-            || same_order(before, after, |column| (column.y0(), column.y1())))
+        && (same_order(before, after, true) || same_order(before, after, false))
 }
 
-fn same_order(before: &[Rect], after: &[Rect], side: impl Fn(&Rect) -> (f32, f32)) -> bool {
+fn same_order(before: &[Rect], after: &[Rect], horizontal: bool) -> bool {
+    let side = |r: &Rect| {
+        if horizontal {
+            (r.x0(), r.x1())
+        } else {
+            (r.y0(), r.y1())
+        }
+    };
     let overlap = |a: &Rect, b: &Rect| side(a).1.min(side(b).1) - side(a).0.max(side(b).0);
     after.iter().enumerate().all(|(index, column)| {
         let own = overlap(column, &before[index]);

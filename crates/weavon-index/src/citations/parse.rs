@@ -193,8 +193,11 @@ pub(super) fn markers(text: &str) -> Vec<(Range<usize>, Vec<u32>)> {
         let mut numbers = Vec::new();
         for part in inside.split(',') {
             let (low, high) = part.split_once(['-', '\u{2013}']).unwrap_or((part, part));
-            match (low.trim().parse::<u32>(), high.trim().parse::<u32>()) {
-                (Ok(low), Ok(high)) if low <= high && high - low < MAX_MARKER_NUMBERS => {
+            match (
+                weavon_data::parse_u32(low.trim()),
+                weavon_data::parse_u32(high.trim()),
+            ) {
+                (Some(low), Some(high)) if low <= high && high - low < MAX_MARKER_NUMBERS => {
                     numbers.extend(low..=high)
                 }
                 _ => {

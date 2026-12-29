@@ -311,14 +311,16 @@ pub fn needs_complex_shaper(c: char) -> Option<&'static str> {
     if (ScriptId::Devanagari..=ScriptId::Khmer).contains(&script) {
         return Some(script.name());
     }
-    match u32::from(c) {
-        0x0700..=0x074F | 0x0860..=0x086F => Some("Syriac"),
-        0x07C0..=0x07FF => Some("N'Ko"),
-        0x1800..=0x18AF | 0x11660..=0x1167F => Some("Mongolian"),
-        0x1B00..=0x1B7F => Some("Balinese"),
-        0xA980..=0xA9DF => Some("Javanese"),
-        0x11100..=0x1114F => Some("Chakma"),
-        0x1E900..=0x1E95F => Some("Adlam"),
-        _ => None,
-    }
+    const EXTRA: &str = "Syriac N'Ko Mongolian Balinese Javanese Chakma Adlam";
+    let idx = match u32::from(c) {
+        0x0700..=0x074F | 0x0860..=0x086F => 0,
+        0x07C0..=0x07FF => 1,
+        0x1800..=0x18AF | 0x11660..=0x1167F => 2,
+        0x1B00..=0x1B7F => 3,
+        0xA980..=0xA9DF => 4,
+        0x11100..=0x1114F => 5,
+        0x1E900..=0x1E95F => 6,
+        _ => return None,
+    };
+    EXTRA.split(' ').nth(idx)
 }

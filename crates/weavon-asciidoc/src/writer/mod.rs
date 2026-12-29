@@ -121,7 +121,6 @@ impl Renderer<'_> {
     }
 }
 
-#[inline(never)]
 pub(super) fn append_doc(out: &mut Sink, doc: &Doc) {
     if !doc.is_empty()
         && let Some(tape) = doc_to_tape(doc)
@@ -130,7 +129,6 @@ pub(super) fn append_doc(out: &mut Sink, doc: &Doc) {
     }
 }
 
-#[inline(never)]
 pub(super) fn append_chomped(out: &mut Sink, tape: Tape) {
     if !tape.is_empty() {
         let doc = weavon_layout::chomp(tape_to_doc(&tape));
@@ -139,7 +137,6 @@ pub(super) fn append_chomped(out: &mut Sink, tape: Tape) {
     out.recycle(tape);
 }
 
-#[inline(never)]
 pub(super) fn append_nowrap(out: &mut Sink, tape: &Tape) {
     tape.for_each_event(|ev| match ev {
         TapeEvent::Text(text, width) => out.text_sized(text, width.max(0) as usize),

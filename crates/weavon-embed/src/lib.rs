@@ -134,7 +134,6 @@ enum External<'a> {
     },
 }
 
-#[inline(never)]
 fn external<'a>(
     name: &str,
     key: &str,
@@ -196,7 +195,6 @@ fn contains_tag(text: &str, start: &[u8]) -> bool {
     })
 }
 
-#[inline(never)]
 fn rewrite_attributes(
     attributes: &mut [BorrowedAttr<'_>],
     fetcher: &mut Fetcher<'_>,

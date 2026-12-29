@@ -38,7 +38,6 @@ struct Entry<'a> {
 }
 
 impl State<'_> {
-    #[inline(never)]
     pub(super) fn table(
         &mut self,
         lines: &[&str],
@@ -92,7 +91,6 @@ impl State<'_> {
         self.assemble_table(lines, attributes, specs, rows, depth)
     }
 
-    #[inline(never)]
     fn place_cells(
         &mut self,
         entries: Vec<Entry<'_>>,
@@ -214,7 +212,6 @@ impl State<'_> {
         Ok(rows)
     }
 
-    #[inline(never)]
     fn assemble_table(
         &mut self,
         lines: &[&str],
@@ -270,7 +267,6 @@ impl State<'_> {
         });
     }
 
-    #[inline(never)]
     fn table_cell(
         &mut self,
         raw: &str,
@@ -371,7 +367,6 @@ fn column_specs(attributes: &attrs::Attributes<'_>, generated: &mut usize) -> Re
     Ok(columns)
 }
 
-#[inline(never)]
 fn cell_entries<'a>(
     lines: &[&'a str],
     body: &'a str,

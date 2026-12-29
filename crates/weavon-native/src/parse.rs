@@ -1,5 +1,3 @@
-//! Lexes the text of a Haskell value for streaming decoding in `decode.rs`.
-
 use weavon_ast::Text;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;

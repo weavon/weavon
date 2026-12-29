@@ -213,7 +213,6 @@ fn joining(c: char) -> Joining {
         return U;
     }
     let off = (cp - 0x0610) as u16;
-    // Packed (start_off, end_off | (kind << 10)) for 0x0610..=0x08FF (max off 0x2EF < 1024).
     const K_T: u16 = 1 << 10;
     const K_D: u16 = 2 << 10;
     const K_R: u16 = 3 << 10;

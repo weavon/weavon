@@ -619,7 +619,6 @@ impl Reader<'_> {
         &self.graph.documents[self.from].path
     }
 
-    #[inline(never)]
     fn read(&self, interrupt: &Interrupt) -> Result<Findings> {
         let mut out = Findings::default();
         let blocks = self.blocks;
@@ -756,7 +755,6 @@ impl Reader<'_> {
         }
     }
 
-    #[inline(never)]
     fn cross_references(&self, out: &mut Findings) {
         let blocks = self.blocks;
         let mut headings: HashMap<String, usize> = HashMap::new();

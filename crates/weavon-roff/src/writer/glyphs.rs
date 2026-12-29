@@ -14,6 +14,11 @@ const SHORT: &str = concat!(
     "╯rb╰lb□sq◊lz○ci☜lh☞rh♠SP♣CL♥HE♦DI✓OK⟨la⟩raﬀffﬁfiﬂflﬃFiﬄFl",
 );
 
+const LONG: &str = "¬tno ±t+- ×tmu ÷tdi ℏhbar ∏product ∐coproduct ∑sum √sqrt ∫integral \
+    ⎛parenlefttp ⎜parenleftex ⎝parenleftbt ⎞parenrighttp ⎟parenrightex ⎠parenrightbt \
+    ⎡bracketlefttp ⎢bracketleftex ⎣bracketleftbt ⎤bracketrighttp ⎥bracketrightex ⎦bracketrightbt \
+    ⎧bracelefttp ⎨braceleftmid ⎩braceleftbt ⎪bracerightex ⎫bracerighttp ⎬bracerightmid ⎭bracerightbt";
+
 /// Writes the groff escape of a character outside ASCII.
 pub(super) fn escape_glyph(ch: char, out: &mut String) {
     let mut entries = SHORT.char_indices().step_by(3);
@@ -23,44 +28,12 @@ pub(super) fn escape_glyph(ch: char, out: &mut String) {
         return;
     }
     out.push_str("\\C'");
-    match long_name(ch) {
+    match LONG.split(' ').find_map(|entry| entry.strip_prefix(ch)) {
         Some(name) => out.push_str(name),
-        None => out.push_str(&format!("u{:04X}", u32::from(ch))),
+        None => {
+            out.push('u');
+            weavon_data::push_hex(out, u64::from(u32::from(ch)), 4, true);
+        }
     }
     out.push('\'');
-}
-
-fn long_name(ch: char) -> Option<&'static str> {
-    Some(match ch {
-        '¬' => "tno",
-        '±' => "t+-",
-        '×' => "tmu",
-        '÷' => "tdi",
-        'ℏ' => "hbar",
-        '∏' => "product",
-        '∐' => "coproduct",
-        '∑' => "sum",
-        '√' => "sqrt",
-        '∫' => "integral",
-        '⎛' => "parenlefttp",
-        '⎜' => "parenleftex",
-        '⎝' => "parenleftbt",
-        '⎞' => "parenrighttp",
-        '⎟' => "parenrightex",
-        '⎠' => "parenrightbt",
-        '⎡' => "bracketlefttp",
-        '⎢' => "bracketleftex",
-        '⎣' => "bracketleftbt",
-        '⎤' => "bracketrighttp",
-        '⎥' => "bracketrightex",
-        '⎦' => "bracketrightbt",
-        '⎧' => "bracelefttp",
-        '⎨' => "braceleftmid",
-        '⎩' => "braceleftbt",
-        '⎪' => "bracerightex",
-        '⎫' => "bracerighttp",
-        '⎬' => "bracerightmid",
-        '⎭' => "bracerightbt",
-        _ => return None,
-    })
 }

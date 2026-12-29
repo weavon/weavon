@@ -11,7 +11,6 @@ impl State<'_> {
         clippy::too_many_arguments,
         reason = "the cursor, the path, the attributes and the list scope are separate inputs"
     )]
-    #[inline(never)]
     pub(super) fn list(
         &mut self,
         lines: &[&str],
@@ -198,7 +197,6 @@ impl State<'_> {
         })
     }
 
-    #[inline(never)]
     fn item_text(
         &mut self,
         lines: &[&str],
@@ -246,7 +244,6 @@ impl State<'_> {
                 .is_some_and(|line| is_image(line))
     }
 
-    #[inline(never)]
     pub(super) fn definitions(
         &mut self,
         lines: &[&str],

@@ -397,7 +397,7 @@ fn ordered(tag: &str) -> Option<ListAttributes> {
         s.strip_prefix('(')
             .map_or((s, OneParen), |s| (s, TwoParens))
     };
-    if let Ok(number) = number.parse() {
+    if let Some(number) = weavon_data::parse_i64(number) {
         return Some(ListAttributes {
             start: number,
             style: Decimal,

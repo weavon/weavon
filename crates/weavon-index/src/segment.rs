@@ -134,12 +134,12 @@ impl DictCjkSegmenter {
             let mut fields = line.split_whitespace();
             let word = fold(fields.next().unwrap_or_default());
             let freq = match fields.next() {
-                Some(field) => field
-                    .parse::<u32>()
-                    .map_err(|_| IndexError::InvalidDictionary {
+                Some(field) => {
+                    weavon_data::parse_u32(field).ok_or(IndexError::InvalidDictionary {
                         line: number + 1,
                         reason: "the frequency is not a whole number",
-                    })?,
+                    })?
+                }
                 None => 1,
             };
             if word.chars().count() > MAX_WORD_CHARS {

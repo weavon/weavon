@@ -118,10 +118,7 @@ fn identifier(scan: &Scan<'_>, at: usize, form: IdForm) -> Option<(String, usize
         number(text, at)
     } else if form == IdForm::Roman && letters > at && scan.boundary_after(letters) {
         let roman = text.at(at..letters);
-        (
-            weavon_data::u64_str(parse_roman_numeral(roman)?),
-            letters,
-        )
+        (weavon_data::u64_str(parse_roman_numeral(roman)?), letters)
     } else if form == IdForm::Letter && letters == at + 1 {
         let mut end = letters;
         if text.at(end..).starts_with('-') && digits_end(text, end + 1) > end + 1 {

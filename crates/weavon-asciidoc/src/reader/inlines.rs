@@ -18,24 +18,40 @@ use super::trace::Word;
 pub(super) use cost::block_cost;
 use cost::inline_cost;
 pub(super) use macros::image;
-use macros::{MACROS, angle_link, auto_link, email, email_char, entity, has_scheme};
+use macros::{angle_link, auto_link, email, email_char, entity, has_scheme, macro_at};
 
 pub(super) const REFERENCE: &str = "asciidoc-reference";
 pub(super) const NOTE: &str = "asciidoc-note";
 
 const DELIM_COUNT: usize = 16;
 
-const DELIMITERS: &str =
-    "+++=+++ ++=++ +=+ **=** *=* __=__ _=_ ``=`` `=` ##=## #=# ~=~ ^=^ \"`=`\" '`=`' <<=>>";
+const DELIM_BYTES: &str = "+++**__``##~^\"`\"'`'<<>>";
+const DELIM_SPANS: [(u8, u8, u8, u8); DELIM_COUNT] = [
+    (0, 3, 0, 3),
+    (0, 2, 0, 2),
+    (0, 1, 0, 1),
+    (3, 2, 3, 2),
+    (3, 1, 3, 1),
+    (5, 2, 5, 2),
+    (5, 1, 5, 1),
+    (7, 2, 7, 2),
+    (7, 1, 7, 1),
+    (9, 2, 9, 2),
+    (9, 1, 9, 1),
+    (11, 1, 11, 1),
+    (12, 1, 12, 1),
+    (13, 2, 14, 2),
+    (16, 2, 17, 2),
+    (19, 2, 21, 2),
+];
 
-fn delims() -> impl Iterator<Item = (usize, &'static str, &'static str)> {
-    DELIMITERS
-        .split(' ')
-        .enumerate()
-        .filter_map(|(kind, pair)| {
-            pair.split_once('=')
-                .map(|(open, close)| (kind, open, close))
-        })
+#[inline(always)]
+fn delim_pair(kind: usize) -> (&'static str, &'static str) {
+    let (os, ol, cs, cl) = DELIM_SPANS[kind];
+    (
+        &DELIM_BYTES[usize::from(os)..usize::from(os + ol)],
+        &DELIM_BYTES[usize::from(cs)..usize::from(cs + cl)],
+    )
 }
 
 // The scan adds offsets in descending order.
@@ -111,7 +127,6 @@ struct Index {
 }
 
 impl Index {
-    #[inline(never)]
     fn new(text: &str) -> Self {
         let mut index = Self::default();
         // Keep enough closing positions to skip matches that overlap the opener.
@@ -126,12 +141,7 @@ impl Index {
             }
             match byte {
                 b':' => {
-                    if let Some((start, name)) = MACROS.split(' ').find_map(|name| {
-                        let start = (offset + 1).checked_sub(name.trim_end_matches('/').len())?;
-                        weavon_core::shared::str_from(text, start)
-                            .starts_with(name)
-                            .then_some((start, name))
-                    }) {
+                    if let Some((start, name)) = macro_at(text, offset) {
                         index.macro_or_address_starts.push(start);
                         if let Some(slice) = bytes.get(offset + 1..scan_from)
                             && let Some(rel) = slice.iter().position(|&b| {
@@ -173,7 +183,6 @@ impl Index {
         index
     }
 
-    #[inline(never)]
     fn delimiter(
         &mut self,
         text: &str,
@@ -186,7 +195,8 @@ impl Index {
             return;
         }
         let before = head.chars().next_back();
-        for (kind, opener, delimiter) in delims() {
+        for kind in 0..DELIM_COUNT {
+            let (opener, delimiter) = delim_pair(kind);
             let match_open = opener.as_bytes()[0] == byte;
             let match_close = delimiter.as_bytes()[0] == byte;
             if !match_open && !match_close {
@@ -381,7 +391,6 @@ impl State<'_> {
         Some(i + ch.len_utf8())
     }
 
-    #[inline(never)]
     fn markup_at(
         &mut self,
         text: &str,
@@ -493,7 +502,6 @@ impl State<'_> {
         }))
     }
 
-    #[inline(never)]
     fn delimited(
         &mut self,
         text: &str,
@@ -513,7 +521,8 @@ impl State<'_> {
             });
         let i = style.map_or(start, |close| close + 1);
         let tail = weavon_core::shared::str_range(text, i, end);
-        for (kind, opener, delimiter) in delims() {
+        for kind in 0..DELIM_COUNT {
+            let (opener, delimiter) = delim_pair(kind);
             if !begins(tail, opener) {
                 continue;
             }
@@ -667,7 +676,6 @@ impl State<'_> {
         self.inline_range(text, &Index::new(text), 0, text.len(), depth, hard)
     }
 
-    #[inline(never)]
     pub(super) fn resolve(&mut self, document: &mut Pandoc) -> Result<()> {
         let headings = std::mem::take(&mut self.headings);
         let mut stack = Vec::new();
@@ -711,7 +719,6 @@ impl State<'_> {
         result
     }
 
-    #[inline(never)]
     fn resolve_inline(&mut self, inline: &mut Inline, depth: usize) -> Result<()> {
         self.depth(depth)?;
         let Inline::RawInline(b) = inline else {
@@ -828,7 +835,6 @@ fn link(key: &str, label: Vec<Inline>) -> Inline {
     )
 }
 
-#[inline(never)]
 fn typography_at(at: Cursor<'_>, output: &mut Vec<Inline>) -> usize {
     let Cursor {
         i,

@@ -80,7 +80,6 @@ impl References {
 }
 
 impl<'s> State<'_, 's> {
-    #[inline(never)]
     pub(super) fn resolve(&mut self, blocks: &mut Vec<Block>, depth: usize) -> Result<()> {
         let limit = self.context.limits.max_nesting_depth;
         let mut frames = vec![Expansion::new(

@@ -240,7 +240,6 @@ impl Notebook<'_> {
         Ok(out)
     }
 
-    #[inline(never)]
     fn cell(
         &mut self,
         cell: JsonValue<'_>,
@@ -384,7 +383,6 @@ impl Notebook<'_> {
         Ok(Block::div(attr, blocks))
     }
 
-    #[inline(never)]
     fn output(
         &mut self,
         output: JsonValue<'_>,

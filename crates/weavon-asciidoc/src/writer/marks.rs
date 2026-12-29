@@ -172,7 +172,6 @@ pub(super) struct Kind {
 
 /// Selects the form that Asciidoctor reads as `kind`, the shorter one when
 /// both work.
-#[inline(never)]
 pub(super) fn form(kind: Kind, around: Around, body: Body) -> Form {
     let Kind { order, mark, role } = kind;
     let breaks = |ch: char| {
@@ -325,7 +324,6 @@ impl Edges {
     }
 
     /// The edge of `inline` before the writer moves trailing spaces out.
-    #[inline(never)]
     fn mark_edge(self, inline: &Inline, at_end: bool) -> Option<Edge> {
         let format = |order, mark| Some(Edge::format(order, mark, at_end));
         let pick = |open, close| if at_end { close } else { open };

@@ -375,7 +375,6 @@ fn non_empty(index: Index<'_>) -> Option<Index<'_>> {
     (index.len() > 0).then_some(index)
 }
 
-/// Encodes one DICT entry into `out`.
 fn encode_entry_into(out: &mut Vec<u8>, operands: &[Operand<'_>], operator: parse::Op) {
     for o in operands {
         o.encode(out);

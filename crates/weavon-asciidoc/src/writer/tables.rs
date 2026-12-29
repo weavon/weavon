@@ -8,7 +8,6 @@ use super::Renderer;
 use super::blocks::{Captioned, Place, Vcat};
 
 impl Renderer<'_> {
-    #[inline(never)]
     pub(super) fn table_into(
         &mut self,
         table: &Table,
@@ -191,7 +190,6 @@ impl Renderer<'_> {
             .collect()
     }
 
-    #[inline(never)]
     fn row(
         &mut self,
         cells: &[Placement<'_>],
@@ -297,7 +295,6 @@ struct Placement<'a> {
 
 // First place the original cells. Then shorten row spans when rows disappear
 // and split spans that cross the single-row header or footer boundary.
-#[inline(never)]
 fn visible_rows<'a>(rows: &[&'a Row], width: usize, section: Section) -> Vec<Vec<Placement<'a>>> {
     let mut occupied = vec![0_usize; width];
     let mut placed = Vec::new();

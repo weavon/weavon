@@ -33,7 +33,6 @@ enum SectionHead<'a> {
 }
 
 impl LatexWriter<'_> {
-    /// Opens the environments for `attr`'s `lang` and `dir`.
     pub(crate) fn open_attr_envs(
         &mut self,
         attr: &Attr,

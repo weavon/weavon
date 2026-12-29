@@ -2,12 +2,9 @@ use weavon_core::shared::IntoText as _;
 
 macro_rules! below {
     ($r:expr, $start:expr, $body:expr) => {{
-        let _deferred = $r.out.wrote_since($start).then(|| $r.out.defer_cr());
-        $r.in_line &= _deferred.is_none();
+        let _deferred = $r.begin_below($start);
         let _res = $body;
-        if let Some(_deferred) = _deferred {
-            $r.out.end_deferred_cr(_deferred);
-        }
+        $r.end_below(_deferred);
         _res
     }};
 }
@@ -222,6 +219,20 @@ impl Renderer<'_> {
         self.text(text, breaks)?;
         self.nowrap = outer;
         Ok(())
+    }
+
+    #[inline(never)]
+    fn begin_below(&mut self, start: Mark) -> Option<weavon_layout::sink::DeferredCr> {
+        let deferred = self.out.wrote_since(start).then(|| self.out.defer_cr());
+        self.in_line &= deferred.is_none();
+        deferred
+    }
+
+    #[inline(never)]
+    fn end_below(&mut self, deferred: Option<weavon_layout::sink::DeferredCr>) {
+        if let Some(deferred) = deferred {
+            self.out.end_deferred_cr(deferred);
+        }
     }
 
     #[inline(never)]
