@@ -48,7 +48,10 @@ use docx::{
 pub use verify::{VerificationReport, verify_redacted_output};
 
 pub(super) fn private_error(error: crate::BoxError, machine: bool) -> crate::BoxError {
-    if error.native_code() == "E_NO_MATCH" {
+    if matches!(
+        error.native_code(),
+        "E_NO_MATCH" | "E_COMPANION_MISSING" | "E_PACK_ROOT_MISSING"
+    ) {
         return error;
     }
     if machine && matches!(*error, Error::Option(_)) {
@@ -109,7 +112,15 @@ fn destination<'a>(
 }
 
 #[inline(never)]
-pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
+pub(super) fn run_scoped(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
+    crate::companion::pdf::Stages::scope(false, |stages| run(arguments, json, stages))
+}
+
+fn run(
+    arguments: &[String],
+    json: crate::JsonMode,
+    stages: &crate::companion::pdf::Stages,
+) -> Result<i32> {
     let mut args = Args::new("redact", arguments);
     let mut rule = RedactOptions::default();
     let mut read = LoadOptions::default();
@@ -187,6 +198,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let output_file = destination(input, output, machine, dry_run)?;
     let job = job_id()?;
     let input_bytes = read_bytes(Some(input), &mut context)?;
+    let pdf_input = stages.require_pdf(&input_bytes)?;
     let input_name = if input == "-" { "" } else { input };
     let (extra_tokens, extra_metadata) = if verify {
         harvest_input_sensitive_artifacts(&input_bytes)
@@ -208,8 +220,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     load_images(&mut doc, input, &mut context);
     let from_name = output.and_then(crate::convert::format_from_extension);
     let spec = FormatSpec::parse(to.or(from_name).unwrap_or("markdown"));
-    let is_pdf_edit =
-        spec.name == FormatId::Pdf && weavon_cos::Version::from_header(&input_bytes).is_some();
+    let is_pdf_edit = spec.name == FormatId::Pdf && pdf_input;
     let mut outcome = redact_checked(
         &mut doc,
         &mut context.media,

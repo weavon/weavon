@@ -1,5 +1,9 @@
 //! Local, single-job processes from the signed pack store.
 
+mod commands;
+pub(crate) mod pdf;
+pub(crate) use commands::{host, missing, pack_command};
+
 use crate::pack_loader::{self, ocr};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
@@ -31,6 +35,46 @@ const MAX_STDERR: u64 = 64 * 1024;
 pub struct InstalledHost {
     dir: PathBuf,
     roots: RootKeyRing,
+}
+
+struct VerifiedPeer {
+    peer: Peer,
+    version: String,
+    generation: u64,
+    executable_sha256: Digest32,
+    installed_version: String,
+    installed_generation: u64,
+    measured: Digest32,
+    program: PathBuf,
+    folder: PathBuf,
+    signed: SignedOperations,
+}
+
+impl VerifiedPeer {
+    fn session(&self) -> Result<Session<'_>> {
+        let identity = Identity {
+            peer: self.peer,
+            version: &self.version,
+            generation: self.generation,
+            executable_sha256: self.executable_sha256,
+        };
+        Session::new(
+            WEAVON_VERSION,
+            identity,
+            &self.signed.ops,
+            Installation {
+                actual: Identity {
+                    peer: self.peer,
+                    version: &self.installed_version,
+                    generation: self.installed_generation,
+                    executable_sha256: self.measured,
+                },
+                signature_valid: true,
+                revoked: false,
+                host_version_supported: true,
+            },
+        )
+    }
 }
 
 fn bad_pack() -> PackError {
@@ -127,7 +171,7 @@ impl InstalledHost {
             return Err(Error::UnsupportedOperation);
         };
         let deadline = deadline(request)?;
-        let mut fuel = budget(request);
+        let mut fuel = budget(request.grant);
         let mut distinct = BTreeMap::new();
         fuel.reserve(std::mem::size_of_val(stages))?;
         let mut uses = Vec::new();
@@ -209,13 +253,7 @@ impl InstalledHost {
         )
     }
 
-    fn run(&self, request: Request<'_>, deadline: Instant) -> Result<Vec<u8>> {
-        if std::env::var_os(CHILD).is_some() {
-            return Err(Error::NestedCall);
-        }
-        check_job(request)?;
-        let op = request.meta.operation();
-        let peer = op.owner();
+    fn verified(&self, peer: Peer) -> Result<VerifiedPeer> {
         let dir = std::path::absolute(&self.dir).map_err(|_| Error::Io)?;
         let store = FsPackStore::new(&dir);
         let caps = PackLimits::default();
@@ -237,50 +275,94 @@ impl InstalledHost {
         let pack =
             verify_pack(&*source, &index, Some(entry), &caps).map_err(|_| Error::UnverifiedPeer)?;
         let signed = check_pack(peer, &pack, &*source)?;
-        if !signed.ops.contains(&op) {
-            return Err(Error::UnsupportedOperation);
-        }
-        if let JobMeta::InvoiceXml(meta) = request.meta {
-            records::verify_invoice_xml(
-                request.body,
-                meta,
-                signed.invoice()?,
-                limits(request),
-                &mut budget(request),
-            )?;
-        }
         let manifest = pack.manifest();
         let folder = ocr::unpacked_dir(&dir, &pack);
         let program = manifest.companion_program().ok_or(Error::UnverifiedPeer)?;
         let file = manifest.file(program).ok_or(Error::UnverifiedPeer)?;
-        let identity = Identity {
-            peer,
-            version: &entry.version,
-            generation: index.sequence,
-            executable_sha256: Digest32::from_bytes(*file.sha256.as_bytes()),
-        };
         let measured = ocr::check_unpacked(&folder, manifest)
             .map_err(|_| Error::UnverifiedPeer)?
             .ok_or(Error::UnverifiedPeer)?;
-        let installed = Installation {
-            actual: Identity {
-                version: &manifest.version,
-                generation: kept()?.sequence,
-                peer,
-                executable_sha256: Digest32::from_bytes(measured),
-            },
-            signature_valid: true,
-            revoked: false,
-            host_version_supported: true,
-        };
-        let mut session = Session::new(WEAVON_VERSION, identity, &signed.ops, installed)?;
+        Ok(VerifiedPeer {
+            peer,
+            version: entry.version.clone(),
+            generation: index.sequence,
+            executable_sha256: Digest32::from_bytes(*file.sha256.as_bytes()),
+            installed_version: manifest.version.clone(),
+            installed_generation: kept()?.sequence,
+            measured: Digest32::from_bytes(measured),
+            program: folder.join(program),
+            folder,
+            signed,
+        })
+    }
+
+    pub(crate) fn invoice(&self) -> Result<SignedOperations> {
+        let peer = self.verified(Peer::Press)?;
+        peer.session()?;
+        if !peer.signed.ops.contains(&Operation::InvoiceXml) {
+            return Err(Error::UnsupportedOperation);
+        }
+        Ok(peer.signed)
+    }
+
+    fn run(&self, request: Request<'_>, deadline: Instant) -> Result<Vec<u8>> {
+        Ok(self.run_metered(request, deadline)?.bytes)
+    }
+
+    fn run_metered(&self, request: Request<'_>, deadline: Instant) -> Result<Reply> {
+        if std::env::var_os(CHILD).is_some() {
+            return Err(Error::NestedCall);
+        }
+        check_job(request)?;
+        let op = request.meta.operation();
+        let peer = op.owner();
+        let checked = self.verified(peer)?;
+        let signed = &checked.signed;
+        if !signed.ops.contains(&op) {
+            return Err(Error::UnsupportedOperation);
+        }
+        if let JobMeta::PdfGlyphs {
+            policy_sha256,
+            references_sha256,
+            ..
+        } = request.meta
+            && let Some(pins) = signed.glyphs
+            && pins != (policy_sha256, references_sha256)
+        {
+            return Err(Error::DescriptorMismatch);
+        }
+        let mut command = Command::new(&checked.program);
+        command.env_clear();
+        if let JobMeta::InvoiceXml(meta) = request.meta {
+            let invoice = records::verify_invoice_xml(
+                request.body,
+                meta,
+                signed.invoice()?,
+                limits(request),
+                &mut budget(request.grant),
+            )?;
+            if let Some(policy) = &signed.invoice_policy {
+                if !policy.applicable
+                    || policy.engine_build != checked.executable_sha256
+                    || policy
+                        .members
+                        .iter()
+                        .any(|member| invoice.member(member).is_none())
+                {
+                    return Err(Error::DescriptorMismatch);
+                }
+                command.env(
+                    "WEAVON_PRESS_CONFIG",
+                    format!(r#"{{"invoice":{}}}"#, policy.descriptor),
+                );
+            }
+        }
+        let mut session = checked.session()?;
         time_left(deadline)?;
-        let mut command = Command::new(folder.join(program));
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let mut child = command
-            .current_dir(&folder)
-            .env_clear()
+            .current_dir(&checked.folder)
             .env(CHILD, "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -314,16 +396,16 @@ impl CompanionHost for InstalledHost {
     }
 }
 
-fn budget(request: Request<'_>) -> Fuel {
+fn budget(grant: Grant) -> Fuel {
     Fuel::new(
-        usize::try_from(request.grant.bytes).unwrap_or(usize::MAX),
-        usize::try_from(request.grant.steps).unwrap_or(usize::MAX),
-        usize::from(request.grant.depth).min(64),
+        usize::try_from(grant.bytes).unwrap_or(usize::MAX),
+        usize::try_from(grant.steps).unwrap_or(usize::MAX),
+        usize::from(grant.depth).min(64),
     )
 }
 
 fn limits(request: Request<'_>) -> RecordLimits {
-    let max_suffix = request.body.len().min(budget(request).bytes_left());
+    let max_suffix = request.body.len().min(budget(request.grant).bytes_left());
     RecordLimits {
         max_record: max_suffix,
         max_suffix,
@@ -342,7 +424,7 @@ fn check_job(request: Request<'_>) -> Result<()> {
     {
         return Err(Error::InvalidGrant);
     }
-    if request.body.len() as u64 > input {
+    if request.body.len() as u64 > input.min(grant.bytes) {
         return Err(Error::BodyLimit);
     }
     Ok(())
@@ -493,13 +575,18 @@ impl Pipes {
     }
 }
 
+struct Reply {
+    bytes: Vec<u8>,
+    steps: u64,
+}
+
 fn exchange<'scope>(
     scope: &'scope thread::Scope<'scope, '_>,
     child: &mut Child,
     session: &mut Session<'_>,
     request: Request<'_>,
     deadline: Instant,
-) -> Result<(std::process::ExitStatus, Result<Vec<u8>>)> {
+) -> Result<(std::process::ExitStatus, Result<Reply>)> {
     let mut pipes = Pipes::open(scope, child, deadline)?;
     let (input, output) = request.meta.operation().limits();
     let mut fuel = Fuel::new(
@@ -513,14 +600,17 @@ fn exchange<'scope>(
     let ready = pipes.frame(session.body_grant(Sender::Companion, output), &mut fuel)?;
     session.accept(Sender::Companion, &ready)?;
 
-    let grant = session.body_grant(Sender::Host, input);
+    let grant = session.body_grant(Sender::Host, input.min(request.grant.bytes));
     let job = encode_frame(request.header()?.as_bytes(), request.body, grant, &mut fuel)?;
     session.accept(Sender::Host, &decode_frame(&job, grant, &mut fuel)?)?;
     time_left(deadline)?;
     pipes.send.send(job).map_err(|_| Error::Io)?;
     let response = pipes.frame(session.body_grant(Sender::Companion, output), &mut fuel)?;
     let outcome = match session.accept(Sender::Companion, &response)? {
-        Message::Done { .. } => Ok(response.body().to_vec()),
+        Message::Done { steps_used, .. } => Ok(Reply {
+            bytes: response.body().to_vec(),
+            steps: steps_used,
+        }),
         Message::Fail { code, .. } => Err(Error::PeerFailed(code)),
         _ => return Err(Error::UnexpectedMessage),
     };

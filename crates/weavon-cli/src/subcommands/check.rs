@@ -7,6 +7,9 @@ pub(super) use evidence::current_time;
 
 mod citations;
 mod evidence;
+mod peers;
+use peers::refusal;
+pub(crate) mod invoice;
 #[cfg(feature = "pdf-edit")]
 mod pdf_file;
 #[cfg(not(feature = "pdf-edit"))]
@@ -52,9 +55,11 @@ const AUDIT: u8 = 2;
 const FONTS: u8 = 4;
 const PDF: u8 = 8;
 const INJECTION: u8 = 16;
-const CHECKS: [(&str, u8); 6] = [
+const GLYPHS: u8 = 32;
+const CHECKS: [(&str, u8); 7] = [
     ("audit", AUDIT),
     ("fonts", FONTS),
+    ("glyphs", GLYPHS),
     ("injection", INJECTION),
     ("lint", LINT),
     ("pdf", PDF),
@@ -140,16 +145,15 @@ pub(crate) struct Report {
 
 impl Report {
     pub(super) fn write(&self, format: DiagnosticFormat, fail_on: FailOn) -> Result<i32> {
-        let text = match (self.findings(format), self.audit(format)) {
+        let status = Predicate::completed(fail_on.fails(self)).status();
+        publish(format, status, &self.render(format))
+    }
+
+    fn render(&self, format: DiagnosticFormat) -> String {
+        match (self.findings(format), self.audit(format)) {
             (Some(findings), Some(audit)) => both(format, &findings, &audit),
             (findings, audit) => findings.or(audit).unwrap_or_default(),
-        };
-        if format == DiagnosticFormat::Human {
-            crate::write_exact_stdout(text.as_bytes())?;
-        } else {
-            crate::write_output(text.as_bytes())?;
         }
-        Ok(Predicate::completed(fail_on.fails(self)).status())
     }
 
     fn findings(&self, format: DiagnosticFormat) -> Option<String> {
@@ -179,14 +183,24 @@ struct Detail {
     text: String,
 }
 
-fn write_with_details(
+fn publish(format: DiagnosticFormat, status: i32, text: &str) -> Result<i32> {
+    if status == 4 {
+        let _ = crate::stderr::text(text);
+    } else if format == DiagnosticFormat::Human {
+        crate::write_exact_stdout(text.as_bytes())?;
+    } else {
+        crate::write_output(text.as_bytes())?;
+    }
+    Ok(status)
+}
+
+fn render_with_details(
     details: &[Detail],
     report: &Report,
     format: DiagnosticFormat,
-    fail_on: FailOn,
     names: &[&str],
     structured: bool,
-) -> Result<i32> {
+) -> String {
     match format {
         DiagnosticFormat::Json if structured || !details.is_empty() => {
             let mut json = JsonWriter::new();
@@ -209,24 +223,26 @@ fn write_with_details(
                     out.field_raw(detail.name, &detail.json);
                 }
             });
-            crate::write_output(weavon_data::concat2(&json.into_string(), "\n").as_bytes())?;
-            return Ok(Predicate::completed(fail_on.fails(report)).status());
+            weavon_data::concat2(&json.into_string(), "\n")
         }
         DiagnosticFormat::Human => {
-            let details: String = details.iter().map(|detail| &*detail.text).collect();
-            crate::write_output(details.as_bytes())?;
+            let mut text: String = details.iter().map(|detail| &*detail.text).collect();
             if let Some((diagnostics, _)) = &report.diagnostics
                 && diagnostics.is_empty()
             {
                 let audit = report.audit(format).unwrap_or_default();
-                let text = say!("{}No findings (checked: {}).\n", audit, names.join(", "));
-                crate::write_output(text.as_bytes())?;
-                return Ok(Predicate::completed(fail_on.fails(report)).status());
+                text.push_str(&say!(
+                    "{}No findings (checked: {}).\n",
+                    audit,
+                    names.join(", ")
+                ));
+            } else {
+                text.push_str(&report.render(format));
             }
+            text
         }
-        _ => {}
+        _ => report.render(format),
     }
-    report.write(format, fail_on)
 }
 
 /// Code scanning refuses two runs of one tool with the same category, so the
@@ -271,7 +287,7 @@ fn bits(table: &[(&str, u8)], value: &str) -> Option<u8> {
 
 fn parse_checks(value: &str) -> Result<u8> {
     bits(&CHECKS, value).ok_or_else(|| {
-        option_error(say!("weavon check: unknown --checks value '{}'. Give a comma list of lint, audit, fonts, pdf and injection, or all.", value))
+        option_error(say!("weavon check: unknown --checks value '{}'. Give a comma list of lint, audit, fonts, pdf, injection and glyphs, or all.", value))
     })
 }
 
@@ -399,8 +415,28 @@ pub(crate) fn verify_evidence(arguments: &[String], json: crate::JsonMode) -> Re
 
 #[inline(never)]
 pub(super) fn run_all(arguments: &[String], structured: bool) -> Result<i32> {
+    if let [action, rest @ ..] = arguments
+        && action == "invoice"
+    {
+        return invoice::check(rest, structured);
+    }
+    if arguments
+        .iter()
+        .take_while(|s| *s != "--")
+        .any(|s| s == "--for" || s.starts_with("--for="))
+    {
+        return invoice::check(arguments, structured);
+    }
+    if let [action, rest @ ..] = arguments
+        && action == "injection"
+        && !rest.is_empty()
+    {
+        let mut args = vec!["--checks".to_owned(), "injection".to_owned()];
+        args.extend_from_slice(rest);
+        return run_all(&args, structured);
+    }
     let mut request = parse(arguments)?;
-    let inputs = std::mem::take(&mut request.inputs);
+    let mut inputs = std::mem::take(&mut request.inputs);
     if inputs.is_empty() && (request.bundle.is_some() || request.verify_key.is_some()) {
         return Err(opt_err!(
             "Give FILE with --evidence. To verify a bundle, use weavon verify evidence OUT.zip."
@@ -411,43 +447,118 @@ pub(super) fn run_all(arguments: &[String], structured: bool) -> Result<i32> {
             "Give a file to check or use - for standard input."
         ));
     }
-    if inputs.len() < 2 {
-        return run(request, inputs.first().copied().unwrap_or("-"), structured);
+    if inputs.is_empty() {
+        inputs.push("-");
     }
-    if request.bundle.is_some()
-        || request.overlay.is_some()
-        || inputs.iter().filter(|p| **p == "-").count() > 1
+    if inputs.len() > 1
+        && (request.bundle.is_some()
+            || request.overlay.is_some()
+            || inputs.iter().filter(|p| **p == "-").count() > 1)
     {
         return Err(opt_err!(
             "Use one file with --evidence, --overlay or standard input."
         ));
     }
-    let array = request.format == DiagnosticFormat::Json;
-    if array {
-        crate::write_output(b"[")?;
-    }
+    let format = request.format;
+    let mut first = Some(request);
+    let mut omitted = false;
+    let array = inputs.len() > 1 && format == DiagnosticFormat::Json;
+    let mut output = if array {
+        String::from("[")
+    } else {
+        String::new()
+    };
     let mut status = 0;
     for (i, input) in inputs.into_iter().enumerate() {
+        let request = match first.take() {
+            Some(request) => request,
+            None => parse(arguments)?,
+        };
+        let (code, text) = run_one(request, input, &mut omitted, structured)?;
         if array && i > 0 {
-            crate::write_output(b",")?;
+            output.push(',');
         }
-        match run(parse(arguments)?, input, structured) {
-            Ok(code) => status = status.max(code),
-            Err(error) => {
-                if array {
-                    crate::write_output(b"null]")?;
-                }
-                return Err(error);
-            }
-        }
+        output.push_str(&text);
+        status = status.max(code);
     }
     if array {
-        crate::write_output(b"]\n")?;
+        output.push_str("]\n");
     }
-    Ok(status)
+    if omitted && status != 4 {
+        super::document::note("Optical glyph checks omitted. Use --checks glyphs to include them.");
+    }
+    publish(format, status, &output)
 }
 
-fn run(request: Request<'_>, input: &str, structured: bool) -> Result<i32> {
+impl Request<'_> {
+    fn validate(&self) -> Result<Vec<&'static str>> {
+        let own_checks = [self.pdf_checks.names()?, self.citations.names()?].concat();
+        if !self.preflight && (self.overlay.is_some() || self.settings.native.contact_sheet) {
+            return Err(opt_err!("--overlay and --contact-sheet need --preflight."));
+        }
+        if self.preflight
+            && (self.checks.is_some() || self.bundle.is_some() || !own_checks.is_empty())
+        {
+            return Err(opt_err!(
+                "Use --preflight without --checks or --evidence, and without another check."
+            ));
+        }
+        if self.signing_key.is_some() && self.bundle.is_none() {
+            return Err(opt_err!("--signing-key needs --evidence BUNDLE FILE."));
+        }
+        if self.verify_key.is_some() {
+            return Err(opt_err!(
+                "Use weavon verify evidence OUT.zip --verify-key FILE."
+            ));
+        }
+        Ok(own_checks)
+    }
+}
+
+fn run_one(
+    request: Request<'_>,
+    input: &str,
+    omitted: &mut bool,
+    structured: bool,
+) -> Result<(i32, String)> {
+    if request.settings.sandbox && request.checks.is_some_and(|checks| checks & GLYPHS != 0) {
+        return refusal(
+            &crate::companion::missing(
+                weavon_companion_ipc::protocol::Peer::Proof,
+                "Companions cannot run in the sandbox. ",
+            ),
+            Vec::new(),
+            SourceMap::new(),
+            request.format,
+        );
+    }
+    crate::companion::pdf::Stages::scope(request.settings.sandbox, |stages| {
+        run(request, input, stages, omitted, structured)
+    })
+}
+
+fn check_input(input: &str, sandbox: bool, bundle: bool) -> Result<Vec<u8>> {
+    let bytes = if is_stream_input(input) {
+        read_stream_snapshot(input, sandbox)?
+    } else if bundle {
+        evidence::snapshot(input, sandbox)?
+    } else {
+        read_input(input, sandbox)?
+    };
+    if bytes.is_empty() {
+        return Err(io_err!("The input is empty."));
+    }
+    Ok(bytes)
+}
+
+fn run(
+    request: Request<'_>,
+    input: &str,
+    stages: &crate::companion::pdf::Stages,
+    omitted: &mut bool,
+    structured: bool,
+) -> Result<(i32, String)> {
+    let own_checks = request.validate()?;
     let Request {
         mut settings,
         format,
@@ -461,41 +572,16 @@ fn run(request: Request<'_>, input: &str, structured: bool) -> Result<i32> {
         inputs: _,
         bundle,
         signing_key,
-        verify_key,
+        verify_key: _,
     } = request;
     let fail_on = wanted_fail_on.unwrap_or(FailOn::ERROR);
-    let own_checks = [pdf_checks.names()?, citations.names()?].concat();
-    if !preflight && (overlay.is_some() || settings.native.contact_sheet) {
-        return Err(opt_err!("--overlay and --contact-sheet need --preflight."));
-    }
-    if preflight && (checks.is_some() || bundle.is_some() || !own_checks.is_empty()) {
-        return Err(opt_err!(
-            "Use --preflight without --checks or --evidence, and without another check."
-        ));
-    }
-    if signing_key.is_some() && bundle.is_none() {
-        return Err(opt_err!("--signing-key needs --evidence BUNDLE FILE."));
-    }
-    if verify_key.is_some() {
-        return Err(opt_err!(
-            "Use weavon verify evidence OUT.zip --verify-key FILE."
-        ));
-    }
+
     if settings.sandbox {
         enforce_check_sandbox(&mut settings, input, signing_key, &pdf_checks, &citations)?;
     }
     let stdin = is_stdin(Some(input));
     let sandbox = settings.sandbox;
-    let bytes = if is_stream_input(input) {
-        read_stream_snapshot(input, sandbox)?
-    } else if bundle.is_some() {
-        evidence::snapshot(input, sandbox)?
-    } else {
-        read_input(input, sandbox)?
-    };
-    if bytes.is_empty() {
-        return Err(io_err!("The input is empty."));
-    }
+    let bytes = check_input(input, sandbox, bundle.is_some())?;
     if settings.from.is_none() {
         let sniffed = weavon::sniff_format(&bytes);
         if sniffed.format == FormatId::Pdf.as_str()
@@ -540,6 +626,10 @@ fn run(request: Request<'_>, input: &str, structured: bool) -> Result<i32> {
         (true, true) => PDF | INJECTION,
         (true, false) => FONTS | INJECTION,
     });
+    *omitted |= pdf_input && checks & INJECTION != 0 && checks & GLYPHS == 0;
+    if checks & GLYPHS != 0 && !pdf_input {
+        return Err(opt_err!("Use --checks glyphs with a PDF file."));
+    }
     let to_pdf = *settings.to.get_or_insert_with(|| "pdf".to_owned()) == FormatId::Pdf;
     let converts = checks & (AUDIT | FONTS) != 0 || checks & PDF != 0 && !pdf_input;
     if checks & PDF != 0 && !pdf_input && !to_pdf {
@@ -571,6 +661,15 @@ fn run(request: Request<'_>, input: &str, structured: bool) -> Result<i32> {
     if citations.wanted {
         citations.keep_findings(checks & LINT != 0, &mut diagnostics);
     }
+    let mut details = Vec::new();
+    let companion = peers::checks(
+        stages,
+        checks,
+        pdf_input,
+        &bytes,
+        &mut diagnostics,
+        &mut details,
+    );
     let pdf_input_diagnostics = if checks & PDF != 0 && pdf_input {
         pdf_findings(&bytes)
     } else {
@@ -586,13 +685,30 @@ fn run(request: Request<'_>, input: &str, structured: bool) -> Result<i32> {
             &mut injection_diagnostics,
         );
     }
-    let mut details = Vec::new();
     let mut own_diagnostics = Vec::new();
     if !own_checks.is_empty() {
         pdf_checks.run(&bytes, sandbox, &mut details, &mut own_diagnostics)?;
         let from = from_format.as_deref();
         details.push_all(citations.run(&bytes, input, from, sandbox, &mut own_diagnostics)?);
     }
+    let companion = match companion {
+        Ok(_) if stages.refused() && checks & (INJECTION | GLYPHS) != 0 => {
+            Err(crate::companion::missing(
+                weavon_companion_ipc::protocol::Peer::Press,
+                "/BrotliDecode. ",
+            ))
+        }
+        other => other,
+    };
+    let (code, glyph_digest) = match companion {
+        Ok(result) => result,
+        Err(error) => {
+            diagnostics.extend(pdf_input_diagnostics);
+            diagnostics.extend(injection_diagnostics);
+            diagnostics.extend(own_diagnostics);
+            return refusal(&error, diagnostics, sources, format);
+        }
+    };
     let mut snapshot = Some(bytes);
     let conversion = if converts {
         let preloaded = if bundle.is_some() {
@@ -628,10 +744,27 @@ fn run(request: Request<'_>, input: &str, structured: bool) -> Result<i32> {
     for name in own_checks {
         names.insert(names.partition_point(|other| *other < name), name);
     }
-    if let (Some(path), Some(bytes)) = (bundle, snapshot) {
-        evidence::write(path, signing_key, sandbox, input, &bytes, &report, &names)?;
+    if code == 0
+        && let (Some(path), Some(bytes)) = (bundle, snapshot)
+    {
+        evidence::write(
+            path,
+            signing_key,
+            sandbox,
+            input,
+            &bytes,
+            &report,
+            evidence::Checks {
+                names: &names,
+                glyph_digest: glyph_digest.as_deref(),
+            },
+        )?;
     }
-    write_with_details(&details, &report, format, fail_on, &names, structured)
+    let status = Predicate::completed(fail_on.fails(&report)).status();
+    Ok((
+        code.max(status),
+        render_with_details(&details, &report, format, &names, structured),
+    ))
 }
 
 fn enforce_check_sandbox(

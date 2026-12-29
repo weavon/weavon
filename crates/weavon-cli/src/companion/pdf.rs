@@ -1,0 +1,254 @@
+use super::{Digest32, Error, Grant, InstalledHost, JobMeta, Operation, Peer, Request, commands};
+use super::{Record, RecordLimits, records};
+use crate::lists::CollectVec as _;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use weavon::byte_source::ByteSource;
+use weavon::{Context, Diagnostic};
+use weavon_companion_ipc::glyph;
+use weavon_companion_ipc::protocol::FailCode;
+use weavon_cos::{CosDoc, CosError, CosLimits, Limit, StreamStageDecoder};
+
+pub(crate) fn digest(bytes: &[u8]) -> Digest32 {
+    Digest32::from_bytes(*weavon::revision::Sha256Digest::of(bytes).as_bytes())
+}
+
+pub(crate) fn grant(op: Operation) -> Grant {
+    Grant {
+        bytes: 512 << 20,
+        steps: 1 << 30,
+        max_out: op.limits().1,
+        ms: 30_000,
+        depth: 64,
+    }
+}
+
+pub(crate) struct Stages {
+    host: Option<InstalledHost>,
+    decoded: RefCell<BTreeMap<Digest32, Vec<u8>>>,
+    remaining: Cell<usize>,
+    fuel: Cell<u64>,
+    deadline: Instant,
+    refused: Cell<bool>,
+}
+
+impl Stages {
+    pub(crate) fn scope<T>(sandbox: bool, run: impl FnOnce(&Self) -> T) -> T {
+        let grant = grant(Operation::PdfBrotli);
+        let stages = Rc::new(Self {
+            host: if sandbox {
+                None
+            } else {
+                commands::host(Peer::Press).ok()
+            },
+            decoded: RefCell::default(),
+            remaining: Cell::new(64 << 20),
+            fuel: Cell::new(grant.steps),
+            deadline: Instant::now() + Duration::from_millis(grant.ms),
+            refused: Cell::new(false),
+        });
+        weavon_cos::with_stream_decoder(stages.clone(), || run(&stages))
+    }
+
+    pub(crate) fn inspect(&self, source: &dyn ByteSource) -> Vec<String> {
+        let mut issues = Vec::new();
+        let limits = CosLimits {
+            deadline: Some(self.deadline),
+            ..CosLimits::default()
+        };
+        let result = CosDoc::open(source, limits).and_then(|doc| {
+            doc.inspect_brotli(|object, index, cause| {
+                issues.push(format!(
+                    "Object {object}, filter {index} /BrotliDecode: {cause}."
+                ));
+            })
+        });
+        if let Err(error) = result
+            && (self.refused.get()
+                || matches!(error, CosError::Timeout | CosError::Limit(_))
+                || !self.decoded.borrow().is_empty())
+        {
+            issues.push(format!("/BrotliDecode: {error}."));
+        }
+        issues
+    }
+
+    pub(crate) fn require(&self, source: &dyn ByteSource) -> crate::Result<()> {
+        let issues = self.inspect(source);
+        if self.refused.get() {
+            return Err(commands::missing(
+                Peer::Press,
+                &format!("{} ", issues.join(" ")),
+            ));
+        }
+        if !issues.is_empty() {
+            return Err(crate::app_err(&issues.join(" ")));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn require_pdf(&self, bytes: &[u8]) -> crate::Result<bool> {
+        let pdf = weavon_cos::Version::from_header(bytes).is_some();
+        if pdf {
+            self.require(&weavon::byte_source::SliceSource(bytes))?;
+        }
+        Ok(pdf)
+    }
+
+    pub(crate) fn read<T>(
+        settings: &crate::settings::Settings,
+        source: &dyn ByteSource,
+        context: &mut Context,
+        read: impl FnOnce(&mut Context) -> weavon::Result<T>,
+    ) -> crate::Result<T> {
+        Self::scope(settings.sandbox, |stages| {
+            if settings.native.strict {
+                stages.require(source)?;
+            } else {
+                for issue in stages.inspect(source) {
+                    context.emit_diagnostic(Diagnostic::warning("W_PDF_STREAM_SKIPPED", issue));
+                }
+            }
+            let result = read(context);
+            if settings.native.strict && stages.refused.get() {
+                return Err(commands::missing(Peer::Press, "/BrotliDecode. "));
+            }
+            Ok(result?)
+        })
+    }
+
+    pub(crate) fn proof_pins(&self) -> crate::Result<(Digest32, Digest32)> {
+        self.host
+            .as_ref()
+            .and_then(|host| host.verified(Peer::Proof).ok())
+            .and_then(|checked| {
+                checked.session().ok()?;
+                checked.signed.glyphs
+            })
+            .ok_or_else(|| commands::missing(Peer::Proof, ""))
+    }
+
+    pub(crate) fn glyphs(
+        &self,
+        pdf: &[u8],
+        pins: (Digest32, Digest32),
+    ) -> super::Result<(glyph::Evidence, String)> {
+        let host = self.host.as_ref().ok_or(Error::UnverifiedPeer)?;
+        let mut grant = grant(Operation::PdfGlyphs);
+        grant.ms = super::time_left(self.deadline)?.as_millis().max(1) as u64;
+        let decoded = self.decoded.borrow();
+        let entries = decoded
+            .iter()
+            .map(|(&key, bytes)| Record { key, bytes })
+            .collect_vec();
+        let max = records::MAX_PDF_BODY.min(grant.bytes);
+        let limits = RecordLimits {
+            max_suffix: max as usize,
+            max_record: max as usize,
+        };
+        let mut fuel = super::budget(grant);
+        let body = records::encode_records(pdf, &entries, limits, max, &mut fuel)?;
+        let meta = JobMeta::PdfGlyphs {
+            policy_sha256: pins.0,
+            references_sha256: pins.1,
+            transcript_bytes: (body.len() - pdf.len()) as u64,
+        };
+        let response = host.run(
+            Request {
+                meta,
+                body: &body,
+                grant,
+            },
+            self.deadline,
+        )?;
+        let evidence = glyph::verify(&response, pdf, pins, &mut fuel)?;
+        Ok((
+            evidence,
+            String::from_utf8(response).map_err(|_| Error::InvalidMessage)?,
+        ))
+    }
+
+    pub(crate) fn refused(&self) -> bool {
+        self.refused.get()
+    }
+
+    fn decode(&self, coded: &[u8], cap: usize) -> super::Result<Vec<u8>> {
+        if self.refused.get() {
+            return Err(Error::UnverifiedPeer);
+        }
+        let mut grant = grant(Operation::PdfBrotli);
+        grant.steps = self.fuel.get();
+        grant.max_out = cap.min(self.remaining.get()) as u64;
+        grant.ms = super::time_left(self.deadline)?.as_millis().max(1) as u64;
+        if grant.max_out == 0 || grant.steps == 0 {
+            return Err(Error::DecodedLimit);
+        }
+        let key = digest(coded);
+        if let Some(bytes) = self.decoded.borrow().get(&key) {
+            if bytes.len() as u64 > grant.max_out {
+                return Err(Error::DecodedLimit);
+            }
+            return Ok(bytes.clone());
+        }
+        let host = self.host.as_ref().ok_or(Error::UnverifiedPeer)?;
+        let reply = host
+            .run_metered(
+                Request {
+                    meta: JobMeta::PdfBrotli,
+                    body: coded,
+                    grant,
+                },
+                self.deadline,
+            )
+            .inspect_err(|error| {
+                if matches!(error, Error::PeerFailed(_)) {
+                    self.fuel.set(0);
+                }
+            })?;
+        self.fuel.set(grant.steps - reply.steps);
+        self.decoded.borrow_mut().insert(key, reply.bytes.clone());
+        Ok(reply.bytes)
+    }
+}
+
+impl StreamStageDecoder for Stages {
+    fn brotli(&self, coded: &[u8], cap: usize) -> Result<Vec<u8>, CosError> {
+        let exhausted = || CosError::Limit(Limit::TotalDecodedLen);
+        self.fuel.set(
+            self.fuel
+                .get()
+                .checked_sub(coded.len() as u64 + 1)
+                .ok_or_else(exhausted)?,
+        );
+        let decoded = self.decode(coded, cap).map_err(|error| match error {
+            Error::PeerFailed(FailCode::Invalid) => CosError::Malformed {
+                offset: 0,
+                reason: "invalid Brotli data",
+            },
+            Error::Deadline => CosError::Timeout,
+            Error::BodyLimit
+            | Error::GrantExceeded
+            | Error::DecodedLimit
+            | Error::PeerFailed(FailCode::Limit) => exhausted(),
+            _ => {
+                self.refused.set(true);
+                CosError::UnsupportedFilter("BrotliDecode".into())
+            }
+        })?;
+        self.fuel.set(
+            self.fuel
+                .get()
+                .checked_sub(decoded.len() as u64)
+                .ok_or_else(exhausted)?,
+        );
+        self.remaining.set(
+            self.remaining
+                .get()
+                .checked_sub(decoded.len())
+                .ok_or_else(exhausted)?,
+        );
+        Ok(decoded)
+    }
+}

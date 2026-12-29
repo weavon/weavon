@@ -36,8 +36,10 @@ impl<'a> ErrorRecord<'a> {
         w.field_usize("schema_version", 1)
             .field_str("code", self.code)
             .field_str("message", self.message)
-            .field_opt_str("address", self.address)
-            .field_opt_str("fix", self.fix);
+            .field_opt_str("address", self.address);
+        if self.code != "E_PACK_ROOT_MISSING" {
+            w.field_opt_str("fix", self.fix);
+        }
     }
 
     /// Returns one JSON object without a line terminator.
@@ -104,6 +106,8 @@ impl Error {
             (Self::App(_), "ocr") => "E_OCR_PACK_MISSING",
             (Self::App(_), "ocr-refused") => "E_OCR_PACK_REFUSED",
             (Self::App(_), "ocr-failed") => "E_OCR_FAILED",
+            (Self::App(_), "companion") => "E_COMPANION_MISSING",
+            (Self::App(_), "pack-root") => "E_PACK_ROOT_MISSING",
             (Self::App(_), "tool") => "E_TOOL_MISSING",
             _ => return None,
         };

@@ -241,6 +241,10 @@ pub(super) fn limits(repair: bool) -> CosLimits {
 }
 
 pub(super) fn run(args: &[String]) -> Result<i32> {
+    crate::companion::pdf::Stages::scope(false, |stages| run_with_stages(args, stages))
+}
+
+fn run_with_stages(args: &[String], stages: &crate::companion::pdf::Stages) -> Result<i32> {
     let job = parse(args)?;
     let mut sources = Vec::new();
     let mut remaining = MAX_BYTES;
@@ -252,6 +256,9 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
                 .is_some_and(|hash| !sha256_hex(&bytes).eq_ignore_ascii_case(hash))
         {
             return Err(failed(cold!("The SHA-256 digest does not match the file.")));
+        }
+        if matches!(job.op, Edit::Redact(_)) {
+            stages.require(&SliceSource(&bytes))?;
         }
         remaining -= bytes.len();
         sources.push(SliceSource(bytes));
