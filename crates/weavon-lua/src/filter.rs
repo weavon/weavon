@@ -9,7 +9,7 @@ use weavon_core::{
 use std::cell::{RefCell, RefMut};
 
 use crate::construct::Call;
-use crate::convert::{self, ReaderLookup, WriterLookup};
+use crate::convert::{self, LuaContext, ReaderLookup, WriterLookup};
 use crate::host::{self, Host};
 use crate::module;
 use crate::options::{
@@ -360,7 +360,7 @@ pub(crate) fn run_init(cx: &Cx, environment: &FilterEnvironment) -> Peek<()> {
         globals.raw_set(name, Value::Nil)?;
     }
     let name = String::from_utf8_lossy(name);
-    let error = match runtime::load_code(cx.lua, environment.mode, source, &name) {
+    let error = match runtime::load_code(cx.lua, environment.mode, source, &name, None) {
         Ok(chunk) => {
             let pcall = push::expect_function(push::raw_get_value(&globals, "pcall")?)?;
             let results = push::call_all(&pcall, vec![Value::Function(chunk)])?;
@@ -485,12 +485,11 @@ fn run_scoped_op(
             };
             borrow(context, BUSY)
                 .and_then(|mut context| {
-                    convert::without_system_access(environment.mode, &mut context, |context| {
-                        match op {
-                            ScopedOp::Read => convert::read(&call, environment.readers, context),
-                            _ => convert::write(&call, environment.writers, context),
-                        }
-                    })
+                    let context = &mut *LuaContext::new(environment.mode, &mut context);
+                    match op {
+                        ScopedOp::Read => convert::read(&call, environment.readers, context),
+                        _ => convert::write(&call, environment.writers, context),
+                    }
                 })
                 .and_then(push::one)
         }
@@ -512,10 +511,9 @@ fn run_scoped_op(
                 .citeproc
                 .ok_or_else(|| PeekError::throw("pandoc.utils.citeproc is not available".into()))?;
             let mut context = borrow(context, BUSY)?;
-            convert::without_system_access(environment.mode, &mut context, |context| {
-                process(context, &mut doc, environment)
-            })
-            .map_err(|error| PeekError::throw(error.to_string()))?;
+            let context = &mut *LuaContext::new(environment.mode, &mut context);
+            process(context, &mut doc, environment)
+                .map_err(|error| PeekError::throw(error.to_string()))?;
             push::one(push::pandoc(lua, &doc)?)
         })(),
         ScopedOp::CompileTemplate => {
@@ -609,53 +607,43 @@ fn in_scope_dyn(
     let os = RefCell::new(Os::default());
     let result = lua.scope(|scope| {
         let native = push::registry_table(lua, module::NATIVE)?;
-        let make_op = |op: ScopedOp| {
-            let context = &context;
-            let os = &os;
-            scope.create_function(move |lua, arguments: Variadic<Value>| {
-                let result =
-                    run_scoped_op(op, lua, max_depth, environment, context, os, &arguments);
-                Ok(MultiValue::from_vec(result?))
-            })
+        let functions = |ops: &[ScopedOp]| -> Peek<Vec<Value>> {
+            let mut functions = Vec::with_capacity(4);
+            for op in ops {
+                let (op, context, os) = (*op, &context, &os);
+                let function = scope.create_function(move |lua, arguments: Variadic<Value>| {
+                    let result =
+                        run_scoped_op(op, lua, max_depth, environment, context, os, &arguments);
+                    Ok(MultiValue::from_vec(result?))
+                })?;
+                functions.push(Value::Function(function));
+            }
+            Ok(functions)
         };
-        let report = make_op(ScopedOp::Warn)?;
-        push::call_void(&native, "install_warn", vec![Value::Function(report)])?;
+        push::call_void(&native, "install_warn", functions(&[ScopedOp::Warn])?)?;
         if environment.mode != Mode::Full {
             let set_output = push::registry_function(lua, crate::runtime::PRINT_OUTPUT)?;
-            push::call(
-                &set_output,
-                vec![Value::Function(make_op(ScopedOp::Print)?)],
-            )?;
+            push::call(&set_output, functions(&[ScopedOp::Print])?)?;
         }
-        let read = make_op(ScopedOp::Read)?;
-        let write = make_op(ScopedOp::Write)?;
-        push::call_void(
-            &native,
-            "convert_functions",
-            vec![
-                Value::Function(read),
-                Value::Function(write),
-                Value::Table(convert::readers_table(lua, environment.readers)?),
-                Value::Table(convert::writers_table(lua, environment.writers)?),
-            ],
-        )?;
-        let citeproc = make_op(ScopedOp::Citeproc)?;
-        let compile_template = make_op(ScopedOp::CompileTemplate)?;
-        push::call_void(
-            &native,
-            "document_functions",
-            vec![Value::Function(citeproc), Value::Function(compile_template)],
-        )?;
-
-        let host_call = make_op(ScopedOp::Host)?;
-        push::call_void(&native, "host_functions", vec![Value::Function(host_call)])?;
+        let mut converters = functions(&[ScopedOp::Read, ScopedOp::Write])?;
+        converters.push(Value::Table(convert::readers_table(
+            lua,
+            environment.readers,
+        )?));
+        converters.push(Value::Table(convert::writers_table(
+            lua,
+            environment.writers,
+        )?));
+        push::call_void(&native, "convert_functions", converters)?;
+        let document = functions(&[ScopedOp::Citeproc, ScopedOp::CompileTemplate])?;
+        push::call_void(&native, "document_functions", document)?;
+        push::call_void(&native, "host_functions", functions(&[ScopedOp::Host])?)?;
 
         // ADR 30: the `io`, `os` and `package` libraries of sandboxed mode
         // call the host of the conversion through this function.
         let sandboxed = environment.mode == Mode::Sandboxed;
         if sandboxed {
-            let vfs = make_op(ScopedOp::Vfs)?;
-            crate::sandbox::activate(lua, Some(vfs))?;
+            crate::sandbox::activate(lua, functions(&[ScopedOp::Vfs])?)?;
         }
 
         // ADR 11: restricted mode has no function with file access. In
@@ -663,8 +651,7 @@ fn in_scope_dyn(
         // also when the conversion has a restricted host, because Pandoc
         // permits them with `--sandbox` (row I-CONTRACTS-03).
         if environment.mode == Mode::Full {
-            let system = make_op(ScopedOp::System)?;
-            push::call_void(&native, "system_functions", vec![Value::Function(system)])?;
+            push::call_void(&native, "system_functions", functions(&[ScopedOp::System])?)?;
         }
         let mut result = body(&cx).and_then(|()| cx.check_budget());
         if let Some(fatal) = crate::runtime::take_fatal(lua) {
@@ -674,7 +661,7 @@ fn in_scope_dyn(
             // Write each open file while the host is still available. After
             // a failed script, the error of the script is the result.
             let closed = crate::sandbox::close_all(lua);
-            let _ = crate::sandbox::activate(lua, None);
+            let _ = crate::sandbox::activate(lua, Vec::new());
             if result.is_ok() {
                 closed?;
             }
@@ -921,7 +908,13 @@ pub(crate) fn sandbox_display_name(path: &str) -> &str {
 /// Compiles a script file as Pandoc does: without a byte order mark and
 /// without a first line that starts with `#`, so that a script can be a
 /// program of a Unix shell. The line end stays for the line count.
-pub(crate) fn load_chunk(cx: &Cx, path: &str, source: &[u8], mode: Mode) -> Peek<Function> {
+pub(crate) fn load_chunk(
+    cx: &Cx,
+    path: &str,
+    source: &[u8],
+    mode: Mode,
+    env: Option<Table>,
+) -> Peek<Function> {
     let source = source.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(source);
     let source = match source {
         [b'#', ..] => {
@@ -939,7 +932,7 @@ pub(crate) fn load_chunk(cx: &Cx, path: &str, source: &[u8], mode: Mode) -> Peek
         path
     };
     let name = weavon_ast::join_text!("@", display);
-    runtime::load_code(cx.lua, mode, source, &name)
+    runtime::load_code(cx.lua, mode, source, &name, env)
         .map_err(|error| PeekError::throw(runtime::message(&error)))
 }
 
@@ -947,7 +940,7 @@ pub(crate) fn load_chunk(cx: &Cx, path: &str, source: &[u8], mode: Mode) -> Peek
 /// that the file returns, the one table that it returns, or the global
 /// functions when it returns nothing.
 fn load_filters(cx: &Cx, filter: &LuaFilter, mode: Mode) -> Peek<Vec<Filter>> {
-    let chunk = load_chunk(cx, filter.path, filter.source, mode)?;
+    let chunk = load_chunk(cx, filter.path, filter.source, mode, None)?;
     run_chunk(cx, chunk, cx.lua.globals())
 }
 

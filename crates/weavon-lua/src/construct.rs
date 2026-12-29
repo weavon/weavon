@@ -7,7 +7,7 @@
 use mlua::Value;
 use weavon_ast::{Inline, Pandoc};
 
-use crate::peek::{Cx, LuaText, Peek, PeekError, is_none_or_nil, none, retrieving};
+use crate::peek::{Cx, LuaText, Peek, PeekError, argument, is_none_or_nil, retrieving};
 use crate::push;
 use crate::tree::{Constructor, Field, Kind, Map, Node, Spec};
 use crate::typed::new_object;
@@ -25,14 +25,7 @@ pub(crate) struct Call<'a> {
 impl Call<'_> {
     /// Returns argument `index` (from 0), or the "no value" marker.
     pub(crate) fn argument(&self, index: usize) -> Value {
-        self.arguments.get(index).cloned().unwrap_or_else(none)
-    }
-
-    fn in_context<T>(&self, parameter: &str, result: Peek<T>) -> Peek<T> {
-        match result {
-            Ok(value) => Ok(value),
-            Err(error) => Err(error.with_argument(parameter, self.name)),
-        }
+        argument(self.arguments, index).clone()
     }
 
     /// Reads a required argument.
@@ -42,9 +35,10 @@ impl Call<'_> {
         parameter: &str,
         read: impl FnOnce(&Value) -> Peek<T>,
     ) -> Peek<T> {
-        let missing = none();
-        let value = self.arguments.get(index).unwrap_or(&missing);
-        self.in_context(parameter, read(value))
+        match read(argument(self.arguments, index)) {
+            Ok(value) => Ok(value),
+            Err(error) => Err(error.with_argument(parameter, self.name)),
+        }
     }
 
     /// Reads an optional argument: `nil` and a missing argument give `None`.
@@ -54,13 +48,10 @@ impl Call<'_> {
         parameter: &str,
         read: impl FnOnce(&Value) -> Peek<T>,
     ) -> Peek<Option<T>> {
-        let Some(value) = self.arguments.get(index) else {
-            return Ok(None);
-        };
-        if is_none_or_nil(value) {
+        if is_none_or_nil(argument(self.arguments, index)) {
             return Ok(None);
         }
-        self.in_context(parameter, read(value)).map(Some)
+        self.required(index, parameter, read).map(Some)
     }
 
     #[inline(never)]

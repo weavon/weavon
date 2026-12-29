@@ -333,7 +333,7 @@ fn property(call: &Call) -> Peek<Value> {
         return Ok(Value::Nil);
     }
     if let Some(cache) = cache_of(lua, &value) {
-        let cached = push::raw_get_value_key(&cache, key.clone())?;
+        let cached = push::raw_get_value_key(&cache, &key)?;
         if !matches!(cached, Value::Nil) {
             return Ok(cached);
         }

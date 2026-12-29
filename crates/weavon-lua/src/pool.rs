@@ -253,7 +253,7 @@ fn create_pooled_state(
             lua,
             max_depth: key.max_depth,
         };
-        let chunk = filter::load_chunk(&cx, filter.path, filter.source, Mode::Full)?;
+        let chunk = filter::load_chunk(&cx, filter.path, filter.source, Mode::Full, None)?;
         lua.set_named_registry_value(POOL_CHUNK, chunk)?;
 
         filter::in_scope(&runtime, environment, context, |cx| {

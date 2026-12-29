@@ -142,11 +142,12 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
             let meta = call.required(0, "meta", |value| cx.meta(value))?;
             let render_blocks = push::nth(call.arguments, 1);
             let render_inlines = push::nth(call.arguments, 2);
-            let table = context_table(cx.lua)?;
-            push::set_ordered(cx.lua, &table, meta.0.into_iter(), |value| {
-                meta_value(cx, value, &render_blocks, &render_inlines)
-            })?;
-            Ok(Value::Table(table))
+            meta_value(
+                cx,
+                MetaValue::MetaMap(meta.0),
+                &render_blocks,
+                &render_inlines,
+            )
         },
         other => Err(PeekError::throw(weavon_ast::join_text!(
             "internal error: unknown function pandoc.template.",

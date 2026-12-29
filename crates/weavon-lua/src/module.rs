@@ -9,7 +9,7 @@ use weavon_core::shared::{stringify, stringify_blocks, stringify_meta};
 use crate::bridge::native_function;
 use crate::construct::{Call, construct, version};
 use crate::object::attribute_list_pairs;
-use crate::peek::{Cx, LuaText, Peek, PeekError, is_none_or_nil, mismatch, none, retrieving};
+use crate::peek::{Cx, LuaText, Peek, PeekError, argument, is_none_or_nil, mismatch, retrieving};
 use crate::properties::get_property;
 use crate::push;
 use crate::show::{list_element, show_node, show_version};
@@ -192,10 +192,6 @@ pub(crate) fn reset_runtime_state(lua: &Lua) -> Peek<()> {
     set_version_globals(lua)
 }
 
-fn argument(arguments: &[Value], index: usize) -> Value {
-    arguments.get(index).cloned().unwrap_or_else(none)
-}
-
 pub(crate) fn name_argument(arguments: &[Value], index: usize) -> Peek<String> {
     match arguments.get(index) {
         Some(Value::String(name)) => Ok((name.text()).into_string()),
@@ -213,8 +209,8 @@ fn dispatch(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
         None => push::one(Value::Nil),
     };
     weavon_ast::match_name! { operation.as_str(),
-        "typename" => known_name(node_type_name(lua, &argument(rest, 0))),
-        "userdata_name" => known_name(type_name(lua, &argument(rest, 0))),
+        "typename" => known_name(node_type_name(lua, argument(rest, 0))),
+        "userdata_name" => known_name(type_name(lua, argument(rest, 0))),
         "repl_terminal" => push::one(Value::Boolean(crate::repl::is_terminal())),
         "repl_banner" => {
             crate::repl::banner_stdout(lua);
@@ -233,7 +229,7 @@ fn dispatch(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
         "version" => versions(cx, rest),
         "list_walk" | "list_clone" | "list_show" => list_operation(cx, &operation, rest),
         "stringify" => {
-            let text = stringify_value(cx, &argument(rest, 0))?;
+            let text = stringify_value(cx, argument(rest, 0))?;
             push::one(push::text(lua, &text)?)
         },
         other => {
@@ -295,8 +291,8 @@ fn error_operation(lua: &Lua, rest: &[Value]) -> Peek<Vec<Value>> {
         )),
         "tostring" => {
             let value = argument(rest, 1);
-            let err = host::<crate::log::LuaError>(lua, &value)
-                .ok_or_else(|| mismatch(lua, "PandocError", &value))?;
+            let err = host::<crate::log::LuaError>(lua, value)
+                .ok_or_else(|| mismatch(lua, "PandocError", value))?;
             push::one(Value::String(err.0.clone()))
         }
         other => Err(PeekError::throw(weavon_ast::join_text!(
@@ -323,24 +319,24 @@ fn property(cx: &Cx, object: &Value, key: &str, has_changes: bool) -> Peek<Value
 
 fn eq_operation(cx: &Cx, rest: &[Value]) -> Peek<Vec<Value>> {
     let (first, second) = (argument(rest, 0), argument(rest, 1));
-    let type_name = node_type_name(cx.lua, &first)
-        .or_else(|| node_type_name(cx.lua, &second))
+    let type_name = node_type_name(cx.lua, first)
+        .or_else(|| node_type_name(cx.lua, second))
         .unwrap_or("");
     let read = |value: &Value| match cx.object(type_name, value) {
         Ok(node) => Ok(Some(node)),
         Err(err) if err.is_failure() => Ok(None),
         Err(thrown) => Err(thrown),
     };
-    let (first, second) = (read(&first)?, read(&second)?);
+    let (first, second) = (read(first)?, read(second)?);
     push::one(Value::Boolean(first.is_some() && first == second))
 }
 
 fn tostring_operation(cx: &Cx, rest: &[Value]) -> Peek<Vec<Value>> {
     let lua = cx.lua;
     let value = argument(rest, 0);
-    let type_name = node_type_name(cx.lua, &value).unwrap_or("");
+    let type_name = node_type_name(cx.lua, value).unwrap_or("");
     if type_name == "ListAttributes"
-        && let Value::UserData(ref data) = value
+        && let Value::UserData(data) = value
     {
         return push::one(push::text(
             lua,
@@ -357,7 +353,7 @@ fn tostring_operation(cx: &Cx, rest: &[Value]) -> Peek<Vec<Value>> {
         let text = show_version(&parts);
         return push::one(push::text(lua, &text)?);
     }
-    let node = cx.object(type_name, &value).map_err(PeekError::thrown)?;
+    let node = cx.object(type_name, value).map_err(PeekError::thrown)?;
     let text = show_node(&node, cx.max_depth)?.unwrap_or_default();
     push::one(push::text(lua, &text)?)
 }
@@ -513,7 +509,7 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
     let operation = name_argument(arguments, 0)?;
     let first = argument(arguments, 1);
     let own_cache =
-        || cache_of(lua, &first).filter(|_| node_type_name(lua, &first) == Some("Version"));
+        || cache_of(lua, first).filter(|_| node_type_name(lua, first) == Some("Version"));
     weavon_ast::match_name! { operation.as_str(),
         "construct" => {
             let name = name_argument(arguments, 1)?;
@@ -526,7 +522,7 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
             push::one(version_object(lua, parts)?)
         },
         "new" => {
-            let parts = version(cx, &first).map_err(PeekError::thrown)?;
+            let parts = version(cx, first).map_err(PeekError::thrown)?;
             push::one(version_object(lua, parts)?)
         },
         "compare" => {
@@ -547,10 +543,10 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
             let cache = match own_cache() {
                 Some(cache) => cache,
                 None => {
-                    let parts = with_node(lua, &first, |node| node.parts().map(<[_]>::to_vec))
+                    let parts = with_node(lua, first, |node| node.parts().map(<[_]>::to_vec))
                         .flatten()
-                        .ok_or_else(|| mismatch(cx.lua, "Version", &first).thrown())?;
-                    let cache = ensure_cache(lua, &first)?;
+                        .ok_or_else(|| mismatch(cx.lua, "Version", first).thrown())?;
+                    let cache = ensure_cache(lua, first)?;
                     for (index, part) in parts.into_iter().enumerate() {
                         push::raw_set_index(&cache, index + 1, Value::Integer(part))?;
                     }
@@ -559,7 +555,7 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
             };
             let key = argument(arguments, 2);
             let value = argument(arguments, 3);
-            push::raw_set_value_key(&cache, key, value)?;
+            push::raw_set_value_key(&cache, key.clone(), value.clone())?;
             Ok(Vec::new())
         },
         "index" => {
@@ -567,11 +563,11 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
             if let Some(cache) = own_cache() {
                 return push::one(push::raw_get_value_key(&cache, key)?);
             }
-            let parts = version(cx, &first).map_err(PeekError::thrown)?;
+            let parts = version(cx, first).map_err(PeekError::thrown)?;
             let index = match key {
                 Value::Integer(index) => usize::try_from(index.wrapping_sub(1)).ok(),
                 Value::Number(_) => cx
-                    .integral(&key)
+                    .integral(key)
                     .ok()
                     .and_then(|index| usize::try_from(index.wrapping_sub(1)).ok()),
                 _ => None,

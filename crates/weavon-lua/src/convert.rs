@@ -6,6 +6,7 @@
 //! crate `weavon`.
 
 use std::collections::BTreeMap;
+use std::ops::{Deref, DerefMut};
 use weavon_core::shared::IntoText;
 
 use mlua::{Lua, Table, Value};
@@ -19,6 +20,7 @@ use weavon_core::{
 use crate::runtime::Mode;
 
 use crate::construct::Call;
+use crate::filter::FilterEnvironment;
 use crate::options::{reader_options, writer_options};
 use crate::peek::{Cx, LuaText, Peek, PeekError, described_type, mismatch, retrieving, within};
 use crate::push;
@@ -40,23 +42,87 @@ pub(crate) fn no_writer(_: &str) -> Option<Writer> {
     None
 }
 
-/// Runs `convert` with a context that has no system access, for
-/// restricted mode (ADR 11): a reader or writer that reads a file, fetches
-/// a URL or starts a process gets an error, and the host of the
-/// conversion is never called. The messages and the media go to the
-/// context of the conversion. Full and sandboxed mode run `convert` with
-/// the context of the conversion.
-pub(crate) fn without_system_access<T>(
-    mode: Mode,
-    context: &mut Context,
-    convert: impl FnOnce(&mut Context) -> T,
-) -> T {
-    // Sandboxed mode uses the host of the conversion, which is its
-    // security boundary (ADR 30).
-    if mode != Mode::Restricted {
-        return convert(context);
+/// The context of the conversion with the system access of a Lua mode, until
+/// this value drops.
+pub(crate) struct LuaContext<'a> {
+    context: &'a mut Context,
+    /// A context with a pure virtual file tree. It gives its media and its
+    /// messages back to `context`.
+    isolated: Option<Box<Context>>,
+    /// The host of a sandbox, which does not hold for the functions of full mode.
+    sandbox: Option<Box<dyn weavon_core::Host>>,
+}
+
+impl<'a> LuaContext<'a> {
+    /// Restricted mode (ADR 11) has no system access: a reader or writer that
+    /// reads a file, fetches a URL or starts a process gets an error, and the
+    /// host of the conversion is never called. Full and sandboxed mode use the
+    /// host of the conversion, which is the security boundary of sandboxed mode
+    /// (ADR 30).
+    pub(crate) fn new(mode: Mode, context: &'a mut Context) -> Self {
+        let files = (mode == Mode::Restricted).then(BTreeMap::new);
+        Self::with_files(context, files)
     }
-    with_read_env(context, BTreeMap::new(), convert)
+
+    pub(crate) fn with_system(environment: &FilterEnvironment, context: &'a mut Context) -> Self {
+        let sandbox = (environment.mode == Mode::Full && environment.sandbox)
+            .then(|| context.replace_host(weavon_core::NativeHost.boxed()));
+        let mut context = Self::new(environment.mode, context);
+        context.sandbox = sandbox;
+        context
+    }
+
+    #[inline(never)]
+    fn with_files(context: &'a mut Context, files: Option<BTreeMap<Text, Vec<u8>>>) -> Self {
+        let isolated = files.map(|files| {
+            context.load_pending_translations();
+            let host = PureHost {
+                files,
+                time: context.host().current_time(),
+                sandboxed: context.is_sandboxed(),
+                ..PureHost::default()
+            };
+            let mut inner = Box::new(Context::new(host.boxed()));
+            inner.set_source_date_epoch(context.source_date_epoch());
+            inner.state = context.state.clone();
+            inner.set_conversion_limits(context.conversion_limits());
+            std::mem::swap(&mut inner.media, &mut context.media);
+            inner
+        });
+        Self {
+            context,
+            isolated,
+            sandbox: None,
+        }
+    }
+}
+
+impl Deref for LuaContext<'_> {
+    type Target = Context;
+
+    fn deref(&self) -> &Context {
+        self.isolated.as_deref().unwrap_or(self.context)
+    }
+}
+
+impl DerefMut for LuaContext<'_> {
+    fn deref_mut(&mut self) -> &mut Context {
+        self.isolated.as_deref_mut().unwrap_or(self.context)
+    }
+}
+
+impl Drop for LuaContext<'_> {
+    fn drop(&mut self) {
+        if let Some(mut inner) = self.isolated.take() {
+            self.context.media = std::mem::take(&mut inner.media);
+            for message in inner.log() {
+                self.context.report(message.clone());
+            }
+        }
+        if let Some(sandbox) = self.sandbox.take() {
+            self.context.replace_host(sandbox);
+        }
+    }
 }
 
 /// The default format of both functions in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (probed; the
@@ -257,7 +323,8 @@ pub(crate) fn read(call: &Call, lookup: ReaderLookup, context: &mut Context) -> 
     if let Some(remaining) = crate::tree::remaining_memory(cx.lua) {
         clamp_limits_to_memory(&mut context.limits, remaining);
     }
-    let run_reader = |context: &mut Context| -> Peek<weavon_ast::Pandoc> {
+    let doc = {
+        let context = &mut *LuaContext::with_files(context, env_files);
         let outer_shadow = context.take_office_shadow();
         let native = context.compat_mode().is_native();
         let preserve_shadow = context.preserve_office_shadow();
@@ -269,15 +336,13 @@ pub(crate) fn read(call: &Call, lookup: ReaderLookup, context: &mut Context) -> 
                 let sources = build_text_sources(call, &format.name, &markup)?;
                 crate::bridge::on_enough_stack(cx.max_depth, || {
                     reader.read(&sources, &options, context)
-                })?
-                .map_err(|error| thrown(&error))
+                })
             }
             Reader::Binary(reader) => {
                 let bytes = markup.concat();
                 crate::bridge::on_enough_stack(cx.max_depth, || {
                     reader.read(&bytes, &options, context)
-                })?
-                .map_err(|error| thrown(&error))
+                })
             }
         })();
         context.set_office_shadow(outer_shadow);
@@ -286,46 +351,13 @@ pub(crate) fn read(call: &Call, lookup: ReaderLookup, context: &mut Context) -> 
         }
         doc
     };
-    let doc = match env_files {
-        None => run_reader(context),
-        Some(files) => with_read_env(context, files, run_reader),
-    };
     context.limits = saved_limits;
-    let doc = doc?;
+    let doc = doc?.map_err(|error| thrown(&error))?;
     let pushed = push::pandoc(cx.lua, &doc)?;
     if let Some(stats) = crate::typed::with_node(cx.lua, &pushed, crate::tree::Node::stats) {
         crate::runtime::charge_host_work(cx.lua, stats.weigh(1_024, 16) as u64)?;
     }
     Ok(pushed)
-}
-
-/// Runs `convert` with a pure virtual file tree built from `read_env`,
-/// forwarding media and log messages back to `context`.
-fn with_read_env<T>(
-    context: &mut Context,
-    files: BTreeMap<Text, Vec<u8>>,
-    convert: impl FnOnce(&mut Context) -> T,
-) -> T {
-    context.load_pending_translations();
-    let mut inner = Context::new(
-        PureHost {
-            files,
-            time: context.host().current_time(),
-            sandboxed: context.is_sandboxed(),
-            ..PureHost::default()
-        }
-        .boxed(),
-    );
-    inner.set_source_date_epoch(context.source_date_epoch());
-    inner.state = context.state.clone();
-    inner.set_conversion_limits(context.conversion_limits());
-    inner.media = std::mem::take(&mut context.media);
-    let result = convert(&mut inner);
-    context.media = std::mem::take(&mut inner.media);
-    for message in inner.log() {
-        context.report(message.clone());
-    }
-    result
 }
 
 /// Builds `Sources` for a text reader from `markup`.

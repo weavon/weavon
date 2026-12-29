@@ -3,10 +3,10 @@
 use std::cell::RefCell;
 
 use mlua::Value;
-use weavon_core::{Context, NativeHost};
+use weavon_core::Context;
 
 use crate::construct::Call;
-use crate::convert::without_system_access;
+use crate::convert::LuaContext;
 use crate::filter::{BUSY, FilterEnvironment, borrow};
 use crate::peek::{Cx, Peek, PeekError};
 use crate::push;
@@ -31,56 +31,15 @@ impl<'a, 'context> Host<'a, 'context> {
         }
     }
 
-    #[inline(never)]
-    fn context_dyn(&self, step: &mut dyn FnMut(&mut Context) -> Peek<()>) -> Peek<()> {
-        let mut context = borrow(self.context, BUSY)?;
-        step(&mut context)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn step_missing() -> PeekError {
-        PeekError::throw("internal error: host step did not run".into())
-    }
-
     /// Borrows the context for a step that does not call Lua code.
     pub(crate) fn context<T>(&self, step: impl FnOnce(&mut Context) -> Peek<T>) -> Peek<T> {
-        let mut step = Some(step);
-        let mut out = None;
-        self.context_dyn(&mut |context| {
-            if let Some(step) = step.take() {
-                out = Some(step(context)?);
-            }
-            Ok(())
-        })?;
-        out.ok_or_else(Self::step_missing)
-    }
-
-    #[inline(never)]
-    fn system_dyn(&self, step: &mut dyn FnMut(&mut Context) -> Peek<()>) -> Peek<()> {
-        self.context_dyn(&mut |context| {
-            let mode = self.environment.mode;
-            let saved = (mode == Mode::Full && self.environment.sandbox)
-                .then(|| context.replace_host(NativeHost.boxed()));
-            let result = without_system_access(mode, context, |context| step(context));
-            if let Some(saved) = saved {
-                context.replace_host(saved);
-            }
-            result
-        })
+        step(*borrow(self.context, BUSY)?)
     }
 
     /// Runs a step with the system access for the current Lua mode.
     pub(crate) fn system<T>(&self, step: impl FnOnce(&mut Context) -> Peek<T>) -> Peek<T> {
-        let mut step = Some(step);
-        let mut out = None;
-        self.system_dyn(&mut |context| {
-            if let Some(step) = step.take() {
-                out = Some(step(context)?);
-            }
-            Ok(())
-        })?;
-        out.ok_or_else(Self::step_missing)
+        let mut context = borrow(self.context, BUSY)?;
+        step(&mut LuaContext::with_system(self.environment, &mut context))
     }
 
     /// Returns an error if an operation requires full mode.

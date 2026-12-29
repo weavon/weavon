@@ -14,7 +14,7 @@ use weavon_ast::{Block, Inline, ListAttributes, Pandoc};
 
 use crate::construct::Call;
 use crate::peek::{
-    Cx, LuaText, Peek, PeekError, depth_message, is_none_or_nil, lua_type_name, mismatch, none,
+    Cx, LuaText, NONE, Peek, PeekError, depth_message, is_none_or_nil, lua_type_name, mismatch,
     retrieving,
 };
 use crate::push;
@@ -120,7 +120,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
 
 /// The value of `pandoc.json.null`.
 pub(crate) fn null() -> Value {
-    none()
+    NONE.clone()
 }
 
 /// Encodes a Lua value as a JSON string, returning a decoding error if the

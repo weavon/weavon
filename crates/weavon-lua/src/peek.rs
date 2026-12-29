@@ -307,14 +307,18 @@ fn optional<T>(result: Peek<T>) -> Peek<Option<T>> {
     }
 }
 
-/// Returns the value that stands for a function argument that the caller
-/// did not give. Lua has no value of this kind; a light userdata value with
-/// a null pointer never comes from a script.
-pub(crate) fn none() -> Value {
-    Value::LightUserData(mlua::LightUserData(std::ptr::null_mut()))
+/// The value that stands for a function argument that the caller did not
+/// give. Lua has no value of this kind; a light userdata value with a null
+/// pointer never comes from a script.
+pub(crate) const NONE: &Value = &Value::LightUserData(mlua::LightUserData(std::ptr::null_mut()));
+
+/// Returns argument `index` (from 0), or [`NONE`].
+#[inline(never)]
+pub(crate) fn argument(arguments: &[Value], index: usize) -> &Value {
+    arguments.get(index).unwrap_or(NONE)
 }
 
-/// Returns `true` for the value of [`none`].
+/// Returns `true` for [`NONE`].
 pub(crate) fn is_none(value: &Value) -> bool {
     matches!(value, Value::LightUserData(data) if data.0.is_null())
 }
@@ -440,6 +444,24 @@ impl LuaText for mlua::LuaString {
     }
 }
 
+fn push_item<T>(items: &mut Vec<T>, item: Peek<T>) -> Peek<()> {
+    items.push(item?);
+    Ok(())
+}
+
+/// Returns the position of a key from [`push::set_ordered`].
+#[inline(never)]
+fn key_position(positions: &Value, key: &Value) -> Peek<usize> {
+    let position = match positions {
+        Value::Table(positions) => push::raw_get_value_key(positions, key)?,
+        _ => Value::Nil,
+    };
+    Ok(match position {
+        Value::Integer(position) => usize::try_from(position).unwrap_or(usize::MAX),
+        _ => usize::MAX,
+    })
+}
+
 impl Cx<'_> {
     /// Reads a string. Lua converts a number to a string, as `lua_tolstring`
     /// does.
@@ -518,10 +540,7 @@ impl Cx<'_> {
         mut item: impl FnMut(&Value) -> Peek<T>,
     ) -> Peek<Vec<T>> {
         let mut items = Vec::new();
-        self.for_each_list_item(value, &mut |element| {
-            items.push(item(element)?);
-            Ok(())
-        })?;
+        self.for_each_list_item(value, &mut |element| push_item(&mut items, item(element)))?;
         Ok(items)
     }
 
@@ -617,19 +636,14 @@ impl Cx<'_> {
         mut key: impl FnMut(&Value) -> Peek<K>,
         mut item: impl FnMut(&Value) -> Peek<V>,
     ) -> Peek<impl Iterator<Item = (K, V)>> {
-        let positions = match push::registry_table(self.lua, push::KEY_POSITIONS)?.raw_get(value)? {
-            Value::Table(positions) => Some(positions),
-            _ => None,
-        };
+        let all_positions = push::registry_table(self.lua, push::KEY_POSITIONS)?;
+        let positions = push::raw_get_value_key(&all_positions, value)?;
         let mut entries = Vec::new();
         self.for_each_pair(value, &mut |k, v| {
-            let position = match &positions {
-                Some(positions) => positions.raw_get::<Option<usize>>(k)?,
-                None => None,
-            };
+            let position = key_position(&positions, k)?;
             let k = retrieving("key", key(k))?;
             let v = retrieving("value", item(v))?;
-            entries.push(((position.unwrap_or(usize::MAX), k), v));
+            entries.push(((position, k), v));
             Ok(())
         })?;
         entries.sort_cold_by(|(a, _), (b, _)| a.cmp(b));

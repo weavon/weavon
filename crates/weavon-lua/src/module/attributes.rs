@@ -7,8 +7,8 @@ pub(super) fn attributes(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
     let lua = cx.lua;
     let operation = name_argument(arguments, 0)?;
     let object = argument(arguments, 1);
-    let Some(pairs) = attribute_list_pairs(lua, &object) else {
-        return Err(mismatch(cx.lua, "AttributeList", &object).thrown());
+    let Some(pairs) = attribute_list_pairs(lua, object) else {
+        return Err(mismatch(cx.lua, "AttributeList", object).thrown());
     };
     let key = argument(arguments, 2);
     let pair_value = |pair: &(Text, Text)| -> Peek<Value> {
@@ -24,7 +24,7 @@ pub(super) fn attributes(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
             }
             push::one(Value::Table(push::seq(lua, items)?))
         }
-        "index" => match &key {
+        "index" => match key {
             Value::String(name) => {
                 let name = name.text();
                 match pairs.iter().find(|(k, _)| *k == name) {
@@ -33,7 +33,7 @@ pub(super) fn attributes(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
                 }
             }
             Value::Integer(_) | Value::Number(_) => {
-                let index = cx.integral(&key).map_err(PeekError::thrown)?;
+                let index = cx.integral(key).map_err(PeekError::thrown)?;
                 let item = usize::try_from(index.wrapping_sub(1))
                     .ok()
                     .and_then(|index| pairs.get(index));
@@ -46,9 +46,9 @@ pub(super) fn attributes(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
         },
         "newindex" => {
             let value = argument(arguments, 3);
-            let updated = set_attribute(cx, pairs, &key, &value)?;
+            let updated = set_attribute(cx, pairs, key, value)?;
             let node = Node::new(cx, Kind::AttributeList, [Field::Pairs(updated)])?;
-            replace_node(lua, &object, node);
+            replace_node(lua, object, node);
             Ok(Vec::new())
         }
         other => Err(PeekError::throw(weavon_ast::join_text!(

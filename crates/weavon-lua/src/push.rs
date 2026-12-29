@@ -130,7 +130,7 @@ pub(crate) fn get_value_key(table: &Table, key: Value) -> Peek<Value> {
 
 /// Raw-gets a `Value` key from `table` as a `Value` using one `Table::raw_get<Value, Value>` monomorphization.
 #[inline(never)]
-pub(crate) fn raw_get_value_key(table: &Table, key: Value) -> Peek<Value> {
+pub(crate) fn raw_get_value_key(table: &Table, key: &Value) -> Peek<Value> {
     Ok(table.raw_get(key)?)
 }
 
@@ -149,7 +149,7 @@ pub(crate) fn get_function(table: &Table, key: &str) -> Peek<Function> {
 /// Loads a Lua chunk of this crate. `name` is the chunk name in the messages.
 pub(crate) fn load(lua: &Lua, source: &str, name: &str) -> Peek<Function> {
     let mode = crate::runtime::Mode::Full;
-    let chunk = crate::runtime::load_code(lua, mode, source.as_bytes(), name)?;
+    let chunk = crate::runtime::load_code(lua, mode, source.as_bytes(), name, None)?;
     Ok(chunk)
 }
 
@@ -202,9 +202,19 @@ pub(crate) fn list<T>(
     items: &[T],
     push: impl Fn(&Lua, &T) -> Peek<Value>,
 ) -> Peek<Value> {
-    let mut values = Vec::with_capacity(items.len());
-    for item in items {
-        values.push(push(lua, item)?);
+    let mut item = |index| items.get(index).map(|item| push(lua, item));
+    list_with(lua, items.len(), &mut item)
+}
+
+#[inline(never)]
+fn list_with(
+    lua: &Lua,
+    length: usize,
+    item: &mut dyn FnMut(usize) -> Option<Peek<Value>>,
+) -> Peek<Value> {
+    let mut values = Vec::with_capacity(length);
+    while let Some(value) = item(values.len()) {
+        values.push(value?);
     }
     list_of(lua, "List", values)
 }

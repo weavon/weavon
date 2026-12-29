@@ -99,8 +99,8 @@ fn run_lua(host: &Host, call: &Call, doc: &mut Node, path: &str) -> Peek<()> {
             .read_file_limited(path, limit)
             .map_err(|error| PeekError::throw(open_error(path, &error)))
     })?;
-    let chunk = load_chunk(cx, path, &source, host.environment.mode)?;
-    chunk.set_environment(env.clone())?;
+    let mode = host.environment.mode;
+    let chunk = load_chunk(cx, path, &source, mode, Some(env.clone()))?;
     for filter in run_chunk(cx, chunk, env)? {
         apply_fully(cx, &filter, doc)?;
     }

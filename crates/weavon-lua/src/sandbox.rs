@@ -1,6 +1,6 @@
 //! The Lua libraries `io`, `os` and `package` of sandboxed mode (ADR 30).
 
-use mlua::{Function, Lua, Table, Value};
+use mlua::{Lua, Table, Value};
 
 use crate::peek::Peek;
 use crate::push;
@@ -19,11 +19,10 @@ pub(crate) fn install(lua: &Lua) -> Peek<Table> {
     Ok(file_metatable)
 }
 
-/// Sets the operation function of the current conversion, or removes it.
-pub(crate) fn activate(lua: &Lua, op: Option<Function>) -> Peek<()> {
-    let control = push::registry_table(lua, CONTROL)?;
-    let value = op.map_or(Value::Nil, Value::Function);
-    push::call_void(&control, "install", vec![value])
+/// Sets the operation function of the current conversion. No function removes
+/// the last one.
+pub(crate) fn activate(lua: &Lua, op: Vec<Value>) -> Peek<()> {
+    push::call_void(&push::registry_table(lua, CONTROL)?, "install", op)
 }
 
 pub(crate) fn install_cputime(lua: &Lua) -> Peek<()> {

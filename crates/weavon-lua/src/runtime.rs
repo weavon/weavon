@@ -487,7 +487,7 @@ impl LuaRuntime {
     /// In restricted and sandboxed mode the chunk must be text: Lua does not check
     /// binary chunks, and a crafted one can read and write memory.
     pub fn run(&self, name: &str, source: &[u8]) -> Result<(), Error> {
-        load_code(&self.lua, self.mode, source, name)
+        load_code(&self.lua, self.mode, source, name, None)
             .and_then(|chunk| push::call_all(&chunk, Vec::new()))
             .map_err(|e| to_error(&e))?;
         Ok(())
@@ -503,13 +503,16 @@ pub(crate) fn load_code(
     mode: Mode,
     source: &[u8],
     name: &str,
+    env: Option<mlua::Table>,
 ) -> mlua::Result<mlua::Function> {
-    let chunk = lua.load(source).set_name(name);
-    match mode {
-        Mode::Full => chunk,
-        Mode::Restricted | Mode::Sandboxed => chunk.set_mode(mlua::chunk::ChunkMode::Text),
+    let mut chunk = lua.load(source).set_name(name);
+    if mode != Mode::Full {
+        chunk = chunk.set_mode(mlua::chunk::ChunkMode::Text);
     }
-    .into_function()
+    if let Some(env) = env {
+        chunk = chunk.set_environment(env);
+    }
+    chunk.into_function()
 }
 
 /// Makes the state of full mode.

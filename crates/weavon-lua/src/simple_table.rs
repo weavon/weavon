@@ -86,7 +86,7 @@ fn get_field(lua: &Lua, object: &Value, table: &SimpleTable, key: &Value) -> Pee
         return Ok(Value::Nil);
     };
     let fields = ensure_cache(lua, object)?;
-    let cached = crate::push::raw_get_value_key(&fields, key.clone())?;
+    let cached = crate::push::raw_get_value_key(&fields, key)?;
     if !matches!(cached, Value::Nil) {
         return Ok(cached);
     }
