@@ -65,6 +65,7 @@ pub(super) const EDIT: &[Field] = &[
     boolean("dry_run"),
     array("changes"),
     text("undo_path"),
+    #[cfg(feature = "office-edit")]
     text("calculation"),
     UNTRUSTED,
 ];
