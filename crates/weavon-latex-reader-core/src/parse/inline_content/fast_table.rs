@@ -45,27 +45,16 @@ impl<'a, 'c> Parser<'a, 'c> {
                 continue;
             }
             scratch.0.clear();
-            let mut window = MAX_FAST_SCAN_TOKENS;
-            if pos < self.text_runs_end && tokens.len().saturating_sub(pos) > window {
-                let mut size = 0;
-                for (index, tok) in tokens.at(pos..).iter().enumerate() {
-                    if self.must_stop_at(index) {
-                        return Err(Stop::Late);
-                    }
-                    size += match tok.tag() {
-                        KindTag::TextRun => tok.raw_payload() as usize * 2 - 1,
-                        KindTag::Space => 1,
-                        _ => break,
-                    };
-                }
-                if size > DEADLINE_STEPS {
-                    scratch.0.reserve(size + 1);
-                    window = crate::tokens::BYTES_PER_DEADLINE_CHECK / crate::tokens::MAX_TEXT_RUN;
-                }
-            }
+            let window = self.cell_window(pos, scratch)?;
+            let mut plain = window < MAX_FAST_SCAN_TOKENS
+                && (self.context.deadline().is_some() || self.context.cancel_token().is_some());
+            let mut checked = 0usize;
             let row_done = loop {
                 *steps += 1;
                 if *steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                    if plain && checked == scratch.0.len() {
+                        discard_plain(scratch);
+                    }
                     return Err(Stop::Late);
                 }
                 let end = tokens.len().min(pos + window);
@@ -80,11 +69,24 @@ impl<'a, 'c> Parser<'a, 'c> {
                 *extra_bumps += added;
                 pos = next_pos;
                 if pos >= end && pos < tokens.len() {
+                    if plain {
+                        // The scan can extend the preceding string.
+                        plain = scratch
+                            .0
+                            .at(checked.saturating_sub(1)..)
+                            .iter()
+                            .all(inline_only);
+                        checked = scratch.0.len();
+                    }
                     if self.context.check_deadline().is_err() {
+                        if plain {
+                            discard_plain(scratch);
+                        }
                         return Err(Stop::Late);
                     }
                     continue;
                 }
+                plain = false;
                 let Some(&tok) = tokens.get(pos) else {
                     return Ok(None);
                 };
@@ -199,6 +201,49 @@ impl<'a, 'c> Parser<'a, 'c> {
             pos,
         )))
     }
+
+    fn cell_window(&self, pos: usize, scratch: &mut Inlines) -> R<usize> {
+        let tokens = &self.tokens;
+        let mut window = MAX_FAST_SCAN_TOKENS;
+        if pos < self.text_runs_end && tokens.len().saturating_sub(pos) > window {
+            let mut size = 0;
+            for (index, tok) in tokens.at(pos..).iter().enumerate() {
+                if self.must_stop_at(index) {
+                    return Err(Stop::Late);
+                }
+                size += match tok.tag() {
+                    KindTag::TextRun => tok.raw_payload() as usize * 2 - 1,
+                    KindTag::Space => 1,
+                    _ => break,
+                };
+            }
+            if size > DEADLINE_STEPS {
+                scratch.0.reserve(size + 1);
+                window = DEADLINE_STEPS / crate::tokens::MAX_TEXT_RUN;
+            }
+        }
+        Ok(window)
+    }
+}
+
+fn inline_only(item: &Inline) -> bool {
+    match item {
+        Inline::Str(text) => !text.is_heap_allocated(),
+        Inline::Space | Inline::SoftBreak => true,
+        _ => false,
+    }
+}
+
+// Each batch passed inline_only. Free the buffer without walking millions
+// of elements that own no allocations after the deadline.
+fn discard_plain(scratch: &mut Inlines) {
+    let items = std::mem::take(&mut scratch.0);
+    drop(
+        items
+            .into_iter()
+            .map(std::mem::ManuallyDrop::new)
+            .collect::<Vec<_>>(),
+    );
 }
 
 fn take_cell(scratch: &mut Inlines) -> Vec<Inline> {
@@ -521,5 +566,12 @@ mod tests {
                 "expected Stop::Late (use_cancel={use_cancel}), got {result:?}"
             );
         }
+    }
+    #[test]
+    fn a_cancelled_cell_can_skip_drops_only_for_inline_values() {
+        assert!(inline_only(&Inline::Str("a".into())));
+        assert!(inline_only(&Inline::Space));
+        assert!(!inline_only(&Inline::Str("b".repeat(100).into())));
+        assert!(!inline_only(&Inline::LineBreak));
     }
 }

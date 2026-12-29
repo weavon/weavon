@@ -105,12 +105,13 @@ impl Tree {
             return None;
         }
         let leaves = roles.len().next_power_of_two();
-        let mut ranges = Vec::with_capacity(2 * leaves);
-        for start in (0..2 * leaves).step_by(DEADLINE_STEPS) {
+        let nodes = leaves + roles.len();
+        let mut ranges = Vec::with_capacity(nodes);
+        for start in (0..nodes).step_by(DEADLINE_STEPS) {
             if start > 0 && !keep_going() {
                 return None;
             }
-            let end = (start + DEADLINE_STEPS).min(2 * leaves);
+            let end = (start + DEADLINE_STEPS).min(nodes);
             ranges.resize(end, Nesting::EMPTY);
             if end > leaves {
                 let first = start.max(leaves);
@@ -402,6 +403,9 @@ impl ConditionalMarks {
     /// `index` divides or ends.
     pub fn start_of(&self, index: usize) -> Option<usize> {
         let word = self.word_at(index)?;
+        if !matches!(self.roles.get(word), Some(Role::Divides | Role::Ends)) {
+            return None;
+        }
         let start = self.tree.last_open(word)?;
         let (divides, end) = self.marks_from(start + 1)?;
         let mark = self.words.get(start)?;

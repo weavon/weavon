@@ -644,7 +644,7 @@ mod tests {
 
     #[test]
     fn a_stop_ends_an_option_of_conditionals() {
-        let text = format!("\\foo[{}]\n", "\\iftrue a\\fi ".repeat(20_000));
+        let text = format!("\\foo[{}]\n", "\\iftrue a\\fi ".repeat(80_000));
         let (sender, results) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for millis in 1..=20 {
