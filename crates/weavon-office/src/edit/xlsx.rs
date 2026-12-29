@@ -145,6 +145,60 @@ pub fn fill_xlsx(
     fill(bytes, values, mode, options).map_err(|error| error.in_source(options.source_id()))
 }
 
+/// Resolve exact cell content in sheet and row order, including formula text.
+///
+/// # Errors
+///
+/// Refuses a missing selection or one outside the cell budget.
+pub fn cell_spans(
+    bytes: &[u8],
+    selection: Option<&CellTarget>,
+    options: &EditOptions,
+) -> Result<Vec<(Part, CellValue)>, EditError> {
+    let mut session = Session::open(bytes, options, None)?;
+    let book = Book::open(&mut session.parts)?;
+    let selected = selection
+        .map(|target| resolve(&session, &book, target))
+        .transpose()?;
+    let strings = book.strings(&mut session.parts)?;
+    let mut result = Vec::new();
+    for sheet in book.sheets.iter().filter(|s| s.worksheet) {
+        if selected.is_some_and(|(other, _)| sheet.path != other.path) {
+            continue;
+        }
+        let part = session.parts.xml(&sheet.path)?;
+        let tree = &part.tree;
+        let grid = Grid::read(tree)?;
+        for row in grid.rows {
+            for cell in row.cells {
+                let at = cell_at(cell.col, row.number)
+                    .ok_or_else(|| edit_err!(Parse, "Invalid cell"))?;
+                if selected.is_some_and(|(_, area)| !area.contains(at)) {
+                    continue;
+                }
+                if result.len() >= options.limits().max_table_cells {
+                    return Err(edit_err!(Limit, "Too many cells"));
+                }
+                let value = match show(tree, Some(cell.node), &strings)? {
+                    Shown::Text(text) => CellValue::Text(text),
+                    Shown::Formula(expr) => CellValue::Formula(expr),
+                    Shown::Bool(b) => CellValue::Bool(b),
+                    Shown::Number(n) => CellValue::Number(
+                        n.parse().map_err(|_| edit_err!(Parse, "Invalid number"))?,
+                    ),
+                    Shown::Empty => CellValue::Empty,
+                    Shown::Error(error) => CellValue::Text(error),
+                };
+                result.push((Area::cell(at).part(&sheet.name)?, value));
+            }
+        }
+    }
+    if result.is_empty() {
+        return Err(edit_err!(NotFound, "No such cell"));
+    }
+    Ok(result)
+}
+
 fn apply(
     bytes: &[u8],
     edit: &XlsxEdit,

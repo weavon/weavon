@@ -706,6 +706,7 @@ name = "weavon"
 version = "0.3.3"
 dependencies = [
  "flate2",
+ "weavon-agent-edit",
  "weavon-archive",
  "weavon-asciidoc",
  "weavon-ast",
@@ -745,6 +746,13 @@ dependencies = [
  "weavon-wiki",
  "weavon-xmlformats",
  "weavon-yaml",
+]
+
+[[package]]
+name = "weavon-agent-edit"
+version = "0.3.3"
+dependencies = [
+ "weavon-base",
 ]
 
 [[package]]

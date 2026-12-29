@@ -91,13 +91,22 @@ fn span_text(spans: &[TextSpan], separator: &str) -> String {
     text
 }
 
-fn block_text(blocks: &[Block]) -> String {
+pub(super) fn block_text(blocks: &[Block]) -> String {
     let mut text = String::new();
     for (i, block) in blocks.iter().enumerate() {
         if i != 0 {
             text.push_str("\n\n");
         }
-        text.push_str(&parts::block_text(block));
+        match block {
+            Block::Plain(inlines) | Block::Para(inlines) => {
+                text.push_str(&weavon_core::shared::stringify(inlines))
+            }
+            Block::Header(h) => text.push_str(&weavon_core::shared::stringify(&h.2)),
+            _ => {
+                let block = parts::block_text(block);
+                text.push_str(block.strip_suffix('\n').unwrap_or(&block));
+            }
+        }
     }
     text
 }

@@ -55,6 +55,19 @@ impl McpServer {
     }
 
     pub(super) fn read_part(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
+        #[cfg(feature = "office-edit")]
+        if a.flag("checkout") {
+            let path = a.need("path")?;
+            let bytes = self.read_file(path, cx)?;
+            let limit = cx.limits.max_output_size.min(16 << 20) as usize;
+            let text = weavon::edit::checkout(path, &bytes, a.str("address"), limit)?;
+            let revision = document_tools::revision(path, &bytes);
+            return Ok(Out::Members(say!(
+                r#""text":{},"truncated":false,"revision":{}"#,
+                &q(&text),
+                &document_tools::revision_json(&revision)
+            )));
+        }
         let parsed = self.parse_addressed(a, cx)?;
         let address = a.str("address");
         let tokens = a.num("tokens").unwrap_or(DEFAULT_TOKENS);

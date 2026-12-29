@@ -1,9 +1,11 @@
 //! Typed Office operations over document bytes.
 
+mod checkout;
 use crate::document_tools::{AddressedDocument, ExtractError, TextSpan};
 use crate::locator::{PageNo, Part};
 use crate::revision::{Receipt, Sha256Digest};
 use crate::{Context, Error};
+pub use checkout::{checkout, commit_ops};
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use weavon_archive::zip::ArchiveLimits;

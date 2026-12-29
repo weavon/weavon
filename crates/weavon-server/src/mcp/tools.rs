@@ -211,7 +211,15 @@ const TOOLS: &[Listed] = &[
     Listed {
         tool: Tool {
             name: "read",
-            params: &[INPUT, PATH, text("address"), integer("tokens"), FROM],
+            params: &[
+                INPUT,
+                PATH,
+                text("address"),
+                integer("tokens"),
+                #[cfg(feature = "office-edit")]
+                boolean("checkout"),
+                FROM,
+            ],
             schema: "weavon.mcp.read",
             effect: Effect::ReadOnly,
             open_world: false,

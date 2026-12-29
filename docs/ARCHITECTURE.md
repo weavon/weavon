@@ -29,6 +29,7 @@ The <!-- fact:crates -->75<!-- /fact --> workspace members are in [`Cargo.toml`]
 | [`weavon-pptx-scene`](../crates/weavon-pptx-scene/Cargo.toml) | PowerPoint theme, placeholder and shape resolution. |
 | [`weavon-xlsx-adapter`](../crates/weavon-xlsx-adapter/Cargo.toml) | Spreadsheet formula analysis and typed calculation results. |
 | [`weavon-for`](../crates/weavon-for/Cargo.toml) | Destination rules and validation reports. |
+| [`weavon-agent-edit`](../crates/weavon-agent-edit/Cargo.toml) | Revision-bound text and cell selections for document edits. |
 | [`weavon-opc-kernel`](../crates/weavon-opc-kernel/Cargo.toml) | ZIP archives, Office packages, exact XML edits, and part identities with no `std` and no system access. It copies each entry that an edit does not change byte for byte. |
 | [`weavon`](../crates/weavon/Cargo.toml) | Public library, registry of document formats, Cargo format features, and batch cache. |
 | [`weavon-scene`](../crates/weavon-scene/Cargo.toml) | Format-neutral layout model of a source document, its link to the document tree, and the access to it through the conversion context. |
