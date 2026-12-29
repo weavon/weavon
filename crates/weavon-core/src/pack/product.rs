@@ -448,6 +448,54 @@ mod tests {
     }
 
     #[test]
+    fn onnx_skips_tensor_payloads_and_checks_nested_message_bounds() {
+        use crate::byte_source::BoundedByteSource;
+        use crate::pack::PackFileEntry;
+        use crate::revision::Sha256Digest;
+
+        let check = |bytes: &[u8], budget| {
+            let source = BoundedByteSource::new(SliceSource(bytes), budget);
+            let entry = PackFileEntry {
+                path: "model.onnx".into(),
+                size: bytes.len() as u64,
+                offset: 0,
+                sha256: Sha256Digest::of(&[]),
+                licence: "MIT".into(),
+                notice: String::new(),
+            };
+            PackProduct::PerceptionMathOcr.check_bytes(&source, &entry, &mut [0; 512])
+        };
+        let mut model = b"\x08\x03\x3a\x88\x80\x80\x02\x2a\x80\x80\x80\x02".to_vec();
+        model.resize(model.len() + (4 << 20), 0);
+        model.extend_from_slice(b"\x12\x01x\x42\x02\x10\x0b");
+        check(&model, 16_384).unwrap();
+        model.pop();
+        assert!(check(&model, 16_384).is_err());
+        let legacy = b"\x08\x02\x3a\x03\x12\x01x";
+        check(legacy, 1024).unwrap();
+        for tail in [
+            &b"\x00"[..],
+            b"\x0b",
+            b"\x10\x80",
+            b"\x22\x03x",
+            b"\x08\x02",
+            b"\x11abc",
+            b"\x15x",
+            b"\x80\x80\x80\x80\x10\x01",
+            &[0xff; 10],
+        ] {
+            assert!(check(&[legacy, tail].concat(), 1024).is_err(), "{tail:?}");
+        }
+        for invalid in [
+            &b"\x08\x02\x3a\x02\x12\x01x"[..],
+            b"\x08\x02\x3a\x03\x12\x01\xff",
+            b"\x08\x03\x3a\x03\x12\x01x\x42\x02\x10\x00",
+        ] {
+            assert!(check(invalid, 1024).is_err());
+        }
+    }
+
+    #[test]
     fn typed_data_cannot_change_runtime_or_supply_publisher_files_as_descriptors() {
         use PackProduct::*;
         let check =

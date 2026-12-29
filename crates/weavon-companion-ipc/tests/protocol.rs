@@ -71,6 +71,16 @@ fn running() -> Result<Session<'static>> {
 }
 
 #[test]
+fn hello_rejects_core_values_that_cannot_be_quoted() {
+    for core in ["a\"b", "a\\b", "\n", "\u{7f}"] {
+        assert_eq!(
+            Session::new(core, ID, OPS, VERIFIED).err(),
+            Some(Error::InvalidName)
+        );
+    }
+}
+
+#[test]
 fn independent_installation_checks_precede_handshake() {
     let open = |installed| Session::new("0.4.0", ID, OPS, installed);
     for actual in [
@@ -504,6 +514,29 @@ fn each_schema_binds_the_peer_grant_and_result() -> Result<()> {
             grant,
         };
         let header = request.header()?;
+        if let JobMeta::CurrentConsolidate { as_of } = meta {
+            for date in [
+                "9999-99-99",
+                "2025-02-29",
+                "1900-02-29",
+                "2025-04-31",
+                "2025-01-00",
+                "2025-00-31",
+                "2025-13-01",
+                "2025-1-01",
+            ] {
+                let frame = message(&header.replace(as_of, date), request.body)?;
+                assert_eq!(
+                    connected()?.accept(Host, &frame),
+                    Err(Error::InvalidMessage),
+                    "{date}"
+                );
+            }
+            for date in ["2024-02-29", "2000-02-29", "2025-04-30", "9999-12-31"] {
+                let frame = message(&header.replace(as_of, date), request.body)?;
+                connected()?.accept(Host, &frame)?;
+            }
+        }
         let invalid = header.replace(r#""schema":1"#, r#""schema":2"#);
         assert_eq!(
             connected()?.accept(Host, &message(&invalid, request.body)?),

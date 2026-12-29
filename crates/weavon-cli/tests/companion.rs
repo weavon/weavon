@@ -275,6 +275,23 @@ fn the_signed_invoice_closure_is_checked_before_press_starts() {
 }
 
 #[test]
+fn glyphs_reports_the_exhausted_stage_limit() {
+    let work = Work::new("stage-limits");
+    let host = host(&work);
+    let mut job = Request {
+        meta: JobMeta::PdfGlyphs {
+            policy_sha256: digest(b"policy"),
+            references_sha256: digest(b"references"),
+            transcript_bytes: 0,
+        },
+        ..request()
+    };
+    assert_eq!(host.glyphs(job, &[(b"a", 0)]), Err(Error::DecodedLimit));
+    job.grant.bytes = (job.body.len() + weavon_companion_ipc::records::RECORD_HEADER) as u64;
+    assert_eq!(host.glyphs(job, &[(b"a", 1)]), Err(Error::SuffixLimit));
+}
+
+#[test]
 fn only_host_generated_or_replayed_stages_reach_proof() {
     let work = Work::new("glyphs");
     let coded = b"coded";
@@ -410,6 +427,46 @@ fn a_frame_alone_does_not_complete_a_job() {
         let (_work, host) = fixture(name, READY, &end);
         assert_eq!(host.call(request()), Err(refusal), "{name}");
     }
+}
+
+#[test]
+fn a_timeout_releases_the_pipes_held_by_a_descendant() {
+    use nix::fcntl::{Flock, FlockArg};
+    let (work, host) = fixture(
+        "inherited-pipes",
+        READY,
+        r#"exec /usr/bin/perl -e 'open F, ">", "../held" or die; flock F, 2 or die; fork and exit; sleep 5'"#,
+    );
+    let mut job = request();
+    job.grant.ms = 500;
+    assert_eq!(host.call(job), Err(Error::Deadline));
+    let file = fs::File::open(work.packs().join("held")).unwrap();
+    assert!(Flock::lock(file, FlockArg::LockExclusiveNonblock).is_ok());
+}
+
+#[test]
+fn a_failed_install_removes_only_the_new_folder_and_an_upgrade_prunes_the_old_one() {
+    let work = Work::new("generations");
+    let host = host(&work);
+    let install = || host.install_from(Peer::Press, &work.path("from"));
+    let versions = || {
+        fs::read_dir(work.packs())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.join("bin/weavon-press").is_file())
+            .map(|path| fs::read_to_string(path.join("bin/weavon-press")).unwrap())
+            .collect::<Vec<_>>()
+    };
+    publish(&work, "first", &target(), "0.3.3", 1);
+    install().unwrap();
+    publish(&work, "second", &target(), "0.3.3", 2);
+    let blocked = work.packs().join("index.signed.tmp");
+    fs::create_dir(&blocked).unwrap();
+    assert!(install().is_err());
+    assert_eq!(versions(), ["first"]);
+    fs::remove_dir(blocked).unwrap();
+    install().unwrap();
+    assert_eq!(versions(), ["second"]);
 }
 
 #[test]

@@ -205,6 +205,61 @@ fn synchronized_diff_updates_emit_only_changed_rows() -> TestResult {
 }
 
 #[test]
+fn shrinking_a_frame_erases_only_the_previous_visible_rows() {
+    let mut diff = FrameDiff::new(2);
+    let rows = ["a".to_owned(), "b".to_owned(), "c".to_owned()];
+    assert!(diff.diff(&rows, 80, 4, 20).is_some());
+    assert_eq!(
+        diff.diff(&rows[..1], 80, 3, 20),
+        Some(format!("{SYNC_BEGIN}\x1b[3;1H\x1b[K{SYNC_END}"))
+    );
+    assert_eq!(
+        diff.diff(&[], 80, 3, 20),
+        Some(format!("{SYNC_BEGIN}\x1b[2;1H\x1b[K{SYNC_END}"))
+    );
+    assert_eq!(diff.diff(&[], 80, 3, 20), None);
+    assert!(FrameDiff::default().diff(&rows, 80, 3, 20).is_some());
+}
+
+#[test]
+fn malformed_escapes_consume_the_whole_character() {
+    for escape in [
+        &b"\x1b\xc3\xa9"[..],
+        b"\x1b\xff",
+        b"\x1bO\xc3\xa9",
+        b"\x1b[\xc3\xa9",
+        b"\x1b[1;\xc3\xa9",
+    ] {
+        let mut parser = InputParser::default();
+        assert_eq!(
+            parser.feed(&[escape, b"q"].concat(), 0.0),
+            [InputEvent::Key('q')]
+        );
+    }
+}
+
+#[test]
+fn oversized_replies_are_discarded_through_the_terminator() {
+    for (prefix, end) in [
+        ("\x1b[?", "c"),
+        ("\x1b]11;rgb:", "/00/00\x07"),
+        ("\x1b]11;rgb:", "/00/00\x1b\\"),
+    ] {
+        let mut parser = InputParser::default();
+        assert!(parser.feed(prefix.as_bytes(), 0.0).is_empty());
+        for _ in 0..16 {
+            assert!(parser.feed(&[b'0'; 4096], 0.1).is_empty());
+        }
+        assert_eq!(
+            parser.feed(format!("{end}q").as_bytes(), 0.2),
+            [InputEvent::Key('q')]
+        );
+        assert!(!parser.probe_complete());
+        assert_eq!(parser.theme(), Theme::Light);
+    }
+}
+
+#[test]
 fn osc11_probe_starts_light_and_absorbs_split_late_replies() {
     assert_eq!(OSC_11_PROBE, "\x1b]11;?\x07\x1b[c");
     let mut parser = InputParser::new(2);

@@ -713,6 +713,39 @@ mod tests {
     }
 
     #[test]
+    fn recovery_only_publishes_files_named_by_the_commit() {
+        let dir = temp_dir("unrelated");
+        let store = FsPackStore::new(&dir);
+        let index = SignedIndex::new(1, &[("first", b"one"), ("second", b"two")]);
+        index.accept(&store).unwrap();
+        fs::write(dir.join("first.wvpk"), b"one").unwrap();
+        fs::write(dir.join("first.wvpk.ready"), b"stray").unwrap();
+        let second = name("second");
+        let file = store.write_tmp(&second, &mut &b"two"[..]).unwrap();
+        store
+            .commit_generation(
+                &roots(),
+                &index.index,
+                &index.signature,
+                &PackLimits::default(),
+                &mut vec![(second, file)],
+            )
+            .unwrap();
+        assert_eq!(fs::read(dir.join("first.wvpk")).unwrap(), b"one");
+        assert!(!dir.join("first.wvpk.ready").exists());
+        fs::write(dir.join(PENDING), b"second\n").unwrap();
+        fs::write(dir.join("first.wvpk.ready"), b"another stray").unwrap();
+        fs::rename(dir.join("second.wvpk"), dir.join("second.wvpk.ready")).unwrap();
+        assert_eq!(
+            store.installed_names().unwrap(),
+            [name("first"), name("second")]
+        );
+        assert_eq!(fs::read(dir.join("first.wvpk")).unwrap(), b"one");
+        assert!(!dir.join("first.wvpk.ready").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_generation_has_only_one_commit_point() {
         let dir = temp_dir("generation");
         let store = FsPackStore::new(&dir);
