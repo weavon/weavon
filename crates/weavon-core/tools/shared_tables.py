@@ -3,8 +3,7 @@
 
 Outputs:
   - crates/weavon-core/src/shared/tables.rs: the tables that the crate compiles;
-  - crates/weavon-core/data/emoji_tables.rs: the emoji tables, which `build.rs`
-    compresses;
+  - crates/weavon-core/data/{emoji,entities}.txt: names grouped by Unicode value;
   - crates/weavon-core/src/shared/classes_reference.rs: the identifier classes,
     which only the tests use.
 
@@ -21,11 +20,10 @@ import re
 import sys
 import unicodedata
 
-from rust_pack import pack, span, write_text
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUTPUT = os.path.join(HERE, "..", "src", "shared", "tables.rs")
-EMOJI_OUTPUT = os.path.join(HERE, "..", "data", "emoji_tables.rs")
+EMOJI_OUTPUT = os.path.join(HERE, "..", "data", "emoji.txt")
+ENTITY_OUTPUT = os.path.join(HERE, "..", "data", "entities.txt")
 CLASSES_OUTPUT = os.path.join(HERE, "..", "src", "shared", "classes_reference.rs")
 
 
@@ -106,34 +104,31 @@ def ranges(codes):
     return out
 
 
-def write_pairs(out, name, text_name, doc, pairs):
-    """Writes a packed table of pairs and returns the spans of its strings."""
-    text, spans = pack([s for pair in pairs for s in pair])
-    write_text(out, text_name, "The text of `%s`." % name, text)
-    out.write("/// %s\n" % doc)
-    out.write("pub(super) static %s: [(Span, Span); %d] = [\n" % (name, len(pairs)))
-    for i in range(len(pairs)):
-        out.write("    (%s, %s),\n" % (span(spans[2 * i]), span(spans[2 * i + 1])))
-    out.write("];\n\n")
-
-
-def write_emoji(out, by_alias, by_emoji):
-    write_pairs(out, "EMOJI_BY_ALIAS", "EMOJI_TEXT", "Emoji aliases of `emojis` 0.1.5 and their emoji, sorted by alias.", by_alias)
-    rows = {pair: i for i, pair in enumerate(by_alias)}
-    order = []
-    for emoji, alias in by_emoji:
-        if (alias, emoji) not in rows:
-            raise SystemExit("the first alias of %r is not an alias of it in EMOJI_BY_ALIAS" % emoji)
-        order.append(rows[(alias, emoji)])
-    out.write("/// Each emoji of `emojis` 0.1.5 and its first alias, sorted by emoji: the\n")
-    out.write("/// index of the row of `EMOJI_BY_ALIAS` with them.\n")
-    out.write("pub(super) static ALIAS_BY_EMOJI: [u16; %d] = [\n" % len(order))
-    for index in order:
-        out.write("    %d,\n" % index)
-    out.write("];\n\n")
-
-
-CLASSES = {"L": "Letter", "N": "Number", "M": "Mark", "Pc": "Connector", "Zs": "Space"}
+def write_names(path, rows, primary=None):
+    """Store each value once, with its primary alias or its bare HTML names."""
+    grouped = {}
+    bare = {}
+    for name, value in rows:
+        if primary is None:
+            if not name.endswith(";"):
+                bare[name] = value
+                continue
+            name = name[:-1]
+            if name in bare:
+                if bare.pop(name) != value:
+                    raise ValueError(name)
+                name = "+" + name
+        grouped.setdefault(value, []).append(name)
+    if bare:
+        raise ValueError("HTML names without semicolon twins")
+    with open(path, "w", encoding="utf-8", newline="\n") as out:
+        for value, names in sorted(grouped.items()):
+            if primary is not None:
+                first = primary[value]
+                names.remove(first)
+                names.insert(0, first)
+            codes = " ".join(f"{ord(c):X}" for c in value)
+            out.write(f"{codes}\t{','.join(names)}\n")
 
 
 def write_classes(out, cats):
@@ -154,12 +149,19 @@ def write_classes(out, cats):
     out.write("];\n\n")
 
 
-def write_chars(out, name, doc, pairs):
-    out.write("/// %s\n" % doc)
-    out.write("pub(super) static %s: [(char, char); %d] = [\n" % (name, len(pairs)))
+def write_ascii(out, pairs, common):
+    if not set(common).issubset(pairs):
+        raise ValueError("CommonMark entries must be a subset of the ASCII mappings")
+    out.write("//! Tables for `weavon_core::shared`.\n\n")
+    out.write("/// The ASCII form of a character: the first character of its canonical decomposition.\n")
+    out.write("/// Bit 7 (`0x80`) of byte 2 marks entries also present in CommonMark's `asciiMap`.\n")
+    out.write(f"pub(super) static PANDOC_ASCII: [[u8; 3]; {len(pairs)}] = [\n")
     for a, b in pairs:
-        out.write("    ('\\u{%X}', '%s'),\n" % (ord(a), b.replace("\\", "\\\\").replace("'", "\\'")))
-    out.write("];\n\n")
+        lo, hi = ord(a).to_bytes(2, "little")
+        byte = b.replace("\\", "\\\\").replace("'", "\\'")
+        flag = " | 0x80" if (a, b) in common else ""
+        out.write(f"    [0x{lo:02X}, 0x{hi:02X}, b'{byte}'{flag}],\n")
+    out.write("];\n")
 
 
 def pandoc_ascii(cats):
@@ -190,18 +192,10 @@ def main():
         raise SystemExit("PANDOC_ASCII needs the decompositions of Unicode 16.0.0, Python has %s" % unicodedata.unidata_version)
     cats = categories(unicode_data)
     by_alias, by_emoji = emojis(research)
+    write_names(ENTITY_OUTPUT, entities(research))
+    write_names(EMOJI_OUTPUT, by_alias, dict(by_emoji))
     with open(OUTPUT, "w", encoding="utf-8") as out:
-        out.write("//! Tables for `weavon_core::shared`.\n")
-        out.write("//! `tools/shared_tables.py` writes this file. Do not edit it.\n\n")
-        out.write("use super::packed::Span;\n\n")
-        write_pairs(out, "ENTITIES", "ENTITIES_TEXT", "HTML named character references of `commonmark` 0.3.1, sorted by name.", entities(research))
-        write_chars(out, "PANDOC_ASCII", "The ASCII form of a character: the first character of its canonical decomposition.", pandoc_ascii(cats))
-        write_chars(out, "COMMONMARK_ASCII", "The `asciiMap` of `commonmark-extensions` 0.2.7.3.", commonmark_ascii(research))
-    with open(EMOJI_OUTPUT, "w", encoding="utf-8") as out:
-        out.write("//! Emoji tables for `weavon_core::shared`: the input of `build.rs`, which\n")
-        out.write("//! compresses them. `tools/shared_tables.py` writes this file. Do not edit it.\n\n")
-        out.write("use super::packed::Span;\n\n")
-        write_emoji(out, by_alias, by_emoji)
+        write_ascii(out, pandoc_ascii(cats), commonmark_ascii(research))
     with open(CLASSES_OUTPUT, "w", encoding="utf-8") as out:
         out.write("//! The identifier classes of Unicode 15.1.0, from `UnicodeData.txt`. Only the\n")
         out.write("//! tests use this table: they check that `weavon_ast::ucd` gives the same classes.\n")
