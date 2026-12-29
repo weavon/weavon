@@ -160,17 +160,12 @@ impl FsPackStore {
             return Ok(());
         }
         let uncommitted = folder.exists(KEPT_INDEX_TMP)?;
-        for entry in fs::read_dir(&self.dir)? {
-            let file = entry?.file_name();
-            if let Some(ready) = file.to_str()
-                && let Some(stem) = ready.strip_suffix(".wvpk.ready")
-                && let Ok(name) = PackName::new(stem)
-            {
-                if uncommitted {
-                    folder.remove(ready)?;
-                } else {
-                    folder.rename(ready, &installed_name(&name))?;
-                }
+        for name in self.names_with_suffix(".wvpk.ready")? {
+            let ready = concat2(name.as_str(), ".wvpk.ready");
+            if uncommitted {
+                folder.remove(&ready)?;
+            } else {
+                folder.rename(&ready, &installed_name(&name))?;
             }
         }
         folder.remove(PENDING)?;
@@ -234,16 +229,20 @@ impl FsPackStore {
     /// The folder is a symbolic link or not a folder, or an error of the
     /// file system.
     pub fn installed_names(&self) -> io::Result<Vec<PackName>> {
-        let mut names = Vec::new();
         let Some(folder) = self.folder()? else {
-            return Ok(names);
+            return Ok(Vec::new());
         };
         self.recover(&folder)?;
+        self.names_with_suffix(".wvpk")
+    }
+
+    fn names_with_suffix(&self, suffix: &str) -> io::Result<Vec<PackName>> {
+        let mut names = Vec::new();
         for entry in fs::read_dir(&self.dir)? {
             if let Some(stem) = entry?
                 .file_name()
                 .to_str()
-                .and_then(|f| f.strip_suffix(".wvpk"))
+                .and_then(|f| f.strip_suffix(suffix))
                 && let Ok(name) = PackName::new(stem)
             {
                 names.push(name);

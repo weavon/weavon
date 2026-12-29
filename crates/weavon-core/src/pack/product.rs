@@ -77,37 +77,20 @@ impl PackProduct {
     }
 
     fn accepts(self, path: &str, manifest: &PackManifest) -> bool {
-        let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
+        let allowed = |suffixes: &str| suffixes.split(' ').any(|suffix| path.ends_with(suffix));
         match self {
-            Self::FontPack => matches!(extension, "ttf" | "otf"),
-            Self::PerceptionFlatForms | Self::PerceptionMathOcr => extension == "onnx",
-            Self::UpstreamValidatorBundle => {
-                matches!(extension, "xsd" | "sch" | "xslt" | "xsl" | "xml")
-            }
+            Self::FontPack => allowed(".ttf .otf"),
+            Self::PerceptionFlatForms | Self::PerceptionMathOcr => path.ends_with(".onnx"),
+            Self::UpstreamValidatorBundle => allowed(".xsd .sch .xslt .xsl .xml"),
             Self::DestinationDescriptor => path == "destinations.json",
-            Self::WasmFormatPlugin => path == "plugin.json" || extension == "wasm",
+            Self::WasmFormatPlugin => path == "plugin.json" || path.ends_with(".wasm"),
             Self::NativeCompanion => {
                 path == "companion.json" || Some(path) == manifest.companion_program()
             }
-            Self::TeXData => matches!(
-                extension,
-                "tex"
-                    | "sty"
-                    | "cls"
-                    | "tfm"
-                    | "map"
-                    | "enc"
-                    | "def"
-                    | "cfg"
-                    | "fd"
-                    | "ltx"
-                    | "bst"
-                    | "bib"
-                    | "otf"
-                    | "ttf"
-                    | "pfb"
-            ),
-            Self::IccData => matches!(extension, "icc" | "icm"),
+            Self::TeXData => {
+                allowed(".tex .sty .cls .tfm .map .enc .def .cfg .fd .ltx .bst .bib .otf .ttf .pfb")
+            }
+            Self::IccData => allowed(".icc .icm"),
         }
     }
 }
@@ -285,17 +268,28 @@ impl PackProduct {
             .strip_prefix(&[0xef, 0xbb, 0xbf])
             .unwrap_or(head)
             .trim_ascii_start();
-        let ok = match file.path.rsplit('.').next().unwrap_or_default() {
-            "ttf" => head.starts_with(&[0, 1, 0, 0]),
-            "otf" => head.starts_with(b"OTTO"),
-            "icc" | "icm" => {
-                file.size >= 128
+        let ok = match self {
+            Self::FontPack | Self::TeXData if file.path.ends_with(".ttf") => {
+                head.starts_with(&[0, 1, 0, 0])
+            }
+            Self::FontPack | Self::TeXData if file.path.ends_with(".otf") => {
+                head.starts_with(b"OTTO")
+            }
+            Self::FontPack => false,
+            Self::IccData => {
+                (128..=u64::from(u32::MAX)).contains(&file.size)
                     && head.get(36..40) == Some(b"acsp")
                     && head.get(..4) == Some(&(file.size as u32).to_be_bytes())
             }
-            "json" => text.starts_with(b"{"),
-            "wasm" => head.starts_with(b"\0asm\x01\0\0\0"),
-            "onnx" => {
+            Self::UpstreamValidatorBundle => text.starts_with(b"<"),
+            Self::DestinationDescriptor => text.starts_with(b"{"),
+            Self::WasmFormatPlugin if file.path.ends_with(".wasm") => {
+                head.starts_with(b"\0asm\x01\0\0\0")
+            }
+            Self::NativeCompanion if file.path.starts_with("bin/") => true,
+            Self::WasmFormatPlugin | Self::NativeCompanion => text.starts_with(b"{"),
+            Self::TeXData => true,
+            Self::PerceptionFlatForms | Self::PerceptionMathOcr => {
                 let size = usize::try_from(file.size).map_err(|_| invalid())?;
                 let mut bytes = Vec::new();
                 bytes.try_reserve_exact(size).map_err(|_| invalid())?;
@@ -303,7 +297,6 @@ impl PackProduct {
                 source.read_exact_at(file.offset, &mut bytes)?;
                 check_onnx(&bytes).is_some()
             }
-            _ => self != Self::UpstreamValidatorBundle || text.starts_with(b"<"),
         };
         ok.then_some(()).ok_or_else(invalid)
     }
