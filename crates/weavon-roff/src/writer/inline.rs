@@ -129,7 +129,7 @@ impl Renderer<'_> {
             let start = self.out.mark();
             self.put(".FS");
             if let Some((first, rest)) = note.split_first() {
-                self.below(start, |out| out.bare_block(first))?;
+                below!(self, start, self.bare_block(first))?;
                 self.blocks(rest, start)?;
             }
             self.line(start, ".FE");
@@ -248,11 +248,13 @@ impl Renderer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn mark(&mut self, text: &str) {
         self.sentence_end = ends_sentence(text);
         self.put(text);
     }
 
+    #[inline(never)]
     fn wrapped(&mut self, open: &str, value: &[Inline], close: &str) -> Result<()> {
         self.mark(open);
         self.inlines(value)?;
@@ -260,6 +262,7 @@ impl Renderer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn styled(&mut self, style: Font, value: &[Inline]) -> Result<()> {
         self.switch(style);
         self.inlines(value)?;
@@ -267,12 +270,14 @@ impl Renderer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     pub(super) fn switch(&mut self, style: Font) {
         self.font.0 ^= style.0;
-        let names = [
-            "\\f[R]", "\\f[B]", "\\f[I]", "\\f[BI]", "\\f[CR]", "\\f[CB]", "\\f[CI]", "\\f[CBI]",
-        ];
-        self.mark(names[usize::from(self.font.0 | self.heading_font.0)]);
+        let name = "\\f[R]\0\\f[B]\0\\f[I]\0\\f[BI]\0\\f[CR]\0\\f[CB]\0\\f[CI]\0\\f[CBI]"
+            .split('\0')
+            .nth(usize::from(self.font.0 | self.heading_font.0))
+            .unwrap_or("\\f[R]");
+        self.mark(name);
     }
 
     fn math(&mut self, kind: MathType, tex: &Text) -> Result<()> {
@@ -316,13 +321,17 @@ impl Renderer<'_> {
         if display {
             self.put(open);
         }
-        self.below(start, |out| match &equation {
-            Equation::Inlines(text) => out.unwrapped(text, Breaks::Lines),
-            Equation::Roff(text) => {
-                out.put(text);
-                Ok(())
+        below!(
+            self,
+            start,
+            match &equation {
+                Equation::Inlines(text) => self.unwrapped(text, Breaks::Lines),
+                Equation::Roff(text) => {
+                    self.put(text);
+                    Ok(())
+                }
             }
-        })?;
+        )?;
         self.sentence_end &= man && !display && !failed;
         if display {
             self.line(start, close);
@@ -340,12 +349,11 @@ impl Renderer<'_> {
         }
         if self.format == Format::Man && super::uri::is_uri(url) {
             self.sentence_end = false;
-            self.uri_request(url, |out, target| {
-                if matches!(label.as_slice(), [Inline::Str(text)] if text == target) {
-                    return Ok(());
-                }
-                out.inlines(label)
-            })?;
+            let (start, target, end) = self.open_uri(url);
+            if !matches!(label.as_slice(), [Inline::Str(text)] if text == target) {
+                below!(self, start, self.inlines(label))?;
+            }
+            self.close_uri(start, end);
             self.sentence_end = false;
             return Ok(());
         }
@@ -371,11 +379,8 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    fn uri_request(
-        &mut self,
-        url: &str,
-        label: impl FnOnce(&mut Self, &str) -> Result<()>,
-    ) -> Result<()> {
+    #[inline(never)]
+    fn open_uri<'u>(&mut self, url: &'u str) -> (weavon_layout::Mark, &'u str, &'static str) {
         let start = self.out.mark();
         let (request, target, end) = match url.strip_prefix("mailto:") {
             Some(address) => ("\\c\n.MT", address, ".ME"),
@@ -383,12 +388,15 @@ impl Renderer<'_> {
         };
         let gap = if target.is_empty() { "" } else { " " };
         self.put(&weavon_data::concat3(request, gap, target));
-        self.below(start, |out| label(out, target))?;
+        (start, target, end)
+    }
+
+    #[inline(never)]
+    fn close_uri(&mut self, start: weavon_layout::Mark, end: &str) {
         self.line(start, end);
         self.space();
         self.put("\\c");
         self.cr();
-        Ok(())
     }
 
     fn image(&mut self, image: &(Attr, Vec<Inline>, Target)) -> Result<()> {
@@ -409,17 +417,23 @@ impl Renderer<'_> {
             return Ok(());
         }
         self.put("[IMAGE: ");
-        let write_label = |out: &mut Self, _: &str| {
-            if label.is_empty() {
-                out.put("image");
-                return Ok(());
-            }
-            out.inlines(label)
-        };
         if super::uri::is_uri(url) {
-            self.uri_request(url, write_label)?;
+            let (start, _, end) = self.open_uri(url);
+            below!(
+                self,
+                start,
+                if label.is_empty() {
+                    self.put("image");
+                    Ok(())
+                } else {
+                    self.inlines(label)
+                }
+            )?;
+            self.close_uri(start, end);
+        } else if label.is_empty() {
+            self.put("image");
         } else {
-            write_label(self, url)?;
+            self.inlines(label)?;
         }
         self.sentence_end = false;
         self.put("]");
@@ -483,165 +497,36 @@ enum Equation {
 }
 
 pub(super) fn strip_man_macros(inlines: &[Inline], limit: usize) -> Result<Vec<Inline>> {
-    map_inlines(
-        inlines,
-        limit.saturating_add(1),
-        &mut |inline| match inline {
-            Inline::Link(b) | Inline::Image(b) => Inline::span(Attr::default(), b.1),
-            Inline::Math(MathType::DisplayMath, tex) => Inline::Math(MathType::InlineMath, tex),
-            Inline::LineBreak => Inline::Space,
-            other => other,
-        },
-    )
+    super::depth::check_inline_nesting(inlines, limit)?;
+    let mut out = inlines.to_vec();
+    weavon_ast::walk::walk_inlines_mut(&mut out, |inline| match inline {
+        Inline::Link(b) | Inline::Image(b) => {
+            *inline = Inline::span(Attr::default(), std::mem::take(&mut b.1));
+        }
+        Inline::Math(kind @ MathType::DisplayMath, _) => *kind = MathType::InlineMath,
+        Inline::LineBreak => *inline = Inline::Space,
+        _ => {}
+    });
+    Ok(out)
 }
 
 pub(super) fn extract_ms_term_notes(
     inlines: &[Inline],
     limit: usize,
 ) -> Result<(Vec<Inline>, Vec<Vec<Block>>)> {
+    super::depth::check_inline_nesting(inlines, limit)?;
+    let mut out = inlines.to_vec();
     let mut notes = Vec::new();
-    let cleaned = map_inlines(
-        inlines,
-        limit.saturating_add(1),
-        &mut |inline| match inline {
-            Inline::Note(blocks) => {
-                notes.push(blocks);
-                Inline::raw_inline(
-                    weavon_ast::Format::new("ms"),
-                    weavon_data::wrap_u64("\\*[pandoc*fn", notes.len() as u64, "]").into(),
-                )
-            }
-            other => other,
-        },
-    )?;
-    Ok((cleaned, notes))
-}
-
-fn map_inlines(
-    inlines: &[Inline],
-    remaining: usize,
-    transform: &mut impl FnMut(Inline) -> Inline,
-) -> Result<Vec<Inline>> {
-    let Some(next) = remaining.checked_sub(1) else {
-        return Err(super::too_deep());
-    };
-    let mut out = Vec::with_capacity(inlines.len());
-    for inline in inlines {
-        let mapped = match inline {
-            Inline::Emph(v) => Inline::Emph(map_inlines(v, next, transform)?),
-            Inline::Underline(v) => Inline::Underline(map_inlines(v, next, transform)?),
-            Inline::Strong(v) => Inline::Strong(map_inlines(v, next, transform)?),
-            Inline::Strikeout(v) => Inline::Strikeout(map_inlines(v, next, transform)?),
-            Inline::Superscript(v) => Inline::Superscript(map_inlines(v, next, transform)?),
-            Inline::Subscript(v) => Inline::Subscript(map_inlines(v, next, transform)?),
-            Inline::SmallCaps(v) => Inline::SmallCaps(map_inlines(v, next, transform)?),
-            Inline::Quoted(q, v) => Inline::Quoted(*q, map_inlines(v, next, transform)?),
-            Inline::Span(b) => Inline::span(b.0.clone(), map_inlines(&b.1, next, transform)?),
-            Inline::Cite(b) => Inline::cite(b.0.clone(), map_inlines(&b.1, next, transform)?),
-            Inline::Link(b) => Inline::link(
-                b.0.clone(),
-                map_inlines(&b.1, next, transform)?,
-                b.2.clone(),
-            ),
-            Inline::Image(b) => Inline::image(
-                b.0.clone(),
-                map_inlines(&b.1, next, transform)?,
-                b.2.clone(),
-            ),
-            Inline::Note(blocks) => Inline::Note(map_blocks(blocks, next, transform)?),
-            other => other.clone(),
-        };
-        out.push(transform(mapped));
-    }
-    Ok(out)
-}
-
-fn map_blocks(
-    blocks: &[Block],
-    remaining: usize,
-    transform: &mut impl FnMut(Inline) -> Inline,
-) -> Result<Vec<Block>> {
-    let Some(next) = remaining.checked_sub(1) else {
-        return Err(super::too_deep());
-    };
-    let mut out = Vec::with_capacity(blocks.len());
-    for block in blocks {
-        out.push(match block {
-            Block::Plain(v) => Block::Plain(map_inlines(v, next, transform)?),
-            Block::Para(v) => Block::Para(map_inlines(v, next, transform)?),
-            Block::LineBlock(lines) => Block::LineBlock(
-                lines
-                    .iter()
-                    .map(|l| map_inlines(l, next, transform))
-                    .collect::<Result<Vec<_>>>()?,
-            ),
-            Block::BlockQuote(bs) => Block::BlockQuote(map_blocks(bs, next, transform)?),
-            Block::Div(b) => Block::div(b.0.clone(), map_blocks(&b.1, next, transform)?),
-            Block::Header(b) => {
-                Block::header(b.0, b.1.clone(), map_inlines(&b.2, next, transform)?)
-            }
-            Block::BulletList(items) => Block::BulletList(
-                items
-                    .iter()
-                    .map(|it| map_blocks(it, next, transform))
-                    .collect::<Result<Vec<_>>>()?,
-            ),
-            Block::OrderedList(b) => Block::ordered_list(
-                b.0,
-                b.1.iter()
-                    .map(|it| map_blocks(it, next, transform))
-                    .collect::<Result<Vec<_>>>()?,
-            ),
-            Block::DefinitionList(items) => Block::DefinitionList(
-                items
-                    .iter()
-                    .map(|(t, defs)| {
-                        Ok((
-                            map_inlines(t, next, transform)?,
-                            defs.iter()
-                                .map(|d| map_blocks(d, next, transform))
-                                .collect::<Result<Vec<_>>>()?,
-                        ))
-                    })
-                    .collect::<Result<Vec<_>>>()?,
-            ),
-            Block::Figure(b) => {
-                let mut caption = b.1.clone();
-                if let Some(short) = &mut caption.short {
-                    *short = map_inlines(short, next, transform)?;
-                }
-                caption.long = map_blocks(&caption.long, next, transform)?;
-                Block::figure(b.0.clone(), caption, map_blocks(&b.2, next, transform)?)
-            }
-            Block::Table(table) => {
-                let mut cloned = (**table).clone();
-                if let Some(short) = &mut cloned.caption.short {
-                    *short = map_inlines(short, next, transform)?;
-                }
-                cloned.caption.long = map_blocks(&cloned.caption.long, next, transform)?;
-                for row in &mut cloned.head.rows {
-                    for cell in &mut row.cells {
-                        cell.content = map_blocks(&cell.content, next, transform)?;
-                    }
-                }
-                for body in &mut cloned.bodies {
-                    for row in body.head.iter_mut().chain(&mut body.body) {
-                        for cell in &mut row.cells {
-                            cell.content = map_blocks(&cell.content, next, transform)?;
-                        }
-                    }
-                }
-                for row in &mut cloned.foot.rows {
-                    for cell in &mut row.cells {
-                        cell.content = map_blocks(&cell.content, next, transform)?;
-                    }
-                }
-                Block::Table(Box::new(cloned))
-            }
-            other => other.clone(),
-        });
-    }
-    Ok(out)
+    weavon_ast::walk::walk_inlines_mut(&mut out, |inline| {
+        if let Inline::Note(blocks) = inline {
+            notes.push(std::mem::take(blocks));
+            *inline = Inline::raw_inline(
+                weavon_ast::Format::new("ms"),
+                weavon_data::wrap_u64("\\*[pandoc*fn", notes.len() as u64, "]").into(),
+            );
+        }
+    });
+    Ok((out, notes))
 }
 
 /// Returns `true` for printable ASCII that no format escapes.

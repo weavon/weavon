@@ -281,28 +281,29 @@ impl<'a> Expander<'_, 'a> {
                     }
                 }
                 "so" => self.include(&line, rest, level)?,
-                _ if !mac.is_empty() && self.get_macro(mac).is_some() => {
-                    let bytes = self.get_macro(mac).map_or(0, |lines| {
-                        lines.iter().fold(0usize, |bytes, line| {
+                _ => {
+                    if let Some(body) = (!mac.is_empty())
+                        .then(|| self.get_macro(mac))
+                        .flatten()
+                        .cloned()
+                    {
+                        let bytes = body.iter().fold(0usize, |bytes, line| {
                             bytes.saturating_add(line.text.len() + 1)
-                        })
-                    });
-                    self.charge(bytes, &line, level + 1)?;
-                    if let Some(body) = self.get_macro(mac).cloned() {
+                        });
+                        self.charge(bytes, &line, level + 1)?;
                         let params = args(rest).iter().map(|arg| arg.text).collect::<Vec<_>>();
                         let call = CallArgs {
                             name: mac,
                             params: &params,
                         };
                         self.replay(body, Some(call), level + 1, true)?;
+                    } else {
+                        if interpolates(&line.text) {
+                            let text = self.interpolate(&line.text, &line, level)?;
+                            line.expand(text);
+                        }
+                        self.out.push(line);
                     }
-                }
-                _ => {
-                    if interpolates(&line.text) {
-                        let text = self.interpolate(&line.text, &line, level)?;
-                        line.expand(text);
-                    }
-                    self.out.push(line);
                 }
             }
         }

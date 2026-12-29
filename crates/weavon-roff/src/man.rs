@@ -113,8 +113,8 @@ impl Parser {
                 "TH" => {
                     flush(&mut blocks, &mut para);
                     // Pandoc puts the last argument first.
-                    let fields: Vec<_> = ["title", "section", "date", "footer", "header"]
-                        .into_iter()
+                    let fields: Vec<_> = "title section date footer header"
+                        .split(' ')
                         .zip(args(rest))
                         .collect();
                     for (key, arg) in fields.into_iter().rev() {

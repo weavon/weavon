@@ -126,6 +126,40 @@ fn layout_table<'a>(
     Ok((sections, dropped))
 }
 
+fn push_tenths(out: &mut String, width: f64, prefix: &str, suffix: &str) {
+    out.push_str(prefix);
+    let tenths = (width * 10.0).round_ties_even();
+    let tenths = if tenths <= 0.0 { 0u64 } else { tenths as u64 };
+    weavon_data::push_u64(out, tenths / 10);
+    out.push('.');
+    out.push(char::from(b'0' + (tenths % 10) as u8));
+    out.push_str(suffix);
+}
+
+fn push_col_spec(
+    spec: &mut String,
+    align: Alignment,
+    is_head: bool,
+    width: f64,
+    fixed: bool,
+    ms: bool,
+) {
+    if !spec.is_empty() {
+        spec.push(' ');
+    }
+    spec.push(match align {
+        Alignment::AlignCenter => 'c',
+        Alignment::AlignRight => 'r',
+        _ => 'l',
+    });
+    if is_head {
+        spec.push('b');
+    }
+    if fixed && (width > 0.0 || !ms) {
+        push_tenths(spec, width, "w(", "n)");
+    }
+}
+
 fn format_row(
     row: &[GridSlot<'_>],
     is_head: bool,
@@ -136,29 +170,26 @@ fn format_row(
 ) -> String {
     let mut spec = String::new();
     for (c, slot) in row.iter().enumerate() {
-        if !spec.is_empty() {
-            spec.push(' ');
-        }
         match slot {
-            GridSlot::HSpan => spec.push('s'),
-            GridSlot::VSpan => spec.push('^'),
+            GridSlot::HSpan => {
+                if !spec.is_empty() {
+                    spec.push(' ');
+                }
+                spec.push('s');
+            }
+            GridSlot::VSpan => {
+                if !spec.is_empty() {
+                    spec.push(' ');
+                }
+                spec.push('^');
+            }
             GridSlot::Cell { .. } | GridSlot::Padding => {
                 let align = table
                     .col_specs
                     .get(c)
                     .map_or(Alignment::AlignDefault, |col| col.align);
-                spec.push(match align {
-                    Alignment::AlignCenter => 'c',
-                    Alignment::AlignRight => 'r',
-                    _ => 'l',
-                });
-                if is_head {
-                    spec.push('b');
-                }
                 let width = widths.get(c).copied().unwrap_or(0.0);
-                if fixed && (width > 0.0 || !ms) {
-                    spec.push_str(&format!("w({width:.1}n)"));
-                }
+                push_col_spec(&mut spec, align, is_head, width, fixed, ms);
             }
         }
     }
@@ -208,18 +239,8 @@ impl Renderer<'_> {
         let formats = if format_lines.is_empty() {
             let mut line = String::new();
             for (c, col) in table.col_specs.iter().enumerate() {
-                if !line.is_empty() {
-                    line.push(' ');
-                }
-                line.push(match col.align {
-                    Alignment::AlignCenter => 'c',
-                    Alignment::AlignRight => 'r',
-                    _ => 'l',
-                });
                 let width = widths.get(c).copied().unwrap_or(0.0);
-                if fixed && (width > 0.0 || !ms) {
-                    line.push_str(&format!("w({width:.1}n)"));
-                }
+                push_col_spec(&mut line, col.align, false, width, fixed, ms);
             }
             line.push('.');
             line
@@ -231,7 +252,7 @@ impl Renderer<'_> {
 
         let caption = self.flattened(&table.caption.long)?;
         self.put(".PP");
-        self.below(start, |out| out.text(&caption, Breaks::Lines))?;
+        below!(self, start, self.text(&caption, Breaks::Lines))?;
         if ms {
             self.line(start, ".na");
             if fixed {
@@ -301,7 +322,9 @@ impl Renderer<'_> {
                     self.put("T{");
                     if fixed {
                         let width = widths.get(c).copied().unwrap_or(0.0);
-                        self.line(start, &format!(".nr LL {width:.1}n"));
+                        let mut ll = String::new();
+                        push_tenths(&mut ll, width, ".nr LL ", "n");
+                        self.line(start, &ll);
                     }
                     self.line(start, "T}");
                 }
@@ -312,7 +335,9 @@ impl Renderer<'_> {
                     if fixed {
                         let end = c.saturating_add(*col_span).min(widths.len());
                         let width: f64 = widths[c..end].iter().sum();
-                        self.line(start, &format!(".nr LL {width:.1}n"));
+                        let mut ll = String::new();
+                        push_tenths(&mut ll, width, ".nr LL ", "n");
+                        self.line(start, &ll);
                     }
                     if ms {
                         self.blocks(&cell.content, start)?;
@@ -340,14 +365,14 @@ impl Renderer<'_> {
         for (i, block) in blocks.iter().enumerate() {
             match block {
                 Block::Para(text) if i == 0 => {
-                    self.below(start, |out| out.text(text, Breaks::Sentences))?;
+                    below!(self, start, self.text(text, Breaks::Sentences))?;
                 }
                 Block::Para(text) if prev_para_or_plain => {
                     self.line(start, ".sp");
-                    self.below(start, |out| out.text(text, Breaks::Sentences))?;
+                    below!(self, start, self.text(text, Breaks::Sentences))?;
                 }
                 _ => {
-                    self.below(start, |out| out.block(block, after_header))?;
+                    below!(self, start, self.block(block, after_header))?;
                 }
             }
             prev_para_or_plain = matches!(block, Block::Para(_) | Block::Plain(_));

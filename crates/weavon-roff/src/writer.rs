@@ -1,5 +1,32 @@
 use weavon_core::shared::IntoText as _;
 
+macro_rules! below {
+    ($r:expr, $start:expr, $body:expr) => {{
+        let _deferred = $r.out.wrote_since($start).then(|| $r.out.defer_cr());
+        $r.in_line &= _deferred.is_none();
+        let _res = $body;
+        if let Some(_deferred) = _deferred {
+            $r.out.end_deferred_cr(_deferred);
+        }
+        _res
+    }};
+}
+
+macro_rules! recorded {
+    ($r:expr, $body:expr) => {{
+        $r.out.begin();
+        $r.in_line = false;
+        let _res: Result<()> = $body;
+        $r.in_line = false;
+        let _tape = $r.out.end();
+        _res.map(|()| _tape)
+    }};
+}
+
+macro_rules! value_doc {
+    ($r:expr, $body:expr) => {{ recorded!($r, $body).map(|tape| $r.finish_value_doc(tape)) }};
+}
+
 mod depth;
 mod glyphs;
 mod highlight;
@@ -78,7 +105,7 @@ pub(crate) fn write(
         _ => &[],
     };
     // The notes of the title are the first notes, also without a template.
-    let title_doc = renderer.value(|out| out.text(title, Breaks::Lines))?;
+    let title_doc = value_doc!(renderer, renderer.text(title, Breaks::Lines))?;
     let Some(template) = &options.template else {
         renderer.out = Sink::with_stop(width, output_limit, renderer.ctx.layout_stop());
         renderer.document(&doc.blocks)?;
@@ -152,6 +179,7 @@ impl Renderer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn put(&mut self, text: &str) {
         if !text.is_empty() {
             self.out.text(text);
@@ -179,16 +207,7 @@ impl Renderer<'_> {
         }
     }
 
-    fn below(&mut self, start: Mark, part: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        let deferred = self.out.wrote_since(start).then(|| self.out.defer_cr());
-        self.in_line &= deferred.is_none();
-        part(self)?;
-        if let Some(deferred) = deferred {
-            self.out.end_deferred_cr(deferred);
-        }
-        Ok(())
-    }
-
+    #[inline(never)]
     fn line(&mut self, start: Mark, text: &str) {
         if !text.is_empty() {
             if self.out.wrote_since(start) {
@@ -205,22 +224,17 @@ impl Renderer<'_> {
         Ok(())
     }
 
-    fn value(&mut self, part: impl FnOnce(&mut Self) -> Result<()>) -> Result<Doc> {
-        Ok(chomp(tape_to_doc(&self.recorded(part)?)))
-    }
-
-    fn recorded(&mut self, part: impl FnOnce(&mut Self) -> Result<()>) -> Result<Tape> {
-        self.out.begin();
-        self.in_line = false;
-        part(self)?;
-        self.in_line = false;
-        Ok(self.out.end())
+    #[inline(never)]
+    fn finish_value_doc(&mut self, tape: Tape) -> Doc {
+        let doc = chomp(tape_to_doc(&tape));
+        self.out.recycle(tape);
+        doc
     }
 
     fn blocks(&mut self, blocks: &[Block], start: Mark) -> Result<()> {
         let mut after_header = false;
         for block in blocks {
-            self.below(start, |out| out.block(block, after_header))?;
+            below!(self, start, self.block(block, after_header))?;
             after_header = matches!(block, Block::Header(_));
         }
         Ok(())
@@ -248,7 +262,7 @@ impl Renderer<'_> {
                     ".PP"
                 };
                 self.put(request);
-                self.below(start, |out| out.text(text, Breaks::Sentences))?;
+                below!(self, start, self.text(text, Breaks::Sentences))?;
             }
             Block::Header(b) => self.header(b)?,
             Block::CodeBlock(b) => {
@@ -279,7 +293,14 @@ impl Renderer<'_> {
                 let width = markers.iter().map(String::len).max().unwrap_or(0);
                 let edge = usize::from(!man);
                 for (marker, item) in markers.iter().zip(items) {
-                    let tag = format!("\"{marker:>0$}\"", width + edge);
+                    let target = width + edge;
+                    let mut tag = String::with_capacity(target.max(marker.len()) + 2);
+                    tag.push('"');
+                    for _ in marker.len()..target {
+                        tag.push(' ');
+                    }
+                    tag.push_str(marker);
+                    tag.push('"');
                     self.list_item(item, Some(&tag), width + 1 + edge, start)?;
                 }
                 self.first_para = true;
@@ -297,7 +318,7 @@ impl Renderer<'_> {
                 self.first_para = false;
                 let text = self.flattened(std::slice::from_ref(block))?;
                 self.put(if man { ".PP" } else { ".LP" });
-                self.below(start, |out| out.text(&text, Breaks::Sentences))?;
+                below!(self, start, self.text(&text, Breaks::Sentences))?;
             }
             Block::Div(b) => {
                 let (attr, blocks) = &**b;
@@ -328,10 +349,10 @@ impl Renderer<'_> {
                 if let Some(image) = image {
                     // The line count comes from the caption with breakable spaces.
                     let nowrap = std::mem::replace(&mut self.nowrap, false);
-                    let mut caption = self.recorded(|out| {
-                        let start = out.out.mark();
-                        out.put(&out.anchor(&attr.id));
-                        out.blocks(&caption.long, start)
+                    let mut caption = recorded!(self, {
+                        let start = self.out.mark();
+                        self.put(&self.anchor(&attr.id));
+                        self.blocks(&caption.long, start)
                     })?;
                     self.nowrap = nowrap;
                     let lines = caption.height() as u64;
@@ -361,10 +382,10 @@ impl Renderer<'_> {
     }
 
     fn tape_below(&mut self, start: Mark, tape: Tape) -> Result<()> {
-        self.below(start, |out| {
-            out.out.append(&tape);
-            out.out.recycle(tape);
-            out.in_line = false;
+        below!(self, start, {
+            self.out.append(&tape);
+            self.out.recycle(tape);
+            self.in_line = false;
             Ok(())
         })
     }
@@ -379,7 +400,7 @@ impl Renderer<'_> {
         self.put(".CSLENTRY");
         for block in blocks {
             let Block::Para(text) = block else {
-                self.below(start, |out| out.block(block, false))?;
+                below!(self, start, self.block(block, false))?;
                 continue;
             };
             let text = match text.as_slice() {
@@ -398,7 +419,7 @@ impl Renderer<'_> {
                     text
                 }
             };
-            self.below(start, |out| out.text(text, Breaks::Lines))?;
+            below!(self, start, self.text(text, Breaks::Lines))?;
         }
         Ok(())
     }
@@ -433,7 +454,7 @@ impl Renderer<'_> {
         self.put(&weavon_data::concat2(request, &number));
         self.first_para = true;
         self.heading_font = Font::BOLD;
-        self.below(start, |out| out.text(text, Breaks::None))?;
+        below!(self, start, self.text(text, Breaks::None))?;
         self.heading_font = Font::ROMAN;
         self.first_para = true;
         if self.pdf {
@@ -444,7 +465,7 @@ impl Renderer<'_> {
             if self.options.table_of_contents && *n <= self.options.toc_depth {
                 self.heading_font = Font::BOLD;
                 let outer_ctx = std::mem::replace(&mut self.inline_context, InlineContext::Toc);
-                let toc_tape = self.recorded(|out| out.unwrapped(text, Breaks::None))?;
+                let toc_tape = recorded!(self, self.unwrapped(text, Breaks::None))?;
                 self.inline_context = outer_ctx;
                 self.heading_font = Font::ROMAN;
                 let tabs = "\t".repeat(usize::try_from((*n).max(0)).unwrap_or(0));
@@ -502,15 +523,15 @@ impl Renderer<'_> {
             if self.format == Format::Man {
                 let stripped = inline::strip_man_macros(term, self.limit)?;
                 self.line(start, ".TP");
-                self.below(start, |out| out.unwrapped(&stripped, Breaks::None))?;
+                below!(self, start, self.unwrapped(&stripped, Breaks::None))?;
                 let mut blocks = definitions.iter().flatten().peekable();
                 if let Some(first) = blocks.next() {
-                    self.below(start, |out| out.bare_block(first))?;
+                    below!(self, start, self.bare_block(first))?;
                 }
                 if blocks.peek().is_some() {
                     self.line(start, ".RS");
                     for block in blocks {
-                        self.below(start, |out| out.block(block, false))?;
+                        below!(self, start, self.block(block, false))?;
                     }
                     self.line(start, ".RE");
                 }
@@ -540,13 +561,12 @@ impl Renderer<'_> {
             self.waiting_notes.extend(term_notes);
             for definition in definitions {
                 let (first, rest) = definition.split_at(definition.len().min(1));
-                // The rest comes first, because it sets `first_para` for the first block.
-                let rest = self.recorded(|out| {
-                    let start = out.out.mark();
-                    out.blocks(rest, start)
+                let rest = recorded!(self, {
+                    let start = self.out.mark();
+                    self.blocks(rest, start)
                 })?;
                 if let Some(block) = first.first() {
-                    self.below(start, |out| out.bare_block(block))?;
+                    below!(self, start, self.bare_block(block))?;
                 } else if !self.waiting_notes.is_empty() {
                     self.flush_notes()?;
                 }
@@ -575,14 +595,14 @@ impl Renderer<'_> {
         if !paragraph {
             self.line(start, &weavon_data::concat2(".IP \\(bu ", &indent));
             self.line(start, &weavon_data::concat2(".RS ", &indent));
-            self.below(start, |out| out.bare_block(first))?;
+            below!(self, start, self.bare_block(first))?;
             self.blocks(rest, start)?;
             self.line(start, ".RE");
             return Ok(());
         }
         let tag = tag.unwrap_or("\\(bu");
         self.line(start, &weavon_data::concat4(".IP ", tag, " ", &indent));
-        self.below(start, |out| out.bare_block(first))?;
+        below!(self, start, self.bare_block(first))?;
         if !rest.is_empty() {
             self.line(start, &weavon_data::concat2(".RS ", &indent));
             self.blocks(rest, start)?;
@@ -650,15 +670,20 @@ impl Renderer<'_> {
         let value = match value {
             MetaValue::MetaBool(value) => Val::Bool(*value),
             MetaValue::MetaString(value) => {
-                Val::from(self.value(|out| out.text(&words(value), Breaks::Lines))?)
+                Val::from(value_doc!(self, self.text(&words(value), Breaks::Lines))?)
             }
             MetaValue::MetaInlines(value) => {
-                Val::from(self.value(|out| out.text(value, Breaks::Lines))?)
+                Val::from(value_doc!(self, self.text(value, Breaks::Lines))?)
             }
-            MetaValue::MetaBlocks(value) => Val::from(tape_to_doc(&self.recorded(|out| {
-                let start = out.out.mark();
-                out.blocks(value, start)
-            })?)),
+            MetaValue::MetaBlocks(value) => {
+                let tape = recorded!(self, {
+                    let start = self.out.mark();
+                    self.blocks(value, start)
+                })?;
+                let doc = tape_to_doc(&tape);
+                self.out.recycle(tape);
+                Val::from(doc)
+            }
             MetaValue::MetaList(value) => {
                 let mut out = Vec::with_capacity(value.len());
                 for item in value {
@@ -751,48 +776,20 @@ fn bookmark_collect(inlines: &[Inline], remaining: usize, out: &mut String) {
     }
 }
 
+fn unicode_script(ch: char, super_script: bool) -> Option<char> {
+    const KEYS: &str = "0123456789+-−=()ni";
+    const SUP: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻⁼⁽⁾ⁿⁱ";
+    const SUB: &str = "₀₁₂₃₄₅₆₇₈₉₊₋₋₌₍₎";
+    let idx = KEYS.chars().position(|k| k == ch)?;
+    (if super_script { SUP } else { SUB }).chars().nth(idx)
+}
+
 fn unicode_super(ch: char) -> Option<char> {
-    Some(match ch {
-        '0' => '⁰',
-        '1' => '¹',
-        '2' => '²',
-        '3' => '³',
-        '4' => '⁴',
-        '5' => '⁵',
-        '6' => '⁶',
-        '7' => '⁷',
-        '8' => '⁸',
-        '9' => '⁹',
-        '+' => '⁺',
-        '-' | '−' => '⁻',
-        '=' => '⁼',
-        '(' => '⁽',
-        ')' => '⁾',
-        'n' => 'ⁿ',
-        'i' => 'ⁱ',
-        _ => return None,
-    })
+    unicode_script(ch, true)
 }
 
 fn unicode_sub(ch: char) -> Option<char> {
-    Some(match ch {
-        '0' => '₀',
-        '1' => '₁',
-        '2' => '₂',
-        '3' => '₃',
-        '4' => '₄',
-        '5' => '₅',
-        '6' => '₆',
-        '7' => '₇',
-        '8' => '₈',
-        '9' => '₉',
-        '+' => '₊',
-        '-' | '−' => '₋',
-        '=' => '₌',
-        '(' => '₍',
-        ')' => '₎',
-        _ => return None,
-    })
+    unicode_script(ch, false)
 }
 
 fn encode_pdf_utf16be(text: &str) -> String {
@@ -802,7 +799,10 @@ fn encode_pdf_utf16be(text: &str) -> String {
             if matches!(byte, b' '..=b'~') && !matches!(byte, b'\\' | b'(' | b')') {
                 out.push(char::from(byte));
             } else {
-                out.push_str(&format!("\\{byte:03o}"));
+                out.push('\\');
+                out.push(char::from(b'0' + (byte >> 6)));
+                out.push(char::from(b'0' + ((byte >> 3) & 7)));
+                out.push(char::from(b'0' + (byte & 7)));
             }
         }
     }
@@ -867,23 +867,11 @@ fn marker(
             char::from(b'a' + letter as u8).to_string()
         }
         LowerRoman | UpperRoman if (0..4000).contains(&number) => {
+            const VALS: [i64; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+            const DIGITS: &str = "m\0cm\0d\0cd\0c\0xc\0l\0xl\0x\0ix\0v\0iv\0i";
             let mut n = number;
             let mut roman = String::new();
-            for (value, digit) in [
-                (1000, "m"),
-                (900, "cm"),
-                (500, "d"),
-                (400, "cd"),
-                (100, "c"),
-                (90, "xc"),
-                (50, "l"),
-                (40, "xl"),
-                (10, "x"),
-                (9, "ix"),
-                (5, "v"),
-                (4, "iv"),
-                (1, "i"),
-            ] {
+            for (&value, digit) in VALS.iter().zip(DIGITS.split('\0')) {
                 while n >= value {
                     roman.push_str(digit);
                     n -= value;
@@ -892,7 +880,7 @@ fn marker(
             roman
         }
         LowerRoman | UpperRoman => "?".to_owned(),
-        _ => number.to_string(),
+        _ => weavon_data::i64_str(number),
     };
     if matches!(style, UpperAlpha | UpperRoman) {
         text.make_ascii_uppercase();

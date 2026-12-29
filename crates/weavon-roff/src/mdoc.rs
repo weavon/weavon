@@ -36,8 +36,25 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, ctx: &mut Context) -> R
         compat: ctx.compat_mode().is_compat(),
     };
     let meta = reader.prologue()?;
-    let blocks = reader.blocks(&[], 0)?;
+    let blocks = reader.blocks(MdocStop::None, 0)?;
     Ok(Pandoc { meta, blocks })
+}
+
+#[derive(Clone, Copy)]
+enum MdocStop {
+    None,
+    ItemOrEnd,
+    EndDisplay,
+}
+
+impl MdocStop {
+    fn matches(self, mac: &str) -> bool {
+        match self {
+            Self::None => false,
+            Self::ItemOrEnd => matches!(mac, "It" | "El"),
+            Self::EndDisplay => mac == "Ed",
+        }
+    }
 }
 
 fn strip_ig<'a>(lines: Vec<Line<'a>>) -> Vec<Line<'a>> {
@@ -91,6 +108,7 @@ fn standard_name(key: &str) -> &'static str {
     ""
 }
 
+#[inline(never)]
 fn diagnostic(line: &Line<'_>, byte: usize, description: &str, expected: &str) -> Error {
     let column = weavon_core::shared::str_to(&line.text, byte)
         .chars()
@@ -150,6 +168,7 @@ fn line_args<'a>(line: &'a Line<'a>, text: &'a str) -> Vec<Arg<'a>> {
     args
 }
 
+#[inline(never)]
 fn attach(out: &mut Vec<Inline>, incoming: Vec<Inline>, space: bool) {
     if incoming.is_empty() {
         return;
@@ -191,6 +210,7 @@ fn printed(text: &str) -> Vec<Inline> {
     words(&decode(text, false))
 }
 
+#[inline(never)]
 fn code(class: &str, text: String) -> Inline {
     Inline::code(
         if class.is_empty() {
@@ -213,8 +233,8 @@ impl<'a> Parser<'a> {
             && let ("Dt", title) = request(dt)
             && let ("Os", _) = request(os)
         {
-            let mut fields: Vec<_> = ["title", "section", "architecture"]
-                .into_iter()
+            let mut fields: Vec<_> = "title section architecture"
+                .split(' ')
                 .zip(args(title).into_iter().map(|arg| arg.text))
                 .collect();
             fields.insert(fields.len().min(1), ("date", date));
@@ -328,7 +348,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn blocks(&mut self, stops: &[&str], level: usize) -> Result<Vec<Block>> {
+    fn blocks(&mut self, stops: MdocStop, level: usize) -> Result<Vec<Block>> {
         depth(level, self.limit)?;
         let mut out = Vec::new();
         let mut para = Vec::new();
@@ -337,7 +357,7 @@ impl<'a> Parser<'a> {
         let mut state = Before::Block;
         while let Some(line) = self.lines.get(self.i) {
             let (mac, text) = request(line);
-            if stops.contains(&mac) {
+            if stops.matches(mac) {
                 break;
             }
             self.i += 1;
@@ -439,7 +459,7 @@ impl<'a> Parser<'a> {
                     if definitions {
                         let tokens = self.enclosure(line_args(line, text), level)?;
                         let term = self.inlines(&tokens, level)?;
-                        let body = self.blocks(&["It", "El"], level)?;
+                        let body = self.blocks(MdocStop::ItemOrEnd, level)?;
                         terms.push((term, vec![body]));
                     } else {
                         if let Some(arg) = args(text).first() {
@@ -450,7 +470,7 @@ impl<'a> Parser<'a> {
                                 "",
                             )));
                         }
-                        items.push(self.blocks(&["It", "El"], level)?);
+                        items.push(self.blocks(MdocStop::ItemOrEnd, level)?);
                     }
                 }
                 _ => {
@@ -548,7 +568,7 @@ impl<'a> Parser<'a> {
         depth(level, self.limit)?;
         let kind = args(text).first().map_or("", |arg| arg.text);
         if !matches!(kind, "-literal" | "-unfilled") {
-            let out = self.blocks(&["Ed"], level)?;
+            let out = self.blocks(MdocStop::EndDisplay, level)?;
             if self.i < self.lines.len() {
                 self.i += 1;
             }
@@ -604,9 +624,7 @@ impl<'a> Parser<'a> {
     }
 
     fn reference(&mut self) -> Block {
-        const FIELDS: &[&str] = &[
-            "%A", "%T", "%B", "%I", "%J", "%R", "%N", "%V", "%U", "%P", "%Q", "%C", "%D", "%O",
-        ];
+        const FIELDS: &str = "%A %T %B %I %J %R %N %V %U %P %Q %C %D %O";
         let mut fields = Vec::<(&str, &str)>::new();
         while let Some(line) = self.lines.get(self.i) {
             let (mac, text) = request(line);
@@ -621,8 +639,8 @@ impl<'a> Parser<'a> {
             self.i += 1;
         }
         let mut text = Vec::new();
-        for key in FIELDS {
-            for (_, value) in fields.iter().rev().filter(|(mac, _)| mac == key) {
+        for key in FIELDS.split(' ') {
+            for (_, value) in fields.iter().rev().filter(|(mac, _)| *mac == key) {
                 text.push(*value);
             }
         }

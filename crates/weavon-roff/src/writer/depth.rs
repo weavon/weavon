@@ -12,6 +12,13 @@ impl Renderer<'_> {
     }
 }
 
+pub(super) fn check_inline_nesting(inlines: &[Inline], limit: usize) -> Result<()> {
+    if Levels(limit.saturating_add(1)).hold_inlines(inlines) {
+        return Ok(());
+    }
+    Err(super::too_deep())
+}
+
 #[derive(Clone, Copy)]
 struct Levels(usize);
 
