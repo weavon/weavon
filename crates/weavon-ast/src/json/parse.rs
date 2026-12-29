@@ -94,8 +94,8 @@ impl<'a> Tape<'a> {
         Ok(tape)
     }
 
-    /// Parses one JSON value at the start of UTF-8 `input`, returning the tape
-    /// and the byte offset immediately after the value.
+    /// Parses the first UTF-8 JSON value in `input` and returns its tape
+    /// and end offset. The next value may still be incomplete.
     ///
     /// Enforces `max_values` on every JSON value during parsing and bounds the
     /// initial tape allocation regardless of the remaining slice length so
@@ -105,11 +105,15 @@ impl<'a> Tape<'a> {
         input: &'a [u8],
         max_values: usize,
     ) -> Result<(Self, usize), super::JsonError> {
-        let text = std::str::from_utf8(input)
-            .map_err(|error| super::JsonError::syntax(error.to_string()))?;
-        let initial_cap = (input.len().min(32 * 1024) / 8).min(max_values.min(4096));
-        parse_with_options(text, BOUNDED_MAX_DEPTH, max_values, initial_cap)
-            .map_err(super::JsonError::from_bounded_parse)
+        let text = input.utf8_chunks().next().map_or("", |chunk| chunk.valid());
+        let initial_cap = (text.len().min(32 * 1024) / 8).min(max_values.min(4096));
+        parse_with_options(text, BOUNDED_MAX_DEPTH, max_values, initial_cap).map_err(|error| {
+            if text.len() < input.len() {
+                super::JsonError::syntax(format!("invalid UTF-8 at byte {}", text.len()))
+            } else {
+                super::JsonError::from_bounded_parse(error)
+            }
+        })
     }
 }
 

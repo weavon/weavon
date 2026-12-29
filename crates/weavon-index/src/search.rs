@@ -218,8 +218,11 @@ pub(crate) fn search<'a>(
         terms.len() as u64,
         u64::from(limits.max_query_terms),
     )?;
-    let limit = query.limit.min(limits.max_results as usize);
-    if terms.is_empty() || limit == 0 || index.is_empty() {
+    let limit = query
+        .limit
+        .min(limits.max_results as usize)
+        .min(index.len());
+    if terms.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
     let rows: Vec<_> = terms.iter().map(|term| index.term(term)).collect();

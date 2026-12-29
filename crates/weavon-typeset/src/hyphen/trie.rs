@@ -213,7 +213,7 @@ impl<C: Coder> Model<C> {
             let wanted = wanted.get(place).copied().unwrap_or_default();
             let place = place as u8;
             let below = known.at(place);
-            if !(seen == 0 && place == length)
+            if (seen != 0 || place != length)
                 && !self.decide(
                     key!([1, length, highest, seen]),
                     key!([2, left, after]),

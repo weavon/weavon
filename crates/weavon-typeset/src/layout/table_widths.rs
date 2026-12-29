@@ -40,8 +40,8 @@ pub(super) fn estimate_table_columns(table: &Table, sections: &[Vec<(&Row, RowHe
         .map(|(row, _)| {
             row.cells
                 .iter()
-                .map(|c| usize::try_from(c.col_span.max(1)).unwrap_or(1))
-                .sum::<usize>()
+                .map(|c| usize::try_from(c.col_span.max(1)).unwrap_or(usize::MAX))
+                .fold(0, usize::saturating_add)
         })
         .chain([table.col_specs.len()])
         .max()

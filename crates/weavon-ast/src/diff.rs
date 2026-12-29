@@ -285,7 +285,7 @@ impl<'d> Lists<'d, '_> {
                     && (one_to_one || similar(std::slice::from_ref(a), std::slice::from_ref(b)))
             }
             Lists::Items(old, new) => one_to_one || similar(old.at(i), new.at(j)),
-            Lists::Rows(old, new) => old.at(i).cells.len() == new.at(j).cells.len(),
+            Lists::Rows(old, new) => same_row_shape(old.at(i), new.at(j)),
             Lists::Inlines(old, new) => same_inline_shape(old.at(i), new.at(j)),
         }
     }
@@ -562,7 +562,9 @@ impl<'d> Differ<'d, '_, '_> {
         let block = match (old, new) {
             (Block::Para(a), Block::Para(b)) if word_level => Block::Para(self.inlines(a, b)),
             (Block::Plain(a), Block::Plain(b)) if word_level => Block::Plain(self.inlines(a, b)),
-            (Block::Header(a), Block::Header(b)) if word_level && a.0 == b.0 => {
+            (Block::Header(a), Block::Header(b))
+                if word_level && a.0 == b.0 && (a.1 == b.1 || a.2 != b.2) =>
+            {
                 Block::header(b.0, b.1.clone(), self.inlines(&a.2, &b.2))
             }
             (Block::Div(a), Block::Div(b)) if a.0 == b.0 => {
@@ -796,7 +798,35 @@ fn cell_without_content(cell: &Cell) -> Cell {
 }
 
 fn same_table_shape(a: &Table, b: &Table) -> bool {
-    a.col_specs.len() == b.col_specs.len() && a.bodies.len() == b.bodies.len()
+    use crate::ColWidth::ColWidth;
+
+    let same_width =
+        |x, y| x == y || matches!((x, y), (ColWidth(u), ColWidth(v)) if u.is_nan() && v.is_nan());
+    a.attr == b.attr
+        && a.caption.short == b.caption.short
+        && a.head.attr == b.head.attr
+        && a.foot.attr == b.foot.attr
+        && a.col_specs.len() == b.col_specs.len()
+        && a.col_specs
+            .iter()
+            .zip(&b.col_specs)
+            .all(|(x, y)| x.align == y.align && same_width(x.width, y.width))
+        && a.bodies.len() == b.bodies.len()
+        && a.bodies
+            .iter()
+            .zip(&b.bodies)
+            .all(|(x, y)| x.attr == y.attr && x.row_head_columns == y.row_head_columns)
+}
+
+fn same_row_shape(a: &Row, b: &Row) -> bool {
+    a.attr == b.attr
+        && a.cells.len() == b.cells.len()
+        && a.cells.iter().zip(&b.cells).all(|(x, y)| {
+            x.attr == y.attr
+                && x.align == y.align
+                && x.row_span == y.row_span
+                && x.col_span == y.col_span
+        })
 }
 
 fn inline_children(inline: &Inline) -> &[Inline] {

@@ -9,6 +9,7 @@ use std::hash::BuildHasher;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(any(unix, windows))]
 use std::time::Duration;
 
 use crate::builder::{IndexBuilder, UpdateStats};
@@ -22,6 +23,7 @@ const LOCK_FILE: &str = "index.lock";
 const TEMP_PREFIX: &str = "index.wvidx.";
 const TEMP_SUFFIX: &str = ".tmp";
 const TEMP_ID_DIGITS: usize = 16;
+#[cfg(any(unix, windows))]
 const LONGEST_PAUSE: Duration = Duration::from_millis(16);
 
 /// A folder that holds one index file.
@@ -39,7 +41,8 @@ const LONGEST_PAUSE: Duration = Duration::from_millis(16);
 /// and renames it over `index.wvidx`, unless the interrupt stopped the
 /// writer first. A temporary file has the name `index.wvidx.`, 16
 /// lowercase hexadecimal digits and `.tmp`, and the writer deletes no
-/// other file.
+/// other file. Writes require Unix or Windows file locks. On other
+/// platforms, use [`IndexBuilder`] to build the index in memory.
 #[derive(Debug, Clone)]
 pub struct IndexStore {
     dir: PathBuf,
@@ -231,8 +234,10 @@ fn is_temp_name(name: &str) -> bool {
         })
 }
 
+#[cfg(any(unix, windows))]
 struct Backoff(Duration);
 
+#[cfg(any(unix, windows))]
 impl Backoff {
     fn new() -> Self {
         Backoff(Duration::from_millis(1))
@@ -274,6 +279,15 @@ fn retry<T>(
 #[cfg(not(windows))]
 fn open_index(path: &Path) -> io::Result<File> {
     weavon_core::open_regular_nofollow(path)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn lock(_path: &Path, _interrupt: &Interrupt) -> Result<File, IndexError> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "This platform cannot lock the index for writing.",
+    )
+    .into())
 }
 
 #[cfg(unix)]
@@ -374,6 +388,7 @@ fn lock(path: &Path, interrupt: &Interrupt) -> Result<File, IndexError> {
     }
 }
 
+#[cfg(any(unix, windows))]
 fn not_a_lock_file() -> IndexError {
     io::Error::new(
         io::ErrorKind::InvalidInput,

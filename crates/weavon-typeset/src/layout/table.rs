@@ -93,16 +93,20 @@ impl<'d> Layout<'d, '_> {
         if table.attr.id.is_empty() {
             self.anchor_here(&cat_u("__weavon_lot_", tbl_idx as u64, ""), sx);
         }
-        let caption_below = self.s.table_caption_position == CaptionPosition::CaptionBelow;
+        let sections = collect_table_sections(table);
+        let est_cols = estimate_table_columns(table, &sections);
+        let caption_below =
+            est_cols != 0 && self.s.table_caption_position == CaptionPosition::CaptionBelow;
         if !caption_below && !table.caption.long.is_empty() {
             self.caption(&table.caption.long, x, w, depth)?;
             self.flush_gap();
         }
+        if est_cols == 0 {
+            return Ok(());
+        }
         let word = self.word_table(table);
         let base_size = self.s.font_size * 0.9;
         let base_pad = 4.0;
-        let sections = collect_table_sections(table);
-        let est_cols = estimate_table_columns(table, &sections);
 
         // For tables up to 24 columns, probe cell metrics side-effect-free so
         // wide portrait tables (including merged-column reports) can tighten
@@ -127,9 +131,6 @@ impl<'d> Layout<'d, '_> {
             minimum,
             spanned_metrics,
         } = self.build_table_flows(table, &sections, size, eff_pad, depth, false)?;
-        if columns == 0 {
-            return Ok(());
-        }
 
         let minimum_total: f64 = minimum.iter().map(|m| m + 2.0 * eff_pad).sum();
         let too_narrow = columns > 1 && (w / columns as f64) < (size * 2.5);
@@ -436,7 +437,8 @@ impl<'d> Layout<'d, '_> {
                         truncated_columns = true;
                         break;
                     }
-                    let requested_span = usize::try_from(cell.col_span.max(1)).unwrap_or(1);
+                    let requested_span =
+                        usize::try_from(cell.col_span.max(1)).unwrap_or(usize::MAX);
                     if col.saturating_add(requested_span) > MAX_TABLE_COLUMNS {
                         truncated_columns = true;
                     }
@@ -449,7 +451,7 @@ impl<'d> Layout<'d, '_> {
                         }
                     }
                     let row_span = usize::try_from(cell.row_span.max(1))
-                        .unwrap_or(1)
+                        .unwrap_or(usize::MAX)
                         .min(remaining_in_section);
                     let end_col = col + col_span;
                     if end_col > columns {

@@ -709,6 +709,9 @@ impl Parser<'_> {
             parts.push(self.text_since(start));
         }
         let pipes = self.p_pipes(false)?;
+        if pipes.iter().filter(|p| matches!(p, Pipe::Pairs)).count() > self.max_depth {
+            return self.stop(Fatal::TooDeep);
+        }
         Some(Variable { parts, pipes })
     }
 

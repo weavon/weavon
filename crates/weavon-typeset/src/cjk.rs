@@ -632,15 +632,15 @@ fn punctuation_pair_glue(
         };
     }
     if trim_mode.trims_all() {
-        let can_stretch = !matches!(
-            next.class,
+        let can_stretch = match next.class {
             CjkClass::ClosePunct
-                | CjkClass::Stop
-                | CjkClass::Comma
-                | CjkClass::ColonSemi
-                | CjkClass::Dividing
-        ) && !(prev.class == CjkClass::OpenPunct
-            && next.class == CjkClass::OpenPunct);
+            | CjkClass::Stop
+            | CjkClass::Comma
+            | CjkClass::ColonSemi
+            | CjkClass::Dividing => false,
+            CjkClass::OpenPunct => prev.class != CjkClass::OpenPunct,
+            _ => true,
+        };
         return PairGlue {
             width: 0.0,
             stretch: if can_stretch {

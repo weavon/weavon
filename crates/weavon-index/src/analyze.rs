@@ -120,12 +120,16 @@ impl Analyzer {
         }
         let base = range.start;
         let max = self.max_token_bytes;
-        self.segmenter.segment(&folded[range], mode, &mut |part| {
+        let run = &folded[range];
+        self.segmenter.segment(run, mode, &mut |part| {
+            let Some(text) = run.get(part.clone()).filter(|text| !text.is_empty()) else {
+                return;
+            };
             let span = base + part.start..base + part.end;
-            match folded.get(span.clone()) {
-                Some(text) if !text.is_empty() && text.len() <= max => token(text, span),
-                Some(_) if mode == SegmentMode::Query => pairs_or_chars(folded, span, max, token),
-                _ => {}
+            if text.len() <= max {
+                token(text, span);
+            } else if mode == SegmentMode::Query {
+                pairs_or_chars(folded, span, max, token);
             }
         });
     }

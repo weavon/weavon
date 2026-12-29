@@ -132,7 +132,7 @@ fn render(out: &mut String, located: &Located, name: &str, offset: usize) {
     let number = line.to_string();
     let gutter = " ".repeat(number.len());
     let chars: Vec<char> = located.source.chars().collect();
-    let caret_at = located.mark.column.saturating_sub(1);
+    let caret_at = located.mark.column.saturating_sub(1).min(chars.len());
     // A long line shows a window of 80 characters. The window moves when
     // the caret is right of its middle, and `...` marks each cut end.
     let start = if chars.len() <= WINDOW || caret_at <= WINDOW / 2 {
@@ -151,12 +151,11 @@ fn render(out: &mut String, located: &Located, name: &str, offset: usize) {
         })
         .collect();
     let mut caret: String = chars
-        .get(start..caret_at.min(end))
+        .get(start..caret_at)
         .unwrap_or(&[])
         .iter()
         .map(|c| if *c == '\t' { '\t' } else { ' ' })
         .collect();
-    caret.extend(std::iter::repeat_n(' ', caret_at.saturating_sub(end)));
     if start > 0 {
         shown.insert_str(0, "...");
         caret.insert_str(0, "   ");
