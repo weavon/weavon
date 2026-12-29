@@ -41,6 +41,8 @@ mod abbreviation_table;
 mod bare_uri;
 pub mod chunks;
 mod date;
+#[doc(hidden)]
+pub mod delimited;
 mod digest;
 mod dimension;
 mod emoji;
@@ -49,6 +51,7 @@ mod escape;
 mod fast_identifiers;
 mod flatten;
 mod fx_hash;
+mod helvetica;
 #[cfg(test)]
 #[allow(
     unreachable_pub,
@@ -92,6 +95,8 @@ pub use escape::{
 pub use fast_identifiers::{FastIdentifierSet, ascii_auto_identifier_into};
 pub use flatten::{blocks_into_inlines, blocks_to_inlines};
 pub use fx_hash::{FastHashMap, FastHashSet, FxHasher};
+#[doc(hidden)]
+pub use helvetica::helvetica_width;
 pub use identifiers::{
     CommonmarkIdentifierSet, IdentifierSet, auto_identifier, commonmark_auto_identifier,
     is_citation_alphanum, is_haskell_alpha, is_haskell_alphanum, is_haskell_space,

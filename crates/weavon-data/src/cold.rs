@@ -37,6 +37,9 @@ pub fn lookup(id: usize, key: &str) -> Option<&'static str> {
 /// Looks up `key` in a `key\tbyte\n` cold table `id`, returning the first byte of the value.
 #[inline(never)]
 pub fn lookup_byte(id: usize, key: &str) -> Option<u8> {
+    if id == CITEPROC_VAR_TYPES {
+        return citeproc_variable_type(key);
+    }
     lookup(id, key).and_then(|v| v.as_bytes().first().copied())
 }
 
@@ -44,4 +47,29 @@ pub fn lookup_byte(id: usize, key: &str) -> Option<u8> {
 #[inline(never)]
 pub fn contains_line(id: usize, key: &str) -> bool {
     get(id).lines().any(|line| line == key)
+}
+
+fn citeproc_variable_type(name: &str) -> Option<u8> {
+    let table = get(CITEPROC_VAR_TYPES);
+    let index = VARIABLE_INDEX
+        .binary_search_by_key(&name, |&(start, len, _)| {
+            let start = usize::from(start);
+            table
+                .get(start..start + usize::from(len))
+                .unwrap_or_default()
+        })
+        .ok()?;
+    VARIABLE_INDEX.get(index).map(|&(_, _, kind)| kind)
+}
+
+#[cfg(test)]
+#[test]
+fn the_variable_index_matches_the_csl_table() {
+    for row in get(CITEPROC_VAR_TYPES).lines() {
+        let (name, kind) = row.split_once('\t').unwrap();
+        assert_eq!(lookup_byte(CITEPROC_VAR_TYPES, name), kind.bytes().next());
+    }
+    for name in ["", "ISSUED", "title-", "volumes", "日期"] {
+        assert_eq!(lookup_byte(CITEPROC_VAR_TYPES, name), None);
+    }
 }
