@@ -399,6 +399,40 @@ pub(crate) fn verify_evidence(arguments: &[String], json: crate::JsonMode) -> Re
 
 #[inline(never)]
 pub(super) fn run_all(arguments: &[String], structured: bool) -> Result<i32> {
+    if let [action, rest @ ..] = arguments
+        && action == "truth"
+        && !rest.is_empty()
+    {
+        return super::extract::numbers::run(rest, true);
+    }
+    if let [first, rest @ ..] = arguments {
+        let (dest, file) = match (first.as_str(), rest) {
+            ("--for", [dest, file]) => (Some(dest.as_str()), file.as_str()),
+            (flag, [file]) if flag.starts_with("--for=") => {
+                (flag.strip_prefix("--for="), file.as_str())
+            }
+            ("access", [file]) => (None, file.as_str()),
+            _ => return standard_checks(arguments, structured),
+        };
+        let bytes =
+            super::document::read_bytes(Some(file), &mut super::document::native_context())?;
+        let (json, status) = if let Some(id) = dest {
+            let policy = weavon::destination::Destination::parse(id)
+                .ok_or_else(|| app_err!("Unknown destination {}.", id))?;
+            let report = policy.check(file, &bytes).map_err(|e| app_err!("{}", e))?;
+            (report.json, report.status)
+        } else {
+            let report =
+                weavon_pdf::check_pdf_compliance(&bytes, weavon_pdf::ComplianceStandard::PdfUa1);
+            (report.format_json(), i32::from(!report.passed))
+        };
+        crate::write_stdout(json.as_bytes())?;
+        return Ok(status);
+    }
+    standard_checks(arguments, structured)
+}
+
+fn standard_checks(arguments: &[String], structured: bool) -> Result<i32> {
     let mut request = parse(arguments)?;
     let inputs = std::mem::take(&mut request.inputs);
     if inputs.is_empty() && (request.bundle.is_some() || request.verify_key.is_some()) {

@@ -107,13 +107,17 @@ impl From<StrErr> for String {
 pub mod cache;
 pub mod charts;
 pub mod citations_lock;
+pub mod comparison;
 #[cfg(feature = "format-markdown")]
 pub mod config;
 pub mod crossref;
+pub mod destination;
 pub mod diagrams;
 pub mod document_tools;
 #[cfg(feature = "format-office")]
 pub mod edit;
+#[cfg(feature = "format-office")]
+pub mod fill;
 #[cfg(feature = "format-markdown")]
 pub mod fmt;
 pub mod formats;
@@ -123,6 +127,7 @@ pub mod include;
 pub mod json_format;
 pub mod lint;
 pub mod log_json;
+pub mod numbers;
 #[doc(hidden)]
 pub mod parts;
 #[cfg(feature = "reader-pdf")]

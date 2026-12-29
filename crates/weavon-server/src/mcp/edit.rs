@@ -52,7 +52,14 @@ impl McpServer {
     #[inline(never)]
     pub(super) fn edit(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let path = a.need("path")?;
-        let (old, new) = (a.need("old")?, a.need("new")?);
+        let fill = a.str("fill");
+        if fill.is_some()
+            && (a.str("old").is_some() || a.str("new").is_some() || a.str("address").is_some())
+        {
+            return Err(ToolError::option(
+                "Give fill or replacement arguments separately.",
+            ));
+        }
         let dry_run = a.flag("dry_run");
         let Some(root) = &self.pinned_root else {
             return Err(ToolError::option(cold!(
@@ -64,7 +71,7 @@ impl McpServer {
                 "edit needs --allow-write; `dry_run` writes nothing and needs no --allow-write"
             )));
         }
-        if old.is_empty() {
+        if fill.is_none() && a.need("old")?.is_empty() {
             return Err(ToolError::option(cold!("argument `old` must not be empty")));
         }
         let expected = match a.str("expect_sha256") {
@@ -100,7 +107,17 @@ impl McpServer {
         let Edited {
             bytes: edited,
             changes_json,
-        } = replace(path, &bytes, old, new, a, cx)?;
+        } = if let Some(answers) = fill {
+            let (filled, receipt) = weavon::fill::stage(path, &bytes, answers)
+                .map_err(|e| ToolError::option(e.to_string()))?;
+            Edited {
+                bytes: filled,
+                changes_json: receipt
+                    .map_or_else(String::new, |r| format!(r#"{{"resolutions":{r}}}"#)),
+            }
+        } else {
+            replace(path, &bytes, a.need("old")?, a.need("new")?, a, cx)?
+        };
         let result = Sha256Digest::of(&edited);
         let undo = match &destination {
             Destination::Source { .. } if !dry_run => Some(undo_name(path, &current)),

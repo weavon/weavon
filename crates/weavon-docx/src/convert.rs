@@ -1,6 +1,7 @@
 //! Main DOCX-to-Pandoc AST conversion pipeline.
 
 use weavon_ast::slicing::{EditExt as _, SliceExt as _};
+use weavon_core::AccessibleMath;
 use weavon_core::shared::{IntoText, text_from};
 use weavon_scene::SceneContext as _;
 mod blocks;
@@ -834,6 +835,10 @@ impl<'a, 'b> Converter<'a, 'b> {
                     for sub in child.elements() {
                         if sub.known_tag() == KnownTag::OMath && ns.in_m(sub) {
                             let tex = omml_to_tex(sub, ns, self.context.limits.max_nesting_depth);
+                            if self.context.accessible_math() {
+                                self.context
+                                    .record_office_math(&tex, sub.raw_xml().unwrap_or_default());
+                            }
                             raw_inlines
                                 .push(RawInline::Inline(Inline::Math(MathType::DisplayMath, tex)));
                         }

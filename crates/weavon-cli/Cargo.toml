@@ -87,6 +87,8 @@ index = ["dep:weavon-index"]
 office-edit = ["weavon-server?/office-edit"]
 
 [dependencies]
+weavon-review-manifest = { workspace = true }
+weavon-accessible-math = { workspace = true }
 weavon-alloc = { workspace = true }
 flate2 = { workspace = true }
 getrandom = { workspace = true }

@@ -242,7 +242,7 @@ fn candidates(op: &Op, bytes: &[u8], source: &str) -> Result<Option<(Vec<TextSpa
 }
 
 #[inline(never)]
-fn apply(
+pub(crate) fn apply(
     op: &Op,
     bytes: &[u8],
     source: &str,

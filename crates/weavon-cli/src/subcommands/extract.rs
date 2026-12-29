@@ -22,6 +22,7 @@ use crate::convert::clipper::{clip_html_article, fetch_page, validate_url};
 use crate::convert::is_http_url;
 use crate::envelope::{Facts, scan_reads};
 
+pub(super) mod numbers;
 #[cfg(feature = "pdf-edit")]
 mod outputs;
 #[cfg(feature = "pdf-edit")]
@@ -35,6 +36,12 @@ use super::document::{
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
+    if let [action, rest @ ..] = arguments
+        && action == "numbers"
+        && !rest.is_empty()
+    {
+        return numbers::run(rest, false);
+    }
     let mut args = Args::new("extract", arguments);
     let mut load = LoadOptions::default();
     let mut chunks = ChunkOptions::default();
@@ -161,7 +168,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         (_, "chunks") => chunks_to_jsonl(&chunk_document(&doc, &chunks, &mut context)?),
         (Some(FormatId::Json), _) => {
             let markdown = markdown(&doc, "markdown", load.clean, &mut context)?;
-            extraction_json(&doc, &source_format, &markdown, &context)
+            extraction_json(&doc, &source_format, &markdown, input, &context)
         }
         (Some(FormatId::LlmMarkdown), _) => {
             markdown(&doc, "llm-markdown", load.clean, &mut context)?
@@ -742,7 +749,13 @@ fn markdown(doc: &Pandoc, writer_name: &str, clean: bool, context: &mut Context)
     String::from_utf8(bytes).map_err(|_| app_err!("The Markdown writer returned invalid UTF-8."))
 }
 
-fn extraction_json(doc: &Pandoc, format: &str, markdown: &str, context: &Context) -> String {
+fn extraction_json(
+    doc: &Pandoc,
+    format: &str,
+    markdown: &str,
+    source: &str,
+    context: &Context,
+) -> String {
     let mut json = JsonWriter::new();
     json.object(|w| {
         w.field_str("format", format);
@@ -763,6 +776,7 @@ fn extraction_json(doc: &Pandoc, format: &str, markdown: &str, context: &Context
                 })
             });
         });
+        w.field("cells", |w| weavon::numbers::cells(doc, source, w));
         w.field("tables", |w| {
             w.array(|w| {
                 walk::query_blocks(&doc.blocks, |b| {
@@ -933,7 +947,7 @@ mod tests {
         let url = "https://news.example/articles/current";
         let read = read_document(url, &load, None, deadline, false, false, &mut context).unwrap();
         let markdown = markdown(&read.doc, "markdown", false, &mut context).unwrap();
-        let json = extraction_json(&read.doc, &read.format, &markdown, &context);
+        let json = extraction_json(&read.doc, &read.format, &markdown, "test.html", &context);
         assert_eq!(read.format, "html");
         assert!(markdown.contains("next chapter"), "{markdown}");
         assert!(

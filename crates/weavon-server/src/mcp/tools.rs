@@ -199,7 +199,7 @@ const TOOLS: &[Listed] = &[
     Listed {
         tool: Tool {
             name: "inspect",
-            params: &[INPUT, PATH, FROM, text("address")],
+            params: &[INPUT, PATH, FROM, text("address"), text("extract")],
             schema: "weavon.mcp.inspect",
             effect: Effect::ReadOnly,
             open_world: false,
@@ -225,8 +225,9 @@ const TOOLS: &[Listed] = &[
             name: "edit",
             params: &[
                 required(PATH),
-                required(document("old", InputKind::Text)),
-                required(document("new", InputKind::Text)),
+                document("old", InputKind::Text),
+                document("new", InputKind::Text),
+                text("fill"),
                 text("output"),
                 boolean("in_place"),
                 text("expect_sha256"),
@@ -246,7 +247,7 @@ const TOOLS: &[Listed] = &[
     Listed {
         tool: Tool {
             name: "check",
-            params: &[INPUT, PATH, FROM, text("checks")],
+            params: &[INPUT, PATH, FROM, text("checks"), text("for")],
             schema: "weavon.mcp.check",
             effect: Effect::ReadOnly,
             open_world: false,
@@ -312,7 +313,7 @@ const UNLISTED: &[Tool] = &[
         schema: "weavon.mcp.diff",
         effect: Effect::ReadOnly,
         open_world: false,
-        run: |_, a, cx| handlers::diff(a, cx),
+        run: handlers::diff,
     },
     Tool {
         name: "lint",
@@ -385,7 +386,7 @@ impl Listed {
             .iter()
             .map(|param| match param.name {
                 "checks" => cold!(
-                    r#""checks":{"type":"string","enum":["lint","injection","all"],"default":"all"}"#
+                    r#""checks":{"type":"string","enum":["lint","injection","truth","access","all"],"default":"all"}"#
                 )
                 .to_owned(),
                 _ => weavon_data::concat4("\"", param.name, "\":", param.kind.schema()),
@@ -591,7 +592,13 @@ fn success(schema: &str, out: Out, links: &[String], version: ProtocolVersion) -
                 Part::Str(&base64),
             ])
         }
-        Out::Members(members) => structured(&[Part::Json(&members)]),
+        Out::Members(mut members) => {
+            // JSON strings escape line breaks. Raw line breaks would split an MCP stdio record.
+            if members.contains(['\r', '\n']) {
+                members.retain(|c| !matches!(c, '\r' | '\n'));
+            }
+            structured(&[Part::Json(&members)])
+        }
         Out::Array { key, json } => {
             structured(&[Part::Str(key), Part::Json(":"), Part::Json(json.trim_end())])
         }
@@ -896,7 +903,7 @@ mod tests {
             match tool["name"].as_str().unwrap() {
                 "check" => assert_eq!(
                     fields["checks"],
-                    json!({"type":"string","enum":["lint","injection","all"],"default":"all"})
+                    json!({"type":"string","enum":["lint","injection","truth","access","all"],"default":"all"})
                 ),
                 "inspect" => assert_eq!(fields["address"]["type"], "string"),
                 "edit" => {

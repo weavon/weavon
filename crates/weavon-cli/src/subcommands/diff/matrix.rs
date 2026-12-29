@@ -18,14 +18,16 @@ use super::super::document::{
 };
 use super::{DiffFormat, render};
 
-/// The changed pages of a PDF file against the first PDF file.
+/// One unordered pair, oriented by source name.
 struct PageChanges<'a> {
     old: &'a str,
     new: &'a str,
     diff: PageDiff,
+    coverage: weavon::comparison::Coverage,
 }
 
 pub(super) struct Request<'a> {
+    pub(super) pages: bool,
     pub(super) inputs: &'a [&'a str],
     pub(super) from: Option<&'a str>,
     pub(super) format: DiffFormat,
@@ -38,15 +40,23 @@ pub(super) struct Request<'a> {
 /// Writes the matrix, and returns whether a clause or a page differs.
 #[cold]
 #[inline(never)]
-pub(super) fn run(request: Request<'_>) -> Result<bool> {
+pub(super) fn run(request: Request<'_>) -> Result<(bool, bool)> {
     let options = LoadOptions {
         from: request.from,
         ..LoadOptions::default()
     };
-    let mut documents = Vec::with_capacity(request.inputs.len());
-    let mut first_pdf: Option<(&str, Vec<Page>)> = None;
+    let mut inputs = request.inputs.to_vec();
+    if inputs.len() > 64 {
+        return Err(opt_err!("Compare at most 64 documents."));
+    }
+    inputs.sort_unstable();
+    let mut budget = weavon::comparison::Budget::default();
+    let mut documents = Vec::with_capacity(inputs.len());
+    let mut dates = Vec::with_capacity(inputs.len());
+    let mut pdfs: Vec<(&str, Vec<Page>)> = Vec::new();
+    let mut duplicates = Vec::new();
     let mut changes = Vec::new();
-    for &input in request.inputs {
+    for &input in &inputs {
         let bytes = read_input(input, request.sandbox)?;
         if request.exit_code && bytes.is_empty() {
             return Err(io_err!("The input is empty."));
@@ -54,32 +64,98 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
         refuse_output_over_input(input, request.output)?;
         let mut context = run_context(request.sandbox);
         let name = if input == "-" { "" } else { input };
-        documents.push(load_bytes(&bytes, name, &options, &mut context)?.doc);
-        if !bytes.starts_with(b"%PDF-") {
-            continue;
+        dates.push(budget.modified(name, &bytes));
+        if !request.pages {
+            documents.push(load_bytes(&bytes, name, &options, &mut context)?.doc);
         }
-        let pages = weavon_pdf::extract_pdf_pages(&bytes, &context)?.try_collect_vec()?;
-        match &first_pdf {
-            None => first_pdf = Some((input, pages)),
-            Some((old, old_pages)) => changes.push(PageChanges {
-                old,
-                new: input,
-                diff: page_diff(old_pages, &pages, &PageDiffOptions::default()).map_err(failed)?,
-            }),
+        if bytes.starts_with(b"%PDF-") {
+            if pdfs.last().is_some_and(|p| p.0 == input) {
+                if duplicates.last() != Some(&(pdfs.len() - 1)) {
+                    duplicates.push(pdfs.len() - 1);
+                }
+            } else {
+                let pages = weavon_pdf::extract_pdf_pages(&bytes, &context)?.try_collect_vec()?;
+                pdfs.push((input, pages));
+            }
+        } else if request.pages {
+            return Err(opt_err!("diff pages takes PDF inputs."));
         }
     }
-    let named: Vec<(&str, &Pandoc)> = request.inputs.iter().copied().zip(&documents).collect_vec();
+    let count = pdfs.len();
+    let pairs = (0..count)
+        .flat_map(|i| (i + 1..count).map(move |j| (i, j)))
+        .chain(duplicates.iter().map(|&i| (i, i)));
+    let mut page_options = PageDiffOptions::default();
+    page_options.max_comparisons /=
+        ((count * count.saturating_sub(1)) / 2 + duplicates.len()).max(1);
+    for (i, j) in pairs {
+        let (old, a) = &pdfs[i];
+        let (new, b) = &pdfs[j];
+        let diff = page_diff(a, b, &page_options).map_err(failed)?;
+        let coverage = budget.compare(a, b);
+        changes.push(PageChanges {
+            old,
+            new,
+            diff,
+            coverage,
+        });
+    }
+    let named: Vec<(&str, &Pandoc)> = inputs.iter().copied().zip(&documents).collect_vec();
     let options = MatrixOptions {
         limits: (&run_context(request.sandbox).limits).into(),
     };
-    let matrix = clause_matrix(&named, &options, &mut || true).map_err(failed)?;
+    let matrix = if request.pages {
+        None
+    } else {
+        Some(clause_matrix(&named, &options, &mut || true).map_err(failed)?)
+    };
+    let complete = matrix.as_ref().is_none_or(|m| m.complete)
+        && changes
+            .iter()
+            .all(|p| p.diff.complete && p.coverage.complete);
     let bytes = if request.format == DiffFormat::Json {
-        let matrix = matrix.to_json(None);
+        let matrix = matrix.as_ref().map_or_else(
+            || String::from(r#"{"schema":"weavon-page-matrix/1"}"#),
+            |m| m.to_json(None),
+        );
         let open = matrix.strip_suffix('}').unwrap_or(&matrix);
-        weavon_data::concat4(open, ",\"pages\":", &pages_json(&changes), "}\n").into_bytes()
+        let mut versions = JsonWriter::new();
+        versions.array(|out| {
+            for (label, date) in inputs.iter().zip(&dates) {
+                out.item(|out| {
+                    out.object(|out| {
+                        out.field_str("source", label);
+                        if let Some(date) = date {
+                            out.field_str("modified", date);
+                        } else {
+                            out.field_null("modified");
+                        }
+                    });
+                });
+            }
+        });
+        format!(
+            "{open},\"versions\":{},\"pages\":{}}}\n",
+            versions.into_string(),
+            pages_json(&changes)
+        )
+        .into_bytes()
     } else {
         let mut document = Pandoc::default();
-        document.blocks.push(matrix.to_table());
+        if let Some(matrix) = &matrix {
+            document.blocks.push(matrix.to_table());
+        }
+        for (name, date) in inputs.iter().zip(&dates) {
+            let date = date.as_deref().unwrap_or("unknown");
+            document.blocks.push(Block::Para(words_to_inlines(&format!(
+                "{name} modified {date}"
+            ))));
+        }
+        if !complete {
+            document
+                .blocks
+                .push(Block::Para(words_to_inlines("Comparison incomplete.")));
+        }
         document
             .blocks
             .push_all(changes.iter().flat_map(page_blocks));
@@ -91,10 +167,13 @@ pub(super) fn run(request: Request<'_>) -> Result<bool> {
         )?
     };
     write_regular_output(request.output, &bytes, "-o takes")?;
-    let mut cells = matrix.rows.iter().flat_map(|row| &row.cells);
+    let mut cells = matrix
+        .iter()
+        .flat_map(|m| &m.rows)
+        .flat_map(|row| &row.cells);
     let is_same = cells.all(|cell| cell.as_ref().is_some_and(|cell| cell.same))
         && changes.iter().all(|change| change.diff.is_unchanged());
-    Ok(!is_same)
+    Ok((!is_same, complete))
 }
 
 fn failed(error: impl std::fmt::Display) -> BoxError {
@@ -125,10 +204,12 @@ fn page_blocks(change: &PageChanges<'_>) -> Vec<Block> {
 fn page_text(page: &PagePair) -> String {
     let (old, new) = match (&page.old, &page.new) {
         (Some(old), Some(new)) => (old, new),
-        (Some(old), None) => return say!("Page {} is gone.", display: old.number.get()),
+        (Some(old), None) => {
+            return say!("Only the first file contains page {}.", display: old.number.get());
+        }
         (_, new) => {
             let number = new.as_ref().map_or(0, |new| new.number.get());
-            return say!("Page {} is new.", display: number);
+            return say!("Only the second file contains page {}.", display: number);
         }
     };
     let count = |is_counted: &dyn Fn(&BoxDiff) -> bool| {
@@ -160,7 +241,13 @@ fn pages_json(changes: &[PageChanges<'_>]) -> String {
                 out.object(|out| {
                     out.field_str("old", change.old)
                         .field_str("new", change.new)
-                        .field_bool("complete", change.diff.complete)
+                        .field_bool("complete", change.diff.complete && change.coverage.complete)
+                        .field_u64("text_runs", change.coverage.runs)
+                        .field_u64("vector_paths", change.coverage.paths)
+                        .field_u64("clipped_runs", change.coverage.clipped)
+                        .field_u64("unmatched", change.coverage.unmatched)
+                        .field_u64("moved", change.coverage.moved)
+                        .field_u64("visibility", change.coverage.visibility)
                         .field("changes", |out| {
                             out.array(|out| {
                                 let pages = change.diff.pages.iter();

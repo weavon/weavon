@@ -83,12 +83,21 @@ fn refuse_binary_terminal(format: DiffFormat, output: Option<&str>) -> Result<()
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
+    if let Some((command, rest)) = arguments.split_first()
+        && command == "--import-review"
+    {
+        return super::review::action_run("pull", rest);
+    }
+    let mode = arguments.first().map(String::as_str);
+    let pages = mode == Some("pages");
+    let multi = pages || mode == Some("matrix");
+    let arguments = if multi { &arguments[1..] } else { arguments };
     let mut args = Args::new("diff", arguments);
     let (mut from, mut from_old, mut from_new) = (None, None, None);
     let mut to = None;
     let mut options = DiffOptions::default();
     let (mut stats, mut standalone, mut exit_code) = (false, false, false);
-    let (mut matrix, mut sandbox) = (false, false);
+    let (mut matrix, mut sandbox) = (multi, false);
     let mut output = None;
     let mut inputs = Vec::new();
     while let Some(arg) = args.next_arg() {
@@ -156,7 +165,8 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             Some(format) => format,
         };
         refuse_binary_terminal(format, output)?;
-        let differs = matrix::run(matrix::Request {
+        let (differs, complete) = matrix::run(matrix::Request {
+            pages,
             inputs: &inputs,
             exit_code,
             from,
@@ -168,7 +178,12 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         if output.is_some() && json == crate::JsonMode::Output {
             crate::write_output(super::topic("receipt diff matrix").as_bytes())?;
         }
-        return Ok(super::Predicate::completed(exit_code && differs).status());
+        return Ok(if exit_code && !complete {
+            super::Predicate::Incomplete
+        } else {
+            super::Predicate::completed(exit_code && differs)
+        }
+        .status());
     }
     if let Some(extra) = inputs.get(2) {
         return Err(args.extra(extra));

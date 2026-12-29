@@ -17,7 +17,7 @@ Each crate of this table has a plane of [0005](0005-four-planes.md). A crate of 
 | `weavon-scene` | P2 | The page setup, styles, runs, tables and floats that a reader of a page format (DOCX, PPTX, XLSX) finds in the source | `SceneDoc`, the data model of [0007](0007-layout-input.md), which `weavon-align` and `weavon-typeset` read | `weavon-ast`, `weavon-core` |
 | `weavon-pages` | P3 | None. It is a data model | Positioned pages | none |
 | `weavon-cos` | P6 | PDF files | PDF objects | `weavon-core` |
-| `weavon-typeset` | P3, as its producer | The document tree (P1) and the typed layers (P2) | Positioned pages (P3) | `weavon-ast`, `weavon-core`, `weavon-data`, `weavon-pages`, `weavon-scene`, `weavon-align`, `weavon-font`, `weavon-math`, `weavon-vector`, `weavon-highlight`, `weavon-archive`, `weavon-tagsoup`, `weavon-buildutil` (build only) |
+| `weavon-typeset` | P3, as its producer | The document tree (P1) and the typed layers (P2) | Positioned pages (P3) | `weavon-ast`, `weavon-core`, `weavon-data`, `weavon-pages`, `weavon-scene`, `weavon-align`, `weavon-accessible-math`, `weavon-font`, `weavon-math`, `weavon-vector`, `weavon-highlight`, `weavon-archive`, `weavon-tagsoup`, `weavon-buildutil` (build only) |
 | `weavon-understand` | From P3 to P1 | Positioned pages (P3) | The document tree (P1) | `weavon-ast`, `weavon-core`, `weavon-pages` |
 | `weavon-align` | P1 and P2 | The document tree (P1) and the typed layers (P2) | The links between the tree and each layer, for example the draw order of `link` | `weavon-ast`, `weavon-core`, `weavon-scene` |
 | `weavon-trust` | P6 | PDF objects | Signatures of PDF objects | `weavon-core`, `weavon-cos` |

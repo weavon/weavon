@@ -140,6 +140,10 @@
       3,
       "The writer sorts token lists and the media bag preserves insertion order."
     ],
+    "crates/weavon-cli/src/subcommands/review.rs": [
+      1,
+      "The comment vector follows the order of returned blocks."
+    ],
     "crates/weavon-commonmark-cold/src/attrs.rs": [
       1,
       "The attribute classes are a vector."
@@ -279,6 +283,10 @@
     "crates/weavon-pdf/src/reader/document/sections.rs": [
       1,
       "Section IDs are unique and the reader sorts them before use."
+    ],
+    "crates/weavon-pdf/src/reader/layout.rs": [
+      2,
+      "Page tables and their anchors are parallel vectors in detection order."
     ],
     "crates/weavon-review-manifest/src/reconcile/align.rs": [
       3,
@@ -775,6 +783,10 @@
     "crates/weavon-cli/src/subcommands/redact.rs": [
       1,
       "Each redaction run needs a fresh job ID."
+    ],
+    "crates/weavon-cli/src/subcommands/review/store.rs": [
+      2,
+      "Each review has an independent local authentication key and an opaque random identifier. Neither is used in ordinary conversions."
     ],
     "crates/weavon-cli/src/subcommands/setup/fonts.rs": [
       1,

@@ -26,6 +26,23 @@ const MAX_BYTES: usize = 256 << 20;
 pub(super) fn run(args: &[String], json: crate::JsonMode) -> Result<i32> {
     let json = json == crate::JsonMode::Output;
     #[cfg(feature = "pdf-edit")]
+    if args.first().is_some_and(|arg| arg == "fill")
+        && args
+            .iter()
+            .any(|arg| arg == "--dry-run" || arg == "--data" || arg.starts_with("--data="))
+        && !args.iter().any(|arg| {
+            matches!(
+                arg.split('=').next().unwrap_or_default(),
+                "--set" | "--in-place" | "--expect-sha256" | "--flatten"
+            )
+        })
+    {
+        return super::fill::run(&args[1..]);
+    }
+    if args.first().is_some_and(|arg| arg == "remedy") {
+        return super::fill::remedy(&args[1..]);
+    }
+    #[cfg(feature = "pdf-edit")]
     match args.first().map(String::as_str) {
         None | Some("info") => {}
         Some("forms") => return forms::list(&args[1..], json),

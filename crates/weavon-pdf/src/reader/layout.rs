@@ -28,6 +28,7 @@ use super::tags::tighten;
 use super::text::{Ignore, assemble_with_scripts};
 
 mod cuts;
+mod grid;
 mod regions;
 mod running;
 
@@ -332,7 +333,7 @@ pub(crate) fn page_blocks_content(
     context: &Context,
 ) -> Result<Vec<Block>> {
     context.check_deadline()?;
-    let active: Vec<&TextRun> = content
+    let mut active: Vec<&TextRun> = content
         .runs
         .iter()
         .enumerate()
@@ -347,6 +348,61 @@ pub(crate) fn page_blocks_content(
         return Ok(Vec::new());
     }
     let rtl = is_mostly_rtl(&active);
+    let native = context.compat_mode().is_native();
+    let top = media_box[3];
+    let fragments;
+    let anchors;
+    let mut tables = std::collections::HashMap::new();
+    if native && *cells_left > 0 {
+        use weavon_table_split::{Axis, GridLine, Options, SpanBox, extract_tables};
+        let spans: Vec<_> = active
+            .iter()
+            .map(|run| {
+                SpanBox::from_baseline(
+                    &run.text,
+                    (run.x.min(run.end_x) as f32, run.x.max(run.end_x) as f32),
+                    run.y as f32,
+                    run.font_size as f32,
+                    top as f32,
+                )
+            })
+            .collect();
+        let rules: Vec<_> = content
+            .rules
+            .iter()
+            .map(|r| {
+                let (axis, at, from, to) = if r.horizontal {
+                    (Axis::Horizontal, r.y0, r.x0, r.x1)
+                } else {
+                    (Axis::Vertical, r.x0, r.y0, r.y1)
+                };
+                GridLine::from_page_space(axis, at as f32, from as f32, to as f32, top as f32)
+            })
+            .collect();
+        let page = extract_tables(
+            &spans,
+            &rules,
+            &Options {
+                max_cells: *cells_left,
+                ..Options::default()
+            },
+        );
+        context.check_deadline()?;
+        if !page.tables.is_empty() {
+            fragments = grid::residual(&mut active, &page.tables, page.rest);
+            active.extend(&fragments);
+            anchors = page
+                .tables
+                .iter()
+                .map(|g| grid::anchor(g, top))
+                .collect::<Vec<_>>();
+            for (anchor, grid) in anchors.iter().zip(page.tables) {
+                *cells_left -= grid.columns.len() * grid.rows.len();
+                tables.insert(std::ptr::from_ref(anchor), grid::positioned(grid, top, rtl));
+                active.push(anchor);
+            }
+        }
+    }
     let regions = segment_regions_with_layout(
         &active,
         &content.rules,
@@ -361,16 +417,32 @@ pub(crate) fn page_blocks_content(
     let mut page_footnotes: Vec<FootnoteEntry> = Vec::new();
 
     for region in &regions {
-        let (ruled_tables, consumed) =
-            extract_ruled_tables(&region.runs, &content.rules, body, cells_left, context)?;
-        let remaining_runs: Vec<&TextRun> = region
-            .runs
-            .iter()
-            .copied()
-            .zip(&consumed)
-            .filter_map(|(r, &used)| (!used).then_some(r))
-            .collect();
-
+        let mut region_blocks = Vec::new();
+        let mut remaining_runs = Vec::new();
+        if native {
+            for run in &region.runs {
+                if let Some(table) = tables.remove(&std::ptr::from_ref(*run)) {
+                    region_blocks.push(table);
+                } else {
+                    remaining_runs.push(*run);
+                }
+            }
+        } else {
+            let (ruled, used) =
+                extract_ruled_tables(&region.runs, &content.rules, body, cells_left, context)?;
+            region_blocks.extend(ruled.into_iter().map(|rt| PositionedBlock {
+                block: rt.block,
+                bbox: rt.bbox,
+            }));
+            remaining_runs.extend(
+                region
+                    .runs
+                    .iter()
+                    .zip(used)
+                    .filter_map(|(run, used)| (!used).then_some(*run)),
+            );
+        }
+        let has_tables = !region_blocks.is_empty();
         let lines = lines_of_refs(&remaining_runs);
         let (body_lines, footnote_lines) = split_footnote_lines(
             lines,
@@ -382,7 +454,6 @@ pub(crate) fn page_blocks_content(
             page_footnotes.extend(parse_footnotes(&footnote_lines));
         }
 
-        let mut region_blocks: Vec<PositionedBlock> = Vec::new();
         if !body_lines.is_empty() {
             let mut deltas: Vec<f64> = body_lines
                 .windows(2)
@@ -404,20 +475,13 @@ pub(crate) fn page_blocks_content(
                 body,
                 paragraph_gap,
                 cells_left,
-                no_table_until: 0,
+                no_table_until: if native { body_lines.len() } else { 0 },
                 context,
             };
-            region_blocks = reader.blocks()?;
+            region_blocks.extend(reader.blocks()?);
         }
 
-        if !ruled_tables.is_empty() {
-            for rt in ruled_tables {
-                region_blocks.push(PositionedBlock {
-                    block: rt.block,
-                    bbox: rt.bbox,
-                });
-            }
-            // Keep blocks inside this single column/band in strict top-to-bottom order.
+        if has_tables {
             region_blocks.sort_cold_by(|a, b| b.bbox[3].total_cmp(&a.bbox[3]));
         }
         positioned.extend(region_blocks);
@@ -897,7 +961,7 @@ mod tests {
 
     #[test]
     fn rtl_two_column_page_reads_right_column_before_left_column() {
-        let ctx = Context::pure();
+        let ctx = Context::pure().with_compat(weavon_core::CompatMode::Native);
         let mut runs = Vec::new();
         for (i, y) in [680.0, 666.0, 652.0, 638.0].into_iter().enumerate() {
             runs.push(run(
@@ -961,7 +1025,7 @@ mod tests {
 
     #[test]
     fn narrow_two_column_table_stays_a_table_and_is_not_column_split() {
-        let ctx = Context::pure();
+        let ctx = Context::pure().with_compat(weavon_core::CompatMode::Native);
         let runs = vec![
             run("Name", 72.0, 700.0, 30.0, 10.0, true),
             run("Value", 220.0, 700.0, 32.0, 10.0, true),
@@ -970,6 +1034,12 @@ mod tests {
             run("Beta", 72.0, 668.0, 26.0, 10.0, false),
             run("20", 220.0, 668.0, 14.0, 10.0, false),
         ];
+        let mut empty = 0;
+        let prose = page_blocks(&runs, 10.0, &mut empty, &ctx).expect("bounded layout");
+        assert_eq!(empty, 0);
+        assert!(!prose.iter().any(|b| matches!(b, Block::Table(_))));
+        let text = flatten_block_texts(&prose).join(" ");
+        assert_eq!(text.matches("Alpha").count(), 1);
         let mut cells_left = 10_000;
         let blocks = page_blocks(&runs, 10.0, &mut cells_left, &ctx).expect("layout");
         assert!(
@@ -980,7 +1050,7 @@ mod tests {
 
     #[test]
     fn h5_two_columns_with_a_small_table_in_the_left_column_do_not_interleave() {
-        let ctx = Context::pure();
+        let ctx = Context::pure().with_compat(weavon_core::CompatMode::Native);
         let mut runs = Vec::new();
         let prose = |tag: &str, i: usize| {
             format!("{tag}-{i} Prose of this column continues with several plain words here.")

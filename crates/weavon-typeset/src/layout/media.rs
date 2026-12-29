@@ -171,7 +171,7 @@ pub(super) fn single_image(inlines: &[Inline]) -> Option<(&Attr, &[Inline], &Tar
 
 impl<'d> Layout<'d, '_> {
     /// Draws formula `piece` with its origin at `(x, baseline)` as a
-    /// `/Formula` element with the TeX source as alt text, as a child of
+    /// `/Formula` element with its text alternative, as a child of
     /// `parent`. Inside artifact content, the formula makes no element.
     pub(super) fn draw_formula(
         &mut self,
@@ -192,7 +192,7 @@ impl<'d> Layout<'d, '_> {
             Mark::Artifact
         } else {
             let elem = self.tags.create("Formula", parent);
-            self.tags.set_alt(elem, &formula.tex);
+            self.tags.set_alt(elem, &formula.alt);
             let dx = self.col_dx;
             self.tags.set_attributes(
                 elem,

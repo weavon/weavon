@@ -486,37 +486,4 @@ impl<'t> Fields<'t> {
     }
 }
 
-/// Reads a JSON object of the fill data. `at` names the object in an error,
-/// for example `tags[0]`, and is empty for the whole data.
-fn template_map(value: JsonValue<'_>, at: &str) -> Found<BTreeMap<String, TemplateValue>> {
-    if !matches!(value.kind(), JsonKind::Object) {
-        return Err(if at.is_empty() {
-            cold!("The fill data is not a JSON object.").into()
-        } else {
-            say!("{} in the fill data is not a JSON object.", at)
-        });
-    }
-    let mut map = BTreeMap::new();
-    for (key, value) in value.entries() {
-        let at = if at.is_empty() {
-            key.to_owned()
-        } else {
-            format!("{at}.{key}")
-        };
-        map.insert(key.to_owned(), template_value(value, &at)?);
-    }
-    Ok(map)
-}
-
-fn template_value(value: JsonValue<'_>, at: &str) -> Found<TemplateValue> {
-    Ok(match value.kind() {
-        JsonKind::Null => TemplateValue::Null,
-        JsonKind::Bool(flag) => TemplateValue::Bool(flag),
-        JsonKind::Number(text) | JsonKind::String(text) => TemplateValue::Text(text.to_owned()),
-        JsonKind::Array => {
-            let item = |(index, item)| template_map(item, &format!("{at}[{index}]"));
-            TemplateValue::List(value.items().enumerate().map(item).try_collect_vec()?)
-        }
-        JsonKind::Object => TemplateValue::Map(template_map(value, at)?),
-    })
-}
+use weavon::fill::template_map;

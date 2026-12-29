@@ -85,6 +85,10 @@ impl FilterApiVersion {
 /// behaviour of Pandoc.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NativeSettings {
+    /// Local policy for the staged output.
+    pub destination: Option<weavon::destination::Destination>,
+    /// Include semantic math and text alternatives.
+    pub accessible: bool,
     /// The conversion mode.
     pub mode: CompatMode,
     /// Output selected by `--json` or `--error-format=json`.
@@ -492,6 +496,8 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> weavon::Resu
             native.max_memory = Some(limit);
         },
         "keep-going" => native.keep_going = true,
+        "for" => native.destination = Some(weavon::destination::Destination::parse(&value).ok_or_else(||app_err!("Unknown destination {}.",value))?),
+        "accessible" => native.accessible=true,
         "emit-llms-txt" => native.emit_llms_txt = true,
         "config" => native.config = Some(value),
         "include-root" => native.include_root = Some(value),

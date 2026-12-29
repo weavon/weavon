@@ -23,6 +23,7 @@ mod edit {
     }
 }
 pub(crate) mod extract;
+pub(crate) mod fill;
 mod fmt;
 mod font_archive;
 mod git_setup;
@@ -39,6 +40,7 @@ mod preview;
 #[cfg(any(feature = "office-edit", feature = "pdf-edit"))]
 mod publish;
 pub mod redact;
+pub(crate) mod review;
 mod setup;
 mod trust;
 mod watch;

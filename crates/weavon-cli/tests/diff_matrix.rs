@@ -153,3 +153,50 @@ fn options_of_a_diff_of_two_documents_are_refused() {
         assert_eq!((code, stdout.as_str()), (6, ""), "{args:?}: {stderr}");
     }
 }
+
+#[test]
+fn all_permutations_give_each_pdf_pair_once() {
+    let w = Work::new("permutations");
+    for s in ["a", "b", "c"] {
+        w.convert(&format!("{s}.md"), &format!("{s}.pdf"));
+    }
+    let names = ["a.pdf", "b.pdf", "c.pdf"];
+    let expected = w.json(&names);
+    assert_eq!(expected["pages"].as_array().unwrap().len(), 3);
+    for permutation in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let order = permutation.map(|index| names[index]);
+        assert_eq!(w.json(&order), expected);
+        let (code, report, _) = w.run(&[&["diff", "pages", "--json"], &order[..]].concat());
+        assert_eq!(code, 0);
+        assert_eq!(
+            serde_json::from_str::<Value>(&report).unwrap()["pages"],
+            expected["pages"]
+        );
+    }
+}
+
+#[test]
+fn internal_modification_dates_are_annotations_only() {
+    let w = Work::new("dates");
+    for name in ["a.md", "b.md"] {
+        fs::write(
+            w.0.join(name),
+            format!("---\nmodified: 2025-01-02T03:04:05Z\n---\n\n{FIRST}"),
+        )
+        .unwrap();
+    }
+    let report = w.json(&["c.md", "b.md", "a.md"]);
+    let dates = &report["versions"];
+    assert_eq!(dates[0]["modified"], "2025-01-02T03:04:05Z");
+    assert_eq!(dates[1]["modified"], dates[0]["modified"]);
+    assert!(dates[2]["modified"].is_null());
+    fs::write(w.0.join("c.md"), "---\nmodified: unknown\n---\n\nHello").unwrap();
+    assert!(w.json(&["a.md", "c.md"])["versions"][1]["modified"].is_null());
+}

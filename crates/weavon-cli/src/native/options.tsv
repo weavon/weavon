@@ -16,6 +16,8 @@ output-dir		DIR	0
 jobs	j	N	0
 max-memory		MIB	0
 keep-going			0
+for		DESTINATION	0
+accessible			0
 emit-llms-txt			0
 config		PATH	0
 include-root		DIR	0

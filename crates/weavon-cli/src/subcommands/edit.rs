@@ -97,6 +97,13 @@ pub(super) fn analysis(target: &Path) -> AnalysisInputs {
 }
 
 pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
+    if args.first().is_some_and(|arg| arg == "fill")
+        && args
+            .iter()
+            .any(|arg| arg == "--dry-run" || arg.ends_with(".xlsx") || arg.ends_with(".pdf"))
+    {
+        return super::fill::run(&args[1..]);
+    }
     let json = mode == crate::JsonMode::Output;
     if let Some((command, rest)) = args.split_first()
         && command == "undo"

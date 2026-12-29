@@ -3,6 +3,7 @@
 
 use std::fs::File;
 use std::io::{Seek as _, SeekFrom};
+use weavon::AccessibleMath;
 use weavon::parts::SceneContext as _;
 
 use super::*;
@@ -198,6 +199,7 @@ pub(super) fn convert_with_cache(
             .filter(|_| !settings.sandbox && mode.is_native() && loss.is_none()),
         build_dep_hash,
     };
+    context.set_accessible_math(settings.native.accessible);
     let mut descriptors = DescriptorInputs::new(inputs);
     let (format, reader_setup) = resolve_formats(&job, context, preloaded)?;
     descriptors.restore()?;
@@ -237,7 +239,7 @@ pub(super) fn convert_with_cache(
         clipped_page,
         preloaded,
         apply_east_asian,
-        json_passthrough: true,
+        json_passthrough: settings.native.destination.is_none() && !settings.native.accessible,
         envelope_facts: envelope_facts.as_deref_mut(),
     };
     let hooks = ReadHooks {
@@ -334,7 +336,7 @@ pub(super) fn convert_with_cache(
         context,
     );
     let staged = shared.map(|shared| &mut shared.staged);
-    write_document(
+    let converted = write_document(
         &job,
         &format,
         doc,
@@ -343,7 +345,11 @@ pub(super) fn convert_with_cache(
         loss,
         staged,
         context,
-    )
+    )?;
+    if settings.native.accessible && format.embedded_pdf {
+        super::policy::check_pdf(&converted)?;
+    }
+    Ok(converted)
 }
 
 fn has_page_layout(format: &str) -> bool {
@@ -856,6 +862,14 @@ fn write_document(
         template_refs,
         ..
     } = setup;
+    if settings.native.accessible {
+        super::policy::math(
+            &mut doc,
+            context,
+            is_html_format(&to_spec.name) && !format.pdf_output,
+            embedded_pdf,
+        )?;
+    }
     let latex_media_output = mode.is_native()
         && matches!(
             FormatId::from_name(to_spec.name.as_str()),

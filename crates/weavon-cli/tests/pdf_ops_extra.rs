@@ -1156,3 +1156,129 @@ fn a_redaction_that_cannot_read_a_stream_is_refused() {
     work.write("read.pdf", &text_pdf("Hello world", Some(("", b"x"))));
     work.ok(&["pdf", "verify-redaction", "read.pdf", "--term", "Zebra42"]);
 }
+
+#[test]
+fn explicit_answers_use_the_same_form_writer_and_dry_runs_publish_nothing() {
+    let work = Work::new("fill-commands");
+    let form = form_pdf(false);
+    work.write("form.pdf", &form);
+    work.write("answers.json", br#"{"name":"Ada"}"#);
+    work.ok(&[
+        "fill",
+        "form.pdf",
+        "answers.json",
+        "--dry-run",
+        "-o",
+        "check.pdf",
+    ]);
+    assert!(!work.exists("check.pdf"));
+    for (i, prefix) in [
+        &["fill"][..],
+        &["edit", "fill"],
+        &["pdf", "fill"],
+        &["merge"],
+    ]
+    .iter()
+    .enumerate()
+    {
+        let file = format!("copy-{i}.pdf");
+        let mut args = prefix.to_vec();
+        args.extend(["form.pdf", "--data", "answers.json", "-o", &file]);
+        work.ok(&args);
+        assert!(work.ok(&["pdf", "forms", &file]).contains("Value: Ada"));
+    }
+    let error = work.fails(&[
+        "pdf",
+        "fill",
+        "form.pdf",
+        "--set=name=A",
+        "--set=name=B",
+        "-o",
+        "conflict.pdf",
+    ]);
+    assert!(error.contains("Ambiguous"), "{error}");
+    assert!(!work.exists("conflict.pdf"));
+    work.untouched("form.pdf", &form);
+}
+
+#[test]
+fn a_quoted_answer_needs_a_unique_subject_and_never_overrides_a_signature() {
+    let work = Work::new("answer-evidence");
+    work.write("email.pdf",&build(&[
+        (1,"<</Type /Catalog /Pages 2 0 R /AcroForm 20 0 R>>",None),
+        (2,"<</Type /Pages /Kids [3 0 R] /Count 1>>",None),
+        (3,"<</Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [10 0 R]>>",None),
+        (10,"<</Type /Annot /Subtype /Widget /FT /Tx /T (Email) /Rect [72 700 272 720] /DA (/Helv 12 Tf 0 g) /P 3 0 R>>",None),
+        (20,"<</Fields [10 0 R] /DA (/Helv 12 Tf 0 g) /DR <</Font <</Helv 21 0 R>>>>>>",None),
+        (21,"<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>",None),
+    ]));
+    let data = r#"{"subject":"jane","as_of":"2026-12-25","people":[{"id":"jane","name":"Jane Doe"}],"facts":[{"subject":"jane","attribute":"email","value":"j@example.org","quote":"Email j@example.org","from":"2024-01-01"}]}"#;
+    work.write("answers.json", data.as_bytes());
+    let dry = work.run(&["fill", "email.pdf", "answers.json", "--dry-run"]);
+    assert!(
+        dry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    assert!(String::from_utf8_lossy(&dry.stderr).contains("Email j@example.org"));
+    #[cfg(feature = "server")]
+    preview_answers(&work, data);
+    assert!(!work.exists("email.filled.pdf"));
+    work.ok(&[
+        "pdf",
+        "fill",
+        "email.pdf",
+        "--data",
+        "answers.json",
+        "-o",
+        "signed-off.pdf",
+    ]);
+    assert!(
+        work.ok(&["pdf", "forms", "signed-off.pdf"])
+            .contains("j@example.org")
+    );
+    for wrong in [
+        data.replacen("jane", "jack", 1),
+        data.replace("Email j@example.org", "Unknown"),
+        data.replace("2024-01-01", "2027-01-01"),
+    ] {
+        work.write("other.json", wrong.as_bytes());
+        work.fails(&["fill", "email.pdf", "other.json", "-o", "bad.pdf"]);
+        assert!(!work.exists("bad.pdf"));
+    }
+    work.write("signed.pdf", &form_pdf(true));
+    work.fails(&["fill", "signed.pdf", "answers.json", "-o", "bad.pdf"]);
+    assert!(!work.exists("bad.pdf"));
+}
+
+#[cfg(feature = "server")]
+fn preview_answers(work: &Work, data: &str) {
+    use std::{io::Write, process::Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .arg("mcp")
+        .arg("--root")
+        .arg(&work.0)
+        .current_dir(&work.0)
+        .env_remove("WEAVON_COMPAT")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let init = serde_json::json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}});
+    let call = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"edit","arguments":{"path":"email.pdf","fill":data,"dry_run":true}}});
+    writeln!(stdin, "{init}\n{call}").unwrap();
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let result = String::from_utf8(out.stdout).unwrap();
+    let response: serde_json::Value = serde_json::from_str(result.lines().last().unwrap()).unwrap();
+    let receipt = &response["result"]["structuredContent"];
+    assert_eq!(receipt["dry_run"], true, "{response}");
+    assert!(
+        receipt["changes"][0]["resolutions"].is_array(),
+        "{response}"
+    );
+    assert!(result.contains("Email j@example.org"));
+    assert!(!work.exists("email.edited.pdf"));
+}

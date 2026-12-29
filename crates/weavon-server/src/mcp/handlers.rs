@@ -471,7 +471,61 @@ fn math_method(name: &str) -> Result<HtmlMathMethod, ToolError> {
     })
 }
 
-pub(super) fn diff(a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
+pub(super) fn diff(server: &McpServer, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
+    if a.str("to") == Some("matrix") {
+        use weavon_diff_matrix::{self as matrix, Document, Fuel};
+        let docs = [
+            Document::markdown("old", a.need("old")?),
+            Document::markdown("new", a.need("new")?),
+        ];
+        let mut fuel = Fuel::new(32 << 20, 50_000_000, 64);
+        let report = matrix::compare(&docs, Default::default(), &mut fuel)
+            .and_then(|m| m.json(&mut fuel))
+            .map_err(|_| ToolError::option("The matrix comparison did not finish."))?;
+        return Ok(Out::Members(format!(r#""matrix":{}"#, report.trim())));
+    }
+    if a.str("to") == Some("pages") {
+        let mut names = [a.need("old")?, a.need("new")?];
+        names.sort_unstable();
+        let mut budget = weavon::comparison::Budget::default();
+        let mut load = |path: &str| -> Result<_, ToolError> {
+            let bytes = server.read_file(path, cx)?;
+            let modified = budget.modified(path, &bytes);
+            let pages =
+                weavon_pdf::extract_pdf_pages(&bytes, cx)?.collect::<weavon::Result<Vec<_>>>()?;
+            Ok((pages, modified))
+        };
+        let (left, l_date) = load(names[0])?;
+        let (right, r_date) = load(names[1])?;
+        let coverage = budget.compare(&left, &right);
+        let mut json = weavon_ast::json::JsonWriter::new();
+        json.object(|w| {
+            w.field_bool("complete", coverage.complete)
+                .field_u64("text_runs", coverage.runs)
+                .field_u64("vector_paths", coverage.paths)
+                .field_u64("clipped_runs", coverage.clipped)
+                .field_u64("unmatched", coverage.unmatched)
+                .field_u64("moved", coverage.moved)
+                .field_u64("visibility", coverage.visibility);
+            w.field("versions", |w| {
+                w.array(|w| {
+                    for (source, date) in names.into_iter().zip([l_date, r_date]) {
+                        w.item(|w| {
+                            w.object(|w| {
+                                w.field_str("source", source);
+                                if let Some(date) = date {
+                                    w.field_str("modified", &date);
+                                } else {
+                                    w.field_null("modified");
+                                }
+                            });
+                        });
+                    }
+                });
+            });
+        });
+        return Ok(Out::object(&json.into_string()));
+    }
     let from = a.str("from").unwrap_or("markdown");
     let read = |key: &str, cx: &mut Context| -> Result<Pandoc, ToolError> {
         let source = a.need(key)?;

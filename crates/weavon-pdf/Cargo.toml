@@ -14,6 +14,7 @@ authors.workspace = true
 shaper-harfrust = ["weavon-typeset/shaper-harfrust"]
 
 [dependencies]
+weavon-table-split = { workspace = true }
 weavon-embed = { workspace = true }
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }

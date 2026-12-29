@@ -1,4 +1,5 @@
 use std::ops::Range;
+use weavon_core::AccessibleMath;
 use weavon_core::shared::{IntoText, text_from};
 
 use crate::Result;
@@ -189,11 +190,19 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
         } else if el.known_tag() == KnownTag::OMath && ns.in_m(el) {
             let tex = omml_to_tex(el, ns, self.context.limits.max_nesting_depth);
+            if self.context.accessible_math() {
+                self.context
+                    .record_office_math(&tex, el.raw_xml().unwrap_or_default());
+            }
             out.push(RawInline::Inline(Inline::Math(MathType::InlineMath, tex)));
         } else if el.known_tag() == KnownTag::OMathPara && ns.in_m(el) {
             for sub in el.elements() {
                 if sub.known_tag() == KnownTag::OMath && ns.in_m(sub) {
                     let tex = omml_to_tex(sub, ns, self.context.limits.max_nesting_depth);
+                    if self.context.accessible_math() {
+                        self.context
+                            .record_office_math(&tex, sub.raw_xml().unwrap_or_default());
+                    }
                     out.push(RawInline::Inline(Inline::Math(MathType::DisplayMath, tex)));
                 }
             }

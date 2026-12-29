@@ -8,6 +8,8 @@ mod files;
 mod host;
 mod lent;
 mod limits;
+pub use math::AccessibleMath;
+mod math;
 mod native;
 mod native_pipe;
 mod net;
@@ -322,6 +324,7 @@ struct ContextPrivate {
     /// The loader of [`Context::set_lazy_translations`], until the first term lookup.
     pending_translations: Option<TranslationLoader>,
     compat: CompatMode,
+    office_math: Option<BTreeMap<Text, Text>>,
     source_map: SourceMap,
     span_table: SpanTable,
     /// Readers record source spans (see [`Context::set_track_source_spans`]).
@@ -572,6 +575,7 @@ impl Context {
                 missing_translation: None,
                 pending_translations: None,
                 compat: CompatMode::default(),
+                office_math: None,
                 source_map: SourceMap::new(),
                 span_table: SpanTable::new(),
                 track_source_spans: false,

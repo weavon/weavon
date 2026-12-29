@@ -16,6 +16,8 @@ pub(crate) mod native_steps;
 mod output;
 mod pdf_output;
 mod pipeline;
+mod policy;
+pub(crate) use policy::run_native;
 mod plugin;
 mod read_policy;
 #[cfg(test)]
@@ -360,25 +362,6 @@ pub fn run(settings: Settings, positional: Vec<String>) -> weavon::Result<()> {
     Ok(())
 }
 
-/// Runs the one native conversion of a `weavon` process under its memory
-/// limit, with its drawing on a terminal, and returns the exit code.
-pub(crate) fn run_native(settings: Box<Settings>, positional: Vec<String>) -> Result<i32> {
-    let inputs = input_files(&settings, positional.clone());
-    let progress = crate::terminal::convert_progress(&settings, &inputs);
-    let result =
-        match crate::memory::limit_conversion(settings.native.max_memory, settings.native.json)? {
-            Some(code) => Ok(code),
-            None if crate::subcommands::check::preflight::wants_png(&settings) => {
-                crate::subcommands::check::preflight::png(*settings, positional)
-            }
-            None => run_once(*settings, positional).map(|()| 0),
-        };
-    if let Some(progress) = progress {
-        progress.finish(matches!(result, Ok(0)));
-    }
-    result
-}
-
 /// Returns `true` when the conversion runs a Lua script, which is a Lua
 /// filter, a custom reader or a custom writer.
 pub(crate) fn runs_lua(settings: &Settings) -> bool {
@@ -409,6 +392,7 @@ pub(crate) type PostProcessHook<'a> = &'a mut dyn FnMut(&mut Pandoc, &mut Contex
 /// The extra parts of a run for the native subcommands `build` and `watch`.
 #[derive(Default)]
 pub(crate) struct RunHooks<'a> {
+    pub predicate: Option<&'a mut i32>,
     pub preloaded: Option<Vec<u8>>,
     /// Gets the document as the writer gets it, after the filters and the
     /// native steps.
@@ -474,6 +458,7 @@ pub(crate) fn run_with(
     hooks: RunHooks<'_>,
 ) -> Result<()> {
     let RunHooks {
+        predicate,
         preloaded,
         capture,
         post_process,
@@ -498,17 +483,7 @@ pub(crate) fn run_with(
 
     let mut context = new_context(&settings, &inputs, &data_dir, host);
 
-    let can_stream_json = !settings.native.json.enabled()
-        && output.is_none()
-        && settings.native.outputs.is_empty()
-        && rule.is_none()
-        && !settings.native.envelope
-        && !(settings.native.mode.is_native()
-            && settings
-                .output_file
-                .as_deref()
-                .is_none_or(|path| path == "-")
-            && std::io::stdout().is_terminal());
+    let can_stream_json = policy::stream_json(&settings, output.is_some(), rule.is_some());
     // `--loss-report` is a native option, so compat mode never sets it.
     let loss_format = settings
         .native
@@ -587,6 +562,9 @@ pub(crate) fn run_with(
     match result {
         Ok(Converted::Streamed) => Ok(()),
         Ok(converted) => {
+            if !policy::checked(&settings, &converted, predicate)? {
+                return Ok(());
+            }
             let enveloped = if settings.native.envelope {
                 output::envelope(converted, envelope_facts, &inputs)
             } else {

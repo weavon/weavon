@@ -3,7 +3,7 @@ use crate::lists::CollectVec as _;
 use std::path::Path;
 
 use weavon::DiagnosticFormat;
-use weavon::ast::json::{JsonKind, JsonWriter, parse_value};
+use weavon::ast::json::JsonWriter;
 use weavon_cos::{FieldKind, FieldValue, FormField};
 
 use super::MAX_BYTES;
@@ -188,38 +188,5 @@ pub(super) fn settings(flags: &Flags<'_>) -> Result<Vec<Setting>> {
 
 fn data(file: &str) -> Result<Vec<Setting>> {
     let bytes = read(Path::new(file), MAX_DATA)?;
-    let refuse = |reason: &str| crate::opt_err(&weavon::ast::join_text!(file, " ", reason));
-    let text = std::str::from_utf8(&bytes).map_err(|_| refuse(cold!("is not UTF-8 text.")))?;
-    let tape =
-        parse_value(text, 4).map_err(|e| refuse(&say!("is not valid JSON. {}", display: e)))?;
-    let root = tape.root();
-    if !matches!(root.kind(), JsonKind::Object) {
-        return Err(refuse(cold!(
-            "does not hold a JSON object of field names and values."
-        )));
-    }
-    let mut settings = Vec::new();
-    for (name, value) in root.entries() {
-        let value = match value.kind() {
-            JsonKind::String(text) | JsonKind::Number(text) => UntypedValue::Text(text.into()),
-            JsonKind::Bool(on) => UntypedValue::Bool(on),
-            JsonKind::Array => value
-                .items()
-                .map(|item| item.as_str().map(str::to_owned))
-                .collect::<Option<_>>()
-                .map(UntypedValue::List)
-                .ok_or_else(|| refuse(&say!("gives field {} a list that is not text.", name)))?,
-            _ => {
-                return Err(refuse(&say!(
-                    "gives field {} a value that is not text, a number, true, false or a list.",
-                    name
-                )));
-            }
-        };
-        settings.push(Setting {
-            name: name.into(),
-            value,
-        });
-    }
-    Ok(settings)
+    weavon::fill::pdf_settings(file, &bytes).map_err(|e| crate::opt_err(&e))
 }

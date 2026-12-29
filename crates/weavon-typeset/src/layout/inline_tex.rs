@@ -1,4 +1,5 @@
 use weavon_ast::source::{NodeKind, NodeRef, for_each_node};
+use weavon_core::AccessibleMath;
 
 use super::*;
 
@@ -71,7 +72,18 @@ impl<'d> Layout<'d, '_> {
                     }
                     self.formulas.push(Formula {
                         list,
-                        tex: tex.to_owned(),
+                        alt: if self.ctx.accessible_math() {
+                            weavon_accessible_math::describe(
+                                &expanded,
+                                display,
+                                self.ctx.office_math(tex),
+                            )
+                            .map_err(pdf_err)?
+                            .1
+                            .text
+                        } else {
+                            tex.to_owned()
+                        },
                         display,
                     });
                 }

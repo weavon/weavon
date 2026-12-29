@@ -614,6 +614,7 @@ dependencies = [
  "weavon-archive",
  "weavon-asciidoc",
  "weavon-ast",
+ "weavon-base",
  "weavon-bibtex",
  "weavon-buildutil",
  "weavon-citeproc",
@@ -621,12 +622,16 @@ dependencies = [
  "weavon-core",
  "weavon-cos",
  "weavon-data",
+ "weavon-diff-matrix",
  "weavon-djot",
  "weavon-docx",
  "weavon-epub",
+ "weavon-for",
+ "weavon-for-inspect",
  "weavon-html",
  "weavon-html-reader",
  "weavon-ipynb",
+ "weavon-ixbrl",
  "weavon-latex",
  "weavon-latex-reader",
  "weavon-layout",
@@ -637,8 +642,11 @@ dependencies = [
  "weavon-odt",
  "weavon-office",
  "weavon-org",
+ "weavon-page-diff",
+ "weavon-pages",
  "weavon-pdf",
  "weavon-pod",
+ "weavon-resolve",
  "weavon-roff",
  "weavon-rst",
  "weavon-rtf",
@@ -646,10 +654,18 @@ dependencies = [
  "weavon-tabular",
  "weavon-tagsoup",
  "weavon-tail-writers",
+ "weavon-truth-checker",
  "weavon-typst",
  "weavon-wiki",
  "weavon-xmlformats",
  "weavon-yaml",
+]
+
+[[package]]
+name = "weavon-accessible-math"
+version = "0.3.3"
+dependencies = [
+ "weavon-core",
 ]
 
 [[package]]
@@ -796,6 +812,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-diff-matrix"
+version = "0.3.3"
+dependencies = [
+ "flate2",
+ "weavon-archive",
+ "weavon-base",
+ "weavon-opc-kernel",
+]
+
+[[package]]
 name = "weavon-djot"
 version = "0.3.3"
 dependencies = [
@@ -855,6 +881,17 @@ dependencies = [
  "unicode-bidi",
  "unicode-linebreak",
  "weavon-ast",
+]
+
+[[package]]
+name = "weavon-for"
+version = "0.3.3"
+
+[[package]]
+name = "weavon-for-inspect"
+version = "0.3.3"
+dependencies = [
+ "flate2",
 ]
 
 [[package]]
@@ -930,6 +967,13 @@ dependencies = [
  "weavon-core",
  "weavon-markdown",
  "weavon-markdown-writer",
+]
+
+[[package]]
+name = "weavon-ixbrl"
+version = "0.3.3"
+dependencies = [
+ "weavon-base",
 ]
 
 [[package]]
@@ -1119,6 +1163,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-page-diff"
+version = "0.3.3"
+dependencies = [
+ "weavon-base",
+]
+
+[[package]]
 name = "weavon-pages"
 version = "0.3.3"
 
@@ -1138,6 +1189,7 @@ dependencies = [
  "weavon-highlight",
  "weavon-pages",
  "weavon-scene",
+ "weavon-table-split",
  "weavon-typeset",
  "weavon-vector",
 ]
@@ -1161,6 +1213,13 @@ dependencies = [
  "weavon-core",
  "weavon-pdf",
  "weavon-wasm",
+]
+
+[[package]]
+name = "weavon-resolve"
+version = "0.3.3"
+dependencies = [
+ "weavon-base",
 ]
 
 [[package]]
@@ -1207,6 +1266,10 @@ dependencies = [
  "weavon-ast",
  "weavon-core",
 ]
+
+[[package]]
+name = "weavon-table-split"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-tabular"
@@ -1256,10 +1319,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "weavon-truth-checker"
+version = "0.3.3"
+dependencies = [
+ "weavon-base",
+]
+
+[[package]]
 name = "weavon-typeset"
 version = "0.3.3"
 dependencies = [
  "flate2",
+ "weavon-accessible-math",
  "weavon-align",
  "weavon-ast",
  "weavon-buildutil",

@@ -79,6 +79,15 @@ struct MergeCli<'a> {
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String], mut json: crate::JsonMode) -> Result<i32> {
+    if arguments
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "-o" | "--output"))
+        && arguments
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "--data" | "-d"))
+    {
+        return super::fill::run(arguments);
+    }
     let started = Instant::now();
     let cli = parse_args(arguments)?;
     if cli.json {

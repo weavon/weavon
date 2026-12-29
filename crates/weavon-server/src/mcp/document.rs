@@ -47,6 +47,29 @@ impl McpServer {
     }
 
     pub(super) fn inspect(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
+        if a.str("extract") == Some("review") {
+            let (bytes, _) = self.source_at(a.str("path"), a, cx)?;
+            use weavon_archive::zip::{Archive, ArchiveLimits};
+            let mut zip = Archive::open(&bytes, ArchiveLimits::default())
+                .map_err(|e| ToolError::option(e.to_string()))?;
+            let names = zip
+                .entry_names()
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            let manifest =
+                weavon_review_manifest::EmbeddedCustomXmlManifest::from_package(&names, &mut |i| {
+                    zip.read_index(i).map_err(|e| e.to_string())
+                })
+                .map_err(ToolError::option)?;
+            return Ok(Out::Members(format!(
+                r#""review":{}"#,
+                manifest.to_json().trim()
+            )));
+        }
+        if let Some(kind) = a.str("extract") {
+            return self.numeric_report(kind, a, cx);
+        }
         let parsed = self.parse_addressed(a, cx)?;
         let inspected = parsed
             .inspect_part(cx.source_map(), a.str("address"), cx)
@@ -64,8 +87,65 @@ impl McpServer {
         Ok(Out::object(&result))
     }
 
+    fn numeric_report(&self, kind: &str, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
+        use weavon::numbers;
+        let (bytes, name) = self.source_at(a.str("path"), a, cx)?;
+        let source = name.as_deref().unwrap_or(document_tools::UNNAMED_SOURCE);
+        let report = match kind {
+            "numbers" if numbers::is_filing(&bytes) => numbers::filing(source, &bytes, None),
+            "numbers" => {
+                let doc = parse_bytes(name.as_deref(), &bytes, a, cx)?;
+                numbers::check(doc.document(), doc.revision())
+            }
+            "cells" => {
+                let doc = parse_bytes(name.as_deref(), &bytes, a, cx)?;
+                let mut json = weavon_ast::json::JsonWriter::new();
+                json.object(|w| {
+                    w.field("cells", |w| numbers::cells(doc.document(), source, w));
+                });
+                return Ok(Out::object(&json.into_string()));
+            }
+            _ => return Err(ToolError::option("Use numbers or cells with extract.")),
+        }
+        .map_err(ToolError::option)?;
+        Ok(Out::Members(format!(
+            r#""number_graph":{},"status":{}"#,
+            report.json.trim(),
+            report.status
+        )))
+    }
+
     pub(super) fn check(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
+        if a.str("checks") == Some("truth") {
+            return self.numeric_report("numbers", a, cx);
+        }
         let path = a.str("path");
+        if let Some(id) = a.str("for") {
+            let policy = weavon::destination::Destination::parse(id)
+                .ok_or_else(|| ToolError::option("Unknown destination."))?;
+            let (bytes, name) = self.source_at(path, a, cx)?;
+            let report = policy
+                .check(
+                    name.as_deref().unwrap_or(document_tools::UNNAMED_SOURCE),
+                    &bytes,
+                )
+                .map_err(ToolError::option)?;
+            return Ok(Out::Members(format!(
+                r#""destination":{},"status":{}"#,
+                report.json.trim(),
+                report.status
+            )));
+        }
+        if a.str("checks") == Some("access") {
+            let (bytes, _) = self.source_at(path, a, cx)?;
+            let report =
+                weavon_pdf::check_pdf_compliance(&bytes, weavon_pdf::ComplianceStandard::PdfUa1);
+            return Ok(Out::Members(format!(
+                r#""access":{},"status":{}"#,
+                report.format_json().trim(),
+                i32::from(!report.passed)
+            )));
+        }
         let (lint, injection) = match a.str("checks").unwrap_or("all") {
             "lint" => (true, false),
             "injection" => (false, true),
@@ -661,6 +741,35 @@ mod tests {
             assert_eq!(cell["text"], "10", "{from}");
             assert_eq!(cell["address"], "-#Summary/B2:B2", "{from}");
         }
+    }
+
+    #[test]
+    fn the_number_graph_is_one_mcp_record_for_inspect_and_check() {
+        let root = temp_root("numeric-report");
+        std::fs::write(
+            root.join("a.md"),
+            "| Item | USD |\n|---|---:|\n| North | 10 |\n| South | 20 |\n| Total | 32 |\n",
+        )
+        .unwrap();
+        let server = server(&root);
+        let (failed, inspected) = structured(
+            &server,
+            "inspect",
+            json!({"path":"a.md","extract":"numbers"}),
+        );
+        assert!(!failed, "{inspected}");
+        let (failed, checked) =
+            structured(&server, "check", json!({"path":"a.md","checks":"truth"}));
+        assert!(!failed, "{checked}");
+        assert_eq!(inspected["number_graph"], checked["number_graph"]);
+        assert_eq!(
+            inspected["number_graph"]["quantities"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

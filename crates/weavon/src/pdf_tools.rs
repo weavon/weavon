@@ -125,14 +125,25 @@ pub mod forms {
         settings: &'s [Setting],
     ) -> Result<Vec<(&'s str, FillValue)>> {
         let fields = list_form_fields(doc).map_err(failed)?;
+        let mut seen = std::collections::BTreeSet::new();
         settings
             .iter()
             .map(|setting| {
                 let name = &setting.name;
-                let field = fields
-                    .iter()
-                    .find(|field| field.name == *name)
+                let mut matched = fields.iter().filter(|field| field.name == *name);
+                let field = matched
+                    .next()
                     .ok_or_else(|| failed(format!("The form has no field {}.", name)))?;
+                if matched.next().is_some() || !seen.insert(name) {
+                    return Err(failed(format!("Ambiguous answer for {name}.")));
+                }
+                if field.kind == FieldKind::Signature
+                    || weavon_resolve::binder::requires_person(name)
+                {
+                    return Err(failed(format!(
+                        "Only a person can answer the signature or attestation field {name}."
+                    )));
+                }
                 let value = match (field.kind, &setting.value) {
                     (FieldKind::Text, UntypedValue::Text(text)) => FillValue::Text(text.clone()),
                     (FieldKind::Checkbox | FieldKind::Radio, UntypedValue::Bool(on)) => {

@@ -548,6 +548,7 @@ fn convert_one(
     };
     let mut bytes = None;
     let hooks = crate::convert::RunHooks {
+        predicate: None,
         preloaded: None,
         capture,
         post_process: Some(&mut post_hook),

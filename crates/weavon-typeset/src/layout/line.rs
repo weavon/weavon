@@ -497,7 +497,7 @@ pub(crate) struct MathPiece {
 /// A formula of the document.
 pub(super) struct Formula {
     pub(super) list: math::MathList,
-    pub(super) tex: String,
+    pub(super) alt: String,
     pub(super) display: bool,
 }
 

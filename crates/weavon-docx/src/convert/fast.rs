@@ -118,6 +118,10 @@ impl<'a, 'b> Converter<'a, 'b> {
                 FastRun::OMath { start, end } => {
                     let body = text.source.at(start as usize..end as usize);
                     let tex = omml_fast_runs_to_tex(body);
+                    if self.context.accessible_math() {
+                        self.context
+                            .record_office_math(&tex, &format!("<m:oMath>{body}</m:oMath>"));
+                    }
                     scratch.push(Inline::Math(MathType::InlineMath, tex));
                     has_non_ws = true;
                     prev_is_fmt = false;

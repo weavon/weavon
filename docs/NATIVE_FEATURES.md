@@ -18,6 +18,85 @@ which words and options it accepts.
 `weavon --help --json` lists those operations under `tree` and keeps the
 older `commands` list for scripts.
 
+## Tables, forms and Word review
+
+```sh
+weavon extract --format json report.pdf
+weavon extract numbers report.md
+weavon check truth report.md
+weavon extract numbers filing.xhtml --linkbase calculations.xml
+```
+
+A table cell has a source locator, row, column, spans and the quoted text.
+A numeric cell also gives the unit that follows from the text and headers.
+An unknown unit is null. The number commands return the same graph. A
+discrepancy can have several possible corrections. The checker never picks
+one. Inline XBRL calculations use only the declarations in the files you give.
+
+```sh
+weavon fill form.pdf answers.json --dry-run
+weavon fill form.pdf answers.json -o completed.pdf
+weavon fill template.docx answers.json -o letter.docx
+weavon fill template.xlsx answers.json -o results.xlsx
+```
+
+For explicit answers, give a JSON object whose keys are field names or
+template tags. To bind PDF answers to a person and date, use an answer file
+like this one.
+
+```json
+{
+  "subject": "jane",
+  "as_of": "2026-12-25",
+  "people": [{"id": "jane", "name": "Jane Doe"}],
+  "facts": [{
+    "subject": "jane", "attribute": "email", "from": "2024-01-01",
+    "value": "j@example.org", "quote": "Email j@example.org"
+  }]
+}
+```
+
+A dry run checks the proposed copy without saving it. A question, an
+attestation or a refused answer stops publication. The MCP edit tool takes
+the JSON text in `fill` and previews the result with `dry_run`.
+
+```sh
+weavon review send report.md -o review.docx
+weavon review pull review.docx -o revised.md
+weavon review remove review.docx -o clean.docx
+```
+
+Send only the Word copy. Keep the original and the private record under
+`~/.weavon/reviews` on the sending machine. Set `WEAVON_REVIEW_HOME` to
+select another local folder. Run `review pull` or `diff --import-review`
+there. The command checks the local record and the source before applying
+unambiguous edits to a copy. Review comments go to standard error.
+`review remove` removes the embedded review record from a copy.
+
+## Accessible output and destination checks
+
+```sh
+weavon --accessible report.md -o report.html
+weavon --accessible report.md -o report.pdf
+weavon check access report.pdf
+weavon --accessible --for kdp report.md -o book.pdf
+weavon check --for kdp book.pdf
+```
+
+Accessible conversion adds MathML and labels to HTML and formula
+alternatives to tagged PDF. It runs before the destination check, which
+inspects the finished bytes before writing. A check exits with 1 for
+findings and 2 when evidence is missing. An unavailable required operation
+exits with 4. `check access` reads the PDF. `fix access` and its alias
+`pdf remedy` require the PDF repair pack.
+
+```sh
+weavon diff --matrix --json a.pdf b.pdf c.pdf
+weavon diff pages a.pdf b.pdf
+```
+
+The matrix compares each distinct pair. A modified date is an annotation.
+It cannot establish which file came first or why text is missing.
 ## Data charts with `x_charts`
 
 The `x_charts` extension renders fenced `chart` or `weavon-chart` code blocks into vector SVG charts in pure Rust. Enable it on the input format with `-f markdown+x_charts`.
