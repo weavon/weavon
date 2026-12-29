@@ -482,7 +482,18 @@ pub(crate) fn render_state(
         &mut node_boxes,
         budget,
     )?;
-    draw_edge_labels(&mut svg, edge_labels, &node_boxes, &[], budget)?;
+    draw_edge_labels(
+        &mut svg,
+        edge_labels,
+        &node_boxes,
+        &[],
+        &[],
+        diagram
+            .scopes
+            .first()
+            .map_or(Direction::default(), |scope| scope.direction),
+        budget,
+    )?;
     svg.finish_titled("State diagram", diagram.title.as_deref())
 }
 

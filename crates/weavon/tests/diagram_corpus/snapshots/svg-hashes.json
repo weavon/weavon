@@ -1,9 +1,9 @@
 {
   "entries": [
     {
-      "bytes": 2842,
+      "bytes": 2845,
       "file": "flowchart-basic.mmd",
-      "sha256": "ad1c28e2887706c7871a64f80b618f3097fe57e7db515204796a372635671912"
+      "sha256": "5370d79de2897f5d2f62673ecb3385200d1b2f08636cc8742f75ed82212cd646"
     },
     {
       "bytes": 1710,
@@ -81,9 +81,9 @@
       "sha256": "00b845d9aac96593deabf30833aabf6bed80f8a427a2315447a6813253ff5555"
     },
     {
-      "bytes": 2522,
+      "bytes": 2589,
       "file": "flowchart-group-endpoint.mmd",
-      "sha256": "58ff47305f09d9e0ea91943c7267c389f30818e6c4f127aaaf6601718cb3f2c9"
+      "sha256": "f674a11c6934a2340e4bc4f0d2633de917de27d1c3987aeea70acd64eb90697e"
     }
   ]
 }

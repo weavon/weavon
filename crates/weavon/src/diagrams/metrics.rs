@@ -71,7 +71,7 @@ impl Metrics {
             node_gap: 40.0,
             group_pad: 24.0,
             group_gap: 24.0,
-            group_rank_extra: 85.0,
+            group_rank_extra: 133.0,
             node_pad_x: 16.0,
             node_pad_y: 12.0,
             node_min_width: 120.0,

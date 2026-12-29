@@ -1,13 +1,11 @@
 //! Edge waypoints for the layered layout.
 
-use super::GROUP_TITLE_PAD;
 use super::coordinate::Grid;
 use super::{Ranks, Rect};
 use crate::StrResult;
 use crate::diagrams::budget::Budget;
-use crate::diagrams::graph::{Endpoint, Group, one_line};
+use crate::diagrams::graph::{Endpoint, Group};
 use crate::diagrams::metrics::Metrics;
-use crate::diagrams::svg::{LINE_HEIGHT, bold_text_width};
 use weavon_ast::SortCold as _;
 
 /// The bend points of each edge, in edge direction. An edge goes straight
@@ -63,6 +61,7 @@ struct Span {
 struct Port {
     edge: usize,
     side: usize,
+    base: f64,
     other: f64,
     opposite: usize,
     extent: f64,
@@ -94,9 +93,7 @@ impl OrthogonalInput<'_> {
         }
     }
 
-    fn spans(&self) -> Vec<Span> {
-        let nodes = self.node_center.len();
-        let mut counts = vec![0usize; 2 * (nodes + self.group_boxes.len())];
+    fn spans(&self) -> (Vec<Span>, Vec<Port>) {
         let mut ports = Vec::with_capacity(2 * self.router.ranks.chains.len());
         let mut spans = vec![Span::default(); self.router.ranks.chains.len()];
         for (edge, chain) in self.router.ranks.chains.iter().enumerate() {
@@ -119,41 +116,63 @@ impl OrthogonalInput<'_> {
                 last,
                 ports: [ends[0].1, ends[1].1],
             };
-            for (side, &(id, _, extent)) in ends.iter().enumerate() {
+            for (side, &(id, base, extent)) in ends.iter().enumerate() {
                 let (other_id, other, _) = ends[1 - side];
-                counts[2 * id + side] += 1;
                 ports.push(Port {
                     side: 2 * id + side,
                     edge,
+                    base,
                     other,
                     opposite: 2 * other_id + (1 - side),
                     extent,
                 });
             }
         }
-        let spacing = self.router.metrics.port_spacing;
-        let single = |side: usize| side >= 2 * nodes && counts[side] == 1;
-        for port in &mut ports {
-            if single(port.opposite) {
-                port.other += spacing / 2.0;
+        self.assign_ports(&mut spans, &ports);
+        (spans, ports)
+    }
+
+    fn assign_ports(&self, spans: &mut [Span], ports: &[Port]) {
+        let nodes = self.node_center.len();
+        let mut counts = vec![0usize; 2 * (nodes + self.group_boxes.len())];
+        for port in ports {
+            if let Some(count) = counts.get_mut(port.side) {
+                *count += 1;
             }
         }
-        ports.sort_cold_by(|a, b| a.side.cmp(&b.side).then(a.other.total_cmp(&b.other)));
-        for entries in ports.chunk_by(|a, b| a.side == b.side) {
-            let side = entries[0].side;
-            let count = entries.len() as f64;
-            let step =
-                (spacing * count).min((entries[0].extent - 16.0).max(0.0)) / (count - 1.0).max(1.0);
-            for (rank, entry) in entries.iter().enumerate() {
+        let spacing = self.router.metrics.port_spacing;
+        let single = |side: usize| side >= 2 * nodes && counts.get(side) == Some(&1);
+        let mut keys: Vec<f64> = ports.iter().map(|port| port.other).collect();
+        for (index, port) in ports.iter().enumerate() {
+            if single(port.opposite) {
+                keys[index] += spacing / 2.0;
+            }
+        }
+        for port in ports {
+            spans[port.edge].ports[port.side % 2] = port.base;
+        }
+        let mut order: Vec<usize> = (0..ports.len()).collect();
+        order.sort_cold_by(|&a, &b| {
+            ports[a]
+                .side
+                .cmp(&ports[b].side)
+                .then(keys[a].total_cmp(&keys[b]))
+        });
+        for group in order.chunk_by(|&a, &b| ports[a].side == ports[b].side) {
+            let side = ports[group[0]].side;
+            let count = group.len() as f64;
+            let extent = ports[group[0]].extent;
+            let step = (spacing * count).min((extent - 16.0).max(0.0)) / (count - 1.0).max(1.0);
+            for (rank, &index) in group.iter().enumerate() {
+                let port = ports[index];
                 let offset = if single(side) {
                     spacing / 2.0
                 } else {
                     (rank as f64 - (count - 1.0) / 2.0) * step
                 };
-                spans[entry.edge].ports[side % 2] += offset;
+                spans[port.edge].ports[port.side % 2] = port.base + offset;
             }
         }
-        spans
     }
 
     fn long_lane(&self, span: &Span, used: &[f64]) -> StrResult<Option<f64>> {
@@ -180,34 +199,20 @@ impl OrthogonalInput<'_> {
             Some((first.center.min(last.center), first.center.max(last.center)))
         })();
         if let Some((across_low, across_high)) = across_span {
-            for (index, box_rect) in self.group_boxes.iter().enumerate() {
-                let Some(&(x0, y0, _, _)) = box_rect.as_ref() else {
+            for box_rect in self.group_boxes.iter() {
+                let Some(&(x0, y0, x1, y1)) = box_rect.as_ref() else {
                     continue;
                 };
-                let Some(group) = self.router.groups.get(index) else {
-                    continue;
-                };
-                let title = one_line(&group.title);
-                if title.is_empty() {
-                    continue;
-                }
-                let width = bold_text_width(&title);
                 let (along, across) = if horizontal {
-                    (
-                        (y0 + 4.0, y0 + 4.0 + LINE_HEIGHT),
-                        (x0 + GROUP_TITLE_PAD, x0 + GROUP_TITLE_PAD + width),
-                    )
+                    ((y0, y1), (x0, x1))
                 } else {
-                    (
-                        (x0 + GROUP_TITLE_PAD, x0 + GROUP_TITLE_PAD + width),
-                        (y0 + 4.0, y0 + 4.0 + LINE_HEIGHT),
-                    )
+                    ((x0, x1), (y0, y1))
                 };
                 let across_a = self.grid.rank_of(across.0);
                 let across_b = self.grid.rank_of(across.1);
-                let across_low_title = across_a.min(across_b);
-                let across_high_title = across_a.max(across_b);
-                if across_high_title <= across_low || across_low_title >= across_high {
+                let across_low_group = across_a.min(across_b);
+                let across_high_group = across_a.max(across_b);
+                if across_high_group <= across_low || across_low_group >= across_high {
                     continue;
                 }
                 obstacles.push((along.0 - CLEARANCE, along.1 + CLEARANCE));
@@ -251,11 +256,7 @@ impl OrthogonalInput<'_> {
             return Ok(None);
         }
         self.router.budget.step()?;
-        let extra = GAP - CLEARANCE;
-        let mut blocked: Vec<Point> = obstacles
-            .iter()
-            .map(|&(a, b)| (a - extra, b + extra))
-            .collect();
+        let mut blocked: Vec<Point> = obstacles;
         for &lane in used {
             blocked.push((lane - GAP, lane + GAP));
         }
@@ -318,13 +319,38 @@ impl Router<'_> {
         };
         let mut middle = vec![Vec::new(); self.ranks.chains.len()];
         let mut runs: Vec<BoundaryRun> = Vec::new();
+        let (mut spans, mut ports) = input.spans();
+        let mut lanes = vec![None; spans.len()];
+        if !self.groups.is_empty() {
+            let mut used = Vec::new();
+            for (edge, span) in spans.iter().enumerate() {
+                self.budget.step()?;
+                if span.last > span.first + 1
+                    && let Some(x) = input.long_lane(span, &used)?
+                {
+                    used.push(x);
+                    lanes[edge] = Some(x);
+                }
+            }
+            for port in &mut ports {
+                let span = spans[port.edge];
+                if span.last > span.first + 1
+                    && let Some(lane) = lanes[port.edge]
+                {
+                    port.other = lane;
+                }
+            }
+            input.assign_ports(&mut spans, &ports);
+        }
         let mut used = Vec::new();
-        let spans = input.spans();
         for (edge, span) in spans.iter().enumerate() {
             self.budget.step()?;
             let [low, high] = span.ports;
             let lane = if span.last > span.first + 1 {
-                let Some(x) = input.long_lane(span, &used)? else {
+                let Some(x) = (match lanes[edge] {
+                    Some(x) => Some(x),
+                    None => input.long_lane(span, &used)?,
+                }) else {
                     continue;
                 };
                 used.push(x);

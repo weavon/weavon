@@ -650,7 +650,15 @@ fn layout_and_draw(
     }
 
     // Draw relationship labels on top.
-    draw_edge_labels(&mut svg, labels, &boxes, &routes, budget)?;
+    draw_edge_labels(
+        &mut svg,
+        labels,
+        &boxes,
+        &layout.group_boxes,
+        &routes,
+        diagram.direction,
+        budget,
+    )?;
 
     svg.finish_titled("Entity-relationship diagram", diagram.title.as_deref())
 }

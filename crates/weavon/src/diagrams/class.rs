@@ -834,7 +834,15 @@ fn layout_and_draw(
         budget,
     )?;
 
-    draw_edge_labels(&mut svg, labels, &boxes, &routes, budget)?;
+    draw_edge_labels(
+        &mut svg,
+        labels,
+        &boxes,
+        &layout.group_boxes,
+        &routes,
+        diagram.direction,
+        budget,
+    )?;
 
     svg.finish("Class diagram")
 }

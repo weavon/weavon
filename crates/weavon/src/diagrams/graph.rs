@@ -608,7 +608,15 @@ pub(crate) fn render_with(
             },
         );
     }
-    draw_edge_labels(&mut svg, labels, &obstacles, &routes, budget)?;
+    draw_edge_labels(
+        &mut svg,
+        labels,
+        &obstacles,
+        &layout.group_boxes,
+        &routes,
+        graph.direction,
+        budget,
+    )?;
     Ok(svg)
 }
 

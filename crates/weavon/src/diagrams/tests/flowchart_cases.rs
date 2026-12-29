@@ -408,6 +408,18 @@ fn worktree_groups_keep_labels_off_other_edges_and_titles_clear() {
     let labels = filled_boxes(&svg, "#cccccc", Some(true));
     assert!(labels.len() >= 8, "too few edge labels: {svg}");
     let paths = arrow_paths(&svg);
+    for (first, a) in paths.iter().enumerate() {
+        for (second, b) in paths.iter().enumerate().skip(first + 1) {
+            for &segment in a {
+                for &other in b {
+                    assert!(
+                        !crosses(segment, other),
+                        "edges {first} and {second} cross: {segment:?} {other:?}\n{svg}"
+                    );
+                }
+            }
+        }
+    }
     for (index, &label) in labels.iter().enumerate() {
         let touching: Vec<usize> = paths
             .iter()
@@ -427,5 +439,99 @@ fn worktree_groups_keep_labels_off_other_edges_and_titles_clear() {
     assert!(
         svg.contains("fill=\"#cccccc\" stroke=\"none\" opacity=\"0.5\""),
         "edge labels use the light translucent background without a border: {svg}"
+    );
+    let mut rows: Vec<(f64, usize)> = Vec::new();
+    for label in &labels {
+        let middle = (label.1 + label.3) / 2.0;
+        if let Some(row) = rows.iter_mut().find(|row| (row.0 - middle).abs() < 0.1) {
+            row.1 += 1;
+        } else {
+            rows.push((middle, 1));
+        }
+    }
+    assert!(
+        rows.iter().all(|row| row.1 <= 3),
+        "labels of different roles do not share a row: {rows:?}\n{svg}"
+    );
+    assert!(
+        rows.iter().filter(|row| row.1 == 3).count() >= 3,
+        "each role has its own aligned row: {rows:?}\n{svg}"
+    );
+    let (groups, _) = rects(&svg);
+    assert_eq!(groups.len(), 3, "expected three groups: {svg}");
+    let inside = labels
+        .iter()
+        .filter(|label| {
+            groups.iter().any(|group| {
+                group.0 <= label.0 && label.2 <= group.2 && group.1 <= label.1 && label.3 <= group.3
+            })
+        })
+        .count();
+    assert!(
+        inside >= 6,
+        "git add and git commit labels stay inside their groups: {inside}\n{svg}"
+    );
+    let group_top = groups
+        .iter()
+        .map(|group| group.1)
+        .fold(f64::INFINITY, f64::min);
+    let above: Vec<Rect> = labels
+        .iter()
+        .copied()
+        .filter(|label| label.3 <= group_top && label.3 > group_top - 64.0)
+        .collect();
+    assert_eq!(
+        above.len(),
+        3,
+        "three worktree labels sit above the groups: {svg}"
+    );
+    for label in above {
+        assert!(
+            group_top - label.3 >= 12.0,
+            "labels above a group keep clear of its border: {label:?} top {group_top}\n{svg}"
+        );
+    }
+}
+
+#[test]
+fn left_to_right_flow_labels_share_a_column() {
+    let svg = render(
+        "mermaid",
+        "flowchart LR\n    A{Ready?} -->|yes| B[Process items]\n    A -->|no| C[Queue]\n",
+    );
+    assert_svg(&svg);
+    let labels = filled_boxes(&svg, "#cccccc", Some(true));
+    assert_eq!(labels.len(), 2, "{svg}");
+    let columns: Vec<f64> = labels
+        .iter()
+        .map(|label| (label.0 + label.2) / 2.0)
+        .collect();
+    assert!(
+        (columns[0] - columns[1]).abs() < 0.1,
+        "LR labels align in a column: {columns:?}\n{svg}"
+    );
+}
+
+#[test]
+fn long_edge_label_wraps_instead_of_widening_the_drawing() {
+    let svg = render(
+        "mermaid",
+        "flowchart TD\n    A[Start] -->|a deliberately long edge label that would stretch the drawing sideways| B[End]\n",
+    );
+    assert_svg(&svg);
+    let width: f64 = svg
+        .split("viewBox=\"")
+        .nth(1)
+        .and_then(|text| text.split('"').next())
+        .and_then(|view| view.split_whitespace().nth(2))
+        .and_then(|width| width.parse().ok())
+        .unwrap_or(f64::INFINITY);
+    assert!(
+        width < 260.0,
+        "a long label wraps instead of widening the drawing: width {width}\n{svg}"
+    );
+    assert!(
+        svg.matches("<tspan").count() >= 2,
+        "the long label has several wrapped lines: {svg}"
     );
 }
