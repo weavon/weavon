@@ -45,7 +45,7 @@ impl Engine {
             self.out.replace_range(space_pos..space_pos + 1, "\n");
             self.out.insert_str(space_pos + 1, &self.prefix);
             self.written += prefix_len;
-            self.column = self.prefix_width.wrapping_add(new_following);
+            self.column = crate::width::str_length(&self.prefix).wrapping_add(new_following);
         } else {
             self.out.replace_range(space_pos..space_pos + 1, "\n");
             self.column = new_following;
@@ -230,7 +230,7 @@ impl Engine {
         if self.column == 0 && prefix_len != 0 {
             self.out.push_str(&self.prefix);
             self.written += prefix_len;
-            self.column = self.prefix_width.wrapping_add(width);
+            self.column = crate::width::str_length(&self.prefix).wrapping_add(width);
         } else {
             self.column = self.column.wrapping_add(width);
         }
@@ -407,7 +407,7 @@ impl Engine {
         if self.column == 0 && prefix_len != 0 {
             self.out.push_str(&self.prefix);
             self.written += prefix_len;
-            self.column = self.prefix_width.wrapping_add(width);
+            self.column = crate::width::str_length(&self.prefix).wrapping_add(width);
         } else {
             self.column = self.column.wrapping_add(width);
         }
@@ -431,7 +431,7 @@ impl Engine {
         if self.column == 0 && prefix_len != 0 {
             self.out.push_str(&self.prefix);
             self.written += prefix_len;
-            self.column = self.prefix_width.wrapping_add(width);
+            self.column = crate::width::str_length(&self.prefix).wrapping_add(width);
         } else {
             self.column = self.column.wrapping_add(width);
         }

@@ -4,7 +4,6 @@
 //! the items out into lines.
 
 use std::borrow::Cow;
-
 use weavon_layout_core::Stop;
 
 use crate::style::Font;
@@ -130,40 +129,9 @@ fn text_starts_blank(text: &str) -> bool {
     text.chars().next().is_some_and(is_space)
 }
 
-struct Prefix<'a> {
-    text: Cow<'a, str>,
-    trimmed_len: usize,
-    length: isize,
-}
-
-impl<'a> Prefix<'a> {
-    fn new(text: impl Into<Cow<'a, str>>) -> Self {
-        let text = text.into();
-        let length = if text.as_bytes().iter().all(|&byte| byte == b' ') {
-            to_isize(text.len())
-        } else {
-            str_length(&text)
-        };
-        let trimmed_len = text.trim_end_matches(is_space).len();
-        Self {
-            text,
-            trimmed_len,
-            length,
-        }
-    }
-
-    fn owned_bytes(&self) -> usize {
-        match &self.text {
-            Cow::Owned(text) => text.len(),
-            Cow::Borrowed(_) => 0,
-        }
-    }
-}
-
 struct State<'a> {
     output: Output,
-    prefix: Prefix<'a>,
-    prefix_bytes: usize,
+    prefix: Cow<'a, str>,
     use_prefix: bool,
     line_length: Option<isize>,
     column: isize,
@@ -181,7 +149,7 @@ impl<'a> State<'a> {
     fn newline(&mut self) {
         if self.column == 0 && self.use_prefix {
             self.output
-                .push_plain(&self.prefix.text[..self.prefix.trimmed_len]);
+                .push_plain(self.prefix.trim_end_matches(is_space));
         }
         self.output.push_plain("\n");
         self.column = 0;
@@ -193,11 +161,11 @@ impl<'a> State<'a> {
             return;
         }
         if self.use_prefix {
-            self.output.push_plain(&self.prefix.text);
+            self.output.push_plain(&self.prefix);
         }
         // Text with a style starts after the prefix, also when `flush` leaves the prefix out.
-        if self.use_prefix && !self.prefix.text.is_empty() || font != Font::default() {
-            self.column = self.prefix.length;
+        if self.use_prefix && !self.prefix.is_empty() || font != Font::default() {
+            self.column = str_length(&self.prefix);
         }
     }
 
@@ -226,10 +194,8 @@ impl<'a> State<'a> {
                 if let Some(done) = frames.pop() {
                     match done.restore {
                         Restore::Nothing => {}
-                        Restore::Prefix(prefix) => {
-                            self.prefix_bytes -= self.prefix.owned_bytes();
-                            self.prefix = prefix;
-                        }
+                        Restore::Prefix(0) => self.prefix = Cow::Borrowed(""),
+                        Restore::Prefix(len) => self.prefix.to_mut().truncate(len),
                         Restore::UsePrefix(use_prefix) => self.use_prefix = use_prefix,
                     }
                 }
@@ -277,18 +243,15 @@ impl<'a> State<'a> {
             }
             Flat::Prefixed(prefixed) => {
                 let (prefix, inner) = &mut **prefixed;
-                let combined = if self.prefix.text.is_empty() {
-                    Cow::Borrowed(*prefix)
+                let saved = self.prefix.len();
+                if saved == 0 {
+                    self.prefix = Cow::Borrowed(*prefix);
                 } else {
-                    let len = self.prefix.text.len().saturating_add(prefix.len());
-                    if !self.output.fits(self.prefix_bytes.saturating_add(len)) {
+                    if !self.output.fits(saved.saturating_add(prefix.len())) {
                         return None;
                     }
-                    Cow::Owned(format!("{}{prefix}", self.prefix.text))
-                };
-                let prefix = Prefix::new(combined);
-                self.prefix_bytes += prefix.owned_bytes();
-                let saved = std::mem::replace(&mut self.prefix, prefix);
+                    self.prefix.to_mut().push_str(prefix);
+                }
                 return Some(Frame::new(
                     normalize(std::mem::take(inner)),
                     Restore::Prefix(saved),
@@ -314,7 +277,7 @@ impl<'a> State<'a> {
                 if newlines <= num {
                     let count = 1isize.wrapping_add(num).wrapping_sub(newlines);
                     let trimmed = if self.use_prefix {
-                        self.prefix.trimmed_len
+                        self.prefix.trim_end_matches(is_space).len()
                     } else {
                         0
                     };
@@ -385,23 +348,16 @@ impl<'a> State<'a> {
     }
 
     fn render_blocks(&mut self, blocks: &[Flat<'a>], stop: &mut Option<Stop>) {
-        let mut outer = None;
-        let indent = self.column.wrapping_sub(self.prefix.length);
+        let saved = self.prefix.len();
+        let indent = self.column.wrapping_sub(str_length(&self.prefix));
         if indent > 0 {
             let indent = indent.unsigned_abs();
-            let len = self.prefix.text.len().saturating_add(indent);
-            if !self.output.fits(self.prefix_bytes.saturating_add(len)) {
+            if !self.output.fits(saved.saturating_add(indent)) {
                 return;
             }
-            let mut text = String::with_capacity(len);
-            text.push_str(&self.prefix.text);
-            text.extend(std::iter::repeat_n(' ', indent));
-            let prefix = Prefix {
-                text: Cow::Owned(text),
-                trimmed_len: self.prefix.trimmed_len,
-                length: self.column,
-            };
-            outer = Some(std::mem::replace(&mut self.prefix, prefix));
+            self.prefix
+                .to_mut()
+                .extend(std::iter::repeat_n(' ', indent));
         }
         let height = blocks.iter().map(Flat::height).max().unwrap_or(0);
         let mut line = BlockRow::default();
@@ -412,8 +368,8 @@ impl<'a> State<'a> {
             }
             self.render_row(blocks, row, &mut line);
         }
-        if let Some(outer) = outer {
-            self.prefix = outer;
+        if indent > 0 {
+            self.prefix.to_mut().truncate(saved);
         }
     }
 
@@ -478,9 +434,9 @@ struct BlockRow {
 }
 
 /// What to reset when a frame ends.
-enum Restore<'a> {
+enum Restore {
     Nothing,
-    Prefix(Prefix<'a>),
+    Prefix(usize),
     UsePrefix(bool),
 }
 
@@ -488,11 +444,11 @@ enum Restore<'a> {
 struct Frame<'a> {
     items: Vec<Flat<'a>>,
     next: usize,
-    restore: Restore<'a>,
+    restore: Restore,
 }
 
 impl<'a> Frame<'a> {
-    fn new(items: Vec<Flat<'a>>, restore: Restore<'a>) -> Frame<'a> {
+    fn new(items: Vec<Flat<'a>>, restore: Restore) -> Frame<'a> {
         Frame {
             items,
             next: 0,
@@ -583,8 +539,7 @@ impl Stream {
         }
         let mut state = State {
             output: std::mem::replace(&mut self.output, Output::new(None)),
-            prefix: Prefix::new(""),
-            prefix_bytes: 0,
+            prefix: Cow::Borrowed(""),
             use_prefix: true,
             line_length: self.line_length,
             column: self.column,

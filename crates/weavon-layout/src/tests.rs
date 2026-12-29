@@ -219,6 +219,18 @@ fn a_stop_ends_each_layout_at_the_check_that_returns_true() {
 }
 
 #[test]
+fn nested_prefixes_charge_only_the_bytes_that_reach_the_line() {
+    let mut doc = literal("x") + blankline() + literal("y");
+    for _ in 0..256 {
+        doc = prefixed("│ ", doc);
+    }
+    let prefix = "│ ".repeat(256);
+    let expected = format!("{prefix}x\n{}\n{prefix}y", prefix.trim_end());
+    assert_eq!(doc.render_limited(expected.len() - 1), None);
+    assert_eq!(doc.render_limited(expected.len()), Some(expected));
+}
+
+#[test]
 fn render_limit_counts_the_prefix_of_each_line() {
     let doc = nest(8, literal("a\nb"));
     assert_eq!(

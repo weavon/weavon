@@ -22,9 +22,8 @@
 //! so `+` costs amortized constant work. The layout engine, the queries, `clone`, `==`,
 //! `Debug` and drop use explicit stacks, so the stack cost does not grow
 //! with the nesting depth of a document. The engine uses wrapping
-//! integer arithmetic, as Haskell `Int` does. Each level of a non-empty
-//! indent or prefix adds to the prefix of each line below it, so deep
-//! nesting of such levels takes quadratic time, as in `doclayout`.
+//! integer arithmetic, as Haskell `Int` does. The renderer appends each nested
+//! indent or prefix to one buffer and measures it when it starts a line.
 //!
 //! ```
 //! use weavon_layout::{hsep, literal, nest};
