@@ -242,7 +242,7 @@ pub struct SourceLayout {
     border_rules: HashSet<usize>,
     pictures: HashMap<usize, BodyPicture>,
     /// The page margin boxes that select the Word headers and footers.
-    pub running: [Option<MarginBoxRule>; 6],
+    pub running: [Option<MarginBoxRule>; crate::css::MARGIN_BOX_COUNT],
     pub(crate) stories: Running,
 }
 

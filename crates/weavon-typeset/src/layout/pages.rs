@@ -10,11 +10,17 @@ impl<'d> Layout<'d, '_> {
     // Geometry.
 
     pub(super) fn page_geom(&self, page_index: usize) -> PageGeom {
+        self.page_geom_with_blank(page_index, false)
+    }
+
+    pub(super) fn page_geom_with_blank(&self, page_index: usize, blank: bool) -> PageGeom {
         let geom = if page_index <= self.page {
-            self.s.page_geom(page_index, &self.page_names)
+            self.s
+                .page_geom_with_blank(page_index, &self.page_names, blank)
         } else {
             // Pages ahead of this pass use the names of the previous pass.
-            self.s.page_geom(page_index, &self.known_page_names)
+            self.s
+                .page_geom_with_blank(page_index, &self.known_page_names, blank)
         };
         let source = &self.s.source;
         let Some(first) = source.page.filter(|_| source.has_section_pages) else {
@@ -32,6 +38,7 @@ impl<'d> Layout<'d, '_> {
         }
         if (geom.top, geom.bottom) == (first.top, first.bottom) {
             (page.top, page.bottom) = (own.top, own.bottom);
+            (page.margin_top, page.margin_bottom) = (own.margin_top, own.margin_bottom);
         }
         let has_body = page.width - page.left - page.right >= 72.0
             && page.height - page.top - page.bottom >= 72.0;
@@ -41,11 +48,13 @@ impl<'d> Layout<'d, '_> {
     pub(super) fn page_place(&self, page_index: usize) -> PagePlace {
         let strings = self.page_strings.iter().find(|(name, _)| name == SECTIONS);
         let starts = strings.map_or(&[][..], |(_, starts)| starts);
-        let after = starts.partition_point(|(page, _)| *page <= page_index);
+        let after = starts.partition_point(|entry| entry.page <= page_index);
         starts
             .get(..after)
             .and_then(<[_]>::last)
-            .and_then(|(page, text)| Some(PagePlace::from_text(text)?.after(page_index - page)))
+            .and_then(|entry| {
+                Some(PagePlace::from_text(&entry.text)?.after(page_index - entry.page))
+            })
             .unwrap_or_else(|| self.s.source.stories.first_page().after(page_index))
     }
 
@@ -57,7 +66,7 @@ impl<'d> Layout<'d, '_> {
         let page = self.page + usize::from(!at_top);
         let number = self.page_place(page).number;
         let place = self.s.source.stories.start(section, number, at_top);
-        self.record_string_set(SECTIONS, page, &place.to_text());
+        self.record_string_set(SECTIONS, page, &place.to_text(), true);
         if at_top {
             let dy = self.top() - old_top;
             self.y += dy;

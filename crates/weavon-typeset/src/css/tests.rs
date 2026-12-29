@@ -5,6 +5,7 @@ fn unnamed() -> PageGroup<'static> {
     PageGroup {
         name: None,
         position: 1,
+        blank: false,
     }
 }
 
@@ -167,6 +168,7 @@ fn parses_target_counter_break_and_flex_rules() {
         sheet.headings[0]
             .string_set
             .as_ref()
+            .and_then(|sets| sets.first())
             .map(|set| set.name.as_str()),
         Some("chapter")
     );
@@ -298,6 +300,7 @@ fn parses_named_page_rules_and_the_page_property() {
     let toc = PageGroup {
         name: Some("toc"),
         position: 1,
+        blank: false,
     };
     let rule = sheet.page.resolve(1, toc);
     assert_eq!(rule.margin_top, Some(90.0));
@@ -315,6 +318,7 @@ fn parses_named_page_rules_and_the_page_property() {
     let cover = PageGroup {
         name: Some("cover"),
         position: 1,
+        blank: false,
     };
     let rule = sheet.page.resolve(0, cover);
     assert_eq!(
@@ -329,11 +333,13 @@ fn parses_named_page_rules_and_the_page_property() {
     let body = PageGroup {
         name: Some("body"),
         position: 1,
+        blank: false,
     };
     assert_eq!(sheet.page.resolve(2, body).page_counter_start, Some(1));
     let body_later = PageGroup {
         name: Some("body"),
         position: 2,
+        blank: false,
     };
     assert_eq!(sheet.page.resolve(3, body_later).page_counter_start, None);
 
@@ -360,14 +366,14 @@ fn parses_page_group_selectors() {
         parse_page_selector("@page :nth(1 of toc)"),
         Some(PageTarget::Pseudo(
             None,
-            PagePseudo::Nth(NthOf { a: 0, b: 1 }, "toc".into())
+            PagePseudo::Nth(NthOf { a: 0, b: 1 }, Some("toc".into()))
         ))
     );
     assert_eq!(
         parse_page_selector("@page toc:nth(2n+1 of toc)"),
         Some(PageTarget::Pseudo(
             Some("toc".into()),
-            PagePseudo::Nth(NthOf { a: 2, b: 1 }, "toc".into())
+            PagePseudo::Nth(NthOf { a: 2, b: 1 }, Some("toc".into()))
         ))
     );
     assert_eq!(
@@ -382,7 +388,13 @@ fn parses_page_group_selectors() {
         parse_page_selector("@page :left"),
         Some(PageTarget::Pseudo(None, PagePseudo::Left))
     );
-    assert_eq!(parse_page_selector("@page :nth(1)"), None);
+    assert_eq!(
+        parse_page_selector("@page :nth(1)"),
+        Some(PageTarget::Pseudo(
+            None,
+            PagePseudo::Nth(NthOf { a: 0, b: 1 }, None)
+        ))
+    );
     assert_eq!(parse_page_selector("@page :nth(1 of)"), None);
     assert_eq!(parse_page_selector("@page :nth(x of toc)"), None);
 
@@ -702,6 +714,7 @@ fn a_named_page_rule_wins_over_the_page_side_and_the_first_page() {
     let group = |position| PageGroup {
         name: Some("cover"),
         position,
+        blank: false,
     };
     let bottom_right = MarginBoxPos::BottomRight.index();
     let first = sheet.page.resolve(0, group(1));
@@ -807,4 +820,210 @@ fn an_invalid_gap_changes_neither_axis() {
     }
     let both = gaps(".index { gap: 1em }");
     assert!(both.0.is_some() && both.1.is_some());
+}
+
+#[test]
+fn parses_blank_unnamed_nth_and_the_page_box() {
+    let sheet = parse_sheet(
+        r#"
+            @page {
+                size: 300pt 420pt;
+                margin: 40pt;
+                padding: 6pt;
+                background-color: #eeeeee;
+                border: 2pt solid #ff0000;
+            }
+            @page :blank { @top-center { content: "BLANK"; } }
+            @page :nth(2) { @bottom-left { content: "N2"; } }
+            @page :nth(1 of body) { counter-reset: page 1; }
+            @page body:blank { counter-reset: page 3; }
+        "#,
+    );
+    let plain = PageGroup {
+        name: None,
+        position: 1,
+        blank: false,
+    };
+    let dims = sheet.page.page_dims(0, plain);
+    assert_eq!(dims.border, [2.0; 4]);
+    assert_eq!(dims.pad, [6.0; 4]);
+    let rule = sheet.page.resolve(0, plain);
+    let fill = rule.fill.flatten().expect("page background");
+    assert!((fill[0] - 0xee as f64 / 255.0).abs() < 0.01);
+    let borders = rule.resolved_borders([0.0, 0.0, 0.0]);
+    assert!(
+        borders
+            .iter()
+            .all(|side| side.is_some_and(|(_, width)| width == 2.0))
+    );
+
+    let blank = PageGroup {
+        name: None,
+        position: 1,
+        blank: true,
+    };
+    assert_eq!(
+        sheet.page.resolve(1, blank).boxes[MarginBoxPos::TopCenter.index()]
+            .as_ref()
+            .and_then(|b| b.content.clone()),
+        Some(Some(vec![ContentItem::Text("BLANK".into())]))
+    );
+    assert_eq!(
+        sheet.page.resolve(1, plain).boxes[MarginBoxPos::BottomLeft.index()]
+            .as_ref()
+            .and_then(|b| b.content.clone()),
+        Some(Some(vec![ContentItem::Text("N2".into())]))
+    );
+    assert!(
+        sheet.page.resolve(0, plain).boxes[MarginBoxPos::BottomLeft.index()]
+            .as_ref()
+            .is_none()
+    );
+    let body_blank = PageGroup {
+        name: Some("body"),
+        position: 2,
+        blank: true,
+    };
+    assert_eq!(
+        sheet.page.resolve(5, body_blank).page_counter_start,
+        Some(3)
+    );
+    let body = PageGroup {
+        name: Some("body"),
+        position: 1,
+        blank: false,
+    };
+    assert_eq!(sheet.page.resolve(4, body).page_counter_start, Some(1));
+    let body_second = PageGroup {
+        name: Some("body"),
+        position: 2,
+        blank: false,
+    };
+    assert_eq!(sheet.page.resolve(5, body_second).page_counter_start, None);
+}
+
+#[test]
+fn parses_all_sixteen_margin_boxes_and_their_box_properties() {
+    for name in [
+        "@top-left",
+        "@top-center",
+        "@top-right",
+        "@bottom-left",
+        "@bottom-center",
+        "@bottom-right",
+        "@top-left-corner",
+        "@top-right-corner",
+        "@bottom-left-corner",
+        "@bottom-right-corner",
+        "@left-top",
+        "@left-middle",
+        "@left-bottom",
+        "@right-top",
+        "@right-middle",
+        "@right-bottom",
+    ] {
+        assert!(MarginBoxPos::parse(name).is_some(), "{name}");
+    }
+    let sheet = parse_sheet(
+        r#"
+            @page {
+                margin: 40pt;
+                @top-left-corner { content: "TLC"; }
+                @left-top {
+                    content: "LT";
+                    vertical-align: bottom;
+                    width: 50%;
+                    height: 20pt;
+                    padding: 1pt 2pt 3pt 4pt;
+                    margin: 5pt 6pt 7pt 8pt;
+                    line-height: 1.5;
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    background: #ff0000;
+                    border-top: 1pt solid #000000;
+                    border-right-color: #00ff00;
+                    border-left: 2pt solid #0000ff;
+                }
+            }
+        "#,
+    );
+    let rule = &sheet.page.default;
+    assert_eq!(
+        rule.boxes[MarginBoxPos::TopLeftCorner.index()]
+            .as_ref()
+            .and_then(|b| b.content.clone()),
+        Some(Some(vec![ContentItem::Text("TLC".into())]))
+    );
+    let left = rule.boxes[MarginBoxPos::LeftTop.index()]
+        .as_ref()
+        .expect("left-top box");
+    assert_eq!(left.width, Some(FlexBasis::Percent(0.5)));
+    assert_eq!(left.height, Some(FlexBasis::Points(20.0)));
+    assert_eq!(left.vertical_align, Some(MarginVAlign::Bottom));
+    assert_eq!(
+        [left.pad_top, left.pad_right, left.pad_bottom, left.pad_left],
+        [Some(1.0), Some(2.0), Some(3.0), Some(4.0)]
+    );
+    assert_eq!(
+        [
+            left.margin_top,
+            left.margin_right,
+            left.margin_bottom,
+            left.margin_left
+        ],
+        [Some(5.0), Some(6.0), Some(7.0), Some(8.0)]
+    );
+    assert_eq!(left.line_height, Some(1.5));
+    assert_eq!(left.white_space, Some(WhiteSpace::Nowrap));
+    assert_eq!(left.overflow, Some(Overflow::Hidden));
+    assert_eq!(left.text_overflow, Some(TextOverflow::Ellipsis));
+    assert_eq!(left.fill, Some(Some([1.0, 0.0, 0.0])));
+    let borders = left.resolved_borders([0.0, 0.0, 0.0]);
+    assert_eq!(borders[0], Some(([0.0, 0.0, 0.0], 1.0)));
+    assert_eq!(borders[1], Some(([0.0, 1.0, 0.0], 0.75)));
+    assert_eq!(borders[2], None);
+    assert_eq!(borders[3], Some(([0.0, 0.0, 1.0], 2.0)));
+}
+
+#[test]
+fn parses_string_set_lists_and_content_functions() {
+    let sheet = parse_sheet(
+        r#"
+            h1 { string-set: ch attr(data-short) "-" content(text), first content(first-letter); }
+            .note { string-set: before content(before), after content(after), lit "A" "B"; }
+            @page { @top-left { content: attr(data-x) counter(section, upper-roman); } }
+        "#,
+    );
+    let sets = sheet.headings[0].string_set.as_ref().expect("string-set");
+    assert_eq!(sets.len(), 2);
+    assert_eq!(sets[0].name, "ch");
+    assert_eq!(
+        sets[0].pieces,
+        vec![
+            StringPiece::Attr("data-short".into()),
+            StringPiece::Text("-".into()),
+            StringPiece::ContentText,
+        ]
+    );
+    assert_eq!(sets[1].name, "first");
+    assert_eq!(sets[1].pieces, vec![StringPiece::FirstLetter]);
+    let note = sheet.resolve_box("div", &Attr::new("", vec!["note".into()], vec![]), &[]);
+    let sets = note.string_set.as_ref().expect("note string-set");
+    assert_eq!(sets.len(), 3);
+    assert_eq!(sets[0].pieces, vec![StringPiece::Before]);
+    assert_eq!(sets[1].pieces, vec![StringPiece::After]);
+    assert_eq!(
+        sets[2].pieces,
+        vec![StringPiece::Text("A".into()), StringPiece::Text("B".into())]
+    );
+    assert_eq!(
+        sheet.page.default.boxes[MarginBoxPos::TopLeft.index()]
+            .as_ref()
+            .and_then(|b| b.content.clone()),
+        Some(Some(vec![
+            ContentItem::Attr("data-x".into()),
+            ContentItem::CounterNamed("section".into(), CounterStyle::UpperRoman),
+        ]))
+    );
 }

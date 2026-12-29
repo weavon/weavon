@@ -1,3 +1,6 @@
+use super::box_declarations::{
+    apply_border_property, parse_flex_basis, parse_four_values, parse_padding_value,
+};
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -21,7 +24,8 @@ pub(super) fn split_css_ident(s: &str) -> (&str, &str) {
     (str_to(s, end), str_from(s, end))
 }
 
-/// Parses `:first`, `:left`, `:right`, or `:nth(An+B of <name>)`.
+/// Parses `:first`, `:left`, `:right`, `:blank`, `:nth(An+B)`, or
+/// `:nth(An+B of <name>)`.
 pub(super) fn parse_page_pseudo(rest: &str) -> Option<PagePseudo> {
     if rest.eq_ignore_ascii_case(":first") {
         Some(PagePseudo::First)
@@ -29,6 +33,8 @@ pub(super) fn parse_page_pseudo(rest: &str) -> Option<PagePseudo> {
         Some(PagePseudo::Left)
     } else if rest.eq_ignore_ascii_case(":right") {
         Some(PagePseudo::Right)
+    } else if rest.eq_ignore_ascii_case(":blank") {
+        Some(PagePseudo::Blank)
     } else {
         let (head, args) = rest.split_at_checked(5)?;
         if !head.eq_ignore_ascii_case(":nth(") {
@@ -37,7 +43,7 @@ pub(super) fn parse_page_pseudo(rest: &str) -> Option<PagePseudo> {
         let inner = args.strip_suffix(')')?;
         let (an_plus_b, of_name) = split_nth_of(inner)?;
         let (a, b) = parse_an_plus_b(an_plus_b)?;
-        Some(PagePseudo::Nth(NthOf { a, b }, of_name?))
+        Some(PagePseudo::Nth(NthOf { a, b }, of_name))
     }
 }
 
@@ -201,6 +207,7 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule) {
         if let Some((name, value)) = decl.split_once(':') {
             let name = name.trim().to_ascii_lowercase();
             let value = value.trim().trim_end_matches("!important").trim();
+            let lower = value.to_ascii_lowercase();
             weavon_ast::match_name! { name.as_str(),
                 "size" => rule.size = parse_page_size(value).or(rule.size),
                 "margin" => {
@@ -223,9 +230,63 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule) {
                 "margin-left" => {
                     rule.margin_left = parse_non_neg_pts(value).or(rule.margin_left);
                 },
+                "padding" => {
+                    if let Some([t, r, b, l]) = parse_padding_value(value) {
+                        rule.pad_top = Some(t);
+                        rule.pad_right = Some(r);
+                        rule.pad_bottom = Some(b);
+                        rule.pad_left = Some(l);
+                    }
+                },
+                "padding-top" => rule.pad_top = parse_non_neg_pts(value).or(rule.pad_top),
+                "padding-right" => rule.pad_right = parse_non_neg_pts(value).or(rule.pad_right),
+                "padding-bottom" => rule.pad_bottom = parse_non_neg_pts(value).or(rule.pad_bottom),
+                "padding-left" => rule.pad_left = parse_non_neg_pts(value).or(rule.pad_left),
+                "background" => {
+                    if let Some(color) = parse_background_shorthand(value) {
+                        rule.fill = Some(color);
+                    }
+                },
+                "background-color" => {
+                    if let Some(color) = parse_background_color(value) {
+                        rule.fill = Some(color);
+                    }
+                },
+                "border" | "border-color" | "border-width" | "border-style" | "border-top"
+                | "border-right" | "border-bottom" | "border-left" | "border-top-color"
+                | "border-right-color" | "border-bottom-color" | "border-left-color"
+                | "border-top-width" | "border-right-width" | "border-bottom-width"
+                | "border-left-width" | "border-top-style" | "border-right-style"
+                | "border-bottom-style" | "border-left-style" => {
+                    apply_border_property(&name, value, &lower, &mut rule.borders);
+                },
                 "counter-reset" => {
-                    rule.page_counter_start =
-                        parse_page_counter_reset(value).or(rule.page_counter_start);
+                    if let Some(items) = parse_counter_items(value, 0) {
+                        let mut custom = Vec::new();
+                        for (name, value) in items {
+                            if name.eq_ignore_ascii_case("page") {
+                                if let Ok(start) = u64::try_from(value) {
+                                    rule.page_counter_start = Some(start);
+                                }
+                            } else {
+                                custom.push((name, value));
+                            }
+                        }
+                        if !custom.is_empty() {
+                            rule.counter_resets = custom;
+                        }
+                    }
+                },
+                "counter-increment" => {
+                    if let Some(items) = parse_counter_items(value, 1) {
+                        let custom: Vec<(String, i64)> = items
+                            .into_iter()
+                            .filter(|(name, _)| !name.eq_ignore_ascii_case("page"))
+                            .collect();
+                        if !custom.is_empty() {
+                            rule.counter_increments = custom;
+                        }
+                    }
                 },
                 _ => {}
             }
@@ -236,11 +297,38 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule) {
     }
 }
 
-fn margin_box_border(value: &str) -> Option<Option<(Rgb, f64)>> {
-    let border = parse_border_value(value)?;
-    Some(border.map(|(color, width)| (color.unwrap_or([0.78, 0.80, 0.84]), width)))
+/// Parses a `counter-reset` or `counter-increment` list. Each entry is a
+/// counter name with an optional signed integer, defaulting to `default`.
+fn parse_counter_items(value: &str, default: i64) -> Option<Vec<(String, i64)>> {
+    let trimmed = value.trim();
+    if trimmed.eq_ignore_ascii_case("none") {
+        return Some(Vec::new());
+    }
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut tokens = trimmed.split_whitespace().peekable();
+    let mut out = Vec::new();
+    while let Some(token) = tokens.next() {
+        if !is_css_ident(token) || token.len() > MAX_STRING_NAME_BYTES {
+            return None;
+        }
+        let value = match tokens.peek() {
+            Some(next) => match next.parse::<i64>() {
+                Ok(parsed) => {
+                    tokens.next();
+                    parsed
+                }
+                Err(_) => default,
+            },
+            None => default,
+        };
+        out.push((token.to_owned(), value));
+    }
+    Some(out)
 }
 
+/// Applies the declarations of one margin-box at-rule.
 pub(super) fn apply_margin_box(mbox: &mut MarginBoxRule, decls: &[(String, String)]) {
     for (name, value) in decls {
         let lower = value.to_ascii_lowercase();
@@ -256,8 +344,67 @@ pub(super) fn apply_margin_box(mbox: &mut MarginBoxRule, decls: &[(String, Strin
             "font-style" => mbox.italic = Some(is_slanted(&lower)),
             "font-family" => mbox.family = FontFamily::parse(value).or(mbox.family.take()),
             "text-align" => mbox.text_align = Align::parse(value).or(mbox.text_align),
-            "border-top" => mbox.border_top = margin_box_border(value).or(mbox.border_top),
-            "border-bottom" => mbox.border_bottom = margin_box_border(value).or(mbox.border_bottom),
+            "width" => {
+                if let Some(basis) = parse_flex_basis(value) {
+                    mbox.width = Some(basis);
+                }
+            },
+            "height" => {
+                if let Some(basis) = parse_flex_basis(value) {
+                    mbox.height = Some(basis);
+                }
+            },
+            "vertical-align" => {
+                mbox.vertical_align = MarginVAlign::parse(value).or(mbox.vertical_align);
+            },
+            "padding" => {
+                if let Some([t, r, b, l]) = parse_padding_value(value) {
+                    mbox.pad_top = Some(t);
+                    mbox.pad_right = Some(r);
+                    mbox.pad_bottom = Some(b);
+                    mbox.pad_left = Some(l);
+                }
+            },
+            "padding-top" => mbox.pad_top = parse_non_neg_pts(value).or(mbox.pad_top),
+            "padding-right" => mbox.pad_right = parse_non_neg_pts(value).or(mbox.pad_right),
+            "padding-bottom" => mbox.pad_bottom = parse_non_neg_pts(value).or(mbox.pad_bottom),
+            "padding-left" => mbox.pad_left = parse_non_neg_pts(value).or(mbox.pad_left),
+            "margin" => {
+                if let Some([t, r, b, l]) = parse_four_values(value, parse_non_neg_pts) {
+                    mbox.margin_top = Some(t);
+                    mbox.margin_right = Some(r);
+                    mbox.margin_bottom = Some(b);
+                    mbox.margin_left = Some(l);
+                }
+            },
+            "margin-top" => mbox.margin_top = parse_non_neg_pts(value).or(mbox.margin_top),
+            "margin-right" => mbox.margin_right = parse_non_neg_pts(value).or(mbox.margin_right),
+            "margin-bottom" => mbox.margin_bottom = parse_non_neg_pts(value).or(mbox.margin_bottom),
+            "margin-left" => mbox.margin_left = parse_non_neg_pts(value).or(mbox.margin_left),
+            "line-height" => mbox.line_height = line_height(value).or(mbox.line_height),
+            "white-space" => mbox.white_space = WhiteSpace::parse(value).or(mbox.white_space),
+            "overflow" => mbox.overflow = Overflow::parse(value).or(mbox.overflow),
+            "text-overflow" => {
+                mbox.text_overflow = TextOverflow::parse(value).or(mbox.text_overflow);
+            },
+            "background" => {
+                if let Some(color) = parse_background_shorthand(value) {
+                    mbox.fill = Some(color);
+                }
+            },
+            "background-color" => {
+                if let Some(color) = parse_background_color(value) {
+                    mbox.fill = Some(color);
+                }
+            },
+            "border" | "border-color" | "border-width" | "border-style" | "border-top"
+            | "border-right" | "border-bottom" | "border-left" | "border-top-color"
+            | "border-right-color" | "border-bottom-color" | "border-left-color"
+            | "border-top-width" | "border-right-width" | "border-bottom-width"
+            | "border-left-width" | "border-top-style" | "border-right-style"
+            | "border-bottom-style" | "border-left-style" => {
+                apply_border_property(name, value, &lower, &mut mbox.borders);
+            },
             _ => {}
         }
     }
@@ -305,24 +452,6 @@ pub(crate) fn parse_page_size(value: &str) -> Option<PageSize> {
         });
     }
     None
-}
-
-/// Parses `counter-reset: page N` (or `counter-reset: none`). The value is
-/// the 1-based number of the page that the reset applies to.
-pub(super) fn parse_page_counter_reset(value: &str) -> Option<u64> {
-    let mut tokens = value.split_whitespace();
-    let name = tokens.next()?;
-    if name.eq_ignore_ascii_case("none") {
-        return None;
-    }
-    if !name.eq_ignore_ascii_case("page") {
-        return None;
-    }
-    let value = tokens.next()?;
-    if tokens.next().is_some() {
-        return None;
-    }
-    value.parse::<u64>().ok()
 }
 
 pub(super) fn parse_non_neg_pts(value: &str) -> Option<f64> {
@@ -472,6 +601,16 @@ pub(crate) fn parse_content(value: &str) -> Option<Option<Vec<ContentItem>>> {
                     } else if first.eq_ignore_ascii_case("group-pages") {
                         items.push(ContentItem::CounterGroupPages);
                         parsed_any = true;
+                    } else if is_css_ident(first) && first.len() <= MAX_STRING_NAME_BYTES {
+                        items.push(ContentItem::CounterNamed(first.to_owned(), style));
+                        parsed_any = true;
+                    }
+                },
+                "attr" => {
+                    let name = args.trim();
+                    if is_css_ident(name) && !name.is_empty() && name.len() <= MAX_STRING_NAME_BYTES {
+                        items.push(ContentItem::Attr(name.to_owned()));
+                        parsed_any = true;
                     }
                 },
                 "string" => {
@@ -519,42 +658,98 @@ pub(crate) fn parse_content(value: &str) -> Option<Option<Vec<ContentItem>>> {
     parsed_any.then_some(Some(items))
 }
 
-pub(super) fn parse_string_set(value: &str) -> Option<StringSet> {
+/// Parses a CSS `string-set` declaration into its assignments. Each
+/// assignment is a comma-separated `name <content-list>` pair.
+pub(super) fn parse_string_sets(value: &str) -> Option<Vec<StringSet>> {
     let trimmed = value.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
         return None;
     }
-    let split = trimmed.find(char::is_whitespace)?;
-    let name = trimmed[..split].trim();
-    let rest = trimmed[split..].trim();
-    if name.is_empty()
-        || name.len() > MAX_STRING_NAME_BYTES
-        || !is_css_ident(name)
-        || rest.is_empty()
-    {
-        return None;
+    let mut out = Vec::new();
+    for part in split_top_level_commas(trimmed) {
+        let part = part.trim();
+        if part.is_empty() {
+            return None;
+        }
+        let split = part.find(char::is_whitespace)?;
+        let name = part[..split].trim();
+        let rest = part[split..].trim();
+        if name.is_empty()
+            || name.len() > MAX_STRING_NAME_BYTES
+            || !is_css_ident(name)
+            || rest.is_empty()
+        {
+            return None;
+        }
+        let pieces = parse_string_pieces(rest)?;
+        out.push(StringSet {
+            name: name.to_owned(),
+            pieces,
+        });
     }
-    let lower = rest.to_ascii_lowercase();
-    if lower.starts_with("content(") && lower.ends_with(')') {
-        let inner = rest[..rest.len() - 1].get("content(".len()..)?;
-        if inner.chars().all(|c| !matches!(c, '(' | ')')) {
-            return Some(StringSet {
-                name: name.to_owned(),
-                literal: None,
-            });
+    (!out.is_empty()).then_some(out)
+}
+
+/// Parses the content list of one `string-set` assignment.
+fn parse_string_pieces(rest: &str) -> Option<Vec<StringPiece>> {
+    let bytes = rest.as_bytes();
+    let mut i = 0usize;
+    let mut pieces = Vec::new();
+    let mut text_bytes = 0usize;
+    while i < bytes.len() && pieces.len() < MAX_CONTENT_ITEMS {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let b = bytes[i];
+        if b == b'"' || b == b'\'' {
+            let (text, next_i) = parse_css_string(rest, i)?;
+            let remaining = MAX_STRING_SET_LITERAL_BYTES.saturating_sub(text_bytes);
+            let clipped = truncate_utf8(&text, remaining);
+            if !clipped.is_empty() {
+                text_bytes += clipped.len();
+                pieces.push(StringPiece::Text(clipped.to_owned()));
+            }
+            i = next_i;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len()
+            && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-' || bytes[i] == b'_')
+        {
+            i += 1;
+        }
+        let func = str_range(rest, start, i);
+        if bytes.get(i) != Some(&b'(') {
+            return None;
+        }
+        let (args, next_i) = scan_parens(rest, i)?;
+        i = next_i;
+        weavon_ast::match_name! { func.to_ascii_lowercase().as_str(),
+            "attr" => {
+                let name = args.trim();
+                if name.is_empty()
+                    || name.len() > MAX_STRING_NAME_BYTES
+                    || !is_css_ident(name)
+                {
+                    return None;
+                }
+                pieces.push(StringPiece::Attr(name.to_owned()));
+            },
+            "content" => {
+                let piece = weavon_ast::match_name! { args.trim().to_ascii_lowercase().as_str(),
+                    "" | "text" => StringPiece::ContentText,
+                    "before" => StringPiece::Before,
+                    "after" => StringPiece::After,
+                    "first-letter" => StringPiece::FirstLetter,
+                    _ => return None,
+                };
+                pieces.push(piece);
+            },
+            _ => return None,
         }
     }
-    let quote = rest.as_bytes().first().copied()?;
-    if quote != b'"' && quote != b'\'' {
-        return None;
-    }
-    let (text, end) = parse_css_string(rest, 0)?;
-    if end != rest.len() {
-        return None;
-    }
-    let limited = truncate_utf8(&text, MAX_STRING_SET_LITERAL_BYTES);
-    Some(StringSet {
-        name: name.to_owned(),
-        literal: Some(limited.to_owned()),
-    })
+    (!pieces.is_empty()).then_some(pieces)
 }

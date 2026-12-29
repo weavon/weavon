@@ -63,7 +63,9 @@ pub(crate) fn parse_box_declarations(decls: &[(String, String)], out: &mut BoxRu
             | "border-top-width" | "border-right-width" | "border-bottom-width"
             | "border-left-width" | "border-top-style" | "border-right-style"
             | "border-bottom-style" | "border-left-style" => {
-                apply_border_property(name, value, &lower, out);
+                if let Some(radius) = apply_border_property(name, value, &lower, &mut out.borders) {
+                    out.border_radius = Some(radius);
+                }
             },
             "padding" => {
                 if let Some([top, right, bottom, left]) = parse_padding_value(value) {
@@ -122,7 +124,7 @@ pub(crate) fn parse_box_declarations(decls: &[(String, String)], out: &mut BoxRu
             },
             "float" => out.float = parse_page_float(&lower).or(out.float),
             "string-set" => {
-                out.string_set = parse_string_set(value).or_else(|| out.string_set.clone());
+                out.string_set = parse_string_sets(value).or_else(|| out.string_set.clone());
             },
             _ => {}
         }
@@ -205,21 +207,35 @@ pub(super) fn border_edge(value: &str) -> Option<BorderEdge> {
     })
 }
 
-fn apply_border_property(name: &str, value: &str, lower: &str, out: &mut BoxRule) {
+/// Applies one `border*` declaration to the four edges in top, right, bottom,
+/// left order. Returns the radius clamped for `border-radius`, which is not an
+/// edge, and `None` for the edge declarations.
+pub(super) fn apply_border_property(
+    name: &str,
+    value: &str,
+    lower: &str,
+    borders: &mut [BorderEdge; 4],
+) -> Option<f64> {
     let name = name.strip_prefix("border").unwrap_or_default();
+    if name == "-radius" {
+        return value
+            .split_whitespace()
+            .next()
+            .and_then(parse_non_neg_pts)
+            .map(|pts| pts.clamp(0.0, 36.0));
+    }
     let of_side = ["-top", "-right", "-bottom", "-left"]
         .iter()
-        .zip(&mut out.borders)
+        .zip(borders.iter_mut())
         .find_map(|(side, edge)| Some((name.strip_prefix(side)?, edge)));
     let (part, edges) = match of_side {
         Some((part, edge)) => (part, std::slice::from_mut(edge)),
-        None => (name, &mut out.borders[..]),
+        None => (name, &mut borders[..]),
     };
     let mut change = BorderEdge::default();
     weavon_ast::match_name! { part,
         "" => {
-            let Some(border) = border_edge(value) else { return };
-            change = border;
+            change = border_edge(value)?;
         },
         "-color" => change.color = parse_color(value).map(Some),
         "-width" => {
@@ -248,20 +264,18 @@ fn apply_border_property(name: &str, value: &str, lower: &str, out: &mut BoxRule
                 .then_some(true)
             };
         },
-        "-radius" => {
-            if let Some(pts) = value.split_whitespace().next().and_then(parse_non_neg_pts) {
-                out.border_radius = Some(pts.clamp(0.0, 36.0));
-            }
-            return;
-        },
         _ => {}
     }
     for edge in edges {
         edge.merge(&change);
     }
+    None
 }
 
-fn parse_four_values(value: &str, parse: impl Fn(&str) -> Option<f64>) -> Option<[f64; 4]> {
+pub(super) fn parse_four_values(
+    value: &str,
+    parse: impl Fn(&str) -> Option<f64>,
+) -> Option<[f64; 4]> {
     let mut tokens = value.split_whitespace();
     let first = parse(tokens.next()?)?;
     let second = match tokens.next() {

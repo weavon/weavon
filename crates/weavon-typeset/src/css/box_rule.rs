@@ -32,19 +32,34 @@ pub struct Rule {
     pub(crate) break_before: Option<BreakBefore>,
     pub(crate) break_inside: Option<BreakInside>,
     pub(crate) break_after: Option<BreakAfter>,
-    pub(crate) string_set: Option<StringSet>,
+    pub(crate) string_set: Option<Vec<StringSet>>,
     pub(crate) display: Option<Display>,
     /// The CSS `page` property, as in [`BoxRule::page`].
     pub(crate) page: Option<Option<String>>,
 }
 
-/// One CSS `string-set` declaration: the string name and either the element's
-/// text (`content(...)`) or a literal string.
+/// One piece of the value of a CSS `string-set` assignment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum StringPiece {
+    /// A quoted literal string.
+    Text(String),
+    /// `attr(name)`: the attribute value of the element.
+    Attr(String),
+    /// `content(text)`: the text of the element.
+    ContentText,
+    /// `content(before)`: the text of the element's `::before` content.
+    Before,
+    /// `content(after)`: the text of the element's `::after` content.
+    After,
+    /// `content(first-letter)`: the first letter of the element's text.
+    FirstLetter,
+}
+
+/// One CSS `string-set` assignment: the string name and its content list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StringSet {
     pub(crate) name: String,
-    /// `None` for `content(...)`; `Some(text)` for a quoted literal.
-    pub(crate) literal: Option<String>,
+    pub(crate) pieces: Vec<StringPiece>,
 }
 
 pub(super) const MAX_VERTICAL_SHIFT: f64 = 720.0;
@@ -187,7 +202,7 @@ pub(crate) struct BoxRule {
     pub(crate) break_inside: Option<BreakInside>,
     pub(crate) break_after: Option<BreakAfter>,
     pub(crate) float: Option<PageFloat>,
-    pub(crate) string_set: Option<StringSet>,
+    pub(crate) string_set: Option<Vec<StringSet>>,
     pub(crate) direction: Option<Direction>,
     /// The CSS `page` property: the page name that starts inside this box.
     /// `None` inherits; `Some(None)` is `page: auto`.

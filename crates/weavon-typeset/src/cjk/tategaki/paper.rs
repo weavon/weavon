@@ -19,6 +19,10 @@ impl PageGeom {
             right: self.bottom,
             top: self.right,
             bottom: self.left,
+            margin_left: self.margin_top,
+            margin_right: self.margin_bottom,
+            margin_top: self.margin_right,
+            margin_bottom: self.margin_left,
         }
     }
 
@@ -30,6 +34,10 @@ impl PageGeom {
             bottom: self.right,
             right: self.top,
             left: self.bottom,
+            margin_top: self.margin_left,
+            margin_bottom: self.margin_right,
+            margin_right: self.margin_top,
+            margin_left: self.margin_bottom,
         }
     }
 }

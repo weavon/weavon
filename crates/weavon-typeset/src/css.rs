@@ -27,6 +27,7 @@ mod families;
 mod inline_style;
 mod page_at_rule;
 mod page_rules;
+mod pseudo;
 mod selectors;
 mod tokens;
 
@@ -34,13 +35,15 @@ pub(crate) use box_declarations::parse_box_declarations;
 #[cfg(test)]
 pub(crate) use box_declarations::parse_padding_value;
 use box_declarations::{
-    border_edge, parse_border_value, parse_break_after, parse_break_before, parse_break_inside,
+    border_edge, parse_break_after, parse_break_before, parse_break_inside,
     parse_hanging_punctuation,
 };
 pub use box_declarations::{parse_bool_flag, parse_direction};
+pub(crate) use box_rule::BorderEdge;
 pub use box_rule::Rule;
 pub(crate) use box_rule::{
-    BoxRule, BoxSelector, IndexedBoxRule, LinkPseudoPos, LinkPseudoRule, StringSet, VerticalAlign,
+    BoxRule, BoxSelector, IndexedBoxRule, LinkPseudoPos, LinkPseudoRule, StringPiece, StringSet,
+    VerticalAlign,
 };
 pub(crate) use color::parse_color;
 use color::{parse_background_color, parse_background_shorthand};
@@ -54,14 +57,17 @@ pub(crate) use page_at_rule::parse_content;
 pub(crate) use page_at_rule::parse_page_size;
 use page_at_rule::{
     parse_non_neg_pts, parse_page_block, parse_page_name, parse_page_prelude, parse_page_selector,
-    parse_string_set,
+    parse_string_sets,
 };
 pub use page_rules::MarginBoxRule;
 pub use page_rules::PageRule;
 pub use page_rules::PageRules;
 pub(crate) use page_rules::{
-    ContentItem, CounterStyle, LeaderKind, MarginBoxPos, NthOf, PageGroup, StringPolicy,
+    ContentItem, CounterStyle, LeaderKind, MARGIN_BOX_COUNT, MarginBoxPos, MarginVAlign, NthOf,
+    Overflow, PageGroup, StringPolicy, TextOverflow, WhiteSpace,
 };
+pub(crate) use pseudo::PseudoContentRule;
+use pseudo::{parse_pseudo_content_body, split_pseudo_element};
 use selectors::{parse_box_selector, parse_link_pseudo_body, parse_link_pseudo_selector};
 pub(crate) use tokens::split_tokens;
 use tokens::{
@@ -242,6 +248,9 @@ pub struct Sheet {
     pub(crate) tag_rules: Vec<(String, Vec<IndexedBoxRule>)>,
     pub(crate) id_rules: Vec<(String, Vec<IndexedBoxRule>)>,
     pub(crate) link_pseudo: Vec<LinkPseudoRule>,
+    /// `::before` / `::after` rules on other elements. The engine reads their
+    /// content for `string-set: ... content(before|after)` only.
+    pub(crate) pseudo_content: Vec<PseudoContentRule>,
 }
 
 impl Sheet {
@@ -277,9 +286,21 @@ impl Sheet {
             }
         };
         let page = &self.page;
-        add_boxes(&[&page.default, &page.first, &page.left, &page.right]);
+        add_boxes(&[
+            &page.default,
+            &page.first,
+            &page.left,
+            &page.right,
+            &page.blank,
+        ]);
         for (_, named) in &page.named {
-            add_boxes(&[&named.base, &named.first, &named.left, &named.right]);
+            add_boxes(&[
+                &named.base,
+                &named.first,
+                &named.left,
+                &named.right,
+                &named.blank,
+            ]);
         }
         for (_, _, rule) in &page.nth {
             add_boxes(&[rule]);
@@ -423,8 +444,9 @@ enum PagePseudo {
     First,
     Left,
     Right,
-    /// `:nth(An+B of <name>)`. The page groups syntax requires the name.
-    Nth(NthOf, String),
+    Blank,
+    /// `:nth(An+B)` or `:nth(An+B of <name>)`.
+    Nth(NthOf, Option<String>),
 }
 
 /// Parsed target for a link pseudo-element selector.
@@ -446,6 +468,7 @@ struct Targets {
     headings: [bool; 6],
     box_selectors: Vec<BoxSelector>,
     link_pseudos: Vec<LinkPseudoTarget>,
+    pseudo_content: Vec<(BoxSelector, LinkPseudoPos)>,
 }
 
 impl Targets {
@@ -456,6 +479,7 @@ impl Targets {
             || self.headings.contains(&true)
             || !self.box_selectors.is_empty()
             || !self.link_pseudos.is_empty()
+            || !self.pseudo_content.is_empty()
     }
 
     fn add(&mut self, selector: &str) {
@@ -471,6 +495,14 @@ impl Targets {
         }
         if let Some(lp) = parse_link_pseudo_selector(selector) {
             self.link_pseudos.push(lp);
+            return;
+        }
+        if let Some((head, pos)) = split_pseudo_element(selector)
+            && let Some(bs) = parse_box_selector(head)
+        {
+            if !self.pseudo_content.contains(&(bs.clone(), pos)) {
+                self.pseudo_content.push((bs, pos));
+            }
             return;
         }
         if ["body", "html", ":root"]
@@ -551,8 +583,9 @@ pub fn parse_sheet(css: &str) -> Sheet {
                     PageTarget::Pseudo(None, PagePseudo::First) => &mut page.first,
                     PageTarget::Pseudo(None, PagePseudo::Left) => &mut page.left,
                     PageTarget::Pseudo(None, PagePseudo::Right) => &mut page.right,
+                    PageTarget::Pseudo(None, PagePseudo::Blank) => &mut page.blank,
                     PageTarget::Pseudo(None, PagePseudo::Nth(nth, of_name)) => {
-                        page.nth.push((*nth, Some(of_name.clone()), parsed.clone()));
+                        page.nth.push((*nth, of_name.clone(), parsed.clone()));
                         continue;
                     }
                     PageTarget::Pseudo(Some(name), pseudo) => {
@@ -561,6 +594,7 @@ pub fn parse_sheet(css: &str) -> Sheet {
                             PagePseudo::First => &mut named.first,
                             PagePseudo::Left => &mut named.left,
                             PagePseudo::Right => &mut named.right,
+                            PagePseudo::Blank => &mut named.blank,
                             PagePseudo::Nth(nth, _) => {
                                 named.nth.push((*nth, parsed.clone()));
                                 continue;
@@ -576,7 +610,8 @@ pub fn parse_sheet(css: &str) -> Sheet {
             || targets.para
             || targets.headings.contains(&true)
             || !targets.box_selectors.is_empty()
-            || !targets.link_pseudos.is_empty();
+            || !targets.link_pseudos.is_empty()
+            || !targets.pseudo_content.is_empty();
         if need_decls {
             let decls = declarations(body);
             if targets.body {
@@ -623,6 +658,23 @@ pub fn parse_sheet(css: &str) -> Sheet {
                         bold: lp_style.bold,
                         italic: lp_style.italic,
                         font_size: lp_style.font_size,
+                    });
+                }
+            }
+            if !targets.pseudo_content.is_empty()
+                && sheet.pseudo_content.len() < MAX_LINK_PSEUDO_RULES
+                && let Some(content) = parse_pseudo_content_body(&decls)
+            {
+                order += 1;
+                for (selector, pos) in targets.pseudo_content {
+                    if sheet.pseudo_content.len() >= MAX_LINK_PSEUDO_RULES {
+                        break;
+                    }
+                    sheet.pseudo_content.push(PseudoContentRule {
+                        selector,
+                        pos,
+                        order,
+                        content: content.clone(),
                     });
                 }
             }
@@ -848,7 +900,7 @@ fn apply(rule: &mut Rule, decls: &[(String, String)]) {
                 rule.break_after = parse_break_after(value).or(rule.break_after);
             },
             "string-set" => {
-                rule.string_set = parse_string_set(value).or_else(|| rule.string_set.clone());
+                rule.string_set = parse_string_sets(value).or_else(|| rule.string_set.clone());
             },
             "page" => rule.page = parse_page_name(value).or_else(|| rule.page.clone()),
             "display" => weavon_ast::match_name! { value.to_ascii_lowercase().as_str(),
