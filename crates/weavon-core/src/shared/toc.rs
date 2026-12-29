@@ -73,10 +73,7 @@ fn collect_entries(
                 .iter()
                 .find(|(name, _)| name == "number")
                 .map(|(_, number)| number.clone());
-            let mut clean_title = Vec::with_capacity(title.len());
-            for inline in title {
-                strip(inline, &mut clean_title, max_depth)?;
-            }
+            let clean_title = without_links_and_notes(title, max_depth).ok_or_else(depth_error)?;
             let mut children = Vec::new();
             collect_entries(body, target, remaining, max_depth, &mut children)?;
             entries.push(TocEntry {
@@ -144,21 +141,28 @@ fn depth_error() -> Error {
     Error::App("The table of contents is nested too deeply.".into_text())
 }
 
-fn strip(inline: &Inline, out: &mut Vec<Inline>, depth: usize) -> Result<()> {
-    let depth = depth.checked_sub(1).ok_or_else(depth_error)?;
-    let inner = |content: &[Inline]| -> Result<Vec<Inline>> {
-        let mut inner = Vec::with_capacity(content.len());
-        for inline in content {
-            strip(inline, &mut inner, depth)?;
-        }
-        Ok(inner)
-    };
+/// Keeps link labels and citation identifiers, dropping notes and citation affixes.
+/// Returns `None` when a heading exceeds the depth limit.
+#[doc(hidden)]
+pub fn without_links_and_notes(inlines: &[Inline], max_depth: usize) -> Option<Vec<Inline>> {
+    let mut out = Vec::with_capacity(inlines.len());
+    for inline in inlines {
+        strip(inline, &mut out, max_depth)?;
+    }
+    Some(out)
+}
+
+fn strip(inline: &Inline, out: &mut Vec<Inline>, depth: usize) -> Option<()> {
+    let depth = depth.checked_sub(1)?;
+    let inner = |content: &[Inline]| without_links_and_notes(content, depth);
     let stripped = match inline {
-        Inline::Note(_) => return Ok(()),
+        Inline::Note(_) => return Some(()),
         Inline::Link(b) => {
             let (_, content, _) = &**b;
-            out.extend(inner(content)?);
-            return Ok(());
+            for child in content {
+                strip(child, out, depth)?;
+            }
+            return Some(());
         }
         Inline::Emph(c) => Inline::Emph(inner(c)?),
         Inline::Underline(c) => Inline::Underline(inner(c)?),
@@ -194,7 +198,7 @@ fn strip(inline: &Inline, out: &mut Vec<Inline>, depth: usize) -> Result<()> {
         other => other.clone(),
     };
     out.push(stripped);
-    Ok(())
+    Some(())
 }
 
 #[cfg(test)]

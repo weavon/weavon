@@ -36,7 +36,7 @@ fn read_sheets(bytes: &[u8], context: &Context) -> Result<Vec<(String, Cells)>> 
         .read("content.xml")
         .map_err(|error| ods_error(&error))?
         .ok_or_else(|| ods_error(&"The file has no content.xml"))?;
-    let text = crate::xml_encoding::decode_xml_bytes(&content)
+    let text = weavon_archive::xml::encoding::decode(&content)
         .map_err(|error| ods_error(&error.format_pandoc()))?;
     let budget = XmlBudget::for_document(context);
     let document = budget

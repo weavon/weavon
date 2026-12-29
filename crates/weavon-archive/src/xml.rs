@@ -14,6 +14,8 @@ use weavon_core::{Context, ConversionLimits, Error, Limits, XmlMemory};
 
 mod chars;
 mod element;
+#[doc(hidden)]
+pub mod encoding;
 mod parser;
 mod splice;
 

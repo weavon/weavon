@@ -45,43 +45,29 @@ impl SpanRef {
 }
 
 #[derive(Clone, Copy)]
-struct RelSpan {
-    target_start: u32,
-    target_meta: u32,
-}
+struct RelSpan(SpanRef);
 
 impl RelSpan {
-    const EMPTY: Self = Self {
-        target_start: REL_EMPTY,
-        target_meta: 0,
-    };
+    const EMPTY: Self = Self(SpanRef {
+        start: REL_EMPTY,
+        len_and_src: 0,
+    });
 
-    #[inline(always)]
-    fn new(target: SpanRef, external: bool) -> Self {
-        Self {
-            target_start: target.start,
-            target_meta: target.len_and_src | if external { REL_EXTERNAL_BIT } else { 0 },
+    fn new(mut target: SpanRef, external: bool) -> Self {
+        if external {
+            target.len_and_src |= REL_EXTERNAL_BIT;
         }
+        Self(target)
     }
 
-    #[inline(always)]
     fn is_present(self) -> bool {
-        self.target_start != REL_EMPTY
+        self.0.start != REL_EMPTY
     }
 
-    #[inline]
     fn resolve<'a>(self, source: &'a str, decoded: &'a str) -> RelRef<'a> {
-        let external = (self.target_meta & REL_EXTERNAL_BIT) != 0;
-        let start = self.target_start as usize;
-        let len = (self.target_meta & REL_LEN_MASK) as usize;
-        let buf = if (self.target_meta & REL_DECODED_BIT) == 0 {
-            source
-        } else {
-            decoded
-        };
         RelRef {
-            target: buf.get(start..start + len).unwrap_or_default(),
-            external,
+            target: self.0.resolve(source, decoded),
+            external: self.0.len_and_src & REL_EXTERNAL_BIT != 0,
         }
     }
 }
@@ -99,8 +85,7 @@ pub(in crate::convert) struct RelsIndex {
     source: String,
     decoded: String,
     dense_rids: Vec<RelSpan>,
-    sparse_index: HashMap<Text, usize>,
-    sparse_spans: Vec<RelSpan>,
+    sparse: HashMap<Text, RelSpan>,
     internal: Vec<(SpanRef, SpanRef, SpanRef)>,
 }
 
@@ -114,9 +99,9 @@ impl RelsIndex {
         {
             return Some(span.resolve(&self.source, &self.decoded));
         }
-        self.sparse_index
+        self.sparse
             .get(rid)
-            .map(|&idx| self.sparse_spans[idx].resolve(&self.source, &self.decoded))
+            .map(|span| span.resolve(&self.source, &self.decoded))
     }
 
     pub(super) fn find_internal_target(&self, part: &str, suffix: &str) -> Option<String> {
@@ -163,16 +148,7 @@ impl RelsIndex {
             if let Some(rel) = parse_relationship_el(el) {
                 let target_span = push_decoded_span(&mut out.decoded, &rel.target);
                 let entry = RelSpan::new(target_span, rel.external);
-                let replaced = if let Some(&idx) = out.sparse_index.get(rel.id.as_str()) {
-                    out.sparse_spans[idx] = entry;
-                    true
-                } else {
-                    let idx = out.sparse_spans.len();
-                    out.sparse_spans.push(entry);
-                    out.sparse_index.insert(rel.id.clone(), idx);
-                    false
-                };
-                if replaced {
+                if out.sparse.insert(rel.id.clone(), entry).is_some() {
                     let id_str = rel.id.as_str();
                     out.internal.retain(|&(prev_id, _, _)| {
                         prev_id.resolve(&out.source, &out.decoded) != id_str
@@ -259,37 +235,15 @@ fn try_parse_rels_fast(
     start_offset: usize,
     max_attr_bytes: usize,
 ) -> std::result::Result<RelsIndex, String> {
-    let mut tables = RelsTables::default();
+    let mut tables = RelsIndex::default();
     if parse_rels_body(&source, start_offset, max_attr_bytes, &mut tables).is_none() {
         return Err(source);
     }
-    let RelsTables {
-        decoded,
-        dense_rids,
-        sparse_index,
-        sparse_spans,
-        internal,
-    } = tables;
-    Ok(RelsIndex {
-        source,
-        decoded,
-        dense_rids,
-        sparse_index,
-        sparse_spans,
-        internal,
-    })
+    tables.source = source;
+    Ok(tables)
 }
 
-#[derive(Default)]
-struct RelsTables {
-    decoded: String,
-    dense_rids: Vec<RelSpan>,
-    sparse_index: HashMap<Text, usize>,
-    sparse_spans: Vec<RelSpan>,
-    internal: Vec<(SpanRef, SpanRef, SpanRef)>,
-}
-
-impl RelsTables {
+impl RelsIndex {
     fn insert(&mut self, source: &str, rel: RelFields, max_dense_idx: usize) {
         let entry = RelSpan::new(rel.target, rel.external);
         let id_str = rel.id.resolve(source, &self.decoded);
@@ -299,17 +253,9 @@ impl RelsTables {
             if idx >= self.dense_rids.len() {
                 self.dense_rids.resize(idx + 1, RelSpan::EMPTY);
             }
-            let prev = self.dense_rids.copy_at(idx);
-            self.dense_rids[idx] = entry;
-            prev.is_present()
-        } else if let Some(&idx) = self.sparse_index.get(id_str) {
-            self.sparse_spans[idx] = entry;
-            true
+            std::mem::replace(self.dense_rids.at_mut(idx), entry).is_present()
         } else {
-            let idx = self.sparse_spans.len();
-            self.sparse_spans.push(entry);
-            self.sparse_index.insert(text_from(id_str), idx);
-            false
+            self.sparse.insert(text_from(id_str), entry).is_some()
         };
         if replaced {
             let decoded = &self.decoded;
@@ -333,7 +279,7 @@ fn parse_rels_body(
     source: &str,
     start_offset: usize,
     max_attr_bytes: usize,
-    tables: &mut RelsTables,
+    tables: &mut RelsIndex,
 ) -> Option<()> {
     let bytes = source.as_bytes();
     let len = bytes.len();

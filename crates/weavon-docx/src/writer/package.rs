@@ -242,9 +242,9 @@ impl Reference {
                         .attr_unqualified("PartName")
                         .and_then(|name| name.strip_prefix('/'))
                     {
-                        self.types.set(name.to_owned(), mime.to_owned());
+                        self.types.insert(name.to_owned(), mime.to_owned());
                     } else if let Some(extension) = element.attr_unqualified("Extension") {
-                        defaults.set(extension.to_ascii_lowercase(), mime.to_owned());
+                        defaults.insert(extension.to_ascii_lowercase(), mime.to_owned());
                     }
                 }
             }
@@ -315,9 +315,9 @@ impl Reference {
             }
             if let Some(extension) = path.rsplit('.').next()
                 && let Some(mime) = defaults.get(&extension.to_ascii_lowercase())
-                && self.types.get(&path).is_none()
+                && !self.types.contains_key(&path)
             {
-                self.types.set(path.clone(), mime.to_owned());
+                self.types.insert(path.clone(), mime.to_owned());
             }
             self.copy(path, bytes, context)?;
         }
@@ -699,7 +699,7 @@ impl Renderer<'_> {
         let mut media: Vec<(String, Vec<u8>)> = Vec::with_capacity(images.len());
         for (_, image) in images {
             let path = weavon_data::concat2("word/", &(image.target));
-            reference.types.set(path.clone(), image.mime);
+            reference.types.insert(path.clone(), image.mime);
             media.push((path, image.bytes));
         }
         let root_rels = [
@@ -890,6 +890,7 @@ fn content_types(
         let mime = reference
             .types
             .get(name)
+            .map(String::as_str)
             .or_else(|| mime_from_extension(name))
             .unwrap_or_else(|| {
                 if name.starts_with("word/header") {
@@ -916,29 +917,7 @@ fn content_types(
     out.into_string()
 }
 
-#[derive(Default)]
-struct StringMap {
-    index: HashMap<String, usize>,
-    values: Vec<String>,
-}
-
-impl StringMap {
-    fn set(&mut self, key: String, value: String) {
-        if let Some(&slot) = self.index.get(&key) {
-            if let Some(existing) = self.values.get_mut(slot) {
-                *existing = value;
-            }
-        } else {
-            let slot = self.values.len();
-            self.values.push(value);
-            self.index.insert(key, slot);
-        }
-    }
-
-    fn get(&self, key: &str) -> Option<&str> {
-        self.values.get(*self.index.get(key)?).map(String::as_str)
-    }
-}
+type StringMap = HashMap<String, String>;
 
 fn content_type(out: &mut Xml, name: &str, mime: &str) {
     out.raw("<Override PartName=\"/");
@@ -973,12 +952,21 @@ mod tests {
     fn string_map_inserts_overwrites_and_reads_entries() {
         let mut map = StringMap::default();
         for i in 0..128 {
-            map.set(format!("word/media/img{i}.png"), format!("image/png;{i}"));
+            map.insert(format!("word/media/img{i}.png"), format!("image/png;{i}"));
         }
-        map.set("word/media/img42.png".to_owned(), "image/gif".to_owned());
-        assert_eq!(map.get("word/media/img0.png"), Some("image/png;0"));
-        assert_eq!(map.get("word/media/img42.png"), Some("image/gif"));
-        assert_eq!(map.get("word/media/img127.png"), Some("image/png;127"));
+        map.insert("word/media/img42.png".to_owned(), "image/gif".to_owned());
+        assert_eq!(
+            map.get("word/media/img0.png").map(String::as_str),
+            Some("image/png;0")
+        );
+        assert_eq!(
+            map.get("word/media/img42.png").map(String::as_str),
+            Some("image/gif")
+        );
+        assert_eq!(
+            map.get("word/media/img127.png").map(String::as_str),
+            Some("image/png;127")
+        );
         assert_eq!(map.get("word/media/missing.png"), None);
     }
 }
