@@ -67,7 +67,17 @@ Record each approved change in `spec/api-approvals.toml` with its exact diagnost
 
 A test does not assert on a wall-clock time, because a loaded machine makes it fail on correct code. Assert on a deterministic measure, for example a step count, and put a real time limit inside `if std::env::var_os("WEAVON_TIMING").is_some() { ... }`. The `wallclock-tests` check finds a time limit outside that block. `scripts/gate.sh --profile timing` runs `tools/timing_tests.py`. It sets `WEAVON_TIMING`, runs each guarded test one at a time, and runs a failed test 2 more times. A guarded test that does not run is a failure. The workflow `timing.yml` runs this profile on each push to `main` and once each day. It is not a required check.
 
-`scripts/gate.sh --profile dashboard` checks `site/data/latest.json` with `tools/site/check_dashboard.py`. It also runs `tools/roundtrip/run.py` with `target/release/weavon`, or with `$WEAVON_BIN` when it is set. The check fails when a round-trip score is lower, or more conversions fail, than in `benchmarks/roundtrip/baseline.json`. The workflow `dashboard.yml` runs this profile each night. It is not a required check. The repository has fewer than 100 DOCX, ODT, and EPUB files, so `tools/roundtrip/corpus.py` adds synthetic documents to get 100 inputs for each format. The baseline and the output of `run.py` give the scores of the repository inputs and of the synthetic inputs apart. After a change that raises a score, write the new baseline with `python3 tools/roundtrip/run.py --weavon target/release/weavon --out benchmarks/roundtrip/baseline.json`.
+`scripts/gate.sh --profile dashboard` checks `site/data/latest.json` and runs the round trips through Markdown. It uses `$WEAVON_BIN` or `target/release/weavon`. The nightly workflow `dashboard.yml` runs this profile.
+
+The runner checks two sets of inputs. It reads the original list and scores from `benchmarks/roundtrip/baseline.json`. It checks `tools/roundtrip/files.txt` against the input digest and scores in `benchmarks/roundtrip/sample.json`. A lower score or more errors in either set fails the check. Each shared file runs once.
+
+`tools/roundtrip/corpus.py` selects 100 inputs per format. It fills gaps in DOCX, ODT and EPUB with synthetic documents. The report gives separate scores for repository and synthetic documents. When the sample changes, review the changed files and compare their round trips with Pandoc before recording the new sample. Keep the original baseline intact.
+
+```sh
+python3 -B tools/roundtrip/run.py --weavon target/release/weavon \
+  --replay benchmarks/roundtrip/baseline.json --out target/roundtrip/result.json \
+  --summary-out benchmarks/roundtrip/sample.json
+```
 
 On Linux with Nix, `scripts/gate.sh --check nix-sandbox-tests` runs `nix-build tools/nix`. That build takes Rust and the test tools from a pinned Nixpkgs, takes the crates from `Cargo.lock`, and runs `cargo test --workspace` in the Nix build sandbox, which has no `/usr/bin`. The workflow `nix.yml` runs this check only when a maintainer starts it. It is not a required check.
 

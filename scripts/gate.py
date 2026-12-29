@@ -388,7 +388,10 @@ def check_rust_fmt(ctx: GateContext) -> Result:
 
 def check_roundtrip(ctx: GateContext) -> Result:
     weavon = os.environ.get("WEAVON_BIN") or str(repo_paths.cargo_binary("weavon", "release", root=ctx.root))
-    argv = [PYTHON, "-B", "tools/roundtrip/run.py", "--weavon", weavon, "--out", "target/roundtrip/result.json", "--baseline", "benchmarks/roundtrip/baseline.json"]
+    argv = [
+        PYTHON, "-B", "tools/roundtrip/run.py", "--weavon", weavon, "--out", "target/roundtrip/result.json",
+        "--baseline", "benchmarks/roundtrip/sample.json", "--replay", "benchmarks/roundtrip/baseline.json",
+    ]
     return cmd_check(argv)(ctx)
 
 
@@ -2626,7 +2629,7 @@ CHECKS: list[Check] = [
         "roundtrip",
         check_roundtrip,
         ("dashboard",),
-        "Round-trip scores through Markdown are not lower, and no more conversions fail, than in benchmarks/roundtrip/baseline.json",
+        "Round-trip scores and errors meet the baselines for both the current sample and the original inputs",
     ),
     Check("timing-tests", cmd_check([PYTHON, "-B", "tools/timing_tests.py"], tool_from_checkout=True), ("timing",), "Real time limits of the guarded tests, one test at a time, a failed test run 3 times"),
     Check("ignored-tests-list", cmd_check(["cargo", "test", "--workspace", "--release", "--", "--ignored", "--list", "--format", "terse"]), ("ignored",), "List the ignored tests that the weekly job runs"),

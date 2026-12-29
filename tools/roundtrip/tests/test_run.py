@@ -121,6 +121,30 @@ class RoundTripRunTest(unittest.TestCase):
         self.assertEqual(result["summary"]["docx"]["repository"], {"files": 1, "errors": 1, "text": 0.0, "structure": 0.0})
         self.assertIn("exit code 3", result["files"][0]["error"])
 
+    def test_a_different_sample_of_the_same_size_needs_its_own_scores(self) -> None:
+        sample = str(self.tmp / "sample.json")
+        self.run_suite("original.json", "--summary-out", sample)
+        (self.tmp / "other.docx").write_text(json.dumps(DOCUMENT), encoding="utf-8")
+        self.files.write_text("docx other.docx\nmarkdown doc.md\n", encoding="utf-8")
+        for name in ("original.json", "sample.json"):
+            proc, _ = self.run_suite("new.json", "--baseline", str(self.tmp / name))
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("different inputs", proc.stderr)
+
+    def test_replay_catches_a_loss_on_a_document_no_longer_sampled(self) -> None:
+        self.run_suite("original.json")
+        (self.tmp / "other.docx").write_text(json.dumps(doc(para("new"))), encoding="utf-8")
+        self.files.write_text("docx other.docx\nmarkdown doc.md\n", encoding="utf-8")
+        sample = str(self.tmp / "sample.json")
+        self.run_suite("current.json", "--summary-out", sample)
+        args = ("--baseline", sample, "--replay", str(self.tmp / "original.json"))
+        proc, result = self.run_suite("same.json", *args)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(result["files"]), 2)
+        proc, _ = self.run_suite("lossy.json", *args, PLANT_DROP_TABLES="1")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("docx: the structure score", proc.stderr)
+
     def test_more_errors_than_the_baseline_exits_1(self) -> None:
         self.run_suite("baseline.json")
         proc, _ = self.run_suite("failed.json", "--baseline", str(self.tmp / "baseline.json"), PLANT_FAIL="1")

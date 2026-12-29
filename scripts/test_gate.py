@@ -1884,7 +1884,9 @@ class SiteAssetsAndSizeLedgerTests(GateTestCase):
             (root / "doc.md").write_text("# Title\n", encoding="utf-8")
             baseline = {"summary": {"markdown": {"files": 1, "errors": 0, "text": 100.0, "structure": 100.0}}}
             (root / "benchmarks/roundtrip").mkdir(parents=True)
-            (root / "benchmarks/roundtrip/baseline.json").write_text(json.dumps(baseline), encoding="utf-8")
+            baseline["files"] = [{"format": "markdown", "source": "doc.md"}]
+            for name in ("baseline.json", "sample.json"):
+                (root / "benchmarks/roundtrip" / name).write_text(json.dumps(baseline), encoding="utf-8")
             check = gate.CHECKS_BY_NAME["roundtrip"]
             ctx = gate.GateContext(root=root, profile="dashboard", log_path=root / "log")
             env = {key: value for key, value in os.environ.items() if key not in {"WEAVON_BIN", "CARGO_TARGET_DIR"}}

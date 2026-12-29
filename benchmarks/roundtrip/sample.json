@@ -1,0 +1,114 @@
+{
+ "weavon": "weavon 0.3.3 (compatible with Pandoc 3.15)",
+ "inputs_sha256": "affb3426d41239dfef8f863eb713035224a791d571c6eb575737373a3a009dcc",
+ "summary": {
+  "docx": {
+   "files": 100,
+   "errors": 0,
+   "text": 100.0,
+   "structure": 99.6,
+   "repository": {
+    "files": 37,
+    "errors": 0,
+    "text": 99.9,
+    "structure": 99.0
+   },
+   "synthetic": {
+    "files": 63,
+    "errors": 0,
+    "text": 100.0,
+    "structure": 100.0
+   }
+  },
+  "odt": {
+   "files": 100,
+   "errors": 0,
+   "text": 99.8,
+   "structure": 85.1,
+   "repository": {
+    "files": 11,
+    "errors": 0,
+    "text": 98.3,
+    "structure": 90.3
+   },
+   "synthetic": {
+    "files": 89,
+    "errors": 0,
+    "text": 100.0,
+    "structure": 84.4
+   }
+  },
+  "epub": {
+   "files": 100,
+   "errors": 0,
+   "text": 99.2,
+   "structure": 98.8,
+   "repository": {
+    "files": 9,
+    "errors": 0,
+    "text": 92.6,
+    "structure": 86.7
+   },
+   "synthetic": {
+    "files": 91,
+    "errors": 0,
+    "text": 99.8,
+    "structure": 100.0
+   }
+  },
+  "html": {
+   "files": 100,
+   "errors": 0,
+   "text": 98.6,
+   "structure": 94.7,
+   "repository": {
+    "files": 100,
+    "errors": 0,
+    "text": 98.6,
+    "structure": 94.7
+   },
+   "synthetic": {
+    "files": 0,
+    "errors": 0,
+    "text": null,
+    "structure": null
+   }
+  },
+  "latex": {
+   "files": 100,
+   "errors": 0,
+   "text": 92.0,
+   "structure": 95.0,
+   "repository": {
+    "files": 100,
+    "errors": 0,
+    "text": 92.0,
+    "structure": 95.0
+   },
+   "synthetic": {
+    "files": 0,
+    "errors": 0,
+    "text": null,
+    "structure": null
+   }
+  },
+  "markdown": {
+   "files": 100,
+   "errors": 0,
+   "text": 99.1,
+   "structure": 100.0,
+   "repository": {
+    "files": 100,
+    "errors": 0,
+    "text": 99.1,
+    "structure": 100.0
+   },
+   "synthetic": {
+    "files": 0,
+    "errors": 0,
+    "text": null,
+    "structure": null
+   }
+  }
+ }
+}

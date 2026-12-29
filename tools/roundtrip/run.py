@@ -17,16 +17,19 @@ scores of all inputs of a format, and apart the scores of the repository inputs
 and of the synthetic inputs (`generated:N` in `files.txt`).
 
     python3 tools/roundtrip/run.py --weavon target/release/weavon --out result.json \\
-        [--baseline benchmarks/roundtrip/baseline.json]
+        [--baseline benchmarks/roundtrip/sample.json --replay benchmarks/roundtrip/baseline.json]
 
 With `--baseline`, the run fails when a format has a lower score, more errors, or
-a different file count than the baseline. To write a new baseline, give its path to `--out`.
+different inputs. Use --summary-out to save the scores and input digest. With
+--replay, also score the exact files of a previous full result against its own
+baseline. Files common to both lists go through conversion only once.
 """
 
 from __future__ import annotations
 
 import argparse
 import difflib
+import hashlib
 import json
 import os
 import statistics
@@ -187,11 +190,21 @@ def regressions(summary: dict, baseline: dict) -> list[str]:
     return problems
 
 
+def inputs_of(result: dict) -> list[tuple[str, str]]:
+    return [(row["format"], row["source"]) for row in result["files"]]
+
+
+def input_digest(inputs: list[tuple[str, str]]) -> str:
+    return hashlib.sha256(json.dumps(sorted(inputs)).encode()).hexdigest()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--weavon", required=True, help="the weavon program to test")
     parser.add_argument("--out", required=True, type=Path, help="the JSON result file to write")
     parser.add_argument("--baseline", type=Path, help="a result file; the run fails when a format scores lower")
+    parser.add_argument("--summary-out", type=Path, help="write a compact baseline for this input list")
+    parser.add_argument("--replay", type=Path, help="also check the original inputs of this full result file")
     parser.add_argument("--files", type=Path, default=corpus.FILES, help="the input list (default: tools/roundtrip/files.txt)")
     parser.add_argument("--root", type=Path, default=corpus.ROOT, help="the folder of the paths in the input list")
     parser.add_argument("--jobs", type=int, default=4, help="the number of files to convert at the same time")
@@ -202,11 +215,37 @@ def main(argv: list[str] | None = None) -> int:
         print(f"roundtrip: {args.weavon} is not an executable file; build weavon first", file=sys.stderr)
         return EXIT_TOOL_MISSING
     version = weavon_run(weavon, ["--version"], "weavon --version").splitlines()[0]
+    inputs = corpus.read_list(args.files)
+    replay = json.loads(args.replay.read_text(encoding="utf-8")) if args.replay else None
+    if replay is not None and not replay.get("files"):
+        parser.error("--replay needs a full result with the original input list")
+    original = inputs_of(replay) if replay else []
+    unique = dict.fromkeys(inputs + original)
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        records = list(pool.map(lambda item: round_trip(weavon, *item, args.root), corpus.read_list(args.files)))
+        results = dict(zip(unique, pool.map(lambda item: round_trip(weavon, *item, args.root), unique)))
+    records = [results[item] for item in inputs]
     summary = summarize(records)
+    compact = {"weavon": version, "inputs_sha256": input_digest(inputs), "summary": summary}
+    report = {**compact, "files": records}
+    problems = []
+    if replay:
+        previous = summarize([results[item] for item in original])
+        report["replay_summary"] = previous
+        print(f"roundtrip: replayed {len(original)} original inputs, {len(unique)} distinct inputs in total")
+        problems += [f"replay {problem}" for problem in regressions(previous, replay["summary"])]
+    if args.baseline:
+        baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
+        digest = baseline.get("inputs_sha256")
+        if "files" in baseline:
+            digest = input_digest(inputs_of(baseline))
+        if digest != compact["inputs_sha256"]:
+            problems.append("different inputs from the baseline; review the sample before recording new scores")
+        problems += regressions(summary, baseline["summary"])
+    if args.summary_out and not problems:
+        args.summary_out.parent.mkdir(parents=True, exist_ok=True)
+        args.summary_out.write_text(json.dumps(compact, indent=1) + "\n", encoding="utf-8")
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps({"weavon": version, "summary": summary, "files": records}, indent=1) + "\n", encoding="utf-8")
+    args.out.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
 
     print(f"roundtrip: {version}")
     print(f"{'format':10} {'inputs':10} {'files':>5} {'errors':>6} {'text':>6} {'structure':>9}")
@@ -214,9 +253,6 @@ def main(argv: list[str] | None = None) -> int:
         for kind, row in (("all", total), *((kind, total[kind]) for kind in KINDS)):
             if row["files"]:
                 print(f"{fmt:10} {kind:10} {row['files']:5} {row['errors']:6} {row['text']:6.1f} {row['structure']:9.1f}")
-    if args.baseline is None:
-        return 0
-    problems = regressions(summary, json.loads(args.baseline.read_text(encoding="utf-8"))["summary"])
     for problem in problems:
         print(f"roundtrip: {problem}", file=sys.stderr)
     return 1 if problems else 0

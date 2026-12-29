@@ -118,7 +118,7 @@ first.
 | `tools/readers/` | Reader compatibility suite across all <!-- fact:compat_inputs -->52<!-- /fact --> Pandoc input formats |
 | `tools/errors/` | Exit code and conversion log verification suite |
 | `tools/ast/` | JSON and `native` AST round-trip verification suite |
-| `tools/roundtrip/` | Round-trip scores of DOCX, ODT, EPUB, HTML, LaTeX, and Markdown through Markdown, against `benchmarks/roundtrip/baseline.json` |
+| `tools/roundtrip/` | Round-trip scores of DOCX, ODT, EPUB, HTML, LaTeX, and Markdown through Markdown for the original and current samples in `benchmarks/roundtrip/` |
 | `tools/custom-writers/` | Lua custom writer probe suite (10 probes for each of the 400 pivot trees) |
 | `tools/server/` | `pandoc-server` HTTP and CGI compatibility suite |
 | `tools/compat/` | HTTP shims that answer the APIs of Gotenberg, the Apache Tika server, docling-serve, and the Unstructured API with Weavon, and their contract suites ([`README.md`](../tools/compat/README.md)) |
