@@ -14,7 +14,7 @@ use crate::error::{CosError, Result, skip_damage};
 use crate::geometry::{Bounds, Matrix};
 use crate::limits::{CosLimits, FormWork, Limit};
 use crate::map::{CosMap, CosSet};
-use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
+use crate::object::{Dict, Indirect, Name, ObjRef, Object, StreamRef};
 use crate::objstm::ObjStm;
 use crate::overlay::{Data, Overlay, Stream, collect_refs};
 use crate::page_edit::{content_refs, join_content};
@@ -40,6 +40,10 @@ pub struct RedactionReport {
     /// object and stream that it had to read. A region checks page geometry.
     /// Only a text target triggers a search across all revisions.
     pub clean: bool,
+    /// Visible glyph occurrences whose text could not be recovered.
+    pub unmapped_glyphs: usize,
+    /// Fonts responsible for those occurrences.
+    pub unmapped_fonts: usize,
     /// Each place that holds a target of the list. For each text, the
     /// list keeps a fixed number of [`LeakPlace::Bytes`] places, the first
     /// in the file.
@@ -212,7 +216,9 @@ pub fn verify_redaction(
     let leaks: Vec<RedactionLeak> = check.leaks.into_sorted_vec();
     let unchecked: Vec<ObjRef> = check.unchecked.into_sorted_vec();
     Ok(RedactionReport {
-        clean: leaks.is_empty() && unchecked.is_empty(),
+        clean: leaks.is_empty() && unchecked.is_empty() && check.unmapped_glyphs == 0,
+        unmapped_glyphs: check.unmapped_glyphs,
+        unmapped_fonts: check.unmapped_fonts.len(),
         leaks,
         unchecked,
         shows_text: check.shows_text,
@@ -264,6 +270,8 @@ struct Check<'p> {
     areas: CosMap<usize, Vec<(usize, Bounds)>>,
     leaks: CosSet<RedactionLeak>,
     unchecked: CosSet<ObjRef>,
+    unmapped_glyphs: usize,
+    unmapped_fonts: CosSet<(Option<ObjRef>, Name)>,
     reachable: Option<CosSet<ObjRef>>,
     uses: Uses,
     fonts: Fonts,
@@ -695,6 +703,9 @@ impl Check<'_> {
         self.operands(&items, &unused, data, owners);
         self.inline_images(&items, owners, overlay.doc())?;
         let found = walk(overlay, &items, resources, ctm, &mut self.fonts)?;
+        self.unmapped_glyphs += found.unmapped;
+        self.unmapped_fonts
+            .extend(found.unmapped_fonts.iter().cloned());
         self.shows_text |= !found.glyphs.is_empty();
         self.draws_images |= found
             .marks

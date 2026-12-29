@@ -8,7 +8,7 @@ use crate::content::Item;
 use crate::error::Result;
 use crate::font::{Font, StandardFont};
 use crate::geometry::{Bounds, Matrix};
-use crate::map::CosMap;
+use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::Overlay;
 use crate::sort::sorted_by;
@@ -62,6 +62,8 @@ pub(crate) enum Mark {
 }
 
 pub(crate) struct Walk {
+    pub(crate) unmapped: usize,
+    pub(crate) unmapped_fonts: CosSet<(Option<ObjRef>, Name)>,
     pub(crate) glyphs: Vec<Glyph>,
     pub(crate) marks: Vec<(usize, Mark)>,
 }
@@ -78,6 +80,7 @@ pub(crate) struct Fonts {
 struct State {
     ctm: Matrix,
     font: Option<Rc<Font>>,
+    font_key: (Option<ObjRef>, Name),
     size: f64,
     char_spacing: f64,
     word_spacing: f64,
@@ -139,6 +142,7 @@ pub(crate) fn walk(
         state: State {
             ctm,
             font: None,
+            font_key: (None, Name::default()),
             size: 0.0,
             char_spacing: 0.0,
             word_spacing: 0.0,
@@ -164,6 +168,8 @@ pub(crate) fn walk(
         path: None,
         marked: Vec::new(),
         out: Walk {
+            unmapped: 0,
+            unmapped_fonts: CosSet::new(),
             glyphs: Vec::new(),
             marks: Vec::new(),
         },
@@ -534,6 +540,10 @@ impl Walker<'_, '_, '_, '_> {
             .dict(self.resources.get(b"Font"))?
             .unwrap_or_default();
         let value = fonts.get(name.as_bytes());
+        self.state.font_key = match value {
+            Some(Object::Ref(r)) => (Some(*r), Name::default()),
+            _ => (None, name.clone()),
+        };
         if let Some(Object::Ref(r)) = value
             && let Some(font) = self.fonts.fonts.get(r)
         {
@@ -593,7 +603,23 @@ impl Walker<'_, '_, '_, '_> {
             .clone()
             .unwrap_or_else(|| Rc::new(Font::standard(StandardFont::Helvetica)));
         let size = state.size;
-        for glyph in font.glyphs(bytes) {
+        let glyphs = font.glyphs(bytes);
+        if !matches!(state.text_render, 3 | 7) && size != 0.0 && state.scale != 0.0 {
+            let missing = glyphs
+                .iter()
+                .filter(|glyph| glyph.text.is_empty() || glyph.text == "\u{FFFD}")
+                .count();
+            let leader = missing == glyphs.len()
+                && missing >= 4
+                && glyphs
+                    .windows(3)
+                    .all(|w| bytes[w[0].bytes.clone()] == bytes[w[2].bytes.clone()]);
+            if missing != 0 && !leader {
+                self.out.unmapped += missing;
+                self.out.unmapped_fonts.insert(state.font_key.clone());
+            }
+        }
+        for glyph in glyphs {
             let state = &self.state;
             let render = Matrix([size * state.scale, 0.0, 0.0, size, 0.0, state.rise])
                 .then(self.text.matrix)

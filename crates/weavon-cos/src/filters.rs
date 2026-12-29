@@ -498,7 +498,7 @@ fn run_length(input: &mut dyn BufRead, limits: &CosLimits, out: &mut Vec<u8>) ->
     Ok(())
 }
 
-fn predict(data: Vec<u8>, parms: &FilterParms, limits: &CosLimits) -> Result<Vec<u8>> {
+pub(crate) fn predict(data: Vec<u8>, parms: &FilterParms, limits: &CosLimits) -> Result<Vec<u8>> {
     let &FilterParms {
         predictor,
         colors,

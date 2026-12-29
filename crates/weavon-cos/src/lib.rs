@@ -84,6 +84,8 @@ mod serialize;
 #[cfg(feature = "document")]
 mod sort;
 #[cfg(feature = "document")]
+mod stage;
+#[cfg(feature = "document")]
 mod stamp;
 #[cfg(feature = "document")]
 mod stamp_font;
@@ -135,6 +137,7 @@ pub use {
     repair::object_header,
     revision::{Anomaly, AnomalyKind},
     serialize::{write_object, write_raw_object},
+    stage::{StreamStageDecoder, decode_brotli, with_stream_decoder},
     stamp::{
         ImageStamp, Layer, Placement, Stamp, StampContent, StampImage, TextStamp, stamp_pages,
     },

@@ -565,3 +565,32 @@ fn a_predictor_below_one_is_malformed_without_repair() {
         assert_eq!(decode(&dict, &zlib(b"data"), repair).unwrap(), b"data");
     }
 }
+
+#[test]
+fn external_stages_receive_only_coded_bytes_and_leave_predictors_in_cos() {
+    struct Decoder;
+    impl weavon_cos::StreamStageDecoder for Decoder {
+        fn brotli(&self, coded: &[u8], cap: usize) -> Result<Vec<u8>, CosError> {
+            assert_eq!(coded, b"coded");
+            assert!(cap <= 8);
+            Ok(vec![1, 65, 1, 1, 2, 3, 4, 5])
+        }
+    }
+    let chain = "/Filter [/AHx /BrotliDecode] /DecodeParms [null <</Predictor 15 /Columns 3>>]";
+    let read = |cap| {
+        decode(
+            chain,
+            b"636f646564>",
+            CosLimits {
+                max_decoded_len: cap,
+                ..no_repair()
+            },
+        )
+    };
+    assert!(matches!(read(8), Err(CosError::UnsupportedFilter(_))));
+    weavon_cos::with_stream_decoder(std::rc::Rc::new(Decoder), || {
+        assert_eq!(read(8).unwrap(), b"ABCDFH");
+        assert!(matches!(read(7), Err(CosError::Limit(Limit::DecodedLen))));
+    });
+    assert!(matches!(read(8), Err(CosError::UnsupportedFilter(_))));
+}

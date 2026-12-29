@@ -66,24 +66,45 @@ fn followed_by(src: &dyn ByteSource, at: u64, keyword: &[u8]) -> Result<bool> {
     Ok(after[start..].starts_with(keyword))
 }
 
+enum Stage {
+    Builtin(Filter),
+    Brotli,
+}
+
 pub(crate) struct Step {
-    filter: Filter,
+    filter: Stage,
     parms: FilterParms,
 }
 
 impl Step {
+    pub(crate) fn is_brotli(&self) -> bool {
+        matches!(self.filter, Stage::Brotli)
+    }
+
     #[inline(never)]
     fn run(
         &self,
         src: &dyn ByteSource,
         offset: u64,
         len: u64,
+        original: u64,
         limits: &CosLimits,
     ) -> Result<Vec<u8>> {
+        let Stage::Builtin(filter) = self.filter else {
+            if len.max(original) > 16 << 20 {
+                return Err(CosError::Limit(crate::Limit::DecodedLen));
+            }
+            let coded = read_range(src, offset, len as usize)?;
+            if coded.len() as u64 != len {
+                return Err(CosError::malformed(0, "truncated BrotliDecode stage"));
+            }
+            let mut bound = limits.clone();
+            bound.max_decoded_len = limits.max_decoded_len.min(len.min(original) * 128 + 65536);
+            return crate::decode_brotli(&coded, &self.parms, &bound);
+        };
         let mut out = Vec::new();
-        self.filter
-            .decode_source(src, offset, len, &self.parms, limits, &mut out)?;
-        self.filter.undo_predictor(out, &self.parms, limits)
+        filter.decode_source(src, offset, len, &self.parms, limits, &mut out)?;
+        filter.undo_predictor(out, &self.parms, limits)
     }
 }
 
@@ -159,7 +180,13 @@ pub(crate) fn split_at_image_codec(
         .map_or_else(Vec::new, |at| filters.split_off(at));
     let mut steps = Vec::with_capacity(filters.len());
     for (name, parms) in filters {
-        let filter = Filter::from_name(name.as_bytes()).ok_or(CosError::UnsupportedFilter(name))?;
+        let filter = if name.as_bytes() == b"BrotliDecode" {
+            Stage::Brotli
+        } else {
+            Stage::Builtin(
+                Filter::from_name(name.as_bytes()).ok_or(CosError::UnsupportedFilter(name))?,
+            )
+        };
         steps.push(Step {
             filter,
             parms: FilterParms::of(parms.as_ref()),
@@ -175,16 +202,28 @@ pub(crate) fn decode_data(
     chain: &[Step],
     limits: &CosLimits,
 ) -> Result<Vec<u8>> {
+    decode_indexed(src, data_offset, data_len, chain, limits, &mut 0)
+}
+
+pub(crate) fn decode_indexed(
+    src: &dyn ByteSource,
+    data_offset: u64,
+    data_len: u64,
+    chain: &[Step],
+    limits: &CosLimits,
+    current: &mut usize,
+) -> Result<Vec<u8>> {
     let Some((first, rest)) = chain.split_first() else {
         let mut raw = Checked::new(RangeReader::new(src, data_offset, data_len), limits);
         return read_capped(&mut raw, limits);
     };
     let mut data = first
-        .run(src, data_offset, data_len, limits)
+        .run(src, data_offset, data_len, data_len, limits)
         .map_err(|error| error.after(data_offset))?;
     for step in rest {
+        *current += 1;
         data = step
-            .run(&SliceSource(&data), 0, data.len() as u64, limits)
+            .run(&SliceSource(&data), 0, data.len() as u64, data_len, limits)
             .map_err(|error| error.after(data_offset))?;
     }
     Ok(data)

@@ -40,6 +40,10 @@ pub struct RemainingText {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PdfAudit {
+    /// Visible glyph occurrences whose text could not be recovered.
+    pub unmapped_glyphs: usize,
+    /// Fonts responsible for those occurrences.
+    pub unmapped_fonts: usize,
     /// The texts of the file.
     pub text: RemainingText,
     /// The data of each JPEG image, with the stream that holds it.
@@ -372,6 +376,8 @@ fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> 
     }
     reader.texts.extend(shadows);
     Ok(PdfAudit {
+        unmapped_glyphs: check.unmapped_glyphs,
+        unmapped_fonts: check.unmapped_fonts.len(),
         text: RemainingText {
             texts: reader.texts,
             holds_target,
