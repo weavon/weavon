@@ -587,3 +587,28 @@ fn deeply_nested_changes_diff_in_time_linear_in_the_depth() {
 fn an_unchanged_block_beside_each_level_keeps_the_diff_linear_in_the_depth() {
     assert_linear_in_the_depth(|block| Block::BlockQuote(vec![para("same text"), block]));
 }
+
+#[test]
+fn structural_changes_without_word_edits_keep_both_versions() {
+    let title = |id: &str| Block::header(1, Attr::new(id, vec![], vec![]), words("Details"));
+    let before = table(&[["Apple", "1"]]);
+    let mut after = before.clone();
+    if let Block::Table(t) = &mut after {
+        t.col_specs[0].align = Alignment::AlignRight;
+    }
+    for (old, new) in [(title("old"), title("new")), (before, after)] {
+        let result = diff_documents(
+            &doc(vec![old.clone()]),
+            &doc(vec![new.clone()]),
+            &DiffOptions::default(),
+        );
+        assert_eq!(result.stats.blocks_modified, 1);
+        let [Block::Div(deleted), Block::Div(inserted)] = result.document.blocks.as_slice() else {
+            panic!("expected a deletion and an insertion");
+        };
+        assert_eq!(deleted.0.classes, [DELETION_CLASS]);
+        assert_eq!(inserted.0.classes, [INSERTION_CLASS]);
+        assert_eq!(deleted.1, [old]);
+        assert_eq!(inserted.1, [new]);
+    }
+}

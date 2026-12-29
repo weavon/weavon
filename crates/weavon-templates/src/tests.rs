@@ -1250,3 +1250,17 @@ fn a_split_around_a_piped_body_renders_as_the_whole() -> Result<(), CompileError
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
+
+#[test]
+fn nested_pairs_respect_the_template_depth_limit() {
+    let mut ctx = Context::new();
+    ctx.insert("x", Val::List(vec![Val::text("item")]));
+    assert_eq!(
+        render(&format!("$x{}$", "/pairs".repeat(DEPTH)), &ctx, None),
+        "true"
+    );
+    let pairs = format!("$x{}$", "/pairs".repeat(DEPTH + 1));
+    assert!(matches!(compile(&pairs), Err(CompileError::TooDeep)));
+    let flat = format!("$x{}$", "/uppercase".repeat(DEPTH + 1));
+    assert!(compile(&flat).is_ok());
+}

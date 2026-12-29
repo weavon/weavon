@@ -478,3 +478,28 @@ fn a_kind_matches_and_shows_only_blocks_of_that_field() {
     all.sort_unstable();
     assert_eq!(all, ["body.txt", "head.txt", "split.txt", "title.txt"]);
 }
+
+#[test]
+fn a_custom_segmenter_cannot_emit_tokens_outside_its_run() {
+    use weavon_index::{CjkSegmenter, SegmentMode, SegmenterId};
+    struct Broken;
+    impl CjkSegmenter for Broken {
+        fn id(&self) -> SegmenterId {
+            SegmenterId::new("broken", [0; 32])
+        }
+        fn segment(
+            &self,
+            run: &str,
+            _: SegmentMode,
+            token: &mut dyn FnMut(std::ops::Range<usize>),
+        ) {
+            token(0..run.len());
+            token(run.len()..run.len() + 3);
+            token(0..usize::MAX);
+        }
+    }
+    let config = IndexConfig::new(std::sync::Arc::new(Broken));
+    let index = build_index(&config, &[("a.txt", "Title\nleft漢abcde")]);
+    assert_eq!(paths(&search(&index, "漢")), ["a.txt"]);
+    assert!(search(&index, "abc").is_empty());
+}

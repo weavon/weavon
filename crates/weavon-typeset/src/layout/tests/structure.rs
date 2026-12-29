@@ -305,3 +305,54 @@ fn the_text_of_a_long_caption_ends_with_a_whole_character() {
         assert_eq!(caption_text(&caption), Some(text));
     }
 }
+
+#[test]
+fn an_empty_table_keeps_its_caption_below() {
+    let mut table = weavon_ast::Table::default();
+    table.caption.long.push(Block::Plain(words("Caption")));
+    let doc = Pandoc {
+        blocks: vec![Block::Table(Box::new(table))],
+        ..Default::default()
+    };
+    let settings = Settings {
+        page_numbers: false,
+        table_caption_position: weavon_core::CaptionPosition::CaptionBelow,
+        ..Settings::default()
+    };
+    let rendered = layout::render(
+        &doc,
+        &DocInfo::default(),
+        &settings,
+        Fonts::core().unwrap(),
+        TEST_CANVAS,
+        &mut SquareImages,
+        &mut Context::pure(),
+    )
+    .unwrap();
+    let text_runs = rendered
+        .pages
+        .iter()
+        .flat_map(|page| page.ops())
+        .filter(|op| matches!(op, DrawOp::Text(_)));
+    assert_eq!(text_runs.count(), 1);
+}
+
+#[test]
+fn extreme_table_spans_still_render_the_first_cell() {
+    let Block::Table(mut table) =
+        super::test_table(vec![vec![vec![Block::Plain(words("First"))]; 3]])
+    else {
+        unreachable!()
+    };
+    for cell in &mut table.bodies[0].body[0].cells {
+        cell.col_span = i64::MAX;
+    }
+    let rendered = super::render_with_css(vec![Block::Table(table)], "");
+    assert!(
+        rendered
+            .pages
+            .iter()
+            .flat_map(|page| page.ops())
+            .any(|op| matches!(op, DrawOp::Text(_)))
+    );
+}

@@ -264,6 +264,19 @@ impl<'a> LineIndex<'a> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_column_past_the_source_shows_the_caret_at_the_end() {
+        let error = super::YamlError::new(super::Located {
+            mark: crate::Mark {
+                line: 1,
+                column: usize::MAX,
+            },
+            message: "missing value".into(),
+            source: "名:\t".into(),
+        });
+        assert!(error.to_string().ends_with("1 | 名:\t\n  |   \t^"));
+    }
+
+    #[test]
     fn unexpected_characters_use_the_pinned_printable_categories() {
         for (character, shown) in [
             ('\u{301}', "'\u{301}'"),
