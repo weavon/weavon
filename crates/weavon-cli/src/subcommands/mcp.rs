@@ -24,6 +24,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             .filter(|t| !t.is_empty()),
         ..McpConfig::default()
     };
+    let mut in_place = false;
     let (mut http, mut sandbox) = (None, false);
     while let Some(arg) = args.next_arg() {
         match arg {
@@ -57,11 +58,12 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
                     })?;
                     config.max_memory = Some(limit);
                 },
-                "--sandbox" | "--allow-write" | "--allow-network" => {
+                "--sandbox" | "--allow-write" | "--allow-in-place" | "--allow-network" => {
                     args.flag()?;
                     match name {
                         "--sandbox" => sandbox = true,
                         "--allow-write" => config.allow_write = true,
+                        "--allow-in-place" => in_place = true,
                         _ => config.allow_network = true,
                     }
                 },
@@ -90,7 +92,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         .unwrap_or_else(|| "none (--sandbox)".to_owned());
     let has_token = config.token.is_some();
     let auth_label = if has_token { "bearer" } else { "off" };
-    let server = McpServer::with_scan(config, super::check::Report::injection).map_err(fail)?;
+    let server = McpServer::with_scan(config, super::check::Report::injection)
+        .map_err(fail)?
+        .with_in_place(in_place);
     let Some(addr) = http else {
         run_mcp_stdio(&server).map_err(fail)?;
         return Ok(0);

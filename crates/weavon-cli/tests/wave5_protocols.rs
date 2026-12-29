@@ -172,7 +172,11 @@ fn mcp_stdio_session_runs_each_tool_and_keeps_files_in_the_root() {
     ];
     let input: String = messages.iter().map(|m| format!("{m}\n")).collect();
     let root = work.0.to_string_lossy().into_owned();
-    let (code, output) = run_stdio(&work, &["mcp", "--root", &root], input.as_bytes());
+    let (code, output) = run_stdio(
+        &work,
+        &["mcp", "--root", &root, "--allow-write"],
+        input.as_bytes(),
+    );
     let _ = std::fs::remove_file(work.0.parent().unwrap().join("weavon-wave5-outside.md"));
     assert_eq!(code, 0);
     let responses: Vec<Value> = output
@@ -191,7 +195,9 @@ fn mcp_stdio_session_runs_each_tool_and_keeps_files_in_the_root() {
         .collect();
     assert_eq!(
         names,
-        ["find", "inspect", "read", "edit", "check", "convert"]
+        [
+            "find", "inspect", "read", "check", "diff", "convert", "edit", "help"
+        ]
     );
     for id in 3..=10 {
         assert_eq!(by_id(id)["result"]["isError"], false, "{}", by_id(id));
@@ -232,17 +238,8 @@ fn mcp_stdio_session_runs_each_tool_and_keeps_files_in_the_root() {
             by_id(id)
         );
     }
-    let blob = &by_id(13)["result"]["content"][0]["resource"];
-    assert!(
-        blob["mimeType"]
-            .as_str()
-            .unwrap()
-            .contains("wordprocessingml")
-    );
-    assert!(
-        blob["blob"].as_str().unwrap().starts_with("UEsDB"),
-        "a ZIP file in Base64"
-    );
+    assert_eq!(by_id(13)["result"]["isError"], true);
+    assert!(tool_text(by_id(13)).contains("Use edit"));
     assert_eq!(by_id(14)["result"], json!({}));
 }
 
@@ -448,33 +445,39 @@ fn mcp_pdf_output_expands_includes() {
     let work = Work::new("mcp-pdf");
     work.write("main.md", "# Main\n\n!include docs/part.md\n");
     work.write("docs/part.md", "Included text.\n");
-    let call = tool(
-        1,
-        "convert",
-        json!({"path": "main.md", "from": "markdown+x_include", "to": "pdf"}),
-    );
+    let convert = |id| {
+        tool(
+            id,
+            "edit",
+            json!({"path":"main.md","ops":[{"op":"convert","from":"markdown+x_include","to":"pdf"}],"output":"main.pdf","expect_sha256":weavon::revision::Sha256Digest::of(b"# Main\n\n!include docs/part.md\n").to_string()}),
+        )
+    };
+    let call = convert(1);
     let missing = tool(
         2,
         "convert",
-        json!({"input": "!include nowhere.md\n", "from": "markdown+x_include", "to": "pdf"}),
+        json!({"input":"!include nowhere.md\n","from":"markdown+x_include","to":"html"}),
     );
     let root = work.0.to_string_lossy().into_owned();
     let init = rpc(0, "initialize", json!({"protocolVersion": "2025-03-26"}));
     let input = format!("{init}\n{call}\n{missing}\n");
-    let (code, output) = run_stdio(&work, &["mcp", "--root", &root], input.as_bytes());
+    let (code, output) = run_stdio(
+        &work,
+        &["mcp", "--root", &root, "--allow-write"],
+        input.as_bytes(),
+    );
     assert_eq!(code, 0);
     let replies: Vec<Value> = output
         .lines()
         .skip(1)
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    let resource = &replies[0]["result"]["content"][0]["resource"];
-    assert_eq!(resource["mimeType"], "application/pdf", "{}", replies[0]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{}", replies[0]);
     assert!(
-        resource["blob"].as_str().unwrap().starts_with("JVBER"),
-        "a PDF in Base64"
+        std::fs::read(work.0.join("main.pdf"))
+            .unwrap()
+            .starts_with(b"%PDF")
     );
-    // The include step runs for PDF output, so a missing file is an error.
     assert_eq!(replies[1]["result"]["isError"], true, "{}", replies[1]);
 }
 

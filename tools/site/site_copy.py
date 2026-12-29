@@ -238,7 +238,7 @@ BETTER_PANDOC = {
     ("watch", "Hot-reload preview", "weavon preview notes.md --open", "Updates HTML, slides, or PDF live in your browser on every edit.", "./weavon-lsp.html"),
     ("diff", "Compare documents", "weavon diff OLD NEW", "Write tracked changes in Word or mark insertions and deletions in a PDF.", "./docx-diff-tracked-changes.html"),
     ("shield", "Extract and redact", "weavon redact doc.docx", "Extracts docs, URLs, and OCR PDFs, and scrubs PII, secrets, and EXIF, PNG, or GIF metadata.", "./markitdown-alternative.html"),
-    ("plug", "MCP and LSP servers", "weavon mcp / weavon lsp", "Exposes six document tools to AI agents and real-time diagnostics to editors.", "./weavon-mcp.html"),
+    ("plug", "MCP and LSP servers", "weavon mcp / weavon lsp", "Exposes eight document tools to AI agents and real-time diagnostics to editors.", "./weavon-mcp.html"),
 ], "features bento")}
 </section>
 <section id="quality" aria-labelledby="quality-title">
@@ -261,7 +261,7 @@ BETTER_PANDOC = {
 <!--steps-->
 </section>
 {_related([
-    ("./weavon-mcp.html", "Weavon MCP server", "Give AI coding agents six document tools."),
+    ("./weavon-mcp.html", "Weavon MCP server", "Give AI coding agents eight document tools."),
     ("./weavon-lsp.html", "Weavon LSP and preview", "Editor diagnostics, outline, hover, and live browser preview."),
     ("./docx-diff-tracked-changes.html", "Word DOCX diff", "Compare versions and export native tracked changes."),
 ])}""",
@@ -901,7 +901,7 @@ SERVER_RUST = {
 <!--steps-->
 </section>
 {_related([
-    ("./weavon-mcp.html", "Weavon MCP server", "Serve six document tools over stdio or Streamable HTTP."),
+    ("./weavon-mcp.html", "Weavon MCP server", "Serve eight document tools over stdio or Streamable HTTP."),
     ("./pandoc-lua-filters-rust.html", "Lua and WASM filters", "How sandboxed Lua 5.4 and WASM filters execute safely."),
     ("./dashboard.html", "Compatibility report", "Inspect the [[server_deliberate]] deliberate server matrix differences."),
 ])}""",
@@ -1231,7 +1231,7 @@ LLMS_TXT = f"""# Weavon
 - [DOCX to Markdown]({D.SITE_URL}/docx-to-markdown.html) covers Word conversion, tracked changes, Office styles and Git diffs.
 - [PDF to Markdown in Rust]({D.SITE_URL}/pdf-to-markdown-rust.html) covers structure-tree and XY-cut multi-column PDF extraction, with offline OCR for scanned pages.
 - [MarkItDown alternative]({D.SITE_URL}/markitdown-alternative.html) compares single-binary Rust extraction, chunking, and PII redaction with MarkItDown.
-- [Weavon MCP server]({D.SITE_URL}/weavon-mcp.html) gives AI agents six document tools over stdio and Streamable HTTP.
+- [Weavon MCP server]({D.SITE_URL}/weavon-mcp.html) gives AI agents eight document tools over stdio and Streamable HTTP.
 - [Weavon LSP and preview]({D.SITE_URL}/weavon-lsp.html) covers editor diagnostics, outline, hover, completion, and live hot-reload preview.
 - [Migration guide]({D.SITE_URL}/pandoc-replacement.html) shows how to run Weavon as pandoc, and where the output can differ.
 - [Performance deep dive]({D.SITE_URL}/faster-pandoc.html) has the speed and memory results on {WHERE}.
@@ -1327,7 +1327,7 @@ The output formats are {outputs}.
 - `weavon diff OLD NEW` compares blocks and words. It writes Word tracked changes, PDF redlines, CriticMarkup, HTML, Markdown or Pandoc JSON.
 - `weavon chunk` writes JSON Lines chunks for RAG, with `heading_path`, `markdown`, `token_estimate`, `char_count`, `block_start`, and `block_end`.
 - `weavon lint` checks 10 rules for accessibility and document structure and writes human text, JSON, or SARIF 2.1.0, and `weavon fmt` formats Markdown without changing the parsed AST.
-- `weavon mcp` runs the Model Context Protocol server over stdio or Streamable HTTP (`/mcp`) exposing `find`, `inspect`, `read`, `edit`, `check`, and `convert` with `--root` and `--sandbox` controls.
+- `weavon mcp` runs the Model Context Protocol server over stdio or Streamable HTTP (`/mcp`) exposing `find`, `inspect`, `read`, `check`, `diff`, `convert`, `edit`, and `help` with `--root` and `--sandbox` controls.
 - `weavon lsp` runs the Language Server Protocol server with diagnostics, outline, definitions, references, hover, completion, formatting, quick fixes, and optional `--preview`.
 - `weavon git-setup` configures Git textconv diffs for Office and PDF files.
 - `weavon merge` runs a mail merge from a template and rows of data, and `weavon audit` writes structured loss reports.

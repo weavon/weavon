@@ -47,5 +47,5 @@ Keep internal implementation details out of the map. Name only user entry points
 - [Office and PDF edits](./office-and-pdf-edits.md) covers `weavon edit` on DOCX, XLSX, and PPTX files, `weavon pdf` page edits, stamps, and redaction, and `weavon check --preflight`.
 - [Folder search](./folder-search.md) covers `weavon grep`, `weavon index`, and `weavon read`.
 - [HTTP server and live preview](./http-server-and-preview.md) covers `weavon server` (`/healthz`, `/metrics`, `/v1/*`, Pandoc compat `/`) and `weavon preview` (`/content`, `/sourcemap`, `/sync`, `/cursor`, live reload, PDF `/document.pdf`).
-- [MCP and LSP servers](./mcp-and-lsp-servers.md) covers `weavon mcp` over stdio (all 6 tools) and authenticated Streamable HTTP plus `weavon lsp` diagnostics, document symbols, and clean shutdown.
+- [MCP and LSP servers](./mcp-and-lsp-servers.md) covers `weavon mcp` over stdio (all 8 tools) and authenticated Streamable HTTP plus `weavon lsp` diagnostics, document symbols, and clean shutdown.
 - [Language bindings](./language-bindings.md) covers the C ABI (`weavon.h` and `libweavon_c`), the Python package (`weavon` and `weavon.compat`), and the Node.js WebAssembly package (`bindings/node`).

@@ -17,6 +17,10 @@ use super::handlers::{input_format, io_error, leaves_root, outside_root};
 use super::lock::{Busy, FolderLock, retry};
 use super::tools::{Out, ToolError};
 use super::{Args, McpServer, is_binary_format, too_large};
+use weavon::document_tools::{Selected, analysis_id, locate};
+mod replay;
+pub(super) use replay::Replay;
+mod operations;
 use crate::rpc::quote as q;
 
 #[cfg(feature = "office-edit")]
@@ -51,8 +55,9 @@ struct Target {
 impl McpServer {
     #[inline(never)]
     pub(super) fn edit(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
-        let path = a.need("path")?;
-        let (old, new) = (a.need("old")?, a.need("new")?);
+        let source = a.need("path")?;
+        let locator = source.contains('#').then(|| locate(source).ok()).flatten();
+        let path = locator.as_ref().map_or(source, |loc| loc.path());
         let dry_run = a.flag("dry_run");
         let Some(root) = &self.pinned_root else {
             return Err(ToolError::option(cold!(
@@ -64,8 +69,11 @@ impl McpServer {
                 "edit needs --allow-write; `dry_run` writes nothing and needs no --allow-write"
             )));
         }
-        if old.is_empty() {
-            return Err(ToolError::option(cold!("argument `old` must not be empty")));
+        if a.flag("in_place") && !dry_run && !self.allow_in_place {
+            return Err(ToolError::new(
+                "E_PERMISSION",
+                cold!("In-place edits need --allow-write and --allow-in-place."),
+            ));
         }
         let expected = match a.str("expect_sha256") {
             Some(hex) => Some(hex.parse::<Sha256Digest>().map_err(|_| {
@@ -75,6 +83,12 @@ impl McpServer {
             })?),
             None => None,
         };
+        let ops = a.0.and_then(|v| v.lookup("ops"));
+        if ops.is_some() && !dry_run && expected.is_none() {
+            return Err(ToolError::option(
+                "Give expect_sha256 from inspect before editing.",
+            ));
+        }
         let destination = match (a.flag("in_place"), a.str("output"), expected) {
             (true, Some(_), _) => {
                 return Err(ToolError::option(cold!(
@@ -97,36 +111,68 @@ impl McpServer {
             return Err(stale(path, &expected, &current));
         }
         let target = self.target(root, path, &destination, cx)?;
+        let at = locator.as_ref().map(|_| source);
+        let change = self.operations(a, path, &bytes, at, cx)?;
         let Edited {
             bytes: edited,
             changes_json,
-        } = replace(path, &bytes, old, new, a, cx)?;
-        let result = Sha256Digest::of(&edited);
-        let undo = match &destination {
-            Destination::Source { .. } if !dry_run => Some(undo_name(path, &current)),
-            _ => None,
+        } = match change {
+            operations::Change::Applied(value) => value,
+            #[cfg(feature = "office-edit")]
+            operations::Change::Ask(questions) => return Ok(questions),
         };
+        if !fits(edited.len(), cx) || !fits(changes_json.len(), cx) {
+            return Err(over_limit("edit", cx));
+        }
+        cx.check_deadline()?;
+        let result = Sha256Digest::of(&edited);
+        if dry_run
+            && matches!(destination, Destination::NewFile(_))
+            && target
+                .folder
+                .kind(&target.name)
+                .is_ok_and(|kind| kind == PathKind::File)
+        {
+            read_back(&target, &target.name, &edited).map_err(|_| exists(&target.shown))?;
+        }
+        let mut unchanged = false;
         if !dry_run {
-            publish(root, path, &destination, &target, &bytes, &edited, cx)?;
+            if matches!(destination, Destination::NewFile(_)) {
+                let _lock = FolderLock::take(&target.folder, &target.shown, cx)?;
+                root.check_place(&target.folder)
+                    .map_err(|e| write_error(&target.shown, e.kind()))?;
+                if self.read_file(path, cx)? != bytes {
+                    return Err(ToolError::new(
+                        "E_CONFLICT",
+                        "The source changed during the edit.",
+                    ));
+                }
+                if target
+                    .folder
+                    .kind(&target.name)
+                    .is_ok_and(|kind| kind == PathKind::File)
+                {
+                    read_back(&target, &target.name, &edited).map_err(|_| exists(&target.shown))?;
+                    unchanged = true;
+                } else {
+                    publish(root, path, &destination, &target, &bytes, &edited, cx)?;
+                }
+            } else {
+                publish(root, path, &destination, &target, &bytes, &edited, cx)?;
+            }
         }
         let output = match &destination {
             Destination::NewFile(output) => output.as_str(),
             Destination::Source { .. } => path,
         };
-        Ok(Out::Members(say!(
-            r#""old_sha256":"{}","new_sha256":"{}","output_path":{},"in_place":{},"dry_run":{}{},"changes":[{}]"#,
-            &current.to_string(),
-            &result.to_string(),
-            &q(output),
-            if matches!(destination, Destination::Source { .. }) {
-                "true"
-            } else {
-                "false"
-            },
-            if dry_run { "true" } else { "false" },
-            &comma_member("undo_path", undo.as_deref()),
-            &changes_json,
-        )))
+        Ok(Receipt {
+            old: current,
+            new: result,
+            path: output,
+            in_place: matches!(destination, Destination::Source { .. }),
+            dry_run,
+        }
+        .result(&changes_json, unchanged))
     }
 
     #[inline(never)]
@@ -171,7 +217,7 @@ impl McpServer {
             .map_err(|error| write_error(shown, error.kind()))?;
         let permissions = retry(cx, |cx, busy| {
             match (destination, folder.kind(name.as_ref())) {
-                (Destination::NewFile(_), Ok(PathKind::Missing))
+                (Destination::NewFile(_), Ok(PathKind::Missing | PathKind::File))
                 | (Destination::Source { .. }, Ok(PathKind::File)) => {}
                 (Destination::NewFile(_), Ok(_)) => return Err(exists(shown)),
                 (Destination::Source { .. }, Ok(_)) => {
@@ -204,6 +250,35 @@ impl McpServer {
             shown: shown.to_owned(),
             permissions: writable(permissions),
         })
+    }
+}
+
+struct Receipt<'a> {
+    old: Sha256Digest,
+    new: Sha256Digest,
+    path: &'a str,
+    in_place: bool,
+    dry_run: bool,
+}
+
+impl Receipt<'_> {
+    fn result(&self, changes: &str, unchanged: bool) -> Out {
+        let undo = (self.in_place && !self.dry_run).then(|| undo_name(self.path, &self.old));
+        Out::Members(say!(
+            r#""old_sha256":"{}","new_sha256":"{}","output_path":{},"in_place":{},"dry_run":{}{}{},"changes":[{}]"#,
+            &self.old.to_string(),
+            &self.new.to_string(),
+            &q(self.path),
+            if self.in_place { "true" } else { "false" },
+            if self.dry_run { "true" } else { "false" },
+            &comma_member("undo_path", undo.as_deref()),
+            if unchanged {
+                r#","status":"unchanged""#
+            } else {
+                ""
+            },
+            changes,
+        ))
     }
 }
 
@@ -296,17 +371,43 @@ fn replace_if_unchanged(
 }
 
 #[inline(never)]
+pub(super) fn selected_part(
+    path: &str,
+    address: &str,
+) -> Result<weavon_core::locator::Part, ToolError> {
+    let address = address.strip_prefix('#').unwrap_or(address);
+    let locator = locate(address)?;
+    if address.contains('#') && Path::new(locator.path()) != Path::new(path) {
+        return Err(ToolError::new(
+            "E_ADDRESS",
+            "The address names another file.",
+        ));
+    }
+    Ok(locator.part().clone())
+}
+
+#[inline(never)]
 fn replace(
     path: &str,
     bytes: &[u8],
-    old: &str,
-    new: &str,
+    op: operations::Text<'_>,
     a: Args<'_>,
     cx: &mut Context,
 ) -> Result<Edited, ToolError> {
+    let operations::Text { old, new, at, all } = op;
+    if old.is_empty() {
+        return Err(ToolError::option(cold!("argument `old` must not be empty")));
+    }
     if is_docx(a, bytes, path) {
         #[cfg(feature = "office-edit")]
-        return docx::replace(path, bytes, old, new, a, cx);
+        {
+            if at.is_some() && a.str("address").is_none() {
+                return Err(ToolError::option(
+                    "Select a DOCX part with an operation in ops.",
+                ));
+            }
+            return docx::replace(path, bytes, old, new, a, cx);
+        }
         #[cfg(not(feature = "office-edit"))]
         return Err(ToolError::option(cold!(
             "a DOCX edit needs a build with the office-edit feature"
@@ -317,23 +418,41 @@ fn replace(
     }
     let text = std::str::from_utf8(bytes).map_err(|_| ToolError::option(not_editable()))?;
     let parsed = parse_bytes(Some(path), bytes, a, cx);
-    let (parsed, range) = if let Some(address) = a.str("address") {
+    let (parsed, range) = if let Some(address) = at {
         if a.str("expect_sha256").is_none() {
             return Err(ToolError::option(cold!("`address` needs `expect_sha256`")));
         }
         let analysis = a.need("analysis_id")?;
         let doc = parsed?;
-        if doc.revision().analysis.segmentation_version != analysis {
+        if analysis_id(doc.revision()) != analysis {
             return Err(ToolError::new(
                 "E_ADDRESS_STALE",
                 cold!("The block analysis changed. Read the file again."),
             )
             .untrusted());
         }
-        let index = doc.resolve_block(address)?;
-        let range = doc
-            .block_range(index)
-            .ok_or_else(|| ToolError::option(cold!("This block has no source range.")))?;
+        let part = selected_part(path, address)?;
+        let missing =
+            || ToolError::new("E_ADDRESS", "This selection has no editable source range.");
+        let range = match doc.selection(&part, cx)? {
+            Selected::Blocks(blocks) if !blocks.is_empty() => {
+                doc.block_range(blocks.start).ok_or_else(missing)?.start
+                    ..doc.block_range(blocks.end - 1).ok_or_else(missing)?.end
+            }
+            Selected::Spans(spans) => {
+                let start = spans.first().ok_or_else(missing)?.bytes.start;
+                let end = spans.last().ok_or_else(missing)?.bytes.end;
+                if spans.windows(2).any(|pair| {
+                    doc.text()
+                        .and_then(|t| t.get(pair[0].bytes.end..pair[1].bytes.start))
+                        .is_none_or(|v| !v.trim().is_empty())
+                }) {
+                    return Err(missing());
+                }
+                start..end
+            }
+            _ => return Err(missing()),
+        };
         (Some(doc), raw_range(text, range))
     } else {
         if a.str("analysis_id").is_some() {
@@ -341,13 +460,13 @@ fn replace(
         }
         (parsed.ok(), 0..text.len())
     };
-    let scope = a.str("address").unwrap_or(path);
+    let scope = at.unwrap_or(path);
     let selection = text
         .get(range.clone())
         .ok_or_else(|| ToolError::option(cold!("The source range is invalid.")))?;
     let replaced = match selection.matches(old).count() {
         0 => return Err(no_match(scope)),
-        count if count > 1 && !a.flag("replace_all") => return Err(ambiguous(scope, count)),
+        count if count > 1 && !all => return Err(ambiguous(scope, count)),
         count => count,
     };
     let size = new
@@ -729,10 +848,13 @@ fn ambiguous(scope: &str, count: usize) -> ToolError {
 #[cold]
 #[inline(never)]
 fn exists(shown: &str) -> ToolError {
-    ToolError::option(say!(
-        "{} exists; give another `output`, or `in_place` with `expect_sha256`",
-        shown
-    ))
+    ToolError::new(
+        "E_EXISTS",
+        say!(
+            "{} exists; give another `output`, or `in_place` with `expect_sha256`",
+            shown
+        ),
+    )
 }
 
 #[cold]
@@ -794,6 +916,7 @@ mod tests {
             ..McpConfig::default()
         })
         .unwrap()
+        .with_in_place(true)
     }
 
     pub(super) fn sha256(bytes: &[u8]) -> String {
@@ -917,12 +1040,15 @@ mod tests {
             })
         );
         let (failed, again) = structured(&server, "edit", args);
-        assert!(failed, "{again}");
-        assert_eq!(refusal(&again).0, "E_OPTION");
-        assert!(
-            refusal(&again).1.starts_with("a.edited.md exists"),
-            "{again}"
+        assert!(!failed, "{again}");
+        assert_eq!(again["status"], "unchanged");
+        let (failed, conflict) = structured(
+            &server,
+            "edit",
+            json!({"path":"a.md","old":"30","new":"90"}),
         );
+        assert!(failed);
+        assert_eq!(refusal(&conflict).0, "E_EXISTS");
         for output in ["a.md", "."] {
             let args = json!({"path": "a.md", "old": "30", "new": "60", "output": output});
             let (failed, refused) = structured(&server, "edit", args);
@@ -990,19 +1116,10 @@ mod tests {
                 "analysis_id":rev["analysis_id"],"old":"30 days","new":"45 days"});
             structured(&server, "edit", args)
         };
-        for (address, reason) in [
-            (
-                "h4.2",
-                "the address `h4.2` names more than one block; \
-                 give the address of one block that `inspect` lists",
-            ),
-            ("h9", "a.md has no heading or clause with the number 9."),
-        ] {
-            let (failed, result) = edit(address);
-            assert!(failed, "{result}");
-            assert_eq!(refusal(&result), ("E_ADDRESS", reason), "{result}");
-            assert_eq!(names(&root), ["a.md"]);
-        }
+        let (failed, result) = edit("h9");
+        assert!(failed, "{result}");
+        assert_eq!(refusal(&result).0, "E_ADDRESS");
+        assert_eq!(names(&root), ["a.md"]);
         let (failed, result) = edit("h4.1");
         assert!(!failed, "{result}");
         assert_eq!(

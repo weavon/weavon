@@ -285,9 +285,23 @@ impl Lsp<'_> {
                 "}",
             ]));
         };
-        if let Some((_, rest)) = word.rsplit_once('@') {
+        let marks = self.doc(uri).map_or(&[][..], |doc| &doc.marks);
+        if let Some((prefix, rest)) = before.rsplit_once(['#', '^'])
+            && (prefix.ends_with('[') || prefix.ends_with("]("))
+            && rest.chars().all(key_char)
+        {
+            let note = before.at(prefix.len()..).starts_with('^');
+            for mark in marks.iter().filter(|m| m.name.starts_with(rest)) {
+                if note && mark.kind == Kind::Note {
+                    add(&mark.name, "18", "footnote", typed(rest));
+                } else if !note && matches!(mark.kind, Kind::Heading | Kind::Label) {
+                    add(&mark.name, "18", "anchor", typed(rest));
+                }
+            }
+        } else if let Some((left, rest)) = word.rsplit_once('@')
+            && left.is_empty()
+        {
             let prefix = CROSSREF_PREFIXES.iter().find(|p| rest.starts_with(**p));
-            let marks = self.doc(uri).map_or(&[][..], |doc| &doc.marks);
             for mark in marks.iter().filter(|mark| mark.kind == Kind::Label) {
                 if mark.name.starts_with(prefix.copied().unwrap_or(""))
                     && (prefix.is_some() || mark.name.contains(':'))

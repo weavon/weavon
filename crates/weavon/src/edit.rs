@@ -17,6 +17,37 @@ use weavon_office::edit::{
     CellTarget, EditError, EditOptions, EditOutcome, PptxEdit, XlsxEdit, edit_pptx, edit_xlsx,
 };
 
+/// JSON operation decoding shared by the CLI and MCP.
+pub mod ops;
+
+/// Writes revision-bound choices to a receipt object.
+pub fn write_questions(w: &mut crate::ast::json::JsonWriter, asks: &[Ask]) {
+    w.field_str("status", "ask");
+    w.field("questions", |w| {
+        w.array(|w| {
+            for ask in asks {
+                w.item(|w| {
+                    w.object(|w| {
+                        w.field_str("id", &ask.id)
+                            .field_str("expected_revision", &ask.expected_revision.to_string());
+                        w.field("candidates", |w| {
+                            w.array(|w| {
+                                for (id, address) in &ask.candidates {
+                                    w.item(|w| {
+                                        w.object(|w| {
+                                            w.field_str("id", id).field_str("address", address);
+                                        });
+                                    });
+                                }
+                            });
+                        });
+                    });
+                });
+            }
+        });
+    });
+}
+
 /// A paragraph address in the original DOCX.
 pub enum Paragraph {
     /// One based native paragraph number.
@@ -191,10 +222,14 @@ fn target(t: &DocxTarget, bytes: &[u8], source: &str) -> Result<EditTarget, Erro
     })
 }
 
-fn spans(bytes: &[u8], source: &str, part: Option<&Part>) -> Result<Vec<TextSpan>, Error> {
-    let mut cx = Context::native();
-    let doc = AddressedDocument::read(bytes, Some(source), Some("docx"), false, false, &mut cx)?;
-    doc.word_spans(part, &cx).map_err(|e| match e {
+fn spans(
+    bytes: &[u8],
+    source: &str,
+    part: Option<&Part>,
+    cx: &mut Context,
+) -> Result<Vec<TextSpan>, Error> {
+    let doc = AddressedDocument::read(bytes, Some(source), Some("docx"), false, false, cx)?;
+    doc.word_spans(part, cx).map_err(|e| match e {
         ExtractError::Address(reason) => crate::error::unresolved(
             &part.map_or_else(|| source.to_owned(), |p| format!("{source}#{p}")),
             &reason,
@@ -204,7 +239,12 @@ fn spans(bytes: &[u8], source: &str, part: Option<&Part>) -> Result<Vec<TextSpan
 }
 
 #[inline(never)]
-fn candidates(op: &Op, bytes: &[u8], source: &str) -> Result<Option<(Vec<TextSpan>, bool)>, Error> {
+fn candidates(
+    op: &Op,
+    bytes: &[u8],
+    source: &str,
+    cx: &mut Context,
+) -> Result<Option<(Vec<TextSpan>, bool)>, Error> {
     let (paragraph, find, all) = match op {
         Op::DocxReplace { target, find, .. }
         | Op::DocxComment {
@@ -231,7 +271,7 @@ fn candidates(op: &Op, bytes: &[u8], source: &str) -> Result<Option<(Vec<TextSpa
         None => None,
         _ => return Ok(None),
     };
-    let mut found = spans(bytes, source, part)?;
+    let mut found = spans(bytes, source, part, cx)?;
     if let Some(find) = find {
         found.retain(|s| s.text.contains(find.as_str()));
     }
@@ -334,6 +374,18 @@ pub fn execute(
     answers: &BTreeMap<String, String>,
     intent: &str,
 ) -> Result<Decision, Error> {
+    execute_with_context(bytes, source, ops, answers, intent, &mut Context::native())
+}
+
+/// Applies operations with the host and deadline of the calling session.
+pub fn execute_with_context(
+    bytes: &[u8],
+    source: &str,
+    ops: &[Op],
+    answers: &BTreeMap<String, String>,
+    intent: &str,
+    cx: &mut Context,
+) -> Result<Decision, Error> {
     let numbered = |index: usize, error: Error| {
         if ops.len() == 1 {
             error
@@ -345,7 +397,9 @@ pub fn execute(
     let mut questions = Vec::new();
     let mut used = 0;
     for (i, op) in ops.iter().enumerate() {
-        let Some((mut found, all)) = candidates(op, bytes, source).map_err(|e| numbered(i, e))?
+        cx.check_deadline()?;
+        let Some((mut found, all)) =
+            candidates(op, bytes, source, cx).map_err(|e| numbered(i, e))?
         else {
             choices.push(Vec::new());
             continue;
@@ -390,6 +444,7 @@ pub fn execute(
     let mut edited: Option<Edited> = None;
     for (index, (op, targets)) in ops.iter().zip(&choices).enumerate() {
         for at in 0..targets.len().max(1) {
+            cx.check_deadline()?;
             let current = edited.as_ref().map_or(bytes, |out| &out.bytes);
             let mut next =
                 apply(op, current, source, targets.get(at)).map_err(|e| numbered(index, e))?;

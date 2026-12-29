@@ -11,6 +11,7 @@ pub(crate) struct Client {
     output: BufReader<PipeReader>,
     server: Option<JoinHandle<i32>>,
     next_id: u64,
+    version: i32,
     /// The capabilities of the `initialize` response.
     pub(crate) capabilities: Value,
     /// The last diagnostics that the server published.
@@ -35,6 +36,7 @@ impl Client {
             output: BufReader::new(output),
             server: Some(server.unwrap()),
             next_id: 0,
+            version: 1,
             capabilities: Value::Null,
             diagnostics: Value::Null,
         }
@@ -108,9 +110,10 @@ impl Client {
     }
 
     pub(crate) fn change(&mut self, uri: &str, changes: Value) {
+        self.version += 1;
         self.notify(
             "textDocument/didChange",
-            json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": changes}),
+            json!({"textDocument": {"uri": uri, "version": self.version}, "contentChanges": changes}),
         );
     }
 
@@ -174,7 +177,13 @@ impl Drop for Folder {
 }
 
 pub(crate) fn uri(path: &Path) -> String {
-    let path = path.to_str().unwrap().replace('\\', "/");
+    let path = path
+        .to_str()
+        .unwrap()
+        .replace('\\', "/")
+        .replace('%', "%25")
+        .replace(' ', "%20")
+        .replace('#', "%23");
     if path.starts_with('/') {
         format!("file://{path}")
     } else {

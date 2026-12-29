@@ -220,7 +220,7 @@ def suite_mcp(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path)
     rec.check(
         "mcp-stdio-session",
         mcp.initialized.get("protocolVersion") == mcp.protocol
-        and tool_names == ["find", "inspect", "read", "edit", "check", "convert"]
+        and tool_names == ["find", "inspect", "read", "check", "diff", "convert", "edit", "help"]
         and "<em>mcp</em>" in conv_text
         and "W001" in lint_text
         and no_files,
@@ -245,6 +245,8 @@ def suite_mcp(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path)
         edited = mcp.call("edit", edit_args)
         findings = mcp.data("check", {"path": "note.md", "checks": "lint"}).get("findings", [])
         html = mcp.call("convert", {"path": "edited.md", "to": "html"})["content"][0]["text"]
+        diff = mcp.data("diff", {"paths": ["note.md", "edited.md"]})
+        help_read = mcp.data("help", {"op": "read"})
         absent = mcp.call("edit", {**edit_args, "old": "absent words", "output": "none.md"})
         no_match = refused_with(absent, "E_NO_MATCH") and not (root / "none.md").exists()
         outside = refused_with(mcp.call("read", {"path": "../sample.md"}), "outside the workspace root")
@@ -257,6 +259,7 @@ def suite_mcp(paths: dict[str, Path | None], work_dir: Path, evidence_dir: Path)
         and not edited["isError"]
         and "30 days" in note.read_text(encoding="utf-8")
         and [finding["code"] for finding in findings] == ["W001"]
+        and "45" in diff["text"] and "text" in help_read["outputSchema"]["properties"]
         and "Pay within 45 days." in html,
         f"find={address}, parts={len(parts)}, read={text!r}, edit_error={edited['isError']}, findings={[f['code'] for f in findings]}",
         command="weavon mcp --root DIR --allow-write",

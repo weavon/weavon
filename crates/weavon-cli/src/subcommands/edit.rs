@@ -38,31 +38,8 @@ fn questions(asks: &[Ask], json: bool) -> Result<i32> {
     let mut w = JsonWriter::new();
     w.object(|w| {
         w.field_str("schema", "weavon.edit")
-            .field_str("schema_version", "1.0")
-            .field_str("status", "ask");
-        w.field("questions", |w| {
-            w.array(|w| {
-                for ask in asks {
-                    w.item(|w| {
-                        w.object(|w| {
-                            w.field_str("id", &ask.id)
-                                .field_str("expected_revision", &ask.expected_revision.to_string());
-                            w.field("candidates", |w| {
-                                w.array(|w| {
-                                    for (id, address) in &ask.candidates {
-                                        w.item(|w| {
-                                            w.object(|w| {
-                                                w.field_str("id", id).field_str("address", address);
-                                            });
-                                        });
-                                    }
-                                });
-                            });
-                        });
-                    });
-                }
-            });
-        });
+            .field_str("schema_version", "1.0");
+        weavon::edit::write_questions(w, asks);
     });
     if json {
         crate::write_output(w.into_string().as_bytes())?;
@@ -105,8 +82,7 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     }
     let job = args::parse(args)?;
     let path = Path::new(&job.file);
-    let format = ops::Format::of(&job.file)?;
-    let (ops, canonical) = ops::parse(&job.spec, format).map_err(|error| crate::opt_err(&error))?;
+    let (ops, canonical) = ops::parse(&job.spec, &job.file)?;
     let target = match &job.dest {
         Destination::Copy(out) => out.as_path(),
         Destination::Replace(_) => path,

@@ -130,9 +130,6 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             .map_err(|_| weavon::Error::address(raw, None))?
             .to_string();
         let failed = |e| match e {
-            ExtractError::Address(_) if matches!(part, Part::DocBlock { .. }) && addressable => {
-                weavon::Error::address(&locator, doc.last_address(&context).as_deref())
-            }
             ExtractError::Address(reason) => weavon::error::unresolved(&locator, &reason),
             ExtractError::Write(error) => error,
         };

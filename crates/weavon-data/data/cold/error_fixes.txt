@@ -2,6 +2,7 @@ E_ADDRESS	weavon inspect FILE --json
 E_ADDRESS_STALE	weavon inspect FILE --json
 E_AMBIGUOUS	weavon inspect FILE --json
 E_BIBLIOGRAPHY	--bibliography FILE
+E_BINARY	weavon help edit
 E_CANCELLED	weavon convert FILE
 E_CHECK	weavon check FILE
 E_COULD_NOT_FIND_DATA_FILE	--data-dir DIR
@@ -12,6 +13,7 @@ E_INPUT	weavon inspect FILE
 E_INPUT_NOT_TEXT	--from FORMAT
 E_IO	weavon inspect FILE
 E_LIMIT	--max-memory MIB
+E_LOCAL_ONLY	weavon help
 E_NO_MATCH	weavon inspect FILE --json
 E_NO_TEMPLATE	--template FILE
 E_OCR_FAILED	weavon doctor

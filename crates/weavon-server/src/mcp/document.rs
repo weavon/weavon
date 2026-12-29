@@ -27,59 +27,129 @@ pub(super) fn is_docx(a: Args<'_>, bytes: &[u8], path: &str) -> bool {
         .is_ok_and(|format| FormatId::from_name(&format) == Some(FormatId::Docx))
 }
 
+type Addressed<'a> = (Vec<u8>, Option<String>, Option<&'a str>);
+
 impl McpServer {
-    fn parse_addressed(
-        &self,
-        a: Args<'_>,
-        cx: &mut Context,
-    ) -> Result<AddressedDocument, ToolError> {
-        let address = a.str("address");
-        let locator = address.map(locate).transpose()?;
-        let named = locator
-            .as_ref()
-            .filter(|_| address.is_some_and(|address| address.contains('#')));
-        let path = match (a.str("path"), a.str("input")) {
-            (None, None) => named.map(Locator::path),
-            (path, _) => path,
+    fn addressed<'a>(&self, a: Args<'a>, cx: &mut Context) -> Result<Addressed<'a>, ToolError> {
+        let raw = a.str("path");
+        let path_part = raw.filter(|path| path.contains('#') && locate(path).is_ok());
+        let at = a.str("at").or_else(|| a.str("address"));
+        if path_part.is_some() && at.is_some() {
+            return Err(ToolError::option("Give the selection once."));
+        }
+        let address = path_part.or(at.map(|a| a.strip_prefix('#').unwrap_or(a)));
+        let locator = address
+            .filter(|a| a.contains('#'))
+            .map(locate)
+            .transpose()?;
+        let path = match (raw, a.str("input")) {
+            (None, None) => locator.as_ref().map(Locator::path),
+            (Some(_), _) if path_part.is_some() => locator.as_ref().map(Locator::path),
+            _ => raw,
         };
         let (bytes, name) = self.source_at(path, a, cx)?;
-        parse_bytes(name.as_deref(), &bytes, a, cx)
+        Ok((bytes, name, address))
     }
 
     pub(super) fn inspect(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
-        let parsed = self.parse_addressed(a, cx)?;
+        let (bytes, name, address) = self.addressed(a, cx)?;
+        let parsed = parse_bytes(name.as_deref(), &bytes, a, cx)?;
         let inspected = parsed
-            .inspect_part(cx.source_map(), a.str("address"), cx)
-            .map_err(|error| refusal(&parsed, error, cx))?;
-        Ok(Out::object(&inspected))
+            .inspect_part(cx.source_map(), address, cx)
+            .map_err(|e| refusal(&parsed, e))?;
+        match a.str("op").unwrap_or("inspect") {
+            "inspect" | "parts" | "outline" | "tree" | "meta" => Ok(Out::object(&inspected)),
+            _ => Err(ToolError::option("Choose parts, outline, tree or meta.")),
+        }
+    }
+
+    fn page_image(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
+        let (bytes, name, address) = self.addressed(a, cx)?;
+        let source = name.as_deref().unwrap_or(document_tools::UNNAMED_SOURCE);
+        let part = super::edit::selected_part(source, address.unwrap_or("p1"))?;
+        let weavon_core::locator::Part::Page { page } = part else {
+            return Err(ToolError::new("E_ADDRESS", "Select a PDF page such as p1."));
+        };
+        let image = weavon_pdf::raster::png(&bytes, page.get(), weavon::pdf_tools::DPI, cx)?;
+        let revision = document_tools::revision(source, &bytes);
+        Ok(Out::Image {
+            bytes: image,
+            revision: document_tools::revision_json(&revision),
+        })
     }
 
     pub(super) fn read_part(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
-        let parsed = self.parse_addressed(a, cx)?;
-        let address = a.str("address");
-        let tokens = a.num("tokens").unwrap_or(DEFAULT_TOKENS);
-        let result = parsed
-            .extract(address, tokens, false, cx)
-            .map_err(|error| refusal(&parsed, error, cx))?;
-        Ok(Out::object(&result))
+        if a.str("as") == Some("image") {
+            return self.page_image(a, cx);
+        }
+        let (bytes, name, address) = self.addressed(a, cx)?;
+        match a.str("as").unwrap_or(FormatId::Markdown.as_str()) {
+            kind if kind == "text" || kind == FormatId::Markdown => {
+                let parsed = parse_bytes(name.as_deref(), &bytes, a, cx)?;
+                let tokens = a.num("tokens").unwrap_or(DEFAULT_TOKENS);
+                let result = if a.str("as") == Some("text") {
+                    parsed.extract_editable(address, tokens, cx)
+                } else {
+                    parsed.extract(address, tokens, false, cx)
+                }
+                .map_err(|e| refusal(&parsed, e))?;
+                Ok(Out::object(&result))
+            }
+            _ => Err(ToolError::option("Choose text, markdown or image.")),
+        }
     }
 
     pub(super) fn check(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let path = a.str("path");
-        let (lint, injection) = match a.str("checks").unwrap_or("all") {
+        if matches!(a.str("op"), Some("evidence" | "verify")) {
+            let (bytes, _) = self.source_at(path, a, cx)?;
+            let key = weavon::evidence::verify_bytes(&bytes).ok_or_else(|| {
+                ToolError::new("E_INPUT", "The evidence bundle is invalid or has changed.")
+            })?;
+            return Ok(Out::Members(format!(r#""signer":"{key}","findings":[]"#)));
+        }
+        if a.str("op") == Some("preflight") {
+            return self.page_image(a, cx);
+        }
+        let op = a.str("op").or_else(|| a.str("checks")).unwrap_or("all");
+        let (lint, injection) = match op {
+            "audit" if a.str("for").is_some() => (false, false),
+            "audit" => return Err(ToolError::option("Give the destination format in 'for'.")),
             "lint" => (true, false),
             "injection" => (false, true),
-            "all" => (true, true),
+            "all" | "check" => (true, true),
             _ => {
                 return Err(ToolError::option(
                     "Give `lint`, `injection` or `all` for `checks`.",
                 ));
             }
         };
+        if let Some(target) = a.str("for")
+            && formats::writer_with_mode(target, CompatMode::Native).is_none()
+            && target != FormatId::Pdf
+        {
+            return Err(weavon::Error::UnknownWriter(target.into()).into());
+        }
         let format = a.str("from").map(reader_format).transpose()?.flatten();
         let (bytes, _) = self.source_at(path, a, cx)?;
         let mut diagnostics = Vec::new();
         let parsed = parse_bytes(path, &bytes, a, cx);
+        let (parsed, audit) = if let Some(target) = a.str("for") {
+            use weavon::audit::{AuditOptions, LossReport, analyze_document};
+            let doc = parsed?;
+            let options = AuditOptions {
+                target: target.into(),
+                ..Default::default()
+            };
+            let events = analyze_document(doc.document(), &options, cx);
+            let report = LossReport::new(doc.format(), target, events);
+            (
+                Ok(doc),
+                Some(report.render(weavon::DiagnosticFormat::Json, false, "")),
+            )
+        } else {
+            (parsed, None)
+        };
         if lint && let Ok(doc) = &parsed {
             diagnostics = lint_document(doc.document(), doc.text(), &self.lint_options(path), cx);
         }
@@ -119,23 +189,27 @@ impl McpServer {
         for diagnostic in &mut diagnostics {
             diagnostic.message = self.redact_root(&diagnostic.message);
         }
-        Ok(Out::object(&document_tools::check_json(
+        let mut result = Out::object(&document_tools::check_json(
             parsed.as_ref().ok(),
             revision,
             &diagnostics,
             cx.source_map(),
             true,
-        )))
+        ));
+        if let (Some(audit), Out::Members(members)) = (audit, &mut result) {
+            members.push_str(r#","audit":"#);
+            members.push_str(audit.trim());
+        }
+        Ok(result)
     }
 }
 
-fn refusal(parsed: &AddressedDocument, error: ExtractError, cx: &Context) -> ToolError {
+fn refusal(parsed: &AddressedDocument, error: ExtractError) -> ToolError {
     let is_address = matches!(error, ExtractError::Address(_));
-    let mut failure = ToolError::from(error);
+    let failure = ToolError::from(error);
     if !is_address {
         return failure;
     }
-    failure.nearest = parsed.last_address(cx);
     let can_quote_a_sheet_name = is_spreadsheet(parsed.format());
     if can_quote_a_sheet_name {
         failure.untrusted()
@@ -578,7 +652,6 @@ mod tests {
                 "a#1.md has no heading or clause with the number 1.",
             ),
             ("a#1.md", "other.md#b1", "names another file"),
-            ("a#1.md", "#b1", "A locator has a path before the `#`"),
             ("a#1.md", "b1\u{7}", "A locator holds no control character"),
             (
                 "a#1.md",
@@ -609,13 +682,11 @@ mod tests {
     #[test]
     fn a_pdf_in_base64_has_page_addresses() {
         let server = McpServer::new(McpConfig::default()).unwrap();
-        let (failed, pdf) = structured(
+        let pdf = weavon_archive::media::base64_encode(&crate::mcp::test_binary(
             &server,
-            "convert",
-            json!({"input": "# A\n\nText.", "to": "pdf"}),
-        );
-        assert!(!failed, "{pdf}");
-        let pdf = pdf["base64"].as_str().unwrap();
+            "# A\n\nText.",
+            "pdf",
+        ));
         let (failed, inspected) =
             structured(&server, "inspect", json!({"input": pdf, "from": "pdf"}));
         assert!(!failed, "{inspected}");
@@ -634,7 +705,16 @@ mod tests {
             "the document is a pdf file, and b1 is not an address in it. \
              This format has fixed pages. Use `pN/bM`."
         );
-        assert_eq!(refused["diagnostics"][0]["fix"], "-#p1/b2");
+        assert!(refused["diagnostics"][0]["fix"].is_null());
+        let args = json!({"input":pdf,"from":"pdf","as":"image","at":"p1"});
+        let reply = super::super::session(
+            &server,
+            "2025-06-18",
+            &[super::super::tool_call("read", args)],
+        );
+        let image = &reply[0]["result"];
+        assert_eq!(image["content"][1]["type"], "image", "{image}");
+        assert_eq!(image.to_string().matches("iVBOR").count(), 1);
     }
 
     #[test]

@@ -1,1 +1,1 @@
-Use `path` for files inside the configured root and `input` for inline text (Base64 for binary `from` formats); binary outputs (`docx`, `odt`, `epub`, `pdf`) return Base64, in the `base64` member with its `mime_type` from protocol version 2025-06-18 and as a resource blob in older versions; call `inspect` first when the input format is unknown.
+Use path for a file in the root or input for inline text. Encode binary input as Base64 and set from. Inspect the revision before editing. Use help with op for examples. Save binary output with edit.

@@ -1,3 +1,4 @@
+use super::document::parse_bytes;
 use std::io;
 use std::path::{Component, Path, Prefix};
 use weavon_core::shared::IntoText as _;
@@ -145,7 +146,7 @@ impl McpServer {
         })
     }
 
-    fn options(&self, a: Args<'_>, to: &str) -> PipelineOptions {
+    pub(super) fn options(&self, a: Args<'_>, to: &str) -> PipelineOptions {
         let mut options = PipelineOptions::new(CompatMode::Native, to);
         options.clean = a.flag("clean");
         options.base_dir.clone_from(&self.root);
@@ -166,6 +167,20 @@ impl McpServer {
 
     pub(super) fn convert(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let to = a.str("to").unwrap_or("html");
+        let name = formats::format_spec_with_mode(to, CompatMode::Native).name;
+        if name == FormatId::Pdf
+            || matches!(
+                formats::writer_with_mode(&name, CompatMode::Native),
+                Some(weavon::Writer::Binary(_))
+            )
+        {
+            return Err(ToolError::new(
+                "E_BINARY",
+                cold!(
+                    r#"Use edit to save binary output, for example {"path":"a.md","ops":[{"op":"convert","to":"pdf"}],"output":"a.pdf"}."#
+                ),
+            ));
+        }
         let is_standalone = a.flag("standalone");
         let mut options = self.options(a, to);
         if is_standalone {
@@ -176,14 +191,26 @@ impl McpServer {
         }
         let (bytes, name) = self.source(a, cx)?;
         options.from = Some(input_format(a, &bytes, name.as_deref())?);
+        self.convert_source(&bytes, name.as_deref(), to, options, cx)
+    }
+
+    pub(super) fn convert_source(
+        &self,
+        bytes: &[u8],
+        name: Option<&str>,
+        to: &str,
+        options: PipelineOptions,
+        cx: &mut Context,
+    ) -> Result<Out, ToolError> {
         if to == FormatId::Pdf {
-            let (pdf, _) = pdf(&bytes, name.as_deref().unwrap_or_default(), &options, cx)?;
+            let (pdf, _) = pdf(bytes, name.unwrap_or_default(), &options, cx)?;
             return Ok(Out::Blob {
                 bytes: pdf,
                 mime_type: "application/pdf",
             });
         }
-        let result = convert_bytes(&bytes, name.as_deref(), &options, cx)?;
+        let is_standalone = options.writer_options.template.is_some();
+        let result = convert_bytes(bytes, name, &options, cx)?;
         Ok(output_with_standalone(result.output, to, is_standalone))
     }
 
@@ -471,21 +498,112 @@ fn math_method(name: &str) -> Result<HtmlMathMethod, ToolError> {
     })
 }
 
-pub(super) fn diff(a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
-    let from = a.str("from").unwrap_or("markdown");
-    let read = |key: &str, cx: &mut Context| -> Result<Pandoc, ToolError> {
-        let source = a.need(key)?;
-        Ok(read_bytes(source.as_bytes(), "", Some(from), false, false, cx)?.document)
-    };
-    let (old, new) = (read("old", cx)?, read("new", cx)?);
-    let result = diff_documents_with_check(&old, &new, &DiffOptions::default(), &mut || {
+impl McpServer {
+    pub(super) fn diff(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
+        if let Some(paths) = a.0.and_then(|args| args.lookup("paths")) {
+            let op = a.str("op").unwrap_or("content");
+            if !matches!(op, "content" | "pages" | "matrix") {
+                return Err(ToolError::option("Choose content, pages or matrix."));
+            }
+            if op == "matrix" {
+                use weavon_align::matrix::{MatrixOptions, clause_matrix};
+                let mut docs = Vec::new();
+                let mut budget = cx.limits.max_input_size;
+                for entry in paths.items() {
+                    let name = entry
+                        .as_str()
+                        .ok_or_else(|| ToolError::option("Give paths as strings."))?;
+                    let bytes = self.read_file(name, cx)?;
+                    budget = budget
+                        .checked_sub(bytes.len() as u64)
+                        .ok_or_else(|| ToolError::limit("Matrix inputs exceed the input limit."))?;
+                    docs.push((name, parse_bytes(Some(name), &bytes, a, cx)?));
+                }
+                if docs.len() < 2 {
+                    return Err(ToolError::option("Give at least two paths."));
+                }
+                let named = docs
+                    .iter()
+                    .map(|(path, doc)| (*path, doc.document()))
+                    .collect::<Vec<_>>();
+                let options = MatrixOptions {
+                    limits: (&cx.limits).into(),
+                };
+                let matrix = clause_matrix(&named, &options, &mut || cx.check_deadline().is_ok())
+                    .map_err(|e| ToolError::option(e.to_string()))?;
+                return Ok(Out::Text(matrix.to_json(None)));
+            }
+            let mut paths = paths.items();
+            let invalid = || ToolError::option("Give at least two paths.");
+            let first = paths.next().and_then(|p| p.as_str()).ok_or_else(invalid)?;
+            let bytes = self.read_file(first, cx)?;
+            if bytes.is_empty() {
+                return Err(ToolError::new("E_INPUT", "Empty input."));
+            }
+            let old = parse_bytes(Some(first), &bytes, a, cx)?;
+            let mut out = String::new();
+            for item in paths {
+                let name = item.as_str().ok_or_else(invalid)?;
+                let other = self.read_file(name, cx)?;
+                if other.is_empty() {
+                    return Err(ToolError::new("E_INPUT", "Empty input."));
+                }
+                let new = parse_bytes(Some(name), &other, a, cx)?;
+                out.push_str(name);
+                out.push('\n');
+                if op == "pages" {
+                    let pages = |bytes: &[u8]| {
+                        weavon_pdf::extract_pdf_pages(bytes, cx)?
+                            .collect::<weavon::Result<Vec<_>>>()
+                    };
+                    let delta = weavon_pages::page_diff::page_diff(
+                        &pages(&bytes)?,
+                        &pages(&other)?,
+                        &Default::default(),
+                    )
+                    .map_err(|e| ToolError::option(e.to_string()))?;
+                    for (i, pair) in delta.pages.iter().enumerate() {
+                        if !pair.is_unchanged() {
+                            out.push_str(&weavon_ast::join_text!("p", i + 1, "\n"));
+                        }
+                    }
+                } else {
+                    out.push_str(&render_criticmarkup_diff(&compare(
+                        old.document(),
+                        new.document(),
+                        cx,
+                    )?));
+                }
+                if out.len() as u64 > cx.limits.max_output_size {
+                    return Err(ToolError::limit("Diff exceeds the output limit."));
+                }
+            }
+            return if out.is_empty() {
+                Err(invalid())
+            } else {
+                Ok(Out::Text(out))
+            };
+        }
+        let from = a.str("from").unwrap_or("markdown");
+        let read = |key: &str, cx: &mut Context| -> Result<Pandoc, ToolError> {
+            let source = a.need(key)?;
+            Ok(read_bytes(source.as_bytes(), "", Some(from), false, false, cx)?.document)
+        };
+        let (old, new) = (read("old", cx)?, read("new", cx)?);
+        let result = compare(&old, &new, cx)?;
+        match a.str("to").unwrap_or("criticmarkup") {
+            "criticmarkup" => Ok(Out::Text(render_criticmarkup_diff(&result))),
+            to => Ok(output(write_doc(&result, to, cx)?, to)),
+        }
+    }
+}
+
+fn compare(old: &Pandoc, new: &Pandoc, cx: &Context) -> Result<Pandoc, ToolError> {
+    diff_documents_with_check(old, new, &DiffOptions::default(), &mut || {
         cx.check_deadline().is_ok()
     })
-    .map_err(|error| ToolError::new(weavon::Error::Timeout.code(), error.to_string()))?;
-    match a.str("to").unwrap_or("criticmarkup") {
-        "criticmarkup" => Ok(Out::Text(render_criticmarkup_diff(&result.document))),
-        to => Ok(output(write_doc(&result.document, to, cx)?, to)),
-    }
+    .map(|result| result.document)
+    .map_err(|error| ToolError::new(weavon::Error::Timeout.code(), error.to_string()))
 }
 
 pub(super) fn fmt(a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
@@ -605,7 +723,7 @@ mod tests {
         assert!(html.contains(r#"<h1"#) || html.contains("<h1"), "{html}");
         assert!(html.contains(r#""isError":false"#));
         let docx = call(&server, "convert", r##"{"input":"Hi","to":"docx"}"##);
-        assert!(docx.contains(r#""type":"resource""#), "{docx}");
+        assert!(docx.contains("Use edit"), "{docx}");
         let jail = call(&server, "lint", r#"{"path":"x.md"}"#);
         assert!(
             jail.contains(r#""isError":true"#) && jail.contains("sandbox"),
@@ -686,7 +804,7 @@ mod tests {
             "convert",
             r#"{"path":"main.md","from":"markdown+x_include","to":"pdf"}"#,
         );
-        assert!(reply.contains(r#""mimeType":"application/pdf""#), "{reply}");
+        assert!(reply.contains("Use edit"), "{reply}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1052,10 +1170,7 @@ mod tests {
         let list = server
             .handle(br#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
             .unwrap();
-        assert!(
-            list.contains(r#""tokens":{"type":"integer","minimum":0}"#),
-            "{list}"
-        );
+        assert!(list.contains(r#""tokens":{"type":"integer"}"#), "{list}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

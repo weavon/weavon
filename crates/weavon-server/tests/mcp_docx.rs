@@ -147,6 +147,7 @@ fn server(root: &Path) -> McpServer {
         ..McpConfig::default()
     })
     .unwrap()
+    .with_in_place(true)
 }
 
 struct Exchange {
@@ -207,7 +208,7 @@ fn session<T>(server: &McpServer, steps: impl FnOnce(&mut Agent) -> T) -> T {
         let serving = scope.spawn(move || {
             if let Some(program) = std::env::var_os("WEAVON_BIN") {
                 let status = std::process::Command::new(program)
-                    .args(["mcp", "--allow-write", "--root"])
+                    .args(["mcp", "--allow-write", "--allow-in-place", "--root"])
                     .arg(server.config().root.as_ref().unwrap())
                     .stdin(input)
                     .stdout(output)

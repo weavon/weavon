@@ -181,6 +181,8 @@ pub struct McpServer {
     root: Option<String>,
     pinned_root: Option<PinnedRoot>,
     children: AtomicUsize,
+    allow_in_place: bool,
+    replays: std::sync::Mutex<Vec<edit::Replay>>,
     scan: InjectionScan,
     companion: Option<std::sync::Arc<dyn weavon_companion_ipc::CompanionHost>>,
 }
@@ -302,6 +304,8 @@ impl McpServer {
             root,
             pinned_root,
             children: AtomicUsize::new(0),
+            allow_in_place: false,
+            replays: std::sync::Mutex::default(),
             scan,
             companion: None,
         }
@@ -323,6 +327,12 @@ impl McpServer {
         self.companion.as_deref()
     }
 
+    /// Grants replacement only when the host also grants writes in a pinned root.
+    #[must_use]
+    pub fn with_in_place(mut self, grant: bool) -> Self {
+        self.allow_in_place = grant && self.config.allow_write && self.pinned_root.is_some();
+        self
+    }
     /// Returns the settings.
     pub fn config(&self) -> &McpConfig {
         &self.config
@@ -458,12 +468,22 @@ impl McpServer {
         message_len: usize,
         version: ProtocolVersion,
     ) -> Result<String, Fail> {
-        match &self.config.isolation {
+        let run = || match &self.config.isolation {
             Isolation::InProcess => self.call_tool(params, deadline, version),
             Isolation::Children(program) => {
                 self.call_in_child(program, params, deadline, message_len, version)
             }
-        }
+        };
+        let Some(request) =
+            params.filter(|p| p.lookup("name").and_then(|name| name.as_str()) == Some("edit"))
+        else {
+            return run();
+        };
+        let args = Args(request.lookup("arguments"));
+        let Some(key) = args.str("request_id").filter(|_| !args.flag("dry_run")) else {
+            return run();
+        };
+        self.replay_edit(key, args, version, deadline, run)
     }
 
     fn call_tool(
@@ -565,6 +585,19 @@ fn structured(
         result["isError"] == true,
         result["structuredContent"].clone(),
     )
+}
+
+#[cfg(test)]
+fn test_binary(server: &McpServer, markdown: &str, to: &str) -> Vec<u8> {
+    let mut cx = server.context(None, tools::find("convert").unwrap());
+    let options = server.options(Args(None), to);
+    let tools::Out::Blob { bytes, .. } = server
+        .convert_source(markdown.as_bytes(), None, to, options, &mut cx)
+        .unwrap()
+    else {
+        panic!("expected binary")
+    };
+    bytes
 }
 
 #[cfg(test)]
@@ -691,7 +724,7 @@ mod tests {
     }
 
     #[test]
-    fn initializes_and_lists_six_tools() {
+    fn initializes_and_lists_eight_tools() {
         let server = McpServer::new(McpConfig::default()).unwrap();
         let init = server
             .handle(br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#)
@@ -705,7 +738,7 @@ mod tests {
         let list = server
             .handle(br#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
             .unwrap();
-        assert_eq!(list.matches(r#""inputSchema""#).count(), 6);
+        assert_eq!(list.matches(r#""inputSchema""#).count(), 8);
         assert!(
             server
                 .handle(br#"{"jsonrpc":"2.0","id":3,"method":"nope"}"#)

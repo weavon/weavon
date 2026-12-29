@@ -858,10 +858,6 @@
       1,
       "The memory conversion uses exact powers of two."
     ],
-    "crates/weavon-cli/src/subcommands/check/preflight/raster.rs": [
-      1,
-      "Rounding near the resolution limit can change a DPI finding."
-    ],
     "crates/weavon-cos/src/geometry.rs": [
       1,
       "Stamp rotation can round differently across platforms."
@@ -913,6 +909,10 @@
     "crates/weavon-pdf/src/embedded/pdf/fonts/layers.rs": [
       5,
       "Color glyph gradients use radial distances and angles."
+    ],
+    "crates/weavon-pdf/src/raster.rs": [
+      1,
+      "The glyph transform length controls placement on a rendered page."
     ],
     "crates/weavon-pdf/src/reader/content.rs": [
       1,

@@ -15,6 +15,7 @@ mod driver;
 mod embedded;
 mod media;
 mod plan;
+pub mod raster;
 mod reader;
 mod staging;
 

@@ -84,7 +84,6 @@ fn error_codes_on_stderr() -> Result {
         (&["--unknown"], "E_USAGE", "weavon --help"),
         (&["-f", "json", "broken.json"], "E_PARSE", "--from FORMAT"),
         (&["-f", "+x"], "E_FORMAT", "weavon help convert"),
-        (&["inspect", "notes.md#b9"], "E_ADDRESS", "notes.md#b2"),
         (
             &["extract", "notes.md", "--ocr", "no-such-ocr-program"],
             "E_TOOL_MISSING",
@@ -130,6 +129,14 @@ fn error_codes_on_stderr() -> Result {
         inspected["addresses"],
         json!(["notes.md#b1", "notes.md#b2"])
     );
+    for flag in ["--json", "--error-format=json"] {
+        let bad = work.run(&["inspect", "notes.md#b9", flag])?;
+        assert!(!bad.status.success());
+        let record: Value = serde_json::from_slice(&bad.stderr)?;
+        validate(&record, "E_ADDRESS")?;
+        assert_eq!(record["address"], "notes.md#b9");
+        assert_eq!(record["fix"], Value::Null);
+    }
     let good = work.run(&["inspect", "notes.md#b2", "--json"])?;
     assert!(good.status.success(), "{good:?}");
     fs::write(work.0.join("docs.7z"), b"7z\xbc\xaf\x27\x1c")?;

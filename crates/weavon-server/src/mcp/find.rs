@@ -165,24 +165,31 @@ impl Found {
     }
 }
 
+fn search_path(path: &str) -> Result<&str, ToolError> {
+    if Path::new(path).has_root() {
+        return Err(ToolError::option(cold!(
+            "argument `path` must be a path in the root, not an absolute path"
+        )));
+    }
+    Ok(match path.trim_end_matches(std::path::is_separator) {
+        "" => ".",
+        path => path,
+    })
+}
+
 impl McpServer {
     pub(super) fn find(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
+        let limit = a.num("limit").unwrap_or(DEFAULT_MATCHES);
+        if limit == 0 {
+            return Err(ToolError::option("limit must be positive"));
+        }
         let query = a.need("query")?;
         if query.is_empty() {
             return Err(ToolError::option(cold!(
                 "argument `query` must not be empty"
             )));
         }
-        let path = a.need("path")?;
-        if Path::new(path).has_root() {
-            return Err(ToolError::option(cold!(
-                "argument `path` must be a path in the root, not an absolute path"
-            )));
-        }
-        let path = match path.trim_end_matches(std::path::is_separator) {
-            "" => ".",
-            path => path,
-        };
+        let path = search_path(a.need("path")?)?;
         let case_sensitive = a.flag("case_sensitive");
         let fold = |text: &str| {
             if case_sensitive {
@@ -192,6 +199,25 @@ impl McpServer {
             }
         };
         let needle = fold(query);
+        let literal =
+            a.0.and_then(|v| v.lookup("literal"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+        let words = |c: char| !c.is_alphanumeric() && c != '_';
+        let tokens: Vec<_> = needle.split(words).filter(|s| !s.is_empty()).collect();
+        if !literal && tokens.is_empty() {
+            return Err(ToolError::option("Give at least one word."));
+        }
+        let matches = |text: &str| {
+            let value = fold(text);
+            if literal {
+                value.contains(&needle)
+            } else {
+                tokens
+                    .iter()
+                    .all(|word| value.split(words).any(|s| s == *word))
+            }
+        };
         let max_input = cx.limits.max_input_size;
         let single = match cx.host().path_kind(&self.full_path(path)?, false) {
             Ok(PathKind::Directory) => false,
@@ -206,10 +232,14 @@ impl McpServer {
             }
         };
         let mut found = Found {
-            needle: needle.clone(),
+            needle: if literal {
+                needle.clone()
+            } else {
+                tokens.first().copied().unwrap_or_default().to_owned()
+            },
             case_sensitive,
             matches: Vec::new(),
-            limit: a.num("limit").unwrap_or(DEFAULT_MATCHES).max(1),
+            limit,
             capped: false,
             skipped: Vec::new(),
         };
@@ -218,6 +248,9 @@ impl McpServer {
         let mut retries_left = RETRIES;
         'files: while let Some(file) = pending.pop() {
             cx.check_deadline()?;
+            if file.ends_with(".undo") {
+                continue;
+            }
             if !single {
                 let full = self.full_path(&file)?;
                 match cx.host().path_kind(&full, false) {
@@ -261,7 +294,10 @@ impl McpServer {
                 Ok(Search::Parts(format)) => Some(format),
                 Ok(Search::Nothing) if !single => continue,
                 Err(error) if single => return Err(error.into()),
-                Ok(Search::Nothing) | Err(_) => {
+                Ok(Search::Nothing) => {
+                    return Err(ToolError::new("E_FORMAT", "Unsupported binary input."));
+                }
+                Err(_) => {
                     found.skip(&file);
                     continue;
                 }
@@ -280,7 +316,7 @@ impl McpServer {
                     if index % ITEMS_PER_DEADLINE_CHECK == 0 {
                         cx.check_deadline()?;
                     }
-                    if fold(&text).contains(&needle) && !found.push(&file, None, &text, address) {
+                    if matches(&text) && !found.push(&file, None, &text, address) {
                         break 'files;
                     }
                 }
@@ -288,12 +324,13 @@ impl McpServer {
             }
             let raw = match std::str::from_utf8(&bytes) {
                 Ok(raw) if !raw.contains('\0') => raw,
+                _ if single => return Err(ToolError::new("E_FORMAT", "Unsupported binary input.")),
                 _ => {
                     found.skip(&file);
                     continue;
                 }
             };
-            if !fold(raw).contains(&needle) {
+            if !matches(raw) {
                 continue;
             }
             let parsed = parse_bytes(Some(&file), &bytes, a, cx).ok();
@@ -308,7 +345,7 @@ impl McpServer {
                 }
                 let start = offset;
                 offset += line.len();
-                if !fold(line).contains(&needle) {
+                if !matches(line) {
                     continue;
                 }
                 let address = parsed
@@ -344,7 +381,6 @@ mod tests {
     use std::time::Duration;
 
     use serde_json::{Value, json};
-    use weavon_archive::media::base64_decode;
 
     use crate::mcp::{MIB, McpConfig, McpServer, structured, temp_root};
 
@@ -359,9 +395,7 @@ mod tests {
     }
 
     fn convert(server: &McpServer, markdown: &str, to: &str) -> Vec<u8> {
-        let (failed, out) = structured(server, "convert", json!({"input": markdown, "to": to}));
-        assert!(!failed, "{to}: {out}");
-        base64_decode(out["base64"].as_str().unwrap()).unwrap()
+        crate::mcp::test_binary(server, markdown, to)
     }
 
     fn find(server: &McpServer, query: &str, path: &str) -> Value {

@@ -78,7 +78,10 @@ fn exchange(root: Option<&Path>, messages: &[Value]) -> Vec<Value> {
         let mut command = Command::new(program);
         command.args(["mcp", "--max-input", "1"]);
         match root {
-            Some(root) => command.arg("--allow-write").arg("--root").arg(root),
+            Some(root) => command
+                .args(["--allow-write", "--allow-in-place"])
+                .arg("--root")
+                .arg(root),
             None => command.arg("--sandbox"),
         };
         let mut child = command
@@ -99,7 +102,8 @@ fn exchange(root: Option<&Path>, messages: &[Value]) -> Vec<Value> {
             max_input: MIB as u64,
             ..McpConfig::default()
         })
-        .unwrap();
+        .unwrap()
+        .with_in_place(root.is_some());
         let mut output = Vec::new();
         serve_stream(&server, &mut input.as_bytes(), &mut output).unwrap();
         output
@@ -181,21 +185,16 @@ fn each_listed_tool_has_the_hints_that_apply_to_it() {
     let work = Workspace::new("hints");
     let list = request("tools/list", json!({}));
     let expected = [
-        ("find", "Find text", true),
-        ("inspect", "Inspect a document", true),
-        ("read", "Read a document", true),
-        ("edit", "Edit a document", false),
-        ("check", "Check a document", true),
-        ("convert", "Convert a document", true),
+        "find", "inspect", "read", "check", "diff", "convert", "edit", "help",
     ];
     for version in [LATEST, OLDER] {
         let reply = work.one(version, list.clone());
         let tools = reply["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), expected.len(), "{version}");
-        for (tool, (name, title, read_only)) in tools.iter().zip(expected) {
+        for (tool, name) in tools.iter().zip(expected) {
+            let read_only = name != "edit";
             assert_eq!(tool["name"], name);
-            let mut hints =
-                json!({"title": title, "readOnlyHint": read_only, "openWorldHint": false});
+            let mut hints = json!({"readOnlyHint": read_only, "openWorldHint": false});
             if !read_only {
                 hints["destructiveHint"] = json!(true);
                 hints["idempotentHint"] = json!(false);
@@ -248,7 +247,8 @@ fn a_repeated_edit_changes_nothing() {
         assert_eq!(work.one(LATEST, edit.clone())["result"]["isError"], false);
         let after = files();
         assert_ne!(before, after);
-        assert_eq!(work.one(LATEST, edit)["result"]["isError"], true);
+        let stale = edit["params"]["arguments"]["in_place"] == true;
+        assert_eq!(work.one(LATEST, edit)["result"]["isError"], stale);
         assert_eq!(files(), after);
     }
     assert_eq!(work.read("a.md"), "Pay in 30 or 30 days.\n");
@@ -301,12 +301,16 @@ fn structured_content_matches_the_output_schema_of_its_tool() {
             json!({"path": "a.md", "old": "Hello", "new": "Bye"}),
         ),
         ("check", json!({"path": "a.md"})),
+        ("check", json!({"path":"a.md", "op":"audit", "for":"plain"})),
         ("convert", json!({"path": "a.md"})),
-        ("convert", json!({"path": "a.md", "to": "docx"})),
+        ("diff", json!({"paths":["a.md","sub/b.txt"]})),
+        ("help", json!({})),
+        ("help", json!({"op":"read"})),
         (
             "edit",
             json!({"path": "a.md", "old": "Hello", "new": "Bye", "in_place": true, "expect_sha256": hash}),
         ),
+        ("convert", json!({"path":"a.md","to":"docx"})),
         ("find", json!({"path": "missing", "query": "x"})),
         ("inspect", json!({"path": "missing.md"})),
         ("read", json!({"path": "a.md", "address": "b99"})),
@@ -317,14 +321,24 @@ fn structured_content_matches_the_output_schema_of_its_tool() {
             json!({"input": "{\"blocks\": [", "from": "json"}),
         ),
     ];
-    let failures = calls.len() - 6;
+    let failures = calls.len() - 7;
     let requests: Vec<Value> = std::iter::once(request("tools/list", json!({})))
         .chain(calls.iter().map(|(tool, args)| call(tool, args.clone())))
         .collect();
     let replies = work.session(LATEST, &requests);
     let mut named = std::collections::HashSet::new();
     let tools = replies[0]["result"]["tools"].as_array().unwrap();
-    let schema = |name: &str| &tools.iter().find(|t| t["name"] == name).unwrap()["outputSchema"];
+    let schemas = work.session(
+        LATEST,
+        &tools
+            .iter()
+            .map(|tool| call("help", json!({"op":tool["name"]})))
+            .collect::<Vec<_>>(),
+    );
+    let schema = |name: &str| {
+        &schemas[tools.iter().position(|t| t["name"] == name).unwrap()]["result"]["structuredContent"]
+            ["outputSchema"]
+    };
     for (index, ((tool, args), reply)) in calls.iter().zip(&replies[1..]).enumerate() {
         let result = &reply["result"];
         assert_eq!(
@@ -351,15 +365,21 @@ fn structured_content_matches_the_output_schema_of_its_tool() {
         named.extend(root.as_object().unwrap().keys().map(|name| (*tool, name)));
     }
     for tool in tools {
-        for name in tool["outputSchema"]["properties"]
+        for name in schema(tool["name"].as_str().unwrap())["properties"]
             .as_object()
             .unwrap()
             .keys()
         {
             let tool = tool["name"].as_str().unwrap();
             // `index_cli` in `weavon-cli` has the PDF that gives `warnings`.
-            let is_seen =
-                named.contains(&(tool, name)) || (tool, name.as_str()) == ("read", "warnings");
+            let is_seen = named.contains(&(tool, name))
+                || matches!(
+                    (tool, name.as_str()),
+                    ("read", "warnings" | "mime_type")
+                        | ("check", "signer" | "mime_type")
+                        | ("edit", "status" | "questions" | "undo_path")
+                        | ("diff", "mime_type" | "base64")
+                );
             assert!(is_seen, "no {tool} result has {name}");
         }
     }
@@ -498,10 +518,6 @@ fn templates_name_a_document_and_a_part_and_a_read_gives_its_text() {
     let requests = [
         request("resources/templates/list", json!({})),
         request("resources/list", json!({})),
-        call(
-            "convert",
-            json!({"input": "# 1. Scope\n\nGoods.\n\n# 2. Price\n\nTen.\n", "to": "docx"}),
-        ),
     ];
     let replies = work.session(LATEST, &requests);
     let templates = replies[0]["result"]["resourceTemplates"]
@@ -522,11 +538,11 @@ fn templates_name_a_document_and_a_part_and_a_read_gives_its_text() {
     );
     assert_eq!(replies[1]["result"], json!({"resources": []}));
 
-    let docx = replies[2]["result"]["structuredContent"]["base64"]
-        .as_str()
-        .unwrap();
-    let docx = weavon_archive::media::base64_decode(docx).unwrap();
-    work.write("sub/c.docx", docx);
+    work.write("notes.md", "# 1. Scope\n\nGoods.\n\n# 2. Price\n\nTen.\n");
+    let read = work.one(LATEST, call("read", json!({"path":"notes.md"})));
+    let hash = &read["result"]["structuredContent"]["revision"]["source_sha256"];
+    let edit=work.one(LATEST,call("edit",json!({"path":"notes.md","expect_sha256":hash,"ops":[{"op":"convert","to":"docx"}],"output":"sub/c.docx"})));
+    assert_eq!(edit["result"]["isError"], false, "{edit}");
     work.write("notes.md", "One.\n\nTwo.\n");
     for (uri, text) in [
         ("weavon://doc/notes.md", "One.\n\nTwo.\n"),
@@ -946,7 +962,8 @@ fn find_and_edit_during_a_swap_above_the_root_touch_nothing_outside_the_root() {
             allow_write: true,
             ..McpConfig::default()
         })
-        .unwrap();
+        .unwrap()
+        .with_in_place(true);
         let list = |folder: &rustix::fd::OwnedFd| -> BTreeSet<String> {
             Dir::read_from(folder)
                 .unwrap()
@@ -1042,4 +1059,87 @@ fn find_and_edit_during_a_swap_above_the_root_touch_nothing_outside_the_root() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn addressed_operations_bind_replay_to_intent_and_revision() {
+    let work = Workspace::new("intent");
+    let original = "4.1 Pay within 30 days.\n\n4.2 Late fees.\n\nPay within 30 days.\n";
+    work.write("a.md", original);
+    let part = work.one(
+        LATEST,
+        call("read", json!({"path":"a.md#h4.2","as":"text"})),
+    );
+    let part = &part["result"]["structuredContent"];
+    assert!(
+        part["text"].as_str().unwrap().contains("Late fees"),
+        "{part}"
+    );
+    let rev = &part["revision"];
+    let op = json!({"op":"text","old":"30","new":"45"});
+    let mut args = json!({"path":"a.md#h4.2","ops":[op],"request_id":"one","output":"b.md","expect_sha256":rev["source_sha256"],"analysis_id":rev["analysis_id"]});
+    let first = call("edit", args.clone());
+    args["ops"][0]["new"] = json!("60");
+    let conflict = call("edit", args.clone());
+    args["request_id"] = json!("two");
+    let exists = call("edit", args.clone());
+    args["path"] = json!("a.md");
+    args["ops"][0]["at"] = json!("a.md#h4.2");
+    args["in_place"] = json!(true);
+    args.as_object_mut().unwrap().remove("output");
+    let change = call("edit", args.clone());
+    args["request_id"] = json!("three");
+    let stale = call("edit", args);
+    let replies = work.session(
+        LATEST,
+        &[
+            first.clone(),
+            first,
+            conflict,
+            exists,
+            change.clone(),
+            change,
+            stale,
+        ],
+    );
+    let reply = |i: usize| &replies[i]["result"]["structuredContent"];
+    for i in [0, 1, 4, 5] {
+        assert_eq!(replies[i]["result"]["isError"], false, "{}", replies[i]);
+    }
+    for i in [1, 5] {
+        assert_eq!(reply(i)["status"], "unchanged");
+    }
+    for (i, code) in [(2, "E_CONFLICT"), (3, "E_EXISTS"), (6, "E_ADDRESS_STALE")] {
+        assert_eq!(reply(i)["diagnostics"][0]["code"], code, "{}", replies[i]);
+    }
+    assert_eq!(
+        work.read("b.md"),
+        original.replace("fees.\n\nPay within 30", "fees.\n\nPay within 45")
+    );
+    assert_eq!(
+        work.read("a.md"),
+        original.replace("fees.\n\nPay within 30", "fees.\n\nPay within 60")
+    );
+}
+
+#[test]
+fn check_reports_losses_for_the_requested_destination_without_writing() {
+    let w = Workspace::new("audit");
+    w.write("a.md", "**Bold**\n");
+    let check = |to| {
+        w.one(
+            LATEST,
+            call("check", json!({"op":"audit","path":"a.md","for":to})),
+        )
+    };
+    let plain = check("plain");
+    let audit = &plain["result"]["structuredContent"]["audit"];
+    assert_eq!(audit["target_format"], "plain", "{plain}");
+    assert!(!audit["events"].as_array().unwrap().is_empty());
+    assert_eq!(
+        check("html")["result"]["structuredContent"]["audit"]["target_format"],
+        "html"
+    );
+    assert_eq!(check("unavailable")["result"]["isError"], true);
+    assert_eq!(w.read("a.md"), "**Bold**\n");
 }

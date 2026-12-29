@@ -14,10 +14,10 @@ use weavon::{Context, Diagnostic, FormatId, Result};
 use weavon_core::shared::{stringify, stringify_meta};
 
 use super::folder::Stamp;
+use super::json_str;
 use super::references::{Heading, MAX_LEVEL, outline};
 use super::scan::{Mark, marks};
 use super::workspace::Named;
-use super::{json_str, num_at};
 
 /// A document text with its line index, which [`Doc`] builds once for
 /// each text. It changes byte offsets to LSP positions and back.
@@ -200,6 +200,7 @@ pub(super) struct Doc {
     pub(super) text: String,
     /// The line index of `text`.
     index: LineIndex,
+    pub(super) version: Option<i32>,
     pub(super) from: Option<String>,
     pub(super) diagnostics: Vec<Diagnostic>,
     /// The parse of the last text, with the source spans of its nodes.
@@ -212,12 +213,25 @@ pub(super) struct Doc {
     pub(super) folder_at_open: Option<Named>,
 }
 
+fn text_index(text: &str) -> LineIndex {
+    let lone = |at: usize| text.as_bytes().get(at + 1) != Some(&b'\n');
+    if !text.match_indices('\r').any(|(at, _)| lone(at)) {
+        return LineIndex::new(text);
+    }
+    let mut normalized = text.to_owned();
+    for (at, _) in text.match_indices('\r').filter(|(at, _)| lone(*at)) {
+        normalized.replace_range(at..at + 1, "\n");
+    }
+    LineIndex::new(&normalized)
+}
+
 impl Doc {
     pub(super) fn new(uri: &str, text: String, from: Option<&str>) -> Self {
         Doc {
             uri: uri.to_owned(),
             path: uri_path(uri).and_then(|path| canonical(&path)),
-            index: LineIndex::new(&text),
+            index: text_index(&text),
+            version: None,
             text,
             from: from.map(str::to_owned),
             diagnostics: Vec::new(),
@@ -245,37 +259,72 @@ impl Doc {
         FormatId::from_name(self.from.as_deref()?)
     }
 
-    /// Applies the `contentChanges` of `textDocument/didChange` in order. A
-    /// change with no `range` replaces the text.
-    pub(super) fn change(&mut self, changes: JsonValue<'_>, utf8: bool) {
-        // The line index is correct for the lines before `stale`, so a change
-        // there needs no new index.
-        let mut stale = usize::MAX;
+    /// Commit a batch only after every edit has succeeded against its predecessor.
+    pub(super) fn change(&mut self, changes: JsonValue<'_>, utf8: bool) -> Option<()> {
+        if !changes.is_array() || changes.items().next().is_none() {
+            return None;
+        }
+        let mut text = self.text.clone();
+        let mut index = None;
         for change in changes.items() {
-            let Some(text) = change.lookup("text").and_then(|text| text.as_str()) else {
-                continue;
-            };
-            let range = change.lookup("range").filter(|range| range.is_object());
-            if range.is_none() {
-                text.clone_into(&mut self.text);
-                stale = 0;
-                continue;
+            let replacement = change.lookup("text")?.as_str()?;
+            if let Some(range) = change.lookup("range") {
+                let position = |end| {
+                    let pos = range.lookup(end)?;
+                    let get = |key| usize::try_from(pos.lookup(key)?.as_u64()?).ok();
+                    Some((get("line")?, get("character")?))
+                };
+                let (first, last) = (position("start")?, position("end")?);
+                if first > last {
+                    return None;
+                }
+                let lines = Lines {
+                    text: &text,
+                    index: index.as_ref().unwrap_or(&self.index),
+                    unit: if utf8 {
+                        ColumnUnit::Utf8
+                    } else {
+                        ColumnUnit::Utf16
+                    },
+                };
+                let place = |(line, col)| {
+                    let offset = lines.offset(line, col);
+                    let (actual, units) = lines.position(offset);
+                    let split = units > col;
+                    (actual == line && !(split && utf8)).then_some((offset, split))
+                };
+                let (start, left) = place(first)?;
+                let (end, right) = place(last)?;
+                if left || right {
+                    // The index rounds up. Retain each unmatched half as U+FFFD.
+                    if start == end && left && right && replacement.is_empty() {
+                        continue;
+                    }
+                    let mut insert = String::new();
+                    if left {
+                        insert.push('\u{fffd}');
+                    }
+                    insert.push_str(replacement);
+                    if right {
+                        insert.push('\u{fffd}');
+                    }
+                    text.replace_range(
+                        if left { start.checked_sub(4)? } else { start }..end,
+                        &insert,
+                    );
+                } else {
+                    text.replace_range(start..end, replacement);
+                }
+            } else {
+                replacement.clone_into(&mut text);
             }
-            let line = |end| num_at(range, &[end, "line"]);
-            if line("start").max(line("end")) >= stale {
-                self.index = LineIndex::new(&self.text);
-                stale = usize::MAX;
-            }
-            let lines = self.lines(utf8);
-            let at = |end| lines.offset(line(end), num_at(range, &[end, "character"]));
-            let (start, end) = (at("start"), at("end"));
-            let (start, end) = (start.min(end), start.max(end));
-            stale = stale.min(lines.position(start).0);
-            self.text.replace_range(start..end, text);
+            index = Some(text_index(&text));
         }
-        if stale != usize::MAX {
-            self.index = LineIndex::new(&self.text);
+        if let Some(index) = index {
+            self.index = index;
+            self.text = text;
         }
+        Some(())
     }
 
     pub(super) fn lines(&self, utf8: bool) -> Lines<'_> {
@@ -503,7 +552,8 @@ mod tests {
                     model.replace_range(start..end, &text);
                 }
                 let changes = format!("[{}]", changes.join(","));
-                doc.change(crate::rpc::parse(changes.as_bytes()).unwrap().root(), utf8);
+                doc.change(crate::rpc::parse(changes.as_bytes()).unwrap().root(), utf8)
+                    .unwrap();
                 assert_eq!(doc.text, model, "{changes}");
                 assert_eq!(doc.index, LineIndex::new(&model), "{changes}");
             }

@@ -549,3 +549,30 @@ fn a_docx_edit_can_grow_past_the_input_limit_up_to_the_output_limit() {
     assert_eq!(changed_entries(&source, &edited), ["word/document.xml"]);
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_question_binds_the_office_edit_to_its_source_and_destination() {
+    let root = temp_root("docx-choice");
+    let source = docx(&[plain("red car"), plain("red van")]);
+    std::fs::write(root.join("a.docx"), &source).unwrap();
+    let server = writer(&root);
+    let mut args = json!({
+        "path":"a.docx", "output":"b.docx", "expect_sha256":sha256(&source),
+        "ops":[{"op":"text", "old":"red", "new":"blue"}]
+    });
+    let (failed, ask) = structured(&server, "edit", args.clone());
+    assert!(!failed, "{ask}");
+    let q = &ask["questions"][0];
+    let key = q["id"].as_str().unwrap();
+    args["choices"] = json!({(key):q["candidates"][1]["id"]});
+    assert!(!root.join("b.docx").exists());
+    let mut other = args.clone();
+    other["output"] = json!("other.docx");
+    assert!(structured(&server, "edit", other).0);
+    assert!(!root.join("other.docx").exists());
+    let (failed, result) = structured(&server, "edit", args);
+    assert!(!failed, "{result}");
+    assert_eq!(read(&server, json!({"address":"b.docx#b2"})), "blue van\n");
+    assert_eq!(std::fs::read(root.join("a.docx")).unwrap(), source);
+    std::fs::remove_dir_all(root).unwrap();
+}

@@ -1519,6 +1519,7 @@ dependencies = [
  "serde",
  "serde_json",
  "weavon",
+ "weavon-align",
  "weavon-archive",
  "weavon-ast",
  "weavon-citeproc",
@@ -1528,6 +1529,7 @@ dependencies = [
  "weavon-docx",
  "weavon-embed",
  "weavon-lua",
+ "weavon-pages",
  "weavon-pdf",
 ]
 

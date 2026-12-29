@@ -258,7 +258,19 @@ fn run(
     let mut warnings = 0;
     while let Some((page, substitutes)) = pages.next_for_preflight()? {
         let first = findings.len();
-        let scene = raster::scene(&page, &mut pages, output.is_some(), &mut findings)?;
+        let mut unsupported = Vec::new();
+        let scene =
+            weavon_pdf::raster::scene(&page, &mut pages, output.is_some(), &mut unsupported)?;
+        for (index, bbox) in unsupported {
+            inspect::mark(
+                &page,
+                index,
+                bbox,
+                UNSUPPORTED,
+                cold!("The preview cannot decode this image."),
+                &mut findings,
+            )?;
+        }
         if output.is_some() && !(scene.width > 0.0 && scene.height > 0.0) {
             return Err(pdf_err!(
                 "Page {} has no area, so preflight cannot draw it.",

@@ -130,10 +130,13 @@ impl ChildJob {
             max_memory: None,
             isolation: Isolation::InProcess,
         };
+        let in_place = !settings.0.is_empty() && flag(&mut settings)?;
         if !settings.0.is_empty() {
             return Err(io::Error::other("the settings have too many bytes"));
         }
-        Ok(Self(McpServer::with_root(config, root, scan)))
+        Ok(Self(
+            McpServer::with_root(config, root, scan).with_in_place(in_place),
+        ))
     }
 
     fn settings(server: &McpServer) -> Vec<u8> {
@@ -150,6 +153,7 @@ impl ChildJob {
         settings.flag(config.allow_network);
         settings.u64(u64::try_from(config.timeout.as_millis()).unwrap_or(u64::MAX));
         settings.u64(config.max_input);
+        settings.flag(server.allow_in_place);
         settings.0
     }
 
@@ -264,7 +268,7 @@ mod tests {
             let mut settings = Encoder::default();
             settings.u64(flags[0]);
             settings.str(path);
-            for number in [id[0], id[1], flags[1], flags[2], 1000, 1000] {
+            for number in [id[0], id[1], flags[1], flags[2], 1000, 1000, 0] {
                 settings.u64(number);
             }
             settings.0.extend(end);
@@ -273,11 +277,14 @@ mod tests {
         let id = root.identity();
         let new = |settings: &[u8]| ChildJob::new(settings, crate::mcp::scan_injection).is_ok();
         assert!(new(&settings([1, 0, 1], &path, id, b"")));
-        let sandbox: Vec<u8> = [0u64, 1, 1, 1000, 1000]
+        let sandbox: Vec<u8> = [0u64, 1, 1, 1000, 1000, 0]
             .iter()
             .flat_map(|n| n.to_le_bytes())
             .collect();
         assert!(new(&sandbox));
+        let old = &sandbox[..sandbox.len() - 8];
+        let old_job = ChildJob::new(old, crate::mcp::scan_injection).unwrap();
+        assert!(!old_job.0.allow_in_place);
         let relative = path.trim_start_matches(is_separator);
         let mut refused = vec![
             ("root flag", settings([2, 0, 1], &path, id, b"")),

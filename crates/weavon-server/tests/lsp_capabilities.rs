@@ -171,11 +171,9 @@ fn lsp_capabilities_an_incremental_edit_uses_utf16_columns() {
     let symbols = document(&mut client, "textDocument/documentSymbol", URI);
     assert_eq!(symbols[0]["name"], "漢😀é");
     assert_eq!(symbols[0]["children"][0]["name"], "Second");
-    // A column after the end of a line and a line after the end of the text
-    // are the end of the line and the end of the text.
     let change = json!([
         {"range": {"start": {"line": 0, "character": 99}, "end": {"line": 0, "character": 99}}, "text": "!"},
-        {"range": {"start": {"line": 99, "character": 0}, "end": {"line": 99, "character": 0}}, "text": "# End\n"},
+        {"range": {"start": {"line": 3, "character": 0}, "end": {"line": 3, "character": 0}}, "text": "# End\n"},
     ]);
     client.change(URI, change);
     let symbols = document(&mut client, "textDocument/documentSymbol", URI);
@@ -1147,5 +1145,58 @@ fn lsp_capabilities_rejects_malformed_position_and_range_params() {
             let reply = client.response(method, params.clone());
             assert_eq!(reply["error"]["code"], -32602, "{method} {params}: {reply}");
         }
+    }
+}
+
+#[test]
+fn lsp_versions_guard_full_sync_and_atomic_batches() {
+    let mut c = client();
+    c.open(URI, "markdown", "# Original\n");
+    let send = |c: &mut Client, version, changes: Value| {
+        c.notify(
+            "textDocument/didChange",
+            json!({"textDocument":{"uri":URI,"version":version},"contentChanges":changes}),
+        );
+        document(c, "textDocument/documentSymbol", URI)[0]["name"].clone()
+    };
+    assert_eq!(send(&mut c, 3, json!([{"text":"# 😀bar\n"}])), "😀bar");
+    for v in [3, 2] {
+        assert_eq!(send(&mut c, v, json!([{"text":"# Stale"}])), "😀bar");
+    }
+    for (start, end) in [(1, 0), (4, 4)] {
+        assert_eq!(
+            send(
+                &mut c,
+                4,
+                json!([{"text":"# Partial\n"},{"range":{"start":{"line":start,"character":0},"end":{"line":end,"character":0}},"text":"foo"}])
+            ),
+            "😀bar"
+        );
+    }
+    assert_eq!(
+        send(
+            &mut c,
+            4,
+            json!([{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":3}},"text":"x"}])
+        ),
+        "�x�bar"
+    );
+}
+
+#[test]
+fn lsp_completion_replaces_only_the_anchor_or_note_prefix() {
+    let mut c = client();
+    c.open(
+        URI,
+        "markdown",
+        "# Title {#intro}\n\n[^note]: Detail\n\n😀 [link](#in\n\nSee [^no\n",
+    );
+    for (line, start, label) in [(4, 11, "intro"), (6, 6, "note")] {
+        let at = json!({"line":line,"character":start+2});
+        let result = c.at("textDocument/completion", URI, &at);
+        let edit = &result["items"][0]["textEdit"];
+        assert_eq!(edit["newText"], label, "{result}");
+        assert_eq!(edit["range"]["start"]["character"], start);
+        assert_eq!(edit["range"]["end"], at);
     }
 }

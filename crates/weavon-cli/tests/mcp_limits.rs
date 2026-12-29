@@ -395,16 +395,8 @@ fn a_2025_06_18_session_gets_structured_results_from_the_conversion_process() {
         "{html}"
     );
     let docx = structured(&session.replies[2]);
-    assert_eq!(
-        docx["mime_type"],
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    );
-    assert!(
-        docx["base64"]
-            .as_str()
-            .is_some_and(|base64| base64.starts_with("UEsDB")),
-        "{docx:.300}"
-    );
+    assert_eq!(docx["diagnostics"][0]["code"], "E_BINARY");
+    assert!(docx.get("base64").is_none());
     let stopped = structured(&session.replies[3]);
     assert_eq!(session.replies[3]["result"]["isError"], true);
     assert_eq!(stopped["schema"], "weavon.diagnostics");
@@ -568,6 +560,7 @@ fn agent_skill_mcp_examples() {
     let work = Work::new("agent-mcp");
     fs::create_dir(work.0.join("docs")).unwrap();
     work.write("docs/notes.md", b"# Terms\n\nJune rent.\n");
+    work.write("docs/other.md", b"# Terms\n\nJuly rent.\n");
     let args: Vec<_> = SKILL
         .split('`')
         .find(|s| s.starts_with("weavon mcp "))
@@ -590,7 +583,9 @@ fn agent_skill_mcp_examples() {
     }
     assert_eq!(
         tools,
-        ["find", "inspect", "read", "edit", "check", "convert"]
+        [
+            "find", "inspect", "read", "check", "diff", "convert", "edit", "help"
+        ]
     );
 
     let run = session(&work, &args, &requests);
@@ -609,8 +604,8 @@ fn agent_skill_mcp_examples() {
     assert_eq!(results[0]["matches"][0]["address"], "notes.md#b2");
     assert_eq!(results[1]["blocks"], 2);
     assert_eq!(results[2]["text"], "June rent.");
-    assert_eq!(results[3]["dry_run"], true);
-    assert_eq!(results[4]["findings"], json!([]));
+    assert_eq!(results[6]["dry_run"], true);
+    assert_eq!(results[3]["findings"], json!([]));
     assert!(
         results[5]["text"]
             .as_str()
@@ -666,4 +661,28 @@ fn agent_skill_cli_examples() {
         }
     }
     assert_eq!(commands, ["check", "inspect", "notes.md", "mcp", "pdf"]);
+}
+
+#[test]
+fn replacing_the_source_requires_both_grants_in_the_tool_process() {
+    let work = Work::new("in-place-grants");
+    work.write("a.md", b"before\n");
+    let sha = weavon::revision::Sha256Digest::of(b"before\n").to_string();
+    let mut args = json!({
+        "path":"a.md", "in_place":true, "expect_sha256":sha,
+        "ops":[{"op":"text","old":"before","new":"after"}]
+    });
+    let edit = |flags: &[&str], args: &Value| call(&work, flags, "edit", args.clone()).1;
+    for flags in [&[][..], &["--allow-write"], &["--allow-in-place"]] {
+        let reply = edit(flags, &args);
+        assert_eq!(reply["isError"], true, "{reply}");
+    }
+    args["dry_run"] = json!(true);
+    let preview = edit(&[], &args);
+    assert_eq!(preview["isError"], false, "{preview}");
+    assert_eq!(fs::read(work.0.join("a.md")).unwrap(), b"before\n");
+    args["dry_run"] = json!(false);
+    let written = edit(&["--allow-write", "--allow-in-place"], &args);
+    assert_eq!(written["isError"], false, "{written}");
+    assert_eq!(fs::read(work.0.join("a.md")).unwrap(), b"after\n");
 }

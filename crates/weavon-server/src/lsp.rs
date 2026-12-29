@@ -291,11 +291,6 @@ fn str_at<'t>(value: Option<JsonValue<'t>>, path: &[&str]) -> Option<&'t str> {
     value_at(value, path)?.as_str()
 }
 
-fn num_at(value: Option<JsonValue<'_>>, path: &[&str]) -> usize {
-    let number = value_at(value, path).and_then(|value| value.as_u64());
-    usize::try_from(number.unwrap_or(0)).unwrap_or(0)
-}
-
 impl Lsp<'_> {
     fn doc(&self, uri: &str) -> Option<&Doc> {
         self.docs.iter().find(|doc| doc.uri == uri)
@@ -368,45 +363,62 @@ impl Lsp<'_> {
         let Some(uri) = str_at(call.params, &["textDocument", "uri"]) else {
             return;
         };
+        let version = match value_at(call.params, &["textDocument", "version"]) {
+            None => None,
+            Some(number) => {
+                let Some(v) = number.as_i64().and_then(|v| i32::try_from(v).ok()) else {
+                    return;
+                };
+                Some(v)
+            }
+        };
         weavon_ast::match_name! { call.method,
-                    "textDocument/didOpen" => {
-                        let text = str_at(call.params, &["textDocument", "text"]).unwrap_or_default();
-                        let language =
-                            str_at(call.params, &["textDocument", "languageId"]).unwrap_or_default();
-                        let from = match language {
-                            "markdown" | "pandoc" | "quarto" | "rmarkdown" => Some("markdown"),
-                            _ if formats::reader_with_mode(language, CompatMode::Native).is_some() => {
-                                Some(language)
-                            }
-                            _ if uri.ends_with(".md") => Some("markdown"),
-                            _ => None,
-                        };
-                        let doc = match self.roots {
-                            Roots::PerDocument => Doc::open(uri, text.to_owned(), from),
-                            Roots::Workspace(_) => Doc::new(uri, text.to_owned(), from),
-                        };
-                        self.docs.retain(|doc| doc.uri != uri);
-                        self.docs.push(doc);
-                    },
-                    "textDocument/didChange" => {
-        let utf8 = self.utf8;
-                        if let (Some(doc), Some(changes)) =
-                            (self.doc_mut(uri), call.param("contentChanges"))
-                        {
-                            doc.change(changes, utf8);
-                        }
-                    },
-                    "textDocument/didSave" => {},
-                    "textDocument/didClose" => {
-                        self.docs.retain(|doc| doc.uri != uri);
-                        notices.push(rpc::notification(
-                            "textDocument/publishDiagnostics",
-                            &weavon_data::concat3("{\"uri\":", &json_str(uri), ",\"diagnostics\":[]}"),
-                        ));
+            "textDocument/didOpen" => {
+                let Some(text) = str_at(call.params, &["textDocument", "text"]) else {
+                    return;
+                };
+                let language =
+                    str_at(call.params, &["textDocument", "languageId"]).unwrap_or_default();
+                let from = match language {
+                    "markdown" | "pandoc" | "quarto" | "rmarkdown" => Some("markdown"),
+                    _ if formats::reader_with_mode(language, CompatMode::Native).is_some() => {
+                        Some(language)
+                    }
+                    _ if uri.ends_with(".md") => Some("markdown"),
+                    _ => None,
+                };
+                let mut doc = match self.roots {
+                    Roots::PerDocument => Doc::open(uri, text.to_owned(), from),
+                    Roots::Workspace(_) => Doc::new(uri, text.to_owned(), from),
+                };
+                self.docs.retain(|doc| doc.uri != uri);
+                doc.version = version;
+                self.docs.push(doc);
+            },
+            "textDocument/didChange" => {
+                let utf8 = self.utf8;
+                let (Some(doc), Some(changes)) =
+                    (self.doc_mut(uri), call.param("contentChanges")) else {
                         return;
-                    },
-                    _ => return,
+                    };
+                if doc.version.is_some_and(|old| version.is_none_or(|v| v <= old))
+                    || doc.change(changes, utf8).is_none()
+                {
+                    return;
                 }
+                doc.version = version;
+            },
+            "textDocument/didSave" => {},
+            "textDocument/didClose" => {
+                self.docs.retain(|doc| doc.uri != uri);
+                notices.push(rpc::notification(
+                    "textDocument/publishDiagnostics",
+                    &weavon_data::concat3("{\"uri\":", &json_str(uri), ",\"diagnostics\":[]}"),
+                ));
+                return;
+            },
+            _ => return,
+        }
         notices.extend(self.diagnose(uri));
         if let (Some(preview), Some(doc)) = (self.preview, self.doc(uri)) {
             preview.update(
@@ -504,13 +516,17 @@ impl Lsp<'_> {
             .iter()
             .map(|d| diagnostic(d, &lines))
             .collect();
-        let params = weavon_data::concat5(
+        let version = doc
+            .version
+            .map_or_else(String::new, |v| format!(",\"version\":{v}"));
+        let params = weavon_data::concat_slices(&[
             "{\"uri\":",
             &json_str(uri),
+            &version,
             ",\"diagnostics\":[",
             &items.join(","),
             "]}",
-        );
+        ]);
         Some(rpc::notification(
             "textDocument/publishDiagnostics",
             &params,

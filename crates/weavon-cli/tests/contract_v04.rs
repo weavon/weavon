@@ -514,6 +514,17 @@ fn the_program_keeps_each_line_of_the_contract() -> Result {
         std::fs::write(path, live)?;
         return Ok(());
     }
+    let discovery = |rows: &str| {
+        rows.lines()
+            .filter(|line| line.starts_with("mcp."))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(
+        discovery(CONTRACT),
+        discovery(&live),
+        "MCP discovery changed"
+    );
     if let Some(diff) = broken(CONTRACT, &live) {
         return Err(format!("the program breaks the frozen contract:\n{diff}").into());
     }

@@ -11,6 +11,8 @@ const NATIVE: &[&str] = &[
     "E_ADDRESS",
     "E_ADDRESS_STALE",
     "E_AMBIGUOUS",
+    "E_BINARY",
+    "E_LOCAL_ONLY",
     "E_BUSY",
     "E_CANCELLED",
     "E_CHECK",
@@ -76,6 +78,13 @@ fn error_codes_match_stderr_command_output_and_tool_failures() -> serde_json::Re
             for result in [&command[0], &mcp["structuredContent"]["diagnostics"][0]] {
                 for key in ["schema_version", "code", "message", "address", "fix"] {
                     assert!(result.get(key).is_some(), "{result}");
+                    if code == "E_ADDRESS"
+                        && key == "fix"
+                        && result == &mcp["structuredContent"]["diagnostics"][0]
+                    {
+                        assert!(result[key].is_null());
+                        continue;
+                    }
                     assert_eq!(result[key], stderr[key], "{code} {key}");
                 }
             }

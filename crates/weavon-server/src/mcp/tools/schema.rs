@@ -1,85 +1,52 @@
-//! `tools/list` can go to a model, so a schema names only the members that a
-//! tool adds to its result and `untrusted`.
-
-pub(super) struct Field {
-    name: &'static str,
-    kind: &'static str,
-}
-
-const fn text(name: &'static str) -> Field {
-    field(name, "string")
-}
-
-const fn integer(name: &'static str) -> Field {
-    field(name, "integer")
-}
-
-const fn boolean(name: &'static str) -> Field {
-    field(name, "boolean")
-}
-
-const fn array(name: &'static str) -> Field {
-    field(name, "array")
-}
-
-const fn field(name: &'static str, kind: &'static str) -> Field {
-    Field { name, kind }
-}
-
-const UNTRUSTED: Field = boolean("untrusted");
-const REVISION: Field = field("revision", "object");
-
-pub(super) const FIND: &[Field] = &[
-    array("matches"),
-    boolean("truncated"),
-    array("skipped"),
-    REVISION,
-    UNTRUSTED,
-];
-
-pub(super) const INSPECT: &[Field] = &[
-    text("format"),
-    integer("blocks"),
-    array("metadata"),
-    array("outline"),
-    array("parts"),
-    REVISION,
-    UNTRUSTED,
-];
-
-pub(super) const READ: &[Field] = &[
-    text("text"),
-    integer("tokens"),
-    boolean("truncated"),
-    text("address"),
-    array("warnings"),
-    REVISION,
-    UNTRUSTED,
-];
-
-pub(super) const EDIT: &[Field] = &[
-    text("old_sha256"),
-    text("new_sha256"),
-    text("output_path"),
-    boolean("in_place"),
-    boolean("dry_run"),
-    array("changes"),
-    text("undo_path"),
-    UNTRUSTED,
-];
-
-pub(super) const CHECK: &[Field] = &[array("findings"), REVISION, UNTRUSTED];
-
-pub(super) const CONVERT: &[Field] = &[text("text"), text("mime_type"), text("base64"), UNTRUSTED];
-
-pub(super) fn json(fields: &[Field]) -> String {
-    let properties: Vec<String> = fields
-        .iter()
-        .map(|field| weavon_data::concat5("\"", field.name, "\":{\"type\":\"", field.kind, "\"}"))
-        .collect();
-    weavon_data::concat3(
-        r#"{"type":"object","properties":{"#,
-        &properties.join(","),
-        "}}",
-    )
+pub(super) fn help(name: &str) -> (&'static str, &'static str) {
+    match name {
+        "find" => (
+            cold!(
+                r#"{"type":"object","properties":{"matches":{"type":"array"},"truncated":{"type":"boolean"},"skipped":{"type":"array"},"revision":{"type":"object"},"untrusted":{"type":"boolean"}}}"#
+            ),
+            cold!(r#"{"query":"price","path":"."}"#),
+        ),
+        "inspect" => (
+            cold!(
+                r#"{"type":"object","properties":{"format":{"type":"string"},"blocks":{"type":"integer"},"metadata":{"type":"array"},"outline":{"type":"array"},"parts":{"type":"array"},"revision":{"type":"object"},"untrusted":{"type":"boolean"}}}"#
+            ),
+            cold!(r#"{"path":"a.md"}"#),
+        ),
+        "read" => (
+            cold!(
+                r#"{"type":"object","properties":{"text":{"type":"string"},"tokens":{"type":"integer"},"truncated":{"type":"boolean"},"address":{"type":"string"},"warnings":{"type":"array"},"revision":{"type":"object"},"mime_type":{"type":"string"},"untrusted":{"type":"boolean"}}}"#
+            ),
+            cold!(r#"{"path":"a.md","at":"h4.2"}"#),
+        ),
+        "edit" => (
+            cold!(
+                r#"{"type":"object","properties":{"old_sha256":{"type":"string"},"new_sha256":{"type":"string"},"output_path":{"type":"string"},"in_place":{"type":"boolean"},"dry_run":{"type":"boolean"},"changes":{"type":"array"},"undo_path":{"type":"string"},"status":{"type":"string"},"questions":{"type":"array"},"untrusted":{"type":"boolean"}}}"#
+            ),
+            cold!(r#"{"path":"a.md","ops":[{"op":"text","old":"30","new":"45"}],"dry_run":true}"#),
+        ),
+        "check" => (
+            cold!(
+                r#"{"type":"object","properties":{"findings":{"type":"array"},"audit":{"type":"object"},"signer":{"type":"string"},"mime_type":{"type":"string"},"revision":{"type":"object"},"untrusted":{"type":"boolean"}}}"#
+            ),
+            cold!(r#"{"path":"a.md","op":"lint"}"#),
+        ),
+        "convert" => (
+            cold!(
+                r#"{"type":"object","properties":{"text":{"type":"string"},"untrusted":{"type":"boolean"}}}"#
+            ),
+            cold!(r#"{"input":"Hello","to":"html"}"#),
+        ),
+        "diff" => (
+            cold!(
+                r#"{"type":"object","properties":{"text":{"type":"string"},"mime_type":{"type":"string"},"base64":{"type":"string"},"untrusted":{"type":"boolean"}}}"#
+            ),
+            cold!(r#"{"paths":["a.md","b.md"]}"#),
+        ),
+        _ => (
+            cold!(
+                r#"{"type":"object","properties":{"actions":{"type":"array"},"tool":{"type":"object"},"outputSchema":{"type":"object"},"example":{"type":"object"},"untrusted":{"type":"boolean"}}}"#
+            ),
+            cold!(r#"{"op":"edit"}"#),
+        ),
+    }
 }

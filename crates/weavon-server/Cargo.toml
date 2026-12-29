@@ -16,6 +16,7 @@ office-edit = ["dep:weavon-docx"]
 
 [dependencies]
 weavon = { workspace = true, features = ["reader-pdf"] }
+weavon-align = { workspace = true }
 weavon-ast = { workspace = true }
 weavon-citeproc = { workspace = true }
 weavon-companion-ipc.workspace = true
@@ -25,6 +26,7 @@ weavon-data = { workspace = true }
 weavon-docx = { workspace = true, optional = true }
 weavon-embed = { workspace = true }
 weavon-lua = { workspace = true, optional = true }
+weavon-pages = { workspace = true }
 weavon-pdf = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]

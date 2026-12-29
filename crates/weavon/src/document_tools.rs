@@ -558,8 +558,41 @@ impl AddressedDocument {
         envelope: bool,
         cx: &mut Context,
     ) -> Result<String, ExtractError> {
+        self.extract_text(address, tokens, envelope, false, cx)
+    }
+
+    /// Reads the source that an addressed edit will change.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same selection and conversion errors as [Self::extract].
+    pub fn extract_editable(
+        &self,
+        address: Option<&str>,
+        tokens: usize,
+        cx: &mut Context,
+    ) -> Result<String, ExtractError> {
+        self.extract_text(address, tokens, false, true, cx)
+    }
+
+    fn extract_text(
+        &self,
+        address: Option<&str>,
+        tokens: usize,
+        envelope: bool,
+        editable: bool,
+        cx: &mut Context,
+    ) -> Result<String, ExtractError> {
         let source = self.revision.source_id.as_str();
         let (text, address) = match address {
+            _ if editable => {
+                let part = address.map(|value| self.part(value)).transpose()?;
+                let text = self.editable_text(part.as_ref(), cx)?;
+                let name = part
+                    .as_ref()
+                    .map_or_else(|| Some(source.to_owned()), |p| self.locator(p));
+                (text, name)
+            }
             Some(address) => {
                 let part = self.part(address)?;
                 (self.part_text(&part, cx)?, self.locator(&part))
