@@ -185,7 +185,7 @@ pub fn slide_spans(
             }
         }
     }
-    if result.is_empty() {
+    if selection.is_some() && result.is_empty() {
         return Err(edit_err!(NotFound, "No such slide text"));
     }
     Ok(result)

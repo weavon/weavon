@@ -3,10 +3,80 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const zlib = require("node:zlib");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 const playwright = require("playwright");
 const axe = require("axe-core");
+
+function patchZip(zipBytes, replacements) {
+  const buf = Buffer.from(zipBytes);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= 0; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  assert.notEqual(eocd, -1);
+  const entryCount = buf.readUInt16LE(eocd + 10);
+  let cdOffset = buf.readUInt32LE(eocd + 16);
+  const entries = [];
+  for (let i = 0; i < entryCount; i++) {
+    const method = buf.readUInt16LE(cdOffset + 10);
+    const compSize = buf.readUInt32LE(cdOffset + 20);
+    const nameLen = buf.readUInt16LE(cdOffset + 28);
+    const extraLen = buf.readUInt16LE(cdOffset + 30);
+    const commentLen = buf.readUInt16LE(cdOffset + 32);
+    const localOffset = buf.readUInt32LE(cdOffset + 42);
+    const name = buf.subarray(cdOffset + 46, cdOffset + 46 + nameLen).toString("utf8");
+    const localNameLen = buf.readUInt16LE(localOffset + 26);
+    const localExtraLen = buf.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    const raw = buf.subarray(dataStart, dataStart + compSize);
+    const data = Object.hasOwn(replacements, name)
+      ? Buffer.from(replacements[name], "utf8")
+      : method === 0 ? raw : zlib.inflateRawSync(raw);
+    entries.push({ name, data });
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+  }
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const comp = zlib.deflateRawSync(data);
+    const crc = zlib.crc32(data) >>> 0;
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(comp.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(local, 30);
+    locals.push(local, comp);
+    const cd = Buffer.alloc(46 + nameBuf.length);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(20, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(8, 10);
+    cd.writeUInt32LE(crc, 16);
+    cd.writeUInt32LE(comp.length, 20);
+    cd.writeUInt32LE(data.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt32LE(offset, 42);
+    nameBuf.copy(cd, 46);
+    centrals.push(cd);
+    offset += local.length + comp.length;
+  }
+  const cdSize = centrals.reduce((sum, b) => sum + b.length, 0);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(cdSize, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, ...centrals, end]);
+}
 
 const directory = process.argv[2];
 const fixtures = path.resolve(__dirname, "../conformance/fixtures/reader-baseline");
@@ -92,6 +162,12 @@ async function drive(name, url, requests) {
         assert.ok(policy.includes(rule));
       }
     }
+    const serverPolicy = (await context.request.get(url + "server.html")).headers()["content-security-policy"].split("; ");
+    assert.ok(serverPolicy.includes("default-src 'self'"));
+    assert.ok(serverPolicy.includes("script-src 'self' 'wasm-unsafe-eval'"));
+    const offlinePolicy = (await context.request.get(url + "offline.js")).headers()["content-security-policy"].split("; ");
+    assert.ok(offlinePolicy.includes("default-src 'none'"));
+    assert.ok(offlinePolicy.includes("connect-src 'self'"));
     await page.waitForFunction(() => navigator.serviceWorker.controller && document.fonts.status === "loaded");
     await context.setOffline(true);
     await page.reload({ waitUntil: "load" });
@@ -190,6 +266,56 @@ async function drive(name, url, requests) {
     await page.waitForFunction(() => document.querySelector("#value").value === "current");
     assert.equal(await page.evaluate(() => marks.active), 1);
     await close();
+
+    const xlsxBase = fs.readFileSync(path.join(fixtures, "xlsx-cached-formula.xlsx"));
+    const definedXlsx = patchZip(xlsxBase, {
+      "xl/workbook.xml": '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Totals" sheetId="1" r:id="rSheet1"/></sheets><definedNames><definedName name="Nums">Totals!$A$1:$B$1</definedName></definedNames></workbook>',
+      "xl/worksheets/sheet1.xml": '<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:B2"/><sheetData><row r="1"><c r="A1" t="n"><v>8</v></c><c r="B1" t="n"><v>3</v></c></row><row r="2"><c r="A2" t="n"><f>SUM(Nums)</f><v>11</v></c><c r="B2" t="n"><f>A1-B1</f><v>5</v></c></row></sheetData></worksheet>',
+    });
+    await measured(() => page.setInputFiles("#file", {
+      name: "defined.xlsx", mimeType: "application/octet-stream", buffer: definedXlsx,
+    }));
+    await page.fill("#value", "12");
+    const defApply = await measured(() => page.click("#apply"));
+    assert.ok(defApply.painted.includes("15"));
+    assert.doesNotMatch(await page.textContent("#totals"), /#NAME\?/);
+    assert.match(await page.textContent("#totals"), /to 15\./);
+    await close();
+
+    await measured(() => page.setInputFiles("#file", {
+      name: "hundred.txt", mimeType: "text/plain",
+      buffer: Buffer.from(Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join("\n")),
+    }));
+    await page.fill("#value", "line 1a\nline 1b");
+    await measured(() => page.click("#apply"));
+    assert.match(await page.textContent("#range"), /of 101/);
+    await close();
+
+    await measured(() => page.setInputFiles("#file", {
+      name: "hundred.md", mimeType: "text/markdown",
+      buffer: Buffer.from(Array.from({ length: 100 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n")),
+    }));
+    await page.fill("#value", "Paragraph 1a.\n\nParagraph 1b.");
+    await measured(() => page.click("#apply"));
+    assert.match(await page.textContent("#range"), /of 101/);
+    await close();
+
+    let sixtyRows = '<row r="1"><c r="A1" t="n"><v>8</v></c><c r="B1" t="n"><f>A1+1</f><v>9</v></c></row>';
+    for (let r = 2; r <= 60; r++) {
+      sixtyRows += `<row r="${r}"><c r="B${r}" t="n"><f>A1+${r}</f><v>${8 + r}</v></c></row>`;
+    }
+    const sixtyXlsx = patchZip(xlsxBase, {
+      "xl/worksheets/sheet1.xml": `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:B60"/><sheetData>${sixtyRows}</sheetData></worksheet>`,
+    });
+    await measured(() => page.setInputFiles("#file", {
+      name: "sixty.xlsx", mimeType: "application/octet-stream", buffer: sixtyXlsx,
+    }));
+    await page.fill("#value", "12");
+    await measured(() => page.click("#apply"));
+    assert.match(await page.textContent("#totals"), /to 13\./);
+    assert.match(await page.textContent("#totals"), /more formula/);
+    await close();
+
     const peak = await measureMemory(page, context, name);
     const marks = await page.evaluate(() => window.marks);
     await close();

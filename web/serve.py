@@ -6,7 +6,15 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from stage import CSP
+from stage import CSP, OFFLINE_CSP, SERVER_CSP
+
+
+def policy_for(path):
+    if path == "/server.html":
+        return SERVER_CSP
+    if path == "/offline.js":
+        return OFFLINE_CSP
+    return CSP
 
 
 class EditorHandler(SimpleHTTPRequestHandler):
@@ -14,8 +22,7 @@ class EditorHandler(SimpleHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/offline.js":
             self.send_header("Cache-Control", "public, max-age=3600")
-        if path not in ("/server.html", "/offline.js"):
-            self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", policy_for(path))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         super().end_headers()

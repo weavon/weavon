@@ -131,11 +131,25 @@ function send(change, offset = current.offset) {
     current.file = result ? result.body : data.output;
     current.offset = offset;
     show(data.view, result?.header.receipt);
-    get("totals").textContent = result
-      ? result.header.formula_deltas.map(delta => delta.address + " changed from " + delta.before + " to " + delta.after + ".").join(" ")
-      : "";
+    get("totals").textContent = result ? formatTotals(result.header) : "";
     statusText(result ? "Applied. Save a copy to keep the change." : "Choose a passage or cell. Use the arrow keys to move.");
   };
+}
+
+function formatTotals(header) {
+  const label = text => (text === "" ? "empty" : text);
+  const parts = header.formula_deltas.map(
+    delta => delta.address + " changed from " + label(delta.before) + " to " + label(delta.after) + ".",
+  );
+  if (header.formula_deltas_omitted) {
+    parts.push(
+      header.formula_deltas_omitted +
+        " more formula " +
+        (header.formula_deltas_omitted === 1 ? "cell" : "cells") +
+        " changed.",
+    );
+  }
+  return parts.join(" ");
 }
 
 async function openFile(file) {

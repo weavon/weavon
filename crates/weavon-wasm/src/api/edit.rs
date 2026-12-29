@@ -228,20 +228,38 @@ fn source_range(
     Ok(raw)
 }
 
+pub(super) struct BoundedReceipt {
+    pub(super) receipt: Receipt,
+    pub(super) changes_omitted: usize,
+    pub(super) moves_omitted: usize,
+}
+
 fn receipt(before: &AddressedDocument, after: &AddressedDocument) -> Receipt {
-    type Block = (Option<Locator>, Sha256Digest);
+    bounded_receipt(before, after, None, usize::MAX, usize::MAX).receipt
+}
+
+pub(super) fn bounded_receipt(
+    before: &AddressedDocument,
+    after: &AddressedDocument,
+    priority_move: Option<&Locator>,
+    max_changes: usize,
+    max_moves: usize,
+) -> BoundedReceipt {
+    type Block = (usize, Sha256Digest);
     let blocks = |document: &AddressedDocument| -> Vec<Block> {
         let blocks = document.document().blocks.iter().enumerate();
         blocks
             .map(|(index, block)| {
-                let address = document.address(index).and_then(|text| text.parse().ok());
                 let text = document
                     .block_range(index)
                     .and_then(|range| document.text()?.get(range).map(str::to_owned))
                     .unwrap_or_else(|| stringify_blocks(std::slice::from_ref(block)).into_string());
-                (address, Sha256Digest::of(text.as_bytes()))
+                (index, Sha256Digest::of(text.as_bytes()))
             })
             .collect()
+    };
+    let locator = |document: &AddressedDocument, index: usize| -> Option<Locator> {
+        document.address(index)?.parse().ok()
     };
     let (old, new) = (blocks(before), blocks(after));
     let same = |(a, b): &(&Block, &Block)| a.1 == b.1;
@@ -257,36 +275,91 @@ fn receipt(before: &AddressedDocument, after: &AddressedDocument) -> Receipt {
     let (old_changed, new_changed) = (&old[start..old.len() - end], &new[start..new.len() - end]);
 
     let mut receipt = Receipt::new(before.revision().clone(), after.revision().clone());
+    let mut changes_omitted = 0;
     for index in 0..old_changed.len().max(new_changed.len()) {
-        receipt
-            .changes
-            .extend(match (old_changed.get(index), new_changed.get(index)) {
-                (Some((_, before)), Some((_, after))) if before == after => None,
-                (Some((Some(locator), before)), Some((_, after))) => Some(EditChange::Replaced {
-                    locator: locator.clone(),
-                    before: *before,
-                    after: *after,
-                }),
-                (Some((Some(locator), before)), None) => Some(EditChange::Removed {
-                    locator: locator.clone(),
-                    before: *before,
-                }),
-                (None, Some((Some(locator), after))) => Some(EditChange::Inserted {
-                    locator: locator.clone(),
-                    after: *after,
-                }),
-                _ => None,
-            });
-    }
-    let tail = old[old.len() - end..].iter().zip(&new[new.len() - end..]);
-    for ((old, _), (new, _)) in tail {
-        if let (Some(old), Some(new)) = (old, new)
-            && old != new
-        {
-            receipt
-                .moves
-                .push(AddressMove::new(old.clone(), new.clone()));
+        let entry = match (old_changed.get(index), new_changed.get(index)) {
+            (Some((_, before_digest)), Some((_, after_digest)))
+                if before_digest == after_digest =>
+            {
+                None
+            }
+            (Some(&(old_idx, before_digest)), Some(&(_, after_digest))) => {
+                if receipt.changes.len() < max_changes {
+                    locator(before, old_idx).map(|locator| EditChange::Replaced {
+                        locator,
+                        before: before_digest,
+                        after: after_digest,
+                    })
+                } else {
+                    if before.address(old_idx).is_some() {
+                        changes_omitted += 1;
+                    }
+                    None
+                }
+            }
+            (Some(&(old_idx, before_digest)), None) => {
+                if receipt.changes.len() < max_changes {
+                    locator(before, old_idx).map(|locator| EditChange::Removed {
+                        locator,
+                        before: before_digest,
+                    })
+                } else {
+                    if before.address(old_idx).is_some() {
+                        changes_omitted += 1;
+                    }
+                    None
+                }
+            }
+            (None, Some(&(new_idx, after_digest))) => {
+                if receipt.changes.len() < max_changes {
+                    locator(after, new_idx).map(|locator| EditChange::Inserted {
+                        locator,
+                        after: after_digest,
+                    })
+                } else {
+                    if after.address(new_idx).is_some() {
+                        changes_omitted += 1;
+                    }
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some(change) = entry {
+            receipt.changes.push(change);
         }
     }
-    receipt
+    let priority_text = priority_move.map(ToString::to_string);
+    let mut moves_omitted = 0;
+    let tail = old[old.len() - end..].iter().zip(&new[new.len() - end..]);
+    for (&(old_idx, _), &(new_idx, _)) in tail {
+        let (Some(old_str), Some(new_str)) = (before.address(old_idx), after.address(new_idx))
+        else {
+            continue;
+        };
+        if old_str == new_str {
+            continue;
+        }
+        let is_priority = priority_text.as_deref() == Some(old_str.as_str());
+        if is_priority && max_moves > 0 {
+            if let (Ok(old_loc), Ok(new_loc)) = (old_str.parse(), new_str.parse()) {
+                if receipt.moves.len() == max_moves {
+                    receipt.moves.pop();
+                    moves_omitted += 1;
+                }
+                receipt.moves.insert(0, AddressMove::new(old_loc, new_loc));
+            }
+        } else if receipt.moves.len() < max_moves {
+            if let (Ok(old_loc), Ok(new_loc)) = (old_str.parse(), new_str.parse()) {
+                receipt.moves.push(AddressMove::new(old_loc, new_loc));
+            }
+        } else {
+            moves_omitted += 1;
+        }
+    }
+    BoundedReceipt {
+        receipt,
+        changes_omitted,
+        moves_omitted,
+    }
 }

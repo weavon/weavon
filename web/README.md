@@ -34,10 +34,13 @@ Edit the full text in the field even when the preview shortens a long line.
 ## Serve the editor
 
 Serve the staged directory on HTTPS or loopback. The supplied Python server
-sends the policy in `_headers` on the private page and the dedicated worker.
-Apply those response headers on your host as well. Both responses require
-`worker-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'` and
-`connect-src 'none'`. The service worker loads the fixed list of application
+sends the policy in `_headers` on every staged path, including the private page,
+the dedicated worker, the toolkit page `server.html` and the service worker
+`offline.js`. Apply those response headers on your host as well. The private
+page and document worker require `worker-src 'self'`,
+`script-src 'self' 'wasm-unsafe-eval'` and `connect-src 'none'`. `server.html`
+uses the toolkit same-origin policy, and `offline.js` allows only same-origin
+scripts and fetches. The service worker loads the fixed list of application
 assets during installation. The document worker reads the module from a
 same-origin script and runs one document at a time. It never calls the
 server API. Opening another file or closing the page terminates that worker.
@@ -83,9 +86,13 @@ Errors keep the usual nonzero code and JSON payload.
   `apply`, supply the selected `address`, the previous `revision` as
   `expect_sha256`, and the replacement string as `new`. For a cell, supply
   `kind` as `text`, `number`, `boolean`, `empty` or `formula`. The header contains
-  `protocol`, `receipt` (including `moves`) and `formula_deltas`. The raw body is
-  the complete edited file. Use it as the next input. A changed revision or
-  an address from a different file fails before writing.
+  `protocol`, `receipt` (including `moves`) and `formula_deltas`, bounded to
+  the header limit. When an edit produces more changes, moves or formula deltas
+  than fit in the header, the header includes `changes_omitted`, `moves_omitted`
+  or `formula_deltas_omitted` with the omitted counts while keeping every change
+  and recalculated value in the raw body. The raw body is the complete edited
+  file. Use it as the next input. A changed revision or an address from a
+  different file fails before writing.
 
 ## Verify
 

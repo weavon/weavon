@@ -743,6 +743,7 @@ class Runtime {
   static start(module) {
     const runtime = new Runtime();
     runtime.exports = new WebAssembly.Instance(module, runtime.#imports(module)).exports;
+    runtime.exports.main?.(0, 0);
     return runtime;
   }
 
@@ -750,6 +751,7 @@ class Runtime {
     const runtime = new Runtime();
     const instance = await WebAssembly.instantiate(module, runtime.#imports(module));
     runtime.exports = instance.exports;
+    runtime.exports.main?.(0, 0);
     return runtime;
   }
 
@@ -874,6 +876,11 @@ export class WeavonWasm extends WeavonCore {
   /** The compiled module, for example for `createWeavonWorker`. */
   get module() {
     return this.#module;
+  }
+
+  /** The current WebAssembly linear memory page count. */
+  get memoryPages() {
+    return this.#runtime.exports.memory.buffer.byteLength / 65536;
   }
 
   /**

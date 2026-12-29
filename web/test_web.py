@@ -17,7 +17,7 @@ ROOT = WEB.parent
 sys.path.insert(0, str(WEB))
 sys.path.insert(0, str(ROOT / "tools"))
 from serve import server
-from stage import LIMITS, ledger
+from stage import CSP as PRIVATE_CSP, LIMITS, OFFLINE_CSP, SERVER_CSP, ledger
 from paths import cargo_binary, cargo_target_dir
 
 NODE = shutil.which("node")
@@ -114,18 +114,35 @@ class Toolkit(unittest.TestCase):
                 thread = threading.Thread(target=http.serve_forever)
                 thread.start()
                 try:
-                    for path in ("/", "/index.html", "/worker.js"):
+                    headers_file = (folder / "_headers").read_text(encoding="utf-8")
+                    self.assertIn("/*\n  Content-Security-Policy: " + PRIVATE_CSP, headers_file)
+                    expected = [
+                        ("/", PRIVATE_CSP, "index.html"),
+                        ("/index.html", PRIVATE_CSP, "index.html"),
+                        ("/worker.js", PRIVATE_CSP, "worker.js"),
+                        ("/server.html", SERVER_CSP, "server.html"),
+                        ("/offline.js", OFFLINE_CSP, "offline.js"),
+                        ("/editor.js", PRIVATE_CSP, "editor.js"),
+                        ("/frame.js", PRIVATE_CSP, "frame.js"),
+                        ("/weavon.local.js", PRIVATE_CSP, "weavon.local.js"),
+                        ("/app.js", PRIVATE_CSP, "app.js"),
+                        ("/bridge.js", PRIVATE_CSP, "bridge.js"),
+                    ]
+                    for path, expected_policy, filename in expected:
                         conn = HTTPConnection("127.0.0.1", http.server_port, timeout=10)
                         try:
                             conn.request("GET", path)
                             reply = conn.getresponse()
-                            self.assertEqual(reply.status, 200)
-                            self.assertEqual(reply.read(), (folder / (path[1:] or "index.html")).read_bytes())
+                            self.assertEqual(reply.status, 200, path)
+                            self.assertEqual(reply.read(), (folder / filename).read_bytes())
                             policy = reply.getheader("Content-Security-Policy")
-                            for rule in ("connect-src 'none'", "worker-src 'self'",
-                                         "script-src 'self' 'wasm-unsafe-eval'"):
-                                self.assertIn(rule, policy.split("; "))
-                            self.assertIn(path + "\n  Content-Security-Policy: " + policy, (folder / "_headers").read_text())
+                            self.assertEqual(policy, expected_policy, path)
+                            self.assertEqual(reply.getheader("X-Content-Type-Options"), "nosniff", path)
+                            self.assertEqual(reply.getheader("Referrer-Policy"), "no-referrer", path)
+                            if path in ("/", "/index.html", "/worker.js", "/server.html", "/offline.js"):
+                                self.assertIn(path + "\n  Content-Security-Policy: " + policy, headers_file)
+                            if path == "/offline.js":
+                                self.assertEqual(reply.getheader("Cache-Control"), "public, max-age=3600")
                         finally:
                             conn.close()
                 finally:

@@ -76,6 +76,13 @@ impl View {
     }
 }
 
+const MAX_HEADER_BYTES: usize = 4096;
+const MAX_HEADER_CHANGES: usize = 32;
+const MAX_HEADER_MOVES: usize = 128;
+#[cfg(feature = "editor")]
+const MAX_HEADER_DELTAS: usize = 128;
+const MAX_DELTA_TEXT_BYTES: usize = 128;
+
 #[derive(Serialize)]
 struct Delta {
     address: String,
@@ -87,6 +94,166 @@ struct Change {
     bytes: Vec<u8>,
     receipt: Receipt,
     deltas: Vec<Delta>,
+    changes_omitted: usize,
+    moves_omitted: usize,
+    deltas_omitted: usize,
+}
+
+impl Change {
+    #[cfg(feature = "editor")]
+    fn from_receipt(bytes: Vec<u8>, receipt: Receipt) -> Self {
+        Self {
+            bytes,
+            receipt,
+            deltas: Vec::new(),
+            changes_omitted: 0,
+            moves_omitted: 0,
+            deltas_omitted: 0,
+        }
+    }
+}
+
+fn truncate_text(text: &mut String, max_bytes: usize) {
+    if text.len() <= max_bytes {
+        return;
+    }
+    let mut end = max_bytes.saturating_sub(3);
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text.push_str("...");
+}
+
+fn render_apply_header(
+    base_receipt: &Receipt,
+    changes: &[EditChange],
+    moves: &[AddressMove],
+    deltas: &[Delta],
+    changes_omitted: usize,
+    moves_omitted: usize,
+    deltas_omitted: usize,
+) -> Option<String> {
+    let mut receipt = Receipt::new(base_receipt.base.clone(), base_receipt.result.clone());
+    receipt.changes.extend_from_slice(changes);
+    receipt.moves.extend_from_slice(moves);
+    let receipt_json = receipt.to_json();
+    let deltas_bytes = encode(deltas, MAX_HEADER_BYTES).ok()?;
+    let deltas_json = String::from_utf8(deltas_bytes).ok()?;
+    let mut header = format!(
+        r#"{{"protocol":"editor.v1","receipt":{},"formula_deltas":{deltas_json}"#,
+        receipt_json.trim_end()
+    );
+    if changes_omitted > 0 {
+        use std::fmt::Write as _;
+        let _ = write!(header, r#","changes_omitted":{changes_omitted}"#);
+    }
+    if moves_omitted > 0 {
+        use std::fmt::Write as _;
+        let _ = write!(header, r#","moves_omitted":{moves_omitted}"#);
+    }
+    if deltas_omitted > 0 {
+        use std::fmt::Write as _;
+        let _ = write!(header, r#","formula_deltas_omitted":{deltas_omitted}"#);
+    }
+    header.push('}');
+    (header.len() <= MAX_HEADER_BYTES).then_some(header)
+}
+
+fn max_fitting(high: usize, mut fits: impl FnMut(usize) -> bool) -> usize {
+    let (mut lo, mut hi) = (0usize, high);
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        if fits(mid) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    lo
+}
+
+fn fit_apply_header(mut changed: Change, selected: &Locator) -> Result<(String, Vec<u8>), Failure> {
+    if let Some(pos) = changed
+        .receipt
+        .moves
+        .iter()
+        .position(|mv| mv.old == *selected)
+        && pos > 0
+    {
+        let mv = changed.receipt.moves.remove(pos);
+        changed.receipt.moves.insert(0, mv);
+    }
+    for delta in &mut changed.deltas {
+        truncate_text(&mut delta.before, MAX_DELTA_TEXT_BYTES);
+        truncate_text(&mut delta.after, MAX_DELTA_TEXT_BYTES);
+    }
+    let all_changes = std::mem::take(&mut changed.receipt.changes);
+    let all_moves = std::mem::take(&mut changed.receipt.moves);
+    let all_deltas = changed.deltas;
+    let total_changes = all_changes.len() + changed.changes_omitted;
+    let total_moves = all_moves.len() + changed.moves_omitted;
+    let total_deltas = all_deltas.len() + changed.deltas_omitted;
+    let try_render = |keep_c: usize, keep_m: usize, keep_d: usize| {
+        render_apply_header(
+            &changed.receipt,
+            &all_changes[..keep_c],
+            &all_moves[..keep_m],
+            &all_deltas[..keep_d],
+            total_changes - keep_c,
+            total_moves - keep_m,
+            total_deltas - keep_d,
+        )
+    };
+    if let Some(header) = try_render(all_changes.len(), all_moves.len(), all_deltas.len()) {
+        return Ok((header, changed.bytes));
+    }
+    if try_render(0, 0, 0).is_none() {
+        return Err(invalid("The editor receipt exceeds the header limit."));
+    }
+    let search_cap = |len: usize, omitted: usize| {
+        if omitted > 0 {
+            len
+        } else {
+            len.saturating_sub(1)
+        }
+    };
+    let reserve_m = usize::from(!all_moves.is_empty());
+    let reserve_d = usize::from(!all_deltas.is_empty());
+    let keep_c = if try_render(all_changes.len(), reserve_m, reserve_d).is_some() {
+        all_changes.len()
+    } else if try_render(0, reserve_m, reserve_d).is_some() {
+        max_fitting(
+            search_cap(all_changes.len(), changed.changes_omitted),
+            |k| try_render(k, reserve_m, reserve_d).is_some(),
+        )
+    } else {
+        max_fitting(
+            search_cap(all_changes.len(), changed.changes_omitted),
+            |k| try_render(k, 0, 0).is_some(),
+        )
+    };
+    let keep_m = if try_render(keep_c, all_moves.len(), reserve_d).is_some() {
+        all_moves.len()
+    } else if try_render(keep_c, 0, reserve_d).is_some() {
+        max_fitting(search_cap(all_moves.len(), changed.moves_omitted), |k| {
+            try_render(keep_c, k, reserve_d).is_some()
+        })
+    } else {
+        max_fitting(search_cap(all_moves.len(), changed.moves_omitted), |k| {
+            try_render(keep_c, k, 0).is_some()
+        })
+    };
+    let keep_d = if try_render(keep_c, keep_m, all_deltas.len()).is_some() {
+        all_deltas.len()
+    } else {
+        max_fitting(search_cap(all_deltas.len(), changed.deltas_omitted), |k| {
+            try_render(keep_c, keep_m, k).is_some()
+        })
+    };
+    let header = try_render(keep_c, keep_m, keep_d)
+        .ok_or_else(|| invalid("The editor receipt exceeds the header limit."))?;
+    Ok((header, changed.bytes))
 }
 
 struct BoundedJson {
@@ -115,7 +282,7 @@ impl std::io::Write for BoundedJson {
     }
 }
 
-fn encode(value: &impl Serialize, limit: usize) -> Result<Vec<u8>, Failure> {
+fn encode(value: &(impl Serialize + ?Sized), limit: usize) -> Result<Vec<u8>, Failure> {
     let mut out = BoundedJson {
         bytes: Vec::new(),
         limit,
@@ -195,14 +362,8 @@ pub(in crate::api) fn editor(
             }
             let changed = document.apply(&locator, new, kind.as_deref(), &mut context)?;
             context.check_deadline()?;
-            let receipt = changed.receipt.to_json();
-            let deltas = String::from_utf8(encode(&changed.deltas, 4096)?)
-                .map_err(|e| invalid(e.to_string()))?;
-            let header = format!(
-                r#"{{"protocol":"editor.v1","receipt":{},"formula_deltas":{deltas}}}"#,
-                receipt.trim_end()
-            );
-            frame(header, changed.bytes, limit)
+            let (header, body) = fit_apply_header(changed, &locator)?;
+            frame(header, body, limit)
         }
     }
 }
@@ -312,21 +473,25 @@ impl Document<'_> {
                     after: Sha256Digest::of(new.as_bytes()),
                 });
                 let added = new.matches('\n').count();
+                let mut moves_omitted = 0;
                 if added > 0 {
                     let start = block.get() as usize + 1;
-                    for line in start..=lines(text).count() {
-                        if receipt.moves.len() >= 128 {
-                            return Err(invalid("The editor receipt exceeds the header limit."));
-                        }
+                    let total_moves = lines(text).count().saturating_sub(block.get() as usize);
+                    let keep = total_moves.min(MAX_HEADER_MOVES);
+                    for line in start..start + keep {
                         receipt
                             .moves
                             .push(AddressMove::new(self.line(line)?, self.line(line + added)?));
                     }
+                    moves_omitted = total_moves - keep;
                 }
                 Ok(Change {
                     bytes,
                     receipt,
                     deltas: Vec::new(),
+                    changes_omitted: 0,
+                    moves_omitted,
+                    deltas_omitted: 0,
                 })
             }
             FormatId::Markdown | FormatId::Gfm => {
@@ -335,10 +500,20 @@ impl Document<'_> {
                 let range = super::source_range(&before, &at.to_string(), text)?;
                 let bytes = replace(text, range, &new, context)?;
                 let after = self.markdown(&bytes, context)?;
+                let bounded = super::bounded_receipt(
+                    &before,
+                    &after,
+                    Some(at),
+                    MAX_HEADER_CHANGES,
+                    MAX_HEADER_MOVES,
+                );
                 Ok(Change {
                     bytes,
-                    receipt: super::receipt(&before, &after),
+                    receipt: bounded.receipt,
                     deltas: Vec::new(),
+                    changes_omitted: bounded.changes_omitted,
+                    moves_omitted: bounded.moves_omitted,
+                    deltas_omitted: 0,
                 })
             }
             #[cfg(feature = "editor")]

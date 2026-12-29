@@ -15,6 +15,10 @@ BUNDLE = "weavon.local.js"
 CSP = ("default-src 'none'; worker-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
        "connect-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+SERVER_CSP = ("default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; "
+              "img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; "
+              "frame-ancestors 'none'")
+OFFLINE_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'"
 LIMITS = {"wasm": 3799999, "ui": 57000, "font": 30000, "total": 3886999}
 
 
@@ -49,19 +53,21 @@ def stage(wasm: Path, dest: Path) -> None:
 const bytes = unpack(packed);
 const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
 const compiled = await WebAssembly.compile(await new Response(stream).arrayBuffer());
-const runtime = await Runtime.load(compiled);
-runtime.exports.main?.(0, 0);
-const engine = new WeavonWasm(runtime, compiled);
-return Object.defineProperty(engine, "memoryPages", {
-  get: () => runtime.exports.memory.buffer.byteLength / 65536,
-});
+return new WeavonWasm(await Runtime.load(compiled), compiled);
 };
 """, encoding="utf-8")
     html = (WEB / "index.html").read_text(encoding="utf-8")
     (dest / "server.html").write_text(html.replace('<script defer src="app.js">',
         '<script defer src="weavon.local.js"></script>\n  <script defer src="app.js">'), encoding="utf-8")
-    policy = "".join(f"{path}\n  Content-Security-Policy: {CSP}\n" for path in ("/", "/index.html", "/worker.js"))
-    policy += "/offline.js\n  Cache-Control: public, max-age=3600\n"
+    policy = (
+        "/*\n"
+        f"  Content-Security-Policy: {CSP}\n"
+        "  X-Content-Type-Options: nosniff\n"
+        "  Referrer-Policy: no-referrer\n"
+    )
+    policy += "".join(f"{path}\n  Content-Security-Policy: {CSP}\n" for path in ("/", "/index.html", "/worker.js"))
+    policy += f"/server.html\n  Content-Security-Policy: {SERVER_CSP}\n"
+    policy += f"/offline.js\n  Content-Security-Policy: {OFFLINE_CSP}\n  Cache-Control: public, max-age=3600\n"
     (dest / "_headers").write_text(policy, encoding="utf-8")
     build = hashlib.sha256()
     for path in sorted(dest.iterdir()):
