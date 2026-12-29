@@ -513,8 +513,8 @@ pub(crate) struct Html<'a> {
     pub(crate) code_buf: String,
     /// Reusable tokenizer session for the embedded syntax registry.
     pub(crate) highlight_session: Option<weavon_highlight::SliceSession<'static>>,
-    /// One-entry cache for single-class embedded syntax lookups.
-    pub(crate) last_highlight_syntax: Option<(Text, Option<&'static weavon_highlight::Syntax>)>,
+    pub(crate) last_highlight_syntax: Option<(Text, &'static weavon_highlight::Syntax)>,
+    pub(crate) last_unknown_class: Option<Text>,
 }
 
 impl<'a> Html<'a> {
@@ -576,6 +576,7 @@ impl<'a> Html<'a> {
             code_buf: String::new(),
             highlight_session: None,
             last_highlight_syntax: None,
+            last_unknown_class: None,
         }
     }
 }
