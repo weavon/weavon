@@ -591,3 +591,132 @@ fn fill_reports_missing_keys_and_refuses_partial_formulas() {
     assert!(part(outcome.bytes(), SALES).contains(r#"<c r="A5"><f>1+1</f></c>"#));
     assert!(part(outcome.bytes(), "xl/workbook.xml").contains(r#"fullCalcOnLoad="1""#));
 }
+
+mod calculate {
+    use super::*;
+    use crate::edit::{calculation::*, edit_xlsx_calculated};
+    use std::cell::Cell as Count;
+    use weavon_xlsx_adapter::{CellContent, Number};
+
+    struct Sum {
+        calls: Count<usize>,
+        stale: bool,
+    }
+    impl Calculator for Sum {
+        fn calculate(&self, request: Request<'_>) -> Option<Response> {
+            self.calls.set(self.calls.get() + 1);
+            assert_eq!(request.revision, Sha256Digest::of(request.package));
+            assert_eq!(request.changes.len(), 1);
+            assert!(request.changes[0].before.is_some());
+            let at = CellAddress::new("Report", "C3".parse().unwrap());
+            let mut evaluation = Evaluation::default();
+            let mut total = 0.0;
+            for pos in ["B2", "B3"] {
+                let address = CellAddress::new("Data Sheet", pos.parse().unwrap());
+                if let Some(CellContent::Literal(Value::Number(n))) =
+                    request.workbook.content(&address)
+                {
+                    total += n.get();
+                } else {
+                    panic!("missing number")
+                }
+            }
+            if let Some(CellContent::Formula { expr, .. }) = request.workbook.content(&at) {
+                if expr == "C3" {
+                    evaluation
+                        .unevaluated
+                        .push((at, UnevaluatedCause::CycleDetected));
+                } else {
+                    evaluation
+                        .values
+                        .insert(at, Value::Number(Number::new(total).unwrap()));
+                }
+            }
+            Some(Response {
+                id: if self.stale {
+                    request.revision
+                } else {
+                    request.id
+                },
+                evaluation,
+                steps: 3,
+            })
+        }
+    }
+    fn with_formula(formula: &str) -> Vec<u8> {
+        let input = workbook(TRANSITIONAL, false);
+        let report =
+            part(&input, REPORT).replace("<v>3</v>", &format!("<f>{formula}</f><v>15</v>"));
+        patched(&input, &[(REPORT, Some(&report))])
+    }
+
+    #[test]
+    fn sum_reopens_each_revision_and_preserves_unrelated_parts() {
+        let service = Sum {
+            calls: Count::new(0),
+            stale: false,
+        };
+        let mut calc = Calculation::new(Some(&service), true, 6);
+        let mut bytes = with_formula("SUM('Data Sheet'!B2:B3)");
+        for n in [7.0, 40.0] {
+            let outcome = edit_xlsx_calculated(
+                &bytes,
+                &one("Data Sheet/B2", CellValue::Number(n)),
+                &options(),
+                &mut calc,
+            )
+            .unwrap();
+            assert_eq!(part(&bytes, SALES), part(outcome.bytes(), SALES));
+            assert!(part(outcome.bytes(), REPORT).contains(&format!(
+                r#"<c r="C3" s="2"><f>SUM('Data Sheet'!B2:B3)</f><v>{}</v></c>"#,
+                n + 5.0
+            )));
+            assert_eq!(calc.reports.last().unwrap().evaluated, 1);
+            bytes = outcome.into_bytes();
+        }
+        assert_eq!(calc.remaining, 0);
+        assert_eq!(service.calls.get(), 2);
+        let plain = workbook(TRANSITIONAL, false);
+        edit_xlsx_calculated(&plain, &one("Sales/A2", text("new")), &options(), &mut calc).unwrap();
+        assert_eq!(service.calls.get(), 2);
+    }
+    #[test]
+    fn missing_calculator_stale_reply_cycles_and_unsupported_functions_refuse() {
+        let input = with_formula("SUM('Data Sheet'!B2:B3)");
+        let edit = one("Data Sheet/B2", CellValue::Number(12.0));
+        let mut missing = Calculation::new(None, true, 10);
+        assert_eq!(
+            edit_xlsx_calculated(&input, &edit, &options(), &mut missing)
+                .unwrap_err()
+                .code(),
+            "E_CAPABILITY_MISSING"
+        );
+        let service = Sum {
+            calls: Count::new(0),
+            stale: true,
+        };
+        let mut calc = Calculation::new(Some(&service), true, 10);
+        assert_eq!(
+            edit_xlsx_calculated(&input, &edit, &options(), &mut calc)
+                .unwrap_err()
+                .code(),
+            "E_VERIFY_FAILED"
+        );
+        let service = Sum {
+            calls: Count::new(0),
+            stale: false,
+        };
+        for expr in ["C3", "UNSUPPORTED(B2)", "[book.xlsx]Data!B2"] {
+            let input = with_formula(expr);
+            let mut calc = Calculation::new(Some(&service), true, 10);
+            assert!(
+                edit_xlsx_calculated(&input, &edit, &options(), &mut calc).is_err(),
+                "{expr}"
+            );
+            calc.required = false;
+            let outcome = edit_xlsx_calculated(&input, &edit, &options(), &mut calc).unwrap();
+            assert!(part(outcome.bytes(), REPORT).contains("</f></c>"));
+            assert_eq!(calc.reports[0].refusals.len(), 1);
+        }
+    }
+}

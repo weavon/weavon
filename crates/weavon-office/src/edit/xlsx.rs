@@ -10,6 +10,8 @@ use crate::gather::Gather as _;
 use crate::xlsx::read_without_tables;
 
 mod book;
+pub mod calculation;
+use calculation::Calculation;
 mod cell_text;
 pub(crate) mod chart;
 mod rows;
@@ -106,7 +108,21 @@ pub fn edit_xlsx(
     edit: &XlsxEdit,
     options: &EditOptions,
 ) -> Result<EditOutcome, EditError> {
-    apply(bytes, edit, options).map_err(|error| error.in_source(options.source_id()))
+    edit_xlsx_calculated(bytes, edit, options, &mut Calculation::default())
+}
+
+/// Applies cell edits with the calculator supplied by the host.
+///
+/// # Errors
+///
+/// Returns an error without an output package when verification or a required calculation fails.
+pub fn edit_xlsx_calculated(
+    bytes: &[u8],
+    edit: &XlsxEdit,
+    options: &EditOptions,
+    calculation: &mut Calculation<'_>,
+) -> Result<EditOutcome, EditError> {
+    apply(bytes, edit, options, calculation).map_err(|error| error.in_source(options.source_id()))
 }
 
 /// Replaces each `{{key}}` placeholder in the text cells of each worksheet
@@ -129,7 +145,12 @@ pub fn fill_xlsx(
     fill(bytes, values, mode, options).map_err(|error| error.in_source(options.source_id()))
 }
 
-fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<EditOutcome> {
+fn apply(
+    bytes: &[u8],
+    edit: &XlsxEdit,
+    options: &EditOptions,
+    calculation: &mut Calculation<'_>,
+) -> EditResult<EditOutcome> {
     let target = match edit {
         XlsxEdit::SetCells {
             target: CellTarget::Part(part),
@@ -153,11 +174,29 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
                 resolve(&session, &book, target).map_err(|error| at(error, &located))?;
             let sheet = sheet.clone();
             let located = located.or_else(|| session.locate(area.part(&sheet.name)).ok());
-            let written = set_cells(&mut session, &book, &sheet, area, values)
-                .map_err(|error| at(error, &located))?;
-            return session.finish(read_without_tables, bytes, &|output, limits| {
-                check_cells(output, limits, std::slice::from_ref(&written))
-            });
+            let (written, plan) = set_cells(
+                &mut session,
+                &book,
+                &sheet,
+                area,
+                values,
+                bytes,
+                calculation,
+            )
+            .map_err(|error| at(error, &located))?;
+            let output = session.finish(read_without_tables, bytes, &|output, limits| {
+                check_cells(output, limits, std::slice::from_ref(&written))?;
+                if let Some(plan) = &plan {
+                    let mut parts = Parts::open(output, limits)?;
+                    let book = Book::open(&mut parts)?;
+                    plan.apply(&mut parts, &book, true)?;
+                }
+                Ok(())
+            })?;
+            if let Some(plan) = plan {
+                calculation.reports.push(plan.report());
+            }
+            return Ok(output);
         }
         XlsxEdit::ReplaceText {
             target,
@@ -212,7 +251,7 @@ fn fill(
     for (sheet, writes) in plans {
         let refs: Vec<(Cell, &CellValue)> =
             writes.iter().map(|(cell, value)| (*cell, value)).gather();
-        let cells = write_cells(&mut session, &book, &sheet, &refs)?;
+        let cells = write_cells(&mut session, &book, &sheet, &refs, |_| Ok(()))?;
         for change in &cells.cells {
             let locator = session.locate(Area::cell(change.cell).part(&sheet.name))?;
             session.replaced(locator, &change.before.text(), &change.after.text());
@@ -260,7 +299,9 @@ fn set_cells(
     sheet: &SheetRef,
     area: Area,
     values: &[Vec<CellValue>],
-) -> EditResult<Written> {
+    bytes: &[u8],
+    calculation: &mut Calculation<'_>,
+) -> EditResult<(Written, Option<calculation::Plan>)> {
     let (rows, cols) = (area.rows(), usize::from(area.cols()));
     if values.len() != usize::try_from(rows).unwrap_or(usize::MAX)
         || values.iter().any(|row| row.len() != cols)
@@ -289,8 +330,15 @@ fn set_cells(
             writes.push((cell, value));
         }
     }
-    let written = write_cells(session, book, sheet, &writes)?;
-    book::values_changed(session, book, written.formulas)?;
+    let mut plan = None;
+    let written = write_cells(session, book, sheet, &writes, |session| {
+        plan = calculation.prepare(session, book, sheet, &writes, bytes)?;
+        Ok(())
+    })?;
+    if let Some(plan) = &plan {
+        plan.apply(&mut session.parts, book, false)?;
+    }
+    book::recalculate(session, book, written.formulas)?;
     let grid_text = |pick: fn(&CellChange) -> &Shown| {
         let lines: Vec<String> = written
             .cells
@@ -310,7 +358,7 @@ fn set_cells(
         &grid_text(|change| &change.before),
         &grid_text(|change| &change.after),
     );
-    Ok(written)
+    Ok((written, plan))
 }
 
 struct Written {
@@ -330,6 +378,7 @@ fn write_cells(
     book: &Book,
     sheet: &SheetRef,
     writes: &[(Cell, &CellValue)],
+    prepare: impl FnOnce(&mut Session<'_>) -> EditResult<()>,
 ) -> EditResult<Written> {
     let part = session.parts.xml(&sheet.path)?;
     let tree = &part.tree;
@@ -357,9 +406,10 @@ fn write_cells(
             after: Shown::of(value)?,
         });
     }
-    session
-        .parts
-        .splice(&part, sheet::plan(tree, &grid, writes)?)?;
+    let edits = sheet::plan(tree, &grid, writes)?;
+    drop(grid);
+    prepare(session)?;
+    session.parts.splice(&part, edits)?;
     Ok(Written {
         path: sheet.path.clone(),
         cells,

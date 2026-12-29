@@ -22,6 +22,7 @@ pub(super) struct Job<'a> {
     pub(super) file: String,
     pub(super) quiet: bool,
     pub(super) dry: bool,
+    pub(super) require_calculation: bool,
     pub(super) request: Option<&'a str>,
     pub(super) analysis: Option<&'a str>,
     pub(super) answers: BTreeMap<String, String>,
@@ -45,6 +46,7 @@ fn set<'a>(slot: &mut Option<&'a str>, value: &'a str) -> Result<()> {
 pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
     let mut args = args.iter().map(String::as_str);
     let mut positional = Vec::new();
+    let mut require_calculation = false;
     let mut fields = Vec::new();
     let (mut quiet, mut dry, mut request, mut analysis, mut choices) =
         (false, false, None, None, None);
@@ -77,6 +79,10 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
             "--analysis-id" => set(&mut analysis, value()?)?,
             "--quiet" | "-q" if inline.is_none() => quiet = true,
             "--dry-run" if inline.is_none() => dry = true,
+            "--recalculate" if inline.is_none() => require_calculation = true,
+            _ if matches!(positional.as_slice(), ["cell", _, _]) && arg.parse::<f64>().is_ok() => {
+                positional.push(arg)
+            }
             "--choose" => {
                 let (id, candidate) = value()?.split_once('=').ok_or_else(usage)?;
                 answer(id, candidate)?;
@@ -109,6 +115,13 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
         for (id, candidate) in root.entries() {
             answer(id, candidate.as_str().ok_or_else(usage)?)?;
         }
+    }
+    if let ["cell", file, at, value] = positional.as_slice() {
+        fields.push(("at", Field::Text(at)));
+        fields.push(("value", Field::Text(value)));
+        positional = vec!["set-cell", file];
+    } else if let ["cell", file] = positional.as_slice() {
+        positional = vec!["set-cell", file];
     }
     let raw = match (ops, positional.as_slice()) {
         (Some(_), [file]) if fields.is_empty() => *file,
@@ -149,6 +162,7 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
         spec,
         quiet,
         dry,
+        require_calculation,
         request,
         analysis,
         answers,

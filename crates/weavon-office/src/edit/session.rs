@@ -100,7 +100,7 @@ pub(super) fn archive_error(error: ArchiveError) -> EditError {
 pub(super) struct Session<'a> {
     pub(super) parts: Parts<'a>,
     pub(super) options: &'a EditOptions,
-    base: Revision,
+    pub(super) base: Revision,
     pub(super) changes: Vec<EditChange>,
     pub(super) moves: Vec<AddressMove>,
     pub(super) fill: Option<FillReport>,

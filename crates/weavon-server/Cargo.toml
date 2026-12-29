@@ -12,7 +12,7 @@ authors.workspace = true
 [features]
 default = ["lua"]
 lua = ["dep:weavon-lua"]
-office-edit = ["dep:weavon-docx"]
+office-edit = ["dep:weavon-docx", "weavon/format-office"]
 
 [dependencies]
 weavon = { workspace = true, features = ["reader-pdf"] }

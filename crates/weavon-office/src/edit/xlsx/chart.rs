@@ -149,7 +149,15 @@ fn embed(
     let placed = xml::place(spec, &sheet.name, data_at)?;
     let area = Area::new(placed.from, placed.to)
         .ok_or_else(|| edit_err!(Parse, "The data table has no cells"))?;
-    let written = set_cells(&mut session, &book, &sheet, area, &xml::table(spec))?;
+    let (written, _) = set_cells(
+        &mut session,
+        &book,
+        &sheet,
+        area,
+        &xml::table(spec),
+        bytes,
+        &mut super::Calculation::default(),
+    )?;
     let (drawing, chart) = add_chart(&mut session.parts, &sheet, spec, &placed)?;
     session.finish(read_without_tables, bytes, &|output, limits| {
         check_cells(output, limits, std::slice::from_ref(&written))?;

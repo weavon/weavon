@@ -14,8 +14,49 @@ use weavon_docx::edit::{
 };
 use weavon_office::charts::{ChartSpec, embed_pptx_chart, embed_xlsx_range_chart};
 use weavon_office::edit::{
-    CellTarget, EditError, EditOptions, EditOutcome, PptxEdit, XlsxEdit, edit_pptx, edit_xlsx,
+    CellTarget, EditError, EditOptions, EditOutcome, PptxEdit, XlsxEdit, edit_pptx,
+    edit_xlsx_calculated,
 };
+
+use calculation::Calculation;
+pub use weavon_office::edit::{CellValue, calculation};
+
+/// One workbook cell or range, using a sheet name and A1 coordinates.
+///
+/// # Errors
+///
+/// Returns an error if the address is missing or malformed.
+pub fn cell_target(at: &str) -> Result<CellTarget, Error> {
+    let range = match at.rsplit_once('/') {
+        Some((sheet, cells)) => {
+            let sheet = sheet.replace('#', "%23");
+            if cells.contains(':') {
+                format!("{sheet}/{cells}")
+            } else {
+                format!("{sheet}/{cells}:{cells}")
+            }
+        }
+        None => at.to_owned(),
+    };
+    let (_, Some(part @ Part::Range { .. })) =
+        crate::locator::parse_locator("-", Some(&range)).map_err(app)?
+    else {
+        return Err(app("Give a sheet and cell such as Sales/B2."));
+    };
+    Ok(CellTarget::Part(part))
+}
+
+/// One typed cell write.
+///
+/// # Errors
+///
+/// Returns an error if the address is invalid.
+pub fn cell_op(address: &str, value: CellValue) -> Result<Op, Error> {
+    Ok(Op::Xlsx(XlsxEdit::SetCells {
+        target: cell_target(address)?,
+        values: vec![vec![value]],
+    }))
+}
 
 /// A paragraph address in the original DOCX.
 pub enum Paragraph {
@@ -247,6 +288,7 @@ fn apply(
     bytes: &[u8],
     source: &str,
     selected: Option<&TextSpan>,
+    calculation: &mut Calculation<'_>,
 ) -> Result<Edited, Error> {
     let limits = ArchiveLimits::default();
     let options = EditOptions::new(source);
@@ -315,7 +357,7 @@ fn apply(
             let fill = FillOptions::default().with_missing(*missing);
             docx(fill_docx_template(bytes, source, data, &fill, limits))
         }
-        Op::Xlsx(edit) => office(edit_xlsx(bytes, edit, &options)),
+        Op::Xlsx(edit) => office(edit_xlsx_calculated(bytes, edit, &options, calculation)),
         Op::XlsxChart { range, spec } => {
             office(embed_xlsx_range_chart(bytes, range, spec, &options))
         }
@@ -333,6 +375,29 @@ pub fn execute(
     ops: &[Op],
     answers: &BTreeMap<String, String>,
     intent: &str,
+) -> Result<Decision, Error> {
+    execute_calculated(
+        bytes,
+        source,
+        ops,
+        answers,
+        intent,
+        &mut Calculation::default(),
+    )
+}
+
+/// Execute operations in order with the same host calculator and remaining budget.
+///
+/// # Errors
+///
+/// Returns no candidate on an invalid edit, missing required calculator or failed verification.
+pub fn execute_calculated(
+    bytes: &[u8],
+    source: &str,
+    ops: &[Op],
+    answers: &BTreeMap<String, String>,
+    intent: &str,
+    calculation: &mut Calculation<'_>,
 ) -> Result<Decision, Error> {
     let numbered = |index: usize, error: Error| {
         if ops.len() == 1 {
@@ -391,8 +456,8 @@ pub fn execute(
     for (index, (op, targets)) in ops.iter().zip(&choices).enumerate() {
         for at in 0..targets.len().max(1) {
             let current = edited.as_ref().map_or(bytes, |out| &out.bytes);
-            let mut next =
-                apply(op, current, source, targets.get(at)).map_err(|e| numbered(index, e))?;
+            let mut next = apply(op, current, source, targets.get(at), calculation)
+                .map_err(|e| numbered(index, e))?;
             if let Some(mut previous) = edited {
                 previous.receipt.changes.append(&mut next.receipt.changes);
                 previous.receipt.moves.append(&mut next.receipt.moves);

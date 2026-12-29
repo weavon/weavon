@@ -1859,7 +1859,6 @@ fn undo_rejects_copies_and_links_and_doctor_reports_an_orphan() {
         work.fails(&["edit", "undo", "doc.docx"]);
     }
 }
-
 #[cfg(feature = "office-edit")]
 #[test]
 fn edit_json_receipt_binds_binary_input_output_and_checker_version() {
@@ -1934,4 +1933,52 @@ fn edit_undo_json_receipt_binds_binary_input_output_and_checker_version() {
     assert_eq!(undo_receipt["binary_sha256"], binary_sha256);
     assert_eq!(undo_receipt["input_sha256"], edited_sha);
     assert_eq!(undo_receipt["output_sha256"], original_sha);
+}
+
+#[cfg(feature = "office-edit")]
+#[test]
+fn both_cell_spellings_write_the_same_typed_workbook_and_required_calculation_rolls_back() {
+    let work = Work::with_rows(
+        "cell",
+        "Sales",
+        Some(r#"<row r="4"><c r="B4"><f>SUM(B2:B3)</f><v>31</v></c></row>"#),
+    );
+    let original = work.read("book.xlsx");
+    let report = work.ok(&[
+        "edit",
+        "cell",
+        "book.xlsx",
+        "Sales/B2",
+        "-17",
+        "--json",
+        "-o",
+        "one.xlsx",
+    ]);
+    assert!(report.contains("StaleUncomputed"), "{report}");
+    work.ok(&[
+        "edit",
+        "set-cell",
+        "book.xlsx",
+        "--at",
+        "Sales/B2",
+        "--value",
+        "-17",
+        "-o",
+        "two.xlsx",
+    ]);
+    assert_eq!(work.read("one.xlsx"), work.read("two.xlsx"));
+    assert!(work.plain("one.xlsx").contains("-17"));
+    let failure = work.fails(&[
+        "edit",
+        "cell",
+        "book.xlsx",
+        "Sales/B2",
+        "17",
+        "--recalculate",
+        "-o",
+        "refused.xlsx",
+    ]);
+    assert!(failure.contains("E_CAPABILITY_MISSING"), "{failure}");
+    assert!(!work.exists("refused.xlsx"));
+    assert_eq!(work.read("book.xlsx"), original);
 }
