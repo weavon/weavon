@@ -33,7 +33,7 @@ Native mode listens on `127.0.0.1`, so only the local computer can connect. Nati
 
 ## Web interface
 
-Run `weavon serve --ui tools/web` from the repository root.
+Run `weavon serve --ui web` from the repository root.
 Open `http://127.0.0.1:3030/`. In native mode, `serve` is an alias for `server`.
 Use a trusted directory that contains only public files.
 

@@ -2,10 +2,10 @@
 
 ## Run the local server
 
-From the repository root, run `weavon serve --ui tools/web`.
+From the repository root, run `weavon serve --ui web`.
 Open [the toolkit](http://127.0.0.1:3030/). The **Server** engine sends
 documents to the native API at the same address. No CDN or package install is necessary.
-Serve only a directory of trusted public files. See the [server routes](../../docs/SERVER.md).
+Serve only a directory of trusted public files. See the [server routes](../docs/SERVER.md).
 
 ## Work offline
 
@@ -15,7 +15,7 @@ the default Cargo target directory. Set `CARGO_TARGET_DIR` if you use a differen
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo build --locked --profile dist -p weavon-wasm --target wasm32-unknown-unknown
-python3 tools/web/stage.py "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/dist/weavon_wasm.wasm" "${CARGO_TARGET_DIR:-target}/web"
+python3 web/stage.py "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/dist/weavon_wasm.wasm" "${CARGO_TARGET_DIR:-target}/web"
 ```
 
 Open `index.html` in the new directory. You can copy that directory to another
@@ -47,8 +47,8 @@ Run binary conversions with **Convert**.
 
 ## Test the toolkit
 
-Run `python3 -m unittest discover -s tools/web`. The tests use Node.js when
+Run `python3 -m unittest discover -s web`. The tests use Node.js when
 available. They also use the local Cargo builds if present.
 Set `WEAVON_BIN` or `WEAVON_WASM_PATH` to test a specific build.
 
-The local copy of Instrument Sans uses the [SIL Open Font License](../../third_party/licences/instrument-sans-ofl.txt).
+The local copy of Instrument Sans uses the [SIL Open Font License](../third_party/licences/instrument-sans-ofl.txt).

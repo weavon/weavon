@@ -13,8 +13,8 @@ import threading
 import unittest
 
 WEB = Path(__file__).resolve().parent
-ROOT = WEB.parents[1]
-sys.path.insert(0, str(WEB.parent))
+ROOT = WEB.parent
+sys.path.insert(0, str(ROOT / "tools"))
 from paths import cargo_binary, cargo_target_dir
 
 NODE = shutil.which("node")
@@ -80,7 +80,7 @@ class Toolkit(unittest.TestCase):
             self.assertNotRegex(source, r"https?://|\.style\.|setAttribute\(.style")
             for key in re.findall(r'(?:byId|getElementById)\("([^"]+)"\)', source):
                 self.assertIn(key, page.ids)
-        self.assertIn("weavon serve --ui tools/web", (WEB / "README.md").read_text(encoding="utf-8"))
+        self.assertIn("weavon serve --ui web", (WEB / "README.md").read_text(encoding="utf-8"))
 
     def test_brand_assets(self):
         for name in ("weavon-mark.svg", "weave-field-light.svg", "instrument-sans-latin.woff2"):
@@ -168,3 +168,7 @@ class Toolkit(unittest.TestCase):
         self.assertEqual(json.loads(send("/healthz")[2])["mode"], "native")
         if NODE:
             subprocess.run([NODE, WEB / "test_bridge.cjs", "server", base], check=True, timeout=30)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent
-MODULE = WEB.parents[1] / "crates/weavon-wasm/js/weavon.mjs"
+MODULE = WEB.parent / "crates/weavon-wasm/js/weavon.mjs"
 
 
 def stage(wasm: Path, dest: Path) -> None:
@@ -16,7 +16,7 @@ def stage(wasm: Path, dest: Path) -> None:
     for name in ("app.js", "motion.js", "bridge.js", "styles.css", "weavon-mark.svg", "weave-field-light.svg",
                  "instrument-sans-latin.woff2"):
         shutil.copyfile(WEB / name, dest / name)
-    shutil.copyfile(WEB.parents[1] / "third_party/licences/instrument-sans-ofl.txt", dest / "instrument-sans-ofl.txt")
+    shutil.copyfile(WEB.parent / "third_party/licences/instrument-sans-ofl.txt", dest / "instrument-sans-ofl.txt")
     (dest / "weavon.local.js").write_text(
         '"use strict";\nglobalThis.loadWeavon = async () => {\n'
         + wrapper

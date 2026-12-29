@@ -41,6 +41,7 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`do
 | `packaging/linux/` | The install check of the `.deb` and `.rpm` packages |
 | `benchmarks/` | Benchmark definitions, inputs, and recorded results |
 | `changelog.d/` | One fragment file for each change that a user can see. `tools/changelog/join.py` joins them into `CHANGELOG.md`. |
+| `web/` | Browser tools and the offline editor |
 | `site/` | The source and the generated pages of weavon.org |
 | `assets/` | The logo, avatar, and wordmark images |
 | `docs/` | Architecture, short decision records (`ADR.md`), the full decision records of [`docs/adr/`](docs/adr/README.md), known differences (`ISSUES.md`), and user guides |

@@ -243,7 +243,7 @@ async function connect() {
     byId("notice").hidden = false;
     byId("notice").textContent = selected === "offline"
       ? "WebAssembly is unavailable. Open the offline bundle or select Server. " + error.message
-      : "Start weavon serve --ui tools/web or select WebAssembly.";
+      : "Start weavon serve --ui web or select WebAssembly.";
   }
 }
 
