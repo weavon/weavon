@@ -140,7 +140,7 @@ fn plain_part<'a, T>(
     depth: usize,
     read: impl FnOnce(&mut Stream<'a>) -> std::result::Result<T, NeedsTree>,
 ) -> Option<(PartXml, T)> {
-    if crate::package::xml_needs_transcoding(bytes) {
+    if weavon_archive::xml::encoding::needs_transcoding(bytes) {
         return None;
     }
     let mut stream = Stream::open(decode_utf8(bytes).ok()?, container, budget)?;
