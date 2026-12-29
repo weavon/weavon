@@ -114,21 +114,13 @@ pub(super) fn div_style_with_base(
 }
 
 impl<'d> Layout<'d, '_> {
-    pub(super) fn push_ancestors(&mut self, attr: &Attr) -> (usize, usize) {
-        let prev_classes = self.ancestor_classes.len();
-        let prev_ids = self.ancestor_ids.len();
-        for cls in &attr.classes {
-            self.ancestor_classes.push(cls.to_string());
-        }
-        if !attr.id.is_empty() {
-            self.ancestor_ids.push(attr.id.to_string());
-        }
-        (prev_classes, prev_ids)
+    pub(super) fn push_ancestors(&mut self, attr: &Attr) -> Option<u32> {
+        let parent = self.css_tree.node_for_attr(attr).or(self.inline_block);
+        std::mem::replace(&mut self.inline_block, parent)
     }
 
-    pub(super) fn pop_ancestors(&mut self, prev: (usize, usize)) {
-        self.ancestor_classes.truncate(prev.0);
-        self.ancestor_ids.truncate(prev.1);
+    pub(super) fn pop_ancestors(&mut self, prev: Option<u32>) {
+        self.inline_block = prev;
     }
 
     pub(super) fn resolve_div_style(&self, attr: &Attr) -> DivStyle {
@@ -224,7 +216,11 @@ impl<'d> Layout<'d, '_> {
             at_top,
         };
         match pos {
-            Ok(i) => self.page_strings[i].1.push(entry),
+            Ok(i) => {
+                let entries = &mut self.page_strings[i].1;
+                let at = entries.partition_point(|e| e.page <= page);
+                entries.insert_at(at, entry);
+            }
             Err(i) => self
                 .page_strings
                 .insert_at(i, (name.to_owned(), vec![entry])),
@@ -237,7 +233,7 @@ impl<'d> Layout<'d, '_> {
         &mut self,
         sets: &[StringSet],
         page: usize,
-        tag: &str,
+        tag: &'static str,
         attr: &Attr,
         text: &str,
         at_top: bool,
@@ -308,41 +304,26 @@ impl<'d> Layout<'d, '_> {
         name: &str,
         policy: StringPolicy,
         page_index: usize,
-    ) -> String {
+    ) -> &str {
         let Ok(i) = self
             .page_strings
             .binary_search_by(|(k, _)| k.as_str().cmp(name))
         else {
-            return String::new();
+            return "";
         };
         let entries = &self.page_strings[i].1;
-        let carried = || {
-            entries
-                .iter()
-                .rev()
-                .find(|entry| entry.page < page_index)
-                .map(|entry| entry.text.clone())
-                .unwrap_or_default()
+        let start = entries.partition_point(|e| e.page < page_index);
+        let end = entries.partition_point(|e| e.page <= page_index);
+        let carried = entries.get(..start).and_then(<[_]>::last);
+        let current = entries.get(start..end).unwrap_or_default();
+        let entry = match policy {
+            StringPolicy::First => current.first().or(carried),
+            StringPolicy::Last => current.last().or(carried),
+            StringPolicy::FirstExcept if current.is_empty() => carried,
+            StringPolicy::FirstExcept => None,
+            StringPolicy::Start => current.iter().find(|entry| entry.at_top).or(carried),
         };
-        match policy {
-            StringPolicy::First => entries
-                .iter()
-                .find(|entry| entry.page == page_index)
-                .map_or_else(carried, |entry| entry.text.clone()),
-            StringPolicy::FirstExcept if entries.iter().any(|entry| entry.page == page_index) => {
-                String::new()
-            }
-            StringPolicy::Last | StringPolicy::FirstExcept => entries
-                .iter()
-                .rev()
-                .find(|entry| entry.page <= page_index)
-                .map(|entry| entry.text.clone())
-                .unwrap_or_default(),
-            StringPolicy::Start => entries
-                .iter()
-                .find(|entry| entry.page == page_index && entry.at_top)
-                .map_or_else(carried, |entry| entry.text.clone()),
-        }
+        entry.map_or("", |entry| entry.text.as_str())
     }
 
     pub(super) fn block_breaks(

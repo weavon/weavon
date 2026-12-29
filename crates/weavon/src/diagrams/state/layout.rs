@@ -43,13 +43,17 @@ pub(super) fn compute_scope_layout(
         .iter()
         .map(|node| measure_node(node, children))
         .collect();
+    let options = Layout {
+        direction: scope.direction,
+        metrics: &Metrics::MERMAID,
+    };
     let label_room = label_room(
         &scope
             .edges
             .iter()
             .map(|edge| edge.label.as_deref())
             .collect::<Vec<_>>(),
-        true,
+        options,
     );
     let mut layout = BoxLayout {
         node_center: vec![(0.0, 0.0); sizes.len()],
@@ -76,10 +80,7 @@ pub(super) fn compute_scope_layout(
             }
         }
         let part = compute_layout(
-            Layout {
-                direction: scope.direction,
-                metrics: &Metrics::MERMAID,
-            },
+            options,
             sizes.get(region.clone()).unwrap_or_default(),
             &pairs,
             &[],

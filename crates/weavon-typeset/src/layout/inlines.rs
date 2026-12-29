@@ -66,8 +66,6 @@ impl<'d, 'c> Layout<'d, 'c> {
             html_ignored: Vec::new(),
             x_ref_left: geom0.left,
             w_ref: width0,
-            ancestor_classes: Vec::new(),
-            ancestor_ids: Vec::new(),
             css_tree: CssTree::default(),
             inline_block: None,
             inline_ancestors: Vec::new(),
@@ -103,7 +101,9 @@ impl<'d, 'c> Layout<'d, 'c> {
         info: &DocInfo,
     ) -> Result<()> {
         self.blocks = &doc.blocks;
-        self.css_tree = CssTree::build(&doc.blocks, &self.s.html);
+        if self.s.sheet.needs_css_tree() {
+            self.css_tree = CssTree::build(&doc.blocks, &self.s.html);
+        }
         let has_nonzero_offset = self.s.number_offset.iter().any(|&v| v != 0);
         self.min_heading_level = if has_nonzero_offset {
             1
@@ -483,7 +483,8 @@ impl<'d> Layout<'d, '_> {
                     }
                     self.apply_tag(&tag, &mut next);
                     let pushed_css = if let Tag::Span(attr) = &tag {
-                        self.inline_ancestors.push(inline_element("span", attr));
+                        self.inline_ancestors
+                            .push(ElementData::new("span", attr.clone(), 0, 0));
                         true
                     } else {
                         false
@@ -839,7 +840,8 @@ impl<'d> Layout<'d, '_> {
             out,
             !measure,
         )?;
-        self.inline_ancestors.push(inline_element("a", link_attr));
+        self.inline_ancestors
+            .push(ElementData::new("a", link_attr.clone(), 0, 0));
         let children_result = self.inline_pieces(children, &inner, depth + 1, out, measure);
         self.inline_ancestors.pop();
         children_result?;
@@ -910,7 +912,8 @@ impl<'d> Layout<'d, '_> {
             };
             out.push(Piece::Text(iso.to_owned(), self.ts.intern(&inner)?));
         }
-        self.inline_ancestors.push(inline_element("span", attr));
+        self.inline_ancestors
+            .push(ElementData::new("span", attr.clone(), 0, 0));
         let children_result = self.inline_pieces(children, &inner, depth + 1, out, measure);
         self.inline_ancestors.pop();
         children_result?;

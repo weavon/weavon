@@ -159,7 +159,7 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
-    pub(super) fn is_hidden_attr(&self, tag: &str, attr: &Attr) -> bool {
+    pub(super) fn is_hidden_attr(&self, tag: &'static str, attr: &Attr) -> bool {
         self.resolve_element_box_rule(tag, attr).display == Some(Display::None)
     }
 
@@ -171,7 +171,7 @@ impl<'d> Layout<'d, '_> {
             .css_tree
             .node_for_block(block)
             .and_then(|node| self.css_tree.parent(node))
-            && matches!(self.css_tree.element(cell).tag.as_ref(), "td" | "th")
+            && matches!(self.css_tree.element(cell).tag, "td" | "th")
             && (self.resolve_node_rule(cell).display == Some(Display::None)
                 || self
                     .css_tree

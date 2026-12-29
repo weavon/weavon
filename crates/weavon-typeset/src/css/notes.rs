@@ -47,7 +47,7 @@ impl Notes {
         }
         let selector_key = selector.trim();
         let selector = clip(selector_key, 48);
-        let first = body
+        let first = super::truncate_utf8(body, 192)
             .split(';')
             .map(str::trim)
             .find(|part| !part.is_empty())
@@ -85,6 +85,19 @@ impl Notes {
             key,
             format!("the value '{value}' of '{name}' in '{context} {{ {name}: {value} }}'"),
         );
+    }
+
+    pub(super) fn declaration_value<'a>(&mut self, value: &'a str) -> &'a str {
+        let value = value.trim();
+        if let Some((plain, priority)) = value.rsplit_once('!')
+            && priority.trim_start().eq_ignore_ascii_case("important")
+        {
+            if self.capture {
+                self.push("!important".into(), "the !important priority".into());
+            }
+            return plain.trim_end();
+        }
+        value
     }
 
     pub(super) fn limit(&mut self, what: &str) {

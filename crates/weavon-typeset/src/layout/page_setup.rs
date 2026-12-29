@@ -104,8 +104,14 @@ impl PageNames {
 /// `counter-increment` declarations on `@page` rules.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct PageCounter {
-    pub(super) pages: Vec<u64>,
-    pub(super) named: Vec<Vec<(String, i64)>>,
+    pages: Vec<u64>,
+    named: Vec<NamedCounter>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct NamedCounter {
+    name: String,
+    changes: Vec<(usize, i64)>,
 }
 
 /// The most named page counters that one page keeps.
@@ -118,65 +124,85 @@ impl PageCounter {
         count: usize,
         blank: &[bool],
     ) -> Self {
-        let mut values = Vec::with_capacity(count);
-        let mut named_pages = Vec::with_capacity(count);
-        let mut current: Vec<(String, i64)> = Vec::new();
+        if !rules.has_counters() {
+            return Self::default();
+        }
+        let mut counters = Self {
+            pages: Vec::with_capacity(count),
+            named: Vec::new(),
+        };
         for page_index in 0..count {
             let is_blank = blank.get(page_index).copied().unwrap_or(false);
             let group = names.group_with_blank(page_index, is_blank);
-            let (start, resets, increments) = rules.page_counters(page_index, group);
-            for (name, value) in resets {
-                set_counter(&mut current, name, *value);
+            let declarations = rules.page_counters(page_index, group);
+            for (name, value) in declarations.resets {
+                counters.record(page_index, name, *value, true);
             }
             let mut step = None;
-            for (name, value) in increments {
+            for (name, value) in declarations.increments {
                 if name.eq_ignore_ascii_case("page") {
                     step = Some(step.unwrap_or(0i64).saturating_add(*value));
                 } else {
-                    add_counter(&mut current, name, *value);
+                    counters.record(page_index, name, *value, false);
                 }
             }
-            let previous: u64 = values.last().copied().unwrap_or(0);
-            values.push(start.unwrap_or_else(|| previous.saturating_add_signed(step.unwrap_or(1))));
-            named_pages.push(current.clone());
+            let previous = counters.pages.last().copied().unwrap_or(0);
+            counters.pages.push(
+                declarations
+                    .start
+                    .unwrap_or_else(|| previous.saturating_add_signed(step.unwrap_or(1))),
+            );
         }
-        PageCounter {
-            pages: values,
-            named: named_pages,
-        }
+        counters
     }
 
     pub(super) fn get(&self, page_index: usize) -> u64 {
-        self.pages.get(page_index).copied().unwrap_or(1)
+        self.pages
+            .get(page_index)
+            .copied()
+            .unwrap_or_else(|| (page_index as u64).saturating_add(1))
     }
 
-    /// The value of the named page counter `name` on `page_index`.
     pub(super) fn named_value(&self, page_index: usize, name: &str) -> Option<i64> {
-        self.named
-            .get(page_index)?
-            .binary_search_by(|(key, _)| key.as_str().cmp(name))
-            .ok()
-            .map(|i| self.named[page_index][i].1)
+        let i = self
+            .named
+            .binary_search_by(|c| c.name.as_str().cmp(name))
+            .ok()?;
+        let changes = &self.named[i].changes;
+        let end = changes.partition_point(|(page, _)| *page <= page_index);
+        changes.get(..end)?.last().map(|(_, value)| *value)
     }
-}
 
-fn set_counter(counters: &mut Vec<(String, i64)>, name: &str, value: i64) {
-    match counters.binary_search_by(|(key, _)| key.as_str().cmp(name)) {
-        Ok(i) => counters[i].1 = value,
-        Err(i) if counters.len() < MAX_PAGE_COUNTERS => {
-            counters.insert(i, (name.to_owned(), value))
+    fn record(&mut self, page: usize, name: &str, value: i64, reset: bool) {
+        let i = match self.named.binary_search_by(|c| c.name.as_str().cmp(name)) {
+            Ok(i) => i,
+            Err(i) if self.named.len() < MAX_PAGE_COUNTERS => {
+                self.named.insert(
+                    i,
+                    NamedCounter {
+                        name: name.to_owned(),
+                        changes: Vec::new(),
+                    },
+                );
+                i
+            }
+            Err(_) => return,
+        };
+        let changes = &mut self.named[i].changes;
+        if let Some((last, previous)) = changes.last_mut() {
+            let next = if reset {
+                value
+            } else {
+                previous.saturating_add(value)
+            };
+            if *last == page {
+                *previous = next;
+            } else if *previous != next {
+                changes.push((page, next));
+            }
+        } else {
+            changes.push((page, value));
         }
-        Err(_) => {}
-    }
-}
-
-fn add_counter(counters: &mut Vec<(String, i64)>, name: &str, delta: i64) {
-    match counters.binary_search_by(|(key, _)| key.as_str().cmp(name)) {
-        Ok(i) => counters[i].1 = counters[i].1.saturating_add(delta),
-        Err(i) if counters.len() < MAX_PAGE_COUNTERS => {
-            counters.insert(i, (name.to_owned(), delta))
-        }
-        Err(_) => {}
     }
 }
 

@@ -24,8 +24,7 @@ impl<'d> Layout<'d, '_> {
         let page_rule = self.s.sheet.page.resolve(index, group);
         let default_size = (self.s.font_size * 0.8).max(6.0);
         let pages_str = (self.s.prepend_pages + count + self.s.append_pages).to_string();
-        let counter_value = self.s.prepend_pages as u64 + counters.get(index);
-        let named: &[(String, i64)] = counters.named.get(index).map_or(&[], Vec::as_slice);
+        let counter_value = (self.s.prepend_pages as u64).saturating_add(counters.get(index));
         let page_text = PageText {
             index,
             count,
@@ -33,7 +32,7 @@ impl<'d> Layout<'d, '_> {
             pages_str,
             default_size,
             family_faces,
-            named,
+            counters,
         };
 
         let css_places_page_counter = page_rule.margin_boxes().any(|opt| {
@@ -52,48 +51,29 @@ impl<'d> Layout<'d, '_> {
         let default_page_num = (self.s.page_numbers && !css_places_page_counter && !stories)
             .then(|| page_text.format_page(CounterStyle::Decimal));
         let suppress_first_header = index == 0 && self.has_title_on_page_1;
-        let fallbacks: [(MarginBoxPos, Align, Option<&String>); 6] = [
-            (
-                MarginBoxPos::TopLeft,
-                Align::Left,
-                (!suppress_first_header)
-                    .then_some(self.s.header[0].as_ref())
-                    .flatten(),
-            ),
-            (MarginBoxPos::TopCenter, Align::Center, None),
-            (
-                MarginBoxPos::TopRight,
-                Align::Right,
-                (!suppress_first_header)
-                    .then_some(self.s.header[1].as_ref())
-                    .flatten(),
-            ),
-            (
-                MarginBoxPos::BottomLeft,
-                Align::Left,
-                self.s.footer[0].as_ref(),
-            ),
-            (
-                MarginBoxPos::BottomCenter,
-                Align::Center,
-                default_page_num.as_ref(),
-            ),
-            (
-                MarginBoxPos::BottomRight,
-                Align::Right,
-                self.s.footer[1].as_ref(),
-            ),
+        let header = |slot: usize| {
+            (!suppress_first_header)
+                .then_some(self.s.header[slot].as_ref())
+                .flatten()
+        };
+        let fallbacks = [
+            header(0),
+            None,
+            header(1),
+            self.s.footer[0].as_ref(),
+            default_page_num.as_ref(),
+            self.s.footer[1].as_ref(),
         ];
 
-        // Resolve the six standard boxes first: the width of each depends on
-        // which of its row have content.
+        // Each header and footer shares its width among the boxes with content.
         let mut standard: [Option<ResolvedBox>; 6] = std::array::from_fn(|_| None);
-        for (slot, (pos, slot_align, fallback)) in fallbacks.iter().enumerate() {
-            standard[slot] = match &page_rule.boxes[pos.index()] {
+        for (slot, fallback) in fallbacks.into_iter().enumerate() {
+            let (align, _) = margin_box_defaults(MarginBoxPos::ALL[slot]);
+            standard[slot] = match &page_rule.boxes[slot] {
                 Some(mbox) if mbox.style.content.is_some() => {
-                    self.margin_box_entry(mbox, *slot_align, &page_text)
+                    self.margin_box_entry(mbox, align, &page_text)
                 }
-                _ => fallback_box_entry(*fallback, *slot_align, &page_text),
+                _ => fallback_box_entry(fallback, align, &page_text),
             };
         }
         let ml = geom.margin_left;
@@ -123,45 +103,19 @@ impl<'d> Layout<'d, '_> {
             let Some(entry) = entry else {
                 continue;
             };
-            let (pos, range, kind) = match slot {
-                0 => (MarginBoxPos::TopLeft, top_ranges[0], Artifact::Header),
-                1 => (MarginBoxPos::TopCenter, top_ranges[1], Artifact::Header),
-                2 => (MarginBoxPos::TopRight, top_ranges[2], Artifact::Header),
-                3 => (MarginBoxPos::BottomLeft, bottom_ranges[0], Artifact::Footer),
-                4 => (
-                    MarginBoxPos::BottomCenter,
-                    bottom_ranges[1],
-                    Artifact::Footer,
-                ),
-                _ => (
-                    MarginBoxPos::BottomRight,
-                    bottom_ranges[2],
-                    Artifact::Footer,
-                ),
+            let pos = MarginBoxPos::ALL[slot];
+            let (range, kind) = if slot < top_ranges.len() {
+                (top_ranges[slot], Artifact::Header)
+            } else {
+                (bottom_ranges[slot - top_ranges.len()], Artifact::Footer)
             };
             self.draw_margin_box(&mut out, kind, pos, range, entry);
         }
-        for pos in MarginBoxPos::ALL {
-            if matches!(
-                pos,
-                MarginBoxPos::TopLeft
-                    | MarginBoxPos::TopCenter
-                    | MarginBoxPos::TopRight
-                    | MarginBoxPos::BottomLeft
-                    | MarginBoxPos::BottomCenter
-                    | MarginBoxPos::BottomRight
-            ) {
-                continue;
-            }
+        for pos in MarginBoxPos::ALL.into_iter().skip(fallbacks.len()) {
             let Some(mbox) = page_rule.margin_box(pos) else {
                 continue;
             };
-            let Some((_, default_align, _)) = margin_box_defaults(pos) else {
-                continue;
-            };
-            if !mbox.style.content.as_ref().is_some_and(Option::is_some) {
-                continue;
-            }
+            let (default_align, _) = margin_box_defaults(pos);
             let Some(entry) = self.margin_box_entry(mbox, default_align, &page_text) else {
                 continue;
             };
@@ -181,8 +135,7 @@ impl<'d> Layout<'d, '_> {
         slot: Rect,
         entry: ResolvedBox,
     ) {
-        let (_, _, default_valign) =
-            margin_box_defaults(pos).unwrap_or((Align::Left, Align::Left, MarginVAlign::Middle));
+        let (_, default_valign) = margin_box_defaults(pos);
         let text_align = entry.text_align;
         let valign = entry.vertical_align.unwrap_or(default_valign);
         let [mt, mr, mb, ml] = entry.margin;
@@ -437,12 +390,7 @@ impl<'d> Layout<'d, '_> {
                         push_bounded(&mut text, &s, MAX_GENERATED_TEXT_BYTES);
                     }
                     ContentItem::CounterNamed(name, style) => {
-                        let value = page
-                            .named
-                            .binary_search_by(|(key, _)| key.as_str().cmp(name.as_str()))
-                            .ok()
-                            .map(|at| page.named[at].1)
-                            .unwrap_or(0);
+                        let value = page.counters.named_value(page.index, name).unwrap_or(0);
                         push_bounded(
                             &mut text,
                             &style.format_signed(value),
@@ -451,7 +399,7 @@ impl<'d> Layout<'d, '_> {
                     }
                     ContentItem::StringRef(name, policy) => {
                         let resolved = self.resolve_string(name, *policy, page.index);
-                        push_bounded(&mut text, &resolved, MAX_GENERATED_TEXT_BYTES);
+                        push_bounded(&mut text, resolved, MAX_GENERATED_TEXT_BYTES);
                     }
                     ContentItem::Attr(_) => {}
                     ContentItem::TargetCounterPage(_) => {}
@@ -565,7 +513,7 @@ struct PageText<'a> {
     pages_str: String,
     default_size: f64,
     family_faces: &'a [MarginFamily],
-    named: &'a [(String, i64)],
+    counters: &'a PageCounter,
 }
 
 impl PageText<'_> {
@@ -574,10 +522,8 @@ impl PageText<'_> {
     }
 }
 
-/// The slot alignment, default text alignment and default vertical alignment
-/// of a margin box.
-fn margin_box_defaults(pos: MarginBoxPos) -> Option<(Align, Align, MarginVAlign)> {
-    let (slot, v) = match pos {
+fn margin_box_defaults(pos: MarginBoxPos) -> (Align, MarginVAlign) {
+    match pos {
         MarginBoxPos::TopLeft | MarginBoxPos::BottomLeft => (Align::Left, MarginVAlign::Middle),
         MarginBoxPos::TopCenter | MarginBoxPos::BottomCenter => {
             (Align::Center, MarginVAlign::Middle)
@@ -596,8 +542,7 @@ fn margin_box_defaults(pos: MarginBoxPos) -> Option<(Align, Align, MarginVAlign)
         MarginBoxPos::LeftBottom | MarginBoxPos::RightBottom => {
             (Align::Center, MarginVAlign::Bottom)
         }
-    };
-    Some((slot, slot, v))
+    }
 }
 
 /// The artifact kind of a margin box.

@@ -728,6 +728,10 @@ fn layout_and_draw(
 ) -> crate::StrResult<String> {
     let class_count = diagram.classes.len();
     let mut metrics: Vec<_> = diagram.classes.iter().map(measure_class).collect();
+    let options = Layout {
+        direction: diagram.direction,
+        metrics: &Metrics::MERMAID,
+    };
     let mut edges = Connections::new(diagram.edges.len() + diagram.notes.len());
     for edge in &diagram.edges {
         edges.push(
@@ -737,7 +741,7 @@ fn layout_and_draw(
         );
         edges.end_room = edges.end_room.max(label_room(
             &[edge.start_label.as_deref(), edge.end_label.as_deref()],
-            true,
+            options,
         ));
     }
     for note in &diagram.notes {
@@ -752,11 +756,7 @@ fn layout_and_draw(
         layout,
         boxes,
         routes,
-    } = Layout {
-        direction: diagram.direction,
-        metrics: &Metrics::MERMAID,
-    }
-    .connect(&sizes, edges, &diagram.groups, None, diagram.limits, budget)?;
+    } = options.connect(&sizes, edges, &diagram.groups, None, diagram.limits, budget)?;
     let mut svg = Svg::with_metrics(ids, *theme, &Metrics::MERMAID);
 
     // Namespace boxes behind classes.

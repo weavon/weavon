@@ -32,12 +32,11 @@ pub(super) fn media_query_list(prelude: &str) -> Option<&str> {
 
 /// Evaluates a comma-separated media query list for the print medium.
 pub(super) fn evaluate_media_query_list(list: &str) -> MediaEval {
-    let queries = split_top_level_commas(list);
-    if queries.is_empty() || queries.iter().any(|query| query.trim().is_empty()) {
-        return MediaEval::Unsupported;
+    if list.is_empty() {
+        return MediaEval::Applies;
     }
     let mut outcome = MediaEval::Skipped;
-    for query in queries {
+    for query in split_top_level_commas(list) {
         match evaluate_media_query(query.trim()) {
             MediaEval::Applies => return MediaEval::Applies,
             MediaEval::Unsupported => outcome = MediaEval::Unsupported,

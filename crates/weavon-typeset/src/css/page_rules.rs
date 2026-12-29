@@ -46,24 +46,7 @@ impl MarginBoxPos {
     ];
 
     pub(crate) fn index(self) -> usize {
-        match self {
-            MarginBoxPos::TopLeft => 0,
-            MarginBoxPos::TopCenter => 1,
-            MarginBoxPos::TopRight => 2,
-            MarginBoxPos::BottomLeft => 3,
-            MarginBoxPos::BottomCenter => 4,
-            MarginBoxPos::BottomRight => 5,
-            MarginBoxPos::TopLeftCorner => 6,
-            MarginBoxPos::TopRightCorner => 7,
-            MarginBoxPos::BottomLeftCorner => 8,
-            MarginBoxPos::BottomRightCorner => 9,
-            MarginBoxPos::LeftTop => 10,
-            MarginBoxPos::LeftMiddle => 11,
-            MarginBoxPos::LeftBottom => 12,
-            MarginBoxPos::RightTop => 13,
-            MarginBoxPos::RightMiddle => 14,
-            MarginBoxPos::RightBottom => 15,
-        }
+        self as usize
     }
 
     pub(super) fn parse(at_rule: &str) -> Option<Self> {
@@ -619,7 +602,19 @@ pub(crate) struct PageGroup<'a> {
     pub(crate) blank: bool,
 }
 
+#[derive(Default)]
+pub(crate) struct CounterDeclarations<'a> {
+    pub(crate) start: Option<u64>,
+    pub(crate) resets: &'a [(String, i64)],
+    pub(crate) increments: &'a [(String, i64)],
+}
+
 impl PageRules {
+    pub(crate) fn has_counters(&self) -> bool {
+        self.all()
+            .any(|rule| rule.counter_resets.is_some() || rule.counter_increments.is_some())
+    }
+
     pub(crate) fn all(&self) -> impl Iterator<Item = &PageRule> {
         std::iter::once(&self.default).chain(&self.rules)
     }
@@ -714,27 +709,22 @@ impl PageRules {
         out
     }
 
-    /// Resolves the counter declarations of 0-based `page_index`: the page
-    /// counter start, if any, and the `counter-reset` and `counter-increment`
-    /// lists of the strongest matching rule. Returns the page counter start.
     pub(crate) fn page_counters(
         &self,
         page_index: usize,
         group: PageGroup<'_>,
-    ) -> (Option<u64>, &[(String, i64)], &[(String, i64)]) {
-        let mut start = None;
-        let mut resets = &[][..];
-        let mut increments = &[][..];
+    ) -> CounterDeclarations<'_> {
+        let mut declarations = CounterDeclarations::default();
         self.cascade(page_index, group, |rule| {
             if let Some(items) = rule.counter_resets.as_deref() {
-                start = rule.page_counter_start;
-                resets = items;
+                declarations.start = rule.page_counter_start;
+                declarations.resets = items;
             }
             if let Some(items) = rule.counter_increments.as_deref() {
-                increments = items;
+                declarations.increments = items;
             }
         });
-        (start, resets, increments)
+        declarations
     }
 
     /// Resolves the effective `@page` rule for 0-based `page_index`.

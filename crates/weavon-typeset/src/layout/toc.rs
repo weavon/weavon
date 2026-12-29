@@ -366,21 +366,7 @@ impl<'d> Layout<'d, '_> {
     /// and `render_index_list` then keeps its fixed ellipsis and page number.
     pub(super) fn toc_link_leader(&self) -> Option<LeaderKind> {
         let attr = Attr::new("", vec!["toc-link".into_text()], vec![]);
-        self.s
-            .sheet
-            .link_pseudo
-            .iter()
-            .rev()
-            .find(|rule| {
-                rule.leader.is_some()
-                    && rule.matches(
-                        LinkPseudoPos::After,
-                        &attr,
-                        true,
-                        &self.ancestor_classes,
-                        &self.ancestor_ids,
-                    )
-            })
-            .and_then(|rule| rule.leader)
+        self.link_style(LinkPseudoPos::After, &attr, true)
+            .and_then(|style| style.leader)
     }
 }

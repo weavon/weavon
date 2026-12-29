@@ -61,39 +61,56 @@ fn edge_label_lines(label: &str, mermaid: bool) -> Vec<String> {
 }
 
 /// The distance that the largest of `labels` adds between two ranks.
-pub(crate) fn label_room(labels: &[Option<&str>], mermaid: bool) -> f64 {
+pub(crate) fn label_room(labels: &[Option<&str>], layout: Layout<'_>) -> f64 {
     const MAX_LINES: usize = 5;
-    let lines = labels
-        .iter()
-        .flatten()
-        .map(|label| edge_label_lines(label, mermaid).len());
-    match lines.max() {
-        Some(lines) => lines.min(MAX_LINES) as f64 * LINE_HEIGHT + 6.0,
-        None => 0.0,
+    const MARKER_ROOM: f64 = 14.0;
+    let mermaid = layout.metrics.drawing.orthogonal_edges;
+    let mut room = 0.0_f64;
+    for label in labels.iter().flatten() {
+        let lines = edge_label_lines(label, mermaid);
+        room = room.max(lines.len().min(MAX_LINES) as f64 * LINE_HEIGHT + 6.0);
+        if mermaid && layout.direction.horizontal() {
+            let width = label_size(&lines).0 + 12.0;
+            room = room.max(width + 2.0 * MARKER_ROOM - layout.metrics.rank_gap);
+        }
     }
+    room
 }
 
 /// Draws an edge label centered at `(x, y)`.
 fn draw_edge_label(svg: &mut Svg, x: f64, y: f64, lines: &[String], (width, height): Point) {
+    let theme = svg.theme();
     let mermaid = svg.metrics.orthogonal_edges;
-    svg.rect_painted(
-        x - width / 2.0 - 6.0,
-        y - height / 2.0 - 2.0,
-        width + 12.0,
-        height + 4.0,
-        (height + 4.0) / 2.0,
-        if mermaid {
-            "#cccccc"
-        } else {
-            svg.theme().background
-        },
-        Paint {
-            stroke: mermaid.then_some("none"),
-            opacity: mermaid.then_some("0.5"),
-            ..Paint::default()
-        },
+    let (w, h) = (width + 12., height + 4.);
+    let (left, top) = (x - w / 2., y - h / 2.);
+    // Mask the label's own route before painting its translucent tint.
+    svg.rect_styled(
+        left,
+        top,
+        w,
+        h,
+        h / 2.,
+        theme.background,
+        if mermaid { "none" } else { theme.ink },
         false,
     );
+    const TINT: &str = "#cccccc";
+    if mermaid && theme.ink != TINT {
+        svg.rect_painted(
+            left,
+            top,
+            w,
+            h,
+            h / 2.,
+            TINT,
+            Paint {
+                stroke: Some("none"),
+                opacity: Some("0.5"),
+                ..Paint::default()
+            },
+            false,
+        );
+    }
     svg.text(x, y, lines, Anchor::Middle, false);
 }
 

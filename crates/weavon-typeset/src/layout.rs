@@ -882,11 +882,8 @@ struct Layout<'d, 'c> {
     x_ref_left: f64,
     /// Reference content-box width of the page where the current top-level block started.
     w_ref: f64,
-    /// Active ancestor Div classes and ids for CSS selector matching.
-    ancestor_classes: Vec<String>,
-    ancestor_ids: Vec<String>,
     /// The document element tree for CSS selector matching.
-    css_tree: CssTree,
+    css_tree: CssTree<'d>,
     /// The node of the block whose inline content is being built.
     inline_block: Option<u32>,
     /// Open inline element ancestors, from outer to inner.

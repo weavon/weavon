@@ -50,17 +50,14 @@ pub(super) fn find_top_level(bytes: &[u8], from: usize, separator: u8) -> usize 
 }
 
 /// Splits `args` on top-level commas (outside nested parentheses and quotes).
-pub(super) fn split_top_level_commas(args: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    loop {
-        let end = find_top_level(args.as_bytes(), start, b',');
-        out.push(str_range(args, start, end));
-        if end >= args.len() {
-            return out;
-        }
-        start = end + 1;
-    }
+pub(super) fn split_top_level_commas(args: &str) -> impl Iterator<Item = &str> {
+    let mut rest = Some(args);
+    std::iter::from_fn(move || {
+        let input = rest.take()?;
+        let end = find_top_level(input.as_bytes(), 0, b',');
+        rest = input.get(end + 1..);
+        Some(str_to(input, end))
+    })
 }
 
 pub(super) fn parse_css_string(s: &str, start: usize) -> Option<(String, usize)> {
@@ -150,9 +147,9 @@ pub(super) fn is_css_ident(s: &str) -> bool {
     start
         .as_bytes()
         .first()
-        .is_some_and(|b| b.is_ascii_alphabetic() || matches!(b, b'_' | b'-'))
+        .is_some_and(|b| !b.is_ascii() || b.is_ascii_alphabetic() || matches!(b, b'_' | b'-'))
         && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            .all(|b| !b.is_ascii() || b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 pub(crate) fn split_tokens(value: &str) -> Vec<&str> {
@@ -192,7 +189,10 @@ pub(crate) fn split_tokens(value: &str) -> Vec<&str> {
 }
 
 /// Strips `/* ... */` comments while preserving string literals (`"..."` and `'...'`).
-pub(super) fn strip_comments(css: &str) -> String {
+pub(super) fn strip_comments(css: &str) -> std::borrow::Cow<'_, str> {
+    if !css.contains("/*") {
+        return std::borrow::Cow::Borrowed(css);
+    }
     let mut out = String::with_capacity(css.len());
     let bytes = css.as_bytes();
     let mut kept = 0;
@@ -211,12 +211,13 @@ pub(super) fn strip_comments(css: &str) -> String {
         }
     }
     out.push_str(str_from(css, kept));
-    out
+    std::borrow::Cow::Owned(out)
 }
 
 /// Scans the next top-level `prelude { body }` block, handling nested `{ ... }`
 /// blocks and quoted strings.
 pub(super) fn next_block(css: &str) -> Option<(&str, &str, &str)> {
+    let css = css.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ';');
     let bytes = css.as_bytes();
     let mut i = 0;
     let mut open = None;

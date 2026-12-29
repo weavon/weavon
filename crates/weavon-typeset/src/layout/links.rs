@@ -45,24 +45,44 @@ impl<'d> Layout<'d, '_> {
     /// The printed page number of 0-based `page_index`: the page counter of
     /// the final layout, plus the pages prepended before the body.
     pub(super) fn printed_page(&self, page_index: usize) -> u64 {
-        let counters = self.current_counters();
+        let offset = self.s.prepend_pages as u64;
+        if !self.s.sheet.page.has_counters() {
+            return offset.saturating_add(page_index as u64).saturating_add(1);
+        }
         if page_index <= self.page {
-            return self.s.prepend_pages as u64 + counters.get(page_index);
+            return offset.saturating_add(self.current_counters().get(page_index));
         }
         // A forward reference lands on a page this pass has not laid out yet,
         // so take its counter from the previous pass's names.
         let count = self.known_page_count.max(self.pages.len());
         let known = PageCounter::compute(&self.s.sheet.page, &self.known_page_names, count, &[]);
-        self.s.prepend_pages as u64 + known.get(page_index)
+        offset.saturating_add(known.get(page_index))
     }
 
     /// The page counters of the pages that this pass has finished.
     pub(super) fn current_counters(&self) -> PageCounter {
-        let count = self.known_page_count.max(self.pages.len());
+        let count = self.page + 1;
         let blank: Vec<bool> = (0..count)
             .map(|index| index < self.page && self.pages.get(index).is_some_and(PageBuf::is_blank))
             .collect();
         PageCounter::compute(&self.s.sheet.page, &self.page_names, count, &blank)
+    }
+
+    pub(super) fn link_style(
+        &self,
+        pos: LinkPseudoPos,
+        attr: &Attr,
+        internal: bool,
+    ) -> Option<&std::sync::Arc<css::PseudoStyle>> {
+        let chain = css_tree::CssChain::new(
+            inline_element("a", attr),
+            &self.inline_ancestors,
+            self.inline_block,
+            &self.css_tree,
+        );
+        self.s
+            .sheet
+            .pseudo_style(pos, &chain, chain.target_cursor(), internal)
     }
 
     /// Appends CSS `::before` / `::after` generated content for a link,
@@ -77,24 +97,8 @@ impl<'d> Layout<'d, '_> {
         out: &mut Vec<Piece>,
         record_use: bool,
     ) -> Result<String> {
-        if self.s.sheet.link_pseudo.is_empty() {
-            return Ok(String::new());
-        }
-        let is_internal = anchor_id.is_some();
-        let mut matched: Option<usize> = None;
-        for (idx, rule) in self.s.sheet.link_pseudo.iter().enumerate() {
-            if rule.matches(
-                pos,
-                link_attr,
-                is_internal,
-                &self.ancestor_classes,
-                &self.ancestor_ids,
-            ) {
-                matched = Some(idx);
-            }
-        }
-        let Some(rule) = matched
-            .and_then(|idx| self.s.sheet.link_pseudo.get(idx))
+        let Some(rule) = self
+            .link_style(pos, link_attr, anchor_id.is_some())
             .cloned()
         else {
             return Ok(String::new());
@@ -162,7 +166,7 @@ impl<'d> Layout<'d, '_> {
                 }
                 ContentItem::StringRef(name, policy) => {
                     let resolved = self.resolve_string(name, *policy, self.page_index());
-                    push_bounded(&mut text, &resolved, MAX_GENERATED_TEXT_BYTES);
+                    push_bounded(&mut text, resolved, MAX_GENERATED_TEXT_BYTES);
                 }
                 ContentItem::CounterNamed(name, style) => {
                     let value = self

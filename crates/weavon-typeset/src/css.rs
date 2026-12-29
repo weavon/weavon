@@ -50,8 +50,8 @@ pub use box_declarations::{parse_bool_flag, parse_direction};
 pub use box_rule::Rule;
 pub(crate) use box_rule::{BorderEdge, StringPiece};
 pub(crate) use box_rule::{
-    BoxRule, BoxSelector, ElementChain, ElementData, IndexedBoxRule, LinkPseudoPos, LinkPseudoRule,
-    StringSet, VerticalAlign,
+    BoxRule, BoxSelector, ElementChain, ElementData, IndexedBoxRule, LinkPseudoPos, StringSet,
+    VerticalAlign,
 };
 pub(crate) use color::parse_color;
 use color::{parse_background_color, parse_background_shorthand};
@@ -76,8 +76,9 @@ pub(crate) use page_rules::{
     ContentItem, CounterStyle, LeaderKind, MarginBoxPos, MarginVAlign, NthOf, Overflow, PageGroup,
     StringPolicy, TextOverflow, WhiteSpace,
 };
-use pseudo::{PseudoContentRule, parse_pseudo_content_body, split_pseudo_element};
-use selectors::{parse_box_selector, parse_link_pseudo_body, parse_link_pseudo_selector};
+pub(crate) use pseudo::PseudoStyle;
+use pseudo::{PseudoRule, PseudoTarget, parse_pseudo_body, parse_pseudo_selector};
+use selectors::parse_box_selector;
 pub(crate) use tokens::split_tokens;
 use tokens::{
     find_top_level, is_css_ident, next_block, parse_css_string, scan_parens, skip_string,
@@ -242,7 +243,6 @@ impl FlexBasis {
 /// The parsed style sheet.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sheet {
-    pub(crate) pseudo_content: Vec<PseudoContentRule>,
     /// The page size of the default `@page` rule.
     pub page_size: Option<PageSize>,
     /// The top margin of the default `@page` rule, in points.
@@ -260,7 +260,7 @@ pub struct Sheet {
     /// Rules whose target compound has no type, class or id (`*` and
     /// structural pseudo-classes alone).
     pub(crate) any_rules: Vec<IndexedBoxRule>,
-    pub(crate) link_pseudo: Vec<LinkPseudoRule>,
+    pseudos: Vec<PseudoRule>,
 }
 
 impl Sheet {
@@ -333,6 +333,14 @@ fn rules_bucket<'a>(
 }
 
 impl Sheet {
+    pub(crate) fn needs_css_tree(&self) -> bool {
+        !(self.any_rules.is_empty()
+            && self.tag_rules.is_empty()
+            && self.id_rules.is_empty()
+            && self.class_rules.is_empty()
+            && self.pseudos.is_empty())
+    }
+
     /// Resolves all matching stylesheet [`BoxRule`]s for the element at
     /// `node` of `chain`.
     pub(crate) fn resolve_box_in<'a, C: ElementChain>(
@@ -350,7 +358,7 @@ impl Sheet {
             }
         };
         collect(&self.any_rules);
-        collect(find_rules(&self.tag_rules, element.tag.as_ref()));
+        collect(find_rules(&self.tag_rules, element.tag));
         for class in &element.attr.classes {
             collect(find_rules(&self.class_rules, class.as_str()));
         }
@@ -370,7 +378,7 @@ impl Sheet {
     #[cfg(test)]
     pub(crate) fn resolve_box(
         &self,
-        tag: &str,
+        tag: &'static str,
         attr: &Attr,
         ancestor_classes: &[String],
     ) -> BoxRule {
@@ -379,22 +387,22 @@ impl Sheet {
         }
         impl ElementChain for Ancestors {
             type Node = usize;
-            fn element(&self, node: usize) -> &ElementData {
-                &self.nodes[node]
+            fn element(&self, node: usize) -> ElementData<&Attr> {
+                self.nodes[node].borrowed()
             }
             fn parent(&self, node: usize) -> Option<usize> {
                 (node + 1 < self.nodes.len()).then_some(node + 1)
             }
         }
         let mut nodes = vec![ElementData {
-            tag: std::borrow::Cow::Owned(tag.to_ascii_lowercase()),
+            tag,
             attr: attr.clone(),
             index: 0,
             siblings: 0,
         }];
         for class in ancestor_classes {
             nodes.push(ElementData {
-                tag: std::borrow::Cow::Borrowed("div"),
+                tag: "div",
                 attr: Attr {
                     id: weavon_ast::Text::from(""),
                     classes: vec![weavon_ast::Text::from(class.as_str())],
@@ -410,12 +418,15 @@ impl Sheet {
 
     /// Returns `true` when any CSS rule uses `target-counter(...)`.
     pub(crate) fn has_target_counters(&self) -> bool {
-        self.link_pseudo
-            .iter()
-            .any(LinkPseudoRule::uses_target_counter)
+        self.pseudos.iter().any(|rule| rule.style.uses_target)
     }
 
-    fn insert_box_rule(&mut self, selector: BoxSelector, order: usize, rule: BoxRule) {
+    fn insert_box_rule(
+        &mut self,
+        selector: BoxSelector,
+        order: usize,
+        rule: std::sync::Arc<BoxRule>,
+    ) {
         let target = selector.parts.last().map(|part| &part.compound);
         if let Some(target) = target
             && let Some(class) = target.classes.first()
@@ -442,7 +453,7 @@ fn insert_indexed(
     bucket: &mut Vec<IndexedBoxRule>,
     selector: BoxSelector,
     order: usize,
-    rule: BoxRule,
+    rule: std::sync::Arc<BoxRule>,
 ) {
     bucket.push(IndexedBoxRule {
         selector,
@@ -462,8 +473,8 @@ const MAX_SELECTORS: usize = 16_384;
 const MAX_DECLARATIONS: usize = 256;
 /// The largest number of stored class/tag/id box rules.
 const MAX_BOX_RULES: usize = 2048;
-/// The largest number of stored link pseudo-element rules.
-const MAX_LINK_PSEUDO_RULES: usize = 256;
+/// The largest number of stored pseudo-element rules.
+const MAX_PSEUDO_RULES: usize = 256;
 /// The largest number of items in one CSS `content:` list.
 const MAX_CONTENT_ITEMS: usize = 32;
 /// The largest total UTF-8 byte length of literal text in one CSS `content:` list.
@@ -496,16 +507,6 @@ enum PagePseudo {
     Nth(NthOf, Option<String>),
 }
 
-/// Parsed target for a link pseudo-element selector.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct LinkPseudoTarget {
-    pos: LinkPseudoPos,
-    ancestor_class: Option<String>,
-    ancestor_id: Option<String>,
-    link_class: Option<String>,
-    internal_only: bool,
-}
-
 /// The rules of the sheet that one selector list sets.
 #[derive(Default)]
 struct Targets {
@@ -514,8 +515,7 @@ struct Targets {
     para: bool,
     headings: [bool; 6],
     box_selectors: Vec<BoxSelector>,
-    link_pseudos: Vec<LinkPseudoTarget>,
-    pseudo_content: Vec<(BoxSelector, LinkPseudoPos)>,
+    pseudos: Vec<PseudoTarget>,
 }
 
 impl Targets {
@@ -525,8 +525,7 @@ impl Targets {
             || self.para
             || self.headings.contains(&true)
             || !self.box_selectors.is_empty()
-            || !self.link_pseudos.is_empty()
-            || !self.pseudo_content.is_empty()
+            || !self.pseudos.is_empty()
     }
 
     fn add(&mut self, selector: &str) -> bool {
@@ -538,23 +537,8 @@ impl Targets {
             self.pages.push(page);
             return true;
         }
-        if let Some((head, pos)) = split_pseudo_element(selector)
-            && let Some(bs) = parse_box_selector(head)
-            && !bs
-                .parts
-                .last()
-                .is_some_and(|part| part.compound.tag.as_deref() == Some("a"))
-        {
-            self.pseudo_content.push((bs, pos));
-            if head.starts_with('.')
-                && let Some(lp) = parse_link_pseudo_selector(selector)
-            {
-                self.link_pseudos.push(lp);
-            }
-            return true;
-        }
-        if let Some(lp) = parse_link_pseudo_selector(selector) {
-            self.link_pseudos.push(lp);
+        if let Some(target) = parse_pseudo_selector(selector) {
+            self.pseudos.push(target);
             return true;
         }
         if ["body", "html", ":root"]
@@ -609,7 +593,7 @@ fn declarations_with(body: &str, notes: &mut Notes) -> (Vec<(String, String)>, b
         i = find_top_level(bytes, start, b';');
         let decl = str_range(body, start, i).trim();
         if let Some((name, value)) = decl.split_once(':') {
-            let value = value.trim().trim_end_matches("!important").trim();
+            let value = notes.declaration_value(value);
             out.push((name.trim().to_ascii_lowercase(), value.to_owned()));
         } else if !decl.is_empty() {
             notes.rule(decl, "");

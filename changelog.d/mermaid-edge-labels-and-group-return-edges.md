@@ -6,7 +6,7 @@
 
 ### Changed
 
-- Draw Mermaid edge labels with the light, translucent, borderless background of the reference renderer.
+- Give Mermaid edge labels a borderless background that hides the line beneath the text.
 - Increase the rank gap around grouped Mermaid diagrams, so edge labels and lines fit above group titles.
 - Keep edge labels of a grouped Mermaid diagram inside their group and align each set of labels on a shared row or column.
 - Wrap long Mermaid edge labels so they do not widen the drawing.

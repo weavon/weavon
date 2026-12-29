@@ -1611,6 +1611,13 @@ fn selector_probes() -> Vec<Probe> {
 }
 
 #[test]
+fn body_children_exclude_nested_paragraphs() {
+    let rendered = render_native("html > body > p { display: none }", selector_div_p_doc(), 0);
+    assert_eq!(rendered.count("VISIBLE_OUTSIDE_P"), 0);
+    assert_eq!(rendered.count("HIDDEN_DIV_P"), 1);
+}
+
+#[test]
 fn css_selector_probes_match_the_recorded_semantics() {
     let mut changed = Vec::new();
     for probe in selector_probes() {

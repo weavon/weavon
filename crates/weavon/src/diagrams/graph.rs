@@ -418,8 +418,7 @@ impl Layout<'_> {
         limits: Limits,
         budget: &Budget,
     ) -> crate::StrResult<Drawing> {
-        let room =
-            label_room(&edges.labels, self.metrics.drawing.orthogonal_edges).max(edges.end_room);
+        let room = label_room(&edges.labels, self).max(edges.end_room);
         let layout = compute_layout(self, sizes, &edges.pairs, groups, room, limits, budget)?;
         let boxes = node_boxes(&layout.node_center, sizes);
         let end = |endpoint| match endpoint {

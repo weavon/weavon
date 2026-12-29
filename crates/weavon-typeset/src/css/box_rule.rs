@@ -359,35 +359,35 @@ pub(crate) struct BoxSelector {
 }
 
 /// The tag, attributes and sibling position of one element on a chain.
-#[derive(Clone, Debug)]
-pub(crate) struct ElementData {
-    pub(crate) tag: std::borrow::Cow<'static, str>,
-    pub(crate) attr: Attr,
-    /// The 1-based position among the element siblings, or 0 when unknown.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ElementData<A = Attr> {
+    pub(crate) tag: &'static str,
+    pub(crate) attr: A,
     pub(crate) index: u32,
-    /// The number of element siblings, or 0 when unknown.
     pub(crate) siblings: u32,
 }
 
-impl ElementData {
-    pub(crate) fn new(tag: &'static str, attr: Attr, index: u32, siblings: u32) -> Self {
-        ElementData {
-            tag: std::borrow::Cow::Borrowed(tag),
+impl<A> ElementData<A> {
+    pub(crate) fn new(tag: &'static str, attr: A, index: u32, siblings: u32) -> Self {
+        Self {
+            tag,
             attr,
             index,
             siblings,
         }
     }
+}
 
-    pub(crate) fn from_attr(tag: &'static str, attr: &Attr, index: u32, siblings: u32) -> Self {
-        ElementData::new(tag, attr.clone(), index, siblings)
+impl ElementData {
+    pub(crate) fn borrowed(&self) -> ElementData<&Attr> {
+        ElementData::new(self.tag, &self.attr, self.index, self.siblings)
     }
 }
 
 /// The ancestor chain that selector matching walks from a target element.
 pub(crate) trait ElementChain {
     type Node: Copy;
-    fn element(&self, node: Self::Node) -> &ElementData;
+    fn element(&self, node: Self::Node) -> ElementData<&Attr>;
     fn parent(&self, node: Self::Node) -> Option<Self::Node>;
 }
 
@@ -411,58 +411,44 @@ impl BoxSelector {
     }
 
     pub(crate) fn matches<C: ElementChain>(&self, chain: &C, node: C::Node) -> bool {
-        let Some(target) = self.parts.last() else {
-            return false;
-        };
-        let mut nodes: Vec<&ElementData> = Vec::new();
-        let mut cur = Some(node);
-        while let Some(at) = cur {
-            nodes.push(chain.element(at));
-            if nodes.len() >= MAX_CHAIN_DEPTH {
+        let mut pending = 1u32 << (self.parts.len() - 1);
+        let mut current = Some(node);
+        // Each bit is a compound that can match this ancestor. A descendant
+        // combinator can skip the ancestor even when it also matches here.
+        for _ in 0..MAX_CHAIN_DEPTH {
+            let Some(at) = current else { break };
+            let element = chain.element(at);
+            let mut next = 0;
+            while pending != 0 {
+                let index = pending.trailing_zeros() as usize;
+                pending &= pending - 1;
+                if self
+                    .parts
+                    .get(index + 1)
+                    .is_some_and(|child| child.combinator == Some(Combinator::Descendant))
+                {
+                    next |= 1 << index;
+                }
+                if compound_matches(&self.parts[index].compound, &element) {
+                    if index == 0 {
+                        return true;
+                    }
+                    next |= 1 << (index - 1);
+                }
+            }
+            if next == 0 {
                 break;
             }
-            cur = chain.parent(at);
+            pending = next;
+            current = chain.parent(at);
         }
-        let mut valid = vec![false; nodes.len()];
-        valid[0] = compound_matches(&target.compound, nodes[0]);
-        for index in (0..self.parts.len().saturating_sub(1)).rev() {
-            let Some(part) = self.parts.get(index) else {
-                return false;
-            };
-            let Some(following) = self.parts.get(index + 1) else {
-                return false;
-            };
-            let mut next = vec![false; nodes.len()];
-            match following.combinator.unwrap_or(Combinator::Descendant) {
-                Combinator::Child => {
-                    for at in 0..nodes.len() {
-                        if valid[at]
-                            && at + 1 < nodes.len()
-                            && compound_matches(&part.compound, nodes[at + 1])
-                        {
-                            next[at + 1] = true;
-                        }
-                    }
-                }
-                Combinator::Descendant => {
-                    let mut below = false;
-                    for (at, element) in nodes.iter().enumerate() {
-                        if below && compound_matches(&part.compound, element) {
-                            next[at] = true;
-                        }
-                        below |= valid[at];
-                    }
-                }
-            }
-            valid = next;
-        }
-        valid.iter().any(|&matched| matched)
+        false
     }
 }
 
-fn compound_matches(compound: &Compound, element: &ElementData) -> bool {
+fn compound_matches(compound: &Compound, element: &ElementData<&Attr>) -> bool {
     if let Some(req_tag) = &compound.tag
-        && !req_tag.eq_ignore_ascii_case(element.tag.as_ref())
+        && !req_tag.eq_ignore_ascii_case(element.tag)
     {
         return false;
     }
@@ -501,7 +487,7 @@ fn compound_matches(compound: &Compound, element: &ElementData) -> bool {
 pub(crate) struct IndexedBoxRule {
     pub(crate) selector: BoxSelector,
     pub(crate) order: usize,
-    pub(crate) rule: BoxRule,
+    pub(crate) rule: std::sync::Arc<BoxRule>,
 }
 
 /// Pseudo-element position on links (`::before` or `::after`).
@@ -509,60 +495,4 @@ pub(crate) struct IndexedBoxRule {
 pub(crate) enum LinkPseudoPos {
     Before,
     After,
-}
-
-/// A `::before` or `::after` rule matching internal/styled links, e.g.
-/// `a.toc-link::after { content: " ... " target-counter(attr(href), page); }`.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct LinkPseudoRule {
-    pub(crate) target: LinkPseudoTarget,
-    pub(crate) content: Vec<ContentItem>,
-    /// The first item of `content` when it is a `leader()`, which the layout
-    /// draws as a stretched fill up to the page number.
-    pub(crate) leader: Option<LeaderKind>,
-    pub(crate) color: Option<Rgb>,
-    pub(crate) bold: Option<bool>,
-    pub(crate) italic: Option<bool>,
-    pub(crate) font_size: Option<Size>,
-}
-
-impl LinkPseudoRule {
-    pub(crate) fn matches(
-        &self,
-        pos: LinkPseudoPos,
-        link_attr: &Attr,
-        is_internal: bool,
-        ancestor_classes: &[String],
-        ancestor_ids: &[String],
-    ) -> bool {
-        let target = &self.target;
-        if target.pos != pos {
-            return false;
-        }
-        if (target.internal_only || self.uses_target_counter()) && !is_internal {
-            return false;
-        }
-        if let Some(cls) = &target.link_class
-            && !link_attr.classes.iter().any(|c| c.as_str() == cls.as_str())
-        {
-            return false;
-        }
-        if let Some(anc) = &target.ancestor_class
-            && !ancestor_classes.iter().any(|c| c == anc)
-        {
-            return false;
-        }
-        if let Some(anc_id) = &target.ancestor_id
-            && !ancestor_ids.iter().any(|id| id == anc_id)
-        {
-            return false;
-        }
-        true
-    }
-
-    pub(crate) fn uses_target_counter(&self) -> bool {
-        self.content
-            .iter()
-            .any(|item| matches!(item, ContentItem::TargetCounterPage(_)))
-    }
 }

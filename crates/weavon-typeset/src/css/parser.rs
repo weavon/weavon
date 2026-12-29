@@ -94,8 +94,7 @@ impl SheetParser {
             || targets.para
             || targets.headings.contains(&true)
             || !targets.box_selectors.is_empty()
-            || !targets.link_pseudos.is_empty()
-            || !targets.pseudo_content.is_empty();
+            || !targets.pseudos.is_empty();
         if need_decls {
             let paired = targets.para || targets.headings.contains(&true);
             let (decls, truncated) = declarations_with(body, notes);
@@ -124,6 +123,7 @@ impl SheetParser {
                         parse_box_declarations_with(&decls, &mut box_rule, notes, rule_label);
                     }
                     if !box_rule.is_empty() {
+                        let box_rule = std::sync::Arc::new(box_rule);
                         for selector in targets.box_selectors {
                             if self.box_rule_count >= MAX_BOX_RULES {
                                 notes.limit("box rule");
@@ -140,43 +140,19 @@ impl SheetParser {
                     }
                 }
             }
-            if !targets.pseudo_content.is_empty()
-                && let Some(content) = parse_pseudo_content_body(&decls, notes, rule_label)
+            if !targets.pseudos.is_empty()
+                && let Some(style) = parse_pseudo_body(&decls, notes, rule_label)
             {
-                for (selector, pos) in targets.pseudo_content {
-                    if self.sheet.pseudo_content.len() >= MAX_LINK_PSEUDO_RULES {
+                let style = std::sync::Arc::new(style);
+                for target in targets.pseudos {
+                    if self.sheet.pseudos.len() >= MAX_PSEUDO_RULES {
                         notes.limit("pseudo-element rule");
                         break;
                     }
-                    self.sheet.pseudo_content.push(PseudoContentRule {
-                        selector,
-                        pos,
-                        content: content.clone(),
+                    self.sheet.pseudos.push(PseudoRule {
+                        target,
+                        style: style.clone(),
                     });
-                }
-            }
-            if !targets.link_pseudos.is_empty() {
-                if self.sheet.link_pseudo.len() >= MAX_LINK_PSEUDO_RULES {
-                    notes.limit("link pseudoelement rule");
-                } else if let Some(lp_style) = parse_link_pseudo_body(&decls, notes, rule_label) {
-                    for target in targets.link_pseudos {
-                        if self.sheet.link_pseudo.len() >= MAX_LINK_PSEUDO_RULES {
-                            notes.limit("link pseudoelement rule");
-                            break;
-                        }
-                        self.sheet.link_pseudo.push(LinkPseudoRule {
-                            target,
-                            leader: match lp_style.content.first() {
-                                Some(ContentItem::Leader(kind)) => Some(*kind),
-                                _ => None,
-                            },
-                            content: lp_style.content.clone(),
-                            color: lp_style.color,
-                            bold: lp_style.bold,
-                            italic: lp_style.italic,
-                            font_size: lp_style.font_size,
-                        });
-                    }
                 }
             }
         }

@@ -19,7 +19,7 @@ pub(super) fn strip_at_page_prefix(s: &str) -> Option<&str> {
 /// Splits `s` into its leading CSS identifier and the rest.
 pub(super) fn split_css_ident(s: &str) -> (&str, &str) {
     let end = s
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .find(|c: char| c.is_ascii() && !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
         .unwrap_or(s.len());
     (str_to(s, end), str_from(s, end))
 }
@@ -151,6 +151,10 @@ pub(super) fn parse_page_prelude(
         }
         *selector_budget -= 1;
         let part = part.trim();
+        if part.is_empty() {
+            notes.rule(prelude, body);
+            continue;
+        }
         let rest = strip_at_page_prefix(part).unwrap_or(part);
         if let Some(page) = parse_page_selector_body(rest) {
             targets.pages.push(page);
@@ -192,8 +196,8 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule, notes: &mut Note
         }
         count += 1;
         if bytes.get(i) == Some(&b'@') {
-            // Nested margin-box at-rule, e.g. `@top-left { ... }`.
             let Some((at_name, box_body, after)) = next_block(str_from(body, i)) else {
+                notes.rule(str_from(body, i), "");
                 break;
             };
             let nested = format!("{label} {}", at_name.trim());
@@ -219,7 +223,6 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule, notes: &mut Note
             i = body.len() - after.len();
             continue;
         }
-        // Scan one declaration up to `;` or nested `@` or end, respecting quotes.
         let start = i;
         while let Some(&b) = bytes.get(i) {
             match b {
@@ -232,7 +235,7 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule, notes: &mut Note
         if let Some((name, value)) = decl.split_once(':') {
             let name = name.trim().to_ascii_lowercase();
             let name = name.as_str();
-            let value = value.trim().trim_end_matches("!important").trim();
+            let value = notes.declaration_value(value);
             if notes.capturing() && has_var(value) {
                 notes.value(label, name, value);
             }
@@ -280,18 +283,20 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule, notes: &mut Note
                     &mut rule.margin_left,
                     parse_non_neg_pts(value),
                 ),
-            "background" => assign(notes, label, name, value, &mut rule.fill, parse_background_shorthand(value)),
-            "background-color" => assign(notes, label, name, value, &mut rule.fill, parse_background_color(value)),
+                "background" => assign(notes, label, name, value, &mut rule.fill, parse_background_shorthand(value)),
+                "background-color" => assign(notes, label, name, value, &mut rule.fill, parse_background_color(value)),
 
-            "padding" => {
-                if let Some([t,r,b,l]) = parse_padding_value(value) {
-                    [rule.pad_top, rule.pad_right, rule.pad_bottom, rule.pad_left] = [Some(t),Some(r),Some(b),Some(l)];
-                } else { notes.value(label,name,value); }
-            },
-            "padding-top" => assign(notes, label, name, value, &mut rule.pad_top, parse_non_neg_pts(value)),
-            "padding-right" => assign(notes, label, name, value, &mut rule.pad_right, parse_non_neg_pts(value)),
-            "padding-bottom" => assign(notes, label, name, value, &mut rule.pad_bottom, parse_non_neg_pts(value)),
-            "padding-left" => assign(notes, label, name, value, &mut rule.pad_left, parse_non_neg_pts(value)),
+                "padding" => {
+                    if let Some([t, r, b, l]) = parse_padding_value(value) {
+                        [rule.pad_top, rule.pad_right, rule.pad_bottom, rule.pad_left] = [Some(t), Some(r), Some(b), Some(l)];
+                    } else {
+                        notes.value(label, name, value);
+                    }
+                },
+                "padding-top" => assign(notes, label, name, value, &mut rule.pad_top, parse_non_neg_pts(value)),
+                "padding-right" => assign(notes, label, name, value, &mut rule.pad_right, parse_non_neg_pts(value)),
+                "padding-bottom" => assign(notes, label, name, value, &mut rule.pad_bottom, parse_non_neg_pts(value)),
+                "padding-left" => assign(notes, label, name, value, &mut rule.pad_left, parse_non_neg_pts(value)),
                 "counter-reset" | "counter-increment" => {
                     let reset = name == "counter-reset";
                     if let Some(mut items) = parse_counter_items(value, i64::from(!reset)) {
@@ -300,19 +305,21 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule, notes: &mut Note
                             for (key, start) in &items {
                                 if key.eq_ignore_ascii_case("page") {
                                     rule.page_counter_start = u64::try_from(*start).ok();
-                                    if rule.page_counter_start.is_none() { notes.value(label,name,value); }
+                                    if rule.page_counter_start.is_none() {
+                                        notes.value(label, name, value);
+                                    }
                                 }
                             }
-                            items.retain(|(key,_)| !key.eq_ignore_ascii_case("page"));
+                            items.retain(|(key, _)| !key.eq_ignore_ascii_case("page"));
                             rule.counter_resets = Some(items);
                         } else {
                             rule.counter_increments = Some(items);
                         }
                     } else {
-                        notes.value(label,name,value);
+                        notes.value(label, name, value);
                     }
                 },
-                _ => apply_page_border(notes,label,name,value,&mut rule.borders),
+                _ => apply_page_border(notes, label, name, value, &mut rule.borders),
             }
         } else if !decl.trim().is_empty() {
             notes.rule(decl, "");
@@ -419,9 +426,11 @@ pub(super) fn apply_margin_box(
             "background-color" => assign(notes, label, name, value, &mut mbox.fill, parse_background_color(value)),
 
             "padding" => {
-                if let Some([t,r,b,l]) = parse_padding_value(value) {
-                    [mbox.pad_top, mbox.pad_right, mbox.pad_bottom, mbox.pad_left] = [Some(t),Some(r),Some(b),Some(l)];
-                } else { notes.value(label,name,value); }
+                if let Some([t, r, b, l]) = parse_padding_value(value) {
+                    [mbox.pad_top, mbox.pad_right, mbox.pad_bottom, mbox.pad_left] = [Some(t), Some(r), Some(b), Some(l)];
+                } else {
+                    notes.value(label, name, value);
+                }
             },
             "padding-top" => assign(notes, label, name, value, &mut mbox.pad_top, parse_non_neg_pts(value)),
             "padding-right" => assign(notes, label, name, value, &mut mbox.pad_right, parse_non_neg_pts(value)),
@@ -439,11 +448,13 @@ pub(super) fn apply_margin_box(
             "margin-bottom" => assign(notes, label, name, value, &mut mbox.margin_bottom, parse_non_neg_pts(value)),
             "margin-left" => assign(notes, label, name, value, &mut mbox.margin_left, parse_non_neg_pts(value)),
             "margin" => {
-                if let Some([t,r,b,l]) = parse_four_values(value, parse_non_neg_pts) {
-                    [mbox.margin_top, mbox.margin_right, mbox.margin_bottom, mbox.margin_left] = [Some(t),Some(r),Some(b),Some(l)];
-                } else { notes.value(label,name,value); }
+                if let Some([t, r, b, l]) = parse_four_values(value, parse_non_neg_pts) {
+                    [mbox.margin_top, mbox.margin_right, mbox.margin_bottom, mbox.margin_left] = [Some(t), Some(r), Some(b), Some(l)];
+                } else {
+                    notes.value(label, name, value);
+                }
             },
-            _ => apply_page_border(notes,label,name,value,&mut mbox.borders),
+            _ => apply_page_border(notes, label, name, value, &mut mbox.borders),
         }
     }
 }
@@ -537,11 +548,11 @@ pub(super) fn parse_leader(args: &str) -> Option<LeaderKind> {
 /// Parses `target-counter(attr(href [url]), page [, style])`. Returns the
 /// counter style, or `None` when the expression is not one the engine uses.
 pub(super) fn parse_target_counter_page(args: &str) -> Option<CounterStyle> {
-    let parts = split_top_level_commas(args);
-    let (Some(&p0), Some(&p1)) = (parts.first(), parts.get(1)) else {
-        return None;
-    };
-    if parts.len() > 3 {
+    let mut parts = split_top_level_commas(args);
+    let p0 = parts.next()?;
+    let p1 = parts.next()?;
+    let style = parts.next();
+    if parts.next().is_some() {
         return None;
     }
     let url_arg = p0.trim();
@@ -550,19 +561,19 @@ pub(super) fn parse_target_counter_page(args: &str) -> Option<CounterStyle> {
     if !attr_head.eq_ignore_ascii_case("attr(") {
         return None;
     }
-    let attr_tokens: Vec<&str> = attr_inner.split_whitespace().collect();
-    let valid_href = match attr_tokens.as_slice() {
-        [name] => name.eq_ignore_ascii_case("href"),
-        [name, kind] => name.eq_ignore_ascii_case("href") && kind.eq_ignore_ascii_case("url"),
-        _ => false,
-    };
+    let mut attr_tokens = attr_inner.split_whitespace();
+    let valid_href = attr_tokens.next()?.eq_ignore_ascii_case("href")
+        && attr_tokens
+            .next()
+            .is_none_or(|kind| kind.eq_ignore_ascii_case("url"))
+        && attr_tokens.next().is_none();
     if !valid_href {
         return None;
     }
     if !p1.trim().eq_ignore_ascii_case("page") {
         return None;
     }
-    match parts.get(2) {
+    match style {
         Some(style) if is_css_ident(style.trim()) => {
             Some(CounterStyle::parse(style).unwrap_or_default())
         }

@@ -874,25 +874,22 @@ fn css_flexbox_inline_directions_and_justify_modes() {
 
 #[test]
 fn css_unicode_selector_and_small_page_with_css_margin() {
-    // Blocker 1: `.abcé` must never panic on UTF-8 byte boundary 5.
-    // Blocker 4: `@page { size: 2in 3in; margin: 20pt }` must validate against
-    // the CSS 20pt margin (leaving 104pt x 176pt >= 72pt), not the 72pt default.
     let css = r#"
         .abcé { color: red; }
         @page { size: 2in 3in; margin: 20pt; }
     "#;
     let document = doc(
         &[("pdf-css", meta_text(css))],
-        vec![para("Pocket card text that fits inside 2in by 3in.")],
+        vec![Block::div(
+            Attr::new("", vec!["abcé".into()], vec![]),
+            vec![para("Pocket card text that fits inside 2in by 3in.")],
+        )],
     );
     let mut ctx = Context::pure();
     let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
     check_structure(&pdf);
-    assert_eq!(
-        codes(&ctx),
-        ["W_PDF_CSS_IGNORED"],
-        "the non-ASCII class selector reports one warning"
-    );
+    assert!(ctx.diagnostics().is_empty(), "{:?}", codes(&ctx));
+    assert!(content_streams(&pdf)[0].contains("1 0 0 rg"));
     let boxes = media_boxes(&pdf);
     assert_eq!(boxes.len(), 1);
     assert!((boxes[0].0 - 144.0).abs() < 0.1 && (boxes[0].1 - 216.0).abs() < 0.1);
@@ -1461,4 +1458,59 @@ fn css_string_set_attr_and_content_before() {
         pages[1]
     );
     assert!(!pages[0].contains("ShortMarker"));
+}
+
+#[test]
+fn each_page_margin_box_places_its_label_in_its_own_region() {
+    let positions = [
+        ("top-left-corner", 0, 4),
+        ("top-left", 1, 4),
+        ("top-center", 2, 4),
+        ("top-right", 3, 4),
+        ("top-right-corner", 4, 4),
+        ("right-top", 4, 3),
+        ("right-middle", 4, 2),
+        ("right-bottom", 4, 1),
+        ("bottom-right-corner", 4, 0),
+        ("bottom-right", 3, 0),
+        ("bottom-center", 2, 0),
+        ("bottom-left", 1, 0),
+        ("bottom-left-corner", 0, 0),
+        ("left-bottom", 0, 1),
+        ("left-middle", 0, 2),
+        ("left-top", 0, 3),
+    ];
+    let mut css = String::from("@page { size: 500pt 500pt; margin: 100pt;");
+    for (name, x, y) in positions {
+        css.push_str(&format!(
+            "@{name} {{content:'C{x}{y}'; text-align: center; vertical-align: middle;}}"
+        ));
+    }
+    css.push('}');
+    let document = doc(
+        &[
+            ("pdf-css", meta_text(&css)),
+            ("pdf-css-strict", meta_text("true")),
+        ],
+        vec![para("Body")],
+    );
+    let mut ctx = Context::pure();
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
+    check_structure(&pdf);
+    assert!(ctx.diagnostics().is_empty(), "{:?}", codes(&ctx));
+    let pages = content_streams(&pdf);
+    assert_eq!(pages.len(), 1);
+    for (name, x, y) in positions {
+        let label = format!("C{x}{y}");
+        let (left, baseline) =
+            find_text_xy(&pages[0], &label).unwrap_or_else(|| panic!("missing {name}"));
+        assert_eq!(
+            (
+                (left / 100.).floor() as i32,
+                (baseline / 100.).floor() as i32
+            ),
+            (x, y),
+            "{name} at ({left}, {baseline})"
+        );
+    }
 }

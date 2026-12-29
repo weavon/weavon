@@ -1,66 +1,153 @@
-//! `::before` and `::after` rules on elements other than links. The engine
-//! reads their text for `string-set: ... content(before|after)`.
+//! Generated text for links and running strings.
 
 use super::*;
+use std::sync::Arc;
 
-/// A parsed `::before` or `::after` rule on an element other than a link.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PseudoContentRule {
-    pub(crate) selector: BoxSelector,
-    pub(crate) pos: LinkPseudoPos,
-    pub(crate) content: Vec<ContentItem>,
+pub(super) struct PseudoTarget {
+    selector: BoxSelector,
+    pos: LinkPseudoPos,
+    internal_only: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct PseudoRule {
+    pub(super) target: PseudoTarget,
+    pub(super) style: Arc<PseudoStyle>,
 }
 
 impl Sheet {
+    pub(crate) fn pseudo_style<C: ElementChain>(
+        &self,
+        pos: LinkPseudoPos,
+        chain: &C,
+        node: C::Node,
+        internal: bool,
+    ) -> Option<&Arc<PseudoStyle>> {
+        self.pseudos
+            .iter()
+            .filter(|rule| {
+                rule.target.pos == pos
+                    && (internal || !(rule.target.internal_only || rule.style.uses_target))
+                    && rule.target.selector.matches(chain, node)
+            })
+            .max_by_key(|rule| {
+                let (ids, classes, tags) = rule.target.selector.specificity();
+                (ids, classes + u16::from(rule.target.internal_only), tags)
+            })
+            .map(|rule| &rule.style)
+    }
+
     pub(crate) fn pseudo_element_content<C: ElementChain>(
         &self,
         pos: LinkPseudoPos,
         chain: &C,
         node: C::Node,
     ) -> &[ContentItem] {
-        self.pseudo_content
-            .iter()
-            .filter(|rule| rule.pos == pos && rule.selector.matches(chain, node))
-            .max_by_key(|rule| rule.selector.specificity())
-            .map_or(&[], |rule| rule.content.as_slice())
+        self.pseudo_style(pos, chain, node, false)
+            .map_or(&[], |style| style.content.as_slice())
     }
 }
 
-/// Splits `selector` into its base and the pseudo-element position when it
-/// ends with `::before` / `::after` (or the one-colon form).
-pub(super) fn split_pseudo_element(selector: &str) -> Option<(&str, LinkPseudoPos)> {
-    let s = selector.trim();
-    for (suffix, pos) in [
-        ("::after", LinkPseudoPos::After),
-        (":after", LinkPseudoPos::After),
-        ("::before", LinkPseudoPos::Before),
-        (":before", LinkPseudoPos::Before),
-    ] {
-        if let Some(head) = s.strip_suffix(suffix) {
-            let head = head.trim();
-            if !head.is_empty() {
-                return Some((head, pos));
-            }
+pub(super) fn parse_pseudo_selector(selector: &str) -> Option<PseudoTarget> {
+    let (base, suffix) = selector.rsplit_once(':')?;
+    let pos = if suffix.eq_ignore_ascii_case("before") {
+        LinkPseudoPos::Before
+    } else if suffix.eq_ignore_ascii_case("after") {
+        LinkPseudoPos::After
+    } else {
+        return None;
+    };
+    let base = base.strip_suffix(':').unwrap_or(base);
+    let (head, internal_only) = if let Some((before, attribute)) = base.split_once('[') {
+        let (name, value) = attribute.strip_suffix(']')?.split_once("^=")?;
+        if !name.trim().eq_ignore_ascii_case("href")
+            || !matches!(value.trim(), "\"#\"" | "'#'" | "#")
+        {
+            return None;
         }
+        (before, true)
+    } else {
+        (base, false)
+    };
+    if head.ends_with(char::is_whitespace) {
+        return None;
     }
-    None
+    let selector = parse_box_selector(head)?;
+    if internal_only
+        && selector
+            .parts
+            .last()?
+            .compound
+            .tag
+            .as_deref()
+            .is_some_and(|tag| tag != "a")
+    {
+        return None;
+    }
+    Some(PseudoTarget {
+        selector,
+        pos,
+        internal_only,
+    })
 }
 
-/// Reads the `content:` declaration of a generic `::before` / `::after` rule.
-pub(super) fn parse_pseudo_content_body(
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PseudoStyle {
+    pub(crate) content: Vec<ContentItem>,
+    pub(crate) leader: Option<LeaderKind>,
+    pub(super) uses_target: bool,
+    pub(crate) color: Option<Rgb>,
+    pub(crate) bold: Option<bool>,
+    pub(crate) italic: Option<bool>,
+    pub(crate) font_size: Option<Size>,
+}
+
+pub(crate) fn parse_pseudo_body(
     decls: &[(String, String)],
     notes: &mut Notes,
     label: &str,
-) -> Option<Vec<ContentItem>> {
-    let mut content = None;
+) -> Option<PseudoStyle> {
+    let mut content: Option<Vec<ContentItem>> = None;
+    let mut color = None;
+    let mut bold = None;
+    let mut italic = None;
+    let mut font_size = None;
     for (name, value) in decls {
-        if name != "content" {
-            notes.property(label, name, value);
-        } else if let Some(items) = parse_content_with(value, notes, label) {
-            content = Some(items.unwrap_or_default());
-        } else {
+        let lower = value.to_ascii_lowercase();
+        if notes.capturing() && has_var(value) {
             notes.value(label, name, value);
         }
+        weavon_ast::match_name! { name.as_str(),
+            "content" => {
+                match parse_content_with(value, notes, label) {
+                    Some(Some(items)) => content = Some(items),
+                    Some(None) => content = Some(Vec::new()),
+                    None => notes.value(label, name, value),
+                }
+            },
+            "color" => assign(notes, label, name, value, &mut color, parse_color(value)),
+            "font-weight" => assign(notes, label, name, value, &mut bold, is_bold(&lower)),
+            "font-style" => assign(notes, label, name, value, &mut italic, is_slanted(&lower)),
+            "font-size" => assign(notes, label, name, value, &mut font_size, size(value)),
+            _ => notes.property(label, name, value),
+        }
     }
-    content
+    let content = content?;
+    let leader = match content.first() {
+        Some(ContentItem::Leader(kind)) => Some(*kind),
+        _ => None,
+    };
+    let uses_target = content
+        .iter()
+        .any(|item| matches!(item, ContentItem::TargetCounterPage(_)));
+    Some(PseudoStyle {
+        uses_target,
+        leader,
+        content,
+        color,
+        bold,
+        italic,
+        font_size,
+    })
 }

@@ -401,7 +401,7 @@ fn worktree_groups_keep_labels_off_other_edges_and_titles_clear() {
         };
         let tag = &part[..end];
         assert!(
-            !(tag.contains("stroke=\"none\"") && !tag.contains("rx=")),
+            !tag.contains("stroke=\"none\"") || tag.contains("rx="),
             "a return edge crosses a group title: {tag}\n{svg}"
         );
     }
@@ -440,6 +440,13 @@ fn worktree_groups_keep_labels_off_other_edges_and_titles_clear() {
         svg.contains("fill=\"#cccccc\" stroke=\"none\" opacity=\"0.5\""),
         "edge labels use the light translucent background without a border: {svg}"
     );
+    let masks = filled_boxes(&svg, "#ffffff", Some(true));
+    for label in &labels {
+        assert!(
+            masks.contains(label),
+            "own route must be masked under label {label:?}"
+        );
+    }
     let mut rows: Vec<(f64, usize)> = Vec::new();
     for label in &labels {
         let middle = (label.1 + label.3) / 2.0;
@@ -534,4 +541,38 @@ fn long_edge_label_wraps_instead_of_widening_the_drawing() {
         svg.matches("<tspan").count() >= 2,
         "the long label has several wrapped lines: {svg}"
     );
+}
+
+#[test]
+fn dark_labels_mask_their_edges_without_a_light_tint() {
+    let svg = render(
+        "mermaid",
+        "%%{init: {\"theme\": \"dark\"}}%%\nflowchart LR\nA -->|read me| B\n",
+    );
+    assert_eq!(filled_boxes(&svg, "#1f2020", Some(true)).len(), 1);
+    assert!(filled_boxes(&svg, "#cccccc", Some(true)).is_empty());
+}
+
+#[test]
+fn grouped_horizontal_labels_leave_both_arrowheads_visible() {
+    for direction in ["LR", "RL"] {
+        let svg = render(
+            "mermaid",
+            &format!(
+                "flowchart {direction}\nsubgraph Phase\nA[Start] -->|collect| B[Finish]\nend\nB -->|repeat| A\nB -->|record| C[Log]\n"
+            ),
+        );
+        let labels = filled_boxes(&svg, "#cccccc", Some(true));
+        assert_eq!(labels.len(), 3);
+        let mut checked = 0;
+        for (a, b) in arrow_segments(&svg) {
+            for &rect in &labels {
+                if segment_enters_rect(a, b, rect) {
+                    assert!(b.0 <= rect.0 - 12.0 || b.0 >= rect.2 + 12.0, "{svg}");
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 3, "{svg}");
+    }
 }

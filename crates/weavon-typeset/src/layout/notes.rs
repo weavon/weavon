@@ -174,8 +174,8 @@ pub(super) struct NoteScope {
     phase: Phase,
     mods: Vec<Mod>,
     dir_stack: Vec<Direction>,
-    ancestor_classes: Vec<String>,
-    ancestor_ids: Vec<String>,
+    inline_block: Option<u32>,
+    inline_ancestors: Vec<super::ElementData>,
     marker: Option<Marker>,
     list_depth: usize,
     frames: Vec<Frame>,
@@ -193,8 +193,8 @@ impl<'d> Layout<'d, '_> {
             phase: std::mem::replace(&mut self.foot.phase, Phase::Note),
             mods: std::mem::take(&mut self.mods),
             dir_stack: std::mem::replace(&mut self.dir_stack, dir_stack),
-            ancestor_classes: std::mem::take(&mut self.ancestor_classes),
-            ancestor_ids: std::mem::take(&mut self.ancestor_ids),
+            inline_block: self.inline_block.take(),
+            inline_ancestors: std::mem::take(&mut self.inline_ancestors),
             marker: self.marker.take(),
             list_depth: std::mem::take(&mut self.list_depth),
             frames: std::mem::take(&mut self.frames),
@@ -210,8 +210,8 @@ impl<'d> Layout<'d, '_> {
         self.foot.phase = scope.phase;
         self.mods = scope.mods;
         self.dir_stack = scope.dir_stack;
-        self.ancestor_classes = scope.ancestor_classes;
-        self.ancestor_ids = scope.ancestor_ids;
+        self.inline_block = scope.inline_block;
+        self.inline_ancestors = scope.inline_ancestors;
         self.marker = scope.marker;
         self.list_depth = scope.list_depth;
         self.frames = scope.frames;

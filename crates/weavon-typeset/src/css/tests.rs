@@ -161,7 +161,7 @@ fn parses_target_counter_break_and_flex_rules() {
         "##;
     let sheet = parse_sheet(css);
     assert!(sheet.has_target_counters());
-    assert_eq!(sheet.link_pseudo.len(), 3);
+    assert_eq!(sheet.pseudos.len(), 3);
     assert_eq!(sheet.headings[0].break_before, Some(BreakBefore::Page));
     assert_eq!(sheet.headings[0].break_after, Some(BreakAfter::Avoid));
     assert_eq!(
@@ -592,9 +592,9 @@ fn link_pseudo_rule_records_a_leading_leader() {
         ".toc a::after { content: leader('.') target-counter(attr(href), page); } \
          a.plain::after { content: ' ' target-counter(attr(href), page); }",
     );
-    assert_eq!(sheet.link_pseudo.len(), 2);
-    assert_eq!(sheet.link_pseudo[0].leader, Some(LeaderKind::Dots));
-    assert_eq!(sheet.link_pseudo[1].leader, None);
+    assert_eq!(sheet.pseudos.len(), 2);
+    assert_eq!(sheet.pseudos[0].style.leader, Some(LeaderKind::Dots));
+    assert_eq!(sheet.pseudos[1].style.leader, None);
 }
 
 #[test]
@@ -741,7 +741,7 @@ fn parses_page_floats_recto_breaks_and_first_except_strings() {
         "table { float: top } figure { float: left; break-before: recto } \
          .foot { float: bottom } @page { @top-left { content: string(name, first-except) } }",
     );
-    let float = |tag: &str, class: &str| {
+    let float = |tag: &'static str, class: &str| {
         let attr = Attr::new("", vec![class.into()], vec![]);
         sheet.resolve_box(tag, &attr, &[]).float
     };
@@ -891,6 +891,19 @@ fn css_diagnostics_distinguish_invalid_values_and_preserve_literals() {
     assert!(!warnings.iter().any(|w| w.summary.contains("literal")));
 }
 
+#[test]
+fn ignored_priority_is_reported_once_and_quoted_text_stays_literal() {
+    let (sheet, warnings) = parse_sheet_with_warnings(
+        r#"p { color: red ! Important }
+           @page { margin: 20pt !important; @top-left { content: "!important" } @unknown }"#,
+    );
+    assert_eq!(sheet.para.color, parse_color("red"));
+    assert_eq!(sheet.margin, Some(20.0));
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(warnings[0].summary.contains("!important"));
+    assert!(warnings[1].summary.contains("@unknown"));
+}
+
 struct TestChain {
     nodes: Vec<ElementData>,
 }
@@ -898,8 +911,8 @@ struct TestChain {
 impl ElementChain for TestChain {
     type Node = usize;
 
-    fn element(&self, node: usize) -> &ElementData {
-        &self.nodes[node]
+    fn element(&self, node: usize) -> ElementData<&Attr> {
+        self.nodes[node].borrowed()
     }
 
     fn parent(&self, node: usize) -> Option<usize> {
@@ -1094,7 +1107,7 @@ fn media_queries_expand_print_and_skip_screen_rules() {
         evaluate_media_query_list("(min-width: 10pt)"),
         MediaEval::Unsupported
     );
-    assert_eq!(evaluate_media_query_list(""), MediaEval::Unsupported);
+    assert_eq!(evaluate_media_query_list(""), MediaEval::Applies);
 
     let sheet = parse_sheet(
         "@media print { p { color: #ff0000; } } \
@@ -1117,7 +1130,6 @@ fn unsupported_media_features_skip_the_block_and_keep_other_rules() {
         "print and (min-width: 10pt)",
         "(color)",
         "not print and (color)",
-        "print,",
     ] {
         let sheet = parse_sheet(&format!(
             "@media {prelude} {{ p {{ color: #ff0000; }} }} p {{ font-size: 12pt; }}"
@@ -1423,4 +1435,59 @@ fn malformed_generated_content_is_reported_even_beside_a_valid_literal() {
         let (_, notes) = parse_sheet_with_warnings(&css);
         assert_eq!(notes.len(), 1, "{css}");
     }
+}
+
+#[test]
+fn descendant_matching_keeps_alternative_ancestors_without_recursing() {
+    let css = format!(
+        "section > div p {{ color: red }} {}p {{ display:none }}",
+        "div ".repeat(31)
+    );
+    let sheet = parse_sheet(&css);
+    let div = || test_el("div", Attr::default(), 1, 1);
+    let mut nodes = vec![test_el("p", Attr::default(), 1, 1)];
+    nodes.extend((0..31).map(|_| div()));
+    nodes.push(test_el("section", Attr::default(), 1, 1));
+    let rule = chain_rule(&sheet, nodes);
+    assert_eq!(rule.color, parse_color("red"));
+    assert_eq!(rule.display, Some(Display::None));
+}
+
+#[test]
+fn media_lists_match_any_valid_query_and_an_empty_list_matches_all() {
+    for media in ["", "print,", "(unknown), print", "not screen", "only PRINT"] {
+        let sheet = parse_sheet(&format!("@media {media} {{ .标题 {{color:blue}} }}"));
+        let node = test_el("p", test_attr("", &["标题"]), 1, 1);
+        assert_eq!(
+            chain_rule(&sheet, vec![node]).color,
+            parse_color("blue"),
+            "{media}"
+        );
+    }
+}
+
+#[test]
+fn generated_content_uses_the_same_ancestry_and_specificity_as_box_styles() {
+    let sheet = parse_sheet(
+        r##"#toc > p a[href ^= "#"]::after { content:"specific" }
+        .list a::after {content:"other"} a::after {content:"generic"}"##,
+    );
+    let mut chain = TestChain {
+        nodes: vec![
+            test_el("a", Attr::default(), 1, 1),
+            test_el("p", Attr::default(), 1, 1),
+            test_el("div", test_attr("toc", &["list"]), 1, 1),
+        ],
+    };
+    let text = |chain: &TestChain, internal| {
+        sheet
+            .pseudo_style(LinkPseudoPos::After, chain, 0, internal)
+            .unwrap()
+            .content
+            .clone()
+    };
+    assert_eq!(text(&chain, true), [ContentItem::Text("specific".into())]);
+    assert_eq!(text(&chain, false), [ContentItem::Text("other".into())]);
+    chain.nodes.insert(2, test_el("div", Attr::default(), 1, 1));
+    assert_eq!(text(&chain, true), [ContentItem::Text("other".into())]);
 }
