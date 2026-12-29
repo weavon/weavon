@@ -236,6 +236,12 @@ fn sniff_zip(bytes: &[u8]) -> SniffedFormat {
             cold!("ZIP mimetype application/vnd.oasis.opendocument.text"),
         );
     }
+    sniff_zip_entries(&entries.names)
+}
+
+/// Identifies a ZIP document from the part names in its directory. A
+/// `mimetype` entry, when present, takes precedence in [`sniff_format`].
+pub fn sniff_zip_entries(names: &[&[u8]]) -> SniffedFormat {
     for (entry, format, reason) in [
         (
             b"word/document.xml".as_slice(),
@@ -258,11 +264,11 @@ fn sniff_zip(bytes: &[u8]) -> SniffedFormat {
             cold!("ZIP entry META-INF/container.xml"),
         ),
     ] {
-        if entries.names.contains(&entry) {
+        if names.contains(&entry) {
             return SniffedFormat::high(format, reason);
         }
     }
-    if entries.names.is_empty() {
+    if names.is_empty() {
         return SniffedFormat::fallback(cold!("empty ZIP archive"));
     }
     SniffedFormat::fallback(cold!("ZIP archive of an unknown kind"))

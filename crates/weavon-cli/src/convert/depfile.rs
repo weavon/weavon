@@ -397,6 +397,16 @@ impl<H: Host> Host for RecordingHost<H> {
         self.inner.write_standard_stream(stream, bytes);
     }
 
+    fn open_regular_file(
+        &mut self,
+        path: &str,
+        limit: u64,
+    ) -> io::Result<Box<dyn weavon::byte_source::ByteSource>> {
+        let source = self.inner.open_regular_file(path, limit)?;
+        self.depfile.record(path);
+        Ok(source)
+    }
+
     fn read_font(&mut self, path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
         let result = self.inner.read_font(path, max_bytes);
         if result.is_ok() && self.depfile.lock().named_fonts.contains(path) {

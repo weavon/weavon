@@ -418,13 +418,7 @@ fn read_document(
     let doc = if let Some(page) = clipped_page {
         let facts =
             envelope_facts.map(|slot| slot.insert(Facts::of_input(&page.bytes, &page.final_url)));
-        read_sandbox_named_files(settings, context)?;
-        load_translations(
-            reader_language(settings).as_deref(),
-            Phase::Reader,
-            data_dir,
-            context,
-        );
+        prepare_read(job, context)?;
         let mut parsed = if page.is_html {
             clipper::clip_html_article(page, settings, reader_options, context)?
         } else {
@@ -443,6 +437,18 @@ fn read_document(
         (reader.plugin_for_files(inputs), &preloaded, &envelope_facts)
     {
         plugin::read_files_with_plugin(plugin, inputs, settings, context)?
+    } else if preloaded.is_none()
+        && envelope_facts.is_none()
+        && loss.is_none()
+        && !needs_source_layout
+        && active_cache.is_none()
+        && let Some((binary, path)) = reader.binary_file(inputs)
+    {
+        let mut doc = read_binary_file(binary, path, job, reader_options, context)?;
+        if apply_east_asian {
+            remove_east_asian_line_breaks(&mut doc);
+        }
+        doc
     } else if let Some(pc) = active_cache.filter(|_| {
         preloaded.is_none()
             && reader.is_builtin()
@@ -494,13 +500,7 @@ fn read_document(
                 )?);
             }
         }
-        read_sandbox_named_files(settings, context)?;
-        load_translations(
-            reader_language(settings).as_deref(),
-            Phase::Reader,
-            data_dir,
-            context,
-        );
+        prepare_read(job, context)?;
         if json_passthrough
             && can_passthrough_json(
                 settings,
@@ -651,6 +651,68 @@ fn try_passthrough_json(
         return Ok(Some(Converted::Streamed));
     }
     Ok(Some(Converted::Bytes(bytes)))
+}
+
+pub(super) fn binary_signature(path: &str, context: &mut Context) -> Option<&'static str> {
+    use weavon_archive::zip::{KernelSource, SourceArchive};
+    let limit = context.limits.max_input_size;
+    let source = context.host().open_regular_file(path, limit).ok()?;
+    let mut signature = [0; 5];
+    source.read_exact_at(0, &mut signature).ok()?;
+    if &signature == b"%PDF-" {
+        return Some("pdf");
+    }
+    if !signature.starts_with(b"PK\x03\x04") {
+        return None;
+    }
+    let input = KernelSource::new(&*source);
+    let mut stop = SourceArchive::stop(context);
+    let zip = SourceArchive::open(&input, context, &mut stop).ok()??;
+    if zip.contains("mimetype") {
+        return None;
+    }
+    let names = zip
+        .entry_names()
+        .into_iter()
+        .map(str::as_bytes)
+        .collect_vec();
+    Some(weavon::sniff_zip_entries(&names).format)
+}
+
+fn read_binary_file(
+    reader: &dyn weavon::BinaryReader,
+    name: &str,
+    job: &Job<'_>,
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> Result<Pandoc> {
+    let mode = context.compat_mode();
+    let path = input_path(name, mode);
+    let limit = context.limits.max_input_size;
+    let source = context
+        .host()
+        .open_regular_file(&path, limit)
+        .map_err(|error| {
+            crate::native::hints::io_error_for_mode(
+                mode,
+                &crate::display_path(&path),
+                "withBinaryFile",
+                &error,
+            )
+        })?;
+    prepare_read(job, context)?;
+    Ok(reader.read_source(&*source, options, context)?)
+}
+
+fn prepare_read(job: &Job<'_>, context: &mut Context) -> Result<()> {
+    read_sandbox_named_files(job.settings, context)?;
+    load_translations(
+        reader_language(job.settings).as_deref(),
+        Phase::Reader,
+        job.data_dir,
+        context,
+    );
+    Ok(())
 }
 
 fn read_scanned(

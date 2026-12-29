@@ -364,7 +364,7 @@ fn native_reader(name: &str) -> Option<Reader> {
         #[cfg(feature = "reader-pdf")]
         Some(FormatId::Pdf) => Some(Reader::Binary(Arc::new(PdfReader))),
         #[cfg(feature = "format-office")]
-        Some(FormatId::Docx) => Some(Reader::Binary(Arc::new(DocxReader))),
+        Some(FormatId::Docx) => weavon_docx::reader("docx"),
         _ => None,
     }
 }
@@ -391,33 +391,6 @@ impl weavon_core::BinaryReader for ConfluenceReader {
     }
 }
 
-/// The native `docx` reader. It refuses a ZIP entry name that is not a
-/// relative path in the package, as the DOCX writer of `weavon edit` does.
-#[cfg(feature = "format-office")]
-struct DocxReader;
-
-#[cfg(feature = "format-office")]
-impl weavon_core::BinaryReader for DocxReader {
-    fn read(&self, bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
-        use weavon_archive::zip::{Archive, ArchiveLimits};
-        let limits = ArchiveLimits::from_limits(&context.limits);
-        if let Ok(archive) = Archive::open(bytes, limits)
-            && let Some(name) = archive
-                .entry_names()
-                .into_iter()
-                .find(|name| !weavon_core::is_relative_entry_name(name.as_bytes()))
-        {
-            return Err(Error::Parse(text_from(&format!(
-                "The DOCX file has the unsafe ZIP entry name '{name}'. An entry name must be a relative path with no .. segment and no backslash, so Weavon refuses the file."
-            ))));
-        }
-        match weavon_docx::reader("docx") {
-            Some(Reader::Binary(reader)) => reader.read(bytes, options, context),
-            _ => Err(Error::UnknownReader("docx".into())),
-        }
-    }
-}
-
 /// The native `pdf` reader (ADR 34 item 6).
 #[cfg(feature = "reader-pdf")]
 struct PdfReader;
@@ -426,6 +399,29 @@ struct PdfReader;
 impl weavon_core::BinaryReader for PdfReader {
     fn read(&self, bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
         read_pdf(bytes, options, context, None)
+    }
+
+    fn read_source(
+        &self,
+        source: &dyn weavon_core::byte_source::ByteSource,
+        options: &ReaderOptions,
+        context: &mut Context,
+    ) -> Result<Pandoc> {
+        if matches!(PDF_OCR.get(), Some(OcrHook::Bytes(_))) {
+            let bytes = weavon_core::byte_source::collect_source(source, context)?;
+            return self.read(&bytes, options, context);
+        }
+        let start = context.diagnostics().len();
+        let mut fallback = match PDF_OCR.get() {
+            Some(OcrHook::Source(make)) => Some(make(source, options, context)),
+            _ => None,
+        };
+        let hook = fallback
+            .as_mut()
+            .map(|o| &mut **o as &mut dyn weavon_pdf::PdfPageFallback);
+        let doc = weavon_pdf::read_pdf_source(source, options, context, hook)?;
+        describe_scanned_pages(context, start, None);
+        Ok(doc)
     }
 }
 
@@ -438,12 +434,22 @@ pub(crate) fn read_pdf(
     context: &mut Context,
     page: Option<u32>,
 ) -> Result<Pandoc> {
-    let mut ocr = PDF_OCR.get().map(|make| make(bytes, context));
+    let source = weavon_core::byte_source::SliceSource(bytes);
+    let mut ocr = PDF_OCR.get().map(|hook| match hook {
+        OcrHook::Bytes(make) => make(bytes, context),
+        OcrHook::Source(make) => make(&source, options, context),
+    });
     let start = context.diagnostics().len();
     let hook = ocr
         .as_mut()
         .map(|ocr| &mut **ocr as &mut dyn weavon_pdf::PdfPageFallback);
     let doc = weavon_pdf::read_pdf_with_fallback(bytes, options, context, hook)?;
+    describe_scanned_pages(context, start, page);
+    Ok(doc)
+}
+
+#[cfg(feature = "reader-pdf")]
+fn describe_scanned_pages(context: &mut Context, start: usize, page: Option<u32>) {
     let scanned = |d: &weavon_core::Diagnostic| d.code == weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE;
     let mut later = context.diagnostics()[start..].to_vec();
     if later.iter().any(scanned) {
@@ -469,7 +475,6 @@ pub(crate) fn read_pdf(
             context.emit_diagnostic(diagnostic);
         }
     }
-    Ok(doc)
 }
 
 /// Makes the hook that reads the text of the scanned pages of a PDF file,
@@ -478,13 +483,34 @@ pub(crate) fn read_pdf(
 pub type PdfOcr = for<'a> fn(&'a [u8], &Context) -> Box<dyn weavon_pdf::PdfPageFallback + 'a>;
 
 #[cfg(feature = "reader-pdf")]
-static PDF_OCR: std::sync::OnceLock<PdfOcr> = std::sync::OnceLock::new();
+enum OcrHook {
+    Bytes(PdfOcr),
+    Source(PdfSourceOcr),
+}
+
+/// Makes an OCR fallback that reads only the objects of a scanned page.
+#[cfg(feature = "reader-pdf")]
+pub type PdfSourceOcr = for<'a> fn(
+    &'a dyn weavon_core::byte_source::ByteSource,
+    &ReaderOptions,
+    &Context,
+) -> Box<dyn weavon_pdf::PdfPageFallback + 'a>;
+
+#[cfg(feature = "reader-pdf")]
+static PDF_OCR: std::sync::OnceLock<OcrHook> = std::sync::OnceLock::new();
+
+/// Installs an offset-based OCR fallback. The first call to this function
+/// or [`set_pdf_ocr`] chooses the hook for this process.
+#[cfg(feature = "reader-pdf")]
+pub fn set_pdf_source_ocr(ocr: PdfSourceOcr) {
+    let _ = PDF_OCR.set(OcrHook::Source(ocr));
+}
 
 /// Gives each later read of the `pdf` reader in this process the hook that
 /// `ocr` makes. Only the first call has an effect.
 #[cfg(feature = "reader-pdf")]
 pub fn set_pdf_ocr(ocr: PdfOcr) {
-    let _ = PDF_OCR.set(ocr);
+    let _ = PDF_OCR.set(OcrHook::Bytes(ocr));
 }
 
 #[cfg(feature = "format-markdown")]

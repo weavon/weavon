@@ -119,7 +119,7 @@ impl DescriptorInputs {
 
 /// Returns `true` for a pipe, a socket or a terminal. The program can read its
 /// bytes one time only.
-fn is_stream(path: &str) -> bool {
+pub(super) fn is_stream(path: &str) -> bool {
     path != "/dev/null"
         && std::fs::metadata(path).is_ok_and(|meta| !meta.is_file() && !meta.is_dir())
 }
@@ -450,13 +450,14 @@ fn resolve_formats<'a>(
                 .find(|path| *path != "-" && !is_http_url(path))
                 .filter(|path| weavon::os_path::decode(path).is_file())
                 .and_then(|path| {
+                    if let Some(format) = read::binary_signature(path, context) {
+                        return Some(Ok(format));
+                    }
                     let bytes = context.host().read_regular_file(path, Some(limit)).ok()?;
-                    Some((path, bytes))
+                    Some(weavon::formats::native_input_format(path, &bytes))
                 });
             match first {
-                Some((path, bytes)) => {
-                    weavon::formats::native_input_format(path, &bytes)?.to_owned()
-                }
+                Some(format) => format?.to_owned(),
                 None => guess_format(inputs, "markdown", context),
             }
         }

@@ -786,6 +786,17 @@ impl InputReader {
         }
     }
 
+    pub(super) fn binary_file<'a>(
+        &'a self,
+        inputs: &'a [String],
+    ) -> Option<(&'a dyn weavon::BinaryReader, &'a str)> {
+        let (Self::Binary(ReaderSource::Builtin(reader)), [path]) = (self, inputs) else {
+            return None;
+        };
+        (super::plugin::are_local_files(inputs) && !super::pipeline::is_stream(path))
+            .then_some((reader.as_ref(), path))
+    }
+
     pub(super) fn plugin_for_files(&self, inputs: &[String]) -> Option<&Plugin> {
         match self {
             InputReader::Plugin(plugin) if super::plugin::are_local_files(inputs) => Some(plugin),

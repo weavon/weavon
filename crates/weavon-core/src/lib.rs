@@ -98,6 +98,7 @@ pub use options::{
 };
 pub use sniff::{
     SniffConfidence, SniffedFormat, input_not_text_error, is_binary_input, sniff_format,
+    sniff_zip_entries,
 };
 pub use spans::{
     ByteSpan, FileId, IncludeOrigin, LineCol, LineIndex, NodeKind, NodePath, RecorderMark,

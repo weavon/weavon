@@ -15,8 +15,8 @@ use weavon::shared::{stringify, stringify_blocks};
 use weavon::{
     CancelToken, CompatMode, ConfiguredNativeHost, Context, Error, FetchRequest, FetchResponse,
     FormatId, GuardedNativeHost, Host, Limits, NativeHost, NetworkPolicy, PdfPageFallback,
-    PdfPageInfo, ProcessRequest, ReaderOptions, Source, Sources, WriterOptions, copy_pdf_page,
-    formats, read_pdf_with_fallback,
+    PdfPageInfo, ProcessRequest, ReaderOptions, Source, Sources, WriterOptions, formats,
+    read_pdf_with_fallback,
 };
 
 use crate::convert::clipper::{clip_html_article, fetch_page, validate_url};
@@ -311,11 +311,13 @@ fn read_document(
     let mut options = ReaderOptions::default();
     options.extensions = spec.extensions_with_mode(CompatMode::Native)?;
     options.password = load.password.clone();
+    let input = weavon::byte_source::SliceSource(bytes);
     let mut ocr = Ocr {
         argv,
         pages_left: max_pages,
         skipped: 0,
-        bytes,
+        source: &input,
+        password: options.password.clone(),
         deadline,
         limits: context.limits,
         cancel: context.cancel_token().cloned(),
@@ -427,9 +429,10 @@ impl Host for RemoteHost {
 /// Reads the scanned pages of each later PDF read with the installed OCR
 /// pack, but not in the sandbox. `extract` runs OCR itself, with its options.
 pub(crate) fn use_installed_ocr() {
-    weavon::formats::set_pdf_ocr(|bytes, context| {
+    weavon::formats::set_pdf_source_ocr(|source, options, context| {
         Box::new(InstalledOcr {
-            bytes,
+            source,
+            password: options.password.clone(),
             limits: context.limits,
             deadline: context.deadline(),
             cancel: context.cancel_token().cloned(),
@@ -439,7 +442,8 @@ pub(crate) fn use_installed_ocr() {
 }
 
 struct InstalledOcr<'a> {
-    bytes: &'a [u8],
+    source: &'a dyn weavon::byte_source::ByteSource,
+    password: weavon::Password,
     limits: Limits,
     deadline: Option<Instant>,
     cancel: Option<CancelToken>,
@@ -453,7 +457,8 @@ impl PdfPageFallback for InstalledOcr<'_> {
                 argv: installed_ocr(false).ok().flatten()?,
                 pages_left: usize::MAX,
                 skipped: 0,
-                bytes: self.bytes,
+                source: self.source,
+                password: self.password.clone(),
                 deadline: self
                     .deadline
                     .unwrap_or_else(|| Instant::now() + Duration::from_secs(600)),
@@ -483,7 +488,8 @@ struct Ocr<'a> {
     argv: Vec<Text>,
     pages_left: usize,
     skipped: usize,
-    bytes: &'a [u8],
+    source: &'a dyn weavon::byte_source::ByteSource,
+    password: weavon::Password,
     deadline: Instant,
     limits: Limits,
     cancel: Option<CancelToken>,
@@ -516,7 +522,9 @@ impl Ocr<'_> {
     fn batch_pages(&mut self, pages: &[usize], context: &Context) -> Option<Vec<String>> {
         let mut input = Vec::new();
         for &number in pages {
-            let page = copy_pdf_page(self.bytes, number, context).ok()?;
+            let page =
+                weavon_pdf::copy_pdf_page_source(self.source, &self.password, number, context)
+                    .ok()?;
             if input.len() + 4 + page.len() > 256 << 20 {
                 return None;
             }
@@ -553,13 +561,14 @@ impl Ocr<'_> {
     fn single_page(&mut self, page: &PdfPageInfo, context: &Context) -> Option<String> {
         let (program, arguments) = self.argv.split_first()?;
         let number = page.page_number;
-        let input = match copy_pdf_page(self.bytes, number, context) {
-            Ok(input) => input,
-            Err(error) => {
-                self.fail(&say!("OCR skipped page {}. {}", display: number, error));
-                return None;
-            }
-        };
+        let input =
+            match weavon_pdf::copy_pdf_page_source(self.source, &self.password, number, context) {
+                Ok(input) => input,
+                Err(error) => {
+                    self.fail(&say!("OCR skipped page {}. {}", display: number, error));
+                    return None;
+                }
+            };
         self.pages_left -= 1;
         let environment = [
             (
