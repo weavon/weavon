@@ -58,7 +58,11 @@ impl<'a> Document<'a> {
     /// broken, so the caller scans the file instead. A cycle and a chain
     /// that is too long are errors.
     pub(super) fn read_xref(&mut self) -> Result<bool> {
-        let tail_start = self.input.len().saturating_sub(1024);
+        let tail_start = self
+            .input
+            .len()
+            .saturating_sub(1024)
+            .max(self.header_offset + 5);
         let tail = self.input.window(tail_start, 1024)?;
         let from = tail_start - tail.base;
         let mut primary = Dict::new();

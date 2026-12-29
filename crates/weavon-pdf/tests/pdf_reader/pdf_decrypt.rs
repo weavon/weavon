@@ -90,7 +90,16 @@ fn with_password(password: Option<&str>) -> ReaderOptions {
 
 fn open(name: &str, password: Option<&str>) -> weavon_core::Result<(Pandoc, Context)> {
     let mut context = Context::pure();
-    let doc = read_pdf(&fixture(name), &with_password(password), &mut context)?;
+    let bytes = fixture(name);
+    let options = with_password(password);
+    let doc = read_pdf(&bytes, &options, &mut context)?;
+    let source = weavon_core::byte_source::SliceSource(&bytes);
+    let mut streamed = Context::pure();
+    assert_eq!(
+        weavon_pdf::read_pdf_source(&source, &options, &mut streamed, None)?,
+        doc
+    );
+    assert_eq!(streamed.diagnostics(), context.diagnostics());
     Ok((doc, context))
 }
 

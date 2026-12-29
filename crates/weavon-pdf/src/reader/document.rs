@@ -219,11 +219,12 @@ impl<'a> Document<'a> {
                 context.limits.max_input_size.min(MAX_INPUT as u64)
             )));
         }
-        let head = input.window(0, 1024)?;
-        let Some(header_offset) = find(&head[..head.len().min(1024)], b"%PDF-", 0) else {
-            return Err(parse_error(note!(
-                "the input is not a PDF file: no %PDF- header"
-            )));
+        let header_offset = if input.bytes(0..5)?.as_deref() == Some(b"%PDF-") {
+            0
+        } else {
+            let head = input.window(0, 1024)?;
+            find(&head[..head.len().min(1024)], b"%PDF-", 0)
+                .ok_or_else(|| parse_error(note!("the input is not a PDF file: no %PDF- header")))?
         };
         let mut document = Document {
             input,

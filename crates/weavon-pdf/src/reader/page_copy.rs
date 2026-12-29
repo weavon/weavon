@@ -35,7 +35,33 @@ const PAGE: u32 = 3;
 /// [`weavon_core::Error::Cancelled`] or [`weavon_core::Error::Timeout`] when
 /// the cancel token or the deadline of `context` stops the copy.
 pub fn copy_pdf_page(bytes: &[u8], page_number: usize, context: &Context) -> Result<Vec<u8>> {
-    let mut document = Document::open(bytes, context, &Password::default())?;
+    let document = Document::open(bytes, context, &Password::default())?;
+    copy_page(document, bytes, page_number, context)
+}
+
+/// Copies a page as in [`copy_pdf_page`], reading the objects at their offsets
+/// and opening the document with the caller's password.
+pub fn copy_pdf_page_source(
+    source: &dyn weavon_core::byte_source::ByteSource,
+    password: &Password,
+    page_number: usize,
+    context: &Context,
+) -> Result<Vec<u8>> {
+    let document = Document::open_source(source, context, password)?;
+    let mut header = [0; 1032];
+    let len = source.len().min(header.len() as u64) as usize;
+    source
+        .read_exact_at(0, &mut header[..len])
+        .map_err(|error| weavon_core::error::io_error("PDF", "read", &error))?;
+    copy_page(document, &header[..len], page_number, context)
+}
+
+fn copy_page(
+    mut document: Document<'_>,
+    bytes: &[u8],
+    page_number: usize,
+    context: &Context,
+) -> Result<Vec<u8>> {
     let pages = document.pages()?;
     let Some(page) = page_number
         .checked_sub(1)

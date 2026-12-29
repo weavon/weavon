@@ -46,14 +46,14 @@ use std::collections::HashMap;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{Block, Meta, MetaValue, Pandoc};
-use weavon_core::{Context, Diagnostic, ReaderOptions, Result};
+use weavon_core::{Context, Diagnostic, ReaderOptions, Result, byte_source::ByteSource};
 
 use budget::Budget;
 use content::{PageContent, ResourceCache};
 use document::Document;
 use parser::{Dict, Object};
 
-pub use page_copy::copy_pdf_page;
+pub use page_copy::{copy_pdf_page, copy_pdf_page_source};
 pub use pages::{PdfPages, extract_pdf_pages, stream_pdf_pages};
 
 /// The diagnostic code of a page that has images and no extractable
@@ -115,12 +115,41 @@ pub fn read_pdf_with_fallback(
     bytes: &[u8],
     options: &ReaderOptions,
     context: &mut Context,
+    fallback: Option<&mut dyn PdfPageFallback>,
+) -> Result<Pandoc> {
+    read_input(Input::Bytes(bytes), options, context, fallback)
+}
+
+/// Reads a PDF at byte offsets with the same metadata, password and page
+/// fallback as [`read_pdf_with_fallback`].
+pub fn read_pdf_source(
+    source: &dyn ByteSource,
+    options: &ReaderOptions,
+    context: &mut Context,
+    fallback: Option<&mut dyn PdfPageFallback>,
+) -> Result<Pandoc> {
+    read_input(Input::Source(source), options, context, fallback)
+}
+
+enum Input<'a> {
+    Bytes(&'a [u8]),
+    Source(&'a dyn ByteSource),
+}
+
+fn read_input(
+    input: Input<'_>,
+    options: &ReaderOptions,
+    context: &mut Context,
     mut fallback: Option<&mut dyn PdfPageFallback>,
 ) -> Result<Pandoc> {
+    context.check_deadline()?;
     let mut diagnostics = Vec::new();
     let max_cells = context.limits.max_table_cells;
     let shared: &Context = context;
-    let mut document = Document::open(bytes, shared, &options.password)?;
+    let mut document = match input {
+        Input::Bytes(bytes) => Document::open(bytes, shared, &options.password)?,
+        Input::Source(source) => Document::open_source(source, shared, &options.password)?,
+    };
     let meta = metadata(&mut document)?;
     let catalog = document.catalog()?;
     let doc_is_rtl = catalog

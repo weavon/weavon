@@ -680,3 +680,51 @@ mod limits;
 mod pdf_decrypt;
 #[path = "pdf_reader/structure.rs"]
 mod structure;
+
+#[test]
+fn a_source_reader_skips_an_unreferenced_stream() {
+    use weavon_core::byte_source::{BoundedByteSource, SliceSource};
+    let pdf = page_pdf(
+        b"BT /F1 12 Tf 64 700 Td (Hello) Tj ET",
+        "",
+        &[stream("", &vec![0; 2 << 20])],
+    );
+    let (expected, original) = read(&pdf);
+    let source = BoundedByteSource::new(SliceSource(&pdf), 512 << 10);
+    let mut context = Context::pure();
+    let actual =
+        weavon_pdf::read_pdf_source(&source, &ReaderOptions::default(), &mut context, None)
+            .unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(context.diagnostics(), original.diagnostics());
+}
+
+struct OffsetOnly<'a>(&'a [u8]);
+
+impl weavon_core::byte_source::ByteSource for OffsetOnly<'_> {
+    fn len(&self) -> u64 {
+        self.0.len() as u64
+    }
+
+    fn read_at(&self, offset: u64, dst: &mut [u8]) -> std::io::Result<usize> {
+        if dst.len() >= self.0.len() {
+            return Err(std::io::Error::other("whole input requested"));
+        }
+        weavon_core::byte_source::SliceSource(self.0).read_at(offset, dst)
+    }
+}
+
+#[test]
+fn a_short_pdf_can_be_read_from_offsets() {
+    let pdf = page_pdf(b"BT /F1 12 Tf 64 700 Td (Hello) Tj ET", "", &[]);
+    assert!(pdf.len() <= 1024);
+    let (expected, _) = read(&pdf);
+    let actual = weavon_pdf::read_pdf_source(
+        &OffsetOnly(&pdf),
+        &ReaderOptions::default(),
+        &mut Context::pure(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
