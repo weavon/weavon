@@ -212,12 +212,6 @@
     },
     {
       "path": "README.md",
-      "text": "From v0.3.1, the release page also has a `.deb` package and an `.rpm`",
-      "class": "history",
-      "reason": "names the first release with .deb and .rpm packages; the statement stays true after later releases"
-    },
-    {
-      "path": "README.md",
       "text": "Weavon targets a sub-10 MB binary on Apple silicon by `v0.4.0`.",
       "class": "not-a-fact",
       "reason": "planned v0.4.0 binary size target (Owner Decision 43)"
@@ -239,12 +233,6 @@
       "text": "no processes, and with input and output limits of 64 MiB. The `weavon`",
       "class": "not-a-fact",
       "reason": "C ABI sandbox input and output limit specification"
-    },
-    {
-      "path": "SECURITY.md",
-      "text": "filters as of v0.2.0).",
-      "class": "not-a-fact",
-      "reason": "documentation example, parser/resource limit, or specification note"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
@@ -3206,12 +3194,6 @@
     },
     {
       "path": "docs/ARCHITECTURE.md",
-      "text": "(under the 4 MB core gzipped budget), and shared parsed `.bib` files, CSL",
-      "class": "not-a-fact",
-      "reason": "documentation example, parser/resource limit, or specification note"
-    },
-    {
-      "path": "docs/ARCHITECTURE.md",
       "text": "- All entries together hold at most 512 MiB (`MAX_CACHED_TOTAL_BYTES`).",
       "class": "not-a-fact",
       "reason": "documentation example, parser/resource limit, or specification note"
@@ -5417,12 +5399,6 @@
       "text": "/// This convenience function uses [`Limits::default`] (4 GiB input, output,",
       "class": "not-a-fact",
       "reason": "code comment, test fixture, or tool constant (4 GiB)"
-    },
-    {
-      "path": "docs/CONTRIBUTING.md",
-      "text": "- `scripts/gate.sh --profile quick` runs the fast checks before a commit: formatting, the workflow audit, the metadata checks, the single-source facts check, the wall-clock test scan, and Clippy on the crates that changed since `origin/main`. With one changed crate it took 6 minutes 46 seconds on an 8-core laptop at a load average of 25; Clippy took 6 minutes 20 seconds of that time.",
-      "class": "not-a-fact",
-      "reason": "code comment, test fixture, or tool constant (6 minutes)"
     },
     {
       "path": "docs/NATIVE_FEATURES.md",

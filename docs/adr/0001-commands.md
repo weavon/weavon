@@ -1,16 +1,16 @@
 # 0001. Commands
 
-Status. Accepted. Recorded on 2026-12-09, accepted on 2026-12-10. It binds the command names that users type.
+Status. Accepted. Recorded on 2026-12-09, accepted on 2026-12-10. This record defines the target command set. For the commands in your build, run `weavon help --all`.
 
 ## Context
 
-The current help screen lists each command word on its own line. Some words name parts of one job. For example, `chunk` is a part of extraction, and `lint` and `audit` both check a document. A new user must read many lines to find the command for a job.
+At the time of this decision, the help screen listed each command on its own line. Some words name parts of one job. For example, `chunk` is a part of extraction, and `lint` and `audit` both check a document. A new user must read many lines to find the command for a job.
 
 ## Decision
 
 ### Commands
 
-1. The first help screen has one line for each of these 17 commands, in this order. The middle column tells what `origin/main` did on 2026-12-10, when the owner accepted this record. It is history. A command marked "Name of the plan" did not exist on that date. [`NATIVE_FEATURES.md`](../NATIVE_FEATURES.md) tells what each command does now.
+1. The proposed help screen has one line for each of these 17 commands, in this order. The middle column tells what `origin/main` did on 2026-12-10, when the owner accepted this record. It is history. A command marked "Name of the plan" did not exist on that date. [`NATIVE_FEATURES.md`](../NATIVE_FEATURES.md) tells what each command does now.
 
    | Command | On `origin/main` on 2026-12-10 | Target |
    | --- | --- | --- |
@@ -55,7 +55,7 @@ The current help screen lists each command word on its own line. Some words name
    | `weavon scan FILE` | Never shipped | `weavon check FILE` |
    | `weavon cite-check` | Never shipped | `weavon check --citations` |
    | `weavon preflight` | Never shipped | `weavon check --preflight` |
-   | `weavon bundle-evidence out.zip` | Never shipped | `weavon check --evidence out.zip`. On a bundle that exists, it verifies the bundle. |
+   | `weavon bundle-evidence out.zip` | Never shipped | `weavon check --evidence out.zip FILE`. The current command to verify an existing bundle is `weavon verify evidence out.zip`. |
    | `weavon pack`, `weavon mux` | Never shipped | `weavon build` with many inputs |
    | `weavon concat a.docx b.xlsx c.pptx d.pdf -o all.pdf` | Never shipped | `weavon build a.docx b.xlsx c.pptx d.pdf -o all.pdf` |
    | `weavon vault DIR` | Never shipped | `weavon build DIR --to vault` |
@@ -74,7 +74,7 @@ The current help screen lists each command word on its own line. Some words name
    - `weavon fmt` is `weavon edit --fmt` for each format. For an Office or EPUB package, it writes the canonical form of the package.
    - `weavon fmt -w` with standard input, or with `-`, refuses the input, as `--in-place` does in rule 15. On 2026-12-10, it printed the formatted text and exited with 0, so the release notes name this change.
 8. The change that adds a command also adds a test for each of its aliases. The test `alias_NAME` checks that the alias gives the same bytes as its new form.
-9. `locate`, `synth` and `view` are not on the help screen. `weavon help --all` lists them.
+9. The design reserves `locate`, `synth` and `view` for the full help screen.
 10. A file with the same name as a command needs `./` before its name. For example, `weavon ./check -o check.html` converts the file `check`, and `weavon check` runs the command.
 
 ### Options

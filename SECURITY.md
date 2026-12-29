@@ -25,8 +25,8 @@ scan it for malware, and change your passwords from a different computer.
 
 ## Response times
 
-The maintainers answer a private report in these times. Each time is in
-calendar days from the day that GitHub delivers the report.
+The response times below start when GitHub delivers your private report.
+They count calendar days.
 
 | Step                                                | Time    |
 |-----------------------------------------------------|---------|
@@ -35,12 +35,11 @@ calendar days from the day that GitHub delivers the report.
 | Release a correction for a critical or high finding | 30 days |
 | Release a correction for a medium or low finding    | 90 days |
 
-The severity levels are the levels of the
-[contributing guide](docs/CONTRIBUTING.md#quality-bar-and-merge-gate). If the
-maintainers cannot meet a time, they tell the reporter the cause and a new
-date. The maintainers publish a GitHub security advisory when the corrected
-release is available. Tell the maintainers in the report if you want your
-name in the advisory.
+The [contributing guide](docs/CONTRIBUTING.md#quality-bar-and-merge-gate)
+defines each severity level. If the maintainers need more time, they tell
+you why and give you a new date. They publish a GitHub security advisory
+when the corrected release is available. Tell them in your report if you
+want your name in the advisory.
 
 ## Security boundaries
 
@@ -99,8 +98,8 @@ browser WebAssembly tabs.
   (`io.open`, `io.lines`, `mediabag`, `os`, `package`) through the `Host`
   virtual filesystem, with host file and network access denied by default.
 - Enforce configurable Lua CPU instruction caps and allocator memory limits
-  for each conversion (active in native CLI and opt-in native server Lua
-  filters as of v0.2.0).
+  for each conversion in the native CLI and for optional Lua filters in the
+  native server.
 - Enforce bounded step limits on LaTeX macro expansion (`Limits::max_macro_expansions`)
   and filter loops so that hostile macros cannot loop without end.
 
@@ -109,6 +108,6 @@ browser WebAssembly tabs.
 To check an archive that you downloaded, run the command in the
 [Quick install](README.md#quick-install) section of the README. The command
 compares the archive with `SHA256SUMS.txt` from the same release. A match
-shows that your copy is the same as the archive of the release. A match does
-not show who made the release. A person who can change the release can change
-the archive and `SHA256SUMS.txt` together.
+confirms that the archive has the listed checksum. It cannot identify the
+publisher. Someone who can replace the archive can also replace
+`SHA256SUMS.txt`.

@@ -371,7 +371,7 @@ def _format_term_line(kind: str, text: str) -> str:
 
 
 def dropin_html() -> str:
-    """The interactive drop-in showcase on the migration guide."""
+    """The interactive command examples on the migration guide."""
     proof = [
         ("filter", "Lua 5.4 and WASM filters", f"All {D.LUA['total']} Pandoc Lua APIs plus sandboxed `.wasm` filters."),
         ("book", "Citations", "`--citeproc` with CSL 1.0.2 styles."),
@@ -1262,7 +1262,7 @@ def software(repo: dict | None = None) -> dict:
             f"{repo['highlightLanguages']} built-in syntax highlighting languages",
             f"Lua 5.4 filters ({lua['equal']} of {lua['total']} APIs) and pure-Rust sandboxed WebAssembly filters",
             "Embedded PDF 1.7, PDF/A-2u, and PDF/UA-1 engine with bundled Croscore fonts, presets, CSS Paged Media, and built-in structural compliance checks",
-            "Lossless DOCX and PPTX round-trip and semantic tracked-changes diff",
+            "DOCX and PPTX editing and Word tracked changes",
             "Native MCP server (weavon mcp), LSP server (weavon lsp), and hot-reload preview",
             "Native weavon extract, deterministic weavon redact, and weavon git-setup",
             "Python ctypes wheels (optional PyO3), Node.js WebAssembly (optional N-API), and client-side WebAssembly bindings",

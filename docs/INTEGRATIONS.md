@@ -1,6 +1,6 @@
 # Integrations
 
-Weavon fits into the tools you already use. Each section below takes one step, and most of them work with no change to your scripts, because Weavon answers to the name `pandoc` and writes the same output as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
+Choose the instructions for your tool. If it runs `pandoc`, check [how the tool finds the executable](#quarto-r-markdown-and-make).
 
 ## GitHub Actions
 
@@ -12,7 +12,7 @@ Add one step to a workflow. It installs `weavon` on Linux, macOS and Windows run
     as-pandoc: true
 ```
 
-With `as-pandoc: true`, the step also puts a `pandoc` command on the PATH that runs Weavon. Your existing Pandoc, Quarto and Make steps then use Weavon with no other change. The `version` input picks a release, for example `v0.3.3` or `latest`. The step sets two outputs, `version` with the installed version and `path` with the full path of the program.
+With `as-pandoc: true`, the step also puts a `pandoc` command on the PATH that runs Weavon. Steps that look up `pandoc` on the PATH then use Weavon. [Quarto and R Markdown](#quarto-r-markdown-and-make) can select a different executable. The `version` input picks a release, for example `v0.3.3` or `latest`. The step sets two outputs, `version` with the installed version and `path` with the full path of the program.
 
 ## Homebrew
 
@@ -121,11 +121,14 @@ ln -s /path/to/weavon/plugins/vim-weavon ~/.vim/pack/weavon/start/vim-weavon
 
 ## Quarto, R Markdown and Make
 
-These tools run a program named `pandoc`. Weavon runs in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> mode when you start it with that name, so a link is all you need.
+When you start Weavon as `pandoc`, it uses <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatibility mode. On macOS or Linux, create the link in a directory that you control.
 
 ```sh
-ln -s "$(command -v weavon)" ~/.local/bin/pandoc
+mkdir -p "$HOME/.local/bin"
+weavon setup pandoc --dir "$HOME/.local/bin"
 ```
+
+If that directory already contains a different `pandoc` program, Weavon saves it as `pandoc.weavon-saved`. Run `weavon setup pandoc --undo --dir "$HOME/.local/bin"` to restore it.
 
 Make and plain shell scripts find the link on the PATH. Quarto ships its own Pandoc, so point it at the link with `QUARTO_PANDOC`. R Markdown looks in the folder that `RSTUDIO_PANDOC` names.
 
@@ -175,13 +178,11 @@ The WebAssembly module of the npm package reads <!-- fact:native_inputs -->67<!-
 
 ## Terminal document viewers
 
-Terminal viewers such as `clview` need fast startup and predictable memory so opening a Markdown, Word DOCX, HTML, or LaTeX file feels instant in a pager. In the <!-- fact:measured_version_v -->v0.3.3<!-- /fact --> measurements on Apple Silicon ARM64, the stripped `weavon` binary starts in <!-- fact:cold_start_ms -->5.26 ms<!-- /fact --> (<!-- fact:cold_start_rss_mib -->2.5 MiB<!-- /fact --> peak RSS) and converts a <!-- fact:wall_input_docx -->106 KB<!-- /fact --> DOCX file to Pandoc JSON in <!-- fact:wall.docx-json.weavon_ms -->34.19 ms<!-- /fact --> (<!-- fact:wall.docx-json.weavon_rss_mib -->15.7 MiB<!-- /fact --> peak RSS) or <!-- fact:wall_input_text -->1 MB<!-- /fact --> of CommonMark to JSON in <!-- fact:wall.cm-json.weavon_ms -->26.00 ms<!-- /fact --> (<!-- fact:wall.cm-json.weavon_rss_mib -->20.7 MiB<!-- /fact --> peak RSS).
-
-Pick the output representation that fits your terminal renderer.
+Choose the output format for your viewer. In the <!-- fact:measured_version_v -->v0.3.3<!-- /fact --> measurements on Apple Silicon ARM64, the stripped `weavon` binary starts in <!-- fact:cold_start_ms -->5.26 ms<!-- /fact --> (<!-- fact:cold_start_rss_mib -->2.5 MiB<!-- /fact --> peak RSS) and converts a <!-- fact:wall_input_docx -->106 KB<!-- /fact --> DOCX file to Pandoc JSON in <!-- fact:wall.docx-json.weavon_ms -->34.19 ms<!-- /fact --> (<!-- fact:wall.docx-json.weavon_rss_mib -->15.7 MiB<!-- /fact --> peak RSS) or <!-- fact:wall_input_text -->1 MB<!-- /fact --> of CommonMark to JSON in <!-- fact:wall.cm-json.weavon_ms -->26.00 ms<!-- /fact --> (<!-- fact:wall.cm-json.weavon_rss_mib -->20.7 MiB<!-- /fact --> peak RSS).
 
 - **Pandoc JSON AST (`-t json`).** Parse once with Weavon and render headings, tables, code blocks, and inline styles directly to ANSI escape sequences in your viewer.
 - **Plain text or ANSI.** Use `-t plain --columns=80` for a pager or `-t ansi` for colors and links. Native text output shows control characters and bidirectional overrides as visible symbols on a terminal. Files and pipes keep the original text. The native ANSI writer also cleans document text and link targets in files and pipes. Raw `{=ansi}` accepts only SGR styling codes and resets styles at block boundaries. `--compat=pandoc` keeps Pandoc's output.
-- **Clean HTML (`-t html`).** Useful when your viewer wraps an HTML-to-terminal renderer or supports Sixel or Kitty image layouts.
+- **HTML (`-t html`).** Pass the result to your HTML renderer.
 
 ```sh
 # Parse DOCX, ODT, EPUB, or LaTeX into a typed Pandoc JSON AST over stdout.
@@ -198,9 +199,7 @@ For interactive scrolling or multi-file browsing where even a few milliseconds o
 
 ## Sandboxed Electron and desktop apps
 
-Desktop apps built on Electron or Tauri (such as `montree`) often export user documents to PDF inside a restricted renderer or utility process with no TeX Live installation, no shell access, and untrusted Markdown input.
-
-Run Weavon by absolute executable path with `--pdf-engine=embedded` and `--sandbox`, and pass an empty `PATH` so the child process cannot launch external tools.
+For a PDF export in Electron or Tauri, run Weavon by absolute path with `--pdf-engine=embedded` and `--sandbox`. An empty `PATH` prevents lookup of programs by name. It does not prevent a program from running by absolute path.
 
 ```sh
 PATH="" /path/to/weavon document.md \
@@ -209,11 +208,9 @@ PATH="" /path/to/weavon document.md \
   -o output.pdf
 ```
 
-Key integration details for sandboxed desktop exports.
-
-- **Zero subprocesses and offline execution.** `--pdf-engine=embedded` renders PDF 1.7, `PDF/A-2u`, and `PDF/UA-1` in pure Rust inside the `weavon` process. It does not invoke TeX, Chromium, or network fetches.
-- **Bundled fonts, `.ttc` collections, and sandbox font allowlisting.** Bundled Croscore Arimo and Cousine subsets cover Latin text with no extra setup. Under `--sandbox`, caller-supplied CLI flags `-V mainfont=...`, `-V monofont=...`, `-V CJKmainfont=...`, and `-V pdf-font=...` (along with installed font packs in the canonical user data directory) are allowlisted exclusively to the embedded PDF font loader. TrueType and OpenType collections (`.ttc` and `.otc`, including macOS `PingFang.ttc` and `Hiragino`, with optional `#N` face index selection) and CID-keyed CFF OpenType fonts are supported directly.
-- **Trust boundary between document metadata and caller CLI flags.** Treat YAML front matter inside the user's document as untrusted. Under `--sandbox`, document metadata fields such as `pdf-font` or `pdf-css` cannot read arbitrary paths from the user's filesystem, and the document cannot read an environment variable. `weavon --sandbox` itself still uses `SOURCE_DATE_EPOCH` for the dates in the output, so repeated runs give the same bytes. `weavon build --sandbox` ignores the variable and uses the current time. Caller-allowlisted font paths cannot be read as document inputs, includes, images, or templates. Never forward unsanitized user text into `-V` arguments or shell strings. Spawn `weavon` with an argument array (`child_process.execFile`).
+- **PDF output.** `--pdf-engine=embedded` renders PDF 1.7, `PDF/A-2u`, and `PDF/UA-1` in pure Rust inside the `weavon` process. It does not invoke TeX, Chromium, or network fetches.
+- **Fonts.** Bundled Croscore Arimo and Cousine subsets cover Latin text with no extra setup. Under `--sandbox`, caller-supplied CLI flags `-V mainfont=...`, `-V monofont=...`, `-V CJKmainfont=...`, and `-V pdf-font=...` (along with installed font packs in the canonical user data directory) are allowlisted exclusively to the embedded PDF font loader. TrueType and OpenType collections (`.ttc` and `.otc`, including macOS `PingFang.ttc` and `Hiragino`, with optional `#N` face index selection) and CID-keyed CFF OpenType fonts are supported directly.
+- **Document metadata.** Treat YAML front matter inside the user's document as untrusted. Under `--sandbox`, document metadata fields such as `pdf-font` or `pdf-css` cannot read arbitrary paths from the user's filesystem, and the document cannot read an environment variable. `weavon --sandbox` itself still uses `SOURCE_DATE_EPOCH` for the dates in the output, so repeated runs give the same bytes. `weavon build --sandbox` ignores the variable and uses the current time. Caller-allowlisted font paths cannot be read as document inputs, includes, images, or templates. Never forward unsanitized user text into `-V` arguments or shell strings. Spawn `weavon` with an argument array (`child_process.execFile`).
 
 ```js
 // Electron main or utility process (no shell, empty PATH, explicit argument array).

@@ -4,8 +4,8 @@ The [Registry manifest](server.json) starts the Model Context Protocol (MCP) ser
 The [Docker MCP Catalog entry](docker-catalog.yaml) uses the same image.
 The image runs `weavon` as its entry point. Both manifests pass `mcp` as its argument.
 
-Only the container image belongs in `packages`.
-The npm and PyPI packages provide libraries. Neither installs a server command.
+List only the container image in `packages`.
+The npm and PyPI packages install libraries. To start the server, use the CLI or the image.
 The publisher metadata lists both libraries and the native binary release.
 For local files, run `weavon mcp --root ./docs` or mount only the required folder at `/data` in the container.
 The [agent skill](../../skills/weavon/SKILL.md) gives examples.
@@ -28,4 +28,4 @@ WEAVON_BIN=target/debug/weavon python3 -B -m unittest discover -s packaging/mcp 
 docker mcp profile server add my-profile --server file://./packaging/mcp/docker-catalog.yaml
 ```
 
-The checks submit nothing. Get the owner's approval before you submit either entry.
+These checks run locally. Get the owner's approval before you submit either entry.

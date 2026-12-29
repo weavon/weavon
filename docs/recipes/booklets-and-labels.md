@@ -34,7 +34,7 @@ The first side has pages 4 and 1. The back has pages 2 and 3.
 For longer booklets, the script adds blank pages at the end to make a multiple of four.
 It orders the sheets with the outer sheet first.
 
-Print both sides at actual size on landscape A4. Flip on the short edge.
+Set the A4 sheet to 297 mm wide by 210 mm high. Print both sides at actual size and flip on the short edge.
 Nest the sheets and fold them down the middle.
 
 ## Cut handouts or labels

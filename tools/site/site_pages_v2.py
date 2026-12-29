@@ -35,7 +35,7 @@ def build_v2_articles(helpers: dict) -> dict[str, dict]:
     pandoc_rust = {
         "title": f"Pandoc in Rust, fast and Pandoc {P} compatible",
         "description": f"Weavon is an independent Pandoc {P} document converter in Rust. It matches [[units_pass]] of [[units_total]] test units. Version [[measured_release]] is [[speed_min]]x to [[speed_max]]x faster in one [[weavon_mb]] binary.",
-        "h1": f"Pandoc {P} rewritten in Rust",
+        "h1": f"A Rust converter compatible with Pandoc {P}",
         "crumb": "Pandoc in Rust",
         "graph": GRAPH_HOWTO,
         "art": "terminal",
@@ -177,7 +177,7 @@ def build_v2_articles(helpers: dict) -> dict[str, dict]:
 
     docx_to_md = {
         "title": "Convert Word DOCX to Markdown fast in Rust with Weavon",
-        "description": f"Weavon v{MV} reads a {D.INPUT_DOCX} Word DOCX file in {_DOCX_W:.2f} ms, {_DOCX_SPEED}x faster than Pandoc {MP}, and writes Markdown with lossless round-trip, tracked changes, and Git diffs.",
+        "description": f"Weavon v{MV} reads a {D.INPUT_DOCX} Word DOCX file in {_DOCX_W:.2f} ms, {_DOCX_SPEED}x faster than Pandoc {MP}, and supports Markdown output, tracked changes, and Git diffs.",
         "h1": "Convert Word DOCX to Markdown with a fast Rust reader",
         "crumb": "DOCX to Markdown",
         "graph": GRAPH_HOWTO,
@@ -189,19 +189,19 @@ def build_v2_articles(helpers: dict) -> dict[str, dict]:
     ("gauge", f"{_DOCX_W:.2f} ms", f"{D.INPUT_DOCX} DOCX to JSON median in v{MV}, Pandoc needs {_DOCX_P:,.2f} ms"),
     ("memory", f"{_DOCX_WR:.1f} MiB", f"Peak RSS, Pandoc needs {_DOCX_PR:.1f} MiB"),
     ("bolt", f"{_DOCX_SPEED}x", f"Faster than Pandoc {MP} in v{MV}, with identical bytes"),
-    ("diff", "Lossless", "Round-trip DOCX and PPTX preservation"),
+    ("diff", "Office files", "Keep DOCX and PPTX styles when editing"),
 ])}
 <p class="prose">Weavon reads styles, tables, footnotes, comments, and embedded media directly from OOXML in pure Rust. The benchmark reads the file to Pandoc JSON with {_DOCX_RSS_RATIO} times less peak memory than Pandoc {MP}.</p>
 </section>
 <section id="track-changes" aria-labelledby="track-changes-title">
-<h2 id="track-changes-title">Tracked changes, lossless round-trip, and Git diffs</h2>
+<h2 id="track-changes-title">Tracked changes, Office styles and Git diffs</h2>
 {_cmds([
     ("--track-changes=accept", "Apply all Word insertions and deletions into clean Markdown."),
     ("--track-changes=reject", "Discard pending Word revisions and keep the original text."),
     ("--track-changes=all", "Preserve insertions, deletions, and reviewer comments in output."),
     ("weavon extract doc.docx", "Produce clean LLM Markdown or JSON Lines chunks in one step."),
     ("weavon git-setup", "Configure Git textconv so `git diff` renders readable Word changes."),
-    ("Lossless round-trip", "Preserve OOXML structure and styles across DOCX and PPTX edits."),
+    ("Office edits", "Use `weavon edit` to keep the original DOCX or PPTX structure and styles."),
 ])}
 </section>
 <section id="limits" aria-labelledby="limits-title">
@@ -235,7 +235,7 @@ def build_v2_articles(helpers: dict) -> dict[str, dict]:
             ("How fast is Weavon at reading DOCX files?", f"On the {D.INPUT_DOCX} DOCX to JSON benchmark on {D.WALL_METHOD['where']}, Weavon {MV} takes {_DOCX_W:.2f} ms and {_DOCX_WR:.1f} MiB peak RSS compared with {_DOCX_P:,.2f} ms and {_DOCX_PR:.1f} MiB for Pandoc {MP}, {_DOCX_SPEED} times faster."),
             ("Does Weavon support Word tracked changes?", "Yes. Pass `--track-changes=accept`, `--track-changes=reject`, or `--track-changes=all` when reading DOCX, or use `weavon diff` to generate new tracked changes."),
             ("Can Weavon diff Word files inside Git?", "Yes. Run `weavon git-setup` to configure Git textconv filters for DOCX, PPTX, and PDF files automatically."),
-            ("Does Weavon work with Python or Node for batch DOCX conversion?", "Yes. Install `pip install weavon` (or build the optional Node.js N-API native addon) to convert DOCX files in process with zero subprocesses."),
+            ("Does Weavon work with Python or Node for batch DOCX conversion?", "Yes. Run `pip install weavon` or `npm install weavon` to convert DOCX files in process with zero subprocesses."),
         ],
     }
 
@@ -253,20 +253,21 @@ def build_v2_articles(helpers: dict) -> dict[str, dict]:
     ("tree", "Tagged PDF tree", None, "Reads `/StructTreeRoot` headings, lists, paragraphs, and tables directly when present.", None),
     ("layers", "Multi-column XY-cut", None, "Splits multi-column academic and report layouts into natural reading order on untagged PDFs.", None),
     ("chunk", "Direct RAG chunks", "weavon extract --format chunks", "Emits JSON Lines records with `heading_path` and token estimates in one pass.", "./llm-rag-pipeline.html"),
-    ("search", "OCR for scans", "weavon extract --ocr CMD", "Reads scanned image pages with your own OCR program, for example Tesseract.", None),
+    ("search", "OCR for scans", "weavon extract --ocr CMD", "Reads scanned pages with an OCR program that accepts a one-page PDF.", None),
 ])}
 </section>
 <section id="extract-cli" aria-labelledby="extract-cli-title">
 <h2 id="extract-cli-title">Extract PDFs, Office docs, and URLs with one command</h2>
 <pre><code>weavon extract paper.pdf --format markdown -o paper.md
-weavon extract paper.pdf --format chunks --max-tokens 512 -o paper.jsonl
-weavon extract scan.pdf --ocr "tesseract stdin stdout" -o scan.md</code></pre>
-<p class="prose">The same <code>weavon extract</code> command reads PDF, DOCX, PPTX, HTML, EPUB, LaTeX, and remote URLs when you pass <code>--allow-network</code>.</p>
+weavon extract paper.pdf --format chunks --max-tokens 512 -o paper.jsonl</code></pre>
+<p class="prose">For scans, install the signed OCR pack or supply a program that reads a one-page PDF and writes text. To use Tesseract, install Poppler and Tesseract and save the <a href="https://github.com/weavon/weavon/blob/main/docs/NATIVE_FEATURES.md#weavon-extract---ocr">PDF adapter</a> as <code>ocr-tesseract.sh</code>.</p>
+<pre><code>weavon extract scan.pdf --ocr "sh ./ocr-tesseract.sh" -o scan.md</code></pre>
+<p class="prose">Use the same command for DOCX, PPTX, HTML, EPUB and LaTeX. Add <code>--allow-network</code> to read a remote URL.</p>
 </section>
 <section id="limits" aria-labelledby="limits-title">
 <h2 id="limits-title">Known limits for PDF extraction</h2>
 <ul class="caveats">
-<li>The [[weavon_mb]] [[binary_release]] binary has no OCR model. Scanned image pages emit <code>W_PDF_SCANNED_PAGE_NEEDS_OCR</code> until you pass an OCR program with <code>--ocr CMD</code>.</li>
+<li>The [[weavon_mb]] [[binary_release]] binary has no OCR model. Without the OCR pack or <code>--ocr CMD</code>, each scanned page gives the warning <code>W_PDF_SCANNED_PAGE_NEEDS_OCR</code>.</li>
 <li>Complex rotated tables and handwritten annotations may need a dedicated vision pipeline.</li>
 </ul>
 </section>
@@ -287,14 +288,14 @@ weavon extract scan.pdf --ocr "tesseract stdin stdout" -o scan.md</code></pre>
             "steps": [
                 {"id": "step-md", "name": "Extract clean Markdown", "text": "Run `weavon extract` on a born-digital PDF to get heading-structured Markdown.", "code": "weavon extract report.pdf --format markdown -o report.md"},
                 {"id": "step-chunks", "name": "Emit RAG JSON Lines", "text": "Switch `--format` to `chunks` for token-bounded retrieval records.", "code": "weavon extract report.pdf --format chunks --max-tokens 512 -o chunks.jsonl"},
-                {"id": "step-ocr", "name": "Add OCR for scans", "text": "Pass your own OCR program with `--ocr CMD`, and `weavon extract` reads scanned pages with it.", "code": 'weavon extract scanned.pdf --ocr "tesseract stdin stdout" -o scanned.md'},
+                {"id": "step-ocr", "name": "Add OCR for scans", "text": "Save the Tesseract adapter above before you run this command.", "code": 'weavon extract scanned.pdf --ocr "sh ./ocr-tesseract.sh" -o scanned.md'},
             ],
         },
         "faqs": [
             ("How does Weavon handle multi-column PDFs?", "When a PDF is tagged, Weavon reads the logical structure tree. For untagged PDFs, Weavon applies an XY-cut layout pass to reconstruct multi-column reading order."),
-            ("Does Weavon do OCR on scanned PDFs?", "The [[weavon_mb]] [[binary_release]] binary has no OCR model. Pass `--ocr CMD` to `weavon extract` to run Tesseract or another local recognizer on the scanned pages."),
+            ("Does Weavon do OCR on scanned PDFs?", "The [[weavon_mb]] [[binary_release]] binary has no OCR model. Install the signed OCR pack or pass `--ocr CMD` to run your own PDF reader on each scanned page."),
             ("Can I convert PDFs to Markdown in the browser?", "Yes. The `weavon-wasm` build with `--features pdf` reads born-digital PDFs locally in the playground with no file upload."),
-            ("What output formats does weavon extract support?", "`weavon extract` writes `markdown`, `json` (Pandoc AST), or `chunks` (JSON Lines for RAG)."),
+            ("What output formats does weavon extract support?", "Use `--format markdown` or `--format llm-markdown` for text, `--format json` for Markdown with metadata, or `--format chunks` for one JSON object per chunk."),
         ],
     }
 
@@ -442,7 +443,7 @@ weavon chunk safe.md --max-tokens 512 -o chunks.jsonl</code></pre>
         "body": f"""<section id="features" aria-labelledby="features-title">
 <h2 id="features-title">Eight editor features from one binary</h2>
 {_checks([
-    "Live accessibility and DocOps diagnostics as you type",
+    "Accessibility and document checks as you type",
     "Document symbol outline across headings and sections",
     "Go-to-definition for labels, citations, and includes",
     "Find references across cross-references and anchors",

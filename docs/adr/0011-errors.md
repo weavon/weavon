@@ -4,7 +4,7 @@ Status. Accepted. Recorded on 2026-12-11, accepted on 2026-12-25. It adds fields
 
 ## Context
 
-A program that runs Weavon must find out three facts about each problem. Which problem is it? Where in the input is it? What change removes it? A program reads these facts from the diagnostics. A diagnostic is the JSON object that Weavon writes for an error, a warning or a hint.
+A caller needs to identify the problem, locate it in the input, and show the user how to fix it. Weavon reports each error, warning or hint as a JSON object called a diagnostic.
 
 When this record was written, on 2026-12-11, these commands on `origin/main` wrote diagnostics as JSON.
 
@@ -26,7 +26,7 @@ On that date, `render_json` in `crates/weavon-core/src/diagnostics.rs` wrote eac
 | `help` | string or `null` | An explanation of a possible fix |
 | `suggestion` | string or `null` | The replacement text, for example the nearest known name |
 
-The codes have three forms today. A lint rule has the letter `W` and three digits, for example `W005` for a `#fragment` link with no matching target. An error of a run has the prefix `E_`, for example `E_IO` and `E_UNKNOWN_WRITER`. A message of a reader or a writer has the prefix `E_`, `W_` or `I_`, for example `W_DUPLICATE_LINK_REFERENCE`.
+The table used three kinds of codes. A lint rule has the letter `W` and three digits, for example `W005` for a `#fragment` link with no matching target. An error of a run has the prefix `E_`, for example `E_IO` and `E_UNKNOWN_WRITER`. A message of a reader or a writer has the prefix `E_`, `W_` or `I_`, for example `W_DUPLICATE_LINK_REFERENCE`.
 
 That output left three gaps.
 
@@ -170,4 +170,4 @@ The decision below defines the structured output contract. In `write_diagnostic`
 
 ## Later records
 
-A later record lists each code with its meaning, so that `weavon help codes` and the documents read one table.
+Run `weavon help exit-codes` to list the exit codes. The proposed `weavon help codes` topic would also explain the diagnostic identifiers.

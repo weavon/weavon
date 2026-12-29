@@ -49,14 +49,14 @@ The output formats are ansi, asciidoc, asciidoc_legacy, asciidoctor, bbcode, bbc
 
 ## Native subcommands and features
 
-- `weavon init --template NAME` scaffolds complete starter projects (`paper`, `resume`, `book`, `slides`, `invoice`, `report`).
+- `weavon init --template NAME` creates a project from a template (`paper`, `resume`, `book`, `slides`, `invoice`, `report`).
 - `weavon build` converts folders or multi-target `weavon.yaml` book projects (`pdf`, `epub`, `docx`, `html`, and `search.json`) in parallel with `-j N`, and supports live CSV, TSV, XLSX, and JSON tables via `x_include`.
 - `weavon preview FILE` serves a local hot-reload browser preview for HTML, slides, or PDF, updating automatically when inputs or includes change.
 - `weavon extract INPUT` extracts Office files, multi-column PDFs, HTML, or web URLs (`--allow-network`) to Markdown, JSON, or RAG chunks, and reads scanned PDF pages with your own OCR program through `--ocr CMD`.
 - `weavon redact INPUT` deterministically scrubs PII, API secrets, custom terms, glob patterns, and EXIF, PNG, or GIF image metadata, with text or JSON audit reports.
-- `weavon diff OLD NEW` performs semantic block and word diffing into Word tracked changes, PDF redlines, CriticMarkup, HTML, Markdown, or JSON, alongside lossless DOCX and PPTX round-trip (`--track-changes=accept|reject|all`).
+- `weavon diff OLD NEW` compares blocks and words. It writes Word tracked changes, PDF redlines, CriticMarkup, HTML, Markdown or Pandoc JSON.
 - `weavon chunk` writes JSON Lines chunks for RAG, with `heading_path`, `markdown`, `token_estimate`, `char_count`, `block_start`, and `block_end`.
-- `weavon lint` checks 10 accessibility and DocOps rules and writes human text, JSON, or SARIF 2.1.0, and `weavon fmt` formats Markdown without changing the parsed AST.
+- `weavon lint` checks 10 rules for accessibility and document structure and writes human text, JSON, or SARIF 2.1.0, and `weavon fmt` formats Markdown without changing the parsed AST.
 - `weavon mcp` runs the Model Context Protocol server over stdio or Streamable HTTP (`/mcp`) exposing `find`, `inspect`, `read`, `edit`, `check`, and `convert` with `--root` and `--sandbox` controls.
 - `weavon lsp` runs the Language Server Protocol server with diagnostics, outline, definitions, references, hover, completion, formatting, quick fixes, and optional `--preview`.
 - `weavon git-setup` configures Git textconv diffs for Office and PDF files.
@@ -77,7 +77,7 @@ Weavon reads born-digital PDFs in native mode. A tagged PDF gives its blocks fro
 
 - Rust uses the `weavon` crate, with Cargo features per format group. `PolicyHost` limits files, URL hosts, and external programs.
 - The C ABI is `weavon-c` with `include/weavon.h`, running sandboxed in-memory conversion, diff, chunk, lint, inspect, extract, and check with 64 MiB limits.
-- Python installs with `pip install weavon`, shipping `libweavon_c` via `ctypes` and a `pypandoc` compat module (the optional zero-copy PyO3 extension builds from `bindings/python/native`).
+- Python installs with `pip install weavon`, shipping `libweavon_c` via `ctypes` and a `pypandoc` compat module (the optional PyO3 extension builds from `bindings/python/native`).
 - Node.js installs with `npm install weavon`, shipping bundled `weavon_wasm.wasm`, TypeScript AST types, and a Vite plugin (the optional N-API native addon builds from `bindings/node/native`).
 
 ## WebAssembly
@@ -127,7 +127,7 @@ Weavon treats each input as untrusted. 71 of 75 workspace crates enforce `#![for
 
 ## Install
 
-- On macOS and Linux, run `curl -fsSL https://weavon.org/install.sh | sh`, and add `sh -s -- --as-pandoc` to link `pandoc`.
+- On macOS and Linux, run `curl -fsSL https://weavon.org/install.sh | sh`, and use `curl -fsSL https://weavon.org/install.sh | sh -s -- --as-pandoc` to link `pandoc`.
 - On Windows PowerShell, run `irm https://weavon.org/install.ps1 | iex`.
 - With Homebrew, run `brew install weavon/tap/weavon`.
 - With mise, run `mise use -g github:weavon/weavon`.

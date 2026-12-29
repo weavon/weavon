@@ -187,37 +187,37 @@ limit, and the output limit while it runs. Both crates have
 
 ## Native architecture (ADRs 28 to 34)
 
-ADRs 28 through 34 in [`ADR.md`](ADR.md) define the seven areas that extend
-the conversion pipeline beyond Pandoc compatibility. Most of this architecture
-shipped in <!-- fact:release_binary_version_v -->v0.3.3<!-- /fact --> or an earlier release. The list below notes the remaining items.
+[ADRs 28 through 34](ADR.md) describe the native features and the parts of
+the conversion pipeline that they share.
 
-- **Dual conversion modes (ADR 28, shipped).** `--compat=pandoc` and `pandoc` symlink
+- **Dual conversion modes (ADR 28).** `--compat=pandoc` and `pandoc` symlink
   invocations preserve strict
   <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatibility, while default native mode delivers DOCX styles,
   comments, tracked changes, merged table cells, PPTX writing, and source spans
   across readers.
-- **Typed AST and native filters (ADR 29, shipped).** Rust, Python, Node, and
+- **Typed AST and native filters (ADR 29).** Rust, Python, Node, and
   WASM bindings expose the typed AST and in-process native filter callbacks
   plus sandboxed WASM filter modules (`weavon-wasm-filter`).
-- **Sandboxed Lua and bounded expansion (ADR 30, shipped).** Lua 5.4 and `lpeg`
+- **Sandboxed Lua and bounded expansion (ADR 30).** Lua 5.4 and `lpeg`
   run behind the `Host` virtual filesystem (`io.open` and `mediabag` emulation)
   with CPU and memory caps while preserving Quarto and R Markdown API parity,
   paired with step limits on LaTeX macro expansion and filters.
-- **Embedded PDF engine and built-in media rendering (ADR 31, shipped).** An
+- **Embedded PDF engine and built-in media rendering (ADR 31).** An
   AST-direct PDF backend with bundled Croscore fonts, system and downloadable
   font packs, tagged PDF/UA-1 and PDF/A-2u output, explicit diagnostics for
   unsupported `\usepackage` preambles and TikZ fallback, built-in SVG
   rasterization, and convert-time MathML and SVG math.
-- **Modular features, WASM builds, and shared batch state (ADR 32, mostly
-  shipped).** Granular Cargo features, modular `weavon-wasm` browser builds
-  (under the 4 MB core gzipped budget), and shared parsed `.bib` files, CSL
-  styles, templates, and `.weavon-cache` incremental caching are shipped.
-  Lazy-loaded WASM chunks remain future 1.0 work.
-- **Original MIT assets and normalized archive checks (ADR 33, shipped).**
+- **Cargo features and shared state (ADR 32).** Cargo features select the
+  format families in a build. The browser has separate WebAssembly builds
+  with and without PDF support. The `createWeavonOnDemand` wrapper can
+  load the full module when a call needs more formats or citations.
+  Batch jobs share parsed bibliographies, CSL styles, and templates. The `.weavon-cache` folder stores results
+  between runs.
+- **Original MIT assets and normalized archive checks (ADR 33).**
   Original MIT templates and default office package parts ship out of the box,
   and DOCX, PPTX, ODT, and EPUB verification compares normalized XML trees and
   archive entries instead of raw compressed `zlib` byte streams.
-- **Native developer workflows (ADR 34, shipped).** A shared `weavon::Pipeline`
+- **Native developer workflows (ADR 34).** A shared `weavon::Pipeline`
   reads one `CompatMode` value at the command-line boundary. A `SpanTable` side
   table holds source spans by node path without changing Pandoc AST types; the
   Markdown, CommonMark, LaTeX, HTML, and Typst readers fill it when requested.

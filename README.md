@@ -21,33 +21,29 @@ weavon notes.md -o notes.pdf
 
 <p align="center"><a href="https://weavon.org/"><strong>Website</strong></a> · <a href="https://weavon.org/playground.html">Playground</a> · <a href="https://weavon.org/benchmarks.html">Benchmarks</a> · <a href="https://weavon.org/dashboard.html">Compatibility</a> · <a href="https://weavon.org/install.html">Install</a> · <a href="docs/NATIVE_FEATURES.md">Native features</a> · <a href="docs/INTEGRATIONS.md">Integrations</a> · <a href="https://github.com/weavon/weavon/tree/main/docs">Docs</a></p>
 
-Weavon is a fast, single-binary document converter and publishing tool written
-in Rust. It turns Markdown, Word, HTML, LaTeX, PDF, and dozens of other formats
-into each other, and it works as a drop-in replacement for <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->. In
-native mode it reads <!-- fact:native_inputs -->67<!-- /fact --> formats and writes <!-- fact:native_outputs -->86<!-- /fact --> (<!-- fact:compat_inputs -->52<!-- /fact --> and <!-- fact:compat_outputs -->77<!-- /fact --> in <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->
-compatibility mode).
+Weavon converts documents between formats such as Markdown, Word, HTML,
+LaTeX, and PDF. The Rust binary includes a PDF engine, so you can write PDFs
+without installing TeX. In native mode, Weavon reads <!-- fact:native_inputs -->67<!-- /fact --> formats
+and writes <!-- fact:native_outputs -->86<!-- /fact -->. Run it as `pandoc` or pass `--compat=pandoc` to use
+the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> command line with <!-- fact:compat_inputs -->52<!-- /fact --> input formats and <!-- fact:compat_outputs -->77<!-- /fact --> output formats.
 
-Version `<!-- fact:weavon_version_v -->v0.3.3<!-- /fact -->` matches <!-- fact:conformance_of -->67,395 of 67,395<!-- /fact --> baseline test units
-of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> (<!-- fact:conformance_pct -->100.00%<!-- /fact -->, with <!-- fact:conformance_byte_identical -->67,262<!-- /fact --> byte-identical and <!-- fact:conformance_regressions -->0<!-- /fact --> regressions). Run the binary
-as `pandoc` (or pass `--compat=pandoc`) to mirror <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, or run it
-as `weavon` to unlock native features like a built-in PDF engine with no TeX,
-HTML books, RAG chunking, semantic diff and Word redlines, redaction, mail
-merge, an MCP and HTTP server, exact source spans, bidirectional `1.22` JSON
-filters, and sandboxed WebAssembly filters. Weavon is an independent project
-under the MIT or Apache 2.0 license, and
-[Differences from Pandoc](#differences-from-pandoc) covers every difference in
-detail.
+Weavon <!-- fact:weavon_version_v -->v0.3.3<!-- /fact --> passes <!-- fact:conformance_of -->67,395 of 67,395<!-- /fact --> stored <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> test units
+(<!-- fact:conformance_pct -->100.00%<!-- /fact -->). Of these, <!-- fact:conformance_byte_identical -->67,262<!-- /fact --> produce identical bytes.
+See [Differences from Pandoc](#differences-from-pandoc) before you switch
+an existing workflow.
+
+Start with [installation](#quick-install) or [try a conversion](#quick-start).
+The [native features guide](docs/NATIVE_FEATURES.md) covers document search,
+Word redlines, mail merge, redaction, and publishing.
 
 ## What changed in <!-- fact:weavon_version_v -->v0.3.3<!-- /fact --> (compared with <!-- facts:history-start -->v0.2.0<!-- facts:history-end -->)
 
-Version `<!-- fact:weavon_version_v -->v0.3.3<!-- /fact -->` (<!-- fact:release_date -->2026-12-26<!-- /fact -->) matches <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->,
-signs PDF files with `weavon pdf sign`, and merges Word files in Git after `weavon setup git`. `weavon check`
-finds missing citations and checks PDF signatures, PDF/X profiles, and Factur-X invoices. `weavon diff --matrix`
-compares the clauses of many documents. Since <!-- facts:history-start -->v0.2.0<!-- facts:history-end -->, Weavon also gained
-`weavon edit`, `weavon pdf`, prompt injection checks, `weavon index`, better PDF typesetting and layout-aware PDF reading, Word to
-PDF conversion with open substitutes for the Office fonts, publishing and
-mail-merge workflows, memory limits, bidirectional `1.22` JSON filters,
-multilingual, CLI, and security fixes, Rust <!-- fact:msrv -->1.88<!-- /fact --> support, and faster conversions.
+Weavon <!-- fact:weavon_version_v -->v0.3.3<!-- /fact --> (<!-- fact:release_date -->2026-12-26<!-- /fact -->) targets <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
+Use `weavon pdf sign` to sign a PDF and `weavon setup git` to merge Word files
+in Git. Run `weavon check` to check citations, PDF signatures, PDF/X profiles,
+or Factur-X invoices. Use `weavon diff --matrix` to compare clauses across
+several documents.
+
 The [changelog](CHANGELOG.md#033---2026-12-26) lists every item.
 
 | Area | <!-- facts:history-start -->Weavon v0.2.0<!-- facts:history-end --> | <!-- fact:weavon_release_v -->Weavon v0.3.3<!-- /fact --> |
@@ -68,8 +64,6 @@ On <!-- fact:bench_where -->a GitHub Actions macOS ARM64 runner<!-- /fact -->, `
 <!-- fact:wall.md-html.weavon_ms -->52.29 ms<!-- /fact -->, and DOCX to JSON takes <!-- fact:wall.docx-json.weavon_ms -->34.19 ms<!-- /fact -->. The shipped macOS ARM64 binary is
 <!-- fact:binary_size_mb -->11.33 MB<!-- /fact -->.
 Weavon targets a sub-10 MB binary on Apple silicon by `v0.4.0`.
-See the [native features guide](docs/NATIVE_FEATURES.md) for syntax and
-copy-paste examples.
 
 ## Quick install
 
@@ -145,10 +139,11 @@ GitHub release and checks its SHA-256 checksum.
 mise use -g github:weavon/weavon
 ```
 
-From v0.3.1, the release page also has a `.deb` package and an `.rpm`
-package for each Linux GNU target. A package installs `/usr/bin/weavon` and
+The release page has `.deb` and `.rpm` packages for each Linux GNU target.
+Each package installs `/usr/bin/weavon` and
 the shell completions for bash, zsh and fish. Download the package for your
-CPU, then install it with `apt` on Debian and Ubuntu, or with `dnf` on Fedora.
+CPU. Replace `VERSION` with the release number and `x86_64` with your CPU
+architecture. Use `apt` on Debian or Ubuntu and `dnf` on Fedora.
 
 ```sh
 sudo apt install ./weavon-vVERSION-x86_64-unknown-linux-gnu.deb
@@ -182,8 +177,9 @@ cargo add weavon --no-default-features --features format-markdown,format-html
 ### GitHub Actions and containers
 
 In GitHub Actions, one step installs Weavon on Linux, macOS and Windows
-runners. With `as-pandoc: true`, your existing Pandoc, Quarto and Make steps
-use Weavon with no other change.
+runners. With `as-pandoc: true`, later steps that find `pandoc` on the
+`PATH` use Weavon. For tools that bundle Pandoc, see the
+[Quarto and R Markdown settings](docs/INTEGRATIONS.md#quarto-r-markdown-and-make).
 
 ```yaml
 - uses: weavon/weavon@v0.3.3
@@ -250,8 +246,9 @@ weavon completions powershell >> $PROFILE
 
 ## Quick start
 
-Weavon takes the same arguments as Pandoc, so the commands you already know
-work as they are.
+Save a Markdown file as `notes.md`. Run either of the first two commands
+in the same folder, then open `notes.html` or `notes.pdf`. The other examples
+use your own project files.
 
 ```sh
 # Convert Markdown to a complete HTML page.
@@ -273,10 +270,19 @@ weavon build notes.md data.csv chart.svg -o report.docx
 weavon diff contract-v1.docx contract-v2.docx -o redline.docx
 ```
 
-`weavon --help` lists the commands in groups. `weavon help convert` and
-`weavon convert --help` explain the conversion options, and
-`weavon --help-all` prints every native and Pandoc option.
-`weavon help agent` shows the [CLI and MCP guide](skills/weavon/SKILL.md) offline.
+Run `weavon --help` to list commands by task. For help with one command,
+run `weavon help convert` or `weavon convert --help`. Use `weavon --help-all`
+for the full option list. Run `weavon help agent` to read the
+[CLI and MCP guide](skills/weavon/SKILL.md) offline.
+
+### Understand an error
+
+If a command fails, check the input path and run the command with `--help`
+to see which options it accepts. Run `weavon help exit-codes` to look up
+the exit status. For scripts, use `--error-format=json` to read errors on
+standard error without changing the output format of a successful conversion.
+
+### Build a project
 
 `weavon init` does not overwrite an existing `weavon.yaml` unless you add
 `--force`, and `--dir PATH` writes the file into another folder.
@@ -438,10 +444,8 @@ platform, the release archive sizes, and the method.
 
 ## Plugins and integrations
 
-Weavon fits into the editors, build tools and pipelines you already use. Most
-of them need no change at all, because Weavon answers to the name `pandoc`.
-The [integrations guide](docs/INTEGRATIONS.md) gives the full setup for each
-one.
+See the [integrations guide](docs/INTEGRATIONS.md) for editor setup,
+CI examples, and instructions for tools that call `pandoc`.
 
 - **VS Code.** The extension in [`plugins/vscode`](plugins/vscode/README.md)
   converts the open document, exports a PDF with no TeX, shows lint findings
@@ -521,11 +525,11 @@ Native mode starts when you run the program as `weavon`. It accepts the same
 command line as compatibility mode and adds the workflows below. Each
 native-only extension has the prefix `x_`, and Pandoc has no extension with
 this prefix. The [native features guide](docs/NATIVE_FEATURES.md) gives full
-syntax and copy-pasteable examples, and
+syntax and examples, and
 [ADR 34](docs/ADR.md#adr-34-developer-wishlist-native-extensions-spanned-diagnostics-llmrag-ingestion-and-semantic-diff)
 gives the design.
 
-- **Zero-glue command line.** Weavon finds `weavon.yaml` in the input folder
+- **Project settings and batch conversion.** Weavon finds `weavon.yaml` in the input folder
   or in a parent folder, and named profiles select a target
   (`--profile NAME`). `--print-config` prints each effective value and its
   origin. Keys that run programs or write files apply only from a file
@@ -568,7 +572,7 @@ gives the design.
   pie, donut, histogram, and box charts from inline data or from a CSV, TSV,
   XLSX, or JSON file. `--resolve-citations=lockfile` resolves `doi:`, `arxiv:`, `pmid:`
   and `isbn:` keys from `weavon-citations.lock.json` with no network
-  request. `weavon lint` checks 10 accessibility and DocOps rules in each
+  request. `weavon lint` runs 10 accessibility and document checks in each
   input format and writes SARIF 2.1.0. `weavon audit` and `--loss-report`
   show the content that a conversion drops, degrades or flattens, with the
   source line and column of each element, as text, JSON or SARIF 2.1.0.
@@ -582,7 +586,7 @@ gives the design.
   `--pdf-watermark` adds a watermark, and `--pdf-bates` adds Bates numbers.
   `--pdf-check` runs built-in structural compliance checks for PDF/A-2u and
   PDF/UA-1 (not an external veraPDF certification). `weavon redact --verify`
-  checks that the redacted text is gone from the output.
+  reads the output again and checks for matches. Review the result before sharing it.
 - **Editor services.** `weavon lsp` gives editor diagnostics with exact
   source ranges, `weavon preview` shows a live preview that scrolls together
   with the editor, and `weavon mcp` connects tools through the Model Context
@@ -640,15 +644,17 @@ weavon diff contract-v1.docx contract-v2.docx --author "Legal" -o redline.docx
 weavon paper.md -o paper.pdf
 weavon diff old.md new.md -o redline.pdf
 
-# Serve the native routes, then convert raw bytes to PDF over HTTP.
+# Start the HTTP server in one terminal.
 weavon server --port 3030
+
+# In a second terminal, send a Markdown file and save the PDF.
 curl --data-binary @paper.md "http://localhost:3030/v1/convert?to=pdf" -o paper.pdf
 
 # Draw diagrams, number cross-references, and resolve citations offline.
 weavon -f markdown+x_diagrams+x_crossref paper.md --citeproc \
   --resolve-citations=lockfile -o paper.html
 
-# Check documents in CI and format Markdown in place.
+# Check documents in CI without changing the input files.
 weavon lint docs/*.md --diagnostics=sarif > lint.sarif
 weavon audit paper.md --to docx --format sarif --fail-on degraded > loss.sarif
 weavon fmt --check docs/*.md

@@ -1,6 +1,6 @@
 # Contributing to Weavon
 
-We welcome bug reports, format fixes, performance work, documentation improvements, and new native workflows. Read [`ARCHITECTURE.md`](ARCHITECTURE.md) before making code changes so you see how the workspace crates fit together, and read [`AGENTS.md`](../AGENTS.md) if you use an AI coding tool.
+Before you change code, read the [architecture guide](ARCHITECTURE.md) to see how the crates fit together. If you use an AI coding tool, also read [the repository rules](../AGENTS.md). For a documentation change, start with [the checks](#the-gate).
 
 ## Provenance and licence rules
 
@@ -14,11 +14,9 @@ Weavon is dual-licensed under `MIT OR Apache-2.0`, while Pandoc is licensed unde
 
 ## AI-assisted and AI-generated contributions
 
-AI-assisted and AI-generated code is welcome in Weavon. Contributors using AI coding tools should read [`AGENTS.md`](../AGENTS.md) first for repository boundaries, coding rules, and verification expectations.
+We welcome contributions made with AI tools. We prefer that you name the model in your pull request description. You can use any model.
 
-When you open a pull request that used an AI model, we prefer that you mention which model you used in the PR description.
-
-There is no blanket ban on any model. We have a preference for certain models over others, but we do not ban any model because an excellent developer can write great code with an underwhelming model as well. Ultimately, every PR is judged on the code itself, including correctness, specification and oracle parity, safety and resource bounds, tests that fail before the fix and pass after, formatting, Clippy, rustdoc, and licence compliance.
+Review the changes yourself. We assess every contribution against the same requirements for correctness, compatibility, resource limits, tests, formatting, Clippy, rustdoc, and licences.
 
 Our preferred models by family are listed below.
 
@@ -48,14 +46,15 @@ For workspace-wide verification, run `scripts/gate.sh` from the repository root.
 
 `scripts/gate.py` is the one gate for local runs, CI, releases and publishing. Each workflow step that checks the product calls it.
 
-- `scripts/precheck.sh` runs each check that needs no build, also after a failure, and prints `SKIP` for the licence scan when you have no index.
-- The `binding-locks` check of that profile runs `cargo metadata --locked --offline` on each `Cargo.lock` under `bindings/`. It fails when a lock file is stale. It prints `SKIP` and the `cargo fetch` command to run when a crate is not in your Cargo cache.
-- The Python steps of that profile run with the oldest Python 3.11 or later on your `PATH`, because CI runs Python 3.12 or 3.13 and a newer Python can hide a fault. Each step prints the interpreter that it used. Set `WEAVON_PYTHON` to the path of an interpreter to use a different one. `scripts/gate.sh` reads the same variable.
-- `scripts/gate.sh --profile quick` runs the fast checks before a commit: formatting, the workflow audit, the metadata checks, the single-source facts check, the wall-clock test scan, and Clippy on the crates that changed since `origin/main`. With one changed crate it took 6 minutes 46 seconds on an 8-core laptop at a load average of 25; Clippy took 6 minutes 20 seconds of that time.
+- Run `scripts/precheck.sh` before a commit. It runs the checks that need no build and continues after a failure. The licence scan prints `SKIP` if the local hash index is missing.
+- To check the site and the facts in tracked files, run `python3 -B tools/site/build_site.py --check`. Change the source in `tools/site/` and run `python3 -B tools/site/build_site.py` to refresh generated pages.
+- The `binding-locks` check in `precheck` runs `cargo metadata --locked --offline` on each `Cargo.lock` under `bindings/`. It fails when a lock file is stale. It prints `SKIP` and the `cargo fetch` command to run when a crate is not in your Cargo cache.
+- The Python steps in `precheck` run with the oldest Python 3.11 or later on your `PATH`, because CI runs Python 3.12 or 3.13 and a newer Python can hide a fault. Each step prints the interpreter that it used. Set `WEAVON_PYTHON` to the path of an interpreter to use a different one. `scripts/gate.sh` reads the same variable.
+- Run `scripts/gate.sh --profile quick` for formatting, the workflow audit, metadata, facts, timing checks, and Clippy on crates that changed since `origin/main`.
 - `scripts/gate.sh` runs the `local` profile, which has each check of CI that can run on your machine.
 - `scripts/gate.sh --list` shows each check, its profiles, and the operating systems where it runs.
 
-Each check reports `PASS`, `FAIL`, or `SKIP` with the reason. A skip is a failure in CI, in the `ci`, `release`, `publish`, `security` and `semver` profiles, and with `--require-tools`.
+Each check reports `PASS`, `FAIL`, or `SKIP` with the reason. A skip is a failure in CI, in the `ci`, `release`, `release-assets`, `linux-packages`, `publish`, `security` and `semver` profiles, and with `--require-tools`.
 
 The pinned versions of `cargo-deny`, `cargo-audit` and `cargo-semver-checks` are `PINNED_TOOLS` in `scripts/gate.py`. Each `taiki-e/install-action` step installs only the pinned tools that the gate calls of its job use. To update a pin, change it in `PINNED_TOOLS` and in each `tool:` input that names the tool. The workflow audit fails until both agree.
 

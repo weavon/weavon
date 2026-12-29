@@ -976,22 +976,21 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 ## ADR 32: Modular packaging, WASM chunking, and shared batch state
 
 - **Status.** Implemented for granular Cargo features, `weavon-wasm` builds,
-  and shared batch state (v0.1.0 to v0.3.0); lazy-loaded WASM chunks remain
-  future work.
-- **Context.** Compiling all format families (56 input and 83 output formats in
-  native mode; 52 and 77 in Pandoc compat mode), syntax definitions, CSL
+  and shared batch state. The JavaScript wrapper `createWeavonOnDemand`
+  starts with a small module and loads the full module once when a call
+  needs citations or a format the small module lacks.
+- **Context.** Compiling all format families, syntax definitions, CSL
   locales, Lua, and bundled Unicode and math fonts monolithically exceeds a
   4 MB core gzipped browser WASM budget. In CLI batch builds across thousands
   of Markdown files, re-parsing `.bib` files, CSL styles, and templates or
   bootstrapping Lua per file erases multi-core speedups.
 - **Decision.** Split format families, bundled fonts, syntax groups, and CSL
-  locales into granular Cargo features and lazy-loaded WASM chunks with a 4 MB
+  locales into Cargo features. Build separate modules with a 4 MB
   core gzipped WASM budget. In parallel batch, book-project, and watch modes,
   share parsed `.bib` databases, CSL styles, compiled templates, and pre-warmed
   Lua states across worker threads with content-hash incremental caching.
 - **Why.** Embedders and browser users pay only for the formats and assets they
-  load, while multi-file builds achieve linear multi-core scaling and instant
-  incremental rebuilds.
+  load. Batch builds can reuse common inputs across documents.
 - **Consequences.** Shared batch state must be immutable or thread-safe behind
   `Arc`, and pre-warmed Lua states must reset mutable per-document state cleanly
   between conversions.
@@ -1086,7 +1085,7 @@ and the [local licence](../third_party/licences/typst-codex.txt).
      extensions, profile names, and template variables get a "did you mean?"
      hint from the nearest known name by edit distance. In compat mode, the
      warning text and the `--log` JSON stay equal to Pandoc.
-  5. **Zero-glue command line.** Native mode finds `weavon.yaml` in the input
+  5. **Project settings and batch conversion.** Native mode finds `weavon.yaml` in the input
      folder and in each parent folder up to the folder that holds `.git`. The
      schema is a superset of the Pandoc defaults-file schema, so each
      defaults file is also a valid single-target `weavon.yaml`. The file can
@@ -1303,8 +1302,8 @@ and the [local licence](../third_party/licences/typst-codex.txt).
 - **Consequences.** The split saved about 710 KB of stripped binary size and
   kept the speed of the hot paths. Together with other size work, the
   stripped macOS ARM64 binary went from 9.26 MB in v0.2.0 to 9.00 MB. The
-  workspace has 61 crates instead of 51, and a release publishes 10 more
-  crates to crates.io. A function can need to move between a parent crate
+  split added ten workspace crates to that release. See the
+  [crate list](ARCHITECTURE.md#workspace-crates) for the current workspace. A function can need to move between a parent crate
   and its split crate when its use changes. Some items are `pub` only so
   that the parent crate can call them.
 - **Plan to reverse.** When Rust stabilizes `#[optimize(size)]` and

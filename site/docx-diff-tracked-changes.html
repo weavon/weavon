@@ -75,13 +75,15 @@
 </section>
 <section id="outputs" aria-labelledby="outputs-title">
 <h2 id="outputs-title">Six redline output formats</h2>
-<dl class="cmds"><div style="--i:0"><dt><code>-o redline.docx</code></dt><dd>Writes native Word <code><w:ins></code> and <code><w:del></code> tracked changes.</dd></div><div style="--i:1"><dt><code>-o redline.pdf</code></dt><dd>Writes a color-coded PDF 1.7 redline with no TeX installation.</dd></div><div style="--i:2"><dt><code>-o redline.html</code></dt><dd>Writes semantic HTML with <code><ins></code> and <code><del></code> elements.</dd></div><div style="--i:3"><dt><code>-t criticmarkup</code></dt><dd>Writes CriticMarkup insertions, deletions, and substitutions.</dd></div><div style="--i:4"><dt><code>-t markdown</code></dt><dd>Writes a readable Markdown diff for pull requests.</dd></div><div style="--i:5"><dt><code>-t json</code></dt><dd>Writes structured diff operations for automation and audits.</dd></div></dl>
+<dl class="cmds"><div style="--i:0"><dt><code>-o redline.docx</code></dt><dd>Writes native Word <code><w:ins></code> and <code><w:del></code> tracked changes.</dd></div><div style="--i:1"><dt><code>-o redline.pdf</code></dt><dd>Writes a color-coded PDF 1.7 redline with no TeX installation.</dd></div><div style="--i:2"><dt><code>-o redline.html</code></dt><dd>Writes semantic HTML with <code><ins></code> and <code><del></code> elements.</dd></div><div style="--i:3"><dt><code>-t criticmarkup</code></dt><dd>Writes CriticMarkup insertions, deletions, and substitutions.</dd></div><div style="--i:4"><dt><code>-t markdown</code></dt><dd>Writes a readable Markdown diff for pull requests.</dd></div><div style="--i:5"><dt><code>-t json</code></dt><dd>Writes the document with changes marked in Pandoc JSON.</dd></div></dl>
 </section>
 <section id="cross-format" aria-labelledby="cross-format-title">
 <h2 id="cross-format-title">Compare across formats and languages</h2>
-<p class="prose">Because diff operates on the parsed document tree, you can compare Markdown against DOCX, read tracked changes with <code>--track-changes=accept|reject|all</code>, or run <code>weavon.diff()</code> in Python, Node.js, HTTP, or the <a href="./playground.html">browser playground</a>.</p>
+<p class="prose">Compare files in different formats with <code>weavon diff draft.md revised.docx -o review.docx</code>. In Python, pass the text of both drafts to <code>weavon.diff()</code>.</p>
 <pre><code>import weavon
 
+old_md = "Payment is due in 30 days."
+new_md = "Payment is due in 45 days."
 docx_bytes = weavon.diff(old_md, new_md, "docx", author="Review")
 pdf_bytes = weavon.diff(old_md, new_md, "pdf")</code></pre>
 </section>

@@ -23,7 +23,7 @@ When this record was written, on 2026-12-09, the outputs on `origin/main` had th
 | The result of a `weavon mcp` tool | `{"content": [...], "isError": ...}`, with the output as text in `content` | None |
 | `weavon lsp` | The messages of the Language Server Protocol | The protocol version |
 
-No output has a box, `coord_origin` or a page height yet. Each rule below is the target.
+At that date, none of these outputs had a box, `coord_origin`, or a page height. The rules below define the target formats.
 
 ## Decision
 
@@ -118,7 +118,7 @@ No output has a box, `coord_origin` or a page height yet. Each rule below is the
 - **One header line for JSON Lines.** A program that reads only some lines would not see the version.
 - **`coord_origin` on each output.** An output with no box would carry a field with no meaning.
 - **A fixed coordinate origin that only the documents give.** A program that reads only the output cannot see the rule.
-- **`"top_left"` with an underscore.** The current values of Weavon JSON use hyphens. The owner can choose the underscore form, and then the `audit` codes need the same form.
+- **`"top_left"` instead of `"top-left"`.** Weavon uses hyphens in JSON values. Using `_` here would also require a change to the `audit` codes.
 - **Removal of a field in a minor version.** A program that reads the field would break with no warning.
 - **`schema_version` on each element of a root array.** An empty array would have no version.
 - **One version for all schemas.** A change of one schema would give each other schema a new version with no change.

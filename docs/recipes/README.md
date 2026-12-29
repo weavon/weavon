@@ -1,6 +1,6 @@
 # Recipes
 
-A recipe is a tested way to do one job with the `weavon` commands of today. Each recipe is a page in this folder and a script, a Lua filter, or a defaults file in [`tools/recipes/`](../../tools/recipes/). A recipe adds no code to the `weavon` program.
+Each recipe solves one task with Weavon and a script, Lua filter, or defaults file from [the recipe tools](../../tools/recipes/).
 
 | Recipe | Job |
 | --- | --- |
@@ -22,7 +22,9 @@ The scripts need Python 3.11 or later and use only its standard library, so they
 
 ## Test the recipes
 
-Each page has a test with the same name, with each hyphen as an underscore. For example, the test of `docs/recipes/hot-folder.md` is `tools/recipes/tests/test_hot_folder.py`. Run each recipe test with a `weavon` program:
+To find the test for a recipe, replace `-` with `_` in its name and add the `test_` prefix. For example, [the hot folder test](../../tools/recipes/tests/test_hot_folder.py) checks [the hot folder recipe](hot-folder.md).
+
+Run all recipe tests with a local Weavon executable.
 
 ```sh
 python3 tools/recipes/run_recipes.py --weavon target/debug/weavon
