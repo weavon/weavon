@@ -1,22 +1,8 @@
 use super::*;
 
-/// The `listings` names of languages, from black-box tests of the oracle
-/// with `--listings`. A row is `CLASS=NAME`, or `NAME` alone when the class is
-/// the name in lower case. `tools/listings.py` makes this table.
-const LISTINGS_LANGUAGES: &str = "\
-    ABAP ACM ACMscript ACSL Ada Algol Ant Assembler Awk bash C c++={C++} CIL Clean Cobol \
-    command.com={command.com} commonlisp=Lisp Comsol cpp={C++} cs=C csh Delphi Eiffel \
-    Elan elisp erlang Euphoria Fortran GAP GCL gnuassembler=Assembler Gnuplot Go hansl \
-    Haskell HTML IDL inform Java JVMIS ksh latex=TeX Lingo Lisp LLVM Logo Lua make \
-    makefile=make Mathematica Matlab Mercury MetaPost Miranda Mizar ML \
-    modula2={Modula-2} monobasic=Basic MuPAD NASTRAN objectivec=C ocaml=Caml OCL Octave \
-    OORexx Oz Pascal Perl PHP Plasm PostScript POV Prolog Promela PSTricks \
-    purebasic=Basic Python R Reduce Rexx RSL Ruby S SAS Scala Scilab sh SHELXL Simula \
-    SPARQL SQL Swift tcl TeX VBScript Verilog VHDL VRML XML XSLT";
-
 /// Each class with its `listings` name, without regard to the case of the class.
 fn listings_rows() -> impl Iterator<Item = (&'static str, &'static str)> {
-    LISTINGS_LANGUAGES
+    crate::lang::listings_table()
         .split(' ')
         .map(|row| row.split_once('=').unwrap_or((row, row)))
 }

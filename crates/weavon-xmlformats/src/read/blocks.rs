@@ -167,53 +167,68 @@ impl<'a> Read<'a, '_> {
         {
             return self.split_children(el, level, depth, out, container);
         }
-        let block = match tag {
+        let block = weavon_ast::match_name! { tag,
             "para" | "simpara" | "p" | "bibliomisc" => {
-                Block::Para(self.inlines(&el.children, depth)?)
-            }
+                Some(Block::Para(self.inlines(&el.children, depth)?))
+            },
             "blockquote" | "disp-quote" | "epigraph" => {
                 if !docbook && let Some(title) = el.child_local("title") {
                     self.block(title, level, depth, out)?;
                 }
-                self.quote(el, level, depth)?
-            }
+                Some(self.quote(el, level, depth)?)
+            },
             "itemizedlist" | "orderedlist" | "list" | "simplelist" | "calloutlist"
-            | "procedure" | "substeps" => self.list(el, level, depth)?,
-            "abstract" if docbook => Block::BlockQuote(self.blocks(&el.children, level, depth)?),
-            "disp-formula" if !docbook => return self.display_formula(el, level, depth, out),
-            "equation" | "informalequation" if docbook => {
-                let equation = Block::Para(self.docbook_equation(el));
-                self.mark(NodeKind::Math, el);
-                if tag == "informalequation" {
-                    self.mark(NodeKind::Para, el);
-                    Block::div(docbook::element_attr(el), vec![equation])
+            | "procedure" | "substeps" => Some(self.list(el, level, depth)?),
+            "abstract" => docbook
+                .then(|| self.blocks(&el.children, level, depth).map(Block::BlockQuote))
+                .transpose()?,
+            "disp-formula" => {
+                if !docbook {
+                    return self.display_formula(el, level, depth, out);
+                }
+                None
+            },
+            "equation" | "informalequation" => {
+                if docbook {
+                    let equation = Block::Para(self.docbook_equation(el));
+                    self.mark(NodeKind::Math, el);
+                    Some(if tag == "informalequation" {
+                        self.mark(NodeKind::Para, el);
+                        Block::div(docbook::element_attr(el), vec![equation])
+                    } else {
+                        equation
+                    })
                 } else {
-                    equation
+                    None
                 }
-            }
-            "variablelist" | "def-list" | "glosslist" => self.definitions(el, level, depth)?,
-            "table" | "informaltable" => crate::table::read(self, el, level, depth)?,
-            "figure" | "informalfigure" | "fig" => self.figure(el, level, depth)?,
+            },
+            "variablelist" | "def-list" | "glosslist" => Some(self.definitions(el, level, depth)?),
+            "table" | "informaltable" => Some(crate::table::read(self, el, level, depth)?),
+            "figure" | "informalfigure" | "fig" => Some(self.figure(el, level, depth)?),
             "table-wrap" | "caption" | "note" | "tip" | "caution" | "warning" | "important" => {
-                self.captioned_div(el, level, depth)?
-            }
-            "boxed-text"
-                if self.dialect.jats()
-                    && self.context.compat_mode().is_native()
-                    && !attr(el, "id").is_empty() =>
-            {
-                self.captioned_div(el, level, depth)?
-            }
-            "example" | "informalexample" | "formalpara" | "sidebar" if docbook => {
-                self.titled_div(el, level, depth)?
-            }
-            "question" | "answer" if docbook => return self.question_answer(el, level, depth, out),
-            _ => {
-                if self.other_block(el, level, depth, out)? {
-                    return Ok(());
+                Some(self.captioned_div(el, level, depth)?)
+            },
+            "boxed-text" => (self.dialect.jats()
+                && self.context.compat_mode().is_native()
+                && !attr(el, "id").is_empty())
+            .then(|| self.captioned_div(el, level, depth))
+            .transpose()?,
+            "example" | "informalexample" | "formalpara" | "sidebar" => docbook
+                .then(|| self.titled_div(el, level, depth))
+                .transpose()?,
+            "question" | "answer" => {
+                if docbook {
+                    return self.question_answer(el, level, depth, out);
                 }
-                return self.container_children(el, level, depth, out);
+                None
+            },
+            _ => None,
+        };
+        let Some(block) = block else {
+            if self.other_block(el, level, depth, out)? {
+                return Ok(());
             }
+            return self.container_children(el, level, depth, out);
         };
         if matches!(&block, Block::Para(content) if content.is_empty()) && tag != "equation" {
             return Ok(());
@@ -317,57 +332,90 @@ impl<'a> Read<'a, '_> {
             out.push(Block::div(id(el), children));
             return Ok(true);
         }
-        let block = match tag {
-            "info" | "articleinfo" | "bookinfo" if docbook => {
-                self.docbook_meta(el, depth)?;
-                return Ok(true);
-            }
-            "article-meta" | "book-meta" | "book-part-meta" if !docbook => {
-                self.jats_meta(el, depth)?;
-                return Ok(true);
-            }
-            "title" if !docbook => {
-                if attr(el, "suppress") == "yes" {
+        let block = weavon_ast::match_name! { tag,
+            "info" | "articleinfo" | "bookinfo" => {
+                if docbook {
+                    self.docbook_meta(el, depth)?;
                     return Ok(true);
                 }
-                Block::header(
+                None
+            },
+            "article-meta" | "book-meta" | "book-part-meta" => {
+                if !docbook {
+                    self.jats_meta(el, depth)?;
+                    return Ok(true);
+                }
+                None
+            },
+            "title" => {
+                if docbook || attr(el, "suppress") == "yes" {
+                    return Ok(true);
+                }
+                Some(Block::header(
                     weavon_data::parse_i64(attr(el, "display-as")).unwrap_or(level),
                     id(el),
                     self.inlines(&el.children, depth)?,
-                )
-            }
-            "programlisting" | "screen" | "synopsis" | "preformat" | "code" => code_block(el),
-            "mediaobject" | "graphic" if docbook == (tag == "mediaobject") => {
-                let image = self.image(el, depth)?;
-                self.mark(NodeKind::Image, el);
-                Block::Para(vec![image])
-            }
-            "alternatives" if !docbook => {
-                let Some(Inline::Math(_, tex)) = self.math(el) else {
-                    return Ok(false);
-                };
-                self.mark(NodeKind::Math, el);
-                Block::Para(vec![Inline::Math(MathType::DisplayMath, tex)])
-            }
-            "bridgehead" if docbook => {
-                let title = self.inlines(&el.children, depth)?;
-                self.mark(NodeKind::Strong, el);
-                Block::Para(vec![Inline::Strong(title)])
-            }
-            "literallayout" if docbook => self.literal_layout(el, depth)?,
-            "ref-list" if !docbook => {
-                self.references(el, depth, out)?;
+                ))
+            },
+            "programlisting" | "screen" | "synopsis" | "preformat" | "code" => {
+                Some(code_block(el))
+            },
+            "mediaobject" | "graphic" => {
+                if docbook == (tag == "mediaobject") {
+                    let image = self.image(el, depth)?;
+                    self.mark(NodeKind::Image, el);
+                    Some(Block::Para(vec![image]))
+                } else {
+                    None
+                }
+            },
+            "alternatives" => {
+                if !docbook {
+                    let Some(Inline::Math(_, tex)) = self.math(el) else {
+                        return Ok(false);
+                    };
+                    self.mark(NodeKind::Math, el);
+                    Some(Block::Para(vec![Inline::Math(MathType::DisplayMath, tex)]))
+                } else {
+                    None
+                }
+            },
+            "bridgehead" => {
+                if docbook {
+                    let title = self.inlines(&el.children, depth)?;
+                    self.mark(NodeKind::Strong, el);
+                    Some(Block::Para(vec![Inline::Strong(title)]))
+                } else {
+                    None
+                }
+            },
+            "literallayout" => docbook
+                .then(|| self.literal_layout(el, depth))
+                .transpose()?,
+            "ref-list" => {
+                if !docbook {
+                    self.references(el, depth, out)?;
+                    return Ok(true);
+                }
+                None
+            },
+            "label" | "fn-group" | "titleabbrev" | "processing-meta" | "include" => {
                 return Ok(true);
-            }
-            "label" | "fn-group" | "titleabbrev" | "processing-meta" | "title" | "include" => {
-                return Ok(true);
-            }
-            "indexterm" if self.context.compat_mode().is_native() => return Ok(true),
-            _ if is_inline_element(tag, docbook) && self.context.compat_mode().is_native() => {
+            },
+            "indexterm" => {
+                if self.context.compat_mode().is_native() {
+                    return Ok(true);
+                }
+                None
+            },
+            _ => None,
+        };
+        let Some(block) = block else {
+            if is_inline_element(tag, docbook) && self.context.compat_mode().is_native() {
                 self.inline_block(el, depth, out)?;
                 return Ok(true);
             }
-            _ => return Ok(false),
+            return Ok(false);
         };
         self.mark(NodeKind::of_block(&block), el);
         out.push(block);
@@ -400,36 +448,52 @@ impl<'a> Read<'a, '_> {
         out: &mut Vec<Block>,
     ) -> Result<()> {
         let previous = self.section_base;
-        let (level, skip) = match name(el) {
-            tag if self.is_section(tag) => {
-                let (_, inner_level) = self.section_start(el, level, depth, out)?;
-                (inner_level, Skip::Section)
+        let tag = name(el);
+        let (level, skip) = if self.is_section(tag) {
+            let (_, inner_level) = self.section_start(el, level, depth, out)?;
+            (inner_level, Skip::Section)
+        } else {
+            weavon_ast::match_name! { tag,
+                "article" | "book" => {
+                    if self.dialect.docbook() {
+                        self.docbook_meta(el, depth)?;
+                        let level = if tag == "book" && el.child_local("part").is_some() {
+                            level + 1
+                        } else {
+                            level
+                        };
+                        (level, Skip::DocBookRoot)
+                    } else {
+                        (level, Skip::None)
+                    }
+                },
+                "front" => {
+                    if let Some(meta) = el.child_local("article-meta") {
+                        self.jats_meta(meta, depth)?;
+                    }
+                    (level, Skip::Front)
+                },
+                "book-part" | "front-matter-part" => (level + 1, Skip::None),
+                "book-back" => {
+                    if self.dialect.jats() {
+                        (
+                            level + i64::from(el.child_local("title").is_none()),
+                            Skip::Title,
+                        )
+                    } else {
+                        (level, Skip::None)
+                    }
+                },
+                "supplementary-material" | "boxed-text" | "sec-meta" => {
+                    if self.dialect.jats() {
+                        (level, Skip::LabelTitle)
+                    } else {
+                        (level, Skip::None)
+                    }
+                },
+                "collection-meta" => (level, Skip::TitleGroup),
+                _ => (level, Skip::None),
             }
-            tag @ ("article" | "book") if self.dialect.docbook() => {
-                self.docbook_meta(el, depth)?;
-                let level = if tag == "book" && el.child_local("part").is_some() {
-                    level + 1
-                } else {
-                    level
-                };
-                (level, Skip::DocBookRoot)
-            }
-            "front" => {
-                if let Some(meta) = el.child_local("article-meta") {
-                    self.jats_meta(meta, depth)?;
-                }
-                (level, Skip::Front)
-            }
-            "book-part" | "front-matter-part" => (level + 1, Skip::None),
-            "book-back" if self.dialect.jats() => (
-                level + i64::from(el.child_local("title").is_none()),
-                Skip::Title,
-            ),
-            "supplementary-material" | "boxed-text" | "sec-meta" if self.dialect.jats() => {
-                (level, Skip::LabelTitle)
-            }
-            "collection-meta" => (level, Skip::TitleGroup),
-            _ => (level, Skip::None),
         };
         let children = self.blocks_skipping(&el.children, level, depth, skip);
         self.section_base = previous;
@@ -752,34 +816,48 @@ impl<'a> Read<'a, '_> {
         let use_figure_alt = figure_alt.is_some();
         let mut body = Vec::new();
         for child in el.elements() {
-            match name(child) {
-                "title" | "caption" | "label" => {}
-                "alt-text" if use_figure_alt => {}
-                "mediaobject" if docbook => {
-                    let image = self.image(child, depth)?;
-                    self.mark(NodeKind::Image, child);
-                    self.mark(NodeKind::Plain, child);
-                    body.push(Block::Plain(vec![image]));
-                }
-                "graphic" | "alternatives" if !docbook => {
-                    let own = (name(child) == "graphic").then_some(child);
-                    for graphic in own.into_iter().chain(child.children_local("graphic")) {
-                        let mut image = self.image(graphic, depth)?;
-                        if let Inline::Image(image) = &mut image
-                            && let Some(alt) = figure_alt.take()
-                        {
-                            image.1 = alt;
-                        }
-                        self.mark(NodeKind::Image, graphic);
-                        self.mark(NodeKind::Para, graphic);
-                        body.push(Block::Para(vec![image]));
+            let handled = weavon_ast::match_name! { name(child),
+                "title" | "caption" | "label" => true,
+                "alt-text" => use_figure_alt,
+                "mediaobject" => {
+                    if docbook {
+                        let image = self.image(child, depth)?;
+                        self.mark(NodeKind::Image, child);
+                        self.mark(NodeKind::Plain, child);
+                        body.push(Block::Plain(vec![image]));
+                        true
+                    } else {
+                        false
                     }
-                }
-                "legend" => body.extend(self.blocks(&child.children, level, depth)?),
-                _ => {
-                    self.check(depth)?;
-                    self.block(child, level, depth + 1, &mut body)?;
-                }
+                },
+                "graphic" | "alternatives" => {
+                    if !docbook {
+                        let own = (name(child) == "graphic").then_some(child);
+                        for graphic in own.into_iter().chain(child.children_local("graphic")) {
+                            let mut image = self.image(graphic, depth)?;
+                            if let Inline::Image(image) = &mut image
+                                && let Some(alt) = figure_alt.take()
+                            {
+                                image.1 = alt;
+                            }
+                            self.mark(NodeKind::Image, graphic);
+                            self.mark(NodeKind::Para, graphic);
+                            body.push(Block::Para(vec![image]));
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                },
+                "legend" => {
+                    body.extend(self.blocks(&child.children, level, depth)?);
+                    true
+                },
+                _ => false,
+            };
+            if !handled {
+                self.check(depth)?;
+                self.block(child, level, depth + 1, &mut body)?;
             }
         }
         Ok(Block::figure(id(el), caption, body))

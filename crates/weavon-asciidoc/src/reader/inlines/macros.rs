@@ -67,42 +67,51 @@ impl State<'_> {
         let value = weavon_core::shared::str_range(text, open + 1, close);
         let mut url = target.trim_matches('+').to_owned();
 
-        let inline = match name {
-            "footnote:" if target.is_empty() => Inline::Note(vec![Block::Para(
-                self.inline_range(text, index, open + 1, close, depth + 1, false)?,
-            )]),
+        let inline = weavon_ast::match_name! { name,
             "footnote:" | "footnoteref:" => {
-                let key = if name == "footnoteref:" {
-                    value.split(',').next().unwrap_or("").trim()
+                if name == "footnote:" && target.is_empty() {
+                    Inline::Note(vec![Block::Para(self.inline_range(
+                        text,
+                        index,
+                        open + 1,
+                        close,
+                        depth + 1,
+                        false,
+                    )?)])
                 } else {
-                    target
-                };
-                if !target.is_empty() && !value.is_empty() && name == "footnote:" {
-                    let note = self.inline_range(text, index, open + 1, close, depth + 1, false)?;
-                    let key = weavon_data::concat2(NOTE, key);
-                    if !self.definitions.contains_key(&key) {
-                        self.define(key, note);
+                    let key = if name == "footnoteref:" {
+                        value.split(',').next().unwrap_or("").trim()
+                    } else {
+                        target
+                    };
+                    if !target.is_empty() && !value.is_empty() && name == "footnote:" {
+                        let note =
+                            self.inline_range(text, index, open + 1, close, depth + 1, false)?;
+                        let key = weavon_data::concat2(NOTE, key);
+                        if !self.definitions.contains_key(&key) {
+                            self.define(key, note);
+                        }
                     }
+                    Inline::raw_inline(
+                        Format(weavon_core::shared::text_from(NOTE)),
+                        weavon_core::shared::text_from(key),
+                    )
                 }
-                Inline::raw_inline(
-                    Format(weavon_core::shared::text_from(NOTE)),
-                    weavon_core::shared::text_from(key),
-                )
-            }
+            },
             "latexmath:" | "asciimath:" | "stem:" => {
                 Inline::Math(MathType::InlineMath, weavon_core::shared::text_from(value))
-            }
+            },
             "image:" => {
                 let mut parsed = attrs::Attributes::default();
                 parsed.label(value, compat, mode);
                 let position = std::mem::take(&mut parsed.position);
                 image(&url, &position, parsed.finish())
-            }
+            },
             "xref:" => self.xref(&url, value, depth + 1)?,
             "pass:" => {
                 let nodes = html_inlines(self.html(value, depth, true)?);
                 return Ok(Some((close + 1, nodes)));
-            }
+            },
             "kbd:" => {
                 let mut nodes = Vec::new();
                 for key in value.split('+') {
@@ -113,7 +122,7 @@ impl State<'_> {
                     nodes.push(strong_span("kbd", key.into()));
                 }
                 return Ok(Some((close + 1, nodes)));
-            }
+            },
             "btn:" => strong_span("button", weavon_data::concat3("[", value, "]")),
             "menu:" => {
                 let mut label = String::from(target.trim());
@@ -122,7 +131,7 @@ impl State<'_> {
                     label.push_str(part.trim());
                 }
                 strong_span("menu", label)
-            }
+            },
             "icon:" => {
                 let mut parsed = attrs::Attributes::default();
                 parsed.parse(value, mode);
@@ -132,7 +141,7 @@ impl State<'_> {
                     vec![],
                     Target::new(weavon_data::concat3("./images/icons/", &url, ".png"), ""),
                 )
-            }
+            },
             _ => {
                 if !matches!(name, "link:" | "mailto:") {
                     url.insert_str(0, name);
@@ -161,7 +170,7 @@ impl State<'_> {
                 };
                 let attr = parsed.finish();
                 Inline::link(attr, label, Target::new(url, ""))
-            }
+            },
         };
         if value.trim() != "" && name.starts_with("footnote") {
             self.mark(NodeKind::Para, value);

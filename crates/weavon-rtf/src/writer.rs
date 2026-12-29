@@ -808,13 +808,19 @@ fn dimension(value: Option<&str>, dpi: i64) -> Option<f64> {
         .find(|c: char| !c.is_ascii_digit() && c != '.' && c != '-')
         .unwrap_or(value.len());
     let number = weavon_data::parse_f64(weavon_core::shared::str_to(value, end))?;
-    let factor = match weavon_core::shared::str_from(value, end) {
+    let factor = weavon_ast::match_name! { weavon_core::shared::str_from(value, end),
         "in" => 1440.0,
         "cm" => 1440.0 / 2.54,
         "mm" => 1440.0 / 25.4,
         "pt" => 20.0,
         "pc" => 240.0,
-        "" | "px" if dpi > 0 => 1440.0 / dpi as f64,
+        "" | "px" => {
+            if dpi > 0 {
+                1440.0 / dpi as f64
+            } else {
+                return None;
+            }
+        },
         _ => return None,
     };
     Some(number * factor)

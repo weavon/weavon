@@ -611,7 +611,7 @@ impl State<'_> {
                 _ => {
                     let contents =
                         self.inline_range(text, index, inner, close, depth + 1, false)?;
-                    let node = match delimiter {
+                    let node = weavon_ast::match_name! { delimiter,
                         "*" | "**" => Inline::Strong(contents),
                         "_" | "__" => Inline::Emph(contents),
                         "~" => Inline::Subscript(contents),

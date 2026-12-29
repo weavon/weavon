@@ -48,7 +48,6 @@ pub(crate) use weavon_core::error::BoxError;
 
 pub(crate) type CrateResult<T> = std::result::Result<T, BoxError>;
 
-#[inline(never)]
 fn unboxed<T>(result: CrateResult<T>) -> weavon_core::Result<T> {
     result.map_err(Into::into)
 }
@@ -62,8 +61,9 @@ use CrateResult as Result;
 
 fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     let mut remaining = context.limits.max_input_size;
-    let mut input = String::new();
-    let mut names = Vec::new();
+    let total_len: usize = sources.0.iter().map(|s| s.text.len() + 2).sum();
+    let mut input = String::with_capacity(total_len);
+    let mut names = Vec::with_capacity(sources.0.len());
     let mut trace = context.span_recorder().map(Trace::new);
     for source in &sources.0 {
         let open = !source.text.is_empty() && !source.text.ends_with('\n');
@@ -72,13 +72,17 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
             weavon_core::error::app_err("the POD document exceeds the input size limit")
         })?;
         names.push((input.len(), source.name.as_str()));
-        for (index, ch) in source.text.char_indices() {
-            if ch == '\r' || (index == 0 && ch == '\u{feff}') {
-                if let Some(trace) = &mut trace {
-                    trace.removed(input.len(), ch.len_utf8());
+        if !source.text.contains('\r') && !source.text.starts_with('\u{feff}') {
+            input.push_str(&source.text);
+        } else {
+            for (index, ch) in source.text.char_indices() {
+                if ch == '\r' || (index == 0 && ch == '\u{feff}') {
+                    if let Some(trace) = &mut trace {
+                        trace.removed(input.len(), ch.len_utf8());
+                    }
+                } else {
+                    input.push(ch);
                 }
-            } else {
-                input.push(ch);
             }
         }
         if open {

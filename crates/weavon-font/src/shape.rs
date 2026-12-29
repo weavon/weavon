@@ -769,7 +769,6 @@ fn arabic_gsub(arabic: &[Option<ArabicLookups>], face: usize) -> Option<&ArabicL
     arabic.get(face)?.as_ref()
 }
 
-#[inline(never)]
 fn apply_arabic_joining(
     chars: &[(Range<usize>, char)],
     char_to_item: &[Option<usize>],
@@ -830,7 +829,6 @@ fn apply_arabic_joining(
     }
 }
 
-#[inline(never)]
 fn merge_arabic_ligatures(
     items: Vec<Item>,
     faces: &[Face<'_>],
@@ -920,7 +918,6 @@ fn position_glyphs(items: &[Item], faces: &[Face<'_>]) -> Vec<PlacedGlyph> {
     glyphs
 }
 
-#[inline(never)]
 fn reverse_rtl(items: &[Item], glyphs: &mut Vec<PlacedGlyph>) {
     if !items.iter().any(|item| item.zero_advance) || items.len() != glyphs.len() {
         glyphs.reverse();

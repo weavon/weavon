@@ -104,12 +104,19 @@ impl Parser {
                 break;
             }
             cursor.next();
-            match mac {
-                "" if line.text == "." || line.text == "'" => {}
-                "." => {}
-                "" if rest.is_empty() => flush(&mut blocks, &mut para),
-                "" if !rest.contains('\\') => append_words(&mut para, rest, true),
-                "" => append(&mut para, styled(rest, Font::Roman), true),
+            if mac.is_empty() {
+                if line.text == "." || line.text == "'" {
+                } else if rest.is_empty() {
+                    flush(&mut blocks, &mut para);
+                } else if !rest.contains('\\') {
+                    append_words(&mut para, rest, true);
+                } else {
+                    append(&mut para, styled(rest, Font::Roman), true);
+                }
+                continue;
+            }
+            weavon_ast::match_name! { mac,
+                "." | "YS" => {},
                 "TH" => {
                     flush(&mut blocks, &mut para);
                     // Pandoc puts the last argument first.
@@ -121,7 +128,7 @@ impl Parser {
                         self.meta
                             .insert(key, MetaValue::MetaInlines(styled(arg.text, Font::Roman)));
                     }
-                }
+                },
                 "SH" | "SS" => {
                     flush(&mut blocks, &mut para);
                     let content = if rest.is_empty() {
@@ -144,12 +151,12 @@ impl Parser {
                         },
                         content,
                     ));
-                }
+                },
                 "PP" | "P" | "LP" | "sp" => flush(&mut blocks, &mut para),
                 "br" => para.push(Inline::LineBreak),
                 "B" | "I" | "SM" | "SB" | "BI" | "BR" | "IB" | "IR" | "RB" | "RI" => {
                     append(&mut para, inline_request(cursor, line), true);
-                }
+                },
                 "MR" => {
                     let mut items = args(rest).into_iter();
                     if let Some(title) = items.next() {
@@ -164,7 +171,7 @@ impl Parser {
                         }
                         append(&mut para, content, true);
                     }
-                }
+                },
                 "TP" | "TQ" | "IP" | "HP" => {
                     flush(&mut blocks, &mut para);
                     if mac == "IP"
@@ -177,7 +184,7 @@ impl Parser {
                     } else {
                         self.list(cursor, line, &mut blocks, level + 1)?;
                     }
-                }
+                },
                 "RS" => {
                     flush(&mut blocks, &mut para);
                     let inside = self.blocks(cursor, Stop::Quote, level + 1)?;
@@ -192,11 +199,11 @@ impl Parser {
                     } else {
                         blocks.push(Block::BlockQuote(inside));
                     }
-                }
+                },
                 "EX" | "nf" => {
                     flush(&mut blocks, &mut para);
                     blocks.push(code_block(cursor, if mac == "EX" { "EE" } else { "fi" }));
-                }
+                },
                 "UR" | "MT" => {
                     let mut label = Vec::new();
                     let mut suffix = Vec::new();
@@ -230,7 +237,7 @@ impl Parser {
                         true,
                     );
                     para.extend(suffix);
-                }
+                },
                 "SY" => append(&mut para, styled(rest, Font::Bold), true),
                 "OP" => {
                     let mut items = args(rest).into_iter();
@@ -247,12 +254,11 @@ impl Parser {
                         );
                         append(&mut para, content, true);
                     }
-                }
-                "YS" => {}
+                },
                 "TS" => {
                     flush(&mut blocks, &mut para);
                     blocks.push(self.table(cursor, level + 1)?);
-                }
+                },
                 _ => flush(&mut blocks, &mut para),
             }
         }

@@ -612,11 +612,19 @@ fn raw_format(mime: &str) -> Option<&str> {
 }
 
 fn rank(mime: &str, preferred: &str) -> Option<u8> {
-    Some(match mime {
-        _ if mime == preferred => 0,
-        "application/pdf" => 1,
-        _ if mime.starts_with("image/") => 2,
-        _ if is_json(mime) => 3,
+    if mime == preferred {
+        return Some(0);
+    }
+    if mime == "application/pdf" {
+        return Some(1);
+    }
+    if mime.starts_with("image/") {
+        return Some(2);
+    }
+    if is_json(mime) {
+        return Some(3);
+    }
+    Some(weavon_ast::match_name! { mime,
         "text/plain" => 4,
         "text/html" => 5,
         "text/latex" => 6,

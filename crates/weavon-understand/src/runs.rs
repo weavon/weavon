@@ -4,7 +4,7 @@ use weavon_core::Error;
 use weavon_core::error::BoxError;
 use weavon_pages::{GlyphRun, Page, PageItem, ReadingFrame, Rect, WritingDirection};
 
-use crate::equations::is_math_font;
+use crate::equations::is_math_font_lower;
 
 const DESCENT_RATIO: f32 = 0.2;
 
@@ -23,9 +23,8 @@ pub(crate) struct FontStyle {
 }
 
 impl FontStyle {
-    pub(crate) fn of_font(font: &str) -> Self {
-        let name = font.to_ascii_lowercase();
-        let family = name.split_once('+').map_or(name.as_str(), |(_, rest)| rest);
+    pub(crate) fn of_lower(name: &str) -> Self {
+        let family = name.split_once('+').map_or(name, |(_, rest)| rest);
         let has = |marks: &str, tex: &str| {
             marks.split(' ').any(|mark| family.contains(mark))
                 || tex.split(' ').any(|prefix| family.starts_with(prefix))
@@ -117,10 +116,20 @@ pub(crate) fn too_large() -> BoxError {
 pub(crate) fn text_runs<'p>(page: &'p Page, frame: &ReadingFrame) -> Vec<TextRun<'p>> {
     let mut runs = Vec::new();
     let mut open = 0;
+    let mut last_font: Option<&'p str> = None;
+    let mut last_style = FontStyle::default();
+    let mut last_math = false;
     for (item, change) in page.items.iter().zip(artifact_changes(page)) {
         open += change;
         if let PageItem::GlyphRun(run) = item
-            && let Some(run) = text_run(run, frame, open > 0)
+            && let Some(run) = text_run(
+                run,
+                frame,
+                open > 0,
+                &mut last_font,
+                &mut last_style,
+                &mut last_math,
+            )
         {
             runs.push(run);
         }
@@ -146,7 +155,14 @@ fn artifact_changes(page: &Page) -> Vec<i64> {
     changes
 }
 
-fn text_run<'p>(run: &'p GlyphRun, frame: &ReadingFrame, artifact: bool) -> Option<TextRun<'p>> {
+fn text_run<'p>(
+    run: &'p GlyphRun,
+    frame: &ReadingFrame,
+    artifact: bool,
+    last_font: &mut Option<&'p str>,
+    last_style: &mut FontStyle,
+    last_math: &mut bool,
+) -> Option<TextRun<'p>> {
     let size = run.font_size.abs();
     if run.is_invisible() || !size.is_finite() || size <= 0.0 || run.text.trim().is_empty() {
         return None;
@@ -156,13 +172,19 @@ fn text_run<'p>(run: &'p GlyphRun, frame: &ReadingFrame, artifact: bool) -> Opti
         Some(glyph) => frame.from_display().transform_point(glyph.origin)?.y(),
         None => bbox.y1() - DESCENT_RATIO * size,
     };
+    if *last_font != Some(run.font.as_str()) {
+        let lower = run.font.to_ascii_lowercase();
+        *last_style = FontStyle::of_lower(&lower);
+        *last_math = is_math_font_lower(&lower);
+        *last_font = Some(run.font.as_str());
+    }
     Some(TextRun {
         text: &run.text,
         bbox,
         size,
         baseline,
-        style: FontStyle::of_font(&run.font),
-        math: is_math_font(&run.font),
+        style: *last_style,
+        math: *last_math,
         direction: run.direction,
         upright: frame.is_level(run),
         artifact,

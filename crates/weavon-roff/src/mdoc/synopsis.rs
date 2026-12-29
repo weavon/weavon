@@ -19,16 +19,20 @@ pub(super) enum Before {
 
 impl Before {
     pub(super) fn after(self, line: &Line<'_>, mac: &str) -> Self {
-        match mac {
+        if mac.is_empty() {
+            return if line.text == "." {
+                self
+            } else if line.text.trim().is_empty() {
+                Self::Block
+            } else {
+                Self::Text
+            };
+        }
+        weavon_ast::match_name! { mac,
             "Sh" | "Ss" => Self::Heading,
-            "" if line.text == "." => self,
-            "" if line.text.trim().is_empty() => Self::Block,
-            "" => Self::Text,
             "Pp" | "sp" | "Bl" | "Bd" | "Dl" | "D1" | "Rs" => Self::Block,
-            _ if self == Self::Text => self,
-            "Fd" | "br" | "Bk" | "Ek" => Self::Macro,
-            _ if callable(mac) => Self::Macro,
-            _ => self,
+            "Fd" | "br" | "Bk" | "Ek" => if self == Self::Text { self } else { Self::Macro },
+            _ => if self != Self::Text && callable(mac) { Self::Macro } else { self },
         }
     }
 

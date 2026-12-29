@@ -3,13 +3,15 @@ use std::ops::Range;
 use std::str::Chars;
 use std::sync::LazyLock;
 
-use weavon_core::inflate_text;
 use weavon_core::shared::{canonical_decomposition, nfc, nfc_with_spans};
 
 use crate::fold_table;
 
 static MAPPING: LazyLock<RangeTable> = LazyLock::new(|| {
-    RangeTable::unpack(&inflate_text(&fold_table::MAPPING, fold_table::TEXT_BYTES))
+    let text = weavon_data::lzma_decompress_prefix(&fold_table::MAPPING, fold_table::TEXT_BYTES)
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .unwrap_or_default();
+    RangeTable::unpack(&text)
 });
 
 /// Returns `toNFKC_Casefold(text)` of Unicode 18.0.0. The result is in NFKC,

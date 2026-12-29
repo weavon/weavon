@@ -180,7 +180,7 @@ impl<'a> Expander<'_, 'a> {
                 line.expand(text);
             }
             let (mac, rest) = line.request(true);
-            match mac {
+            weavon_ast::match_name! { mac,
                 "de" | "am" => {
                     let args = args(rest);
                     let Some(first) = args.first() else {
@@ -203,7 +203,7 @@ impl<'a> Expander<'_, 'a> {
                     } else {
                         self.macros.push((key.into(), body));
                     }
-                }
+                },
                 "ds" | "as" => {
                     let (key, value) = rest.split_once([' ', '\t']).unwrap_or((rest, ""));
                     if key.is_empty() {
@@ -223,7 +223,7 @@ impl<'a> Expander<'_, 'a> {
                     } else {
                         self.strings.push((key.into(), value.into()));
                     }
-                }
+                },
                 "if" | "ie" | "el" => {
                     let (accept, rest) = if mac == "el" {
                         (alternative, rest)
@@ -279,7 +279,7 @@ impl<'a> Expander<'_, 'a> {
                             true,
                         )?;
                     }
-                }
+                },
                 "so" => self.include(&line, rest, level)?,
                 _ => {
                     if let Some(body) = (!mac.is_empty())
@@ -304,7 +304,7 @@ impl<'a> Expander<'_, 'a> {
                         }
                         self.out.push(line);
                     }
-                }
+                },
             }
         }
         Ok(())
@@ -324,7 +324,7 @@ impl<'a> Expander<'_, 'a> {
             return (false, "");
         }
         let (token, tail) = input.split_once([' ', '\t']).unwrap_or((input, ""));
-        let base = match token {
+        let base = weavon_ast::match_name! { token,
             "n" | "1" | "\\n(.g" | "\\n[.g]" => true,
             "t" | "0" => false,
             _ => return (false, tail),

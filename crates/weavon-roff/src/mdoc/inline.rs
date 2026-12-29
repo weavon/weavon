@@ -548,7 +548,7 @@ impl<'a> Parser<'a> {
             }
             out
         };
-        match name {
+        weavon_ast::match_name! { name,
             "Nm" => {
                 if self.section == "NAME" && self.name.is_empty() {
                     self.name.clone_from(&text);
@@ -561,23 +561,43 @@ impl<'a> Parser<'a> {
                         text
                     },
                 )]
-            }
-            "Nd" if self.section == "NAME" => words(&weavon_data::concat2("— ", &text)),
-            "Nd" => Vec::new(),
-            "Fl" if values.is_empty() => vec![code("Fl", "-".into())],
-            "Fl" => {
-                let mut out = Vec::with_capacity(values.len().saturating_mul(2));
-                for v in values {
-                    if !out.is_empty() {
-                        out.push(Inline::Space);
-                    }
-                    out.push(code("Fl", weavon_data::concat2("-", v)));
+            },
+            "Nd" => {
+                if self.section == "NAME" {
+                    words(&weavon_data::concat2("— ", &text))
+                } else {
+                    Vec::new()
                 }
-                out
-            }
-            "Ar" | "Fa" | "Ft" | "Va" | "Vt" | "Fd" if values.is_empty() => Vec::new(),
-            "Ar" | "Fa" | "Ft" | "Va" | "Vt" => vec![code("variable", text)],
-            "Cm" | "Ic" | "Ev" | "Li" | "Dv" | "Er" | "Cd" | "Fd" => vec![code(name, text)],
+            },
+            "Fl" => {
+                if values.is_empty() {
+                    vec![code("Fl", "-".into())]
+                } else {
+                    let mut out = Vec::with_capacity(values.len().saturating_mul(2));
+                    for v in values {
+                        if !out.is_empty() {
+                            out.push(Inline::Space);
+                        }
+                        out.push(code("Fl", weavon_data::concat2("-", v)));
+                    }
+                    out
+                }
+            },
+            "Ar" | "Fa" | "Ft" | "Va" | "Vt" => {
+                if values.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![code("variable", text)]
+                }
+            },
+            "Fd" => {
+                if values.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![code(name, text)]
+                }
+            },
+            "Cm" | "Ic" | "Ev" | "Li" | "Dv" | "Er" | "Cd" => vec![code(name, text)],
             "In" => vec![code(name, weavon_data::concat3("<", &text, ">"))],
             "Fn" => {
                 let arguments = values.iter().skip(1);
@@ -585,36 +605,43 @@ impl<'a> Parser<'a> {
                     arg.into(),
                     arguments.map(|value| vec![code("variable", value.clone())]),
                 )
-            }
+            },
             "St" => {
                 let mut standard = words(standard_name(arg));
                 for value in values.iter().skip(1) {
                     attach(&mut standard, words(value), self.spacing);
                 }
                 standard
-            }
+            },
             "Em" => vec![Inline::Emph(strings(values))],
             "Sy" => vec![Inline::Strong(strings(values))],
-            "An" if arg.starts_with('-') => {
-                self.author_split = arg == "-split";
-                Vec::new()
-            }
             "An" => {
-                let mut out = Vec::new();
-                if self.author_split {
-                    out.push(Inline::LineBreak);
+                if arg.starts_with('-') {
+                    self.author_split = arg == "-split";
+                    Vec::new()
+                } else {
+                    let mut out = Vec::new();
+                    if self.author_split {
+                        out.push(Inline::LineBreak);
+                    }
+                    out.push(Inline::span(attr(name), strings(values)));
+                    out
                 }
-                out.push(Inline::span(attr(name), strings(values)));
-                out
-            }
-            "Pa" if values.is_empty() => Vec::new(),
-            "Pa" | "Sx" | "Ad" | "Ms" => vec![Inline::span(attr(name), strings(values))],
+            },
+            "Pa" => {
+                if values.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![Inline::span(attr(name), strings(values))]
+                }
+            },
+            "Sx" | "Ad" | "Ms" => vec![Inline::span(attr(name), strings(values))],
             "Xr" => {
                 let label = values
                     .get(1)
                     .map_or_else(|| arg.into(), |s| weavon_data::concat4(&*arg, "(", s, ")"));
                 vec![Inline::span(attr(name), vec![Inline::Str(label.into())])]
-            }
+            },
             "Lk" | "Mt" => {
                 let (label, url) = if name == "Mt" {
                     (values, weavon_data::concat2("mailto:", &text))
@@ -628,7 +655,7 @@ impl<'a> Parser<'a> {
                     strings(label),
                     Target::new(url, ""),
                 )]
-            }
+            },
             "Ux" | "Ox" | "Fx" | "Nx" | "Dx" | "Bx" | "At" => {
                 let system = weavon_ast::match_name! { name,
                     "Ux" => "UNIX",
@@ -644,7 +671,7 @@ impl<'a> Parser<'a> {
                 } else {
                     words(&weavon_data::concat3(system, " ", &text))
                 }
-            }
+            },
             "Ex" => {
                 let mut out = if let Some(utility) = values.get(1) {
                     vec![
@@ -663,7 +690,7 @@ impl<'a> Parser<'a> {
                     true,
                 );
                 out
-            }
+            },
             "Lb" => vec![
                 Inline::Str(weavon_core::shared::text_from("library")),
                 Inline::Space,

@@ -19,13 +19,13 @@ impl<'a> Read<'a, '_> {
         out: &mut Vec<Block>,
     ) -> Result<()> {
         let tag = name(el);
-        let block = match tag {
+        let block = weavon_ast::match_name! { tag,
             "FictionBook" | "body" | "poem" | "annotation" => {
                 if tag != "body" || attr(el, "name") != "notes" {
                     out.extend(self.blocks(&el.children, level, depth)?);
                 }
                 return Ok(());
-            }
+            },
             "description" => {
                 if let Some(info) = el.child_local("title-info") {
                     let trace = self.trace.take();
@@ -33,7 +33,7 @@ impl<'a> Read<'a, '_> {
                     self.trace = trace;
                 }
                 return Ok(());
-            }
+            },
             "title" => Block::header(
                 level,
                 id(el),
@@ -52,7 +52,7 @@ impl<'a> Read<'a, '_> {
                     Skip::None
                 };
                 Block::BlockQuote(self.blocks_skipping(&el.children, level, depth, skip)?)
-            }
+            },
             "epigraph" => Block::div(class("epigraph"), self.blocks(&el.children, level, depth)?),
             "stanza" => {
                 out.extend(self.blocks_skipping(&el.children, level, depth, Skip::Fb2Verse)?);
@@ -61,23 +61,27 @@ impl<'a> Read<'a, '_> {
                     lines.push(self.inlines(&v.children, depth)?);
                 }
                 Block::LineBlock(lines)
-            }
+            },
             "empty-line" => Block::HorizontalRule,
             "image" => {
                 self.mark(NodeKind::Image, el);
                 Block::Para(vec![image(el, true)])
-            }
-            "table" if self.context.compat_mode().is_native() => {
-                crate::table::read_fb2(self, el, level, depth)?
-            }
-            "binary" | "table" => return Ok(()),
+            },
+            "table" => {
+                if self.context.compat_mode().is_native() {
+                    crate::table::read_fb2(self, el, level, depth)?
+                } else {
+                    return Ok(());
+                }
+            },
+            "binary" => return Ok(()),
             _ => {
                 self.context
                     .report(LogMessage::IgnoredElement(weavon_core::shared::text_from(
                         tag,
                     )));
                 return Ok(());
-            }
+            },
         };
         self.mark(NodeKind::of_block(&block), el);
         out.push(block);
@@ -114,7 +118,7 @@ impl<'a> Read<'a, '_> {
         let compat = self.context.compat_mode().is_compat();
         let mut authors = Vec::new();
         for child in info.elements() {
-            let (key, value) = match name(child) {
+            let (key, value) = weavon_ast::match_name! { name(child),
                 "author" => {
                     authors.push(MetaValue::MetaInlines(if compat {
                         author(child)
@@ -125,7 +129,7 @@ impl<'a> Read<'a, '_> {
                         ))
                     }));
                     continue;
-                }
+                },
                 "book-title" => (
                     "title",
                     MetaValue::MetaInlines(self.inlines(&child.children, depth)?),
@@ -160,7 +164,7 @@ impl<'a> Read<'a, '_> {
                             attr(image, "href").trim_start_matches('#'),
                         )),
                     )
-                }
+                },
                 _ => continue,
             };
             self.meta.insert(key, value);

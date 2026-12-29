@@ -19,9 +19,8 @@ const MIN_POWER_RISE_EM: f32 = 0.1;
 const MAX_PRODUCT_LETTERS: usize = 3;
 const PART_GAP_EM: f32 = 0.3;
 
-pub(crate) fn is_math_font(font: &str) -> bool {
-    let name = font.to_ascii_lowercase();
-    let family = name.split_once('+').map_or(name.as_str(), |(_, rest)| rest);
+pub(crate) fn is_math_font_lower(name: &str) -> bool {
+    let family = name.split_once('+').map_or(name, |(_, rest)| rest);
     let base = family.split([',', '-']).next().unwrap_or_default();
     family.contains("math")
         || has_word(SYMBOL_FONTS, base)

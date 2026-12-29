@@ -582,7 +582,6 @@ pub(crate) fn build_sfnt_version(
     build_sfnt_slices(version, slices)
 }
 
-#[inline(never)]
 pub(crate) fn build_sfnt_slices(
     version: u32,
     mut tables: Vec<([u8; 4], &[u8])>,

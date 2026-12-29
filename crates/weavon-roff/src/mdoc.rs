@@ -363,11 +363,21 @@ impl<'a> Parser<'a> {
             self.i += 1;
             let before = state;
             state = before.after(line, mac);
-            match mac {
-                "Ss" if self.section == "SYNOPSIS" && before != Before::Heading => {
-                    return Err(diagnostic(line, 1, "Macro \"Ss\"", before.expected()).into());
+            if mac.is_empty() {
+                if line.text == "." {
+                } else if line.text.trim().is_empty() || line.text.starts_with('.') {
+                    self.flush(&mut out, &mut para);
+                } else {
+                    self.append_text(&mut para, text, glue);
+                    glue = false;
                 }
+                continue;
+            }
+            weavon_ast::match_name! { mac,
                 "Sh" | "Ss" => {
+                    if mac == "Ss" && self.section == "SYNOPSIS" && before != Before::Heading {
+                        return Err(diagnostic(line, 1, "Macro \"Ss\"", before.expected()).into());
+                    }
                     self.flush(&mut out, &mut para);
                     let tokens = self.enclosure(line_args(line, text), level)?;
                     let title = self.inlines(&tokens, level)?;
@@ -376,17 +386,17 @@ impl<'a> Parser<'a> {
                     }
                     let depth = if mac == "Sh" { 1 } else { 2 };
                     out.push(Block::header(depth, Attr::default(), title));
-                }
+                },
                 "Pp" | "sp" => self.flush(&mut out, &mut para),
                 "br" => para.push(Inline::LineBreak),
                 "Bl" => {
                     self.flush(&mut out, &mut para);
                     out.push(self.list(text, level + 1)?);
-                }
+                },
                 "Bd" => {
                     self.flush(&mut out, &mut para);
                     out.push(self.display(text, level + 1)?);
-                }
+                },
                 "Dl" | "D1" => {
                     self.flush(&mut out, &mut para);
                     let tokens = self.enclosure(line_args(line, text), level)?;
@@ -396,41 +406,38 @@ impl<'a> Parser<'a> {
                     } else {
                         Block::div(attr("display"), vec![Block::Plain(inlines)])
                     });
-                }
+                },
                 "Rs" => {
                     self.flush(&mut out, &mut para);
                     out.push(self.reference());
-                }
-                "Bk" | "Ek" | "Xc" => {}
+                },
+                "Bk" | "Ek" | "Xc" => {},
                 "." | "It" | "El" | "Ed" => {
                     return Err(crate::BoxError::from(macro_error(line, 1, mac)));
-                }
-                _ if mac.starts_with('%') => {
-                    return Err(crate::BoxError::from(macro_error(line, 1, mac)));
-                }
-                "" if line.text == "." => {}
-                "" if line.text.trim().is_empty() => self.flush(&mut out, &mut para),
-                "" if !line.text.starts_with('.') => {
-                    self.append_text(&mut para, text, glue);
-                    glue = false;
-                }
-                _ if callable(mac) || mac == "Fd" => {
-                    let mut tokens = self.macro_tokens(line, mac, text, level)?;
-                    if self.section == "SYNOPSIS"
-                        && level == 0
-                        && matches!(before, Before::Heading | Before::Block)
-                    {
-                        tokens = self.synopsis(tokens, &mut out, level)?;
-                        if tokens.is_empty() {
-                            state = Before::Block;
-                            continue;
-                        }
+                },
+                _ => {
+                    if mac.starts_with('%') {
+                        return Err(crate::BoxError::from(macro_error(line, 1, mac)));
                     }
-                    self.append(&mut para, &tokens, glue, level)?;
-                    glue = tokens.first().is_some_and(|t| !t.quoted && t.text == "Ap")
-                        || tokens.last().is_some_and(|t| !t.quoted && t.text == "Ns");
-                }
-                _ => self.flush(&mut out, &mut para),
+                    if callable(mac) || mac == "Fd" {
+                        let mut tokens = self.macro_tokens(line, mac, text, level)?;
+                        if self.section == "SYNOPSIS"
+                            && level == 0
+                            && matches!(before, Before::Heading | Before::Block)
+                        {
+                            tokens = self.synopsis(tokens, &mut out, level)?;
+                            if tokens.is_empty() {
+                                state = Before::Block;
+                                continue;
+                            }
+                        }
+                        self.append(&mut para, &tokens, glue, level)?;
+                        glue = tokens.first().is_some_and(|t| !t.quoted && t.text == "Ap")
+                            || tokens.last().is_some_and(|t| !t.quoted && t.text == "Ns");
+                    } else {
+                        self.flush(&mut out, &mut para);
+                    }
+                },
             }
         }
         self.flush(&mut out, &mut para);

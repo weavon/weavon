@@ -154,12 +154,15 @@ impl State<'_> {
         if !native && !literal && !after.iter().any(|line| line.trim_end() == text) {
             return None;
         }
-        Some(match attributes.style() {
-            "quote" | "verse" if fence == Fence::Open => Fence::Quote,
-            "source" | "listing" if fence == Fence::Open && native => Fence::Listing,
-            "source" | "listing" | "literal" if fence == Fence::Open => return None,
-            _ => fence,
-        })
+        if fence != Fence::Open {
+            return Some(fence);
+        }
+        weavon_ast::match_name! { attributes.style(),
+            "quote" | "verse" => Some(Fence::Quote),
+            "source" | "listing" => native.then_some(Fence::Listing),
+            "literal" => None,
+            _ => Some(fence),
+        }
     }
 
     fn fenced_block(

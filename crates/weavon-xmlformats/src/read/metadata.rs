@@ -25,9 +25,10 @@ impl<'a> Read<'a, '_> {
     fn docbook_meta_fields(&mut self, el: &'a Element, depth: usize) -> Result<()> {
         self.check(depth)?;
         for child in el.elements() {
-            let (key, value) = match name(child) {
-                key @ ("title" | "subtitle" | "date" | "releaseinfo" | "copyright") => (
-                    key,
+            let tag = name(child);
+            let (key, value) = weavon_ast::match_name! { tag,
+                "title" | "subtitle" | "date" | "releaseinfo" | "copyright" => (
+                    tag,
                     MetaValue::MetaInlines(self.inlines(&child.children, depth)?),
                 ),
                 "author" => ("author", self.docbook_author(child, depth)?),
@@ -37,7 +38,7 @@ impl<'a> Read<'a, '_> {
                         authors.push(self.docbook_author(author, depth)?);
                     }
                     ("author", MetaValue::MetaList(authors))
-                }
+                },
                 "abstract" => (
                     "abstract",
                     MetaValue::MetaBlocks(self.blocks(&child.children, 1, depth)?),

@@ -925,12 +925,12 @@ impl<'a> Write<'a> {
         let outer = a.attributes.iter();
         let outer = outer.filter(|pair| !heading.attributes.contains(pair));
         for (key, value) in heading.attributes.iter().chain(outer) {
-            let known = match key.as_str() {
+            let known = weavon_ast::match_name! { key.as_str(),
                 "label" | "remap" | "status" | "xreflabel" => true,
                 "dir" => version5 && matches!(value.as_str(), "ltr" | "rtl"),
                 "annotations" | "linkend" | "linkends" | "version" | "xml:base" | "xml:lang" => {
                     version5
-                }
+                },
                 "arch" | "condition" | "conformance" | "lang" | "os" | "revision" | "security"
                 | "vendor" => !version5,
                 key => version5 && key.starts_with("xlink:"),

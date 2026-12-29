@@ -25,13 +25,15 @@ checks this against UnicodeData.txt.
 `pack` writes the table as a text in columns, and `RangeTable::unpack` in
 `fold.rs` reads them. Neighbours with the same gap, span and length share one
 entry with a count, so the reader has half of the text to read. The stream is
-zlib for weavon_core::inflate_text.
+raw LZMA1 (`lc=2, lp=0, pb=0`) with a little-endian `u32` length prefix for
+`weavon_data::lzma_decompress_prefix`.
 """
 import hashlib
 import itertools
+import lzma
 import os
+import struct
 import sys
-import zlib
 
 INPUTS = {
     "DerivedNormalizationProps.txt": "98ac7f67d985fe781e317f6182e885e94cabb0c314769e6dd73e48b226931ccd",
@@ -110,12 +112,19 @@ def pack(entries):
 
 
 def compress(data):
-    streams = []
-    for memory_level in range(1, 10):
-        for strategy in (zlib.Z_DEFAULT_STRATEGY, zlib.Z_FILTERED):
-            packer = zlib.compressobj(9, zlib.DEFLATED, zlib.MAX_WBITS, memory_level, strategy)
-            streams.append(packer.compress(data) + packer.flush())
-    return min(streams, key=len)
+    filters = [
+        {
+            "id": lzma.FILTER_LZMA1,
+            "lc": 2,
+            "lp": 0,
+            "pb": 0,
+            "dict_size": 65536,
+            "preset": 9 | lzma.PRESET_EXTREME,
+        }
+    ]
+    coded = lzma.compress(data, format=lzma.FORMAT_RAW, filters=filters)
+    assert coded[0] == 0
+    return struct.pack("<I", len(data)) + coded[1:]
 
 
 def rust_bytes(name, data):

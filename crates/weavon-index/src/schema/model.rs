@@ -222,9 +222,13 @@ fn schema_type<'a>(value: JsonValue<'a>, pointer: &str) -> Result<&'a str> {
     if types != 1 {
         return Err(invalid(pointer, "the schema has more than one type"));
     }
-    match kind {
-        "object" | "array" | "string" | "number" | "integer" | "boolean" => Ok(kind),
-        _ => Err(invalid(pointer, "the type is not known")),
+    if weavon_ast::is_name!(
+        kind,
+        "object" | "array" | "string" | "number" | "integer" | "boolean"
+    ) {
+        Ok(kind)
+    } else {
+        Err(invalid(pointer, "the type is not known"))
     }
 }
 
