@@ -438,7 +438,7 @@ await check("the ABI rejects invalid requests", () => {
   // A null pointer with a length, and a length above the limit.
   assert.equal(exports.weavon_wasm_result_code(exports.weavon_wasm_convert(0, 4)), ResultCode.INVALID_ARG);
   assert.equal(exports.weavon_wasm_alloc(0), 0);
-  assert.equal(exports.weavon_wasm_alloc(32 * 1024 * 1024 + 1), 0);
+  assert.equal(exports.weavon_wasm_alloc(128 * 1024 * 1024 + 1), 0);
   assert.equal(exports.weavon_wasm_result_code(0), -1);
   assert.equal(exports.weavon_wasm_result_len(0), 0);
   exports.weavon_wasm_result_free(0);

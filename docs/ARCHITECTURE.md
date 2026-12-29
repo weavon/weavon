@@ -432,10 +432,11 @@ embedded PDF engine, and `all-formats` adds all formats.
    export for each operation, and the result accessors. It is the only file
    with `unsafe` code.
 2. `src/api.rs` decodes the JSON request, runs the operation with a
-   sandboxed host, and limits the decoded input and media to 16 MiB.
+   sandboxed host, and limits the document and files to 16 MiB by default.
+   A conversion can set `maxInputBytes` to allow up to 64 MiB.
 3. `js/weavon.mjs` copies each request into linear memory, calls the
-   export, and copies the result out. After a trap, the instance refuses
-   later calls.
+   export, and copies the result out. After a trap, the wrapper starts
+   a new instance on the next call.
 
 With the `dist` profile, the module with the `pdf` feature is <!-- fact:wasm.pdf_dist_wasm.raw_mb -->8.10 MB<!-- /fact -->, or
 <!-- fact:wasm.pdf_dist_wasm.gzip_mb -->3.52 MB<!-- /fact --> with gzip. The `pdf` feature has the PDF writer and the PDF reader

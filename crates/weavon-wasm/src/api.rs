@@ -57,12 +57,11 @@ pub const CODE_CANCELLED: i32 = 5;
 /// The operation passed its time limit.
 pub const CODE_TIMEOUT: i32 = 6;
 
-/// The largest input in bytes: the text or decoded bytes of the document
-/// plus the decoded media files (16 MiB).
+/// The default byte limit for a WebAssembly document and its other files.
 pub const MAX_INPUT_BYTES: usize = 16 << 20;
-/// The largest serialized JSON request buffer in bytes (32 MiB, covering
-/// base64 expansion of a 16 MiB binary input or two 16 MiB diff inputs).
+/// The default byte limit for a JSON request, including base64 and framing.
 pub const MAX_REQUEST_BYTES: usize = MAX_INPUT_BYTES * 2;
+pub(crate) const INPUT_CEILING: usize = 64 << 20;
 /// The largest output in bytes (32 MiB).
 pub const MAX_OUTPUT_BYTES: usize = 32 << 20;
 /// The maximum nesting depth accepted by WebAssembly calls (matching the C ABI).
@@ -205,17 +204,36 @@ fn finish(result: Result<Vec<u8>, Failure>, max_bytes: usize) -> WasmOutput {
     }
 }
 
-fn check_request(request: &[u8]) -> Result<(), Failure> {
-    if request.len() > MAX_REQUEST_BYTES {
+#[derive(Deserialize)]
+struct InputBudget {
+    max_input_bytes: usize,
+}
+
+fn conversion_budget(operation: Operation, request: &[u8]) -> Option<usize> {
+    if !matches!(operation, Operation::Convert | Operation::ConvertWithLog)
+        || request.len() > INPUT_CEILING * 2
+    {
+        return None;
+    }
+    let budget = serde_json::from_slice::<InputBudget>(request).ok()?;
+    Some(budget.max_input_bytes).filter(|n| (1..=INPUT_CEILING).contains(n))
+}
+
+fn check_request(operation: Operation, request: &[u8]) -> Result<(), Failure> {
+    if request.len() <= MAX_REQUEST_BYTES {
+        return Ok(());
+    }
+    let limit = conversion_budget(operation, request)
+        .map_or(MAX_REQUEST_BYTES, |bytes| MAX_REQUEST_BYTES.max(bytes * 2));
+    if request.len() > limit {
         return Err(invalid(format!(
-            "the request is larger than the limit of {MAX_REQUEST_BYTES} bytes."
+            "the request is larger than the limit of {limit} bytes."
         )));
     }
     Ok(())
 }
 
 fn parse<T: DeserializeOwned>(request: &[u8]) -> Result<T, Failure> {
-    check_request(request)?;
     let text = std::str::from_utf8(request)
         .map_err(|_| Failure::Utf8("the request is not valid UTF-8.".to_owned()))?;
     serde_json::from_str(text).map_err(|error| {
@@ -247,7 +265,7 @@ fn too_large(max_bytes: usize) -> Failure {
 ///
 /// # Errors
 ///
-/// Returns [`CODE_INVALID_ARG`] for a request above [`MAX_REQUEST_BYTES`] or
+/// Returns [`CODE_INVALID_ARG`] for a request above its JSON limit or
 /// for parts above the limits of `session`.
 pub fn copy_request(
     operation: Operation,
@@ -255,7 +273,7 @@ pub fn copy_request(
     parts: &[(String, &[u8])],
     session: &mut Session,
 ) -> Result<Vec<u8>, WasmOutput> {
-    check_sizes(operation, request, parts, session.max_input_bytes())?;
+    check_sizes(operation, request, parts, session)?;
     session.parts = parts
         .iter()
         .map(|(name, bytes)| (name.clone(), bytes.to_vec()))
@@ -267,11 +285,18 @@ fn check_sizes(
     operation: Operation,
     request: &[u8],
     parts: &[(String, &[u8])],
-    max_bytes: usize,
+    session: &Session,
 ) -> Result<(), Failure> {
-    match operation {
-        Operation::SniffFormat => check_input("input", request, max_bytes)?,
-        _ => check_request(request)?,
+    let mut max_bytes = session.max_input_bytes();
+    if operation == Operation::SniffFormat {
+        check_input("input", request, max_bytes)?;
+    } else {
+        check_request(operation, request)?;
+        if !parts.is_empty()
+            && let Some(bytes) = conversion_budget(operation, request)
+        {
+            max_bytes = session.input_budget(max_bytes as u64, bytes) as usize;
+        }
     }
     let documents = if operation == Operation::Diff { 2 } else { 1 };
     let max_total = max_bytes.saturating_mul(documents);
@@ -371,6 +396,11 @@ pub(crate) fn panic_detail(payload: &(dyn Any + Send)) -> &str {
 }
 
 fn run_operation(operation: Operation, request: &[u8], mut session: Session) -> WasmOutput {
+    if !matches!(operation, Operation::SniffFormat | Operation::Version)
+        && let Err(error) = check_request(operation, request)
+    {
+        return error.into();
+    }
     let max_bytes = session.max_output_bytes();
     let max_base64_json_bytes = max_bytes.saturating_mul(2);
     let session = &mut session;
@@ -535,6 +565,7 @@ pub fn edit(request: &[u8]) -> WasmOutput {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConvertRequest {
+    max_input_bytes: Option<usize>,
     input: Option<String>,
     input_base64: Option<String>,
     from: Option<String>,
@@ -669,6 +700,12 @@ impl ConvertedOutput {
 /// `indented_code_classes`, `cite_method`, `list_tables`,
 /// `figure_caption_position`, `table_caption_position`).
 ///
+/// `max_input_bytes` sets the combined limit for the document and files for
+/// this call. The default is 16 MiB and the largest value is 64 MiB. The
+/// JSON limit is 32 MiB or twice the input limit, whichever is larger.
+/// Larger inputs also allow four times their limit for uncompressed archive
+/// contents. The final output limit does not change.
+///
 /// These fields run more steps:
 ///
 /// - `template` is the text of a template and makes the output standalone.
@@ -752,6 +789,7 @@ fn convert_request(
 /// Returns the failed result that [`run`] gives for the same request.
 pub fn read_document(request: &[u8], mut session: Session) -> Result<Pandoc, WasmOutput> {
     catch_panic(move || {
+        check_request(Operation::Convert, request)?;
         parse(request)
             .and_then(|request| Conversion::new(request, &mut session)?.read())
             .map_err(WasmOutput::from)

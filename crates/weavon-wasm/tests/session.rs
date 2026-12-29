@@ -170,6 +170,15 @@ fn a_request_above_the_limits_makes_no_copy() {
     let convert = Operation::Convert;
     let two = [("input", five), ("files/a", five)];
     assert_eq!(copy(convert, b"{}", &two), Ok(b"{}".to_vec()));
+    assert!(copy(convert, br#"{"max_input_bytes":9}"#, &two).is_err());
+    assert!(
+        copy(
+            convert,
+            br#"{"max_input_bytes":64}"#,
+            &[("input", six), ("files/a", five)]
+        )
+        .is_err()
+    );
     let (code, message) = copy(convert, b"{}", &[("input", five), ("files/a", six)]).unwrap_err();
     assert_eq!(code, CODE_INVALID_ARG);
     assert!(message.contains("the other files"), "{message}");
@@ -212,4 +221,51 @@ fn progress_reports_the_stages_of_each_operation() {
     assert_eq!(stages(Operation::Convert, convert), ["read", "write"]);
     let edit = json!({ "input": "a", "from": "markdown", "old": "a", "new": "b" });
     assert_eq!(stages(Operation::Edit, edit), ["read"]);
+}
+
+#[test]
+fn conversion_budget_counts_decoded_bytes_and_respects_host_limits() {
+    let request = |limit| {
+        json!({
+            "input": "é", "media": {"a": "YWJj"}, "to": "html", "max_input_bytes": limit,
+        })
+    };
+    assert_eq!(text(&convert(&request(5), Session::wasm())), "<p>é</p>\n");
+    for limit in [0, 4, (64 << 20) + 1] {
+        let error = convert(&request(limit), Session::wasm());
+        assert_eq!(error.code, CODE_INVALID_ARG);
+        assert!(error.message().contains("bytes"), "{}", error.message());
+    }
+    let mut host = Session::library(100);
+    host.limits.limits.max_input_size = 4;
+    assert_eq!(convert(&request(5), host).code, CODE_INVALID_ARG);
+}
+
+#[test]
+fn larger_binary_parts_need_an_explicit_conversion_budget() {
+    for operation in [Operation::Convert, Operation::ConvertWithLog] {
+        let with_media = |request: &[u8]| {
+            let mut session = Session::wasm();
+            session.parts.insert("media/a".into(), vec![0; 17 << 20]);
+            run(operation, request, session)
+        };
+        let default = with_media(br#"{"input":"Hello","to":"html"}"#);
+        assert_eq!(default.code, CODE_INVALID_ARG);
+        assert!(default.message().contains("16777216 bytes"));
+        let large = with_media(br#"{"input":"Hello","to":"html","max_input_bytes":67108864}"#);
+        assert!(large.is_ok(), "{}", large.message());
+        assert!(text(&large).contains("<p>Hello</p>"));
+    }
+}
+
+#[test]
+fn a_large_base64_request_needs_room_for_the_json_and_the_decoded_file() {
+    let encoded = "AAAA".repeat(8 << 20);
+    let request =
+        |limit: &str| format!(r#"{{"input":"a","to":"html","media":{{"a":"{encoded}"}}{limit}}}"#);
+    let default = weavon_wasm::api::convert(request("").as_bytes());
+    assert_eq!(default.code, CODE_INVALID_ARG);
+    assert!(default.message().contains("33554432 bytes"));
+    let large = weavon_wasm::api::convert(request(r#","max_input_bytes":33554432"#).as_bytes());
+    assert_eq!(text(&large), "<p>a</p>\n");
 }

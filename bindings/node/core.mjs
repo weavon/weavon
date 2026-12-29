@@ -18,16 +18,12 @@ export const ResultCode = Object.freeze({
   TIMEOUT: 6,
 });
 
-/** The largest single input document plus media in bytes (16 MiB). */
+/** The default WebAssembly input and media limit in bytes (16 MiB). */
 export const MAX_INPUT_BYTES = 16 * 1024 * 1024;
 
-/**
- * The largest serialized JSON request buffer in bytes that the module allocates
- * (32 MiB). This leaves headroom for base64 expansion or two diff inputs, but
- * two 16 MiB diff inputs exceed 32 MiB once JSON-encoded, so the combined
- * encoded request must stay within 32 MiB.
- */
+/** The default JSON request limit in bytes (32 MiB). */
 export const MAX_REQUEST_BYTES = MAX_INPUT_BYTES * 2;
+const INPUT_CEILING = 64 * 1024 * 1024;
 
 /** An error of the module. `code` is one of the `ResultCode` values. */
 export class WeavonError extends Error {
@@ -77,6 +73,7 @@ const REQUIRED_EXPORTS = [
 const FIELD_NAMES = Object.freeze(
   Object.assign(Object.create(null), {
     inputBase64: "input_base64",
+    maxInputBytes: "max_input_bytes",
     compatMode: "compat_mode",
     htmlMathMethod: "html_math_method",
     sourceDateEpoch: "source_date_epoch",
@@ -525,9 +522,26 @@ function prepareCall(options, documents, maxBytes) {
       throw invalid(`give ${keyByField[first]} or ${keyByField[second]}, not both.`);
     }
   }
+  const limit = fields.max_input_bytes;
+  if (limit !== undefined) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > INPUT_CEILING) {
+      throw invalid(`maxInputBytes must be a whole number from 1 to ${INPUT_CEILING}.`);
+    }
+    maxBytes = Math.max(maxBytes, 2 * limit);
+  }
   const parts = encodeParts(given, maxBytes, fields.media);
+  if (limit !== undefined) {
+    let total = 0;
+    for (const [name, bytes] of parts) {
+      total += bytes.byteLength;
+      if (total > limit) {
+        const what = name === "input" && bytes.byteLength > limit ? "input is" : "the input and the other files are";
+        throw invalid(`${what} larger than the limit of ${limit} bytes.`);
+      }
+    }
+  }
   const body = encoder.encode(JSON.stringify(fields));
-  return { fields, body, parts, host: new HostCalls(hostOptions, filters) };
+  return { fields, body, parts, maxBytes, host: new HostCalls(hostOptions, filters) };
 }
 
 function filterStep(filter, index, to, given, filters) {
@@ -764,12 +778,12 @@ class Runtime {
     return new Uint8Array(this.exports.memory.buffer, pointer >>> 0, length >>> 0);
   }
 
-  copyIn(bytes) {
+  copyIn(bytes, maxBytes = MAX_REQUEST_BYTES) {
     if (bytes.length === 0) {
       return 0;
     }
-    if (bytes.length > MAX_REQUEST_BYTES) {
-      throw invalid(`the request is larger than the limit of ${MAX_REQUEST_BYTES} bytes.`);
+    if (bytes.length > maxBytes) {
+      throw invalid(`the request is larger than the limit of ${maxBytes} bytes.`);
     }
     const pointer = this.guard(() => this.exports.weavon_wasm_alloc(bytes.length)) >>> 0;
     if (pointer === 0) {
@@ -779,9 +793,9 @@ class Runtime {
     return pointer;
   }
 
-  addPart(name, bytes) {
+  addPart(name, bytes, maxBytes) {
     const nameBytes = encoder.encode(name);
-    const pointer = this.copyIn(bytes);
+    const pointer = this.copyIn(bytes, maxBytes);
     const namePointer = this.copyIn(nameBytes);
     this.guard(() => this.exports.weavon_wasm_add_part(namePointer, nameBytes.length, pointer, bytes.length));
   }
@@ -907,9 +921,9 @@ export class WeavonWasm extends WeavonCore {
     let result = 0;
     try {
       for (const [part, bytes] of parts) {
-        runtime.addPart(part, bytes);
+        runtime.addPart(part, bytes, call.maxBytes);
       }
-      pointer = body === undefined ? 0 : runtime.copyIn(body);
+      pointer = body === undefined ? 0 : runtime.copyIn(body, call.maxBytes);
       result = runtime.guard(() => (body === undefined ? exports[name]() : exports[name](pointer, body.length))) >>> 0;
       return runtime.guard(() => ({
         code: exports.weavon_wasm_result_code(result),
@@ -1066,9 +1080,9 @@ export class WeavonWorker extends WeavonCore {
     throw invalid("a worker has only the methods whose name ends in Async.");
   }
 
-  async sendAsync(operation, { host, body, parts }) {
+  async sendAsync(operation, { host, body, parts, maxBytes }) {
     const { stopped, clear } = host.watch();
-    const request = { operation, body, parts, hooks: host.hooks };
+    const request = { operation, body, parts, maxBytes, hooks: host.hooks };
     try {
       return await replay(host, stopped, async (past) => {
         await this.#slots.take(stopped, past.replies.size > 0);

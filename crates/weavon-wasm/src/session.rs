@@ -18,6 +18,8 @@ use weavon_core::{
 
 use crate::api::{MAX_INPUT_BYTES, MAX_NESTING_DEPTH, MAX_OUTPUT_BYTES};
 
+const WASM_ARCHIVE_BYTES: u64 = 4 * MAX_INPUT_BYTES as u64;
+
 /// Reads the file at a path, of at most the given number of bytes.
 pub type ReadFile = Box<dyn FnMut(&str, usize) -> io::Result<Vec<u8>> + Send>;
 /// Fetches an `http` or `https` URL.
@@ -99,6 +101,7 @@ pub struct Session {
     pub limits: ConversionLimits,
     cancel_token: CancelToken,
     can_fetch: bool,
+    wasm: bool,
     /// Stops the operation with [`crate::api::CODE_TIMEOUT`]. It must be
     /// `None` on `wasm32-unknown-unknown`, which has no clock.
     pub deadline: Option<Instant>,
@@ -113,7 +116,7 @@ pub struct Session {
 }
 
 impl Session {
-    /// Returns a session with the fixed limits of the WebAssembly module.
+    /// Returns a session with the default limits of the WebAssembly module.
     pub fn wasm() -> Self {
         let mut conversion = ConversionLimits::restricted();
         let limits = &mut conversion.limits;
@@ -121,9 +124,11 @@ impl Session {
         limits.max_output_size = MAX_OUTPUT_BYTES as u64;
         limits.max_resource_size = MAX_INPUT_BYTES as u64;
         limits.max_embedded_size = MAX_OUTPUT_BYTES as u64;
-        limits.max_archive_size = limits.max_archive_size.min((MAX_OUTPUT_BYTES * 2) as u64);
+        limits.max_archive_size = limits.max_archive_size.min(WASM_ARCHIVE_BYTES);
         limits.max_nesting_depth = MAX_NESTING_DEPTH;
-        Self::with_limits(conversion)
+        let mut session = Self::with_limits(conversion);
+        session.wasm = true;
+        session
     }
 
     /// Returns a session with [`ConversionLimits::restricted`] and the given
@@ -139,6 +144,7 @@ impl Session {
             limits,
             cancel_token: CancelToken::new(),
             can_fetch: false,
+            wasm: false,
             deadline: None,
             progress: None,
             hooks: Hooks::default(),
@@ -213,6 +219,37 @@ impl Session {
                     token.cancel();
                 }
             }));
+        }
+    }
+
+    pub(crate) fn input_budget(&self, current: u64, requested: usize) -> u64 {
+        let requested = requested as u64;
+        if self.wasm && current == MAX_INPUT_BYTES as u64 {
+            requested
+        } else {
+            current.min(requested)
+        }
+    }
+
+    pub(crate) fn set_input_budget(&mut self, bytes: usize) {
+        self.limits.limits.max_input_size =
+            self.input_budget(self.limits.limits.max_input_size, bytes);
+        self.limits.limits.max_resource_size =
+            self.input_budget(self.limits.limits.max_resource_size, bytes);
+        let limits = &mut self.limits.limits;
+        if self.wasm && limits.max_archive_size == WASM_ARCHIVE_BYTES {
+            limits.max_archive_size = WASM_ARCHIVE_BYTES.max(4 * limits.max_input_size);
+        }
+    }
+
+    pub(crate) fn archive_part_limit(&self) -> u64 {
+        let limits = &self.limits.limits;
+        if self.wasm && limits.max_output_size == MAX_OUTPUT_BYTES as u64 {
+            limits
+                .max_output_size
+                .max(limits.max_input_size.saturating_mul(2))
+        } else {
+            limits.max_output_size
         }
     }
 

@@ -14,13 +14,10 @@ export declare const ResultCode: Readonly<{
 /** One of the `ResultCode` values. */
 export type ResultCodeValue = (typeof ResultCode)[keyof typeof ResultCode];
 
-/** The largest single input document plus media in bytes (16 MiB). */
+/** The default WebAssembly input and media limit in bytes (16 MiB). */
 export declare const MAX_INPUT_BYTES: number;
 
-/**
- * The largest serialized request buffer in bytes that the module allocates
- * (32 MiB, covering base64 expansion or two 16 MiB diff inputs).
- */
+/** The default JSON request limit in bytes (32 MiB). */
 export declare const MAX_REQUEST_BYTES: number;
 
 /** An error of the module. */
@@ -273,6 +270,8 @@ export interface ConvertWithLogResult<TOutput = string | Uint8Array> {
 
 /** The options of `WeavonWasm.convert`, `convertBytes`, `convertWithLog`, and `convertBytesWithLog`. */
 export interface ConvertOptions extends HostOptions {
+  /** Combined document and file budget in bytes for this call. WebAssembly defaults to 16 MiB and accepts up to 64 MiB. */
+  maxInputBytes?: number;
   /**
    * The document: text, or bytes for a binary format such as PDF (or DOCX/EPUB
    * in a build with the `office` or `epub` feature).

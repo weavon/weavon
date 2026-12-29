@@ -278,9 +278,9 @@
     },
     {
       "path": "bindings/node/README.md",
-      "text": "The WebAssembly module runs in a memory sandbox with no file or network access. `MAX_INPUT_BYTES` is 16 MiB for a single input document plus its `media` entries. `MAX_REQUEST_BYTES` is 32 MiB for the entire serialized JSON request buffer, including JSON framing, escaping, and base64 encoding, so a 16 MiB binary input fits cleanly while a diff call shares that 32 MiB serialized budget across both inputs and their JSON overhead. Output size is capped at 32 MiB and the nesting depth limit is 512.",
+      "text": "Weavon counts UTF-8 bytes for text and decoded bytes for base64. The JSON request limit is 32 MiB (`MAX_REQUEST_BYTES`) or twice `maxInputBytes`, whichever is larger. It includes base64 text, escaping, and JSON syntax. Pass files as `Uint8Array` to avoid base64 overhead.",
       "class": "not-a-fact",
-      "reason": "binding or editor plugin API example, limit, or dependency version"
+      "reason": "WebAssembly conversion limits and their boundary tests"
     },
     {
       "path": "bindings/node/README.md",
@@ -289,16 +289,28 @@
       "reason": "non-fact quantity (pandoc-3.13) on line whose Pandoc 3.15 span is bound or structurally checked"
     },
     {
-      "path": "bindings/node/core.d.ts",
-      "text": "* (32 MiB, covering base64 expansion or two 16 MiB diff inputs).",
+      "path": "bindings/node/README.md",
+      "text": "WebAssembly allows 16 MiB by default for the document and all its files together (`MAX_INPUT_BYTES`). Set `maxInputBytes` on a conversion to allow up to 64 MiB. The next call uses the default again.",
       "class": "not-a-fact",
-      "reason": "binding or editor plugin API example, limit, or dependency version"
+      "reason": "WebAssembly conversion limits and their boundary tests"
+    },
+    {
+      "path": "bindings/node/README.md",
+      "text": "WebAssembly still limits output to 32 MiB and nesting to 512 levels. The module has no file or network access unless you supply callbacks. The Node-API addon keeps the limits of the C ABI unless you set a smaller input limit.",
+      "class": "not-a-fact",
+      "reason": "WebAssembly conversion limits and their boundary tests"
     },
     {
       "path": "bindings/node/core.d.ts",
-      "text": "/** The largest single input document plus media in bytes (16 MiB). */",
+      "text": "/** Combined document and file budget in bytes for this call. WebAssembly defaults to 16 MiB and accepts up to 64 MiB. */",
       "class": "not-a-fact",
-      "reason": "binding or editor plugin API example, limit, or dependency version"
+      "reason": "WebAssembly conversion limits and their boundary tests"
+    },
+    {
+      "path": "bindings/node/core.d.ts",
+      "text": "/** The default JSON request limit in bytes (32 MiB). */",
+      "class": "not-a-fact",
+      "reason": "WebAssembly conversion limits and their boundary tests"
     },
     {
       "path": "bindings/node/tests/test_native.mjs",
@@ -319,28 +331,22 @@
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
     {
-      "path": "bindings/node/core.mjs",
-      "text": "* (32 MiB). This leaves headroom for base64 expansion or two diff inputs, but",
+      "path": "bindings/node/core.d.ts",
+      "text": "/** The default WebAssembly input and media limit in bytes (16 MiB). */",
       "class": "not-a-fact",
-      "reason": "binding or editor plugin API example, limit, or dependency version"
+      "reason": "WebAssembly conversion limits and their boundary tests"
     },
     {
       "path": "bindings/node/core.mjs",
-      "text": "* encoded request must stay within 32 MiB.",
+      "text": "/** The default JSON request limit in bytes (32 MiB). */",
       "class": "not-a-fact",
-      "reason": "binding or editor plugin API example, limit, or dependency version"
+      "reason": "WebAssembly conversion limits and their boundary tests"
     },
     {
       "path": "bindings/node/core.mjs",
-      "text": "* two 16 MiB diff inputs exceed 32 MiB once JSON-encoded, so the combined",
+      "text": "/** The default WebAssembly input and media limit in bytes (16 MiB). */",
       "class": "not-a-fact",
-      "reason": "binding or editor plugin API example, limit, or dependency version"
-    },
-    {
-      "path": "bindings/node/core.mjs",
-      "text": "/** The largest single input document plus media in bytes (16 MiB). */",
-      "class": "not-a-fact",
-      "reason": "binding or editor plugin API example, limit, or dependency version"
+      "reason": "WebAssembly conversion limits and their boundary tests"
     },
     {
       "path": "bindings/node/index.d.ts",
@@ -2912,15 +2918,15 @@
     },
     {
       "path": "crates/weavon-wasm/js/weavon.d.ts",
-      "text": "* (32 MiB, covering base64 expansion or two 16 MiB diff inputs).",
+      "text": "/** Combined document and file budget in bytes for this call. WebAssembly defaults to 16 MiB and accepts up to 64 MiB. */",
       "class": "not-a-fact",
-      "reason": "source code, header, or tool constant, limit, or example"
+      "reason": "WebAssembly conversion limits and their boundary tests"
     },
     {
       "path": "crates/weavon-wasm/js/weavon.d.ts",
-      "text": "/** The largest single input document plus media in bytes (16 MiB). */",
+      "text": "/** The default JSON request limit in bytes (32 MiB). */",
       "class": "not-a-fact",
-      "reason": "source code, header, or tool constant, limit, or example"
+      "reason": "WebAssembly conversion limits and their boundary tests"
     },
     {
       "path": "crates/weavon-wasm/js/weavon.d.ts",
@@ -2935,50 +2941,26 @@
       "reason": "backward-compatible --compat=pandoc-3.13 CLI/API alias string or test"
     },
     {
-      "path": "crates/weavon-wasm/js/weavon.mjs",
-      "text": "* (32 MiB). This leaves headroom for base64 expansion or two diff inputs, but",
+      "path": "crates/weavon-wasm/js/weavon.d.ts",
+      "text": "/** The default WebAssembly input and media limit in bytes (16 MiB). */",
       "class": "not-a-fact",
-      "reason": "source code, header, or tool constant, limit, or example"
+      "reason": "WebAssembly conversion limits and their boundary tests"
     },
     {
       "path": "crates/weavon-wasm/js/weavon.mjs",
-      "text": "* encoded request must stay within 32 MiB.",
+      "text": "/** The default JSON request limit in bytes (32 MiB). */",
       "class": "not-a-fact",
-      "reason": "source code, header, or tool constant, limit, or example"
+      "reason": "WebAssembly conversion limits and their boundary tests"
     },
     {
       "path": "crates/weavon-wasm/js/weavon.mjs",
-      "text": "* two 16 MiB diff inputs exceed 32 MiB once JSON-encoded, so the combined",
+      "text": "/** The default WebAssembly input and media limit in bytes (16 MiB). */",
       "class": "not-a-fact",
-      "reason": "source code, header, or tool constant, limit, or example"
-    },
-    {
-      "path": "crates/weavon-wasm/js/weavon.mjs",
-      "text": "/** The largest single input document plus media in bytes (16 MiB). */",
-      "class": "not-a-fact",
-      "reason": "source code, header, or tool constant, limit, or example"
+      "reason": "WebAssembly conversion limits and their boundary tests"
     },
     {
       "path": "crates/weavon-wasm/src/api.rs",
       "text": "/// The largest output in bytes (32 MiB).",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-wasm/src/api.rs",
-      "text": "/// The largest serialized JSON request buffer in bytes (32 MiB, covering",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-wasm/src/api.rs",
-      "text": "/// base64 expansion of a 16 MiB binary input or two 16 MiB diff inputs).",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
-      "path": "crates/weavon-wasm/src/api.rs",
-      "text": "/// plus the decoded media files (16 MiB).",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
@@ -3290,9 +3272,15 @@
     },
     {
       "path": "docs/ARCHITECTURE.md",
-      "text": "sandboxed host, and limits the decoded input and media to 16 MiB.",
+      "text": "A conversion can set `maxInputBytes` to allow up to 64 MiB.",
       "class": "not-a-fact",
-      "reason": "documentation example, parser/resource limit, or specification note"
+      "reason": "WebAssembly conversion limits and their boundary tests"
+    },
+    {
+      "path": "docs/ARCHITECTURE.md",
+      "text": "sandboxed host, and limits the document and files to 16 MiB by default.",
+      "class": "not-a-fact",
+      "reason": "WebAssembly conversion limits and their boundary tests"
     },
     {
       "path": "docs/BENCHMARKS.md",
@@ -6499,10 +6487,52 @@
       "reason": "test of the alias pandoc-3.14 of the compat option"
     },
     {
+      "path": "bindings/node/tests/test_node.mjs",
+      "text": "/other files are larger than the limit of 16777216 bytes/,",
+      "class": "not-a-fact",
+      "reason": "WebAssembly conversion limits and their boundary tests"
+    },
+    {
+      "path": "bindings/node/tests/test_node.mjs",
+      "text": "assert.throws(() => client.convert({ ...options, maxInputBytes: 4 }), /limit of 4 bytes/);",
+      "class": "not-a-fact",
+      "reason": "WebAssembly conversion limits and their boundary tests"
+    },
+    {
+      "path": "bindings/node/tests/test_node.mjs",
+      "text": "assert.throws(() => client.convert({ ...options, media: {}, input: \"abcdeé\" }), /limit of 5 bytes/);",
+      "class": "not-a-fact",
+      "reason": "WebAssembly conversion limits and their boundary tests"
+    },
+    {
+      "path": "bindings/node/tests/test_node.mjs",
+      "text": "assert.throws(() => convert(\"Hello\", { ...large, media: media((64 << 20) - 4) }), /limit of 67108864 bytes/);",
+      "class": "not-a-fact",
+      "reason": "WebAssembly conversion limits and their boundary tests"
+    },
+    {
+      "path": "bindings/node/tests/test_node.mjs",
+      "text": "assert.throws(() => convert(input, options), /input is larger than the limit of 16777216 bytes/);",
+      "class": "not-a-fact",
+      "reason": "WebAssembly conversion limits and their boundary tests"
+    },
+    {
       "path": "crates/weavon-cli/tests/pandoc_3_15_files.rs",
       "text": "/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps up to 8191 bytes in a buffer and does not report a",
       "class": "not-a-fact",
       "reason": "buffer size that the test covers, not a measured figure"
+    },
+    {
+      "path": "crates/weavon-wasm/src/abi.rs",
+      "text": "/// The largest buffer for a conversion at the 64 MiB input ceiling, including base64 and JSON.",
+      "class": "not-a-fact",
+      "reason": "WebAssembly conversion limits and their boundary tests"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "text": "- Set `maxInputBytes` on a WebAssembly conversion to allow up to 64 MiB for the document and its files. The default stays at 16 MiB (#662).",
+      "class": "not-a-fact",
+      "reason": "WebAssembly conversion limits and their boundary tests"
     }
   ],
   "classes": [

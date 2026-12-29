@@ -48,6 +48,15 @@ pub(super) struct Conversion {
 
 impl Conversion {
     pub(super) fn new(mut request: ConvertRequest, session: &mut Session) -> Result<Self, Failure> {
+        if let Some(bytes) = request.max_input_bytes {
+            if !(1..=super::INPUT_CEILING).contains(&bytes) {
+                return Err(invalid(format!(
+                    "max_input_bytes must be between 1 and {} bytes.",
+                    super::INPUT_CEILING
+                )));
+            }
+            session.set_input_budget(bytes);
+        }
         let options = parse_request_options(&request)?;
         let mode = options.mode;
         let mut metadata = convert_metadata_map(&request.metadata)?;
@@ -274,6 +283,9 @@ impl Conversion {
         }
         let writer = formats::writer_with_mode(&self.to.name, self.mode)
             .ok_or_else(|| Error::UnknownWriter(self.request.to.as_str().into()))?;
+        if self.to.name == FormatId::Docx {
+            context.limits.max_output_size = session.archive_part_limit();
+        }
         Ok(match writer.write(doc, &self.writer_options, context)? {
             Output::Binary(bytes) => ConvertedOutput::Binary(bytes),
             Output::Text(mut text) => {

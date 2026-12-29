@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
+  backend,
   CancelToken,
   MAX_INPUT_BYTES,
   MAX_REQUEST_BYTES,
@@ -20,6 +21,7 @@ import {
   blockQuote,
   bulletList,
   code,
+  convert,
   convertWithLog,
   createWeavon,
   doc,
@@ -508,4 +510,42 @@ test("extended Pandoc ConvertOptions work through WeavonClient", () => {
   });
   assert.ok(md.includes("Title\n====="), md);
   assert.ok(md.includes("[site]: https://example.com"), md);
+});
+
+test("maxInputBytes applies to one conversion and counts files and UTF-8 bytes", async () => {
+  const client = await createWeavon(readFileSync(wasmPath));
+  const options = { input: "é", to: "html", media: { a: new Uint8Array(3) }, maxInputBytes: 5 };
+  assert.equal(client.convert(options), "<p>é</p>\n");
+  assert.equal((await client.convertWithLogAsync(options)).output, "<p>é</p>\n");
+  assert.throws(() => client.convert({ ...options, maxInputBytes: 4 }), /limit of 4 bytes/);
+  for (const maxInputBytes of [0, -1, 1.5, NaN, Infinity, null, "5", (64 << 20) + 1]) {
+    assert.throws(() => client.convert({ ...options, maxInputBytes }), { code: ResultCode.INVALID_ARG, message: /maxInputBytes/ });
+  }
+  const media = { "asset.bin": Buffer.alloc(24 << 20).toString("base64") };
+  assert.equal(client.convert({ ...options, media, maxInputBytes: 32 << 20 }), "<p>é</p>\n");
+  assert.throws(() => client.convert({ ...options, media: {}, input: "abcdeé" }), /limit of 5 bytes/);
+  const bytes = new Uint8Array(33 << 20);
+  assert.equal(await client.convertAsync({ ...options, media: { a: bytes }, maxInputBytes: 64 << 20 }), "<p>é</p>\n");
+});
+
+const wasmOffice = backend() === "wasm" && weavon.version().features.includes("office");
+test("the published WASM package converts large Markdown and media to DOCX", { skip: !wasmOffice }, () => {
+  const options = { from: "markdown", to: "docx" };
+  const large = { ...options, maxInputBytes: 64 << 20 };
+  const media = (bytes) => ({ "asset.bin": new Uint8Array(bytes) });
+  const docx = (bytes) => assert.equal(latin1(bytes.subarray(0, 4)), "PK\x03\x04");
+  docx(convert("Hello", { ...options, media: media(15 << 20) }));
+  docx(convert("x".repeat(15 << 20), options));
+  const input = "x".repeat(17 << 20);
+  docx(convert(input, large));
+  docx(convert("x".repeat(64 << 20), large));
+  assert.throws(() => convert("x".repeat(33 << 20), { ...large, to: "plain" }), /output limit/);
+  docx(convert("Hello", { ...large, media: media(17 << 20) }));
+  docx(convert("Hello", { ...large, media: media((64 << 20) - 5) }));
+  assert.throws(() => convert("Hello", { ...large, media: media((64 << 20) - 4) }), /limit of 67108864 bytes/);
+  assert.throws(() => convert(input, options), /input is larger than the limit of 16777216 bytes/);
+  assert.throws(
+    () => convert("Hello", { ...options, media: media(17 << 20) }),
+    /other files are larger than the limit of 16777216 bytes/,
+  );
 });

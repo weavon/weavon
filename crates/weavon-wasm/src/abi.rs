@@ -28,9 +28,8 @@ use crate::api::{self, CODE_INVALID_ARG, Operation, WasmOutput};
 #[cfg(target_arch = "wasm32")]
 mod host;
 
-/// The largest buffer in bytes that [`weavon_wasm_alloc`] gives and that an
-/// operation reads (matches [`crate::api::MAX_REQUEST_BYTES`]).
-pub const MAX_ALLOC_BYTES: usize = crate::api::MAX_REQUEST_BYTES;
+/// The largest buffer for a conversion at the 64 MiB input ceiling, including base64 and JSON.
+pub const MAX_ALLOC_BYTES: usize = api::INPUT_CEILING * 2;
 
 /// The result of an operation. Release it with [`weavon_wasm_result_free`].
 #[derive(Debug)]
