@@ -323,7 +323,9 @@ pub(crate) fn escape(rest: &str, man: bool) -> (&str, Action<'_>) {
             }
             let (arg, tail) = chars.as_str().split_once(delimiter).unwrap_or(("", ""));
             let action = if ch == 'N' {
-                arg.parse().ok().and_then(char::from_u32).map_or(Skip, Char)
+                weavon_data::parse_u32(arg)
+                    .and_then(char::from_u32)
+                    .map_or(Skip, Char)
             } else {
                 Skip
             };

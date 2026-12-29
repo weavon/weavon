@@ -1,7 +1,5 @@
 //! The line blocks of the SYNOPSIS section.
 
-use std::collections::VecDeque;
-
 use weavon_ast::{Block, Inline};
 
 use super::{Parser, callable, diagnostic, encloses_line, is_macro, opening, request};
@@ -52,14 +50,49 @@ fn starts_line(token: &Arg<'_>) -> bool {
         && weavon_ast::is_name!(token.text, "Nm" | "In" | "Fd" | "Vt" | "Ft" | "Fn" | "Fo")
 }
 
-fn is_first(tokens: &VecDeque<Arg<'_>>, name: &str) -> bool {
+struct Tokens<'a> {
+    items: Vec<Arg<'a>>,
+    pos: usize,
+}
+
+impl<'a> Tokens<'a> {
+    fn from_vec(items: Vec<Arg<'a>>) -> Self {
+        Self { items, pos: 0 }
+    }
+
+    fn front(&self) -> Option<&Arg<'a>> {
+        self.items.get(self.pos)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.pos >= self.items.len()
+    }
+
+    fn pop_front(&mut self) -> Option<Arg<'a>> {
+        let token = *self.items.get(self.pos)?;
+        self.pos += 1;
+        Some(token)
+    }
+
+    fn drain_rest(&mut self) -> &[Arg<'a>] {
+        let rest = self.items.get(self.pos..).unwrap_or_default();
+        self.pos = self.items.len();
+        rest
+    }
+
+    fn into_vec(mut self) -> Vec<Arg<'a>> {
+        self.items.split_off(self.pos.min(self.items.len()))
+    }
+}
+
+fn is_first(tokens: &Tokens<'_>, name: &str) -> bool {
     let first = tokens.front();
     first.is_some_and(|token| !token.quoted && token.text == name)
 }
 
 /// Removes the first token and the tokens after it, up to the next token that `ends` accepts. A
 /// token inside an enclosure does not end them.
-fn take<'a>(tokens: &mut VecDeque<Arg<'a>>, ends: fn(&Arg<'a>) -> bool) -> Vec<Arg<'a>> {
+fn take<'a>(tokens: &mut Tokens<'a>, ends: fn(&Arg<'a>) -> bool) -> Vec<Arg<'a>> {
     let mut closes = Vec::new();
     let mut taken = Vec::new();
     while let Some(token) = tokens.pop_front() {
@@ -72,7 +105,7 @@ fn take<'a>(tokens: &mut VecDeque<Arg<'a>>, ends: fn(&Arg<'a>) -> bool) -> Vec<A
             } else if closes.last() == Some(&token.text) {
                 closes.pop();
             } else if encloses_line(token.text) {
-                taken.extend(tokens.drain(..));
+                taken.extend_from_slice(tokens.drain_rest());
             }
         }
         if closes.is_empty() && tokens.front().is_some_and(ends) {
@@ -91,7 +124,7 @@ impl<'a> Parser<'a> {
         out: &mut Vec<Block>,
         level: usize,
     ) -> Result<Vec<Arg<'a>>> {
-        let mut tokens = VecDeque::from(tokens);
+        let mut tokens = Tokens::from_vec(tokens);
         while let Some(first) = tokens.front().filter(|first| starts_line(first)) {
             let mac = first.text;
             let mut lines = Vec::new();
@@ -132,14 +165,14 @@ impl<'a> Parser<'a> {
             }
             out.push(Block::LineBlock(lines));
         }
-        Ok(tokens.into())
+        Ok(tokens.into_vec())
     }
 
     /// Adds the text and the macros that follow `line`, up to the start of the next line.
     fn synopsis_text(
         &mut self,
         mut line: Vec<Inline>,
-        tokens: &mut VecDeque<Arg<'a>>,
+        tokens: &mut Tokens<'a>,
         level: usize,
     ) -> Result<Vec<Inline>> {
         self.after_text = false;
@@ -180,7 +213,7 @@ impl<'a> Parser<'a> {
     }
 
     /// If there are no `tokens`, reads those of the next line when it starts with an inline macro.
-    fn next_macro(&mut self, tokens: &mut VecDeque<Arg<'a>>, level: usize) -> Result<()> {
+    fn next_macro(&mut self, tokens: &mut Tokens<'a>, level: usize) -> Result<()> {
         if !tokens.is_empty() {
             return Ok(());
         }
@@ -193,7 +226,7 @@ impl<'a> Parser<'a> {
             && (callable(mac) || mac == "Fd")
         {
             self.i += 1;
-            *tokens = self.macro_tokens(line, mac, text, level)?.into();
+            *tokens = Tokens::from_vec(self.macro_tokens(line, mac, text, level)?);
         }
         Ok(())
     }

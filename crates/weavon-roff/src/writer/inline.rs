@@ -448,7 +448,8 @@ impl Renderer<'_> {
             };
             let points = match size {
                 Dimension::Pixel(digits) => {
-                    digits.parse().unwrap_or(0.0) * 72.0 / self.options.dpi.max(1) as f64
+                    weavon_data::parse_f64(&digits).unwrap_or(0.0) * 72.0
+                        / self.options.dpi.max(1) as f64
                 }
                 Dimension::Length(value, unit) => {
                     value

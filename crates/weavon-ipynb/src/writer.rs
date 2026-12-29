@@ -659,7 +659,7 @@ fn guess_mime(path: &str) -> &str {
 }
 
 fn count(attr: &Attr) -> Option<i64> {
-    attr.get("execution_count").and_then(|s| s.parse().ok())
+    attr.get("execution_count").and_then(weavon_data::parse_i64)
 }
 
 fn mime_for_format(format: &str) -> Option<&'static str> {

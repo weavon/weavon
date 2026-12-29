@@ -146,7 +146,7 @@ fn entry_number(line: &str) -> Option<u32> {
         (1, Some(']')) | (0, Some('.' | ')'))
     );
     closed.then_some(())?;
-    line.at(digits_at..digits_at + digits).parse().ok()
+    weavon_data::parse_u32(line.at(digits_at..digits_at + digits))
 }
 
 pub(super) fn entries(block: usize, text: &str, out: &mut Vec<Entry>) {

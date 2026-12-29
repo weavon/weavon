@@ -287,14 +287,12 @@ pub fn parse_dimension(text: &str) -> Option<Dimension> {
         None => ("", rest),
     };
     let value: f64 = if fraction.is_empty() {
-        integer.parse().ok()?
+        weavon_data::parse_f64(integer)?
     } else {
-        weavon_ast::join_text!(integer, ".", fraction)
-            .parse()
-            .ok()?
+        weavon_data::parse_f64(&weavon_data::concat3(integer, ".", fraction))?
     };
     weavon_ast::match_name! { rest.trim_start_matches(' '),
-        "" | "px" => Some(Dimension::Pixel(integer.parse().ok()?)),
+        "" | "px" => Some(Dimension::Pixel(weavon_data::parse_f64(integer)?)),
         "%" => Some(Dimension::Percent(value)),
         "cm" => Some(Dimension::Unit(value, "cm")),
         "mm" => Some(Dimension::Unit(value, "mm")),

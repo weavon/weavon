@@ -387,11 +387,11 @@ struct Definitions {
     lists: Table<Vec<Level>>,
     overrides: Table<(i64, Option<i64>)>,
     /// The levels of the numbering groups that come before a paragraph.
-    legacy: HashMap<i64, HashMap<usize, Level>>,
+    legacy: Table<Vec<(usize, Level)>>,
 }
 
 struct Table<V> {
-    index: HashMap<i64, usize>,
+    index: HashMap<u64, usize>,
     values: Vec<V>,
 }
 
@@ -404,14 +404,46 @@ impl<V> Default for Table<V> {
     }
 }
 
+#[inline(never)]
+fn lookup_id(index: &HashMap<u64, usize>, id: i64) -> Option<usize> {
+    index.get(&id.cast_unsigned()).copied()
+}
+
+#[inline(never)]
+fn set_id(index: &mut HashMap<u64, usize>, id: i64, slot: usize) {
+    index.insert(id.cast_unsigned(), slot);
+}
+
+#[inline(never)]
+fn remove_id(index: &mut HashMap<u64, usize>, id: i64) {
+    index.remove(&id.cast_unsigned());
+}
+
 impl<V> Table<V> {
     fn set(&mut self, id: i64, value: V) {
-        self.index.insert(id, self.values.len());
+        set_id(&mut self.index, id, self.values.len());
         self.values.push(value);
     }
 
     fn get(&self, id: i64) -> Option<&V> {
-        self.values.get(*self.index.get(&id)?)
+        self.values.get(lookup_id(&self.index, id)?)
+    }
+
+    fn remove(&mut self, id: i64) {
+        remove_id(&mut self.index, id);
+    }
+
+    fn entry_or_default(&mut self, id: i64) -> &mut V
+    where
+        V: Default,
+    {
+        if let Some(slot) = lookup_id(&self.index, id) {
+            return &mut self.values[slot];
+        }
+        let slot = self.values.len();
+        set_id(&mut self.index, id, slot);
+        self.values.push(V::default());
+        &mut self.values[slot]
     }
 }
 
@@ -451,8 +483,12 @@ impl Definitions {
     /// Returns the properties of a list level. Pandoc uses the last definition,
     /// which can be a numbering group. Word prefers the list table.
     fn list(&self, id: i64, level: usize, native: bool) -> Option<Level> {
-        let legacy = self.legacy.get(&id);
-        let group = |level| legacy.and_then(|levels| levels.get(&level)).copied();
+        let legacy = self.legacy.get(id);
+        let group = |level| {
+            legacy
+                .and_then(|levels| levels.iter().find(|(k, _)| *k == level))
+                .map(|&(_, props)| props)
+        };
         let table = self.overrides.get(id).map(|&(list, start)| {
             let mut properties = *self.lists.get(list)?.get(level)?;
             if native && level == 0 {
@@ -570,7 +606,7 @@ impl Parser<'_> {
                 id,
                 level,
                 separate: compat,
-                marker: marker.is_some() || self.definitions.legacy.contains_key(&id),
+                marker: marker.is_some() || self.definitions.legacy.get(id).is_some(),
                 ordered: props.and_then(Level::attributes),
             })
         });

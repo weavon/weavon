@@ -238,7 +238,7 @@ impl SubsetFont {
 }
 
 #[inline(never)]
-fn push_u64(out: &mut String, mut value: u64) {
+pub(crate) fn push_u64(out: &mut String, mut value: u64) {
     let mut buf = [0u8; 20];
     let mut pos = buf.len();
     loop {
@@ -263,7 +263,7 @@ fn push_i64(out: &mut String, value: i64) {
 }
 
 #[inline(never)]
-fn push_hex_upper(out: &mut String, value: u16, digits: usize) {
+pub(crate) fn push_hex_upper(out: &mut String, value: u32, digits: usize) {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     for shift in (0..digits).rev() {
         let nibble = ((value >> (shift * 4)) & 0xF) as usize;
@@ -656,10 +656,10 @@ fn cmap_with_codes(entries: &[(u16, String)], digits: usize) -> Vec<u8> {
         out.push_str(" beginbfchar\n");
         for &(gid, ref text) in block.iter().copied() {
             out.push('<');
-            push_hex_upper(&mut out, gid, digits);
+            push_hex_upper(&mut out, u32::from(gid), digits);
             out.push_str("> <");
             for unit in text.encode_utf16() {
-                push_hex_upper(&mut out, unit, 4);
+                push_hex_upper(&mut out, u32::from(unit), 4);
             }
             out.push_str(">\n");
         }

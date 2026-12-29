@@ -133,11 +133,9 @@ pub(crate) fn integer(value: JsonValue<'_>) -> Option<i64> {
     let JsonKind::Number(source) = value.kind() else {
         return None;
     };
-    source.parse().ok().or_else(|| {
-        number(source, NumberFormat::Meta, &mut 64)
-            .ok()?
-            .parse()
-            .ok()
+    weavon_data::parse_i64(source).or_else(|| {
+        let normalized = number(source, NumberFormat::Meta, &mut 64).ok()?;
+        weavon_data::parse_i64(&normalized)
     })
 }
 

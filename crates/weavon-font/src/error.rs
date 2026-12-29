@@ -90,50 +90,94 @@ pub enum FontError {
     Overflow([u8; 4]),
 }
 
-/// Writes a table tag as text.
-fn tag_text(tag: &[u8; 4]) -> String {
-    tag.iter()
-        .map(|&b| {
-            if b.is_ascii_graphic() || b == b' ' {
-                char::from(b)
-            } else {
-                '?'
-            }
-        })
-        .collect()
+fn push_tag(out: &mut String, tag: &[u8; 4]) {
+    for &b in tag {
+        out.push(if b.is_ascii_graphic() || b == b' ' {
+            char::from(b)
+        } else {
+            '?'
+        });
+    }
 }
 
 impl fmt::Display for FontError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use crate::subset::{push_hex_upper, push_u64};
+        let mut out = String::new();
         match self {
             Self::TooLarge { len, max } => {
-                write!(
-                    f,
-                    "font has {len} bytes, which is more than the limit {max}"
-                )
+                out.push_str("font has ");
+                push_u64(&mut out, *len as u64);
+                out.push_str(" bytes, which is more than the limit ");
+                push_u64(&mut out, *max as u64);
             }
-            Self::BadMagic(v) => write!(f, "unknown SFNT version 0x{v:08X}"),
-            Self::BadCollection(reason) => write!(f, "font collection is not valid: {reason}"),
-            Self::TooManyFaces(n) => write!(f, "font collection has {n} faces, which is too many"),
-            Self::FaceIndexOutOfRange { index, count } => write!(
-                f,
-                "face index {index} is out of range: the file has {count} faces"
-            ),
-            Self::TooManyTables(n) => write!(f, "font has {n} tables, which is too many"),
-            Self::TooManyGlyphs(n) => write!(f, "font has {n} glyphs, which is too many"),
-            Self::MissingTable(t) => write!(f, "required table '{}' is missing", tag_text(t)),
-            Self::Truncated(t) => write!(f, "table '{}' is truncated", tag_text(t)),
+            Self::BadMagic(v) => {
+                out.push_str("unknown SFNT version 0x");
+                push_hex_upper(&mut out, *v, 8);
+            }
+            Self::BadCollection(reason) => {
+                out.push_str("font collection is not valid: ");
+                out.push_str(reason);
+            }
+            Self::TooManyFaces(n) => {
+                out.push_str("font collection has ");
+                push_u64(&mut out, u64::from(*n));
+                out.push_str(" faces, which is too many");
+            }
+            Self::FaceIndexOutOfRange { index, count } => {
+                out.push_str("face index ");
+                push_u64(&mut out, *index as u64);
+                out.push_str(" is out of range: the file has ");
+                push_u64(&mut out, *count as u64);
+                out.push_str(" faces");
+            }
+            Self::TooManyTables(n) => {
+                out.push_str("font has ");
+                push_u64(&mut out, u64::from(*n));
+                out.push_str(" tables, which is too many");
+            }
+            Self::TooManyGlyphs(n) => {
+                out.push_str("font has ");
+                push_u64(&mut out, u64::from(*n));
+                out.push_str(" glyphs, which is too many");
+            }
+            Self::MissingTable(t) => {
+                out.push_str("required table '");
+                push_tag(&mut out, t);
+                out.push_str("' is missing");
+            }
+            Self::Truncated(t) => {
+                out.push_str("table '");
+                push_tag(&mut out, t);
+                out.push_str("' is truncated");
+            }
             Self::BadTable { tag, reason } => {
-                write!(f, "table '{}' is not valid: {reason}", tag_text(tag))
+                out.push_str("table '");
+                push_tag(&mut out, tag);
+                out.push_str("' is not valid: ");
+                out.push_str(reason);
             }
-            Self::GlyphOutOfRange(g) => write!(f, "glyph {g} is out of range"),
+            Self::GlyphOutOfRange(g) => {
+                out.push_str("glyph ");
+                push_u64(&mut out, u64::from(*g));
+                out.push_str(" is out of range");
+            }
             Self::CompositeTooDeep => {
-                f.write_str("composite glyphs are nested too deeply or make a cycle")
+                return f.write_str("composite glyphs are nested too deeply or make a cycle");
             }
-            Self::TooManyComponents => f.write_str("composite glyph has too many components"),
-            Self::UnsupportedOutline => f.write_str("the font does not have TrueType outlines"),
-            Self::Overflow(t) => write!(f, "table '{}' is too large", tag_text(t)),
+            Self::TooManyComponents => {
+                return f.write_str("composite glyph has too many components");
+            }
+            Self::UnsupportedOutline => {
+                return f.write_str("the font does not have TrueType outlines");
+            }
+            Self::Overflow(t) => {
+                out.push_str("table '");
+                push_tag(&mut out, t);
+                out.push_str("' is too large");
+            }
         }
+        f.write_str(&out)
     }
 }
 

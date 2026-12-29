@@ -55,7 +55,7 @@ impl Parser<'_> {
                             |(start, end)| number(tokens, start, end, Word::Levelstartat),
                         );
                         self.definitions.overrides.set(id, (list, start));
-                        self.definitions.legacy.remove(&id);
+                        self.definitions.legacy.remove(id);
                     }
                 }
             }
@@ -77,8 +77,13 @@ impl Parser<'_> {
                     let native = self.context.compat_mode().is_native();
                     let level = number(tokens, start, end, Word::Ilvl).filter(|_| !native);
                     let level = self.depth(level.unwrap_or_default())?;
-                    let levels = self.definitions.legacy.entry(id).or_default();
-                    levels.insert(level, Level { kind, start: first });
+                    let levels = self.definitions.legacy.entry_or_default(id);
+                    let props = Level { kind, start: first };
+                    if let Some((_, slot)) = levels.iter_mut().find(|(k, _)| *k == level) {
+                        *slot = props;
+                    } else {
+                        levels.push((level, props));
+                    }
                 }
             }
             Word::Listtext => {
