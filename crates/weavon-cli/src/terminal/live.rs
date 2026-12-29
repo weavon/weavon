@@ -15,7 +15,7 @@ use weavon::{ProgressEvent, ProgressSink, StandardStream};
 use super::Surface;
 use super::canvas::{Canvas, screen};
 use super::line::{BOLD, FAINT, Line, NORMAL, SPIN, WAIT, elapsed};
-use super::reader::{Activity, Event, Reader};
+use super::reader::{Event, Reader};
 
 const FRAME: Duration = Duration::from_millis(70);
 /// A job that ends sooner shows nothing.
@@ -90,46 +90,29 @@ impl Board {
         };
         let lines = self.compose(seconds, columns, rows);
         super::canvas::progress(self.status.count);
-        self.shown |= canvas.show(&lines, columns).is_ok();
+        self.shown |= canvas.show(lines, columns).is_ok();
     }
 
     fn compose(&mut self, seconds: f32, columns: usize, rows: usize) -> Vec<String> {
         let mut lines = Vec::new();
-        let share = self
-            .status
-            .count
-            .map(|(done, total)| done as f32 / total.max(1) as f32);
-        let activity = if self.status.waiting {
-            Activity::Waiting
-        } else {
-            Activity::Working(share)
-        };
         let due = self.kind == Kind::Watch || seconds >= SCENE;
         let fit = super::mark_fit(
             SCENE_MARK,
             columns.saturating_sub(6),
             rows.saturating_sub(8),
         );
-        if let (true, Some((width, height))) = (due, fit) {
+        if let (true, Some((width, _))) = (due, fit) {
             let reader = self.reader.get_or_insert_with(|| Reader::new(seconds));
             if let Some(event) = self.pending.take() {
                 reader.react(event, seconds);
             }
-            let pose = reader.pose(seconds, activity);
-            let symbol = reader.symbol(seconds, height);
-            let palette = super::palette::palette();
-            let inks = super::mark::paint(width, pose);
-            for (row, art) in pose.rows(width).into_iter().enumerate() {
-                let ink = inks.get(row).map_or(&[][..], Vec::as_slice);
-                let mut line = String::from("  ");
-                line.push_str(&palette.art(&art, ink));
-                if let Some((at, mark)) = symbol
-                    && at == row
-                {
-                    line.push(' ');
-                    line.push(mark);
-                }
-                lines.push(line);
+            for row in reader.rows(
+                seconds,
+                width,
+                self.status.waiting,
+                self.kind == Kind::Steps,
+            ) {
+                lines.push(weavon::ast::join_text!("  ", row));
             }
             lines.push(String::new());
         }

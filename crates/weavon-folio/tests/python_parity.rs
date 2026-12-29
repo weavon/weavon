@@ -1,7 +1,7 @@
 //! Byte-for-byte cross-checks comparing `weavon-folio` frames against the Python reference prototype.
 
 use std::error::Error;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use weavon_folio::{
@@ -13,26 +13,21 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const PY_REF_ENV: &str = "WEAVON_FOLIO_PY_REF_DIR";
 
-fn ref_tools_dir() -> Result<PathBuf, Box<dyn Error>> {
-    let raw = std::env::var(PY_REF_ENV).map_err(|_| {
-        format!(
-            "{PY_REF_ENV} is not set; set it to the Python reference prototype directory before running ignored parity tests"
-        )
-    })?;
-    let path = PathBuf::from(&raw);
-    if !path.is_dir() {
-        return Err(format!("{PY_REF_ENV} does not point to an existing directory: {raw}").into());
+fn compare_reference(actual: &str, script: &str, digest: u64) -> TestResult {
+    assert_eq!(fnv1a_64(actual.as_bytes()), digest);
+    if let Some(path) = std::env::var_os(PY_REF_ENV) {
+        assert_eq!(actual, run_python(Path::new(&path), script)?);
     }
-    Ok(path)
+    Ok(())
 }
 
 fn run_python(ref_tools: &Path, script: &str) -> Result<String, Box<dyn Error>> {
     let output = Command::new("python3")
         .arg("-I")
+        .arg("-B")
         .arg("-c")
         .arg(script)
         .arg(ref_tools)
-        .env("PYTHONDONTWRITEBYTECODE", "1")
         .output()?;
     if !output.status.success() {
         return Err(format!(
@@ -54,9 +49,7 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 }
 
 #[test]
-#[ignore = "requires WEAVON_FOLIO_PY_REF_DIR pointing to the Python reference prototype"]
 fn small_faces_match_python_reference_byte_for_byte() -> TestResult {
-    let ref_tools = ref_tools_dir()?;
     let py_script = r#"
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -72,7 +65,6 @@ for depth in (24, 256, 16):
             print(f"{depth}|{name}|{t:.4f}|{c.lines(depth)[0]}")
             t += sec
 "#;
-    let expected = run_python(&ref_tools, py_script)?;
 
     let mut actual = String::new();
     for (depth_num, depth) in [
@@ -104,14 +96,11 @@ for depth in (24, 256, 16):
         }
     }
 
-    assert_eq!(actual, expected, "small face ANSI mismatch against Python");
-    Ok(())
+    compare_reference(&actual, py_script, 0xf11f584257a574aa)
 }
 
 #[test]
-#[ignore = "requires WEAVON_FOLIO_PY_REF_DIR pointing to the Python reference prototype"]
 fn representative_moves_and_active_blinks_match_python_byte_for_byte() -> TestResult {
-    let ref_tools = ref_tools_dir()?;
     let picks: [(&str, f64); 32] = [
         ("hello", 0.3),
         ("hello", 0.7),
@@ -185,7 +174,6 @@ for name in ("blink", "blink_twice", "tilt", "look_around"):
 
 sys.stdout.write("".join(out))
 "#;
-    let expected = run_python(&ref_tools, py_script)?;
 
     let mut actual = String::new();
     for cols in [COLS, COMPACT_COLS] {
@@ -224,17 +212,11 @@ sys.stdout.write("".join(out))
         ));
     }
 
-    assert_eq!(
-        actual, expected,
-        "representative frames or active-blink stream mismatched Python reference"
-    );
-    Ok(())
+    compare_reference(&actual, py_script, 0x23259d67098b226)
 }
 
 #[test]
-#[ignore = "requires WEAVON_FOLIO_PY_REF_DIR pointing to the Python reference prototype"]
 fn all_63_moves_full_stream_matches_python_reference() -> TestResult {
-    let ref_tools = ref_tools_dir()?;
     let py_script = r#"
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -261,7 +243,10 @@ for cols in (46, 32):
             digest = fnv1a_64(b"".join(chunks))
             print(f"{cols}|{theme}|{name}|{len(chunks)}|{digest:016x}")
 "#;
-    let py_out = run_python(&ref_tools, py_script)?;
+    let py_out = include_str!("move_streams.txt");
+    if let Some(path) = std::env::var_os(PY_REF_ENV) {
+        assert_eq!(py_out, run_python(Path::new(&path), py_script)?);
+    }
     let mut verified_moves = 0usize;
     let mut verified_frames = 0usize;
 

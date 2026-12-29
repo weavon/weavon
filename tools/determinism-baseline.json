@@ -756,10 +756,6 @@
       2,
       "Setup uses separate temporary directories and link names."
     ],
-    "crates/weavon-cli/src/terminal/reader.rs": [
-      1,
-      "The seed affects the terminal animation."
-    ],
     "crates/weavon-core/src/context/files.rs": [
       3,
       "The host creates distinct temporary files and directories."
@@ -866,14 +862,6 @@
       1,
       "Rounding near the resolution limit can change a DPI finding."
     ],
-    "crates/weavon-cli/src/terminal/mark.rs": [
-      9,
-      "The squares only affect the terminal animation."
-    ],
-    "crates/weavon-cli/src/terminal/reader.rs": [
-      2,
-      "The exponential only affects terminal motion."
-    ],
     "crates/weavon-cos/src/geometry.rs": [
       1,
       "Stamp rotation can round differently across platforms."
@@ -889,6 +877,14 @@
     "crates/weavon-epub/src/accessibility/color.rs": [
       1,
       "Color conversion contributes to the reported contrast ratio."
+    ],
+    "crates/weavon-folio/src/folio.rs": [
+      1,
+      "Cosine controls the breathing motion of the terminal page."
+    ],
+    "crates/weavon-folio/src/touch/mod.rs": [
+      3,
+      "The angle and length of pointer gestures affect interactive animation."
     ],
     "crates/weavon-font/src/cff/parse.rs": [
       1,

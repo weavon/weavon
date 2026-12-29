@@ -10,8 +10,6 @@
 mod canvas;
 mod line;
 mod live;
-mod mark;
-mod palette;
 mod reader;
 mod welcome;
 
@@ -215,7 +213,7 @@ fn size() -> Option<(usize, usize)> {
 }
 
 /// The widths of the mark, from the largest. Each width gives a different
-/// [`mark::height`].
+/// [`weavon_folio::command::height`].
 const MARK_WIDTHS: [usize; 4] = [24, 20, 16, 12];
 
 /// Returns the largest mark width up to `largest` whose mark leaves
@@ -225,7 +223,7 @@ fn mark_fit(largest: usize, columns: usize, rows: usize) -> Option<(usize, usize
     MARK_WIDTHS
         .into_iter()
         .filter(|width| *width <= largest)
-        .map(|width| (width, mark::height(width)))
+        .map(|width| (width, weavon_folio::command::height(width)))
         .find(|&(width, height)| width <= columns && height <= rows)
 }
 

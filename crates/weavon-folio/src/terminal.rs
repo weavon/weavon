@@ -130,10 +130,19 @@ impl TerminalEnv {
     /// Selects the highest colour depth permitted by `COLORTERM` and `TERM`.
     #[must_use]
     pub fn color_depth(&self) -> ColorDepth {
-        if matches!(self.colorterm.as_deref(), Some("truecolor" | "24bit")) {
+        Self::command_depth(
+            self.term.as_deref().unwrap_or_default(),
+            self.colorterm.as_deref().unwrap_or_default(),
+        )
+    }
+
+    /// Colour depth for an inline command whose host has already checked
+    /// whether this stream permits colour and motion.
+    pub fn command_depth(term: &str, colorterm: &str) -> ColorDepth {
+        if matches!(colorterm, "truecolor" | "24bit") {
             return ColorDepth::TrueColor;
         }
-        if self.term.as_deref().is_some_and(|t| t.contains("256")) {
+        if term.contains("256") {
             return ColorDepth::Color256;
         }
         ColorDepth::Color16
@@ -230,7 +239,7 @@ pub fn write_teardown<W: Write>(writer: &mut W, alt_screen: bool) -> io::Result<
 #[derive(Debug)]
 pub struct TerminalGuard<W: Write> {
     writer: W,
-    alt_screen: bool,
+    reset: &'static str,
     torn_down: bool,
 }
 
@@ -240,7 +249,21 @@ impl<W: Write> TerminalGuard<W> {
     pub const fn new(writer: W, alt_screen: bool) -> Self {
         Self {
             writer,
-            alt_screen,
+            reset: if alt_screen {
+                ALT_SCREEN_TEARDOWN_SEQ
+            } else {
+                TERMINAL_TEARDOWN_SEQ
+            },
+            torn_down: false,
+        }
+    }
+
+    /// Guard a command frame. These frames use only SGR and relative cursor
+    /// motion. Never change mouse, synchronization or screen modes here.
+    pub const fn inline(writer: W) -> Self {
+        Self {
+            writer,
+            reset: "\x1b[0m",
             torn_down: false,
         }
     }
@@ -256,7 +279,8 @@ impl<W: Write> TerminalGuard<W> {
             return Ok(());
         }
         self.torn_down = true;
-        write_teardown(&mut self.writer, self.alt_screen)
+        self.writer.write_all(self.reset.as_bytes())?;
+        self.writer.flush()
     }
 }
 
@@ -280,6 +304,45 @@ impl FrameDiff {
     /// Clears cached rows so the next frame repaints completely (e.g. after terminal resize).
     pub fn invalidate(&mut self) {
         self.shown.clear();
+    }
+
+    /// Whether this frame occupies any terminal rows.
+    pub fn is_empty(&self) -> bool {
+        self.shown.is_empty()
+    }
+
+    /// Replace an inline drawing beneath ordinary command output. Recompute
+    /// the previous row count at the current width after a resize. An empty
+    /// frame clears the drawing without moving into earlier scrollback.
+    pub fn inline(
+        &mut self,
+        rows: Vec<String>,
+        columns: usize,
+        width: fn(&str) -> usize,
+        out: &mut String,
+    ) {
+        let lines: usize = self
+            .shown
+            .iter()
+            .map(|row| width(row).max(1).div_ceil(columns.max(1)))
+            .sum();
+        if lines > 0 {
+            out.push('\r');
+            if lines > 1 {
+                let _ = write!(out, "\x1b[{}A", lines - 1);
+            }
+        }
+        for (index, row) in rows.iter().enumerate() {
+            if index > 0 {
+                out.push('\n');
+            }
+            out.push_str(row);
+            out.push_str("\x1b[K");
+        }
+        if lines > 0 || !rows.is_empty() {
+            out.push_str("\x1b[J");
+        }
+        self.shown = rows;
     }
 
     /// Computes a synchronized update containing only rows that changed since the last frame.
