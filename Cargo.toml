@@ -8,6 +8,13 @@ members = [
     "crates/weavon-companion-ipc",
     "crates/weavon-ast",
     "crates/weavon-layout-core",
+    "crates/weavon-office-metrics",
+    "crates/weavon-office-pagination",
+    "crates/weavon-office-layout-rules",
+    "crates/weavon-scene-docx",
+    "crates/weavon-pptx-scene",
+    "crates/weavon-xlsx-adapter",
+    "crates/weavon-for",
     "crates/weavon-opc-kernel",
     "crates/weavon-layout",
     "crates/weavon-templates",
@@ -132,6 +139,13 @@ weavon-folio = { path = "crates/weavon-folio", version = "=0.3.3" }
 weavon-companion-ipc = { path = "crates/weavon-companion-ipc", version = "=0.3.3" }
 weavon-ast = { path = "crates/weavon-ast", version = "=0.3.3" }
 weavon-layout-core = { path = "crates/weavon-layout-core", version = "=0.3.3" }
+weavon-office-metrics = { path = "crates/weavon-office-metrics", version = "=0.3.3" }
+weavon-office-pagination = { path = "crates/weavon-office-pagination", version = "=0.3.3" }
+weavon-office-layout-rules = { path = "crates/weavon-office-layout-rules", version = "=0.3.3" }
+weavon-scene-docx = { path = "crates/weavon-scene-docx", version = "=0.3.3" }
+weavon-pptx-scene = { path = "crates/weavon-pptx-scene", version = "=0.3.3" }
+weavon-xlsx-adapter = { path = "crates/weavon-xlsx-adapter", version = "=0.3.3" }
+weavon-for = { path = "crates/weavon-for", version = "=0.3.3" }
 weavon-opc-kernel = { path = "crates/weavon-opc-kernel", version = "=0.3.3" }
 weavon-layout = { path = "crates/weavon-layout", version = "=0.3.3" }
 weavon-templates = { path = "crates/weavon-templates", version = "=0.3.3" }

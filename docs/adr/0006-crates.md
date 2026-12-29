@@ -63,6 +63,13 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-data` | 0 |  |
 | `weavon-layout` | 0 |  |
 | `weavon-layout-core` | 0 |  |
+| `weavon-for` | 0 |  |
+| `weavon-office-layout-rules` | 0 |  |
+| `weavon-office-metrics` | 0 |  |
+| `weavon-office-pagination` | 0 |  |
+| `weavon-pptx-scene` | 0 |  |
+| `weavon-scene-docx` | 0 |  |
+| `weavon-xlsx-adapter` | 0 |  |
 | `weavon-opc-kernel` | 0 |  |
 | `weavon-pages` | 0 |  |
 | `weavon-yaml` | 0 |  |
