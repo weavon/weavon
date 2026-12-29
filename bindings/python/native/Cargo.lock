@@ -820,6 +820,7 @@ dependencies = [
  "weavon-math",
  "weavon-office-layout-rules",
  "weavon-scene",
+ "weavon-scene-docx",
  "weavon-templates",
  "weavon-vector",
 ]
@@ -1233,6 +1234,10 @@ dependencies = [
  "weavon-ast",
  "weavon-core",
 ]
+
+[[package]]
+name = "weavon-scene-docx"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-tabular"

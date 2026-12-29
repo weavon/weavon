@@ -1075,6 +1075,7 @@ dependencies = [
  "weavon-math",
  "weavon-office-layout-rules",
  "weavon-scene",
+ "weavon-scene-docx",
  "weavon-templates",
  "weavon-vector",
 ]

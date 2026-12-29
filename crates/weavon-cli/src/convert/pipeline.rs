@@ -747,7 +747,14 @@ fn configure_run(
     context.set_preserve_office_shadow(format.preserves_office_shadow());
     context.set_office_shadow(None);
     context.set_scene(None);
-    context.set_capture_scene(needs_source_layout);
+    let reconstruct = mode.is_native()
+        && FormatId::from_name(&from_spec.name) == Some(FormatId::Docx)
+        && FormatId::from_name(&to_spec.name) == Some(FormatId::Docx)
+        && settings
+            .variables
+            .iter()
+            .any(|(key, _)| key == "docx-reconstruct");
+    context.set_capture_scene(needs_source_layout || reconstruct);
     if mode.is_native()
         && let Some(fallback) = &settings.native.pdf_fallback
     {

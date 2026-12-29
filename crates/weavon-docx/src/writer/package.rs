@@ -14,7 +14,7 @@ use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits, ArchiveWriter};
 use weavon_ast::Meta;
 use weavon_core::{CompatMode, Context, Error, SourcePackage, WriterOptions};
 
-pub(super) use source::{IdKind, for_each_word_id, write_source};
+pub(super) use source::{IdKind, for_each_word_id, write_entries, write_source};
 
 use super::Renderer;
 use super::media::{fetch_url, is_file, is_web_url, resource_path};
