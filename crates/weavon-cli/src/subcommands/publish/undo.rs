@@ -54,16 +54,20 @@ impl Wording {
     }
 }
 
-fn entries(folder: &Path) -> impl Iterator<Item = PathBuf> {
-    fs::read_dir(folder)
+fn entries(folder: &Path) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = fs::read_dir(folder)
         .into_iter()
         .flatten()
         .filter_map(|entry| entry.ok().map(|e| e.path()))
         .filter(|path| path.extension().is_some_and(|ext| ext == "undo"))
+        .collect();
+    paths.sort_cold();
+    paths
 }
 
 pub(in crate::subcommands) fn orphans() -> Vec<String> {
     entries(Path::new("."))
+        .into_iter()
         .filter(|backup| {
             let Some((stem, hash)) = backup
                 .file_stem()

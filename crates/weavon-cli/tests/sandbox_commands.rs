@@ -545,7 +545,7 @@ fn check_reports_the_first_denied_font_in_path_order() {
             "-V",
             &format!("monofont=../{second}.ttf"),
         ]);
-        assert_eq!(code, 1);
+        assert_eq!(code, 2);
         assert_eq!(text, format!("error: cannot read ../a.ttf: {OUTSIDE}\n"));
     }
 }

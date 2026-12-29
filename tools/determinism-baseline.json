@@ -88,6 +88,10 @@
       1,
       "Chapters follow their order in the project."
     ],
+    "crates/weavon-cli/src/subcommands/check.rs": [
+      2,
+      "The input paths are a vector."
+    ],
     "crates/weavon-cli/src/subcommands/document.rs": [
       1,
       "The staged files are a vector."
@@ -496,6 +500,10 @@
       2,
       "The index checks for an empty folder and removes old output."
     ],
+    "crates/weavon-cli/src/subcommands/publish/undo.rs": [
+      2,
+      "Undo entries are sorted by path and orphan detection checks only whether any matching file exists."
+    ],
     "crates/weavon-cli/src/subcommands/setup/pandoc.rs": [
       1,
       "Setup removes temporary files."
@@ -735,6 +743,10 @@
     "crates/weavon-cli/src/subcommands/init.rs": [
       1,
       "Project initialization uses a temporary output path."
+    ],
+    "crates/weavon-cli/src/subcommands/redact.rs": [
+      1,
+      "Each redaction run needs a fresh job ID."
     ],
     "crates/weavon-cli/src/subcommands/setup/fonts.rs": [
       1,

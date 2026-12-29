@@ -3073,6 +3073,37 @@ class RepositoryPlantedFaultTests(GateTestCase):
             )
             self.assertPasses(check.run(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
 
+    @planted_fault("determinism-hygiene")
+    def test_planted_fault_unbaselined_determinism_site(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-determinism-") as tmp:
+            root = Path(tmp)
+            (root / "tools").mkdir()
+            for name in (
+                "check_determinism_hygiene.py",
+                "hygiene_rust.py",
+                "rust_source.py",
+                "source_anchor.py",
+                "tool_missing.py",
+            ):
+                shutil.copy2(gate.ROOT / "tools" / name, root / "tools" / name)
+            src = root / "crates/planted/src"
+            src.mkdir(parents=True)
+            (src / "lib.rs").write_text(
+                "pub fn now() -> std::time::SystemTime {\n    std::time::SystemTime::now()\n}\n",
+                encoding="utf-8",
+            )
+            (root / "tools/determinism-baseline.json").write_text("{}\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            check = gate.CHECKS_BY_NAME["determinism-hygiene"]
+            reason = self.assertFails(check.run(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
+            self.assertIn("check_determinism_hygiene.py", reason)
+            (root / "tools/determinism-baseline.json").write_text(
+                json.dumps({"clock": {"crates/planted/src/lib.rs": [1, "Test baseline entry."]}}) + "\n",
+                encoding="utf-8",
+            )
+            self.assertPasses(check.run(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
+
     @planted_fault("bench-results")
     def test_planted_fault_benchmark_result_without_fields(self) -> None:
         with tempfile.TemporaryDirectory(prefix="weavon-bench-") as tmp:

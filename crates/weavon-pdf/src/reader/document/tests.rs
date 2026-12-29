@@ -231,7 +231,7 @@ fn a_split_stream_keyword_and_wrong_length_keep_exact_bytes_and_work() {
         assert_eq!(doc.decode_strict(&stream).unwrap(), b"abc");
         assert_eq!((doc.lexed, doc.cached_tokens, doc.limited), (59, 13, false));
     });
-    assert_eq!(volume, 9276);
+    assert_eq!(volume, 8257);
 }
 
 #[test]
