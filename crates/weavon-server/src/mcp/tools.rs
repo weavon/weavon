@@ -225,8 +225,12 @@ const TOOLS: &[Listed] = &[
             name: "edit",
             params: &[
                 required(PATH),
-                required(document("old", InputKind::Text)),
-                required(document("new", InputKind::Text)),
+                document("old", InputKind::Text),
+                document("new", InputKind::Text),
+                text("operation"),
+                document("value", InputKind::Text),
+                text("type"),
+                boolean("recalculate"),
                 text("output"),
                 boolean("in_place"),
                 text("expect_sha256"),
@@ -1277,7 +1281,7 @@ mod tests {
         let names: BTreeSet<&str> = all_tools().flat_map(documents).collect();
         assert_eq!(
             names,
-            BTreeSet::from(["bibliography", "input", "new", "old"])
+            BTreeSet::from(["bibliography", "input", "new", "old", "value"])
         );
         let server = McpServer::new(McpConfig {
             max_input: MIB,

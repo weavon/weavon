@@ -195,6 +195,8 @@ pub enum EditErrorKind {
     Limit,
     /// The output did not pass the check before it is returned.
     VerifyFailed,
+    /// A required spreadsheet calculation has no installed service.
+    CalculationUnavailable,
 }
 
 impl EditErrorKind {
@@ -210,6 +212,7 @@ impl EditErrorKind {
             EditErrorKind::UnfilledPlaceholder => "E_UNFILLED_PLACEHOLDER",
             EditErrorKind::Parse => "E_PARSE",
             EditErrorKind::Limit => "E_LIMIT",
+            EditErrorKind::CalculationUnavailable => "E_CAPABILITY_MISSING",
             EditErrorKind::VerifyFailed => "E_VERIFY_FAILED",
         }
     }

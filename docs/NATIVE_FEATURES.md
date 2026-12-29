@@ -1122,6 +1122,19 @@ Each JSON output has the fields `schema` and `schema_version`. The schemas are `
 
 The form of an address depends on the file. A PDF file and a PPTX file have `pN` for page N and `pN/bM` for block M of page N. A PPTX file has one page for each slide. An XLSX or ODS file has `SHEET/CELL:CELL` for a cell range, such as `book.xlsx#Sales/A1:F40`, and `SHEET/CELL` for one cell, such as `book.xlsx#Sales/B2`. A document without pages has `bM` for top-level block M. `weavon read` also takes `hNUMBER` for the section of a numbered heading, such as `contract.pdf#h4.2`. [ADR 0002](adr/0002-locators.md) has the full grammar.
 
+### Edit a spreadsheet
+
+`weavon edit cell costs.xlsx Costs/B4 90` writes a number to a new copy.
+Use `--type text` for literal text or `--type formula` for a formula.
+The older `set-cell` spelling uses the same operation. MCP clients can call
+`edit` with `operation` set to `cell`, a `path`, an `address` and a `value`.
+
+With a host calculator, the edit checks the saved formula results before
+writing the copy. Without one, the receipt says `StaleUncomputed` and
+the workbook asks the spreadsheet application to recalculate. Use
+`--recalculate` to require results and leave the destination untouched
+if the calculator is missing or refuses a formula.
+
 ### `weavon fmt`
 
 `weavon fmt` formats Markdown files into canonical form and compares the parsed document AST before and after formatting. If the formatted output would change the AST, `weavon fmt` refuses to write it.

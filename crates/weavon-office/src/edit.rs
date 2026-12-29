@@ -34,4 +34,4 @@ pub use types::{
     CellValue, EditError, EditErrorKind, EditOptions, EditOutcome, FillMode, FillReport,
     SEGMENTATION_VERSION,
 };
-pub use xlsx::{CellTarget, XlsxEdit, edit_xlsx, fill_xlsx};
+pub use xlsx::{CellTarget, XlsxEdit, calculation, edit_xlsx, edit_xlsx_calculated, fill_xlsx};

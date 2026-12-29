@@ -1214,6 +1214,7 @@ dependencies = [
  "weavon-pptx-scene",
  "weavon-scene",
  "weavon-vector",
+ "weavon-xlsx-adapter",
 ]
 
 [[package]]
@@ -1463,6 +1464,10 @@ dependencies = [
  "weavon-math",
  "weavon-templates",
 ]
+
+[[package]]
+name = "weavon-xlsx-adapter"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-xmlformats"

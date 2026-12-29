@@ -166,7 +166,7 @@ fn op(format: Format, f: &Fields<'_>, identity: &mut String) -> Found<Op> {
                 missing,
             }
         }
-        (Format::Xlsx, "set-cell") => {
+        (Format::Xlsx, "set-cell" | "cell") => {
             f.only(&["at", "value", "type"])?;
             Op::Xlsx(XlsxEdit::SetCells {
                 target: f.cells()?,
@@ -384,25 +384,7 @@ impl<'t> Fields<'t> {
     }
 
     fn cells(&self) -> Found<CellTarget> {
-        let at = self.need("at")?;
-        let range = match at.rsplit_once('/') {
-            Some((sheet, cells)) => {
-                let sheet = sheet.replace('#', "%23");
-                if cells.contains(':') {
-                    format!("{sheet}/{cells}")
-                } else {
-                    format!("{sheet}/{cells}:{cells}")
-                }
-            }
-            None => at.to_owned(),
-        };
-        match locator_part(&range)? {
-            part @ Part::Range { .. } => Ok(CellTarget::Part(part)),
-            _ => Err(say!(
-                "{} is not a cell or a range such as Data/B2 or Data/A1:C9.",
-                at
-            )),
-        }
+        weavon::edit::cell_target(self.need("at")?).map_err(|e| e.to_string())
     }
 
     fn text_target(&self) -> Found<TextTarget> {

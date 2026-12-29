@@ -10,6 +10,7 @@ homepage.workspace = true
 authors.workspace = true
 
 [dependencies]
+weavon-xlsx-adapter = { workspace = true }
 weavon-pptx-scene = { workspace = true }
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }

@@ -52,7 +52,19 @@ impl McpServer {
     #[inline(never)]
     pub(super) fn edit(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let path = a.need("path")?;
-        let (old, new) = (a.need("old")?, a.need("new")?);
+        let operation = a.str("operation").unwrap_or("replace-text");
+        let cell = matches!(operation, "cell" | "set-cell");
+        if !cell && operation != "replace-text" {
+            return Err(ToolError::option("Unknown edit operation."));
+        }
+        let (old, new) = if cell {
+            if a.str("old").is_some() || a.str("new").is_some() || a.flag("replace_all") {
+                return Err(ToolError::option("Give a cell address and value."));
+            }
+            ("", "")
+        } else {
+            (a.need("old")?, a.need("new")?)
+        };
         let dry_run = a.flag("dry_run");
         let Some(root) = &self.pinned_root else {
             return Err(ToolError::option(cold!(
@@ -64,7 +76,7 @@ impl McpServer {
                 "edit needs --allow-write; `dry_run` writes nothing and needs no --allow-write"
             )));
         }
-        if old.is_empty() {
+        if !cell && old.is_empty() {
             return Err(ToolError::option(cold!("argument `old` must not be empty")));
         }
         let expected = match a.str("expect_sha256") {
@@ -97,10 +109,25 @@ impl McpServer {
             return Err(stale(path, &expected, &current));
         }
         let target = self.target(root, path, &destination, cx)?;
-        let Edited {
-            bytes: edited,
-            changes_json,
-        } = replace(path, &bytes, old, new, a, cx)?;
+        let (
+            Edited {
+                bytes: edited,
+                changes_json,
+            },
+            calculation,
+        ) = if cell {
+            #[cfg(feature = "office-edit")]
+            {
+                write_cell(path, &bytes, a, cx)?
+            }
+            #[cfg(not(feature = "office-edit"))]
+            return Err(ToolError::option(
+                "A cell edit needs the office-edit feature.",
+            ));
+        } else {
+            (replace(path, &bytes, old, new, a, cx)?, None)
+        };
+
         let result = Sha256Digest::of(&edited);
         let undo = match &destination {
             Destination::Source { .. } if !dry_run => Some(undo_name(path, &current)),
@@ -114,7 +141,7 @@ impl McpServer {
             Destination::Source { .. } => path,
         };
         Ok(Out::Members(say!(
-            r#""old_sha256":"{}","new_sha256":"{}","output_path":{},"in_place":{},"dry_run":{}{},"changes":[{}]"#,
+            r#""old_sha256":"{}","new_sha256":"{}","output_path":{},"in_place":{},"dry_run":{}{}{},"changes":[{}]"#,
             &current.to_string(),
             &result.to_string(),
             &q(output),
@@ -125,6 +152,7 @@ impl McpServer {
             },
             if dry_run { "true" } else { "false" },
             &comma_member("undo_path", undo.as_deref()),
+            &comma_member("calculation", calculation),
             &changes_json,
         )))
     }
@@ -296,6 +324,60 @@ fn replace_if_unchanged(
 }
 
 #[inline(never)]
+#[cfg(feature = "office-edit")]
+fn write_cell(
+    path: &str,
+    bytes: &[u8],
+    a: Args<'_>,
+    cx: &Context,
+) -> Result<(Edited, Option<&'static str>), ToolError> {
+    use weavon::edit::{self, CellValue, Decision, calculation::Calculation};
+    let raw = a.need("value")?;
+    let value = match a.str("type") {
+        Some("text") => CellValue::Text(raw.into()),
+        Some("formula") => CellValue::Formula(raw.into()),
+        Some("number") => CellValue::Number(
+            raw.parse()
+                .map_err(|_| ToolError::option("Invalid number."))?,
+        ),
+        Some("bool") => CellValue::Bool(
+            raw.parse()
+                .map_err(|_| ToolError::option("Invalid boolean."))?,
+        ),
+        Some("empty") if raw.is_empty() => CellValue::Empty,
+        None => raw
+            .parse()
+            .map_or_else(|_| CellValue::Text(raw.into()), CellValue::Number),
+        _ => return Err(ToolError::option("Invalid cell type.")),
+    };
+    let op = edit::cell_op(a.need("address")?, value)?;
+    cx.check_deadline()?;
+    let mut calc = Calculation::new(None, a.flag("recalculate"), 0);
+    let Decision::Complete(result) =
+        edit::execute_calculated(bytes, path, &[op], &Default::default(), "cell", &mut calc)?
+    else {
+        return Err(ToolError::option("Ambiguous cell."));
+    };
+    cx.check_deadline()?;
+    if !fits(result.bytes.len(), cx) {
+        return Err(over_limit("edited file", cx));
+    }
+    let changes = result.receipt.changes_json();
+    let changes_json = changes
+        .trim()
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or_default()
+        .to_owned();
+    Ok((
+        Edited {
+            bytes: result.bytes,
+            changes_json,
+        },
+        calc.status(),
+    ))
+}
+
 fn replace(
     path: &str,
     bytes: &[u8],
@@ -826,6 +908,35 @@ mod tests {
             shown: shown.to_owned(),
             permissions: std::fs::metadata(file).unwrap().permissions(),
         }
+    }
+
+    #[cfg(feature = "office-edit")]
+    #[test]
+    fn both_cell_operations_use_the_pinned_copy_publisher() {
+        let root = temp_root("edit-cell");
+        let source = include_bytes!(
+            "../../../../conformance/fixtures/reader-baseline/xlsx-inline-cells.xlsx"
+        );
+        std::fs::write(root.join("book.xlsx"), source).unwrap();
+        let server = writer(&root);
+        for op in ["cell", "set-cell"] {
+            let (failed, receipt) = structured(
+                &server,
+                "edit",
+                json!({"operation":op,"path":"book.xlsx","address":"Stock/B2","value":"42","type":"number","output":format!("{op}.xlsx")}),
+            );
+            assert!(!failed, "{receipt}");
+            assert_eq!(receipt["changes"].as_array().unwrap().len(), 1);
+        }
+        assert_eq!(
+            std::fs::read(root.join("cell.xlsx")).unwrap(),
+            std::fs::read(root.join("set-cell.xlsx")).unwrap()
+        );
+        assert_eq!(
+            std::fs::read(root.join("book.xlsx")).unwrap(),
+            source.as_slice()
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     const TEXT: &str = "# Terms\n\nPay in 30 days.\n";

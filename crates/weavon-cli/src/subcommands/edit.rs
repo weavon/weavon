@@ -125,6 +125,11 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
         )
         .as_bytes(),
     );
+    let intent = if job.require_calculation {
+        sha256_hex(format!("{intent}:recalculate").as_bytes())
+    } else {
+        intent
+    };
     let request = job
         .request
         .filter(|_| !job.dry)
@@ -144,29 +149,43 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     let source = read(path, MAX_BYTES)?;
     let before = sha256_hex(&source);
     let original = bound.bind(revision(&job.file, &source));
-    let report =
-        |status: &str, result: &weavon::revision::Revision, changes: &str| -> Result<i32> {
-            if json {
-                let mut w = JsonWriter::new();
-                w.object(|w| {
-                    w.field_str("schema", "weavon.edit")
-                        .field_str("schema_version", "1.0")
-                        .field_str("destination", &name)
-                        .field_str("status", status)
-                        .field_bool("dry_run", job.dry)
-                        .field_raw("revision", &revision_json(result))
-                        .field_raw("changes", changes.trim());
-                });
-                crate::write_output(w.into_string().as_bytes())?;
-            } else if !job.quiet {
-                super::document::note(&format!("{status} {name}"));
+    let report = |status: &str,
+                  result: &weavon::revision::Revision,
+                  changes: &str,
+                  calculation: Option<&str>|
+     -> Result<i32> {
+        if json {
+            let mut w = JsonWriter::new();
+            w.object(|w| {
+                w.field_str("schema", "weavon.edit")
+                    .field_str("schema_version", "1.0")
+                    .field_str("destination", &name)
+                    .field_str("status", status)
+                    .field_bool("dry_run", job.dry)
+                    .field_raw("revision", &revision_json(result))
+                    .field_raw("changes", changes.trim());
+                if let Some(state) = calculation {
+                    w.field_str("calculation", state);
+                }
+            });
+            crate::write_output(w.into_string().as_bytes())?;
+        } else if !job.quiet {
+            super::document::note(&format!("{status} {name}"));
+            if calculation == Some("StaleUncomputed") {
+                super::document::note(weavon::edit::calculation::STALE);
             }
-            Ok(0)
-        };
+        }
+        Ok(0)
+    };
     if let Some(request) = &request
         && let Some(saved) = request.replay(&before, target, replacing)?
     {
-        return report("unchanged", &bound.bind(revision(&name, &saved)), "[]");
+        return report(
+            "unchanged",
+            &bound.bind(revision(&name, &saved)),
+            "[]",
+            None,
+        );
     }
     if replacing && path.metadata().map_err(app)?.permissions().readonly() {
         return Err(app(
@@ -182,7 +201,16 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     if job.analysis.is_some_and(|id| id != analysis_id(&original)) {
         return Err(error::stale_address().into());
     }
-    let edited = match weavon::edit::execute(&source, &job.file, &ops, &job.answers, &intent)? {
+    let mut calculation =
+        weavon::edit::calculation::Calculation::new(None, job.require_calculation, 0);
+    let edited = match weavon::edit::execute_calculated(
+        &source,
+        &job.file,
+        &ops,
+        &job.answers,
+        &intent,
+        &mut calculation,
+    )? {
         Decision::Questions(asks) => return questions(&asks, json),
         Decision::Complete(edited) => edited,
     };
@@ -198,6 +226,7 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
             },
             &result,
             &changes,
+            calculation.status(),
         );
     }
     let changed = WORDING.publish(path, &source, edited.bytes.into(), &job.dest, &|saved| {
@@ -220,6 +249,7 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
         if changed { "changed" } else { "unchanged" },
         &result,
         &changes,
+        calculation.status(),
     )
 }
 
