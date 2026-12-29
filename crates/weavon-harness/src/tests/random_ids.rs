@@ -317,11 +317,10 @@ fn a_stored_book_keeps_the_compression_method_of_each_entry() {
     );
 }
 
+const COUNT_RUN: &str = "echo run >> \"$0.runs\"\nrun=$(($(wc -l < \"$0.runs\")))\n";
+
 fn counted_runs(fixture: &Fixture, body: &str) -> PathBuf {
-    fixture.program(
-        "oracle",
-        &format!("{VERSION}echo run >> \"$0.runs\"\nrun=$(($(wc -l < \"$0.runs\")))\n{body}"),
-    )
+    fixture.program("oracle", &format!("{VERSION}{COUNT_RUN}{body}"))
 }
 
 #[test]
@@ -395,11 +394,11 @@ fn a_book_whose_archive_metadata_changes_is_never_recorded() {
         ),
         (
             "package time",
-            "package.date_time = (1980 + int(random[:2], 16) % 100, 1, 1, 0, 0, 0)",
+            "package.date_time = (1980 + run, 1, 1, 0, 0, 0)",
         ),
         (
             "package attributes",
-            "package.external_attr = int(random[:4], 16) << 16",
+            "package.external_attr = (0o644 + run) << 16",
         ),
         ("mimetype comment", "mimetype.comment = changing"),
         (
@@ -411,18 +410,19 @@ fn a_book_whose_archive_metadata_changes_is_never_recorded() {
         let random_package =
             serde_json::to_string(&package(IDENTIFIER).replace("%U", "%s")).unwrap();
         let body = format!(
-            "{VERSION}python3 -I -c '
+            "{VERSION}{COUNT_RUN}python3 -I -c '
 import io, struct, sys, uuid, zipfile
 data = io.BytesIO()
 random = str(uuid.uuid4())
-changing = str(uuid.uuid4()).encode()
+run = int(sys.argv[1])
+changing = str(run).encode()
 with zipfile.ZipFile(data, \"w\") as archive:
     mimetype, package = zipfile.ZipInfo(\"mimetype\"), zipfile.ZipInfo(\"a.opf\")
     {change}
     archive.writestr(mimetype, \"application/epub+zip\")
     archive.writestr(package, {random_package} % random)
 sys.stdout.buffer.write(data.getvalue())
-'"
+' \"$run\""
         );
         (name, body)
     });

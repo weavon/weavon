@@ -1079,8 +1079,12 @@
       "The decay factor changes each layout pass."
     ],
     "crates/weavon/src/diagrams/svg.rs": [
-      2,
-      "Rotated text bounds and rounded corners affect the SVG."
+      1,
+      "The angle of rotated text determines its SVG bounds."
+    ],
+    "crates/weavon/src/diagrams/svg/path.rs": [
+      3,
+      "Segment lengths limit the corner radius of SVG polylines and paths."
     ],
     "crates/weavon/src/shield/color.rs": [
       5,
