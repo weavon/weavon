@@ -7,6 +7,7 @@
 extern crate alloc;
 
 pub mod frame;
+pub mod glyph;
 pub mod protocol;
 pub mod records;
 pub mod schema;

@@ -323,12 +323,17 @@ fn typed_suffix_metadata_matches_operation() -> Result<()> {
         "{}",
         &format!(r#"{{"scenario":"ubl","closure_bytes":36,"closure_sha256":"{key}"}}"#),
     );
+    assert_eq!(
+        connected()?.accept(Host, &message(&invoice, &[1; 40])?),
+        Err(Error::BodyLimit)
+    );
+    let invoice = invoice.replace(r#""bytes":20"#, r#""bytes":40"#);
     let frame = message(&invoice, &[1; 40])?;
     assert_eq!(
         connected()?.accept(Host, &frame)?,
         Message::Job {
             id: 1,
-            grant: GRANT,
+            grant: Grant { bytes: 40, ..GRANT },
             meta: JobMeta::InvoiceXml(InvoiceMeta {
                 scenario: "ubl",
                 closure_bytes: 36,

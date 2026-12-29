@@ -129,6 +129,9 @@ impl Operation {
         };
         for i in 0..count {
             let row = rows.element(i).ok_or(Error::InvalidMessage)?;
+            if self == Self::PdfGlyphs {
+                crate::glyph::reject_verdict(row)?;
+            }
             if !matches!(row.kind(), JsonKind::Object(1..)) {
                 return Err(Error::InvalidMessage);
             }
@@ -148,6 +151,10 @@ pub struct SignedOperations {
     /// Methods this installation may negotiate.
     pub ops: Vec<Operation>,
     invoice: Option<(String, Digest32, u64)>,
+    /// Exact signed edition and stage configuration for press.
+    pub invoice_policy: Option<InvoicePolicy>,
+    /// The policy and reference digests pinned by proof, in that order.
+    pub glyphs: Option<(Digest32, Digest32)>,
 }
 
 impl SignedOperations {
@@ -168,10 +175,14 @@ pub fn signed_operations(peer: Peer, bytes: &[u8]) -> Result<SignedOperations> {
     if bytes.len() > crate::frame::MAX_HEADER {
         return Err(Error::HeaderLength);
     }
-    let doc = JsonValue::parse_bytes(bytes, &mut Fuel::new(65536, 65536, 4))?;
+    let doc = JsonValue::parse_spanned(bytes, &mut Fuel::new(65536, 65536, 4))?;
     let root = doc.root();
     let closure = root.get("invoice");
-    object(root, if closure.is_some() { 3 } else { 2 })?;
+    let glyphs = root.get("glyphs");
+    object(
+        root,
+        2 + usize::from(closure.is_some()) + usize::from(glyphs.is_some()),
+    )?;
     if text(root, "protocol")? != crate::protocol::PROTOCOL {
         return Err(Error::VersionMismatch);
     }
@@ -191,11 +202,14 @@ pub fn signed_operations(peer: Peer, bytes: &[u8]) -> Result<SignedOperations> {
         }
         result.push(op);
     }
+    let mut invoice_policy = None;
     let invoice = if let Some(data) = closure {
         if !result.contains(&Operation::InvoiceXml) {
             return Err(Error::UnsupportedOperation);
         }
-        object(data, 3)?;
+        if data.kind() != JsonKind::Object(3) {
+            invoice_policy = Some(InvoicePolicy::parse(data, bytes)?);
+        }
         let name = text(data, "scenario")?;
         crate::records::check_name(name)?;
         let size = number(data, "closure_bytes")?;
@@ -206,7 +220,21 @@ pub fn signed_operations(peer: Peer, bytes: &[u8]) -> Result<SignedOperations> {
     } else {
         None
     };
+    let glyphs = if let Some(data) = glyphs {
+        if !result.contains(&Operation::PdfGlyphs) {
+            return Err(Error::UnsupportedOperation);
+        }
+        object(data, 2)?;
+        Some((
+            digest(data, "policy_sha256")?,
+            digest(data, "references_sha256")?,
+        ))
+    } else {
+        None
+    };
     Ok(SignedOperations {
+        glyphs,
+        invoice_policy,
         ops: result,
         invoice,
     })
@@ -309,4 +337,79 @@ fn quoted(value: &str) -> Result<String> {
 pub trait CompanionHost: core::fmt::Debug + Send + Sync {
     /// Return a validated result after a clean peer exit.
     fn call(&self, request: Request<'_>) -> Result<Vec<u8>>;
+}
+
+/// Trusted parameters for one invoice scenario. Only the three closure fields
+/// travel in job metadata. The configuration belongs to the launcher.
+#[derive(Debug)]
+pub struct InvoicePolicy {
+    /// Exact bytes of the signed descriptor as a JSON object.
+    pub descriptor: String,
+    /// Executable authorized to evaluate this closure.
+    pub engine_build: Digest32,
+    /// Entry points in evaluation order.
+    pub members: Vec<String>,
+    /// The date of evaluation is on or after the effective date.
+    pub applicable: bool,
+    /// Conformance level expected in the container metadata.
+    pub profile: String,
+}
+
+impl InvoicePolicy {
+    fn parse(data: JsonRef<'_>, bytes: &[u8]) -> Result<Self> {
+        object(data, 11)?;
+        let profile = text(data, "profile")?;
+        let syntax = text(data, "syntax")?;
+        let legacy = matches!(syntax, "CiiD16B" | "UblInvoice" | "UblCreditNote");
+        let (publication, effective) = match text(data, "edition")? {
+            "EN16931-1.3.17" if legacy && profile == "EN 16931" => ("2026-10-12", "2026-10-12"),
+            "XRechnung-3.0.2/KoSIT-2026-08-31" if legacy && profile == "XRECHNUNG" => {
+                ("2026-08-31", "2026-08-31")
+            }
+            "Factur-X-1.10" | "ZUGFeRD-2.6"
+                if syntax == "CiiD25A1"
+                    && matches!(
+                        profile,
+                        "MINIMUM" | "BASIC WL" | "BASIC" | "EN 16931" | "EXTENDED"
+                    ) =>
+            {
+                ("2026-12-08", "2027-01-04")
+            }
+            _ => return Err(Error::DescriptorMismatch),
+        };
+        let date = text(data, "policy_date")?;
+        if text(data, "published")? != publication
+            || text(data, "applies_from")? != effective
+            || !crate::protocol::calendar_date(date)
+        {
+            return Err(Error::DescriptorMismatch);
+        }
+        let stages = field(data, "stages")?;
+        let JsonKind::Array(n @ 2..) = stages.kind() else {
+            return Err(Error::DescriptorMismatch);
+        };
+        let mut members = Vec::new();
+        for i in 0..n {
+            let stage = stages.element(i).ok_or(Error::DescriptorMismatch)?;
+            object(stage, if i == 0 { 1 } else { 2 })?;
+            let member = text(stage, "member")?;
+            crate::records::check_name(member)?;
+            if i != 0 {
+                text(stage, "phase")?;
+            }
+            members.push(String::from(member));
+        }
+        let raw = bytes
+            .get(data.source_range().ok_or(Error::InvalidManifest)?)
+            .ok_or(Error::InvalidManifest)?;
+        Ok(Self {
+            descriptor: String::from(
+                core::str::from_utf8(raw).map_err(|_| Error::InvalidManifest)?,
+            ),
+            engine_build: digest(data, "engine_build")?,
+            members,
+            applicable: date >= effective,
+            profile: String::from(profile),
+        })
+    }
 }

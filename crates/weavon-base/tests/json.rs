@@ -179,3 +179,32 @@ fn the_first_error_of_a_sink_stops_the_escape_scan() {
     });
     assert_eq!((result, seen.as_str()), (Err("full"), r"ab\n"));
 }
+
+#[test]
+fn source_ranges_preserve_escapes_spacing_and_member_order() {
+    let bytes = br#"  { "z": [ 1, {"key":"\u0061"} ], "a": {} }  "#;
+    let doc = JsonValue::parse_spanned(bytes, &mut budget()).unwrap();
+    let root = doc.root();
+    let values = root.get("z").unwrap();
+    assert_eq!(
+        &bytes[root.source_range().unwrap()],
+        &bytes[2..bytes.len() - 2]
+    );
+    assert_eq!(
+        &bytes[values.source_range().unwrap()],
+        br#"[ 1, {"key":"\u0061"} ]"#
+    );
+    let text = values.element(1).unwrap().get("key").unwrap();
+    assert_eq!(&bytes[text.source_range().unwrap()], br#""\u0061""#);
+    assert_eq!(
+        &bytes[root.get("a").unwrap().source_range().unwrap()],
+        b"{}"
+    );
+    assert_eq!(
+        JsonValue::parse_bytes(bytes, &mut budget())
+            .unwrap()
+            .root()
+            .source_range(),
+        None
+    );
+}

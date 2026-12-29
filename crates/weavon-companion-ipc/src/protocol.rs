@@ -266,7 +266,7 @@ fn handshake(header: JsonRef<'_>, body: u64, fields: usize) -> Result<()> {
     Ok(())
 }
 
-fn calendar_date(date: &str) -> bool {
+pub(crate) fn calendar_date(date: &str) -> bool {
     let [a, b, c, d, b'-', e, f, b'-', g, h] = date.as_bytes() else {
         return false;
     };
@@ -305,7 +305,7 @@ fn parse_job(header: JsonRef<'_>, op: Operation, body: u64) -> Result<(Grant, Jo
         return Err(Error::VersionMismatch);
     }
     let (max_in, max_out) = op.limits();
-    if body > max_in {
+    if body > max_in.min(grant.bytes) {
         return Err(Error::BodyLimit);
     }
     if grant.max_out > max_out {
