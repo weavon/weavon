@@ -45,6 +45,60 @@ BIN = artifact("WEAVON_BIN", [cargo_binary(profile=profile) for profile in ("deb
 WASM = artifact("WEAVON_WASM_PATH", [cargo_target_dir() / "wasm32-unknown-unknown/release/weavon-browser.wasm"])
 
 
+def parse_cloudflare_headers(text):
+    rules = []
+    current = None
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        if not line or line.lstrip().startswith("#"):
+            continue
+        if not raw[0].isspace():
+            current = (line.strip(), [])
+            rules.append(current)
+            continue
+        if current is None:
+            raise AssertionError(f"Header directive before path rule: {raw!r}")
+        directive = line.strip()
+        if directive.startswith("!"):
+            if not directive.startswith("! "):
+                raise AssertionError(f"Invalid detach syntax: {raw!r}")
+            name = directive[2:].strip()
+            if not name or ":" in name:
+                raise AssertionError(f"Invalid detach header name: {raw!r}")
+            current[1].append(("detach", name.lower(), None))
+        else:
+            if ":" not in directive:
+                raise AssertionError(f"Invalid header line: {raw!r}")
+            name, value = directive.split(":", 1)
+            current[1].append(("set", name.strip().lower(), value.strip()))
+    return rules
+
+
+def cloudflare_pattern_matches(pattern, path):
+    parts = []
+    for token in re.split(r"(\*|:[A-Za-z0-9_]+)", pattern):
+        if token == "*":
+            parts.append(".*")
+        elif token.startswith(":"):
+            parts.append("[^/]+")
+        else:
+            parts.append(re.escape(token))
+    return re.fullmatch("".join(parts), path) is not None
+
+
+def evaluate_cloudflare_headers(text, path):
+    headers = {}
+    for pattern, directives in parse_cloudflare_headers(text):
+        if not cloudflare_pattern_matches(pattern, path):
+            continue
+        for action, name, value in directives:
+            if action == "detach":
+                headers.pop(name, None)
+            else:
+                headers.setdefault(name, []).append(value)
+    return headers
+
+
 class Page(HTMLParser):
     def __init__(self, case):
         super().__init__()
@@ -115,7 +169,32 @@ class Toolkit(unittest.TestCase):
                 thread.start()
                 try:
                     headers_file = (folder / "_headers").read_text(encoding="utf-8")
-                    self.assertIn("/*\n  Content-Security-Policy: " + PRIVATE_CSP, headers_file)
+                    expected_cf = [
+                        ("/", PRIVATE_CSP),
+                        ("/index.html", PRIVATE_CSP),
+                        ("/worker.js", PRIVATE_CSP),
+                        ("/offline.js", OFFLINE_CSP),
+                        ("/server.html", SERVER_CSP),
+                        ("/server", SERVER_CSP),
+                        ("/editor.js", PRIVATE_CSP),
+                        ("/frame.js", PRIVATE_CSP),
+                        ("/weavon.local.js", PRIVATE_CSP),
+                        ("/app.js", PRIVATE_CSP),
+                        ("/bridge.js", PRIVATE_CSP),
+                        ("/styles.css", PRIVATE_CSP),
+                        ("/editor.css", PRIVATE_CSP),
+                        ("/instrument-sans-latin.woff2", PRIVATE_CSP),
+                    ]
+                    for path, expected_policy in expected_cf:
+                        resolved = evaluate_cloudflare_headers(headers_file, path)
+                        self.assertEqual(resolved.get("content-security-policy"), [expected_policy], path)
+                        self.assertEqual(resolved.get("x-content-type-options"), ["nosniff"], path)
+                        self.assertEqual(resolved.get("referrer-policy"), ["no-referrer"], path)
+                        if path == "/offline.js":
+                            self.assertEqual(resolved.get("cache-control"), ["public, max-age=3600"], path)
+                            self.assertNotIn("connect-src 'none'", resolved["content-security-policy"][0])
+                        if path in ("/server.html", "/server"):
+                            self.assertNotIn("connect-src 'none'", resolved["content-security-policy"][0])
                     expected = [
                         ("/", PRIVATE_CSP, "index.html"),
                         ("/index.html", PRIVATE_CSP, "index.html"),
@@ -139,8 +218,6 @@ class Toolkit(unittest.TestCase):
                             self.assertEqual(policy, expected_policy, path)
                             self.assertEqual(reply.getheader("X-Content-Type-Options"), "nosniff", path)
                             self.assertEqual(reply.getheader("Referrer-Policy"), "no-referrer", path)
-                            if path in ("/", "/index.html", "/worker.js", "/server.html", "/offline.js"):
-                                self.assertIn(path + "\n  Content-Security-Policy: " + policy, headers_file)
                             if path == "/offline.js":
                                 self.assertEqual(reply.getheader("Cache-Control"), "public, max-age=3600")
                         finally:

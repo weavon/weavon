@@ -48,6 +48,10 @@ function patchZip(zipBytes, replacements) {
     entries.push({ name, data });
     cdOffset += 46 + nameLen + extraLen + commentLen;
   }
+  const seen = new Set(entries.map(entry => entry.name));
+  for (const [name, content] of Object.entries(replacements)) {
+    if (!seen.has(name)) entries.push({ name, data: Buffer.from(content, "utf8") });
+  }
   const locals = [];
   const centrals = [];
   let offset = 0;
@@ -222,6 +226,29 @@ async function check() {
   });
   assert.equal(hidRes.reason, undefined);
   assert.deepEqual(frame(hidRes.output).header.formula_deltas.map(d => [d.before, d.after]), [["15", "17"], ["35", "37"]]);
+
+  const tableBook = patchZip(xlsxFixture, {
+    "xl/worksheets/sheet1.xml": '<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:C6"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Group</t></is></c><c r="B1" t="inlineStr"><is><t>Amount</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>x</t></is></c><c r="B2" t="n"><v>10</v></c></row><row r="3" hidden="1"><c r="A3" t="inlineStr"><is><t>y</t></is></c><c r="B3" t="n"><v>20</v></c></row><row r="4"><c r="A4" t="inlineStr"><is><t>x</t></is></c><c r="B4" t="n"><v>5</v></c></row><row r="6"><c r="B6" t="n"><f>SUBTOTAL(9,B2:B4)</f><v>15</v></c><c r="C6" t="n"><v>1</v></c></row></sheetData><tableParts count="1"><tablePart r:id="rTable1"/></tableParts></worksheet>',
+    "xl/worksheets/_rels/sheet1.xml.rels": '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rTable1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>',
+    "xl/tables/table1.xml": '<?xml version="1.0" encoding="UTF-8"?><table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Items" displayName="Items" ref="A1:B4" headerRowCount="1" totalsRowCount="0"><autoFilter ref="A1:B4"><filterColumn colId="0"><filters><filter val="x"/></filters></filterColumn></autoFilter><tableColumns count="2"><tableColumn id="1" name="Group"/><tableColumn id="2" name="Amount"/></tableColumns></table>',
+  });
+  const tblOpen = await run({ source: "table.xlsx", from: "xlsx", file: tableBook });
+  const tblKeep = await run({
+    source: "table.xlsx",
+    from: "xlsx",
+    file: tblOpen.output,
+    change: { address: "table.xlsx#Totals/C6:C6", kind: "number", new: "2", expect_sha256: frame(tblOpen.view).header.revision },
+  });
+  assert.equal(tblKeep.reason, undefined);
+  assert.deepEqual(frame(tblKeep.output).header.formula_deltas, []);
+  const tblEdit = await run({
+    source: "table.xlsx",
+    from: "xlsx",
+    file: frame(tblKeep.output).body,
+    change: { address: "table.xlsx#Totals/B2:B2", kind: "number", new: "12", expect_sha256: frame(tblKeep.view).header.revision },
+  });
+  assert.equal(tblEdit.reason, undefined);
+  assert.deepEqual(frame(tblEdit.output).header.formula_deltas.map(d => [d.before, d.after]), [["15", "17"]]);
 
   const plain100 = encoder.encode(Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join("\n"));
   const pOpen = await run({ source: "notes.txt", from: "plain", file: plain100 });

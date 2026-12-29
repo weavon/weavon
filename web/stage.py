@@ -64,10 +64,17 @@ return new WeavonWasm(await Runtime.load(compiled), compiled);
         f"  Content-Security-Policy: {CSP}\n"
         "  X-Content-Type-Options: nosniff\n"
         "  Referrer-Policy: no-referrer\n"
+        "/server.html\n"
+        "  ! Content-Security-Policy\n"
+        f"  Content-Security-Policy: {SERVER_CSP}\n"
+        "/server\n"
+        "  ! Content-Security-Policy\n"
+        f"  Content-Security-Policy: {SERVER_CSP}\n"
+        "/offline.js\n"
+        "  ! Content-Security-Policy\n"
+        f"  Content-Security-Policy: {OFFLINE_CSP}\n"
+        "  Cache-Control: public, max-age=3600\n"
     )
-    policy += "".join(f"{path}\n  Content-Security-Policy: {CSP}\n" for path in ("/", "/index.html", "/worker.js"))
-    policy += f"/server.html\n  Content-Security-Policy: {SERVER_CSP}\n"
-    policy += f"/offline.js\n  Content-Security-Policy: {OFFLINE_CSP}\n  Cache-Control: public, max-age=3600\n"
     (dest / "_headers").write_text(policy, encoding="utf-8")
     build = hashlib.sha256()
     for path in sorted(dest.iterdir()):

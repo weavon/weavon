@@ -48,21 +48,158 @@ fn read_xml(archive: &mut Archive<'_>, budget: &XmlBudget, path: &str) -> Option
     Some(Some(budget.parse(text, XmlOptions::default()).ok()?))
 }
 
-fn active_auto_filter_rows(worksheet: &XmlElement) -> Option<(u32, u32)> {
-    let filter = worksheet
-        .elements()
-        .find(|el| is_spreadsheet(el, "autoFilter"))?;
-    if !filter
-        .elements()
-        .any(|el| is_spreadsheet(el, "filterColumn"))
-    {
-        return None;
+#[derive(Clone, Copy)]
+struct FilteredRows {
+    first_data: u32,
+    last_data: u32,
+}
+
+impl FilteredRows {
+    fn contains(self, row: u32) -> bool {
+        row >= self.first_data && row <= self.last_data
     }
-    let area = filter.attr_unqualified("ref")?;
+}
+
+fn filter_column_has_criteria(column: &XmlElement) -> bool {
+    column.elements().any(|child| {
+        if is_spreadsheet(child, "filters") {
+            matches!(child.attr_unqualified("blank"), Some("1" | "true"))
+                || child.elements().any(|item| {
+                    is_spreadsheet(item, "filter") || is_spreadsheet(item, "dateGroupItem")
+                })
+        } else if is_spreadsheet(child, "customFilters") {
+            child
+                .elements()
+                .any(|item| is_spreadsheet(item, "customFilter"))
+        } else if is_spreadsheet(child, "top10")
+            || is_spreadsheet(child, "dynamicFilter")
+            || is_spreadsheet(child, "colorFilter")
+            || is_spreadsheet(child, "iconFilter")
+        {
+            true
+        } else if is_spreadsheet(child, "extLst") {
+            child.elements().any(|ext| {
+                ext.elements().any(|inner| {
+                    matches!(
+                        inner.name.local.as_str(),
+                        "filters"
+                            | "customFilters"
+                            | "top10"
+                            | "dynamicFilter"
+                            | "colorFilter"
+                            | "iconFilter"
+                    )
+                })
+            })
+        } else {
+            false
+        }
+    })
+}
+
+fn parse_filtered_rows(area: &str, header_rows: u32, trailing_rows: u32) -> Option<FilteredRows> {
     let (from, to) = area.split_once(':').unwrap_or((area, area));
     let first = CellPos::parse(from.trim())?;
     let last = CellPos::parse(to.trim())?;
-    Some((first.row.min(last.row), first.row.max(last.row)))
+    let first_data = first.row.min(last.row).checked_add(header_rows)?;
+    let last_data = first.row.max(last.row).checked_sub(trailing_rows)?;
+    (first_data <= last_data).then_some(FilteredRows {
+        first_data,
+        last_data,
+    })
+}
+
+fn active_auto_filter_rows(
+    filter: &XmlElement,
+    fallback_ref: Option<&str>,
+    header_rows: u32,
+    fallback_trailing_rows: u32,
+) -> Option<FilteredRows> {
+    if !filter
+        .elements()
+        .any(|el| is_spreadsheet(el, "filterColumn") && filter_column_has_criteria(el))
+    {
+        return None;
+    }
+    if let Some(area) = filter.attr_unqualified("ref") {
+        parse_filtered_rows(area, header_rows, 0)
+    } else {
+        parse_filtered_rows(fallback_ref?, header_rows, fallback_trailing_rows)
+    }
+}
+
+fn collect_sheet_filter_rows(
+    archive: &mut Archive<'_>,
+    budget: &XmlBudget,
+    sheet_path: &str,
+    worksheet: &XmlElement,
+) -> Option<Vec<FilteredRows>> {
+    let mut ranges = Vec::new();
+    if let Some(filter) = worksheet
+        .elements()
+        .find(|el| is_spreadsheet(el, "autoFilter"))
+        && let Some(rows) = active_auto_filter_rows(filter, None, 1, 0)
+    {
+        ranges.push(rows);
+    }
+    let Some(table_parts) = worksheet
+        .elements()
+        .find(|el| is_spreadsheet(el, "tableParts"))
+    else {
+        return Some(ranges);
+    };
+    let table_rel_ids: Vec<&str> = table_parts
+        .elements()
+        .filter(|el| is_spreadsheet(el, "tablePart"))
+        .filter_map(rel_id)
+        .collect();
+    if table_rel_ids.is_empty() {
+        return Some(ranges);
+    }
+    let Some(rels_doc) = read_xml(archive, budget, &rels_part_for(sheet_path))? else {
+        return Some(ranges);
+    };
+    let mut rels: BTreeMap<String, Relationship> = BTreeMap::new();
+    for rel in parse_relationships(&rels_doc) {
+        rels.insert(rel.id.to_string(), rel);
+    }
+    for id in table_rel_ids {
+        let Some(table_path) = rels
+            .get(id)
+            .filter(|rel| !rel.external && rel.kind.rsplit('/').next() == Some("table"))
+            .and_then(|rel| resolve_target(sheet_path, &rel.target))
+        else {
+            continue;
+        };
+        let Some(table_doc) = read_xml(archive, budget, &table_path)? else {
+            continue;
+        };
+        if !is_spreadsheet(&table_doc.root, "table") {
+            continue;
+        }
+        let header_rows = match table_doc.root.attr_unqualified("headerRowCount") {
+            Some(raw) => raw.trim().parse::<u32>().ok()?,
+            None => 1,
+        };
+        let totals_rows = match table_doc.root.attr_unqualified("totalsRowCount") {
+            Some(raw) => raw.trim().parse::<u32>().ok()?,
+            None => 0,
+        };
+        if let Some(filter) = table_doc
+            .root
+            .elements()
+            .find(|el| is_spreadsheet(el, "autoFilter"))
+            && let Some(rows) = active_auto_filter_rows(
+                filter,
+                table_doc.root.attr_unqualified("ref"),
+                header_rows,
+                totals_rows,
+            )
+        {
+            ranges.push(rows);
+        }
+    }
+    Some(ranges)
 }
 
 fn load_package_metadata(
@@ -163,7 +300,7 @@ fn load_package_metadata(
         if !is_spreadsheet(&sheet_doc.root, "worksheet") {
             continue;
         }
-        let filter_rows = active_auto_filter_rows(&sheet_doc.root);
+        let filter_rows = collect_sheet_filter_rows(&mut archive, &budget, &path, &sheet_doc.root)?;
         let Some(sheet_data) = sheet_doc
             .root
             .elements()
@@ -183,9 +320,7 @@ fn load_package_metadata(
             last_row = row_num;
             if matches!(row_el.attr_unqualified("hidden"), Some("1" | "true")) {
                 let row_zero = row_num - 1;
-                let hidden_by = if filter_rows
-                    .is_some_and(|(first, last)| row_zero > first && row_zero <= last)
-                {
+                let hidden_by = if filter_rows.iter().any(|range| range.contains(row_zero)) {
                     HiddenBy::Filter
                 } else {
                     HiddenBy::User
@@ -390,9 +525,10 @@ mod tests {
     fn patch_xlsx(replacements: &[(&str, &str)]) -> Vec<u8> {
         let mut overlay = ArchiveOverlay::open(FIXTURE, ArchiveLimits::default()).unwrap();
         for (part, content) in replacements {
-            overlay
-                .replace((*part).to_owned(), content.as_bytes().to_vec())
-                .unwrap();
+            let bytes = content.as_bytes().to_vec();
+            if overlay.replace((*part).to_owned(), bytes.clone()).is_err() {
+                overlay.add((*part).to_owned(), bytes).unwrap();
+            }
         }
         overlay.write().unwrap().bytes
     }
@@ -498,7 +634,7 @@ mod tests {
         );
 
         let filtered_sheet_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:B4"/><sheetData><row r="1"><c r="A1" t="n"><v>10</v></c></row><row r="2" hidden="1"><c r="A2" t="n"><v>20</v></c></row><row r="3"><c r="A3" t="n"><v>5</v></c></row><row r="4"><c r="A4" t="n"><f>SUBTOTAL(109,A1:A3)</f><v>15</v></c><c r="B4" t="n"><f>SUBTOTAL(9,A1:A3)</f><v>15</v></c></row></sheetData><autoFilter ref="A1:A3"><filterColumn colId="0"/></autoFilter></worksheet>"#;
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:B4"/><sheetData><row r="1"><c r="A1" t="n"><v>10</v></c></row><row r="2" hidden="1"><c r="A2" t="n"><v>20</v></c></row><row r="3"><c r="A3" t="n"><v>5</v></c></row><row r="4"><c r="A4" t="n"><f>SUBTOTAL(109,A1:A3)</f><v>15</v></c><c r="B4" t="n"><f>SUBTOTAL(9,A1:A3)</f><v>15</v></c></row></sheetData><autoFilter ref="A1:A3"><filterColumn colId="0"><filters><filter val="5"/></filters></filterColumn></autoFilter></worksheet>"#;
         let filtered_bytes = patch_xlsx(&[("xl/worksheets/sheet1.xml", filtered_sheet_xml)]);
         let filtered_open = run_editor(
             &filtered_bytes,
@@ -526,6 +662,178 @@ mod tests {
                 {"address":"filtered.xlsx#Totals/B4:B4","before":"15","after":"17"}
             ])
         );
+
+        let empty_filter_col_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:B4"/><sheetData><row r="1"><c r="A1" t="n"><v>10</v></c></row><row r="2" hidden="1"><c r="A2" t="n"><v>20</v></c></row><row r="3"><c r="A3" t="n"><v>5</v></c></row><row r="4"><c r="A4" t="n"><f>SUBTOTAL(109,A1:A3)</f><v>15</v></c><c r="B4" t="n"><f>SUBTOTAL(9,A1:A3)</f><v>35</v></c></row></sheetData><autoFilter ref="A1:A3"><filterColumn colId="0" hiddenButton="1"/></autoFilter></worksheet>"#;
+        let empty_col_bytes = patch_xlsx(&[("xl/worksheets/sheet1.xml", empty_filter_col_xml)]);
+        let empty_col_open = run_editor(
+            &empty_col_bytes,
+            json!({"protocol":"editor.v1","source":"empty-col.xlsx","from":"xlsx","action":"open"}),
+        );
+        let (empty_col_header, _) = decode_frame(&empty_col_open);
+        let empty_col_apply = run_editor(
+            &empty_col_bytes,
+            json!({
+                "protocol":"editor.v1",
+                "source":"empty-col.xlsx",
+                "from":"xlsx",
+                "action":"apply",
+                "address":"empty-col.xlsx#Totals/A1:A1",
+                "expect_sha256": empty_col_header["revision"],
+                "kind":"number",
+                "new":"12"
+            }),
+        );
+        let (empty_col_apply_header, _) = decode_frame(&empty_col_apply);
+        assert_eq!(
+            empty_col_apply_header["formula_deltas"],
+            json!([
+                {"address":"empty-col.xlsx#Totals/A4:A4","before":"15","after":"17"},
+                {"address":"empty-col.xlsx#Totals/B4:B4","before":"35","after":"37"}
+            ])
+        );
+    }
+
+    #[test]
+    fn table_filters_are_honored_by_subtotal_functions() {
+        let sheet_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:F6"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Group</t></is></c><c r="B1" t="inlineStr"><is><t>Amount</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>x</t></is></c><c r="B2" t="n"><v>10</v></c></row><row r="3" hidden="1"><c r="A3" t="inlineStr"><is><t>y</t></is></c><c r="B3" t="n"><v>20</v></c></row><row r="4"><c r="A4" t="inlineStr"><is><t>x</t></is></c><c r="B4" t="n"><v>5</v></c></row><row r="5" hidden="1"><c r="B5" t="n"><v>100</v></c></row><row r="6"><c r="B6" t="n"><f>SUBTOTAL(9,B2:B4)</f><v>15</v></c><c r="C6" t="n"><v>1</v></c><c r="D6" t="n"><f>SUBTOTAL(109,B2:B4)</f><v>15</v></c><c r="E6" t="n"><f>SUBTOTAL(9,B2:B5)</f><v>115</v></c><c r="F6" t="n"><f>SUBTOTAL(109,B2:B5)</f><v>15</v></c></row></sheetData><tableParts count="1"><tablePart r:id="rTable1"/></tableParts></worksheet>"#;
+        let sheet_rels_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rTable1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>"#;
+        let active_table_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Items" displayName="Items" ref="A1:B4" headerRowCount="1" totalsRowCount="0"><autoFilter ref="A1:B4"><filterColumn colId="0"><filters><filter val="x"/></filters></filterColumn></autoFilter><tableColumns count="2"><tableColumn id="1" name="Group"/><tableColumn id="2" name="Amount"/></tableColumns></table>"#;
+        let bytes = patch_xlsx(&[
+            ("xl/worksheets/sheet1.xml", sheet_xml),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels_xml),
+            ("xl/tables/table1.xml", active_table_xml),
+        ]);
+        let opened = run_editor(
+            &bytes,
+            json!({"protocol":"editor.v1","source":"table-filtered.xlsx","from":"xlsx","action":"open"}),
+        );
+        let (open_header, _) = decode_frame(&opened);
+
+        let unrelated = run_editor(
+            &bytes,
+            json!({
+                "protocol":"editor.v1",
+                "source":"table-filtered.xlsx",
+                "from":"xlsx",
+                "action":"apply",
+                "address":"table-filtered.xlsx#Totals/C6:C6",
+                "expect_sha256": open_header["revision"],
+                "kind":"number",
+                "new":"2"
+            }),
+        );
+        let (unrelated_header, unrelated_bytes) = decode_frame(&unrelated);
+        assert_eq!(unrelated_header["formula_deltas"], json!([]));
+        let reopened = run_editor(
+            unrelated_bytes,
+            json!({"protocol":"editor.v1","source":"table-filtered.xlsx","from":"xlsx","action":"open"}),
+        );
+        let (_, view) = decode_frame(&reopened);
+        let entries: JsonValue = serde_json::from_slice(view).unwrap();
+        let b6 = entries
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["address"] == "table-filtered.xlsx#Totals/B6:B6")
+            .unwrap();
+        assert_eq!(b6["display"], "15");
+
+        let edited = run_editor(
+            &bytes,
+            json!({
+                "protocol":"editor.v1",
+                "source":"table-filtered.xlsx",
+                "from":"xlsx",
+                "action":"apply",
+                "address":"table-filtered.xlsx#Totals/B2:B2",
+                "expect_sha256": open_header["revision"],
+                "kind":"number",
+                "new":"12"
+            }),
+        );
+        let (edited_header, _) = decode_frame(&edited);
+        assert_eq!(
+            edited_header["formula_deltas"],
+            json!([
+                {"address":"table-filtered.xlsx#Totals/B6:B6","before":"15","after":"17"},
+                {"address":"table-filtered.xlsx#Totals/D6:D6","before":"15","after":"17"},
+                {"address":"table-filtered.xlsx#Totals/E6:E6","before":"115","after":"117"},
+                {"address":"table-filtered.xlsx#Totals/F6:F6","before":"15","after":"17"}
+            ])
+        );
+
+        let inactive_table_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Items" displayName="Items" ref="A1:B4" headerRowCount="1" totalsRowCount="0"><autoFilter ref="A1:B4"><filterColumn colId="0" hiddenButton="1"/></autoFilter><tableColumns count="2"><tableColumn id="1" name="Group"/><tableColumn id="2" name="Amount"/></tableColumns></table>"#;
+        let inactive_sheet_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:D6"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Group</t></is></c><c r="B1" t="inlineStr"><is><t>Amount</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>x</t></is></c><c r="B2" t="n"><v>10</v></c></row><row r="3" hidden="1"><c r="A3" t="inlineStr"><is><t>y</t></is></c><c r="B3" t="n"><v>20</v></c></row><row r="4"><c r="A4" t="inlineStr"><is><t>x</t></is></c><c r="B4" t="n"><v>5</v></c></row><row r="6"><c r="B6" t="n"><f>SUBTOTAL(9,B2:B4)</f><v>35</v></c><c r="D6" t="n"><f>SUBTOTAL(109,B2:B4)</f><v>15</v></c></row></sheetData><tableParts count="1"><tablePart r:id="rTable1"/></tableParts></worksheet>"#;
+        let inactive_bytes = patch_xlsx(&[
+            ("xl/worksheets/sheet1.xml", inactive_sheet_xml),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels_xml),
+            ("xl/tables/table1.xml", inactive_table_xml),
+        ]);
+        let inactive_open = run_editor(
+            &inactive_bytes,
+            json!({"protocol":"editor.v1","source":"table-unfiltered.xlsx","from":"xlsx","action":"open"}),
+        );
+        let (inactive_header, _) = decode_frame(&inactive_open);
+        let inactive_apply = run_editor(
+            &inactive_bytes,
+            json!({
+                "protocol":"editor.v1",
+                "source":"table-unfiltered.xlsx",
+                "from":"xlsx",
+                "action":"apply",
+                "address":"table-unfiltered.xlsx#Totals/B2:B2",
+                "expect_sha256": inactive_header["revision"],
+                "kind":"number",
+                "new":"12"
+            }),
+        );
+        let (inactive_apply_header, _) = decode_frame(&inactive_apply);
+        assert_eq!(
+            inactive_apply_header["formula_deltas"],
+            json!([
+                {"address":"table-unfiltered.xlsx#Totals/B6:B6","before":"35","after":"37"},
+                {"address":"table-unfiltered.xlsx#Totals/D6:D6","before":"15","after":"17"}
+            ])
+        );
+
+        let multi_sheet_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><dimension ref="A1:D10"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>G1</t></is></c><c r="B1" t="inlineStr"><is><t>V1</t></is></c></row><row r="2"><c r="B2" t="n"><v>10</v></c></row><row r="3" hidden="1"><c r="B3" t="n"><v>20</v></c></row><row r="6"><c r="A6" t="inlineStr"><is><t>G2</t></is></c><c r="B6" t="inlineStr"><is><t>V2</t></is></c></row><row r="7"><c r="B7" t="n"><v>4</v></c></row><row r="8" hidden="1"><c r="B8" t="n"><v>9</v></c></row><row r="10"><c r="B10" t="n"><f>SUBTOTAL(9,B2:B3)</f><v>30</v></c><c r="C10" t="n"><f>SUBTOTAL(9,B7:B8)</f><v>4</v></c><c r="D10" t="n"><v>1</v></c></row></sheetData><tableParts count="2"><tablePart r:id="rTable1"/><tablePart r:id="rTable2"/></tableParts></worksheet>"#;
+        let multi_rels_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rTable1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/><Relationship Id="rTable2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table2.xml"/></Relationships>"#;
+        let table2_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="2" name="Second" displayName="Second" ref="A6:B8" headerRowCount="1" totalsRowCount="0"><autoFilter ref="A6:B8"><filterColumn colId="1"><customFilters><customFilter operator="lessThan" val="5"/></customFilters></filterColumn></autoFilter><tableColumns count="2"><tableColumn id="1" name="G2"/><tableColumn id="2" name="V2"/></tableColumns></table>"#;
+        let multi_bytes = patch_xlsx(&[
+            ("xl/worksheets/sheet1.xml", multi_sheet_xml),
+            ("xl/worksheets/_rels/sheet1.xml.rels", multi_rels_xml),
+            ("xl/tables/table1.xml", inactive_table_xml),
+            ("xl/tables/table2.xml", table2_xml),
+        ]);
+        let multi_open = run_editor(
+            &multi_bytes,
+            json!({"protocol":"editor.v1","source":"multi-table.xlsx","from":"xlsx","action":"open"}),
+        );
+        let (multi_header, _) = decode_frame(&multi_open);
+        let multi_apply = run_editor(
+            &multi_bytes,
+            json!({
+                "protocol":"editor.v1",
+                "source":"multi-table.xlsx",
+                "from":"xlsx",
+                "action":"apply",
+                "address":"multi-table.xlsx#Totals/D10:D10",
+                "expect_sha256": multi_header["revision"],
+                "kind":"number",
+                "new":"2"
+            }),
+        );
+        let (multi_apply_header, _) = decode_frame(&multi_apply);
+        assert_eq!(multi_apply_header["formula_deltas"], json!([]));
     }
 
     #[test]
