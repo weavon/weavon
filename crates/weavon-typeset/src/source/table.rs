@@ -188,8 +188,20 @@ impl SourceTable {
         let grid: f64 = self.grid.iter().sum();
         let preferred = self.part.map(|part| part * w);
         let total = preferred.filter(|total| (grid / total - 1.0).abs() > GRID_TOLERANCE);
-        let scale = total.unwrap_or(grid).min(room) / grid;
-        Some(self.grid.iter().map(|width| width * scale).collect())
+        use weavon_office_layout_rules::{
+            table_layout::{PreferredWidth, TableLayout, TableSpec},
+            units::Twips,
+        };
+        let twips = |pt: f64| Twips((pt * 20.0).round() as i64);
+        let widths: Vec<_> = self.grid.iter().copied().map(twips).collect();
+        let spec = TableSpec {
+            grid: &widths,
+            layout: TableLayout::Fixed,
+            width: PreferredWidth::Fixed(twips(total.unwrap_or(grid).min(room))),
+            ..Default::default()
+        };
+        let columns = spec.column_widths(twips(room));
+        Some(columns.into_iter().map(Twips::to_points).collect())
     }
 }
 

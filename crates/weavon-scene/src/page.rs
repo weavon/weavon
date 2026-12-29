@@ -429,6 +429,12 @@ pub enum Orientation {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DocSettings {
+    /// The Word compatibility mode, when known.
+    pub compatibility_mode: Option<u32>,
+    /// Ignore external leading in the font.
+    pub no_leading: bool,
+    /// Add paragraph spacing on both sides of a boundary.
+    pub no_html_spacing: bool,
     /// The reader mode of tracked changes: which runs are in the tree.
     pub track_changes: TrackChanges,
     /// Even pages have their own headers (`w:evenAndOddHeaders`).

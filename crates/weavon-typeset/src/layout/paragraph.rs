@@ -350,6 +350,96 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
+    fn source_height(&self, line: &Line, last: bool, default: f64) -> f64 {
+        let Some(format) = self.drawn_para_format else {
+            return default;
+        };
+        let largest = line
+            .segs
+            .iter()
+            .map(|seg| self.ts.style(seg.style).font_size())
+            .fold(format.size, f64::max);
+        format.measured_height(largest, last)
+    }
+
+    fn word_breaks(&mut self, lines: &[Line], base: f64, lh: f64) -> Result<Vec<usize>> {
+        use weavon_office_pagination as p;
+        let Some(format) = self.drawn_para_format else {
+            return Ok(Vec::new());
+        };
+        if lines.len() < 2 || self.foot.in_note() {
+            return Ok(Vec::new());
+        }
+        let room = (self.y - self.content_bottom()).max(0.0);
+        let height = (self.top() - self.bottom()).max(room);
+        let mut measured = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut used = 0.0;
+        for (i, line) in lines.iter().enumerate() {
+            if i.is_multiple_of(64) {
+                self.ctx.check_deadline()?;
+            }
+            let h = self.source_height(line, i + 1 == lines.len(), lh);
+            let (above, below) = line.line_vertical_extra(base, h, &self.ts);
+            let mut item = p::Line::new(h + above.max(0.0) + below.max(0.0));
+            item.notes = self.measured_notes(line, &mut seen)?;
+            used += item.height + item.notes.height;
+            measured.push(item);
+        }
+        let separator = if seen.is_empty() {
+            0.0
+        } else {
+            self.note_separator()
+        };
+        if used + separator <= room {
+            return Ok(Vec::new());
+        }
+        let keep = p::KeepRules {
+            lines: format.keep_lines,
+            widow_control: format.widow_control,
+            ..Default::default()
+        };
+        let mut blocks = Vec::new();
+        if height > room && !self.at_fresh_top() {
+            blocks.push(p::Block::Paragraph(p::Paragraph {
+                lines: vec![p::Line::new(height - room)],
+                ..Default::default()
+            }));
+        }
+        let index = blocks.len();
+        blocks.push(p::Block::Paragraph(p::Paragraph {
+            keep,
+            lines: measured,
+            ..Default::default()
+        }));
+        let doc = p::Document {
+            section: p::Section {
+                page: p::PageSetup {
+                    height,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            compat: Default::default(),
+            note_separator: separator,
+            blocks,
+            max_pages: lines.len() + 2,
+        };
+        let Ok(pages) = p::paginate_on_grid(&doc, p::LayoutGrid::Unquantized) else {
+            return Ok(Vec::new());
+        };
+        Ok(pages
+            .iter()
+            .skip(1)
+            .filter_map(|page| {
+                page.fragments
+                    .iter()
+                    .find(|f| f.block == index)
+                    .map(|f| f.lines.start)
+            })
+            .collect())
+    }
+
     /// Draws the lines that `wrap` makes for a width. Returns the lines, or
     /// `None` when a page of another width changed them.
     #[inline(never)]
@@ -364,7 +454,7 @@ impl<'d> Layout<'d, '_> {
     ) -> Result<Option<Vec<Line>>> {
         let mut cur_w = self.effective_width(x, w);
         let mut lines = wrap(self, cur_w)?;
-        if lines.len() >= 2 {
+        if self.drawn_para_format.is_none() && lines.len() >= 2 {
             self.ensure(2.0 * lh)?;
             let next_w = self.effective_width(x, w);
             if (next_w - cur_w).abs() >= 0.5 {
@@ -372,17 +462,22 @@ impl<'d> Layout<'d, '_> {
                 lines = wrap(self, cur_w)?;
             }
         }
+        let mut breaks = self.word_breaks(&lines, base, lh)?.into_iter().peekable();
         let mut whole = true;
         let mut idx = 0usize;
         while let Some(cur_line) = lines.get(idx) {
             if idx.is_multiple_of(32) {
                 self.ctx.check_deadline()?;
             }
-            let (above, below) = cur_line.line_vertical_extra(base, lh, &self.ts);
+            let line_height = self.source_height(cur_line, idx + 1 == lines.len(), lh);
+            let (above, below) = cur_line.line_vertical_extra(base, line_height, &self.ts);
             let (above, below) = (above.max(0.0), below.max(0.0));
             let page_before = self.page;
-            self.ensure(lh + above + below)?;
-            let admitted = self.admit_notes(cur_line, lh + above + below)?;
+            if breaks.next_if_eq(&idx).is_some() && !self.at_fresh_top() {
+                self.new_page()?;
+            }
+            self.ensure(line_height + above + below)?;
+            let admitted = self.admit_notes(cur_line, line_height + above + below)?;
             if self.page != page_before {
                 let next_w = self.effective_width(x, w);
                 if (next_w - cur_w).abs() >= 0.5 {
@@ -393,6 +488,7 @@ impl<'d> Layout<'d, '_> {
                     lines =
                         self.wrap_prose_with_dir(&remaining, x, cur_w, base, align, base_dir)?;
                     idx = 0;
+                    breaks = self.word_breaks(&lines, base, lh)?.into_iter().peekable();
                     continue;
                 }
             }
@@ -400,8 +496,8 @@ impl<'d> Layout<'d, '_> {
                 continue;
             }
             let top = self.y - above;
-            self.draw_marked_line(cur_line, x, cur_w, top, lh, base, align);
-            self.y -= lh + above + below;
+            self.draw_marked_line(cur_line, x, cur_w, top, line_height, base, align);
+            self.y -= line_height + above + below;
             self.check_size()?;
             idx += 1;
         }

@@ -256,6 +256,46 @@ impl<'d> Layout<'d, '_> {
         }
     }
 
+    pub(super) fn note_separator(&self) -> f64 {
+        self.note_metrics().separator
+    }
+
+    pub(super) fn measured_notes(
+        &mut self,
+        line: &Line,
+        seen: &mut std::collections::HashSet<usize>,
+    ) -> Result<weavon_office_pagination::Notes> {
+        use weavon_office_pagination::{NoteSplit, Notes};
+        let mut calls = Vec::new();
+        self.add_note_calls(slice::from_ref(line), &mut calls);
+        if calls.is_empty() {
+            return Ok(Notes::default());
+        }
+        let ids = self.plan_calls(&calls)?;
+        let mut notes = Notes::default();
+        let metrics = self.note_metrics();
+        for id in ids {
+            let heights = self.foot.heights(id);
+            if heights.is_empty() || !seen.insert(id) {
+                continue;
+            }
+            if seen.len() > 1 {
+                notes.height += metrics.gap;
+            }
+            notes.split = if heights.len() > 1 {
+                Some(NoteSplit {
+                    stays: notes.height + heights.first().copied().unwrap_or_default(),
+                    goes: heights.last().copied().unwrap_or_default(),
+                    line: metrics.lh,
+                })
+            } else {
+                None
+            };
+            notes.height += heights.iter().sum::<f64>();
+        }
+        Ok(notes)
+    }
+
     /// Reserves room for the notes that `line` calls when the line of
     /// `height` goes at the current position. Returns `false` after it
     /// moves the flow to the next column or page instead.

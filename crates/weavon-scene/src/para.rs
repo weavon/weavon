@@ -21,6 +21,8 @@ pub struct Paragraph {
     pub format: ParaFormatId,
     /// The format of the paragraph mark.
     pub mark: RunFormatId,
+    /// The paragraph mark sets its own font size.
+    pub explicit_mark_size: bool,
     /// The list label, when the paragraph is in a list.
     pub list: Option<ListMark>,
     /// The runs of the paragraph, in order.
@@ -36,6 +38,7 @@ impl Paragraph {
             style: None,
             format,
             mark,
+            explicit_mark_size: false,
             list: None,
             runs: Vec::new(),
             revision: None,
@@ -75,6 +78,8 @@ pub struct ParaFormat {
     pub page_break_before: bool,
     /// Prevent a single line at the top or bottom of a page.
     pub widow_control: bool,
+    /// The paragraph ignores the section line grid.
+    pub ignore_grid: bool,
     /// The borders of the paragraph (`w:pBdr`).
     pub borders: ParaBorders,
     /// The background of the paragraph (`w:shd`).

@@ -115,7 +115,16 @@ pub(crate) fn first_name(name: &str) -> &str {
 pub(crate) fn has_widths_of(drawn: &str, name: &str) -> bool {
     let open = office_font(name).map(|font| font.open);
     let same = |other: &str| drawn.eq_ignore_ascii_case(other);
-    same(name) || open.is_some_and(same) || tinos(name).is_some_and(same)
+    same(name)
+        || open.is_some_and(same)
+        || tinos(name).is_some_and(same)
+        || weavon_office_metrics::office_family(name).is_some_and(|family| {
+            same(family.name)
+                || family
+                    .substitutes
+                    .iter()
+                    .any(|s| s.fit == weavon_office_metrics::Fit::Widths && same(s.family))
+        })
 }
 
 fn tinos(name: &str) -> Option<&'static str> {
@@ -131,14 +140,23 @@ fn families(font: &FontFace) -> impl Iterator<Item = &str> {
     let office = alias.map(|(_, office)| *office);
     let known = office.unwrap_or(name);
     let open = office_font(known).map(|font| font.open);
+    let family = weavon_office_metrics::office_family(known);
     let names = [
         Some(name),
         font.alt_name.as_deref(),
         office,
-        open,
-        tinos(known),
+        family.map(|f| f.name),
     ];
-    names.into_iter().flatten()
+    names
+        .into_iter()
+        .flatten()
+        .chain(
+            family
+                .into_iter()
+                .flat_map(|f| f.substitutes.iter().map(|s| s.family)),
+        )
+        .chain(open)
+        .chain(tinos(known))
 }
 
 #[derive(Clone)]

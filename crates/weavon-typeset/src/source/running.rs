@@ -86,6 +86,8 @@ pub(crate) struct Picture {
 /// A picture or a text box with its own place on the page.
 #[derive(Debug)]
 pub(crate) struct Float {
+    pub(crate) wrap: weavon_scene::Wrap,
+    pub(crate) mode: u8,
     pub(crate) position: Position,
     /// The place in the group that holds the drawing.
     pub(crate) offset: (f64, f64),
@@ -290,12 +292,16 @@ impl Running {
     fn pick(&self, at: PagePlace, set: fn(&Section) -> &HeaderSet) -> Option<&(Story, f64)> {
         let section = self.sections.get(at.section)?;
         let set = set(section);
-        let id = if section.title_page && at.first {
-            set.first
-        } else if section.even_and_odd && at.number.is_multiple_of(2) {
-            set.even
-        } else {
-            set.default
+        use weavon_office_layout_rules::sections_headers::{HeaderKind, header_kind};
+        let id = match header_kind(
+            section.title_page,
+            section.even_and_odd,
+            at.first,
+            (at.number % 2) as i64,
+        ) {
+            HeaderKind::First => set.first,
+            HeaderKind::Even => set.even,
+            HeaderKind::Default => set.default,
         };
         let id = id?;
         self.stories
@@ -504,7 +510,13 @@ fn drawing_of(scene: &SceneDoc, id: DrawingId, depth: usize) -> Option<Span> {
         }
         _ => return None,
     };
+    let wrap = match placement {
+        DrawingPlacement::Floating { floating } => floating.wrap,
+        _ => weavon_scene::Wrap::None { behind: false },
+    };
     Some(Span::Float(Float {
+        wrap,
+        mode: scene.settings().compatibility_mode.unwrap_or(12).min(255) as u8,
         position,
         offset,
         width,

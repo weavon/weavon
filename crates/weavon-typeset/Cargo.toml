@@ -14,6 +14,9 @@ authors.workspace = true
 shaper-harfrust = ["weavon-font/shaper-harfrust"]
 
 [dependencies]
+weavon-office-metrics = { workspace = true }
+weavon-office-pagination = { workspace = true }
+weavon-office-layout-rules = { workspace = true }
 weavon-align = { workspace = true }
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }

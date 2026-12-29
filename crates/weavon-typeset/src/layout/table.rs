@@ -660,7 +660,7 @@ impl<'d> Layout<'d, '_> {
                 after: f.after,
                 start: f.start,
                 end: f.end,
-                ..LineBox::plain(f.size, f.line_height(), f.align)
+                ..LineBox::plain(f.size, f.measured_height(f.size, true), f.align)
             });
             line.before += source
                 .lead(block)
