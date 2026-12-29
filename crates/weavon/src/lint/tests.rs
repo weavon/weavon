@@ -108,6 +108,24 @@ fn w005_broken_fragment_link() {
 }
 
 #[test]
+fn w005_breaks_ties_in_heading_order() {
+    let options = LintOptions {
+        known_targets: ["abca".to_owned()].into(),
+        ..LintOptions::default()
+    };
+    for (first, second) in [("abce", "abcf"), ("abcf", "abce")] {
+        let text = format!("# X {{#{first}}}\n\n# Y {{#{second}}}\n\n[x](#abcd)\n");
+        let (diagnostics, _) = lint(&text, &options);
+        assert_eq!(codes(&diagnostics), ["W005"]);
+        assert_eq!(
+            diagnostics[0].suggestion.as_deref(),
+            Some(format!("#{first}").as_str())
+        );
+        assert_eq!(spanned(&diagnostics[0], &text), "#abcd");
+    }
+}
+
+#[test]
 fn w005_suggestion_replaces_only_the_destination() {
     let text =
         "# Intro\n\n[Read](#intrp) [#intrp](<#intrp> \"t #intrp\") [Read][r]\n\n[r]: #intrp\n";

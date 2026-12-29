@@ -2589,6 +2589,7 @@ CHECKS: list[Check] = [
     Check("cargo-audit", check_cargo_audit, ("local", "ci", "release", "publish", "security", "measure"), "RustSec advisory audit"),
     Check("cargo-semver-checks", check_cargo_semver_checks, ("local", "release", "publish", "semver"), "Run the minor lint on patch releases or require api-breaks in the approved breaking window"),
     Check("api-breaks", lambda ctx: ctx.api_comparison, ("local", "release", "publish", "semver"), f"No breaking API change since {SEMVER_BASELINE} that spec/api-approvals.toml does not approve"),
+    Check("determinism-hygiene", cmd_check([PYTHON, "-B", "tools/check_determinism_hygiene.py"]), ("local", "quick", "ci", "precheck"), "Each hash iteration, folder read, clock read, random byte and platform float call has a reason in tools/determinism-baseline.json"),
     Check("repo-hygiene", cmd_check([PYTHON, "-B", "tools/check_repo_hygiene.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Ratcheted repository hygiene: stale Pandoc versions, old names, local paths"),
     Check("adr-records", cmd_check([PYTHON, "-B", "tools/check_adrs.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "docs/adr/ index, record status and required record sections"),
     Check("adr-crates", cmd_check([PYTHON, "-B", "tools/adr/check_crates.py"]), ("local", "quick", "ci", "platform", "release", "publish", "measure", "precheck"), "Crate rows, layers, barred paths and plane arrows of docs/adr/0006 and 0005 match cargo metadata"),

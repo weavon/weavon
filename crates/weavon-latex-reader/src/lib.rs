@@ -139,6 +139,41 @@ mod tests {
     use crate::parse::{Cold, new_parser};
 
     #[test]
+    fn today_uses_local_time_only_for_the_current_clock() {
+        for mode in [
+            weavon_core::CompatMode::Native,
+            weavon_core::CompatMode::Pandoc,
+        ] {
+            let mut host = weavon_core::PureHost::sandboxed();
+            host.time.unix_seconds = 86_399;
+            host.time.utc_offset_minutes = 60;
+            host.environment
+                .insert("SOURCE_DATE_EPOCH".into(), " 172800 ".into());
+            let mut context = Context::new(Box::new(host));
+            context.set_compat_mode(mode);
+            for (epoch, expected) in [
+                (None, "1970-01-03"),
+                (Some(Some(86_399)), "1970-01-01"),
+                (Some(None), "1970-01-02"),
+            ] {
+                if let Some(value) = epoch {
+                    context.set_source_date_epoch(value);
+                }
+                let doc = read(
+                    &Sources::from_text(r"\today"),
+                    &ReaderOptions::default(),
+                    &mut context,
+                )
+                .unwrap();
+                assert_eq!(
+                    doc.blocks,
+                    [Block::Para(vec![Inline::Str(expected.into())])]
+                );
+            }
+        }
+    }
+
+    #[test]
     fn bibliography_field_rejects_unclosed_math() {
         assert!(parse_field_inlines("$x", FieldOptions::default(), &Limits::default()).is_err());
     }

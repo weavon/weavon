@@ -189,6 +189,35 @@ mod with_index {
             .map(|key| summary[key].as_u64().unwrap())
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn index_lists_failures_by_path() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut results = Vec::new();
+        for names in [["a", "z"], ["z", "a"]] {
+            let work = Work::new();
+            let folders = names.map(|name| work.0.join("docs").join(name));
+            for path in &folders {
+                fs::create_dir_all(path).unwrap();
+                fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+            }
+            let readable = fs::read_dir(&folders[0]).is_ok();
+            let output = work.run(&["index", "docs", "--json"]);
+            for path in folders {
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            if readable {
+                return;
+            }
+            assert!(output.status.success());
+            let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(json["failed"][0]["path"], "docs/a");
+            assert_eq!(json["failed"][1]["path"], "docs/z");
+            results.push((output.stderr, json));
+        }
+        assert_eq!(results[0], results[1]);
+    }
+
     #[test]
     fn index_ignores_preflight_overlays_and_keeps_pandoc_json() {
         let work = Work::new();

@@ -75,6 +75,7 @@ mod text;
 pub mod toc;
 pub mod xml_scan;
 
+pub use crate::context::fixed_timestamp;
 pub use abbreviations::default_abbreviations;
 pub use date::{archive_timestamp, civil_date};
 pub use digest::{Sha256Hasher, sha256, sha256_hex, sha256_parts};

@@ -531,6 +531,26 @@ fn check_reads_no_data_folder_and_no_font_outside_the_current_folder() {
 }
 
 #[test]
+fn check_reports_the_first_denied_font_in_path_order() {
+    let work = Work::new("font-order");
+    for (first, second) in [("z", "a"), ("a", "z")] {
+        let (code, text) = work.run(&[
+            "check",
+            "note.md",
+            "--sandbox",
+            "--checks",
+            "fonts",
+            "-V",
+            &format!("mainfont=../{first}.ttf"),
+            "-V",
+            &format!("monofont=../{second}.ttf"),
+        ]);
+        assert_eq!(code, 1);
+        assert_eq!(text, format!("error: cannot read ../a.ttf: {OUTSIDE}\n"));
+    }
+}
+
+#[test]
 fn check_reads_no_default_data_folder_in_the_sandbox() {
     let work = Work::new("data-default");
     fs::create_dir_all(work.0.join("pandoc/templates")).unwrap();
@@ -758,6 +778,37 @@ fn a_file_in_the_current_folder_stays_readable() {
     let (code, text) = work.run(&["lint", "notes", "--sandbox"]);
     assert_ne!(code, 0, "{text}");
     assert!(text.contains("is a directory"), "{text}");
+}
+
+#[test]
+fn a_sandboxed_diff_uses_the_fixed_epoch_in_the_docx_package() {
+    use weavon_archive::zip::{Archive, ArchiveLimits};
+
+    let work = Work::new("diff-time");
+    for name in ["one.docx", "two.docx"] {
+        let args = [
+            "diff",
+            "--matrix",
+            "--sandbox",
+            "note.md",
+            "other.md",
+            "-o",
+            name,
+        ];
+        let (code, text) = work.run_with(&args, &[("SOURCE_DATE_EPOCH", "1700000000".into())]);
+        assert_eq!(code, 0, "{text}");
+        let bytes = fs::read(work.0.join("project").join(name)).unwrap();
+        let mut zip = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+        for index in 0..zip.len() {
+            assert_eq!(zip.entry_modified(index), Some(1_700_000_000));
+        }
+        let properties = zip.read("docProps/core.xml").unwrap().unwrap();
+        assert!(
+            String::from_utf8(properties)
+                .unwrap()
+                .contains("2023-11-14T22:13:20Z")
+        );
+    }
 }
 
 #[test]

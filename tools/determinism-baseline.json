@@ -88,10 +88,6 @@
       1,
       "Chapters follow their order in the project."
     ],
-    "crates/weavon-cli/src/subcommands/check.rs": [
-      1,
-      "H5 remains open. The first sandbox refusal can depend on the order of the font set."
-    ],
     "crates/weavon-cli/src/subcommands/document.rs": [
       1,
       "The staged files are a vector."
@@ -365,8 +361,8 @@
       "Layout groups have disjoint indices and parts retain document order."
     ],
     "crates/weavon/src/lint/rules.rs": [
-      4,
-      "H1 remains open. Document IDs are a vector but tied link suggestions still take the first candidate from a hash set."
+      3,
+      "Suggestions visit document IDs in source order, then known targets in sorted order."
     ],
     "crates/weavon/src/rag.rs": [
       1,
@@ -424,11 +420,7 @@
     ],
     "crates/weavon-core/src/context.rs": [
       1,
-      "The native context reads the variable unless the caller overrides it."
-    ],
-    "crates/weavon-core/src/shared/date.rs": [
-      1,
-      "The archive clock reads the compatibility variable after the context."
+      "The fixed time uses the host variable only when the caller supplied no override and the format permits it."
     ],
     "crates/weavon-epub/src/writer/metadata.rs": [
       1,
@@ -441,10 +433,6 @@
     "crates/weavon-harness/src/exec.rs": [
       1,
       "The runner supplies a fixed time to test programs."
-    ],
-    "crates/weavon-latex-reader/src/parse/inline_commands.rs": [
-      1,
-      "C4 remains open. The LaTeX date command reads the host variable and misses a context override."
     ],
     "crates/weavon-latex/src/lib.rs": [
       1,
@@ -502,7 +490,7 @@
     ],
     "crates/weavon-cli/src/subcommands/index/corpus.rs": [
       1,
-      "D5 remains open. The index sorts documents but reports unreadable folders in traversal order."
+      "The index sorts failures by path and cause before reporting them."
     ],
     "crates/weavon-cli/src/subcommands/index/outputs.rs": [
       2,
@@ -628,7 +616,7 @@
     ],
     "crates/weavon-cli/src/subcommands/document.rs": [
       1,
-      "C2 remains open. The sandboxed document command copies the clock but omits the fixed time."
+      "The sandbox copies the native clock and fixed time without granting environment access."
     ],
     "crates/weavon-cli/src/subcommands/pdf/sign.rs": [
       1,
@@ -672,7 +660,7 @@
     ],
     "crates/weavon-latex-reader/src/parse/inline_commands.rs": [
       1,
-      "C4 remains open. The date command can read the clock when the policy hides the variable."
+      "The date command reads the local clock only when the context has no fixed timestamp."
     ],
     "crates/weavon-latex/src/standalone.rs": [
       1,

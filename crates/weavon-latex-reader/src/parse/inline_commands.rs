@@ -648,12 +648,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn today_command(&mut self, out: &mut Inlines) -> R<()> {
         self.skip_word_spaces();
-        let fixed = self
-            .context
-            .host()
-            .environment_variable("SOURCE_DATE_EPOCH")
-            .and_then(|text| text.trim().parse::<i64>().ok());
-        let seconds = fixed.unwrap_or_else(|| {
+        let seconds = weavon_core::shared::fixed_timestamp(self.context).unwrap_or_else(|| {
             let time = self.context.host().current_time();
             time.unix_seconds + i64::from(time.utc_offset_minutes) * 60
         });

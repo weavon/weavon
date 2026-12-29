@@ -4,6 +4,7 @@
 use super::*;
 use crate::convert::input::input_path;
 use crate::lists::PushAll as _;
+use std::collections::BTreeSet;
 use weavon::shared::IntoText;
 
 /// The host of `--sandbox`: it reads only the local files and command-line
@@ -28,7 +29,7 @@ pub struct SandboxHost {
     inner: weavon::GuardedNativeHost,
     filter_host: weavon::ScopedNativeHost,
     /// The font files that the caller names. Only regular files read.
-    fonts: HashSet<String>,
+    fonts: BTreeSet<String>,
     /// The font packs of the user data folder. A pack reads only when it is
     /// a regular file in the font pack folder after all links.
     font_packs: HashSet<String>,
@@ -49,7 +50,7 @@ pub(crate) fn read_outside_as_missing(path: &str, max_bytes: usize) -> std::io::
 /// the `-V` and `-M` values of [`weavon_pdf::EMBEDDED_FONT_FIELDS`] (also
 /// from a defaults file) that name font files. The document metadata is not
 /// in `settings`, so it never adds a file.
-pub(crate) fn caller_font_files(settings: &Settings) -> HashSet<String> {
+pub(crate) fn caller_font_files(settings: &Settings) -> BTreeSet<String> {
     fn json_texts(value: &VarJson, out: &mut Vec<String>) {
         match value {
             VarJson::String(text) => out.push(text.clone()),
@@ -360,7 +361,7 @@ impl weavon::Host for SandboxHost {
     fn current_time(&mut self) -> weavon::Timestamp {
         let fixed = std::env::var("SOURCE_DATE_EPOCH")
             .ok()
-            .and_then(|value| value.parse().ok());
+            .and_then(|value| value.trim().parse().ok());
         match fixed {
             Some(unix_seconds) => weavon::Timestamp {
                 unix_seconds,

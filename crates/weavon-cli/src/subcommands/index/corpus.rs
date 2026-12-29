@@ -107,6 +107,7 @@ impl Corpus for Folder {
                 }
             }
         }
+        self.failed.sort_unstable();
         Ok(entries)
     }
 
@@ -220,6 +221,7 @@ pub(super) fn current_index(root: &Path, config: &IndexConfig) -> Result<(Corpus
             builder.build(&none).map_err(index_error)?
         }
     };
+    folder.failed.sort_unstable();
     Ok((index, folder))
 }
 

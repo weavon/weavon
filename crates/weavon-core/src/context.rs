@@ -375,6 +375,26 @@ impl fmt::Debug for Context {
     }
 }
 
+/// Returns the fixed UTC time for formats that also use the environment
+/// in Pandoc mode. An explicit override, including `None`, takes priority.
+pub fn fixed_timestamp(context: &mut Context) -> Option<i64> {
+    if let Some(seconds) = context.inner.source_date_epoch {
+        return seconds;
+    }
+    let value = context
+        .inner
+        .host
+        .environment_variable("SOURCE_DATE_EPOCH")?;
+    if context.inner.compat.is_compat() {
+        value
+            .trim_matches(crate::shared::is_haskell_space)
+            .parse()
+            .ok()
+    } else {
+        value.trim().parse().ok()
+    }
+}
+
 impl Context {
     /// Sets or clears the conversion deadline.
     pub fn set_deadline(&mut self, deadline: Option<Instant>) {
@@ -787,16 +807,10 @@ impl Context {
     /// when it is a whole number. Compat mode does not read the variable, so
     /// it gives `None`.
     pub fn source_date_epoch(&mut self) -> Option<i64> {
-        if let Some(seconds) = self.inner.source_date_epoch {
-            return seconds;
-        }
         if self.inner.compat.is_compat() {
-            return None;
+            return self.inner.source_date_epoch.flatten();
         }
-        self.inner
-            .host
-            .environment_variable("SOURCE_DATE_EPOCH")
-            .and_then(|value| value.trim().parse().ok())
+        fixed_timestamp(self)
     }
 
     /// Makes a context with no access to the system.

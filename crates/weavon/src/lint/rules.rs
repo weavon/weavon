@@ -254,8 +254,12 @@ impl Linter<'_> {
         if !self.enabled("W005") {
             return;
         }
-        let mut ids: HashSet<&str> = facts.ids.iter().map(|(id, _, _)| id.as_str()).collect();
-        ids.extend(self.options.known_targets.iter().map(String::as_str));
+        let candidates = facts
+            .ids
+            .iter()
+            .map(|(id, _, _)| id.as_str())
+            .chain(self.options.known_targets.iter().map(String::as_str));
+        let ids: HashSet<&str> = candidates.clone().collect();
         for (_, _, url, exact) in &facts.links {
             let Some(fragment) = url.strip_prefix('#') else {
                 continue;
@@ -292,7 +296,7 @@ impl Linter<'_> {
             });
             let destination =
                 target_span.and_then(|link| self.part(sources, link, url, "(<{\"'=", " )>}\"'"));
-            if let Some(near) = weavon_core::did_you_mean(&target, ids.iter().copied()) {
+            if let Some(near) = weavon_core::did_you_mean(&target, candidates.clone()) {
                 diagnostic = self.suggest(diagnostic, destination, format!("#{}", near));
             }
             self.emit(diagnostic, destination.or(link));

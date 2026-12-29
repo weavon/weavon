@@ -8,18 +8,7 @@ use crate::Context;
 /// the variable `SOURCE_DATE_EPOCH` as Pandoc does. Else the time is the
 /// current time.
 pub fn archive_timestamp(context: &mut Context) -> i64 {
-    if let Some(seconds) = context.source_date_epoch() {
-        return seconds;
-    }
-    let variable = if context.compat_mode().is_compat() {
-        context
-            .host()
-            .environment_variable("SOURCE_DATE_EPOCH")
-            .and_then(|value| value.trim_matches(super::is_haskell_space).parse().ok())
-    } else {
-        None
-    };
-    variable.unwrap_or_else(|| context.host().current_time().unix_seconds)
+    super::fixed_timestamp(context).unwrap_or_else(|| context.host().current_time().unix_seconds)
 }
 
 /// Converts an offset in days from 1970-01-01 to a Gregorian year, month, and day.
@@ -55,6 +44,8 @@ mod tests {
         assert_eq!(super::archive_timestamp(&mut context), 5);
         context.set_source_date_epoch(Some(1_700_000_000));
         assert_eq!(super::archive_timestamp(&mut context), 1_700_000_000);
+        context.set_source_date_epoch(None);
+        assert_eq!(super::archive_timestamp(&mut context), 0);
     }
 
     #[test]

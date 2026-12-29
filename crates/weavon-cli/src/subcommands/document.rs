@@ -64,12 +64,14 @@ pub(super) fn native_context() -> Context {
 }
 
 pub(super) fn run_context(sandbox: bool) -> Context {
+    let mut native = native_context();
     if !sandbox {
-        return native_context();
+        return native;
     }
     let mut host = weavon::PureHost::sandboxed();
-    host.time = native_context().host().current_time();
+    host.time = native.host().current_time();
     let mut context = Context::new(host.boxed());
+    context.set_source_date_epoch(native.source_date_epoch());
     context.set_compat_mode(CompatMode::Native);
     context.limits.max_nesting_depth = crate::CLI_MAX_NESTING_DEPTH;
     context
