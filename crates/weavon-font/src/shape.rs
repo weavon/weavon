@@ -127,34 +127,35 @@ pub struct PlacedRun {
 /// parentheses, guillemets, and directional math relations in RTL runs
 /// (UAX #9 rule L4).
 pub fn mirror_bidi_char(c: char) -> Option<char> {
-    if matches!(c, '\0'..'(' | '\u{BC}'..'\u{2039}') {
+    let cp = u16::try_from(u32::from(c)).ok()?;
+    if cp < b'(' as u16 || (0x00BC..0x2039).contains(&cp) {
         return None;
     }
-    let &[a, b] = MIRRORED.iter().find(|&&[a, b]| c == a || c == b)?;
-    Some(if a == c { b } else { a })
+    let &[a, b] = MIRRORED.iter().find(|&&[a, b]| cp == a || cp == b)?;
+    char::from_u32(u32::from(if a == cp { b } else { a }))
 }
 
-const MIRRORED: [[char; 2]; 20] = [
-    ['(', ')'],
-    ['<', '>'],
-    ['[', ']'],
-    ['{', '}'],
-    ['«', '»'],
-    ['‹', '›'],
-    ['∈', '∋'],
-    ['∉', '∌'],
-    ['≤', '≥'],
-    ['≪', '≫'],
-    ['⊂', '⊃'],
-    ['⊆', '⊇'],
-    ['⌈', '⌉'],
-    ['⌊', '⌋'],
-    ['⟨', '⟩'],
-    ['⟪', '⟫'],
-    ['（', '）'],
-    ['＜', '＞'],
-    ['［', '］'],
-    ['｛', '｝'],
+const MIRRORED: [[u16; 2]; 20] = [
+    [0x0028, 0x0029],
+    [0x003C, 0x003E],
+    [0x005B, 0x005D],
+    [0x007B, 0x007D],
+    [0x00AB, 0x00BB],
+    [0x2039, 0x203A],
+    [0x2208, 0x220B],
+    [0x2209, 0x220C],
+    [0x2264, 0x2265],
+    [0x226A, 0x226B],
+    [0x2282, 0x2283],
+    [0x2286, 0x2287],
+    [0x2308, 0x2309],
+    [0x230A, 0x230B],
+    [0x27E8, 0x27E9],
+    [0x27EA, 0x27EB],
+    [0xFF08, 0xFF09],
+    [0xFF1C, 0xFF1E],
+    [0xFF3B, 0xFF3D],
+    [0xFF5B, 0xFF5D],
 ];
 
 /// The result of [`shape`].
@@ -198,31 +199,93 @@ enum Form {
 /// Returns the Unicode `Joining_Type` of `c` for the Arabic blocks.
 fn joining(c: char) -> Joining {
     use Joining::{C, D, R, T, U};
-    match u32::from(c) {
-        0x0610..=0x061A
-        | 0x064B..=0x065F
-        | 0x0670
-        | 0x06D6..=0x06DC
-        | 0x06DF..=0x06E4
-        | 0x06E7..=0x06E8
-        | 0x06EA..=0x06ED
-        | 0x08D3..=0x08E1
-        | 0x08E3..=0x08FF
-        | 0x0300..=0x036F
-        | 0xFE20..=0xFE2F => T,
-        0x0620 | 0x0626 | 0x0628 | 0x062A..=0x062E | 0x0633..=0x063F => D,
-        0x0641..=0x0647 | 0x0649..=0x064A | 0x066E..=0x066F | 0x0678..=0x0687 => D,
-        0x069A..=0x06B9 | 0x06BB..=0x06BF | 0x06C1..=0x06C2 | 0x06CC | 0x06CE | 0x06D0..=0x06D1 => {
-            D
-        }
-        0x06FA..=0x06FC | 0x06FF | 0x0750..=0x0758 | 0x075C..=0x076A => D,
-        0x076D..=0x0770 | 0x0772 | 0x0775..=0x0777 | 0x077A..=0x077F => D,
-        0x0622..=0x0625 | 0x0627 | 0x0629 | 0x062F..=0x0632 | 0x0648 => R,
-        0x0671..=0x0673 | 0x0675..=0x0677 | 0x0688..=0x0699 | 0x06BA | 0x06C0 => R,
-        0x06C3..=0x06CB | 0x06CD | 0x06CF | 0x06D2..=0x06D3 | 0x06D5 => R,
-        0x06EE..=0x06EF | 0x0759..=0x075B | 0x076B..=0x076C | 0x0771 => R,
-        0x0773..=0x0774 | 0x0778..=0x0779 => R,
-        0x0640 | 0x200D => C,
+    let cp = u32::from(c);
+    if !(0x0300..=0xFE2F).contains(&cp) {
+        return U;
+    }
+    if cp == 0x200D {
+        return C;
+    }
+    if (0x0300..=0x036F).contains(&cp) || (0xFE20..=0xFE2F).contains(&cp) {
+        return T;
+    }
+    if !(0x0610..=0x08FF).contains(&cp) {
+        return U;
+    }
+    let off = (cp - 0x0610) as u16;
+    // Packed (start_off, end_off | (kind << 10)) for 0x0610..=0x08FF (max off 0x2EF < 1024).
+    const K_T: u16 = 1 << 10;
+    const K_D: u16 = 2 << 10;
+    const K_R: u16 = 3 << 10;
+    const K_C: u16 = 4 << 10;
+    const RANGES: [(u16, u16); 54] = [
+        (0x000, 0x00A | K_T),
+        (0x010, 0x010 | K_D),
+        (0x012, 0x015 | K_R),
+        (0x016, 0x016 | K_D),
+        (0x017, 0x017 | K_R),
+        (0x018, 0x018 | K_D),
+        (0x019, 0x019 | K_R),
+        (0x01A, 0x01E | K_D),
+        (0x01F, 0x022 | K_R),
+        (0x023, 0x02F | K_D),
+        (0x030, 0x030 | K_C),
+        (0x031, 0x037 | K_D),
+        (0x038, 0x038 | K_R),
+        (0x039, 0x03A | K_D),
+        (0x03B, 0x04F | K_T),
+        (0x05E, 0x05F | K_D),
+        (0x060, 0x060 | K_T),
+        (0x061, 0x063 | K_R),
+        (0x065, 0x067 | K_R),
+        (0x068, 0x077 | K_D),
+        (0x078, 0x089 | K_R),
+        (0x08A, 0x0A9 | K_D),
+        (0x0AA, 0x0AA | K_R),
+        (0x0AB, 0x0AF | K_D),
+        (0x0B0, 0x0B0 | K_R),
+        (0x0B1, 0x0B2 | K_D),
+        (0x0B3, 0x0BB | K_R),
+        (0x0BC, 0x0BC | K_D),
+        (0x0BD, 0x0BD | K_R),
+        (0x0BE, 0x0BE | K_D),
+        (0x0BF, 0x0BF | K_R),
+        (0x0C0, 0x0C1 | K_D),
+        (0x0C2, 0x0C3 | K_R),
+        (0x0C5, 0x0C5 | K_R),
+        (0x0C6, 0x0CC | K_T),
+        (0x0CF, 0x0D4 | K_T),
+        (0x0D7, 0x0D8 | K_T),
+        (0x0DA, 0x0DD | K_T),
+        (0x0DE, 0x0DF | K_R),
+        (0x0EA, 0x0EC | K_D),
+        (0x0EF, 0x0EF | K_D),
+        (0x140, 0x148 | K_D),
+        (0x149, 0x14B | K_R),
+        (0x14C, 0x15A | K_D),
+        (0x15B, 0x15C | K_R),
+        (0x15D, 0x160 | K_D),
+        (0x161, 0x161 | K_R),
+        (0x162, 0x162 | K_D),
+        (0x163, 0x164 | K_R),
+        (0x165, 0x167 | K_D),
+        (0x168, 0x169 | K_R),
+        (0x16A, 0x16F | K_D),
+        (0x2C3, 0x2D1 | K_T),
+        (0x2D3, 0x2EF | K_T),
+    ];
+    let idx = RANGES.partition_point(|&(start, _)| start <= off);
+    let Some(&(start, tagged)) = idx.checked_sub(1).and_then(|i| RANGES.get(i)) else {
+        return U;
+    };
+    if off < start || off > (tagged & 0x3FF) {
+        return U;
+    }
+    match tagged >> 10 {
+        1 => T,
+        2 => D,
+        3 => R,
+        4 => C,
         _ => U,
     }
 }
@@ -312,10 +375,17 @@ fn presentation_form(c: char, form: Form) -> Option<char> {
 fn has_presentation_joining(face: &Face<'_>, c: char) -> bool {
     let has_glyph = |form: Option<char>| form.and_then(|form| face.glyph(form)).is_some();
     let mut forms = [Form::Fina, Form::Init, Form::Medi].into_iter();
+    let cp = u32::from(c);
     let mut alefs = ALEFS
         .into_iter()
-        .filter(|&(alef, _)| c == LAM || c == alef)
-        .flat_map(|(alef, _)| [lam_alef(alef, false), lam_alef(alef, true)]);
+        .filter(|&(alef, _)| c == LAM || cp == u32::from(alef))
+        .flat_map(|(alef, _)| {
+            let a = char::from_u32(u32::from(alef));
+            [
+                a.and_then(|a| lam_alef(a, false)),
+                a.and_then(|a| lam_alef(a, true)),
+            ]
+        });
     forms.any(|form| has_glyph(presentation_form(c, form))) || alefs.any(has_glyph)
 }
 
@@ -323,18 +393,19 @@ const LAM: char = '\u{0644}';
 
 /// Each alef, and its ligature with a lam that does not join the letter
 /// before.
-const ALEFS: [(char, u32); 4] = [
-    ('\u{0622}', 0xFEF5),
-    ('\u{0623}', 0xFEF7),
-    ('\u{0625}', 0xFEF9),
-    ('\u{0627}', 0xFEFB),
+const ALEFS: [(u16, u16); 4] = [
+    (0x0622, 0xFEF5),
+    (0x0623, 0xFEF7),
+    (0x0625, 0xFEF9),
+    (0x0627, 0xFEFB),
 ];
 
 /// Returns the lam-alef ligature of the presentation forms for `alef`.
 /// `joined` is true when the lam joins the previous letter.
 fn lam_alef(alef: char, joined: bool) -> Option<char> {
-    let (_, ligature) = ALEFS.into_iter().find(|&(known, _)| known == alef)?;
-    char::from_u32(ligature + u32::from(joined))
+    let cp = u16::try_from(u32::from(alef)).ok()?;
+    let (_, ligature) = ALEFS.into_iter().find(|&(known, _)| known == cp)?;
+    char::from_u32(u32::from(ligature) + u32::from(joined))
 }
 
 /// Computes the positional form of each character from its effective joining
@@ -506,15 +577,13 @@ pub fn shape_placed(run: &str, stack: &FontStack, dir: Direction) -> PlacedRun {
     // Arabic `GSUB` lookups per face, read once for the run. Faces without
     // `init`, `medi`, or `fina` keep presentation forms and still run `isol`,
     // `rlig`, and `liga` lookups when present.
-    let arabic: Vec<Option<ArabicLookups>> = if has_joining {
-        faces.iter().map(ArabicLookups::new).collect()
-    } else {
-        Vec::new()
-    };
-    if has_joining {
+    let items = if has_joining {
+        let arabic: Vec<Option<ArabicLookups>> = faces.iter().map(ArabicLookups::new).collect();
         apply_arabic_joining(&chars, &char_to_item, &faces, &arabic, &mut items);
-    }
-    let items = merge_arabic_ligatures(items, &faces, &arabic);
+        merge_arabic_ligatures(items, &faces, &arabic)
+    } else {
+        items
+    };
     let mut glyphs = position_glyphs(&items, &faces);
     if dir == Direction::Rtl {
         reverse_rtl(&items, &mut glyphs);
@@ -701,6 +770,7 @@ fn arabic_gsub(arabic: &[Option<ArabicLookups>], face: usize) -> Option<&ArabicL
     arabic.get(face)?.as_ref()
 }
 
+#[inline(never)]
 fn apply_arabic_joining(
     chars: &[(Range<usize>, char)],
     char_to_item: &[Option<usize>],
@@ -761,6 +831,7 @@ fn apply_arabic_joining(
     }
 }
 
+#[inline(never)]
 fn merge_arabic_ligatures(
     items: Vec<Item>,
     faces: &[Face<'_>],
@@ -800,17 +871,7 @@ fn merge_arabic_ligatures(
 }
 
 fn position_glyphs(items: &[Item], faces: &[Face<'_>]) -> Vec<PlacedGlyph> {
-    let kern_lookups: Vec<Vec<u16>> = faces
-        .iter()
-        .map(|f| {
-            let gpos = f.opt_table(f.idx.gpos);
-            if gpos.is_empty() {
-                Vec::new()
-            } else {
-                otl::feature_lookups(gpos, *b"kern")
-            }
-        })
-        .collect();
+    let mut kern_lookups: Vec<Option<Vec<u16>>> = Vec::new();
     let mut glyphs: Vec<PlacedGlyph> = Vec::with_capacity(items.len());
     for (k, item) in items.iter().enumerate() {
         let Some(face) = faces.get(item.face) else {
@@ -822,7 +883,23 @@ fn position_glyphs(items: &[Item], faces: &[Face<'_>]) -> Vec<PlacedGlyph> {
         } else {
             match items.get(k + 1) {
                 Some(next) if next.face == item.face && !next.zero_advance => {
-                    let lookups = kern_lookups.get(item.face).map_or(&[][..], Vec::as_slice);
+                    if kern_lookups.is_empty() {
+                        kern_lookups.resize_with(faces.len(), || None);
+                    }
+                    let lookups = kern_lookups
+                        .get_mut(item.face)
+                        .map(|slot| {
+                            slot.get_or_insert_with(|| {
+                                let gpos = face.opt_table(face.idx.gpos);
+                                if gpos.is_empty() {
+                                    Vec::new()
+                                } else {
+                                    otl::feature_lookups(gpos, *b"kern")
+                                }
+                            })
+                            .as_slice()
+                        })
+                        .unwrap_or(&[]);
                     kern_with(face, lookups, item.glyph, next.glyph)
                 }
                 _ => 0,
@@ -844,6 +921,7 @@ fn position_glyphs(items: &[Item], faces: &[Face<'_>]) -> Vec<PlacedGlyph> {
     glyphs
 }
 
+#[inline(never)]
 fn reverse_rtl(items: &[Item], glyphs: &mut Vec<PlacedGlyph>) {
     if !items.iter().any(|item| item.zero_advance) || items.len() != glyphs.len() {
         glyphs.reverse();

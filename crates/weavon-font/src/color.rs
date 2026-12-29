@@ -749,43 +749,49 @@ fn gradient_end(p0: Point, p1: Point, p2: Point) -> Point {
     }
 }
 
+#[inline(never)]
 fn transform(table: &[u8], format: u8) -> Option<Affine> {
     let number = |at: usize| f2dot14_at(table, at);
     let angle = |at: usize| number(at).map(|v| v * std::f32::consts::PI);
-    let scale = |x: f32, y: f32| Affine::linear(x, 0.0, 0.0, y);
-    let rotate = |angle: f32| {
-        let (sin, cos) = angle.sin_cos();
-        Affine::linear(cos, sin, -sin, cos)
-    };
-    let skew = |x: f32, y: f32| Affine::linear(1.0, y.tan(), -x.tan(), 1.0);
-    Some(match format {
+    let base = match format {
         12 | 13 => {
             let matrix = tail(table, u24_at(table, 4)?)?;
-            Affine {
+            return Some(Affine {
                 xx: fixed_at(matrix, 0)?,
                 yx: fixed_at(matrix, 4)?,
                 xy: fixed_at(matrix, 8)?,
                 yy: fixed_at(matrix, 12)?,
                 dx: fixed_at(matrix, 16)?,
                 dy: fixed_at(matrix, 20)?,
-            }
+            });
         }
         14 | 15 => {
-            let distance = point_at(table, 4)?;
-            Affine {
-                dx: distance.x,
-                dy: distance.y,
-                ..scale(1.0, 1.0)
-            }
+            let d = point_at(table, 4)?;
+            return Some(Affine {
+                dx: d.x,
+                dy: d.y,
+                ..Affine::linear(1.0, 0.0, 0.0, 1.0)
+            });
         }
-        16 | 17 => scale(number(4)?, number(6)?),
-        18 | 19 => scale(number(4)?, number(6)?).around(point_at(table, 8)?),
-        20 | 21 => scale(number(4)?, number(4)?),
-        22 | 23 => scale(number(4)?, number(4)?).around(point_at(table, 6)?),
-        24 | 25 => rotate(angle(4)?),
-        26 | 27 => rotate(angle(4)?).around(point_at(table, 6)?),
-        28 | 29 => skew(angle(4)?, angle(6)?),
-        30 | 31 => skew(angle(4)?, angle(6)?).around(point_at(table, 8)?),
+        16..=19 => Affine::linear(number(4)?, 0.0, 0.0, number(6)?),
+        20..=23 => {
+            let s = number(4)?;
+            Affine::linear(s, 0.0, 0.0, s)
+        }
+        24..=27 => {
+            let (sin, cos) = angle(4)?.sin_cos();
+            Affine::linear(cos, sin, -sin, cos)
+        }
+        28..=31 => Affine::linear(1.0, angle(6)?.tan(), -angle(4)?.tan(), 1.0),
         _ => return None,
+    };
+    let center_at = match format {
+        18 | 19 | 30 | 31 => Some(8),
+        22 | 23 | 26 | 27 => Some(6),
+        _ => None,
+    };
+    Some(match center_at {
+        Some(at) => base.around(point_at(table, at)?),
+        None => base,
     })
 }

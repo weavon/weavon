@@ -135,7 +135,6 @@ pub(crate) fn feature_lookups_in(
     let lookup_count = u16_at(table, 8)
         .and_then(|off| u16_at(table, usize::from(off)))
         .map_or(0, usize::from);
-    let mut seen = vec![false; lookup_count];
     let mut visited = 0usize;
     let count = usize::from(u16_at(table, list).unwrap_or(0));
     'records: for i in 0..count {
@@ -162,15 +161,13 @@ pub(crate) fn feature_lookups_in(
                 break;
             };
             // An index past the lookup list has no subtables.
-            if let Some(slot) = seen.get_mut(usize::from(index))
-                && !*slot
-            {
-                *slot = true;
+            if usize::from(index) < lookup_count {
                 out.push(index);
             }
         }
     }
     weavon_ast::sort::SortCold::sort_cold(out.as_mut_slice());
+    out.dedup();
     out
 }
 
@@ -200,6 +197,7 @@ impl<'a> Subtables<'a> {
         }
     }
 
+    #[inline(never)]
     fn lookup(&self, index: u16) -> Option<(usize, usize)> {
         let list = usize::from(u16_at(self.table, 8)?);
         if index >= u16_at(self.table, list)? {
@@ -210,17 +208,7 @@ impl<'a> Subtables<'a> {
         Some((lookup, usize::from(u16_at(self.table, lookup + 4)?)))
     }
 
-    fn find<T>(&mut self, index: u16, mut read: impl FnMut(&'a [u8]) -> Option<T>) -> Option<T> {
-        let (lookup, count) = self.lookup(index)?;
-        let mut next = 0;
-        while let Some(subtable) = self.next(lookup, count, &mut next) {
-            if let Some(found) = read(subtable) {
-                return Some(found);
-            }
-        }
-        None
-    }
-
+    #[inline(never)]
     fn next(&mut self, lookup: usize, count: usize, next: &mut usize) -> Option<&'a [u8]> {
         while *next < count {
             self.remaining = self.remaining.checked_sub(1)?;
@@ -230,6 +218,17 @@ impl<'a> Subtables<'a> {
             let subtable = subtable.and_then(|subtable| self.of_kind(lookup, subtable));
             if subtable.is_some() {
                 return subtable;
+            }
+        }
+        None
+    }
+
+    fn find<T>(&mut self, index: u16, mut read: impl FnMut(&'a [u8]) -> Option<T>) -> Option<T> {
+        let (lookup, count) = self.lookup(index)?;
+        let mut next = 0;
+        while let Some(subtable) = self.next(lookup, count, &mut next) {
+            if let Some(found) = read(subtable) {
+                return Some(found);
             }
         }
         None

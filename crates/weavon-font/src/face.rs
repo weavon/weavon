@@ -589,7 +589,7 @@ impl<'a> Face<'a> {
         let records = table_records(self.data, self.idx.dir, &limits)?;
         let version = u32_at(self.data, self.idx.dir).ok_or(FontError::Truncated(tag::SFNT))?;
         let mut total = 0usize;
-        let mut tables: Vec<([u8; 4], Vec<u8>)> = Vec::with_capacity(records.len());
+        let mut tables: Vec<([u8; 4], &[u8])> = Vec::with_capacity(records.len());
         for (t, span) in records {
             if t == tag::DSIG || tables.iter().any(|(seen, _)| *seen == t) {
                 continue;
@@ -603,9 +603,9 @@ impl<'a> Face<'a> {
                     "the tables of the face are larger than the file",
                 ));
             }
-            tables.push((t, self.table(span).to_vec()));
+            tables.push((t, self.table(span)));
         }
-        crate::subset::build_sfnt_version(version, tables).map(Cow::Owned)
+        crate::subset::build_sfnt_slices(version, tables).map(Cow::Owned)
     }
 
     /// Returns the kind of outlines of the font.

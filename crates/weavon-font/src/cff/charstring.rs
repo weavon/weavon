@@ -103,16 +103,16 @@ pub(super) enum Width {
 
 impl<'a> Font<'a> {
     pub(super) fn outline(&self, gid: u16) -> Result<Vec<Step<(i64, i64)>>> {
-        Ok(self.run(gid, Width::Keep)?.drawn)
+        Ok(self.run(gid, Width::Keep, true)?.drawn)
     }
 
     /// Returns the rewritten charstring of glyph `gid`.
     pub(super) fn rewrite(&self, gid: u16, width: Width) -> Result<Vec<u8>> {
-        Ok(self.run(gid, width)?.out)
+        Ok(self.run(gid, width, false)?.out)
     }
 
-    fn run(&self, gid: u16, width: Width) -> Result<Run<'_, 'a>> {
-        let mut run = Run::new(self, gid, Mode::Glyph(width), (0, 0))?;
+    fn run(&self, gid: u16, width: Width, record_drawn: bool) -> Result<Run<'_, 'a>> {
+        let mut run = Run::new(self, gid, Mode::Glyph(width), (0, 0), record_drawn)?;
         let code = self.char_strings.get(usize::from(gid))?;
         if run.exec(code, 0)? == Flow::Return {
             // A `CFF2` charstring ends without `endchar`. A Type 2
@@ -231,10 +231,17 @@ struct Run<'f, 'a> {
     segs: Vec<Seg>,
     /// The outline that the charstring draws, in 16.16 fixed.
     drawn: Vec<Step<(i64, i64)>>,
+    record_drawn: bool,
 }
 
 impl<'f, 'a> Run<'f, 'a> {
-    fn new(font: &'f Font<'a>, gid: u16, mode: Mode, point: (i64, i64)) -> Result<Self> {
+    fn new(
+        font: &'f Font<'a>,
+        gid: u16,
+        mode: Mode,
+        point: (i64, i64),
+        record_drawn: bool,
+    ) -> Result<Self> {
         let fd = font.fd_select.fd(gid, font.fd_count)?;
         let local = *font
             .locals
@@ -266,6 +273,7 @@ impl<'f, 'a> Run<'f, 'a> {
             steps: 0,
             segs: Vec::new(),
             drawn: Vec::new(),
+            record_drawn,
         })
     }
 
@@ -450,6 +458,7 @@ impl<'f, 'a> Run<'f, 'a> {
 
     /// Applies `blend` at the default instance: of `n * (k + 1)` values
     /// and the count `n`, the first `n` values stay.
+    #[inline(never)]
     fn blend(&mut self) -> Result<()> {
         let k = usize::from(
             *self
@@ -470,6 +479,7 @@ impl<'f, 'a> Run<'f, 'a> {
     }
 
     /// Runs a two-byte operator `12 b1`.
+    #[inline(never)]
     fn escape(&mut self, b1: u8) -> Result<()> {
         match b1 {
             // dotsection: obsolete, no effect.
@@ -581,6 +591,7 @@ impl<'f, 'a> Run<'f, 'a> {
     }
 
     /// Writes a moveto, and moves the current point.
+    #[inline(never)]
     fn moveto(&mut self, op: u8, args: &[i32], dx: i32, dy: i32) {
         self.width_on_stack = false;
         match self.mode {
@@ -604,12 +615,15 @@ impl<'f, 'a> Run<'f, 'a> {
             }
         }
         self.moved = true;
-        self.drawn.push(Step::Move(self.point));
+        if self.record_drawn {
+            self.drawn.push(Step::Move(self.point));
+        }
     }
 
     /// Writes a path operator, and moves the current point. An operator
     /// with more operands than Type 2 allows becomes `rlineto` and
     /// `rrcurveto` operators.
+    #[inline(never)]
     fn path(&mut self, op: &[u8], args: &[i32]) -> Result<()> {
         if !self.moved && matches!(self.mode, Mode::Component { .. }) {
             return Err(Fault::Bad("a seac component draws before its first moveto"));
@@ -624,10 +638,13 @@ impl<'f, 'a> Run<'f, 'a> {
                 self.point.1 += i64::from(dy);
                 self.point
             };
-            self.drawn.push(match *seg {
+            let step = match *seg {
                 Seg::Line([dx, dy]) => Step::Line(to(dx, dy)),
                 Seg::Curve([x1, y1, x2, y2, x, y]) => Step::Curve(to(x1, y1), to(x2, y2), to(x, y)),
-            });
+            };
+            if self.record_drawn {
+                self.drawn.push(step);
+            }
         }
         let limit = self.limit();
         if args.len() <= limit {
@@ -719,7 +736,13 @@ impl<'f, 'a> Run<'f, 'a> {
         let accent = self.font.seac_glyph(achar)?;
         let mut point = self.point;
         for (gid, dx, dy) in [(base, 0, 0), (accent, adx, ady)] {
-            let mut part = Run::new(self.font, gid, Mode::Component { dx, dy }, point)?;
+            let mut part = Run::new(
+                self.font,
+                gid,
+                Mode::Component { dx, dy },
+                point,
+                self.record_drawn,
+            )?;
             part.steps = self.steps;
             let code = self.font.char_strings.get(usize::from(gid))?;
             part.exec(code, 0)?;
@@ -745,6 +768,7 @@ fn clamp(v: i64) -> i32 {
 }
 
 /// Appends the Type 2 encoding of a 16.16 fixed number.
+#[inline(never)]
 fn put_num(out: &mut Vec<u8>, v: i32) {
     if v & 0xFFFF != 0 {
         out.push(255);

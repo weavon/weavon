@@ -5,8 +5,6 @@
 
 use weavon_ast::sort::SortCold;
 
-use std::fmt::Write as _;
-
 use crate::error::FontError;
 use crate::face::{
     Face, GlyphData, GlyphId, OutlineFormat, comp, parse_composite, parse_simple, tag,
@@ -219,12 +217,15 @@ impl SubsetFont {
         for &(gid, adv) in &self.widths {
             let w = (i64::from(adv) * 1000 + upem / 2) / upem;
             if prev.is_some_and(|p| p.checked_add(1) == Some(gid)) {
-                let _ = write!(out, " {w}");
+                out.push(' ');
+                push_i64(&mut out, w);
             } else {
                 if prev.is_some() {
                     out.push_str("] ");
                 }
-                let _ = write!(out, "{gid} [{w}");
+                push_u64(&mut out, u64::from(gid));
+                out.push_str(" [");
+                push_i64(&mut out, w);
             }
             prev = Some(gid);
         }
@@ -236,12 +237,48 @@ impl SubsetFont {
     }
 }
 
+#[inline(never)]
+fn push_u64(out: &mut String, mut value: u64) {
+    let mut buf = [0u8; 20];
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        buf[pos] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    if let Ok(s) = std::str::from_utf8(&buf[pos..]) {
+        out.push_str(s);
+    }
+}
+
+#[inline(never)]
+fn push_i64(out: &mut String, value: i64) {
+    if value < 0 {
+        out.push('-');
+    }
+    push_u64(out, value.unsigned_abs());
+}
+
+#[inline(never)]
+fn push_hex_upper(out: &mut String, value: u16, digits: usize) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    for shift in (0..digits).rev() {
+        let nibble = ((value >> (shift * 4)) & 0xF) as usize;
+        out.push(HEX[nibble] as char);
+    }
+}
+
+#[inline(never)]
 fn put_u16s(out: &mut Vec<u8>, values: &[u16]) {
     for value in values {
         out.extend_from_slice(&value.to_be_bytes());
     }
 }
 
+#[inline(never)]
 fn put_u32s(out: &mut Vec<u8>, values: &[u32]) {
     for value in values {
         out.extend_from_slice(&value.to_be_bytes());
@@ -432,26 +469,32 @@ fn build_glyf(face: &Face<'_>, keep: &[u16]) -> Result<(Vec<u8>, Vec<u8>, bool),
 /// fit in the 16-bit length.
 fn cmap_format4(entries: &[(u32, u16)]) -> Option<Vec<u8>> {
     let (bmp, _) = entries.split_at(entries.partition_point(|&(c, _)| c < 0xFFFF));
-    let runs = || bmp.chunk_by(|a, b| a.0 + 1 == b.0);
-    let count = runs().count() + 1;
-    let mut segments: Vec<[u16; 4]> = Vec::with_capacity(count);
+    let mut segments: Vec<[u16; 4]> = Vec::new();
     let mut ids: Vec<u16> = Vec::new();
-    for run in runs() {
+    let mut id_offsets: Vec<usize> = Vec::new();
+    for run in bmp.chunk_by(|a, b| a.0 + 1 == b.0) {
         let (&[(start, first), ..], &[.., (end, _)]) = (run, run) else {
             continue;
         };
         let delta = first.wrapping_sub(start as u16);
-        let one_delta = |&(c, g): &(u32, u16)| g.wrapping_sub(c as u16) == delta;
-        let (delta, range) = if run.iter().all(one_delta) {
+        let one_delta = run.iter().all(|&(c, g)| g.wrapping_sub(c as u16) == delta);
+        let (delta, marker) = if one_delta {
             (delta, 0)
         } else {
-            let range = 2 * (count - segments.len() + ids.len());
+            id_offsets.push(ids.len());
             ids.extend(run.iter().map(|&(_, g)| g));
-            (0, u16::try_from(range).ok()?)
+            (0, id_offsets.len())
         };
-        segments.push([end as u16, start as u16, delta, range]);
+        segments.push([end as u16, start as u16, delta, marker as u16]);
     }
     segments.push([0xFFFF, 0xFFFF, 1, 0]);
+    let count = segments.len();
+    for (idx, seg) in segments.iter_mut().enumerate() {
+        if seg[3] != 0 {
+            let id_off = id_offsets[usize::from(seg[3] - 1)];
+            seg[3] = u16::try_from(2 * (count - idx + id_off)).ok()?;
+        }
+    }
     let len = u16::try_from(16 + 8 * count + 2 * ids.len()).ok()?;
     let count = count as u16;
     let mut out = Vec::with_capacity(usize::from(len));
@@ -523,26 +566,28 @@ fn checksum(data: &[u8]) -> u32 {
 
 /// Writes the tables into a TrueType SFNT file with checksums and
 /// `head.checkSumAdjustment`.
+#[cfg(test)]
 pub(crate) fn build_sfnt(tables: Vec<([u8; 4], Vec<u8>)>) -> Result<Vec<u8>, FontError> {
     build_sfnt_version(0x0001_0000, tables)
 }
 
 /// Writes the tables into an SFNT file with the version `version`
 /// (`0x00010000`, `true` or `OTTO`), checksums and `head.checkSumAdjustment`.
+#[cfg(test)]
 pub(crate) fn build_sfnt_version(
     version: u32,
-    mut tables: Vec<([u8; 4], Vec<u8>)>,
+    tables: Vec<([u8; 4], Vec<u8>)>,
+) -> Result<Vec<u8>, FontError> {
+    let slices: Vec<([u8; 4], &[u8])> = tables.iter().map(|(t, d)| (*t, d.as_slice())).collect();
+    build_sfnt_slices(version, slices)
+}
+
+#[inline(never)]
+pub(crate) fn build_sfnt_slices(
+    version: u32,
+    mut tables: Vec<([u8; 4], &[u8])>,
 ) -> Result<Vec<u8>, FontError> {
     tables.sort_cold_by_key(|t| t.0);
-    // The `head` checksum and the file checksum count
-    // `checkSumAdjustment` (bytes 8..12 of `head`) as 0.
-    for (t, data) in &mut tables {
-        if *t == tag::HEAD
-            && let Some(adjustment) = data.get_mut(8..12)
-        {
-            adjustment.fill(0);
-        }
-    }
     let n = to_u16(tables.len(), tag::SFNT)?;
     let total = tables
         .iter()
@@ -555,21 +600,26 @@ pub(crate) fn build_sfnt_version(
     put_u16s(&mut out, &search_params(n, 16));
     let mut offset = 12 + 16 * tables.len();
     let mut head_pos = None;
-    for (t, data) in &tables {
-        let len = to_u32(data.len(), *t)?;
-        let off = to_u32(offset, *t)?;
-        if *t == tag::HEAD {
+    for &(t, data) in &tables {
+        let len = to_u32(data.len(), t)?;
+        let off = to_u32(offset, t)?;
+        let mut sum = checksum(data);
+        if t == tag::HEAD {
             head_pos = Some(offset);
+            if let Some(adj) = data.get(8..12) {
+                sum = sum.wrapping_sub(u32::from_be_bytes([adj[0], adj[1], adj[2], adj[3]]));
+            }
         }
-        out.extend_from_slice(t);
-        put_u32s(&mut out, &[checksum(data), off, len]);
+        out.extend_from_slice(&t);
+        put_u32s(&mut out, &[sum, off, len]);
         offset += data.len().next_multiple_of(4);
     }
-    for (_, data) in &tables {
+    for &(_, data) in &tables {
         out.extend_from_slice(data);
         pad(&mut out);
     }
     if let Some(pos) = head_pos {
+        set_u32(&mut out, pos + 8, 0);
         let adjust = 0xB1B0_AFBAu32.wrapping_sub(checksum(&out));
         set_u32(&mut out, pos + 8, adjust);
     }
@@ -588,24 +638,29 @@ pub fn to_unicode_cmap_of_bytes(texts: impl IntoIterator<Item = String>) -> Vec<
     cmap_with_codes(&entries, 2)
 }
 
+#[inline(never)]
 fn cmap_with_codes(entries: &[(u16, String)], digits: usize) -> Vec<u8> {
     let mut out = String::from(
         "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
          /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
-         /CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n",
+         /CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<",
     );
-    let _ = writeln!(
-        out,
-        "<{:0digits$X}> <{:F<digits$}>\nendcodespacerange",
-        0, ""
-    );
+    push_hex_upper(&mut out, 0, digits);
+    out.push_str("> <");
+    for _ in 0..digits {
+        out.push('F');
+    }
+    out.push_str(">\nendcodespacerange\n");
     let entries: Vec<&(u16, String)> = entries.iter().filter(|(_, s)| !s.is_empty()).collect();
     for block in entries.chunks(100) {
-        let _ = writeln!(out, "{} beginbfchar", block.len());
-        for (gid, text) in block {
-            let _ = write!(out, "<{gid:0digits$X}> <");
+        push_u64(&mut out, block.len() as u64);
+        out.push_str(" beginbfchar\n");
+        for &(gid, ref text) in block.iter().copied() {
+            out.push('<');
+            push_hex_upper(&mut out, gid, digits);
+            out.push_str("> <");
             for unit in text.encode_utf16() {
-                let _ = write!(out, "{unit:04X}");
+                push_hex_upper(&mut out, unit, 4);
             }
             out.push_str(">\n");
         }
@@ -771,16 +826,7 @@ fn subset_glyf(face: &Face<'_>, used: &GlyphSet) -> Result<SubsetFont, FontError
     let mut maxp = face.table(face.idx.maxp).to_vec();
     set_u16(&mut maxp, 4, num);
 
-    let mut tables = vec![
-        (tag::HEAD, head),
-        (tag::HHEA, hhea),
-        (tag::MAXP, maxp),
-        (tag::HMTX, hmtx),
-        (tag::LOCA, loca),
-        (tag::GLYF, glyf),
-        (tag::CMAP, cmap),
-    ];
-    if let Some(span) = face.idx.os2 {
+    let os2 = face.idx.os2.map(|span| {
         let mut os2 = face.table(span).to_vec();
         if os2.len() >= 68 {
             for (at, entry) in [(64, entries.first()), (66, entries.last())] {
@@ -788,22 +834,34 @@ fn subset_glyf(face: &Face<'_>, used: &GlyphSet) -> Result<SubsetFont, FontError
                 set_u16(&mut os2, at, u16::try_from(c).unwrap_or(0xFFFF));
             }
         }
-        tables.push((tag::OS2, os2));
-    }
-    if let Some(span) = face.idx.name {
-        tables.push((tag::NAME, face.table(span).to_vec()));
-    }
+        os2
+    });
     let post_src = face.opt_table(face.idx.post);
-    let mut post = vec![0; 32];
+    let mut post = [0u8; 32];
     set_u32(&mut post, 0, 0x0003_0000);
     for field in [4..8, 8..10, 10..12, 12..16] {
         if let Some(value) = post_src.get(field.clone()) {
             post[field].copy_from_slice(value);
         }
     }
-    tables.push((tag::POST, post));
+    let mut tables: Vec<([u8; 4], &[u8])> = vec![
+        (tag::HEAD, &head),
+        (tag::HHEA, &hhea),
+        (tag::MAXP, &maxp),
+        (tag::HMTX, &hmtx),
+        (tag::LOCA, &loca),
+        (tag::GLYF, &glyf),
+        (tag::CMAP, &cmap),
+        (tag::POST, &post),
+    ];
+    if let Some(ref os2) = os2 {
+        tables.push((tag::OS2, os2));
+    }
+    if let Some(span) = face.idx.name {
+        tables.push((tag::NAME, face.table(span)));
+    }
 
-    let bytes = build_sfnt(tables)?;
+    let bytes = build_sfnt_slices(0x0001_0000, tables)?;
     Ok(finish(face, SubsetFormat::TrueType, bytes, &keep, texts))
 }
 

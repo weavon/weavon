@@ -133,24 +133,32 @@ const NO_LINE_START_STRICT: &str = "‐–〜～゠";
 /// prefix currency/unit symbols per CLReq §3.1.4, JLReq §3.1.7, KLReq §2.3).
 const NO_LINE_END: &str = "（「『【〈《〔［｛〖〘〚｟｢〝“‘￥＄￡¥₩№〒";
 
+#[inline(never)]
+fn has_char(s: &str, c: char) -> bool {
+    !c.is_ascii() && s.chars().any(|x| x == c)
+}
+
 /// Returns `true` when `c` is prohibited at the start of a line under
 /// `strictness`.
 pub fn is_no_line_start(c: char, strictness: LineBreakStrictness) -> bool {
-    if NO_LINE_START_CORE.contains(c) {
+    if c.is_ascii() {
+        return false;
+    }
+    if has_char(NO_LINE_START_CORE, c) {
         return true;
     }
     if strictness == LineBreakStrictness::Loose {
         return false;
     }
-    if NO_LINE_START_NORMAL.contains(c) || ('\u{31F0}'..='\u{31FF}').contains(&c) {
+    if has_char(NO_LINE_START_NORMAL, c) || ('\u{31F0}'..='\u{31FF}').contains(&c) {
         return true;
     }
-    strictness == LineBreakStrictness::Strict && NO_LINE_START_STRICT.contains(c)
+    strictness == LineBreakStrictness::Strict && has_char(NO_LINE_START_STRICT, c)
 }
 
 /// Returns `true` when `c` is prohibited at the end of a line.
 pub fn is_no_line_end(c: char) -> bool {
-    NO_LINE_END.contains(c)
+    has_char(NO_LINE_END, c)
 }
 
 /// Returns `true` when `(prev, next)` forms an indivisible character sequence
@@ -266,8 +274,8 @@ pub fn line_break_opportunities_with(
                     && !is_no_line_end(prev)
                     && !is_indivisible_pair(prev, next)
                     && !is_no_line_start(next, LineBreakStrictness::Loose)
-                    && (NO_LINE_START_NORMAL.contains(next)
-                        || NO_LINE_START_STRICT.contains(next)
+                    && (has_char(NO_LINE_START_NORMAL, next)
+                        || has_char(NO_LINE_START_STRICT, next)
                         || ('\u{31F0}'..='\u{31FF}').contains(&next));
                 if cjk_quote_break || loose_cjk_break {
                     extras.push(offset);

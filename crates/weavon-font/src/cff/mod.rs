@@ -298,7 +298,7 @@ fn subset_table(source: &Source<'_>, face: &Face<'_>, keep: &[u16]) -> Result<Ve
 
     let mut top_out = top_out_matrix.unwrap_or_default();
     if let Some(b) = parse::find(&source.top, op::FONT_BBOX) {
-        top_out.extend_from_slice(&encode_entry(b, op::FONT_BBOX));
+        encode_entry_into(&mut top_out, b, op::FONT_BBOX);
     }
     let fallback_name = face.postscript_name();
     let name = source
@@ -375,13 +375,18 @@ fn non_empty(index: Index<'_>) -> Option<Index<'_>> {
     (index.len() > 0).then_some(index)
 }
 
+/// Encodes one DICT entry into `out`.
+fn encode_entry_into(out: &mut Vec<u8>, operands: &[Operand<'_>], operator: parse::Op) {
+    for o in operands {
+        o.encode(out);
+    }
+    parse::encode_op(out, operator);
+}
+
 /// Encodes one DICT entry.
 fn encode_entry(operands: &[Operand<'_>], operator: parse::Op) -> Vec<u8> {
     let mut out = Vec::new();
-    for o in operands {
-        o.encode(&mut out);
-    }
-    parse::encode_op(&mut out, operator);
+    encode_entry_into(&mut out, operands, operator);
     out
 }
 
@@ -418,14 +423,14 @@ fn encode_number(out: &mut Vec<u8>, v: f64) {
 /// subroutines keeps, with `nominal` as the `nominalWidthX` when it is
 /// set.
 fn encode_private(entries: &[Entry<'_>], nominal: Option<i32>) -> Vec<u8> {
-    let mut out: Vec<u8> = entries
-        .iter()
-        .filter(|e| PRIVATE_KEEP.contains(&e.op))
-        .filter(|e| nominal.is_none() || e.op != NOMINAL_WIDTH_X)
-        .flat_map(|e| encode_entry(&e.operands, e.op))
-        .collect();
+    let mut out = Vec::new();
+    for e in entries {
+        if PRIVATE_KEEP.contains(&e.op) && (nominal.is_none() || e.op != NOMINAL_WIDTH_X) {
+            encode_entry_into(&mut out, &e.operands, e.op);
+        }
+    }
     if let Some(n) = nominal {
-        out.extend(encode_entry(&[Operand::Int(n)], NOMINAL_WIDTH_X));
+        encode_entry_into(&mut out, &[Operand::Int(n)], NOMINAL_WIDTH_X);
     }
     out
 }
