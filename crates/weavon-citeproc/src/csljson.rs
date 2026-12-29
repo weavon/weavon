@@ -56,6 +56,7 @@ fn read_document(text: &str, max_depth: usize, pad: bool) -> Result<Pandoc> {
     read_items(text, max_depth, pad, &mut |r| {
         items.push(reference_to_meta(&r))
     })?;
+    items.shrink_to_fit();
     let mut meta = Meta::default();
     meta.insert("nocite", nocite_all());
     meta.insert("references", MetaValue::MetaList(items));
