@@ -200,3 +200,68 @@ fn paragraph_margins_collapse_with_heading_margins_and_links_take_css_color() {
         "link should use the CSS color: {red_line}"
     );
 }
+
+#[test]
+fn ignored_css_warns_once_per_rule_or_property() {
+    let css = r#"
+        body { color: var(--ink); position: absolute; columns: 2 100pt; }
+        p { position: sticky; }
+        p::first-line { color: red; }
+        @page { bleed: 3mm; }
+    "#;
+    let document = doc(&[("pdf-css", meta_text(css))], vec![para("Body")]);
+    let mut context = Context::pure();
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut context).unwrap();
+    check_structure(&pdf);
+    let diagnostics = context.diagnostics();
+    assert_eq!(diagnostics.len(), 5, "{:?}", codes(&context));
+    assert!(diagnostics.iter().all(|d| d.code == "W_PDF_CSS_IGNORED"));
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| d.severity == weavon_core::Severity::Warning)
+    );
+    assert!(diagnostics.iter().all(|d| d.help.is_some()));
+    let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert!(messages.iter().any(|m| m.contains("var(--ink)")));
+    assert!(messages.iter().any(|m| m.contains("'position'")));
+    assert!(messages.iter().any(|m| m.contains("2 100pt")));
+    assert!(messages.iter().any(|m| m.contains("p::first-line")));
+    assert!(messages.iter().any(|m| m.contains("'bleed'")));
+}
+
+#[test]
+fn strict_mode_treats_ignored_css_as_errors() {
+    let css = r#"
+        body { color: var(--ink); position: absolute; columns: 2 100pt; }
+        p::first-line { color: red; }
+        @page { bleed: 3mm; }
+    "#;
+    let document = doc(&[("pdf-css", meta_text(css))], vec![para("Body")]);
+    let mut writer_options = WriterOptions::default();
+    writer_options.variables.insert("pdf-css-strict", "true");
+    let mut context = Context::pure();
+    let result = write_embedded_pdf_from_writer_options(&document, &writer_options, &mut context);
+    let error = result.expect_err("strict mode fails");
+    let diagnostics = context.diagnostics();
+    assert_eq!(diagnostics.len(), 5, "{:?}", codes(&context));
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| d.code == "E_PDF_CSS_IGNORED" && d.severity == weavon_core::Severity::Error)
+    );
+    assert!(error.to_string().contains("pdf-css-strict"), "{error}");
+}
+
+#[test]
+fn supported_css_emits_no_ignored_warnings() {
+    let pdf = render_css(
+        r#"
+            body { font-size: 12pt; color: #333; columns: 2; gap: 1pt 2pt; }
+            @page { margin: 72pt; @top-center { content: counter(page); } }
+            a::after { content: 'note'; color: #333; }
+        "#,
+        vec![para("Body")],
+    );
+    check_structure(&pdf);
+}

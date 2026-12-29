@@ -1,4 +1,5 @@
 use super::box_rule::BorderEdge;
+use super::notes::{Notes, assign, has_var};
 use super::*;
 
 /// Parses a CSS or HTML `direction` value (`rtl` or `ltr`).
@@ -12,49 +13,94 @@ pub fn parse_direction(value: &str) -> Option<Direction> {
 
 /// Applies box, flex, visual, and break declarations into a [`BoxRule`].
 pub(crate) fn parse_box_declarations(decls: &[(String, String)], out: &mut BoxRule) {
+    let mut notes = Notes::silent();
+    parse_box_declarations_with(decls, out, &mut notes, "");
+}
+
+pub(super) fn parse_box_declarations_with(
+    decls: &[(String, String)],
+    out: &mut BoxRule,
+    notes: &mut Notes,
+    label: &str,
+) {
     for (name, value) in decls {
         let lower = value.to_ascii_lowercase();
+        if notes.capturing() && has_var(value) {
+            notes.value(label, name, value);
+        }
         weavon_ast::match_name! { name.as_str(),
             "display" | "flex-direction" | "flex-wrap" | "flex-flow" | "justify-content"
             | "align-items" | "flex" | "flex-grow" | "flex-shrink" | "flex-basis" => {
-                apply_flex_property(name, value, &lower, out);
+                apply_flex_property(name, value, &lower, out, notes, label);
             },
-            "direction" => {
-                out.direction = parse_direction(value).or(out.direction);
+            "direction" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut out.direction,
+                parse_direction(value),
+            ),
+            "page" => assign(notes, label, name, value, &mut out.page, parse_page_name(value)),
+            "columns" | "column-count" => {
+                assign(notes, label, name, value, &mut out.columns, column_count(value));
+                if column_ignored(value) {
+                    notes.value(label, name, value);
+                }
             },
-            "page" => out.page = parse_page_name(value).or_else(|| out.page.clone()),
-            "columns" | "column-count" => out.columns = column_count(value).or(out.columns),
-            "column-fill" => out.balance = column_fill(value).or(out.balance),
-            "column-rule" => out.column_rule = border_edge(value).or(out.column_rule),
+            "column-fill" => assign(notes, label, name, value, &mut out.balance, column_fill(value)),
+            "column-rule" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut out.column_rule,
+                border_edge(value),
+            ),
             "gap" | "grid-gap" => {
                 if let Some([row, column]) = Gap::parse_pair(value) {
                     out.row_gap = Some(row);
                     out.column_gap = Some(column);
+                } else {
+                    notes.value(label, name, value);
                 }
             },
-            "column-gap" => out.column_gap = Gap::parse(value).or(out.column_gap),
-            "row-gap" => out.row_gap = Gap::parse(value).or(out.row_gap),
+            "column-gap" => assign(notes, label, name, value, &mut out.column_gap, Gap::parse(value)),
+            "row-gap" => assign(notes, label, name, value, &mut out.row_gap, Gap::parse(value)),
             "width" => {
                 if let Some(basis) = parse_flex_basis(value) {
                     out.width = Some(basis);
+                } else {
+                    notes.value(label, name, value);
                 }
             },
             "min-width" => {
                 if let Some(pts) = parse_non_neg_pts(value) {
                     out.min_width = Some(pts);
+                } else {
+                    notes.value(label, name, value);
                 }
             },
-            "vertical-align" => {
-                out.vertical_align = VerticalAlign::parse(value).or(out.vertical_align);
-            },
+            "vertical-align" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut out.vertical_align,
+                VerticalAlign::parse(value),
+            ),
             "background" => {
                 if let Some(color) = parse_background_shorthand(value) {
                     out.fill = Some(color);
+                } else {
+                    notes.value(label, name, value);
                 }
             },
             "background-color" => {
                 if let Some(color) = parse_background_color(value) {
                     out.fill = Some(color);
+                } else {
+                    notes.value(label, name, value);
                 }
             },
             "border" | "border-color" | "border-width" | "border-style" | "border-radius"
@@ -63,7 +109,7 @@ pub(crate) fn parse_box_declarations(decls: &[(String, String)], out: &mut BoxRu
             | "border-top-width" | "border-right-width" | "border-bottom-width"
             | "border-left-width" | "border-top-style" | "border-right-style"
             | "border-bottom-style" | "border-left-style" => {
-                apply_border_property(name, value, &lower, out);
+                apply_border_property(name, value, &lower, out, notes, label);
             },
             "padding" => {
                 if let Some([top, right, bottom, left]) = parse_padding_value(value) {
@@ -71,90 +117,137 @@ pub(crate) fn parse_box_declarations(decls: &[(String, String)], out: &mut BoxRu
                     out.pad_right = Some(right);
                     out.pad_bottom = Some(bottom);
                     out.pad_left = Some(left);
+                } else {
+                    notes.value(label, name, value);
                 }
             },
             "padding-top" => {
                 if let Some(pts) = parse_non_neg_pts(value) {
                     out.pad_top = Some(pts);
+                } else {
+                    notes.value(label, name, value);
                 }
             },
             "padding-bottom" => {
                 if let Some(pts) = parse_non_neg_pts(value) {
                     out.pad_bottom = Some(pts);
+                } else {
+                    notes.value(label, name, value);
                 }
             },
             "padding-left" => {
                 if let Some(pts) = parse_non_neg_pts(value) {
                     out.pad_left = Some(pts);
+                } else {
+                    notes.value(label, name, value);
                 }
             },
             "padding-right" => {
                 if let Some(pts) = parse_non_neg_pts(value) {
                     out.pad_right = Some(pts);
+                } else {
+                    notes.value(label, name, value);
                 }
             },
             "margin" => {
                 let (top, bottom) = margin_ends(value);
-                out.margin_top = top.or(out.margin_top);
-                out.margin_bottom = bottom.or(out.margin_bottom);
+                assign(notes, label, name, value, &mut out.margin_top, top);
+                assign(notes, label, name, value, &mut out.margin_bottom, bottom);
             },
-            "margin-top" => out.margin_top = size(value).or(out.margin_top),
-            "margin-bottom" => out.margin_bottom = size(value).or(out.margin_bottom),
-            "font-size" => out.font_size = size(value).or(out.font_size),
-            "line-height" => out.line_height = line_height(value).or(out.line_height),
-            "text-align" => out.text_align = Align::parse(value).or(out.text_align),
-            "color" => out.color = parse_color(value).or(out.color),
-            "font-weight" => out.bold = Some(is_bold(&lower)),
-            "font-style" => out.italic = Some(is_slanted(&lower)),
-            "font-family" => out.family = FontFamily::parse(value).or(out.family.take()),
+            "margin-top" => assign(notes, label, name, value, &mut out.margin_top, size(value)),
+            "margin-bottom" => assign(notes, label, name, value, &mut out.margin_bottom, size(value)),
+            "font-size" => assign(notes, label, name, value, &mut out.font_size, size(value)),
+            "line-height" => assign(notes, label, name, value, &mut out.line_height, line_height(value)),
+            "text-align" => assign(notes, label, name, value, &mut out.text_align, Align::parse(value)),
+            "color" => assign(notes, label, name, value, &mut out.color, parse_color(value)),
+            "font-weight" => assign(notes, label, name, value, &mut out.bold, is_bold(&lower)),
+            "font-style" => assign(notes, label, name, value, &mut out.italic, is_slanted(&lower)),
+            "font-family" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut out.family,
+                FontFamily::parse(value),
+            ),
             "text-decoration" | "text-decoration-line" => {
                 out.underline |= lower.contains("underline");
                 out.strike |= lower.contains("line-through");
             },
-            "break-before" | "page-break-before" => {
-                out.break_before = parse_break_before(value).or(out.break_before);
-            },
-            "break-inside" | "page-break-inside" => {
-                out.break_inside = parse_break_inside(value).or(out.break_inside);
-            },
-            "break-after" | "page-break-after" => {
-                out.break_after = parse_break_after(value).or(out.break_after);
-            },
-            "float" => out.float = parse_page_float(&lower).or(out.float),
-            "string-set" => {
-                out.string_set = parse_string_set(value).or_else(|| out.string_set.clone());
-            },
-            _ => {}
+            "break-before" | "page-break-before" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut out.break_before,
+                parse_break_before(value),
+            ),
+            "break-inside" | "page-break-inside" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut out.break_inside,
+                parse_break_inside(value),
+            ),
+            "break-after" | "page-break-after" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut out.break_after,
+                parse_break_after(value),
+            ),
+            "float" => assign(notes, label, name, value, &mut out.float, parse_page_float(&lower)),
+            "string-set" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut out.string_set,
+                parse_string_set(value),
+            ),
+            _ => notes.property(label, name, value),
         }
     }
 }
 
-fn apply_flex_property(name: &str, value: &str, lower: &str, out: &mut BoxRule) {
+fn apply_flex_property(
+    name: &str,
+    value: &str,
+    lower: &str,
+    out: &mut BoxRule,
+    notes: &mut Notes,
+    label: &str,
+) {
     weavon_ast::match_name! { name,
         "display" => weavon_ast::match_name! { lower,
             "flex" | "inline-flex" => out.display = Some(Display::Flex),
             "block" | "inline" | "inline-block" => out.display = Some(Display::Block),
             "none" => out.display = Some(Display::None),
-            _ => {}
+            _ => notes.value(label, name, value),
         },
         "flex-direction" => match lower {
             "row" => out.flex_direction = Some(FlexDirection::Row),
             "column" => out.flex_direction = Some(FlexDirection::Column),
-            _ => {}
+            _ => notes.value(label, name, value),
         },
         "flex-wrap" => match lower {
             "wrap" => out.flex_wrap = Some(FlexWrap::Wrap),
             "nowrap" => out.flex_wrap = Some(FlexWrap::Nowrap),
-            _ => {}
+            _ => notes.value(label, name, value),
         },
         "flex-flow" => {
+            if lower.trim().is_empty() {
+                notes.value(label, name, value);
+            }
             for tok in lower.split_whitespace() {
                 weavon_ast::match_name! { tok,
                     "row" => out.flex_direction = Some(FlexDirection::Row),
                     "column" => out.flex_direction = Some(FlexDirection::Column),
                     "wrap" => out.flex_wrap = Some(FlexWrap::Wrap),
                     "nowrap" => out.flex_wrap = Some(FlexWrap::Nowrap),
-                    _ => {}
+                    _ => notes.value(label, name, value),
                 }
             }
         },
@@ -169,21 +262,41 @@ fn apply_flex_property(name: &str, value: &str, lower: &str, out: &mut BoxRule) 
             "space-between" => out.justify_content = Some(JustifyContent::SpaceBetween),
             "space-around" => out.justify_content = Some(JustifyContent::SpaceAround),
             "space-evenly" => out.justify_content = Some(JustifyContent::SpaceEvenly),
-            _ => {}
+            _ => notes.value(label, name, value),
         },
         "align-items" => weavon_ast::match_name! { lower,
             "stretch" => out.align_items = Some(AlignItems::Stretch),
             "flex-start" | "start" => out.align_items = Some(AlignItems::FlexStart),
             "flex-end" | "end" => out.align_items = Some(AlignItems::FlexEnd),
             "center" => out.align_items = Some(AlignItems::Center),
-            _ => {}
+            _ => notes.value(label, name, value),
         },
-        "flex" => apply_flex_shorthand(value, out),
-        "flex-grow" => out.flex_grow = flex_factor(lower).or(out.flex_grow),
-        "flex-shrink" => out.flex_shrink = flex_factor(lower).or(out.flex_shrink),
+        "flex" => {
+            if !apply_flex_shorthand(value, out) {
+                notes.value(label, name, value);
+            }
+        },
+        "flex-grow" => assign(
+            notes,
+            label,
+            name,
+            value,
+            &mut out.flex_grow,
+            flex_factor(lower),
+        ),
+        "flex-shrink" => assign(
+            notes,
+            label,
+            name,
+            value,
+            &mut out.flex_shrink,
+            flex_factor(lower),
+        ),
         "flex-basis" => {
             if let Some(basis) = parse_flex_basis(value) {
                 out.flex_basis = Some(basis);
+            } else {
+                notes.value(label, name, value);
             }
         },
         _ => {}
@@ -205,8 +318,15 @@ pub(super) fn border_edge(value: &str) -> Option<BorderEdge> {
     })
 }
 
-fn apply_border_property(name: &str, value: &str, lower: &str, out: &mut BoxRule) {
-    let name = name.strip_prefix("border").unwrap_or_default();
+fn apply_border_property(
+    property: &str,
+    value: &str,
+    lower: &str,
+    out: &mut BoxRule,
+    notes: &mut Notes,
+    label: &str,
+) {
+    let name = property.strip_prefix("border").unwrap_or_default();
     let of_side = ["-top", "-right", "-bottom", "-left"]
         .iter()
         .zip(&mut out.borders)
@@ -218,16 +338,27 @@ fn apply_border_property(name: &str, value: &str, lower: &str, out: &mut BoxRule
     let mut change = BorderEdge::default();
     weavon_ast::match_name! { part,
         "" => {
-            let Some(border) = border_edge(value) else { return };
+            let Some(border) = border_edge(value) else {
+                notes.value(label, property, value);
+                return;
+            };
             change = border;
         },
-        "-color" => change.color = parse_color(value).map(Some),
+        "-color" => {
+            change.color = parse_color(value).map(Some);
+            if change.color.is_none() {
+                notes.value(label, property, value);
+            }
+        },
         "-width" => {
             let widths = if edges.len() == 1 {
                 parse_non_neg_pts(value).map(|width| [width; 4])
             } else {
                 parse_four_values(value, parse_non_neg_pts)
             };
+            if widths.is_none() {
+                notes.value(label, property, value);
+            }
             for (edge, width) in edges.iter_mut().zip(widths.into_iter().flatten()) {
                 edge.width = Some(if width == 0.0 {
                     0.0
@@ -247,14 +378,21 @@ fn apply_border_property(name: &str, value: &str, lower: &str, out: &mut BoxRule
                 )
                 .then_some(true)
             };
+            if change.style.is_none() {
+                notes.value(label, property, value);
+            }
         },
         "-radius" => {
             if let Some(pts) = value.split_whitespace().next().and_then(parse_non_neg_pts) {
                 out.border_radius = Some(pts.clamp(0.0, 36.0));
+            } else {
+                notes.value(label, property, value);
             }
             return;
         },
-        _ => {}
+        _ => {
+            notes.property(label, property, value);
+        },
     }
     for edge in edges {
         edge.merge(&change);
@@ -282,7 +420,7 @@ fn parse_four_values(value: &str, parse: impl Fn(&str) -> Option<f64>) -> Option
     Some([first, second, third, fourth])
 }
 
-pub(super) fn apply_flex_shorthand(value: &str, out: &mut BoxRule) {
+pub(super) fn apply_flex_shorthand(value: &str, out: &mut BoxRule) -> bool {
     let trimmed = value.trim();
     let lower = trimmed.to_ascii_lowercase();
     let keyword = weavon_ast::match_name! { lower.as_str(),
@@ -306,7 +444,7 @@ pub(super) fn apply_flex_shorthand(value: &str, out: &mut BoxRule) {
             }
         }
         if nums.is_empty() && basis.is_none() {
-            return;
+            return false;
         }
         (
             nums.first().copied().unwrap_or(1.0),
@@ -317,6 +455,7 @@ pub(super) fn apply_flex_shorthand(value: &str, out: &mut BoxRule) {
     out.flex_grow = Some(grow);
     out.flex_shrink = Some(shrink);
     out.flex_basis = Some(basis);
+    true
 }
 
 /// Parses `auto`, `<length>`, `<percent>`, or `calc(<percent> +/- <length>)`.

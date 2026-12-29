@@ -1,3 +1,4 @@
+use super::notes::{Notes, assign, has_var};
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -120,6 +121,8 @@ pub(super) fn parse_page_prelude(
     prelude: &str,
     selector_budget: &mut usize,
     targets: &mut Targets,
+    notes: &mut Notes,
+    body: &str,
 ) -> bool {
     let trimmed = prelude.trim();
     if strip_at_page_prefix(trimmed).is_none() {
@@ -127,15 +130,18 @@ pub(super) fn parse_page_prelude(
     }
     for part in trimmed.split(',') {
         if *selector_budget == 0 {
+            notes.limit("selector");
             break;
         }
         *selector_budget -= 1;
         let part = part.trim();
         let rest = strip_at_page_prefix(part).unwrap_or(part);
-        if let Some(page) = parse_page_selector_body(rest)
-            && !targets.pages.contains(&page)
-        {
-            targets.pages.push(page);
+        if let Some(page) = parse_page_selector_body(rest) {
+            if !targets.pages.contains(&page) {
+                targets.pages.push(page);
+            }
+        } else {
+            notes.rule(part, body);
         }
     }
     true
@@ -159,7 +165,7 @@ pub(super) fn parse_page_name(value: &str) -> Option<Option<String>> {
 }
 
 /// Parses declarations and nested margin-box rules inside an `@page` block.
-pub(super) fn parse_page_block(body: &str, rule: &mut PageRule) {
+pub(super) fn parse_page_block(body: &str, rule: &mut PageRule, notes: &mut Notes, label: &str) {
     let bytes = body.as_bytes();
     let mut i = 0;
     let mut count = 0usize;
@@ -176,14 +182,20 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule) {
             let Some((at_name, box_body, after)) = next_block(str_from(body, i)) else {
                 break;
             };
+            let nested = format!("{label} {}", at_name.trim());
             if let Some(pos) = MarginBoxPos::parse(at_name) {
-                let decls = declarations(box_body);
+                let (decls, truncated) = super::declarations_with(box_body, notes);
+                if truncated {
+                    notes.limit("declaration");
+                }
                 let mut mbox = MarginBoxRule::default();
-                apply_margin_box(&mut mbox, &decls);
+                apply_margin_box(&mut mbox, &decls, notes, &nested);
                 match &mut rule.boxes[pos.index()] {
                     Some(existing) => existing.merge(&mbox),
                     slot @ None => *slot = Some(mbox),
                 }
+            } else {
+                notes.rule(&nested, box_body);
             }
             i = body.len() - after.len();
             continue;
@@ -201,37 +213,73 @@ pub(super) fn parse_page_block(body: &str, rule: &mut PageRule) {
         if let Some((name, value)) = decl.split_once(':') {
             let name = name.trim().to_ascii_lowercase();
             let value = value.trim().trim_end_matches("!important").trim();
+            if notes.capturing() && has_var(value) {
+                notes.value(label, &name, value);
+            }
             weavon_ast::match_name! { name.as_str(),
-                "size" => rule.size = parse_page_size(value).or(rule.size),
+                "size" => assign(notes, label, &name, value, &mut rule.size, parse_page_size(value)),
                 "margin" => {
                     if let Some((t, r, b, l)) = parse_four_margins(value) {
                         rule.margin_top = Some(t);
                         rule.margin_right = Some(r);
                         rule.margin_bottom = Some(b);
                         rule.margin_left = Some(l);
+                    } else {
+                        notes.value(label, &name, value);
                     }
                 },
-                "margin-top" => {
-                    rule.margin_top = parse_non_neg_pts(value).or(rule.margin_top);
-                },
-                "margin-right" => {
-                    rule.margin_right = parse_non_neg_pts(value).or(rule.margin_right);
-                },
-                "margin-bottom" => {
-                    rule.margin_bottom = parse_non_neg_pts(value).or(rule.margin_bottom);
-                },
-                "margin-left" => {
-                    rule.margin_left = parse_non_neg_pts(value).or(rule.margin_left);
-                },
+                "margin-top" => assign(
+                    notes,
+                    label,
+                    &name,
+                    value,
+                    &mut rule.margin_top,
+                    parse_non_neg_pts(value),
+                ),
+                "margin-right" => assign(
+                    notes,
+                    label,
+                    &name,
+                    value,
+                    &mut rule.margin_right,
+                    parse_non_neg_pts(value),
+                ),
+                "margin-bottom" => assign(
+                    notes,
+                    label,
+                    &name,
+                    value,
+                    &mut rule.margin_bottom,
+                    parse_non_neg_pts(value),
+                ),
+                "margin-left" => assign(
+                    notes,
+                    label,
+                    &name,
+                    value,
+                    &mut rule.margin_left,
+                    parse_non_neg_pts(value),
+                ),
                 "counter-reset" => {
-                    rule.page_counter_start =
-                        parse_page_counter_reset(value).or(rule.page_counter_start);
+                    if let Some(start) = parse_page_counter_reset(value) {
+                        rule.page_counter_start = Some(start);
+                    } else if !value.eq_ignore_ascii_case("none") {
+                        notes.value(label, &name, value);
+                    }
                 },
-                _ => {}
+                _ => notes.property(label, &name, value),
             }
         }
         if i < bytes.len() && bytes[i] == b';' {
             i += 1;
+        }
+    }
+    if count >= MAX_DECLARATIONS {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b';') {
+            i += 1;
+        }
+        if i < bytes.len() {
+            notes.limit("declaration");
         }
     }
 }
@@ -241,24 +289,55 @@ fn margin_box_border(value: &str) -> Option<Option<(Rgb, f64)>> {
     Some(border.map(|(color, width)| (color.unwrap_or([0.78, 0.80, 0.84]), width)))
 }
 
-pub(super) fn apply_margin_box(mbox: &mut MarginBoxRule, decls: &[(String, String)]) {
+pub(super) fn apply_margin_box(
+    mbox: &mut MarginBoxRule,
+    decls: &[(String, String)],
+    notes: &mut Notes,
+    label: &str,
+) {
     for (name, value) in decls {
         let lower = value.to_ascii_lowercase();
+        if notes.capturing() && has_var(value) {
+            notes.value(label, name, value);
+        }
         weavon_ast::match_name! { name.as_str(),
             "content" => {
                 if let Some(parsed) = parse_content(value) {
                     mbox.content = Some(parsed);
+                } else {
+                    notes.value(label, name, value);
                 }
             },
-            "font-size" => mbox.font_size = size(value).or(mbox.font_size),
-            "color" => mbox.color = parse_color(value).or(mbox.color),
-            "font-weight" => mbox.bold = Some(is_bold(&lower)),
-            "font-style" => mbox.italic = Some(is_slanted(&lower)),
-            "font-family" => mbox.family = FontFamily::parse(value).or(mbox.family.take()),
-            "text-align" => mbox.text_align = Align::parse(value).or(mbox.text_align),
-            "border-top" => mbox.border_top = margin_box_border(value).or(mbox.border_top),
-            "border-bottom" => mbox.border_bottom = margin_box_border(value).or(mbox.border_bottom),
-            _ => {}
+            "font-size" => assign(notes, label, name, value, &mut mbox.font_size, size(value)),
+            "color" => assign(notes, label, name, value, &mut mbox.color, parse_color(value)),
+            "font-weight" => assign(notes, label, name, value, &mut mbox.bold, is_bold(&lower)),
+            "font-style" => assign(notes, label, name, value, &mut mbox.italic, is_slanted(&lower)),
+            "font-family" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut mbox.family,
+                FontFamily::parse(value),
+            ),
+            "text-align" => assign(notes, label, name, value, &mut mbox.text_align, Align::parse(value)),
+            "border-top" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut mbox.border_top,
+                margin_box_border(value),
+            ),
+            "border-bottom" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut mbox.border_bottom,
+                margin_box_border(value),
+            ),
+            _ => notes.property(label, name, value),
         }
     }
 }

@@ -1,3 +1,4 @@
+use super::notes::{Notes, assign, has_var};
 use super::*;
 
 /// Parses a block-element / class / id / simple descendant selector.
@@ -165,7 +166,11 @@ pub(super) struct LinkPseudoBody {
     pub(super) font_size: Option<Size>,
 }
 
-pub(super) fn parse_link_pseudo_body(decls: &[(String, String)]) -> Option<LinkPseudoBody> {
+pub(super) fn parse_link_pseudo_body(
+    decls: &[(String, String)],
+    notes: &mut Notes,
+    label: &str,
+) -> Option<LinkPseudoBody> {
     let mut content: Option<Vec<ContentItem>> = None;
     let mut color = None;
     let mut bold = None;
@@ -173,17 +178,22 @@ pub(super) fn parse_link_pseudo_body(decls: &[(String, String)]) -> Option<LinkP
     let mut font_size = None;
     for (name, value) in decls {
         let lower = value.to_ascii_lowercase();
+        if notes.capturing() && has_var(value) {
+            notes.value(label, name, value);
+        }
         weavon_ast::match_name! { name.as_str(),
             "content" => {
-                if let Some(Some(items)) = parse_content(value) {
-                    content = Some(items);
+                match parse_content(value) {
+                    Some(Some(items)) => content = Some(items),
+                    Some(None) => {}
+                    None => notes.value(label, name, value),
                 }
             },
-            "color" => color = parse_color(value).or(color),
-            "font-weight" => bold = Some(is_bold(&lower)),
-            "font-style" => italic = Some(is_slanted(&lower)),
-            "font-size" => font_size = size(value).or(font_size),
-            _ => {}
+            "color" => assign(notes, label, name, value, &mut color, parse_color(value)),
+            "font-weight" => assign(notes, label, name, value, &mut bold, is_bold(&lower)),
+            "font-style" => assign(notes, label, name, value, &mut italic, is_slanted(&lower)),
+            "font-size" => assign(notes, label, name, value, &mut font_size, size(value)),
+            _ => notes.property(label, name, value),
         }
     }
     let content = content.filter(|items| !items.is_empty())?;

@@ -25,12 +25,17 @@ mod box_rule;
 mod color;
 mod families;
 mod inline_style;
+mod notes;
 mod page_at_rule;
 mod page_rules;
 mod selectors;
 mod tokens;
 
+pub use notes::CssWarning;
+use notes::{Notes, assign, has_var};
+
 pub(crate) use box_declarations::parse_box_declarations;
+use box_declarations::parse_box_declarations_with;
 #[cfg(test)]
 pub(crate) use box_declarations::parse_padding_value;
 use box_declarations::{
@@ -65,8 +70,8 @@ pub(crate) use page_rules::{
 use selectors::{parse_box_selector, parse_link_pseudo_body, parse_link_pseudo_selector};
 pub(crate) use tokens::split_tokens;
 use tokens::{
-    find_top_level, is_css_ident, parse_css_string, scan_parens, skip_string,
-    split_top_level_commas, truncate_utf8,
+    find_top_level, is_css_ident, next_block, parse_css_string, scan_parens, skip_string,
+    split_top_level_commas, strip_comments, truncate_utf8,
 };
 
 /// A font size: points, or a factor of the body size.
@@ -458,43 +463,45 @@ impl Targets {
             || !self.link_pseudos.is_empty()
     }
 
-    fn add(&mut self, selector: &str) {
+    fn add(&mut self, selector: &str) -> bool {
         let selector = selector.trim();
         if selector.is_empty() {
-            return;
+            return false;
         }
         if let Some(page) = parse_page_selector(selector) {
             if !self.pages.contains(&page) {
                 self.pages.push(page);
             }
-            return;
+            return true;
         }
         if let Some(lp) = parse_link_pseudo_selector(selector) {
             self.link_pseudos.push(lp);
-            return;
+            return true;
         }
         if ["body", "html", ":root"]
             .iter()
             .any(|name| selector.eq_ignore_ascii_case(name))
         {
             self.body = true;
-            return;
+            return true;
         }
         if selector.eq_ignore_ascii_case("p") {
             self.para = true;
-            return;
+            return true;
         }
         if let [b'h' | b'H', digit @ b'1'..=b'6'] = selector.as_bytes()
             && let Some(slot) = self.headings.get_mut(usize::from(digit - b'1'))
         {
             *slot = true;
-            return;
+            return true;
         }
-        if let Some(bs) = parse_box_selector(selector)
-            && !self.box_selectors.contains(&bs)
-        {
-            self.box_selectors.push(bs);
+        if let Some(bs) = parse_box_selector(selector) {
+            if !self.box_selectors.contains(&bs) {
+                self.box_selectors.push(bs);
+            }
+            return true;
         }
+        false
     }
 }
 
@@ -504,12 +511,20 @@ impl Targets {
 /// block is parsed once, and only when a selector of the rule is one that
 /// the engine uses. Fixed limits bound the input.
 pub fn parse_sheet(css: &str) -> Sheet {
+    parse(css, Notes::silent()).0
+}
+
+/// Parses a style sheet and lists the rules and declarations that it ignores.
+pub fn parse_sheet_with_warnings(css: &str) -> (Sheet, Vec<CssWarning>) {
+    parse(css, Notes::new())
+}
+
+fn parse(css: &str, mut notes: Notes) -> (Sheet, Vec<CssWarning>) {
     let mut sheet = Sheet::default();
-    let mut cut = css.len().min(MAX_CSS_BYTES);
-    while !css.is_char_boundary(cut) {
-        cut -= 1;
+    if css.len() > MAX_CSS_BYTES {
+        notes.limit("style sheet byte");
     }
-    let css = strip_comments(str_to(css, cut));
+    let css = strip_comments(truncate_utf8(css, MAX_CSS_BYTES));
     let mut selector_budget = MAX_SELECTORS;
     let mut box_rule_count = 0usize;
     let mut order = 0usize;
@@ -518,23 +533,39 @@ pub fn parse_sheet(css: &str) -> Sheet {
 
     while rule_count < MAX_RULES {
         let Some((selectors, body, after)) = next_block(rest) else {
+            if !rest.trim().is_empty() {
+                notes.rule(rest, "");
+            }
             break;
         };
         rest = after;
         rule_count += 1;
+        let rule_label = selectors.trim();
 
         let mut targets = Targets::default();
-        if !parse_page_prelude(selectors, &mut selector_budget, &mut targets) {
+        if !parse_page_prelude(
+            selectors,
+            &mut selector_budget,
+            &mut targets,
+            &mut notes,
+            body,
+        ) {
             for selector in selectors.split(',') {
                 if selector_budget == 0 {
+                    notes.limit("selector");
                     break;
                 }
                 selector_budget -= 1;
-                targets.add(selector);
+                if !targets.add(selector) {
+                    notes.rule(selector, body);
+                }
             }
         }
         if !targets.any() {
             if selector_budget == 0 {
+                if next_block(rest).is_some() {
+                    notes.limit("selector");
+                }
                 break;
             }
             continue;
@@ -542,7 +573,7 @@ pub fn parse_sheet(css: &str) -> Sheet {
 
         if !targets.pages.is_empty() {
             let mut parsed = PageRule::default();
-            parse_page_block(body, &mut parsed);
+            parse_page_block(body, &mut parsed, &mut notes, rule_label);
             for target in &targets.pages {
                 let page = &mut sheet.page;
                 let slot = match target {
@@ -578,146 +609,118 @@ pub fn parse_sheet(css: &str) -> Sheet {
             || !targets.box_selectors.is_empty()
             || !targets.link_pseudos.is_empty();
         if need_decls {
-            let decls = declarations(body);
+            let (decls, truncated) = declarations_with(body, &mut notes);
+            if truncated {
+                notes.limit("declaration");
+            }
             if targets.body {
-                apply(&mut sheet.body, &decls);
+                apply(&mut sheet.body, &decls, &mut notes, rule_label);
             }
             if targets.para {
-                apply(&mut sheet.para, &decls);
+                apply(&mut sheet.para, &decls, &mut notes, rule_label);
             }
             for (rule, set) in sheet.headings.iter_mut().zip(targets.headings) {
                 if set {
-                    apply(rule, &decls);
+                    apply(rule, &decls, &mut notes, rule_label);
                 }
             }
-            if !targets.box_selectors.is_empty() && box_rule_count < MAX_BOX_RULES {
-                let mut box_rule = BoxRule::default();
-                parse_box_declarations(&decls, &mut box_rule);
-                if !box_rule.is_empty() {
-                    for selector in targets.box_selectors {
-                        if box_rule_count >= MAX_BOX_RULES {
+            if !targets.box_selectors.is_empty() {
+                if box_rule_count >= MAX_BOX_RULES {
+                    notes.limit("box rule");
+                } else {
+                    let mut box_rule = BoxRule::default();
+                    parse_box_declarations_with(&decls, &mut box_rule, &mut notes, rule_label);
+                    if !box_rule.is_empty() {
+                        for selector in targets.box_selectors {
+                            if box_rule_count >= MAX_BOX_RULES {
+                                notes.limit("box rule");
+                                break;
+                            }
+                            order += 1;
+                            box_rule_count += 1;
+                            sheet.insert_box_rule(selector, order, box_rule.clone());
+                        }
+                    }
+                }
+            }
+            if !targets.link_pseudos.is_empty() {
+                if sheet.link_pseudo.len() >= MAX_LINK_PSEUDO_RULES {
+                    notes.limit("link pseudoelement rule");
+                } else if let Some(lp_style) =
+                    parse_link_pseudo_body(&decls, &mut notes, rule_label)
+                {
+                    for target in targets.link_pseudos {
+                        if sheet.link_pseudo.len() >= MAX_LINK_PSEUDO_RULES {
+                            notes.limit("link pseudoelement rule");
                             break;
                         }
-                        order += 1;
-                        box_rule_count += 1;
-                        sheet.insert_box_rule(selector, order, box_rule.clone());
+                        sheet.link_pseudo.push(LinkPseudoRule {
+                            target,
+                            leader: match lp_style.content.first() {
+                                Some(ContentItem::Leader(kind)) => Some(*kind),
+                                _ => None,
+                            },
+                            content: lp_style.content.clone(),
+                            color: lp_style.color,
+                            bold: lp_style.bold,
+                            italic: lp_style.italic,
+                            font_size: lp_style.font_size,
+                        });
                     }
-                }
-            }
-            if !targets.link_pseudos.is_empty()
-                && sheet.link_pseudo.len() < MAX_LINK_PSEUDO_RULES
-                && let Some(lp_style) = parse_link_pseudo_body(&decls)
-            {
-                for target in targets.link_pseudos {
-                    if sheet.link_pseudo.len() >= MAX_LINK_PSEUDO_RULES {
-                        break;
-                    }
-                    sheet.link_pseudo.push(LinkPseudoRule {
-                        target,
-                        leader: match lp_style.content.first() {
-                            Some(ContentItem::Leader(kind)) => Some(*kind),
-                            _ => None,
-                        },
-                        content: lp_style.content.clone(),
-                        color: lp_style.color,
-                        bold: lp_style.bold,
-                        italic: lp_style.italic,
-                        font_size: lp_style.font_size,
-                    });
                 }
             }
         }
 
         if selector_budget == 0 {
+            if next_block(rest).is_some() {
+                notes.limit("selector");
+            }
             break;
         }
     }
 
+    if rule_count >= MAX_RULES && next_block(rest).is_some() {
+        notes.limit("rule");
+    }
+
     sheet.page_size = sheet.page.default.size;
     sheet.margin = sheet.page.default.margin_top;
-    sheet
-}
-
-/// Strips `/* ... */` comments while preserving string literals (`"..."` and `'...'`).
-fn strip_comments(css: &str) -> String {
-    let mut out = String::with_capacity(css.len());
-    let bytes = css.as_bytes();
-    let mut kept = 0;
-    let mut i = 0;
-    while let Some(&b) = bytes.get(i) {
-        match b {
-            b'"' | b'\'' => i = skip_string(bytes, i),
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                out.push_str(str_range(css, kept, i));
-                i = str_from(css, i + 2)
-                    .find("*/")
-                    .map_or(css.len(), |len| i + len + 4);
-                kept = i;
-            }
-            _ => i += 1,
-        }
-    }
-    out.push_str(str_from(css, kept));
-    out
-}
-
-/// Scans the next top-level `prelude { body }` block, handling nested `{ ... }`
-/// blocks and quoted strings.
-fn next_block(css: &str) -> Option<(&str, &str, &str)> {
-    let bytes = css.as_bytes();
-    let mut i = 0;
-    let mut open = None;
-    let mut depth = 0usize;
-    let mut close = bytes.len();
-    while let Some(&b) = bytes.get(i) {
-        match b {
-            b'"' | b'\'' => {
-                i = skip_string(bytes, i);
-                continue;
-            }
-            b'{' => {
-                open = open.or(Some(i));
-                depth += 1;
-            }
-            b'}' if depth == 1 => {
-                close = i;
-                break;
-            }
-            b'}' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        i += 1;
-    }
-    let open = open?;
-    let prelude = str_to(css, open);
-    let body = str_range(css, open + 1, close);
-    let after = if close < bytes.len() {
-        str_from(css, close + 1)
-    } else {
-        ""
-    };
-    Some((prelude, body, after))
+    (sheet, notes.warnings())
 }
 
 /// Splits a declaration block on `;` while keeping strings and parenthesized
 /// expressions intact.
 pub(crate) fn declarations(body: &str) -> Vec<(String, String)> {
+    declarations_with(body, &mut Notes::silent()).0
+}
+
+fn declarations_with(body: &str, notes: &mut Notes) -> (Vec<(String, String)>, bool) {
     let mut out = Vec::new();
     let bytes = body.as_bytes();
     let mut i = 0;
     while i < bytes.len() && out.len() < MAX_DECLARATIONS {
         let start = i;
         i = find_top_level(bytes, start, b';');
-        let decl = str_range(body, start, i);
+        let decl = str_range(body, start, i).trim();
         if let Some((name, value)) = decl.split_once(':') {
             let value = value.trim().trim_end_matches("!important").trim();
             out.push((name.trim().to_ascii_lowercase(), value.to_owned()));
+        } else if !decl.is_empty() {
+            notes.rule(decl, "");
         }
         if i < bytes.len() && bytes[i] == b';' {
             i += 1;
         }
     }
-    out
+    let mut truncated = false;
+    if out.len() >= MAX_DECLARATIONS {
+        let mut j = i;
+        while j < bytes.len() && (bytes[j].is_ascii_whitespace() || bytes[j] == b';') {
+            j += 1;
+        }
+        truncated = j < bytes.len();
+    }
+    (out, truncated)
 }
 
 /// Parses the top and bottom sizes of a `margin` shorthand.
@@ -731,14 +734,24 @@ fn margin_ends(value: &str) -> (Option<Size>, Option<Size>) {
     (top, bottom)
 }
 
-/// Returns `true` when a lowercase `font-weight` value asks for bold text.
-fn is_bold(weight: &str) -> bool {
-    matches!(weight, "bold" | "bolder") || weight.parse::<u32>().is_ok_and(|weight| weight >= 600)
+fn is_bold(weight: &str) -> Option<bool> {
+    match weight {
+        "bold" | "bolder" => Some(true),
+        "normal" | "lighter" => Some(false),
+        _ => weight
+            .parse::<u32>()
+            .ok()
+            .filter(|v| (1..=1000).contains(v))
+            .map(|v| v >= 600),
+    }
 }
 
-/// Returns `true` when a lowercase `font-style` value asks for slanted text.
-fn is_slanted(style: &str) -> bool {
-    matches!(style, "italic" | "oblique")
+fn is_slanted(style: &str) -> Option<bool> {
+    match style {
+        "italic" | "oblique" => Some(true),
+        "normal" => Some(false),
+        _ => None,
+    }
 }
 
 fn column_count(value: &str) -> Option<usize> {
@@ -749,6 +762,15 @@ fn column_count(value: &str) -> Option<usize> {
         .map(|count| count.min(MAX_COLUMNS))
 }
 
+fn column_ignored(value: &str) -> bool {
+    let mut parts = value.split_whitespace();
+    let valid = parts
+        .next()
+        .and_then(|part| part.parse::<usize>().ok())
+        .is_some_and(|count| count > 0);
+    !valid || parts.next().is_some()
+}
+
 fn column_fill(value: &str) -> Option<bool> {
     weavon_ast::match_name! { value.to_ascii_lowercase().as_str(),
         "balance" => Some(true),
@@ -757,61 +779,121 @@ fn column_fill(value: &str) -> Option<bool> {
     }
 }
 
-fn apply(rule: &mut Rule, decls: &[(String, String)]) {
+fn apply(rule: &mut Rule, decls: &[(String, String)], notes: &mut Notes, label: &str) {
     for (name, value) in decls {
+        if notes.capturing() && has_var(value) {
+            notes.value(label, name, value);
+        }
         weavon_ast::match_name! { name.as_str(),
-            "font-size" => rule.font_size = size(value).or(rule.font_size),
+            "font-size" => assign(notes, label, name, value, &mut rule.font_size, size(value)),
             "line-height" => {
-                rule.line_height = line_height(value).or(rule.line_height);
+                assign(notes, label, name, value, &mut rule.line_height, line_height(value));
             },
             "margin" => {
                 let (top, bottom) = margin_ends(value);
-                rule.margin_top = top.or(rule.margin_top);
-                rule.margin_bottom = bottom.or(rule.margin_bottom);
+                assign(notes, label, name, value, &mut rule.margin_top, top);
+                assign(notes, label, name, value, &mut rule.margin_bottom, bottom);
             },
-            "margin-top" => rule.margin_top = size(value).or(rule.margin_top),
-            "margin-bottom" => rule.margin_bottom = size(value).or(rule.margin_bottom),
-            "color" => rule.color = parse_color(value).or(rule.color),
-            "font-family" => rule.family = FontFamily::parse(value).or(rule.family.take()),
+            "margin-top" => assign(notes, label, name, value, &mut rule.margin_top, size(value)),
+            "margin-bottom" => assign(notes, label, name, value, &mut rule.margin_bottom, size(value)),
+            "color" => assign(notes, label, name, value, &mut rule.color, parse_color(value)),
+            "font-family" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut rule.family,
+                FontFamily::parse(value),
+            ),
             "columns" | "column-count" => {
-                rule.columns = column_count(value).or(rule.columns);
+                assign(notes, label, name, value, &mut rule.columns, column_count(value));
+                if column_ignored(value) {
+                    notes.value(label, name, value);
+                }
             },
-            "column-gap" => rule.column_gap = Gap::parse(value).or(rule.column_gap),
+            "column-gap" => assign(notes, label, name, value, &mut rule.column_gap, Gap::parse(value)),
             "gap" | "grid-gap" => {
                 if let Some([_, column]) = Gap::parse_pair(value) {
                     rule.column_gap = Some(column);
+                } else {
+                    notes.value(label, name, value);
                 }
             },
-            "column-fill" => rule.balance = column_fill(value).or(rule.balance),
-            "column-rule" => rule.column_rule = border_edge(value).or(rule.column_rule),
-            "text-align" => {
-                rule.text_align = Align::parse(value).or(rule.text_align);
-            },
-            "direction" => {
-                rule.direction = parse_direction(value).or(rule.direction);
-            },
-            "hyphens" | "-webkit-hyphens" => {
-                rule.hyphens = Hyphens::parse(value).or(rule.hyphens);
-            },
-            "hanging-punctuation" => {
-                rule.protrusion = parse_hanging_punctuation(value).or(rule.protrusion);
-            },
-            "text-autospace" => {
-                rule.text_autospace = TextAutospace::parse(value).or(rule.text_autospace);
-            },
-            "text-spacing-trim" => {
-                rule.text_spacing_trim = TextSpacingTrim::parse(value).or(rule.text_spacing_trim);
-            },
-            "line-break" => {
-                rule.line_break = parse_line_break(value).or(rule.line_break);
-            },
-            "word-break" => {
-                rule.word_break = parse_word_break(value).or(rule.word_break);
-            },
-            "writing-mode" => rule.vertical = parse_vertical(value).or(rule.vertical),
-            "text-indent" => {
-                rule.text_indent = size(value).or(rule.text_indent);
-            },
+            "column-fill" => assign(notes, label, name, value, &mut rule.balance, column_fill(value)),
+            "column-rule" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut rule.column_rule,
+                border_edge(value),
+            ),
+            "text-align" => assign(notes, label, name, value, &mut rule.text_align, Align::parse(value)),
+            "direction" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut rule.direction,
+                parse_direction(value),
+            ),
+            "hyphens" | "-webkit-hyphens" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut rule.hyphens,
+                Hyphens::parse(value),
+            ),
+            "hanging-punctuation" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut rule.protrusion,
+                parse_hanging_punctuation(value),
+            ),
+            "text-autospace" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut rule.text_autospace,
+                TextAutospace::parse(value),
+            ),
+            "text-spacing-trim" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut rule.text_spacing_trim,
+                TextSpacingTrim::parse(value),
+            ),
+            "line-break" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut rule.line_break,
+                parse_line_break(value),
+            ),
+            "word-break" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut rule.word_break,
+                parse_word_break(value),
+            ),
+            "writing-mode" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut rule.vertical,
+                parse_vertical(value),
+            ),
+            "text-indent" => assign(notes, label, name, value, &mut rule.text_indent, size(value)),
             "text-emphasis" | "-webkit-text-emphasis" => {
                 apply_emphasis_shorthand(&mut rule.text_emphasis, value);
             },
@@ -819,45 +901,71 @@ fn apply(rule: &mut Rule, decls: &[(String, String)]) {
                 apply_emphasis_style(&mut rule.text_emphasis, value);
             },
             "text-emphasis-color" | "-webkit-text-emphasis-color" => {
-                if let Some(col) = parse_color(value)
-                    && let Some(Some(em)) = rule.text_emphasis.as_mut()
-                {
-                    em.color = Some(col);
+                if let Some(col) = parse_color(value) {
+                    if let Some(Some(em)) = rule.text_emphasis.as_mut() {
+                        em.color = Some(col);
+                    }
+                } else {
+                    notes.value(label, name, value);
                 }
             },
             "text-emphasis-position" | "-webkit-text-emphasis-position" => {
-                if let Some(pos) = parse_emphasis_position(value)
-                    && let Some(Some(em)) = rule.text_emphasis.as_mut()
-                {
-                    em.position = pos;
+                if let Some(pos) = parse_emphasis_position(value) {
+                    if let Some(Some(em)) = rule.text_emphasis.as_mut() {
+                        em.position = pos;
+                    }
+                } else {
+                    notes.value(label, name, value);
                 }
             },
             "microtype" | "-weavon-microtype" => {
                 if let Some(enabled) = parse_bool_flag(value) {
                     rule.protrusion = Some(enabled);
                     rule.expansion = Some(enabled);
+                } else {
+                    notes.value(label, name, value);
                 }
             },
-            "break-before" | "page-break-before" => {
-                rule.break_before = parse_break_before(value).or(rule.break_before);
-            },
-            "break-inside" | "page-break-inside" => {
-                rule.break_inside = parse_break_inside(value).or(rule.break_inside);
-            },
-            "break-after" | "page-break-after" => {
-                rule.break_after = parse_break_after(value).or(rule.break_after);
-            },
-            "string-set" => {
-                rule.string_set = parse_string_set(value).or_else(|| rule.string_set.clone());
-            },
-            "page" => rule.page = parse_page_name(value).or_else(|| rule.page.clone()),
+            "break-before" | "page-break-before" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut rule.break_before,
+                parse_break_before(value),
+            ),
+            "break-inside" | "page-break-inside" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut rule.break_inside,
+                parse_break_inside(value),
+            ),
+            "break-after" | "page-break-after" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut rule.break_after,
+                parse_break_after(value),
+            ),
+            "string-set" => assign(
+                notes,
+                label,
+                name,
+                value,
+                &mut rule.string_set,
+                parse_string_set(value),
+            ),
+            "page" => assign(notes, label, name, value, &mut rule.page, parse_page_name(value)),
             "display" => weavon_ast::match_name! { value.to_ascii_lowercase().as_str(),
                 "none" => rule.display = Some(Display::None),
                 "flex" | "inline-flex" => rule.display = Some(Display::Flex),
                 "block" | "inline" | "inline-block" => rule.display = Some(Display::Block),
-                _ => {}
+                _ => notes.value(label, name, value),
             },
-            _ => {}
+            _ => notes.property(label, name, value),
         }
     }
 }

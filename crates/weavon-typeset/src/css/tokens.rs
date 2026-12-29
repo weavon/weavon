@@ -186,3 +186,70 @@ pub(crate) fn split_tokens(value: &str) -> Vec<&str> {
     }
     out
 }
+
+/// Strips `/* ... */` comments while preserving string literals (`"..."` and `'...'`).
+pub(super) fn strip_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let bytes = css.as_bytes();
+    let mut kept = 0;
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'"' | b'\'' => i = skip_string(bytes, i),
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                out.push_str(str_range(css, kept, i));
+                i = str_from(css, i + 2)
+                    .find("*/")
+                    .map_or(css.len(), |len| i + len + 4);
+                kept = i;
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(str_from(css, kept));
+    out
+}
+
+/// Scans the next top-level `prelude { body }` block, handling nested `{ ... }`
+/// blocks and quoted strings.
+pub(super) fn next_block(css: &str) -> Option<(&str, &str, &str)> {
+    let bytes = css.as_bytes();
+    let mut i = 0;
+    let mut open = None;
+    let mut depth = 0usize;
+    let mut close = bytes.len();
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'"' | b'\'' => {
+                i = skip_string(bytes, i);
+                continue;
+            }
+            b';' if open.is_none() => {
+                let prelude = str_to(css, i).trim();
+                if !prelude.is_empty() {
+                    return Some((prelude, "", str_from(css, i + 1)));
+                }
+            }
+            b'{' => {
+                open = open.or(Some(i));
+                depth += 1;
+            }
+            b'}' if depth == 1 => {
+                close = i;
+                break;
+            }
+            b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        i += 1;
+    }
+    let open = open?;
+    let prelude = str_to(css, open);
+    let body = str_range(css, open + 1, close);
+    let after = if close < bytes.len() {
+        str_from(css, close + 1)
+    } else {
+        ""
+    };
+    Some((prelude, body, after))
+}

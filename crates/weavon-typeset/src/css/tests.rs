@@ -808,3 +808,68 @@ fn an_invalid_gap_changes_neither_axis() {
     let both = gaps(".index { gap: 1em }");
     assert!(both.0.is_some() && both.1.is_some());
 }
+
+#[test]
+fn parse_sheet_reports_ignored_css_once() {
+    let (sheet, warnings) = parse_sheet_with_warnings(
+        "article:hover { color: red } body { color: var(--x); position: absolute; columns: 2 100pt } \
+         p::first-line { color: red } @page { bleed: 3mm; margin-top: bogus } \
+         p { position: static }",
+    );
+    assert_eq!(sheet.body.columns, Some(2));
+    let summaries: Vec<&str> = warnings.iter().map(|w| w.summary.as_str()).collect();
+    assert_eq!(
+        summaries,
+        [
+            "the rule 'article:hover { color: red }'",
+            "the value 'var(--x)' of 'color' in 'body { color: var(--x) }'",
+            "the property 'position' in 'body { position: absolute }'",
+            "the value '2 100pt' of 'columns' in 'body { columns: 2 100pt }'",
+            "the rule 'p::first-line { color: red }'",
+            "the property 'bleed' in '@page { bleed: 3mm }'",
+            "the value 'bogus' of 'margin-top' in '@page { margin-top: bogus }'",
+        ]
+    );
+}
+
+#[test]
+fn parse_sheet_reports_no_warning_for_supported_css() {
+    let (_, warnings) = parse_sheet_with_warnings(
+        "body { font-size: 12pt; columns: 2; gap: 1pt 2pt; margin: 1pt 0; color: #333 } \
+         .index { columns: 3; column-fill: auto; padding: 1pt 2pt; border-top: 1pt solid #333 } \
+         @page :first { size: A4; margin: 1cm; @top-center { content: counter(page); color: #333 } } \
+         a::after { content: 'link'; color: #333 }",
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn parse_sheet_reports_unknown_page_at_rules_and_declaration_limits() {
+    let (_, warnings) = parse_sheet_with_warnings("@page { @unknown { content: 'x'; } }");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].summary.contains("@page @unknown"));
+
+    let decls = (0..=MAX_DECLARATIONS)
+        .map(|i| format!("x{i}: 1"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let (_, warnings) = parse_sheet_with_warnings(&format!("body {{ {decls} }}"));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.summary == "the CSS after the declaration limit"),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn css_diagnostics_distinguish_invalid_values_and_preserve_literals() {
+    let (sheet, warnings) = parse_sheet_with_warnings(
+        r#"@import "missing.css"; p { color: red; color: bad; color: bad; color: bogus; broken; }
+           @page { @top-center { content: "var(--literal)"; } }
+           .note { font-weight: heavy; font-style: sloping }"#,
+    );
+    assert_eq!(sheet.para.color, parse_color("red"));
+    assert_eq!(warnings.len(), 6, "{warnings:?}");
+    assert!(!warnings.iter().any(|w| w.summary.contains("literal")));
+}

@@ -457,6 +457,7 @@ fn render(
     apply_preamble_page(&mut options, &preamble);
 
     let css = document_css(&options, lookup, doc, native, context);
+    let mut sheet = render_setup::parse_css_sheet(&css, flag, context)?;
     let prepared = if native {
         html::prepare(doc, context)?
     } else {
@@ -464,7 +465,6 @@ fn render(
     };
     let doc: &Pandoc = &prepared.doc;
     let scene = scene_pages::source_pages(context, doc, &options, &css, lookup);
-    let mut sheet = css::parse_sheet(&css);
     let mut source = SourceLayout::for_context(context, doc, native);
     let word_defaults = source.page.is_some() && preset.is_none();
     if word_defaults {

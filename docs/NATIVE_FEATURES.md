@@ -257,6 +257,8 @@ Only `-V` and the `variables` of a trusted `weavon.yaml` set these limits. YAML 
 
 Style the embedded PDF with CSS Paged Media rules. You can pass a `.css` file or inline CSS with `-V pdf-css`, pass `--css` on the command line or in `weavon build` and `weavon merge`, put `pdf-css` in YAML front matter, or include a raw HTML `<style>` block. Under `--sandbox`, external `.css` file paths in `pdf-css` cannot be read and `weavon.yaml` is ignored. A `weavon.yaml` that you did not trust with `weavon trust` cannot set `css`, `variables`, or a `metadata` key other than the plain keys in [Trust boundary and `weavon trust`](#trust-boundary-and-weavon-trust), so it cannot set `pdf-css`. A single conversion skips these keys with a warning, and `weavon build` stops with an error until you run `weavon trust`.
 
+The engine reports each ignored rule, selector, declaration, or value once as the warning `W_PDF_CSS_IGNORED`. Set `-V pdf-css-strict=true` to turn each ignored part into the error `E_PDF_CSS_IGNORED` and stop the conversion. The default is off, so existing documents keep their output and exit status. A style sheet that the engine cannot read keeps the warning `W_PDF_CSS_UNAVAILABLE`.
+
 Create `print.css`.
 
 ```css

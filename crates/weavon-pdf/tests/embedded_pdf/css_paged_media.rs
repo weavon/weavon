@@ -888,7 +888,11 @@ fn css_unicode_selector_and_small_page_with_css_margin() {
     let mut ctx = Context::pure();
     let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
     check_structure(&pdf);
-    assert!(ctx.diagnostics().is_empty(), "{:?}", codes(&ctx));
+    assert_eq!(
+        codes(&ctx),
+        ["W_PDF_CSS_IGNORED"],
+        "the non-ASCII class selector reports one warning"
+    );
     let boxes = media_boxes(&pdf);
     assert_eq!(boxes.len(), 1);
     assert!((boxes[0].0 - 144.0).abs() < 0.1 && (boxes[0].1 - 216.0).abs() < 0.1);
@@ -1064,11 +1068,10 @@ fn css_only_link_populates_pdf_ua_contents_and_strict_target_counter_and_single_
     let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
     check_structure(&pdf);
 
-    // Raw LaTeX warning must appear exactly ONCE across all multi-pass iterations.
     assert_eq!(
         codes(&ctx),
-        ["W_PDF_UNSUPPORTED_RAW_LATEX"],
-        "expected single non-duplicated warning across target-counter passes"
+        ["W_PDF_CSS_IGNORED", "W_PDF_UNSUPPORTED_RAW_LATEX"],
+        "expected single non-duplicated warnings across target-counter passes"
     );
 
     let body = text(&pdf);
