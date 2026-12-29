@@ -1,337 +1,689 @@
-use std::slice::Iter;
+//! Streaming decoder from Haskell `Read` tokens straight into Pandoc AST nodes
+//! without building an intermediate `Value` tree.
 
 use weavon_ast::{
-    Alignment, Attr, Block, Caption, Cell, Citation, CitationMode, ColSpec, ColWidth, Format,
-    Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, Meta, MetaValue,
-    OrderedMap, Pandoc, QuoteType, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
+    Attr, Block, Caption, Cell, Citation, ColSpec, ColWidth, Format, Inline, ListAttributes, Meta,
+    MetaValue, OrderedMap, Pandoc, Row, Table, TableBody, TableFoot, TableHead, Target, Text,
 };
 
-use crate::value::{Value, align_from, delim_from, math_from, mode_from, quote_from, style_from};
+use crate::parse::{Lexer, ParseError, Parsed, Token};
+use crate::value::{align_from, delim_from, math_from, mode_from, quote_from, style_from};
 
-enum Shape {
-    List,
-    Tuple,
-    Con(&'static str),
-    Rec(&'static str),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ctx {
+    Expr,
+    Arg,
 }
 
 pub(crate) struct Decoder<'a> {
-    rest: Iter<'a, Value>,
+    lexer: Lexer<'a>,
+    token: Option<Token>,
     levels_left: usize,
-    failed: bool,
+    depth: usize,
+    max_depth: usize,
 }
 
-pub(crate) fn decode<'a, T>(
-    value: &'a Value,
+pub(crate) fn read_part<'a, T>(
+    text: &'a str,
     levels: usize,
-    read: fn(&mut Decoder<'a>) -> T,
+    max_depth: usize,
+    read: fn(&mut Decoder<'a>) -> Parsed<T>,
 ) -> Option<T> {
-    let mut decoder = Decoder {
-        rest: std::slice::from_ref(value).iter(),
-        levels_left: levels,
-        failed: false,
+    let mut decoder = Decoder::new(text, levels, max_depth).ok()?;
+    let part = read(&mut decoder).ok()?;
+    decoder.token.is_none().then_some(part)
+}
+
+pub(crate) fn read_document(text: &str, levels: usize, max_depth: usize) -> Option<Pandoc> {
+    let mut decoder = Decoder::new(text, levels, max_depth).ok()?;
+    let parens = decoder.peel_parens().ok()?;
+    let doc = match &decoder.token {
+        Some(Token::Ident(name)) if name == "Pandoc" => {
+            decoder.next().ok()?;
+            let meta = decoder.meta().ok()?;
+            let blocks = decoder.blocks().ok()?;
+            Pandoc { meta, blocks }
+        }
+        Some(Token::Ident(name)) if is_block_con(name) => {
+            let block = decoder.block_after_parens(0, Ctx::Expr).ok()?;
+            Pandoc {
+                meta: Meta::default(),
+                blocks: vec![block],
+            }
+        }
+        Some(Token::Ident(_)) => {
+            decoder.levels_left = levels.saturating_sub(1);
+            let inline = decoder.inline_after_parens(0, Ctx::Expr).ok()?;
+            Pandoc {
+                meta: Meta::default(),
+                blocks: vec![Block::Plain(vec![inline])],
+            }
+        }
+        Some(Token::OpenBracket) => {
+            decoder.enter_depth().ok()?;
+            decoder.next().ok()?;
+            let blocks = if decoder.accept(&Token::CloseBracket).ok()? {
+                Vec::new()
+            } else if decoder.peek_list_is_blocks() {
+                decoder.list_tail(Decoder::block).ok()?
+            } else {
+                decoder.levels_left = levels.saturating_sub(1);
+                vec![Block::Plain(decoder.list_tail(Decoder::inline).ok()?)]
+            };
+            decoder.depth -= 1;
+            Pandoc {
+                meta: Meta::default(),
+                blocks,
+            }
+        }
+        _ => return None,
     };
-    let part = read(&mut decoder);
-    (!decoder.failed).then_some(part)
+    decoder.close_parens(parens).ok()?;
+    decoder.token.is_none().then_some(doc)
+}
+
+fn is_block_con(name: &str) -> bool {
+    weavon_ast::is_name!(
+        name,
+        "Plain"
+            | "Para"
+            | "LineBlock"
+            | "CodeBlock"
+            | "RawBlock"
+            | "BlockQuote"
+            | "OrderedList"
+            | "BulletList"
+            | "DefinitionList"
+            | "Header"
+            | "HorizontalRule"
+            | "Table"
+            | "Figure"
+            | "Div"
+    )
 }
 
 impl<'a> Decoder<'a> {
-    fn next(&mut self) -> Option<&'a Value> {
-        let value = if self.failed { None } else { self.rest.next() };
-        self.failed = value.is_none();
-        value
+    fn new(text: &'a str, levels_left: usize, max_depth: usize) -> Parsed<Self> {
+        let mut lexer = Lexer::new(text);
+        let token = lexer.token()?;
+        Ok(Self {
+            lexer,
+            token,
+            levels_left,
+            depth: 0,
+            max_depth,
+        })
     }
 
-    fn take<T>(&mut self, read: fn(&'a Value) -> Option<T>) -> Option<T> {
-        let part = self.next().and_then(read);
-        self.failed = part.is_none();
-        part
-    }
-
-    fn open(&mut self, shape: Shape) -> Iter<'a, Value> {
-        let parts = match (self.next(), shape) {
-            (Some(Value::List(parts)), Shape::List) | (Some(Value::Tuple(parts)), Shape::Tuple) => {
-                parts
-            }
-            (Some(Value::Con(found, parts)), Shape::Con(name))
-            | (Some(Value::Rec(found, parts)), Shape::Rec(name))
-                if found == name =>
-            {
-                parts
-            }
-            _ => {
-                self.failed = true;
-                &[][..]
-            }
-        };
-        std::mem::replace(&mut self.rest, parts.iter())
-    }
-
-    fn con<T>(&mut self, placeholder: T, read: fn(&mut Self, &str) -> Option<T>) -> T {
-        let (name, args) = match self.next() {
-            Some(Value::Con(name, args)) => (name.as_str(), args.as_slice()),
-            _ => ("", &[][..]),
-        };
-        let rest = std::mem::replace(&mut self.rest, args.iter());
-        let part = read(self, name);
-        self.failed |= part.is_none();
-        self.close(rest);
-        part.unwrap_or(placeholder)
-    }
-
-    fn node<T>(&mut self, placeholder: T, read: fn(&mut Self, &str) -> Option<T>) -> T {
-        self.failed |= self.levels_left == 0;
-        self.levels_left = self.levels_left.saturating_sub(1);
-        let part = self.con(placeholder, read);
-        self.levels_left += 1;
-        part
-    }
-
-    fn close(&mut self, rest: Iter<'a, Value>) {
-        self.failed |= !self.rest.as_slice().is_empty();
-        self.rest = rest;
-    }
-
-    fn within<T>(&mut self, shape: Shape, read: fn(&mut Self) -> T) -> T {
-        let rest = self.open(shape);
-        let part = read(self);
-        self.close(rest);
-        part
-    }
-
-    fn list<T>(&mut self, read: fn(&mut Self) -> T) -> Vec<T> {
-        let rest = self.open(Shape::List);
-        let mut parts = Vec::with_capacity(self.rest.as_slice().len());
-        while !self.failed && !self.rest.as_slice().is_empty() {
-            parts.push(read(self));
+    fn peek_list_is_blocks(&self) -> bool {
+        let mut cur = self.token.clone();
+        let mut lexer = self.lexer;
+        let mut left = self.max_depth.saturating_sub(self.depth);
+        while matches!(cur, Some(Token::Open)) && left > 0 {
+            left -= 1;
+            cur = match lexer.token() {
+                Ok(tok) => tok,
+                Err(_) => return false,
+            };
         }
-        self.close(rest);
-        parts
+        matches!(cur, Some(Token::Ident(ref name)) if is_block_con(name))
     }
 
-    fn text(&mut self) -> Text {
-        self.take(string).unwrap_or_default()
+    fn next(&mut self) -> Parsed<Token> {
+        let next = self.lexer.token()?;
+        std::mem::replace(&mut self.token, next).ok_or(ParseError)
     }
 
-    fn int(&mut self) -> i64 {
-        self.take(int).unwrap_or_default()
+    fn accept(&mut self, expected: &Token) -> Parsed<bool> {
+        let found = self.token.as_ref() == Some(expected);
+        if found {
+            self.next()?;
+        }
+        Ok(found)
     }
 
-    fn variant<T>(&mut self, from: fn(&str) -> Option<T>, placeholder: T) -> T {
-        let variant = self.take(nullary).and_then(from);
-        self.failed = variant.is_none();
-        variant.unwrap_or(placeholder)
+    fn expect(&mut self, expected: &Token) -> Parsed<()> {
+        if self.accept(expected)? {
+            Ok(())
+        } else {
+            Err(ParseError)
+        }
     }
 
-    fn attr(&mut self) -> Attr {
-        self.within(Shape::Tuple, |this| Attr {
-            id: this.text(),
-            classes: this.list(Self::text),
-            attributes: this
-                .list(|this| this.within(Shape::Tuple, |this| (this.text(), this.text()))),
+    fn ident(&mut self) -> Parsed<Text> {
+        match self.next()? {
+            Token::Ident(name) => Ok(name),
+            _ => Err(ParseError),
+        }
+    }
+
+    fn expect_ident(&mut self, expected: &str) -> Parsed<()> {
+        let name = self.ident()?;
+        if name == expected {
+            Ok(())
+        } else {
+            Err(ParseError)
+        }
+    }
+
+    fn enter_depth(&mut self) -> Parsed<()> {
+        self.depth += 1;
+        if self.depth > self.max_depth {
+            Err(ParseError)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn peel_parens(&mut self) -> Parsed<usize> {
+        let mut count = 0;
+        while self.token == Some(Token::Open) {
+            self.enter_depth()?;
+            self.next()?;
+            count += 1;
+        }
+        Ok(count)
+    }
+
+    fn close_parens(&mut self, count: usize) -> Parsed<()> {
+        for _ in 0..count {
+            self.expect(&Token::Close)?;
+            self.depth -= 1;
+        }
+        Ok(())
+    }
+
+    fn tuple_open(&mut self) -> Parsed<usize> {
+        let opens = self.peel_parens()?;
+        if opens == 0 {
+            return Err(ParseError);
+        }
+        Ok(opens)
+    }
+
+    fn tuple_after_first(&mut self, opens: usize) -> Parsed<usize> {
+        let mut closed = 0;
+        while closed < opens && self.token == Some(Token::Close) {
+            self.next()?;
+            self.depth -= 1;
+            closed += 1;
+        }
+        let outer = opens - closed;
+        if outer == 0 {
+            return Err(ParseError);
+        }
+        self.expect(&Token::Comma)?;
+        Ok(outer)
+    }
+
+    fn open_con(&mut self, expected: &str, ctx: Ctx) -> Parsed<usize> {
+        let parens = self.peel_parens()?;
+        if ctx == Ctx::Arg && parens == 0 {
+            return Err(ParseError);
+        }
+        self.expect_ident(expected)?;
+        Ok(parens)
+    }
+
+    fn open_record(&mut self, expected: &str) -> Parsed<usize> {
+        let parens = self.peel_parens()?;
+        self.expect_ident(expected)?;
+        self.enter_depth()?;
+        self.expect(&Token::OpenBrace)?;
+        Ok(parens)
+    }
+
+    fn close_record(&mut self, parens: usize) -> Parsed<()> {
+        self.expect(&Token::CloseBrace)?;
+        self.depth -= 1;
+        self.close_parens(parens)
+    }
+
+    fn field(&mut self, expected: &str, comma: bool) -> Parsed<()> {
+        if comma {
+            self.expect(&Token::Comma)?;
+        }
+        self.expect_ident(expected)?;
+        self.expect(&Token::Equals)
+    }
+
+    fn list<T>(&mut self, elem: fn(&mut Self) -> Parsed<T>) -> Parsed<Vec<T>> {
+        let parens = self.peel_parens()?;
+        let items = self.list_raw(elem)?;
+        self.close_parens(parens)?;
+        Ok(items)
+    }
+
+    fn list_raw<T>(&mut self, elem: fn(&mut Self) -> Parsed<T>) -> Parsed<Vec<T>> {
+        self.enter_depth()?;
+        self.expect(&Token::OpenBracket)?;
+        let items = if self.accept(&Token::CloseBracket)? {
+            Vec::new()
+        } else {
+            self.list_tail(elem)?
+        };
+        self.depth -= 1;
+        Ok(items)
+    }
+
+    fn list_tail<T>(&mut self, elem: fn(&mut Self) -> Parsed<T>) -> Parsed<Vec<T>> {
+        let mut items = vec![elem(self)?];
+        while self.accept(&Token::Comma)? {
+            items.push(elem(self)?);
+        }
+        self.expect(&Token::CloseBracket)?;
+        Ok(items)
+    }
+
+    fn text(&mut self) -> Parsed<Text> {
+        let parens = self.peel_parens()?;
+        let text = self.text_raw()?;
+        self.close_parens(parens)?;
+        Ok(text)
+    }
+
+    fn text_raw(&mut self) -> Parsed<Text> {
+        match self.next()? {
+            Token::Str(text) => Ok(text),
+            Token::OpenBracket => {
+                self.enter_depth()?;
+                let mut out = Text::default();
+                if !self.accept(&Token::CloseBracket)? {
+                    loop {
+                        let p = self.peel_parens()?;
+                        let Token::Char(c) = self.next()? else {
+                            return Err(ParseError);
+                        };
+                        self.close_parens(p)?;
+                        out.push(c);
+                        if !self.accept(&Token::Comma)? {
+                            break;
+                        }
+                    }
+                    self.expect(&Token::CloseBracket)?;
+                }
+                self.depth -= 1;
+                Ok(out)
+            }
+            _ => Err(ParseError),
+        }
+    }
+
+    fn text_pair(&mut self) -> Parsed<(Text, Text)> {
+        let opens = self.tuple_open()?;
+        let a = self.text_raw()?;
+        let outer = self.tuple_after_first(opens)?;
+        let b = self.text()?;
+        self.close_parens(outer)?;
+        Ok((a, b))
+    }
+
+    fn int(&mut self) -> Parsed<i64> {
+        let parens = self.peel_parens()?;
+        let value = self.int_raw()?;
+        self.close_parens(parens)?;
+        Ok(value)
+    }
+
+    fn int_raw(&mut self) -> Parsed<i64> {
+        let negative = self.accept(&Token::Minus)?;
+        let Token::Num(digits) = self.next()? else {
+            return Err(ParseError);
+        };
+        parse_int(negative, &digits).ok_or(ParseError)
+    }
+
+    fn double(&mut self) -> Parsed<f64> {
+        let parens = self.peel_parens()?;
+        let negative = self.accept(&Token::Minus)?;
+        let magnitude = match self.next()? {
+            Token::Num(digits) => digits,
+            Token::Ident(name) => name,
+            _ => return Err(ParseError),
+        };
+        let value = parse_double(negative, &magnitude).ok_or(ParseError)?;
+        self.close_parens(parens)?;
+        Ok(value)
+    }
+
+    fn variant<T>(&mut self, from: fn(&str) -> Option<T>) -> Parsed<T> {
+        let parens = self.peel_parens()?;
+        let value = self.variant_raw(from)?;
+        self.close_parens(parens)?;
+        Ok(value)
+    }
+
+    fn variant_raw<T>(&mut self, from: fn(&str) -> Option<T>) -> Parsed<T> {
+        let name = self.ident()?;
+        from(&name).ok_or(ParseError)
+    }
+
+    fn attr(&mut self) -> Parsed<Attr> {
+        let opens = self.tuple_open()?;
+        let id = self.text_raw()?;
+        let outer = self.tuple_after_first(opens)?;
+        let classes = self.list(Self::text)?;
+        self.expect(&Token::Comma)?;
+        let attributes = self.list(Self::text_pair)?;
+        self.close_parens(outer)?;
+        Ok(Attr {
+            id,
+            classes,
+            attributes,
         })
     }
 
-    fn target(&mut self) -> Target {
-        self.within(Shape::Tuple, |this| Target {
-            url: this.text(),
-            title: this.text(),
-        })
+    fn target(&mut self) -> Parsed<Target> {
+        let (url, title) = self.text_pair()?;
+        Ok(Target { url, title })
     }
 
-    fn format(&mut self) -> Format {
-        Format(self.within(Shape::Con("Format"), Self::text))
+    fn format(&mut self) -> Parsed<Format> {
+        let parens = self.open_con("Format", Ctx::Arg)?;
+        let name = self.text()?;
+        self.close_parens(parens)?;
+        Ok(Format(name))
     }
 
-    pub(crate) fn pandoc(&mut self) -> Pandoc {
-        self.within(Shape::Con("Pandoc"), |this| Pandoc {
-            meta: this.within(Shape::Rec("Meta"), |this| {
-                Meta(this.within(Shape::Con("unMeta"), Self::meta_map))
-            }),
-            blocks: this.blocks(),
-        })
+    fn meta(&mut self) -> Parsed<Meta> {
+        let parens = self.open_record("Meta")?;
+        self.field("unMeta", false)?;
+        let map = self.meta_map(Ctx::Expr)?;
+        self.close_record(parens)?;
+        Ok(Meta(map))
     }
 
-    fn meta_map(&mut self) -> OrderedMap<MetaValue> {
-        let pairs = self.within(Shape::Con("fromList"), |this| {
-            this.list(|this| this.within(Shape::Tuple, |this| (this.text(), this.meta_value())))
-        });
+    fn meta_map(&mut self, ctx: Ctx) -> Parsed<OrderedMap<MetaValue>> {
+        let parens = self.open_con("fromList", ctx)?;
+        let pairs = self.list(Self::meta_entry)?;
+        self.close_parens(parens)?;
         let mut map = OrderedMap::new();
         for (key, value) in pairs {
             map.insert(key, value);
         }
-        map
+        Ok(map)
     }
 
-    fn meta_value(&mut self) -> MetaValue {
-        self.node(MetaValue::MetaBool(false), |this, name| {
-            Some(weavon_ast::match_name! { name,
-                "MetaMap" => MetaValue::MetaMap(this.meta_map()),
-                "MetaList" => MetaValue::MetaList(this.list(Self::meta_value)),
-                "MetaBool" => MetaValue::MetaBool(this.variant(bool_from, false)),
-                "MetaString" => MetaValue::MetaString(this.text()),
-                "MetaInlines" => MetaValue::MetaInlines(this.inlines()),
-                "MetaBlocks" => MetaValue::MetaBlocks(this.blocks()),
-                _ => return None,
-            })
-        })
+    fn meta_entry(&mut self) -> Parsed<(Text, MetaValue)> {
+        let opens = self.tuple_open()?;
+        let key = self.text_raw()?;
+        let outer = self.tuple_after_first(opens)?;
+        let value = self.meta_value()?;
+        self.close_parens(outer)?;
+        Ok((key, value))
     }
 
-    pub(crate) fn blocks(&mut self) -> Vec<Block> {
+    fn meta_value(&mut self) -> Parsed<MetaValue> {
+        if self.levels_left == 0 {
+            return Err(ParseError);
+        }
+        self.levels_left -= 1;
+        let parens = self.peel_parens()?;
+        let name = self.ident()?;
+        let value = weavon_ast::match_name! { name.as_str(),
+            "MetaMap" => MetaValue::MetaMap(self.meta_map(Ctx::Arg)?),
+            "MetaList" => MetaValue::MetaList(self.list(Self::meta_value)?),
+            "MetaBool" => MetaValue::MetaBool(self.variant(bool_from)?),
+            "MetaString" => MetaValue::MetaString(self.text()?),
+            "MetaInlines" => MetaValue::MetaInlines(self.inlines()?),
+            "MetaBlocks" => MetaValue::MetaBlocks(self.blocks()?),
+            _ => return Err(ParseError),
+        };
+        self.close_parens(parens)?;
+        self.levels_left += 1;
+        Ok(value)
+    }
+
+    fn blocks(&mut self) -> Parsed<Vec<Block>> {
         self.list(Self::block)
     }
 
-    fn block_lists(&mut self) -> Vec<Vec<Block>> {
+    fn block_lists(&mut self) -> Parsed<Vec<Vec<Block>>> {
         self.list(Self::blocks)
     }
 
-    pub(crate) fn block(&mut self) -> Block {
-        self.node(Block::HorizontalRule, |this, name| {
-            Some(weavon_ast::match_name! { name,
-                "Plain" => Block::Plain(this.inlines()),
-                "Para" => Block::Para(this.inlines()),
-                "LineBlock" => Block::LineBlock(this.list(Self::inlines)),
-                "CodeBlock" => Block::code_block(this.attr(), this.text()),
-                "RawBlock" => Block::raw_block(this.format(), this.text()),
-                "BlockQuote" => Block::BlockQuote(this.blocks()),
-                "OrderedList" => Block::ordered_list(
-                    this.within(Shape::Tuple, |this| ListAttributes {
-                        start: this.int(),
-                        style: this.variant(style_from, ListNumberStyle::DefaultStyle),
-                        delim: this.variant(delim_from, ListNumberDelim::DefaultDelim),
-                    }),
-                    this.block_lists(),
-                ),
-                "BulletList" => Block::BulletList(this.block_lists()),
-                "DefinitionList" => Block::DefinitionList(this.list(|this| {
-                    this.within(Shape::Tuple, |this| (this.inlines(), this.block_lists()))
-                })),
-                "Header" => Block::header(this.int(), this.attr(), this.inlines()),
-                "HorizontalRule" => Block::HorizontalRule,
-                "Table" => Block::Table(Box::new(Table {
-                    attr: this.attr(),
-                    caption: this.caption(),
-                    col_specs: this.list(Self::col_spec),
-                    head: this.within(Shape::Con("TableHead"), |this| TableHead {
-                        attr: this.attr(),
-                        rows: this.rows(),
-                    }),
-                    bodies: this.list(Self::table_body),
-                    foot: this.within(Shape::Con("TableFoot"), |this| TableFoot {
-                        attr: this.attr(),
-                        rows: this.rows(),
-                    }),
-                })),
-                "Figure" => Block::figure(this.attr(), this.caption(), this.blocks()),
-                "Div" => Block::div(this.attr(), this.blocks()),
-                _ => return None,
-            })
+    pub(crate) fn block(&mut self) -> Parsed<Block> {
+        let parens = self.peel_parens()?;
+        self.block_after_parens(parens, Ctx::Expr)
+    }
+
+    #[inline(never)]
+    fn block_after_parens(&mut self, parens: usize, ctx: Ctx) -> Parsed<Block> {
+        if self.levels_left == 0 {
+            return Err(ParseError);
+        }
+        self.levels_left -= 1;
+        let name = self.ident()?;
+        if ctx == Ctx::Arg && parens == 0 && name != "HorizontalRule" {
+            return Err(ParseError);
+        }
+        let block = weavon_ast::match_name! { name.as_str(),
+            "Plain" => Block::Plain(self.inlines()?),
+            "Para" => Block::Para(self.inlines()?),
+            "LineBlock" => Block::LineBlock(self.list(Self::inlines)?),
+            "CodeBlock" => Block::code_block(self.attr()?, self.text()?),
+            "RawBlock" => Block::raw_block(self.format()?, self.text()?),
+            "BlockQuote" => Block::BlockQuote(self.blocks()?),
+            "OrderedList" => Block::ordered_list(self.list_attributes()?, self.block_lists()?),
+            "BulletList" => Block::BulletList(self.block_lists()?),
+            "DefinitionList" => Block::DefinitionList(self.list(Self::definition_item)?),
+            "Header" => Block::header(self.int()?, self.attr()?, self.inlines()?),
+            "HorizontalRule" => Block::HorizontalRule,
+            "Table" => Block::Table(Box::new(self.table()?)),
+            "Figure" => Block::figure(self.attr()?, self.caption()?, self.blocks()?),
+            "Div" => Block::div(self.attr()?, self.blocks()?),
+            _ => return Err(ParseError),
+        };
+        self.close_parens(parens)?;
+        self.levels_left += 1;
+        Ok(block)
+    }
+
+    fn list_attributes(&mut self) -> Parsed<ListAttributes> {
+        let opens = self.tuple_open()?;
+        let start = self.int_raw()?;
+        let outer = self.tuple_after_first(opens)?;
+        let style = self.variant(style_from)?;
+        self.expect(&Token::Comma)?;
+        let delim = self.variant(delim_from)?;
+        self.close_parens(outer)?;
+        Ok(ListAttributes {
+            start,
+            style,
+            delim,
         })
     }
 
-    fn caption(&mut self) -> Caption {
-        self.within(Shape::Con("Caption"), |this| {
-            let short = this.con(None, |this, name| match name {
-                "Just" => Some(Some(this.inlines())),
-                "Nothing" => Some(None),
-                _ => None,
-            });
-            Caption {
-                short,
-                long: this.blocks(),
-            }
+    fn definition_item(&mut self) -> Parsed<(Vec<Inline>, Vec<Vec<Block>>)> {
+        let opens = self.tuple_open()?;
+        let term = self.list_raw(Self::inline)?;
+        let outer = self.tuple_after_first(opens)?;
+        let defs = self.block_lists()?;
+        self.close_parens(outer)?;
+        Ok((term, defs))
+    }
+
+    #[inline(never)]
+    fn table(&mut self) -> Parsed<Table> {
+        let attr = self.attr()?;
+        let caption = self.caption()?;
+        let col_specs = self.list(Self::col_spec)?;
+        let head = {
+            let p = self.open_con("TableHead", Ctx::Arg)?;
+            let attr = self.attr()?;
+            let rows = self.rows()?;
+            self.close_parens(p)?;
+            TableHead { attr, rows }
+        };
+        let bodies = self.list(Self::table_body)?;
+        let foot = {
+            let p = self.open_con("TableFoot", Ctx::Arg)?;
+            let attr = self.attr()?;
+            let rows = self.rows()?;
+            self.close_parens(p)?;
+            TableFoot { attr, rows }
+        };
+        Ok(Table {
+            attr,
+            caption,
+            col_specs,
+            head,
+            bodies,
+            foot,
         })
     }
 
-    fn col_spec(&mut self) -> ColSpec {
-        self.within(Shape::Tuple, |this| {
-            let align = this.align();
-            let width = this.con(ColWidth::ColWidthDefault, |this, name| match name {
-                "ColWidth" => this.take(double).map(ColWidth::ColWidth),
-                "ColWidthDefault" => Some(ColWidth::ColWidthDefault),
-                _ => None,
-            });
-            ColSpec { align, width }
+    fn caption(&mut self) -> Parsed<Caption> {
+        let parens = self.open_con("Caption", Ctx::Arg)?;
+        let short_parens = self.peel_parens()?;
+        let short = match self.ident()?.as_str() {
+            "Just" if short_parens > 0 => Some(self.inlines()?),
+            "Nothing" => None,
+            _ => return Err(ParseError),
+        };
+        self.close_parens(short_parens)?;
+        let long = self.blocks()?;
+        self.close_parens(parens)?;
+        Ok(Caption { short, long })
+    }
+
+    fn col_spec(&mut self) -> Parsed<ColSpec> {
+        let opens = self.tuple_open()?;
+        let align = self.variant_raw(align_from)?;
+        let outer = self.tuple_after_first(opens)?;
+        let wp = self.peel_parens()?;
+        let width = match self.ident()?.as_str() {
+            "ColWidth" => ColWidth::ColWidth(self.double()?),
+            "ColWidthDefault" => ColWidth::ColWidthDefault,
+            _ => return Err(ParseError),
+        };
+        self.close_parens(wp)?;
+        self.close_parens(outer)?;
+        Ok(ColSpec { align, width })
+    }
+
+    fn table_body(&mut self) -> Parsed<TableBody> {
+        let parens = self.open_con("TableBody", Ctx::Expr)?;
+        let attr = self.attr()?;
+        let rp = self.open_con("RowHeadColumns", Ctx::Arg)?;
+        let row_head_columns = self.int()?;
+        self.close_parens(rp)?;
+        let head = self.rows()?;
+        let body = self.rows()?;
+        self.close_parens(parens)?;
+        Ok(TableBody {
+            attr,
+            row_head_columns,
+            head,
+            body,
         })
     }
 
-    fn align(&mut self) -> Alignment {
-        self.variant(align_from, Alignment::AlignDefault)
+    fn rows(&mut self) -> Parsed<Vec<Row>> {
+        self.list(Self::row)
     }
 
-    fn table_body(&mut self) -> TableBody {
-        self.within(Shape::Con("TableBody"), |this| TableBody {
-            attr: this.attr(),
-            row_head_columns: this.within(Shape::Con("RowHeadColumns"), Self::int),
-            head: this.rows(),
-            body: this.rows(),
+    fn row(&mut self) -> Parsed<Row> {
+        let parens = self.open_con("Row", Ctx::Expr)?;
+        let attr = self.attr()?;
+        let cells = self.list(Self::cell)?;
+        self.close_parens(parens)?;
+        Ok(Row { attr, cells })
+    }
+
+    fn cell(&mut self) -> Parsed<Cell> {
+        let parens = self.open_con("Cell", Ctx::Expr)?;
+        let attr = self.attr()?;
+        let align = self.variant(align_from)?;
+        let rp = self.open_con("RowSpan", Ctx::Arg)?;
+        let row_span = self.int()?;
+        self.close_parens(rp)?;
+        let cp = self.open_con("ColSpan", Ctx::Arg)?;
+        let col_span = self.int()?;
+        self.close_parens(cp)?;
+        let content = self.blocks()?;
+        self.close_parens(parens)?;
+        Ok(Cell {
+            attr,
+            align,
+            row_span,
+            col_span,
+            content,
         })
     }
 
-    fn rows(&mut self) -> Vec<Row> {
-        self.list(|this| {
-            this.within(Shape::Con("Row"), |this| Row {
-                attr: this.attr(),
-                cells: this.list(Self::cell),
-            })
-        })
-    }
-
-    fn cell(&mut self) -> Cell {
-        self.within(Shape::Con("Cell"), |this| Cell {
-            attr: this.attr(),
-            align: this.align(),
-            row_span: this.within(Shape::Con("RowSpan"), Self::int),
-            col_span: this.within(Shape::Con("ColSpan"), Self::int),
-            content: this.blocks(),
-        })
-    }
-
-    pub(crate) fn inlines(&mut self) -> Vec<Inline> {
+    fn inlines(&mut self) -> Parsed<Vec<Inline>> {
         self.list(Self::inline)
     }
 
-    pub(crate) fn inline(&mut self) -> Inline {
-        self.node(Inline::Space, |this, name| {
-            Some(weavon_ast::match_name! { name,
-                "Str" => Inline::Str(this.text()),
-                "Emph" => Inline::Emph(this.inlines()),
-                "Underline" => Inline::Underline(this.inlines()),
-                "Strong" => Inline::Strong(this.inlines()),
-                "Strikeout" => Inline::Strikeout(this.inlines()),
-                "Superscript" => Inline::Superscript(this.inlines()),
-                "Subscript" => Inline::Subscript(this.inlines()),
-                "SmallCaps" => Inline::SmallCaps(this.inlines()),
-                "Quoted" => Inline::Quoted(
-                    this.variant(quote_from, QuoteType::SingleQuote),
-                    this.inlines(),
-                ),
-                "Cite" => Inline::cite(this.list(Self::citation), this.inlines()),
-                "Code" => Inline::code(this.attr(), this.text()),
-                "Space" => Inline::Space,
-                "SoftBreak" => Inline::SoftBreak,
-                "LineBreak" => Inline::LineBreak,
-                "Math" => Inline::Math(this.variant(math_from, MathType::InlineMath), this.text()),
-                "RawInline" => Inline::raw_inline(this.format(), this.text()),
-                "Link" => Inline::link(this.attr(), this.inlines(), this.target()),
-                "Image" => Inline::image(this.attr(), this.inlines(), this.target()),
-                "Note" => Inline::Note(this.blocks()),
-                "Span" => Inline::span(this.attr(), this.inlines()),
-                _ => return None,
-            })
-        })
+    pub(crate) fn inline(&mut self) -> Parsed<Inline> {
+        let parens = self.peel_parens()?;
+        self.inline_after_parens(parens, Ctx::Expr)
     }
 
-    fn citation(&mut self) -> Citation {
-        self.within(Shape::Rec("Citation"), |this| Citation {
-            id: this.within(Shape::Con("citationId"), Self::text),
-            prefix: this.within(Shape::Con("citationPrefix"), Self::inlines),
-            suffix: this.within(Shape::Con("citationSuffix"), Self::inlines),
-            mode: this.within(Shape::Con("citationMode"), |this| {
-                this.variant(mode_from, CitationMode::NormalCitation)
-            }),
-            note_num: this.within(Shape::Con("citationNoteNum"), Self::int),
-            hash: this.within(Shape::Con("citationHash"), Self::int),
+    #[inline(never)]
+    fn inline_after_parens(&mut self, parens: usize, ctx: Ctx) -> Parsed<Inline> {
+        if self.levels_left == 0 {
+            return Err(ParseError);
+        }
+        self.levels_left -= 1;
+        let name = self.ident()?;
+        if ctx == Ctx::Arg
+            && parens == 0
+            && !matches!(name.as_str(), "Space" | "SoftBreak" | "LineBreak")
+        {
+            return Err(ParseError);
+        }
+        let inline = weavon_ast::match_name! { name.as_str(),
+            "Str" => Inline::Str(self.text()?),
+            "Emph" => Inline::Emph(self.inlines()?),
+            "Underline" => Inline::Underline(self.inlines()?),
+            "Strong" => Inline::Strong(self.inlines()?),
+            "Strikeout" => Inline::Strikeout(self.inlines()?),
+            "Superscript" => Inline::Superscript(self.inlines()?),
+            "Subscript" => Inline::Subscript(self.inlines()?),
+            "SmallCaps" => Inline::SmallCaps(self.inlines()?),
+            "Quoted" => Inline::Quoted(self.variant(quote_from)?, self.inlines()?),
+            "Cite" => Inline::cite(self.list(Self::citation)?, self.inlines()?),
+            "Code" => Inline::code(self.attr()?, self.text()?),
+            "Space" => Inline::Space,
+            "SoftBreak" => Inline::SoftBreak,
+            "LineBreak" => Inline::LineBreak,
+            "Math" => Inline::Math(self.variant(math_from)?, self.text()?),
+            "RawInline" => Inline::raw_inline(self.format()?, self.text()?),
+            "Link" => Inline::link(self.attr()?, self.inlines()?, self.target()?),
+            "Image" => Inline::image(self.attr()?, self.inlines()?, self.target()?),
+            "Note" => Inline::Note(self.blocks()?),
+            "Span" => Inline::span(self.attr()?, self.inlines()?),
+            _ => return Err(ParseError),
+        };
+        self.close_parens(parens)?;
+        self.levels_left += 1;
+        Ok(inline)
+    }
+
+    fn citation(&mut self) -> Parsed<Citation> {
+        let parens = self.open_record("Citation")?;
+        self.field("citationId", false)?;
+        let id = self.text()?;
+        self.field("citationPrefix", true)?;
+        let prefix = self.inlines()?;
+        self.field("citationSuffix", true)?;
+        let suffix = self.inlines()?;
+        self.field("citationMode", true)?;
+        let mode = self.variant(mode_from)?;
+        self.field("citationNoteNum", true)?;
+        let note_num = self.int()?;
+        self.field("citationHash", true)?;
+        let hash = self.int()?;
+        self.close_record(parens)?;
+        Ok(Citation {
+            id,
+            prefix,
+            suffix,
+            mode,
+            note_num,
+            hash,
         })
     }
 }
@@ -344,42 +696,12 @@ fn bool_from(name: &str) -> Option<bool> {
     }
 }
 
-fn nullary(value: &Value) -> Option<&str> {
-    match value {
-        Value::Con(name, args) if args.is_empty() => Some(name),
-        _ => None,
-    }
-}
-
-fn string(value: &Value) -> Option<Text> {
-    match value {
-        Value::Str(text) => Some(text.clone()),
-        Value::List(items) => {
-            let mut out = Text::default();
-            for item in items {
-                let Value::Char(c) = item else {
-                    return None;
-                };
-                out.push(*c);
-            }
-            Some(out)
-        }
-        _ => None,
-    }
-}
-
 /// Reads an `Int` as `Read Int` does: an integer that is too large wraps.
-fn int(value: &Value) -> Option<i64> {
-    let Value::Num { negative, digits } = value else {
-        return None;
-    };
-    let lower = digits.to_ascii_lowercase();
-    let (radix, body) = if let Some(hex) = lower.strip_prefix("0x") {
-        (16, hex)
-    } else if let Some(octal) = lower.strip_prefix("0o") {
-        (8, octal)
-    } else {
-        (10, lower.as_str())
+fn parse_int(negative: bool, digits: &str) -> Option<i64> {
+    let (radix, body) = match digits.as_bytes() {
+        [b'0', b'x' | b'X', ..] => (16, &digits[2..]),
+        [b'0', b'o' | b'O', ..] => (8, &digits[2..]),
+        _ => (10, digits),
     };
     let mut result: i64 = 0;
     for c in body.chars() {
@@ -388,7 +710,7 @@ fn int(value: &Value) -> Option<i64> {
             .wrapping_mul(i64::from(radix))
             .wrapping_add(i64::from(digit));
     }
-    Some(if *negative {
+    Some(if negative {
         result.wrapping_neg()
     } else {
         result
@@ -396,12 +718,7 @@ fn int(value: &Value) -> Option<i64> {
 }
 
 /// Reads a `Double` as `Read Double` does.
-fn double(value: &Value) -> Option<f64> {
-    let (negative, magnitude) = match value {
-        Value::Num { negative, digits } => (*negative, digits.as_str()),
-        Value::Con(name, args) if args.is_empty() => (false, name.as_str()),
-        _ => return None,
-    };
+fn parse_double(negative: bool, magnitude: &str) -> Option<f64> {
     let number = match magnitude {
         "Infinity" => f64::INFINITY,
         "NaN" => f64::NAN,
@@ -413,12 +730,11 @@ fn double(value: &Value) -> Option<f64> {
 }
 
 /// Converts a hexadecimal or octal literal to the nearest `Double`, as
-/// `fromRational` does. The radix is a power of two, so the value is the first
-/// 128 bits, with one sticky bit for the dropped digits, times a power of two.
+/// `fromRational` does.
 fn radix_double(literal: &str) -> Option<f64> {
-    let (radix, body) = match literal.get(..2).map(str::to_ascii_lowercase).as_deref() {
-        Some("0x") => (16_u32, literal.get(2..)?),
-        Some("0o") => (8, literal.get(2..)?),
+    let (radix, body) = match literal.as_bytes() {
+        [b'0', b'x' | b'X', ..] => (16_u32, &literal[2..]),
+        [b'0', b'o' | b'O', ..] => (8, &literal[2..]),
         _ => return None,
     };
     if body.is_empty() {
@@ -441,6 +757,5 @@ fn radix_double(literal: &str) -> Option<f64> {
 }
 
 fn is_radix_literal(digits: &str) -> bool {
-    let lower = digits.get(..2).map(str::to_ascii_lowercase);
-    matches!(lower.as_deref(), Some("0x" | "0o"))
+    matches!(digits.as_bytes(), [b'0', b'x' | b'X' | b'o' | b'O', ..])
 }

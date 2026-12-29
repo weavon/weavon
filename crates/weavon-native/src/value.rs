@@ -12,7 +12,7 @@ use weavon_ast::{
 };
 use weavon_core::shared::text_from;
 
-/// A Haskell value as `show` writes it and `read` reads it.
+/// A Haskell value as `show` writes it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Value {
     /// A constructor and its arguments, for example `Str "a"` or `Space`.
@@ -22,10 +22,6 @@ pub(crate) enum Value {
     List(Vec<Value>),
     /// A tuple.
     Tuple(Vec<Value>),
-    /// A string. The text has no escapes.
-    Str(Text),
-    /// A character literal. Only the reader makes it, for a string as a list of characters.
-    Char(char),
     /// A number. `digits` has no sign, for example `5`, `2.5`, `1.0e-3` or `Infinity`.
     Num {
         negative: bool,
@@ -46,9 +42,7 @@ impl Value {
         match self {
             Value::Con(_, args) => args.is_empty(),
             Value::Num { negative, .. } => !negative,
-            Value::Rec(..) | Value::List(_) | Value::Tuple(_) | Value::Str(_) | Value::Char(_) => {
-                true
-            }
+            Value::Rec(..) | Value::List(_) | Value::Tuple(_) => true,
         }
     }
 }
@@ -556,51 +550,52 @@ pub(crate) fn show_value(value: &Value, in_argument: bool, out: &mut String) {
     match value {
         Value::Con(name, args) if args.is_empty() => out.push_str(name),
         Value::Con(name, args) => {
-            parenthesize(in_argument, out, |out| {
-                out.push_str(name);
-                for arg in args {
-                    out.push(' ');
-                    show_value(arg, true, out);
-                }
-            });
+            if in_argument {
+                out.push('(');
+            }
+            out.push_str(name);
+            for arg in args {
+                out.push(' ');
+                show_value(arg, true, out);
+            }
+            if in_argument {
+                out.push(')');
+            }
         }
         Value::Rec(name, fields) => {
-            parenthesize(in_argument, out, |out| {
-                out.push_str(name);
-                out.push_str(" {");
-                for (index, (field, value)) in fields.iter().filter_map(Value::field).enumerate() {
-                    if index > 0 {
-                        out.push_str(", ");
-                    }
-                    out.push_str(field);
-                    out.push_str(" = ");
-                    show_value(value, false, out);
+            if in_argument {
+                out.push('(');
+            }
+            out.push_str(name);
+            out.push_str(" {");
+            for (index, (field, value)) in fields.iter().filter_map(Value::field).enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
                 }
-                out.push('}');
-            });
+                out.push_str(field);
+                out.push_str(" = ");
+                show_value(value, false, out);
+            }
+            out.push('}');
+            if in_argument {
+                out.push(')');
+            }
         }
         Value::List(items) => show_sequence('[', ']', items, out),
         Value::Tuple(items) => show_sequence('(', ')', items, out),
-        Value::Str(text) => out.push_str(&show_string(text)),
-        Value::Char(c) => out.push_str(&show_string(&c.to_string())),
         Value::Num { negative, digits } => {
-            parenthesize(in_argument && *negative, out, |out| {
-                if *negative {
-                    out.push('-');
-                }
-                out.push_str(digits);
-            });
+            let wrap = in_argument && *negative;
+            if wrap {
+                out.push('(');
+            }
+            if *negative {
+                out.push('-');
+            }
+            out.push_str(digits);
+            if wrap {
+                out.push(')');
+            }
         }
-    }
-}
-
-fn parenthesize(needed: bool, out: &mut String, body: impl FnOnce(&mut String)) {
-    if needed {
-        out.push('(');
-    }
-    body(out);
-    if needed {
-        out.push(')');
     }
 }
 

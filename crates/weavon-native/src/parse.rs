@@ -1,25 +1,18 @@
-//! Parses the text of a Haskell value into a [`Value`], as the Haskell `Read`
-//! class reads it.
-//!
-//! A constructor with arguments must be in parentheses when it is itself an
-//! argument. A record, a nullary constructor and a negative number need no
-//! parentheses there, as in `Read`.
+//! Lexes the text of a Haskell value for streaming decoding in `decode.rs`.
 
 use weavon_ast::Text;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
-use crate::value::Value;
-
 /// The input is not a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ParseError;
 
-type Parsed<T> = Result<T, ParseError>;
+pub(crate) type Parsed<T> = Result<T, ParseError>;
 
 #[derive(Debug, Clone, PartialEq)]
-enum Token {
+pub(crate) enum Token {
     Open,
     Close,
     OpenBracket,
@@ -42,7 +35,28 @@ fn is_haskell_space(c: char) -> bool {
 }
 
 fn is_symbol(c: char) -> bool {
-    "!#$%&*+./<=>?@\\^|-~:".contains(c)
+    matches!(
+        c,
+        '!' | '#'
+            | '$'
+            | '%'
+            | '&'
+            | '*'
+            | '+'
+            | '.'
+            | '/'
+            | '<'
+            | '='
+            | '>'
+            | '?'
+            | '@'
+            | '\\'
+            | '^'
+            | '|'
+            | '-'
+            | '~'
+            | ':'
+    )
 }
 
 fn is_ident_char(c: char) -> bool {
@@ -52,23 +66,24 @@ fn is_ident_char(c: char) -> bool {
 /// The names of the ASCII control characters 0..=32 in order, followed by DEL (127).
 const ASCII_ESCAPES: &str = "NUL SOH STX ETX EOT ENQ ACK BEL BS HT LF VT FF CR SO SI DLE DC1 DC2 DC3 DC4 NAK SYN ETB CAN EM SUB ESC FS GS RS US SP DEL";
 
-struct Lexer<'a> {
-    rest: &'a str,
+#[derive(Clone, Copy)]
+pub(crate) struct Lexer<'a> {
+    pub(crate) rest: &'a str,
 }
 
 impl<'a> Lexer<'a> {
+    pub(crate) fn new(rest: &'a str) -> Self {
+        Self { rest }
+    }
+
     fn split(&mut self, end: usize) -> &'a str {
         let (taken, rest) = self.rest.split_at(end);
         self.rest = rest;
         taken
     }
 
-    fn take_while(&mut self, keep: impl Fn(char) -> bool) -> &'a str {
-        self.take_while_dyn(&keep)
-    }
-
     #[inline(never)]
-    fn take_while_dyn(&mut self, keep: &dyn Fn(char) -> bool) -> &'a str {
+    fn take_while(&mut self, keep: fn(char) -> bool) -> &'a str {
         let end = self
             .rest
             .char_indices()
@@ -84,7 +99,7 @@ impl<'a> Lexer<'a> {
         Some(c)
     }
 
-    fn token(&mut self) -> Parsed<Option<Token>> {
+    pub(crate) fn token(&mut self) -> Parsed<Option<Token>> {
         self.take_while(is_haskell_space);
         let Some(c) = self.rest.chars().next() else {
             return Ok(None);
@@ -212,11 +227,11 @@ impl<'a> Lexer<'a> {
                 _ => return Err(ParseError),
             },
             '0'..='9' => {
-                let digits = format!("{c}{}", self.take_while(|d| d.is_ascii_digit()));
-                code_point(&digits, 10)?
+                let tail = self.take_while(|d| d.is_ascii_digit());
+                code_point(Some(c), tail, 10)?
             }
-            'x' | 'X' => code_point(self.take_while(|d| d.is_ascii_hexdigit()), 16)?,
-            'o' | 'O' => code_point(self.take_while(|d| ('0'..='7').contains(&d)), 8)?,
+            'x' | 'X' => code_point(None, self.take_while(|d| d.is_ascii_hexdigit()), 16)?,
+            'o' | 'O' => code_point(None, self.take_while(|d| ('0'..='7').contains(&d)), 8)?,
             _ => {
                 let mut best: Option<(&str, u32)> = None;
                 for (index, name) in ASCII_ESCAPES.split(' ').enumerate() {
@@ -239,12 +254,12 @@ impl<'a> Lexer<'a> {
     }
 }
 
-fn code_point(digits: &str, radix: u32) -> Parsed<u32> {
-    if digits.is_empty() {
+fn code_point(first: Option<char>, digits: &str, radix: u32) -> Parsed<u32> {
+    if first.is_none() && digits.is_empty() {
         return Err(ParseError);
     }
     let mut value: u32 = 0;
-    for digit in digits.chars() {
+    for digit in first.into_iter().chain(digits.chars()) {
         let digit = digit.to_digit(radix).ok_or(ParseError)?;
         value = value
             .checked_mul(radix)
@@ -253,173 +268,4 @@ fn code_point(digits: &str, radix: u32) -> Parsed<u32> {
             .ok_or(ParseError)?;
     }
     Ok(value)
-}
-
-struct Parser<'a> {
-    lexer: Lexer<'a>,
-    token: Option<Token>,
-    depth: usize,
-    max_depth: usize,
-}
-
-impl Parser<'_> {
-    fn next(&mut self) -> Parsed<Token> {
-        let next = self.lexer.token()?;
-        std::mem::replace(&mut self.token, next).ok_or(ParseError)
-    }
-
-    fn accept(&mut self, expected: &Token) -> Parsed<bool> {
-        let found = self.token.as_ref() == Some(expected);
-        if found {
-            self.next()?;
-        }
-        Ok(found)
-    }
-
-    fn expect(&mut self, expected: &Token) -> Parsed<()> {
-        if self.accept(expected)? {
-            Ok(())
-        } else {
-            Err(ParseError)
-        }
-    }
-
-    fn ident(&mut self) -> Parsed<Text> {
-        match self.next()? {
-            Token::Ident(name) => Ok(name),
-            _ => Err(ParseError),
-        }
-    }
-
-    fn enter(&mut self) -> Parsed<()> {
-        self.depth += 1;
-        if self.depth > self.max_depth {
-            Err(ParseError)
-        } else {
-            Ok(())
-        }
-    }
-
-    /// A value at precedence 0: a constructor with its arguments, or an atom.
-    fn expression(&mut self) -> Parsed<Value> {
-        self.enter()?;
-        let value = if matches!(self.token, Some(Token::Ident(_))) {
-            let name = self.ident()?;
-            if matches!(self.token, Some(Token::OpenBrace)) {
-                self.enter()?;
-                let record = self.record(name)?;
-                self.depth -= 1;
-                record
-            } else {
-                let mut args = Vec::new();
-                while self.starts_atom() {
-                    args.push(self.atom()?);
-                }
-                Value::Con(name, args)
-            }
-        } else {
-            self.atom()?
-        };
-        self.depth -= 1;
-        Ok(value)
-    }
-
-    fn starts_atom(&self) -> bool {
-        matches!(
-            self.token,
-            Some(
-                Token::Open
-                    | Token::OpenBracket
-                    | Token::Ident(_)
-                    | Token::Str(_)
-                    | Token::Char(_)
-                    | Token::Num(_)
-                    | Token::Minus
-            )
-        )
-    }
-
-    fn atom(&mut self) -> Parsed<Value> {
-        self.enter()?;
-        let value = match self.next()? {
-            Token::Open => {
-                let mut items = self.items(&Token::Close)?;
-                match items.len() {
-                    1 => items.pop().ok_or(ParseError)?,
-                    _ => Value::Tuple(items),
-                }
-            }
-            Token::OpenBracket => {
-                let empty = self.accept(&Token::CloseBracket)?;
-                Value::List(if empty {
-                    Vec::new()
-                } else {
-                    self.items(&Token::CloseBracket)?
-                })
-            }
-            Token::Str(text) => Value::Str(text),
-            Token::Char(c) => Value::Char(c),
-            Token::Num(digits) => Value::Num {
-                negative: false,
-                digits,
-            },
-            Token::Minus => match self.next()? {
-                Token::Num(digits) | Token::Ident(digits) => Value::Num {
-                    negative: true,
-                    digits,
-                },
-                _ => return Err(ParseError),
-            },
-            Token::Ident(name) if matches!(self.token, Some(Token::OpenBrace)) => {
-                self.record(name)?
-            }
-            Token::Ident(name) => Value::Con(name, Vec::new()),
-            _ => return Err(ParseError),
-        };
-        self.depth -= 1;
-        Ok(value)
-    }
-
-    fn items(&mut self, close: &Token) -> Parsed<Vec<Value>> {
-        let mut items = vec![self.expression()?];
-        while self.accept(&Token::Comma)? {
-            items.push(self.expression()?);
-        }
-        self.expect(close)?;
-        Ok(items)
-    }
-
-    fn record(&mut self, name: Text) -> Parsed<Value> {
-        self.expect(&Token::OpenBrace)?;
-        let mut fields = Vec::new();
-        let mut more = !self.accept(&Token::CloseBrace)?;
-        while more {
-            let field = self.ident()?;
-            self.expect(&Token::Equals)?;
-            fields.push(Value::Con(field, vec![self.expression()?]));
-            more = self.accept(&Token::Comma)?;
-            if !more {
-                self.expect(&Token::CloseBrace)?;
-            }
-        }
-        Ok(Value::Rec(name, fields))
-    }
-}
-
-/// Parses one value that fills the whole text. `max_depth` limits the nesting.
-pub(crate) fn parse(text: &str, max_depth: usize) -> Parsed<Value> {
-    let mut lexer = Lexer { rest: text };
-    let token = lexer.token()?;
-    let mut parser = Parser {
-        lexer,
-        token,
-        depth: 0,
-        max_depth,
-    };
-    let value = parser.expression()?;
-    if parser.token.is_none() {
-        Ok(value)
-    } else {
-        Err(ParseError)
-    }
 }

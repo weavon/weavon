@@ -15,12 +15,12 @@ mod value;
 
 use std::sync::Arc;
 
-use weavon_ast::{Block, Inline, Meta, Pandoc, Text};
+use weavon_ast::{Block, Inline, Pandoc, Text};
 use weavon_core::{
     Context, Error, FormatId, Reader, ReaderOptions, Result, Sources, Writer, WriterOptions,
 };
 
-use crate::decode::{Decoder, decode};
+use crate::decode::{Decoder, read_document, read_part};
 use crate::value::{Builder, Value, show_value};
 
 /// The error text of Pandoc for input that is not a native value.
@@ -58,7 +58,12 @@ pub fn show_block(block: &Block, max_depth: usize) -> Text {
 /// Returns `None` when the text is not one block, for example when
 /// [`show_block`] put `...` in place of a part deeper than `max_depth` levels.
 pub fn read_block(text: &str, max_depth: usize) -> Option<Block> {
-    read_part(text, max_depth, |decoder| decoder.block())
+    read_part(
+        text,
+        max_depth,
+        max_depth.saturating_mul(VALUE_LEVELS_PER_NODE),
+        Decoder::block,
+    )
 }
 
 /// Reads one inline from the text of [`show_inline`].
@@ -66,12 +71,12 @@ pub fn read_block(text: &str, max_depth: usize) -> Option<Block> {
 /// Returns `None` when the text is not one inline, for example when
 /// [`show_inline`] put `...` in place of a part deeper than `max_depth` levels.
 pub fn read_inline(text: &str, max_depth: usize) -> Option<Inline> {
-    read_part(text, max_depth, |decoder| decoder.inline())
-}
-
-fn read_part<T>(text: &str, max_depth: usize, read: fn(&mut Decoder) -> T) -> Option<T> {
-    let value = parse::parse(text, max_depth.saturating_mul(VALUE_LEVELS_PER_NODE)).ok()?;
-    decode(&value, max_depth, read)
+    read_part(
+        text,
+        max_depth,
+        max_depth.saturating_mul(VALUE_LEVELS_PER_NODE),
+        Decoder::inline,
+    )
 }
 
 fn show_one(value: std::result::Result<Value, value::TooDeep>) -> Text {
@@ -87,19 +92,7 @@ fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) -> Result<P
     let levels = context.limits.max_nesting_depth;
     let value_levels = levels.saturating_mul(VALUE_LEVELS_PER_NODE);
     let error = || Error::Parse(text_from(READ_ERROR));
-    let value = parse::parse(&sources.concat(), value_levels).map_err(|_| error())?;
-    let only_blocks = |blocks| Pandoc {
-        meta: Meta::default(),
-        blocks,
-    };
-    let blocks = |levels, read| decode(&value, levels, read).map(only_blocks);
-    let inner = levels.saturating_sub(1);
-    decode(&value, levels, Decoder::pandoc)
-        .or_else(|| blocks(levels, Decoder::blocks))
-        .or_else(|| blocks(levels, |d| vec![d.block()]))
-        .or_else(|| blocks(inner, |d| vec![Block::Plain(d.inlines())]))
-        .or_else(|| blocks(inner, |d| vec![Block::Plain(vec![d.inline()])]))
-        .ok_or_else(error)
+    read_document(&sources.concat(), levels, value_levels).ok_or_else(error)
 }
 
 fn write(doc: &Pandoc, options: &WriterOptions, context: &mut Context) -> Result<Text> {
@@ -122,7 +115,7 @@ mod tests {
     use weavon_ast::sort::SortCold;
 
     use super::*;
-    use weavon_ast::{Format, MetaValue, json};
+    use weavon_ast::{Format, Meta, MetaValue, json};
     use weavon_core::WrapOption;
 
     fn read_text(text: &str) -> Result<Pandoc> {
