@@ -407,6 +407,31 @@ pub fn push_string(out: &mut String, text: &str, escapes: Escapes) {
     out.push('"');
 }
 
+/// Appends a JSON object or array with two spaces of indentation per level.
+pub fn push_items<T>(
+    out: &mut String,
+    depth: usize,
+    brackets: [char; 2],
+    items: &[T],
+    write: impl Fn(&mut String, &T),
+) {
+    out.push(brackets[0]);
+    for (index, item) in items.iter().enumerate() {
+        out.push_str(if index == 0 { "\n" } else { ",\n" });
+        for _ in 0..=depth {
+            out.push_str("  ");
+        }
+        write(out, item);
+    }
+    if !items.is_empty() {
+        out.push('\n');
+        for _ in 0..depth {
+            out.push_str("  ");
+        }
+    }
+    out.push(brackets[1]);
+}
+
 fn quoted(s: &str, out: &mut BoundedBuf, fuel: &mut Fuel) -> Result<()> {
     fuel.step(s.len())?;
     out.push(b'"', fuel)?;

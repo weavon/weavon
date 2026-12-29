@@ -938,6 +938,48 @@
         "fn": "detect",
         "name": "xlsx",
         "reason": "a data file kind of an include, not a format name"
+      },
+      {
+        "path": "crates/weavon-accessible-math/src/equiv.rs",
+        "fn": "reduce",
+        "name": "ms",
+        "reason": "The ms MathML element denotes a quoted string."
+      },
+      {
+        "path": "crates/weavon-accessible-math/src/mathml/read.rs",
+        "fn": "plain_node",
+        "name": "ms",
+        "reason": "The ms MathML element denotes a quoted string."
+      },
+      {
+        "path": "crates/weavon-accessible-math/src/mathml/read.rs",
+        "fn": "token",
+        "name": "ms",
+        "reason": "The ms MathML element denotes a quoted string."
+      },
+      {
+        "path": "crates/weavon-for-inspect/src/docx_inspect/xml.rs",
+        "fn": "start",
+        "name": "xml",
+        "reason": "xml is the reserved namespace prefix."
+      },
+      {
+        "path": "crates/weavon-ixbrl/src/xml.rs",
+        "fn": "skip_plain_doctype",
+        "name": "html",
+        "reason": "The reader recognizes the HTML doctype and the reserved XML namespace prefix."
+      },
+      {
+        "path": "crates/weavon-ixbrl/src/xml.rs",
+        "fn": "bind",
+        "name": "xml",
+        "reason": "The reader recognizes the HTML doctype and the reserved XML namespace prefix."
+      },
+      {
+        "path": "crates/weavon-ixbrl/src/xml.rs",
+        "fn": "namespace",
+        "name": "xml",
+        "reason": "The reader recognizes the HTML doctype and the reserved XML namespace prefix."
       }
     ]
   }

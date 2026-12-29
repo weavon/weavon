@@ -1,0 +1,35 @@
+[package]
+name = "weavon-diff-matrix"
+description = "Compares documents in pairs with optional internal dates."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+exclude = ["tests/"]
+
+[features]
+default = ["std"]
+std = []
+
+[dev-dependencies]
+weavon-base = { workspace = true, features = ["deflate"] }
+
+[dependencies]
+weavon-archive = { workspace = true }
+flate2 = { workspace = true }
+weavon-base = { workspace = true }
+weavon-opc-kernel = { workspace = true }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"

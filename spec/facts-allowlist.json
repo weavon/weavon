@@ -1,6 +1,72 @@
 {
   "entries": [
     {
+      "path": "crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "203B:reference mark,double exclamation mark,interrobang,overline,undertie,character tie",
+      "class": "not-a-fact",
+      "reason": "The hexadecimal Unicode code point identifies the first symbol on this line."
+    },
+    {
+      "path": "crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "210B:script capital h,black-letter capital h,double-struck capital h,planck constant",
+      "class": "not-a-fact",
+      "reason": "The hexadecimal Unicode code point identifies the first symbol on this line."
+    },
+    {
+      "path": "crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "212B:angstrom sign,script capital b,black-letter capital c,estimated symbol,script small e",
+      "class": "not-a-fact",
+      "reason": "The hexadecimal Unicode code point identifies the first symbol on this line."
+    },
+    {
+      "path": "crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "213B:facsimile sign,double-struck small pi,double-struck small gamma,double-struck capital gamma",
+      "class": "not-a-fact",
+      "reason": "The hexadecimal Unicode code point identifies the first symbol on this line."
+    },
+    {
+      "path": "crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "225B:star equals,delta equal to,equal to by definition,measured by,questioned equal to",
+      "class": "not-a-fact",
+      "reason": "The hexadecimal Unicode code point identifies the first symbol on this line."
+    },
+    {
+      "path": "crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "228B:superset of with not equal to,multiset,multiset multiplication,multiset union",
+      "class": "not-a-fact",
+      "reason": "The hexadecimal Unicode code point identifies the first symbol on this line."
+    },
+    {
+      "path": "crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "229B:circled asterisk operator,circled equals,circled dash,squared plus,squared minus",
+      "class": "not-a-fact",
+      "reason": "The hexadecimal Unicode code point identifies the first symbol on this line."
+    },
+    {
+      "path": "crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "292B:rising diagonal crossing falling diagonal,falling diagonal crossing rising diagonal",
+      "class": "not-a-fact",
+      "reason": "The hexadecimal Unicode code point identifies the first symbol on this line."
+    },
+    {
+      "path": "crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "293B:bottom arc anticlockwise arrow,top arc clockwise arrow with minus",
+      "class": "not-a-fact",
+      "reason": "The hexadecimal Unicode code point identifies the first symbol on this line."
+    },
+    {
+      "path": "crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "296B:leftwards harpoon with barb down below long dash",
+      "class": "not-a-fact",
+      "reason": "The hexadecimal Unicode code point identifies the first symbol on this line."
+    },
+    {
+      "path": "crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "299B:measured angle opening left,right angle variant with square,measured right angle with dot",
+      "class": "not-a-fact",
+      "reason": "The hexadecimal Unicode code point identifies the first symbol on this line."
+    },
+    {
       "path": "crates/weavon-buildutil/src/cli_spec.tsv",
       "text": "Each job accepts up to 256 MiB.",
       "class": "not-a-fact",

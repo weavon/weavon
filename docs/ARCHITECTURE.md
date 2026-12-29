@@ -8,12 +8,22 @@ Weavon converts a document in three steps, as Pandoc does.
 
 ## Workspace crates
 
-The <!-- fact:crates -->75<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->74 of 75<!-- /fact -->).
+The <!-- fact:crates -->85<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->84 of 85<!-- /fact -->).
 
 ### Core and library
 
 | Crate | Role |
 | --- | --- |
+| [`weavon-accessible-math`](../crates/weavon-accessible-math/Cargo.toml) | Lowers LaTeX and Office equations to MathML and text alternatives. |
+| [`weavon-diff-matrix`](../crates/weavon-diff-matrix/Cargo.toml) | Compares documents in pairs with optional internal dates. |
+| [`weavon-for`](../crates/weavon-for/Cargo.toml) | Checks measured facts against declarative destination rules. |
+| [`weavon-for-inspect`](../crates/weavon-for-inspect/Cargo.toml) | Measures PDF, DOCX and figure files for destination checks. |
+| [`weavon-ixbrl`](../crates/weavon-ixbrl/Cargo.toml) | Reads Inline XBRL facts and declared calculation relationships. |
+| [`weavon-page-diff`](../crates/weavon-page-diff/Cargo.toml) | Matches visible page content and verifies that comparisons cover both pages. |
+| [`weavon-resolve`](../crates/weavon-resolve/Cargo.toml) | Binds evidence to fields and checks exact quantities. |
+| [`weavon-review-manifest`](../crates/weavon-review-manifest/Cargo.toml) | Binds DOCX reviews to a source revision and identifies edits that can be applied. |
+| [`weavon-table-split`](../crates/weavon-table-split/Cargo.toml) | Groups positioned text and rules into tables before column detection. |
+| [`weavon-truth-checker`](../crates/weavon-truth-checker/Cargo.toml) | Checks table totals and numbers in prose with rounding intervals. |
 | [`weavon-alloc`](../crates/weavon-alloc/Cargo.toml) | Global allocator of the `weavon` program, with the count for the memory limit and the arena for one conversion, the check of the macOS functions that the program finds at their first call, and the macOS call that reads an access control list through an open folder. |
 | [`weavon-ast`](../crates/weavon-ast/Cargo.toml) | Document tree, JSON codec, and tree traversal. |
 | [`weavon-companion-ipc`](../crates/weavon-companion-ipc/Cargo.toml) | Bounded frames and typed sessions for Weavon companions and browser workers. |

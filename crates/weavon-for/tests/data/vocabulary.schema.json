@@ -1,0 +1,1370 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://weavon.org/schemas/for-intercoder-vocab-v2.schema.json",
+  "title": "Weavon destination formatting rule vocabulary (v2)",
+  "description": "Destination-agnostic closed vocabulary for encoding document, print, and media formatting rules across independent coders.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "coder_id",
+    "coder_model",
+    "destinations"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1
+    },
+    "schema_version": {
+      "const": "for-intercoder-vocab-v2"
+    },
+    "coder_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "coder_model": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "destinations": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/destination_entry"
+      }
+    }
+  },
+  "$defs": {
+    "snake_token": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$"
+    },
+    "numeric_unit": {
+      "type": "string",
+      "enum": [
+        "in",
+        "pt",
+        "mm",
+        "px",
+        "dpi",
+        "words",
+        "pages",
+        "lines",
+        "copies",
+        "lb",
+        "mb",
+        "cpi",
+        "count"
+      ]
+    },
+    "unit": {
+      "type": "string",
+      "enum": [
+        "in",
+        "pt",
+        "mm",
+        "px",
+        "dpi",
+        "words",
+        "pages",
+        "lines",
+        "copies",
+        "lb",
+        "mb",
+        "cpi",
+        "count",
+        "bool",
+        "enum_str",
+        "string_list"
+      ]
+    },
+    "operator": {
+      "type": "string",
+      "enum": [
+        "eq",
+        "lte",
+        "gte",
+        "between",
+        "in_set",
+        "not_in_set",
+        "required",
+        "prohibited"
+      ]
+    },
+    "element": {
+      "type": "string",
+      "enum": [
+        "document",
+        "file",
+        "body",
+        "heading",
+        "footnote",
+        "endnote",
+        "block_quote",
+        "caption",
+        "caption_title",
+        "title",
+        "short_title",
+        "running_head",
+        "abstract",
+        "header",
+        "footer",
+        "page_number",
+        "cover",
+        "binding",
+        "paper",
+        "text_area",
+        "table",
+        "figure",
+        "figure_text",
+        "reference",
+        "citation",
+        "case_name",
+        "emphasis",
+        "appendix"
+      ]
+    },
+    "file_kind": {
+      "type": "string",
+      "enum": [
+        "document",
+        "cover_letter",
+        "figure",
+        "tiff_figure",
+        "eps_figure",
+        "table_file",
+        "supporting_info",
+        "appendix"
+      ]
+    },
+    "check_type": {
+      "type": "string",
+      "enum": [
+        "page_width",
+        "page_height",
+        "text_area_width",
+        "text_area_height",
+        "margin_top",
+        "margin_bottom",
+        "margin_left",
+        "margin_right",
+        "column_count",
+        "heading_level_limit",
+        "margin_content_policy",
+        "font_family",
+        "font_size",
+        "line_leading",
+        "line_spacing",
+        "typeface_spacing",
+        "font_serif_style",
+        "monospaced_pitch",
+        "text_style",
+        "block_quote_indent_threshold",
+        "word_limit",
+        "page_limit",
+        "line_limit",
+        "char_limit",
+        "length_limit_includes",
+        "print_sides",
+        "text_color",
+        "paper_color",
+        "paper_opaque",
+        "paper_finish",
+        "paper_weight",
+        "cover_color",
+        "binding_edge",
+        "binding_points",
+        "binding_type",
+        "copy_count",
+        "page_numbers",
+        "line_numbers",
+        "continuous_line_numbers",
+        "footnotes",
+        "embedded_figures",
+        "certificate_of_compliance",
+        "inline_citations",
+        "document_language",
+        "citation_style",
+        "file_format",
+        "file_size_limit",
+        "file_protection",
+        "resolution_dpi",
+        "image_width",
+        "image_height",
+        "image_pixel_width",
+        "image_pixel_height",
+        "color_space",
+        "color_bit_depth",
+        "image_compression",
+        "image_layers",
+        "image_alpha_channel",
+        "image_multipage",
+        "font_embedding",
+        "embedded_caption",
+        "figure_generator_tool"
+      ]
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "document_subclass",
+        "element",
+        "file_kind"
+      ],
+      "properties": {
+        "document_subclass": {
+          "$ref": "#/$defs/snake_token"
+        },
+        "element": {
+          "$ref": "#/$defs/element"
+        },
+        "file_kind": {
+          "$ref": "#/$defs/file_kind"
+        }
+      }
+    },
+    "destination_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_urls",
+        "verified_date",
+        "rules"
+      ],
+      "properties": {
+        "source_urls": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^https?://.+"
+          }
+        },
+        "verified_date": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/rule"
+          }
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "check_type",
+        "scope",
+        "operator",
+        "unit",
+        "value",
+        "clause_quote"
+      ],
+      "properties": {
+        "check_type": {
+          "$ref": "#/$defs/check_type"
+        },
+        "scope": {
+          "$ref": "#/$defs/scope"
+        },
+        "operator": {
+          "$ref": "#/$defs/operator"
+        },
+        "unit": {
+          "$ref": "#/$defs/unit"
+        },
+        "value": {},
+        "clause_quote": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "operator": { "const": "eq" } }, "required": ["operator"] },
+          "then": {
+            "oneOf": [
+              {
+                "properties": {
+                  "unit": { "$ref": "#/$defs/numeric_unit" },
+                  "value": { "type": "number" }
+                }
+              },
+              {
+                "properties": {
+                  "unit": { "const": "enum_str" },
+                  "value": { "$ref": "#/$defs/snake_token" }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "operator": { "enum": ["lte", "gte"] } }, "required": ["operator"] },
+          "then": {
+            "properties": {
+              "unit": { "$ref": "#/$defs/numeric_unit" },
+              "value": { "type": "number" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "operator": { "const": "between" } }, "required": ["operator"] },
+          "then": {
+            "properties": {
+              "unit": { "$ref": "#/$defs/numeric_unit" },
+              "value": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "prefixItems": [
+                  { "type": "number" },
+                  { "type": "number" }
+                ],
+                "items": false
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "operator": { "enum": ["in_set", "not_in_set"] } }, "required": ["operator"] },
+          "then": {
+            "properties": {
+              "unit": { "const": "string_list" },
+              "value": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": { "$ref": "#/$defs/snake_token" }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "operator": { "enum": ["required", "prohibited"] } }, "required": ["operator"] },
+          "then": {
+            "properties": {
+              "unit": { "const": "bool" },
+              "value": { "const": true }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "check_type": {
+                "enum": [
+                  "page_width",
+                  "page_height",
+                  "margin_top",
+                  "margin_bottom",
+                  "margin_left",
+                  "margin_right"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "enum": ["in", "mm"] },
+              "scope": {
+                "properties": {
+                  "element": { "const": "document" },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "check_type": { "enum": ["text_area_width", "text_area_height"] }
+            }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "enum": ["in", "mm"] },
+              "scope": {
+                "properties": {
+                  "element": { "const": "text_area" },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "check_type": { "enum": ["column_count", "heading_level_limit"] }
+            }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "const": "count" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "document" },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "margin_content_policy" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "const": "eq" },
+              "unit": { "const": "enum_str" },
+              "value": { "enum": ["required", "permitted", "prohibited"] },
+              "scope": {
+                "properties": {
+                  "element": { "enum": ["body", "page_number", "header", "footer", "footnote"] },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "font_family" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["in_set", "not_in_set"] },
+              "unit": { "const": "string_list" },
+              "scope": {
+                "properties": {
+                  "element": {
+                    "enum": [
+                      "body",
+                      "footnote",
+                      "endnote",
+                      "heading",
+                      "caption",
+                      "caption_title",
+                      "block_quote",
+                      "title",
+                      "short_title",
+                      "abstract",
+                      "table",
+                      "figure_text",
+                      "reference",
+                      "citation",
+                      "case_name"
+                    ]
+                  },
+                  "file_kind": { "enum": ["document", "figure"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "font_size" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "const": "pt" },
+              "scope": {
+                "properties": {
+                  "element": {
+                    "enum": [
+                      "body",
+                      "footnote",
+                      "endnote",
+                      "heading",
+                      "caption",
+                      "caption_title",
+                      "block_quote",
+                      "title",
+                      "short_title",
+                      "abstract",
+                      "table",
+                      "figure_text",
+                      "reference",
+                      "citation"
+                    ]
+                  },
+                  "file_kind": { "enum": ["document", "figure"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "line_leading" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "const": "pt" },
+              "scope": {
+                "properties": {
+                  "element": {
+                    "enum": [
+                      "body",
+                      "footnote",
+                      "endnote",
+                      "heading",
+                      "caption",
+                      "block_quote",
+                      "table",
+                      "reference"
+                    ]
+                  },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "line_spacing" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["in_set", "not_in_set"] },
+              "unit": { "const": "string_list" },
+              "value": {
+                "items": { "enum": ["single", "one_and_half", "double", "triple"] }
+              },
+              "scope": {
+                "properties": {
+                  "element": {
+                    "enum": [
+                      "body",
+                      "footnote",
+                      "endnote",
+                      "heading",
+                      "caption",
+                      "block_quote",
+                      "table",
+                      "reference"
+                    ]
+                  },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "typeface_spacing" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["in_set", "not_in_set"] },
+              "unit": { "const": "string_list" },
+              "value": {
+                "items": { "enum": ["proportional", "monospaced"] }
+              },
+              "scope": {
+                "properties": {
+                  "element": {
+                    "enum": ["body", "footnote", "heading", "caption", "table", "figure_text"]
+                  },
+                  "file_kind": { "enum": ["document", "figure"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "font_serif_style" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["in_set", "not_in_set"] },
+              "unit": { "const": "string_list" },
+              "value": {
+                "items": { "enum": ["serif", "sans_serif"] }
+              },
+              "scope": {
+                "properties": {
+                  "element": {
+                    "enum": ["body", "footnote", "heading", "caption", "table", "figure_text"]
+                  },
+                  "file_kind": { "enum": ["document", "figure"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "monospaced_pitch" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "const": "cpi" },
+              "scope": {
+                "properties": {
+                  "element": { "enum": ["body", "footnote", "block_quote"] },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "text_style" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["in_set", "not_in_set"] },
+              "unit": { "const": "string_list" },
+              "value": {
+                "items": {
+                  "enum": [
+                    "plain_roman",
+                    "italic",
+                    "bold",
+                    "underline",
+                    "small_caps",
+                    "all_caps"
+                  ]
+                }
+              },
+              "scope": {
+                "properties": {
+                  "element": {
+                    "enum": [
+                      "body",
+                      "heading",
+                      "footnote",
+                      "caption",
+                      "case_name",
+                      "emphasis",
+                      "citation",
+                      "title"
+                    ]
+                  },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "block_quote_indent_threshold" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte"] },
+              "unit": { "enum": ["words", "lines"] },
+              "scope": {
+                "properties": {
+                  "element": { "const": "block_quote" },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "word_limit" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "const": "words" },
+              "scope": {
+                "properties": {
+                  "element": {
+                    "enum": [
+                      "document",
+                      "abstract",
+                      "title",
+                      "short_title",
+                      "caption",
+                      "caption_title",
+                      "footnote",
+                      "appendix"
+                    ]
+                  },
+                  "file_kind": { "enum": ["document", "cover_letter", "supporting_info", "appendix"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "page_limit" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "const": "pages" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "document" },
+                  "file_kind": { "enum": ["document", "cover_letter", "supporting_info", "appendix"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "line_limit" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "const": "lines" },
+              "scope": {
+                "properties": {
+                  "element": { "enum": ["document", "abstract", "caption"] },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "char_limit" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "const": "count" },
+              "scope": {
+                "properties": {
+                  "element": {
+                    "enum": [
+                      "document",
+                      "title",
+                      "short_title",
+                      "abstract",
+                      "caption_title",
+                      "running_head"
+                    ]
+                  },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "length_limit_includes" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["required", "prohibited"] },
+              "unit": { "const": "bool" },
+              "scope": {
+                "properties": {
+                  "element": {
+                    "enum": [
+                      "heading",
+                      "footnote",
+                      "endnote",
+                      "block_quote",
+                      "table",
+                      "figure",
+                      "caption",
+                      "reference",
+                      "appendix",
+                      "title",
+                      "abstract",
+                      "cover"
+                    ]
+                  },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "print_sides" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "const": "eq" },
+              "unit": { "const": "enum_str" },
+              "value": { "enum": ["single", "both"] },
+              "scope": {
+                "properties": {
+                  "element": { "const": "document" },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "text_color" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "const": "eq" },
+              "unit": { "const": "enum_str" },
+              "scope": {
+                "properties": {
+                  "element": { "enum": ["body", "heading", "footnote", "figure_text", "cover"] },
+                  "file_kind": { "enum": ["document", "figure"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "paper_color" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "const": "eq" },
+              "unit": { "const": "enum_str" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "paper" },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "paper_opaque" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["required", "prohibited"] },
+              "unit": { "const": "bool" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "paper" },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "paper_finish" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "const": "eq" },
+              "unit": { "const": "enum_str" },
+              "value": { "enum": ["unglazed", "matte", "glossy", "coated", "uncoated"] },
+              "scope": {
+                "properties": {
+                  "element": { "enum": ["paper", "cover"] },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "paper_weight" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "const": "lb" },
+              "scope": {
+                "properties": {
+                  "element": { "enum": ["paper", "cover"] },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "cover_color" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "const": "eq" },
+              "unit": { "const": "enum_str" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "cover" },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "binding_edge" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "const": "eq" },
+              "unit": { "const": "enum_str" },
+              "value": { "enum": ["left", "top", "right", "bottom"] },
+              "scope": {
+                "properties": {
+                  "element": { "const": "binding" },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "binding_points" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "const": "count" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "binding" },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "binding_type" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["in_set", "not_in_set"] },
+              "unit": { "const": "string_list" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "binding" },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "copy_count" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "const": "copies" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "document" },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "check_type": {
+                "enum": [
+                  "page_numbers",
+                  "line_numbers",
+                  "continuous_line_numbers",
+                  "footnotes",
+                  "embedded_figures",
+                  "certificate_of_compliance"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["required", "prohibited"] },
+              "unit": { "const": "bool" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "document" },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "inline_citations" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["required", "prohibited"] },
+              "unit": { "const": "bool" },
+              "scope": {
+                "properties": {
+                  "element": { "enum": ["abstract", "title", "heading", "caption", "footnote", "body"] },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "check_type": { "enum": ["document_language", "citation_style"] }
+            }
+          },
+          "then": {
+            "properties": {
+              "operator": { "const": "eq" },
+              "unit": { "const": "enum_str" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "document" },
+                  "file_kind": { "const": "document" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "file_format" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["in_set", "not_in_set"] },
+              "unit": { "const": "string_list" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "file" },
+                  "file_kind": {
+                    "enum": [
+                      "document",
+                      "cover_letter",
+                      "figure",
+                      "tiff_figure",
+                      "eps_figure",
+                      "table_file",
+                      "supporting_info",
+                      "appendix"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "file_size_limit" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "const": "mb" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "file" },
+                  "file_kind": {
+                    "enum": [
+                      "document",
+                      "cover_letter",
+                      "figure",
+                      "tiff_figure",
+                      "eps_figure",
+                      "table_file",
+                      "supporting_info",
+                      "appendix"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "file_protection" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["required", "prohibited"] },
+              "unit": { "const": "bool" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "file" },
+                  "file_kind": {
+                    "enum": [
+                      "document",
+                      "cover_letter",
+                      "figure",
+                      "table_file",
+                      "supporting_info",
+                      "appendix"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "resolution_dpi" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "const": "dpi" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "file" },
+                  "file_kind": { "enum": ["figure", "tiff_figure", "eps_figure"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "enum": ["image_width", "image_height"] } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "enum": ["in", "mm"] },
+              "scope": {
+                "properties": {
+                  "element": { "const": "file" },
+                  "file_kind": { "enum": ["figure", "tiff_figure", "eps_figure"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "enum": ["image_pixel_width", "image_pixel_height"] } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "const": "px" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "file" },
+                  "file_kind": { "enum": ["figure", "tiff_figure", "eps_figure"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "color_space" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["in_set", "not_in_set"] },
+              "unit": { "const": "string_list" },
+              "value": {
+                "items": {
+                  "enum": ["rgb", "cmyk", "grayscale", "monochrome", "indexed", "lab"]
+                }
+              },
+              "scope": {
+                "properties": {
+                  "element": { "const": "file" },
+                  "file_kind": { "enum": ["figure", "tiff_figure", "eps_figure", "document"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "color_bit_depth" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["eq", "gte", "lte", "between"] },
+              "unit": { "const": "count" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "file" },
+                  "file_kind": { "enum": ["figure", "tiff_figure", "eps_figure"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "image_compression" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "const": "eq" },
+              "unit": { "const": "enum_str" },
+              "value": {
+                "enum": ["lzw", "none", "zip", "packbits", "jpeg", "ccitt"]
+              },
+              "scope": {
+                "properties": {
+                  "element": { "const": "file" },
+                  "file_kind": { "enum": ["figure", "tiff_figure", "eps_figure"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "check_type": {
+                "enum": [
+                  "image_layers",
+                  "image_alpha_channel",
+                  "image_multipage",
+                  "embedded_caption"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["required", "prohibited"] },
+              "unit": { "const": "bool" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "file" },
+                  "file_kind": { "enum": ["figure", "tiff_figure", "eps_figure"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "font_embedding" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["required", "prohibited"] },
+              "unit": { "const": "bool" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "file" },
+                  "file_kind": { "enum": ["document", "figure", "eps_figure"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "check_type": { "const": "figure_generator_tool" } }
+          },
+          "then": {
+            "properties": {
+              "operator": { "enum": ["in_set", "not_in_set"] },
+              "unit": { "const": "string_list" },
+              "scope": {
+                "properties": {
+                  "element": { "const": "file" },
+                  "file_kind": { "enum": ["figure", "tiff_figure", "eps_figure"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["scope"],
+            "properties": {
+              "scope": {
+                "properties": { "element": { "const": "figure_text" } },
+                "required": ["element"]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "scope": {
+                "properties": { "file_kind": { "const": "figure" } }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["check_type", "scope"],
+            "properties": {
+              "check_type": {
+                "enum": [
+                  "font_family",
+                  "font_size",
+                  "typeface_spacing",
+                  "font_serif_style",
+                  "text_color"
+                ]
+              },
+              "scope": {
+                "not": {
+                  "properties": { "element": { "const": "figure_text" } },
+                  "required": ["element"]
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "scope": {
+                "properties": { "file_kind": { "const": "document" } }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

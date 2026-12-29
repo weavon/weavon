@@ -54,6 +54,14 @@ This table has one row for each crate, and the check reads it. In each table tha
 
 | Crate | Layer | Format links |
 | --- | --- | --- |
+| `weavon-diff-matrix` | 1 |  |
+| `weavon-for` | 0 |  |
+| `weavon-for-inspect` | 0 |  |
+| `weavon-ixbrl` | 0 |  |
+| `weavon-page-diff` | 0 |  |
+| `weavon-resolve` | 0 |  |
+| `weavon-table-split` | 0 |  |
+| `weavon-truth-checker` | 0 |  |
 | `weavon-alloc` | 0 |  |
 | `weavon-ast` | 0 |  |
 | `weavon-ast-core` | 0 |  |
@@ -66,6 +74,8 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-opc-kernel` | 0 |  |
 | `weavon-pages` | 0 |  |
 | `weavon-yaml` | 0 |  |
+| `weavon-accessible-math` | 1 |  |
+| `weavon-review-manifest` | 1 |  |
 | `weavon-align` | 1 |  |
 | `weavon-archive` | 1 |  |
 | `weavon-citeproc` | 1 |  |
