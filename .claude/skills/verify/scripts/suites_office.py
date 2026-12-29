@@ -267,7 +267,19 @@ def suite_pdf_edit(paths: dict[str, Path | None], work_dir: Path, evidence_dir: 
     info = weavon("pdf", "info", "merged.pdf")
     swapped = weavon("pdf", "reorder", "merged.pdf", "2,1", "-o", "swapped.pdf")
     first_page = weavon("read", "swapped.pdf#p1").stdout
+
+    def merged_state() -> tuple[int, int, bytes] | None:
+        path = rec.work_dir / "merged.pdf"
+        if not path.is_file():
+            return None
+        stat = path.stat()
+        return stat.st_ino, stat.st_mtime_ns, path.read_bytes()
+
+    original = merged_state()
     again = weavon("pdf", "merge", "contract.pdf", "annex.pdf", "-o", "merged.pdf")
+    retried = merged_state()
+    conflict = weavon("pdf", "merge", "annex.pdf", "contract.pdf", "-o", "merged.pdf")
+    unchanged = original is not None and original == retried == merged_state()
     rec.check(
         "merge-and-reorder",
         merged.returncode == 0
@@ -275,8 +287,11 @@ def suite_pdf_edit(paths: dict[str, Path | None], work_dir: Path, evidence_dir: 
         and swapped.returncode == 0
         and "Second file." in first_page
         and "30 days" not in first_page
-        and again.returncode == 1,
-        f"merge_exit={merged.returncode}, reorder_exit={swapped.returncode}, first_page={first_page!r}, existing_output_exit={again.returncode}",
+        and again.returncode == 0
+        and conflict.returncode == 4
+        and unchanged,
+        f"merge_exit={merged.returncode}, reorder_exit={swapped.returncode}, first_page={first_page!r}, "
+        f"retry_exit={again.returncode}, conflict_exit={conflict.returncode}, unchanged={unchanged}",
         command="weavon pdf merge contract.pdf annex.pdf -o merged.pdf && weavon pdf reorder merged.pdf 2,1 -o swapped.pdf",
         evidence=[rec.save_text("info.txt", info.stdout)],
     )

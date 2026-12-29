@@ -179,7 +179,13 @@ fn assert_report_counts(
     expected_counts: serde_json::Value,
     label: &str,
 ) {
-    let expected_map = expected_counts.as_object().unwrap();
+    let absent = extra_args.contains(&"--term") && expected_counts.get("term").is_none();
+    let mut public = expected_counts;
+    let expected_map = public.as_object_mut().unwrap();
+    for name in ["term", "secret", "pattern"] {
+        expected_map.remove(name);
+    }
+    let expected_map = public.as_object().unwrap();
     for format in ["json", "text"] {
         let out_name = format!("{label}-{format}.out.pdf");
         for (mode, mode_args) in [
@@ -190,11 +196,17 @@ fn assert_report_counts(
             args.extend_from_slice(extra_args);
             args.extend_from_slice(&mode_args);
             let (code, stdout, stderr) = work.run(&args);
+            if absent {
+                assert_eq!(code, 4, "{label}: {stderr}");
+                assert!(stderr.contains("did not match"));
+                assert!(!work.0.join(&out_name).exists());
+                continue;
+            }
             assert_eq!(code, 0, "{label} ({format} {mode}): stderr={stderr}");
             if format == "json" {
                 let parsed: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
                 assert_eq!(
-                    parsed["counts"], expected_counts,
+                    parsed["counts"], public,
                     "{label} ({format} {mode}): full report={parsed}"
                 );
             } else {
@@ -206,6 +218,7 @@ fn assert_report_counts(
                         "{label} ({format} {mode}): missing `{expected_line}` in:\n{stdout}"
                     );
                 }
+                assert!(!lines.iter().any(|line| line.starts_with("SECRET ")));
                 if !expected_map.contains_key("term") {
                     assert!(
                         !lines.iter().any(|line| line.starts_with("TERM ")),

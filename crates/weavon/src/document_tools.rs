@@ -21,7 +21,7 @@ use weavon_ast::json::JsonWriter;
 use weavon_ast::source::{NodePath, SourceSpan};
 use weavon_ast::walk::query_inlines;
 use weavon_ast::{Block, Inline, Pandoc, SortCold as _, drop_deep};
-use weavon_core::locator::{Locator, LocatorError, Part};
+use weavon_core::locator::{Locator, LocatorError, Part, parse_locator};
 use weavon_core::revision::{AnalysisId, Revision, Sha256Digest};
 use weavon_core::shared::block_kind_name;
 use weavon_core::{
@@ -38,9 +38,11 @@ use crate::rag::upper_token_estimate_with_check;
 use crate::shield::{EnvelopeMeta, ShieldFinding, UntrustedEnvelope};
 
 mod layout;
+mod selection;
 use self::layout::{
     Found, Layout, Pages, Places, ReadAgain, Workbook, get_or_read, places_of_equal_texts, read_ods,
 };
+pub use selection::{AnalysisInputs, Selected, TextSpan};
 
 /// The source name of an input that has no name.
 pub const UNNAMED_SOURCE: &str = "-";
@@ -345,13 +347,17 @@ impl AddressedDocument {
             }
             (layout, _) => layout.parts(),
         };
-        let position = |part| own.iter().position(|own| own == part).unwrap_or_default();
+        let position = |part| {
+            own.iter()
+                .position(|own| own == part)
+                .ok_or_else(|| parts::no_part(path, part, None))
+        };
         if let Part::Heading { .. } = part {
             let section = self.pieces(cx)?.select(path, part)?;
             let (Some(first), Some(last)) = (section.texts.first(), section.texts.last()) else {
                 return Err(parts::no_part(path, part, None).into());
             };
-            let blocks = position(&first.part)..position(&last.part) + 1;
+            let blocks = position(&first.part)?..position(&last.part)? + 1;
             if section.whole_parts {
                 return Ok(Found::Blocks(blocks));
             }
@@ -731,13 +737,22 @@ pub fn revision(source: &str, bytes: &[u8]) -> Revision {
     )
 }
 
+/// Returns the analysis identifier, including the layout fingerprint when bound.
+pub fn analysis_id(revision: &Revision) -> String {
+    let version = &revision.analysis.segmentation_version;
+    match revision.analysis.fingerprint {
+        Some(digest) => format!("{version}/{digest}"),
+        None => version.clone(),
+    }
+}
+
 /// Returns `{"source", "source_sha256", "analysis_id"}` of a revision.
 pub fn revision_json(revision: &Revision) -> String {
     let mut w = JsonWriter::new();
     w.object(|w| {
         w.field_str("source", &revision.source_id)
             .field_str("source_sha256", &revision.digest.to_string())
-            .field_str("analysis_id", &revision.analysis.segmentation_version);
+            .field_str("analysis_id", &analysis_id(revision));
     });
     w.into_string()
 }
@@ -749,12 +764,14 @@ pub fn revision_json(revision: &Revision) -> String {
 ///
 /// [`ExtractError::Address`] for an address that is not valid.
 pub fn locate(address: &str) -> Result<Locator, ExtractError> {
-    let text = if address.contains('#') {
-        address.to_owned()
+    let (path, at) = if address.contains('#') {
+        (address, None)
     } else {
-        weavon_ast::join_text!(UNNAMED_SOURCE, "#", address)
+        (UNNAMED_SOURCE, Some(address))
     };
-    text.parse().map_err(|error: LocatorError| {
+    let parsed = parse_locator(path, at)
+        .and_then(|(path, part)| Locator::new(path, part.ok_or(LocatorError::EmptyPart)?));
+    parsed.map_err(|error: LocatorError| {
         ExtractError::Address(weavon_ast::join_text!(
             "the address `",
             address,

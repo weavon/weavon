@@ -132,6 +132,16 @@ pub fn redact_document_with_tokens(
     media: &mut MediaBag,
     options: &RedactOptions,
 ) -> Result<RedactOutcome> {
+    redact_checked(doc, media, options, false)
+}
+
+/// Scrubs a document and optionally requires a match for every explicit term.
+pub fn redact_checked(
+    doc: &mut Pandoc,
+    media: &mut MediaBag,
+    options: &RedactOptions,
+    require_all: bool,
+) -> Result<RedactOutcome> {
     let mut scrub = Scrubber::new(options)?;
     for term in &options.terms {
         scrub.redacted_tokens.insert(term.clone());
@@ -155,6 +165,9 @@ pub fn redact_document_with_tokens(
         return Err(Error::App(
             "The redaction patterns exceed the work limit.".into_text(),
         ));
+    }
+    if require_all && !scrub.terms.complete() {
+        return Err(crate::error::no_match());
     }
     let mut counts = BTreeMap::new();
     for (name, count) in CATEGORY_NAMES.split(' ').zip(scrub.counts) {

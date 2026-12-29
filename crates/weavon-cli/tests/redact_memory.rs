@@ -15,21 +15,13 @@ fn one_escape_or_space_does_not_need_a_position_for_every_byte() -> std::io::Res
         let line = format!("{half}{middle}{half}");
         let mut child = Command::new(env!("CARGO_BIN_EXE_weavon"))
             .args([
-                "redact",
-                "-",
-                "-f",
-                "markdown",
-                "-t",
-                "markdown",
-                "--verify",
-                "--term",
-                "NeverMatches",
+                "redact", "-", "-f", "markdown", "-t", "markdown", "--verify", "--term", "Sentinel",
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        let input = format!("```\n{line}\n```\n");
+        let input = format!("Sentinel.\n\n```\n{line}\n```\n");
         if let Some(stdin) = child.stdin.take() {
             child_stdin::write(stdin, input.as_bytes());
         }
@@ -39,7 +31,7 @@ fn one_escape_or_space_does_not_need_a_position_for_every_byte() -> std::io::Res
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(output.stdout == format!("    {line}\n").as_bytes());
+        assert!(output.stdout == format!("\\[REDACTED\\].\n\n    {line}\n").as_bytes());
         let peak = getrusage(UsageWho::RUSAGE_CHILDREN)?.max_rss();
         if middle.is_empty() {
             limit = peak + peak / 2;

@@ -25,7 +25,7 @@ mod edit {
         )
     }
 
-    pub(super) fn run(_: &[String]) -> crate::Result<i32> {
+    pub(super) fn run(_: &[String], _: crate::JsonMode) -> crate::Result<i32> {
         Err(crate::opt_err(usage_text()))
     }
 }
@@ -297,6 +297,22 @@ pub(crate) fn asks_help(arguments: &[String]) -> bool {
         .any(|arg| arg == "-h" || arg == "--help")
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Predicate {
+    Clean,
+    Finding,
+    Incomplete,
+}
+
+impl Predicate {
+    pub(super) fn completed(finding: bool) -> Self {
+        if finding { Self::Finding } else { Self::Clean }
+    }
+    pub(super) fn status(self) -> i32 {
+        self as i32
+    }
+}
+
 pub(crate) fn run_with_mode(
     command: Subcommand,
     arguments: &[String],
@@ -324,7 +340,7 @@ pub(crate) fn run_with_mode(
     if let Some(job) = job {
         return index::run(job, arguments);
     }
-    match command {
+    let result = match command {
         Subcommand::Init => init::run(arguments),
         Subcommand::Setup => setup::run(arguments),
         Subcommand::Chunk => chunk::run(arguments),
@@ -340,16 +356,35 @@ pub(crate) fn run_with_mode(
         Subcommand::Lsp => lsp::run(arguments),
         Subcommand::Preview => preview::run(arguments),
         Subcommand::Extract => extract::run(arguments, json),
-        Subcommand::Redact => redact::run(arguments, json),
+        Subcommand::Redact => {
+            redact::run(arguments, json).map_err(|e| redact::private_error(e, json.enabled()))
+        }
         Subcommand::GitSetup => git_setup::run(arguments),
         Subcommand::Merge => merge::run(arguments, json),
         Subcommand::Audit => audit::run(arguments),
-        Subcommand::Check => check::run(arguments),
+        Subcommand::Check => check::run_all(arguments),
         Subcommand::Trust => trust::run(arguments),
         Subcommand::Pdf => pdf::run(arguments, json),
         Subcommand::Index => index::run(index::Job::Index, arguments),
         Subcommand::Grep => index::run(index::Job::Grep, arguments),
         Subcommand::Read => index::run(index::Job::Read, arguments),
-        Subcommand::Edit => edit::run(arguments),
+        Subcommand::Edit => edit::run(arguments, json),
+    };
+    let predicate = matches!(command, Subcommand::Check | Subcommand::Grep)
+        || command == Subcommand::Diff
+            && arguments
+                .iter()
+                .take_while(|s| s.as_str() != "--")
+                .any(|s| s == "--exit-code");
+    match result {
+        Err(error) if predicate && !matches!(&*error, weavon::Error::Option(_)) => {
+            if json.enabled() {
+                crate::report::exit(&error);
+            } else {
+                crate::exit_code(Err(error), Some(arguments));
+            }
+            Ok(Predicate::Incomplete.status())
+        }
+        other => other,
     }
 }

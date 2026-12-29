@@ -15,6 +15,7 @@ use crate::staged::{TEMPORARY, temp_path};
 pub(super) enum Destination<'a> {
     Copy(PathBuf),
     Replace(&'a str),
+    Private(PathBuf),
 }
 
 pub(super) struct Wording {
@@ -43,11 +44,24 @@ impl Wording {
         bytes: Cow<'_, [u8]>,
         dest: &Destination<'_>,
         verify: &dyn Fn(Vec<u8>) -> Result<()>,
-    ) -> Result<Option<PathBuf>> {
+    ) -> Result<bool> {
         let target = match dest {
-            Destination::Copy(path) => path.as_path(),
+            Destination::Copy(path) | Destination::Private(path) => path.as_path(),
             Destination::Replace(_) => input,
         };
+        let _lock = self.lock(target)?;
+        let result = weavon::shared::sha256_hex(&bytes);
+        if !matches!(dest, Destination::Replace(_)) && crate::convert::same_file(input, target) {
+            return Err(weavon::error::exists(&target.to_string_lossy()).into());
+        }
+        if let Destination::Copy(path) = dest
+            && path.symlink_metadata().is_ok()
+        {
+            let conflict = || weavon::error::exists(&path.to_string_lossy());
+            if stable_read(path, bytes.len()).as_deref() != Some(&*bytes) {
+                return Err(conflict().into());
+            }
+        }
         let staged = self.stage(target, &bytes)?;
         let saved = read(&staged.0, bytes.len())?;
         if saved != *bytes {
@@ -56,13 +70,37 @@ impl Wording {
         drop(bytes);
         verify(saved)?;
         match dest {
+            Destination::Private(path) => {
+                at(path, fs::hard_link(&staged.0, path))?;
+                self.sync_parent(path)?;
+                Ok(true)
+            }
             Destination::Copy(path) => {
                 #[cfg(unix)]
                 at(input, copy_access_mode(input, &staged.0))?;
-                at(path, fs::hard_link(&staged.0, path))?;
-                Ok(None)
+                match fs::hard_link(&staged.0, path) {
+                    Ok(()) => {
+                        self.sync_parent(path)?;
+                        Ok(true)
+                    }
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                        let conflict = || weavon::error::exists(&path.to_string_lossy());
+                        let saved = stable_read(path, 256 << 20).ok_or_else(conflict)?;
+                        if weavon::shared::sha256_hex(&saved) != result {
+                            return Err(conflict().into());
+                        }
+                        Ok(false)
+                    }
+                    Err(e) => at(path, Err(e)),
+                }
             }
-            Destination::Replace(hash) => self.replace(input, source, hash, &staged).map(Some),
+            Destination::Replace(hash) => {
+                if result.eq_ignore_ascii_case(hash) {
+                    return Ok(false);
+                }
+                self.replace(input, source, hash, &staged, &result)?;
+                Ok(true)
+            }
         }
     }
 
@@ -72,8 +110,9 @@ impl Wording {
         source: &[u8],
         hash: &str,
         staged: &TempFile,
-    ) -> Result<PathBuf> {
-        let _lock = self.lock(input)?;
+        result: &str,
+    ) -> Result<()> {
+        let original = regular(input).ok_or_else(weavon::error::conflict)?;
         let undo = input.with_extension(join_text!(hash.to_ascii_lowercase(), ".undo"));
         let backup = self.stage(&undo, source)?;
         if read(&backup.0, source.len())? != source {
@@ -90,15 +129,20 @@ impl Wording {
             }
             linked => at(&undo, linked)?,
         }
+        drop(backup);
+        if regular(&undo).is_none() {
+            return Err(weavon::error::conflict().into());
+        }
+        self.record_undo(input, &undo, hash, result)?;
         self.sync_parent(&undo)?;
-        if read(input, source.len())? != source {
+        if read(input, source.len())? != source || !same_entry(input, &original) {
             return Err(self.fail(self.input_changed));
         }
         #[cfg(unix)]
         at(input, copy_access_mode(input, &staged.0))?;
         at(input, fs::rename(&staged.0, input))?;
         self.sync_parent(input)?;
-        Ok(undo)
+        Ok(())
     }
 
     fn fail(&self, text: MessageId) -> BoxError {
@@ -106,7 +150,7 @@ impl Wording {
     }
 
     #[cfg(unix)]
-    fn sync_parent(&self, path: &Path) -> Result<()> {
+    pub(super) fn sync_parent(&self, path: &Path) -> Result<()> {
         let dir = path
             .parent()
             .filter(|dir| !dir.as_os_str().is_empty())
@@ -120,18 +164,18 @@ impl Wording {
     }
 
     #[cfg(not(unix))]
-    fn sync_parent(&self, _: &Path) -> Result<()> {
+    pub(super) fn sync_parent(&self, _: &Path) -> Result<()> {
         Ok(())
     }
 
-    fn stage(&self, dest: &Path, bytes: &[u8]) -> Result<TempFile> {
+    pub(super) fn stage(&self, dest: &Path, bytes: &[u8]) -> Result<TempFile> {
         let path = temp_path(TEMPORARY, dest).map_err(|error| (self.error)(error.to_string()))?;
         let (temp, mut file) = at(dest, TempFile::create(path))?;
         at(dest, file.write_all(bytes).and_then(|()| file.sync_all()))?;
         Ok(temp)
     }
 
-    fn lock(&self, input: &Path) -> Result<TempFile> {
+    pub(super) fn lock(&self, input: &Path) -> Result<TempFile> {
         let mut name = OsString::from(".");
         name.push(input.file_name().unwrap_or_default());
         name.push(".weavon.lock");
@@ -142,7 +186,7 @@ impl Wording {
                 display: input.display(),
                 path.display()
             ))),
-            created => Ok(at(&path, created)?.0),
+            created => Ok(at(input, created)?.0),
         }
     }
 }
@@ -162,7 +206,44 @@ fn copy_access_mode(input: &Path, staged: &Path) -> io::Result<()> {
     fs::set_permissions(staged, fs::Permissions::from_mode(mode))
 }
 
-struct TempFile(PathBuf);
+pub(super) struct TempFile(pub(super) PathBuf);
+
+pub(super) fn regular(path: &Path) -> Option<fs::Metadata> {
+    let meta = path.symlink_metadata().ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return None;
+        }
+    }
+    meta.is_file().then_some(meta)
+}
+
+pub(super) fn stable_read(path: &Path, limit: usize) -> Option<Vec<u8>> {
+    let before = regular(path)?;
+    let bytes = read(path, limit).ok()?;
+    same_entry(path, &before).then_some(bytes)
+}
+
+fn same_entry(path: &Path, before: &fs::Metadata) -> bool {
+    let Some(after) = regular(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if before.dev() != after.dev() || before.ino() != after.ino() {
+            return false;
+        }
+    }
+    before.len() == after.len() && before.modified().ok() == after.modified().ok()
+}
+
+mod undo;
+pub(super) use undo::orphans;
+#[cfg(feature = "office-edit")]
+pub(super) use undo::run as undo;
 
 impl TempFile {
     fn create(path: PathBuf) -> io::Result<(Self, fs::File)> {

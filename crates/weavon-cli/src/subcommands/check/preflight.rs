@@ -8,14 +8,13 @@ use weavon_pages::{Page, PixelRect, Rect, rect_to_pixels};
 
 use super::super::document::{StagedOutputs, check_output_file};
 use super::{
-    Conversion, FailOn, Settings, convert, is_stdin, native_context, read_bytes, read_input,
-    refuse_output_over_input,
+    Conversion, FailOn, Settings, convert, native_context, read_bytes, refuse_output_over_input,
 };
 
 mod inspect;
 mod raster;
 
-const DPI: f32 = 144.0;
+use weavon::pdf_tools::DPI;
 const UNSUPPORTED: &str = "W_LAYOUT_UNSUPPORTED";
 
 struct Finding {
@@ -141,6 +140,7 @@ pub(super) fn check(
     format: DiagnosticFormat,
     fail: FailOn,
     overlay: Option<String>,
+    bytes: Vec<u8>,
 ) -> Result<i32> {
     if settings.to.as_ref().is_some_and(|to| *to != FormatId::Pdf)
         || settings.native.contact_sheet && overlay.is_none()
@@ -161,10 +161,7 @@ pub(super) fn check(
         ));
     }
     settings.native.overlay = overlay.is_some();
-    let snapshot = (settings.sandbox && !is_stdin(Some(&input)))
-        .then(|| read_input(&input, true))
-        .transpose()?;
-    let findings = run(settings, input, snapshot, overlay, true)?;
+    let findings = run(settings, input, Some(bytes), overlay, true)?;
     if format == DiagnosticFormat::Json {
         let failed = findings
             .iter()
@@ -229,10 +226,11 @@ fn run(
         .output
         .take()
         .ok_or_else(|| opt_err!("No PDF output."))?;
-    let mut pages = weavon_pdf::extract_pdf_pages(&bytes, &context)?;
-    if pages.page_count() == 0 {
-        return Err(pdf_err!("The PDF has no pages."));
-    }
+    let weavon::pdf_tools::Preflight {
+        mut pages,
+        scale,
+        images,
+    } = weavon::pdf_tools::preflight(&bytes, &context, sheet && output.is_some())?;
     let output = output.map(|path| {
         if sheet && !is_png(&path) {
             weavon::ast::join_text!(path, "/contact-sheet.png")
@@ -242,7 +240,7 @@ fn run(
     });
     let needs = if check { "--overlay takes" } else { "-o takes" };
     if let Some(path) = &output {
-        for number in 1..=if sheet { 1 } else { pages.page_count() } {
+        for number in 1..=images {
             let (png, sidecar) = files(path, number);
             for file in std::iter::once(&png).chain(overlay.then_some(&sidecar)) {
                 refuse_output_over_input(&input, Some(file))?;
@@ -255,12 +253,6 @@ fn run(
     }
     let mut findings = Vec::new();
     let mut tiles = Vec::new();
-    let scale = if sheet && output.is_some() {
-        let size = pages.largest_size()?;
-        raster::sheet_scale(pages.page_count(), size)?
-    } else {
-        1
-    };
     let mut outputs = StagedOutputs::default();
     let mut remaining = context.limits.max_output_size.min(256 << 20);
     let mut warnings = 0;

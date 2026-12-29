@@ -271,6 +271,10 @@ fn report_text(report: &Report) -> String {
             }
         }
     }
+    #[cfg(any(feature = "office-edit", feature = "pdf-edit"))]
+    for orphan in super::publish::orphans() {
+        let _ = writeln!(out, "Orphan undo copy {orphan}");
+    }
     weavon::terminal_text(&out).into_owned()
 }
 
@@ -292,6 +296,14 @@ fn report_json(report: &Report) -> String {
     let pandoc_path = report.pandoc.path().map(|path| path.display().to_string());
     let mut writer = JsonWriter::pretty(2);
     writer.object(|w| {
+        #[cfg(any(feature = "office-edit", feature = "pdf-edit"))]
+        w.field("orphan_undo", |w| {
+            w.array(|w| {
+                for path in super::publish::orphans() {
+                    w.item_str(&path);
+                }
+            });
+        });
         w.field_opt_str("config", report.config.as_deref())
             .field_usize("csl_locales", report.csl_locales);
         if !COMMAND_FEATURES.is_empty() {

@@ -193,6 +193,8 @@ struct Piece {
     part: Part,
     level: Option<i64>,
     number: Option<Number>,
+    #[cfg(feature = "format-office")]
+    label_len: usize,
     text: String,
 }
 
@@ -280,7 +282,11 @@ impl Pieces {
         })
     }
 
-    fn section(&self, path: &str, number: &Clause) -> Result<Selection, PartError> {
+    fn section_range(
+        &self,
+        path: &str,
+        number: &Clause,
+    ) -> Result<std::ops::Range<usize>, PartError> {
         let found = clause::headings_or_else_paragraphs(&self.0, number);
         let &[start] = found.as_slice() else {
             let name = shown(path);
@@ -299,6 +305,58 @@ impl Pieces {
                 candidates.join(" or ")
             )));
         };
+        Ok(start..start + clause::section_len(&self.0[start..]))
+    }
+
+    #[cfg(feature = "format-office")]
+    pub(crate) fn word_section(
+        &self,
+        path: &str,
+        number: &Clause,
+        paragraphs: &[weavon_docx::edit::DocxParagraph],
+    ) -> Result<std::ops::Range<usize>, PartError> {
+        let range = self.section_range(path, number)?;
+        let stale = || {
+            PartError::Address(format!(
+                "Cannot align h{number} with the document paragraphs."
+            ))
+        };
+        let boundary = |at: usize| {
+            let piece = &self.0[at];
+            let text = &piece.text[piece.label_len..];
+            let matches = |other: &str| text.split_whitespace().eq(other.split_whitespace());
+            let occurrences = self
+                .0
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| matches(&p.text[p.label_len..]).then_some(i));
+            let mut native = paragraphs
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| matches(&p.text).then_some(i));
+            let mut result = None;
+            for i in occurrences {
+                let paragraph = native.next().ok_or_else(stale)?;
+                if i == at {
+                    result = Some(paragraph);
+                }
+            }
+            if native.next().is_some() {
+                return Err(stale());
+            }
+            result.ok_or_else(stale)
+        };
+        let start = boundary(range.start)?;
+        let end = if range.end == self.0.len() {
+            paragraphs.len()
+        } else {
+            boundary(range.end)?
+        };
+        (start < end).then_some(start..end).ok_or_else(stale)
+    }
+
+    fn section(&self, path: &str, number: &Clause) -> Result<Selection, PartError> {
+        let start = self.section_range(path, number)?.start;
         let (before, rest) = self.0.split_at(start);
         let (section, after) = rest.split_at(clause::section_len(rest));
         let cuts = |left: Option<&Piece>, right: Option<&Piece>| {
@@ -413,6 +471,8 @@ fn word_labels<'a>(scene: &'a SceneDoc, doc: &Pandoc) -> Labels<'a> {
 fn push_pieces(block: &Block, labels: &Labels<'_>, part: &Part, out: &mut Vec<Piece>) {
     let mut text = String::new();
     let mut level = None;
+    #[cfg(feature = "format-office")]
+    let mut label_len = 0;
     match block {
         Block::Div(div) => {
             return div
@@ -427,6 +487,10 @@ fn push_pieces(block: &Block, labels: &Labels<'_>, part: &Part, out: &mut Vec<Pi
             {
                 text.push_str(label);
                 text.push(' ');
+                #[cfg(feature = "format-office")]
+                {
+                    label_len = text.len();
+                }
             }
             push_block(block, &mut text);
         }
@@ -450,6 +514,8 @@ fn push_pieces(block: &Block, labels: &Labels<'_>, part: &Part, out: &mut Vec<Pi
         out.push(Piece {
             part: part.clone(),
             level,
+            #[cfg(feature = "format-office")]
+            label_len: label_len.min(text.len()),
             number: if level.is_some() {
                 Number::of_heading(&text)
             } else {
@@ -478,6 +544,8 @@ fn push_clauses(block: &Block, labels: &Labels<'_>, part: &Part, out: &mut Vec<P
                     part: part.clone(),
                     level: None,
                     number: label.and_then(Number::of_heading),
+                    #[cfg(feature = "format-office")]
+                    label_len: label.map_or(0, |label| (label.len() + 1).min(text.len())),
                     text,
                 });
             }

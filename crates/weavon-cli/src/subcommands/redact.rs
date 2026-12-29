@@ -20,7 +20,7 @@ use weavon::ast::{Block, Inline, MetaValue, Pandoc, walk};
 use weavon::cache::BatchCache;
 use weavon::redact::{
     RedactOptions, RedactProfile, RedactReport, RedactionLeak, RedactionVerifier,
-    image_metadata_leaks, redact_document_with_tokens, scrub_image_metadata,
+    image_metadata_leaks, redact_checked, scrub_image_metadata,
 };
 use weavon::{
     CapabilityPolicy, CompatMode, ConfiguredNativeHost, Context, Error, Extension, FormatId,
@@ -51,6 +51,67 @@ pub use verify::{VerificationReport, verify_redacted_output};
 const OPTIONS: MessageId = text_id!(
     "from to output profile scrub-metadata term terms-file ignore-case case-insensitive pattern replacement typed-placeholders report dry-run verify"
 );
+
+pub(super) fn private_error(error: crate::BoxError, machine: bool) -> crate::BoxError {
+    if error.native_code() == "E_NO_MATCH" {
+        return error;
+    }
+    if machine && matches!(*error, Error::Option(_)) {
+        return opt_err!("Give redaction terms or a profile and a new output file.");
+    }
+    if machine {
+        return app_err!("Redaction failed. Check the input and use a new output file.");
+    }
+    error
+}
+
+pub(super) fn job_id() -> Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| app_err!("Cannot generate a job ID."))?;
+    Ok(format!("job_{:032x}", u128::from_le_bytes(bytes)))
+}
+
+pub(super) fn receipt(id: &str, status: &str) -> Result<i32> {
+    let mut w = JsonWriter::new();
+    w.object(|w| {
+        w.field_str("schema", "weavon.redact")
+            .field_str("schema_version", "1.0")
+            .field_str("job_id", id)
+            .field_str("status", status);
+    });
+    crate::write_stdout(w.into_string().as_bytes())?;
+    Ok(i32::from(status == "failed"))
+}
+
+pub(super) fn private_output(path: &Path) -> Result<()> {
+    if path == Path::new("-")
+        || path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("undo"))
+        || check_output_file(&path.to_string_lossy(), "-o takes")?.is_some()
+    {
+        return Err(app_err!("Redaction requires a new output file."));
+    }
+    Ok(())
+}
+
+fn destination<'a>(
+    input: &str,
+    output: Option<&'a str>,
+    machine: bool,
+    dry_run: bool,
+) -> Result<Option<&'a str>> {
+    refuse_output_over_input(input, output)?;
+    let file = output.filter(|p| *p != "-");
+    if !dry_run {
+        match file {
+            Some(path) => private_output(Path::new(path))?,
+            None if machine => return Err(opt_err!("Give a new output path with --json.")),
+            None => {}
+        }
+    }
+    Ok(file)
+}
 
 #[inline(never)]
 pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
@@ -127,7 +188,9 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         ));
     }
     let input = input.ok_or_else(|| opt_err!("Specify an input for redact."))?;
-    refuse_output_over_input(input, output)?;
+    let machine = json == crate::JsonMode::Output;
+    let output_file = destination(input, output, machine, dry_run)?;
+    let job = job_id()?;
     let input_bytes = read_bytes(Some(input), &mut context)?;
     let input_name = if input == "-" { "" } else { input };
     let (extra_tokens, extra_metadata) = if verify {
@@ -144,46 +207,47 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let mut doc = loaded.doc;
     let json_on_stderr =
         report_format == Some(true) && !dry_run && output.is_none_or(|path| path == "-");
-    if !json_on_stderr {
+    if !json_on_stderr && !machine {
         note_diagnostics(&context);
     }
     load_images(&mut doc, input, &mut context);
-    let mut outcome = redact_document_with_tokens(&mut doc, &mut context.media, &rule)?;
     let from_name = output.and_then(crate::convert::format_from_extension);
     let spec = FormatSpec::parse(to.or(from_name).unwrap_or("markdown"));
     let is_pdf_edit =
         spec.name == FormatId::Pdf && weavon_cos::Version::from_header(&input_bytes).is_some();
+    let mut outcome = redact_checked(
+        &mut doc,
+        &mut context.media,
+        &rule,
+        !is_pdf_edit || !cfg!(feature = "pdf-edit"),
+    )?;
     #[cfg(feature = "pdf-edit")]
     if is_pdf_edit {
         super::pdf::redact::add_hidden_matches(&input_bytes, &rule, &mut outcome)?;
     }
     outcome.redacted_tokens.extend(extra_tokens);
     outcome.removed_metadata_values.extend(extra_metadata);
-    if let Some(parts) = &omitted {
-        outcome.report.comments += parts
-            .kinds
-            .iter()
-            .find(|part| part.key == "comments")
-            .map_or(0, |part| part.count);
-        if report_format != Some(true) {
-            parts.warn();
-        }
-    }
-    let report = &outcome.report;
-    let unchecked_images = unchecked_images(&context.media);
-    if report_format != Some(true) {
-        warn_about_images(unchecked_images, report.skipped_images);
-    }
+    let unchecked = unchecked_images(&context.media);
+    prepare_report(
+        &mut outcome.report,
+        omitted.as_ref(),
+        unchecked,
+        !machine && report_format != Some(true),
+    );
     let text_of = |verification, json| {
         report_text(
-            report,
-            unchecked_images,
+            &outcome.report,
+            unchecked,
             omitted.as_ref(),
             verification,
+            &job,
             json,
         )
     };
     if dry_run {
+        if machine {
+            return receipt(&job, "dry_run");
+        }
         let text = text_of(None, report_format == Some(true));
         crate::write_stdout(text.as_bytes())?;
         return Ok(0);
@@ -198,19 +262,15 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let bytes = if is_pdf_edit {
         let tokens = &outcome.redacted_tokens;
         let (bytes, messages) = pdf_in_place(input_bytes, &rule, tokens, scrubs_metadata)?;
-        if let Some(messages) = messages.filter(|_| !json_on_stderr) {
+        if let Some(messages) = messages.filter(|_| !json_on_stderr && !machine) {
             note(&messages);
         }
         bytes
     } else {
         redacted_bytes(&mut doc, &spec, scrubs_metadata, &mut context)?
     };
-    if !json_on_stderr {
+    if !json_on_stderr && !machine {
         note_diagnostics_from(&context, noted);
-    }
-    let output_file = output.filter(|path| *path != "-");
-    if verify && let Some(path) = output_file {
-        check_output_file(path, "-o takes")?;
     }
     let verification = verify
         .then(|| {
@@ -225,7 +285,14 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         .transpose()?;
     let passed = verification.as_ref().is_none_or(|ver| ver.passed);
     if passed {
-        write_regular_output(output, &bytes, "-o takes")?;
+        if let Some(path) = output_file {
+            super::document::write_new_output(path, &bytes)?;
+        } else {
+            write_regular_output(output, &bytes, "-o takes")?;
+        }
+    }
+    if machine {
+        return receipt(&job, if passed { "written" } else { "failed" });
     }
     let text = match (report_format, &verification) {
         (Some(json), ver) => Some(text_of(ver.as_ref(), json)),
@@ -241,6 +308,27 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     }
 
     Ok(i32::from(!passed))
+}
+
+fn prepare_report(
+    report: &mut RedactReport,
+    omitted: Option<&OmittedParts>,
+    unchecked: usize,
+    warn: bool,
+) {
+    if let Some(parts) = omitted {
+        report.comments += parts
+            .kinds
+            .iter()
+            .find(|part| part.key == "comments")
+            .map_or(0, |part| part.count);
+        if warn {
+            parts.warn();
+        }
+    }
+    if warn {
+        warn_about_images(unchecked, report.skipped_images);
+    }
 }
 
 fn terms_of_file(path: &str, context: &mut Context) -> Result<Vec<String>> {
@@ -586,19 +674,25 @@ fn unchecked_warning(count: usize) -> String {
     )
 }
 
+#[inline(never)]
 fn report_text(
     report: &RedactReport,
     unchecked_images: usize,
     omitted: Option<&OmittedParts>,
     verification: Option<&VerificationReport>,
+    job: &str,
     json: bool,
 ) -> String {
     let mut text = if json {
         let mut out = JsonWriter::new();
         out.object(|w| {
+            w.field_str("job_id", job);
             w.field("counts", |w| {
                 w.object(|w| {
                     for (key, count) in &report.counts {
+                        if matches!(*key, "TERM" | "PATTERN" | "SECRET") {
+                            continue;
+                        }
                         w.field_usize(&key.to_ascii_lowercase(), *count);
                     }
                 });
@@ -658,9 +752,7 @@ fn report_text(
                                 for leak in &ver.leaks {
                                     w.item(|w| {
                                         w.object(|w| {
-                                            w.field_str("location", &leak.location);
                                             w.field_str("category", &leak.category);
-                                            w.field_str("detail", &leak.detail);
                                         });
                                     });
                                 }
@@ -674,6 +766,9 @@ fn report_text(
     } else {
         let mut text = String::new();
         for (key, count) in &report.counts {
+            if matches!(*key, "TERM" | "PATTERN" | "SECRET") {
+                continue;
+            }
             let _ = writeln!(text, "{key} {count}");
         }
         for (name, count) in [

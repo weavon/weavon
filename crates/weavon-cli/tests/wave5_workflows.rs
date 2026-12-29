@@ -567,6 +567,7 @@ fn redact_updates_anchors_and_preserves_narrow_profile_metadata() {
         assert!(roundtrip["meta"].get("date").is_some());
         assert!(roundtrip["meta"].get("author").is_some());
         let markdown = String::from_utf8(w.bytes("roundtrip.md")).expect("Markdown");
+        fs::remove_file(w.0.join("roundtrip.md")).expect("remove output");
         assert!(
             markdown.contains("Report.")
                 && markdown.contains(visible)

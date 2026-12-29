@@ -880,7 +880,7 @@ fn redact_of_a_damaged_pdf_names_the_repair_and_writes_nothing() {
 }
 
 #[test]
-fn redact_by_region_and_in_place_keeps_an_undo_copy() {
+fn redact_by_region_refuses_in_place_and_never_creates_an_undo_copy() {
     let work = Work::new("region");
     let input = text_pdf("Hello Zebra42 world", None);
     work.write("input.pdf", &input);
@@ -914,13 +914,26 @@ fn redact_by_region_and_in_place_keeps_an_undo_copy() {
         "--expect-sha256",
         &hash,
     ]);
-    assert!(result.status.success());
-    let note = String::from_utf8(result.stderr).unwrap();
-    let undo = format!("input.{hash}.undo");
-    assert!(note.contains(&undo), "{note}");
-    assert_eq!(work.read(&undo), input);
-    work.ok(&["pdf", "verify-redaction", "input.pdf", "--term", "Zebra42"]);
-    work.fails(&["pdf", "verify-redaction", "input.pdf", "--term", "Hello"]);
+    assert_eq!(result.status.code(), Some(6));
+    assert_eq!(work.read("input.pdf"), input);
+    assert!(!work.0.join(format!("input.{hash}.undo")).exists());
+    let mixed = work.run(&[
+        "pdf",
+        "redact",
+        "input.pdf",
+        "--term",
+        "Hello",
+        "--term",
+        "absent",
+        "-o",
+        "out.pdf",
+        "--json",
+    ]);
+    assert_eq!(mixed.status.code(), Some(4));
+    assert!(!work.0.join("out.pdf").exists());
+    let message = String::from_utf8(mixed.stderr).unwrap();
+    assert!(message.contains("E_NO_MATCH"));
+    assert!(!message.contains("Hello") && !message.contains("absent"));
 }
 
 fn clipped_pdf() -> Vec<u8> {

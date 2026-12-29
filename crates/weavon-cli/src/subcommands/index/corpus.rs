@@ -54,6 +54,21 @@ impl Folder {
 impl Corpus for Folder {
     fn list(&mut self) -> std::result::Result<Vec<CorpusEntry>, IndexError> {
         let mut entries = Vec::new();
+        if self.root.is_file() {
+            let name = self
+                .root
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            if !excluded(name) {
+                let path = DocPath::new(name)?;
+                entries.push(CorpusEntry {
+                    path,
+                    stamp: stamp(&self.root.metadata().map_err(IndexError::Io)?),
+                });
+            }
+            return Ok(entries);
+        }
         let mut folders = vec![(self.root.clone(), String::new())];
         while let Some((dir, prefix)) = folders.pop() {
             let listing = match std::fs::read_dir(&dir) {
@@ -69,7 +84,7 @@ impl Corpus for Folder {
                 let Ok(name) = entry.file_name().into_string() else {
                     continue;
                 };
-                if name.starts_with('.') {
+                if name.starts_with('.') || excluded(&name) {
                     continue;
                 }
                 let path = if prefix.is_empty() {
@@ -97,7 +112,12 @@ impl Corpus for Folder {
 
     fn read(&mut self, path: &DocPath, max_bytes: u64) -> std::result::Result<Vec<u8>, IndexError> {
         let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
-        match weavon::read_regular_nofollow_file(&self.root.join(path.as_str()), Some(limit)) {
+        let file = if self.root.is_file() {
+            self.root.clone()
+        } else {
+            self.root.join(path.as_str())
+        };
+        match weavon::read_regular_nofollow_file(&file, Some(limit)) {
             Ok(bytes) => Ok(bytes),
             Err(error) => {
                 self.fail(path.as_str(), error);
@@ -112,6 +132,7 @@ impl Corpus for Folder {
         bytes: &[u8],
     ) -> std::result::Result<DocumentText, IndexError> {
         if bytes.is_empty() {
+            self.fail(path.as_str(), "Empty input.");
             return Ok(DocumentText::default());
         }
         let name = self.root.join(path.as_str());
@@ -125,14 +146,18 @@ impl Corpus for Folder {
     }
 }
 
+pub(super) fn excluded(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("undo"))
+        || name.strip_suffix(".json").is_some_and(|stem| {
+            Path::new(stem)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+        })
+}
+
 fn indexed(name: &str) -> bool {
-    if name.strip_suffix(".json").is_some_and(|stem| {
-        Path::new(stem)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
-    }) {
-        return false;
-    }
     formats::native_extension_format(name).is_some()
         || is_ods_file(name)
         || Path::new(name)
@@ -153,10 +178,40 @@ fn stamp(meta: &std::fs::Metadata) -> FileStamp {
     }
 }
 
+pub(super) fn open_index(
+    root: &Path,
+    config: &IndexConfig,
+) -> std::result::Result<Option<CorpusIndex>, IndexError> {
+    let store = store(root);
+    let none = Interrupt::none();
+    let Some(index) = store.load(config, &none)? else {
+        return Ok(None);
+    };
+    let stale = index
+        .documents()
+        .filter(|doc| excluded(doc.path()))
+        .map(|doc| DocPath::new(doc.path()))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    if stale.is_empty() {
+        return Ok(Some(index));
+    }
+    store.edit(config, &none, |builder| {
+        for path in &stale {
+            builder.remove(path);
+        }
+        Ok(())
+    })?;
+    store.load(config, &none)
+}
+
 pub(super) fn current_index(root: &Path, config: &IndexConfig) -> Result<(CorpusIndex, Folder)> {
     let none = Interrupt::none();
     let mut folder = Folder::new(root);
-    let stored = store(root).load(config, &none).ok().flatten();
+    let stored = if root.is_file() {
+        None
+    } else {
+        open_index(root, config).ok().flatten()
+    };
     let index = match stored {
         Some(stored) => stored.update(&mut folder, &none).map_err(index_error)?.0,
         None => {
@@ -264,7 +319,7 @@ impl Source {
 
 fn read_error(error: PartError) -> BoxError {
     match error {
-        PartError::Address(text) => opt_err!("weavon read: {}", text),
+        PartError::Address(text) => weavon::error::unresolved("", &text).into(),
         PartError::TooLarge(text) => app_err!("weavon read: {}", text),
     }
 }

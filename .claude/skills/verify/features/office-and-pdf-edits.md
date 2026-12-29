@@ -39,7 +39,7 @@ Preconditions:
 
 ## Gotchas
 
-- An edit refuses an output file that exists. Use a new name or an empty folder for each run. The suites empty their work folder first.
+- Repeating a PDF merge with identical output exits 0 and leaves the file untouched. A different result at the same path exits 4 and preserves the file.
 - The operation comes before the file in `weavon edit replace-text FILE`. The other order exits 6.
 - `weavon` does not write XLSX files from Markdown. The suite copies `conformance/fixtures/reader-baseline/xlsx-inline-cells.xlsx`.
 - The overlay image of `--preflight` comes from Weavon. Use `pdftoppm` to judge a page, because Weavon can have the same fault when it writes and when it draws.

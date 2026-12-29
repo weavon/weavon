@@ -19,11 +19,12 @@ mod standards;
 #[cfg(feature = "pdf-edit")]
 pub(super) mod x509;
 
+use super::Predicate;
 use crate::BoxError;
 use crate::Result;
 use crate::cold_text::MessageId;
 use crate::lists::{CollectVec as _, PushAll as _};
-use std::borrow::Cow;
+use std::io::IsTerminal as _;
 
 use self::citations::CitationCheck;
 use self::pdf_file::PdfChecks;
@@ -116,6 +117,7 @@ impl FailOn {
     pub(super) const WARNING: FailOn = FailOn(ERROR | WARNING);
     pub(super) const DROPPED: FailOn = FailOn(DROPPED);
 
+    #[inline(never)]
     pub(super) fn parse(command: &str, value: &str) -> Result<FailOn> {
         let never_alone = value == "never" || value.split(',').all(|item| item != "never");
         bits(&FAIL_ON, value)
@@ -170,7 +172,7 @@ impl Report {
         } else {
             crate::write_stdout(text.as_bytes())?;
         }
-        Ok(i32::from(fail_on.fails(self)))
+        Ok(Predicate::completed(fail_on.fails(self)).status())
     }
 
     fn findings(&self, format: DiagnosticFormat) -> Option<String> {
@@ -224,7 +226,7 @@ fn write_with_details(
                 }
             });
             crate::write_stdout(weavon_data::concat2(&json.into_string(), "\n").as_bytes())?;
-            return Ok(i32::from(fail_on.fails(report)));
+            return Ok(Predicate::completed(fail_on.fails(report)).status());
         }
         DiagnosticFormat::Human => {
             let details: String = details.iter().map(|detail| &*detail.text).collect();
@@ -235,7 +237,7 @@ fn write_with_details(
                 let audit = report.audit(format).unwrap_or_default();
                 let text = say!("{}No findings (checked: {}).\n", audit, names.join(", "));
                 crate::write_stdout(text.as_bytes())?;
-                return Ok(i32::from(fail_on.fails(report)));
+                return Ok(Predicate::completed(fail_on.fails(report)).status());
             }
         }
         _ => {}
@@ -298,12 +300,13 @@ struct Request<'a> {
     citations: CitationCheck<'a>,
     preflight: bool,
     overlay: Option<&'a str>,
-    input: Option<&'a str>,
+    inputs: Vec<&'a str>,
     bundle: Option<&'a str>,
     signing_key: Option<&'a str>,
     verify_key: Option<&'a str>,
 }
 
+#[inline(never)]
 fn parse(arguments: &[String]) -> Result<Request<'_>> {
     let mut args = Args::new("check", KNOWN, arguments);
     let mut request = Request {
@@ -315,7 +318,7 @@ fn parse(arguments: &[String]) -> Result<Request<'_>> {
         citations: CitationCheck::default(),
         preflight: false,
         overlay: None,
-        input: None,
+        inputs: Vec::new(),
         bundle: None,
         signing_key: None,
         verify_key: None,
@@ -365,19 +368,98 @@ fn parse(arguments: &[String]) -> Result<Request<'_>> {
                     }
                 },
             },
-            Arg::Positional(path) => {
-                if request.input.is_some() {
-                    return Err(args.extra(path));
-                }
-                request.input = Some(path);
-            }
+            Arg::Positional(path) => request.inputs.push(path),
         }
     }
     Ok(request)
 }
 
 #[inline(never)]
-pub(super) fn run(arguments: &[String]) -> Result<i32> {
+pub(crate) fn verify_evidence(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
+    let mut args = Args::new(
+        "verify evidence",
+        const { text_id!("verify-key format help") },
+        arguments,
+    );
+    let mut file = None;
+    let mut pin = None;
+    let mut format = if json == crate::JsonMode::Output {
+        DiagnosticFormat::Json
+    } else {
+        DiagnosticFormat::Human
+    };
+    while let Some(arg) = args.next_arg() {
+        match arg {
+            Arg::Positional(path) if file.is_none() => file = Some(path),
+            Arg::Positional(extra) => return Err(args.extra(extra)),
+            Arg::Option("--verify-key", value) if pin.is_none() => {
+                pin = Some(args.text("--verify-key", value)?)
+            }
+            Arg::Option("--format", value) => {
+                format = DiagnosticFormat::parse(args.text("--format", value)?)
+                    .ok_or_else(|| opt_err!("Give a valid format."))?
+            }
+            Arg::Option(name, _) => return Err(args.unknown(name)),
+        }
+    }
+    evidence::verify(
+        file.ok_or_else(|| opt_err!("Use weavon verify evidence OUT.zip."))?,
+        pin,
+        format,
+    )
+}
+
+#[inline(never)]
+pub(super) fn run_all(arguments: &[String]) -> Result<i32> {
+    let mut request = parse(arguments)?;
+    let inputs = std::mem::take(&mut request.inputs);
+    if inputs.is_empty() && (request.bundle.is_some() || request.verify_key.is_some()) {
+        return Err(opt_err!(
+            "Give FILE with --evidence. To verify a bundle, use weavon verify evidence OUT.zip."
+        ));
+    }
+    if inputs.is_empty() && std::io::stdin().is_terminal() {
+        return Err(opt_err!(
+            "Give a file to check or use - for standard input."
+        ));
+    }
+    if inputs.len() < 2 {
+        return run(request, inputs.first().copied().unwrap_or("-"));
+    }
+    if request.bundle.is_some()
+        || request.overlay.is_some()
+        || inputs.iter().filter(|p| **p == "-").count() > 1
+    {
+        return Err(opt_err!(
+            "Use one file with --evidence, --overlay or standard input."
+        ));
+    }
+    let array = request.format == DiagnosticFormat::Json;
+    if array {
+        crate::write_stdout(b"[")?;
+    }
+    let mut status = 0;
+    for (i, input) in inputs.into_iter().enumerate() {
+        if array && i > 0 {
+            crate::write_stdout(b",")?;
+        }
+        match run(parse(arguments)?, input) {
+            Ok(code) => status = status.max(code),
+            Err(error) => {
+                if array {
+                    crate::write_stdout(b"null]")?;
+                }
+                return Err(error);
+            }
+        }
+    }
+    if array {
+        crate::write_stdout(b"]\n")?;
+    }
+    Ok(status)
+}
+
+fn run(request: Request<'_>, input: &str) -> Result<i32> {
     let Request {
         mut settings,
         format,
@@ -387,11 +469,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         citations,
         preflight,
         overlay,
-        input,
+        inputs: _,
         bundle,
         signing_key,
         verify_key,
-    } = parse(arguments)?;
+    } = request;
     let fail_on = wanted_fail_on.unwrap_or(FailOn::ERROR);
     let own_checks = [pdf_checks.names()?, citations.names()?].concat();
     if !preflight && (overlay.is_some() || settings.native.contact_sheet) {
@@ -402,33 +484,43 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             "Use --preflight without --checks or --evidence, and without another check."
         ));
     }
-    let check_flags = checks.is_some()
-        || !own_checks.is_empty()
-        || settings.from.is_some()
-        || settings.to.is_some()
-        || wanted_fail_on.is_some()
-        || settings.sandbox
-        || settings.data_dir.is_some()
-        || !settings.variables.is_empty()
-        || !settings.metadata.is_empty();
-    if signing_key.is_some() && (bundle.is_none() || (input.is_none() && !check_flags)) {
+    if signing_key.is_some() && bundle.is_none() {
         return Err(opt_err!("--signing-key needs --evidence BUNDLE FILE."));
-    }
-    if let (Some(path), None) = (bundle, input)
-        && !check_flags
-        && signing_key.is_none()
-    {
-        return evidence::verify(path, verify_key, format);
     }
     if verify_key.is_some() {
         return Err(opt_err!(
-            "Use --verify-key with --evidence BUNDLE without an input file."
+            "Use weavon verify evidence OUT.zip --verify-key FILE."
         ));
     }
-    let input = input.unwrap_or("-");
     if settings.sandbox {
         enforce_check_sandbox(&mut settings, input, signing_key, &pdf_checks, &citations)?;
     }
+    let stdin = is_stdin(Some(input));
+    let sandbox = settings.sandbox;
+    let bytes = if is_stream_input(input) {
+        read_stream_snapshot(input, sandbox)?
+    } else if bundle.is_some() {
+        evidence::snapshot(input, sandbox)?
+    } else {
+        read_input(input, sandbox)?
+    };
+    if bytes.is_empty() {
+        return Err(io_err!("The input is empty."));
+    }
+    if settings.from.is_none() {
+        let sniffed = weavon::sniff_format(&bytes);
+        if sniffed.format == FormatId::Pdf.as_str()
+            || input
+                .rsplit_once('.')
+                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("pdf"))
+        {
+            settings.from = Some(sniffed.format.to_owned());
+        }
+    }
+    let pdf_input = settings
+        .from
+        .as_deref()
+        .is_some_and(|s| FormatSpec::parse(s).name == FormatId::Pdf);
     if preflight {
         return preflight::check(
             settings,
@@ -436,14 +528,9 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             format,
             fail_on,
             overlay.map(str::to_owned),
+            bytes,
         );
     }
-    let stdin = is_stdin(Some(input));
-    let pdf_input = !stdin
-        && input
-            .rsplit_once('.')
-            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("pdf"));
-    let shared_stdin = stdin && checks.is_none();
     let checks = checks.unwrap_or(match (own_checks.is_empty(), pdf_input) {
         (false, _) => 0,
         (true, true) => PDF | INJECTION,
@@ -456,32 +543,6 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             "weavon check: --checks pdf needs a PDF input or --to pdf."
         ));
     }
-    let readers = [
-        checks & LINT != 0 || citations.wanted,
-        converts,
-        checks & PDF != 0 && pdf_input,
-        checks & INJECTION != 0,
-        !own_checks.is_empty(),
-    ];
-    let multiple_reads = readers.into_iter().filter(|reads| *reads).count() > 1;
-    if stdin && !shared_stdin && multiple_reads {
-        return Err(opt_err!(
-            "weavon check: these checks read standard input more than one time. Give the document as FILE."
-        ));
-    }
-
-    let sandbox = settings.sandbox;
-    let stream = is_stream_input(input);
-    let mut snapshot = if stream && (bundle.is_some() || shared_stdin || multiple_reads || converts)
-    {
-        Some(read_stream_snapshot(input, sandbox)?)
-    } else if bundle.is_some() || shared_stdin {
-        Some(evidence::snapshot(input, sandbox)?)
-    } else if !stdin && (sandbox || multiple_reads) {
-        Some(read_input(input, sandbox)?)
-    } else {
-        None
-    };
     if let Some(path) = signing_key
         && !stdin
         && crate::convert::same_file(input.as_ref(), path.as_ref())
@@ -496,10 +557,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             sandbox,
             citations.wanted,
         );
-        lint::findings(
-            lint,
-            Some(&read_source(snapshot.as_deref(), input, sandbox, stream)?),
-        )?
+        lint::findings(lint, Some(&bytes))?
     } else {
         (Vec::new(), SourceMap::new())
     };
@@ -510,14 +568,14 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         citations.keep_findings(checks & LINT != 0, &mut diagnostics);
     }
     let pdf_input_diagnostics = if checks & PDF != 0 && pdf_input {
-        pdf_findings(&read_source(snapshot.as_deref(), input, sandbox, stream)?)
+        pdf_findings(&bytes)
     } else {
         Vec::new()
     };
     let mut injection_diagnostics = Vec::new();
     if checks & INJECTION != 0 {
         scan_injection(
-            &read_source(snapshot.as_deref(), input, sandbox, stream)?,
+            &bytes,
             (!stdin).then_some(input),
             injection_format(from_format.as_deref(), converts)?,
             &mut sources,
@@ -527,11 +585,11 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let mut details = Vec::new();
     let mut own_diagnostics = Vec::new();
     if !own_checks.is_empty() {
-        let bytes = read_source(snapshot.as_deref(), input, sandbox, stream)?;
         pdf_checks.run(&bytes, sandbox, &mut details, &mut own_diagnostics)?;
         let from = from_format.as_deref();
         details.push_all(citations.run(&bytes, input, from, sandbox, &mut own_diagnostics)?);
     }
+    let mut snapshot = Some(bytes);
     let conversion = if converts {
         let preloaded = if bundle.is_some() {
             snapshot.clone()
@@ -599,19 +657,6 @@ fn enforce_check_sandbox(
         .data_dir
         .get_or_insert_with(|| crate::NO_FOLDER.to_owned());
     Ok(())
-}
-
-fn read_source<'a>(
-    snapshot: Option<&'a [u8]>,
-    input: &str,
-    sandbox: bool,
-    stream: bool,
-) -> Result<Cow<'a, [u8]>> {
-    match snapshot {
-        Some(bytes) => Ok(Cow::Borrowed(bytes)),
-        None if stream => read_stream_snapshot(input, sandbox).map(Cow::Owned),
-        None => read_bytes(Some(input), &mut native_context()).map(Cow::Owned),
-    }
 }
 
 fn push_value(settings: &mut Settings, name: &str, raw: &str) {
@@ -727,31 +772,7 @@ fn shield_diagnostic(finding: &ShieldFinding, file: FileId) -> Diagnostic {
     diagnostic
 }
 
-fn pdf_findings(bytes: &[u8]) -> Vec<Diagnostic> {
-    let mut findings = Vec::new();
-    for standard in [
-        weavon_pdf::ComplianceStandard::PdfA2u,
-        weavon_pdf::ComplianceStandard::PdfUa1,
-    ] {
-        let report = weavon_pdf::check_pdf_compliance(bytes, standard);
-        for check in report.checks.iter().filter(|check| !check.passed) {
-            let parse = check.id.starts_with("pdf.");
-            findings.push(Diagnostic::new(
-                weavon::ast::join_text!("W_PDF_CHECK_", check.id.to_ascii_uppercase()),
-                if parse {
-                    Severity::Error
-                } else {
-                    Severity::Warning
-                },
-                format!("{} ({}): {}", standard.as_str(), check.id, check.message),
-            ));
-            if parse {
-                return findings;
-            }
-        }
-    }
-    findings
-}
+use weavon::pdf_tools::pdf_findings;
 
 #[derive(Default)]
 pub(super) struct Conversion {

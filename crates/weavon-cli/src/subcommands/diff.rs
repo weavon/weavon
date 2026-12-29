@@ -174,13 +174,14 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         refuse_binary_terminal(format, output)?;
         let differs = matrix::run(matrix::Request {
             inputs: &inputs,
+            exit_code,
             from,
             format,
             standalone,
             output,
             sandbox,
         })?;
-        return Ok(i32::from(exit_code && differs));
+        return Ok(super::Predicate::completed(exit_code && differs).status());
     }
     if let Some(extra) = inputs.get(2) {
         return Err(args.extra(extra));
@@ -208,6 +209,9 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
             ..LoadOptions::default()
         };
         let bytes = read_input(path, sandbox)?;
+        if exit_code && bytes.is_empty() {
+            return Err(io_err!("The input is empty."));
+        }
         let mut context = run_context(sandbox);
         let name = if path == "-" { "" } else { path };
         let loaded = load_bytes(&bytes, name, &options, &mut context)?;
@@ -245,7 +249,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         || result.stats.blocks_modified > 0
         || result.stats.words_added > 0
         || result.stats.words_removed > 0;
-    Ok(if exit_code && differs { 1 } else { 0 })
+    Ok(super::Predicate::completed(exit_code && differs).status())
 }
 
 /// The output name of each image of the two inputs, and the media of the

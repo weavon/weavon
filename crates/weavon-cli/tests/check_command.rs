@@ -717,7 +717,7 @@ fn injection_findings_follow_fail_on_and_each_format() {
     assert_eq!(span(found[0]), [1, 7, 1, 35]);
 
     let missing = work.run(&["check", "--checks", "injection", "missing.md"]);
-    assert_eq!(missing.status.code(), Some(1));
+    assert_eq!(missing.status.code(), Some(2));
     assert!(missing.stdout.is_empty());
     assert!(text(&missing.stderr).contains("cannot read missing.md"));
 }
@@ -1829,8 +1829,7 @@ fn standard_input_feeds_one_reader() {
         &["check", "-f", "markdown", "--checks", "lint,fonts"],
         SKIPPED_LEVEL_AND_RAW_HTML,
     );
-    assert_eq!(two.status.code(), Some(6));
-    assert!(text(&two.stderr).contains("read standard input more than one time"));
+    assert_eq!(two.status.code(), Some(0));
 
     let shared = work.run_with_input(
         &[

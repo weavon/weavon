@@ -9,7 +9,7 @@ use weavon::byte_source::{ByteSource, SliceSource};
 use weavon::redact::{RedactOptions as Rule, RedactOutcome, redact_document_with_tokens};
 use weavon_cos::{
     CosDoc, CosError, LeakPlace, ObjRef, Rect, RedactOptions, RedactTarget, RedactionReport,
-    count_text_matches, redact_pdf, remaining_text, verify_redaction,
+    redact_pdf, remaining_text, verify_redaction,
 };
 
 use super::edit::{failed, limits};
@@ -94,15 +94,7 @@ pub(crate) fn add_hidden_matches(
         *outcome.report.counts.entry(name).or_default() += count;
     }
     let terms = text_targets(&rule.terms, rule.case_insensitive);
-    if !terms.is_empty() {
-        let pdf_terms = count_text_matches(&doc, &terms).map_err(failed)?;
-        if pdf_terms > 0 {
-            outcome.report.counts.insert("TERM", pdf_terms);
-        } else {
-            outcome.report.counts.remove("TERM");
-        }
-    }
-    Ok(())
+    weavon::pdf_tools::require_terms(&doc, &terms)
 }
 
 pub(crate) fn redact_in_place(

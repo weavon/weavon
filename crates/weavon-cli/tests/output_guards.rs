@@ -216,6 +216,11 @@ fn each_subcommand_replaces_a_regular_o_file_in_one_step() {
         for output in ["out.md", "made/out.md"] {
             let args = [command, &["-o", output]].concat();
             let out = work.run(&args);
+            if command[0] == "redact" && output == "out.md" {
+                assert_eq!(out.status.code(), Some(4));
+                assert_eq!(work.read(output), b"old");
+                continue;
+            }
             assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
             assert_eq!(work.read(output), to_stdout.stdout, "{args:?}");
         }
@@ -462,7 +467,7 @@ fn a_failed_redact_verify_writes_no_file_and_no_folder() {
     let work = Work::new("verify-fails");
     work.write(
         "page.md",
-        b"Text.\n\n<img src=\"data:image/svg+xml;base64,PGh0bWwvPg==\" />\n",
+        b"FALCON.\n\n<img src=\"data:image/svg+xml;base64,PGh0bWwvPg==\" />\n",
     );
     std::fs::create_dir(work.path("kept")).expect("the folder is made");
     for output in ["vnewdir/sub/out.md", "kept/vnew/out.md", "out.md"] {
@@ -494,7 +499,12 @@ fn each_subcommand_keeps_the_mode_of_the_file_it_replaces() {
             set_mode(&work.path("out.md"), kept);
             let args = [&command[..], &["-o", "out.md"]].concat();
             let out = work.run(&args);
-            assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+            if command[0] == "redact" {
+                assert_eq!(out.status.code(), Some(4));
+                assert_eq!(work.read("out.md"), b"old");
+            } else {
+                assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+            }
             if mode(&work.path("out.md")) != kept {
                 changed.push(format!(
                     "{args:?} {kept:o} -> {:o}",

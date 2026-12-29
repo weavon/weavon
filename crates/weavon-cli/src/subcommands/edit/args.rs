@@ -1,7 +1,9 @@
 use crate::BoxError;
 use crate::Result;
 use crate::lists::PushAll as _;
+use std::collections::BTreeMap;
 use std::path::Path;
+use weavon::locator::parse_locator;
 
 use weavon::ast::json::{DEFAULT_MAX_DEPTH, JsonKind, JsonWriter, parse_value};
 
@@ -17,7 +19,12 @@ enum Field<'a> {
 }
 
 pub(super) struct Job<'a> {
-    pub(super) file: &'a str,
+    pub(super) file: String,
+    pub(super) quiet: bool,
+    pub(super) dry: bool,
+    pub(super) request: Option<&'a str>,
+    pub(super) analysis: Option<&'a str>,
+    pub(super) answers: BTreeMap<String, String>,
     pub(super) dest: Destination<'a>,
     pub(super) expected: Option<&'a str>,
     pub(super) spec: String,
@@ -34,10 +41,25 @@ fn set<'a>(slot: &mut Option<&'a str>, value: &'a str) -> Result<()> {
     }
 }
 
+#[inline(never)]
 pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
     let mut args = args.iter().map(String::as_str);
     let mut positional = Vec::new();
     let mut fields = Vec::new();
+    let (mut quiet, mut dry, mut request, mut analysis, mut choices) =
+        (false, false, None, None, None);
+    let mut answers = BTreeMap::new();
+    let mut answer = |id: &str, candidate: &str| -> Result<()> {
+        if id.is_empty()
+            || candidate.is_empty()
+            || answers
+                .insert(id.to_owned(), candidate.to_owned())
+                .is_some()
+        {
+            return Err(opt_err!("Give one candidate per question."));
+        }
+        Ok(())
+    };
     let (mut output, mut expected, mut ops, mut replace) = (None, None, None, false);
     while let Some(arg) = args.next() {
         if arg == "--" {
@@ -51,6 +73,15 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
         match key {
             "-o" | "--output" => set(&mut output, value()?)?,
             "--expect-sha256" => set(&mut expected, value()?)?,
+            "--request-id" => set(&mut request, value()?)?,
+            "--analysis-id" => set(&mut analysis, value()?)?,
+            "--quiet" | "-q" if inline.is_none() => quiet = true,
+            "--dry-run" if inline.is_none() => dry = true,
+            "--choose" => {
+                let (id, candidate) = value()?.split_once('=').ok_or_else(usage)?;
+                answer(id, candidate)?;
+            }
+            "--choices" => set(&mut choices, value()?)?,
             "--ops" => set(&mut ops, value()?)?,
             "--in-place" if !replace && inline.is_none() => replace = true,
             "--in-place" => return Err(usage()),
@@ -68,11 +99,39 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
             },
         }
     }
-    let (spec, file) = match (ops, positional.as_slice()) {
-        (Some(source), [file]) if fields.is_empty() => (read_spec(source)?, *file),
-        (None, [op, file]) => (fields_json(op, &fields), *file),
+    if let Some(path) = choices {
+        let data = read_spec(path)?;
+        let tape = parse_value(&data, DEFAULT_MAX_DEPTH).map_err(|_| usage())?;
+        let root = tape.root();
+        if !matches!(root.kind(), JsonKind::Object) || root.is_empty() {
+            return Err(usage());
+        }
+        for (id, candidate) in root.entries() {
+            answer(id, candidate.as_str().ok_or_else(usage)?)?;
+        }
+    }
+    let raw = match (ops, positional.as_slice()) {
+        (Some(_), [file]) if fields.is_empty() => *file,
+        (None, [_, file]) => *file,
         _ => return Err(usage()),
     };
+    let (file, part) = parse_locator(raw, None).map_err(|_| weavon::Error::address(raw, None))?;
+    let at = part.map(|part| part.to_string());
+    if let Some(at) = &at {
+        if ops.is_some() || fields.iter().any(|(name, _)| *name == "at") {
+            return Err(usage());
+        }
+        fields.push(("at", Field::Text(at)));
+    }
+    let spec = if let Some(source) = ops {
+        read_spec(source)?
+    } else {
+        fields.sort_by_key(|(key, _)| *key);
+        fields_json(positional[0], &fields)
+    };
+    if output == Some("-") || request == Some("") {
+        return Err(usage());
+    }
     let dest = match (replace, output, expected) {
         (true, None, Some(hash)) => Destination::Replace(hash),
         (true, _, _) => {
@@ -81,17 +140,18 @@ pub(super) fn parse(args: &[String]) -> Result<Job<'_>> {
             ));
         }
         (false, Some(out), _) => Destination::Copy(out.into()),
-        (false, None, _) => {
-            let path = Path::new(file);
-            let extension = path.extension().unwrap_or_default().to_string_lossy();
-            Destination::Copy(path.with_extension(format!("edited.{extension}")))
-        }
+        (false, None, _) => Destination::Copy(super::default_output(Path::new(&file))),
     };
     Ok(Job {
         file,
         dest,
         expected,
         spec,
+        quiet,
+        dry,
+        request,
+        analysis,
+        answers,
     })
 }
 

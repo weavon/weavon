@@ -73,7 +73,7 @@ impl JsonMode {
                     return help::json(args.get(1).map(String::as_str));
                 }
                 #[cfg(feature = "index")]
-                "index" | "grep" | "read" => Some("--json"),
+                "index" | "grep" | "find" | "read" => Some("--json"),
                 #[cfg(feature = "server")]
                 "server" | "serve" if crate::subcommands::asks_help(&args) => {
                     return help::json(Some("server"));

@@ -226,6 +226,7 @@ fn a_redaction_leaves_no_metadata_in_a_jpeg_image() {
             let command = ["redact", "in.pdf", "-o", "out.pdf"];
             work.ok(".", &[&command[..], rule, verify].concat());
             let pdf = std::fs::read(work.0.join("out.pdf")).unwrap();
+            std::fs::remove_file(work.0.join("out.pdf")).unwrap();
             let surface = extract_pdf_audit_surface(&pdf).unwrap();
             assert_eq!(surface.embedded_jpegs.len(), 1, "{rule:?}");
             assert_eq!(surface.embedded_jpegs[0].1, jpeg(&[]), "{rule:?}");

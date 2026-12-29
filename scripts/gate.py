@@ -76,6 +76,7 @@ EXPECTED_WEAVON_FEATURES = (
     "format-markup",
     "citeproc",
     "reader-pdf",
+    "pdf-edit",
     "next",
 )
 

@@ -655,7 +655,7 @@ fn check_caps_dev_stdin_stream_at_64_mib() -> io::Result<()> {
         }
         drop(pipe);
         let out = child.wait_with_output()?;
-        assert_eq!(out.status.code(), Some(1), "{checks}: {out:?}");
+        assert_eq!(out.status.code(), Some(2), "{checks}: {out:?}");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains("67108864"), "{checks}: {stderr}");
     }

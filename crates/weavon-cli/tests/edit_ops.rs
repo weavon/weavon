@@ -279,11 +279,14 @@ fn an_edit_writes_a_new_copy_and_never_replaces_a_file() {
             .contains("Gross revenue rose.")
     );
     let edited = work.read("doc.edited.docx");
-    let taken = "doc.edited.docx exists. Use -o with a new file name.\n";
-    assert_eq!(work.fails(&edit), taken);
+    let replay = work.run_with(&edit, b"");
+    assert!(replay.status.success());
+    assert!(String::from_utf8_lossy(&replay.stderr).contains("unchanged"));
     let mut named = edit.to_vec();
     named.extend(["-o", "doc.edited.docx"]);
-    assert_eq!(work.fails(&named), taken);
+    work.ok(&named);
+    named[6] = "Other";
+    assert!(work.fails(&named).contains("exists"));
     assert_eq!(work.read("doc.edited.docx"), edited);
     let mut over_input = edit.to_vec();
     over_input.extend(["-o", "doc.docx"]);
@@ -1066,6 +1069,15 @@ fn set_cell_writes_a_number_and_no_stale_formula_result() {
         sheet.contains(r#"<c r="B2" t="inlineStr"><is><t>99</t></is></c>"#),
         "{sheet}"
     );
+    for (value, name) in [("01", "id.xlsx"), ("=1+1", "value.xlsx")] {
+        let sheet = set(value, &[], name);
+        assert!(
+            sheet.contains(&format!("<t>{value}</t>")) && !sheet.contains("<f>1+1</f>"),
+            "{sheet}"
+        );
+    }
+    let sheet = set("1.5e2", &[], "exponent.xlsx");
+    assert!(sheet.contains(r#"<c r="B2"><v>150</v></c>"#), "{sheet}");
     let sheet = set("007", &[], "code.xlsx");
     assert!(
         sheet.contains(r#"<c r="B2" t="inlineStr"><is><t>007</t></is></c>"#),
@@ -1324,5 +1336,519 @@ fn each_command_refuses_a_docx_entry_name_that_leaves_the_package() {
                 "{args:?}: {error}"
             );
         }
+    }
+}
+
+#[cfg(all(feature = "index", feature = "office-edit"))]
+#[test]
+fn a_section_edit_uses_native_run_text_and_returns_one_receipt() {
+    let work = Work::new("section");
+    work.write("clause.md", "# 4.1 Before\n\nDue $50,000\n\n# 4.2 Price\n\nDue **$50**,000\n\nPipe | α β \\\\file\n\nEquation $a+b$.\n\n# 4.3 After\n\nDue $50,000\n".as_bytes());
+    work.ok(&["clause.md", "-o", "rate%23.docx"]);
+    let read = work.ok(&["read", "rate%2523.docx#h4.2", "--json"]);
+    let value: serde_json::Value = serde_json::from_str(&read).unwrap();
+    assert_eq!(
+        value["editable_text"],
+        "4.2 Price\n\nDue $50,000\n\nPipe | α β \\file\n\nEquation ."
+    );
+    for (input, at, output) in [
+        ("rate%2523.docx#h4.2", &[][..], "one.docx"),
+        ("rate%23.docx", &["--at", "h4.2"][..], "two.docx"),
+    ] {
+        let mut args = vec![
+            "edit",
+            "replace-text",
+            input,
+            "--json",
+            "--find",
+            "$50,000",
+            "--replace",
+            "€42",
+            "-o",
+            output,
+        ];
+        args.extend_from_slice(at);
+        let receipt: serde_json::Value = serde_json::from_str(&work.ok(&args)).unwrap();
+        assert_eq!(receipt["schema"], "weavon.edit");
+        assert_eq!(receipt["destination"], output);
+        assert_eq!(receipt["status"], "changed");
+        let result = work.plain(output);
+        assert_eq!(result.matches("€42").count(), 1);
+        let read = work.ok(&["read", output, "--at", "h4.2", "--json"]);
+        let after: serde_json::Value = serde_json::from_str(&read).unwrap();
+        assert!(after["text"].as_str().unwrap().contains("a + b"));
+        assert_eq!(
+            after["editable_text"],
+            value["editable_text"]
+                .as_str()
+                .unwrap()
+                .replace("$50,000", "€42")
+        );
+        assert_eq!(result.matches("$50,000").count(), 2);
+    }
+}
+
+#[cfg(feature = "office-edit")]
+#[test]
+fn retries_and_undo_are_bound_to_the_input_and_result() {
+    let work = Work::new("replay");
+    let before = work.read("doc.docx");
+    let hash = sha256_hex(&before);
+    let args = [
+        "edit",
+        "insert-paragraph",
+        "doc.docx",
+        "--at",
+        "b1",
+        "--text",
+        "once",
+        "--request-id",
+        "abc",
+        "--in-place",
+        "--expect-sha256",
+        &hash,
+        "--json",
+    ];
+    #[cfg(unix)]
+    std::thread::scope(|scope| {
+        let a = scope.spawn(|| work.ok(&args));
+        let b = work.ok(&args);
+        let a = a.join().unwrap();
+        let changed = |reply: &str| {
+            serde_json::from_str::<serde_json::Value>(reply).unwrap()["status"] == "changed"
+        };
+        assert_ne!(changed(&a), changed(&b));
+    });
+    #[cfg(not(unix))]
+    work.ok(&args);
+    let result = work.read("doc.docx");
+    let committed = fs::read_dir(&work.0)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "done"))
+        .unwrap();
+    fs::rename(&committed, committed.with_extension("")).unwrap();
+    work.ok(&args);
+    assert!(committed.is_file());
+    assert_eq!(work.read("doc.docx"), result);
+    let mut conflict = args;
+    conflict[6] = "twice";
+    assert!(work.fails(&conflict).contains("E_CONFLICT"));
+    assert!(
+        work.ok(&["edit", "undo", "doc.docx", "--list"])
+            .contains(&hash)
+    );
+    work.ok(&["edit", "undo", "doc.docx"]);
+    assert_eq!(work.read("doc.docx"), before);
+    assert!(work.fails(&args).contains("E_CONFLICT"));
+    conflict[8] = "new-branch";
+    work.ok(&conflict);
+    work.ok(&["edit", "undo", "doc.docx"]);
+    assert_eq!(work.read("doc.docx"), before);
+}
+
+#[cfg(feature = "index")]
+#[test]
+fn predicates_distinguish_incomplete_input_from_a_negative_result() {
+    let work = Work::new("predicates");
+    work.write("empty.md", b"");
+    for args in [
+        &["check", "empty.md"][..],
+        &["check", "-"],
+        &["check", "missing.md"],
+        &["diff", "--exit-code", "missing.md", "doc.md"],
+        &["diff", "--exit-code", "empty.md", "doc.md"],
+        &["grep", "revenue", "."],
+        &["find", "revenue", "."],
+    ] {
+        let out = work.run_with(args, b"");
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+    }
+    assert_eq!(
+        work.run_with(&["diff", "missing.md", "doc.md"], b"")
+            .status
+            .code(),
+        Some(1)
+    );
+    assert_eq!(
+        work.run_with(&["check", "--evidence", "out.zip"], b"Hello")
+            .status
+            .code(),
+        Some(6)
+    );
+    assert!(!work.exists("out.zip"));
+}
+
+#[test]
+#[cfg(feature = "office-edit")]
+fn each_explicit_redaction_term_must_match() {
+    let work = Work::new("private");
+    let out = work.run_with(
+        &[
+            "redact",
+            "doc.md",
+            "--term",
+            "revenue",
+            "--term",
+            "absent-canary",
+            "-o",
+            "out.md",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(out.status.code(), Some(4));
+    assert!(out.stdout.is_empty());
+    assert!(!work.exists("out.md"));
+    assert!(contains(&out.stderr, b"E_NO_MATCH"));
+    assert!(!contains(&out.stderr, b"absent-canary"));
+}
+
+#[cfg(all(feature = "office-edit", feature = "index"))]
+#[test]
+fn choices_bind_one_question_to_one_revision_and_destination() {
+    let work = Work::new("questions");
+    work.write(
+        "question.md",
+        b"# 4.2 Terms\n\nDue first.\n\nDue second.\n\n# 4.3 Elsewhere\n\nDue third.\n",
+    );
+    work.ok(&["question.md", "-o", "question.docx"]);
+    let read: serde_json::Value =
+        serde_json::from_str(&work.ok(&["read", "question.docx", "--at", "h4.2", "--json"]))
+            .unwrap();
+    let analysis = read["revision"]["analysis_id"].as_str().unwrap();
+    let args = [
+        "edit",
+        "replace-text",
+        "question.docx#h4.2",
+        "--find",
+        "Due",
+        "--replace",
+        "Paid",
+        "--json",
+        "--analysis-id",
+        analysis,
+    ];
+    let question = work.run_with(&args, b"");
+    assert_eq!(
+        question.status.code(),
+        Some(4),
+        "{}",
+        String::from_utf8_lossy(&question.stderr)
+    );
+    let reply: serde_json::Value = serde_json::from_slice(&question.stdout).unwrap();
+    let q = &reply["questions"][0];
+    assert_eq!(q["expected_revision"], read["revision"]["source_sha256"]);
+    assert_eq!(q["candidates"].as_array().unwrap().len(), 2);
+    let id = q["id"].as_str().unwrap();
+    let cand = q["candidates"][1]["id"].as_str().unwrap();
+    let answer = format!("{id}={cand}");
+    for extra in [
+        &["--choose", "wrong=answer"][..],
+        &["--choose", &answer, "--choose", &answer],
+        &["-o", "other.docx", "--choose", &answer],
+    ] {
+        work.fails(&[&args[..], extra].concat());
+        assert!(!work.exists("question.edited.docx"));
+        assert!(!work.exists("other.docx"));
+    }
+    work.write("choices.json", format!(r#"{{"{id}":"{cand}"}}"#).as_bytes());
+    work.ok(&[&args[..], &["--choices", "choices.json"]].concat());
+    let text = work.plain("question.edited.docx");
+    for expected in ["Due first", "Paid second", "Due third"] {
+        assert!(text.contains(expected), "{text}");
+    }
+    work.write("question.docx", &work.read("question.edited.docx"));
+    assert!(
+        work.fails(&[&args[..], &["--choose", &answer]].concat())
+            .contains("E_ADDRESS_STALE")
+    );
+}
+
+#[cfg(all(feature = "office-edit", feature = "index"))]
+#[test]
+fn copy_retries_distinguish_a_collision_and_a_changed_analysis() {
+    let work = Work::new("copies");
+    let args = [
+        "edit",
+        "replace-text",
+        "doc.docx",
+        "--find",
+        "revenue",
+        "--replace",
+        "receipts",
+    ];
+    let first = work.run_with(&args, b"");
+    assert!(first.status.success());
+    assert!(first.stdout.is_empty());
+    assert_eq!(String::from_utf8(first.stderr).unwrap().lines().count(), 1);
+    let retry = work.run_with(&[&args[..], &["--quiet"]].concat(), b"");
+    assert!(retry.status.success() && retry.stdout.is_empty() && retry.stderr.is_empty());
+    let json = work.ok(&[&args[..], &["--json"]].concat());
+    let receipt: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(receipt["status"], "unchanged");
+    work.write("doc.edited.docx", b"other");
+    assert!(
+        work.fails(&[&args[..], &["--json"]].concat())
+            .contains("E_EXISTS")
+    );
+    assert_eq!(work.read("doc.edited.docx"), b"other");
+    for cmd in ["read", "inspect"] {
+        let error = work.fails(&[cmd, "doc.docx#h4.9", "--json"]);
+        let e: serde_json::Value = serde_json::from_str(&error).unwrap();
+        assert_eq!(e["code"], "E_ADDRESS");
+        assert_eq!(e.get("fix"), Some(&serde_json::Value::Null));
+        assert!(error.contains("inspect"));
+    }
+}
+
+#[cfg(feature = "office-edit")]
+#[test]
+fn pruning_and_restoring_require_the_original_file_and_backup() {
+    let work = Work::new("prune");
+    let input = work.read("doc.docx");
+    let hash = sha256_hex(&input);
+    let file = format!("doc.{hash}.undo");
+    work.ok(&[
+        "edit",
+        "insert-paragraph",
+        "doc.docx",
+        "--at",
+        "b1",
+        "--text",
+        "once",
+        "--in-place",
+        "--expect-sha256",
+        &hash,
+    ]);
+    let result = work.read("doc.docx");
+    work.write(&file, b"tampered");
+    work.fails(&["edit", "undo", "doc.docx"]);
+    work.fails(&["edit", "undo", "doc.docx", "--prune", &hash]);
+    assert_eq!(work.read("doc.docx"), result);
+    work.write(&file, &input);
+    work.write("doc.docx", b"stale");
+    work.fails(&["edit", "undo", "doc.docx"]);
+    work.write("doc.docx", &result);
+    work.ok(&["edit", "undo", "doc.docx", "--prune", &hash]);
+    assert!(!work.exists(&file));
+    assert_eq!(work.read("doc.docx"), result);
+}
+
+#[test]
+fn a_private_job_never_records_the_input_or_replaces_a_destination() {
+    let work = Work::new("private-receipt");
+    let secret = "canaryd92b71";
+    let source = format!("Before {secret} after.");
+    work.write("in.md", source.as_bytes());
+    let args = [
+        "redact", "in.md", "--term", secret, "-o", "safe.md", "--json",
+    ];
+    let output = work.run_with(&args, b"");
+    assert!(output.status.success());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply.as_object().unwrap().len(), 4);
+    assert!(reply["job_id"].as_str().unwrap().starts_with("job_"));
+    assert!(output.stderr.is_empty());
+    let refused = work.run_with(&args, b"");
+    assert_eq!(refused.status.code(), Some(4));
+    let alias = work.run_with(
+        &["redact", "in.md", "--term", secret, "-o", "in.md", "--json"],
+        b"",
+    );
+    let request = work.run_with(&[&args[..], &["--request-id", "private-ID"]].concat(), b"");
+    for result in [&output, &refused, &alias, &request] {
+        for stream in [&result.stdout, &result.stderr] {
+            for token in [
+                secret,
+                "private-ID",
+                &weavon::shared::sha256_hex(source.as_bytes()),
+            ] {
+                assert!(!contains(stream, token.as_bytes()));
+            }
+        }
+    }
+    for file in fs::read_dir(&work.0).unwrap() {
+        let file = file.unwrap();
+        if file.file_name() == "in.md" {
+            continue;
+        }
+        assert!(!file.file_name().to_string_lossy().ends_with(".undo"));
+        assert!(!contains(
+            &fs::read(file.path()).unwrap(),
+            secret.as_bytes()
+        ));
+    }
+}
+
+#[cfg(feature = "index")]
+#[test]
+fn reopening_a_stored_index_purges_old_backups_and_overlays() {
+    use weavon_index::{
+        DocPath, DocumentText, FileStamp, IndexConfig, IndexStore, Interrupt, SourceDocument,
+    };
+    let work = Work::new("index-purge");
+    let store = IndexStore::new(work.0.join(".weavon/index"));
+    let config = IndexConfig::default();
+    let none = Interrupt::none();
+    let term = "hiddenorchard";
+    for name in ["letter.undo", "letter_overlay.png.json"] {
+        work.write(name, term.as_bytes());
+        store
+            .edit(&config, &none, |builder| {
+                builder.insert(SourceDocument {
+                    path: DocPath::new(name)?,
+                    stamp: FileStamp::default(),
+                    content_hash: [1; 32],
+                    text: DocumentText::from_plain_text("plain", "", term),
+                })
+            })
+            .unwrap();
+        let result = work.run_with(&["find", term, name], b"");
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty());
+    }
+    for args in [
+        &["grep", term, ".", "--index"][..],
+        &["find", term, "."],
+        &["grep", term, "."],
+    ] {
+        let result = work.run_with(args, b"");
+        assert_eq!(
+            result.status.code(),
+            Some(1),
+            "{args:?} {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(result.stdout.is_empty());
+    }
+    let index = store.load(&config, &none).unwrap().unwrap();
+    assert_eq!(index.documents().count(), 0);
+}
+
+#[test]
+fn a_single_snapshot_decides_the_topics_for_streams_and_misnamed_files() {
+    let work = Work::new("sniff");
+    work.ok(&["doc.md", "-o", "real.pdf"]);
+    let bytes = work.read("real.pdf");
+    work.write("fake.md", &bytes);
+    work.write("fake.pdf", b"Simple prose.\n");
+    work.write("zero.md", b"");
+    let real = work.run_with(&["check", "real.pdf", "--format=json"], b"");
+    for file in ["-", "fake.md"] {
+        let out = work.run_with(&["check", file, "--format=json"], &bytes);
+        assert_eq!(out.status.code(), real.status.code());
+        assert_eq!(out.stdout, real.stdout);
+    }
+    assert_eq!(
+        work.run_with(&["check", "fake.pdf"], b"").status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        work.run_with(&["check", "-f", "pdf", "fake.pdf"], b"")
+            .status
+            .code(),
+        Some(1)
+    );
+    assert_eq!(
+        work.run_with(&["check", "fake.pdf", "zero.md"], b"")
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn check_waits_for_a_terminal_only_with_an_explicit_stream_operand() {
+    let work = Work::new("tty");
+    for (args, expected) in [(&["check"][..], 6), (&["check", "-"][..], 0)] {
+        let tty = nix::pty::openpty(None, None).unwrap();
+        let mut input = fs::File::from(tty.master);
+        input.write_all(b"Hello\n\x04").unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .current_dir(&work.0)
+            .env_remove("WEAVON_COMPAT")
+            .args(args)
+            .stdin(tty.slave)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(expected), "{args:?}");
+    }
+}
+
+#[cfg(feature = "office-edit")]
+#[test]
+fn each_choice_belongs_to_one_question_even_when_the_addresses_coincide() {
+    let work = Work::new("two-questions");
+    work.write("a.md", b"red car\n\nred bike\n\nblue car\n");
+    work.ok(&["a.md", "-o", "a.docx"]);
+    let spec = r#"[{"op":"replace-text","find":"red","replace":"black"},{"op":"replace-text","find":"car","replace":"bus"}]"#;
+    work.write("choices-ops.json", spec.as_bytes());
+    let args = ["edit", "a.docx", "--ops", "choices-ops.json", "--json"];
+    let reply = work.run_with(&args, b"");
+    let q: serde_json::Value = serde_json::from_slice(&reply.stdout).unwrap();
+    let questions = q["questions"].as_array().unwrap();
+    assert_eq!(questions.len(), 2);
+    let choose = |i: usize, from: usize| {
+        format!(
+            "{}={}",
+            questions[i]["id"].as_str().unwrap(),
+            questions[from]["candidates"][1]["id"].as_str().unwrap()
+        )
+    };
+    let a = choose(0, 0);
+    let b = choose(1, 1);
+    let cross = choose(1, 0);
+    for extra in [&["--choose", &a][..], &["--choose", &a, "--choose", &cross]] {
+        let output = work.run_with(&[&args[..], extra].concat(), b"");
+        assert_eq!(output.status.code(), Some(4));
+        assert!(!work.exists("a.edited.docx"));
+    }
+    work.ok(&[&args[..], &["--choose", &b, "--choose", &a]].concat());
+    let text = work.plain("a.edited.docx");
+    for expected in ["red car", "black bike", "blue bus"] {
+        assert!(text.contains(expected), "{text}");
+    }
+}
+
+#[cfg(feature = "office-edit")]
+#[test]
+fn undo_rejects_copies_and_links_and_doctor_reports_an_orphan() {
+    let work = Work::new("orphan");
+    let hash = sha256_hex(&work.read("doc.docx"));
+    work.ok(&[
+        "edit",
+        "insert-paragraph",
+        "doc.docx",
+        "--at",
+        "b1",
+        "--text",
+        "once",
+        "--in-place",
+        "--expect-sha256",
+        &hash,
+    ]);
+    let backup = format!("doc.{hash}.undo");
+    let copied = format!("copy.{hash}.undo");
+    work.write("copy.docx", &work.read("doc.docx"));
+    work.write(&copied, &work.read(&backup));
+    let report: serde_json::Value = serde_json::from_str(&work.ok(&["doctor", "--json"])).unwrap();
+    assert!(
+        report["orphan_undo"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s.as_str().unwrap().ends_with(&copied))
+    );
+    work.write(
+        &format!(".{copied}.weavon"),
+        &work.read(&format!(".{backup}.weavon")),
+    );
+    work.fails(&["edit", "undo", "copy.docx"]);
+    #[cfg(unix)]
+    {
+        fs::hard_link(work.0.join(&backup), work.0.join("linked")).unwrap();
+        work.fails(&["edit", "undo", "doc.docx"]);
     }
 }

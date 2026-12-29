@@ -722,9 +722,10 @@ fn redact_reports_mixed_case_parts_and_checks_the_scrubbed_archive() {
     let input = zip.finish().unwrap();
     w.write("in.docx", &input);
     let r = w.run(&[
-        "--json",
         "redact",
         "in.docx",
+        "--report",
+        "json",
         "--dry-run",
         "--profile",
         "all",
@@ -755,7 +756,7 @@ fn redact_reports_mixed_case_parts_and_checks_the_scrubbed_archive() {
 #[test]
 fn cli_redact_verifies_the_odt_manifest() {
     let w = Work::new("verify-odt");
-    w.write("clean.md", b"Clean report.\n");
+    w.write("clean.md", b"Project Falcon report.\n");
     let result = w.run(&[
         "redact",
         "clean.md",
@@ -856,7 +857,7 @@ fn cli_redact_reports_the_docx_parts_that_the_rebuild_omits() {
     );
 
     w.write("in.md", b"Plain text.\n");
-    let r = w.run(&["redact", "in.md", "-o", "out.md", "--report", "json"]);
+    let r = w.run(&["redact", "in.md", "-o", "plain-out.md", "--report", "json"]);
     assert_eq!(r.code, 0, "{}", r.stderr);
     let report: serde_json::Value = serde_json::from_str(&r.stdout).unwrap();
     assert!(report.get("omitted_parts").is_none(), "{report}");
@@ -1086,6 +1087,7 @@ fn cli_redact_verify_decodes_urls_splits_uri_credentials_and_keeps_title_out_of_
         b"DB: postgres://admin:SuperSecretPass123@db.internal:5432/prod\n",
     );
     for profile in ["pii", "secrets", "all"] {
+        let target = format!("db_{profile}.md");
         let run = w.run(&[
             "redact",
             "db.md",
@@ -1094,10 +1096,10 @@ fn cli_redact_verify_decodes_urls_splits_uri_credentials_and_keeps_title_out_of_
             "--typed-placeholders",
             "--verify",
             "-o",
-            "db_out.md",
+            &target,
         ]);
         assert_eq!(run.code, 0, "{profile}: {}", run.stderr);
-        let text = read("db_out.md");
+        let text = read(&target);
         assert!(
             text.contains("postgres://\\[REDACTED:SECRET\\]@db.internal:5432/prod"),
             "{profile}: {text}"

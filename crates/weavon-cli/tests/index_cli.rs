@@ -419,15 +419,12 @@ mod with_index {
     fn a_read_of_a_file_with_a_hash_in_its_name_gives_the_whole_file() {
         let work = Work::new();
         work.put("notes#1.md", "One.\n\nTwo.\n");
-        for address in ["notes#1.md", "notes%231.md"] {
-            assert_eq!(work.ok(&["read", address]), "One.\n\nTwo.\n", "{address}");
-        }
+        work.put("notes%231.md", "Literal.\n");
+        assert_eq!(work.ok(&["read", "notes%231.md"]), "Literal.\n");
         assert_eq!(work.ok(&["read", "notes%231.md#b2"]), "Two.\n");
-        let error = work.fails(&["read", "other#1.md"], 6);
-        assert!(
-            error.contains("other#1.md is not a valid address."),
-            "{error}"
-        );
+        assert_eq!(work.ok(&["read", "notes%25231.md#b1"]), "Literal.\n");
+        work.fails(&["read", "notes#1.md"], 6);
+        work.fails(&["read", "notes%231.md#b2", "--at", "b1"], 6);
     }
 
     #[test]

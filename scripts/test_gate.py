@@ -1769,12 +1769,12 @@ class SiteAssetsAndSizeLedgerTests(GateTestCase):
             reason = self.assertFails(reason)
             self.assertIn("missing expected features", reason)
 
-        with mock.patch.object(
-            gate,
-            "run_cmd",
-            side_effect=[(0, "")] * (len(gate.EXPECTED_WEAVON_FEATURES) + len(CLI_FEATURES) + 5)
-            + [(0, "weavon-cli v0.3.0\n└── weavon-lua v0.3.0\n")],
-        ):
+        def server_tree(argv, *_, **__):
+            if argv[:2] == ["cargo", "tree"] and "weavon-cli" in argv and "server" in argv:
+                return 0, "weavon-cli\n└── weavon-lua\n"
+            return 0, ""
+
+        with mock.patch.object(gate, "run_cmd", side_effect=server_tree):
             reason = gate.check_cargo_features(gate.GateContext(root=gate.ROOT, profile="ci"))
             reason = self.assertFails(reason)
             self.assertIn("weavon-lua", reason)

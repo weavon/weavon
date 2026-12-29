@@ -893,6 +893,55 @@ fn a_number_that_word_counts_is_a_number_of_the_document() {
     );
 }
 
+#[cfg(feature = "office-edit")]
+#[test]
+fn a_numbered_clause_edits_only_its_native_paragraphs() {
+    let work = Work::new();
+    work.put(
+        "contract.docx",
+        numbered_docx(&[
+            ("Heading1", "Terms"),
+            ("clause", "Due $50,000"),
+            ("clause", "Due $50,000"),
+            ("item", r"pay \$ today"),
+            ("clause", "Due $50,000"),
+        ]),
+    );
+    let read = |path| {
+        let json = work.ok(&["read", path, "--json"]);
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value["editable_text"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(read("contract.docx#h1.2"), "Due $50,000\n\npay \\$ today");
+    work.ok(&[
+        "edit",
+        "replace-text",
+        "contract.docx#h1.2",
+        "--find",
+        "$50,000",
+        "--replace",
+        "€70",
+        "-o",
+        "changed.docx",
+    ]);
+    work.ok(&[
+        "edit",
+        "replace-text",
+        "changed.docx",
+        "--at",
+        "h1.2",
+        "--find",
+        r"\$",
+        "--replace",
+        "£",
+        "-o",
+        "paid.docx",
+    ]);
+    assert_eq!(read("paid.docx#h1.1"), "Due $50,000");
+    assert_eq!(read("paid.docx#h1.2"), "Due €70\n\npay £ today");
+    assert_eq!(read("paid.docx#h1.3"), "Due $50,000");
+}
+
 #[test]
 fn each_address_of_grep_is_an_input_of_read() {
     let work = Work::new();
@@ -948,7 +997,11 @@ fn read_accepts_and_refuses_the_addresses_of_each_other_interface() {
             let refused = work.fails(&["read", &input], 6);
             let names_the_file = !error.starts_with("the document");
             if names_the_file {
-                assert_eq!(refused, format!("weavon read: {error}\n"), "{input}");
+                assert_eq!(
+                    refused,
+                    format!("{error} Run weavon inspect to list nearby addresses.\n"),
+                    "{input}"
+                );
             }
         }
     }
