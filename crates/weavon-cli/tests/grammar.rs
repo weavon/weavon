@@ -1119,3 +1119,230 @@ fn reserved_refusals_multiword_hints_compat_complete_and_sandbox_guard() -> Resu
     );
     Ok(())
 }
+
+#[test]
+fn offline_flag_reaches_check_audit_and_preflight() -> Result {
+    let dir = TempDir::new("offline-check-audit")?;
+    std::fs::write(
+        dir.path().join("doc.md"),
+        "# A\n\n![x](http://127.0.0.1:9/x.png)\n",
+    )?;
+    for (args, expected_code) in [
+        (&["audit", "doc.md", "--to", "pptx", "--offline"][..], 61),
+        (&["--offline", "audit", "doc.md", "--to", "pptx"][..], 61),
+        (&["audit", "doc.md", "--to", "pdf", "--offline"][..], 1),
+        (
+            &[
+                "check",
+                "doc.md",
+                "--to",
+                "pptx",
+                "--checks",
+                "audit",
+                "--offline",
+            ][..],
+            2,
+        ),
+        (
+            &[
+                "check",
+                "doc.md",
+                "--to",
+                "pdf",
+                "--checks",
+                "audit",
+                "--offline",
+            ][..],
+            0,
+        ),
+        (
+            &["check", "audit", "doc.md", "--to", "pdf", "--offline"][..],
+            0,
+        ),
+        (
+            &[
+                "check",
+                "doc.md",
+                "--to",
+                "pdf",
+                "--checks",
+                "all",
+                "--offline",
+            ][..],
+            0,
+        ),
+        (
+            &["check", "doc.md", "--to", "pdf", "--preflight", "--offline"][..],
+            0,
+        ),
+        (&["preflight", "doc.md", "--offline"][..], 0),
+        (&["--offline", "preflight", "doc.md"][..], 0),
+    ] {
+        let out = dir.run(args)?;
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8(out.stdout)?,
+            String::from_utf8(out.stderr)?
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(expected_code),
+            "{args:?}: {combined}"
+        );
+        assert!(
+            combined.contains("network access is not available"),
+            "{args:?}: {combined}"
+        );
+        assert!(
+            !combined.contains("not a public address"),
+            "{args:?}: {combined}"
+        );
+    }
+    let env_out = Command::new(PROGRAM)
+        .current_dir(dir.path())
+        .env_remove("WEAVON_COMPAT")
+        .env("WEAVON_OFFLINE", "1")
+        .args(["audit", "doc.md", "--to", "pptx"])
+        .output()?;
+    let env_err = String::from_utf8(env_out.stderr)?;
+    assert_eq!(env_out.status.code(), Some(61), "{env_err}");
+    assert!(
+        env_err.contains("network access is not available"),
+        "{env_err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn overlay_flag_is_boolean_on_conversions_and_build_and_valued_on_check() -> Result {
+    let dir = TempDir::new("overlay-arity")?;
+    std::fs::write(dir.path().join("plain.md"), "# A\n")?;
+    for args in [
+        &[
+            "plain.md",
+            "-o",
+            "p.png",
+            "--contact-sheet",
+            "--overlay",
+            "--json",
+        ][..],
+        &[
+            "plain.md",
+            "-o",
+            "p2.png",
+            "--contact-sheet",
+            "--overlay",
+            "--compat=native",
+        ][..],
+        &[
+            "convert",
+            "plain.md",
+            "-o",
+            "p3.png",
+            "--contact-sheet",
+            "--overlay",
+            "--json",
+        ][..],
+        &[
+            "build",
+            "plain.md",
+            "--output-dir",
+            "out",
+            "--overlay",
+            "--json",
+        ][..],
+    ] {
+        let out = dir.run(args)?;
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert!(dir.path().join("p.png").is_file());
+    assert!(dir.path().join("p.png.json").is_file());
+
+    for args in [
+        &[
+            "check",
+            "plain.md",
+            "--preflight",
+            "--overlay",
+            "ov1.png",
+            "--json",
+        ][..],
+        &["preflight", "plain.md", "--overlay", "ov2.png", "--json"][..],
+    ] {
+        let out = dir.run(args)?;
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert!(dir.path().join("ov1.png").is_file());
+    assert!(dir.path().join("ov2.png").is_file());
+    Ok(())
+}
+
+#[test]
+fn minor_hints_reserved_help_folder_fix_and_docx_fill_set() -> Result {
+    let dir = TempDir::new("minor-hints")?;
+    std::fs::write(dir.path().join("doc.md"), "# Doc\n")?;
+    std::fs::write(
+        dir.path().join("s.json"),
+        r#"{"type":"object","properties":{"title":{"type":"string"}}}"#,
+    )?;
+
+    #[cfg(feature = "index")]
+    {
+        let out = dir.run(&["extract", "fields", "doc.md", "s.json", "--format", "json"])?;
+        let err = String::from_utf8(out.stderr)?;
+        assert_eq!(out.status.code(), Some(6), "{err}");
+        assert!(!err.contains("Did you mean '--format'?"), "{err}");
+    }
+
+    for args in [
+        &["help", "fix"][..],
+        &["help", "fix", "access"][..],
+        &["help", "pack"][..],
+    ] {
+        let out = dir.run(args)?;
+        let err = String::from_utf8(out.stderr)?;
+        assert_eq!(out.status.code(), Some(6), "{args:?}: {err}");
+        assert!(
+            err.contains("is unavailable in this build."),
+            "{args:?}: {err}"
+        );
+        assert!(!err.contains("weavon help fill"), "{args:?}: {err}");
+    }
+
+    std::fs::create_dir(dir.path().join("check"))?;
+    let folder_err = String::from_utf8(dir.run(&["check", "--bogus"])?.stderr)?;
+    assert!(!folder_err.contains("Fix: weavon ./check"), "{folder_err}");
+
+    let dry_err = String::from_utf8(dir.run(&["setup", "git", "--dry"])?.stderr)?;
+    assert!(dry_err.contains("Did you mean '--dry-run'?"), "{dry_err}");
+
+    #[cfg(feature = "office-edit")]
+    {
+        std::fs::write(dir.path().join("tpl.md"), "Hello {{name}}.\n")?;
+        assert!(dir.run(&["tpl.md", "-o", "tpl.docx"])?.status.success());
+        let fill = dir.run(&[
+            "fill",
+            "tpl.docx",
+            "--set",
+            "name=Alice",
+            "-o",
+            "filled.docx",
+        ])?;
+        assert!(
+            fill.status.success(),
+            "{}",
+            String::from_utf8_lossy(&fill.stderr)
+        );
+        let plain = dir.run(&["filled.docx", "-t", "plain"])?;
+        assert_eq!(String::from_utf8(plain.stdout)?.trim(), "Hello Alice.");
+    }
+    Ok(())
+}

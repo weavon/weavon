@@ -146,8 +146,8 @@ pub(crate) fn takes_value(command: &str, flag: &str) -> bool {
     }
     if flag == "--compat"
         || flag == "--error-format"
-        || !command.starts_with('-')
-            && command != "convert"
+        || command != "convert"
+            && words().any(|root| root == command)
             && VALUED.split(' ').any(|name| name == flag)
     {
         return true;
@@ -261,9 +261,7 @@ fn reserved_route(args: &[String]) -> Option<&'static str> {
     })
 }
 
-#[inline(never)]
-fn finish_unmatched_root(args: &mut Vec<String>, policy: Policy) -> Result<()> {
-    let root = args[0].as_str();
+fn root_state(root: &str) -> (bool, bool) {
     let mut has_any = false;
     let mut has_enabled = false;
     for r in ROUTES {
@@ -275,6 +273,13 @@ fn finish_unmatched_root(args: &mut Vec<String>, policy: Policy) -> Result<()> {
             }
         }
     }
+    (has_any, has_enabled)
+}
+
+#[inline(never)]
+fn finish_unmatched_root(args: &mut Vec<String>, policy: Policy) -> Result<()> {
+    let root = args[0].as_str();
+    let (has_any, has_enabled) = root_state(root);
     if !has_any {
         return Ok(());
     }
@@ -382,6 +387,22 @@ pub(crate) fn normalize(args: &mut Vec<String>, json: JsonMode, policy: Policy) 
                 "The command 'weavon {}' is unavailable in this build.",
                 reserved
             ));
+        }
+        if let Some(topic) = args.get(1..)
+            && !topic.is_empty()
+        {
+            if let Some(reserved) = reserved_route(topic) {
+                return Err(opt_err!(
+                    "The command 'weavon {}' is unavailable in this build.",
+                    reserved
+                ));
+            }
+            if topic.len() == 1 && root_state(&topic[0]) == (true, false) {
+                return Err(opt_err!(
+                    "The command 'weavon {}' is unavailable in this build.",
+                    topic[0]
+                ));
+            }
         }
         return Ok(());
     }
@@ -527,4 +548,47 @@ pub(crate) fn normalize(args: &mut Vec<String>, json: JsonMode, policy: Policy) 
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boolean_conversion_options_are_never_valued() {
+        let mut flags = Vec::new();
+        for def in crate::native::native_options() {
+            if def.value.is_none() || def.optional {
+                flags.push(format!("--{}", def.long));
+                if let Some(short) = def.short {
+                    flags.push(format!("-{short}"));
+                }
+            }
+        }
+        for def in crate::opts::OPTIONS {
+            for long in def.long_names() {
+                let flag = format!("--{long}");
+                if !crate::opts::requires_value(&flag) {
+                    flags.push(flag);
+                }
+            }
+            for short in def.short().chars() {
+                let flag = format!("-{short}");
+                if !crate::opts::requires_value(&flag) {
+                    flags.push(flag);
+                }
+            }
+        }
+        for command in ["plain.md", "convert", "build", "watch"] {
+            for flag in &flags {
+                assert!(
+                    !takes_value(command, flag),
+                    "boolean conversion option {flag} takes value on {command}"
+                );
+            }
+        }
+        for command in ["check", "preflight", "extract"] {
+            assert!(takes_value(command, "--overlay"), "{command}");
+        }
+    }
 }

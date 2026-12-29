@@ -303,7 +303,7 @@ fn run(args: &[String]) -> i32 {
         .map_err(|e| {
             if e.exit_code() == 6
                 && subcommands::words().any(|w| w == original)
-                && std::path::Path::new(&original).exists()
+                && std::path::Path::new(&original).is_file()
             {
                 opt_err!("{}\nFix: weavon ./{}",display:e,original)
             } else {

@@ -116,7 +116,7 @@ pub(in crate::subcommands) fn run(wording: &Wording, args: &[String], json: bool
             _ => return Err(opt_err!("Use edit undo FILE [--list | --prune HASH].")),
         }
     }
-    if list && prune || prune && selector.is_none() {
+    if prune && (list || selector.is_none()) {
         return Err(opt_err!("Select one backup to prune."));
     }
     let file = file.ok_or_else(|| opt_err!("Give the file to restore."))?;

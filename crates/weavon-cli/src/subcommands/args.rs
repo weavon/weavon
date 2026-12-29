@@ -107,8 +107,20 @@ impl<'a> Args<'a> {
             if flags.is_empty() {
                 flags = super::topic(&weavon_data::concat2("flags ", self.command));
             }
-            let mut known = flags.split(' ').filter_map(|flag| flag.strip_prefix("--"));
-            did_you_mean(long, known.clone()).or_else(|| known.find(|name| name.starts_with(long)))
+            let mut known = flags
+                .split(' ')
+                .filter_map(|flag| flag.strip_prefix("--"))
+                .filter(|flag| *flag != long);
+            let unique_prefix = (long.len() >= 2)
+                .then(|| {
+                    let mut matches = known.clone().filter(|flag| flag.starts_with(long));
+                    let first = matches.next()?;
+                    matches.next().is_none().then_some(first)
+                })
+                .flatten();
+            unique_prefix
+                .or_else(|| did_you_mean(long, known.clone()))
+                .or_else(|| known.find(|flag| flag.starts_with(long)))
         }) {
             message.push_str(&say!("\nDid you mean '--{}'?", near));
         }

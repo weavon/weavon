@@ -449,6 +449,18 @@ pub(super) fn print_diagnostics(native: &NativeSettings, context: &Context, erro
     let _ = crate::stderr::text(&render_machine(&all, context.source_map(), format));
 }
 
+pub(super) fn emit_diagnostics(native: &NativeSettings, context: &Context, error: Option<&Error>) {
+    if !native.json.enabled() {
+        print_diagnostics(native, context, error);
+    } else if error.is_none() {
+        let shown = shown_diagnostics(context.diagnostics(), context.state.verbosity);
+        if !shown.is_empty() {
+            let format = native.diagnostics.unwrap_or(DiagnosticFormat::Json);
+            let _ = crate::stderr::text(&render_machine(&shown, context.source_map(), format));
+        }
+    }
+}
+
 /// The `--diagnostics` form of the conversion of `weavon FILE...`, when it
 /// is `json` or `sarif`. [`crate::exit_code`] then writes an error that
 /// comes before the conversion in this form.

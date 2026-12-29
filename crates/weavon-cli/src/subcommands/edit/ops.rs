@@ -152,7 +152,7 @@ fn op(format: Format, f: &Fields<'_>, identity: &mut String) -> Found<Op> {
             })
         }
         (Format::Docx, "fill") => {
-            f.only(&["data", "missing"])?;
+            f.only(&["data", "missing", "set"])?;
             let missing = match f.text("missing")? {
                 None | Some("error") => MissingKeyPolicy::Error,
                 Some("keep") => MissingKeyPolicy::Keep,
@@ -453,19 +453,36 @@ impl<'t> Fields<'t> {
     }
 
     fn fill_data(&self, identity: &mut String) -> Found<BTreeMap<String, TemplateValue>> {
-        let value = self.one("data")?.ok_or("Give data.")?;
-        let JsonKind::String(path) = value.kind() else {
-            return template_map(value, "");
+        let data = self.one("data")?;
+        let mut map = match data {
+            Some(value) => match value.kind() {
+                JsonKind::String(path) => {
+                    let bytes = super::read(Path::new(path), MAX_DATA_BYTES)
+                        .map_err(|error| error.to_string())?;
+                    let text = std::str::from_utf8(&bytes)
+                        .map_err(|_| say!("{} is not UTF-8 text.", path))?;
+                    let tape = parse_value(text, DEFAULT_MAX_DEPTH)
+                        .map_err(|error| say!("{} is not valid JSON: {}", display: path, error))?;
+                    let mut json = weavon::ast::json::JsonWriter::new();
+                    json.aeson_value(tape.root());
+                    identity.push_str(&weavon::shared::sha256_hex(json.into_string().as_bytes()));
+                    template_map(tape.root(), "")?
+                }
+                _ => template_map(value, "")?,
+            },
+            None => BTreeMap::new(),
         };
-        let bytes =
-            super::read(Path::new(path), MAX_DATA_BYTES).map_err(|error| error.to_string())?;
-        let text = std::str::from_utf8(&bytes).map_err(|_| say!("{} is not UTF-8 text.", path))?;
-        let tape = parse_value(text, DEFAULT_MAX_DEPTH)
-            .map_err(|error| say!("{} is not valid JSON: {}", display: path, error))?;
-        let mut json = weavon::ast::json::JsonWriter::new();
-        json.aeson_value(tape.root());
-        identity.push_str(&weavon::shared::sha256_hex(json.into_string().as_bytes()));
-        template_map(tape.root(), "")
+        let sets = self.texts("set")?;
+        if data.is_none() && sets.is_empty() {
+            return Err("Give data.".into());
+        }
+        for pair in sets {
+            let Some((key, value)) = pair.split_once('=').filter(|(key, _)| !key.is_empty()) else {
+                return Err("Use --set NAME=VALUE.".into());
+            };
+            map.insert(key.to_owned(), TemplateValue::Text(value.to_owned()));
+        }
+        Ok(map)
     }
 }
 

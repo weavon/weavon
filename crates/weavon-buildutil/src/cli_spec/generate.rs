@@ -227,11 +227,22 @@ fn options(spec: &Registry<'_>, actions: &BTreeMap<&str, &Row<'_>>, code: &mut S
         } else if let Some(action) = actions.get(r.parent) {
             let root = r.parent.split(' ').next().unwrap_or_default();
             let handler = action.target.split_whitespace().next().unwrap_or_default();
-            for spelling in [root, handler] {
-                if !spelling.is_empty() {
-                    for flag in r.words.split(' ') {
-                        scoped_map.insert((spelling, flag), r.min_args == 1);
+            let mut spellings: Vec<&str> = [root, handler]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !r.parent.contains(' ') {
+                for alias in spec.rows("alias") {
+                    if alias.payload.split_whitespace().next() == Some(handler)
+                        && !alias.words.contains(' ')
+                    {
+                        spellings.push(alias.words);
                     }
+                }
+            }
+            for spelling in spellings {
+                for flag in r.words.split(' ') {
+                    scoped_map.insert((spelling, flag), r.min_args == 1);
                 }
             }
         } else {

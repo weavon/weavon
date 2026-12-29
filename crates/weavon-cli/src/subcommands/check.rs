@@ -792,6 +792,7 @@ pub(super) fn convert(
     preloaded: Option<Vec<u8>>,
 ) -> Result<Conversion> {
     settings.native.mode = CompatMode::Native;
+    settings.native.offline = crate::native::offline_from_env();
     settings.output_file = Some("-".to_owned());
     settings.verbosity = Verbosity::Error;
     if settings.to.as_ref().is_some_and(|to| *to == FormatId::Pdf) {

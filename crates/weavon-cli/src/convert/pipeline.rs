@@ -176,6 +176,7 @@ pub(super) fn convert_with_cache(
         loss,
         mut shared,
         mut envelope_facts,
+        pure_scan,
     } = captures;
     let mut loss = loss;
     let mode = settings.native.mode;
@@ -276,6 +277,15 @@ pub(super) fn convert_with_cache(
         } => (doc, read_blocks, include_deps, audit),
         LoadedDocument::Finished(converted) => return Ok(converted),
     };
+    if let Some(slot) = pure_scan
+        && doc.blocks.is_empty()
+        && context
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE)
+    {
+        *slot = true;
+    }
     if has_later_output {
         descriptors.restore()?;
     }

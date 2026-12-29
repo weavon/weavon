@@ -142,15 +142,16 @@ pub const TRUST_CONFIG_REMOVED: &str = "--trust-config was removed. Run 'weavon 
 /// Returns the hint line for an unknown option as the user typed it, for
 /// example `Did you mean '--embed-resources'?` for `--embed-resourcez`.
 pub fn option_hint(typed: &str) -> Option<String> {
-    let name = typed.strip_prefix("--")?;
-    if name.split('=').next() == Some("trust-config") {
+    let name = typed.strip_prefix("--")?.split('=').next()?;
+    if name == "trust-config" {
         return Some(TRUST_CONFIG_REMOVED.to_owned());
     }
     let known = OPTIONS
         .iter()
         .flat_map(crate::opts::OptDef::long_names)
         .chain(native_options().iter().map(|def| def.long))
-        .chain(["compat"]);
+        .chain(["compat"])
+        .filter(|candidate| *candidate != name);
     did_you_mean(name, known).map(|near| say!("Did you mean '--{}'?", near))
 }
 

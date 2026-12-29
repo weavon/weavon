@@ -462,7 +462,13 @@ pub(crate) fn take_options(args: &mut Vec<String>, take: &mut TakeOption<'_>) ->
                 continue;
             }
             literal = arg == "--";
-            let command = if kept == 0 { arg } else { &args[0] };
+            let command = if kept == 0 {
+                arg.as_str()
+            } else {
+                crate::subcommands::command_args(&args[..kept])
+                    .first()
+                    .map_or(arg.as_str(), String::as_str)
+            };
             if end < args.len() && !literal && crate::subcommands::takes_value(command, arg) {
                 end += 1;
             }

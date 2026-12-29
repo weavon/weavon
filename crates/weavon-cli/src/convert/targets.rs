@@ -106,6 +106,7 @@ pub(super) fn convert_targets(
     context: &mut Context,
     process_exits: bool,
     mut envelope_facts: Option<&mut Option<Facts>>,
+    mut pure_scan: Option<&mut bool>,
 ) -> Result<Converted> {
     let outputs = &settings.native.outputs;
     let mut shared = SharedRead::new(context);
@@ -127,6 +128,7 @@ pub(super) fn convert_targets(
         let captures = Captures {
             shared: Some(&mut shared),
             envelope_facts: envelope_facts.as_deref_mut(),
+            pure_scan: pure_scan.as_deref_mut(),
             ..Captures::default()
         };
         let target = pipeline::convert_with_cache(

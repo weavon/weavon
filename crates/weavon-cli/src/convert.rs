@@ -449,6 +449,7 @@ struct Captures<'a> {
     loss: Option<&'a mut LossCapture>,
     shared: Option<&'a mut pipeline::SharedRead>,
     envelope_facts: Option<&'a mut Option<Facts>>,
+    pure_scan: Option<&'a mut bool>,
 }
 
 /// The loss events that [`convert`] finds before the writer runs.
@@ -532,12 +533,14 @@ pub(crate) fn run_with(
     let mut loss = LossCapture::default();
     let mut single = pipeline::SharedRead::single(&context);
     let mut envelope_facts = None;
+    let mut pure_scan = false;
     let captures = Captures {
         preloaded,
         doc: capture,
         loss: loss_format.map(|_| &mut loss),
         shared: rule.is_some().then_some(&mut single),
         envelope_facts: settings.native.envelope.then_some(&mut envelope_facts),
+        pure_scan: diagnostics.is_none().then_some(&mut pure_scan),
     };
     let convert = |context: &mut Context| {
         if settings.native.outputs.is_empty() {
@@ -561,6 +564,7 @@ pub(crate) fn run_with(
                 context,
                 process_exits,
                 captures.envelope_facts,
+                captures.pure_scan,
             )
         }
     };
@@ -568,13 +572,7 @@ pub(crate) fn run_with(
         Some(rule) => rule.run(&settings, &mut context, convert),
         None => convert(&mut context),
     };
-    if result.is_ok()
-        && context.compat_mode().is_native()
-        && context
-            .diagnostics()
-            .iter()
-            .any(|d| d.code == weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE)
-    {
+    if result.is_ok() && context.compat_mode().is_native() && pure_scan {
         return Err(weavon::Error::ocr_pack_missing().into());
     }
     if result.is_ok()
@@ -598,8 +596,8 @@ pub(crate) fn run_with(
             let finalized = enveloped.and_then(|converted| {
                 finalize_log_and_warnings(&settings, &context).map(|()| converted)
             });
-            if settings.native.mode.is_native() && !settings.native.json.enabled() {
-                native_steps::print_diagnostics(
+            if settings.native.mode.is_native() {
+                native_steps::emit_diagnostics(
                     &settings.native,
                     &context,
                     finalized.as_ref().err().map(|error| &**error),

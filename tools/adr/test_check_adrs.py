@@ -70,8 +70,10 @@ class CheckAdrsTest(unittest.TestCase):
     def test_an_undated_snapshot_column_fails(self) -> None:
         path = self.folder / "0001-commands.md"
         text = path.read_text(encoding="utf-8")
-        path.write_text(text.replace("| Command | On `origin/main` on 2026-12-10 | Target |", "| Command | Today, on `origin/main` | Target |"), encoding="utf-8")
-        self.assertFailsWith("0001-commands.md:15: names origin/main with no date")
+        table = "\n| Command | Today, on `origin/main` | Target |\n| --- | --- | --- |\n| `check` | exists | `check` |\n"
+        line = text.count("\n") + 2
+        path.write_text(text + table, encoding="utf-8")
+        self.assertFailsWith(f"0001-commands.md:{line}: names origin/main with no date")
 
     def test_an_index_link_to_a_missing_file_fails(self) -> None:
         (self.folder / "review-sheet.md").unlink()

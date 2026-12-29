@@ -477,3 +477,84 @@ fn a_failed_ocr_command_gives_one_json_error() {
     let error: Value = serde_json::from_slice(&output.stderr).expect("one JSON error");
     assert_eq!(error["code"], "E_OCR_FAILED", "{text}");
 }
+
+#[test]
+fn mixed_pdf_converts_and_warns_while_pure_scan_exits_4() {
+    let work = Work::new();
+    work.put("scan.pdf", scanned_pdf(1));
+    work.put("text.md", "Real text on page one.\n");
+
+    let text_pdf = Command::new(WEAVON)
+        .current_dir(&work.0)
+        .args(["text.md", "-o", "text.pdf"])
+        .output()
+        .expect("build text pdf");
+    assert!(text_pdf.status.success(), "{text_pdf:?}");
+
+    let joined_pdf = Command::new(WEAVON)
+        .current_dir(&work.0)
+        .args(["text.pdf", "-o", "joined.pdf", "--pdf-append=scan.pdf"])
+        .output()
+        .expect("append scanned page");
+    assert!(joined_pdf.status.success(), "{joined_pdf:?}");
+
+    let mixed_text = Command::new(WEAVON)
+        .current_dir(&work.0)
+        .args(["joined.pdf", "-o", "j.md"])
+        .output()
+        .expect("convert mixed pdf text mode");
+    let mixed_text_err = String::from_utf8_lossy(&mixed_text.stderr);
+    assert!(mixed_text.status.success(), "{mixed_text_err}");
+    assert!(
+        mixed_text_err.contains(SCANNED_PAGE_DIAGNOSTIC_CODE),
+        "{mixed_text_err}"
+    );
+    assert!(
+        fs::read_to_string(work.0.join("j.md"))
+            .expect("j.md")
+            .contains("Real text on page one.")
+    );
+
+    let mixed_json = Command::new(WEAVON)
+        .current_dir(&work.0)
+        .args(["joined.pdf", "-o", "j2.md", "--json"])
+        .output()
+        .expect("convert mixed pdf json mode");
+    let mixed_json_err = String::from_utf8_lossy(&mixed_json.stderr);
+    assert!(mixed_json.status.success(), "{mixed_json_err}");
+    assert!(
+        fs::read_to_string(work.0.join("j2.md"))
+            .expect("j2.md")
+            .contains("Real text on page one.")
+    );
+    let diags: Value = serde_json::from_slice(&mixed_json.stderr).expect("JSON warnings on stderr");
+    assert!(
+        diags
+            .as_array()
+            .expect("diagnostics array")
+            .iter()
+            .any(|d| d["code"] == SCANNED_PAGE_DIAGNOSTIC_CODE),
+        "{diags}"
+    );
+
+    for (out_name, extra) in [("s1.md", None), ("s2.md", Some("--json"))] {
+        let mut args = vec!["scan.pdf", "-o", out_name];
+        if let Some(flag) = extra {
+            args.push(flag);
+        }
+        let pure = Command::new(WEAVON)
+            .current_dir(&work.0)
+            .args(&args)
+            .output()
+            .expect("convert pure scan pdf");
+        let stderr = String::from_utf8_lossy(&pure.stderr);
+        assert_eq!(pure.status.code(), Some(4), "{args:?}: {stderr}");
+        assert!(!work.0.join(out_name).exists(), "{args:?}");
+        if extra.is_some() {
+            let error: Value = serde_json::from_slice(&pure.stderr).expect("JSON error");
+            assert_eq!(error["code"], "E_OCR_PACK_MISSING", "{error}");
+        } else {
+            assert!(stderr.contains("OCR"), "{stderr}");
+        }
+    }
+}
