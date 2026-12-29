@@ -54,12 +54,18 @@ _G.vim = {
       end
     end,
     nvim_create_autocmd = function(event, opts)
-      table.insert(autocmds, { event = event, group = opts.group, pattern = opts.pattern, callback = opts.callback })
+      for _, name in ipairs(type(event) == "table" and event or { event }) do
+        table.insert(autocmds, { event = name, group = opts.group, pattern = opts.pattern, callback = opts.callback })
+      end
     end,
     nvim_create_user_command = function(name, fn, opts) user_commands[name] = { fn = fn, opts = opts } end,
     nvim_buf_get_name = function() return buffer.name end,
     nvim_buf_get_lines = function() return buffer.lines end,
     nvim_buf_is_valid = function() return true end,
+    nvim_buf_is_loaded = function() return buffer.loaded ~= false end,
+    nvim_buf_get_changedtick = function() return buffer.tick or 0 end,
+    nvim_buf_set_lines = function(_, _, _, _, lines) buffer.lines = lines end,
+    nvim_buf_call = function(buf, fn) buffer.written = buf; fn() end,
     nvim_get_current_buf = function() return 7 end,
   },
   schedule = function(fn) fn() end,
@@ -88,6 +94,7 @@ _G.vim = {
     end,
   },
   empty_dict = function() return {} end,
+  islist = function(value) return type(value) == "table" and (next(value) == nil or value[1] ~= nil) end,
   trim = function(text) return (text:gsub("^%s+", ""):gsub("%s+$", "")) end,
   uv = { fs_stat = function(path) return files[path] and { type = files[path] } end },
   cmd = function(command)
@@ -96,12 +103,16 @@ _G.vim = {
   end,
   ui = { open = function(path) table.insert(opened, path) return {} end },
   bo = setmetatable({}, { __index = function() return buffer end }),
+  b = { [7] = {} },
+  split = function(text) return { text } end,
   fs = {
     dirname = function(path) return (path:match("^(.*)/[^/]*$")) end,
     basename = function(path) return (path:match("[^/]*$")) end,
     root = function() return root_result end,
   },
   fn = {
+    winsaveview = function() return {} end,
+    winrestview = function() end,
     getcwd = function() return "/work" end,
     getline = function(line) return buffer.lines[line] or "" end,
     byteidxcomp = function(text, index) return text == "😃 Text" and index == 2 and 5 or index end,
@@ -133,7 +144,7 @@ local weavon = require("weavon")
 local locator = require("weavon.locator")
 local calls, replies = {}, {}
 weavon.run = function(args, opts, on_exit)
-  table.insert(calls, { args = args, opts = opts })
+  table.insert(calls, { args = args, opts = opts, finish = on_exit })
   local result = table.remove(replies, 1)
   if result then on_exit(result) end
 end
@@ -192,6 +203,28 @@ check("convert refuses an unknown format", #calls == 3 and _G.last_notice:find("
 
 local INJECTION_ARGS = { "check", "--checks", "injection", "--format", "json", "--fail-on", "never" }
 
+group("relative output paths", function()
+  local out = "読 #1.html"
+  weavon.convert("html", out)
+  check("convert resolves a relative output in the editor folder", last(calls).args[#last(calls).args - 1] == "/work/" .. out)
+  weavon.diff("old.md", "html", out)
+  check("diff resolves a relative output in the editor folder", last(calls).args[#last(calls).args - 1] == "/work/" .. out)
+end)
+
+group("stale formatting", function()
+  weavon.fmt(0)
+  buffer.tick = 1
+  local lines = buffer.lines
+  last(calls).finish({ code = 0, stdout = "old text\n" })
+  check("fmt preserves edits made while formatting", buffer.lines == lines)
+  buffer.lines = lines
+  weavon.fmt(0)
+  buffer.loaded = false
+  last(calls).finish({ code = 0, stdout = "old text\n" })
+  check("fmt leaves an unloaded buffer alone", buffer.lines == lines)
+  buffer.lines, buffer.loaded = lines, true
+end)
+
 group("check injection", function()
   buffer.modified = false
   decoded.FINDINGS = {
@@ -219,6 +252,40 @@ group("check injection", function()
   check("check puts a finding with no location on the first line", incomplete.code == "W_SHIELD_INCOMPLETE"
     and incomplete.lnum == 0 and incomplete.col == 0 and incomplete.severity == 2)
   check("check opens the quickfix list of its namespace", #quickfix == 1 and quickfix[1].namespace == "weavon-injection" and quickfix[1].open == true)
+end)
+
+group("stale checks", function()
+  weavon.check("lint", 0, false)
+  local first = last(calls)
+  weavon.check("lint", 0, false)
+  last(calls).finish({ code = 0, stdout = "[]" })
+  local current = last(diagnostic_sets)
+  first.finish({ code = 0, stdout = "FINDINGS" })
+  check("older lint cannot replace a newer result", last(diagnostic_sets) == current)
+  weavon.check("lint", 0, false)
+  buffer.tick = 2
+  last(calls).finish({ code = 0, stdout = "FINDINGS" })
+  check("lint ignores changes to the buffer", last(diagnostic_sets) == current)
+
+  _G.last_notice, _G.last_level = nil, nil
+  weavon.check("lint", 0, true)
+  buffer.tick = 3
+  last(calls).finish({ code = 0, stdout = "FINDINGS" })
+  check("explicit lint warns when the buffer changes before results arrive",
+    last(diagnostic_sets) == current
+    and _G.last_notice == "The buffer changed while weavon lint ran. Run :WeavonLint again."
+    and _G.last_level == 3)
+
+  local qf_before = #quickfix
+  weavon.check("lint", 0, true)
+  local explicit = last(calls)
+  weavon.check("lint", 0, false)
+  local save_run = last(calls)
+  explicit.finish({ code = 0, stdout = "[]" })
+  save_run.finish({ code = 0, stdout = "FINDINGS" })
+  check("a save lint after explicit lint still opens the quickfix list",
+    #quickfix == qf_before + 1 and quickfix[#quickfix].namespace == "weavon")
+  while #quickfix > qf_before do table.remove(quickfix) end
 end)
 
 group("check an unsaved buffer", function()
@@ -249,6 +316,17 @@ group("check failures", function()
   weavon.check("injection", 0, true)
   check("a check that prints no JSON shows an error",
     _G.last_notice == "weavon check --checks injection printed text that is not JSON." and #diagnostic_sets == sets)
+end)
+
+group("malformed diagnostics", function()
+  local sets = #diagnostic_sets
+  for _, value in ipairs({ "message", { 1 }, { { help = "see logs" } } }) do
+    decoded.BAD = value
+    reply({ stdout = "BAD" })
+    weavon.check("lint", 0, true)
+    check("malformed findings show an error and keep diagnostics",
+      _G.last_notice == "weavon lint returned invalid diagnostics." and _G.last_level == 4 and #diagnostic_sets == sets)
+  end
 end)
 
 group("build", function()
@@ -464,6 +542,9 @@ group("preview", function()
   wipeout({ buf = 7 })
   check("BufWipeout for the previewed buffer stops the server", same(proc3.killed, { "sigterm" }) and not weavon.preview_state().running)
   check("preview_stop is idempotent when no server runs", weavon.preview_stop() == false)
+  _G.last_notice = nil
+  proc3.opts.stderr(nil, "preview at http://127.0.0.1:43210/\n")
+  check("late startup text cannot revive a stopped preview", _G.last_notice == nil and weavon.preview_state().port == nil)
 
   weavon.preview(0, "html")
   local proc4 = last(system_calls)
@@ -475,6 +556,19 @@ group("preview", function()
   proc5.on_exit({ code = 4, stdout = "", stderr = "weavon preview: Address already in use\n" })
   check("preview reports an unexpected non-zero exit",
     _G.last_notice == "weavon preview: Address already in use" and _G.last_level == 4 and not weavon.preview_state().running)
+
+  weavon.preview(0, "html")
+  local missing = last(system_calls)
+  missing.opts.stderr(nil, "Cannot open ")
+  missing.opts.stderr(nil, "文.md\n")
+  missing.on_exit({ code = 4, stdout = "" })
+  check("preview shows the error from the stderr callback", _G.last_notice == "Cannot open 文.md")
+
+  buffer.modified = true
+  weavon.preview(9, "html", { bang = true })
+  check("preview writes the requested buffer", buffer.written == 9)
+  weavon.preview_stop()
+  buffer.modified = false
 
   system_error = "ENOENT: weavon not found"
   check("preview reports spawn errors cleanly", weavon.preview(0, "html") == false
@@ -496,6 +590,20 @@ group("preview", function()
     _G.last_notice == nil and weavon.preview_state().running)
   weavon.preview_stop()
   check("stopping the replaced preview kills the current process", same(proc7.killed, { "sigterm" }))
+  weavon.preview(0, "html")
+  local deleted = last(system_calls)
+  local has_unload = false
+  for _, item in ipairs(autocmds) do
+    if item.group == "weavon-preview" and item.event == "BufUnload" then
+      has_unload = true
+    end
+  end
+  check("reloading the buffer does not register BufUnload to stop the preview", not has_unload)
+  for _, item in ipairs(autocmds) do
+    if item.group == "weavon-preview" and item.event == "BufDelete" then item.callback({ buf = 7 }) end
+  end
+  check("deleting the buffer stops its preview", same(deleted.killed, { "sigterm" }))
+  weavon.preview_stop()
   weavon.setup({ preview = { port = 0, open = true, args = {} } })
 end)
 

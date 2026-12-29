@@ -29,7 +29,7 @@ from ._errors import (
     WeavonUtf8Error,
 )
 from ._host import _DATA, _PROGRESS, HostCalls
-from .ast import Document
+from .ast import Document, Source
 
 __all__ = [
     "CompatMode",
@@ -46,8 +46,6 @@ __all__ = [
     "_CtypesCancelToken",
     "default_client",
 ]
-
-Source = Union[str, bytes, bytearray, memoryview]
 
 # Status codes of WeavonResult.status (weavon.h).
 _OK = 0
@@ -101,13 +99,17 @@ class CompatMode(enum.IntEnum):
 _OLD_PANDOC_ALIASES = ("pandoc-3.14", "pandoc-3.13")
 
 
+def _mode(value: int) -> CompatMode:
+    if isinstance(value, bool) or not isinstance(value, int) or value not in (0, 1):
+        raise WeavonInvalidArgError("mode must be 0 (native) or 1 (Pandoc 3.15).", _ERR_INVALID_ARG)
+    return CompatMode(value)
+
+
 def resolve_mode(mode: CompatMode, compat: Optional[Union[str, int]]) -> CompatMode:
     if compat is None:
-        return CompatMode(mode)
-    if isinstance(compat, int) and not isinstance(compat, bool):
-        if compat in (0, 1):
-            return CompatMode(compat)
-        raise WeavonInvalidArgError(f"unknown mode {compat}. The modes are 0 (native) and 1 (Pandoc 3.15).", 1)
+        return _mode(mode)
+    if isinstance(compat, int):
+        return _mode(compat)
     if compat == "native":
         return CompatMode.NATIVE
     if compat in ("pandoc", "pandoc-3.15", *_OLD_PANDOC_ALIASES):
@@ -264,35 +266,31 @@ def _load_library(lib_path: Union[str, "os.PathLike[str]", None]) -> tuple:
     directory of the library.
     """
     name = _library_name()
-    explicit: List[tuple] = []
-    if lib_path is not None:
-        explicit.append(("lib_path", Path(lib_path)))
-    env = os.environ.get("WEAVON_LIB_PATH")
-    if env:
-        explicit.append(("WEAVON_LIB_PATH", Path(env)))
-    for label, path in explicit:
-        if path.is_dir():
-            path = path / name
-        if not path.is_file():
-            raise _not_found(f"{label} names {str(path)!r}, and that file does not exist.")
-        try:
-            resolved = str(path.resolve())
-            return ctypes.CDLL(resolved), resolved
-        except OSError as exc:
-            raise _not_found(f"Could not load {str(path)!r} from {label}: {exc}") from exc
-
     adjacent = Path(__file__).resolve().parent / name
-    if adjacent.is_file():
-        resolved = str(adjacent)
-        return ctypes.CDLL(resolved), resolved
+    if lib_path is not None:
+        label, path = "lib_path", Path(lib_path)
+    elif env := os.environ.get("WEAVON_LIB_PATH"):
+        label, path = "WEAVON_LIB_PATH", Path(env)
+    elif adjacent.is_file():
+        label, path = "the weavon package", adjacent
+    else:
+        found = ctypes.util.find_library("weavon_c")
+        for candidate in filter(None, (found, name)):
+            try:
+                return ctypes.CDLL(candidate), str(candidate)
+            except OSError:
+                continue
+        raise _not_found(f"Could not find {name}.")
 
-    found = ctypes.util.find_library("weavon_c")
-    for candidate in filter(None, (found, name)):
-        try:
-            return ctypes.CDLL(candidate), str(candidate)
-        except OSError:
-            continue
-    raise _not_found(f"Could not find {name}.")
+    if path.is_dir():
+        path = path / name
+    if not path.is_file():
+        raise _not_found(f"{label} names {str(path)!r}, and that file does not exist.")
+    try:
+        resolved = str(path.resolve())
+        return ctypes.CDLL(resolved), resolved
+    except OSError as exc:
+        raise _not_found(f"Could not load {str(path)!r} from {label}. {exc}") from exc
 
 
 def _bind(lib: ctypes.CDLL) -> None:
@@ -522,7 +520,7 @@ class WeavonClient:
                 "input_formats requires libweavon_c 0.3.0 or newer (weavon_list_input_formats).",
                 _ERR_INVALID_ARG,
             )
-        text = _decode_result(self._call("weavon_list_input_formats", int(mode)), "input_formats")
+        text = _decode_result(self._call("weavon_list_input_formats", _mode(mode)), "input_formats")
         return [line for line in text.split("\n") if line]
 
     def output_formats(self, mode: CompatMode = CompatMode.NATIVE) -> List[str]:
@@ -532,7 +530,7 @@ class WeavonClient:
                 "output_formats requires libweavon_c 0.3.0 or newer (weavon_list_output_formats).",
                 _ERR_INVALID_ARG,
             )
-        text = _decode_result(self._call("weavon_list_output_formats", int(mode)), "output_formats")
+        text = _decode_result(self._call("weavon_list_output_formats", _mode(mode)), "output_formats")
         return [line for line in text.split("\n") if line]
 
     def convert_bytes(
@@ -576,7 +574,7 @@ class WeavonClient:
         base_c = _c_string(base_url, "base_url")
         math_c = _c_string(math, "math")
         timeout_val = _timeout_ms(timeout_ms)
-        mode_value = int(mode)
+        mode_value = _mode(mode)
         c_token = self._cancel_handle(cancel_token)
         default_math = math is None or (mode == CompatMode.NATIVE and math == "mathml")
         needs_ex = bool(standalone) or bool(toc) or not default_math or timeout_val > 0 or c_token is not None
@@ -650,7 +648,7 @@ class WeavonClient:
         reference = None if reference_doc is None else _source_bytes(reference_doc, "reference_doc")
         options = _ConvertOptions(
             struct_size=ctypes.sizeof(_ConvertOptions),
-            mode=int(mode),
+            mode=_mode(mode),
             main_content=int(bool(main_content)),
             clean=int(bool(clean)),
             base_url=_c_string(base_url, "base_url"),

@@ -480,6 +480,7 @@ def lint(
     _refuse_native_options(timeout_ms=timeout_ms or None)
     check_not_cancelled(cancel_token)
     emit_progress(progress, "lint")
+    check_not_cancelled(cancel_token)
     return default_client().lint(source, from_format, format=format)
 
 

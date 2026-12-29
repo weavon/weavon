@@ -201,7 +201,8 @@ class ConvertTextTest(CompatTestCase):
                 pypandoc.convert_text("# A", "html", extra_args=args)
 
     def test_filter_programs_are_refused(self) -> None:
-        for call in ({"filters": ["pandoc-crossref"]}, {"extra_args": ["-F", "pandoc-crossref"]}):
+        for call in ({"filters": ["pandoc-crossref"]}, {"extra_args": ["-F", "pandoc-crossref"]},
+                     {"filters": "pandoc-crossref next.lua"}):
             with self.subTest(call=call), self.assertRaisesRegex(CompatError, "filter program 'pandoc-crossref'"):
                 pypandoc.convert_text("# A", "html", **call)
 
@@ -309,6 +310,10 @@ class NativeOptionsTest(CompatTestCase):
         for args in ([f"--lua-filter={plain}"], ["-L", str(plain)], [f"-L{plain}"], ["--lua-filter", spaced]):
             with self.subTest(args=args):
                 self.assertEqual(self.convert("a", *args), "<p>A</p>\n")
+        second = self.write("second 読.lua", "function Str(s) return pandoc.Str(s.text .. 'b') end\n")
+        for filters in (f"{spaced} {second}", f'"{spaced}" "{second}"', [spaced, second]):
+            with self.subTest(filters=filters):
+                self.assertEqual(pypandoc.convert_text("a", "html", format="md", filters=filters), "<p>Ab</p>\n")
         for filters in (spaced, Path(spaced), [spaced], f"{self.write('one.lua', script)} {self.write('two.lua', script)}"):
             with self.subTest(filters=filters):
                 self.assertEqual(pypandoc.convert_text("a", "html", format="md", filters=filters), "<p>A</p>\n")

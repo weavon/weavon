@@ -245,9 +245,7 @@ export interface NativeDocument {
   meta(): Record<string, unknown>;
   walk(callbacks: SelectiveWalkCallbacks): this;
   chunks(options?: DocChunkOptions): WeavonChunk[];
-  lint(options?: DocLintOptions & { format: "human" }): string;
-  lint(options?: DocLintOptions & { format: "sarif" }): Record<string, unknown>;
-  lint(options?: DocLintOptions): LintFinding[];
+  lint<F extends LintFormat = "json">(options?: DocLintOptions & { format?: F }): LintOutput<F>;
 }
 
 /** Alias for `NativeDocument`. */
@@ -331,16 +329,25 @@ export declare function chunk(options: Sync<ChunkOptions & { overlap?: number }>
 export declare function chunkAsync(input: string | BinaryInput, options?: ChunkCallOptions): Promise<WeavonChunk[]>;
 export declare function chunkAsync(options: ChunkOptions & { overlap?: number }): Promise<WeavonChunk[]>;
 
+type LintFormat = LintOptions["format"];
+type LintOutput<F extends LintFormat> =
+  F extends "human" ? string : F extends "sarif" ? Record<string, unknown> : LintFinding[];
 /** The result of `lint`, which depends on `format`. */
-export type LintResult = LintFinding[] | Record<string, unknown> | string;
+export type LintResult = LintOutput<LintFormat>;
 /** The options of `lintAsync`, without the input. */
 export type LintCallOptions = Omit<LintOptions, "input" | "inputBase64">;
 
 /** Checks a document and returns its findings, or a SARIF object, or text for people. */
-export declare function lint(input: string | BinaryInput, options?: Sync<LintCallOptions>): LintResult;
-export declare function lint(options: Sync<LintOptions>): LintResult;
-export declare function lintAsync(input: string | BinaryInput, options?: LintCallOptions): Promise<LintResult>;
-export declare function lintAsync(options: LintOptions): Promise<LintResult>;
+export declare function lint<F extends LintFormat = "json">(
+  input: string | BinaryInput, options?: Sync<LintCallOptions> & { format?: F },
+): LintOutput<F>;
+export declare function lint<F extends LintFormat = "json">(options: Sync<LintOptions> & { format?: F }): LintOutput<F>;
+export declare function lintAsync<F extends LintFormat = "json">(
+  input: string | BinaryInput, options?: LintCallOptions & { format?: F },
+): Promise<LintOutput<F>>;
+export declare function lintAsync<F extends LintFormat = "json">(
+  options: LintOptions & { format?: F },
+): Promise<LintOutput<F>>;
 
 /** The options of `inspectAsync` and `checkAsync`, without the input. */
 export type DocumentCallOptions = Omit<DocumentOptions, "input" | "inputBase64">;
@@ -388,8 +395,9 @@ export type ParseOptions = Omit<ConvertOptions, "input" | "inputBase64" | "to">;
 export type RenderOptions = Omit<ConvertOptions, "input" | "inputBase64" | "from">;
 /**
  * The options of `transform`. The reader options, for example `from` and
- * `mainContent`, go to `parse`. `compat` and the callbacks go to `parse` and
- * `render`. The other options go to `render`.
+ * `mainContent`, go to `parse`. Both steps receive files, media, callbacks
+ * and compatibility settings. `maxInputBytes` limits the source and its files.
+ * Rendering the generated JSON uses at least the default input limit.
  */
 export interface TransformOptions extends RenderOptions {
   /** The input format. The default finds it from the input. */
@@ -417,9 +425,8 @@ export declare class WeavonClient {
   diff(options: Sync<DiffOptions & { to: "pdf" | "docx" }>): Uint8Array;
   diff(options: Sync<DiffOptions>): string;
   chunk(options: Sync<ChunkOptions>): WeavonChunk[];
-  lint(options: Sync<LintOptions & { format: "human" }>): string;
-  lint(options: Sync<LintOptions & { format: "sarif" }>): Record<string, unknown>;
-  lint(options: Sync<LintOptions>): LintFinding[];
+  lint<F extends LintFormat = "json">(options: Sync<LintOptions> & { format?: F }): LintOutput<F>;
+  lintAsync<F extends LintFormat = "json">(options: LintOptions & { format?: F }): Promise<LintOutput<F>>;
   /** Returns the format, the outline and the address of each top-level block. */
   inspect(options: Sync<DocumentOptions>): InspectResult;
   /** Returns the text of the document, or of the part at `address`. */
@@ -439,9 +446,9 @@ export declare class WeavonClient {
   /** Reads a document, applies the filter and writes the result. */
   transform(input: string | BinaryInput, options: TransformOptions): string;
 }
-export interface WeavonClient extends AsyncMethods {}
+export interface WeavonClient extends Omit<AsyncMethods, "lintAsync"> {}
 
 /** Loads the module from bytes, a `WebAssembly.Module` or a `Response`. */
 export declare function createWeavon(source: WasmSource): Promise<WeavonClient>;
 /** Loads the module from a path, a `file:` URL, any `createWeavon` source, or `WEAVON_WASM_PATH`. */
-export declare function loadWeavon(source?: string | URL | WasmSource): Promise<WeavonClient>;
+export declare function loadWeavon(source?: string | URL | PromiseLike<string | URL> | WasmSource): Promise<WeavonClient>;

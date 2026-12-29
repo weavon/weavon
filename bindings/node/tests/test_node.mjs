@@ -108,6 +108,33 @@ test("createWeavon accepts bytes and loadWeavon reports a missing file", async (
   });
 });
 
+test("loadWeavon reads file URLs with escaped path characters", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "読 # % "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "test module.wasm");
+  cpSync(wasmPath, file);
+  const url = pathToFileURL(file);
+  for (const source of [file, url, url.href, Promise.resolve(url)]) {
+    const client = await loadWeavon(source);
+    assert.equal(client.convert({ input: "ok", to: "html" }), "<p>ok</p>\n");
+  }
+});
+
+test("transform checks the input budget before invoking a visitor", () => {
+  let visited = false;
+  const filter = { inline() { visited = true; } };
+  const media = { image: new Uint8Array(2) };
+  for (const options of [{ maxInputBytes: 1 }, { maxInputBytes: 3, media }]) {
+    assert.throws(
+      () => weavon.transform("é", { to: "html", filter, ...options }),
+      new RegExp(`limit of ${options.maxInputBytes} bytes`),
+    );
+    assert.equal(visited, false);
+  }
+  assert.equal(weavon.transform("é", { to: "html", maxInputBytes: 4, media, filter }), "<p>é</p>\n");
+  assert.equal(visited, true);
+});
+
 test("convert Markdown to HTML, SVG math and PDF", () => {
   assert.match(weavon.convert({ input: "# Hi\n\n*x*", from: "markdown", to: "html" }), /<h1 id="hi">Hi<\/h1>\n<p><em>x<\/em><\/p>/);
   assert.match(weavon.convert({ input: "$x^2$", to: "html", math: "svg" }), /<svg [^>]*class="math inline"/);

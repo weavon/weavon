@@ -71,6 +71,12 @@ class BackendDetectionTest(unittest.TestCase):
 
 
 class ManagedDocumentTest(unittest.TestCase):
+    def test_managed_documents_can_be_displayed_and_compared(self) -> None:
+        first = Document.parse("one")
+        self.assertIn("Document", repr(first))
+        self.assertEqual(first, first)
+        self.assertNotEqual(first, Document.parse("two"))
+
     def test_parse_meta_blocks_json_and_render(self) -> None:
         doc = Document.parse(SAMPLE_DOC, "markdown")
         self.assertIsInstance(doc, Document)

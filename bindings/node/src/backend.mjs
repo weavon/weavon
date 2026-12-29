@@ -8,8 +8,8 @@ import {
 } from "../core.mjs";
 
 const isNode = Boolean(globalThis.process?.versions?.node) && import.meta.url.startsWith("file:");
-const [fs, nodeModule, workerThreads] = isNode
-  ? await Promise.all([import("node:fs"), import("node:module"), import("node:worker_threads")])
+const [fs, nodeModule, workerThreads, nodePath] = isNode
+  ? await Promise.all([import("node:fs"), import("node:module"), import("node:worker_threads"), import("node:path")])
   : [];
 
 function invalid(message, options) {
@@ -32,7 +32,7 @@ function loadAddon(require) {
   if (path) {
     let loaded;
     try {
-      loaded = require(path);
+      loaded = require(nodePath.resolve(path));
     } catch (cause) {
       throw invalid(`could not load the native addon from WEAVON_NATIVE_PATH (${path}): ${cause.message}`, { cause });
     }
@@ -174,7 +174,7 @@ export function readWasm(path = defaultWasmPath()) {
     throw invalid("only Node.js reads the module from a file. In a browser, use createWeavon(fetch(url)).");
   }
   try {
-    return fs.readFileSync(path);
+    return fs.readFileSync(typeof path === "string" && /^file:\/\//i.test(path) ? new URL(path) : path);
   } catch (error) {
     throw invalid(`could not read the module at ${String(path)}: ${error.message}`, { cause: error });
   }

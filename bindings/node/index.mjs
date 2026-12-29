@@ -198,7 +198,9 @@ export class WeavonClient {
     for (const visitor of filter === undefined ? [] : [filter].flat()) {
       doc = walk(doc, visitor);
     }
-    return this.render(doc, pick((name) => !READS.has(name)));
+    const output = pick((name) => !READS.has(name));
+    if (output.maxInputBytes < MAX_INPUT_BYTES) delete output.maxInputBytes;
+    return this.render(doc, output);
   }
 }
 
@@ -215,6 +217,8 @@ const READS = new Set([
   "enableInclude",
 ]);
 const READS_AND_WRITES = new Set([
+  "maxInputBytes",
+  "media",
   "compat",
   "compatMode",
   "tabStop",

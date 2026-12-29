@@ -75,17 +75,20 @@ class LspClient {
     this.pending = new Map();
     this.capabilities = null;
     this.startPromise = null;
+    this._exitTimer = null;
   }
 
   start() {
     if (this.state === "running") return Promise.resolve(this.capabilities);
     if (this.state === "starting" && this.startPromise) return this.startPromise;
+    if (this.state === "stopping") this._cleanupProcess(new Error("weavon lsp stopped."));
     this.state = "starting";
     this.parser = new MessageParser();
-    this.startPromise = this._spawnAndInitialize().catch((error) => {
-      this._cleanupProcess(error);
+    const starting = this._spawnAndInitialize().catch((error) => {
+      if (this.startPromise === starting) this._cleanupProcess(error);
       throw error;
     });
+    this.startPromise = starting;
     return this.startPromise;
   }
 
@@ -97,9 +100,15 @@ class LspClient {
     });
     this.child = child;
     child.stdin?.on("error", () => {});
-    child.stdout.on("data", (chunk) => this._handleStdout(chunk));
-    child.stderr?.on("data", () => {});
+    child.stdout.on("data", (chunk) => {
+      if (this.child === child) this._handleStdout(chunk);
+    });
+    let stderr = "";
+    child.stderr?.setEncoding("utf8").on("data", (text) => {
+      stderr = (stderr + text).slice(-8192);
+    });
     child.on("error", (error) => {
+      if (this.child !== child) return;
       const wrapped =
         error.code === "ENOENT"
           ? new Error(`Weavon could not start ${this.command}. Install weavon or set weavon.binaryPath.`)
@@ -107,12 +116,18 @@ class LspClient {
       this._cleanupProcess(wrapped);
       this.onError(wrapped);
     });
-    child.on("exit", (code, signal) => {
+    const finishExit = (code, signal) => {
       if (this.child !== child) return;
-      const wasStopping = this.state === "stopping";
-      this._cleanupProcess(new Error(`weavon lsp exited (${signal ?? code ?? "unknown"}).`));
-      if (!wasStopping) this.onExit({ code, signal });
+      const wasRunning = this.state === "running";
+      this._cleanupProcess(new Error(stderr.trim() || `weavon lsp exited (${signal ?? code ?? "unknown"}).`));
+      if (wasRunning) this.onExit({ code, signal });
+    };
+    child.on("exit", (code, signal) => {
+      if (this.child !== child || this._exitTimer) return;
+      this._exitTimer = setTimeout(() => finishExit(code, signal), 50);
+      this._exitTimer.unref?.();
     });
+    child.on("close", finishExit);
 
     const result = await this._sendRequest("initialize", {
       processId: process.pid,
@@ -255,15 +270,17 @@ class LspClient {
       try {
         await this._sendRequest("shutdown", null, 1500);
       } catch {}
+      if (this.child !== child) return;
       this._write({ jsonrpc: "2.0", method: "exit", params: null });
     }
     this._cleanupProcess(new Error("weavon lsp stopped."));
-    if (child && child.exitCode === null && !child.killed) {
-      child.kill();
-    }
   }
 
   _cleanupProcess(error) {
+    if (this._exitTimer) {
+      clearTimeout(this._exitTimer);
+      this._exitTimer = null;
+    }
     for (const [id, entry] of this.pending.entries()) {
       this.pending.delete(id);
       clearTimeout(entry.timer);
@@ -279,6 +296,17 @@ class LspClient {
         child.stdin.end();
       } catch {}
     }
+    if (child?.stdout && !child.stdout.destroyed) {
+      try {
+        child.stdout.destroy();
+      } catch {}
+    }
+    if (child?.stderr && !child.stderr.destroyed) {
+      try {
+        child.stderr.destroy();
+      } catch {}
+    }
+    if (child && child.exitCode === null && !child.signalCode && !child.killed) child.kill();
   }
 }
 

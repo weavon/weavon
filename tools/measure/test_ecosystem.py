@@ -717,11 +717,14 @@ class PackagingTest(unittest.TestCase):
 
     def test_bad_inputs_are_errors_and_change_no_file(self):
         before = self.manifests()
+        archive = self.update.archive_name(TAG, "x86_64-pc-windows-msvc")
         cases = (
             (("0.1.0", self.sums(TAG)), {}, "tag"),
             ((TAG, "not a checksum line\n"), {}, "line 1"),
+            ((TAG, self.sums(TAG) + f"{'0' * 64} *{archive}\n"), {}, "conflicting checksums"),
             ((TAG, self.sums(TAG)), {"source_sha256": "abc"}, "--source-sha256"),
             ((TAG, self.sums(TAG)), {"date": "12/12/2026"}, "--release-date"),
+            ((TAG, self.sums(TAG)), {"date": "2027-02-29"}, "--release-date"),
             ((f"v{NEXT_RELEASE}-rc.1", self.sums(f"v{NEXT_RELEASE}-rc.1")), {}, "pkgver allows no hyphen"),
         )
         for args, options, message in cases:
@@ -1041,6 +1044,49 @@ class NeovimTest(unittest.TestCase):
         result = subprocess.run(["luajit", str(NVIM / "tests" / "test_weavon.lua")], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("not ok", result.stdout)
+
+    @unittest.skipUnless(shutil.which("nvim") and os.name != "nt", "needs nvim on Unix")
+    def test_preview_survives_edit_and_stops_on_bdelete(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            doc = root / "live.md"
+            doc.write_text("# Live\n\nhello\n", encoding="utf-8")
+            log = root / "preview.log"
+            out = root / "status.txt"
+            script = root / "check.lua"
+            script.write_text(
+                "vim.opt.swapfile = false\n"
+                "vim.opt.hidden = true\n"
+                "vim.opt.rtp:prepend(vim.env.PLUG)\n"
+                "local weavon = require('weavon')\n"
+                "weavon.setup({ cmd = vim.env.FAKE_CLI, preview = { open = false, port = 0 } })\n"
+                "vim.cmd('edit ' .. vim.fn.fnameescape(vim.env.DOC))\n"
+                "weavon.preview(0, 'html')\n"
+                "vim.wait(4000, function() return weavon.preview_state().port ~= nil end, 50)\n"
+                "local lines = { 'start=' .. tostring(weavon.preview_state().running) }\n"
+                "vim.cmd('edit')\n"
+                "vim.wait(400, function() return false end, 50)\n"
+                "table.insert(lines, 'after_edit=' .. tostring(weavon.preview_state().running))\n"
+                "vim.cmd('bdelete!')\n"
+                "vim.wait(1500, function() return not weavon.preview_state().running end, 50)\n"
+                "table.insert(lines, 'after_bdelete=' .. tostring(weavon.preview_state().running))\n"
+                "vim.fn.writefile(lines, vim.env.OUT)\n"
+                "vim.cmd('qa!')\n",
+                encoding="utf-8",
+            )
+            env = dict(os.environ, PLUG=str(NVIM), DOC=str(doc), OUT=str(out),
+                       FAKE_CLI=str(VIM / "tests" / "fake_preview.py"), WEAVON_FAKE_LOG=str(log))
+            result = subprocess.run(
+                ["nvim", "--headless", "-u", "NONE", "-c", f"luafile {script.name}", "+qa!"],
+                cwd=root, env=env, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(out.read_text(encoding="utf-8").splitlines(), [
+                "start=true",
+                "after_edit=true",
+                "after_bdelete=false",
+            ])
+            self.assertIn("stopped", log.read_text(encoding="utf-8").splitlines())
 
 
 class VimTest(unittest.TestCase):

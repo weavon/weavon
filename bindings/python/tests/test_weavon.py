@@ -8,10 +8,13 @@ Run them with WEAVON_LIB_PATH set to the library:
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -69,11 +72,26 @@ class VersionTest(unittest.TestCase):
             self.assertNotIn(leaked, weavon.__all__)
             self.assertFalse(hasattr(weavon, leaked), f"leaked attribute {leaked!r} on weavon")
 
-    def test_client_with_explicit_path(self) -> None:
-        import os
+    def test_document_parse_type_hints_resolve_at_runtime(self) -> None:
+        import typing
 
+        hints = typing.get_type_hints(Document.parse)
+        self.assertIn("data", hints)
+        self.assertIn("return", hints)
+
+    def test_client_with_explicit_path(self) -> None:
         client = WeavonClient(os.environ["WEAVON_LIB_PATH"])
         self.assertEqual(client.version(), weavon.version())
+
+    def test_broken_bundled_library_reports_its_path(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="読 [lib] ") as folder:
+            binary = Path(folder, weavon._ffi._library_name())
+            binary.write_bytes(b"not a shared library")
+            with patch.dict(os.environ, WEAVON_LIB_PATH=""), patch.object(weavon._ffi, "__file__", str(binary)):
+                with self.assertRaises(WeavonLibraryNotFoundError) as caught:
+                    WeavonClient()
+            self.assertIn(str(binary), str(caught.exception))
+            self.assertIsInstance(caught.exception.__cause__, OSError)
 
     def test_missing_library_has_clear_error(self) -> None:
         with self.assertRaises(WeavonLibraryNotFoundError) as ctx:
@@ -83,6 +101,18 @@ class VersionTest(unittest.TestCase):
 
 
 class ConvertTest(unittest.TestCase):
+    def test_mode_is_checked_before_integer_conversion(self) -> None:
+        client = WeavonClient()
+        for mode in (True, 1.5, 2, 1 << 32, "0"):
+            for call in (weavon.convert, client.convert, client.convert_with_diagnostics):
+                with self.subTest(mode=mode, call=call):
+                    with self.assertRaises(WeavonInvalidArgError) as caught:
+                        call("text", "html", mode=mode)
+                    self.assertEqual(caught.exception.status, 1)
+            for formats in (client.input_formats, client.output_formats):
+                with self.subTest(mode=mode, call=formats), self.assertRaises(WeavonInvalidArgError):
+                    formats(mode)
+
     def test_markdown_to_html(self) -> None:
         html = weavon.convert("# Hi\n\n*x*", "html", "markdown")
         self.assertIn('<h1 id="hi">Hi</h1>', html)

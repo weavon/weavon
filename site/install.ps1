@@ -32,6 +32,7 @@ function Install-Weavon {
     $ApiUrl = 'https://api.github.com/repos/weavon/weavon/releases/latest'
     $Target = 'x86_64-pc-windows-msvc'
     if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Weavon\bin' }
+    $InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
     if (-not $ReleaseBaseUrl) { $ReleaseBaseUrl = "$RepoUrl/releases/download" }
     if ($env:WEAVON_AS_PANDOC -in @('1', 'true', 'yes')) { $AsPandoc = $true }
     if ($env:WEAVON_NO_MODIFY_PATH -in @('1', 'true', 'yes')) { $NoModifyPath = $true }
@@ -114,6 +115,44 @@ function Install-Weavon {
         }
     }
 
+    function Remove-OldPrograms {
+        Get-ChildItem -LiteralPath $InstallDir -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^(weavon\.exe\.old-(pandoc-)?|pandoc\.exe\.weavon-old-)([0-9]+|[0-9a-f]{32})$' } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+
+    function Set-PandocLink([bool] $Owned) {
+        $previous = $null
+        if ($Owned) {
+            $previous = "$Exe.old-pandoc-$PID"
+            Move-Item -LiteralPath $PandocExe -Destination $previous
+        } elseif (Test-Path -LiteralPath $PandocExe) {
+            $previous = $SavedPandoc
+            Move-Item -LiteralPath $PandocExe -Destination $SavedPandoc
+            Say "saved the old $PandocExe as $SavedPandoc (-Force)"
+        }
+        try {
+            try {
+                New-Item -ItemType HardLink -Path $PandocExe -Target $Exe | Out-Null
+            } catch {
+                Copy-Item -LiteralPath $Exe -Destination $PandocExe -Force
+            }
+        } catch {
+            $failure = $_.Exception.Message
+            Remove-Item -LiteralPath $PandocExe -Force -ErrorAction SilentlyContinue
+            if ($previous) {
+                Move-Item -LiteralPath $previous -Destination $PandocExe
+                Note "put the old $PandocExe back"
+            }
+            throw "weavon: could not make $PandocExe. $failure"
+        }
+        Say "made $PandocExe (drop-in mode)"
+    }
+
+    if (Test-Path -LiteralPath $Exe -PathType Container) {
+        throw "weavon: $Exe is a folder. Choose another folder with -InstallDir DIR."
+    }
+
     if ($Uninstall) {
         $removed = $false
         if (Test-WeavonPandoc) {
@@ -137,10 +176,7 @@ function Install-Weavon {
             Say "removed $Exe"
             $removed = $true
         }
-        foreach ($old in @('weavon.exe.old*', 'pandoc.exe.weavon-old-*')) {
-            Get-ChildItem -LiteralPath $InstallDir -Filter $old -ErrorAction SilentlyContinue |
-                Remove-Item -Force -ErrorAction SilentlyContinue
-        }
+        Remove-OldPrograms
         if (Test-Path -LiteralPath $PathMarker) {
             $currentParts = @((Get-UserPath) -split ';' | Where-Object { $_ })
             $parts = @($currentParts | Where-Object { -not (Test-SameFolder $_ $InstallDir) })
@@ -201,6 +237,7 @@ function Install-Weavon {
     $archive = "weavon-$Tag-$Target.zip"
     $url = "$ReleaseBaseUrl/$Tag/$archive"
     $work = Join-Path ([IO.Path]::GetTempPath()) ("weavon-install-" + [Guid]::NewGuid().ToString('N'))
+    $staged = $null
     New-Item -ItemType Directory -Path $work | Out-Null
     try {
         Say "installing weavon $Tag for $Target"
@@ -233,45 +270,30 @@ function Install-Weavon {
 
         $ownedPandoc = Test-WeavonPandoc
         New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-        Get-ChildItem -LiteralPath $InstallDir -Filter 'weavon.exe.old*' -ErrorAction SilentlyContinue |
-            Remove-Item -Force -ErrorAction SilentlyContinue
+        Remove-OldPrograms
         $staged = Join-Path $InstallDir ".weavon.install.$PID.exe"
         Copy-Item -LiteralPath $binary -Destination $staged -Force
+        $previous = $null
         if (Test-Path -LiteralPath $Exe) {
-            # Windows can rename a running program but not replace it.
-            Move-Item -LiteralPath $Exe -Destination "$Exe.old-$PID" -Force
+            $previous = "$Exe.old-$PID"
+            Move-Item -LiteralPath $Exe -Destination $previous
         }
-        Move-Item -LiteralPath $staged -Destination $Exe -Force
-        $installed = (& $Exe --version | Select-Object -First 1)
+        try {
+            Move-Item -LiteralPath $staged -Destination $Exe
+            $installed = (& $Exe --version | Select-Object -First 1)
+            if ($LASTEXITCODE -ne 0) { throw "weavon: $Exe failed to run." }
+            if ($AsPandoc -or $ownedPandoc) { Set-PandocLink $ownedPandoc }
+        } catch {
+            if (Test-Path -LiteralPath $Exe -PathType Leaf) { Remove-Program $Exe }
+            if ($previous) { Move-Item -LiteralPath $previous -Destination $Exe }
+            throw
+        }
         Say "installed $installed to $Exe"
 
-        if ($AsPandoc -or $ownedPandoc) {
-            $savedOld = $false
-            if ($ownedPandoc) {
-                Move-Item -LiteralPath $PandocExe -Destination "$Exe.old-pandoc-$PID" -Force
-            } elseif (Test-Path -LiteralPath $PandocExe) {
-                Move-Item -LiteralPath $PandocExe -Destination $SavedPandoc
-                $savedOld = $true
-                Say "saved the old $PandocExe as $SavedPandoc (-Force)"
-            }
-            try {
-                try {
-                    New-Item -ItemType HardLink -Path $PandocExe -Target $Exe | Out-Null
-                } catch {
-                    Copy-Item -LiteralPath $Exe -Destination $PandocExe -Force
-                }
-            } catch {
-                $failure = $_.Exception.Message
-                Remove-Item -LiteralPath $PandocExe -Force -ErrorAction SilentlyContinue
-                if ($savedOld) {
-                    Move-Item -LiteralPath $SavedPandoc -Destination $PandocExe
-                    Note "put the old $PandocExe back"
-                }
-                throw "weavon: could not make $PandocExe. $failure"
-            }
-            Say "made $PandocExe (drop-in mode)"
+        if ($InstallDir.Contains(';')) {
+            Note "A semicolon separates folders on PATH. Run $Exe directly or choose another folder with -InstallDir DIR."
+            return
         }
-
         if (-not $NoModifyPath) {
             $userPath = Get-UserPath
             $onPath = @($userPath -split ';' | Where-Object { $_ -and (Test-SameFolder $_ $InstallDir) }).Count -gt 0

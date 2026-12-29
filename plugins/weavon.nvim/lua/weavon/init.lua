@@ -53,6 +53,7 @@ local checks = {
     untitled = { "--no-check-files" },
     namespace = vim.api.nvim_create_namespace("weavon"),
     title = "weavon lint",
+    command = ":WeavonLint",
     clean = "Weavon found no problems.",
   },
   injection = {
@@ -60,6 +61,7 @@ local checks = {
     untitled = {},
     namespace = vim.api.nvim_create_namespace("weavon-injection"),
     title = "weavon check --checks injection",
+    command = ":WeavonCheck",
     clean = "Weavon found no prompt injection.",
   },
 }
@@ -72,11 +74,9 @@ local lsp_group = vim.api.nvim_create_augroup("weavon-lsp", { clear = true })
 local preview_state = {
   process = nil,
   token = 0,
-  stopping = false,
   buf = nil,
   port = nil,
   url = nil,
-  stderr_buf = "",
 }
 
 local function notify(message, level)
@@ -128,8 +128,10 @@ local severities = {
 
 --- Turns the JSON findings of weavon lint into vim.diagnostic items.
 function M.to_diagnostics(findings)
+  if not vim.islist(findings) then return nil end
   local items = {}
   for _, finding in ipairs(findings) do
+    if type(finding) ~= "table" or type(finding.message) ~= "string" then return nil end
     local loc = finding.location or {}
     local lnum = math.max((loc.start_line or 1) - 1, 0)
     local col = math.max((loc.start_col or 1) - 1, 0)
@@ -160,7 +162,26 @@ function M.check(name, buf, open_quickfix)
     vim.list_extend(args, check.untitled)
   end
   vim.list_extend(args, src.args)
+  local tick = vim.api.nvim_buf_get_changedtick(buf)
+  local key = "weavon_" .. name .. "_run"
+  local pending_key = "weavon_" .. name .. "_pending_open"
+  local run = (vim.b[buf][key] or 0) + 1
+  vim.b[buf][key] = run
+  if open_quickfix then
+    vim.b[buf][pending_key] = true
+  end
   M.run(args, src, function(result)
+    if not vim.api.nvim_buf_is_loaded(buf) or vim.b[buf][key] ~= run then
+      return
+    end
+    local should_open = open_quickfix or vim.b[buf][pending_key] == true
+    vim.b[buf][pending_key] = false
+    if vim.api.nvim_buf_get_changedtick(buf) ~= tick then
+      if should_open then
+        notify(("The buffer changed while %s ran. Run %s again."):format(check.title, check.command), vim.log.levels.WARN)
+      end
+      return
+    end
     if result.code ~= 0 then
       return failed(result)
     end
@@ -168,12 +189,12 @@ function M.check(name, buf, open_quickfix)
     if not ok then
       return notify(("%s printed text that is not JSON."):format(check.title), vim.log.levels.ERROR)
     end
-    if not vim.api.nvim_buf_is_valid(buf) then
-      return
+    local valid, items = pcall(M.to_diagnostics, findings)
+    if not valid or not items then
+      return notify(("%s returned invalid diagnostics."):format(check.title), vim.log.levels.ERROR)
     end
-    local items = M.to_diagnostics(findings)
     vim.diagnostic.set(check.namespace, buf, items)
-    if open_quickfix then
+    if should_open then
       if #items == 0 then
         notify(check.clean)
       else
@@ -292,6 +313,7 @@ end
 --- Formats the Markdown buffer `buf` with weavon fmt.
 function M.fmt(buf)
   buf = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
+  local tick = vim.api.nvim_buf_get_changedtick(buf)
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   local text = table.concat(lines, "\n") .. "\n"
   local file = vim.api.nvim_buf_get_name(buf)
@@ -300,8 +322,11 @@ function M.fmt(buf)
     if result.code ~= 0 then
       return failed(result)
     end
-    if result.stdout == text or not vim.api.nvim_buf_is_valid(buf) then
+    if result.stdout == text or not vim.api.nvim_buf_is_loaded(buf) then
       return
+    end
+    if vim.api.nvim_buf_get_changedtick(buf) ~= tick then
+      return notify("The buffer changed while weavon fmt ran. Run :WeavonFmt again.", vim.log.levels.WARN)
     end
     local formatted = vim.split((result.stdout:gsub("\n$", "")), "\n", { plain = true })
     local view = vim.fn.winsaveview()
@@ -331,7 +356,7 @@ function M.convert(to, output)
     return notify(("%s is not an output format of :WeavonConvert."):format(to), vim.log.levels.ERROR)
   end
   local src = M.source(vim.api.nvim_get_current_buf())
-  local out = output or M.output_path(src.file, ext)
+  local out = output and vim.fn.fnamemodify(output, ":p") or M.output_path(src.file, ext)
   local args = vim.list_extend({}, src.args)
   vim.list_extend(args, { "-t", to, "-o", out })
   if standalone[to] then
@@ -356,7 +381,7 @@ function M.diff(other, to, output)
     return notify(("%s is not an output format of :WeavonDiff."):format(to), vim.log.levels.ERROR)
   end
   local src = M.source(vim.api.nvim_get_current_buf())
-  local out = output or M.output_path(src.file, ext, ".diff")
+  local out = output and vim.fn.fnamemodify(output, ":p") or M.output_path(src.file, ext, ".diff")
   -- -f would set the format of both files, so the new text uses --from-new.
   local new_args = src.args[1] == "-f" and { "--from-new", src.args[2], "-" } or src.args
   local args = { "diff", vim.fn.fnamemodify(other, ":p") }
@@ -396,11 +421,11 @@ function M.preview_state()
 end
 
 local function reset_preview_state()
+  preview_state.token = preview_state.token + 1
   preview_state.process = nil
   preview_state.buf = nil
   preview_state.port = nil
   preview_state.url = nil
-  preview_state.stderr_buf = ""
 end
 
 --- Stops the active live preview server if one is running.
@@ -408,10 +433,8 @@ function M.preview_stop()
   local proc = preview_state.process
   reset_preview_state()
   if not proc then
-    preview_state.stopping = false
     return false
   end
-  preview_state.stopping = true
   pcall(proc.kill, proc, "sigterm")
   return true
 end
@@ -432,7 +455,7 @@ function M.preview(buf, format, opts)
   end
   if vim.bo[buf].modified then
     if opts.bang then
-      local ok, err = pcall(vim.cmd, "silent write")
+      local ok, err = pcall(vim.api.nvim_buf_call, buf, function() vim.cmd("silent write") end)
       if not ok then
         notify(err, vim.log.levels.ERROR)
         return false
@@ -449,27 +472,26 @@ function M.preview(buf, format, opts)
   end
   vim.list_extend(cmd, cfg.args or {})
   M.preview_stop()
-  preview_state.token = preview_state.token + 1
-  preview_state.stopping = false
   preview_state.buf = buf
   local token = preview_state.token
+  local stderr = ""
   local function on_stderr(err, data)
-    if err or type(data) ~= "string" or token ~= preview_state.token or preview_state.port ~= nil then
+    if err or type(data) ~= "string" or token ~= preview_state.token then
       return
     end
-    local combined = preview_state.stderr_buf .. data
+    stderr = (stderr .. data):sub(-8192)
+    if preview_state.port ~= nil then return end
     local start = 1
     while true do
-      local newline = combined:find("\n", start, true)
+      local newline = stderr:find("\n", start, true)
       if not newline then
-        preview_state.stderr_buf = combined:sub(start)
         return
       end
-      local url, port = M.parse_preview_url(combined:sub(start, newline - 1))
+      local url, port = M.parse_preview_url(stderr:sub(start, newline - 1))
       if url then
         preview_state.port = port
         preview_state.url = url
-        preview_state.stderr_buf = ""
+        stderr = stderr:sub(newline + 1)
         vim.schedule(function()
           if token == preview_state.token then
             notify(("Weavon preview at %s"):format(url))
@@ -489,10 +511,9 @@ function M.preview(buf, format, opts)
       if token ~= preview_state.token then
         return
       end
-      local was_stopping = preview_state.stopping
-      preview_state.stopping = false
       reset_preview_state()
-      if not was_stopping and result.code ~= 0 then
+      if result.code ~= 0 then
+        if stderr ~= "" then result.stderr = stderr end
         failed(result)
       end
     end)
@@ -576,7 +597,7 @@ end
 --- Registers lifecycle cleanup autocmds for live preview processes.
 function M.create_autocmds()
   vim.api.nvim_clear_autocmds({ group = preview_group })
-  vim.api.nvim_create_autocmd("BufWipeout", {
+  vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
     group = preview_group,
     callback = function(event)
       if preview_state.buf ~= nil and event.buf == preview_state.buf then

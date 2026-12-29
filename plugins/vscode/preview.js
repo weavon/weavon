@@ -74,41 +74,35 @@ class PreviewManager {
 
     const child = this.spawnFn(program, args, {
       cwd: cwd || path.dirname(file),
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "ignore", "pipe"],
       windowsHide: true,
     });
 
-    const session = { file, format, child, url: null, port: null, panel: null, stopping: false };
+    const session = { file, format, child, url: null, port: null, panel: null };
     this.sessions.set(file, session);
-
-    let bound;
-    try {
-      bound = await this._waitForUrl(child, program);
-    } catch (error) {
+    const stop = () => {
       if (this.sessions.get(file) === session) this.stop(file);
+    };
+    child.once("close", stop);
+    child.on("error", stop);
+    try {
+      const bound = await this._waitForUrl(child, program);
+      if (this.sessions.get(file) !== session || child.exitCode !== null || child.signalCode) {
+        throw new Error("Live preview was stopped while starting.");
+      }
+      child.once("exit", stop);
+      session.url = bound.url;
+      session.port = bound.port;
+      this._show(session, openIn, vscode);
+      return session;
+    } catch (error) {
+      stop();
       throw error;
     }
+  }
 
-    if (this.sessions.get(file) !== session) {
-      if (child.exitCode === null && !child.killed) child.kill();
-      throw new Error("Live preview was stopped while starting.");
-    }
-
-    session.url = bound.url;
-    session.port = bound.port;
-
-    child.on("exit", () => {
-      if (this.sessions.get(file) !== session) return;
-      this.sessions.delete(file);
-      const panel = session.panel;
-      session.panel = null;
-      if (panel && !session.stopping) {
-        try {
-          panel.dispose();
-        } catch {}
-      }
-    });
-
+  _show(session, openIn, vscode) {
+    const { file, url } = session;
     if (openIn === "webview" && vscode?.window?.createWebviewPanel) {
       const title = `Weavon Preview: ${path.basename(file)}`;
       const panel = vscode.window.createWebviewPanel(
@@ -117,8 +111,8 @@ class PreviewManager {
         vscode.ViewColumn?.Beside ?? 2,
         { enableScripts: true, retainContextWhenHidden: true },
       );
-      panel.webview.html = previewWebviewHtml(bound.url, title);
       session.panel = panel;
+      panel.webview.html = previewWebviewHtml(url, title);
       panel.onDidDispose(() => {
         if (this.sessions.get(file) === session) {
           session.panel = null;
@@ -126,20 +120,19 @@ class PreviewManager {
         }
       });
     } else if (vscode?.window?.showInformationMessage) {
-      Promise.resolve(vscode.window.showInformationMessage(`Weavon preview at ${bound.url}`, "Stop Preview")).then(
+      Promise.resolve(vscode.window.showInformationMessage(`Weavon preview at ${url}`, "Stop Preview")).then(
         (choice) => {
           if (choice === "Stop Preview" && this.sessions.get(file) === session) this.stop(file);
         },
         () => {},
       );
     }
-
-    return session;
   }
 
   _waitForUrl(child, program) {
     return new Promise((resolve, reject) => {
       let settled = false;
+      let exitTimer = null;
       let stderrBuf = "";
       let allStderr = "";
 
@@ -147,9 +140,14 @@ class PreviewManager {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        if (exitTimer) {
+          clearTimeout(exitTimer);
+          exitTimer = null;
+        }
         child.stderr?.off?.("data", onStderr);
         child.off?.("error", onError);
-        child.off?.("exit", onExit);
+        child.off?.("exit", onProcessExit);
+        child.off("close", onExit);
         fn(value);
       };
 
@@ -158,9 +156,8 @@ class PreviewManager {
       }, this.startupTimeoutMs);
       timer.unref?.();
 
-      const onStderr = (chunk) => {
-        const text = chunk.toString("utf8");
-        allStderr += text;
+      const onStderr = (text) => {
+        allStderr = (allStderr + text).slice(-8192);
         stderrBuf += text;
         let nl = stderrBuf.indexOf("\n");
         while (nl !== -1) {
@@ -173,6 +170,7 @@ class PreviewManager {
           }
           nl = stderrBuf.indexOf("\n");
         }
+        stderrBuf = stderrBuf.slice(-8192);
       };
 
       const onError = (error) => {
@@ -188,16 +186,22 @@ class PreviewManager {
         finish(reject, new Error(detail || `weavon preview stopped (${signal ?? code ?? "unknown"}).`));
       };
 
-      child.stderr?.on("data", onStderr);
+      const onProcessExit = (code, signal) => {
+        if (settled || exitTimer) return;
+        exitTimer = setTimeout(() => onExit(code, signal), 50);
+        exitTimer.unref?.();
+      };
+
+      child.stderr?.setEncoding("utf8").on("data", onStderr);
       child.on("error", onError);
-      child.on("exit", onExit);
+      child.on("exit", onProcessExit);
+      child.on("close", onExit);
     });
   }
 
   stop(file) {
     const session = this.sessions.get(file);
     if (!session) return false;
-    session.stopping = true;
     this.sessions.delete(file);
     const panel = session.panel;
     session.panel = null;
@@ -206,7 +210,12 @@ class PreviewManager {
         panel.dispose();
       } catch {}
     }
-    if (session.child && session.child.exitCode === null && !session.child.killed) {
+    if (session.child.stderr && !session.child.stderr.destroyed) {
+      try {
+        session.child.stderr.destroy();
+      } catch {}
+    }
+    if (session.child.exitCode === null && !session.child.signalCode && !session.child.killed) {
       session.child.kill();
     }
     return true;

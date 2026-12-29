@@ -8,7 +8,7 @@ from ._errors import WeavonConvertError, WeavonInvalidArgError, native_only
 from ._ffi import CompatMode, Source, _c_string, _size, _source_bytes, default_client, mode_name, resolve_mode
 from ._host import HostCalls
 from ._request import _native_mod, check_not_cancelled
-from .ast import Block, Document, Inline, MetaValue, Node, stringify, walk
+from .ast import Block, Document, Inline, MetaValue, Node, _ManagedDocument, stringify, walk
 
 _BLOCK_TYPES = frozenset({
     "Plain", "Para", "LineBlock", "CodeBlock", "RawBlock", "BlockQuote",
@@ -139,7 +139,7 @@ def _apply_selective_walk(doc: Document, callbacks: Dict[str, Callable[[Dict[str
     )
 
 
-class _NativeDocument(Document):
+class _NativeDocument(_ManagedDocument):
     def __init__(self, inner: Any) -> None:
         self._inner = inner
 
@@ -223,7 +223,7 @@ class _NativeDocument(Document):
             return self._inner.lint(format, host)
 
 
-class _CtypesDocument(Document):
+class _CtypesDocument(_ManagedDocument):
     def __init__(self, doc: Document) -> None:
         self._doc = doc
         self._busy = False
@@ -360,9 +360,9 @@ class _CtypesDocument(Document):
         progress: Any = None,
     ) -> Any:
         self._check_not_busy()
-        check_not_cancelled(cancel_token)
-        emit_progress(progress, "lint")
-        return default_client().lint(self._doc.to_json(), "json", format=format)
+        from . import lint
+
+        return lint(self._doc.to_json(), "json", format=format, cancel_token=cancel_token, progress=progress)
 
 
 def parse_document(
@@ -378,7 +378,7 @@ def parse_document(
     progress: Any = None,
     read_file: Any = None,
     fetch: Any = None,
-) -> Document:
+) -> _ManagedDocument:
     mode = resolve_mode(CompatMode.NATIVE, compat)
     if _native_mod is not None:
         host = HostCalls(read_file=read_file, fetch=fetch, progress=progress, cancel_token=cancel_token)

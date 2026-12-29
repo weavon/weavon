@@ -202,7 +202,10 @@ test("runWeavon passes a file name with shell characters as one argument", { ski
 });
 
 test("runWeavon formats Markdown from standard input", { skip }, async () => {
-  const result = await extension.runWeavon(["fmt", "-"], { input: "#   Hi\n*  a\n" });
+  let disposed = false;
+  const token = { onCancellationRequested: () => ({ dispose: () => { disposed = true; } }) };
+  const result = await extension.runWeavon(["fmt", "-"], { input: "#   Hi\n*  a\n", token });
+  assert.equal(disposed, true);
   assert.equal(result.code, 0);
   assert.equal(result.stdout, "# Hi\n\n- a\n");
 });
@@ -270,6 +273,19 @@ test("formatEdits discards stale edits when the document changes while weavon fm
   }));
   assert.equal(stableEdits.length, 1);
   assert.equal(stableEdits[0].newText, "# Hi there\n");
+});
+
+test("a failed lint of a closed document leaves its replacement alone", async () => {
+  const collection = memoryCollection();
+  const doc = document("/docs/closed.md", "old");
+  const old = Promise.withResolvers();
+  const closing = extension.diagnose(extension.CHECKS.lint, doc, collection, () => old.promise);
+  extension.markDocumentClosed(doc);
+  const replacement = document("/docs/closed.md", "new");
+  await extension.diagnose(extension.CHECKS.lint, replacement, collection, async () => ({ code: 0, stdout: "[]" }));
+  old.reject(new Error("old file is gone"));
+  await closing;
+  assert.deepEqual(collection.get(replacement.uri), []);
 });
 
 test("diagnose ignores out-of-order completions and completions after document close", async () => {
@@ -607,7 +623,7 @@ test("deactivate stops each program that still runs", async () => {
   }
 });
 
-test("each command of package.json has a handler, and a cancelled build shows no error", async () => {
+function activateCommands(diagnostics = memoryCollection()) {
   const handlers = new Map();
   Object.assign(stub, {
     commands: {
@@ -615,12 +631,47 @@ test("each command of package.json has a handler, and a cancelled build shows no
       executeCommand: async () => {},
     },
     languages: {
-      createDiagnosticCollection: () => memoryCollection(),
+      createDiagnosticCollection: (name) => name === "weavon-lsp" ? diagnostics : memoryCollection(),
       registerDocumentFormattingEditProvider: () => ({}),
     },
   });
   Object.assign(stub.workspace, { onDidSaveTextDocument: () => ({}), onDidCloseTextDocument: () => ({}) });
   extension.activate({ subscriptions: [] });
+  return handlers;
+}
+
+test("changing binaryPath restarts the enabled language server and ignores old messages", async (t) => {
+  const clients = [];
+  let changed;
+  let binaryPath = "old/weavon";
+  t.mock.method(lsp.LspClient.prototype, "start", async function () { clients.push(this); });
+  const stop = t.mock.method(lsp.LspClient.prototype, "stop", async () => {});
+  t.mock.method(stub.workspace, "getConfiguration", () => ({
+    get: (key) => key === "lsp.enable" ? true : binaryPath,
+  }));
+  stub.workspace.onDidChangeConfiguration = (fn) => { changed = fn; };
+  t.after(async () => {
+    delete stub.workspace.onDidChangeConfiguration;
+    await extension.deactivate();
+  });
+  const diagnostics = memoryCollection();
+  activateCommands(diagnostics);
+  await new Promise(setImmediate);
+  binaryPath = "文 [1]/weavon";
+  changed({ affectsConfiguration: (key) => key === "weavon.binaryPath" });
+  await new Promise(setImmediate);
+  assert.deepEqual(clients.map((client) => client.command), ["old/weavon", binaryPath]);
+  assert.equal(stop.mock.callCount(), 1);
+  const uri = stub.Uri.file("/work/test.md");
+  const message = { uri: uri.toString(), diagnostics: [] };
+  clients[0].onNotification("textDocument/publishDiagnostics", message);
+  assert.equal(diagnostics.get(uri), undefined);
+  clients[1].onNotification("textDocument/publishDiagnostics", message);
+  assert.deepEqual(diagnostics.get(uri), []);
+});
+
+test("each command of package.json has a handler, and a cancelled build shows no error", async () => {
+  const handlers = activateCommands();
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
   assert.deepEqual([...handlers.keys()].sort(), pkg.contributes.commands.map((c) => c.command).sort());
 
@@ -858,6 +909,7 @@ test("parsePreviewUrl and previewWebviewHtml parse loopback URLs and lock down C
 
 function fakeSpawnChild() {
   const child = new EventEmitter();
+  child.stdin = new PassThrough();
   child.stdout = new PassThrough();
   child.stderr = new PassThrough();
   child.exitCode = null;
@@ -866,9 +918,124 @@ function fakeSpawnChild() {
     child.killed = true;
     child.exitCode = 0;
     child.emit("exit", 0, "SIGTERM");
+    child.emit("close", 0, "SIGTERM");
   };
   return child;
 }
+
+test("restarting LSP during initialization ignores the previous process", async () => {
+  const first = fakeSpawnChild();
+  const next = fakeSpawnChild();
+  const children = [first, next];
+  const client = new lsp.LspClient({ spawnFn: () => children.shift() });
+  const stopped = assert.rejects(client.start(), /stopped/);
+  const stopping = client.stop();
+  const started = client.start();
+  await Promise.all([stopped, stopping]);
+  first.stdout.write(lsp.encodeMessage({ id: 2, result: { capabilities: { stale: true } } }));
+  first.emit("error", new Error("old process"));
+  next.stdout.write(lsp.encodeMessage({ id: 2, result: { capabilities: { hoverProvider: true } } }));
+  assert.deepEqual(await started, { hoverProvider: true });
+  next.emit("exit", 0);
+  next.emit("close", 0);
+});
+
+test("restarting LSP during shutdown releases the old process", async () => {
+  const first = fakeSpawnChild();
+  const next = fakeSpawnChild();
+  const children = [first, next];
+  const client = new lsp.LspClient({ spawnFn: () => children.shift() });
+  const started = client.start();
+  first.stdout.write(lsp.encodeMessage({ id: 1, result: {} }));
+  await started;
+  const stopping = client.stop();
+  const restart = client.start();
+  first.stdout.write(lsp.encodeMessage({ id: 2, result: null }));
+  next.stdout.write(lsp.encodeMessage({ id: 3, result: {} }));
+  await Promise.all([stopping, restart]);
+  assert.equal(first.killed, true);
+  assert.equal(client.state, "running");
+  next.emit("close", 0);
+});
+
+test("an initialization error stops the language server", async () => {
+  const child = fakeSpawnChild();
+  const client = new lsp.LspClient({ spawnFn: () => child });
+  const started = client.start();
+  child.stdout.write(lsp.encodeMessage({ id: 1, error: { message: "cannot initialize" } }));
+  await assert.rejects(started, /cannot initialize/);
+  assert.equal(child.killed, true);
+});
+
+test("LSP reports the final diagnostic when the server fails to start", async () => {
+  const child = fakeSpawnChild();
+  const exits = [];
+  const client = new lsp.LspClient({ spawnFn: () => child, onExit: (exit) => exits.push(exit) });
+  const started = client.start();
+  child.exitCode = 4;
+  child.emit("exit", 4);
+  child.stderr.write("Cannot open 文.md");
+  child.emit("close", 4);
+  await assert.rejects(started, /Cannot open 文.md/);
+  assert.deepEqual(exits, []);
+});
+
+test("LSP rejects promptly when the server exits while a child holds stdio open", async () => {
+  const script = [
+    "const { spawn } = require('node:child_process');",
+    "const held = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 3000)'], { stdio: 'inherit', detached: true });",
+    "held.unref();",
+    "process.stderr.write('server exited early\\n');",
+    "process.exit(2);",
+  ].join(" ");
+  const client = new lsp.LspClient({ command: process.execPath, args: ["-e", script] });
+  const startedAt = Date.now();
+  await assert.rejects(client.start(), /server exited early/);
+  assert.ok(Date.now() - startedAt < 2000);
+  assert.equal(client.state, "stopped");
+});
+
+test("a failed webview setup releases the panel and stops the server", async () => {
+  const child = fakeSpawnChild();
+  const manager = new preview.PreviewManager({ spawnFn: () => child });
+  let disposed = false;
+  const panel = {
+    webview: { set html(_) { throw new Error("panel closed"); } },
+    dispose() { disposed = true; },
+  };
+  const vscode = { window: { createWebviewPanel: () => panel } };
+  const opening = manager.open({ file: "/work/notes.md", vscode });
+  child.stderr.write("preview at http://127.0.0.1:50505/\n");
+  await assert.rejects(opening, /panel closed/);
+  assert.equal(manager.activeCount(), 0);
+  assert.ok(child.killed && disposed);
+});
+
+test("a preview that exits after announcing its port leaves no session", async () => {
+  const child = fakeSpawnChild();
+  const manager = new preview.PreviewManager({ spawnFn: () => child });
+  const opening = manager.open({ file: "/work/notes.md" });
+  child.stderr.write("preview at http://127.0.0.1:50505/\n");
+  child.exitCode = 4;
+  child.emit("exit", 4);
+  child.emit("close", 4);
+  await assert.rejects(opening, /stopped/);
+  assert.equal(manager.activeCount(), 0);
+});
+
+test("preview startup reports split UTF-8 and the last bytes before close", async () => {
+  const child = fakeSpawnChild();
+  const manager = new preview.PreviewManager({ spawnFn: () => child });
+  const opening = manager.open({ file: "/work/notes.md" });
+  const bytes = Buffer.from("文.md is missing");
+  child.stderr.write(bytes.subarray(0, 1));
+  child.exitCode = 4;
+  child.emit("exit", 4);
+  child.stderr.write(bytes.subarray(1));
+  child.emit("close", 4);
+  await assert.rejects(opening, /文.md is missing/);
+  assert.equal(manager.activeCount(), 0);
+});
 
 test("a failed preview startup leaves its replacement running", async () => {
   const first = fakeSpawnChild();
@@ -952,6 +1119,7 @@ test("PreviewManager opens a webview panel, tears down on panel dispose and repo
   spawned[1].child.stderr.write("weavon preview: Address already in use\n");
   spawned[1].child.exitCode = 4;
   spawned[1].child.emit("exit", 4, null);
+  spawned[1].child.emit("close", 4, null);
   await assert.rejects(failPromise, /Address already in use/);
   assert.equal(manager.activeCount(), 0);
 

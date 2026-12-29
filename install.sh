@@ -30,6 +30,7 @@ no_modify_path=0
 case "${WEAVON_NO_MODIFY_PATH:-0}" in 1 | true | yes) no_modify_path=1 ;; esac
 work=""
 staged=""
+rollback=0
 profile_tmp=""
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ]; then
@@ -170,7 +171,14 @@ has() {
 
 cleanup() {
   if [ -n "$staged" ]; then
-    rm -f "$staged"
+    if [ "$rollback" = 1 ] && [ ! -e "$staged/weavon" ]; then
+      if [ -e "$staged/previous" ] || [ -L "$staged/previous" ]; then
+        mv -f "$staged/previous" "$dest" || fail "restore $dest from $staged/previous."
+      else
+        rm -f "$dest"
+      fi
+    fi
+    rm -rf "$staged"
   fi
   if [ -n "$profile_tmp" ]; then
     rm -f "$profile_tmp"
@@ -344,11 +352,11 @@ detect_target() {
 # Prints the SHA-256 checksum of the file $1 in lower case.
 sha256_of() {
   if has sha256sum; then
-    sha256sum "$1" | awk '{ print $1 }'
+    sha256sum < "$1" | awk '{ print $1 }'
   elif has shasum; then
-    shasum -a 256 "$1" | awk '{ print $1 }'
+    shasum -a 256 < "$1" | awk '{ print $1 }'
   elif has openssl; then
-    openssl dgst -sha256 -r "$1" | awk '{ print $1 }'
+    openssl dgst -sha256 -r < "$1" | awk '{ print $1 }'
   else
     fail "sha256sum, shasum or openssl is necessary to check the download."
   fi
@@ -521,22 +529,22 @@ check_pandoc_link() {
 link_pandoc() {
   link="$install_dir/pandoc"
   saved="$install_dir/pandoc.weavon-saved"
-  moved=0
-  if is_weavon_link "$link"; then
-    rm -f "$link"
-  elif [ -e "$link" ] || [ -L "$link" ]; then
-    mv "$link" "$saved"
-    moved=1
-    say "saved the old $link as $saved (--force)"
-  fi
-  if ! ln -s weavon "$link"; then
-    if [ "$moved" = 1 ]; then
-      mv "$saved" "$link"
-      note "put the old $link back"
+  if ! is_weavon_link "$link"; then
+    moved=0
+    if [ -e "$link" ] || [ -L "$link" ]; then
+      mv "$link" "$saved"
+      moved=1
+      say "saved the old $link as $saved (--force)"
     fi
-    fail "could not link $link to weavon."
+    if ! ln -s weavon "$link"; then
+      if [ "$moved" = 1 ]; then
+        mv "$saved" "$link"
+        note "put the old $link back"
+      fi
+      fail "could not link $link to weavon."
+    fi
+    say "linked $link -> weavon (drop-in mode)"
   fi
-  say "linked $link -> weavon (drop-in mode)"
   found=$(command -v pandoc 2>/dev/null || true)
   if [ -n "$found" ] && [ "$found" != "$link" ]; then
     note "$found comes first on your PATH, so the pandoc command still runs it."
@@ -669,7 +677,13 @@ if [ -n "$version" ]; then
   validate_version "$version"
 fi
 
-work=$(mktemp -d 2>/dev/null || mktemp -d -t weavon)
+if [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ]; then
+  tmp_base="${TMPDIR%/}"
+else
+  tmp_base="/tmp"
+fi
+work=$(mktemp -d "${tmp_base:-/}/weavon-install.XXXXXXXX" 2>/dev/null || mktemp -d 2>/dev/null || mktemp -d -t weavon) ||
+  fail "could not make a temporary folder."
 [ -d "$work" ] || fail "could not make a temporary folder."
 
 [ -n "$target" ] || target=$(detect_target)
@@ -725,20 +739,27 @@ dest="$install_dir/weavon"
 if [ -d "$dest" ]; then
   fail "$dest is a folder. Remove it, or install into a different folder with --dir DIR."
 fi
-staged="$install_dir/.weavon.install.$$"
-cp "$binary" "$staged" || fail "could not write to $install_dir. Use --dir DIR."
-chmod 0755 "$staged"
-mv -f "$staged" "$dest"
-staged=""
+staged=$(mktemp -d "$install_dir/.weavon.install.XXXXXXXX") || fail "could not write to $install_dir. Use --dir DIR."
+cp "$binary" "$staged/weavon"
+chmod 0755 "$staged/weavon"
+if [ -e "$dest" ] || [ -L "$dest" ]; then
+  ln -P "$dest" "$staged/previous" 2>/dev/null || cp -pP "$dest" "$staged/previous"
+fi
+rollback=1
+mv -f "$staged/weavon" "$dest"
 version_out=$("$dest" --version) ||
-  fail "installed $dest, but it failed to run. Check your permissions and try again."
+  fail "$dest failed to run. Check your permissions and try again."
 installed=$(printf '%s\n' "$version_out" | head -n 1)
-say "installed ${bold}$installed${reset} to $dest"
 
 if [ "$as_pandoc" -eq 1 ]; then
   link_pandoc
 fi
+rollback=0
+say "installed ${bold}$installed${reset} to $dest"
 
+case "$install_dir" in
+  *:*) note "A colon separates folders on PATH. Run $dest directly or choose another folder with --dir DIR."; exit 0 ;;
+esac
 configure_path
 say "try it:    ${bold}echo '# Hello' | weavon -t html${reset}"
 say "next step: ${bold}weavon doctor${reset}"

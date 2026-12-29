@@ -40,6 +40,15 @@ CROSSREF_WARNING = {
 BAD_DIAGRAM = "# Title\n\n```mermaid\nnot a diagram\n```\n"
 
 
+class DocumentProgressTest(unittest.TestCase):
+    def test_cancel_from_lint_progress_stops_the_call(self) -> None:
+        document = Document.parse("# Test")
+        for lint in (document.lint, lambda **opts: weavon.lint("# Test", **opts)):
+            token = weavon.CancelToken()
+            with self.subTest(lint=lint.__name__), self.assertRaises(WeavonCancelledError):
+                lint(progress=lambda _: token.cancel(), cancel_token=token)
+
+
 class ClientTest(unittest.TestCase):
     """The ctypes client. It uses the C library also when the native extension is active."""
 

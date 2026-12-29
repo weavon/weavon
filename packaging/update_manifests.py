@@ -79,7 +79,11 @@ def read_sums(text: str) -> dict[str, str]:
         parts = line.split()
         if len(parts) != 2 or not HASH.fullmatch(parts[0].lower()):
             raise ManifestError(f"line {number} of the checksum file does not have the form '<sha256>  <name>'")
-        sums[parts[1].lstrip("*")] = parts[0].lower()
+        name = parts[1].removeprefix("*")
+        digest = parts[0].lower()
+        if name in sums and sums[name] != digest:
+            raise ManifestError(f"conflicting checksums for {name} on line {number}")
+        sums[name] = digest
     return sums
 
 
@@ -203,6 +207,10 @@ def update(
     date = date or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     if not DATE.fullmatch(date):
         raise ManifestError(f"--release-date needs the form YYYY-MM-DD. Received {date!r}.")
+    try:
+        datetime.date.fromisoformat(date)
+    except ValueError as error:
+        raise ManifestError(f"--release-date is not a calendar date. Received {date!r}.") from error
     source = source_sha256.lower() if source_sha256 is not None else None
     pkgbuild = (packaging / "aur/PKGBUILD").read_text(encoding="utf-8")
     current = dict(re.findall(r"^(pkgver|pkgrel)=(\S+)$", pkgbuild, re.M))

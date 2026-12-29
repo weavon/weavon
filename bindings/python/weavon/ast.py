@@ -16,6 +16,8 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 from ._errors import WeavonInvalidArgError
 
+Source = Union[str, bytes, bytearray, memoryview]
+
 __all__ = [
     "Attr",
     "Block",
@@ -485,7 +487,7 @@ class Document:
     @classmethod
     def parse(
         cls,
-        data: Any,
+        data: Source,
         from_format: Optional[str] = None,
         *,
         compat: Union[str, int] = "native",
@@ -497,11 +499,11 @@ class Document:
         progress: Any = None,
         read_file: Any = None,
         fetch: Any = None,
-    ) -> "Document":
+    ) -> _ManagedDocument:
         """Parses text or bytes into an in-memory ``Document``.
 
-        Uses the zero-copy PyO3 native extension when available, falling back
-        seamlessly to the ctypes backend otherwise.
+        Use ``to_format``, ``to_pdf`` and ``walk`` on the result. Use
+        ``weavon.parse`` to access the blocks and metadata as Python objects.
 
         Security note: when a custom ``fetch`` callback is supplied on the
         native backend, Weavon validates that requested URLs use ``http://`` or
@@ -525,6 +527,68 @@ class Document:
             read_file=read_file,
             fetch=fetch,
         )
+
+
+class _ManagedDocument(Document):
+    __repr__ = object.__repr__
+    __eq__ = object.__eq__
+
+    def to_format(
+        self,
+        to: str,
+        *,
+        compat: Union[str, int] = "native",
+        standalone: bool = False,
+        math: str = "mathml",
+        toc: bool = False,
+        cancel_token: Any = None,
+        progress: Any = None,
+        read_file: Any = None,
+        fetch: Any = None,
+    ) -> Union[str, bytes]:
+        raise NotImplementedError
+
+    def to_pdf(
+        self,
+        *,
+        preset: Optional[str] = None,
+        standard: Optional[Union[str, Sequence[str]]] = None,
+        css: Optional[str] = None,
+        cancel_token: Any = None,
+        progress: Any = None,
+        read_file: Any = None,
+        fetch: Any = None,
+    ) -> bytes:
+        raise NotImplementedError
+
+    def blocks_len(self) -> int:
+        raise NotImplementedError
+
+    def meta(self) -> Dict[str, Any]:  # type: ignore[override]
+        raise NotImplementedError
+
+    def walk(self, callbacks: Dict[str, Callable[[Dict[str, Any]], Any]]) -> _ManagedDocument:
+        raise NotImplementedError
+
+    def chunks(
+        self,
+        *,
+        max_tokens: int = 512,
+        overlap: int = 0,
+        clean: bool = False,
+        cancel_token: Any = None,
+        progress: Any = None,
+    ) -> List[Dict[str, Any]]:
+        raise NotImplementedError
+
+    def lint(
+        self,
+        *,
+        format: str = "json",
+        cancel_token: Any = None,
+        progress: Any = None,
+    ) -> Any:
+        raise NotImplementedError
 
 
 BlockResult = Union[None, Block, Sequence[Block]]

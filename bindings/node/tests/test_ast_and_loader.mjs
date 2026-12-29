@@ -4,7 +4,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -44,6 +45,21 @@ test("each .d.ts declares each runtime export of its module", async () => {
     }
     assert.deepEqual([...declared].sort(), Object.keys(runtime).sort(), path);
   }
+});
+
+test("a relative WEAVON_NATIVE_PATH starts in the caller's working directory", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "weavon-addon-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const name = "読 # addon.cjs";
+  writeFileSync(join(cwd, name), "exports.Document = class {}; exports.requestAsync = () => {};");
+  const entry = pathToFileURL(join(PKG_DIR, "index.mjs")).href;
+  const output = execFileSync(process.execPath, ["--input-type=module", "-e",
+    `import { backend } from ${JSON.stringify(entry)}; console.log(backend());`], {
+    cwd,
+    env: { ...process.env, WEAVON_NATIVE_PATH: name },
+    encoding: "utf8",
+  });
+  assert.equal(output.trim(), "native");
 });
 
 test("invalid explicit WEAVON_NATIVE_PATH fails with WeavonError and cause instead of falling back", () => {

@@ -39,10 +39,10 @@ use({ "weavon/weavon", rtp = "plugins/weavon.nvim", config = function() require(
 | `:WeavonBuild [options]` | Runs `weavon build` in the current folder, which builds each target of `weavon.yaml`. The options go to `weavon build`, for example `--target pdf`. |
 | `:WeavonOpen {address} [sha256]` | Opens the file of an address such as `notes.md#b12`, `report.pdf#p3` or `book.xlsx#Sales/A1:F40`. For a text file, the cursor moves to the start of the block. If the server gives no location, the cursor moves to the start of the file. |
 | `:WeavonPreview [format]` | Starts the live preview server for the current file. The format is `html` (the default), `pdf` or `slides`. Use `:WeavonPreview!` to write the buffer first. |
-| `:WeavonPreviewStop` | Stops the active live preview server. The server also stops when you wipe out the buffer or exit Neovim. |
+| `:WeavonPreviewStop` | Stops the active live preview server. The server also stops when you delete the buffer or exit Neovim. |
 | `:WeavonLsp` | Starts `weavon lsp` for the current buffer through Neovim's built-in LSP client, with no `nvim-lspconfig` dependency. |
 
-The output goes next to the source file, for example `notes.md` gives `notes.html`. A buffer with unsaved changes works too, because the plugin sends the text of the buffer to `weavon`.
+By default, the output goes next to the source file. For example, `notes.md` gives `notes.html`. Neovim resolves a relative output path against its current folder. For unsaved changes, the plugin sends the buffer text to `weavon`.
 
 An address can have the SHA-256 of its file after it, as `weavon mcp` gives it in `revision.source_sha256`. Then `:WeavonOpen` opens the file only when the file has that SHA-256, and else shows `E_ADDRESS_STALE`. A relative path is in the current folder.
 

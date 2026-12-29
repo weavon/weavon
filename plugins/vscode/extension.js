@@ -61,6 +61,7 @@ function runWeavon(args, { cwd, input, token } = {}) {
       args,
       { cwd, maxBuffer: MAX_OUTPUT_BYTES, encoding: "utf8", windowsHide: true },
       (error, stdout, stderr) => {
+        cancellation?.dispose();
         running.delete(child);
         if (child.killed) {
           reject(new vscode.CancellationError());
@@ -78,7 +79,7 @@ function runWeavon(args, { cwd, input, token } = {}) {
       },
     );
     running.add(child);
-    token?.onCancellationRequested(() => child.kill());
+    const cancellation = token?.onCancellationRequested(() => child.kill());
     child.stdin.on("error", () => {});
     child.stdin.end(input ?? "");
   });
@@ -149,43 +150,34 @@ const CHECKS = Object.freeze({
 });
 
 const generations = new Map(Object.values(CHECKS).map((check) => [check, new Map()]));
-const closedUris = new Set();
 
 function docKey(document) {
   return document.uri?.toString ? document.uri.toString() : String(document.uri?.fsPath ?? "");
 }
 
-function nextGeneration(check, key) {
-  const runs = generations.get(check);
-  const generation = (runs.get(key) ?? 0) + 1;
-  runs.set(key, generation);
-  return generation;
-}
-
 function markDocumentClosed(document) {
   const key = docKey(document);
-  closedUris.add(key);
-  for (const check of generations.keys()) nextGeneration(check, key);
+  for (const runs of generations.values()) runs.delete(key);
 }
 
 async function diagnose(check, document, collection, runner = runWeavon) {
   const key = docKey(document);
-  closedUris.delete(key);
-  const generation = nextGeneration(check, key);
+  const runs = generations.get(check);
   const version = document.version;
   const source = sourceOf(document);
   const extra = document.isUntitled ? check.untitled : [];
-  const result = await runner([...check.args, ...extra, ...source.args], source);
-  if (
-    document.isClosed ||
-    closedUris.has(key) ||
-    generations.get(check).get(key) !== generation ||
-    (version !== undefined && document.version !== version)
-  ) {
-    return;
+  runs.set(key, source);
+  const current = () => runs.get(key) === source && !document.isClosed && document.version === version;
+  try {
+    const result = await runner([...check.args, ...extra, ...source.args], source);
+    if (!current()) return;
+    if (result.code !== 0) throw failure(result);
+    collection.set(document.uri, toDiagnostics(JSON.parse(result.stdout || "[]")));
+  } catch (error) {
+    if (current()) throw error;
+  } finally {
+    if (runs.get(key) === source) runs.delete(key);
   }
-  if (result.code !== 0) throw failure(result);
-  collection.set(document.uri, toDiagnostics(JSON.parse(result.stdout || "[]")));
 }
 
 /** Returns the formatted text of a Markdown document, or the error of weavon fmt. */
@@ -667,7 +659,7 @@ function activate(context) {
   };
 
   const startLsp = async () => {
-    await stopLsp();
+    const previous = activeLsp;
     const config = vscode.workspace.getConfiguration("weavon");
     const program = config.get("binaryPath") || "weavon";
     const folder = workspaceFolder();
@@ -678,6 +670,7 @@ function activate(context) {
       cwd: folder,
       rootUri,
       onNotification: (method, params) => {
+        if (activeLsp !== client) return;
         if (method === "textDocument/publishDiagnostics" && params?.uri) {
           const uri = vscode.Uri.parse
             ? vscode.Uri.parse(params.uri)
@@ -689,22 +682,33 @@ function activate(context) {
         console.error(`weavon lsp error: ${error.message}`);
       },
       onExit: () => {
-        if (activeLsp === client) activeLsp = null;
+        if (activeLsp === client) {
+          activeLsp = null;
+          lspDiagnostics.clear?.();
+        }
       },
     });
     activeLsp = client;
     try {
+      if (previous) {
+        lspDiagnostics.clear?.();
+        await previous.stop();
+        if (activeLsp !== client) return false;
+      }
       await client.start();
-      if (activeLsp === client) syncOpenDocuments(client);
+      if (activeLsp !== client) return false;
+      syncOpenDocuments(client);
+      return true;
     } catch (error) {
-      if (activeLsp === client) activeLsp = null;
+      if (activeLsp !== client) return false;
+      await stopLsp();
       throw error;
     }
   };
 
-  const syncLspSetting = () => {
+  const syncLspSetting = (binaryChanged = false) => {
     const enabled = vscode.workspace.getConfiguration("weavon").get("lsp.enable");
-    if (enabled && !activeLsp) {
+    if (enabled && (!activeLsp || binaryChanged)) {
       startLsp().catch((error) => vscode.window.showErrorMessage(error.message));
     } else if (!enabled && activeLsp) {
       stopLsp().catch(() => {});
@@ -787,8 +791,7 @@ function activate(context) {
     vscode.commands.registerCommand(
       "weavon.restartLsp",
       command(async () => {
-        await startLsp();
-        vscode.window.showInformationMessage("Weavon language server started.");
+        if (await startLsp()) await vscode.window.showInformationMessage("Weavon language server started.");
       }),
     ),
     vscode.commands.registerCommand(
@@ -904,8 +907,9 @@ function activate(context) {
   if (vscode.workspace.onDidChangeConfiguration) {
     context.subscriptions.push(
       vscode.workspace.onDidChangeConfiguration((event) => {
-        if (event.affectsConfiguration("weavon.lsp.enable") || event.affectsConfiguration("weavon.binaryPath")) {
-          syncLspSetting();
+        const binaryChanged = event.affectsConfiguration("weavon.binaryPath");
+        if (binaryChanged || event.affectsConfiguration("weavon.lsp.enable")) {
+          syncLspSetting(binaryChanged);
         }
       }),
     );

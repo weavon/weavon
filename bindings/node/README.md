@@ -102,6 +102,8 @@ const docx = convert(markdown, {
 
 Weavon counts UTF-8 bytes for text and decoded bytes for base64. The JSON request limit is 32 MiB (`MAX_REQUEST_BYTES`) or twice `maxInputBytes`, whichever is larger. It includes base64 text, escaping, and JSON syntax. Pass files as `Uint8Array` to avoid base64 overhead.
 
+`transform` checks the source and its files before it runs your filter. The generated JSON can be larger than the source, so the render step uses the larger of `maxInputBytes` and the default limit.
+
 For larger inputs, WebAssembly allows up to four times the input limit for uncompressed archive contents, including the XML inside DOCX files.
 
 WebAssembly still limits output to 32 MiB and nesting to 512 levels. The module has no file or network access unless you supply callbacks. The Node-API addon keeps the limits of the C ABI unless you set a smaller input limit.

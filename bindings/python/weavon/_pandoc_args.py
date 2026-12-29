@@ -180,7 +180,17 @@ def _filter_steps(filters: Any) -> Iterable[Any]:
     if isinstance(filters, os.PathLike):
         return (filters,)
     if isinstance(filters, str):
-        return (filters,) if os.path.isfile(filters) else filters.split()
+        if os.path.isfile(filters):
+            return (filters,)
+        steps = []
+        rest = filters.strip()
+        while rest:
+            match = re.match(r"""(?:(["'])(.*?)\1|((?:pandoc-)?citeproc|.+?\.lua))(?=\s|$)""", rest)
+            if not match or (match[3] and len(match[3].split()) > 1 and not os.path.isfile(match[3])):
+                return [*steps, *rest.split()]
+            steps.append(match[2] if match[1] else match[3])
+            rest = rest[match.end():].lstrip()
+        return steps
     return filters or ()
 
 
