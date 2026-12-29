@@ -11,6 +11,7 @@ use weavon_cli::companion::InstalledHost;
 use weavon_companion_ipc::{
     CompanionHost, Digest32, Error, Fuel, Request, encode_frame,
     protocol::{FailCode, Grant, JobMeta, Peer},
+    records::{InvoiceMeta, Record, RecordLimits, encode_records},
 };
 
 const DESCRIPTOR: &str = r#"{"protocol":"companion-ipc-v1","ops":{"pdf.brotli":1}}"#;
@@ -131,10 +132,18 @@ fn job_peer(work: &Work, meta: JobMeta<'_>, result: &[u8], revision: u64) -> ser
         output(&ready, b""),
         output(DONE, result)
     );
+    let mut descriptor = serde_json::json!({"protocol": "companion-ipc-v1", "ops": { (name): 1 }});
+    if let JobMeta::InvoiceXml(invoice) = meta {
+        descriptor["invoice"] = serde_json::json!({
+            "scenario": invoice.scenario,
+            "closure_sha256": invoice.closure_sha256.to_string(),
+            "closure_bytes": invoice.closure_bytes,
+        });
+    }
     sign(
         work,
         peer,
-        &DESCRIPTOR.replace("pdf.brotli", name),
+        &descriptor.to_string(),
         &program,
         &target(),
         "0.3.3",
@@ -204,6 +213,65 @@ fn press_methods_reject_another_revision_before_the_job() {
             assert_eq!(fs::read(work.packs().join("press.in")).unwrap(), expected);
         }
     }
+}
+
+#[test]
+fn the_signed_invoice_closure_is_checked_before_press_starts() {
+    let work = Work::new("invoice");
+    let rule = b"<schema/>";
+    let map = format!(r#"{{"tax.xsd":"{}"}}"#, digest(rule));
+    let mut members = [rule.as_slice(), map.as_bytes()].map(|bytes| Record {
+        key: digest(bytes),
+        bytes,
+    });
+    members.sort_by_key(|member| member.key);
+    let xml = b"<invoice/>";
+    let body = encode_records(
+        xml,
+        &members,
+        RecordLimits {
+            max_record: 1024,
+            max_suffix: 2048,
+        },
+        4096,
+        &mut Fuel::new(4096, 4096, 8),
+    )
+    .unwrap();
+    let signed = InvoiceMeta {
+        scenario: "tax",
+        closure_sha256: digest(map.as_bytes()),
+        closure_bytes: (body.len() - xml.len()) as u64,
+    };
+    let meta = JobMeta::InvoiceXml(signed);
+    let response = result(meta, &body, "findings");
+    let pack = job_peer(&work, meta, &response, 1);
+    work.publish(&index_of(1, vec![pack]), &root());
+    let host = host(&work);
+    host.install_from(Peer::Press, &work.path("from")).unwrap();
+    let job = Request {
+        meta,
+        body: &body,
+        ..request()
+    };
+    let other = JobMeta::InvoiceXml(InvoiceMeta {
+        scenario: "other",
+        ..signed
+    });
+    assert_eq!(
+        host.call(Request { meta: other, ..job }),
+        Err(Error::DescriptorMismatch)
+    );
+    let mut changed = body.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    assert_eq!(
+        host.call(Request {
+            body: &changed,
+            ..job
+        }),
+        Err(Error::DigestMismatch)
+    );
+    assert!(!work.packs().join("press.in").exists());
+    assert_eq!(host.call(job).unwrap(), response);
 }
 
 #[test]
