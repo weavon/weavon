@@ -1,46 +1,7 @@
-use std::sync::OnceLock;
-use weavon_ast::slicing::EditExt as _;
-
 use crate::CrateResult as Result;
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlNode, XmlOptions};
-use weavon_ast::OrderedMap;
 use weavon_ast::*;
 use weavon_core::{Context, Error, ReaderOptions, Sources};
-
-#[derive(Clone, Copy)]
-enum Kind {
-    Root,
-    Block,
-    Inline,
-    Literal,
-    Meta,
-    Entry,
-    Structure(&'static [&'static str]),
-    Caption,
-    Figure,
-    Item,
-    Cite,
-}
-
-enum Value {
-    Block(Block),
-    Inline(Inline),
-    Text(Text),
-    Meta(MetaValue),
-    Entry(Box<(Text, MetaValue)>),
-    Part(Box<(String, Vec<Value>)>),
-    Caption(Box<Caption>),
-    Citation(Box<Citation>),
-    Column(ColSpec),
-    Row(Box<Row>),
-    Cell(Box<Cell>),
-    TableBody(Box<TableBody>),
-}
-
-enum Task<'a> {
-    Visit(&'a XmlNode, Kind, usize),
-    Finish(&'a XmlElement, usize),
-}
 
 pub(crate) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     let maximum = context.limits.max_input_size;
@@ -49,16 +10,20 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
         total.checked_add(length).filter(|&sum| sum <= maximum)
     });
     if size.is_none() {
-        return Err(crate::BoxError::from(error(
-            "The input exceeds the size limit.",
-        )));
+        return Err(error("The input exceeds the size limit.").into());
     }
-    let depth = context.limits.max_nesting_depth;
+    let max_depth = context.limits.max_nesting_depth;
     let mut xml_budget = XmlBudget::for_document(context);
     // XML containers such as list items and table rows add markup levels.
-    xml_budget.limits.max_depth = depth.saturating_mul(6).saturating_add(3);
-    let mut doc = Pandoc::default();
-    let mut count_budget = xml_budget.nodes_left();
+    xml_budget.limits.max_depth = max_depth.saturating_mul(6).saturating_add(3);
+    let mut decoder = Decoder {
+        max_depth,
+        depth: 0,
+        wrappers: 0,
+        budget: xml_budget.nodes_left(),
+        meta: Meta::default(),
+    };
+    let mut blocks = Vec::new();
     for source in &sources.0 {
         let fragment = xml_budget
             .parse_fragment(&source.text, XmlOptions::default())
@@ -67,33 +32,14 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
                     .native_refusal("Pandoc XML")
                     .unwrap_or_else(|| error(cause.format_pandoc()))
             })?;
-        let result = decode(&fragment.nodes, depth, &mut count_budget);
+        let result = decoder.push_blocks(&fragment.nodes, &mut blocks);
         drop_nodes(fragment.nodes);
-        for value in result? {
-            match value {
-                Value::Block(block) => doc.blocks.push(block),
-                Value::Part(p) if p.0 == "Pandoc" => {
-                    for value in p.1 {
-                        match value {
-                            Value::Part(p) if p.0 == "meta" => doc.meta.0.extend(entries_map(p.1)?),
-                            Value::Part(p) if p.0 == "blocks" => doc.blocks.extend(blocks(p.1)?),
-                            _ => {
-                                return Err(crate::BoxError::from(error(
-                                    "unexpected content in Pandoc",
-                                )));
-                            }
-                        }
-                    }
-                }
-                _ => {
-                    return Err(crate::BoxError::from(error(
-                        "unexpected content in blocks context",
-                    )));
-                }
-            }
-        }
+        result?;
     }
-    Ok(doc)
+    Ok(Pandoc {
+        meta: decoder.meta,
+        blocks,
+    })
 }
 
 fn drop_nodes(mut nodes: Vec<XmlNode>) {
@@ -117,199 +63,435 @@ fn error(message: impl AsRef<str>) -> Error {
     error_str(message.as_ref())
 }
 
-fn decode(nodes: &[XmlNode], max_depth: usize, budget: &mut usize) -> Result<Vec<Value>> {
-    let mut tasks: Vec<_> = nodes
-        .iter()
-        .rev()
-        .map(|node| Task::Visit(node, Kind::Root, 0))
-        .collect();
-    let mut values = Vec::new();
-    while let Some(task) = tasks.pop() {
-        match task {
-            Task::Visit(XmlNode::Text(text), kind, depth) => match kind {
-                Kind::Literal => values.push(Value::Text(text.clone())),
-                Kind::Inline | Kind::Cite => {
-                    if !text.is_empty() && depth >= max_depth {
-                        return Err(crate::BoxError::from(error(
-                            "the document is nested too deeply",
-                        )));
-                    }
-                    tokenize(text, &mut values, budget)?;
+fn unexpected(name: &str, place: &str) -> crate::BoxError {
+    let mut message = weavon_data::wrap_debug_str("unexpected element ", name, " in ");
+    message.push_str(place);
+    error(message).into()
+}
+
+/// The element in `node`. White space gives `None`, and other text is an error.
+fn element(node: &XmlNode) -> Result<Option<&XmlElement>> {
+    match node {
+        XmlNode::Element(element) => Ok(Some(element)),
+        XmlNode::Text(text) if text.trim().is_empty() => Ok(None),
+        XmlNode::Text(_) => Err(error("non-space characters out of inline context").into()),
+    }
+}
+
+/// The children of `parent` after the part `name`, when that part is the
+/// first child that is not white space, and all the children when it is not.
+fn split_first<'a>(parent: &'a XmlElement, name: &str) -> (Option<&'a XmlElement>, &'a [XmlNode]) {
+    let nodes = &parent.children;
+    let blank = |node: &&XmlNode| matches!(node, XmlNode::Text(text) if text.trim().is_empty());
+    let start = nodes.iter().take_while(blank).count();
+    let nodes = nodes.get(start..).unwrap_or_default();
+    match nodes.split_first() {
+        Some((XmlNode::Element(first), rest)) if first.name.local == name => (Some(first), rest),
+        _ => (None, nodes),
+    }
+}
+
+/// Builds the document from the XML tree.
+///
+/// Pandoc finds the parts of an element by name and ignores other content
+/// there. Only a list of blocks, inlines or metadata values refuses content
+/// that it does not know.
+struct Decoder {
+    max_depth: usize,
+    /// The number of open blocks, inlines and metadata values.
+    depth: usize,
+    /// The number of open `Pandoc` and `blocks` elements.
+    wrappers: usize,
+    /// The number of nodes that the document can still get.
+    budget: usize,
+    meta: Meta,
+}
+
+impl Decoder {
+    fn charge(&mut self, count: usize) -> Result<()> {
+        self.budget = self
+            .budget
+            .checked_sub(count)
+            .ok_or_else(|| error("The XML node limit was exceeded."))?;
+        Ok(())
+    }
+
+    fn enter(&mut self) -> Result<()> {
+        self.depth += 1;
+        // A document has two wrappers around its blocks.
+        if self.depth > self.max_depth || self.depth + self.wrappers > self.max_depth + 2 {
+            return Err(error("the document is nested too deeply").into());
+        }
+        self.charge(1)
+    }
+
+    /// The children of `parent` with the name `name`.
+    fn parts<'a>(&mut self, parent: &'a XmlElement, name: &str) -> Result<Vec<&'a XmlElement>> {
+        let mut parts = Vec::new();
+        for node in &parent.children {
+            if let XmlNode::Element(element) = node
+                && element.name.local == name
+            {
+                parts.push(element);
+            }
+        }
+        self.charge(parts.len())?;
+        Ok(parts)
+    }
+
+    fn blocks(&mut self, nodes: &[XmlNode]) -> Result<Vec<Block>> {
+        let mut out = Vec::new();
+        self.push_blocks(nodes, &mut out)?;
+        out.shrink_to_fit();
+        Ok(out)
+    }
+
+    fn push_blocks(&mut self, nodes: &[XmlNode], out: &mut Vec<Block>) -> Result<()> {
+        for node in nodes {
+            let Some(element) = element(node)? else {
+                continue;
+            };
+            let name = element.name.local.as_str();
+            if name == "meta" {
+                self.entries(element, None)?;
+            } else if weavon_ast::is_name!(name, "Pandoc" | "blocks") {
+                self.wrappers += 1;
+                self.enter()?;
+                self.depth -= 1;
+                self.push_blocks(&element.children, out)?;
+                self.wrappers -= 1;
+            } else {
+                self.enter()?;
+                out.extend(self.block(element)?);
+                self.depth -= 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Builds one block. Pandoc drops a table without column specifications.
+    fn block(&mut self, element: &XmlElement) -> Result<Option<Block>> {
+        let name = element.name.local.as_str();
+        let nodes = &element.children;
+        Ok(Some(weavon_ast::match_name! { name,
+            "Plain" => Block::Plain(self.inlines(nodes)?),
+            "Para" => Block::Para(self.inlines(nodes)?),
+            "Header" => Block::header(
+                number(element, "level", 1),
+                attrs(element, &["level"]),
+                self.inlines(nodes)?,
+            ),
+            "CodeBlock" => Block::code_block(attrs(element, &[]), element.all_text()),
+            "RawBlock" => Block::raw_block(raw_format(element), element.all_text()),
+            "Div" => Block::div(attrs(element, &[]), self.blocks(nodes)?),
+            "BlockQuote" => Block::BlockQuote(self.blocks(nodes)?),
+            "HorizontalRule" => Block::HorizontalRule,
+            "LineBlock" => {
+                let mut lines = Vec::new();
+                for line in self.parts(element, "line")? {
+                    lines.push(self.inlines(&line.children)?);
                 }
-                _ if text.trim().is_empty() => {}
-                _ => {
-                    return Err(crate::BoxError::from(error(
-                        "non-space characters out of inline context",
-                    )));
+                Block::LineBlock(lines)
+            },
+            "BulletList" => Block::BulletList(self.block_lists(element, "item")?),
+            "OrderedList" => {
+                Block::ordered_list(list_attrs(element), self.block_lists(element, "item")?)
+            },
+            "DefinitionList" => {
+                let mut items = Vec::new();
+                for item in self.parts(element, "item")? {
+                    items.push((
+                        self.inline_parts(item, "term")?,
+                        self.block_lists(item, "def")?,
+                    ));
+                }
+                Block::DefinitionList(items)
+            },
+            "Figure" => {
+                let (caption, rest) = split_first(element, "Caption");
+                let caption = self.caption(caption)?;
+                Block::figure(attrs(element, &[]), caption, self.blocks(rest)?)
+            },
+            "Table" => return Ok(self.table(element)?.map(|table| Block::Table(Box::new(table)))),
+            _ => return Err(unexpected(name, "blocks context")),
+        }))
+    }
+
+    fn block_lists(&mut self, parent: &XmlElement, name: &str) -> Result<Vec<Vec<Block>>> {
+        let mut lists = Vec::new();
+        for part in self.parts(parent, name)? {
+            lists.push(self.blocks(&part.children)?);
+        }
+        Ok(lists)
+    }
+
+    fn caption(&mut self, element: Option<&XmlElement>) -> Result<Caption> {
+        let Some(element) = element else {
+            return Ok(Caption::default());
+        };
+        let (short, rest) = split_first(element, "ShortCaption");
+        let short = match short {
+            Some(short) => Some(self.inlines(&short.children)?),
+            None => None,
+        };
+        Ok(Caption {
+            short,
+            long: self.blocks(rest)?,
+        })
+    }
+
+    fn table(&mut self, element: &XmlElement) -> Result<Option<Table>> {
+        let mut table = Table {
+            attr: attrs(element, &[]),
+            caption: self.caption(split_first(element, "Caption").0)?,
+            ..Table::default()
+        };
+        let Some(&specs) = self.parts(element, "colspecs")?.first() else {
+            return Ok(None);
+        };
+        for spec in self.parts(specs, "ColSpec")? {
+            let width = weavon_data::parse_f64(get(spec, "col-width").trim_start());
+            table.col_specs.push(ColSpec {
+                align: align(spec),
+                width: match width {
+                    Some(width) if width != 0.0 && width.is_finite() => ColWidth::ColWidth(width),
+                    _ => ColWidth::ColWidthDefault,
+                },
+            });
+        }
+        if let Some(&head) = self.parts(element, "TableHead")?.first() {
+            table.head.attr = attrs(head, &[]);
+            self.rows(head, &mut table.head.rows)?;
+        }
+        for part in self.parts(element, "TableBody")? {
+            let mut body = TableBody {
+                attr: attrs(part, &["row-head-columns"]),
+                row_head_columns: number(part, "row-head-columns", 0),
+                ..TableBody::default()
+            };
+            for head in self.parts(part, "header")? {
+                self.rows(head, &mut body.head)?;
+            }
+            for rows in self.parts(part, "body")? {
+                self.rows(rows, &mut body.body)?;
+            }
+            table.bodies.push(body);
+        }
+        if let Some(&foot) = self.parts(element, "TableFoot")?.first() {
+            table.foot.attr = attrs(foot, &[]);
+            self.rows(foot, &mut table.foot.rows)?;
+        }
+        Ok(Some(table))
+    }
+
+    fn rows(&mut self, parent: &XmlElement, rows: &mut Vec<Row>) -> Result<()> {
+        for row in self.parts(parent, "Row")? {
+            let mut cells = Vec::new();
+            for cell in self.parts(row, "Cell")? {
+                cells.push(Cell {
+                    attr: attrs(cell, &["alignment", "row-span", "col-span"]),
+                    align: align(cell),
+                    row_span: number(cell, "row-span", 1),
+                    col_span: number(cell, "col-span", 1),
+                    content: self.blocks(&cell.children)?,
+                });
+            }
+            rows.push(Row {
+                attr: attrs(row, &[]),
+                cells,
+            });
+        }
+        Ok(())
+    }
+
+    /// Adds the entries of a metadata map to `map`, or to the metadata of the
+    /// document.
+    fn entries(&mut self, parent: &XmlElement, mut map: Option<&mut Meta>) -> Result<()> {
+        for entry in self.parts(parent, "entry")? {
+            let key = get(entry, "key");
+            let value = self.metas(entry)?.into_iter().next();
+            if let Some(value) = value.filter(|_| !key.is_empty()) {
+                let map = map.as_deref_mut().unwrap_or(&mut self.meta);
+                map.insert(key, value);
+            }
+        }
+        Ok(())
+    }
+
+    fn metas(&mut self, parent: &XmlElement) -> Result<Vec<MetaValue>> {
+        let mut out = Vec::new();
+        for node in &parent.children {
+            if let Some(element) = element(node)? {
+                self.enter()?;
+                out.push(self.meta(element)?);
+                self.depth -= 1;
+            }
+        }
+        Ok(out)
+    }
+
+    fn meta(&mut self, element: &XmlElement) -> Result<MetaValue> {
+        let name = element.name.local.as_str();
+        let nodes = &element.children;
+        Ok(weavon_ast::match_name! { name,
+            "MetaMap" => {
+                let mut map = Meta::default();
+                self.entries(element, Some(&mut map))?;
+                MetaValue::MetaMap(map.0)
+            },
+            "MetaList" => MetaValue::MetaList(self.metas(element)?),
+            "MetaString" => MetaValue::MetaString(element.text()),
+            "MetaBool" => MetaValue::MetaBool(get(element, "value") == "true"),
+            "MetaBlocks" => MetaValue::MetaBlocks(self.blocks(nodes)?),
+            "MetaInlines" => MetaValue::MetaInlines(self.inlines(nodes)?),
+            _ => return Err(unexpected(name, "metadata")),
+        })
+    }
+
+    fn inlines(&mut self, nodes: &[XmlNode]) -> Result<Vec<Inline>> {
+        let mut out = Vec::new();
+        self.push_inlines(nodes, &mut out)?;
+        out.shrink_to_fit();
+        Ok(out)
+    }
+
+    /// The inlines of all the children of `parent` with the name `name`.
+    fn inline_parts(&mut self, parent: &XmlElement, name: &str) -> Result<Vec<Inline>> {
+        let mut out = Vec::new();
+        for part in self.parts(parent, name)? {
+            self.push_inlines(&part.children, &mut out)?;
+        }
+        Ok(out)
+    }
+
+    fn push_inlines(&mut self, nodes: &[XmlNode], out: &mut Vec<Inline>) -> Result<()> {
+        for node in nodes {
+            match node {
+                XmlNode::Text(text) => self.tokenize(text, out)?,
+                XmlNode::Element(element) => {
+                    self.enter()?;
+                    self.inline(element, out)?;
+                    self.depth -= 1;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn inline(&mut self, element: &XmlElement, out: &mut Vec<Inline>) -> Result<()> {
+        let name = element.name.local.as_str();
+        let nodes = &element.children;
+        let inline = weavon_ast::match_name! { name,
+            "Str" => Inline::Str(weavon_core::shared::text_from(get(element, "content"))),
+            "Space" => {
+                let count = usize::try_from(number(element, "count", 1)).unwrap_or_default();
+                self.charge(count)?;
+                out.extend(std::iter::repeat_n(Inline::Space, count));
+                return Ok(());
+            },
+            "SoftBreak" => Inline::SoftBreak,
+            "LineBreak" => Inline::LineBreak,
+            "Emph" => Inline::Emph(self.inlines(nodes)?),
+            "Strong" => Inline::Strong(self.inlines(nodes)?),
+            "Underline" => Inline::Underline(self.inlines(nodes)?),
+            "Strikeout" => Inline::Strikeout(self.inlines(nodes)?),
+            "Superscript" => Inline::Superscript(self.inlines(nodes)?),
+            "Subscript" => Inline::Subscript(self.inlines(nodes)?),
+            "SmallCaps" => Inline::SmallCaps(self.inlines(nodes)?),
+            "Quoted" => Inline::Quoted(
+                if get(element, "quote-type") == "SingleQuote" {
+                    QuoteType::SingleQuote
+                } else {
+                    QuoteType::DoubleQuote
+                },
+                self.inlines(nodes)?,
+            ),
+            "Code" => Inline::code(attrs(element, &[]), element.all_text()),
+            "Math" => Inline::Math(
+                if get(element, "math-type") == "DisplayMath" {
+                    MathType::DisplayMath
+                } else {
+                    MathType::InlineMath
+                },
+                element.all_text(),
+            ),
+            "RawInline" => Inline::raw_inline(raw_format(element), element.all_text()),
+            "Link" | "Image" => {
+                let key = if name == "Link" { "href" } else { "src" };
+                let attr = attrs(element, &[key, "title"]);
+                let target = Target::new(get(element, key), get(element, "title"));
+                let label = self.inlines(nodes)?;
+                if name == "Link" {
+                    Inline::link(attr, label, target)
+                } else {
+                    Inline::image(attr, label, target)
                 }
             },
-            Task::Visit(XmlNode::Element(element), kind, depth) => {
-                let name = element.name.local.as_str();
-                let entry = lookup_element(name);
-                let cat = entry.and_then(|(c, _)| category_from_byte(c));
-                let increment = matches!(cat, Some(Kind::Block | Kind::Inline | Kind::Meta));
-                let depth = depth + usize::from(increment);
-                if depth > max_depth {
-                    return Err(crate::BoxError::from(error(
-                        "the document is nested too deeply",
-                    )));
-                }
-                let children = child_kind(kind, name, cat, entry.map_or(b'0', |(_, c)| c))?;
-                if matches!(name, "Str" | "MetaBool") {
-                    build(element, Vec::new(), budget, &mut values)?;
-                    continue;
-                }
-                tasks.push(Task::Finish(element, values.len()));
-                tasks.extend(
-                    element
-                        .children
-                        .iter()
-                        .rev()
-                        .map(|node| Task::Visit(node, children, depth)),
-                );
-            }
-            Task::Finish(element, index) => {
-                let children = values.split_from(index);
-                build(element, children, budget, &mut values)?;
-            }
-        }
-    }
-    Ok(values)
-}
-
-fn category_table() -> &'static [(&'static str, u8, u8)] {
-    static TABLE: OnceLock<Vec<(&'static str, u8, u8)>> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        let mut entries = Vec::new();
-        for line in weavon_data::cold::get(weavon_data::cold::XML_READ_CATEGORY).lines() {
-            if let Some((key, val)) = line.split_once('\t') {
-                let bytes = val.as_bytes();
-                let cat = bytes.first().copied().unwrap_or(0);
-                let child = bytes.get(1).copied().unwrap_or(b'0');
-                entries.push((key, cat, child));
-            }
-        }
-        entries.sort_cold_by(|a, b| a.0.cmp(b.0));
-        entries.dedup_by(|a, b| a.0 == b.0);
-        entries
-    })
-}
-
-fn lookup_element(name: &str) -> Option<(u8, u8)> {
-    let table = category_table();
-    let idx = table.binary_search_by_key(&name, |&(k, _, _)| k).ok()?;
-    table.get(idx).map(|&(_, cat, child)| (cat, child))
-}
-
-fn category_from_byte(cat: u8) -> Option<Kind> {
-    Some(match cat {
-        b'B' => Kind::Block,
-        b'I' => Kind::Inline,
-        b'M' => Kind::Meta,
-        b'E' => Kind::Entry,
-        b'R' => Kind::Root,
-        b'C' => Kind::Caption,
-        b'T' => Kind::Cite,
-        b'S' => Kind::Structure(&[]),
-        _ => return None,
-    })
-}
-
-fn child_kind(parent: Kind, name: &str, cat: Option<Kind>, code: u8) -> Result<Kind> {
-    let allowed = match parent {
-        Kind::Structure(names) => names.contains(&name),
-        Kind::Block => matches!(cat, Some(Kind::Block)),
-        Kind::Inline => matches!(cat, Some(Kind::Inline)),
-        Kind::Meta => matches!(cat, Some(Kind::Meta)),
-        Kind::Entry => name == "entry",
-        Kind::Root => matches!(cat, Some(Kind::Block | Kind::Root)),
-        Kind::Caption => name == "ShortCaption" || matches!(cat, Some(Kind::Block)),
-        Kind::Figure => name == "Caption" || matches!(cat, Some(Kind::Block)),
-        Kind::Item => matches!(name, "term" | "def") || matches!(cat, Some(Kind::Block)),
-        Kind::Cite => name == "citations" || matches!(cat, Some(Kind::Inline)),
-        Kind::Literal => false,
-    };
-    if !allowed {
-        let label = match parent {
-            Kind::Inline | Kind::Cite => "inline context",
-            Kind::Meta | Kind::Entry => "metadata",
-            Kind::Literal => "literal text",
-            _ => "blocks context",
+            "Note" => Inline::Note(self.blocks(nodes)?),
+            "Span" => Inline::span(attrs(element, &[]), self.inlines(nodes)?),
+            "Cite" => {
+                let (citations, rest) = split_first(element, "citations");
+                let Some(citations) = citations else {
+                    return self.push_inlines(rest, out);
+                };
+                Inline::cite(self.citations(citations)?, self.inlines(rest)?)
+            },
+            _ => return Err(unexpected(name, "inline context")),
         };
-        let mut msg = weavon_data::wrap_debug_str("unexpected element ", name, " in ");
-        msg.push_str(label);
-        return Err(crate::BoxError::from(error(msg)));
+        out.push(inline);
+        Ok(())
     }
-    Ok(match code {
-        b'I' => Kind::Inline,
-        b'L' => Kind::Literal,
-        b'B' => Kind::Block,
-        b'M' => Kind::Meta,
-        b'E' => Kind::Entry,
-        b'C' => Kind::Caption,
-        b'F' => Kind::Figure,
-        b'T' => Kind::Cite,
-        b'1' => Kind::Structure(&["meta", "blocks"]),
-        b'2' => Kind::Structure(&["line"]),
-        b'3' => Kind::Structure(&["item"]),
-        b'4' => Kind::Item,
-        b'5' => Kind::Structure(&["Caption", "colspecs", "TableHead", "TableBody", "TableFoot"]),
-        b'6' => Kind::Structure(&["ColSpec"]),
-        b'7' => Kind::Structure(&["Row"]),
-        b'8' => Kind::Structure(&["header", "body"]),
-        b'9' => Kind::Structure(&["Citation"]),
-        b'a' => Kind::Structure(&["Cell"]),
-        b'b' => Kind::Structure(&["prefix", "suffix"]),
-        _ => Kind::Structure(&[]),
-    })
-}
 
-fn charge(budget: &mut usize, count: usize) -> Result<()> {
-    *budget = budget
-        .checked_sub(count)
-        .ok_or_else(|| error("The XML node limit was exceeded."))?;
-    Ok(())
+    fn citations(&mut self, parent: &XmlElement) -> Result<Vec<Citation>> {
+        let mut out = Vec::new();
+        for element in self.parts(parent, "Citation")? {
+            out.push(Citation {
+                id: weavon_core::shared::text_from(get(element, "id")),
+                mode: match get(element, "mode") {
+                    "AuthorInText" => CitationMode::AuthorInText,
+                    "SuppressAuthor" => CitationMode::SuppressAuthor,
+                    _ => CitationMode::NormalCitation,
+                },
+                note_num: number(element, "note-num", 0),
+                hash: number(element, "hash", 0),
+                prefix: self.inline_parts(element, "prefix")?,
+                suffix: self.inline_parts(element, "suffix")?,
+            });
+        }
+        Ok(out)
+    }
+
+    fn tokenize(&mut self, text: &str, out: &mut Vec<Inline>) -> Result<()> {
+        if !text.is_empty() && self.depth >= self.max_depth {
+            return Err(error("the document is nested too deeply").into());
+        }
+        let mut rest = text;
+        while let Some(first) = rest.chars().next() {
+            let blank = inline_whitespace(first);
+            let end = rest
+                .find(|c| inline_whitespace(c) != blank)
+                .unwrap_or(rest.len());
+            let (run, after) = rest.split_at(end);
+            self.charge(1)?;
+            out.push(if !blank {
+                Inline::Str(weavon_core::shared::text_from(run))
+            } else if run.contains(['\r', '\n']) {
+                Inline::SoftBreak
+            } else {
+                Inline::Space
+            });
+            rest = after;
+        }
+        Ok(())
+    }
 }
 
 fn inline_whitespace(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\r' | '\n')
 }
 
-fn tokenize(text: &str, values: &mut Vec<Value>, budget: &mut usize) -> Result<()> {
-    let mut start = 0;
-    let mut whitespace = text.chars().next().is_some_and(inline_whitespace);
-    let mut newline = false;
-    for (i, c) in text.char_indices() {
-        if inline_whitespace(c) != whitespace {
-            charge(budget, 1)?;
-            values.push(Value::Inline(token(
-                weavon_core::shared::str_range(text, start, i),
-                whitespace,
-                newline,
-            )));
-            start = i;
-            whitespace = !whitespace;
-            newline = false;
-        }
-        newline |= matches!(c, '\r' | '\n');
-    }
-    if start < text.len() {
-        charge(budget, 1)?;
-        values.push(Value::Inline(token(
-            weavon_core::shared::str_from(text, start),
-            whitespace,
-            newline,
-        )));
-    }
-    Ok(())
-}
-
-fn token(text: &str, whitespace: bool, newline: bool) -> Inline {
-    match (whitespace, newline) {
-        (true, true) => Inline::SoftBreak,
-        (true, false) => Inline::Space,
-        _ => Inline::Str(weavon_core::shared::text_from(text)),
-    }
+fn raw_format(element: &XmlElement) -> Format {
+    Format::new(get(element, "format"))
 }
 
 fn attrs(element: &XmlElement, fields: &[&str]) -> Attr {
@@ -362,7 +544,7 @@ fn get<'a>(element: &'a XmlElement, key: &str) -> &'a str {
 }
 
 fn number(element: &XmlElement, key: &str, default: i64) -> i64 {
-    get(element, key).parse().unwrap_or(default)
+    get(element, key).trim().parse().unwrap_or(default)
 }
 
 fn align(element: &XmlElement) -> Alignment {
@@ -395,445 +577,12 @@ fn list_attrs(element: &XmlElement) -> ListAttributes {
     }
 }
 
-#[cold]
-#[inline(never)]
-fn expected_err(kind: &str) -> Error {
-    error_str(&weavon_data::concat2("expected ", kind))
-}
-
-fn collect<T>(
-    values: Vec<Value>,
-    kind: &str,
-    extract: impl Fn(Value) -> Option<T>,
-) -> Result<Vec<T>> {
-    let mut out = Vec::with_capacity(values.len());
-    for value in values {
-        match extract(value) {
-            Some(item) => out.push(item),
-            None => return Err(crate::BoxError::from(expected_err(kind))),
-        }
-    }
-    Ok(out)
-}
-
-fn blocks(values: Vec<Value>) -> Result<Vec<Block>> {
-    collect(values, "blocks", |value| {
-        if let Value::Block(block) = value {
-            Some(block)
-        } else {
-            None
-        }
-    })
-}
-
-fn inlines(values: Vec<Value>) -> Result<Vec<Inline>> {
-    collect(values, "inlines", |value| {
-        if let Value::Inline(inline) = value {
-            Some(inline)
-        } else {
-            None
-        }
-    })
-}
-
-fn text(values: Vec<Value>) -> Result<Text> {
-    let mut out = Text::default();
-    for value in values {
-        if let Value::Text(text) = value {
-            out.push_str(&text);
-        } else {
-            return Err(crate::BoxError::from(error("expected text")));
-        }
-    }
-    Ok(out)
-}
-
-fn entries_map(values: Vec<Value>) -> Result<OrderedMap<MetaValue>> {
-    let pairs = collect(values, "metadata entries", |value| {
-        if let Value::Entry(pair) = value {
-            Some(*pair)
-        } else {
-            None
-        }
-    })?;
-    Ok(pairs.into_iter().collect())
-}
-
-fn part(value: Value, name: &str) -> Result<Vec<Value>> {
-    match value {
-        Value::Part(p) if p.0 == name => Ok(p.1),
-        _ => Err(crate::BoxError::from(error(weavon_data::concat2(
-            "expected ",
-            name,
-        )))),
-    }
-}
-
-fn rows(values: Vec<Value>) -> Result<Vec<Row>> {
-    collect(values, "rows", |value| {
-        if let Value::Row(row) = value {
-            Some(*row)
-        } else {
-            None
-        }
-    })
-}
-
-fn build(
-    element: &XmlElement,
-    mut children: Vec<Value>,
-    budget: &mut usize,
-    values: &mut Vec<Value>,
-) -> Result<()> {
-    let name = element.name.local.as_str();
-    let raw = || Format::new(get(element, "format"));
-    charge(budget, 1)?;
-    let value = weavon_ast::match_name! { name,
-        "Plain" | "Para" => {
-            let content = inlines(children)?;
-            Value::Block(if name == "Plain" {
-                Block::Plain(content)
-            } else {
-                Block::Para(content)
-            })
-        },
-        "Header" => Value::Block(Block::header(
-            number(element, "level", 1),
-            attrs(element, &["level"]),
-            inlines(children)?,
-        )),
-        "CodeBlock" => Value::Block(Block::code_block(attrs(element, &[]), text(children)?)),
-        "RawBlock" => Value::Block(Block::raw_block(raw(), text(children)?)),
-        "Div" => Value::Block(Block::div(attrs(element, &[]), blocks(children)?)),
-        "BlockQuote" => Value::Block(Block::BlockQuote(blocks(children)?)),
-        "HorizontalRule" => Value::Block(Block::HorizontalRule),
-        "LineBlock" => {
-            let mut lines = Vec::with_capacity(children.len());
-            for value in children {
-                lines.push(inlines(part(value, "line")?)?);
-            }
-            Value::Block(Block::LineBlock(lines))
-        },
-        "BulletList" | "OrderedList" => {
-            let mut items = Vec::with_capacity(children.len());
-            for value in children {
-                items.push(blocks(part(value, "item")?)?);
-            }
-            Value::Block(if name == "BulletList" {
-                Block::BulletList(items)
-            } else {
-                Block::ordered_list(list_attrs(element), items)
-            })
-        },
-        "DefinitionList" => definition_list(children)?,
-        "Figure" => figure(element, children)?,
-        "Table" => Value::Block(Block::Table(Box::new(table(element, children)?))),
-        "Caption" => caption(children)?,
-        "ColSpec" => Value::Column(ColSpec {
-            align: align(element),
-            width: match weavon_data::parse_f64(get(element, "col-width")) {
-                Some(width) if width != 0.0 && width.is_finite() => ColWidth::ColWidth(width),
-                _ => ColWidth::ColWidthDefault,
-            },
-        }),
-        "Row" => Value::Row(Box::new(Row {
-            attr: attrs(element, &[]),
-            cells: collect(children, "cells", |value| {
-                if let Value::Cell(cell) = value {
-                    Some(*cell)
-                } else {
-                    None
-                }
-            })?,
-        })),
-        "Cell" => Value::Cell(Box::new(Cell {
-            attr: attrs(element, &["alignment", "row-span", "col-span"]),
-            align: align(element),
-            row_span: number(element, "row-span", 1),
-            col_span: number(element, "col-span", 1),
-            content: blocks(children)?,
-        })),
-        "TableBody" => table_body(element, children)?,
-        "TableHead" | "TableFoot" => {
-            let attr = attrs(element, &[]);
-            Value::Part(Box::new((
-                name.into(),
-                vec![Value::TableBody(Box::new(TableBody {
-                    attr,
-                    body: rows(children)?,
-                    ..TableBody::default()
-                }))],
-            )))
-        },
-        "MetaMap" => Value::Meta(MetaValue::MetaMap(entries_map(children)?)),
-        "MetaList" => Value::Meta(MetaValue::MetaList(collect(
-            children,
-            "metadata",
-            |value| {
-                if let Value::Meta(meta) = value {
-                    Some(meta)
-                } else {
-                    None
-                }
-            },
-        )?)),
-        "MetaString" => Value::Meta(MetaValue::MetaString(text(children)?)),
-        "MetaBool" => Value::Meta(MetaValue::MetaBool(get(element, "value") == "true")),
-        "MetaBlocks" => Value::Meta(MetaValue::MetaBlocks(blocks(children)?)),
-        "MetaInlines" => Value::Meta(MetaValue::MetaInlines(inlines(children)?)),
-        "entry" => match children.pop() {
-            Some(Value::Meta(meta)) if children.is_empty() => Value::Entry(Box::new((
-                weavon_core::shared::text_from(get(element, "key")),
-                meta,
-            ))),
-            _ => return Err(crate::BoxError::from(error("expected one metadata value"))),
-        },
-        "Citation" => Value::Citation(Box::new(citation(element, children)?)),
-        "Space" | "SoftBreak" | "LineBreak" => {
-            let inline = match name {
-                "Space" => Inline::Space,
-                "SoftBreak" => Inline::SoftBreak,
-                _ => Inline::LineBreak,
-            };
-            let count = if name == "Space" {
-                usize::try_from(number(element, "count", 1)).unwrap_or_default()
-            } else {
-                1
-            };
-            charge(budget, count)?;
-            values.extend((0..count).map(|_| Value::Inline(inline.clone())));
-            return Ok(());
-        },
-        "Str" => Value::Inline(Inline::Str(weavon_core::shared::text_from(get(
-            element, "content",
-        )))),
-        "Emph" | "Strong" | "Underline" | "Strikeout" | "Superscript" | "Subscript"
-        | "SmallCaps" => {
-            let style: fn(Vec<Inline>) -> Inline = match name {
-                "Emph" => Inline::Emph,
-                "Strong" => Inline::Strong,
-                "Underline" => Inline::Underline,
-                "Strikeout" => Inline::Strikeout,
-                "Superscript" => Inline::Superscript,
-                "Subscript" => Inline::Subscript,
-                _ => Inline::SmallCaps,
-            };
-            Value::Inline(style(inlines(children)?))
-        },
-        "Quoted" => Value::Inline(Inline::Quoted(
-            if get(element, "quote-type") == "SingleQuote" {
-                QuoteType::SingleQuote
-            } else {
-                QuoteType::DoubleQuote
-            },
-            inlines(children)?,
-        )),
-        "Code" => Value::Inline(Inline::code(attrs(element, &[]), text(children)?)),
-        "Math" => Value::Inline(Inline::Math(
-            if get(element, "math-type") == "DisplayMath" {
-                MathType::DisplayMath
-            } else {
-                MathType::InlineMath
-            },
-            text(children)?,
-        )),
-        "RawInline" => Value::Inline(Inline::raw_inline(raw(), text(children)?)),
-        "Link" | "Image" => {
-            let key = if name == "Link" { "href" } else { "src" };
-            let attr = attrs(element, &[key, "title"]);
-            let target = Target::new(get(element, key), get(element, "title"));
-            let label = inlines(children)?;
-            Value::Inline(if name == "Link" {
-                Inline::link(attr, label, target)
-            } else {
-                Inline::image(attr, label, target)
-            })
-        },
-        "Note" => Value::Inline(Inline::Note(blocks(children)?)),
-        "Span" => Value::Inline(Inline::span(attrs(element, &[]), inlines(children)?)),
-        "Cite" => cite(children)?,
-        _ => Value::Part(Box::new((name.into(), children))),
-    };
-    values.push(value);
-    Ok(())
-}
-
-fn definition_list(children: Vec<Value>) -> Result<Value> {
-    let mut items = Vec::with_capacity(children.len());
-    for value in children {
-        let mut item = part(value, "item")?.into_iter();
-        let term = item
-            .next()
-            .map_or_else(|| Ok(Vec::new()), |value| inlines(part(value, "term")?))?;
-        let mut defs = Vec::new();
-        for value in item {
-            defs.push(blocks(part(value, "def")?)?);
-        }
-        items.push((term, defs));
-    }
-    Ok(Value::Block(Block::DefinitionList(items)))
-}
-
-fn figure(element: &XmlElement, mut children: Vec<Value>) -> Result<Value> {
-    let caption = if matches!(children.first(), Some(Value::Caption(_))) {
-        match children.remove_at(0) {
-            Value::Caption(caption) => *caption,
-            _ => return Err(crate::BoxError::from(error("expected a caption"))),
-        }
-    } else {
-        Caption::default()
-    };
-    Ok(Value::Block(Block::figure(
-        attrs(element, &[]),
-        caption,
-        blocks(children)?,
-    )))
-}
-
-fn caption(mut children: Vec<Value>) -> Result<Value> {
-    let short = if matches!(children.first(), Some(Value::Part(p)) if p.0 == "ShortCaption") {
-        Some(inlines(part(children.remove_at(0), "ShortCaption")?)?)
-    } else {
-        None
-    };
-    Ok(Value::Caption(Box::new(Caption {
-        short,
-        long: blocks(children)?,
-    })))
-}
-
-fn table_body(element: &XmlElement, children: Vec<Value>) -> Result<Value> {
-    let mut head = Vec::new();
-    let mut body = Vec::new();
-    for value in children {
-        match value {
-            Value::Part(p) if p.0 == "header" => head = rows(p.1)?,
-            Value::Part(p) if p.0 == "body" => body = rows(p.1)?,
-            _ => return Err(crate::BoxError::from(error("expected table body rows"))),
-        }
-    }
-    Ok(Value::TableBody(Box::new(TableBody {
-        attr: attrs(element, &["row-head-columns"]),
-        row_head_columns: number(element, "row-head-columns", 0),
-        head,
-        body,
-    })))
-}
-
-fn cite(mut children: Vec<Value>) -> Result<Value> {
-    let cites = if matches!(children.first(), Some(Value::Part(p)) if p.0 == "citations") {
-        collect(
-            part(children.remove_at(0), "citations")?,
-            "citations",
-            |value| {
-                if let Value::Citation(cite) = value {
-                    Some(*cite)
-                } else {
-                    None
-                }
-            },
-        )?
-    } else {
-        Vec::new()
-    };
-    Ok(Value::Inline(Inline::cite(cites, inlines(children)?)))
-}
-
-fn citation(element: &XmlElement, children: Vec<Value>) -> Result<Citation> {
-    let mut prefix = Vec::new();
-    let mut suffix = Vec::new();
-    for value in children {
-        match value {
-            Value::Part(p) if p.0 == "prefix" => prefix = inlines(p.1)?,
-            Value::Part(p) if p.0 == "suffix" => suffix = inlines(p.1)?,
-            _ => {
-                return Err(crate::BoxError::from(error(
-                    "expected a citation prefix or suffix",
-                )));
-            }
-        }
-    }
-    Ok(Citation {
-        id: weavon_core::shared::text_from(get(element, "id")),
-        mode: match get(element, "mode") {
-            "AuthorInText" => CitationMode::AuthorInText,
-            "SuppressAuthor" => CitationMode::SuppressAuthor,
-            _ => CitationMode::NormalCitation,
-        },
-        note_num: number(element, "note-num", 0),
-        hash: number(element, "hash", 0),
-        prefix,
-        suffix,
-    })
-}
-
-fn table(element: &XmlElement, children: Vec<Value>) -> Result<Table> {
-    let mut table = Table {
-        attr: attrs(element, &[]),
-        ..Table::default()
-    };
-    for value in children {
-        match value {
-            Value::Caption(caption) => table.caption = *caption,
-            Value::Part(p) if p.0 == "colspecs" => {
-                table.col_specs = collect(p.1, "column specifications", |value| {
-                    if let Value::Column(col) = value {
-                        Some(col)
-                    } else {
-                        None
-                    }
-                })?;
-            }
-            Value::Part(mut p) if matches!(p.0.as_str(), "TableHead" | "TableFoot") => {
-                let Some(Value::TableBody(section)) = p.1.pop() else {
-                    return Err(crate::BoxError::from(error("expected table rows")));
-                };
-                if p.0 == "TableHead" {
-                    table.head = TableHead {
-                        attr: section.attr,
-                        rows: section.body,
-                    };
-                } else {
-                    table.foot = TableFoot {
-                        attr: section.attr,
-                        rows: section.body,
-                    };
-                }
-            }
-            Value::TableBody(body) => table.bodies.push(*body),
-            _ => return Err(crate::BoxError::from(error("unexpected content in Table"))),
-        }
-    }
-    Ok(table)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn cached_category_table_matches_cold_lookup_and_parses_many_paragraphs() {
-        let table = category_table();
-        assert!(!table.is_empty());
-        assert!(table.windows(2).all(|w| w[0].0 < w[1].0));
-
-        for line in weavon_data::cold::get(weavon_data::cold::XML_READ_CATEGORY).lines() {
-            if let Some((key, _)) = line.split_once('\t') {
-                let raw = weavon_data::cold::lookup(weavon_data::cold::XML_READ_CATEGORY, key);
-                let expected = raw.map(|v| {
-                    let bytes = v.as_bytes();
-                    (
-                        bytes.first().copied().unwrap_or(0),
-                        bytes.get(1).copied().unwrap_or(b'0'),
-                    )
-                });
-                assert_eq!(lookup_element(key), expected, "mismatch for key {key}");
-            }
-        }
-        for missing in ["", "Unknown", "Para2", "zzz"] {
-            assert_eq!(lookup_element(missing), None);
-        }
-
+    fn reads_many_paragraphs() {
         let mut xml = String::from("<Pandoc><blocks>");
         for _ in 0..10_000 {
             xml.push_str("<Para><Str content=\"x\"/></Para>");
