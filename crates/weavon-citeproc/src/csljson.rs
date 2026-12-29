@@ -12,6 +12,7 @@
 use crate::gather::{Gather as _, one};
 use std::sync::Arc;
 
+use weavon_ast::json::{self, JsonKind};
 use weavon_ast::{
     Attr, Block, Citation, CitationMode, Inline, MathType, Meta, MetaValue, OrderedMap, Pandoc,
     QuoteType, Text, match_name,
@@ -23,7 +24,7 @@ use weavon_core::{
 use weavon_data::{concat2, concat3, prefix_i64, prefix_i64_padded, push_u64_padded};
 
 use crate::haskell;
-use crate::json::{self, DecodeError, Json};
+use crate::json::{DecodeError, Json};
 use crate::markup::{self, Markup, Style};
 use crate::reference::{self, Date, DateParts, JsonOut, Name, ReadError, Reference, Val, Variable};
 
@@ -44,25 +45,26 @@ const MAX_JSON_DEPTH: usize = 127;
 
 fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     let max_depth = context.limits.max_nesting_depth;
-    read_references(&sources.concat(), max_depth).map(references_to_document)
+    read_document(&sources.as_cow(), max_depth, true)
 }
 
 /// Reads a CSL JSON document without adding source padding.
 pub fn read_document_unpadded(text: &str, max_depth: usize) -> Result<Pandoc> {
-    read_bibliography(text, max_depth).map(references_to_document)
+    read_document(text, max_depth, false)
 }
 
-fn references_to_document(references: Vec<Reference<Vec<Markup>>>) -> Pandoc {
+fn read_document(text: &str, max_depth: usize, pad: bool) -> Result<Pandoc> {
+    let mut items = Vec::new();
+    read_items(text, max_depth, pad, &mut |r| {
+        items.push(reference_to_meta(&r))
+    })?;
     let mut meta = Meta::default();
     meta.insert("nocite", nocite_all());
-    meta.insert(
-        "references",
-        MetaValue::MetaList(references.iter().map(reference_to_meta).gather()),
-    );
-    Pandoc {
+    meta.insert("references", MetaValue::MetaList(items));
+    Ok(Pandoc {
         meta,
         blocks: Vec::new(),
-    }
+    })
 }
 
 /// Reads the references of a CSL JSON text: an array of items, or an object
@@ -80,71 +82,57 @@ pub fn read_bibliography(text: &str, max_depth: usize) -> Result<Vec<Reference<V
 }
 
 fn references_of(text: &str, max_depth: usize, pad: bool) -> Result<Vec<Reference<Vec<Markup>>>> {
-    if weavon_ast::json::nesting_depth(text) > max_depth.min(MAX_JSON_DEPTH) {
-        return Err(Error::Parse(text_from(TOO_DEEP)));
-    }
-    let root = if pad {
-        parse_json(text)?
-    } else {
-        parse_json_text(text)?
-    };
-    let (items, under_items) = match &root {
-        Json::Array(items) => (items.as_slice(), false),
-        Json::Object(object) => match json::get(object, "items") {
-            None => {
-                return Err(Error::Parse(text_owned(
-                    DecodeError::new("key \"items\" not found").to_string(),
-                )));
-            }
-            Some(items) => (
-                json::array(items)
-                    .map_err(|error| Error::Parse(text_owned(error.at_key("items").to_string())))?,
-                true,
-            ),
-        },
-        _ => return Err(Error::Parse(text_from("expecting Object or Array"))),
-    };
-    let mut out = Vec::with_capacity(items.len());
-    for (index, item) in items.iter().enumerate() {
-        let reference = reference::read_reference(item, max_depth).map_err(|error| {
-            let error = error_at(error, index, under_items);
-            match error {
-                ReadError::Decode(error) => Error::Parse(text_owned(error.to_string())),
-                ReadError::TooDeep => Error::Parse(text_from(TOO_DEEP)),
-            }
-        })?;
-        out.push(reference);
-    }
+    let mut out = Vec::new();
+    read_items(text, max_depth, pad, &mut |r| out.push(r))?;
     Ok(out)
 }
 
-fn error_at(error: ReadError, index: usize, under_items: bool) -> ReadError {
-    let error = error.at_index(index);
-    if under_items {
-        error.at_key("items")
-    } else {
-        error
+fn read_items(
+    text: &str,
+    max_depth: usize,
+    pad: bool,
+    emit: &mut dyn FnMut(Reference<Vec<Markup>>),
+) -> Result<()> {
+    let limit = max_depth.min(MAX_JSON_DEPTH);
+    let padded;
+    let tape = match json::parse_value(text, limit) {
+        Ok(tape) => tape,
+        Err(error) if error.is_too_deep() || json::nesting_depth(text) > limit => {
+            return Err(Error::Parse(text_from(TOO_DEEP)));
+        }
+        Err(_) if pad => {
+            padded = concat2(text, if text.ends_with('\n') { "\n" } else { "\n\n" });
+            json::parse_value(&padded, limit)
+                .map_err(|e| Error::Parse(text_owned(e.to_string())))?
+        }
+        Err(error) => return Err(Error::Parse(text_owned(error.to_string()))),
+    };
+    let root = tape.root();
+    let items = match root.kind() {
+        JsonKind::Array => root,
+        JsonKind::Object => root
+            .lookup("items")
+            .ok_or_else(|| Error::Parse(text_from("Error in $: key \"items\" not found")))?,
+        _ => return Err(Error::Parse(text_from("expecting Object or Array"))),
+    };
+    if items.kind() != JsonKind::Array {
+        let error = DecodeError::mismatch_type("[]", "Array", items.type_name()).at_key("items");
+        return Err(Error::Parse(text_owned(error.to_string())));
     }
-}
-
-/// Parses JSON text. A syntax error has the text of `aeson`. Pandoc gives
-/// the parser the text with a final newline and one more newline.
-fn parse_json(text: &str) -> Result<Json> {
-    let mut input = String::with_capacity(text.len() + 2);
-    input.push_str(text);
-    if !text.ends_with('\n') {
-        input.push('\n');
+    for (index, item) in items.items().enumerate() {
+        match reference::read_reference(&Json::from_value(item), max_depth) {
+            Ok(reference) => emit(reference),
+            Err(ReadError::TooDeep) => return Err(Error::Parse(text_from(TOO_DEEP))),
+            Err(ReadError::Decode(error)) => {
+                let mut error = error.at_index(index);
+                if root.kind() == JsonKind::Object {
+                    error = error.at_key("items");
+                }
+                return Err(Error::Parse(text_owned(error.to_string())));
+            }
+        }
     }
-    input.push('\n');
-    parse_json_text(&input)
-}
-
-fn parse_json_text(input: &str) -> Result<Json> {
-    match weavon_ast::json::parse_value(input, MAX_JSON_DEPTH) {
-        Ok(tape) => Ok(Json::from_value(tape.root())),
-        Err(error) if error.is_too_deep() => Err(Error::Parse(text_from(TOO_DEEP))),
-        Err(error) => Err(Error::Parse(text_owned(error.to_string()))),
-    }
+    Ok(())
 }
 
 fn nocite_all() -> MetaValue {
@@ -797,6 +785,20 @@ mod tests {
         assert_eq!(
             read_document_unpadded("nope", 32).unwrap_err().to_string(),
             r#"Unexpected "nope", expecting JSON value"#
+        );
+    }
+
+    #[test]
+    fn first_items_wins_but_the_whole_input_must_parse() {
+        assert_eq!(
+            read_text(r#"{"items":[],"items":[5]}"#).unwrap(),
+            read_text("[]").unwrap()
+        );
+        assert_eq!(error_text("[5] x"), "Trailing garbage");
+        let invalid = r#"{"items":[5],"ignored":[[[]]]}"#;
+        assert_eq!(
+            read_references(invalid, 3).unwrap_err().to_string(),
+            TOO_DEEP
         );
     }
 
