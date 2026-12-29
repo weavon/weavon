@@ -46,7 +46,7 @@ fn resolve_http(base: &str, relative: &str) -> Text {
         return if relative.is_empty() {
             base.into_text()
         } else {
-            format!("{origin}{}{relative}", path_part(rest)).into_text()
+            weavon_data::concat3(origin, path_part(rest), relative).into_text()
         };
     }
     let directory = path_part(rest).rsplit_once('/').map_or("", |(dir, _)| dir);

@@ -1,5 +1,6 @@
 use crate::Result;
 use std::borrow::Cow;
+use weavon_archive::media::base64_encode;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Error;
 use weavon_core::shared::{IntoText, has_byte};
@@ -7,10 +8,10 @@ use weavon_core::shared::{IntoText, has_byte};
 pub(crate) fn to_text(bytes: &[u8]) -> Result<Cow<'_, str>> {
     let text = std::str::from_utf8(bytes).map_err(|error| {
         let byte = bytes.copy_at(error.valid_up_to());
-        Error::Io(
-            format!("Cannot decode byte '\\x{byte:02x}': Data.Text.Encoding: Invalid UTF-8 stream")
-                .into_text(),
-        )
+        let mut msg = String::from("Cannot decode byte '\\x");
+        weavon_data::push_hex(&mut msg, u64::from(byte), 2, false);
+        msg.push_str("': Data.Text.Encoding: Invalid UTF-8 stream");
+        Error::Io(msg.into_text())
     })?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     Ok(if has_byte(text, b'\r') {
@@ -45,34 +46,7 @@ pub(crate) fn data_uri(mime: &str, bytes: &[u8]) -> Result<String> {
         }
     } else {
         uri.extend_from_slice(b";base64,");
-        base64(bytes, &mut uri);
+        uri.extend_from_slice(base64_encode(bytes).as_bytes());
     }
     Ok(String::from_utf8(uri).unwrap_or_default())
-}
-
-fn base64(bytes: &[u8], out: &mut Vec<u8>) {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let digit = |bits: u8| ALPHABET[usize::from(bits & 63)];
-    let encode = |&[a, b, c]: &[u8; 3], out: &mut [u8; 4]| {
-        out[0] = digit(a >> 2);
-        out[1] = digit(a << 4 | b >> 4);
-        out[2] = digit(b << 2 | c >> 6);
-        out[3] = digit(c);
-    };
-    let start = out.len();
-    out.resize(start + bytes.len().div_ceil(3) * 4, b'=');
-    let (groups, _) = out.at_mut(start..).as_chunks_mut::<4>();
-    let mut groups = groups.iter_mut();
-    let (triples, rest) = bytes.as_chunks::<3>();
-    for (triple, group) in triples.iter().zip(&mut groups) {
-        encode(triple, group);
-    }
-    if let (Some(&first), Some(group)) = (rest.first(), groups.next()) {
-        let second = rest.get(1).copied();
-        encode(&[first, second.unwrap_or_default(), 0], group);
-        group[3] = b'=';
-        if second.is_none() {
-            group[2] = b'=';
-        }
-    }
 }

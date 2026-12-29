@@ -61,6 +61,7 @@ impl Inliner {
         });
     }
 
+    #[inline(never)]
     pub(crate) fn expand<'a>(
         &'a self,
         attrs: &[BorrowedAttr<'a>],
@@ -149,6 +150,7 @@ fn open<'a>(
     TokenKind::Open(name.into(), range)
 }
 
+#[inline(never)]
 fn parse(bytes: &[u8]) -> Option<(AttrRange, Vec<TokenKind<'_>>, Attributes<'_>)> {
     let BorrowedTokens { tokens, attrs } = tokenize_borrowed(std::str::from_utf8(bytes).ok()?);
     let mut root = None;
@@ -264,6 +266,7 @@ fn dimensions(attributes: &mut Attributes<'_>) {
     }
 }
 
+#[inline(never)]
 fn prefix_references(
     attributes: &mut [BorrowedAttr<'_>],
     prefix: &str,

@@ -134,6 +134,7 @@ enum External<'a> {
     },
 }
 
+#[inline(never)]
 fn external<'a>(
     name: &str,
     key: &str,
@@ -195,6 +196,7 @@ fn contains_tag(text: &str, start: &[u8]) -> bool {
     })
 }
 
+#[inline(never)]
 fn rewrite_attributes(
     attributes: &mut [BorrowedAttr<'_>],
     fetcher: &mut Fetcher<'_>,
@@ -214,6 +216,7 @@ fn rewrite_attributes(
     Ok(())
 }
 
+#[inline(never)]
 fn encode_resource(item: &Resource, fetcher: &mut Fetcher<'_>) -> Result<String> {
     if item.mime.starts_with("text/css") {
         let (processed, _) =

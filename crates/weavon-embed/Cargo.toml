@@ -12,6 +12,7 @@ authors.workspace = true
 [dependencies]
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
+weavon-data = { workspace = true }
 weavon-archive = { workspace = true }
 weavon-tagsoup = { workspace = true }
 flate2 = { workspace = true }
