@@ -377,44 +377,28 @@ impl<'a> Tokenizer<'a, '_> {
         {
             let mut run_end = pos;
             let mut words = 1u32;
-            let mut scan = pos;
             let run_limit = len.min(start + MAX_TEXT_RUN);
-            let run_window = &bytes[..run_limit];
             let fast_window = &bytes[..run_limit.min(window.len())];
-            while scan + 1 < run_window.len()
-                && run_window[scan] == b' '
-                && BYTE_CLASS[usize::from(run_window[scan + 1])] == CLS_ALNUM
+            while run_end + 1 < run_limit
+                && bytes[run_end] == b' '
+                && BYTE_CLASS[usize::from(bytes[run_end + 1])] == CLS_ALNUM
             {
-                let mut w_end = scan + 2;
-                while w_end < fast_window.len()
-                    && BYTE_CLASS[usize::from(fast_window[w_end])] == CLS_ALNUM
+                let mut end = run_end + 2;
+                while end < fast_window.len()
+                    && BYTE_CLASS[usize::from(fast_window[end])] == CLS_ALNUM
                 {
-                    w_end += 1;
+                    end += 1;
                 }
-                if w_end < fast_window.len() {
-                    let b = fast_window[w_end];
-                    if b >= 0x80 {
-                        break;
-                    }
-                    run_end = w_end;
-                    words += 1;
-                    if b != b' ' {
-                        break;
-                    }
-                    scan = w_end;
-                    continue;
-                }
-                if w_end < len {
-                    w_end = self.run_end(w_end, |bytes, at| {
+                if end >= fast_window.len() && end < len {
+                    end = self.run_end(end, |bytes, at| {
                         BYTE_CLASS[usize::from(bytes[at])] == CLS_ALNUM
                     });
                 }
-                if w_end < len && bytes[w_end] >= 0x80 {
+                if end < len && bytes[end] >= 0x80 {
                     break;
                 }
-                run_end = w_end;
+                run_end = end;
                 words += 1;
-                scan = w_end;
             }
             if words >= 2 {
                 out.push(Tok::from_raw(

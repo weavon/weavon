@@ -786,7 +786,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.recycle_inlines(inlines);
             return Vec::new();
         }
-        if inlines.0.capacity() <= inlines.0.len().saturating_mul(2).max(32) {
+        if inlines.0.capacity() == inlines.0.len() || inlines.0.len() >= 4096 {
             return inlines.0;
         }
         let mut inlines = inlines;
@@ -805,9 +805,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.recycle_inlines(inlines);
             return Vec::new();
         }
-        if !inlines.0.first().is_some_and(is_space)
-            && inlines.0.capacity() <= inlines.0.len().saturating_mul(2).max(32)
-        {
+        if !inlines.0.first().is_some_and(is_space) && inlines.0.capacity() == inlines.0.len() {
             return inlines.0;
         }
         if inlines.0.len() >= 4096 {

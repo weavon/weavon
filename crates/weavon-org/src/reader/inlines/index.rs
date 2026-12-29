@@ -65,7 +65,7 @@ impl Index {
             if c == '\n' {
                 line += 1;
             }
-            if let Some(k) = "*/_+=~".find(c) {
+            if let Some(k) = b"*/_+=~".iter().position(|&b| b == bytes[pos]) {
                 let code = matches!(c, '=' | '~');
                 if next.is_some_and(|c: char| !c.is_whitespace() && (code || c != '\\'))
                     && let Some(&(end, close_line)) = closing.at(k).last()
@@ -85,7 +85,8 @@ impl Index {
                     closing.at_mut(k).push((pos, line));
                 }
             }
-            if let Some(k) = "'\"".find(c) {
+            if matches!(c, '\'' | '"') {
+                let k = usize::from(c == '"');
                 if next.is_some_and(|c: char| !c.is_whitespace())
                     && let Some(end) = quote_end.copy_at(k)
                     && end > pos + 1
@@ -163,7 +164,7 @@ impl Index {
                 }
             }
             for (pattern, matches) in PATTERNS.iter().zip(&mut result.matches) {
-                if tail.starts_with(pattern) {
+                if pattern.as_bytes().first() == Some(&bytes[pos]) && tail.starts_with(pattern) {
                     matches.push(pos);
                 }
             }

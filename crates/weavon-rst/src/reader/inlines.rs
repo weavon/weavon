@@ -507,7 +507,7 @@ impl Parser<'_> {
             smart: self.enabled(Extension::Smart),
             ealb: self.enabled(Extension::EastAsianLineBreaks),
             closers: [0; DELIMITERS.len()],
-            out: Vec::with_capacity((end / 8).min(64)),
+            out: Vec::with_capacity((end / 3 + 1).min(64)),
             word: String::new(),
             cursor: 0,
             prev: None,
@@ -518,8 +518,9 @@ impl Parser<'_> {
             non_name_end: 0,
             invalid_name_end: 0,
         };
-        while let Some(c) = first(weavon_core::shared::str_range(text, s.cursor, s.end)) {
-            let rest = weavon_core::shared::str_range(text, s.cursor, s.end);
+        while let Some(rest) = text.get(s.cursor..s.end)
+            && let Some(c) = first(rest)
+        {
             if c.is_ascii_alphanumeric() {
                 s.letters(rest);
                 continue;
