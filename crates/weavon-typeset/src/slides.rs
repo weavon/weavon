@@ -32,12 +32,15 @@ const MAX_GROUP_DEPTH: usize = 32;
 
 /// Returns `true` when `scene` has pages that [`render_scene_sections`] draws.
 pub fn has_scene_sections(scene: &SceneDoc) -> bool {
-    section_ids(scene).any(|id| is_shown(scene, id))
+    section_ids(scene).any(|id| scene.slide(id).is_some() || shown_sheet(scene, id).is_some())
 }
 
 /// Returns `true` when the blocks of `doc` are the blocks that the reader made
 /// from `scene`. The comparison stops at `max_bytes` bytes of memory.
 pub fn unchanged_scene(scene: &SceneDoc, doc: &Pandoc, max_bytes: u64) -> bool {
+    if scene.mirror().is_empty() && scene.family() == weavon_scene::Family::Pptx {
+        return false;
+    }
     let linked = weavon_align::link(scene, doc, max_bytes);
     let source = scene
         .mirror()

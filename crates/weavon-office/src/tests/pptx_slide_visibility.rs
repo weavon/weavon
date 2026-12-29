@@ -129,3 +129,61 @@ fn pptx_ordered_list_indents_follow_reference_other_style() {
         "{slide1}"
     );
 }
+
+#[test]
+fn capture_uses_slide_relationship_order_visibility_rotation_and_block_keys() {
+    use weavon_scene::SceneContext as _;
+    let slide = |text: &str, visible: u8| {
+        format!(
+            r#"<p:sld xmlns:p="{P}" xmlns:a="{A}" show="{visible}"><p:cSld><p:spTree>
+        <p:sp><p:spPr><a:xfrm rot="900000"><a:off x="127000" y="254000"/><a:ext cx="2500000" cy="500000"/></a:xfrm>
+        <a:prstGeom prst="rect"/></p:spPr><p:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sld>"#
+        )
+    };
+    let bytes = zipped(&[
+        (
+            "ppt/presentation.xml",
+            &format!(
+                r#"<p:presentation xmlns:p="{P}" xmlns:r="{R}"><p:sldIdLst><p:sldId r:id="b"/><p:sldId r:id="c"/><p:sldId r:id="a"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>"#
+            ),
+        ),
+        (
+            "ppt/_rels/presentation.xml.rels",
+            &format!(
+                r#"<Relationships xmlns="{RELS}"><Relationship Id="a" Type="{R}/slide" Target="slides/slide1.xml"/><Relationship Id="b" Type="{R}/slide" Target="slides/slide2.xml"/><Relationship Id="c" Type="{R}/slide" Target="slides/slide3.xml"/></Relationships>"#
+            ),
+        ),
+        ("ppt/slides/slide1.xml", &slide("Third", 1)),
+        ("ppt/slides/slide2.xml", &slide("First", 1)),
+        ("ppt/slides/slide3.xml", &slide("Hidden", 0)),
+    ]);
+    let mut cx = native();
+    cx.set_capture_scene(true);
+    let mut doc = read("pptx", &bytes, &mut cx).unwrap();
+    let scene = cx.scene().unwrap();
+    assert_eq!(scene.sections().len(), 3);
+    for i in 0..3 {
+        let slide = scene.slide(scene.section_id(i).unwrap()).unwrap();
+        assert_eq!(slide.hidden, i == 1);
+        assert_eq!(slide.size.unwrap().width.get().half_emu(), 24_384_000);
+        assert_eq!(scene.drawing(slide.shapes[0]).rotation.angle, 900000);
+    }
+    assert_eq!(doc.blocks[1], para("First"));
+    let keys = |doc: &Pandoc| {
+        weavon_scene::tree::nodes(doc)
+            .iter()
+            .map(|n| n.key)
+            .collect::<Vec<_>>()
+    };
+    let before = keys(&doc);
+    assert_eq!(
+        before,
+        scene.mirror().iter().map(|n| n.key).collect::<Vec<_>>()
+    );
+    doc.blocks[1] = para("Edited");
+    assert_ne!(before, keys(&doc));
+    cx.set_capture_scene(false);
+    read("pptx", &bytes, &mut cx).unwrap();
+    assert!(cx.scene().is_none());
+}

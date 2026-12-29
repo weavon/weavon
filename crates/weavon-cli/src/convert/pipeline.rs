@@ -348,7 +348,10 @@ pub(super) fn convert_with_cache(
 
 fn has_page_layout(format: &str) -> bool {
     let format = FormatId::from_name(format);
-    matches!(format, Some(FormatId::Docx | FormatId::Xlsx))
+    matches!(
+        format,
+        Some(FormatId::Docx | FormatId::Xlsx | FormatId::Pptx)
+    )
 }
 
 fn reads_packs(settings: &Settings) -> bool {
