@@ -2,6 +2,8 @@ use weavon_core::shared::IntoText;
 mod drawing;
 mod list;
 mod props;
+mod settings;
+use settings::{compatibility_mode, doc_settings, field_kind};
 mod table;
 mod table_style;
 
@@ -62,6 +64,7 @@ enum SourceItem {
 pub(super) struct SceneFill {
     b: SceneBuilder,
     styles: StyleTable,
+    named_styles: std::collections::HashMap<String, weavon_scene::StyleId>,
     theme: ThemeFonts,
     lists: Lists,
     items: Vec<Option<SourceItem>>,
@@ -119,6 +122,7 @@ impl SceneFill {
                 max_bytes,
             ),
             styles,
+            named_styles: Default::default(),
             theme,
             lists,
             items: Vec::new(),
@@ -406,10 +410,38 @@ impl SceneFill {
             .and_then(|ppr| ns.w_child(ppr, "pStyle"))
             .and_then(|style| style.attr_w(ns.w_uri, "val"));
         let style = self.styles.para_style(pstyle).map(str::to_owned);
-        let (style_para, style_run) = style.map(|id| self.styles.resolve(&id)).unwrap_or_default();
+        let (style_para, style_run) = style
+            .as_deref()
+            .map(|id| self.styles.resolve(id))
+            .unwrap_or_default();
         let direct = ppr.map(|ppr| ParaProps::read(ns, ppr)).unwrap_or_default();
         let (mut para_props, mut base) = self.base.clone();
         let mut level = ParaProps::default();
+        let named = if let Some(name) = style {
+            if let Some(id) = self.named_styles.get(&name) {
+                Some(*id)
+            } else {
+                let run = self.run_format(&style_run)?;
+                let para = self.b.para_format(style_para.format()).ok()?;
+                let body = weavon_scene::StyleBody::Paragraph {
+                    para,
+                    run,
+                    list: None,
+                };
+                let id = self
+                    .b
+                    .style(weavon_scene::NamedStyle::new(
+                        name.as_str().into(),
+                        name.as_str().into(),
+                        body,
+                    ))
+                    .ok()?;
+                self.named_styles.insert(name, id);
+                Some(id)
+            }
+        } else {
+            None
+        };
         let list = style_para
             .list(&direct)
             .and_then(|(num, at)| self.next_list_mark(num, at, &mut level));
@@ -423,7 +455,9 @@ impl SceneFill {
         para_props.over(&direct);
         base.over(&style_run);
         let mut mark = base.clone();
+        let mut explicit_mark_size = false;
         if let Some(rpr) = ppr.and_then(|ppr| ns.w_child(ppr, "rPr")) {
+            explicit_mark_size = ns.w_child(rpr, "sz").is_some();
             mark.over(&RunProps::read(ns, rpr));
         }
         let format = self.b.para_format(para_props.format());
@@ -443,6 +477,8 @@ impl SceneFill {
         let has_text = |run: &Run| matches!(&run.kind, RunKind::Text { text } if text.bytes().any(|b| !b.is_ascii_whitespace()));
         let has_content = runs.has_drawing || runs.runs.iter().any(has_text);
         let mut para = Paragraph::new(format, mark);
+        para.style = named;
+        para.explicit_mark_size = explicit_mark_size;
         para.runs = runs.runs;
         para.list = list;
         match self.b.para(story, para) {
@@ -927,61 +963,6 @@ fn break_run(ns: &DocxNs, el: ElemRef<'_>) -> RunKind {
             _ => BreakKind::Line,
         },
     }
-}
-
-fn field_kind(instruction: &str) -> FieldKind {
-    let name = instruction.split_whitespace().next().unwrap_or_default();
-    weavon_ast::match_name! { name.to_ascii_uppercase().as_str(),
-        "PAGE" => FieldKind::Page,
-        "NUMPAGES" => FieldKind::NumPages,
-        "SECTIONPAGES" => FieldKind::SectionPages,
-        "TOC" => FieldKind::Toc,
-        "REF" | "PAGEREF" | "NOTEREF" => FieldKind::Ref,
-        "HYPERLINK" => FieldKind::Hyperlink,
-        _ => FieldKind::Other,
-    }
-}
-
-/// The version of Word whose layout rules the file has. A file that does not
-/// say it has the rules of Word 2007.
-fn compatibility_mode(settings: Option<&CompactDoc>) -> u32 {
-    let mode = settings.and_then(|doc| {
-        let ns = DocxNs::from_doc(doc);
-        let compat = ns.w_child(doc.root(), "compat")?;
-        let settings = ns.w_children(compat, "compatSetting");
-        let mode = settings
-            .filter(|setting| ns.w_attr(*setting, "name") == Some("compatibilityMode"))
-            .find_map(|setting| ns.w_attr_val(setting));
-        mode?.trim().parse().ok()
-    });
-    mode.unwrap_or(12)
-}
-
-fn doc_settings(settings: Option<&CompactDoc>, track_changes: TrackChanges) -> DocSettings {
-    let mut out = DocSettings::default();
-    out.track_changes = match track_changes {
-        TrackChanges::AcceptChanges => SourceChanges::Accept,
-        TrackChanges::RejectChanges => SourceChanges::Reject,
-        TrackChanges::AllChanges => SourceChanges::All,
-    };
-    out.default_tab = Length::twips(720);
-    let Some(doc) = settings else {
-        return out;
-    };
-    let ns = DocxNs::from_doc(doc);
-    let root = doc.root();
-    let flag = |name: &str| ns.w_child(root, name).is_some_and(|el| on(&ns, el));
-    out.even_and_odd_headers = flag("evenAndOddHeaders");
-    out.mirror_margins = flag("mirrorMargins");
-    let tab = ns
-        .w_child(root, "defaultTabStop")
-        .and_then(|el| el.attr_w(ns.w_uri, "val"))
-        .and_then(twips)
-        .and_then(|n| u32::try_from(n).ok());
-    if let Some(tab) = tab {
-        out.default_tab = Length::twips(tab);
-    }
-    out
 }
 
 #[cfg(test)]

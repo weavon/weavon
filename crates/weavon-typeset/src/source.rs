@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use weavon_scene::SceneContext as _;
+mod word;
 
 use weavon_align::{TreeIx, link};
 use weavon_ast::walk::query_inlines;
@@ -119,6 +120,9 @@ pub(crate) struct BlockFormat {
     pub(crate) font: Option<FontId>,
     /// The height of a line with single spacing, in points.
     pub(crate) single: f64,
+    final_single: f64,
+    grid: f64,
+    pub(crate) widow_control: bool,
     pub(crate) color: Option<Rgb>,
     pub(crate) bold: bool,
     pub(crate) italic: bool,
@@ -151,18 +155,11 @@ impl BlockFormat {
     }
 
     pub(crate) fn line_height(&self) -> f64 {
-        match self.line {
-            LineRule::Multiple(lines) => self.single * lines,
-            LineRule::AtLeast(height) => self.single.max(height),
-            LineRule::Exact(height) => height,
-        }
+        self.measured_height(self.size, false)
     }
 
-    /// The height of a line whose largest text has the font size `size`.
     pub(crate) fn line_height_at(&self, size: f64) -> f64 {
-        let exact = matches!(self.line, LineRule::Exact(_));
-        let factor = if exact { 1.0 } else { size / self.size };
-        self.line_height() * factor.max(1.0)
+        self.measured_height(size, false)
     }
 }
 
@@ -752,24 +749,13 @@ fn placed_format(scene: &SceneDoc, id: ParaId) -> (BlockFormat, bool) {
     let index = place.index as usize;
     let (previous, next) = (item(index.checked_sub(1)), item(index.checked_add(1)));
     let own = scene.para_format(para.format);
-    let same_style = |other: &Paragraph| own.contextual_spacing && other.style == para.style;
-    if previous.is_some_and(same_style) {
-        format.before = 0.0;
-    }
-    if next.is_some_and(same_style) {
-        format.after = 0.0;
-    }
-    // HTML auto spacing does not add up. Two list items have none.
-    if own.space_before == Space::Auto
-        && previous.is_some_and(|other| scene.para_format(other.format).space_after == Space::Auto)
+    word::spacing(scene, para, previous, next, index, page, &mut format);
+    if !own.ignore_grid
+        && let Some(section) = scene.para_section(id)
+        && let SectionKind::Word { section } = &scene.section(section).kind
+        && let Some(grid) = section.line_grid
     {
-        format.before = 0.0;
-    }
-    let auto_item = |other: &Paragraph| {
-        other.list.is_some() && scene.para_format(other.format).space_before == Space::Auto
-    };
-    if own.space_after == Space::Auto && para.list.is_some() && next.is_some_and(auto_item) {
-        format.after = 0.0;
+        format.grid = points(grid.line_pitch);
     }
     // Neighbours with the same borders and indents are in one box.
     let same_box = |other: &Paragraph| {
@@ -817,8 +803,7 @@ fn block_format(scene: &SceneDoc, para: &Paragraph) -> (BlockFormat, bool) {
     };
     let main = main_format(scene, para);
     let size = points(main.size.get()).clamp(1.0, MAX_SIZE);
-    let name = latin_font(main).map_or("", |id| &*scene.font(id).name);
-    let single = size * single_line(name);
+    let (single, final_single) = word::line_boxes(scene, para, main);
     let page_break = |run: &Run| {
         matches!(
             run.kind,
@@ -845,6 +830,9 @@ fn block_format(scene: &SceneDoc, para: &Paragraph) -> (BlockFormat, bool) {
         size,
         font: text_font(scene, main),
         single,
+        final_single,
+        grid: 0.0,
+        widow_control: p.widow_control,
         color: rgb(main.color).filter(|_| text_formats().all(|f| f.color == main.color)),
         bold: main.bold && text_formats().all(|f| f.bold),
         italic: main.italic && text_formats().all(|f| f.italic),

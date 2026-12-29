@@ -31,6 +31,7 @@ pub(super) struct ParaProps {
     keep_lines: Option<bool>,
     page_break_before: Option<bool>,
     widow_control: Option<bool>,
+    ignore_grid: Option<bool>,
     outline_level: Option<Option<OutlineLevel>>,
     borders: Sides,
     shading: Option<Option<Shading>>,
@@ -113,6 +114,7 @@ impl ParaProps {
             keep_lines,
             page_break_before,
             widow_control,
+            ignore_grid,
             outline_level,
             shading,
             num,
@@ -139,6 +141,7 @@ impl ParaProps {
 
     pub(super) fn format(&self) -> ParaFormat {
         let mut f = ParaFormat::default();
+        f.widow_control = true;
         macro_rules! set {
             ($($field:ident),*) => {
                 $(if let Some(value) = self.$field {
@@ -159,6 +162,7 @@ impl ParaProps {
             keep_lines,
             page_break_before,
             widow_control,
+            ignore_grid,
             outline_level,
             shading
         );
@@ -218,6 +222,7 @@ impl ParaProps {
                 "keepNext" => p.keep_next = Some(on(ns, child)),
                 "keepLines" => p.keep_lines = Some(on(ns, child)),
                 "pageBreakBefore" => p.page_break_before = Some(on(ns, child)),
+                "snapToGrid" => p.ignore_grid=Some(!on(ns,child)),
                 "widowControl" => p.widow_control = Some(on(ns, child)),
                 "outlineLvl" => {
                     p.outline_level = w("val")
@@ -524,6 +529,14 @@ impl SectionProps {
                     }
                     if let Some(v) = unsigned(w("gutter")) {
                         margins.gutter = v;
+                    }
+                },
+                "docGrid" => {
+                    if matches!(w("type"),Some("lines"|"linesAndChars"|"snapToChars")) && let Some(pitch)=w("linePitch").and_then(twips).filter(|v| *v>0){
+                        let mut grid=weavon_scene::LineGrid::default();
+                        grid.line_pitch=length(pitch);
+                        if w("type")==Some("snapToChars"){grid.char_snap=weavon_scene::CharSnap::Cell;}
+                        section.line_grid=Some(grid);
                     }
                 },
                 "cols" => section.columns = columns(ns, child),

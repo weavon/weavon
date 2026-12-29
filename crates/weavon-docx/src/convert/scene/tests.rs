@@ -569,3 +569,18 @@ fn an_empty_paragraph_has_no_run_or_explicit_font() {
     assert!(para.runs.is_empty());
     assert!(scene.run_format(para.mark).fonts.ascii.is_none());
 }
+
+#[test]
+fn direct_mark_size_and_grid_survive_capture() {
+    let body = r#"<w:p><w:pPr><w:snapToGrid w:val="0"/><w:rPr><w:sz w:val="36"/></w:rPr></w:pPr><w:r><w:t>Small</w:t></w:r></w:p><w:p><w:r><w:t>Next</w:t></w:r></w:p><w:sectPr><w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr>"#;
+    let (_, scene) = read_word(&word_docx(body, "", ""));
+    let first = scene.para(source(&scene, 0));
+    let second = scene.para(source(&scene, 1));
+    assert!(first.explicit_mark_size && !second.explicit_mark_size);
+    assert!(scene.para_format(first.format).ignore_grid);
+    assert!(scene.para_format(second.format).widow_control);
+    assert_eq!(
+        word(&scene, 0).line_grid.unwrap().line_pitch,
+        Length::twips(360)
+    );
+}

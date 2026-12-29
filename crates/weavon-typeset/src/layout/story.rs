@@ -22,6 +22,7 @@ const MIN_COLUMN: f64 = 12.0;
 type StoryRow = Vec<(f64, f64, Align, Line)>;
 
 struct StoryPage {
+    even: bool,
     geom: PageGeom,
     number: String,
     count: String,
@@ -126,6 +127,7 @@ impl Layout<'_, '_> {
             ..place
         };
         StoryPage {
+            even: place.number.is_multiple_of(2),
             geom,
             number: self.s.source.stories.number(place),
             count: (before + count + self.s.append_pages).to_string(),
@@ -485,8 +487,18 @@ impl Layout<'_, '_> {
         out: &mut Laid,
     ) -> Result<()> {
         let geom = &page.geom;
-        let x = float_x(float.position.h, float.width, column, geom) + float.offset.0;
-        let (top, on_page) = float_top(float, para_top, geom);
+        let (vertical, on_page) = vertical(float.position.v);
+        let (x, top) = placed(
+            float.position.h,
+            vertical,
+            (float.width, float.height),
+            column,
+            geom,
+            para_top,
+            (float.mode, float.wrap, page.even),
+        );
+        let x = x + float.offset.0;
+        let top = top + float.offset.1;
         let frame = |shape| Item {
             shape,
             x,
@@ -587,66 +599,131 @@ fn rows_height(heights: &[f64], from: usize, to: usize) -> f64 {
 
 /// The left edge of a float that is `width` wide.
 pub(super) fn float_x(place: HPos, width: f64, column: Column, geom: &PageGeom) -> f64 {
-    let right = geom.width - geom.right;
-    let area = |from| match from {
-        HRef::Page => (0.0, geom.width),
-        HRef::Margin => (geom.left, right - geom.left),
-        HRef::LeftMargin | HRef::InsideMargin => (0.0, geom.left),
-        HRef::RightMargin | HRef::OutsideMargin => (right, geom.right),
-        _ => (column.x, column.w),
-    };
-    match place {
-        HPos::Offset { from, by } => area(from).0 + signed_points(by),
-        HPos::Align { from, align } => {
-            let (start, w) = area(from);
-            start
-                + (w - width)
-                    * match align {
-                        HAlign::Center => 0.5,
-                        HAlign::Right | HAlign::Outside => 1.0,
-                        _ => 0.0,
-                    }
-        }
-        HPos::Pct { from, pct } => {
-            let (start, w) = area(from);
-            start + w * f64::from(pct.get()) / 100_000.0
-        }
-        _ => column.x,
-    }
+    placed(
+        place,
+        (draw::VerticalBase::Page, draw::Position::Offset(Emu::ZERO)),
+        (width, 0.0),
+        column,
+        geom,
+        0.0,
+        (12, weavon_scene::Wrap::Square, false),
+    )
+    .0
 }
 
-/// The top of a float, and whether it is a distance from the top of the page.
-fn float_top(float: &Float, para_top: f64, geom: &PageGeom) -> (f64, bool) {
-    let bottom = geom.height - geom.bottom;
-    let area = |from| match from {
-        VRef::Page => Some((0.0, geom.height)),
-        VRef::Margin => Some((geom.top, bottom - geom.top)),
-        VRef::TopMargin | VRef::InsideMargin => Some((0.0, geom.top)),
-        VRef::BottomMargin | VRef::OutsideMargin => Some((bottom, geom.bottom)),
-        _ => None,
+use weavon_office_layout_rules::{CompatMode, drawing_wrap as draw, units::Emu};
+fn emu(pt: f64) -> Emu {
+    Emu((pt * 12700.0).round() as i64)
+}
+fn horizontal(place: HPos) -> (draw::HorizontalBase, draw::Position) {
+    use draw::{Align, HorizontalBase as Base, Position};
+    let (from, position) = match place {
+        HPos::Offset { from, by } => (from, Position::Offset(emu(signed_points(by)))),
+        HPos::Align { from, align } => (
+            from,
+            Position::Align(match align {
+                HAlign::Center => Align::Center,
+                HAlign::Right => Align::End,
+                HAlign::Inside => Align::Inside,
+                HAlign::Outside => Align::Outside,
+                _ => Align::Start,
+            }),
+        ),
+        HPos::Pct { from, pct } => (from, Position::Percent(i64::from(pct.get()))),
+        _ => (HRef::Column, Position::Offset(Emu::ZERO)),
     };
-    let (top, on_page) = match float.position.v {
-        VPos::Offset { from, by } => {
-            let area = area(from);
-            let start = area.map_or(para_top, |(start, _)| start);
-            (start + signed_points(by), area.is_some())
-        }
-        VPos::Align { from, align } => match area(from) {
-            Some((start, h)) => {
-                let part = match align {
-                    VAlign::Center => 0.5,
-                    VAlign::Bottom | VAlign::Outside => 1.0,
-                    _ => 0.0,
-                };
-                (start + (h - float.height) * part, true)
-            }
-            None => (para_top, false),
-        },
-        VPos::Pct { from, pct } => match area(from) {
-            Some((start, h)) => (start + h * f64::from(pct.get()) / 100_000.0, true),
-            None => (para_top, false),
-        },
-        _ => (para_top, false),
+    let base = match from {
+        HRef::Page => Base::Page,
+        HRef::Margin => Base::Margin,
+        HRef::Character => Base::Character,
+        HRef::LeftMargin => Base::LeftMargin,
+        HRef::RightMargin => Base::RightMargin,
+        HRef::InsideMargin => Base::InsideMargin,
+        HRef::OutsideMargin => Base::OutsideMargin,
+        _ => Base::Column,
     };
-    (top + float.offset.1, on_page)
+    (base, position)
+}
+fn vertical(place: VPos) -> ((draw::VerticalBase, draw::Position), bool) {
+    use draw::{Align, Position, VerticalBase as Base};
+    let (from, position) = match place {
+        VPos::Offset { from, by } => (from, Position::Offset(emu(signed_points(by)))),
+        VPos::Align { from, align } => (
+            from,
+            Position::Align(match align {
+                VAlign::Center => Align::Center,
+                VAlign::Bottom => Align::End,
+                VAlign::Inside => Align::Inside,
+                VAlign::Outside => Align::Outside,
+                _ => Align::Start,
+            }),
+        ),
+        VPos::Pct { from, pct } => (from, Position::Percent(i64::from(pct.get()))),
+        _ => (VRef::Paragraph, Position::Offset(Emu::ZERO)),
+    };
+    let base = match from {
+        VRef::Page => Base::Page,
+        VRef::Margin => Base::Margin,
+        VRef::Line => Base::Line,
+        VRef::TopMargin => Base::TopMargin,
+        VRef::BottomMargin => Base::BottomMargin,
+        VRef::InsideMargin => Base::InsideMargin,
+        VRef::OutsideMargin => Base::OutsideMargin,
+        _ => Base::Paragraph,
+    };
+    (
+        (base, position),
+        !matches!(base, Base::Paragraph | Base::Line),
+    )
+}
+fn placed(
+    place: HPos,
+    vertical: (draw::VerticalBase, draw::Position),
+    size: (f64, f64),
+    column: Column,
+    geom: &PageGeom,
+    para_top: f64,
+    (mode, wrap, even): (u8, weavon_scene::Wrap, bool),
+) -> (f64, f64) {
+    use draw::wrap::Wrap;
+    let page = draw::Page {
+        size: draw::Size {
+            width: emu(geom.width),
+            height: emu(geom.height),
+        },
+        text: draw::Rect {
+            left: emu(geom.left),
+            right: emu(geom.width - geom.right),
+            top: emu(geom.top),
+            bottom: emu(geom.height - geom.bottom),
+        },
+        even,
+    };
+    let anchor = draw::Anchor {
+        column_left: emu(column.x),
+        column_width: emu(column.w),
+        character: emu(column.x),
+        paragraph_top: emu(para_top),
+        line_top: emu(para_top),
+        ..Default::default()
+    };
+    let wrap = match wrap {
+        weavon_scene::Wrap::None { behind } => Wrap::None { behind },
+        weavon_scene::Wrap::Tight => Wrap::Tight,
+        weavon_scene::Wrap::Through => Wrap::Through,
+        weavon_scene::Wrap::TopAndBottom => Wrap::TopAndBottom,
+        _ => Wrap::Square,
+    };
+    let drawing = draw::Anchored {
+        size: draw::Size {
+            width: emu(size.0),
+            height: emu(size.1),
+        },
+        horizontal: horizontal(place),
+        vertical,
+        wrap,
+        distances: Default::default(),
+    };
+    let rect = drawing.place(CompatMode(mode), &page, &anchor);
+    (rect.left.to_points(), rect.top.to_points())
 }
