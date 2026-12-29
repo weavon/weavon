@@ -969,6 +969,27 @@ For a PDF, the profiles `metadata` and `all` also remove the title. PDF/UA-1 nee
 
 The command also redacts the text and the attributes of each SVG image that the output keeps. It omits an SVG image that it cannot read or clean, and the report counts that image in `Omitted malformed images` (`skipped_images` in JSON).
 
+### `weavon report`
+
+`weavon report INPUT -o FILE` reduces a failing conversion (an error or a panic) into a synthetic two-entry ZIP archive that you can attach to a bug report without sharing private text. It runs only from the local CLI and refuses MCP calls with `E_LOCAL_ONLY` before opening any file.
+
+```sh
+# Reduce a failing conversion to HTML into a verified synthetic ZIP archive
+weavon report broken.tex -o bug.zip
+
+# Target PDF output with a 30-second deadline and JSON summary
+weavon report broken.md -t pdf --timeout 30 --json -o bug.zip
+```
+
+The command reads a local regular file up to 64 MiB without following symbolic links, runs the conversion in an isolated child process with no network access, rebuilds the structure from fixed synthetic tokens, shrinks the case by delta debugging, reopens the archive, and verifies every decoded string with the all-profile redactor before writing the ZIP atomically. Conversions that exit with code 0 or fail to reproduce one consistent failure signature are refused with `E_REPORT_NOT_REPRODUCIBLE` and exit code 4 without writing an archive.
+
+Supported input formats are `md`, `tex`, `html`, `txt`, `json`, `csv`, `docx`, `xlsx`, `pptx`, and `pdf`. Options are `-o` (`--output`, required local ZIP path), `-f` (`--from`), `-t` (`--to`, default `html`), `-s` (`--standalone`), `--max-trials` (`1` to `2048`, default `2048`), `--timeout` (seconds, default `60`), and `--max-memory` (MiB per probe child, default `256`).
+
+The archive contains two entries with fixed 1980-01-01 timestamps.
+
+- `case.EXT` holds the minimal synthetic document that still reproduces the failure.
+- `report.json` holds `schema_version`, `format`, `fault_code`, `case_bytes`, `rebuild`, and `privacy_verified`, with no path, file name, source hash, source byte count, or trial count.
+
 ### `weavon diff`
 
 `weavon diff OLD NEW` compares two documents block by block and word by word across any supported input formats. The comparison shows changes to metadata fields, such as the title. For two DOCX files, it also compares the text in headers, footers, comments, and text boxes. The output shows these changes after the body. Use `--stats` to list the changed fields and parts.

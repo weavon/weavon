@@ -168,6 +168,9 @@ fn main_impl(mut args: Vec<String>, process: bool) -> i32 {
     {
         return exit_code(subcommands::complete(&args[2..]), None);
     }
+    if memory::child::is_report_probe(args.get(1..).unwrap_or_default()) {
+        return on_conversion_thread(false, memory::child::serve_report_probe);
+    }
     #[cfg(feature = "server")]
     if let Some((first, arguments)) = args.get(1..).unwrap_or_default().split_first()
         && weavon_server::worker::is_worker_start(first)

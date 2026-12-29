@@ -109,6 +109,7 @@ weavon-native = { workspace = true }
 weavon-office = { workspace = true }
 weavon-pages = { workspace = true }
 weavon-pdf = { workspace = true }
+weavon-report-shrink = { workspace = true }
 weavon-server = { workspace = true, optional = true }
 weavon-tabular = { workspace = true }
 weavon-templates = { workspace = true }

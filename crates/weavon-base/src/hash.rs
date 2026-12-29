@@ -251,6 +251,20 @@ sha2!(
     [14, 18, 41]
 );
 
+/// Returns the RFC 1950 big-endian Adler-32 checksum of `data`.
+pub fn adler32(data: &[u8]) -> [u8; 4] {
+    let (mut a, mut b) = (1u32, 0u32);
+    for chunk in data.chunks(5552) {
+        for &byte in chunk {
+            a += u32::from(byte);
+            b += a;
+        }
+        a %= 65521;
+        b %= 65521;
+    }
+    (b << 16 | a).to_be_bytes()
+}
+
 const IV256: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ];

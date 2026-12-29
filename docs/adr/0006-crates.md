@@ -65,6 +65,7 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-layout-core` | 0 |  |
 | `weavon-opc-kernel` | 0 |  |
 | `weavon-pages` | 0 |  |
+| `weavon-report-shrink` | 0 |  |
 | `weavon-yaml` | 0 |  |
 | `weavon-align` | 1 |  |
 | `weavon-archive` | 1 |  |

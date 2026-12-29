@@ -39,6 +39,7 @@ mod preview;
 #[cfg(any(feature = "office-edit", feature = "pdf-edit"))]
 mod publish;
 pub mod redact;
+pub mod report;
 mod setup;
 mod trust;
 mod watch;
@@ -136,6 +137,7 @@ pub(crate) fn run_with_mode(
         Subcommand::Grep => index::run(index::Job::Grep, arguments),
         Subcommand::Read => index::run(index::Job::Read, arguments),
         Subcommand::Edit => edit::run(arguments, json),
+        Subcommand::Report => report::run(arguments, json),
     };
     let predicate = matches!(command, Subcommand::Check | Subcommand::Grep)
         || command == Subcommand::Diff

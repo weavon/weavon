@@ -75,16 +75,22 @@ pub fn native_io_error(path: &str, error: &std::io::Error) -> Error {
                 .map_or_else(String::new, |near| say!("\nhint: did you mean '{}'?", near));
             say!("error: cannot read {}: no such file{}", path, hint)
         }
+        _ if Path::new(path).is_symlink() => say!(
+            "error: cannot read {}: it is a symbolic link. Give the path of the file.",
+            path
+        ),
+        ErrorKind::PermissionDenied
+            if std::fs::symlink_metadata(path)
+                .is_ok_and(|m| !m.is_file() && !m.is_dir() && !m.file_type().is_symlink()) =>
+        {
+            say!("error: cannot read {}: not a regular file", path)
+        }
         ErrorKind::PermissionDenied => {
             say!("error: cannot read {}: permission denied", path)
         }
         ErrorKind::IsADirectory => {
             say!("error: cannot read {}: is a directory", path)
         }
-        _ if Path::new(path).is_symlink() => say!(
-            "error: cannot read {}: it is a symbolic link. Give the path of the file.",
-            path
-        ),
         _ => say!("error: cannot read {}: {}", display: path, error),
     };
     Error::file(
