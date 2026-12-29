@@ -1,7 +1,5 @@
 use super::ruby::RubyAccum;
 use super::*;
-use crate::source::BodyPicture;
-use weavon_scene::RelativeRect;
 
 impl<'d, 'c> Layout<'d, 'c> {
     #[expect(
@@ -70,6 +68,9 @@ impl<'d, 'c> Layout<'d, 'c> {
             w_ref: width0,
             ancestor_classes: Vec::new(),
             ancestor_ids: Vec::new(),
+            css_tree: CssTree::default(),
+            inline_block: None,
+            inline_ancestors: Vec::new(),
             page_strings: Vec::new(),
             anchor_pages,
             known_page_count,
@@ -102,6 +103,7 @@ impl<'d, 'c> Layout<'d, 'c> {
         info: &DocInfo,
     ) -> Result<()> {
         self.blocks = &doc.blocks;
+        self.css_tree = CssTree::build(&doc.blocks, &self.s.html);
         let has_nonzero_offset = self.s.number_offset.iter().any(|&v| v != 0);
         self.min_heading_level = if has_nonzero_offset {
             1
@@ -367,6 +369,7 @@ impl<'d> Layout<'d, '_> {
             return self.words(out, &stringify(inlines), style);
         }
         let first_piece = out.len();
+        let css_depth = self.inline_ancestors.len();
         let mut st = InlineState {
             current: style.clone(),
             hidden: false,
@@ -414,6 +417,7 @@ impl<'d> Layout<'d, '_> {
         if depth == 0 {
             self.cjk_run_faces(out.get_mut(first_piece..).unwrap_or(&mut []))?;
         }
+        self.inline_ancestors.truncate(css_depth);
         Ok(())
     }
 
@@ -465,18 +469,30 @@ impl<'d> Layout<'d, '_> {
                             _ => {}
                         }
                     }
+                    let span_rule = match &tag {
+                        Tag::Span(attr) => Some(self.resolve_inline_box_rule("span", attr)),
+                        _ => None,
+                    };
                     let mut next = st.current.clone();
-                    self.apply_tag(&tag, &mut next);
                     let mut next_hidden = st.hidden;
-                    if let Tag::Span(attr) = &tag
-                        && self.is_hidden_attr("span", attr)
-                    {
-                        next_hidden = true;
+                    if let Some(rule) = &span_rule {
+                        if rule.display == Some(Display::None) {
+                            next_hidden = true;
+                        }
+                        self.apply_inline_box_style(rule, &mut next);
                     }
+                    self.apply_tag(&tag, &mut next);
+                    let pushed_css = if let Tag::Span(attr) = &tag {
+                        self.inline_ancestors.push(inline_element("span", attr));
+                        true
+                    } else {
+                        false
+                    };
                     st.open.push((
                         name,
                         std::mem::replace(&mut st.current, next),
                         std::mem::replace(&mut st.hidden, next_hidden),
+                        pushed_css,
                     ));
                 }
                 Event::Close(name) => {
@@ -507,9 +523,21 @@ impl<'d> Layout<'d, '_> {
                             _ => {}
                         }
                     }
-                    if let Some(position) = st.open.iter().rposition(|(tag, _, _)| *tag == name)
-                        && let Some((_, saved_style, saved_hidden)) = st.open.get(position)
+                    if let Some(position) = st.open.iter().rposition(|(tag, _, _, _)| *tag == name)
+                        && let Some((_, saved_style, saved_hidden, _)) = st.open.get(position)
                     {
+                        let popped_css = st
+                            .open
+                            .get(position..)
+                            .unwrap_or(&[])
+                            .iter()
+                            .filter(|(_, _, _, css)| *css)
+                            .count();
+                        if popped_css > 0 {
+                            let len = self.inline_ancestors.len();
+                            self.inline_ancestors
+                                .truncate(len.saturating_sub(popped_css));
+                        }
                         st.current = saved_style.clone();
                         st.hidden = *saved_hidden;
                         st.open.truncate(position);
@@ -778,18 +806,17 @@ impl<'d> Layout<'d, '_> {
     ) -> Result<()> {
         let mut inner = style.clone();
         let (link_attr, children, target) = b;
-        if self.is_hidden_attr("a", link_attr) {
+        let rule = self.resolve_inline_box_rule("a", link_attr);
+        if rule.display == Some(Display::None) {
             return Ok(());
         }
+        self.apply_inline_box_style(&rule, &mut inner);
         let parsed_target = link_target(&target.url);
         let anchor_id = match &parsed_target {
             Some(LinkTarget::Anchor(id)) => Some(id.clone()),
             _ => None,
         };
-        let link_color = self
-            .resolve_element_box_rule("a", link_attr)
-            .color
-            .unwrap_or(LINK);
+        let link_color = rule.color.unwrap_or(LINK);
         let link_idx = if let Some(parsed) = parsed_target.filter(|_| !measure) {
             let idx = self.links.len();
             inner.link = Some(idx);
@@ -812,7 +839,10 @@ impl<'d> Layout<'d, '_> {
             out,
             !measure,
         )?;
-        self.inline_pieces(children, &inner, depth + 1, out, measure)?;
+        self.inline_ancestors.push(inline_element("a", link_attr));
+        let children_result = self.inline_pieces(children, &inner, depth + 1, out, measure);
+        self.inline_ancestors.pop();
+        children_result?;
         self.pending_leader = None;
         let after_text = self.emit_link_pseudo(
             LinkPseudoPos::After,
@@ -863,9 +893,11 @@ impl<'d> Layout<'d, '_> {
     ) -> Result<()> {
         let mut inner = style.clone();
         let (attr, children) = b;
-        if self.is_hidden_attr("span", attr) {
+        let rule = self.resolve_inline_box_rule("span", attr);
+        if rule.display == Some(Display::None) {
             return Ok(());
         }
+        self.apply_inline_box_style(&rule, &mut inner);
         if !measure && !attr.id.is_empty() {
             out.push(Piece::Anchor(attr.id.to_string()));
         }
@@ -878,7 +910,10 @@ impl<'d> Layout<'d, '_> {
             };
             out.push(Piece::Text(iso.to_owned(), self.ts.intern(&inner)?));
         }
-        self.inline_pieces(children, &inner, depth + 1, out, measure)?;
+        self.inline_ancestors.push(inline_element("span", attr));
+        let children_result = self.inline_pieces(children, &inner, depth + 1, out, measure);
+        self.inline_ancestors.pop();
+        children_result?;
         if span_dir.is_some() {
             out.push(Piece::Text("\u{2069}".to_owned(), self.ts.intern(&inner)?));
         }
@@ -918,46 +953,13 @@ impl<'d> Layout<'d, '_> {
             baseline: graphic.baseline.map(|b| b * height / natural.1.max(0.01)),
         }))
     }
-
-    /// Returns the sides that an image asks for. Its attributes give the sides
-    /// on the paper.
-    pub(super) fn image_size(&self, attr: &Attr, natural: (f64, f64)) -> (f64, f64) {
-        let (_, content_w) = self.content_box();
-        let content = (content_w, self.top() - self.bottom());
-        if !self.s.vertical {
-            return requested_size(attr, natural, content);
-        }
-        let swap = |(inline, block)| (block, inline);
-        swap(requested_size(attr, swap(natural), swap(content)))
-    }
-
-    fn image_view(&self, index: usize, attr: &Attr) -> ImageView {
-        let BodyPicture { crop, place } = self.s.source.picture(attr);
-        if !self.s.vertical {
-            return ImageView { index, crop, place };
-        }
-        let turned = RelativeRect::new(crop.top(), crop.right(), crop.bottom(), crop.left());
-        ImageView {
-            crop: turned.unwrap_or_default(),
-            ..ImageView::full(index)
-        }
-    }
-
-    pub(super) fn image_align(&self, attr: &Attr) -> Option<VerticalAlign> {
-        let mut align = None;
-        for (key, value) in &attr.attributes {
-            if key.eq_ignore_ascii_case("style") {
-                align = BoxRule::of_style(value).vertical_align.or(align);
-            }
-        }
-        align.or_else(|| self.resolve_element_box_rule("img", attr).vertical_align)
-    }
 }
 
 struct InlineState {
     current: RunStyle,
     hidden: bool,
-    /// The styles and hidden state before each open HTML tag of this list.
-    open: Vec<(String, RunStyle, bool)>,
+    /// The styles and hidden state before each open HTML tag of this list,
+    /// and whether the tag pushed an inline CSS ancestor.
+    open: Vec<(String, RunStyle, bool, bool)>,
     ruby: Option<RubyAccum>,
 }

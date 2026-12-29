@@ -25,12 +25,15 @@ mod box_rule;
 mod color;
 mod families;
 mod inline_style;
+mod media;
 mod notes;
 mod page_at_rule;
 mod page_rules;
+mod parser;
 mod selectors;
 mod tokens;
 
+use media::{MAX_MEDIA_DEPTH, MediaEval, evaluate_media_query_list, media_query_list};
 pub use notes::CssWarning;
 use notes::{Notes, assign, has_var};
 
@@ -45,7 +48,8 @@ use box_declarations::{
 pub use box_declarations::{parse_bool_flag, parse_direction};
 pub use box_rule::Rule;
 pub(crate) use box_rule::{
-    BoxRule, BoxSelector, IndexedBoxRule, LinkPseudoPos, LinkPseudoRule, StringSet, VerticalAlign,
+    BoxRule, BoxSelector, ElementChain, ElementData, IndexedBoxRule, LinkPseudoPos, LinkPseudoRule,
+    StringSet, VerticalAlign,
 };
 pub(crate) use color::parse_color;
 use color::{parse_background_color, parse_background_shorthand};
@@ -246,6 +250,9 @@ pub struct Sheet {
     pub(crate) class_rules: Vec<(String, Vec<IndexedBoxRule>)>,
     pub(crate) tag_rules: Vec<(String, Vec<IndexedBoxRule>)>,
     pub(crate) id_rules: Vec<(String, Vec<IndexedBoxRule>)>,
+    /// Rules whose target compound has no type, class or id (`*` and
+    /// structural pseudo-classes alone).
+    pub(crate) any_rules: Vec<IndexedBoxRule>,
     pub(crate) link_pseudo: Vec<LinkPseudoRule>,
 }
 
@@ -273,6 +280,9 @@ impl Sheet {
             for rule in rules {
                 add(&rule.rule.family);
             }
+        }
+        for rule in &self.any_rules {
+            add(&rule.rule.family);
         }
         let mut add_boxes = |rules: &[&PageRule]| {
             for rule in rules {
@@ -326,28 +336,29 @@ fn rules_bucket<'a>(
 }
 
 impl Sheet {
-    /// Resolves all matching stylesheet [`BoxRule`]s for an element of HTML
-    /// tag `tag` with attributes `attr` inside `ancestor_classes`.
-    pub(crate) fn resolve_box<'a>(
+    /// Resolves all matching stylesheet [`BoxRule`]s for the element at
+    /// `node` of `chain`.
+    pub(crate) fn resolve_box_in<'a, C: ElementChain>(
         &'a self,
-        tag: &str,
-        attr: &Attr,
-        ancestor_classes: &[String],
+        chain: &C,
+        node: C::Node,
     ) -> BoxRule {
-        let mut matched: Vec<&IndexedBoxRule> = Vec::new();
-        let mut add = |rules: &'a [IndexedBoxRule]| {
+        let element = chain.element(node);
+        let mut matched = Vec::new();
+        let mut collect = |rules: &'a [IndexedBoxRule]| {
             for entry in rules {
-                if entry.selector.matches(tag, attr, ancestor_classes) {
+                if entry.selector.matches(chain, node) {
                     matched.push(entry);
                 }
             }
         };
-        add(find_rules(&self.tag_rules, tag));
-        for class in &attr.classes {
-            add(find_rules(&self.class_rules, class.as_str()));
+        collect(&self.any_rules);
+        collect(find_rules(&self.tag_rules, element.tag.as_ref()));
+        for class in &element.attr.classes {
+            collect(find_rules(&self.class_rules, class.as_str()));
         }
-        if !attr.id.is_empty() {
-            add(find_rules(&self.id_rules, attr.id.as_str()));
+        if !element.attr.id.is_empty() {
+            collect(find_rules(&self.id_rules, element.attr.id.as_str()));
         }
         matched.sort_cold_by_key(|entry| (entry.selector.specificity(), entry.order));
         let mut out = BoxRule::default();
@@ -355,6 +366,49 @@ impl Sheet {
             out.merge(&entry.rule);
         }
         out
+    }
+
+    /// Resolves matching stylesheet rules against a synthetic chain that has
+    /// only ancestor classes, for unit tests of the older selector subset.
+    #[cfg(test)]
+    pub(crate) fn resolve_box(
+        &self,
+        tag: &str,
+        attr: &Attr,
+        ancestor_classes: &[String],
+    ) -> BoxRule {
+        struct Ancestors {
+            nodes: Vec<ElementData>,
+        }
+        impl ElementChain for Ancestors {
+            type Node = usize;
+            fn element(&self, node: usize) -> &ElementData {
+                &self.nodes[node]
+            }
+            fn parent(&self, node: usize) -> Option<usize> {
+                (node + 1 < self.nodes.len()).then_some(node + 1)
+            }
+        }
+        let mut nodes = vec![ElementData {
+            tag: std::borrow::Cow::Owned(tag.to_ascii_lowercase()),
+            attr: attr.clone(),
+            index: 0,
+            siblings: 0,
+        }];
+        for class in ancestor_classes {
+            nodes.push(ElementData {
+                tag: std::borrow::Cow::Borrowed("div"),
+                attr: Attr {
+                    id: weavon_ast::Text::from(""),
+                    classes: vec![weavon_ast::Text::from(class.as_str())],
+                    attributes: Vec::new(),
+                },
+                index: 0,
+                siblings: 0,
+            });
+        }
+        let chain = Ancestors { nodes };
+        self.resolve_box_in(&chain, 0)
     }
 
     /// Returns `true` when any CSS rule uses `target-counter(...)`.
@@ -365,26 +419,39 @@ impl Sheet {
     }
 
     fn insert_box_rule(&mut self, selector: BoxSelector, order: usize, rule: BoxRule) {
-        let bucket = if let Some(class) = &selector.class {
-            rules_bucket(&mut self.class_rules, class)
-        } else if let Some(id) = &selector.id {
-            rules_bucket(&mut self.id_rules, id)
-        } else if let Some(tag) = &selector.tag {
-            rules_bucket(&mut self.tag_rules, tag)
+        let target = selector.parts.last().map(|part| &part.compound);
+        if let Some(target) = target
+            && let Some(class) = target.classes.first()
+        {
+            let bucket = rules_bucket(&mut self.class_rules, class);
+            insert_indexed(bucket, selector, order, rule);
+        } else if let Some(target) = target
+            && let Some(id) = &target.id
+        {
+            let bucket = rules_bucket(&mut self.id_rules, id);
+            insert_indexed(bucket, selector, order, rule);
+        } else if let Some(target) = target
+            && let Some(tag) = &target.tag
+        {
+            let bucket = rules_bucket(&mut self.tag_rules, tag);
+            insert_indexed(bucket, selector, order, rule);
         } else {
-            return;
-        };
-        if let Some(existing) = bucket.iter_mut().find(|e| e.selector == selector) {
-            existing.rule.merge(&rule);
-            existing.order = order;
-        } else {
-            bucket.push(IndexedBoxRule {
-                selector,
-                order,
-                rule,
-            });
+            insert_indexed(&mut self.any_rules, selector, order, rule);
         }
     }
+}
+
+fn insert_indexed(
+    bucket: &mut Vec<IndexedBoxRule>,
+    selector: BoxSelector,
+    order: usize,
+    rule: BoxRule,
+) {
+    bucket.push(IndexedBoxRule {
+        selector,
+        order,
+        rule,
+    });
 }
 
 /// The largest style sheet that the engine reads, in bytes. The rest of a
@@ -487,18 +554,14 @@ impl Targets {
         }
         if selector.eq_ignore_ascii_case("p") {
             self.para = true;
-            return true;
         }
         if let [b'h' | b'H', digit @ b'1'..=b'6'] = selector.as_bytes()
             && let Some(slot) = self.headings.get_mut(usize::from(digit - b'1'))
         {
             *slot = true;
-            return true;
         }
         if let Some(bs) = parse_box_selector(selector) {
-            if !self.box_selectors.contains(&bs) {
-                self.box_selectors.push(bs);
-            }
+            self.box_selectors.push(bs);
             return true;
         }
         false
@@ -511,181 +574,12 @@ impl Targets {
 /// block is parsed once, and only when a selector of the rule is one that
 /// the engine uses. Fixed limits bound the input.
 pub fn parse_sheet(css: &str) -> Sheet {
-    parse(css, Notes::silent()).0
+    parser::parse(css, Notes::silent()).0
 }
 
 /// Parses a style sheet and lists the rules and declarations that it ignores.
 pub fn parse_sheet_with_warnings(css: &str) -> (Sheet, Vec<CssWarning>) {
-    parse(css, Notes::new())
-}
-
-fn parse(css: &str, mut notes: Notes) -> (Sheet, Vec<CssWarning>) {
-    let mut sheet = Sheet::default();
-    if css.len() > MAX_CSS_BYTES {
-        notes.limit("style sheet byte");
-    }
-    let css = strip_comments(truncate_utf8(css, MAX_CSS_BYTES));
-    let mut selector_budget = MAX_SELECTORS;
-    let mut box_rule_count = 0usize;
-    let mut order = 0usize;
-    let mut rest = css.as_str();
-    let mut rule_count = 0usize;
-
-    while rule_count < MAX_RULES {
-        let Some((selectors, body, after)) = next_block(rest) else {
-            if !rest.trim().is_empty() {
-                notes.rule(rest, "");
-            }
-            break;
-        };
-        rest = after;
-        rule_count += 1;
-        let rule_label = selectors.trim();
-
-        let mut targets = Targets::default();
-        if !parse_page_prelude(
-            selectors,
-            &mut selector_budget,
-            &mut targets,
-            &mut notes,
-            body,
-        ) {
-            for selector in selectors.split(',') {
-                if selector_budget == 0 {
-                    notes.limit("selector");
-                    break;
-                }
-                selector_budget -= 1;
-                if !targets.add(selector) {
-                    notes.rule(selector, body);
-                }
-            }
-        }
-        if !targets.any() {
-            if selector_budget == 0 {
-                if next_block(rest).is_some() {
-                    notes.limit("selector");
-                }
-                break;
-            }
-            continue;
-        }
-
-        if !targets.pages.is_empty() {
-            let mut parsed = PageRule::default();
-            parse_page_block(body, &mut parsed, &mut notes, rule_label);
-            for target in &targets.pages {
-                let page = &mut sheet.page;
-                let slot = match target {
-                    PageTarget::Named(None) => &mut page.default,
-                    PageTarget::Named(Some(name)) => &mut page.named_rule_mut(name).base,
-                    PageTarget::Pseudo(None, PagePseudo::First) => &mut page.first,
-                    PageTarget::Pseudo(None, PagePseudo::Left) => &mut page.left,
-                    PageTarget::Pseudo(None, PagePseudo::Right) => &mut page.right,
-                    PageTarget::Pseudo(None, PagePseudo::Nth(nth, of_name)) => {
-                        page.nth.push((*nth, Some(of_name.clone()), parsed.clone()));
-                        continue;
-                    }
-                    PageTarget::Pseudo(Some(name), pseudo) => {
-                        let named = page.named_rule_mut(name);
-                        match pseudo {
-                            PagePseudo::First => &mut named.first,
-                            PagePseudo::Left => &mut named.left,
-                            PagePseudo::Right => &mut named.right,
-                            PagePseudo::Nth(nth, _) => {
-                                named.nth.push((*nth, parsed.clone()));
-                                continue;
-                            }
-                        }
-                    }
-                };
-                slot.merge(&parsed);
-            }
-        }
-
-        let need_decls = targets.body
-            || targets.para
-            || targets.headings.contains(&true)
-            || !targets.box_selectors.is_empty()
-            || !targets.link_pseudos.is_empty();
-        if need_decls {
-            let (decls, truncated) = declarations_with(body, &mut notes);
-            if truncated {
-                notes.limit("declaration");
-            }
-            if targets.body {
-                apply(&mut sheet.body, &decls, &mut notes, rule_label);
-            }
-            if targets.para {
-                apply(&mut sheet.para, &decls, &mut notes, rule_label);
-            }
-            for (rule, set) in sheet.headings.iter_mut().zip(targets.headings) {
-                if set {
-                    apply(rule, &decls, &mut notes, rule_label);
-                }
-            }
-            if !targets.box_selectors.is_empty() {
-                if box_rule_count >= MAX_BOX_RULES {
-                    notes.limit("box rule");
-                } else {
-                    let mut box_rule = BoxRule::default();
-                    parse_box_declarations_with(&decls, &mut box_rule, &mut notes, rule_label);
-                    if !box_rule.is_empty() {
-                        for selector in targets.box_selectors {
-                            if box_rule_count >= MAX_BOX_RULES {
-                                notes.limit("box rule");
-                                break;
-                            }
-                            order += 1;
-                            box_rule_count += 1;
-                            sheet.insert_box_rule(selector, order, box_rule.clone());
-                        }
-                    }
-                }
-            }
-            if !targets.link_pseudos.is_empty() {
-                if sheet.link_pseudo.len() >= MAX_LINK_PSEUDO_RULES {
-                    notes.limit("link pseudoelement rule");
-                } else if let Some(lp_style) =
-                    parse_link_pseudo_body(&decls, &mut notes, rule_label)
-                {
-                    for target in targets.link_pseudos {
-                        if sheet.link_pseudo.len() >= MAX_LINK_PSEUDO_RULES {
-                            notes.limit("link pseudoelement rule");
-                            break;
-                        }
-                        sheet.link_pseudo.push(LinkPseudoRule {
-                            target,
-                            leader: match lp_style.content.first() {
-                                Some(ContentItem::Leader(kind)) => Some(*kind),
-                                _ => None,
-                            },
-                            content: lp_style.content.clone(),
-                            color: lp_style.color,
-                            bold: lp_style.bold,
-                            italic: lp_style.italic,
-                            font_size: lp_style.font_size,
-                        });
-                    }
-                }
-            }
-        }
-
-        if selector_budget == 0 {
-            if next_block(rest).is_some() {
-                notes.limit("selector");
-            }
-            break;
-        }
-    }
-
-    if rule_count >= MAX_RULES && next_block(rest).is_some() {
-        notes.limit("rule");
-    }
-
-    sheet.page_size = sheet.page.default.size;
-    sheet.margin = sheet.page.default.margin_top;
-    (sheet, notes.warnings())
+    parser::parse(css, Notes::new())
 }
 
 /// Splits a declaration block on `;` while keeping strings and parenthesized
@@ -779,8 +673,14 @@ fn column_fill(value: &str) -> Option<bool> {
     }
 }
 
-fn apply(rule: &mut Rule, decls: &[(String, String)], notes: &mut Notes, label: &str) {
-    for (name, value) in decls {
+fn apply(
+    rule: &mut Rule,
+    decls: &[(String, String)],
+    notes: &mut Notes,
+    label: &str,
+    paired: bool,
+) {
+    for decl @ (name, value) in decls {
         if notes.capturing() && has_var(value) {
             notes.value(label, name, value);
         }
@@ -965,7 +865,9 @@ fn apply(rule: &mut Rule, decls: &[(String, String)], notes: &mut Notes, label: 
                 "block" | "inline" | "inline-block" => rule.display = Some(Display::Block),
                 _ => notes.value(label, name, value),
             },
-            _ => notes.property(label, name, value),
+            _ => if paired && notes.capturing() {
+                parse_box_declarations_with(std::slice::from_ref(decl), &mut BoxRule::default(), notes, label);
+            } else { notes.property(label, name, value); },
         }
     }
 }

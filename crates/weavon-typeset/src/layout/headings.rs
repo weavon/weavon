@@ -167,6 +167,19 @@ impl<'d> Layout<'d, '_> {
         if self.foot.floats.is_taken(block) {
             return true;
         }
+        if let Some(cell) = self
+            .css_tree
+            .node_for_block(block)
+            .and_then(|node| self.css_tree.parent(node))
+            && matches!(self.css_tree.element(cell).tag.as_ref(), "td" | "th")
+            && (self.resolve_node_rule(cell).display == Some(Display::None)
+                || self
+                    .css_tree
+                    .parent(cell)
+                    .is_some_and(|row| self.resolve_node_rule(row).display == Some(Display::None)))
+        {
+            return true;
+        }
         match block {
             Block::Div(b) => self.is_hidden_attr("div", &b.0),
             Block::Header(b) => {
@@ -184,7 +197,14 @@ impl<'d> Layout<'d, '_> {
                 self.is_hidden_attr("pre", &b.0) || self.is_hidden_attr("code", &b.0)
             }
             Block::Figure(b) => self.is_hidden_attr("figure", &b.0),
-            Block::Para(_) | Block::Plain(_) => self.s.sheet.para.display == Some(Display::None),
+            Block::Para(_) | Block::Plain(_) => {
+                let rule = self.paragraph_box_rule(block);
+                rule.display.or(self.s.sheet.para.display) == Some(Display::None)
+            }
+            Block::BulletList(_) | Block::OrderedList(_) => self
+                .css_tree
+                .node_for_block(block)
+                .is_some_and(|node| self.resolve_node_rule(node).display == Some(Display::None)),
             Block::HorizontalRule => self.s.source.is_border(block),
             _ => false,
         }
@@ -339,6 +359,71 @@ impl<'d> Layout<'d, '_> {
         self.heading_index.get(&heading_key(inlines)).copied()
     }
 
+    /// The style of heading `index` with the element rule of `attr` on top of
+    /// the sheet defaults. The bare `h1`..`h6` rule is in both, so the element
+    /// rule wins for a class, id, ancestor or inline `style`.
+    pub(super) fn heading_style_for(&self, index: usize, attr: &Attr) -> HeadingStyle {
+        const HTAGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
+        let mut heading = self
+            .s
+            .headings
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| HeadingStyle::defaults(self.s.font_size)[0].clone());
+        let Some(tag) = HTAGS.get(index) else {
+            return heading;
+        };
+        let rule = self.resolve_element_box_rule(tag, attr);
+        if let Some(size) = rule.font_size {
+            let base = self.inherited_font_size(self.s.font_size);
+            heading.size = size.resolve(base).clamp(4.0, 96.0);
+            heading.before = heading.size * 0.9;
+            heading.after = heading.size * 0.45;
+        }
+        if let Some(height) = rule.line_height {
+            heading.line_height = height.clamp(0.5, 3.0);
+        }
+        if let Some(top) = rule.margin_top {
+            heading.before = top.resolve(heading.size);
+        }
+        if let Some(bottom) = rule.margin_bottom {
+            heading.after = bottom.resolve(heading.size);
+        }
+        if let Some(color) = rule.color {
+            heading.color = color;
+        }
+        if let Some(family) = &rule.family {
+            heading.family = Some(family.clone());
+        }
+        if let Some(align) = rule.text_align {
+            heading.align = match align {
+                Align::Justify => Align::Start,
+                other => other,
+            };
+        }
+        if rule.break_before.is_some() {
+            heading.break_before = rule.break_before;
+        }
+        if rule.break_after.is_some() {
+            heading.break_after = rule.break_after;
+        }
+        if rule.string_set.is_some() {
+            heading.string_set = rule.string_set;
+        }
+        if rule.bold.is_some() {
+            heading.bold = rule.bold;
+        }
+        if rule.italic.is_some() {
+            heading.italic = rule.italic;
+        }
+        heading.underline = rule.underline;
+        heading.strike = rule.strike;
+        if let Some(fill) = rule.fill {
+            heading.fill = fill;
+        }
+        heading
+    }
+
     pub(super) fn heading_follow_height(&self, heading: &HeadingStyle) -> f64 {
         let (_, line_height, _) = self.paragraph_metrics(None);
         (2.5 * self.body_lh()).max(heading.after + line_height)
@@ -354,7 +439,7 @@ impl<'d> Layout<'d, '_> {
         w: f64,
     ) -> Result<()> {
         let index = usize::try_from(level.clamp(1, 6)).unwrap_or(1) - 1;
-        let mut heading = self.s.headings[index].clone();
+        let mut heading = self.heading_style_for(index, attr);
         if let Some(format) = source {
             heading.size = format.size;
             heading.line_height = format.line_height() / format.size;
@@ -376,6 +461,17 @@ impl<'d> Layout<'d, '_> {
         style.bold = source.is_none_or(|format| format.bold);
         style.italic |= source.is_some_and(|format| format.italic);
         style.color = heading.color;
+        if let Some(bold) = heading.bold {
+            style.bold = bold;
+        }
+        if let Some(italic) = heading.italic {
+            style.italic = italic;
+        }
+        style.underline |= heading.underline;
+        style.strike |= heading.strike;
+        if let Some(fill) = heading.fill {
+            style.bg = Some(fill);
+        }
         if let Some(family) = &heading.family {
             style.set_family(self.ts.fonts_mut(), family);
         }
@@ -388,7 +484,11 @@ impl<'d> Layout<'d, '_> {
             self.words(&mut pieces, num, &style)?;
             pieces.push(Piece::Space(self.ts.intern(&style)?));
         }
-        self.inlines(inlines, &style, 0, &mut pieces)?;
+        let heading_inline_block = self.css_tree.node_for_attr(attr);
+        let prev_inline_block = std::mem::replace(&mut self.inline_block, heading_inline_block);
+        let inline_result = self.inlines(inlines, &style, 0, &mut pieces);
+        self.inline_block = prev_inline_block;
+        inline_result?;
         let heading_dir = paragraph_base_direction(
             &pieces,
             attr_direction(attr).or_else(|| self.effective_dir()),

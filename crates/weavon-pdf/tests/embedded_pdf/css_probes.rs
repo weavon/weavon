@@ -923,3 +923,390 @@ fn css_probes_match_the_recorded_boundaries() {
         changed.join("\n")
     );
 }
+
+fn render_native(css: &str, blocks: Vec<Block>, ignored: usize) -> Rendered {
+    let document = doc(&[], blocks);
+    let options = EmbeddedPdfOptions {
+        css: Some(css.to_owned()),
+        ..EmbeddedPdfOptions::default()
+    };
+    let mut context = Context::pure().with_compat(weavon_core::CompatMode::Native);
+    let pdf = write_embedded_pdf(&document, &options, &mut context).unwrap();
+    check_structure(&pdf);
+    assert_eq!(codes(&context), vec!["W_PDF_CSS_IGNORED"; ignored], "{css}");
+
+    let inflated = String::from_utf8_lossy(&inflate_streams(&pdf)).into_owned();
+    let maps = unicode_maps(&inflated);
+    let file = decode_with(&maps, &inflated);
+    let pages = pages_of(&file);
+    let boxes = media_boxes(&pdf);
+    Rendered { file, pages, boxes }
+}
+
+fn class_paragraph(class: &str, text: &str) -> Block {
+    Block::div(
+        Attr::new("", vec![class.into()], vec![("wrapper".into(), "1".into())]),
+        vec![para(text)],
+    )
+}
+
+fn selector_div_p_doc() -> Vec<Block> {
+    vec![
+        Block::div(Attr::default(), vec![para("HIDDEN_DIV_P")]),
+        para("VISIBLE_OUTSIDE_P"),
+    ]
+}
+
+fn selector_child_combinator_doc() -> Vec<Block> {
+    vec![Block::div(
+        Attr::new("", vec!["outer".into()], vec![]),
+        vec![
+            para("HIDDEN_DIRECT_CHILD"),
+            Block::div(Attr::default(), vec![para("VISIBLE_NESTED_P")]),
+        ],
+    )]
+}
+
+fn selector_first_child_doc() -> Vec<Block> {
+    vec![Block::div(
+        Attr::default(),
+        vec![para("HIDDEN_FIRST_CHILD"), para("VISIBLE_SECOND_CHILD")],
+    )]
+}
+
+fn selector_nth_child_table_doc() -> Vec<Block> {
+    table_with(
+        1,
+        vec![
+            vec![cell("ROW1CELL")],
+            vec![cell("ROW2CELL")],
+            vec![cell("ROW3CELL")],
+        ],
+    )
+}
+
+fn selector_universal_doc() -> Vec<Block> {
+    vec![para("UNIVERSAL_RED")]
+}
+
+fn selector_class_paragraph_doc() -> Vec<Block> {
+    vec![
+        class_paragraph("hl", "HIGHLIGHTED"),
+        class_paragraph("gone", "CLASS_HIDDEN"),
+    ]
+}
+
+fn selector_media_doc() -> Vec<Block> {
+    vec![
+        para("BaseText"),
+        class_paragraph("p-hide", "HiddenInPrint"),
+        class_paragraph("s-hide", "VisibleOnPrint"),
+        class_paragraph("p-show", "RedInPrint"),
+        class_paragraph("s-show", "NotBlueInPrint"),
+        class_paragraph("all-show", "GreenInAll"),
+        class_paragraph("notprint-hide", "VisibleWhenPrint"),
+    ]
+}
+
+fn selector_unsupported_doc() -> Vec<Block> {
+    vec![class_paragraph("keep", "KEEP_VISIBLE")]
+}
+
+fn selector_list_doc() -> Vec<Block> {
+    vec![Block::BulletList(vec![
+        vec![para("HIDDEN_ITEM")],
+        vec![para("VISIBLE_ITEM")],
+    ])]
+}
+
+fn selector_header_inline_doc() -> Vec<Block> {
+    let span = |class: &str, text: &str| {
+        Inline::Span(Box::new((
+            Attr::new("", vec![class.into()], vec![]),
+            vec![Inline::Str(text.into())],
+        )))
+    };
+    vec![Block::Header(Box::new((
+        1,
+        Attr::new("", vec!["title".into()], vec![]),
+        vec![
+            Inline::Str("StyledHeading".into()),
+            Inline::Space,
+            span("badge", "HiddenBadge"),
+            Inline::Space,
+            span("show", "BlueBadge"),
+        ],
+    )))]
+}
+
+fn pair_presence(page: &str, first: &str, second: &str) -> String {
+    let shown = |word: &str| {
+        if page.contains(word) {
+            "shown"
+        } else {
+            "hidden"
+        }
+    };
+    format!("{},{}", shown(first), shown(second))
+}
+
+fn selector_div_p_observe(rendered: &Rendered) -> String {
+    pair_presence(rendered.page(0), "HIDDEN_DIV_P", "VISIBLE_OUTSIDE_P")
+}
+
+fn selector_child_observe(rendered: &Rendered) -> String {
+    pair_presence(rendered.page(0), "HIDDEN_DIRECT_CHILD", "VISIBLE_NESTED_P")
+}
+
+fn selector_first_child_observe(rendered: &Rendered) -> String {
+    pair_presence(
+        rendered.page(0),
+        "HIDDEN_FIRST_CHILD",
+        "VISIBLE_SECOND_CHILD",
+    )
+}
+
+fn selector_nth_child_table_observe(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let flag = |word: &str| {
+        if page.contains(word) {
+            "shown"
+        } else {
+            "hidden"
+        }
+    };
+    format!(
+        "{},{},{}",
+        flag("ROW1CELL"),
+        flag("ROW2CELL"),
+        flag("ROW3CELL")
+    )
+}
+
+fn selector_universal_observe(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let line = page.lines().find(|line| line.contains("UNIVERSAL_RED"));
+    match line {
+        Some(line) if line.contains("1 0 0 rg") => "red".into(),
+        Some(_) => "default".into(),
+        None => "missing".into(),
+    }
+}
+
+fn selector_class_paragraph_observe(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let color = page
+        .lines()
+        .find(|line| line.contains("HIGHLIGHTED"))
+        .map_or("missing", |line| {
+            if line.contains("0 0 1 rg") {
+                "blue"
+            } else {
+                "default"
+            }
+        });
+    let background = if page.contains("1 1 0 rg") {
+        "yellow"
+    } else {
+        "none"
+    };
+    let size = if page.contains("14 Tf") {
+        "14"
+    } else {
+        "other"
+    };
+    let hidden = if page.contains("CLASS_HIDDEN") {
+        "shown"
+    } else {
+        "hidden"
+    };
+    format!("{color},{background},{size},{hidden}")
+}
+
+fn selector_list_observe(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let hidden = if page.contains("HIDDEN_ITEM") {
+        "shown"
+    } else {
+        "hidden"
+    };
+    let shown = if page.contains("VISIBLE_ITEM") {
+        "shown"
+    } else {
+        "hidden"
+    };
+    let color = page
+        .lines()
+        .find(|line| line.contains("VISIBLE_ITEM"))
+        .map_or("missing", |line| {
+            if line.contains("1 0 0 rg") {
+                "red"
+            } else {
+                "default"
+            }
+        });
+    format!("{hidden},{shown},{color}")
+}
+
+fn selector_header_inline_observe(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let hidden = page.contains("HiddenBadge");
+    let shown = page.contains("BlueBadge");
+    let red = page
+        .lines()
+        .find(|line| line.contains("StyledHeading"))
+        .is_some_and(|line| line.contains("1 0 0 rg"));
+    let blue = page
+        .lines()
+        .find(|line| line.contains("BlueBadge"))
+        .is_some_and(|line| line.contains("0 0 1 rg"));
+    format!("hidden={hidden},shown={shown},red={red},blue={blue}")
+}
+
+fn selector_media_observe(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let flags = [
+        "HiddenInPrint",
+        "VisibleOnPrint",
+        "RedInPrint",
+        "NotBlueInPrint",
+        "GreenInAll",
+        "VisibleWhenPrint",
+    ];
+    let mut out = Vec::new();
+    for word in flags {
+        let shown = page.contains(word);
+        out.push(format!("{word}={shown}"));
+    }
+    let red_line = page.lines().find(|line| line.contains("RedInPrint"));
+    out.push(format!(
+        "red={}",
+        red_line.is_some_and(|line| line.contains("1 0 0 rg"))
+    ));
+    let green_line = page.lines().find(|line| line.contains("GreenInAll"));
+    out.push(format!(
+        "green={}",
+        green_line.is_some_and(|line| line.contains("0 0.67 0 rg"))
+    ));
+    out.push(format!("blue={}", page.contains("0 0 1 rg")));
+    out.join(",")
+}
+
+fn selector_unsupported_observe(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    let visible = page.contains("KEEP_VISIBLE");
+    let colored = page
+        .lines()
+        .find(|line| line.contains("KEEP_VISIBLE"))
+        .is_some_and(|line| line.contains("1 0 0 rg"));
+    format!("visible={visible},red={colored}")
+}
+
+fn selector_probes() -> Vec<Probe> {
+    vec![
+        Probe {
+            id: "selector-div-p",
+            css: "div p { display: none; }",
+            blocks: selector_div_p_doc,
+            observe: selector_div_p_observe,
+            expected: "hidden,shown",
+        },
+        Probe {
+            id: "selector-child-combinator",
+            css: ".outer > p { display: none; }",
+            blocks: selector_child_combinator_doc,
+            observe: selector_child_observe,
+            expected: "hidden,shown",
+        },
+        Probe {
+            id: "selector-first-child",
+            css: "p:first-child { display: none; }",
+            blocks: selector_first_child_doc,
+            observe: selector_first_child_observe,
+            expected: "hidden,shown",
+        },
+        Probe {
+            id: "selector-nth-child-table",
+            css: "tbody tr:nth-child(even) td { display: none; }",
+            blocks: selector_nth_child_table_doc,
+            observe: selector_nth_child_table_observe,
+            expected: "shown,hidden,shown",
+        },
+        Probe {
+            id: "selector-universal",
+            css: "* { color: #ff0000; }",
+            blocks: selector_universal_doc,
+            observe: selector_universal_observe,
+            expected: "red",
+        },
+        Probe {
+            id: "selector-paragraph-class",
+            css: "p.hl { color: #0000ff; background-color: #ffff00; font-size: 14pt; } \
+                  p.gone { display: none; }",
+            blocks: selector_class_paragraph_doc,
+            observe: selector_class_paragraph_observe,
+            expected: "blue,yellow,14,hidden",
+        },
+        Probe {
+            id: "selector-list-item",
+            css: "li:first-child { display: none; } li:nth-child(2) { color: #ff0000; }",
+            blocks: selector_list_doc,
+            observe: selector_list_observe,
+            expected: "hidden,shown,red",
+        },
+        Probe {
+            id: "selector-heading-and-inline",
+            css: "h1.title { color: #ff0000; } \
+                  h1.title span.badge { display: none; } \
+                  h1.title span.show { color: #0000ff; }",
+            blocks: selector_header_inline_doc,
+            observe: selector_header_inline_observe,
+            expected: "hidden=false,shown=true,red=true,blue=true",
+        },
+        Probe {
+            id: "media-print-and-screen",
+            css: "@media print { .p-hide { display: none; } .p-show { color: #ff0000; } } \
+                  @media screen { .s-hide { display: none; } .s-show { color: #0000ff; } } \
+                  @media all { .all-show { color: #00aa00; } } \
+                  @media not print { .notprint-hide { display: none; } }",
+            blocks: selector_media_doc,
+            observe: selector_media_observe,
+            expected: "HiddenInPrint=false,VisibleOnPrint=true,RedInPrint=true,NotBlueInPrint=true,GreenInAll=true,VisibleWhenPrint=true,red=true,green=true,blue=false",
+        },
+        Probe {
+            id: "selector-and-media-unsupported",
+            css: "p[class] { display: none; } p:hover { display: none; } \
+                  @media screen { p { display: none; } } \
+                  @media print and (color) { p { display: none; } } \
+                  p { color: #ff0000; }",
+            blocks: selector_unsupported_doc,
+            observe: selector_unsupported_observe,
+            expected: "visible=true,red=true",
+        },
+    ]
+}
+
+#[test]
+fn css_selector_probes_match_the_recorded_semantics() {
+    let mut changed = Vec::new();
+    for probe in selector_probes() {
+        let ignored = if probe.id == "selector-and-media-unsupported" {
+            3
+        } else {
+            0
+        };
+        let rendered = render_native(probe.css, (probe.blocks)(), ignored);
+        let got = (probe.observe)(&rendered);
+        if got != probe.expected {
+            changed.push(format!(
+                "- {}: expected {}, got {}",
+                probe.id, probe.expected, got
+            ));
+        }
+    }
+    assert!(
+        changed.is_empty(),
+        "CSS selector probe boundaries changed:\n{}",
+        changed.join("\n")
+    );
+}

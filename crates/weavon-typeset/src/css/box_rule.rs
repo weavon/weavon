@@ -297,50 +297,188 @@ impl BoxRule {
     }
 }
 
-/// A parsed selector targeting a block element or div.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct BoxSelector {
-    pub(crate) ancestor_class: Option<String>,
-    pub(crate) tag: Option<String>,
-    pub(crate) class: Option<String>,
-    pub(crate) id: Option<String>,
+/// The combinator between two compounds of a selector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Combinator {
+    /// Any ancestor.
+    Descendant,
+    /// The immediate parent (`>`).
+    Child,
 }
 
-impl BoxSelector {
-    pub(super) fn specificity(&self) -> (u8, u8, u8) {
-        (
-            u8::from(self.id.is_some()),
-            u8::from(self.class.is_some()) + u8::from(self.ancestor_class.is_some()),
-            u8::from(self.tag.is_some()),
-        )
+/// A structural pseudo-class on one compound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PseudoClass {
+    First,
+    Last,
+    /// `:nth-child(An+B)` with `a` and `b` of `An+B`.
+    Nth {
+        a: i64,
+        b: i64,
+    },
+}
+
+/// One compound selector: a type selector or `*`, any number of classes, an
+/// id and structural pseudo-classes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Compound {
+    /// The lowercase type name, or `None` for any type.
+    pub(crate) tag: Option<String>,
+    pub(crate) classes: Vec<String>,
+    pub(crate) id: Option<String>,
+    pub(crate) pseudos: Vec<PseudoClass>,
+}
+
+/// One compound of a complex selector and the combinator to the part before it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SelectorPart {
+    pub(crate) compound: Compound,
+    /// `None` for the first compound of a selector.
+    pub(crate) combinator: Option<Combinator>,
+}
+
+/// A parsed complex selector targeting an element.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BoxSelector {
+    pub(crate) parts: Vec<SelectorPart>,
+}
+
+/// The tag, attributes and sibling position of one element on a chain.
+#[derive(Clone, Debug)]
+pub(crate) struct ElementData {
+    pub(crate) tag: std::borrow::Cow<'static, str>,
+    pub(crate) attr: Attr,
+    /// The 1-based position among the element siblings, or 0 when unknown.
+    pub(crate) index: u32,
+    /// The number of element siblings, or 0 when unknown.
+    pub(crate) siblings: u32,
+}
+
+impl ElementData {
+    pub(crate) fn new(tag: &'static str, attr: Attr, index: u32, siblings: u32) -> Self {
+        ElementData {
+            tag: std::borrow::Cow::Borrowed(tag),
+            attr,
+            index,
+            siblings,
+        }
     }
 
-    pub(super) fn matches(&self, tag: &str, attr: &Attr, ancestor_classes: &[String]) -> bool {
-        if let Some(req_tag) = &self.tag
-            && !req_tag.eq_ignore_ascii_case(tag)
-        {
-            return false;
-        }
-        if let Some(req_id) = &self.id
-            && attr.id.as_str() != req_id.as_str()
-        {
-            return false;
-        }
-        if let Some(req_class) = &self.class
-            && !attr
-                .classes
-                .iter()
-                .any(|c| c.as_str() == req_class.as_str())
-        {
-            return false;
-        }
-        if let Some(req_anc) = &self.ancestor_class
-            && !ancestor_classes.iter().any(|c| c == req_anc)
-        {
-            return false;
-        }
-        true
+    pub(crate) fn from_attr(tag: &'static str, attr: &Attr, index: u32, siblings: u32) -> Self {
+        ElementData::new(tag, attr.clone(), index, siblings)
     }
+}
+
+/// The ancestor chain that selector matching walks from a target element.
+pub(crate) trait ElementChain {
+    type Node: Copy;
+    fn element(&self, node: Self::Node) -> &ElementData;
+    fn parent(&self, node: Self::Node) -> Option<Self::Node>;
+}
+
+/// The most ancestor steps that selector matching walks.
+const MAX_CHAIN_DEPTH: usize = 1024;
+
+impl BoxSelector {
+    pub(super) fn specificity(&self) -> (u16, u16, u16) {
+        let mut ids = 0u16;
+        let mut classes = 0u16;
+        let mut tags = 0u16;
+        for part in &self.parts {
+            let compound = &part.compound;
+            ids = ids.saturating_add(u16::from(compound.id.is_some()));
+            classes = classes
+                .saturating_add(u16::try_from(compound.classes.len()).unwrap_or(u16::MAX))
+                .saturating_add(u16::try_from(compound.pseudos.len()).unwrap_or(u16::MAX));
+            tags = tags.saturating_add(u16::from(compound.tag.is_some()));
+        }
+        (ids, classes, tags)
+    }
+
+    pub(crate) fn matches<C: ElementChain>(&self, chain: &C, node: C::Node) -> bool {
+        let Some(target) = self.parts.last() else {
+            return false;
+        };
+        let mut nodes: Vec<&ElementData> = Vec::new();
+        let mut cur = Some(node);
+        while let Some(at) = cur {
+            nodes.push(chain.element(at));
+            if nodes.len() >= MAX_CHAIN_DEPTH {
+                break;
+            }
+            cur = chain.parent(at);
+        }
+        let mut valid = vec![false; nodes.len()];
+        valid[0] = compound_matches(&target.compound, nodes[0]);
+        for index in (0..self.parts.len().saturating_sub(1)).rev() {
+            let Some(part) = self.parts.get(index) else {
+                return false;
+            };
+            let Some(following) = self.parts.get(index + 1) else {
+                return false;
+            };
+            let mut next = vec![false; nodes.len()];
+            match following.combinator.unwrap_or(Combinator::Descendant) {
+                Combinator::Child => {
+                    for at in 0..nodes.len() {
+                        if valid[at]
+                            && at + 1 < nodes.len()
+                            && compound_matches(&part.compound, nodes[at + 1])
+                        {
+                            next[at + 1] = true;
+                        }
+                    }
+                }
+                Combinator::Descendant => {
+                    let mut below = false;
+                    for (at, element) in nodes.iter().enumerate() {
+                        if below && compound_matches(&part.compound, element) {
+                            next[at] = true;
+                        }
+                        below |= valid[at];
+                    }
+                }
+            }
+            valid = next;
+        }
+        valid.iter().any(|&matched| matched)
+    }
+}
+
+fn compound_matches(compound: &Compound, element: &ElementData) -> bool {
+    if let Some(req_tag) = &compound.tag
+        && !req_tag.eq_ignore_ascii_case(element.tag.as_ref())
+    {
+        return false;
+    }
+    if let Some(req_id) = &compound.id
+        && element.attr.id.as_str() != req_id.as_str()
+    {
+        return false;
+    }
+    for req_class in &compound.classes {
+        if !element
+            .attr
+            .classes
+            .iter()
+            .any(|class| class.as_str() == req_class.as_str())
+        {
+            return false;
+        }
+    }
+    for pseudo in &compound.pseudos {
+        let matched = match *pseudo {
+            PseudoClass::First => element.index == 1,
+            PseudoClass::Last => element.siblings > 0 && element.index == element.siblings,
+            PseudoClass::Nth { a, b } => {
+                element.index != 0 && super::NthOf { a, b }.matches(element.index as usize)
+            }
+        };
+        if !matched {
+            return false;
+        }
+    }
+    true
 }
 
 /// A stored box rule with its source order for specificity sorting.

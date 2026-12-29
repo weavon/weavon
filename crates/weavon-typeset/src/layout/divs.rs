@@ -111,10 +111,7 @@ impl<'d> Layout<'d, '_> {
     }
 
     pub(super) fn resolve_div_style(&self, attr: &Attr) -> DivStyle {
-        let base = self
-            .s
-            .sheet
-            .resolve_box("div", attr, &self.ancestor_classes);
+        let base = self.resolve_element_box_rule("div", attr);
         let size = self.s.font_size;
         div_style_with_base(base, attr, size, self.inherited_font_size(size))
     }
@@ -298,27 +295,17 @@ impl<'d> Layout<'d, '_> {
             Block::BulletList(_) => ("ul", &empty),
             Block::OrderedList(_) => ("ol", &empty),
             Block::Para(_) | Block::Plain(_) => {
+                let rule = self.paragraph_box_rule(block);
                 return (
-                    self.s.sheet.para.break_before,
-                    self.s.sheet.para.break_inside,
-                    self.s.sheet.para.break_after,
+                    rule.break_before.or(self.s.sheet.para.break_before),
+                    rule.break_inside.or(self.s.sheet.para.break_inside),
+                    rule.break_after.or(self.s.sheet.para.break_after),
                 );
             }
             _ => return (None, None, None),
         };
         let rule = self.resolve_element_box_rule(tag, attr);
         (rule.break_before, rule.break_inside, rule.break_after)
-    }
-
-    pub(super) fn resolve_element_box_rule(&self, tag: &str, attr: &Attr) -> BoxRule {
-        let mut rule = self.s.sheet.resolve_box(tag, attr, &self.ancestor_classes);
-        for (key, value) in &attr.attributes {
-            if key.eq_ignore_ascii_case("style") {
-                let decls = css::declarations(value);
-                css::parse_box_declarations(&decls, &mut rule);
-            }
-        }
-        rule
     }
 
     pub(super) fn apply_break_before(&mut self, br: Option<BreakBefore>) -> Result<()> {

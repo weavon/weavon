@@ -1,6 +1,5 @@
 use super::notes::{Notes, assign, has_var};
 use super::*;
-use weavon_ast::slicing::SliceExt as _;
 
 /// Strips an ASCII case-insensitive `@page` prefix without slicing mid-UTF-8.
 pub(super) fn strip_at_page_prefix(s: &str) -> Option<&str> {
@@ -44,12 +43,16 @@ pub(super) fn parse_page_pseudo(rest: &str) -> Option<PagePseudo> {
 
 /// Splits the inside of `:nth(...)` into `An+B` and the optional `of <name>`.
 pub(super) fn split_nth_of(inner: &str) -> Option<(&str, Option<String>)> {
-    let lower = inner.to_ascii_lowercase();
-    let Some(at) = lower.find(" of ") else {
+    let mut fields = inner.split_ascii_whitespace().rev();
+    let name = fields.next()?;
+    if !fields
+        .next()
+        .is_some_and(|word| word.eq_ignore_ascii_case("of"))
+    {
         return Some((inner.trim(), None));
-    };
-    let an_plus_b = inner.get(..at)?.trim();
-    let name = inner.get(at + 4..)?.trim();
+    }
+    let an_plus_b = inner.trim_end().strip_suffix(name)?.trim_end();
+    let an_plus_b = an_plus_b.get(..an_plus_b.len().checked_sub(2)?)?.trim_end();
     if !is_css_ident(name) || name.len() > MAX_STRING_NAME_BYTES {
         return None;
     }
@@ -59,30 +62,32 @@ pub(super) fn split_nth_of(inner: &str) -> Option<(&str, Option<String>)> {
 /// Parses a CSS `An+B` microsyntax expression, e.g. `1`, `odd`, `2n+1`,
 /// `-n+3`, `n`, `3n`.
 pub(super) fn parse_an_plus_b(expr: &str) -> Option<(i64, i64)> {
-    let compact: String = expr
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    weavon_ast::match_name! { compact.as_str(),
-        "odd" => return Some((2, 1)),
-        "even" => return Some((2, 0)),
-        "" => return None,
-        _ => {}
+    let expr = expr.trim();
+    if expr.eq_ignore_ascii_case("odd") {
+        return Some((2, 1));
     }
-    let Some(n_at) = compact.find('n') else {
-        return Some((0, compact.parse().ok()?));
+    if expr.eq_ignore_ascii_case("even") {
+        return Some((2, 0));
+    }
+    let Some((head, tail)) = expr.split_once(['n', 'N']) else {
+        return Some((0, expr.parse().ok()?));
     };
-    let a = match compact.at(..n_at) {
+    let a = match head {
         "" | "+" => 1,
         "-" => -1,
         digits => digits.parse().ok()?,
     };
-    let tail = compact.at(n_at + 1..);
+    let tail = tail.trim_start();
     let b = if tail.is_empty() {
         0
     } else {
-        tail.parse().ok()?
+        let (sign, digits) = tail.split_at_checked(1)?;
+        let digits = digits.trim_start();
+        if !matches!(sign, "+" | "-") || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let value: i128 = digits.parse().ok()?;
+        i64::try_from(if sign == "-" { -value } else { value }).ok()?
     };
     Some((a, b))
 }

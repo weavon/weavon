@@ -53,7 +53,14 @@ impl<'d> Layout<'d, '_> {
             }
             let block_emitted = match block {
                 Block::Plain(inlines) | Block::Para(inlines) => {
-                    self.inline_pieces(inlines, style, depth + 1, out, measure)?;
+                    let rule = self.paragraph_box_rule(block);
+                    let mut para_style = style.clone();
+                    self.apply_inline_box_style(&rule, &mut para_style);
+                    let inline_block = self.css_tree.node_for_block(block);
+                    let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
+                    let result = self.inline_pieces(inlines, &para_style, depth + 1, out, measure);
+                    self.inline_block = prev_inline_block;
+                    result?;
                     true
                 }
                 Block::LineBlock(lines) => {
@@ -71,21 +78,40 @@ impl<'d> Layout<'d, '_> {
                     true
                 }
                 Block::BulletList(items) => {
-                    self.flow_bullet_list(items, style, depth, out, measure)?;
+                    let node = self.css_tree.node_for_block(block);
+                    self.flow_bullet_list(items, node, style, depth, out, measure)?;
                     !items.is_empty()
                 }
                 Block::OrderedList(b) => {
                     let (attributes, items) = &**b;
+                    let node = self.css_tree.node_for_block(block);
+                    let list_rule = node
+                        .map(|node| self.resolve_node_rule(node))
+                        .unwrap_or_default();
+                    let mut list_style = style.clone();
+                    self.apply_inline_box_style(&list_rule, &mut list_style);
                     let markers = ordered_markers(attributes, items.len());
-                    for (item_idx, (item, marker)) in items.iter().zip(markers).enumerate() {
-                        if item_idx > 0 {
+                    let mut emitted = 0usize;
+                    for (item, marker) in items.iter().zip(markers) {
+                        let li_rule = self
+                            .css_tree
+                            .node_for_item(item)
+                            .map(|node| self.resolve_node_rule(node))
+                            .unwrap_or_default();
+                        if li_rule.display == Some(Display::None) {
+                            continue;
+                        }
+                        let mut item_style = list_style.clone();
+                        self.apply_inline_box_style(&li_rule, &mut item_style);
+                        if emitted > 0 {
                             out.push(Piece::Break);
                         }
-                        self.words(out, &marker, style)?;
-                        out.push(Piece::Space(self.ts.intern(style)?));
-                        self.flow_into(item, style, depth + 1, out, measure)?;
+                        self.words(out, &marker, &item_style)?;
+                        out.push(Piece::Space(self.ts.intern(&item_style)?));
+                        self.flow_into(item, &item_style, depth + 1, out, measure)?;
+                        emitted += 1;
                     }
-                    !items.is_empty()
+                    emitted > 0
                 }
                 Block::BlockQuote(children) => {
                     let mut qstyle = style.clone();
@@ -112,10 +138,18 @@ impl<'d> Layout<'d, '_> {
                     !items.is_empty()
                 }
                 Block::Header(b) => {
-                    let (_, _, inlines) = &**b;
+                    let (level, attr, inlines) = &**b;
+                    const HTAGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
+                    let index = usize::try_from((*level).clamp(1, 6)).unwrap_or(1) - 1;
+                    let rule = self.resolve_element_box_rule(HTAGS[index], attr);
                     let mut hstyle = style.clone();
                     hstyle.bold = true;
-                    self.inline_pieces(inlines, &hstyle, depth + 1, out, measure)?;
+                    self.apply_inline_box_style(&rule, &mut hstyle);
+                    let inline_block = self.css_tree.node_for_attr(attr);
+                    let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
+                    let result = self.inline_pieces(inlines, &hstyle, depth + 1, out, measure);
+                    self.inline_block = prev_inline_block;
+                    result?;
                     true
                 }
                 Block::Div(b) => {
@@ -284,6 +318,7 @@ impl<'d> Layout<'d, '_> {
     fn flow_bullet_list(
         &mut self,
         items: &'d [Vec<Block>],
+        list_node: Option<u32>,
         style: &RunStyle,
         depth: usize,
         out: &mut Vec<Piece>,
@@ -294,28 +329,45 @@ impl<'d> Layout<'d, '_> {
         } else {
             "\u{2013}"
         };
-        for (item_idx, item) in items.iter().enumerate() {
-            if item_idx > 0 {
+        let list_rule = list_node
+            .map(|node| self.resolve_node_rule(node))
+            .unwrap_or_default();
+        let mut list_style = style.clone();
+        self.apply_inline_box_style(&list_rule, &mut list_style);
+        let mut emitted = 0usize;
+        for item in items {
+            let li_rule = self
+                .css_tree
+                .node_for_item(item)
+                .map(|node| self.resolve_node_rule(node))
+                .unwrap_or_default();
+            if li_rule.display == Some(Display::None) {
+                continue;
+            }
+            let mut item_style = list_style.clone();
+            self.apply_inline_box_style(&li_rule, &mut item_style);
+            if emitted > 0 {
                 out.push(Piece::Break);
             }
             if let Some((checkbox, rest_str, rest_inlines, _)) = split_task_item(item) {
-                self.words(out, checkbox.as_str(), style)?;
-                out.push(Piece::Space(self.ts.intern(style)?));
+                self.words(out, checkbox.as_str(), &item_style)?;
+                out.push(Piece::Space(self.ts.intern(&item_style)?));
                 if !rest_str.is_empty() {
-                    self.words(out, rest_str, style)?;
+                    self.words(out, rest_str, &item_style)?;
                 }
-                self.inline_pieces(rest_inlines, style, depth + 1, out, measure)?;
+                self.inline_pieces(rest_inlines, &item_style, depth + 1, out, measure)?;
                 if let Some(tail) = item.get(1..)
                     && !tail.is_empty()
                 {
                     out.push(Piece::Break);
-                    self.flow_into(tail, style, depth + 1, out, measure)?;
+                    self.flow_into(tail, &item_style, depth + 1, out, measure)?;
                 }
             } else {
-                self.words(out, bullet, style)?;
-                out.push(Piece::Space(self.ts.intern(style)?));
-                self.flow_into(item, style, depth + 1, out, measure)?;
+                self.words(out, bullet, &item_style)?;
+                out.push(Piece::Space(self.ts.intern(&item_style)?));
+                self.flow_into(item, &item_style, depth + 1, out, measure)?;
             }
+            emitted += 1;
         }
         Ok(())
     }
@@ -395,8 +447,13 @@ impl<'d> Layout<'d, '_> {
     }
 
     /// Resolves the font size, line height, and alignment of a paragraph
-    /// under the enclosing Div text styles and optional Word format.
-    pub(super) fn paragraph_metrics(&self, source: Option<&BlockFormat>) -> (f64, f64, Align) {
+    /// under the enclosing Div text styles, an element rule and optional Word
+    /// format.
+    pub(super) fn paragraph_metrics_with(
+        &self,
+        rule: Option<&BoxRule>,
+        source: Option<&BlockFormat>,
+    ) -> (f64, f64, Align) {
         let base_size = source.map_or(self.s.font_size, |format| format.size);
         let base_lh = source.map_or(
             self.s.line_height * self.s.font_size,
@@ -408,9 +465,25 @@ impl<'d> Layout<'d, '_> {
             self.s.line_height
         };
         let base_align = source.map_or(self.s.text_align, |format| format.align);
-        let size = self.inherited_font_size(base_size);
-        let lh = size * self.inherited_line_height(base_factor);
-        let align = self.inherited_text_align(base_align);
+        let inherited_size = self.inherited_font_size(base_size);
+        let size = rule
+            .and_then(|rule| rule.font_size)
+            .map_or(inherited_size, |font_size| {
+                font_size.resolve(inherited_size)
+            });
+        let line_height = rule
+            .and_then(|rule| rule.line_height)
+            .unwrap_or_else(|| self.inherited_line_height(base_factor));
+        let lh = size * line_height;
+        let align = rule
+            .and_then(|rule| rule.text_align)
+            .unwrap_or_else(|| self.inherited_text_align(base_align));
         (size, lh, align)
+    }
+
+    /// Resolves the font size, line height, and alignment of a paragraph
+    /// under the enclosing Div text styles and optional Word format.
+    pub(super) fn paragraph_metrics(&self, source: Option<&BlockFormat>) -> (f64, f64, Align) {
+        self.paragraph_metrics_with(None, source)
     }
 }

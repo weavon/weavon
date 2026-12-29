@@ -873,3 +873,292 @@ fn css_diagnostics_distinguish_invalid_values_and_preserve_literals() {
     assert_eq!(warnings.len(), 6, "{warnings:?}");
     assert!(!warnings.iter().any(|w| w.summary.contains("literal")));
 }
+
+struct TestChain {
+    nodes: Vec<ElementData>,
+}
+
+impl ElementChain for TestChain {
+    type Node = usize;
+
+    fn element(&self, node: usize) -> &ElementData {
+        &self.nodes[node]
+    }
+
+    fn parent(&self, node: usize) -> Option<usize> {
+        (node + 1 < self.nodes.len()).then_some(node + 1)
+    }
+}
+
+fn chain_rule(sheet: &Sheet, nodes: Vec<ElementData>) -> BoxRule {
+    let chain = TestChain { nodes };
+    sheet.resolve_box_in(&chain, 0)
+}
+
+fn test_attr(id: &str, classes: &[&str]) -> Attr {
+    Attr::new(
+        id,
+        classes.iter().map(|class| (*class).into()).collect(),
+        Vec::new(),
+    )
+}
+
+fn test_el(tag: &'static str, attr: Attr, index: u32, siblings: u32) -> ElementData {
+    ElementData::new(tag, attr, index, siblings)
+}
+
+#[test]
+fn parses_and_matches_standard_selectors_for_elements() {
+    let sheet = parse_sheet(
+        "div p { display: none; } \
+         .outer > p { color: #ff0000; } \
+         .a.b#x { font-size: 14pt; } \
+         p:first-child { margin-top: 1pt; } \
+         p:last-child { margin-bottom: 2pt; } \
+         p:nth-child(even) { color: #0000ff; } \
+         * { text-decoration: underline; }",
+    );
+    let p = || test_el("p", test_attr("", &[]), 1, 2);
+    let div = |attr: Attr| test_el("div", attr, 1, 1);
+
+    let under_div = chain_rule(&sheet, vec![p(), div(test_attr("", &[]))]);
+    assert_eq!(under_div.display, Some(Display::None));
+    let deeper = chain_rule(
+        &sheet,
+        vec![
+            p(),
+            test_el("span", test_attr("", &[]), 1, 1),
+            div(test_attr("", &[])),
+        ],
+    );
+    assert_eq!(deeper.display, Some(Display::None));
+    let outside = chain_rule(&sheet, vec![p()]);
+    assert_eq!(outside.display, None);
+
+    let direct = chain_rule(&sheet, vec![p(), div(test_attr("", &["outer"]))]);
+    assert_eq!(direct.color, parse_color("#ff0000"));
+    let nested = chain_rule(
+        &sheet,
+        vec![p(), div(test_attr("", &[])), div(test_attr("", &["outer"]))],
+    );
+    assert_eq!(nested.color, None);
+
+    let compound = chain_rule(
+        &sheet,
+        vec![test_el("p", test_attr("x", &["a", "b"]), 1, 1)],
+    );
+    assert_eq!(compound.font_size, Some(Size::Points(14.0)));
+    let missing_b = chain_rule(&sheet, vec![test_el("p", test_attr("x", &["a"]), 1, 1)]);
+    assert_eq!(missing_b.font_size, None);
+
+    let first = chain_rule(&sheet, vec![test_el("p", test_attr("", &[]), 1, 2)]);
+    assert_eq!(first.margin_top, Some(Size::Points(1.0)));
+    assert_eq!(first.margin_bottom, None);
+    let last = chain_rule(&sheet, vec![test_el("p", test_attr("", &[]), 2, 2)]);
+    assert_eq!(last.margin_top, None);
+    assert_eq!(last.margin_bottom, Some(Size::Points(2.0)));
+    let even = chain_rule(&sheet, vec![test_el("p", test_attr("", &[]), 2, 3)]);
+    assert_eq!(even.color, parse_color("#0000ff"));
+    let odd = chain_rule(&sheet, vec![test_el("p", test_attr("", &[]), 3, 3)]);
+    assert_eq!(odd.color, None);
+
+    assert!(outside.underline);
+    let span = chain_rule(&sheet, vec![test_el("span", test_attr("", &[]), 1, 1)]);
+    assert!(span.underline);
+}
+
+#[test]
+fn matches_table_rows_and_cells_with_ancestor_positions() {
+    let sheet = parse_sheet(
+        "tbody tr:nth-child(even) td { display: none; } \
+         tbody > tr:nth-child(3) { color: #ff0000; } \
+         tbody tr:nth-child(2n+1) td { font-size: 13pt; }",
+    );
+    let td = test_el("td", test_attr("", &[]), 1, 1);
+    let row = |index: u32| test_el("tr", test_attr("", &[]), index, 3);
+    let tbody = test_el("tbody", test_attr("", &[]), 1, 1);
+    let table = test_el("table", test_attr("", &[]), 1, 1);
+    let rule = |index| {
+        chain_rule(
+            &sheet,
+            vec![td.clone(), row(index), tbody.clone(), table.clone()],
+        )
+    };
+    assert_eq!(rule(1).display, None);
+    assert_eq!(rule(2).display, Some(Display::None));
+    assert_eq!(rule(3).display, None);
+    assert_eq!(rule(1).font_size, Some(Size::Points(13.0)));
+    assert_eq!(rule(3).font_size, Some(Size::Points(13.0)));
+    assert_eq!(rule(2).font_size, None);
+
+    let row_rule = chain_rule(&sheet, vec![row(3), tbody, table]);
+    assert_eq!(row_rule.color, parse_color("#ff0000"));
+}
+
+#[test]
+fn selector_specificity_and_source_order_follow_the_cascade() {
+    let sheet = parse_sheet(
+        ".outer p { color: #0000ff; } \
+         .outer > p { font-size: 16pt; } \
+         * { margin: 0; } \
+         p:first-child { color: #00aa00; } \
+         #lead p { color: #ff0000; }",
+    );
+    let nodes = vec![
+        test_el("p", test_attr("p1", &[]), 1, 2),
+        test_el("div", test_attr("", &["outer"]), 1, 1),
+        test_el("div", test_attr("lead", &[]), 1, 2),
+    ];
+    let rule = chain_rule(&sheet, nodes);
+    assert_eq!(rule.color, parse_color("#ff0000"));
+    assert_eq!(rule.font_size, Some(Size::Points(16.0)));
+    assert_eq!(rule.margin_top, Some(Size::Points(0.0)));
+    assert_eq!(rule.margin_bottom, Some(Size::Points(0.0)));
+
+    let ordered = parse_sheet("p { color: #0000ff; } p { color: #ff0000; }");
+    let rule = chain_rule(&ordered, vec![test_el("p", test_attr("", &[]), 1, 1)]);
+    assert_eq!(rule.color, parse_color("#ff0000"));
+}
+
+#[test]
+fn unsupported_selectors_are_skipped_without_hiding_supported_rules() {
+    let sheet = parse_sheet(
+        "p[class] { color: #ff0000; } \
+         p:hover { color: #0000ff; } \
+         p:not(.x) { color: #00aa00; } \
+         div + p { color: #0000ff; } \
+         div ~ p { color: #0000ff; } \
+         p::before { content: \"x\"; } \
+         p { font-size: 12pt; }",
+    );
+    let rule = chain_rule(
+        &sheet,
+        vec![
+            test_el("p", test_attr("", &["x"]), 1, 1),
+            test_el("div", test_attr("", &[]), 1, 1),
+        ],
+    );
+    assert_eq!(rule.font_size, Some(Size::Points(12.0)));
+    assert_eq!(rule.color, None);
+}
+
+#[test]
+fn paragraph_and_heading_selectors_are_stored_as_box_rules() {
+    let sheet = parse_sheet(
+        "p { color: #ff0000; } .note { font-size: 12pt; } h1.title { color: #0000ff; }",
+    );
+    let plain = chain_rule(&sheet, vec![test_el("p", test_attr("", &[]), 1, 1)]);
+    assert_eq!(plain.color, parse_color("#ff0000"));
+    let note = chain_rule(&sheet, vec![test_el("p", test_attr("", &["note"]), 1, 1)]);
+    assert_eq!(note.color, parse_color("#ff0000"));
+    assert_eq!(note.font_size, Some(Size::Points(12.0)));
+    let heading = chain_rule(&sheet, vec![test_el("h1", test_attr("", &["title"]), 1, 1)]);
+    assert_eq!(heading.color, parse_color("#0000ff"));
+}
+
+#[test]
+fn media_queries_expand_print_and_skip_screen_rules() {
+    assert_eq!(evaluate_media_query_list("print"), MediaEval::Applies);
+    assert_eq!(evaluate_media_query_list("only print"), MediaEval::Applies);
+    assert_eq!(evaluate_media_query_list("all"), MediaEval::Applies);
+    assert_eq!(evaluate_media_query_list("not screen"), MediaEval::Applies);
+    assert_eq!(
+        evaluate_media_query_list("screen, print"),
+        MediaEval::Applies
+    );
+    assert_eq!(evaluate_media_query_list("screen"), MediaEval::Skipped);
+    assert_eq!(evaluate_media_query_list("not print"), MediaEval::Skipped);
+    assert_eq!(evaluate_media_query_list("speech"), MediaEval::Skipped);
+    assert_eq!(
+        evaluate_media_query_list("print and (color)"),
+        MediaEval::Unsupported
+    );
+    assert_eq!(
+        evaluate_media_query_list("(min-width: 10pt)"),
+        MediaEval::Unsupported
+    );
+    assert_eq!(evaluate_media_query_list(""), MediaEval::Unsupported);
+
+    let sheet = parse_sheet(
+        "@media print { p { color: #ff0000; } } \
+         @media screen { p { color: #0000ff; display: none; } } \
+         @media not print { p { font-size: 3pt; } } \
+         @media all { p { margin-top: 2pt; } }",
+    );
+    let rule = chain_rule(&sheet, vec![test_el("p", test_attr("", &[]), 1, 1)]);
+    assert_eq!(rule.color, parse_color("#ff0000"));
+    assert_eq!(rule.display, None);
+    assert_eq!(rule.font_size, None);
+    assert_eq!(rule.margin_top, Some(Size::Points(2.0)));
+    assert_eq!(sheet.para.color, parse_color("#ff0000"));
+    assert_eq!(sheet.para.display, None);
+}
+
+#[test]
+fn unsupported_media_features_skip_the_block_and_keep_other_rules() {
+    for prelude in [
+        "print and (min-width: 10pt)",
+        "(color)",
+        "not print and (color)",
+        "print,",
+    ] {
+        let sheet = parse_sheet(&format!(
+            "@media {prelude} {{ p {{ color: #ff0000; }} }} p {{ font-size: 12pt; }}"
+        ));
+        let rule = chain_rule(&sheet, vec![test_el("p", test_attr("", &[]), 1, 1)]);
+        assert_eq!(rule.color, None, "{prelude}");
+        assert_eq!(rule.font_size, Some(Size::Points(12.0)), "{prelude}");
+    }
+}
+
+#[test]
+fn nested_media_and_page_rules_follow_the_medium() {
+    let sheet = parse_sheet(
+        "@media print { \
+            @media screen { p { color: #ff0000; } } \
+            p { font-size: 12pt; } \
+            @page { margin: 50pt; } \
+         } \
+         @media screen { @page { margin: 99pt; } p { display: none; } }",
+    );
+    let rule = chain_rule(&sheet, vec![test_el("p", test_attr("", &[]), 1, 1)]);
+    assert_eq!(rule.font_size, Some(Size::Points(12.0)));
+    assert_eq!(rule.color, None);
+    assert_eq!(rule.display, None);
+    assert_eq!(sheet.margin, Some(50.0));
+}
+
+#[test]
+fn repeated_selectors_keep_the_order_of_each_declaration() {
+    let sheet = parse_sheet(".a { color: red } .b { color: blue } .a { font-size: 8pt }");
+    let rule = chain_rule(&sheet, vec![test_el("p", test_attr("", &["a", "b"]), 1, 1)]);
+    assert_eq!(rule.color, parse_color("blue"));
+    assert_eq!(rule.font_size, Some(Size::Points(8.0)));
+}
+
+#[test]
+fn nth_child_handles_signed_limits_and_rejects_malformed_expressions() {
+    for bad in ["n1", "2 n", "n + -1", "o dd", "2 3", "n --2", "- n"] {
+        assert!(parse_an_plus_b(bad).is_none(), "{bad}");
+    }
+    assert_eq!(parse_an_plus_b("-2N + 5"), Some((-2, 5)));
+    let sheet = parse_sheet("p:nth-child(n-9223372036854775808) { display: none }");
+    let rule = chain_rule(&sheet, vec![test_el("p", Attr::default(), 1, 1)]);
+    assert_eq!(rule.display, Some(Display::None));
+}
+
+#[test]
+fn deep_selectors_and_media_are_bounded_and_the_next_rule_survives() {
+    let nested = "@media print {".repeat(1000);
+    let closing = "}".repeat(1000);
+    let deep = "div > ".repeat(256);
+    let compound = ".a".repeat(500);
+    let css = format!(
+        "{nested} p {{display:none}} {closing} {deep}p, {compound} {{display:none}} p {{ color: red }}"
+    );
+    let (sheet, notes) = parse_sheet_with_warnings(&css);
+    assert_eq!(notes.len(), 3);
+    let rule = chain_rule(&sheet, vec![test_el("p", test_attr("", &["a"]), 1, 1)]);
+    assert_eq!(rule.display, None);
+    assert_eq!(rule.color, parse_color("red"));
+}

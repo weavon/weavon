@@ -992,11 +992,7 @@ fn code_block_id_produces_clickable_pdf_link_destination_and_honors_pre_css() {
     let mut ctx = Context::pure();
     let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
     check_structure(&pdf);
-    assert_eq!(
-        codes(&ctx),
-        ["W_PDF_CSS_IGNORED"],
-        "the unsupported descendant selector reports one warning"
-    );
+    assert!(ctx.diagnostics().is_empty(), "{:?}", codes(&ctx));
 
     let streams = content_streams(&pdf);
     assert!(streams.len() >= 2, "expected at least 2 pages");

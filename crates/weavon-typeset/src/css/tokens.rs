@@ -146,7 +146,11 @@ pub(super) fn scan_parens(s: &str, open: usize) -> Option<(&str, usize)> {
 }
 
 pub(super) fn is_css_ident(s: &str) -> bool {
-    !s.is_empty()
+    let start = s.strip_prefix('-').unwrap_or(s);
+    start
+        .as_bytes()
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || matches!(b, b'_' | b'-'))
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }

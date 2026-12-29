@@ -16,13 +16,38 @@ impl<'d> Layout<'d, '_> {
     pub(super) fn block_page_property(&self, block: &Block) -> Option<Option<String>> {
         match block {
             Block::Div(b) => self.resolve_div_style(&b.0).page,
-            Block::Para(_) | Block::Plain(_) => self.s.sheet.para.page.clone(),
+            Block::Para(_) | Block::Plain(_) => {
+                let rule = self.paragraph_box_rule(block);
+                rule.page.or_else(|| self.s.sheet.para.page.clone())
+            }
             Block::Header(b) => {
                 let index = usize::try_from(b.0.clamp(1, 6)).unwrap_or(1) - 1;
-                self.s.sheet.headings[index].page.clone()
+                let tag = match index {
+                    0 => "h1",
+                    1 => "h2",
+                    2 => "h3",
+                    3 => "h4",
+                    4 => "h5",
+                    _ => "h6",
+                };
+                let rule = self.resolve_element_box_rule(tag, &b.1);
+                rule.page
+                    .or_else(|| self.s.sheet.headings[index].page.clone())
             }
             _ => None,
         }
+    }
+
+    pub(super) fn paragraph_margin_top(&self, rule: Option<&BoxRule>, size: f64) -> Option<f64> {
+        rule.and_then(|rule| rule.margin_top)
+            .or(self.s.sheet.para.margin_top)
+            .map(|margin| margin.resolve(size))
+    }
+
+    pub(super) fn paragraph_margin_bottom(&self, rule: Option<&BoxRule>, size: f64) -> Option<f64> {
+        rule.and_then(|rule| rule.margin_bottom)
+            .or(self.s.sheet.para.margin_bottom)
+            .map(|margin| margin.resolve(size))
     }
 
     pub(super) fn refresh_content_box(&mut self) -> (f64, f64) {
@@ -167,7 +192,8 @@ impl<'d> Layout<'d, '_> {
                     .zip(ordered_markers(attributes, items.len()))
                     .map(|(item, marker)| (ListBody::Blocks(item), MarkerKind::Text(marker)))
                     .collect();
-                self.list(items, entries, x, w, depth)?;
+                let list_node = self.css_tree.node_for_block(block);
+                self.list(items, entries, x, w, depth, list_node)?;
             }
             Block::BulletList(items) => {
                 let bullet = if self.list_depth.is_multiple_of(2) {
@@ -190,7 +216,8 @@ impl<'d> Layout<'d, '_> {
                         None => (ListBody::Blocks(item), MarkerKind::Text(bullet.to_owned())),
                     })
                     .collect();
-                self.list(items, entries, x, w, depth)?;
+                let list_node = self.css_tree.node_for_block(block);
+                self.list(items, entries, x, w, depth, list_node)?;
             }
             Block::DefinitionList(items) => {
                 self.tags.begin("L");
@@ -275,11 +302,12 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
     ) -> Result<()> {
         let mut source = self.s.source.block(block).copied();
+        let rule = self.paragraph_box_rule(block);
         let (x, w) = self.source_frame(source.as_mut(), x, w);
-        let (size, lh, align) = self.paragraph_metrics(source.as_ref());
+        let (size, lh, align) = self.paragraph_metrics_with(Some(&rule), source.as_ref());
         self.pending_gap += source.map_or(0.0, |f| f.before);
-        if let Some(margin_top) = self.s.sheet.para.margin_top {
-            self.gap(margin_top.resolve(size));
+        if let Some(margin_top) = self.paragraph_margin_top(Some(&rule), size) {
+            self.gap(margin_top);
         }
         let gap = match source {
             Some(format) => format.after,
@@ -287,11 +315,8 @@ impl<'d> Layout<'d, '_> {
             None => self.para_gap(),
         };
         let gap = self
-            .s
-            .sheet
-            .para
-            .margin_bottom
-            .map_or(gap, |margin| margin.resolve(size));
+            .paragraph_margin_bottom(Some(&rule), size)
+            .unwrap_or(gap);
         self.drawn_para_format = source;
         if let Some((attr, alt, target)) = single_image(inlines)
             && self.figure_image(attr, alt, target, x, w, depth)?
@@ -300,8 +325,12 @@ impl<'d> Layout<'d, '_> {
             self.gap(gap);
             return Ok(());
         }
-        let page_before = self.start_page_group(self.s.sheet.para.page.as_ref())?;
-        let style = self.para_style(size, source);
+        let page = rule.page.clone().or_else(|| self.s.sheet.para.page.clone());
+        let page_before = self.start_page_group(page.as_ref())?;
+        let mut style = self.para_style(size, source);
+        self.apply_box_text(&rule, &mut style);
+        let inline_block = self.css_tree.node_for_block(block);
+        let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
         self.label_indent(source.as_mut(), block, &style)?;
         self.drawn_para_format = source;
         let span_dir = if self.effective_dir().is_none()
@@ -332,6 +361,7 @@ impl<'d> Layout<'d, '_> {
             }
             Ok(())
         });
+        self.inline_block = prev_inline_block;
         self.drawn_para_format = None;
         self.end_page_group(page_before);
         if span_dir.is_some() {
