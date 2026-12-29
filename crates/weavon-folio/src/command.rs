@@ -5,6 +5,10 @@ include!("motion.rs");
 
 use crate::{ColorDepth, QUADS};
 
+const SAMPLES_PER_SECOND: f32 = 10.;
+/// Elapsed seconds at the final frame of a reaction or the start of the next loop.
+pub const DURATION_SECONDS: f32 = TICKS as f32 / SAMPLES_PER_SECOND;
+
 static CLIPS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/command.bin"));
 
 /// Ink for paper and folds on the terminal background.
@@ -86,7 +90,7 @@ impl Motion {
     /// Render the command at the given elapsed time. Work and wait motions
     /// repeat. Short reactions settle on their last frame.
     pub fn rows(self, seconds: f32, width: usize, palette: Palette) -> Vec<String> {
-        let tick = (seconds * 10.) as usize;
+        let tick = (seconds * SAMPLES_PER_SECOND) as usize;
         let repeat = matches!(self, Self::Convert | Self::Build | Self::Wait);
         let cells = self.cells(if repeat { tick % TICKS } else { tick });
         let height = height(width);

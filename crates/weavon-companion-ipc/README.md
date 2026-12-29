@@ -37,7 +37,7 @@ the wire buffer as data arrives.
    A `fail` debits the entire grant and ends the session.
 4. Discard results on any error. Publish a successful result only after EOF
    and `Session::finish(true)` with a clean child exit. The CLI host limits
-   stdout to the negotiated frames, caps stderr at 64 KiB, checks reported
+   stdout to the negotiated frames, caps stderr separately, checks reported
    usage against the grant and includes child exit in the deadline.
 
 The CLI library exposes `companion::InstalledHost`. Its `install_from` method

@@ -13,7 +13,7 @@ drawing width and a `command::Palette` to `rows`, then pass the rows to
 
 The caller decides whether to draw, which output stream to use and when to
 advance the frame. A command never needs to read terminal input. For a still
-greeting use the last frame of `Motion::Welcome` at 1.6 seconds.
+greeting call `Motion::Welcome.rows` with `command::DURATION_SECONDS`.
 
 ## Interactive sessions
 

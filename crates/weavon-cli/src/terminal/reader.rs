@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 use weavon_folio::TerminalEnv;
-use weavon_folio::command::{Motion, Palette};
+use weavon_folio::command::{DURATION_SECONDS, Motion, Palette};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
@@ -49,7 +49,7 @@ impl Reader {
     pub(super) fn rows(&self, now: f32, width: usize, waiting: bool, build: bool) -> Vec<String> {
         let elapsed = now - self.since;
         let motion = match self.reaction {
-            Some(motion) if elapsed < 1.6 => motion,
+            Some(motion) if elapsed < DURATION_SECONDS => motion,
             _ if waiting => Motion::Wait,
             _ if build => Motion::Build,
             _ => Motion::Convert,

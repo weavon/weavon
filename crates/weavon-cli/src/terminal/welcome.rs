@@ -14,8 +14,9 @@ use super::canvas::screen;
 use super::line::{BOLD, FAINT, NORMAL};
 use super::reader;
 
+use weavon_folio::command::DURATION_SECONDS as LENGTH;
+
 const FRAME: Duration = Duration::from_millis(50);
-const LENGTH: f32 = 1.6;
 const GAP: &str = "    ";
 const EXAMPLE: &str = "weavon notes.md -o notes.html";
 const HELP: &str = "weavon help convert";
@@ -151,7 +152,7 @@ impl Text {
         match self {
             Text::Title => (0.95, 1.2),
             Text::Example => (1.15, 1.42),
-            Text::Help | Text::ShortHelp => (1.35, 1.6),
+            Text::Help | Text::ShortHelp => (1.35, LENGTH),
         }
     }
 }
