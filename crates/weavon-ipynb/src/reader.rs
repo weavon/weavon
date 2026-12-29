@@ -3,13 +3,14 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{IntoText, str_from, text_from};
 
 use crate::CrateResult as Result;
-use crate::base64;
 use crate::place::{Place, field};
 use crate::schema::{
     Fault, NumberFormat, Object, array, budget_error, charge, decoding, encode, integer, invalid,
     is_text, metadata, object, text,
 };
-use weavon_archive::media::{decode_percent_bytes, extension_for_mime, sha1_hex};
+use weavon_archive::media::{
+    base64_decode_lenient, decode_percent_bytes, extension_for_mime, sha1_hex,
+};
 use weavon_ast::{
     Attr, Block, Format, Inline, Meta, MetaValue, OrderedMap, Pandoc, Target, Text,
     json::{JsonKind, JsonValue, parse_value},
@@ -23,7 +24,7 @@ type Decoded<T> = std::result::Result<T, Fault>;
 fn required<'a, T>(
     map: JsonValue<'a>,
     key: &'static str,
-    decode: impl FnOnce(JsonValue<'a>) -> Option<T>,
+    decode: fn(JsonValue<'a>) -> Option<T>,
 ) -> Decoded<T> {
     map.lookup(key).and_then(decode).ok_or(Fault::Field(key))
 }
@@ -31,7 +32,7 @@ fn required<'a, T>(
 fn optional<'a, T>(
     map: JsonValue<'a>,
     key: &'static str,
-    decode: impl FnOnce(JsonValue<'a>) -> Option<T>,
+    decode: fn(JsonValue<'a>) -> Option<T>,
 ) -> Decoded<Option<T>> {
     map.lookup(key)
         .filter(|value| value.kind() != JsonKind::Null)
@@ -178,7 +179,7 @@ pub(crate) fn read(
         );
     }
     for (key, number) in [("nbformat", version), ("nbformat_minor", minor)] {
-        let number = MetaValue::MetaString(number.to_string().into_text());
+        let number = MetaValue::MetaString(weavon_data::i64_str(number).into_text());
         meta.insert(key.into_text(), number);
     }
     meta.sort_keys();
@@ -211,6 +212,7 @@ struct Notebook<'a> {
 }
 
 impl Notebook<'_> {
+    #[inline(never)]
     fn mark(&mut self, path: &[usize], kind: NodeKind, range: std::ops::Range<usize>) {
         if let Some(span) = SourceSpan::from_range(range).filter(|span| !span.is_empty()) {
             let path = path.iter().map(|index| *index as u32);
@@ -222,6 +224,7 @@ impl Notebook<'_> {
         self.mark(path, kind, place.get(key).pieces(0).all());
     }
 
+    #[inline(never)]
     fn attrs(&mut self, metadata: Object<'_>, strings: bool) -> Result<Vec<(Text, Text)>> {
         let mut out = Vec::new();
         for (key, value) in metadata {
@@ -237,6 +240,7 @@ impl Notebook<'_> {
         Ok(out)
     }
 
+    #[inline(never)]
     fn cell(
         &mut self,
         cell: JsonValue<'_>,
@@ -342,7 +346,7 @@ impl Notebook<'_> {
                     },
                     integer,
                 )? {
-                    push(&mut attr, "execution_count", &count.to_string());
+                    push(&mut attr, "execution_count", &weavon_data::i64_str(count));
                 }
                 if legacy && cell.lookup("language").is_some() {
                     let language = required(cell, "language", string)?;
@@ -380,6 +384,7 @@ impl Notebook<'_> {
         Ok(Block::div(attr, blocks))
     }
 
+    #[inline(never)]
     fn output(
         &mut self,
         output: JsonValue<'_>,
@@ -445,7 +450,7 @@ impl Notebook<'_> {
                     {
                         "null".to_owned()
                     } else {
-                        required(output, key, integer)?.to_string()
+                        weavon_data::i64_str(required(output, key, integer)?)
                     };
                     push(&mut attr, "execution_count", &count);
                 }
@@ -455,8 +460,7 @@ impl Notebook<'_> {
                     required(output, "metadata", object)?
                 };
                 let mut data = if legacy {
-                    LEGACY_MIMES
-                        .into_iter()
+                    legacy_mimes()
                         .filter_map(|(key, mime)| output.lookup(key).map(|raw| (mime, raw)))
                         .collect()
                 } else {
@@ -501,8 +505,13 @@ impl Notebook<'_> {
                 let mut blocks = Vec::new();
                 let places = if legacy { place } else { place.get("data") }.fields();
                 for (mime, raw) in data {
-                    let mut names = LEGACY_MIMES.iter().filter(|_| legacy);
-                    let key = names.find(|name| name.1 == mime).map_or(mime, |name| name.0);
+                    let key = if legacy {
+                        legacy_mimes()
+                            .find(|(_, m)| *m == mime)
+                            .map_or(mime, |(k, _)| k)
+                    } else {
+                        mime
+                    };
                     let place = field(&places, key);
                     let at = [cell, index, blocks.len()];
                     let mut source = place.pieces(0).all();
@@ -548,6 +557,7 @@ impl Notebook<'_> {
         Ok(Block::div(attr, blocks))
     }
 
+    #[inline(never)]
     fn media(&mut self, mime: &str, text: Cow<'_, str>, path: Option<&str>) -> Result<String> {
         let limit = usize::try_from(self.context.limits.max_resource_size)
             .unwrap_or(usize::MAX)
@@ -558,7 +568,7 @@ impl Notebook<'_> {
             }
             text.into_owned().into_bytes()
         } else {
-            base64::decode_lenient(&text, limit).ok_or_else(budget_error)?
+            base64_decode_lenient(&text, limit).ok_or_else(budget_error)?
         };
         let path = path.map(str::to_owned).unwrap_or_else(|| {
             let mut name = sha1_hex(&bytes);
@@ -581,15 +591,14 @@ impl Notebook<'_> {
 }
 
 /// The MIME type of each output key before nbformat 4.
-const LEGACY_MIMES: [(&str, &str); 7] = [
-    ("text", "text/plain"),
-    ("html", "text/html"),
-    ("latex", "text/latex"),
-    ("svg", "image/svg+xml"),
-    ("png", "image/png"),
-    ("jpeg", "image/jpeg"),
-    ("json", "application/json"),
-];
+const LEGACY_MIMES: &str = "text=text/plain html=text/html latex=text/latex \
+    svg=image/svg+xml png=image/png jpeg=image/jpeg json=application/json";
+
+fn legacy_mimes() -> impl Iterator<Item = (&'static str, &'static str)> {
+    LEGACY_MIMES
+        .split(' ')
+        .filter_map(|row| row.split_once('='))
+}
 
 fn is_json(mime: &str) -> bool {
     mime == "application/json" || (mime.starts_with("application/") && mime.ends_with("+json"))

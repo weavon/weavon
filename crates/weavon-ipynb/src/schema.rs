@@ -370,7 +370,8 @@ fn number(source: &str, mode: NumberFormat, budget: &mut usize) -> Result<String
         let (first, rest) = significant.split_at(1);
         let rest = if rest.is_empty() { "0" } else { rest };
         let exponent = point.checked_sub(1).ok_or_else(budget_error)?;
-        let result = format!("{sign}{first}.{rest}e{exponent}");
+        let mut result = weavon_data::concat5(sign, first, ".", rest, "e");
+        weavon_data::push_i64(&mut result, exponent);
         charge(budget, result.len())?;
         Ok(result)
     }

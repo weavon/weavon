@@ -13,6 +13,7 @@ authors.workspace = true
 weavon-archive = { workspace = true }
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
+weavon-data = { workspace = true }
 weavon-markdown = { workspace = true }
 weavon-markdown-writer = { workspace = true }
 
