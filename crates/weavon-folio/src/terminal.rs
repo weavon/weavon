@@ -285,10 +285,16 @@ impl<W: Write> TerminalGuard<W> {
 }
 
 /// Stateful diff renderer that emits only changed rows wrapped in synchronized output (`CSI ? 2026 h/l`).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct FrameDiff {
     shown: Vec<String>,
     top_row: usize,
+}
+
+impl Default for FrameDiff {
+    fn default() -> Self {
+        Self::new(1)
+    }
 }
 
 impl FrameDiff {
@@ -361,13 +367,18 @@ impl FrameDiff {
             self.shown.clear();
             return None;
         }
-        let max_rows = lines.len().min(term_rows.saturating_sub(self.top_row - 1));
+        let visible = term_rows.saturating_sub(self.top_row - 1);
+        let max_rows = lines.len().min(visible);
         let mut body = String::new();
         for (idx, line) in lines.iter().take(max_rows).enumerate() {
             if self.shown.get(idx).map(String::as_str) != Some(line.as_str()) {
                 let row = self.top_row + idx;
                 let _ = write!(body, "\x1b[{row};1H{line}\x1b[K");
             }
+        }
+        for idx in max_rows..self.shown.len().min(visible) {
+            let row = self.top_row + idx;
+            let _ = write!(body, "\x1b[{row};1H\x1b[K");
         }
         self.shown = lines.iter().take(max_rows).cloned().collect();
         if body.is_empty() {
@@ -440,6 +451,7 @@ pub enum InputEvent {
 #[derive(Debug, Clone)]
 pub struct InputParser {
     buf: String,
+    oversized: bool,
     last_feed: f64,
     theme: Theme,
     probe_complete: bool,
@@ -459,6 +471,7 @@ impl InputParser {
     pub fn new(row_offset: i32) -> Self {
         Self {
             buf: String::new(),
+            oversized: false,
             last_feed: 0.0,
             theme: Theme::Light,
             probe_complete: false,
@@ -480,29 +493,62 @@ impl InputParser {
 
     /// Feeds raw bytes received from the terminal at timestamp `now_secs` and returns parsed events.
     pub fn feed(&mut self, bytes: &[u8], now_secs: f64) -> Vec<InputEvent> {
+        let mut events = Vec::new();
         if !bytes.is_empty() {
-            self.buf.push_str(&String::from_utf8_lossy(bytes));
             self.last_feed = now_secs;
         }
-        let mut events = Vec::new();
-        while !self.buf.is_empty() {
-            match self.consume_one() {
-                ParseStep::Event(ev) => events.push(ev),
-                ParseStep::Consumed => {}
-                ParseStep::Incomplete => break,
+        for chunk in bytes.utf8_chunks() {
+            self.push(chunk.valid(), &mut events);
+            if !chunk.invalid().is_empty() {
+                self.push("\u{fffd}", &mut events);
             }
         }
-        if !self.buf.is_empty() && now_secs - self.last_feed > 0.5 {
-            self.buf.clear();
-        }
+        self.poll_timeout(now_secs);
         events
+    }
+
+    fn push(&mut self, mut text: &str, events: &mut Vec<InputEvent>) {
+        const MAX_ESCAPE: usize = 1024;
+        while !text.is_empty() {
+            let mut end = text.len().min(MAX_ESCAPE - self.buf.len());
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            if end == 0 {
+                let escape = self.buf.ends_with('\x1b');
+                self.buf.truncate(2);
+                if escape {
+                    self.buf.push('\x1b');
+                }
+                self.oversized = true;
+                continue;
+            }
+            self.buf.push_str(&text[..end]);
+            text = &text[end..];
+            while !self.buf.is_empty() {
+                match self.consume_one() {
+                    ParseStep::Event(ev) => events.push(ev),
+                    ParseStep::Consumed => {}
+                    ParseStep::Incomplete => break,
+                }
+                self.oversized = false;
+            }
+        }
     }
 
     /// Flushes a lone buffered Escape sequence after the escape timeout.
     pub fn poll_timeout(&mut self, now_secs: f64) {
         if !self.buf.is_empty() && now_secs - self.last_feed > 0.5 {
             self.buf.clear();
+            self.oversized = false;
         }
+    }
+
+    fn discard(&mut self, mut end: usize) {
+        while end < self.buf.len() && !self.buf.is_char_boundary(end) {
+            end += 1;
+        }
+        self.buf.drain(..end);
     }
 
     fn consume_one(&mut self) -> ParseStep {
@@ -512,7 +558,7 @@ impl InputParser {
         };
         if first != 0x1b {
             if let Some(ch) = self.buf.chars().next() {
-                self.buf.drain(..ch.len_utf8());
+                self.discard(ch.len_utf8());
                 return ParseStep::Event(InputEvent::Key(ch));
             }
             return ParseStep::Incomplete;
@@ -527,12 +573,12 @@ impl InputParser {
                 if bytes.len() < 3 {
                     ParseStep::Incomplete
                 } else {
-                    self.buf.drain(..3);
+                    self.discard(3);
                     ParseStep::Consumed
                 }
             }
             _ => {
-                self.buf.drain(..2);
+                self.discard(2);
                 ParseStep::Consumed
             }
         }
@@ -545,11 +591,11 @@ impl InputParser {
             let b = bytes[idx];
             if (0x40..=0x7e).contains(&b) {
                 let seq = self.buf[2..=idx].to_owned();
-                self.buf.drain(..=idx);
+                self.discard(idx + 1);
                 return self.handle_csi(&seq);
             }
             if !(b.is_ascii_digit() || matches!(b, b';' | b'?' | b'<')) {
-                self.buf.drain(..=idx);
+                self.discard(idx + 1);
                 return ParseStep::Consumed;
             }
             idx += 1;
@@ -558,6 +604,9 @@ impl InputParser {
     }
 
     fn handle_csi(&mut self, seq: &str) -> ParseStep {
+        if self.oversized {
+            return ParseStep::Consumed;
+        }
         if seq == "I" {
             return ParseStep::Event(InputEvent::Focus(true));
         }
@@ -619,7 +668,7 @@ impl InputParser {
         while idx < bytes.len() {
             if bytes[idx] == 0x07 {
                 let body = self.buf[2..idx].to_owned();
-                self.buf.drain(..=idx);
+                self.discard(idx + 1);
                 self.handle_osc(&body);
                 return ParseStep::Consumed;
             }
@@ -629,11 +678,11 @@ impl InputParser {
                 }
                 if bytes[idx + 1] == b'\\' {
                     let body = self.buf[2..idx].to_owned();
-                    self.buf.drain(..=idx + 1);
+                    self.discard(idx + 2);
                     self.handle_osc(&body);
                     return ParseStep::Consumed;
                 }
-                self.buf.drain(..idx);
+                self.discard(idx);
                 return ParseStep::Consumed;
             }
             idx += 1;
@@ -642,6 +691,9 @@ impl InputParser {
     }
 
     fn handle_osc(&mut self, body: &str) {
+        if self.oversized {
+            return;
+        }
         let Some(rgb) = body.strip_prefix("11;rgb:") else {
             return;
         };

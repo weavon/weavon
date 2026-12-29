@@ -1,3 +1,5 @@
+mod onnx;
+
 use super::{PackError, PackKind, PackManifest, fields::Object};
 use crate::json::Json;
 
@@ -290,116 +292,11 @@ impl PackProduct {
             Self::WasmFormatPlugin | Self::NativeCompanion => text.starts_with(b"{"),
             Self::TeXData => true,
             Self::PerceptionFlatForms | Self::PerceptionMathOcr => {
-                let size = usize::try_from(file.size).map_err(|_| invalid())?;
-                let mut bytes = Vec::new();
-                bytes.try_reserve_exact(size).map_err(|_| invalid())?;
-                bytes.resize(size, 0);
-                source.read_exact_at(file.offset, &mut bytes)?;
-                check_onnx(&bytes).is_some()
+                return onnx::check(source, file, buffer);
             }
         };
         ok.then_some(()).ok_or_else(invalid)
     }
-}
-
-fn check_onnx(mut bytes: &[u8]) -> Option<()> {
-    let mut ir_version = None;
-    let mut graph = false;
-    let mut imports = false;
-    while !bytes.is_empty() {
-        match protobuf_field(&mut bytes)? {
-            (1, Field::Integer(version)) if ir_version.is_none() => {
-                ir_version = Some(positive_version(version)?);
-            }
-            (7, Field::Bytes(graph_bytes)) if !graph => {
-                check_graph(graph_bytes)?;
-                graph = true;
-            }
-            (8, Field::Bytes(import)) => {
-                check_import(import)?;
-                imports = true;
-            }
-            (1 | 7 | 8, _) => return None,
-            _ => {}
-        }
-    }
-    (graph && imports == (ir_version? >= 3)).then_some(())
-}
-
-fn positive_version(version: u64) -> Option<i64> {
-    i64::try_from(version).ok().filter(|v| *v > 0)
-}
-
-fn check_graph(mut bytes: &[u8]) -> Option<()> {
-    let mut named = false;
-    while !bytes.is_empty() {
-        if let (2, value) = protobuf_field(&mut bytes)? {
-            let Field::Bytes(name) = value else {
-                return None;
-            };
-            named = !std::str::from_utf8(name).ok()?.is_empty();
-        }
-    }
-    named.then_some(())
-}
-
-fn check_import(mut bytes: &[u8]) -> Option<()> {
-    let mut version = None;
-    while !bytes.is_empty() {
-        match protobuf_field(&mut bytes)? {
-            (1, Field::Bytes(domain)) => {
-                std::str::from_utf8(domain).ok()?;
-            }
-            (2, Field::Integer(number)) => version = Some(positive_version(number)?),
-            (1 | 2, _) => return None,
-            _ => {}
-        }
-    }
-    version.map(|_| ())
-}
-
-enum Field<'a> {
-    Integer(u64),
-    Bytes(&'a [u8]),
-    Fixed,
-}
-
-fn protobuf_field<'a>(bytes: &mut &'a [u8]) -> Option<(u64, Field<'a>)> {
-    let (tag, value) = varint(bytes)?;
-    let number = tag >> 3;
-    if !(1..1 << 29).contains(&number) {
-        return None;
-    }
-    let (field, rest) = match tag & 7 {
-        0 => {
-            let (number, rest) = varint(value)?;
-            (Field::Integer(number), rest)
-        }
-        1 => (Field::Fixed, value.get(8..)?),
-        2 => {
-            let (len, value) = varint(value)?;
-            let (data, rest) = value.split_at_checked(usize::try_from(len).ok()?)?;
-            (Field::Bytes(data), rest)
-        }
-        5 => (Field::Fixed, value.get(4..)?),
-        _ => return None,
-    };
-    *bytes = rest;
-    Some((number, field))
-}
-
-fn varint(bytes: &[u8]) -> Option<(u64, &[u8])> {
-    let mut value = 0u64;
-    for (index, byte) in bytes.iter().take(10).enumerate() {
-        if index == 9 && *byte > 1 {
-            return None;
-        }
-        value |= u64::from(byte & 0x7f) << (7 * index);
-        if byte & 0x80 == 0 {
-            return Some((value, &bytes[index + 1..]));
-        }
-    }
-    None
 }
 
 #[cfg(test)]
@@ -471,6 +368,12 @@ mod tests {
         check(&model, 16_384).unwrap();
         model.pop();
         assert!(check(&model, 16_384).is_err());
+        let mut split = b"\x08\x02\x3a\xfd\x03\x12\xfa\x03".to_vec();
+        split.resize(511, b'a');
+        split.extend_from_slice("水".as_bytes());
+        check(&split, 2048).unwrap();
+        split[512] = 0;
+        assert!(check(&split, 2048).is_err());
         let legacy = b"\x08\x02\x3a\x03\x12\x01x";
         check(legacy, 1024).unwrap();
         for tail in [

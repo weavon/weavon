@@ -266,6 +266,25 @@ fn handshake(header: JsonRef<'_>, body: u64, fields: usize) -> Result<()> {
     Ok(())
 }
 
+fn calendar_date(date: &str) -> bool {
+    let [a, b, c, d, b'-', e, f, b'-', g, h] = date.as_bytes() else {
+        return false;
+    };
+    if ![a, b, c, d, e, f, g, h].into_iter().all(u8::is_ascii_digit) {
+        return false;
+    }
+    let pair = |x: &u8, y: &u8| (x - b'0') * 10 + (y - b'0');
+    let year = u16::from(pair(a, b)) * 100 + u16::from(pair(c, d));
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match pair(e, f) {
+        2 => 28 + u8::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => return false,
+    };
+    year != 0 && (1..=days).contains(&pair(g, h))
+}
+
 fn parse_job(header: JsonRef<'_>, op: Operation, body: u64) -> Result<(Grant, JobMeta<'_>)> {
     let positive = |name| {
         let value = number(header, name)?;
@@ -331,16 +350,7 @@ fn parse_job(header: JsonRef<'_>, op: Operation, body: u64) -> Result<(Grant, Jo
         Operation::CurrentConsolidate => {
             object(meta, 1)?;
             let as_of = text(meta, "as_of")?;
-            let date = as_of.as_bytes();
-            if date.len() != 10
-                || date.iter().enumerate().any(|(i, c)| {
-                    if i == 4 || i == 7 {
-                        *c != b'-'
-                    } else {
-                        !c.is_ascii_digit()
-                    }
-                })
-            {
+            if !calendar_date(as_of) {
                 return Err(Error::InvalidMessage);
             }
             JobMeta::CurrentConsolidate { as_of }
@@ -401,6 +411,7 @@ impl<'a> Session<'a> {
         if !installed.host_version_supported || core.is_empty() {
             return Err(Error::VersionMismatch);
         }
+        crate::schema::check_quoted(core)?;
         if ops.is_empty()
             || ops
                 .iter()

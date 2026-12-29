@@ -540,7 +540,7 @@ fn match_conditionals(parser: &Parser) -> ConditionalMarks {
         };
         scan.add(mark, word, newif_before);
     }
-    if scan.marks.finish_with_check(&mut || !parser.is_late()) {
+    if !parser.late.get() && scan.marks.finish_with_check(&mut || !parser.is_late()) {
         scan.marks
     } else {
         ConditionalMarks::default()

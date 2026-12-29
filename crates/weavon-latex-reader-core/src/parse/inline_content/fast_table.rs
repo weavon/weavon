@@ -234,16 +234,8 @@ fn inline_only(item: &Inline) -> bool {
     }
 }
 
-// Each batch passed inline_only. Free the buffer without walking millions
-// of elements that own no allocations after the deadline.
 fn discard_plain(scratch: &mut Inlines) {
-    let items = std::mem::take(&mut scratch.0);
-    drop(
-        items
-            .into_iter()
-            .map(std::mem::ManuallyDrop::new)
-            .collect::<Vec<_>>(),
-    );
+    std::mem::forget(scratch.0.drain(..));
 }
 
 fn take_cell(scratch: &mut Inlines) -> Vec<Inline> {

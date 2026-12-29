@@ -290,13 +290,18 @@ impl Request<'_> {
     }
 }
 
-fn quoted(value: &str) -> Result<String> {
+pub(crate) fn check_quoted(value: &str) -> Result<()> {
     if value.len() > crate::frame::MAX_HEADER
         || value.contains(['"', '\\'])
         || value.chars().any(char::is_control)
     {
         return Err(Error::InvalidName);
     }
+    Ok(())
+}
+
+fn quoted(value: &str) -> Result<String> {
+    check_quoted(value)?;
     Ok(format!(r#""{value}""#))
 }
 

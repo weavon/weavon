@@ -294,6 +294,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                 return Some(end);
             }
         }
+        if self.late.get() {
+            return None;
+        }
         let start = self.closes_at(tokens.place, conditionals);
         let pending = tokens.place.saturating_sub(self.tokens.len());
         if conditionals == Conditionals::Evaluated
@@ -521,7 +524,10 @@ impl<'p, 'a, 'c> ChosenTokens<'p, 'a, 'c> {
     }
 
     fn read(&mut self) -> Option<&'p Tok> {
-        if self.read == self.count {
+        if self.read == self.count
+            || self.parser.late.get()
+            || self.read > 0 && self.read.is_multiple_of(DEADLINE_ROUNDS) && self.parser.is_late()
+        {
             return None;
         }
         self.read += 1;
@@ -586,6 +592,9 @@ impl<'p> Iterator for ChosenTokens<'p, '_, '_> {
                 let next = parser.after_conditional_word(index, tok)?;
                 (!self.ends_open(index)).then_some(next)
             });
+            if parser.late.get() {
+                return None;
+            }
             if let Some(next) = next {
                 let next = parser.tokens.len() - next;
                 while self.tokens.place > next && self.read().is_some() {}

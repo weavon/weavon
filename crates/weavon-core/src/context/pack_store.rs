@@ -3,6 +3,7 @@
     reason = "`FsPackStore` is the native file system adapter of the pack store and writes, renames and deletes the files of its folder"
 )]
 
+use std::collections::BTreeSet;
 use std::collections::hash_map::RandomState;
 use std::fs::{self, File};
 use std::hash::{BuildHasher, Hasher};
@@ -120,8 +121,14 @@ impl FsPackStore {
         drop(file);
         let publish = || -> io::Result<()> {
             written?;
+            folder.sync()?;
             if !staged.is_empty() {
-                folder.create(PENDING)?.sync_all()?;
+                let mut pending = folder.create(PENDING)?;
+                for (name, _) in staged.iter() {
+                    writeln!(pending, "{name}")?;
+                }
+                pending.sync_all()?;
+                folder.sync()?;
             }
             while let Some((name, pack)) = staged.pop() {
                 let tmp = pack.into_tmp_name();
@@ -156,19 +163,32 @@ impl FsPackStore {
     }
 
     fn recover_locked(&self, folder: &Folder) -> io::Result<()> {
-        if !folder.exists(PENDING)? {
-            return Ok(());
-        }
+        let pending = folder.exists(PENDING)?;
         let uncommitted = folder.exists(KEPT_INDEX_TMP)?;
-        for name in self.names_with_suffix(".wvpk.ready")? {
-            let ready = concat2(name.as_str(), ".wvpk.ready");
-            if uncommitted {
-                folder.remove(&ready)?;
-            } else {
-                folder.rename(&ready, &installed_name(&name))?;
+        let mut names = String::new();
+        if pending && !uncommitted {
+            folder
+                .open_regular(PENDING)?
+                .take(PackLimits::MAX_JSON_BYTES + 1)
+                .read_to_string(&mut names)?;
+            if names.len() as u64 > PackLimits::MAX_JSON_BYTES {
+                return Err(io::ErrorKind::InvalidData.into());
             }
         }
-        folder.remove(PENDING)?;
+        let staged: BTreeSet<_> = names.lines().collect();
+        for name in self.names_with_suffix(".wvpk.ready")? {
+            let ready = concat2(name.as_str(), ".wvpk.ready");
+            if staged.contains(name.as_str()) {
+                folder.open_regular(&ready)?;
+                folder.rename(&ready, &installed_name(&name))?;
+            } else {
+                folder.remove(&ready)?;
+            }
+        }
+        if pending {
+            folder.remove(PENDING)?;
+            folder.sync()?;
+        }
         if uncommitted {
             folder.remove(KEPT_INDEX_TMP)?;
         }
@@ -333,6 +353,12 @@ impl FsPackStore {
 }
 
 impl Folder {
+    fn sync(&self) -> io::Result<()> {
+        #[cfg(unix)]
+        self.0.sync_all()?;
+        Ok(())
+    }
+
     fn exists(&self, path: &str) -> io::Result<bool> {
         match self.open_regular(path) {
             Ok(_) => Ok(true),
@@ -497,7 +523,7 @@ impl Folder {
 
     fn rename(&self, from: &str, to: &str) -> io::Result<()> {
         nix::fcntl::renameat(&self.0, from, &self.0, to)?;
-        self.0.sync_all()
+        self.sync()
     }
 
     fn lock(&self) -> io::Result<Lock> {
@@ -733,6 +759,11 @@ mod tests {
             .unwrap();
         assert_eq!(fs::read(dir.join("first.wvpk")).unwrap(), b"one");
         assert!(!dir.join("first.wvpk.ready").exists());
+        fs::write(dir.join(PENDING), []).unwrap();
+        fs::write(dir.join("first.wvpk.ready"), b"untracked").unwrap();
+        store.installed_names().unwrap();
+        assert_eq!(fs::read(dir.join("first.wvpk")).unwrap(), b"one");
+        assert!(!dir.join("first.wvpk.ready").exists());
         fs::write(dir.join(PENDING), b"second\n").unwrap();
         fs::write(dir.join("first.wvpk.ready"), b"another stray").unwrap();
         fs::rename(dir.join("second.wvpk"), dir.join("second.wvpk.ready")).unwrap();
@@ -779,7 +810,7 @@ mod tests {
         assert_eq!(fs::read(dir.join(KEPT_INDEX)).unwrap(), new.kept_bytes());
         assert_eq!(fs::read(dir.join("first.wvpk")).unwrap(), b"one");
         assert_eq!(fs::read(dir.join("second.wvpk")).unwrap(), b"two");
-        fs::write(dir.join(PENDING), []).unwrap();
+        fs::write(dir.join(PENDING), b"second\n").unwrap();
         fs::rename(dir.join("second.wvpk"), dir.join("second.wvpk.ready")).unwrap();
         assert_eq!(
             store.installed_names().unwrap(),

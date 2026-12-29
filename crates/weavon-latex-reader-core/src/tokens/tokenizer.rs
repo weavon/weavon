@@ -262,6 +262,9 @@ impl<'a> Tokenizer<'a, '_> {
                             &mut fast_bs,
                             &mut prev_escaped_nl,
                         );
+                        if self.error.is_some() {
+                            break 'input;
+                        }
                     }
                     CLS_NEWLINE => pos = self.newline(&mut out, pos, &mut prev_escaped_nl),
                     CLS_OPEN => {

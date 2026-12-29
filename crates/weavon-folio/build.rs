@@ -53,8 +53,6 @@ fn clip(motion: Motion, event: Event, data: &mut Vec<u8>) -> io::Result<()> {
                 )
             };
             if value != *old {
-                // Each change holds five glyph bits and a gap of zero to six.
-                // Longer gaps start with a count of seven-cell skips.
                 let mut gap = i - start;
                 while gap >= 7 {
                     let skips = (gap / 7).min(31);

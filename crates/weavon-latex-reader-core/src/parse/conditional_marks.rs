@@ -379,7 +379,19 @@ impl ConditionalMarks {
 
     pub fn branches_in(&self, range: Range<usize>, open: usize) -> (Option<CondMark>, BranchEnd) {
         let word_from = |index: usize| self.words.partition_point(|mark| mark.index < index);
-        let (from, to) = (word_from(range.start), word_from(range.end));
+        let from = word_from(range.start);
+        if open == 1
+            && self.roles.get(from) == Some(&Role::Ends)
+            && let Some(&end) = self.words.get(from)
+            && end.index < range.end
+        {
+            return (None, BranchEnd::Found(end));
+        }
+        let to = if range.end == usize::MAX {
+            self.words.len()
+        } else {
+            word_from(range.end)
+        };
         let all_end = -(open as i32);
         let end = self.tree.first(from, all_end, |range| range.least);
         let end = end.filter(|&word| word < to);
@@ -405,6 +417,13 @@ impl ConditionalMarks {
         let word = self.word_at(index)?;
         if !matches!(self.roles.get(word), Some(Role::Divides | Role::Ends)) {
             return None;
+        }
+        if self.roles.get(word) == Some(&Role::Ends)
+            && let Some(prev) = word.checked_sub(1)
+            && self.roles.get(prev) == Some(&Role::Starts)
+        {
+            let start = self.words.get(prev)?;
+            return start.verb_tail.is_none().then_some(start.index);
         }
         let start = self.tree.last_open(word)?;
         let (divides, end) = self.marks_from(start + 1)?;

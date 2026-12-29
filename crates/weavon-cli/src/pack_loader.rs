@@ -11,7 +11,7 @@ use weavon::ast::{Pandoc, SortCold as _};
 use weavon::byte_source::ByteSource;
 use weavon::pack::{
     FsPackStore, PackError, PackIndex, PackKind, PackLimits, PackName, PackStore as _,
-    PluginDescriptor, PluginFormat, PublicKey, RootKeyRing, VerifiedPack,
+    PluginDescriptor, PluginFormat, PublicKey, RootKeyRing, StagedPack, VerifiedPack,
     unverified_plugin_descriptor, verify_pack,
 };
 use weavon::shared::IntoText;
@@ -24,6 +24,46 @@ static OFFICIAL_ROOT_KEYS: &[&str] = &[];
 
 pub(crate) const ROOT_KEY_VARIABLE: &str = "WEAVON_PACK_ROOT_KEY";
 pub(crate) const PACK_PATH_VARIABLE: &str = "WEAVON_PACK_PATH";
+
+pub(crate) struct StagedInstall<'s> {
+    store: &'s FsPackStore,
+    pub(crate) packs: Vec<(PackName, StagedPack)>,
+    pub(crate) folders: Vec<ocr::NewFolder>,
+}
+
+impl Drop for StagedInstall<'_> {
+    fn drop(&mut self) {
+        for (_, staged) in self.packs.drain(..) {
+            let _ = self.store.remove_tmp(staged);
+        }
+        for ocr::NewFolder(folder) in &self.folders {
+            let _ = ocr::remove_tree(folder);
+        }
+    }
+}
+
+impl<'s> StagedInstall<'s> {
+    pub(crate) fn new(store: &'s FsPackStore) -> Self {
+        Self {
+            store,
+            packs: Vec::new(),
+            folders: Vec::new(),
+        }
+    }
+
+    pub(crate) fn commit(
+        mut self,
+        roots: &RootKeyRing,
+        index: &[u8],
+        signature: &[u8],
+        limits: &PackLimits,
+    ) -> Result<(), PackError> {
+        self.store
+            .commit_generation(roots, index, signature, limits, &mut self.packs)?;
+        self.folders.clear();
+        Ok(())
+    }
+}
 
 pub(crate) fn packs_dir() -> PathBuf {
     match std::env::var_os(PACK_PATH_VARIABLE) {

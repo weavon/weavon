@@ -7,8 +7,8 @@ use super::*;
 use crate::pack_loader::{self, PACK_PATH_VARIABLE, ROOT_KEY_VARIABLE, ocr};
 use weavon::byte_source::ByteSource;
 use weavon::pack::{
-    FsPackStore, IndexPackEntry, PackIndex, PackKind, PackLimits, PackName, PackStore, RootKeyRing,
-    SIGNATURE_LEN, StageOutcome, StagedPack, VerifiedPack, stage_pack,
+    FsPackStore, IndexPackEntry, PackIndex, PackKind, PackLimits, PackName, RootKeyRing,
+    SIGNATURE_LEN, StageOutcome, VerifiedPack, stage_pack,
 };
 
 const MAX_ROOT_KEY_BYTES: usize = 4096;
@@ -209,23 +209,6 @@ pub(super) fn run(
     Ok(text)
 }
 
-struct StagedInstall<'s> {
-    store: &'s FsPackStore,
-    packs: Vec<(PackName, StagedPack)>,
-    folders: Vec<ocr::NewFolder>,
-}
-
-impl Drop for StagedInstall<'_> {
-    fn drop(&mut self) {
-        for (_, staged) in self.packs.drain(..) {
-            let _ = self.store.remove_tmp(staged);
-        }
-        for ocr::NewFolder(folder) in &self.folders {
-            let _ = ocr::remove_tree(folder);
-        }
-    }
-}
-
 fn install(
     packs: &Packs,
     mut source: PackSource<'_>,
@@ -243,11 +226,7 @@ fn install(
         .map_err(|error| index_failed(&error))?;
     let selected = packs.select(&index).map_err(|error| index_failed(&error))?;
     let mut out = heading(packs, packs_dir);
-    let mut staged = StagedInstall {
-        store,
-        packs: Vec::new(),
-        folders: Vec::new(),
-    };
+    let mut staged = pack_loader::StagedInstall::new(store);
     let mut verified = Vec::new();
     for entry in &selected {
         let state = if packs.is_list() {
@@ -297,11 +276,10 @@ fn install(
     if packs.is_list() {
         return Ok(out);
     }
-    store
-        .commit_generation(roots, &index_bytes, &signature, &limits, &mut staged.packs)
+    staged
+        .commit(roots, &index_bytes, &signature, &limits)
         .map_err(|error| index_failed(&error))?;
     let folder_failed = |error: io::Error| failed(&packs_dir.display(), &error);
-    staged.folders.clear();
     if *packs == Packs::Ocr {
         for pack in &verified {
             ocr::remove_unpacked(packs_dir, &pack.manifest().name, Some(pack))

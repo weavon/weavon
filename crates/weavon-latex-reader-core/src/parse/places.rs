@@ -57,6 +57,9 @@ impl<T> ByIndex<T> {
     }
 
     fn count_before(&self, index: usize) -> usize {
+        if self.0.last().is_none_or(|&(at, _)| at < index) {
+            return self.0.len();
+        }
         self.0.partition_point(|&(at, _)| at < index)
     }
 

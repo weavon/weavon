@@ -18,7 +18,7 @@ use weavon_companion_ipc::{
     CompanionHost, Digest32, Error, Frame, FrameDecoder, Fuel, Request, Result, decode_frame,
     encode_frame,
     frame::MAX_HEADER,
-    protocol::{Identity, Installation, JobMeta, Message, Operation, Peer, Sender, Session},
+    protocol::{Grant, Identity, Installation, JobMeta, Message, Operation, Peer, Sender, Session},
     records::{self, BrotliStage, Record, RecordLimits},
     schema::{SignedOperations, signed_operations},
 };
@@ -95,22 +95,24 @@ impl InstalledHost {
         let index = store.check_index(&self.roots, &bytes, &signature, &limits)?;
         let name = PackName::new(peer.name())?;
         let mut download = weavon::open_regular_nofollow(&from.join(format!("{name}.wvpk")))?;
-        let mut staged = Vec::new();
+        let mut staged = pack_loader::StagedInstall::new(&store);
         let mut accept = |pack: &VerifiedPack, source: &dyn ByteSource| {
             check_pack(peer, pack, source).map_err(|_| bad_pack())?;
-            ocr::unpack(&self.dir, pack, source)?;
+            if let Some(folder) = ocr::unpack(&self.dir, pack, source)? {
+                staged.folders.push(folder);
+            }
             Ok(())
         };
-        if let StageOutcome::Staged(_, file) =
-            stage_pack(&store, &index, &name, &mut download, &limits, &mut accept)?
-        {
-            staged.push((name, file));
-        }
-        let result = store.commit_generation(&self.roots, &bytes, &signature, &limits, &mut staged);
-        for (_, file) in staged {
-            let _ = store.remove_tmp(file);
-        }
-        result.map(drop)
+        let pack = match stage_pack(&store, &index, &name, &mut download, &limits, &mut accept)? {
+            StageOutcome::Staged(pack, file) => {
+                staged.packs.push((name.clone(), file));
+                pack
+            }
+            StageOutcome::AlreadyInstalled(pack) => pack,
+        };
+        staged.commit(&self.roots, &bytes, &signature, &limits)?;
+        ocr::remove_unpacked(&self.dir, &name, Some(&pack))?;
+        Ok(())
     }
 
     /// Decode each distinct stage with press and pass the checked transcript to proof.
@@ -166,14 +168,7 @@ impl InstalledHost {
             remaining = remaining
                 .checked_sub(records::RECORD_HEADER as u64)
                 .ok_or(Error::SuffixLimit)?;
-            let mut grant = request.grant;
-            grant.ms = time_left(deadline)?
-                .as_millis()
-                .try_into()
-                .map_err(|_| Error::Overflow)?;
-            grant.max_out = (cap as u64)
-                .min(remaining)
-                .min(Operation::PdfBrotli.limits().1);
+            let grant = stage_grant(request.grant, time_left(deadline)?, cap, remaining)?;
             let bytes = self.run(
                 Request {
                     meta: JobMeta::PdfBrotli,
@@ -278,9 +273,12 @@ impl InstalledHost {
             revoked: false,
             host_version_supported: true,
         };
-        let session = Session::new(WEAVON_VERSION, identity, &signed.ops, installed)?;
+        let mut session = Session::new(WEAVON_VERSION, identity, &signed.ops, installed)?;
         time_left(deadline)?;
-        let mut child = Command::new(folder.join(program))
+        let mut command = Command::new(folder.join(program));
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command
             .current_dir(&folder)
             .env_clear()
             .env(CHILD, "1")
@@ -289,12 +287,21 @@ impl InstalledHost {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|_| Error::Io)?;
-        let result = exchange(&mut child, session, request, deadline);
-        if result.is_err() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        result
+        let (status, outcome) = thread::scope(|scope| {
+            exchange(scope, &mut child, &mut session, request, deadline).inspect_err(|_| {
+                #[cfg(unix)]
+                if let Ok(pid) = i32::try_from(child.id())
+                    && pid > 0
+                {
+                    use nix::sys::signal::{Signal, killpg};
+                    let _ = killpg(nix::unistd::Pid::from_raw(pid), Signal::SIGKILL);
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            })
+        })?;
+        session.finish(status.success())?;
+        outcome
     }
 }
 
@@ -351,7 +358,29 @@ fn deadline(request: Request<'_>) -> Result<Instant> {
 fn time_left(deadline: Instant) -> Result<Duration> {
     deadline
         .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
         .ok_or(Error::Deadline)
+}
+
+fn stage_grant(mut grant: Grant, left: Duration, cap: usize, remaining: u64) -> Result<Grant> {
+    if left.is_zero() {
+        return Err(Error::Deadline);
+    }
+    if cap == 0 {
+        return Err(Error::DecodedLimit);
+    }
+    if remaining == 0 {
+        return Err(Error::SuffixLimit);
+    }
+    grant.ms = left
+        .as_nanos()
+        .div_ceil(1_000_000)
+        .try_into()
+        .map_err(|_| Error::Overflow)?;
+    grant.max_out = (cap as u64)
+        .min(remaining)
+        .min(Operation::PdfBrotli.limits().1);
+    Ok(grant)
 }
 
 enum Event {
@@ -371,7 +400,11 @@ struct Pipes {
 }
 
 impl Pipes {
-    fn open(child: &mut Child, deadline: Instant) -> Result<Self> {
+    fn open<'scope>(
+        scope: &'scope thread::Scope<'scope, '_>,
+        child: &mut Child,
+        deadline: Instant,
+    ) -> Result<Self> {
         let mut stdin = child.stdin.take().ok_or(Error::Io)?;
         let mut stdout = child.stdout.take().ok_or(Error::Io)?;
         let stderr = child.stderr.take().ok_or(Error::Io)?;
@@ -379,7 +412,7 @@ impl Pipes {
         let (send, input) = mpsc::sync_channel::<Vec<u8>>(2);
         let reader = tx.clone();
         thread::Builder::new()
-            .spawn(move || {
+            .spawn_scoped(scope, move || {
                 loop {
                     let mut buf = vec![0; 16384];
                     let event = match stdout.read(&mut buf) {
@@ -400,7 +433,7 @@ impl Pipes {
             .map_err(|_| Error::Io)?;
         let writer = tx.clone();
         thread::Builder::new()
-            .spawn(move || {
+            .spawn_scoped(scope, move || {
                 for _ in 0..2 {
                     let Ok(bytes) = input.recv() else { return };
                     if stdin.write_all(&bytes).is_err() {
@@ -413,7 +446,7 @@ impl Pipes {
             })
             .map_err(|_| Error::Io)?;
         thread::Builder::new()
-            .spawn(move || {
+            .spawn_scoped(scope, move || {
                 let event = match io::copy(&mut stderr.take(MAX_STDERR + 1), &mut io::sink()) {
                     Ok(count) if count <= MAX_STDERR => Event::Stderr,
                     Ok(_) => Event::Failed(Error::StderrLimit),
@@ -460,13 +493,14 @@ impl Pipes {
     }
 }
 
-fn exchange(
+fn exchange<'scope>(
+    scope: &'scope thread::Scope<'scope, '_>,
     child: &mut Child,
-    mut session: Session<'_>,
+    session: &mut Session<'_>,
     request: Request<'_>,
     deadline: Instant,
-) -> Result<Vec<u8>> {
-    let mut pipes = Pipes::open(child, deadline)?;
+) -> Result<(std::process::ExitStatus, Result<Vec<u8>>)> {
+    let mut pipes = Pipes::open(scope, child, deadline)?;
     let (input, output) = request.meta.operation().limits();
     let mut fuel = Fuel::new(
         (input + output) as usize + (1 << 20),
@@ -501,6 +535,29 @@ fn exchange(
         }
         thread::sleep(left.min(Duration::from_millis(1)));
     };
-    session.finish(status.success())?;
-    outcome
+    Ok((status, outcome))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stage_deadlines_keep_positive_fractions_of_a_millisecond() -> Result<()> {
+        let grant = Grant {
+            bytes: 1024,
+            max_out: 64,
+            depth: 8,
+            steps: 64,
+            ms: 2,
+        };
+        let stage = |ns| stage_grant(grant, Duration::from_nanos(ns), 64, 32);
+        assert_eq!(stage(0), Err(Error::Deadline));
+        for ns in [1, 999_999, 1_000_000] {
+            assert_eq!(stage(ns)?.ms, 1);
+        }
+        assert_eq!(stage(1_000_001)?.ms, 2);
+        assert_eq!(stage(1)?.max_out, 32);
+        Ok(())
+    }
 }
