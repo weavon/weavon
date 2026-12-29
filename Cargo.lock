@@ -1086,6 +1086,7 @@ dependencies = [
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
+ "weavon-data",
  "weavon-tagsoup",
 ]
 
@@ -1207,6 +1208,7 @@ dependencies = [
  "rustix",
  "weavon-ast",
  "weavon-core",
+ "weavon-data",
 ]
 
 [[package]]
@@ -1218,6 +1220,7 @@ dependencies = [
  "weavon-archive",
  "weavon-ast",
  "weavon-core",
+ "weavon-data",
  "weavon-markdown",
  "weavon-markdown-writer",
 ]
@@ -1231,6 +1234,7 @@ dependencies = [
  "weavon-ast",
  "weavon-citeproc",
  "weavon-core",
+ "weavon-data",
  "weavon-highlight",
  "weavon-latex-core",
  "weavon-layout",
@@ -1459,6 +1463,7 @@ dependencies = [
  "serde_json",
  "weavon-ast",
  "weavon-core",
+ "weavon-data",
 ]
 
 [[package]]
