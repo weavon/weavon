@@ -6,8 +6,8 @@ a path in the folder, in backticks. `AGENTS.md` maps each top-level folder and
 each folder in `plugins/` and `packaging/`. `docs/README.md` maps each folder
 in `tools/`.
 
-Rule `doc-anchors` finds a link in a tracked Markdown file whose `#anchor`
-names no heading of the Markdown file that it links to. The anchor of a
+Rule `doc-anchors` checks local Markdown headings and the file, image, and
+section links in public guides and site pages. The anchor of a
 heading is the GitHub anchor. It is the text in lower case, with spaces as
 hyphens and no punctuation other than hyphens and underscores. A second
 heading with the same text adds `-1`. A Pandoc identifier `{#id}` after a heading sets the
@@ -16,11 +16,12 @@ anchor, and an `id` or `name` attribute adds one.
 
 from __future__ import annotations
 
+import html
 import re
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 PARITY_BROKEN_LINK = ("crates/weavon-c/tests/parity/notes.md", "#sumary")
 
@@ -35,13 +36,16 @@ UP_PREFIX_RE = re.compile(r"^(?:\.\.?/)+")
 FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 HEADING_RE = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
 PANDOC_ID_RE = re.compile(r"\{#([^\s}]+)[^}]*\}$")
-ID_ATTRIBUTE_RE = re.compile(r"""\b(?:id|name)=["']([^"']+)["']""")
+ID_ATTRIBUTE_RE = re.compile(r"""(?<![\w-])(?:id|name)=["']([^"']+)["']""")
 MARKUP_RE = re.compile(r"<!--.*?-->|<[^>]+>")
 LINK_TEXT_RE = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
-CODE_SPAN_RE = re.compile(r"(`+).*?\1")
-LINK_TARGET_RE = re.compile(r"\]\(\s*<?([^)\s>]+)")
+CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+LINK_TARGET_RE = re.compile(
+    r"(?:\]\(\s*|^ {0,3}\[(?!\^)[^\]]+\]:\s*)(?:<([^>]+)>|((?:[^\s()]+|\([^()]*\))+))"
+)
+HTML_TARGET_RE = re.compile(r"""<(?:a|img|source|link|script)\s[^>]*?(?<![\w-])(?:href|src)=["']([^"']+)["']""", re.I)
 URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
-LINE_ANCHOR_RE = re.compile(r"L\d+(?:-L\d+)?")
+LINE_ANCHOR_RE = re.compile(r"L(\d+)(?:-L(\d+))?")
 
 
 def folders(tracked: list[str], prefix: str) -> set[str]:
@@ -77,9 +81,12 @@ def prose_lines(text: str) -> Iterator[tuple[int, str]]:
     fence = ""
     for lineno, line in enumerate(text.splitlines(), 1):
         match = FENCE_RE.match(line)
-        if match and (not fence or match.group(1).startswith(fence)):
-            fence = "" if fence else match.group(1)
-        elif not fence:
+        if fence:
+            if match and match[1].startswith(fence) and not line[match.end():].strip():
+                fence = ""
+        elif match and (match[1].startswith("~") or "`" not in line[match.end():]):
+            fence = match[1]
+        else:
             yield lineno, line
 
 
@@ -100,30 +107,73 @@ def page_anchors(page: Path) -> set[str]:
             anchor = heading_anchor(heading.group(1))
             anchors.add(f"{anchor}-{seen[anchor]}" if seen[anchor] else anchor)
             seen[anchor] += 1
-        anchors.update(ID_ATTRIBUTE_RE.findall(line))
+        for tag in re.findall(r"<[^>]+>", CODE_SPAN_RE.sub("", line)):
+            anchors.update(ID_ATTRIBUTE_RE.findall(tag))
     return anchors
+
+
+def public_page(rel: str) -> bool:
+    if rel.startswith("site/"):
+        return rel.endswith((".html", ".md")) or rel in {"site/llms.txt", "site/llms-full.txt"}
+    return rel in {"README.md", "CONTRIBUTING.md", "SECURITY.md"} or (
+        rel.endswith(".md") and rel.startswith(("docs/", "skills/", "packaging/", "benchmarks/"))
+    )
+
+
+def link_targets(line: str, rel: str) -> Iterator[str]:
+    if not rel.endswith(".html"):
+        line = CODE_SPAN_RE.sub("", line)
+        for quoted, bare in LINK_TARGET_RE.findall(line):
+            yield quoted or bare
+    if public_page(rel) and not (rel.startswith("docs/csl/") and 'role="doc-biblioref"' in line):
+        yield from HTML_TARGET_RE.findall(line)
 
 
 def check_doc_anchors(root: Path, tracked: list[str]) -> list[str]:
     findings: list[str] = []
     base = root.resolve()
     anchors: dict[Path, set[str]] = {}
+    line_counts: dict[Path, int] = {}
     for rel in tracked:
-        source = root / rel
-        if not rel.endswith(".md") or not source.is_file():
+        source = base / rel
+        public = public_page(rel)
+        if not (public or rel.endswith(".md")) or not source.is_file():
             continue
         for lineno, line in prose_lines(source.read_text(encoding="utf-8", errors="replace")):
-            for target in LINK_TARGET_RE.findall(CODE_SPAN_RE.sub("", line)):
+            for target in link_targets(line, rel):
                 if (rel, target) == PARITY_BROKEN_LINK:
                     continue
-                link, _, anchor = target.partition("#")
-                if not anchor or URL_SCHEME_RE.match(link) or LINE_ANCHOR_RE.fullmatch(anchor):
+                site = rel.startswith("site/")
+                target = html.unescape(target)
+                if public and target.startswith("https://weavon.org/"):
+                    site = True
+                    target = target.removeprefix("https://weavon.org")
+                elif public and target.startswith("https://github.com/weavon/weavon/blob/main/"):
+                    site = False
+                    target = target.removeprefix("https://github.com/weavon/weavon/blob/main")
+                if URL_SCHEME_RE.match(target) or target.startswith("//"):
                     continue
-                page = (source.parent / unquote(link) if link else source).resolve()
-                if page.suffix != ".md" or not page.is_file() or base not in page.parents:
+                url = urlsplit(target)
+                directory = base / "site" if site else base
+                parent = directory if url.path.startswith("/") else source.parent
+                page = (parent / unquote(url.path).lstrip("/") if url.path else source).resolve()
+                if site and page.is_dir() and directory in (page, *page.parents):
+                    page /= "index.html"
+                if not page.is_relative_to(directory) or not page.exists():
+                    if public:
+                        findings.append(f"{rel}:{lineno}: link '{target}' has no local target")
+                    continue
+                anchor = unquote(url.fragment)
+                if not anchor or page.suffix not in {".md", ".html"} or not page.is_file():
+                    continue
+                if page.suffix == ".md" and (span := LINE_ANCHOR_RE.fullmatch(anchor)):
+                    if page not in line_counts:
+                        line_counts[page] = len(page.read_bytes().splitlines())
+                    if not 1 <= int(span[1]) <= int(span[2] or span[1]) <= line_counts[page]:
+                        findings.append(f"{rel}:{lineno}: link '{target}' has no such line range")
                     continue
                 if page not in anchors:
                     anchors[page] = page_anchors(page)
-                if unquote(anchor) not in anchors[page]:
+                if anchor not in anchors[page]:
                     findings.append(f"{rel}:{lineno}: link '{target}' names no heading in {page.relative_to(base).as_posix()}")
     return findings

@@ -47,6 +47,7 @@ For workspace-wide verification, run `scripts/gate.sh` from the repository root.
 `scripts/gate.py` is the one gate for local runs, CI, releases and publishing. Each workflow step that checks the product calls it.
 
 - Run `scripts/precheck.sh` before a commit. It runs the checks that need no build and continues after a failure. The licence scan prints `SKIP` if the local hash index is missing.
+- To check wording, versions, command examples and local links, run `python3 -B tools/check_repo_hygiene.py --only public-copy --only doc-anchors`. Stage new files first so the checker can find them. The command check compares names and options with the CLI contract and help text. Run the examples as well to check their arguments and results.
 - To check the site and the facts in tracked files, run `python3 -B tools/site/build_site.py --check`. Change the source in `tools/site/` and run `python3 -B tools/site/build_site.py` to refresh generated pages.
 - The `binding-locks` check in `precheck` runs `cargo metadata --locked --offline` on each `Cargo.lock` under `bindings/`. It fails when a lock file is stale. It prints `SKIP` and the `cargo fetch` command to run when a crate is not in your Cargo cache.
 - The Python steps in `precheck` run with the oldest Python 3.11 or later on your `PATH`, because CI runs Python 3.12 or 3.13 and a newer Python can hide a fault. Each step prints the interpreter that it used. Set `WEAVON_PYTHON` to the path of an interpreter to use a different one. `scripts/gate.sh` reads the same variable.

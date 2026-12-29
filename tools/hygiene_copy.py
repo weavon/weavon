@@ -1,0 +1,156 @@
+"""Check public wording, release references and Weavon command examples without a build."""
+
+from __future__ import annotations
+
+import html
+import json
+import re
+import tomllib
+from collections.abc import Iterator
+from pathlib import Path
+
+from hygiene_docs import public_page
+
+BANNED = re.compile(
+    r"\b(?:print-grade|hardened|ergonomics|fidelity|world-class|battle-tested|leverage|"
+    r"utilize|seamlessly|delve|showcase|underscore|pivotal|crucial|vibrant|landscape|"
+    r"paradigm|substrate|flywheel)\b", re.I,
+)
+RELEASE = re.compile(
+    r"\b(?:Weavon (?:version )?v?|weavon(?:==|@)|weavon/weavon@v|ghcr\.io/weavon/weavon:v?|"
+    r"weavon/weavon/releases/(?:tag|download)/v|rev:\s*v|gh release download v|"
+    r"packaging/update_manifests\.py v)(\d+\.\d+\.\d+)\b", re.I,
+)
+ORACLE = re.compile(r"\bPandoc ([1-9]\.\d+(?:\.\d+)?)\b(?! (?:ms|s|and later|or (?:earlier|older)))", re.I)
+CRATES = re.compile(r"\b(\d+) workspace crates\b|\b(?:workspace|Weavon) (?:has|contains) (\d+) crates\b", re.I)
+FLAG = re.compile(r"(?<!\S)(--[a-z][a-z0-9-]*|-[a-zA-Z])(?=[\s=]|$)")
+EXAMPLE = re.compile(r"(?:^\s*(?:\$ )?|`|<code(?:\s[^>]*)?>)weavon\s+([^`<>|;\n]+)")
+SITE_OPTION = re.compile(r"(?:<code(?:\s[^>]*)?>|`)(--[a-z][a-z0-9-]*)(?=\s|=|`|</code>)")
+HELP = "crates/weavon-cli/cold_texts.txt"
+CONTRACT = "crates/weavon-cli/tests/contract_v04/contract.txt"
+
+
+def command_options(root: Path) -> dict[str, set[str]]:
+    """Use the frozen CLI contract plus options added since the snapshot."""
+    commands: dict[str, set[str]] = {}
+    aliases = {"serve": "server", "find": "grep"}
+    for line in (root / CONTRACT).read_text(encoding="utf-8").splitlines():
+        match = re.fullmatch(r"cli\.([a-z-]+)(?:\.(-\S+))? = (.+)", line)
+        if not match:
+            continue
+        name, flag, kind = match.groups()
+        if kind.startswith("alias of "):
+            aliases[name] = kind.removeprefix("alias of ").strip('"')
+        elif flag:
+            commands.setdefault(name, set()).add(flag)
+        else:
+            commands.setdefault(name, set())
+    for help_text in (root / HELP).read_text(encoding="utf-8").split("\f"):
+        usage = re.search(r"^Usage:\s+weavon ([a-z-]+)\b", help_text, re.M)
+        if usage and usage[1] in commands:
+            commands[usage[1]].update(re.findall(r"(?m)^ +(-[a-zA-Z]|--[a-z][a-z0-9-]*)\b", help_text))
+    for name, flags in commands.items():
+        source = root / "crates/weavon-cli/src/subcommands" / (name.replace("-", "_") + ".rs")
+        if source.is_file():
+            text = source.read_text(encoding="utf-8").partition("#[cfg(test)]")[0]
+            flags.update(re.findall(r'^(?:\\x20)? +"?(--[a-z][a-z0-9-]*)\b', text, re.M))
+    for alias, name in aliases.items():
+        if name in commands:
+            commands[alias] = commands[name]
+    return commands
+
+
+def command_errors(example: str, commands: dict[str, set[str]]) -> list[str]:
+    words = example.split()
+    name = words[0] if words else "convert"
+    if name == "help":
+        if len(words) == 1 or words[1] in {
+            "agent", "all", "--all", "exit-codes", "licenses", "licences", "version", "selftest", "help", "-h", "--help",
+        }:
+            return []
+        name = words[1]
+    if name == "verify":
+        if words[1:2] != ["evidence"]:
+            return ["expected 'weavon verify evidence BUNDLE'"]
+        allowed = {"--format", "--verify-key", "--json", "--error-format"}
+    elif name in {"version", "selftest", "licenses", "licences", "lua"}:
+        return []
+    else:
+        if not re.fullmatch("[a-z][a-z0-9-]*", name):
+            name = "convert"
+        if words[:2] == ["setup", "git"]:
+            name = "git-setup"
+        if name not in commands:
+            if words[0] == "help":
+                return [f"unknown help topic 'weavon help {name}'"]
+            return [f"unknown command 'weavon {name}'"]
+        allowed = commands[name]
+    flags = FLAG.findall(example.partition(" -- ")[0])
+    return [f"unknown option '{flag}' for 'weavon {name}'" for flag in flags if flag not in allowed]
+
+
+def copy_lines(text: str, rel: str) -> Iterator[tuple[int, str]]:
+    """Keep the original line number for each command and paragraph."""
+
+    def blank(match: re.Match[str]) -> str:
+        return "\n" * match[0].count("\n")
+
+    if rel.endswith(".html"):
+        text = re.sub(r"<(script|style)\b.*?</\1>", blank, text, flags=re.S | re.I)
+    if rel == "site/feed.xml":
+        text = text.partition("</entry>")[0]
+    text = re.sub(r"<!-- facts:history-start -->.*?<!-- facts:history-end -->", blank, text, flags=re.S)
+    history = False
+    lines = enumerate(text.splitlines(), 1)
+    for number, line in lines:
+        if line.startswith("## "):
+            history = (rel == "docs/ISSUES.md" and line.startswith("## Closed rows")) or (
+                rel == "docs/BENCHMARKS.md" and line.startswith("## First ")
+            )
+        if history or "<!-- history -->" in line:
+            continue
+        while line.endswith("\\"):
+            line = line[:-1] + " " + next(lines, (0, ""))[1]
+        yield number, line
+
+
+def check_public_copy(root: Path, tracked: list[str]) -> list[str]:
+    workspace = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+    version = workspace["package"]["version"]
+    count = str(len(workspace["members"]))
+    oracle = json.loads((root / "spec/inventory/oracle.json").read_text(encoding="utf-8"))["version"].split()[1]
+    commands = command_options(root)
+    if "convert" not in commands:
+        return [f"{CONTRACT}:1: missing CLI command list"]
+    known_flags = set.union(*commands.values()) | {"--features"}
+    facts = ((RELEASE, version, "Weavon"), (ORACLE, oracle, "Pandoc"), (CRATES, count, "workspace crates"))
+    findings = []
+    for rel in tracked:
+        if not (public_page(rel) or rel in {"site/feed.xml", HELP}) or not (root / rel).is_file():
+            continue
+        text = (root / rel).read_text(encoding="utf-8")
+        for number, line in copy_lines(text, rel):
+            prefix = f"{rel}:{number}: "
+            visible = html.unescape(re.sub(r"<[^>]+>", " ", line))
+            visible = " ".join(visible.split())
+            prose = re.sub(r"\b\d+ by \d+ landscape\b|`landscape`, `portrait`", "", visible)
+            for term in BANNED.findall(prose):
+                findings.append(prefix + f"replace '{term}' with plain language")
+            measured = rel.startswith("site/") and (
+                'id="bench-v02-v03-changes"' in line or re.search(r"release \d+\.\d+\.\d+,", visible)
+            )
+            if not measured:
+                for pattern, expected, label in facts:
+                    for match in pattern.finditer(visible):
+                        actual = next(value for value in match.groups() if value)
+                        if actual != expected:
+                            findings.append(prefix + f"stale {label} {actual}, expected {expected}")
+            if rel in {HELP, "docs/adr/0001-commands.md"} or "proposed `weavon help" in line:
+                continue
+            for example in EXAMPLE.findall(html.unescape(line)):
+                findings.extend(prefix + error for error in command_errors(example, commands))
+            if rel.startswith("site/"):
+                for flag in SITE_OPTION.findall(line):
+                    if flag not in known_flags:
+                        findings.append(prefix + f"unknown option '{flag}'")
+    return findings

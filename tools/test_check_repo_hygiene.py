@@ -88,6 +88,18 @@ def make_clean_repo(base: Path) -> Path:
     return base
 
 
+def make_command_contract(root: Path) -> None:
+    with (root / "AGENTS.md").open("a", encoding="utf-8") as out:
+        out.write("| `spec/` | Specification |\n")
+    write(root, "spec/inventory/oracle.json", '{"version": "pandoc 3.14"}\n')
+    write(root, hygiene.hygiene_copy.CONTRACT,
+          'cli.convert = command\ncli.convert.-o = value\ncli.chunk.--overlap = value\n'
+          'cli.chunk = command\ncli.check = command\ncli.scan = alias of "check"\n'
+          'cli.check.--format = value\ncli.setup = command\ncli.git-setup = command\n'
+          'cli.git-setup.--local = flag\ncli.grep = command\ncli.server = command\n')
+    write(root, "crates/weavon-cli/cold_texts.txt", "Usage: weavon chunk FILE\n  --max-tokens N\n")
+    write(root, "crates/weavon-cli/src/subcommands/check.rs", '  "--citations" => check(),\n')
+
 class RepoHygieneTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="weavon-hygiene-"))
@@ -99,6 +111,7 @@ class RepoHygieneTests(unittest.TestCase):
             'classifiers = ["Programming Language :: Python :: 3.13"]\n',
             encoding="utf-8",
         )
+        make_command_contract(root)
         results = hygiene.run_checks(root)
         for name, findings in results.items():
             self.assertEqual(findings, [], f"{name}: {findings}")
@@ -380,6 +393,127 @@ class RepoHygieneTests(unittest.TestCase):
             "docs/GUIDE.md:5: link 'BENCH.md#weavon-v030' names no heading in docs/BENCH.md",
             "docs/GUIDE.md:5: link 'BENCH.md#not-a-heading' names no heading in docs/BENCH.md",
             "docs/GUIDE.md:5: link '#size-and---speed' names no heading in docs/GUIDE.md",
+        ])
+
+    def test_local_images_references_and_files_must_exist(self) -> None:
+        root = make_clean_repo(self.tmp)
+        write(root, "docs/notes (draft).md", "# Notes\n")
+        write(root, "docs/GUIDE.md",
+              "[draft](<notes (draft).md#notes>)\n[notes]: notes%20(draft).md?x=2#notes\n"
+              "![plot](plots/a.png) [missing](missing.md)\n[old]: <gone file.md>\n"
+              "[^a]: A footnote.\n``` `[link](u)` ``[a](u)`` ```\n~~~sh\n[link](u)\n~~~\n"
+              "[outside](../../outside.md)\n")
+        self.assertEqual(hygiene.run_checks(root, only=["doc-anchors"])["doc-anchors"], [
+            f"docs/GUIDE.md:{n}: link '{path}' has no local target"
+            for n, path in [(3, "plots/a.png"), (3, "missing.md"), (4, "gone file.md"), (10, "../../outside.md")]
+        ])
+
+    def test_site_links_check_fragments_assets_and_repository_paths(self) -> None:
+        root = make_clean_repo(self.tmp)
+        write(root, "site/index.html", '<h1 id="home">Start</h1><div data-id="missing"></div>')
+        write(root, "site/guides/a.html",
+              '<a href="/#home">Home</a><a href="../?x=1#home">Back</a>\n'
+              '<a href="https://github.com/weavon/weavon/blob/main/docs/GUIDE.md#guide">Guide</a>\n'
+              '<script src="//example.org/app.js"></script><img src="data:image/png,xx">\n'
+              '<a href="/#missing">Old</a><img src="gone.png"><link href="/old.css">\n')
+        write(root, "site/llms-full.txt", "[old](https://weavon.org/gone.html)\n")
+        self.assertEqual(hygiene.run_checks(root, only=["doc-anchors"])["doc-anchors"], [
+            "site/guides/a.html:4: link '/#missing' names no heading in site/index.html",
+            "site/guides/a.html:4: link 'gone.png' has no local target",
+            "site/guides/a.html:4: link '/old.css' has no local target",
+            "site/llms-full.txt:1: link '/gone.html' has no local target",
+        ])
+
+    def test_public_words_match_whole_words_on_each_surface(self) -> None:
+        root = make_clean_repo(self.tmp)
+        make_command_contract(root)
+        words = ("print-grade hardened ergonomics fidelity world-class battle-tested leverage utilize "
+                 "seamlessly delve showcase underscore pivotal crucial vibrant landscape paradigm substrate flywheel").split()
+        pages = ["README.md", "CONTRIBUTING.md", "SECURITY.md", "skills/demo/SKILL.md", "docs/adr/guide.md",
+                 "benchmarks/README.md", "packaging/pkg/README.md", "site/index.html", "site/llms.txt"]
+        for page in pages:
+            write(root, page, "underscores `landscape`, `portrait` and 16 by 9 landscape\n" + " ".join(words).upper())
+        results = hygiene.run_checks(root, only=["public-copy"])["public-copy"]
+        self.assertEqual(results, [f"{page}:2: replace '{word.upper()}' with plain language"
+                                   for page in sorted(pages) for word in words])
+
+    def test_release_oracle_and_crate_drift_ignore_marked_history(self) -> None:
+        root = make_clean_repo(self.tmp)
+        make_command_contract(root)
+        write(root, "docs/GUIDE.md",
+              "Weavon v0.3.0, Pandoc 3.14. The workspace has 1 crates.\n"
+              "<!-- facts:history-start -->Weavon 0.1.0\nPandoc 3.12<!-- facts:history-end -->\n"
+              "Weavon 0.2.0 <!-- history -->\n"
+              "Weavon v0.2.1, Pandoc 3.12, 8 workspace crates\n"
+              "uses: weavon/weavon@v0.1.0\n")
+        write(root, "site/feed.xml", "<entry>Weavon 0.2.1</entry>\n<entry>Weavon 0.1.0</entry>")
+        write(root, "site/page.html",
+              "<script>\nlet msg='Weavon 0.1.0';\n</script><style>landscape</style>\n"
+              "<p>Weavon <b>v0.2.0</b> and Pandoc 3.13</p>")
+        self.assertEqual(hygiene.run_checks(root, only=["public-copy"])["public-copy"], [
+            "docs/GUIDE.md:5: stale Weavon 0.2.1, expected 0.3.0",
+            "docs/GUIDE.md:5: stale Pandoc 3.12, expected 3.14",
+            "docs/GUIDE.md:5: stale workspace crates 8, expected 1",
+            "docs/GUIDE.md:6: stale Weavon 0.1.0, expected 0.3.0",
+            "site/feed.xml:1: stale Weavon 0.2.1, expected 0.3.0",
+            "site/page.html:4: stale Weavon 0.2.0, expected 0.3.0",
+            "site/page.html:4: stale Pandoc 3.13, expected 3.14",
+        ])
+
+    def test_current_commands_and_flags_are_checked_in_context(self) -> None:
+        root = make_clean_repo(self.tmp)
+        make_command_contract(root)
+        write(root, "docs/GUIDE.md",
+              "`weavon scan --format=json` `weavon find words` `weavon serve` `weavon setup git --local`\n"
+              "`weavon check --citations` `weavon help exit-codes` `weavon help --all`\n"
+              "`weavon verify evidence proof.zip --verify-key key` `weavon a.md -o a.pdf`\n"
+              "```sh\nweavon chunk --max-tokens 5 --overlap 2 -- --input\n"
+              "$ weavon chunk a.md \\\n    --overlap-tokens=2 --format json\n```\n"
+              "`weavon gone` `weavon help removed` `weavon verify archive`\n")
+        write(root, "site/page.html", "<code>weavon check --overlap 2</code> <code>--unknown</code>\n")
+        self.assertEqual(hygiene.run_checks(root, only=["public-copy"])["public-copy"], [
+            "docs/GUIDE.md:6: unknown option '--overlap-tokens' for 'weavon chunk'",
+            "docs/GUIDE.md:6: unknown option '--format' for 'weavon chunk'",
+            "docs/GUIDE.md:9: unknown command 'weavon gone'",
+            "docs/GUIDE.md:9: unknown help topic 'weavon help removed'",
+            "docs/GUIDE.md:9: expected 'weavon verify evidence BUNDLE'",
+            "site/page.html:1: unknown option '--overlap' for 'weavon check'",
+            "site/page.html:1: unknown option '--unknown'",
+        ])
+
+    def test_line_ranges_and_html_identifiers_must_exist(self) -> None:
+        root = make_clean_repo(self.tmp)
+        write(root, "docs/GUIDE.md", '<a name="named"></a> `<a id="example">`\n'
+              '[ok](#named) [line](#L1) [range](#L1-L2) [bad](#L2-L1) [missing](#L9) [code](#example)\n')
+        self.assertEqual(hygiene.run_checks(root, only=["doc-anchors"])["doc-anchors"], [
+            "docs/GUIDE.md:2: link '#L2-L1' has no such line range",
+            "docs/GUIDE.md:2: link '#L9' has no such line range",
+            "docs/GUIDE.md:2: link '#example' names no heading in docs/GUIDE.md",
+        ])
+
+    def test_help_release_pins_and_noncurrent_examples(self) -> None:
+        root = make_clean_repo(self.tmp)
+        make_command_contract(root)
+        write(root, "docs/adr/0001-commands.md", "`weavon planned`\n")
+        write(root, "docs/adr/0002-locators.md", "`weavon removed`\n")
+        write(root, "docs/ISSUES.md", "## Closed rows\n`weavon former`\n## Current\n`weavon version`\n")
+        write(root, "site/llms.txt", "pip install weavon==0.1.0\nnpm install weavon@0.1.0\n")
+        write(root, "site/page.html", '<code class="shell">weavon gone</code>\n')
+        write(root, hygiene.hygiene_copy.HELP, "Use Weavon 0.2.0\n")
+        self.assertEqual(hygiene.run_checks(root, only=["public-copy"])["public-copy"], [
+            "crates/weavon-cli/cold_texts.txt:1: stale Weavon 0.2.0, expected 0.3.0",
+            "docs/adr/0002-locators.md:1: unknown command 'weavon removed'",
+            "site/llms.txt:1: stale Weavon 0.1.0, expected 0.3.0",
+            "site/llms.txt:2: stale Weavon 0.1.0, expected 0.3.0",
+            "site/page.html:1: unknown command 'weavon gone'",
+        ])
+
+    def test_unrecognized_contract_fails_instead_of_skipping_examples(self) -> None:
+        root = make_clean_repo(self.tmp)
+        make_command_contract(root)
+        write(root, hygiene.hygiene_copy.CONTRACT, "other = format\n")
+        self.assertEqual(hygiene.run_checks(root, only=["public-copy"])["public-copy"], [
+            f"{hygiene.hygiene_copy.CONTRACT}:1: missing CLI command list",
         ])
 
     def test_history_marker_permits_marked_line_and_flags_unmarked_line(self) -> None:
@@ -967,6 +1101,7 @@ class MissingToolTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="weavon-missing-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.root = make_clean_repo(self.tmp / "repo")
+        make_command_contract(self.root)
 
     def test_the_layer_script_that_reports_a_missing_tool_is_not_a_finding(self) -> None:
         write(self.root, "tools/adr/check_crates.py", "import sys\nprint('check_crates: cargo is not on PATH', file=sys.stderr)\nsys.exit(77)\n")
