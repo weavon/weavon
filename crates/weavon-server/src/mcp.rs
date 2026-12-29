@@ -182,6 +182,7 @@ pub struct McpServer {
     pinned_root: Option<PinnedRoot>,
     children: AtomicUsize,
     scan: InjectionScan,
+    companion: Option<std::sync::Arc<dyn weavon_companion_ipc::CompanionHost>>,
 }
 
 /// Adds source text and injection diagnostics for one input.
@@ -302,7 +303,24 @@ impl McpServer {
             pinned_root,
             children: AtomicUsize::new(0),
             scan,
+            companion: None,
         }
+    }
+
+    /// Install the application's companion service. The server never discovers
+    /// or starts programs on behalf of a remote client.
+    #[must_use]
+    pub fn with_companion_host(
+        mut self,
+        host: std::sync::Arc<dyn weavon_companion_ipc::CompanionHost>,
+    ) -> Self {
+        self.companion = Some(host);
+        self
+    }
+
+    /// The service available to local tool handlers, if explicitly configured.
+    pub fn companion_host(&self) -> Option<&dyn weavon_companion_ipc::CompanionHost> {
+        self.companion.as_deref()
     }
 
     /// Returns the settings.

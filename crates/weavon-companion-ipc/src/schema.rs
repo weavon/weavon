@@ -139,12 +139,39 @@ impl Operation {
 
 /// Read a signed descriptor. Each operation maps to one integer schema revision.
 pub fn descriptor(peer: Peer, bytes: &[u8]) -> Result<Vec<Operation>> {
+    Ok(signed_operations(peer, bytes)?.ops)
+}
+
+/// Operations and optional signed invoice closure in a companion descriptor.
+#[derive(Debug)]
+pub struct SignedOperations {
+    /// Methods this installation may negotiate.
+    pub ops: Vec<Operation>,
+    invoice: Option<(String, Digest32, u64)>,
+}
+
+impl SignedOperations {
+    /// The invoice closure authorized by the signer, independently of the job.
+    pub fn invoice(&self) -> Result<crate::records::InvoiceDescriptor<'_>> {
+        let (scenario, closure_sha256, size) =
+            self.invoice.as_ref().ok_or(Error::DescriptorMismatch)?;
+        Ok(crate::records::InvoiceDescriptor {
+            scenario,
+            closure_sha256: *closure_sha256,
+            declared_closure_bytes: *size,
+        })
+    }
+}
+
+/// Decode the descriptor of a verified native pack.
+pub fn signed_operations(peer: Peer, bytes: &[u8]) -> Result<SignedOperations> {
     if bytes.len() > crate::frame::MAX_HEADER {
         return Err(Error::HeaderLength);
     }
     let doc = JsonValue::parse_bytes(bytes, &mut Fuel::new(65536, 65536, 4))?;
     let root = doc.root();
-    object(root, 2)?;
+    let closure = root.get("invoice");
+    object(root, if closure.is_some() { 3 } else { 2 })?;
     if text(root, "protocol")? != crate::protocol::PROTOCOL {
         return Err(Error::VersionMismatch);
     }
@@ -164,7 +191,25 @@ pub fn descriptor(peer: Peer, bytes: &[u8]) -> Result<Vec<Operation>> {
         }
         result.push(op);
     }
-    Ok(result)
+    let invoice = if let Some(data) = closure {
+        if !result.contains(&Operation::InvoiceXml) {
+            return Err(Error::UnsupportedOperation);
+        }
+        object(data, 3)?;
+        let name = text(data, "scenario")?;
+        crate::records::check_name(name)?;
+        let size = number(data, "closure_bytes")?;
+        if size == 0 || size > Operation::InvoiceXml.limits().0 {
+            return Err(Error::BodyLimit);
+        }
+        Some((String::from(name), digest(data, "closure_sha256")?, size))
+    } else {
+        None
+    };
+    Ok(SignedOperations {
+        ops: result,
+        invoice,
+    })
 }
 
 pub(crate) fn check_ops(header: JsonRef<'_>, ops: &[Operation]) -> Result<()> {

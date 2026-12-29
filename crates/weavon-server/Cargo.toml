@@ -18,6 +18,7 @@ office-edit = ["dep:weavon-docx"]
 weavon = { workspace = true, features = ["reader-pdf"] }
 weavon-ast = { workspace = true }
 weavon-citeproc = { workspace = true }
+weavon-companion-ipc.workspace = true
 weavon-core = { workspace = true }
 weavon-archive = { workspace = true }
 weavon-data = { workspace = true }

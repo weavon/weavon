@@ -18,6 +18,7 @@ mod cold_text;
 #[macro_use]
 mod errors;
 pub mod cli;
+pub mod companion;
 pub mod convert;
 mod data_files;
 pub mod defaults;

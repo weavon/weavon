@@ -1,0 +1,441 @@
+//! Local, single-job processes from the signed pack store.
+
+use crate::pack_loader::{self, ocr};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
+use weavon::WEAVON_VERSION;
+use weavon::byte_source::ByteSource;
+use weavon::pack::{
+    FsPackStore, PackError, PackLimits, PackName, PackStore as _, RootKeyRing, SIGNATURE_LEN,
+    StageOutcome, VerifiedPack, stage_pack, verify_pack,
+};
+use weavon_companion_ipc::{
+    CompanionHost, Digest32, Error, Frame, FrameDecoder, Fuel, Request, Result, decode_frame,
+    encode_frame,
+    frame::MAX_HEADER,
+    protocol::{Identity, Installation, JobMeta, Message, Operation, Peer, Sender, Session},
+    records::{self, BrotliStage, RecordLimits},
+    schema::{SignedOperations, signed_operations},
+};
+
+const CHILD: &str = "WEAVON_COMPANION_CHILD";
+const MAX_STDERR: u64 = 64 * 1024;
+
+/// A local host with an explicit directory and root keys. A call never installs a pack.
+#[derive(Debug)]
+pub struct InstalledHost {
+    dir: PathBuf,
+    roots: RootKeyRing,
+}
+
+fn bad_pack() -> PackError {
+    PackError::InvalidManifest("Invalid native companion".into())
+}
+
+fn check_pack(
+    peer: Peer,
+    pack: &VerifiedPack,
+    source: &dyn ByteSource,
+) -> Result<SignedOperations> {
+    let manifest = pack.manifest();
+    if manifest.name.as_str() != peer.name() || manifest.companion_program().is_none() {
+        return Err(Error::UnverifiedPeer);
+    }
+    manifest
+        .check_host(
+            WEAVON_VERSION,
+            ocr::target_of_this_computer().as_deref(),
+            false,
+        )
+        .map_err(|_| Error::VersionMismatch)?;
+    let bytes = pack
+        .read_file(source, "companion.json", MAX_HEADER)
+        .map_err(|_| Error::UnverifiedPeer)?;
+    let descriptor = signed_operations(peer, &bytes)?;
+    if descriptor.ops.contains(&Operation::InvoiceXml) {
+        descriptor.invoice()?;
+    }
+    Ok(descriptor)
+}
+
+impl InstalledHost {
+    /// Use only the directory and root keys selected by the application.
+    pub fn new(dir: PathBuf, roots: RootKeyRing) -> Self {
+        Self { dir, roots }
+    }
+
+    /// Require both a pack path and valid root keys before resolving any peer.
+    pub fn from_env() -> Result<Self> {
+        let dir = std::env::var_os(pack_loader::PACK_PATH_VARIABLE)
+            .filter(|path| !path.is_empty())
+            .ok_or(Error::UnverifiedPeer)?;
+        let roots = pack_loader::trusted_roots().map_err(|_| Error::UnverifiedPeer)?;
+        Ok(Self::new(dir.into(), roots))
+    }
+
+    /// Import a named companion from a local directory containing the signed
+    /// index and its pack. This is the caller's explicit install action.
+    pub fn install_from(&self, peer: Peer, from: &Path) -> std::result::Result<(), PackError> {
+        let store = FsPackStore::new(&self.dir);
+        let limits = PackLimits::default();
+        let read = |name: &str, limit: u64| -> io::Result<Vec<u8>> {
+            let mut bytes = Vec::new();
+            weavon::open_regular_nofollow(&from.join(name))?
+                .take(limit + 1)
+                .read_to_end(&mut bytes)?;
+            Ok(bytes)
+        };
+        let bytes = read("index.json", limits.max_index_bytes)?;
+        let signature = read("index.json.sig", SIGNATURE_LEN as u64)?;
+        let index = store.check_index(&self.roots, &bytes, &signature, &limits)?;
+        let name = PackName::new(peer.name())?;
+        let mut download = weavon::open_regular_nofollow(&from.join(format!("{name}.wvpk")))?;
+        let mut staged = Vec::new();
+        let mut accept = |pack: &VerifiedPack, source: &dyn ByteSource| {
+            check_pack(peer, pack, source).map_err(|_| bad_pack())?;
+            ocr::unpack(&self.dir, pack, source)?;
+            Ok(())
+        };
+        if let StageOutcome::Staged(_, file) =
+            stage_pack(&store, &index, &name, &mut download, &limits, &mut accept)?
+        {
+            staged.push((name, file));
+        }
+        let result = store.commit_generation(&self.roots, &bytes, &signature, &limits, &mut staged);
+        for (_, file) in staged {
+            let _ = store.remove_tmp(file);
+        }
+        result.map(drop)
+    }
+
+    /// Replay the coded stages through the installed press peer. No transcript
+    /// supplied by a document or by proof can authorize a glyph job.
+    pub fn glyphs(&self, request: Request<'_>, stages: &[(&[u8], usize)]) -> Result<Vec<u8>> {
+        let JobMeta::PdfGlyphs {
+            transcript_bytes, ..
+        } = request.meta
+        else {
+            return Err(Error::UnsupportedOperation);
+        };
+        let deadline = deadline(request)?;
+        let mut decoded = Vec::new();
+        let mut remaining = transcript_bytes;
+        for &(coded, cap) in stages {
+            let mut grant = request.grant;
+            grant.ms = time_left(deadline)?
+                .as_millis()
+                .try_into()
+                .map_err(|_| Error::Overflow)?;
+            grant.max_out = (cap as u64)
+                .min(remaining)
+                .min(Operation::PdfBrotli.limits().1);
+            let bytes = self.run(
+                Request {
+                    meta: JobMeta::PdfBrotli,
+                    body: coded,
+                    grant,
+                },
+                deadline,
+            )?;
+            remaining = remaining
+                .checked_sub(bytes.len() as u64)
+                .ok_or(Error::SuffixLimit)?;
+            decoded.push(bytes);
+        }
+        let stages = stages
+            .iter()
+            .zip(&decoded)
+            .map(|(&(coded, decoded_cap), bytes)| BrotliStage {
+                coded,
+                decoded_cap,
+                regenerated: Some(bytes),
+            })
+            .collect::<Vec<_>>();
+        records::verify_pdf_glyphs(
+            request.body,
+            transcript_bytes,
+            limits(request),
+            &stages,
+            &mut budget(request),
+        )?;
+        self.run(request, deadline)
+    }
+
+    fn run(&self, request: Request<'_>, deadline: Instant) -> Result<Vec<u8>> {
+        if std::env::var_os(CHILD).is_some() {
+            return Err(Error::NestedCall);
+        }
+        let op = request.meta.operation();
+        let peer = op.owner();
+        let dir = std::path::absolute(&self.dir).map_err(|_| Error::Io)?;
+        let store = FsPackStore::new(&dir);
+        let caps = PackLimits::default();
+        let kept = || {
+            store
+                .kept_index(&self.roots, &caps)
+                .ok()
+                .flatten()
+                .ok_or(Error::UnverifiedPeer)
+        };
+        let index = kept()?;
+        let name = PackName::new(peer.name()).map_err(|_| Error::InvalidName)?;
+        let entry = index.pack(&name).ok_or(Error::UnverifiedPeer)?;
+        let source = store
+            .open_installed(&name)
+            .ok()
+            .flatten()
+            .ok_or(Error::UnverifiedPeer)?;
+        let pack =
+            verify_pack(&*source, &index, Some(entry), &caps).map_err(|_| Error::UnverifiedPeer)?;
+        let signed = check_pack(peer, &pack, &*source)?;
+        if !signed.ops.contains(&op) {
+            return Err(Error::UnsupportedOperation);
+        }
+        if let JobMeta::InvoiceXml(meta) = request.meta {
+            records::verify_invoice_xml(
+                request.body,
+                meta,
+                signed.invoice()?,
+                limits(request),
+                &mut budget(request),
+            )?;
+        }
+        let manifest = pack.manifest();
+        let folder = ocr::unpacked_dir(&dir, &pack);
+        let program = manifest.companion_program().ok_or(Error::UnverifiedPeer)?;
+        let file = manifest.file(program).ok_or(Error::UnverifiedPeer)?;
+        let identity = Identity {
+            peer,
+            version: &entry.version,
+            generation: index.sequence,
+            executable_sha256: Digest32::from_bytes(*file.sha256.as_bytes()),
+        };
+        let measured = ocr::check_unpacked(&folder, manifest)
+            .map_err(|_| Error::UnverifiedPeer)?
+            .ok_or(Error::UnverifiedPeer)?;
+        let installed = Installation {
+            actual: Identity {
+                version: &manifest.version,
+                generation: kept()?.sequence,
+                peer,
+                executable_sha256: Digest32::from_bytes(measured),
+            },
+            signature_valid: true,
+            revoked: false,
+            host_version_supported: true,
+        };
+        let session = Session::new(WEAVON_VERSION, identity, &signed.ops, installed)?;
+        time_left(deadline)?;
+        let mut child = Command::new(folder.join(program))
+            .current_dir(&folder)
+            .env_clear()
+            .env(CHILD, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|_| Error::Io)?;
+        let result = exchange(&mut child, session, request, deadline);
+        if result.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        result
+    }
+}
+
+impl CompanionHost for InstalledHost {
+    fn call(&self, request: Request<'_>) -> Result<Vec<u8>> {
+        if let JobMeta::PdfGlyphs { .. } = request.meta {
+            return self.glyphs(request, &[]);
+        }
+        self.run(request, deadline(request)?)
+    }
+}
+
+fn budget(request: Request<'_>) -> Fuel {
+    Fuel::new(
+        usize::try_from(request.grant.bytes).unwrap_or(usize::MAX),
+        usize::try_from(request.grant.steps).unwrap_or(usize::MAX),
+        usize::from(request.grant.depth).min(64),
+    )
+}
+
+fn limits(request: Request<'_>) -> RecordLimits {
+    let max_suffix = request.body.len().min(budget(request).bytes_left());
+    RecordLimits {
+        max_record: max_suffix,
+        max_suffix,
+    }
+}
+
+fn deadline(request: Request<'_>) -> Result<Instant> {
+    let (input, output) = request.meta.operation().limits();
+    if request.body.len() as u64 > input || request.grant.max_out > output {
+        return Err(Error::BodyLimit);
+    }
+    Instant::now()
+        .checked_add(Duration::from_millis(request.grant.ms))
+        .ok_or(Error::InvalidGrant)
+}
+
+fn time_left(deadline: Instant) -> Result<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .ok_or(Error::Deadline)
+}
+
+enum Event {
+    Bytes(Vec<u8>),
+    End,
+    Stderr,
+    Sent,
+    Failed(Error),
+}
+
+struct Pipes {
+    events: Receiver<Event>,
+    send: mpsc::SyncSender<Vec<u8>>,
+    stderr: bool,
+    sent: bool,
+    deadline: Instant,
+}
+
+impl Pipes {
+    fn open(child: &mut Child, deadline: Instant) -> Result<Self> {
+        let mut stdin = child.stdin.take().ok_or(Error::Io)?;
+        let mut stdout = child.stdout.take().ok_or(Error::Io)?;
+        let stderr = child.stderr.take().ok_or(Error::Io)?;
+        let (tx, events) = mpsc::sync_channel(4);
+        let (send, input) = mpsc::sync_channel::<Vec<u8>>(2);
+        let reader = tx.clone();
+        thread::Builder::new()
+            .spawn(move || {
+                loop {
+                    let mut buf = vec![0; 16384];
+                    let event = match stdout.read(&mut buf) {
+                        Ok(0) => Event::End,
+                        Ok(n) => {
+                            buf.truncate(n);
+                            Event::Bytes(buf)
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(_) => Event::Failed(Error::Io),
+                    };
+                    let end = !matches!(event, Event::Bytes(_));
+                    if reader.send(event).is_err() || end {
+                        break;
+                    }
+                }
+            })
+            .map_err(|_| Error::Io)?;
+        let writer = tx.clone();
+        thread::Builder::new()
+            .spawn(move || {
+                for _ in 0..2 {
+                    let Ok(bytes) = input.recv() else { return };
+                    if stdin.write_all(&bytes).is_err() {
+                        let _ = writer.send(Event::Failed(Error::Io));
+                        return;
+                    }
+                }
+                drop(stdin);
+                let _ = writer.send(Event::Sent);
+            })
+            .map_err(|_| Error::Io)?;
+        thread::Builder::new()
+            .spawn(move || {
+                let event = match io::copy(&mut stderr.take(MAX_STDERR + 1), &mut io::sink()) {
+                    Ok(count) if count <= MAX_STDERR => Event::Stderr,
+                    Ok(_) => Event::Failed(Error::StderrLimit),
+                    Err(_) => Event::Failed(Error::Io),
+                };
+                let _ = tx.send(event);
+            })
+            .map_err(|_| Error::Io)?;
+        Ok(Self {
+            events,
+            send,
+            stderr: false,
+            sent: false,
+            deadline,
+        })
+    }
+
+    fn read(&mut self, at_end: bool) -> Result<Option<Vec<u8>>> {
+        while !at_end || !self.sent || !self.stderr {
+            match self
+                .events
+                .recv_timeout(time_left(self.deadline)?)
+                .map_err(|error| match error {
+                    mpsc::RecvTimeoutError::Timeout => Error::Deadline,
+                    mpsc::RecvTimeoutError::Disconnected => Error::Io,
+                })? {
+                Event::Bytes(bytes) => return Ok(Some(bytes)),
+                Event::End => return Ok(None),
+                Event::Stderr => self.stderr = true,
+                Event::Sent => self.sent = true,
+                Event::Failed(error) => return Err(error),
+            }
+        }
+        Ok(None)
+    }
+
+    fn frame(&mut self, grant: u64, fuel: &mut Fuel) -> Result<Frame<Vec<u8>>> {
+        let mut decoder = FrameDecoder::new(grant, fuel);
+        while !decoder.is_complete() {
+            let chunk = self.read(false)?.ok_or(Error::Truncated)?;
+            decoder.feed(&chunk)?;
+        }
+        decoder.finish()
+    }
+}
+
+fn exchange(
+    child: &mut Child,
+    mut session: Session<'_>,
+    request: Request<'_>,
+    deadline: Instant,
+) -> Result<Vec<u8>> {
+    let mut pipes = Pipes::open(child, deadline)?;
+    let (input, output) = request.meta.operation().limits();
+    let mut fuel = Fuel::new(
+        (input + output) as usize + (1 << 20),
+        (input * 2 + output) as usize + (1 << 20),
+        16,
+    );
+    let hello = encode_frame(session.hello().as_bytes(), &[], 0, &mut fuel)?;
+    session.accept(Sender::Host, &decode_frame(&hello, 0, &mut fuel)?)?;
+    pipes.send.send(hello).map_err(|_| Error::Io)?;
+    let ready = pipes.frame(session.body_grant(Sender::Companion, output), &mut fuel)?;
+    session.accept(Sender::Companion, &ready)?;
+
+    let grant = session.body_grant(Sender::Host, input);
+    let job = encode_frame(request.header()?.as_bytes(), request.body, grant, &mut fuel)?;
+    session.accept(Sender::Host, &decode_frame(&job, grant, &mut fuel)?)?;
+    time_left(deadline)?;
+    pipes.send.send(job).map_err(|_| Error::Io)?;
+    let response = pipes.frame(session.body_grant(Sender::Companion, output), &mut fuel)?;
+    let outcome = match session.accept(Sender::Companion, &response)? {
+        Message::Done { .. } => Ok(response.body().to_vec()),
+        Message::Fail { code, .. } => Err(Error::PeerFailed(code)),
+        _ => return Err(Error::UnexpectedMessage),
+    };
+    if pipes.read(false)?.is_some() {
+        return Err(Error::TrailingData);
+    }
+    pipes.read(true)?;
+    let status = loop {
+        let left = time_left(deadline)?;
+        if let Some(status) = child.try_wait().map_err(|_| Error::Io)? {
+            break status;
+        }
+        thread::sleep(left.min(Duration::from_millis(1)));
+    };
+    session.finish(status.success())?;
+    outcome
+}
