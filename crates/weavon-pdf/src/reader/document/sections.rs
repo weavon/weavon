@@ -1,18 +1,7 @@
 use super::super::parser::{is_delimiter, is_white};
 use super::*;
 
-fn section_of(trailer: Dict) -> Section {
-    let offset = |key: &str| {
-        trailer
-            .get_i64(key)
-            .and_then(|value| usize::try_from(value).ok())
-    };
-    Section {
-        prev: offset("Prev"),
-        xref_stream: offset("XRefStm"),
-        trailer,
-    }
-}
+use weavon_cos::read::{ChainEvent, ChainFault, Links, read_rows, walk_sections};
 
 /// Reads `n g` before the `obj` keyword at `at`. Returns the object
 /// number and the offset of `n`.
@@ -72,55 +61,53 @@ impl<'a> Document<'a> {
         let tail_start = self.input.len().saturating_sub(1024);
         let tail = self.input.window(tail_start, 1024)?;
         let from = tail_start - tail.base;
-        let Some(position) = rfind(tail.get(from..).unwrap_or_default(), b"startxref") else {
-            return Ok(false);
+        let mut primary = Dict::new();
+        let mut visit = |event| {
+            match event {
+                ChainEvent::Check => self.check_deadline()?,
+                ChainEvent::Section {
+                    offset,
+                    supplemental,
+                } => {
+                    let Some(trailer) = self.read_section_at(offset as usize) else {
+                        return Ok(None);
+                    };
+                    if !supplemental {
+                        primary = trailer;
+                        let offset = |key| {
+                            primary
+                                .get_i64(key)
+                                .and_then(|n| usize::try_from(n).ok())
+                                .map(|n| n as u64)
+                        };
+                        return Ok(Some(Links {
+                            prev: offset("Prev"),
+                            supplement: offset("XRefStm"),
+                        }));
+                    }
+                }
+                ChainEvent::Commit => {
+                    for (key, value) in std::mem::take(&mut primary) {
+                        self.trailer.insert_if_absent(key, value);
+                    }
+                }
+                _ => {}
+            }
+            Ok(None)
         };
-        let mut parser = Counted::new(&tail, from + position + 9, 1, usize::MAX);
-        let Some(start) = next_integer(&mut parser) else {
-            return Ok(false);
-        };
-        let Ok(mut offset) = usize::try_from(start) else {
-            return Ok(false);
-        };
-        let mut visited = HashSet::new();
-        let mut streams_seen = HashSet::new();
-        let mut first = true;
-        loop {
-            self.check_deadline()?;
-            if !visited.insert(offset) {
-                return Err(parse_error(note!(
-                    "the cross-reference /Prev chain has a cycle"
-                )));
+        walk_sections(&tail[from..], MAX_XREF_SECTIONS, &mut visit).map_err(|fault| match fault {
+            ChainFault::Source(error) => error,
+            ChainFault::Cycle(_) => {
+                parse_error(note!("the cross-reference /Prev chain has a cycle"))
             }
-            if visited.len() > MAX_XREF_SECTIONS {
-                return Err(parse_error(say!(
-                    "the cross-reference /Prev chain has more than {} sections",
-                    MAX_XREF_SECTIONS
-                )));
-            }
-            let section = match self.read_section_at(offset) {
-                Some(section) => section,
-                None if first => return Ok(false),
-                None => break,
-            };
-            first = false;
-            if let Some(stream) = section.xref_stream
-                && streams_seen.insert(stream)
-            {
-                let _ = self.read_section_at(stream);
-            }
-            for (key, value) in section.trailer {
-                self.trailer.insert_if_absent(key, value);
-            }
-            match section.prev {
-                Some(prev) => offset = prev,
-                None => break,
-            }
-        }
-        Ok(true)
+            _ => parse_error(say!(
+                "the cross-reference /Prev chain has more than {} sections",
+                MAX_XREF_SECTIONS
+            )),
+        })
     }
 
-    fn read_section_at(&mut self, offset: usize) -> Option<Section> {
+    fn read_section_at(&mut self, offset: usize) -> Option<Dict> {
         if let Some(section) = self.read_section(offset) {
             return Some(section);
         }
@@ -130,7 +117,7 @@ impl<'a> Document<'a> {
         None
     }
 
-    fn read_section(&mut self, offset: usize) -> Option<Section> {
+    fn read_section(&mut self, offset: usize) -> Option<Dict> {
         let mut size = FIRST_WINDOW;
         loop {
             let window = self.input.window(offset, size).ok()?;
@@ -167,7 +154,7 @@ impl<'a> Document<'a> {
             return None;
         }
         self.read_xref_stream(&stream)?;
-        Some(section_of((*stream.dict).clone()))
+        Some((*stream.dict).clone())
     }
 
     fn insert_entry(&mut self, id: u32, entry: Entry) -> Option<()> {
@@ -178,7 +165,7 @@ impl<'a> Document<'a> {
         Some(())
     }
 
-    fn read_table_body(&mut self, parser: &mut Counted<'_>) -> Option<Section> {
+    fn read_table_body(&mut self, parser: &mut Counted<'_>) -> Option<Dict> {
         // Each entry has at least six bytes.
         let max_rows = self.input.len() / 6;
         let mut permit = |rows: u32| rows as usize <= max_rows;
@@ -199,46 +186,33 @@ impl<'a> Document<'a> {
         let Object::Dict(trailer) = parser.object_as::<Object>().ok()? else {
             return None;
         };
-        Some(section_of(Rc::unwrap_or_clone(trailer)))
+        Some(Rc::unwrap_or_clone(trailer))
     }
 
     fn read_xref_stream(&mut self, stream: &Stream) -> Option<()> {
         let data = self.decode_strict(stream).ok()?;
-        let integers = |key| Some(stream.dict.get(key)?.as_array()?.iter().map(Object::as_i64));
-        let widths: Vec<usize> = integers("W")?
-            .map(|width| usize::try_from(width?).ok().filter(|&width| width <= 8))
-            .collect::<Option<_>>()?;
-        let widths = <[usize; 3]>::try_from(widths)
-            .ok()
-            .filter(|widths| *widths != [0; 3])?;
-        let index = match integers("Index") {
-            Some(index) => index.flatten().collect(),
-            None => vec![0, stream.dict.get_i64("Size").unwrap_or(0)],
-        };
-        let subsections: Vec<(u32, u32)> = index
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map_while(|&[start, count]| {
-                let count = u32::try_from(count.min(u32::MAX.into())).ok()?;
-                Some((u32::try_from(start).ok()?, count))
-            })
-            .collect();
-        let _ = weavon_cos::stream_rows(widths, &subsections, &data, &mut |row| {
-            let entry = match row.kind {
-                1 => usize::try_from(row.second).ok().map(Entry::Offset),
-                2 => u32::try_from(row.second).ok().map(|stream| Entry::Packed {
-                    stream,
-                    index: u32::try_from(row.third).unwrap_or(u32::MAX),
-                }),
-                _ => None,
-            };
-            match entry {
-                Some(entry) => self.insert_entry(row.num, entry),
-                None => Some(()),
-            }
-        });
-        Some(())
+        let array = |key| stream.dict.get(key)?.as_array();
+        read_rows(
+            array("W")?,
+            array("Index"),
+            stream.dict.get_i64("Size").unwrap_or(0),
+            Object::as_i64,
+            &data,
+            &mut |row| {
+                let entry = match row.kind {
+                    1 => usize::try_from(row.second).ok().map(Entry::Offset),
+                    2 => u32::try_from(row.second).ok().map(|stream| Entry::Packed {
+                        stream,
+                        index: u32::try_from(row.third).unwrap_or(u32::MAX),
+                    }),
+                    _ => None,
+                };
+                match entry {
+                    Some(entry) => self.insert_entry(row.num, entry),
+                    None => Some(()),
+                }
+            },
+        )
     }
 
     /// Scans the whole file for `n g obj` and `trailer`, for files with
@@ -311,7 +285,7 @@ impl<'a> Document<'a> {
             match dict.get_name("Type") {
                 Some("ObjStm") => {
                     if let Ok(stream) = self.object_stream(id) {
-                        for (index, &(packed, _)) in stream.objects.iter().enumerate() {
+                        for (index, packed) in stream.index.numbers().enumerate() {
                             let index = u32::try_from(index).unwrap_or(u32::MAX);
                             self.entries
                                 .insert_if_absent(packed, Entry::Packed { stream: id, index });

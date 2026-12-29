@@ -10,6 +10,21 @@ use crate::syntax::{is_one_of, is_whitespace};
 const ENDSTREAM: &[u8] = b"endstream";
 const KEYWORD_SEARCH_LEN: usize = 64;
 
+/// Finds a stream after a dictionary in a repair window. The second position
+/// includes the full lookahead needed to decide whether to grow the window.
+pub fn stream_start(bytes: &[u8], mut end: usize) -> (Option<usize>, usize) {
+    while bytes.get(end).is_some_and(|&b| is_whitespace(b)) {
+        end += 1;
+    }
+    let start = bytes.get(end..).and_then(|tail| {
+        let data = tail.strip_prefix(b"stream")?;
+        let data = data.strip_prefix(b"\r").unwrap_or(data);
+        let data = data.strip_prefix(b"\n").unwrap_or(data);
+        Some(bytes.len() - data.len())
+    });
+    (start, end.saturating_add(b"stream\r\n".len()))
+}
+
 pub(crate) fn extent(
     src: &dyn ByteSource,
     data_offset: u64,

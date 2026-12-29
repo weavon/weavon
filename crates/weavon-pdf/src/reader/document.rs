@@ -11,9 +11,8 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use weavon_ast::SortCold as _;
 use weavon_ast::slicing::EditExt as _;
-use weavon_cos::{Token, read::Counted};
+use weavon_cos::read::{Counted, PackedFault, PackedIndex, stream_start};
 
 use weavon_core::byte_source::ByteSource;
 use weavon_core::{Context, Password};
@@ -23,14 +22,7 @@ use crate::PdfResult as Result;
 use super::budget::{MAX_CMAP_TEXT, MAX_FONT_WORK, Steps};
 use super::decrypt::Decryptor;
 use super::filters::{self, FilterError};
-use super::parser::{Dict, Object, Stream, find, parse_error, rfind};
-
-fn next_integer(parser: &mut Counted<'_>) -> Option<i64> {
-    match parser.next_token() {
-        Ok(Some(Token::Int(value))) => Some(value),
-        _ => None,
-    }
-}
+use super::parser::{Dict, Object, Stream, find, parse_error, read_error};
 
 mod entries;
 mod input;
@@ -79,13 +71,9 @@ enum Entry {
     Packed { stream: u32, index: u32 },
 }
 
-/// A decoded object stream.
-struct ObjectStream {
+struct CachedStream {
     data: Vec<u8>,
-    first: usize,
-    /// The object number and the offset after `/First` of each object.
-    objects: Vec<(u32, u32)>,
-    by_number: Vec<(u32, u32)>,
+    index: PackedIndex,
 }
 
 #[derive(Clone, Default)]
@@ -136,7 +124,7 @@ pub(crate) struct Document<'a> {
     crypt: Option<Decryptor>,
     /// Each loaded object, or the error of its parse.
     cache: crate::U32Map<Result<Object>>,
-    object_streams: crate::U32Map<Rc<ObjectStream>>,
+    object_streams: crate::U32Map<Rc<CachedStream>>,
     object_stream_bytes: usize,
     cached_tokens: usize,
     /// The tokens that all objects can still have.
@@ -165,13 +153,6 @@ pub(crate) struct Document<'a> {
 
 fn empty_dict() -> Rc<Dict> {
     Rc::new(Dict::new())
-}
-
-/// One cross-reference section.
-struct Section {
-    trailer: Dict,
-    prev: Option<usize>,
-    xref_stream: Option<usize>,
 }
 
 impl<'a> Document<'a> {
@@ -438,48 +419,20 @@ impl<'a> Document<'a> {
         let (object, generation, end, data, tokens, full) = loop {
             let window = self.input.window(offset, size)?;
             let mut parser = self.object_parser(&window, offset - window.base);
-            let header = (
-                next_integer(&mut parser),
-                next_integer(&mut parser),
-                parser.next_token(),
-            );
-            let (object, generation) = match header {
-                (Some(id), Some(generation), Ok(Some(Token::Keyword(b"obj")))) => {
-                    let generation = u16::try_from(generation).unwrap_or_default();
-                    if expect.is_some_and(|expect| i64::from(expect) != id) {
-                        (
-                            Err(parse_error(note!("an object number does not match"))),
-                            generation,
-                        )
-                    } else {
-                        let object = self.read_object(&mut parser, parts.as_deref_mut());
-                        (object, generation)
-                    }
-                }
-                _ => (Err(parse_error(note!("an object header is not valid"))), 0),
+            let (object, generation) = match parser.header(expect) {
+                Ok(generation) => (
+                    self.read_object(&mut parser, parts.as_deref_mut()),
+                    generation,
+                ),
+                Err(error) => (Err(read_error(error)), 0),
             };
             let end = parser.pos();
-            let mut read = end;
-            let mut data = None;
-            if let Ok(Object::Dict(_)) = object {
-                while window
-                    .get(read)
-                    .is_some_and(|&b| super::parser::is_white(b))
-                {
-                    read += 1;
-                }
-                if window.get(read..).is_some_and(|s| s.starts_with(b"stream")) {
-                    let mut position = read + 6;
-                    if window.get(position) == Some(&b'\r') {
-                        position += 1;
-                    }
-                    if window.get(position) == Some(&b'\n') {
-                        position += 1;
-                    }
-                    data = Some(window.base + position);
-                }
-                read += b"stream\r\n".len();
-            }
+            let (data, read) = if let Ok(Object::Dict(_)) = object {
+                let (start, read) = stream_start(&window, end);
+                (start.map(|position| window.base + position), read)
+            } else {
+                (None, end)
+            };
             if window.reaches_end || read + WINDOW_MARGIN <= window.len() {
                 let tokens = parser.tokens();
                 let full = parser.at_token_limit();
@@ -556,7 +509,7 @@ impl<'a> Document<'a> {
         }
     }
 
-    fn object_stream(&mut self, id: u32) -> Result<Rc<ObjectStream>> {
+    fn object_stream(&mut self, id: u32) -> Result<Rc<CachedStream>> {
         if let Some(stream) = self.object_streams.get(&id) {
             return Ok(Rc::clone(stream));
         }
@@ -570,42 +523,17 @@ impl<'a> Document<'a> {
         let (Ok(count), Ok(first)) = (usize::try_from(count), usize::try_from(first)) else {
             return Err(parse_error(note!("an object stream header is not valid")));
         };
-        if first > data.len() || count > data.len() / 2 + 1 {
-            return Err(parse_error(note!("an object stream header is not valid")));
-        }
-        let Some(head) = data.get(..first) else {
-            return Err(parse_error(note!("an object stream header is not valid")));
-        };
-        let mut parser = Counted::new(head, 0, 1, usize::MAX);
-        let mut objects = Vec::new();
-        for _ in 0..count {
-            if objects.len() >= MAX_OBJECTS {
-                return Err(self.object_limit());
-            }
-            let (Some(packed), Some(offset)) =
-                (next_integer(&mut parser), next_integer(&mut parser))
-            else {
-                break;
-            };
-            let (Ok(packed), Ok(offset)) = (u32::try_from(packed), u32::try_from(offset)) else {
-                break;
-            };
-            objects.push((packed, offset));
-        }
-        objects.shrink_to_fit();
-        let mut by_number = objects.clone();
-        by_number.sort_cold_by_key(|&(packed, _)| packed);
+        let index =
+            PackedIndex::read(&data, first, count, MAX_OBJECTS).map_err(|error| match error {
+                PackedFault::TooMany => self.object_limit(),
+                _ => parse_error(note!("an object stream header is not valid")),
+            })?;
         if self.object_stream_bytes > MAX_LIVE_STREAM_BYTES {
             self.object_streams.clear();
             self.object_stream_bytes = 0;
         }
-        self.object_stream_bytes += data.len() + 2 * std::mem::size_of_val(objects.as_slice());
-        let stream = Rc::new(ObjectStream {
-            data,
-            first,
-            objects,
-            by_number,
-        });
+        self.object_stream_bytes += data.len() + index.storage_bytes();
+        let stream = Rc::new(CachedStream { data, index });
         self.object_streams.insert(id, Rc::clone(&stream));
         Ok(stream)
     }
@@ -618,17 +546,9 @@ impl<'a> Document<'a> {
         mut parts: Option<&mut ObjectParts>,
     ) -> Result<Object> {
         let stream = self.object_stream(stream)?;
-        let offset = match stream.objects.get(index as usize) {
-            Some(&(packed, offset)) if packed == id => offset,
-            _ => {
-                let first = stream.by_number.partition_point(|&(packed, _)| packed < id);
-                match stream.by_number.get(first) {
-                    Some(&(packed, offset)) if packed == id => offset,
-                    _ => return Ok(Object::Null),
-                }
-            }
+        let Some(start) = stream.index.start(id, index) else {
+            return Ok(Object::Null);
         };
-        let start = stream.first.saturating_add(offset as usize);
         if start >= stream.data.len() {
             return Err(parse_error(note!("an object stream offset is not valid")));
         }

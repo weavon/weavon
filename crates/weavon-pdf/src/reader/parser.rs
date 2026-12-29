@@ -241,6 +241,8 @@ pub(crate) fn read_error(error: ReadFault<'_>) -> BoxError {
         ReadFault::Lex(_) => parse_error(note!("unterminated literal string")),
         ReadFault::Tokens => parse_error_str(cold!("the data has more tokens than the limit")),
         ReadFault::Depth(limit) => parse_error(say!("objects nest deeper than {} levels", limit)),
+        ReadFault::Header => parse_error(note!("an object header is not valid")),
+        ReadFault::Number => parse_error(note!("an object number does not match")),
         ReadFault::End => parse_error(note!("unexpected end of data")),
         ReadFault::EndArray => parse_error(note!("unterminated array")),
         ReadFault::EndDict => parse_error(note!("unterminated dictionary")),
@@ -301,16 +303,6 @@ pub(crate) fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize>
         .windows(needle.len())
         .position(|window| window == needle)
         .map(|index| index + from)
-}
-
-/// Returns the last position of `needle` in `haystack`.
-pub(crate) fn rfind(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || needle.len() > haystack.len() {
-        return None;
-    }
-    haystack
-        .windows(needle.len())
-        .rposition(|window| window == needle)
 }
 
 #[cfg(test)]

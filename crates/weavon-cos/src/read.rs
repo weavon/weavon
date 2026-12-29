@@ -2,8 +2,11 @@
 
 pub use crate::cmap::{CmapEvent, MAX_CMAP_DESTINATION, MAX_CMAP_ENTRIES, visit_cmap};
 pub use crate::object::into_entries;
+pub use crate::objstm::{PackedFault, PackedIndex};
 pub use crate::parser::{Counted, Value, import_value_at};
 pub use crate::raw::into_raw_entries;
+pub use crate::stream::stream_start;
+pub use crate::xref::{ChainEvent, ChainFault, Links, read_rows, walk_sections};
 
 /// Why a source value cannot be imported.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,6 +32,10 @@ pub enum ImportFault {
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub enum ReadFault<'a> {
+    /// The indirect object does not begin with two integers and `obj`.
+    Header,
+    /// The number in the header differs from the requested object number.
+    Number,
     /// The form of the unterminated string.
     Lex(crate::StringForm),
     /// The cursor spent its token budget.

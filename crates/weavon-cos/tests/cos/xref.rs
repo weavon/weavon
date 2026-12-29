@@ -1,5 +1,6 @@
 use weavon_core::CancelToken;
 use weavon_core::byte_source::SliceSource;
+use weavon_cos::read::{ChainEvent, ChainFault, Links, read_rows, walk_sections};
 use weavon_cos::{
     CosDoc, CosError, CosLimits, Indirect, Lexer, Limit, ObjRef, Object, ParsePolicy, PdfString,
     StreamRow, TableRow, Token, Version, XrefEntry, XrefKind, stream_rows,
@@ -682,4 +683,80 @@ fn a_short_cross_reference_stream_gives_the_rows_before_its_end() {
     for widths in [[0; 3], [9, 1, 1], [1, usize::MAX, 1]] {
         assert_eq!(read(widths, &[(0, 1)], &data), (None, Vec::new()));
     }
+}
+
+#[test]
+fn primary_offsets_and_supplemental_offsets_have_separate_histories() {
+    let mut sections = Vec::new();
+    let mut commits = 0;
+    let mut checks = 0;
+    let result = walk_sections(b"startxref 50 startxref +20", 2, &mut |event| {
+        match event {
+            ChainEvent::Check => checks += 1,
+            ChainEvent::Section {
+                offset,
+                supplemental,
+            } => {
+                sections.push((offset, supplemental));
+                if !supplemental {
+                    return Ok(Some(Links {
+                        prev: Some(10),
+                        supplement: Some(10),
+                    }));
+                }
+            }
+            ChainEvent::Commit => commits += 1,
+            _ => {}
+        }
+        Ok::<_, ()>(None)
+    });
+    assert!(matches!(result, Err(ChainFault::Cycle(10))));
+    assert_eq!(checks, 3);
+    assert_eq!(sections, [(20, false), (10, true), (10, false)]);
+    assert_eq!(commits, 2);
+    let limit = walk_sections(b"startxref 0", 64, &mut |event| {
+        Ok::<_, ()>(match event {
+            ChainEvent::Section { offset, .. } => Some(Links {
+                prev: Some(offset + 1),
+                supplement: None,
+            }),
+            _ => None,
+        })
+    });
+    assert!(matches!(limit, Err(ChainFault::TooMany)));
+}
+
+#[test]
+fn repair_skips_missing_index_values_and_stops_at_a_bad_pair_or_short_row() {
+    let rows = |widths: &[i64], index: Option<&[i64]>| {
+        let mut numbers = Vec::new();
+        read_rows(
+            widths,
+            index,
+            8,
+            |&n| (n != -2).then_some(n),
+            &[3, 4, 5],
+            &mut |row| {
+                numbers.push((row.num, row.second));
+                Some(())
+            },
+        )?;
+        Some(numbers)
+    };
+    for widths in [
+        &[1, 1][..],
+        &[0, 0, 0],
+        &[1, -1, 1],
+        &[0, 9, 0],
+        &[0, -2, 1],
+    ] {
+        assert_eq!(rows(widths, None), None);
+    }
+    let widths = &[0, 1, 0];
+    assert_eq!(rows(widths, None), Some(vec![(0, 3), (1, 4), (2, 5)]));
+    assert_eq!(
+        rows(widths, Some(&[7, -2, 1, -1, 1, 2, 1])),
+        Some(vec![(7, 3)])
+    );
+    assert_eq!(rows(widths, Some(&[8, 1, 6])), Some(vec![(8, 3)]));
 }

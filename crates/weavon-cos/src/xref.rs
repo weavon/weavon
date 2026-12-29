@@ -150,10 +150,7 @@ impl Footer {
     pub(crate) fn last(src: &dyn ByteSource, limits: &CosLimits) -> Result<Self> {
         let start = src.len().saturating_sub(STARTXREF_SEARCH_LEN as u64);
         let tail = read_range(src, start, STARTXREF_SEARCH_LEN)?;
-        let Some(at) = tail
-            .windows(STARTXREF.len())
-            .rposition(|window| window == STARTXREF)
-        else {
+        let Some(at) = last_startxref(&tail) else {
             return Err(CosError::malformed(
                 start,
                 "the last 1024 bytes have no startxref keyword",
@@ -182,6 +179,130 @@ pub(crate) fn ends_with_marker(src: &dyn ByteSource, limits: &CosLimits) -> Resu
     Ok(cur.peek()?.is_none())
 }
 
+fn last_startxref(tail: &[u8]) -> Option<usize> {
+    tail.windows(STARTXREF.len())
+        .rposition(|window| window == STARTXREF)
+}
+
+/// Work on a cross-reference chain, in file lookup order.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub enum ChainEvent {
+    /// Check the deadline before a primary section, even on a cycle.
+    Check,
+    /// Read a primary section or its supplemental stream.
+    Section {
+        /// Absolute offset given by the file.
+        offset: u64,
+        /// Only a primary section contributes a trailer and links.
+        supplemental: bool,
+    },
+    /// Apply the primary trailer after reading any supplemental rows.
+    Commit,
+}
+
+/// The links in one primary trailer.
+#[derive(Debug, Clone, Copy)]
+pub struct Links {
+    /// The preceding revision.
+    pub prev: Option<u64>,
+    /// The cross-reference stream for this revision.
+    pub supplement: Option<u64>,
+}
+
+/// Why a cross-reference walk stopped.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ChainFault<E> {
+    /// The visitor returned an error.
+    Source(E),
+    /// A primary section points back to this offset.
+    Cycle(u64),
+    /// The next primary section would exceed the limit.
+    TooMany,
+}
+
+type Visit<'a, E> = dyn FnMut(ChainEvent) -> std::result::Result<Option<Links>, E> + 'a;
+
+/// Visits sections in a repair window. Return links for a readable primary
+/// section and `None` otherwise. A bad first section returns `false`. A bad
+/// older section ends a usable chain. Each supplement is visited once.
+///
+/// # Errors
+///
+/// Returns [`ChainFault`] on a visitor error, a cycle or too many sections.
+pub fn walk_sections<E>(
+    tail: &[u8],
+    max_sections: usize,
+    visit: &mut Visit<'_, E>,
+) -> std::result::Result<bool, ChainFault<E>> {
+    let tail = &tail[tail.len().saturating_sub(STARTXREF_SEARCH_LEN)..];
+    let Some(at) = last_startxref(tail) else {
+        return Ok(false);
+    };
+    let mut lexer = Lexer::new(tail, at + STARTXREF.len(), ParsePolicy::Repair);
+    let Ok(Some(Token::Int(value))) = lexer.next_token() else {
+        return Ok(false);
+    };
+    let Ok(start) = usize::try_from(value) else {
+        return Ok(false);
+    };
+    walk(start as u64, max_sections, Supplements::Separate, visit)
+}
+
+enum Supplements {
+    Separate,
+    Inline,
+}
+
+fn walk<E>(
+    mut offset: u64,
+    max: usize,
+    supplements: Supplements,
+    visit: &mut Visit<'_, E>,
+) -> std::result::Result<bool, ChainFault<E>> {
+    let mut seen = CosSet::new();
+    let mut streams = CosSet::new();
+    let mut count = 0;
+    loop {
+        visit(ChainEvent::Check).map_err(ChainFault::Source)?;
+        if !seen.insert(offset) {
+            return Err(ChainFault::Cycle(offset));
+        }
+        if count == max {
+            return Err(ChainFault::TooMany);
+        }
+        let Some(links) = visit(ChainEvent::Section {
+            offset,
+            supplemental: false,
+        })
+        .map_err(ChainFault::Source)?
+        else {
+            return Ok(count != 0);
+        };
+        count += 1;
+        match supplements {
+            Supplements::Inline => seen.extend(links.supplement),
+            Supplements::Separate => {
+                if let Some(offset) = links.supplement
+                    && streams.insert(offset)
+                {
+                    visit(ChainEvent::Section {
+                        offset,
+                        supplemental: true,
+                    })
+                    .map_err(ChainFault::Source)?;
+                }
+                visit(ChainEvent::Commit).map_err(ChainFault::Source)?;
+            }
+        }
+        let Some(prev) = links.prev else {
+            return Ok(true);
+        };
+        offset = prev;
+    }
+}
+
 /// Reads each cross-reference section from the last `startxref` along the
 /// `/Prev` chain. A newer section hides the entries of an older one.
 pub(crate) fn read_chain(
@@ -193,39 +314,25 @@ pub(crate) fn read_chain(
     if footer.offset >= src.len() {
         return Err(not_an_offset(footer.keyword));
     }
-    let mut offset = footer.offset;
     let mut chain = Chain {
         revisions: Vec::new(),
         index: CosMap::new(),
     };
-    let mut seen = CosSet::new();
-    loop {
-        limits.check()?;
-        if !seen.insert(offset) {
-            if limits.policy == ParsePolicy::Repair {
-                return Ok(chain);
-            }
-            return Err(CosError::malformed(
-                offset,
-                "the /Prev chain comes back to a section that it read before",
-            ));
-        }
-        if chain.revisions.len() == limits.max_revisions {
-            return Err(CosError::Limit(Limit::Revisions));
-        }
+    let mut read = |event| {
+        let ChainEvent::Section { offset, .. } = event else {
+            limits.check()?;
+            return Ok(None);
+        };
         let (revision, section) = Section::read(src, offset, limits, decoded)?;
-        seen.extend(revision.xref.stream_offset());
         for (num, entry) in section.entries(limits.policy) {
             if chain.index.len() >= limits.max_objects as usize && !chain.index.contains_key(&num) {
                 return Err(CosError::Limit(Limit::Objects));
             }
             chain.index.get_or_insert(num, entry);
         }
-        let prev = revision.trailer.get(b"Prev").cloned();
-        chain.revisions.push(revision);
-        offset = match prev {
-            None => return Ok(chain),
-            Some(Object::Int(prev)) if prev >= 0 => prev as u64,
+        let prev = match revision.trailer.get(b"Prev") {
+            None => None,
+            Some(&Object::Int(prev)) if prev >= 0 => Some(prev as u64),
             Some(_) => {
                 return Err(CosError::malformed(
                     offset,
@@ -233,6 +340,24 @@ pub(crate) fn read_chain(
                 ));
             }
         };
+        let supplement = revision.xref.stream_offset();
+        chain.revisions.push(revision);
+        Ok(Some(Links { prev, supplement }))
+    };
+    match walk(
+        footer.offset,
+        limits.max_revisions,
+        Supplements::Inline,
+        &mut read,
+    ) {
+        Ok(_) => Ok(chain),
+        Err(ChainFault::Source(error)) => Err(error),
+        Err(ChainFault::Cycle(_)) if limits.policy == ParsePolicy::Repair => Ok(chain),
+        Err(ChainFault::Cycle(offset)) => Err(CosError::malformed(
+            offset,
+            "the /Prev chain comes back to a section that it read before",
+        )),
+        Err(ChainFault::TooMany) => Err(CosError::Limit(Limit::Revisions)),
     }
 }
 
@@ -594,6 +719,51 @@ pub struct StreamRow {
     pub third: u64,
 }
 
+fn row_widths<T>(values: &[T], integer: fn(&T) -> Option<i64>) -> Option<[usize; 3]> {
+    let values = <&[T; 3]>::try_from(values).ok()?;
+    let widths = values.each_ref().map(|item| {
+        integer(item)
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(usize::MAX)
+    });
+    valid_widths(widths).then_some(widths)
+}
+
+fn valid_widths(widths: [usize; 3]) -> bool {
+    widths != [0; 3] && widths.iter().all(|&width| width <= 8)
+}
+
+/// Reads a repair stream with the supplied integer projection. Ignores
+/// non-integers in `index` and keeps rows up to the first damaged pair or
+/// truncated row. Returns `None` only for an invalid width array.
+pub fn read_rows<T>(
+    widths: &[T],
+    index: Option<&[T]>,
+    size: i64,
+    integer: fn(&T) -> Option<i64>,
+    data: &[u8],
+    visit: &mut dyn FnMut(StreamRow) -> Option<()>,
+) -> Option<()> {
+    let widths = row_widths(widths, integer)?;
+    let mut rows = data.chunks_exact(widths.iter().sum());
+    let mut subsection = |first: i64, count: i64| {
+        let first = u32::try_from(first).ok()?;
+        let count = u32::try_from(count.min(u32::MAX.into())).ok()?;
+        visit_rows(widths, &mut rows, first, count, visit)
+    };
+    if let Some(index) = index {
+        let mut values = index.iter().filter_map(integer);
+        while let (Some(first), Some(count)) = (values.next(), values.next()) {
+            if subsection(first, count).is_none() {
+                break;
+            }
+        }
+    } else {
+        subsection(0, size);
+    }
+    Some(())
+}
+
 /// Reads the rows of a cross-reference stream from its decoded `data`, and
 /// gives each row to `visit`. `subsections` has the first object number and
 /// the number of rows of each subsection. Returns `None` for a width above 8,
@@ -607,22 +777,32 @@ pub fn stream_rows(
     data: &[u8],
     visit: &mut dyn FnMut(StreamRow) -> Option<()>,
 ) -> Option<()> {
-    if widths.iter().any(|&width| width > 8) || widths == [0; 3] {
+    if !valid_widths(widths) {
         return None;
     }
-    let [first_len, second_len, _] = widths;
     let mut rows = data.chunks_exact(widths.iter().sum());
     for &(first, count) in subsections {
-        for num in (first..=u32::MAX).take(count as usize) {
-            let (kind, rest) = rows.next()?.split_at_checked(first_len)?;
-            let (second, third) = rest.split_at_checked(second_len)?;
-            visit(StreamRow {
-                num,
-                kind: if first_len == 0 { 1 } else { be(kind) },
-                second: be(second),
-                third: be(third),
-            })?;
-        }
+        visit_rows(widths, &mut rows, first, count, visit)?;
+    }
+    Some(())
+}
+
+fn visit_rows(
+    [first_len, second_len, _]: [usize; 3],
+    rows: &mut std::slice::ChunksExact<'_, u8>,
+    first: u32,
+    count: u32,
+    visit: &mut dyn FnMut(StreamRow) -> Option<()>,
+) -> Option<()> {
+    for num in (first..=u32::MAX).take(count as usize) {
+        let (kind, rest) = rows.next()?.split_at_checked(first_len)?;
+        let (second, third) = rest.split_at_checked(second_len)?;
+        visit(StreamRow {
+            num,
+            kind: if first_len == 0 { 1 } else { be(kind) },
+            second: be(second),
+            third: be(third),
+        })?;
     }
     Some(())
 }
@@ -641,14 +821,10 @@ impl RowLayout {
             )
         };
         let widths = match dict.get(b"W") {
-            Some(Object::Array(items)) => <&[Object; 3]>::try_from(items.as_slice())
-                .ok()
-                .map(|items| items.each_ref().map(|item| item.as_int().unwrap_or(-1))),
+            Some(Object::Array(items)) => row_widths(items, Object::as_int),
             _ => None,
         }
-        .filter(|widths| widths.iter().all(|width| (0..=8).contains(width)) && *widths != [0; 3])
-        .ok_or_else(malformed)?
-        .map(|width| width as usize);
+        .ok_or_else(malformed)?;
         let size = dict
             .get_int(b"Size")
             .and_then(|size| u64::try_from(size).ok())

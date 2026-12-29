@@ -11,9 +11,102 @@ use crate::error::{CosError, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Object};
 use crate::parser::parse_object;
-use crate::syntax::{ParsePolicy, Token};
+use crate::sort::sorted_by;
+use crate::syntax::{Lexer, ParsePolicy, Token};
 
 const CACHE_BYTES: usize = 8 << 20;
+
+fn pair(
+    number: Option<Token<'_>>,
+    offset: Option<Token<'_>>,
+) -> std::result::Result<(u32, usize), &'static str> {
+    let (Some(Token::Int(num)), Some(Token::Int(at))) = (number, offset) else {
+        return Err("the header of an object stream is not pairs of integers");
+    };
+    match (u32::try_from(num), usize::try_from(at)) {
+        (Ok(num), Ok(at)) => Ok((num, at)),
+        _ => Err("the header of an object stream has a negative value"),
+    }
+}
+
+/// Why a decoded object stream cannot be indexed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PackedFault {
+    /// The header or object count cannot fit in the decoded data.
+    Header,
+    /// The next pair would exceed the object limit.
+    TooMany,
+}
+
+/// Offsets in an object stream, in header order and in stable number order.
+pub struct PackedIndex {
+    first: usize,
+    pairs: Vec<(u32, u32)>,
+    by_number: Vec<(u32, u32)>,
+}
+
+impl PackedIndex {
+    /// Indexes the valid pair prefix before `first`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PackedFault::Header`] for invalid bounds or [`PackedFault::TooMany`]
+    /// when reading another pair would exceed `limit`.
+    pub fn read(
+        data: &[u8],
+        first: usize,
+        count: usize,
+        limit: usize,
+    ) -> std::result::Result<Self, PackedFault> {
+        let header = data.get(..first).ok_or(PackedFault::Header)?;
+        if count > data.len() / 2 + 1 {
+            return Err(PackedFault::Header);
+        }
+        let mut lexer = Lexer::new(header, 0, ParsePolicy::Repair);
+        let mut next = || lexer.next_token().ok().flatten();
+        let mut pairs = Vec::new();
+        for i in 0..count {
+            if i >= limit {
+                return Err(PackedFault::TooMany);
+            }
+            let Ok((num, at)) = pair(next(), next()) else {
+                break;
+            };
+            let Ok(at) = u32::try_from(at) else { break };
+            pairs.push((num, at));
+        }
+        pairs.shrink_to_fit();
+        let by_number = sorted_by(pairs.clone(), |a, b| a.0.cmp(&b.0));
+        Ok(Self {
+            first,
+            pairs,
+            by_number,
+        })
+    }
+
+    /// Lists the numbers in the order used by a compressed cross-reference entry.
+    pub fn numbers(&self) -> impl Iterator<Item = u32> + '_ {
+        self.pairs.iter().map(|&(number, _)| number)
+    }
+
+    /// Returns the start in decoded data, even if the offset runs past its end.
+    /// If the index names another object, the first matching number wins.
+    pub fn start(&self, number: u32, index: u32) -> Option<usize> {
+        let matches = |&&(n, _): &&(u32, u32)| n == number;
+        let &(_, at) = self.pairs.get(index as usize).filter(matches).or_else(|| {
+            let first = self.by_number.partition_point(|&(n, _)| n < number);
+            self.by_number.get(first).filter(matches)
+        })?;
+        Some(self.first.saturating_add(at as usize))
+    }
+
+    /// Bytes occupied by both tables, excluding the decoded stream.
+    pub fn storage_bytes(&self) -> usize {
+        std::mem::size_of_val(self.pairs.as_slice())
+            + std::mem::size_of_val(self.by_number.as_slice())
+    }
+}
 
 pub(crate) struct ObjStm {
     data: Vec<u8>,
@@ -51,22 +144,10 @@ impl ObjStm {
         let mut cur = Cursor::new(&src, 0, limits);
         let mut header = Vec::new();
         for _ in 0..count {
-            let pair = (cur.next_token()?, cur.next_token()?);
-            let (Some(Token::Int(num)), Some(Token::Int(at))) = pair else {
-                if repair {
-                    break;
-                }
-                return Err(malformed(
-                    "the header of an object stream is not pairs of integers",
-                ));
-            };
-            let (Ok(num), Ok(at)) = (u32::try_from(num), usize::try_from(at)) else {
-                if repair {
-                    break;
-                }
-                return Err(malformed(
-                    "the header of an object stream has a negative value",
-                ));
+            let (num, at) = match pair(cur.next_token()?, cur.next_token()?) {
+                Ok(pair) => pair,
+                Err(_) if repair => break,
+                Err(reason) => return Err(malformed(reason)),
             };
             header.push((num, first.saturating_add(at)));
         }

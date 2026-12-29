@@ -1,4 +1,5 @@
 use weavon_core::byte_source::SliceSource;
+use weavon_cos::read::{PackedFault, PackedIndex};
 use weavon_cos::{
     CosDoc, CosError, CosLimits, Indirect, Limit, ObjRef, Object, ParsePolicy, PdfString,
 };
@@ -168,4 +169,28 @@ fn the_total_limit_covers_the_cross_reference_streams_and_each_other_stream() {
             "{policy:?} gave {short:?}"
         );
     }
+}
+
+#[test]
+fn a_repaired_index_keeps_the_good_prefix_and_charges_both_tables() {
+    let data = b"8 3 8 0 7 99 6 bad    42 7";
+    let index = PackedIndex::read(data, 22, 4, 4).unwrap();
+    assert_eq!(index.numbers().collect::<Vec<_>>(), [8, 8, 7]);
+    assert_eq!(index.start(8, 1), Some(22));
+    assert_eq!(index.start(8, 2), Some(25));
+    assert_eq!(index.start(7, 0), Some(121));
+    assert_eq!(index.start(6, 3), None);
+    assert_eq!(index.storage_bytes(), 48);
+    assert!(matches!(
+        PackedIndex::read(data, 22, 4, 3),
+        Err(PackedFault::TooMany)
+    ));
+    assert!(matches!(
+        PackedIndex::read(data, data.len() + 1, 1, 3),
+        Err(PackedFault::Header)
+    ));
+    assert!(matches!(
+        PackedIndex::read(data, 0, data.len(), 3),
+        Err(PackedFault::Header)
+    ));
 }

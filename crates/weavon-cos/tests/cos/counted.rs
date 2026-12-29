@@ -1,4 +1,4 @@
-use weavon_cos::read::{CmapEvent, Counted, ReadFault, into_entries, visit_cmap};
+use weavon_cos::read::{CmapEvent, Counted, ReadFault, into_entries, stream_start, visit_cmap};
 use weavon_cos::{Name, Object, Token};
 
 #[test]
@@ -129,5 +129,29 @@ fn inline_data_ends_at_the_first_delimited_ei_without_spending_a_token() {
         let mut input = Counted::new(data, 0, 1, 1);
         input.skip_inline_image_data();
         assert_eq!(input.pos(), data.len());
+    }
+}
+
+#[test]
+fn a_header_spends_three_tokens_even_if_its_first_field_is_invalid() {
+    let mut input = Counted::new(b"bad 0 obj 12 -1 obj 8 5 obj", 0, 1, 9);
+    assert!(matches!(input.header(None), Err(ReadFault::Header)));
+    assert_eq!(input.tokens(), 3);
+    assert_eq!(input.header(Some(12)).unwrap(), 0);
+    assert!(matches!(input.header(Some(9)), Err(ReadFault::Number)));
+    assert!(input.at_token_limit());
+}
+
+#[test]
+fn a_stream_prefix_needs_space_for_both_line_end_bytes_in_the_window() {
+    for (bytes, start) in [
+        (&b" stream\r\nx"[..], Some(9)),
+        (b" stream\nx", Some(8)),
+        (b" stream\rx", Some(8)),
+        (b" streamx", Some(7)),
+        (b" strea", None),
+        (b" %\nstream", None),
+    ] {
+        assert_eq!(stream_start(bytes, 0), (start, 9));
     }
 }

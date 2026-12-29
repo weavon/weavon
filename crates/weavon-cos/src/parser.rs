@@ -91,11 +91,21 @@ fn parse<T: Build>(bytes: &[u8], limits: &CosLimits) -> Result<T> {
     }
 }
 
+fn header_numbers(
+    number: Option<Token<'_>>,
+    generation: Option<Token<'_>>,
+    keyword: Option<Token<'_>>,
+) -> Option<(i64, i64)> {
+    match (number, generation, keyword) {
+        (Some(Token::Int(n)), Some(Token::Int(g)), Some(Token::Keyword(b"obj"))) => Some((n, g)),
+        _ => None,
+    }
+}
+
 pub(crate) fn parse_header(cur: &mut Cursor<'_>) -> Result<ObjRef> {
     let start = cur.pos();
-    let header = (cur.next_token()?, cur.next_token()?, cur.next_token()?);
-    let (Some(Token::Int(num)), Some(Token::Int(generation)), Some(Token::Keyword(b"obj"))) =
-        header
+    let Some((num, generation)) =
+        header_numbers(cur.next_token()?, cur.next_token()?, cur.next_token()?)
     else {
         return Err(CosError::malformed(
             start,
@@ -618,6 +628,21 @@ impl<'a> Counted<'a> {
         })?;
         self.tokens += usize::from(token.is_some());
         Ok(token)
+    }
+
+    /// Reads all three header tokens and returns the generation, or zero if it is out of range.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReadFault::Header`] for a malformed header or [`ReadFault::Number`]
+    /// when the object number differs from `expected`.
+    pub fn header(&mut self, expected: Option<u32>) -> ReadResult<u16, ReadFault<'a>> {
+        let mut next = || self.next_token().ok().flatten();
+        let (num, generation) = header_numbers(next(), next(), next()).ok_or(ReadFault::Header)?;
+        if expected.is_some_and(|expected| i64::from(expected) != num) {
+            return Err(ReadFault::Number);
+        }
+        Ok(u16::try_from(generation).unwrap_or_default())
     }
 
     /// Reads an array element's first token or consumes the closing bracket.
