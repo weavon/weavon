@@ -142,6 +142,9 @@ impl FastLine<'_> {
     /// a prefix is active or the byte limit would be exceeded.
     #[inline]
     pub fn cr(&mut self) -> bool {
+        if self.engine.stopped() {
+            return false;
+        }
         if self.prefix_len != 0 {
             return false;
         }
@@ -166,6 +169,9 @@ impl FastLine<'_> {
     /// modifying state if the byte limit or column guard would be exceeded.
     #[inline(always)]
     pub fn write_word_space(&mut self, word: &str) -> bool {
+        if self.engine.stopped() {
+            return false;
+        }
         let len = word.len();
         if (len | self.col as usize) > 1_000_000 {
             return false;
@@ -272,6 +278,9 @@ impl FastLine<'_> {
     }
 
     fn write_payload_no_space<P: TextPayload>(&mut self, payload: P) -> bool {
+        if self.engine.stopped() {
+            return false;
+        }
         let len = payload.len();
         if (len | self.col as usize) > 1_000_000 {
             return false;

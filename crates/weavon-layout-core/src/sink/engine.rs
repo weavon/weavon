@@ -245,17 +245,16 @@ impl Engine {
         }
     }
 
-    fn stopped(&mut self) -> bool {
-        self.stop.as_mut().is_some_and(Stop::step)
+    pub(super) fn stopped(&mut self) -> bool {
+        if !self.exceeded && self.stop.as_mut().is_some_and(Stop::step) {
+            self.exceeded = true;
+        }
+        self.exceeded
     }
 
     /// Executes or buffers one event.
     pub(super) fn step(&mut self, ev: Ev<'_>, source: Source<'_>) {
-        if self.exceeded {
-            return;
-        }
         if self.stopped() {
-            self.exceeded = true;
             return;
         }
         if self.in_place.is_some() {
@@ -360,7 +359,7 @@ impl Engine {
         let now_all_text = look.all_text;
         match term {
             None => {
-                if now_all_text && self.stop.is_none() && !self.count_only {
+                if now_all_text && !self.count_only {
                     if let Ev::Text(parts, _) = ev {
                         for part in parts {
                             self.buffer.text.push_str(part);

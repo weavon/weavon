@@ -13,7 +13,6 @@ impl Engine {
         if let Some((term, fast_width)) = self.term.take() {
             if let Some(width) = fast_width
                 && !self.exceeded
-                && self.stop.is_none()
                 && !self.count_only
             {
                 self.flush_buffer_text(width);
@@ -112,7 +111,7 @@ impl Engine {
     #[inline(always)]
     fn feed_text_payload<P: TextPayload>(&mut self, payload: P, width: isize) {
         let total_len = payload.len();
-        if self.exceeded || self.stop.is_some() || self.count_only || !self.pending.is_empty() {
+        if self.stopped() || self.count_only || !self.pending.is_empty() {
             payload.feed_ev(self, width);
             return;
         }
@@ -243,12 +242,7 @@ impl Engine {
     /// space (`text_sized` + `space`). Avoids buffering the word into
     /// `self.buffer.text` and copying it back out on the very next space.
     pub(super) fn feed_word_space(&mut self, text: &str, width: isize) {
-        if !self.exceeded
-            && self.stop.is_none()
-            && !self.count_only
-            && self.pending.is_empty()
-            && self.look.is_none()
-        {
+        if !self.stopped() && !self.count_only && self.pending.is_empty() && self.look.is_none() {
             if let Some((space_pos, following)) = self.in_place.take() {
                 let new_following = following.wrapping_add(width);
                 let will_wrap = self.line_length.is_some_and(|limit| {
@@ -320,12 +314,7 @@ impl Engine {
 
     /// Fast path for a non-space break (`cr`, `newline`, `blankline`).
     pub(super) fn feed_break(&mut self, kind: Break) {
-        if self.exceeded
-            || self.stop.is_some()
-            || self.count_only
-            || !self.pending.is_empty()
-            || self.look.is_some()
-        {
+        if self.stopped() || self.count_only || !self.pending.is_empty() || self.look.is_some() {
             self.feed(Ev::Break(kind));
             return;
         }
@@ -337,7 +326,7 @@ impl Engine {
 
     /// Fast path for a breakable space.
     pub(super) fn feed_space(&mut self) {
-        if self.exceeded || self.stop.is_some() || self.count_only || !self.pending.is_empty() {
+        if self.stopped() || self.count_only || !self.pending.is_empty() {
             self.feed(Ev::Break(Break::Space));
             return;
         }

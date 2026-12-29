@@ -219,6 +219,42 @@ fn a_stop_ends_each_layout_at_the_check_that_returns_true() {
 }
 
 #[test]
+fn a_stop_during_a_fast_line_discards_the_partial_line() {
+    let (stop, checks) = stop_on_check(3);
+    let mut sink = Sink::with_stop(Some(37), usize::MAX, stop);
+    {
+        let mut line = sink.try_fast_line().unwrap();
+        for _ in 0..2_000 {
+            if !line.write_word_space("one") {
+                break;
+            }
+        }
+    }
+    assert_eq!(checks.load(Ordering::Relaxed), 3);
+    assert!(sink.finish().is_none());
+}
+
+#[test]
+fn the_direct_text_path_checks_cancellation_while_wrapping() {
+    let write = |stop| {
+        let mut sink = Sink::with_stop(Some(37), usize::MAX, stop);
+        for _ in 0..2_000 {
+            sink.text_sized_space("one", 3);
+            sink.text_parts_sized(&["tw", "o"], 3, 3);
+            sink.space();
+        }
+        sink.finish()
+    };
+    let (never, checks) = stop_on_check(usize::MAX);
+    let expected = write(None).unwrap();
+    assert_eq!(write(never).unwrap(), expected);
+    assert!(checks.load(Ordering::Relaxed) > 3);
+    let (third, checks) = stop_on_check(3);
+    assert_eq!(write(third), None);
+    assert_eq!(checks.load(Ordering::Relaxed), 3);
+}
+
+#[test]
 fn nested_prefixes_charge_only_the_bytes_that_reach_the_line() {
     let mut doc = literal("x") + blankline() + literal("y");
     for _ in 0..256 {

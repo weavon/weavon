@@ -2,8 +2,7 @@ use super::*;
 
 impl Html<'_> {
     pub(super) fn can_render_flat_sections(&self, blocks: &[Block]) -> bool {
-        if self.cancel.is_some()
-            || self.deadline.is_some()
+        if self.deadline.is_some()
             || self.slides.is_some()
             || self.section_divs()
             || self.options.number_sections
@@ -15,15 +14,23 @@ impl Html<'_> {
         {
             return false;
         }
-        blocks.iter().all(|block| match block {
-            Block::Header(b) => {
-                heading_tag(b.0).is_some() && b.1.classes.is_empty() && b.1.attributes.is_empty()
+        blocks.iter().enumerate().all(|(index, block)| {
+            if self.cancel.is_some() && index.is_multiple_of(256) && self.check_deadline().is_err()
+            {
+                return false;
             }
-            Block::Para(xs) | Block::Plain(xs) => xs
-                .first()
-                .is_some_and(|x| matches!(x, Inline::Str(s) if !s.is_empty())),
-            Block::Div(_) | Block::RawBlock(_) => false,
-            _ => true,
+            match block {
+                Block::Header(b) => {
+                    heading_tag(b.0).is_some()
+                        && b.1.classes.is_empty()
+                        && b.1.attributes.is_empty()
+                }
+                Block::Para(xs) | Block::Plain(xs) => xs
+                    .first()
+                    .is_some_and(|x| matches!(x, Inline::Str(s) if !s.is_empty())),
+                Block::Div(_) | Block::RawBlock(_) => false,
+                _ => true,
+            }
         })
     }
 
@@ -63,6 +70,9 @@ impl Html<'_> {
         let fast_ok =
             !self.obfuscating && !self.plain_paragraphs && base_depth + 10 < self.max_depth;
         for (index, block) in blocks.iter().enumerate() {
+            if self.cancel.is_some() {
+                self.check_deadline()?;
+            }
             if index > 0 {
                 self.out.newline();
             }
@@ -72,7 +82,10 @@ impl Html<'_> {
                     open_len -= 1;
                 }
                 let heading_depth = base_depth + open_len;
-                if fast_ok && heading_depth + 2 < self.max_depth {
+                if fast_ok
+                    && heading_depth + 2 < self.max_depth
+                    && (self.cancel.is_none() || inlines.len() <= 256)
+                {
                     self.render_flat_header_fast(*level, attr.id.as_str(), inlines, heading_depth)?;
                 } else {
                     let tag = heading_tag(*level).unwrap_or("h1");
@@ -91,6 +104,7 @@ impl Html<'_> {
                 }
             } else if fast_ok
                 && let Block::Para(inlines) = block
+                && (self.cancel.is_none() || inlines.len() <= 256)
                 && base_depth + open_len + 3 < self.max_depth
             {
                 self.render_flat_para_fast(inlines, base_depth + open_len + 1)?;
@@ -100,6 +114,7 @@ impl Html<'_> {
                 && inlines
                     .first()
                     .is_some_and(|x| matches!(x, Inline::Str(s) if !s.is_empty()))
+                && (self.cancel.is_none() || inlines.len() <= 256)
                 && base_depth + open_len + 5 < self.max_depth
             {
                 self.out.text_sized("<blockquote>", 12);

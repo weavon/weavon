@@ -384,8 +384,8 @@ impl Sink {
     }
 
     /// Opens a register-local fast writer for runs of plain printable ASCII
-    /// words and breakable spaces when the sink has no look-ahead buffer,
-    /// deferred breaks, or stop (including under short ASCII prefixes).
+    /// words and breakable spaces when the sink has no look-ahead buffer
+    /// or deferred breaks. A stop is checked while the line is written.
     #[inline]
     pub fn try_fast_line(&mut self) -> Option<FastLine<'_>> {
         if !self.stack.is_empty() || !self.base_deferred.is_empty() {
@@ -394,8 +394,7 @@ impl Sink {
         let Base::Layout(engine) = &mut self.base else {
             return None;
         };
-        if engine.exceeded
-            || engine.stop.is_some()
+        if engine.stopped()
             || engine.count_only
             || !engine.pending.is_empty()
             || engine.look.is_some()
