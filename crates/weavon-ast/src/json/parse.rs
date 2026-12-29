@@ -936,6 +936,16 @@ mod tests {
     }
 
     #[test]
+    fn a_complete_prefix_survives_a_split_utf8_character_in_the_next_value() {
+        let bytes = b"[\"one\"], \"\xf0\x9f";
+        let (tape, end) = Tape::parse_prefix_with_max_values(bytes, 2).unwrap();
+        assert_eq!(end, 7);
+        assert_eq!(tape.root().items().next_item().as_str(), Some("one"));
+        assert!(Tape::parse_prefix_with_max_values(&bytes[9..], 1).is_err());
+        assert!(Tape::parse_with_max_values(bytes, 2).is_err());
+    }
+
+    #[test]
     fn parse_with_max_values_stops_during_parsing_and_bounds_prefix_capacity() {
         // `{"fields":[1,2,3]}` contains 5 JSON values: root object, array, 1, 2, 3.
         let ok = Tape::parse_with_max_values(br#"{"fields":[1,2,3]}"#, 5).unwrap();

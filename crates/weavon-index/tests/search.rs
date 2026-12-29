@@ -503,3 +503,16 @@ fn a_custom_segmenter_cannot_emit_tokens_outside_its_run() {
     assert_eq!(paths(&search(&index, "漢")), ["a.txt"]);
     assert!(search(&index, "abc").is_empty());
 }
+
+#[test]
+fn an_unlimited_query_returns_only_the_available_hits() {
+    let mut config = IndexConfig::default();
+    config.limits.max_results = u32::MAX;
+    let index = build_index(&config, &[("one.txt", "Title\nsmall")]);
+    let query = Query {
+        limit: usize::MAX,
+        ..Query::new("small")
+    };
+    let hits = index.search(&query, &Interrupt::none()).unwrap();
+    assert_eq!(paths(&hits), ["one.txt"]);
+}

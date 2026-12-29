@@ -432,3 +432,12 @@ fn is_plain_file(meta: &fs::Metadata) -> bool {
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
     meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
 }
+
+#[cfg(all(test, not(any(unix, windows))))]
+#[test]
+fn a_store_without_file_locks_refuses_to_write() {
+    let result = lock(Path::new(LOCK_FILE), &Interrupt::none());
+    assert!(
+        matches!(result, Err(IndexError::Io(error)) if error.kind() == io::ErrorKind::Unsupported)
+    );
+}
