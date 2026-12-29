@@ -21,7 +21,7 @@ use weavon_data::fonts::office_font;
 
 use super::cold_tables;
 use super::css::{FontFamily, MarginBoxRule};
-use super::font::office::{Metrics, first_name, has_widths_of, is_symbol_font};
+use super::font::office::{Metrics, first_name, is_expected_face, is_symbol_font};
 use super::font::{Fonts, Rgb};
 use super::hyphen::Hyphens;
 use super::layout::{Align, Settings};
@@ -424,7 +424,7 @@ impl SourceLayout {
             let name = first_name(&scene.font(*named).name);
             let family = self.family(*used).and_then(|family| family.names.first());
             let drawn = fonts.drawn_family(family);
-            if name.is_empty() || has_widths_of(drawn, name) || !told.insert((name, drawn)) {
+            if name.is_empty() || is_expected_face(drawn, name) || !told.insert((name, drawn)) {
                 continue;
             }
             let mut warning = Diagnostic::warning(

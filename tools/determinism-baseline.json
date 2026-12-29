@@ -220,6 +220,26 @@
       1,
       "Chart keys come from a slice."
     ],
+    "crates/weavon-office/src/edit/pptx.rs": [
+      1,
+      "The slide vector follows the presentation relationships."
+    ],
+    "crates/weavon-office/src/edit/pptx/slides.rs": [
+      7,
+      "Slide IDs and paths follow the ordered slide vector."
+    ],
+    "crates/weavon-office/src/pptx/reader/rich.rs": [
+      1,
+      "Each internal slide target resolves to its presentation number."
+    ],
+    "crates/weavon-office/src/pptx/reader/to_scene.rs": [
+      3,
+      "The source deck stores themes, layouts and slides as vectors."
+    ],
+    "crates/weavon-office/src/pptx/reference.rs": [
+      2,
+      "Layout lookup takes the first match in reference order."
+    ],
     "crates/weavon-office/src/pptx/reference/import.rs": [
       1,
       "The import filters each entry independently."
@@ -251,6 +271,10 @@
     "crates/weavon-typeset/src/font/cascade.rs": [
       1,
       "The font families are an ordered vector."
+    ],
+    "crates/weavon-typeset/src/font/office.rs": [
+      2,
+      "Each family has an ordered slice of substitute names."
     ],
     "crates/weavon-typeset/src/html.rs": [
       3,
@@ -295,6 +319,22 @@
     "crates/weavon-typeset/src/source/table.rs": [
       1,
       "Row rules are a vector."
+    ],
+    "crates/weavon-xlsx-adapter/src/classify.rs": [
+      3,
+      "References are vectors in expression order."
+    ],
+    "crates/weavon-xlsx-adapter/src/dependents.rs": [
+      1,
+      "Columns form an inclusive integer range."
+    ],
+    "crates/weavon-xlsx-adapter/src/workbook.rs": [
+      6,
+      "Results and refusals are indexed by address, then emitted from ordered sheets and cell trees."
+    ],
+    "crates/weavon-xlsx-adapter/src/writer.rs": [
+      2,
+      "The cell tree follows row and column order."
     ],
     "crates/weavon-yaml/src/compose.rs": [
       1,
@@ -917,6 +957,14 @@
     "crates/weavon-pdf/src/reader/content/text_ops.rs": [
       1,
       "The text transform determines the extracted font size."
+    ],
+    "crates/weavon-pptx-scene/src/geometry.rs": [
+      2,
+      "Angle uses integer fixed point trigonometry."
+    ],
+    "crates/weavon-pptx-scene/src/guide.rs": [
+      4,
+      "Each guide uses the integer operations of Angle."
     ],
     "crates/weavon-tex/src/pdf/random.rs": [
       2,
