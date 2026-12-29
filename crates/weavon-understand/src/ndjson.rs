@@ -239,11 +239,9 @@ impl Place<'_> {
         let (width, height) = self.page.display_size;
         let analysis = &self.page.analysis;
         let analysis_id = match &analysis.fingerprint {
-            Some(fingerprint) => weavon_data::concat3(
-                &analysis.segmentation_version,
-                ":",
-                &fingerprint.to_string(),
-            ),
+            Some(fingerprint) => {
+                weavon_ast::join_text!(&analysis.segmentation_version, ":", fingerprint)
+            }
             None => analysis.segmentation_version.clone(),
         };
         w.field_u64("schema_version", SCHEMA_VERSION)
@@ -345,10 +343,9 @@ pub(crate) fn block_locators(source: &str, page: &PageUnderstanding) -> Result<V
 
 pub(crate) fn locator(source: &str, page: PageNumber, block: Option<usize>) -> Result<String> {
     let invalid = || {
-        let mut msg = String::from("no locator for page ");
-        weavon_data::push_u64(&mut msg, u64::from(page.get()));
-        weavon_data::push2(&mut msg, " of ", source);
-        Error::Option(msg.into())
+        Error::Option(
+            weavon_ast::join_text!("no locator for page ", page.get(), " of ", source).into(),
+        )
     };
     let page = PageNo::new(page.get()).ok_or_else(invalid)?;
     let part = match block {
@@ -363,11 +360,7 @@ pub(crate) fn locator(source: &str, page: PageNumber, block: Option<usize>) -> R
     };
     Locator::new(source, part)
         .map(|locator| locator.to_string())
-        .map_err(|error| {
-            let mut msg = weavon_data::wrap_debug_str("no locator for ", source, ": ");
-            msg.push_str(&error.to_string());
-            Error::Option(msg.into())
-        })
+        .map_err(|error| Error::Option(format!("no locator for {source:?}: {error}").into()))
 }
 
 fn same_columns(before: &[Rect], after: &[Rect]) -> bool {
