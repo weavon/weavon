@@ -112,6 +112,13 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
             "weavon mcp: warning: no auth token set; local processes can read files under root (set WEAVON_MCP_TOKEN or pass --sandbox)"
         ));
     }
-    handle.wait();
+    if crate::termination::token().is_some() {
+        while !crate::termination::interrupted() {
+            std::thread::park();
+        }
+        handle.shutdown();
+    } else {
+        handle.wait();
+    }
     Ok(0)
 }
