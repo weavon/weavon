@@ -29,6 +29,7 @@ use std::io::IsTerminal as _;
 
 use self::citations::CitationCheck;
 use self::pdf_file::PdfChecks;
+use weavon::ast::SortCold as _;
 use weavon::ast::json::JsonWriter;
 use weavon::audit::{LossReport, LossSeverity};
 use weavon::formats::is_lua_script;
@@ -649,7 +650,10 @@ fn enforce_check_sandbox(
     citations: &CitationCheck,
 ) -> Result<()> {
     settings.native.current_folder_only = true;
-    let fonts = crate::convert::caller_font_files(settings);
+    let mut fonts: Vec<_> = crate::convert::caller_font_files(settings)
+        .into_iter()
+        .collect();
+    fonts.sort_cold();
     let named = settings.data_dir.iter().chain(&fonts);
     named
         .map(String::as_str)

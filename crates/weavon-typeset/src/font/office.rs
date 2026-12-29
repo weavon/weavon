@@ -112,7 +112,7 @@ pub(crate) fn first_name(name: &str) -> &str {
     first.trim_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\''))
 }
 
-pub(crate) fn has_widths_of(drawn: &str, name: &str) -> bool {
+pub(crate) fn is_expected_face(drawn: &str, name: &str) -> bool {
     let open = office_font(name).map(|font| font.open);
     let same = |other: &str| drawn.eq_ignore_ascii_case(other);
     same(name)
@@ -120,10 +120,11 @@ pub(crate) fn has_widths_of(drawn: &str, name: &str) -> bool {
         || tinos(name).is_some_and(same)
         || weavon_office_metrics::office_family(name).is_some_and(|family| {
             same(family.name)
-                || family
-                    .substitutes
-                    .iter()
-                    .any(|s| s.fit == weavon_office_metrics::Fit::Widths && same(s.family))
+                || family.substitutes.iter().any(|s| {
+                    s.source == weavon_office_metrics::Source::Compatifont
+                        && s.fit == weavon_office_metrics::Fit::Widths
+                        && same(s.family)
+                })
         })
 }
 
