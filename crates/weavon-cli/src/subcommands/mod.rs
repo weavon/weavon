@@ -63,6 +63,26 @@ pub fn run(command: Subcommand, arguments: &[String]) -> weavon::Result<i32> {
     Ok(run_with_mode(command, arguments, crate::JsonMode::Off)?)
 }
 
+/// Run an Office edit with a calculator supplied by the embedding host.
+/// The step limit applies to the whole command, including multiple operations.
+///
+/// # Errors
+///
+/// Returns an error for an invalid edit, failed verification or failed publication.
+#[cfg(feature = "office-edit")]
+pub fn edit_with_calculator(
+    arguments: &[String],
+    service: &dyn weavon::edit::calculation::Calculator,
+    max_steps: u64,
+) -> weavon::Result<i32> {
+    let calculation = weavon::edit::calculation::Calculation::new(Some(service), false, max_steps);
+    Ok(edit::run_calculated(
+        arguments,
+        crate::JsonMode::Off,
+        calculation,
+    )?)
+}
+
 fn excerpt(text: &str) -> String {
     let text = crate::terminal::line_text(text);
     match text.char_indices().nth(60) {

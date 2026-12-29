@@ -37,6 +37,7 @@ mod functions;
 mod lexer;
 mod position;
 mod refusal;
+mod shift;
 mod workbook;
 mod writer;
 
@@ -45,6 +46,7 @@ pub use classify::{Classification, Precedents, UnaryPlus, classify};
 pub use functions::is_supported;
 pub use position::{CellAddress, CellPos, InvalidCell, LAST_COLUMN, LAST_ROW, Reference};
 pub use refusal::{ErrorCode, Refusal, RefusalReason, UnevaluatedCause};
+pub use shift::shift_formula;
 pub use workbook::{
     BudgetExhausted, CellsMut, DuplicateSheet, Evaluation, Sheet, SheetMut, Workbook,
 };

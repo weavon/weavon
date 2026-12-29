@@ -719,4 +719,98 @@ mod calculate {
             assert_eq!(calc.reports[0].refusals.len(), 1);
         }
     }
+
+    struct Grouped;
+    impl Calculator for Grouped {
+        fn calculate(&self, request: Request<'_>) -> Option<Response> {
+            assert!(request.date_1904);
+            assert_eq!(request.arrays.len(), 1);
+            assert_eq!(request.arrays[0].last, "D5".parse().unwrap());
+            let mut evaluation = Evaluation::default();
+            let at = |sheet: &str, cell: &str| CellAddress::new(sheet, cell.parse().unwrap());
+            assert!(
+                matches!(request.workbook.content(&at("Data Sheet","C3")), Some(CellContent::Formula { expr, .. }) if expr=="B3*2")
+            );
+            for (sheet, cell, n) in [
+                ("Sales", "C2", 14.),
+                ("Data Sheet", "C2", 20.),
+                ("Data Sheet", "C3", 10.),
+                ("Data Sheet", "D4", 20.),
+                ("Data Sheet", "D5", 10.),
+            ] {
+                evaluation
+                    .values
+                    .insert(at(sheet, cell), Value::Number(Number::new(n).unwrap()));
+            }
+            Some(Response {
+                id: request.id,
+                evaluation,
+                steps: 5,
+            })
+        }
+    }
+
+    #[test]
+    fn shared_and_array_results_keep_the_original_formula_records_and_calendar() {
+        let bytes = workbook(TRANSITIONAL, true);
+        let old_book = part(&bytes, "xl/workbook.xml")
+            .replace("<workbookPr/>", r#"<workbookPr date1904="1"/>"#);
+        let data = part(&bytes, DATA).replace(
+            "<v>10</v></c></row></sheetData>",
+            "<v>9</v></c></row></sheetData>",
+        );
+        let input = patched(
+            &bytes,
+            &[("xl/workbook.xml", Some(&old_book)), (DATA, Some(&data))],
+        );
+        let mut calc = Calculation::new(Some(&Grouped), true, 5);
+        let result = edit_xlsx_calculated(
+            &input,
+            &one("Sales/B2", CellValue::Number(7.)),
+            &options(),
+            &mut calc,
+        )
+        .unwrap();
+        assert_eq!(part(result.bytes(), DATA), part(&bytes, DATA));
+        assert_eq!(calc.reports[0].evaluated, 5);
+        assert_eq!(calc.status(), Some("Evaluated"));
+        assert_eq!(calc.remaining, 0);
+    }
+
+    struct Partial;
+    impl Calculator for Partial {
+        fn calculate(&self, request: Request<'_>) -> Option<Response> {
+            let at = CellAddress::new("Report", "C3".parse().unwrap());
+            let before = request.changes[0].before.as_ref().unwrap();
+            assert!(matches!(before,CellContent::Formula{expr,..} if expr == "1+1"));
+            assert!(
+                matches!(request.workbook.content(&at),Some(CellContent::Formula{expr,..}) if expr == "2+2")
+            );
+            let evaluation = Evaluation {
+                budget_exhausted: Some(BudgetExhausted {
+                    cells: vec![at],
+                    steps_used: request.max_steps,
+                }),
+                ..Default::default()
+            };
+            Some(Response {
+                id: request.id,
+                evaluation,
+                steps: request.max_steps,
+            })
+        }
+    }
+
+    #[test]
+    fn changed_formula_with_no_fuel_is_stale_and_required_calculation_aborts() {
+        let input = with_formula("1+1");
+        let op = one("Report/C3", CellValue::Formula("2+2".into()));
+        let mut calc = Calculation::new(Some(&Partial), false, 2);
+        let result = edit_xlsx_calculated(&input, &op, &options(), &mut calc).unwrap();
+        assert!(part(result.bytes(), REPORT).contains(r#"<c r="C3" s="2"><f>2+2</f></c>"#));
+        assert_eq!(calc.status(), Some("StaleUncomputed"));
+        assert_eq!(calc.remaining, 0);
+        calc.required = true;
+        assert!(edit_xlsx_calculated(&input, &op, &options(), &mut calc).is_err());
+    }
 }
