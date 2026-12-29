@@ -7,8 +7,11 @@ use std::borrow::Cow;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use weavon_ast::{Block, Cell, ColSpec, Inline, Pandoc, Row, Table, TableBody, TableHead};
-use weavon_core::shared::show_char as quoted_character;
+use weavon_ast::{Block, Cell, ColSpec, Inline, Pandoc, Row, Table, TableBody};
+use weavon_core::shared::{
+    delimited::{Dialect, Records},
+    text_from,
+};
 use weavon_core::{
     Context, Error, FormatId, Limits, Reader, ReaderOptions, Result, Sources, Writer,
 };
@@ -40,34 +43,32 @@ pub fn reader(format: &str) -> Option<Reader> {
         move |sources: &Sources, _: &ReaderOptions, context: &mut Context| {
             let mut remaining = context.limits.max_input_size;
             let mut input = Cow::Borrowed("");
-            for (index, source) in sources.0.iter().enumerate() {
-                let size = source.text.len() as u64 + if index > 0 { 1 } else { 0 };
-                remaining = remaining.checked_sub(size).ok_or_else(input_limit)?;
+            for (i, source) in sources.0.iter().enumerate() {
+                remaining = remaining
+                    .checked_sub(source.text.len() as u64 + u64::from(i > 0))
+                    .ok_or_else(input_limit)?;
                 let text = source.text.strip_prefix('\u{feff}').unwrap_or(&source.text);
-                if index == 0 && text.ends_with('\n') && !text.contains('\r') {
+                if i == 0 && text.ends_with('\n') && !text.contains('\r') {
                     input = Cow::Borrowed(text);
                     continue;
                 }
-                let input = input.to_mut();
-                if index > 0 {
-                    input.push('\n');
+                let joined = input.to_mut();
+                if i > 0 {
+                    joined.push('\n');
                 }
-                input.extend(text.split('\r'));
-                if !text.is_empty() && !input.ends_with('\n') {
+                joined.extend(text.split('\r'));
+                if !text.is_empty() && !joined.ends_with('\n') {
                     remaining = remaining.checked_sub(1).ok_or_else(input_limit)?;
-                    input.push('\n');
+                    joined.push('\n');
                 }
             }
-            let blocks = read_table_with_control(&input, options, &context.limits, || {
+            let mut doc = Pandoc::default();
+            if let Some(table) = table(&input, options, &context.limits, &|| {
                 context.check_deadline()
-            })?
-            .map(|table| Block::Table(Box::new(table)))
-            .into_iter()
-            .collect();
-            Ok(Pandoc {
-                blocks,
-                ..Pandoc::default()
-            })
+            })? {
+                doc.blocks.push(Block::Table(Box::new(table)));
+            }
+            Ok(doc)
         },
     )))
 }
@@ -77,58 +78,82 @@ pub fn writer(_format: &str) -> Option<Writer> {
     None
 }
 
+fn input_limit() -> Error {
+    Error::App(text_from("the table exceeds the input size limit"))
+}
+
 /// Reads a table. The first record sets the table width.
 ///
 /// The input uses line feeds as record endings and has no byte order mark.
 /// The cell limit applies to the empty cells generated to pad short records.
 pub fn read_table(input: &str, options: CsvOptions, limits: &Limits) -> Result<Option<Table>> {
-    read_table_with_control(input, options, limits, || Ok(()))
+    table(input, options, limits, &|| Ok(()))
 }
 
-fn read_table_with_control(
+fn table(
     input: &str,
     options: CsvOptions,
     limits: &Limits,
-    check: impl Fn() -> Result<()>,
+    check: &dyn Fn() -> Result<()>,
 ) -> Result<Option<Table>> {
     if input.len() as u64 > limits.max_input_size {
         return Err(input_limit());
     }
-    let mut scanner = Scanner::new(input, options, b'\n')?;
-    let Some(header) = scanner.record(None)? else {
-        return Ok(None);
-    };
-    let width = header.cells.len();
     let mut padding = limits.max_table_cells;
+    let mut table = Table::default();
     let mut body = TableBody::default();
-    while let Some(mut row) = scanner.record(Some(width))? {
-        if body.body.len().is_multiple_of(128) {
-            check()?;
+    let mut records = records(input, options, Dialect::Table)?;
+    let mut width = usize::MAX;
+    while let Some(fields) = records.next_row(width)? {
+        let mut row = Row {
+            cells: fields.iter().map(|s| parse_cell(s)).collect(),
+            ..Row::default()
+        };
+        if table.head.rows.is_empty() {
+            width = fields.len();
+            table.col_specs.resize(fields.len(), ColSpec::default());
+            table.head.rows.push(row);
+        } else {
+            if body.body.len().is_multiple_of(128) {
+                check()?;
+            }
+            padding = padding
+                .checked_sub(width - fields.len())
+                .ok_or_else(|| Error::App(text_from("the table exceeds the padding cell limit")))?;
+            row.cells.resize_with(width, Cell::default);
+            body.body.push(row);
         }
-        padding = padding
-            .checked_sub(width - row.cells.len())
-            .ok_or_else(|| {
-                Error::App(weavon_core::shared::text_from(
-                    "the table exceeds the padding cell limit",
-                ))
-            })?;
-        row.cells.resize_with(width, Cell::default);
-        body.body.push(row);
     }
-    Ok(Some(Table {
-        col_specs: vec![ColSpec::default(); width],
-        head: TableHead {
-            rows: vec![header],
-            ..TableHead::default()
-        },
-        bodies: vec![body],
-        ..Table::default()
-    }))
+    table.bodies.push(body);
+    Ok((!table.head.rows.is_empty()).then_some(table))
 }
 
-/// Converts raw field text into a Pandoc table [`Cell`].
+/// Converts raw field text into a Pandoc table cell.
 pub fn parse_cell(text: &str) -> Cell {
-    cell(text)
+    let mut parts = Vec::with_capacity(usize::from(!text.is_empty()));
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(tail) = rest.strip_prefix('\n') {
+            if !tail.is_empty() {
+                parts.push(Inline::LineBreak);
+            }
+            rest = tail;
+        } else if rest.starts_with([' ', '\t']) {
+            rest = rest.trim_start_matches([' ', '\t']);
+            if !rest.starts_with('\n') && !matches!(parts.last(), Some(Inline::LineBreak)) {
+                parts.push(Inline::Space);
+            }
+        } else {
+            let (word, tail) = rest.split_at(rest.find([' ', '\t', '\n']).unwrap_or(rest.len()));
+            parts.push(Inline::Str(text_from(word)));
+            rest = tail;
+        }
+    }
+    let mut cell = Cell::default();
+    if !parts.is_empty() {
+        cell.content = vec![Block::Plain(parts)];
+    }
+    cell
 }
 
 /// Streams records from delimited text without copying the full input or
@@ -152,301 +177,23 @@ pub fn scan_records<'a, F>(
 where
     F: FnMut(&[Cow<'a, str>]) -> Result<ControlFlow<()>>,
 {
-    let mut scanner = Scanner::new(input, options, b'\r')?;
-    let mut fields: Vec<Cow<'a, str>> = Vec::new();
-    while scanner.fields(&mut fields, max_fields_per_row)? {
-        if let ControlFlow::Break(()) = on_record(&fields)? {
+    let mut records = records(input, options, Dialect::Records(max_fields_per_row))?;
+    while let Some(fields) = records.next_row(usize::MAX)? {
+        if on_record(fields)?.is_break() {
             break;
         }
     }
     Ok(())
 }
 
-fn input_limit() -> Error {
-    Error::App(weavon_core::shared::text_from(
-        "the table exceeds the input size limit",
-    ))
-}
-
-struct Scanner<'a> {
-    input: &'a str,
-    options: CsvOptions,
-    /// The second byte that ends a record, or a line feed when there is none.
-    line_end: u8,
-    ends_unquoted_field: [bool; 256],
-    pos: usize,
-}
-
-impl<'a> Scanner<'a> {
-    fn new(input: &'a str, options: CsvOptions, line_end: u8) -> Result<Self> {
-        let invalid = |byte: u8| !byte.is_ascii() || byte == b'\n' || byte == line_end;
-        if invalid(options.delimiter)
-            || options
-                .quote
-                .is_some_and(|quote| invalid(quote) || quote == options.delimiter)
-        {
-            return Err(Error::App(weavon_core::shared::text_from(
-                "invalid delimited text options",
-            )));
-        }
-        let mut ends_unquoted_field = [false; 256];
-        for byte in [options.delimiter, b'\n', line_end] {
-            ends_unquoted_field[usize::from(byte)] = true;
-        }
-        Ok(Scanner {
-            ends_unquoted_field,
-            input,
-            options,
-            line_end,
-            pos: 0,
-        })
-    }
-
-    #[inline(always)]
-    fn byte(&self) -> Option<u8> {
-        self.input.as_bytes().get(self.pos).copied()
-    }
-
-    fn rest(&self) -> &'a str {
-        weavon_core::shared::str_from(self.input, self.pos)
-    }
-
-    #[inline(always)]
-    fn at_line_end(&self) -> bool {
-        self.byte()
-            .is_some_and(|byte| byte == b'\n' || byte == self.line_end)
-    }
-
-    fn skip_blanks(&mut self) {
-        while self
-            .byte()
-            .is_some_and(|byte| byte != self.options.delimiter && matches!(byte, b' ' | b'\t'))
-        {
-            self.pos += 1;
-        }
-    }
-
-    fn next_field(&mut self) -> bool {
-        let found = self.byte() == Some(self.options.delimiter);
-        if found {
-            self.pos += 1;
-            if !self.options.keep_space {
-                self.skip_blanks();
-            }
-        }
-        found
-    }
-
-    fn record(&mut self, width: Option<usize>) -> Result<Option<Row>> {
-        if self.byte().is_none() || self.at_line_end() {
-            self.finish()?;
-            return Ok(None);
-        }
-        let mut cells = Vec::with_capacity(width.unwrap_or_default());
-        let mut index = 0;
-        loop {
-            let text = match self.options.quote {
-                Some(quote) if self.byte() == Some(quote) => {
-                    let text = self.quoted(quote)?;
-                    if self.byte() != Some(self.options.delimiter) {
-                        if index == 0 && text.is_empty() {
-                            return Err(self.error(None, false));
-                        }
-                        if self.rest().starts_with(|ch: char| !ch.is_whitespace()) {
-                            return Err(self.error(Some("white space or end of input"), false));
-                        }
-                    }
-                    text
-                }
-                _ => self.unquoted(),
-            };
-            if width.is_none_or(|width| index < width) {
-                cells.push(cell(&text));
-            }
-            if !self.next_field() {
-                if self.at_line_end() {
-                    self.pos += 1;
-                } else {
-                    self.finish()?;
-                }
-                return Ok(Some(Row {
-                    cells,
-                    ..Row::default()
-                }));
-            }
-            index += 1;
-        }
-    }
-
-    fn fields(&mut self, fields: &mut Vec<Cow<'a, str>>, max_fields: usize) -> Result<bool> {
-        fields.clear();
-        if self.byte().is_none() || self.at_line_end() {
-            self.finish()?;
-            return Ok(false);
-        }
-        loop {
-            if fields.len() >= max_fields {
-                return Err(Error::App(
-                    weavon_ast::join_text!("row exceeds the maximum field limit of ", max_fields)
-                        .into(),
-                ));
-            }
-            fields.push(match self.options.quote {
-                Some(quote) if self.byte() == Some(quote) => {
-                    let text = self.quoted(quote)?;
-                    if self.byte() != Some(self.options.delimiter) {
-                        self.skip_blanks();
-                        if self
-                            .byte()
-                            .is_some_and(|byte| !self.ends_unquoted_field[usize::from(byte)])
-                        {
-                            return Err(self.error(Some("white space or end of input"), false));
-                        }
-                    }
-                    if text.as_bytes().contains(&b'\r') {
-                        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
-                    } else {
-                        text
-                    }
-                }
-                _ => self.unquoted(),
-            });
-            if !self.next_field() {
-                if self.at_line_end() {
-                    let first = self.byte();
-                    self.pos += 1;
-                    if first == Some(b'\r') && self.byte() == Some(b'\n') {
-                        self.pos += 1;
-                    }
-                } else {
-                    self.finish()?;
-                }
-                return Ok(true);
-            }
-        }
-    }
-
-    #[inline(always)]
-    fn unquoted(&mut self) -> Cow<'a, str> {
-        let start = self.pos;
-        while self
-            .byte()
-            .is_some_and(|byte| !self.ends_unquoted_field[usize::from(byte)])
-        {
-            self.pos += 1;
-        }
-        Cow::Borrowed(weavon_core::shared::str_range(self.input, start, self.pos))
-    }
-
-    /// Two quotes in a quoted field stand for one quote.
-    fn quoted(&mut self, quote: u8) -> Result<Cow<'a, str>> {
-        self.pos += 1;
-        let mut decoded = String::new();
-        loop {
-            let rest = self.rest();
-            let Some(end) = rest.as_bytes().iter().position(|&byte| byte == quote) else {
-                self.pos = self.input.len();
-                return Err(self.error(None, true));
-            };
-            self.pos += end + 1;
-            let text = weavon_core::shared::str_to(rest, end);
-            if self.byte() != Some(quote) {
-                return Ok(if decoded.is_empty() {
-                    Cow::Borrowed(text)
-                } else {
-                    decoded.push_str(text);
-                    Cow::Owned(decoded)
-                });
-            }
-            decoded.push_str(text);
-            decoded.push(char::from(quote));
-            self.pos += 1;
-        }
-    }
-
-    fn finish(&mut self) -> Result<()> {
-        self.pos = self.input.len() - self.rest().trim_start().len();
-        if self.byte().is_none() {
-            Ok(())
-        } else {
-            Err(self.error(Some("end of input"), false))
-        }
-    }
-
-    fn error(&self, expected: Option<&str>, quoted_eof: bool) -> Error {
-        let before = weavon_core::shared::str_to(self.input, self.pos);
-        let line = before.bytes().filter(|&byte| byte == b'\n').count() + 1;
-        let line = line + usize::from(quoted_eof);
-        let column = before
-            .rsplit('\n')
-            .next()
-            .unwrap_or("")
-            .chars()
-            .fold(0, |width, ch| {
-                if ch == '\t' {
-                    width + 8 - width % 8
-                } else {
-                    width + 1
-                }
-            })
-            + 1;
-        let unexpected = match self.rest().chars().next() {
-            Some(ch) => quoted_character(ch),
-            None if !quoted_eof && expected.is_none() => "'\\n'".into(),
-            None => "end of input".into(),
-        };
-        let mut message =
-            format!("Error at \"csv\" (line {line}, column {column}):\nunexpected {unexpected}");
-        if let Some(expected) = expected {
-            message.push_str("\nexpecting ");
-            message.push_str(expected);
-        }
-        Error::Parse(message.into())
-    }
-}
-
-fn cell(text: &str) -> Cell {
-    let bytes = text.as_bytes();
-    let mut parts = Vec::new();
-    let mut pos = 0;
-    while let Some(&byte) = bytes.get(pos) {
-        let start = pos;
-        let blank = matches!(byte, b' ' | b'\t');
-        pos += 1;
-        if byte == b'\n' {
-            if pos < bytes.len() {
-                parts.push(Inline::LineBreak);
-            }
-            continue;
-        }
-        while bytes
-            .get(pos)
-            .is_some_and(|&next| next != b'\n' && matches!(next, b' ' | b'\t') == blank)
-        {
-            pos += 1;
-        }
-        if !blank {
-            let word = Inline::Str(weavon_core::shared::text_from(
-                weavon_core::shared::str_range(text, start, pos),
-            ));
-            if parts.is_empty() && pos == bytes.len() {
-                parts = vec![word];
-            } else {
-                parts.push(word);
-            }
-        } else if bytes.get(pos) != Some(&b'\n') && !matches!(parts.last(), Some(Inline::LineBreak))
-        {
-            parts.push(Inline::Space);
-        }
-    }
-    Cell {
-        content: if parts.is_empty() {
-            Vec::new()
-        } else {
-            vec![Block::Plain(parts)]
-        },
-        ..Cell::default()
-    }
+fn records(input: &str, options: CsvOptions, dialect: Dialect) -> Result<Records<'_>> {
+    Records::new(
+        input,
+        options.delimiter,
+        options.quote,
+        options.keep_space,
+        dialect,
+    )
 }
 
 #[cfg(test)]

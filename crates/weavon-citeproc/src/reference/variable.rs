@@ -1,8 +1,6 @@
 //! The name of a variable and its type.
 
 use std::cmp::Ordering;
-use std::sync::LazyLock;
-use weavon_ast::SortCold as _;
 
 /// A variable name. Two names that differ only in case are equal: they
 /// compare with full Unicode case folding, as the upstream `CI Text` does.
@@ -79,23 +77,12 @@ pub enum VariableType {
 /// The type of a variable from its lower-case name (`variableType`).
 #[inline(never)]
 fn variable_type(folded: &str) -> VariableType {
-    static TYPES: LazyLock<Vec<(&str, &str)>> = LazyLock::new(|| {
-        let mut table: Vec<_> = weavon_data::cold::get(weavon_data::cold::CITEPROC_VAR_TYPES)
-            .lines()
-            .filter_map(|line| line.split_once('\t'))
-            .collect();
-        table.sort_cold_by_key(|&(name, _)| name);
-        table
-    });
-    let Ok(index) = TYPES.binary_search_by_key(&folded, |&(name, _)| name) else {
-        return VariableType::Unknown;
-    };
-    match TYPES.get(index).map(|&(_, kind)| kind) {
-        Some("D") => VariableType::Date,
-        Some("N") => VariableType::Name,
-        Some("U") => VariableType::Number,
-        Some("S") => VariableType::String,
-        Some("T") => VariableType::Standard,
+    match weavon_data::cold::lookup_byte(weavon_data::cold::CITEPROC_VAR_TYPES, folded) {
+        Some(b'D') => VariableType::Date,
+        Some(b'N') => VariableType::Name,
+        Some(b'U') => VariableType::Number,
+        Some(b'S') => VariableType::String,
+        Some(b'T') => VariableType::Standard,
         _ => VariableType::Unknown,
     }
 }
