@@ -8,7 +8,7 @@
 - 68,137 of 68,150 server matrix units were equal over HTTP and CGI (99.98%) when this was recorded for v0.3.3 against Pandoc 3.15, and 13 units differ on purpose.
 - 468 of 468 Pandoc Lua 5.4 API names are equal (100%).
 - 52 of 52 input formats and 76 of 77 output formats pass, and so do 90 of 90 extensions and 108 of 109 options. No entry fails.
-- 69 of 73 workspace crates enforce `#![forbid(unsafe_code)]` (only `weavon-alloc`, `weavon-c`, `weavon-lua`, and `weavon-wasm` use audited code, at FFI and WebAssembly boundaries and in the global allocator).
+- 71 of 75 workspace crates enforce `#![forbid(unsafe_code)]` (only `weavon-alloc`, `weavon-c`, `weavon-lua`, and `weavon-wasm` use audited code, at FFI and WebAssembly boundaries and in the global allocator).
 - Syntax highlighting covers all 195 of 195 Pandoc built-in languages using 62 KDE language definitions (plus the shared Alerts helper) and 132 Rust definitions written for Weavon, with 0 differences across 13,986 replay cases.
 - On a GitHub Actions macos15 runner with Apple M1 (Virtual), 3 cores, and Darwin 24.6.0, across 11 workloads (1 MB inputs, 106 KB DOCX), Weavon 0.3.3 is 17 to 43 times faster than Pandoc 3.15 and uses 7 to 15 times lower peak RSS (7.9 MiB to 30.3 MiB vs 121.9 MiB to 231.5 MiB). All 11 outputs are byte-identical with `--compat=pandoc`.
 - Cold start (`--version`) takes 5.26 ms and 2.5 MiB for Weavon 0.3.3, and 101.04 ms and 34.66 MiB for Pandoc 3.15.

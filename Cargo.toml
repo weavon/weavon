@@ -4,6 +4,8 @@ resolver = "3"
 members = [
     "crates/weavon-ast-core",
     "crates/weavon-base",
+    "crates/weavon-folio",
+    "crates/weavon-companion-ipc",
     "crates/weavon-ast",
     "crates/weavon-layout-core",
     "crates/weavon-opc-kernel",
@@ -125,6 +127,8 @@ categories = ["command-line-utilities", "text-processing"]
 [workspace.dependencies]
 weavon-ast-core = { path = "crates/weavon-ast-core", version = "=0.3.3" }
 weavon-base = { path = "crates/weavon-base", version = "=0.3.3" }
+weavon-folio = { path = "crates/weavon-folio", version = "=0.3.3" }
+weavon-companion-ipc = { path = "crates/weavon-companion-ipc", version = "=0.3.3" }
 weavon-ast = { path = "crates/weavon-ast", version = "=0.3.3" }
 weavon-layout-core = { path = "crates/weavon-layout-core", version = "=0.3.3" }
 weavon-opc-kernel = { path = "crates/weavon-opc-kernel", version = "=0.3.3" }

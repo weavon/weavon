@@ -1,0 +1,610 @@
+//! Host-side validation for one authenticated companion connection.
+
+use crate::{
+    Error, Frame, Result,
+    records::{InvoiceMeta, MAX_XML, check_name},
+};
+use alloc::{format, string::String};
+use weavon_base::{
+    hash::{Digest32, Sha256},
+    json::{JsonKind, JsonRef},
+};
+
+/// Version of the session protocol.
+pub const PROTOCOL: &str = "companion-ipc-v1";
+
+/// A signed native companion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Peer {
+    /// The document processing companion.
+    Press,
+    /// The evidence companion.
+    Proof,
+}
+
+impl Peer {
+    /// The name in the signed descriptor.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Press => "press",
+            Self::Proof => "proof",
+        }
+    }
+}
+
+pub use crate::schema::Operation;
+
+/// Identity of a companion in an installed generation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Identity<'a> {
+    /// Companion that owns the operations.
+    pub peer: Peer,
+    /// Companion release.
+    pub version: &'a str,
+    /// Sequence of the signed index.
+    pub generation: u64,
+    /// Digest of the program bytes.
+    pub executable_sha256: Digest32,
+}
+
+/// The host obtains these values from the installed executable and its trust
+/// checks. No message from the child can supply them.
+#[derive(Debug, Clone, Copy)]
+pub struct Installation<'a> {
+    /// Identity observed at launch.
+    pub actual: Identity<'a>,
+    /// The signature chain reaches a trusted root.
+    pub signature_valid: bool,
+    /// The index has revoked the pack or signing key.
+    pub revoked: bool,
+    /// The host is in the signed release range.
+    pub host_version_supported: bool,
+}
+
+/// The endpoint that wrote a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sender {
+    /// The process that grants resources.
+    Host,
+    /// The installed program.
+    Companion,
+}
+
+/// Limits for one job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Grant {
+    /// Maximum result length in bytes.
+    pub max_out: u64,
+    /// Memory budget in bytes.
+    pub bytes: u64,
+    /// Work budget.
+    pub steps: u64,
+    /// Maximum nesting depth.
+    pub depth: u16,
+    /// Deadline in milliseconds.
+    pub ms: u64,
+}
+
+/// Parameters that accompany the raw input of a job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobMeta<'a> {
+    /// A coded stream stage.
+    PdfBrotli,
+    /// A PDF and its host-generated stage records.
+    PdfGlyphs {
+        /// Digest of the comparison policy.
+        policy_sha256: Digest32,
+        /// Digest of the reference set.
+        references_sha256: Digest32,
+        /// Size of the stage suffix including headers.
+        transcript_bytes: u64,
+    },
+    /// A document and its verified in-memory rule set.
+    InvoiceXml(InvoiceMeta<'a>),
+    /// A baseline and ordered amendments.
+    CurrentConsolidate {
+        /// Effective date in ISO calendar form.
+        as_of: &'a str,
+    },
+    /// The selected chart panel.
+    ChartExtract {
+        /// Zero-based panel number.
+        panel: u32,
+    },
+    /// A report bound to a workbook revision and a period.
+    ReportRollover {
+        /// Target reporting period.
+        period: &'a str,
+        /// Workbook revision.
+        workbook_sha256: Digest32,
+    },
+    /// A filing and its declared relationships.
+    IxbrlCheck {
+        /// Digest of the declared calculation relationships.
+        relations_sha256: Digest32,
+    },
+    /// A workbook and the changed cells.
+    XlsxCalculate {
+        /// Digest of the edits to recalculate.
+        changes_sha256: Digest32,
+        /// Excel date system, 1900 or 1904.
+        date_system: u16,
+    },
+}
+
+impl JobMeta<'_> {
+    /// The wire operation selected by these parameters.
+    pub const fn operation(self) -> Operation {
+        match self {
+            Self::PdfBrotli => Operation::PdfBrotli,
+            Self::PdfGlyphs { .. } => Operation::PdfGlyphs,
+            Self::InvoiceXml(_) => Operation::InvoiceXml,
+            Self::CurrentConsolidate { .. } => Operation::CurrentConsolidate,
+            Self::ChartExtract { .. } => Operation::ChartExtract,
+            Self::ReportRollover { .. } => Operation::ReportRollover,
+            Self::IxbrlCheck { .. } => Operation::IxbrlCheck,
+            Self::XlsxCalculate { .. } => Operation::XlsxCalculate,
+        }
+    }
+}
+
+/// A refusal reported by a companion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailCode {
+    /// The input is invalid.
+    Invalid,
+    /// The requested operation is unavailable.
+    Unsupported,
+    /// The operation exhausted its budget.
+    Limit,
+    /// The job was cancelled.
+    Cancelled,
+    /// The peer could not finish the job.
+    Internal,
+}
+
+/// A message accepted by a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Message<'a> {
+    /// The host offered the protocol.
+    Hello,
+    /// The peer confirmed its identity and operations.
+    Ready,
+    /// A request with its own budget.
+    Job {
+        /// Monotonic job number.
+        id: u32,
+        /// Limits for this job.
+        grant: Grant,
+        /// Operation parameters.
+        meta: JobMeta<'a>,
+    },
+    /// A successful response with measured usage.
+    Done {
+        /// Monotonic job number.
+        id: u32,
+        /// Bytes charged by the peer.
+        bytes_used: u64,
+        /// Steps charged by the peer.
+        steps_used: u64,
+    },
+    /// A refusal charged at the full grant.
+    Fail {
+        /// Monotonic job number.
+        id: u32,
+        /// Machine-readable reason.
+        code: FailCode,
+        /// Budget charged for a refused job.
+        debit: Grant,
+    },
+}
+
+#[derive(Debug, Clone, Copy)]
+enum State {
+    Hello,
+    Ready,
+    Idle(u32),
+    Running(u32, Grant, Operation, Digest32),
+    Finished,
+    Rejected,
+}
+
+/// Validation state for one authenticated connection.
+#[derive(Debug)]
+pub struct Session<'a> {
+    signed: Identity<'a>,
+    core: &'a str,
+    ops: &'a [Operation],
+    state: State,
+}
+
+pub(crate) fn object(value: JsonRef<'_>, fields: usize) -> Result<()> {
+    if value.kind() == JsonKind::Object(fields) {
+        Ok(())
+    } else {
+        Err(Error::InvalidMessage)
+    }
+}
+
+pub(crate) fn field<'a>(value: JsonRef<'a>, name: &str) -> Result<JsonRef<'a>> {
+    value.get(name).ok_or(Error::InvalidMessage)
+}
+
+pub(crate) fn text<'a>(value: JsonRef<'a>, name: &str) -> Result<&'a str> {
+    match field(value, name)?.kind() {
+        JsonKind::String(s) if !s.is_empty() => Ok(s),
+        _ => Err(Error::InvalidMessage),
+    }
+}
+
+pub(crate) fn number(value: JsonRef<'_>, name: &str) -> Result<u64> {
+    match field(value, name)?.kind() {
+        JsonKind::Number(s) => s.parse().map_err(|_| Error::InvalidMessage),
+        _ => Err(Error::InvalidMessage),
+    }
+}
+
+pub(crate) fn digest(value: JsonRef<'_>, name: &str) -> Result<Digest32> {
+    Digest32::from_hex(text(value, name)?).map_err(|_| Error::InvalidMessage)
+}
+
+fn check_id(header: JsonRef<'_>, expected: u32) -> Result<()> {
+    if number(header, "id")? != u64::from(expected) {
+        return Err(Error::InvalidId);
+    }
+    Ok(())
+}
+
+fn handshake(header: JsonRef<'_>, body: u64, fields: usize) -> Result<()> {
+    object(header, fields)?;
+    if body != 0 {
+        return Err(Error::InvalidMessage);
+    }
+    if text(header, "protocol")? != PROTOCOL {
+        return Err(Error::VersionMismatch);
+    }
+    Ok(())
+}
+
+fn parse_job(header: JsonRef<'_>, op: Operation, body: u64) -> Result<(Grant, JobMeta<'_>)> {
+    let positive = |name| {
+        let value = number(header, name)?;
+        if value == 0 {
+            Err(Error::InvalidGrant)
+        } else {
+            Ok(value)
+        }
+    };
+    let grant = Grant {
+        max_out: positive("max_out")?,
+        bytes: positive("bytes")?,
+        steps: positive("steps")?,
+        depth: u16::try_from(positive("depth")?).map_err(|_| Error::InvalidGrant)?,
+        ms: positive("ms")?,
+    };
+    if number(header, "schema")? != op.schema() {
+        return Err(Error::VersionMismatch);
+    }
+    let (max_in, max_out) = op.limits();
+    if body > max_in {
+        return Err(Error::BodyLimit);
+    }
+    if grant.max_out > max_out {
+        return Err(Error::InvalidGrant);
+    }
+    let meta = field(header, "meta")?;
+    let parsed = match op {
+        Operation::PdfBrotli => {
+            object(meta, 0)?;
+            JobMeta::PdfBrotli
+        }
+        Operation::PdfGlyphs => {
+            object(meta, 3)?;
+            let transcript_bytes = number(meta, "transcript_bytes")?;
+            if transcript_bytes > body {
+                return Err(Error::BodyLimit);
+            }
+            JobMeta::PdfGlyphs {
+                policy_sha256: digest(meta, "policy_sha256")?,
+                references_sha256: digest(meta, "references_sha256")?,
+                transcript_bytes,
+            }
+        }
+        Operation::InvoiceXml => {
+            object(meta, 3)?;
+            let closure_bytes = number(meta, "closure_bytes")?;
+            if closure_bytes == 0
+                || body
+                    .checked_sub(closure_bytes)
+                    .is_none_or(|xml| xml > MAX_XML)
+            {
+                return Err(Error::BodyLimit);
+            }
+            let scenario = text(meta, "scenario")?;
+            check_name(scenario)?;
+            JobMeta::InvoiceXml(InvoiceMeta {
+                scenario,
+                closure_sha256: digest(meta, "closure_sha256")?,
+                closure_bytes,
+            })
+        }
+        Operation::CurrentConsolidate => {
+            object(meta, 1)?;
+            let as_of = text(meta, "as_of")?;
+            let date = as_of.as_bytes();
+            if date.len() != 10
+                || date.iter().enumerate().any(|(i, c)| {
+                    if i == 4 || i == 7 {
+                        *c != b'-'
+                    } else {
+                        !c.is_ascii_digit()
+                    }
+                })
+            {
+                return Err(Error::InvalidMessage);
+            }
+            JobMeta::CurrentConsolidate { as_of }
+        }
+        Operation::ChartExtract => {
+            object(meta, 1)?;
+            let panel = number(meta, "panel")?
+                .try_into()
+                .map_err(|_| Error::InvalidMessage)?;
+            JobMeta::ChartExtract { panel }
+        }
+        Operation::ReportRollover => {
+            object(meta, 2)?;
+            let period = text(meta, "period")?;
+            check_name(period)?;
+            JobMeta::ReportRollover {
+                period,
+                workbook_sha256: digest(meta, "workbook_sha256")?,
+            }
+        }
+        Operation::IxbrlCheck => {
+            object(meta, 1)?;
+            JobMeta::IxbrlCheck {
+                relations_sha256: digest(meta, "relations_sha256")?,
+            }
+        }
+        Operation::XlsxCalculate => {
+            object(meta, 2)?;
+            let date_system = match number(meta, "date_system")? {
+                date @ (1900 | 1904) => date as u16,
+                _ => return Err(Error::InvalidMessage),
+            };
+            JobMeta::XlsxCalculate {
+                changes_sha256: digest(meta, "changes_sha256")?,
+                date_system,
+            }
+        }
+    };
+    Ok((grant, parsed))
+}
+
+impl<'a> Session<'a> {
+    /// Supply identity and operations from the signed manifest, separately
+    /// from the host's observations of the installed peer.
+    pub fn new(
+        core: &'a str,
+        signed: Identity<'a>,
+        ops: &'a [Operation],
+        installed: Installation<'_>,
+    ) -> Result<Self> {
+        if !installed.signature_valid
+            || installed.revoked
+            || installed.actual != signed
+            || signed.version.is_empty()
+        {
+            return Err(Error::UnverifiedPeer);
+        }
+        if !installed.host_version_supported || core.is_empty() {
+            return Err(Error::VersionMismatch);
+        }
+        if ops.is_empty()
+            || ops
+                .iter()
+                .enumerate()
+                .any(|(i, op)| op.owner() != signed.peer || ops[..i].contains(op))
+        {
+            return Err(Error::UnsupportedOperation);
+        }
+        Ok(Self {
+            core,
+            signed,
+            ops,
+            state: State::Hello,
+        })
+    }
+
+    /// Offer only operations from the signed descriptor.
+    pub fn hello(&self) -> String {
+        use core::fmt::Write as _;
+        let mut ops = String::new();
+        for op in self.ops {
+            if !ops.is_empty() {
+                ops.push(',');
+            }
+            let _ = write!(ops, r#""{}":{}"#, op.name(), op.schema());
+        }
+        format!(
+            r#"{{"t":"hello","protocol":"{PROTOCOL}","core":"{}","ops":{{{ops}}}}}"#,
+            self.core
+        )
+    }
+
+    /// Apply this limit before decoding a frame from this sender.
+    pub fn body_grant(&self, sender: Sender, host_grant: u64) -> u64 {
+        match (self.state, sender) {
+            (State::Idle(_), Sender::Host) => host_grant,
+            (State::Running(_, grant, ..), Sender::Companion) => grant.max_out.min(host_grant),
+            _ => 0,
+        }
+    }
+
+    /// Validate a host frame before sending it, or a peer frame on receipt.
+    /// A rejected message closes the connection.
+    pub fn accept<'f, B: AsRef<[u8]>>(
+        &mut self,
+        sender: Sender,
+        frame: &'f Frame<B>,
+    ) -> Result<Message<'f>> {
+        let state = core::mem::replace(&mut self.state, State::Rejected);
+        let header = frame.json();
+        let body = frame.body().len() as u64;
+        let kind = text(header, "t")?;
+        let (next, message) = match (kind, sender, state) {
+            ("hello", Sender::Host, State::Hello) => {
+                handshake(header, body, 4)?;
+                crate::schema::check_ops(header, self.ops)?;
+                if text(header, "core")? != self.core {
+                    return Err(Error::VersionMismatch);
+                }
+                (State::Ready, Message::Hello)
+            }
+            ("ready", Sender::Companion, State::Ready) => {
+                handshake(header, body, 5)?;
+                if text(header, "name")? != self.signed.peer.name()
+                    || text(header, "version")? != self.signed.version
+                {
+                    return Err(Error::UnverifiedPeer);
+                }
+                crate::schema::check_ops(header, self.ops)?;
+                (State::Idle(1), Message::Ready)
+            }
+            ("job", Sender::Companion, _) | ("job", _, State::Running(..)) => {
+                return Err(Error::NestedCall);
+            }
+            ("job", Sender::Host, State::Idle(id)) => {
+                object(header, 10)?;
+                check_id(header, id)?;
+                let name = text(header, "op")?;
+                let op = self
+                    .ops
+                    .iter()
+                    .copied()
+                    .find(|op| op.name() == name)
+                    .ok_or(Error::UnsupportedOperation)?;
+                let (grant, meta) = parse_job(header, op, body)?;
+                (
+                    State::Running(id, grant, op, Sha256::digest(frame.body())),
+                    Message::Job { id, grant, meta },
+                )
+            }
+            ("done", Sender::Companion, State::Running(id, grant, op, input)) => {
+                object(header, 4)?;
+                check_id(header, id)?;
+                let bytes_used = number(header, "bytes_used")?;
+                let steps_used = number(header, "steps_used")?;
+                if body > grant.max_out || bytes_used > grant.bytes || steps_used > grant.steps {
+                    return Err(Error::GrantExceeded);
+                }
+                op.check_result(frame.body(), input, grant)?;
+                let next = id.checked_add(1).map_or(State::Finished, State::Idle);
+                (
+                    next,
+                    Message::Done {
+                        id,
+                        bytes_used,
+                        steps_used,
+                    },
+                )
+            }
+            ("fail", Sender::Companion, State::Running(id, grant, ..)) => {
+                object(header, 3)?;
+                check_id(header, id)?;
+                if body != 0 {
+                    return Err(Error::InvalidMessage);
+                }
+                let code = match text(header, "code")? {
+                    "invalid" => FailCode::Invalid,
+                    "unsupported" => FailCode::Unsupported,
+                    "limit" => FailCode::Limit,
+                    "cancelled" => FailCode::Cancelled,
+                    "internal" => FailCode::Internal,
+                    _ => return Err(Error::InvalidMessage),
+                };
+                (
+                    State::Finished,
+                    Message::Fail {
+                        id,
+                        code,
+                        debit: grant,
+                    },
+                )
+            }
+            ("hello" | "ready" | "job" | "done" | "fail", ..) => {
+                return Err(Error::UnexpectedMessage);
+            }
+            _ => return Err(Error::UnknownKind),
+        };
+        self.state = next;
+        Ok(message)
+    }
+
+    /// Call at EOF. The host owns child termination and the exit status.
+    pub fn finish(self, clean_exit: bool) -> Result<()> {
+        if clean_exit && matches!(self.state, State::Idle(_) | State::Finished) {
+            Ok(())
+        } else {
+            Err(Error::UncleanExit)
+        }
+    }
+}
+
+/// Exit status ordered by precedence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum Exit {
+    /// All checks passed.
+    Clean = 0,
+    /// The checks found a problem.
+    Finding = 1,
+    /// A check could not finish.
+    Incomplete = 2,
+    /// A required companion is missing or refused.
+    RequiredCompanion = 4,
+}
+
+impl Exit {
+    /// Return the higher-priority status.
+    pub fn combine(self, other: Self) -> Self {
+        self.max(other)
+    }
+}
+
+/// Guidance for an unavailable companion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Diagnostic {
+    /// Machine-readable reason.
+    pub code: &'static str,
+    /// A diagnostic command when trust is missing.
+    pub guidance: Option<&'static str>,
+    /// An install command when the root is valid.
+    pub fix: Option<&'static str>,
+    /// Status for this refusal.
+    pub exit: Exit,
+}
+
+/// Pass the result of trusted root validation. Both absent and malformed
+/// configurations must supply false.
+pub fn missing_companion(peer: Peer, has_valid_trusted_root: bool) -> Diagnostic {
+    if has_valid_trusted_root {
+        Diagnostic {
+            code: "E_COMPANION_MISSING",
+            guidance: None,
+            fix: Some(match peer {
+                Peer::Press => "Fix: weavon pack install press",
+                Peer::Proof => "Fix: weavon pack install proof",
+            }),
+            exit: Exit::RequiredCompanion,
+        }
+    } else {
+        Diagnostic {
+            code: "E_PACK_ROOT_MISSING",
+            guidance: Some("weavon doctor pack"),
+            fix: None,
+            exit: Exit::RequiredCompanion,
+        }
+    }
+}

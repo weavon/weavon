@@ -59,6 +59,7 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-ast-core` | 0 |  |
 | `weavon-base` | 0 |  |
 | `weavon-buildutil` | 0 |  |
+| `weavon-companion-ipc` | 0 |  |
 | `weavon-data` | 0 |  |
 | `weavon-layout` | 0 |  |
 | `weavon-layout-core` | 0 |  |
@@ -71,6 +72,7 @@ This table has one row for each crate, and the check reads it. In each table tha
 | `weavon-core` | 1 |  |
 | `weavon-cos` | 1 |  |
 | `weavon-embed` | 1 |  |
+| `weavon-folio` | 1 |  |
 | `weavon-font` | 1 |  |
 | `weavon-highlight` | 1 |  |
 | `weavon-highlight-core` | 1 |  |

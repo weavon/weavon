@@ -23,6 +23,8 @@ Weavon reads and writes text formats, office formats and PDF. Each kind of forma
 3. The scene types of `weavon-vector` are a drawing format for SVG images inside P3. They are not a document model. `weavon-layout` lays out lines of text for the text writers. It is a helper of the writers and not a plane.
 4. Today `weavon-core` depends on `weavon-ast`, and it holds the P2 tables `SpanTable` and `OfficeShadow`. So in the crates, P0 is not fully under P1 and P2 yet.
 
+The runtime also owns two contracts. `weavon-companion-ipc` checks frames and companion sessions. The CLI owns the child process and injects the service into a server. `weavon-folio` draws terminal frames. The CLI chooses when the terminal can show them. Neither contract converts a document between planes.
+
 ### The arrows
 
 5. These five arrows connect the planes. One crate owns each arrow. Each pair of a From plane and a To plane has one owner, and the check fails on a second owner.
