@@ -14,6 +14,7 @@ pub(super) struct TextContext {
 impl Render<'_> {
     /// Pandoc writes an empty `{}` before a space that starts a line. It can
     /// break a line at the first space of a run, but not at the other spaces.
+    #[inline(never)]
     pub(super) fn escape(&mut self, text: &str, around: TextContext) {
         let bytes = text.as_bytes();
         let mut after_space = around.after_space;

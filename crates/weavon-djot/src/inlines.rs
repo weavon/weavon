@@ -57,6 +57,7 @@ fn pos_get(map: &[(usize, usize)], key: usize) -> Option<usize> {
     Some(map[idx].1)
 }
 
+#[inline(never)]
 pub(crate) fn parse(
     source: &str,
     limit: usize,
@@ -232,7 +233,10 @@ impl Scan<'_> {
             let node = match escaped {
                 ' ' => Some(Inline::Str(weavon_core::shared::text_from("\u{a0}"))),
                 c if c.is_ascii_punctuation() => {
-                    Some(Inline::Str(weavon_core::shared::text_owned(c.to_string())))
+                    let mut buf = [0u8; 4];
+                    Some(Inline::Str(weavon_core::shared::text_from(
+                        c.encode_utf8(&mut buf),
+                    )))
                 }
                 _ => None,
             };
@@ -244,6 +248,7 @@ impl Scan<'_> {
         None
     }
 
+    #[inline(never)]
     fn verbatim_at(&mut self, at: At<'_>) -> Option<usize> {
         let At {
             mut pos, text, c, ..
@@ -322,6 +327,7 @@ impl Scan<'_> {
         Ok(Some(pos + width))
     }
 
+    #[inline(never)]
     fn close_bracket_at(&mut self, at: At<'_>) -> Option<usize> {
         let At { pos, after, .. } = at;
         let index = self.tops[16].max(self.tops[17])?;
@@ -381,6 +387,7 @@ impl Scan<'_> {
         Some(pos + 1)
     }
 
+    #[inline(never)]
     fn brace_at(&mut self, at: At<'_>) -> Result<Option<usize>> {
         let At {
             pos, text, next, ..
@@ -401,6 +408,7 @@ impl Scan<'_> {
         Ok(None)
     }
 
+    #[inline(never)]
     fn delimiter_at(&mut self, at: At<'_>) -> Result<Option<usize>> {
         let At {
             pos, text, c, next, ..
@@ -461,6 +469,7 @@ impl Scan<'_> {
         Ok(None)
     }
 
+    #[inline(never)]
     fn autolink_at(&mut self, at: At<'_>) -> Option<usize> {
         let after = at.after;
         let (link, rest) = bounded_suffix(after, '>', |c| c.is_whitespace() || c == '<')?;
@@ -495,6 +504,7 @@ impl Scan<'_> {
         Some(self.source.len() - rest.len())
     }
 
+    #[inline(never)]
     fn symbol_at(&mut self, at: At<'_>) -> Option<usize> {
         let after = at.after;
         let (name, rest) = bounded_suffix(after, ':', |c| {
@@ -538,6 +548,7 @@ impl Scan<'_> {
         Some(self.source.len() - rest.len())
     }
 
+    #[inline(never)]
     fn plain_char_at(&mut self, at: At<'_>) -> usize {
         let At {
             pos,
@@ -579,7 +590,14 @@ impl Scan<'_> {
                 } else {
                     ((count - 4) / 3, 2)
                 };
-                self.literal(weavon_data::concat2(&"—".repeat(em), &"–".repeat(en)));
+                let mut dashes = String::with_capacity((em + en) * 3);
+                for _ in 0..em {
+                    dashes.push('—');
+                }
+                for _ in 0..en {
+                    dashes.push('–');
+                }
+                self.literal_str(&dashes);
                 pos + count
             }
             _ => {
@@ -589,6 +607,7 @@ impl Scan<'_> {
         }
     }
 
+    #[inline(never)]
     fn apply_attribute(&mut self, attr: Attr) {
         if let Some(opening) = self.open.last().copied()
             && opening.index + 1 == self.nodes.len()
@@ -711,7 +730,8 @@ fn delimited(marker: char, children: Vec<Inline>) -> Inline {
     }
 }
 
-fn bounded_suffix(text: &str, close: char, invalid: impl Fn(char) -> bool) -> Option<(&str, &str)> {
+#[inline(never)]
+fn bounded_suffix(text: &str, close: char, invalid: fn(char) -> bool) -> Option<(&str, &str)> {
     let end = text.find(|c| c == close || invalid(c))?;
     (weavon_core::shared::str_from(text, end).starts_with(close)).then(|| {
         (
@@ -781,6 +801,7 @@ fn destination(text: &str) -> String {
     url
 }
 
+#[inline(never)]
 fn collect(tokens: Drain<'_, Token>, positions: Option<&Positions<'_>>) -> Vec<Inline> {
     let mut out = Vec::<Inline>::with_capacity(tokens.len());
     let (mut plain_start, mut start, mut end) = (0, 0, 0);

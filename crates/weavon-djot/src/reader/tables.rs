@@ -50,6 +50,7 @@ fn alignment(text: &str) -> Option<Alignment> {
 }
 
 impl<'s> State<'_, 's> {
+    #[inline(never)]
     pub(super) fn table(
         &mut self,
         lines: &[Line<'s>],

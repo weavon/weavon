@@ -12,6 +12,7 @@ impl Render<'_> {
         self.braces(&attr.id, attr, title, None, None);
     }
 
+    #[inline(never)]
     pub(super) fn braces(
         &mut self,
         id: &str,

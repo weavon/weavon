@@ -157,6 +157,7 @@ impl<'a> Render<'a> {
         Ok(())
     }
 
+    #[inline(never)]
     fn blocks(&mut self, blocks: &'a [Block], depth: usize) -> Result<()> {
         self.depth(depth)?;
         let saved_tail = self.in_tight_tail;
@@ -186,6 +187,7 @@ impl<'a> Render<'a> {
         Ok(())
     }
 
+    #[inline(never)]
     fn block_body(&mut self, block: &'a Block, next: usize) -> Result<()> {
         match block {
             Block::Plain(nodes) | Block::Para(nodes) => self.inlines(nodes, next)?,
@@ -373,6 +375,7 @@ impl<'a> Render<'a> {
         self.out.text(&fence);
     }
 
+    #[inline(never)]
     fn heading(
         &mut self,
         level: i64,
@@ -397,7 +400,7 @@ impl<'a> Render<'a> {
             self.out.recycle(first);
             if (self.notes.len(), self.references.len()) != (notes, references) {
                 for note in self.notes.iter_mut().skip(notes) {
-                    note.heading = Some(note.number.to_string());
+                    note.heading = Some(weavon_data::usize_str(note.number));
                 }
             }
         }
@@ -420,6 +423,7 @@ impl<'a> Render<'a> {
         Ok(())
     }
 
+    #[inline(never)]
     fn list(
         &mut self,
         items: &'a [Vec<Block>],
@@ -490,6 +494,7 @@ impl<'a> Render<'a> {
     }
 
     /// Renders `nodes`, which `then` follows in the output.
+    #[inline(never)]
     fn inlines_then(
         &mut self,
         nodes: &'a [Inline],
@@ -581,6 +586,7 @@ impl<'a> Render<'a> {
         Ok(())
     }
 
+    #[inline(never)]
     fn inline(&mut self, node: &'a Inline, depth: usize) -> Result<()> {
         let next = depth + 1;
         match node {
@@ -665,24 +671,27 @@ impl<'a> Render<'a> {
     /// positions, adding braces (`{_ x_}`) where Pandoc does: when the content
     /// is empty or has whitespace at its edges, or when the same delimiter is
     /// already open.
+    #[inline(never)]
     fn delimited(&mut self, slot: usize, nodes: &'a [Inline], depth: usize) -> Result<()> {
-        const DELIMITERS: [[&str; 3]; 6] = [
-            ["_", "{_", "_}"],
-            ["*", "{*", "*}"],
-            ["^", "{^", "^}"],
-            ["~", "{~", "~}"],
-            ["\"", "{\"", "\"}"],
-            ["'", "{'", "'}"],
-        ];
-        let [plain, start, end] = DELIMITERS[slot];
+        const MARKS: [u8; 6] = *b"_*^~\"'";
+        let ch = MARKS[slot];
         let braces = self.open[slot] > 0 || needs_braces(nodes);
         self.open[slot] += 1;
-        let (start, end) = if braces { (start, end) } else { (plain, plain) };
+        let open_buf = [b'{', ch];
+        let close_buf = [ch, b'}'];
+        let (start, end) = if braces {
+            (&open_buf[..], &close_buf[..])
+        } else {
+            (&open_buf[1..], &close_buf[..1])
+        };
+        let start = std::str::from_utf8(start).unwrap_or_default();
+        let end = std::str::from_utf8(end).unwrap_or_default();
         self.wrapped(start, end, nodes, depth)?;
         self.open[slot] -= 1;
         Ok(())
     }
 
+    #[inline(never)]
     fn link(
         &mut self,
         image: bool,
@@ -691,10 +700,18 @@ impl<'a> Render<'a> {
         target: &Target,
         depth: usize,
     ) -> Result<()> {
-        for &(class, scheme) in &[("uri", ""), ("email", "mailto:")] {
-            if !image
-                && attr.has_class(class)
-                && let Some(address) = target.url.strip_prefix(scheme)
+        if !image {
+            let auto = if attr.has_class("uri") {
+                Some(("uri", target.url.as_str()))
+            } else if attr.has_class("email") {
+                target
+                    .url
+                    .strip_prefix("mailto:")
+                    .map(|addr| ("email", addr))
+            } else {
+                None
+            };
+            if let Some((class, address)) = auto
                 && stringify(nodes) == address
             {
                 self.out.text(&weavon_data::concat3("<", address, ">"));
@@ -884,23 +901,12 @@ fn number_marker(attr: ListAttributes, number: i64) -> String {
         ListNumberStyle::LowerRoman | ListNumberStyle::UpperRoman
             if (1..=3999).contains(&number) =>
         {
+            const VALUES: [u16; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+            const SYMBOLS: &str = "M CM D CD C XC L XL X IX V IV I";
             let mut number = number;
             let mut roman = String::new();
-            for &(value, symbol) in &[
-                (1000, "M"),
-                (900, "CM"),
-                (500, "D"),
-                (400, "CD"),
-                (100, "C"),
-                (90, "XC"),
-                (50, "L"),
-                (40, "XL"),
-                (10, "X"),
-                (9, "IX"),
-                (5, "V"),
-                (4, "IV"),
-                (1, "I"),
-            ] {
+            for (value, symbol) in VALUES.into_iter().zip(SYMBOLS.split(' ')) {
+                let value = i64::from(value);
                 while number >= value {
                     roman.push_str(symbol);
                     number -= value;
@@ -911,7 +917,7 @@ fn number_marker(attr: ListAttributes, number: i64) -> String {
             }
             roman
         }
-        _ => number.to_string(),
+        _ => weavon_data::i64_str(number),
     };
     match attr.delim {
         ListNumberDelim::OneParen => weavon_data::concat2(&value, ")"),

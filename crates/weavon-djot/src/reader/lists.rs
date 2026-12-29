@@ -32,10 +32,10 @@ pub(super) fn list_marker(text: &str) -> Option<Marker> {
     let body = weavon_core::shared::str_from(text, skip);
     if let "-" | "+" | "*" | ":" = token {
         let task = token != ":"
-            && ["[x]", "[X]", "[ ]"].iter().any(|mark| {
-                body.strip_prefix(mark)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
-            });
+            && matches!(body.get(..3), Some("[x]" | "[X]" | "[ ]"))
+            && body
+                .get(3..)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']));
         return Some(Marker {
             kind: token.as_bytes().first().copied().unwrap_or(0) as char,
             ordered: None,
@@ -124,7 +124,8 @@ fn take_paragraph(block: &mut Block) -> Option<Vec<Inline>> {
     match block {
         Block::Para(text) => Some(std::mem::take(text)),
         Block::Div(b) => {
-            let is_wrapper = |key: &str| [false, true].map(inlines::wrapper_key).contains(&key);
+            let is_wrapper =
+                |key: &str| key == inlines::wrapper_key(false) || key == inlines::wrapper_key(true);
             let mut keys = b.0.attributes.iter().map(|(key, _)| key.as_str());
             let wraps = b.0.classes.is_empty()
                 && keys.clone().any(is_wrapper)
@@ -149,6 +150,7 @@ fn takes_blank_line(block: &Block) -> bool {
 }
 
 impl<'s> State<'_, 's> {
+    #[inline(never)]
     pub(super) fn list(
         &mut self,
         lines: &[Line<'s>],
@@ -268,6 +270,7 @@ impl<'s> State<'_, 's> {
         Ok((list_block(marker, items), cursor))
     }
 
+    #[inline(never)]
     fn list_item(&mut self, lines: &[Line<'s>], depth: usize) -> Result<Vec<Block>> {
         let mut chain = Vec::new();
         let mut lines = lines.to_vec();

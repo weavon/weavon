@@ -224,6 +224,7 @@ impl<'s> State<'_, 's> {
         Ok(())
     }
 
+    #[inline(never)]
     fn blocks(&mut self, lines: &[Line<'s>], depth: usize) -> Result<Vec<Block>> {
         self.check_depth(depth)?;
         let outer_div = self.div_fence;
@@ -363,6 +364,7 @@ impl<'s> State<'_, 's> {
         Ok(())
     }
 
+    #[inline(never)]
     fn close_sections(&mut self, frame: &mut Frame, level: i64) -> Result<()> {
         while let Some(mut section) = frame.sections.pop_if(|section| section.level >= level) {
             if section.attr.id.is_empty() {
@@ -400,6 +402,7 @@ impl<'s> State<'_, 's> {
         Ok(())
     }
 
+    #[inline(never)]
     fn one(
         &mut self,
         lines: &[Line<'s>],
@@ -562,6 +565,7 @@ impl<'s> State<'_, 's> {
         })
     }
 
+    #[inline(never)]
     fn block_attrs(&self, lines: &[Line<'s>], cursor: usize) -> Option<(Attr, usize)> {
         let first = lines.get(cursor)?.trim();
         let after_brace = first.text.strip_prefix('{')?;
@@ -590,6 +594,7 @@ impl<'s> State<'_, 's> {
         None
     }
 
+    #[inline(never)]
     pub(super) fn brace_para_end(
         &self,
         lines: &[Line<'s>],
@@ -660,6 +665,7 @@ impl<'s> State<'_, 's> {
         self.inline_content(lines, depth, false)
     }
 
+    #[inline(never)]
     fn inline_content(&self, lines: &[Line<'_>], depth: usize, table: bool) -> Result<Vec<Inline>> {
         let mut source = String::new();
         for (left, line) in (0..lines.len()).rev().zip(lines) {
