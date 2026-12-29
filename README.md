@@ -478,6 +478,7 @@ one.
   plugin turns each Markdown or HTML file that you import into an ES module
   with the HTML, the front matter, and the source text. See
   [`bindings/node`](bindings/node/README.md) for details.
+- **[Private browser editor](web/README.md).** Edit text, Markdown, DOCX, PPTX and XLSX files offline. Save a copy on your device.
 - **WebAssembly.** The `weavon-wasm` crate builds a browser module with an
   ESM wrapper (`crates/weavon-wasm/js/weavon.mjs`). It converts, diffs,
   chunks and checks documents in a sandbox. Build with the `pdf` feature

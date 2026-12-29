@@ -36,6 +36,9 @@ Native mode listens on `127.0.0.1`, so only the local computer can connect. Nati
 Run `weavon serve --ui web` from the repository root.
 Open `http://127.0.0.1:3030/`. In native mode, `serve` is an alias for `server`.
 Use a trusted directory that contains only public files.
+The toolkit sends documents to the same origin when you choose **Server**.
+For local editing without uploads, [stage and serve the private editor](../web/README.md#edit-privately).
+Its page and document worker use a separate response policy that blocks connections.
 
 With `--ui DIR`, `GET /` and `GET /ui/` return `DIR/index.html`.
 A request for `/ui/assets/main.js` reads `DIR/assets/main.js`.

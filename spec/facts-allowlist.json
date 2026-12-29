@@ -1,6 +1,60 @@
 {
   "entries": [
     {
+      "path": "web/editor.js",
+      "text": "    statusText(\"Choose a supported file of at most 16 MiB.\", true);",
+      "class": "not-a-fact",
+      "reason": "The browser test loads a file at MAX_INPUT_BYTES and rejects a file one byte larger."
+    },
+    {
+      "path": "web/private.html",
+      "text": "        <p>Open or drop a text, Markdown, Word, PowerPoint, or Excel file up to 16 MiB.</p>",
+      "class": "not-a-fact",
+      "reason": "The browser test loads a file at MAX_INPUT_BYTES and rejects a file one byte larger."
+    },
+    {
+      "path": "web/test_browser.cjs",
+      "text": "      await page.evaluate(() => { document.body.style.zoom = \"200%\"; });",
+      "class": "not-a-fact",
+      "reason": "Zoom level set by the accessibility test."
+    },
+    {
+      "path": "web/test_browser.cjs",
+      "text": "    assert.match(await page.textContent(\"#status\"), /at most 16 MiB/);",
+      "class": "not-a-fact",
+      "reason": "The browser test loads a file at MAX_INPUT_BYTES and rejects a file one byte larger."
+    },
+    {
+      "path": "web/test_browser.cjs",
+      "text": "    assert.ok(Math.max(...warm) < 50, \"Warm Apply took at least 50 ms\");",
+      "class": "not-a-fact",
+      "reason": "Test threshold for the maximum elapsed time from Apply through the next paint."
+    },
+    {
+      "path": "web/README.md",
+      "text": "up to 16 MiB. Build it from the repository root with Rust and Python 3.11",
+      "class": "not-a-fact",
+      "reason": "The input and frame limits of editor.v1 are checked by the browser and protocol tests."
+    },
+    {
+      "path": "web/README.md",
+      "text": "body length, both little-endian. Exactly 1 to 4,096 bytes of UTF-8 JSON follow,",
+      "class": "not-a-fact",
+      "reason": "The input and frame limits of editor.v1 are checked by the browser and protocol tests."
+    },
+    {
+      "path": "web/README.md",
+      "text": "then exactly the declared body bytes. The whole frame must fit in 32 MiB.",
+      "class": "not-a-fact",
+      "reason": "The input and frame limits of editor.v1 are checked by the browser and protocol tests."
+    },
+    {
+      "path": "web/README.md",
+      "text": "drew the expected text and the matching button received focus. The 16 MiB",
+      "class": "not-a-fact",
+      "reason": "The input and frame limits of editor.v1 are checked by the browser and protocol tests."
+    },
+    {
       "path": "companions/crates/weavon-xlsx-calc-core/src/lexer.rs",
       "text": "    /// An operator or a delimiter of one or two bytes.",
       "class": "not-a-fact",

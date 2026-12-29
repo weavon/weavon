@@ -4,6 +4,9 @@ const WeavonBridge = (() => {
   const binary = new Set(["pdf", "docx", "odt", "epub", "pptx"]);
 
   async function server(base) {
+    if (globalThis.location && new URL(base).origin !== location.origin) {
+      throw new Error("Choose a server on the same origin.");
+    }
     const endpoint = path => new URL(path, base);
     const health = await fetch(endpoint("/healthz"), { redirect: "error" });
     if (!health.ok) throw new Error("The server is unavailable.");

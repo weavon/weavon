@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Private editor · Weavon</title>
+  <link rel="icon" href="weavon-mark.svg">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="editor.css">
+  <script defer src="frame.js"></script>
+  <script defer src="editor.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="weavon-mark.svg" width="30" height="30" alt="">Weavon</div>
+    <span id="privacy">On this device</span>
+    <input type="file" id="file" accept=".md,.markdown,.txt,.docx,.pptx,.xlsx" hidden>
+    <button id="pick" class="primary">Open file</button>
+  </header>
+  <main>
+    <div class="title">
+      <h1 id="name">Private editor</h1>
+      <div id="actions" hidden>
+        <button id="save">Save a copy</button>
+        <button id="close">Close</button>
+      </div>
+    </div>
+    <p id="status" role="status">Your file stays in this browser.</p>
+    <noscript>Enable JavaScript to edit files.</noscript>
+    <section id="start" aria-label="Open a document">
+      <div class="example" aria-hidden="true">
+        <div class="weave"></div>
+        <div class="paper">
+          <strong>Field notes</strong>
+          <span>At first light, the terns return.</span>
+          <span>Two pairs near the water</span>
+          <span>A nest in the tall grass</span>
+        </div>
+      </div>
+      <div>
+        <h2>Pick a passage to edit</h2>
+        <p>Open or drop a text, Markdown, Word, PowerPoint, or Excel file up to 16 MiB.</p>
+        <p>Select a passage or cell in the preview. Change it in the editor, then choose <strong>Apply</strong>.</p>
+        <button id="sample">Try the field notes</button>
+      </div>
+    </section>
+    <div id="desk" hidden>
+      <section aria-label="Document preview">
+        <div class="navigation">
+          <button id="prev">Previous</button>
+          <span id="range"></span>
+          <button id="next">Next</button>
+        </div>
+        <div id="paper">
+          <canvas id="preview" aria-hidden="true"></canvas>
+          <div id="addresses" role="group" aria-label="Select a passage or cell"></div>
+        </div>
+      </section>
+      <form id="change">
+        <h2>Edit selection</h2>
+        <p id="address"></p>
+        <label id="cell" hidden>Cell type
+          <select id="kind">
+            <option value="text">Text</option>
+            <option value="number">Number</option>
+            <option value="boolean">Boolean</option>
+            <option value="formula">Formula</option>
+            <option value="empty">Empty</option>
+          </select>
+        </label>
+        <label for="value">Replacement</label>
+        <textarea id="value" aria-describedby="address" rows="6"></textarea>
+        <div class="commit"><span>Ctrl or ⌘ + Enter</span><button class="primary" id="apply" aria-keyshortcuts="Control+Enter Meta+Enter">Apply</button></div>
+        <p id="totals"></p>
+      </form>
+    </div>
+  </main>
+</body>
+</html>

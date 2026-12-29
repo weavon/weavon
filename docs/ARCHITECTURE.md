@@ -439,6 +439,14 @@ embedded PDF engine, and `all-formats` adds all formats.
    export, and copies the result out. After a trap, the wrapper starts
    a new instance on the next call.
 
+The [private editor](../web/README.md) sends binary parts through this same
+ABI. It selects `editor.v1` for a framed result and checks the input revision
+before each edit. Each document owns a worker. The worker transfers copies
+of the results out of linear memory and releases the document tree at the end
+of each operation. The excluded `companions/browser` workspace member installs
+a local spreadsheet calculator through the Office calculation interface.
+The native CLI does not link that engine.
+
 With the `dist` profile, the module with the `pdf` feature is <!-- fact:wasm.pdf_dist_wasm.raw_mb -->8.10 MB<!-- /fact -->, or
 <!-- fact:wasm.pdf_dist_wasm.gzip_mb -->3.52 MB<!-- /fact --> with gzip. The `pdf` feature has the PDF writer and the PDF reader
 (ADR 32).

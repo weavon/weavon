@@ -14,7 +14,10 @@ import unittest
 
 WEB = Path(__file__).resolve().parent
 ROOT = WEB.parent
+sys.path.insert(0, str(WEB))
 sys.path.insert(0, str(ROOT / "tools"))
+from serve import server
+from stage import LIMITS, ledger
 from paths import cargo_binary, cargo_target_dir
 
 NODE = shutil.which("node")
@@ -39,7 +42,7 @@ def artifact(variable, paths):
 
 
 BIN = artifact("WEAVON_BIN", [cargo_binary(profile=profile) for profile in ("debug", "dist", "release")])
-WASM = artifact("WEAVON_WASM_PATH", [cargo_target_dir() / "wasm32-unknown-unknown/dist/weavon_wasm.wasm"])
+WASM = artifact("WEAVON_WASM_PATH", [cargo_target_dir() / "wasm32-unknown-unknown/release/weavon-browser.wasm"])
 
 
 class Page(HTMLParser):
@@ -98,12 +101,42 @@ class Toolkit(unittest.TestCase):
             subprocess.run([sys.executable, "-B", WEB / "stage.py", wasm, folder], check=True)
             page = Page(self)
             page.feed((folder / "index.html").read_text(encoding="utf-8"))
-            self.assertIn("weavon.local.js", page.assets)
-            self.assertEqual({p.name for p in folder.iterdir()}, set(FILES) | {"weavon.local.js", "instrument-sans-ofl.txt"})
+            self.assertEqual(page.assets, {"editor.js", "frame.js", "weavon-mark.svg", "styles.css", "editor.css"})
+            self.assertEqual({p.name for p in folder.iterdir()}, set(FILES) | {
+                "weavon.local.js", "instrument-sans-ofl.txt", "server.html", "worker.js", "editor.js",
+                "frame.js", "editor.css", "_headers", "offline.js",
+            })
+            self.assertEqual((folder / "instrument-sans-ofl.txt").read_bytes(),
+                             (ROOT / "third_party/licences/instrument-sans-ofl.txt").read_bytes())
+            for group, size in ledger(folder).items():
+                self.assertLessEqual(size, LIMITS[group], group)
+            with server(folder, 0) as http:
+                thread = threading.Thread(target=http.serve_forever)
+                thread.start()
+                try:
+                    for path in ("/", "/index.html", "/worker.js"):
+                        conn = HTTPConnection("127.0.0.1", http.server_port, timeout=10)
+                        try:
+                            conn.request("GET", path)
+                            reply = conn.getresponse()
+                            self.assertEqual(reply.status, 200)
+                            self.assertEqual(reply.read(), (folder / (path[1:] or "index.html")).read_bytes())
+                            policy = reply.getheader("Content-Security-Policy")
+                            for rule in ("connect-src 'none'", "worker-src 'self'",
+                                         "script-src 'self' 'wasm-unsafe-eval'"):
+                                self.assertIn(rule, policy.split("; "))
+                            self.assertIn(path + "\n  Content-Security-Policy: " + policy, (folder / "_headers").read_text())
+                        finally:
+                            conn.close()
+                finally:
+                    http.shutdown()
+                    thread.join()
             if NODE:
                 subprocess.run([NODE, "--check", folder / "weavon.local.js"], check=True)
                 if WASM:
                     subprocess.run([NODE, WEB / "test_bridge.cjs", "wasm", folder / "weavon.local.js"], check=True)
+                    if WASM.name == "weavon-browser.wasm":
+                        subprocess.run([NODE, WEB / "test_worker.cjs", folder], check=True)
 
     if NODE:
         def test_javascript(self):

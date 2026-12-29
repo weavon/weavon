@@ -2032,6 +2032,10 @@ def check_wasm_node(ctx: GateContext) -> Result:
         (["node", "--test", "bindings/node/tests/test_node.mjs"], env),
         (["node", "--test", "bindings/node/tests/test_vite.mjs"], env),
         (["node", "--test", "bindings/node/tests/test_ast_and_loader.mjs"], env),
+        (["cargo", "build", "--locked", "--manifest-path", "companions/Cargo.toml", "-p", "weavon-browser",
+          "--release", "--target", "wasm32-unknown-unknown"], {**warnings, "CARGO_TARGET_DIR": str(wasm.parents[2])}),
+        (["node", "web/test_bridge.cjs"], None),
+        ([PYTHON, "-B", "web/test_web.py"], {"WEAVON_WASM_PATH": str(wasm.with_name("weavon-browser.wasm"))}),
     ]
     for argv, step_env in steps:
         code, _ = run_cmd(argv, ctx, env=step_env)

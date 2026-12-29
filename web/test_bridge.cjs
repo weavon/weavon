@@ -23,6 +23,9 @@ async function exercise(engine) {
 async function test() {
   const file = new URL("file:///index.html");
   await assert.rejects(bridge.connect("offline", file), /bundle/);
+  globalThis.location = new URL("http://127.0.0.1:3030/");
+  await assert.rejects(bridge.server("http://127.0.0.1:4040/"), /same origin/);
+  delete globalThis.location;
   const mock = bridge.offline({
     version: () => ({ version: "local", features: ["markdown"] }),
     convert: ({ input }) => input.toUpperCase(),
@@ -54,3 +57,38 @@ async function test() {
 }
 
 test().catch(error => { console.error(error); process.exitCode = 1; });
+
+const frame = require("./frame.js");
+
+function verifyFrames() {
+  const header = Buffer.from(JSON.stringify({ protocol: "editor.v1", label: "二" }));
+  const good = Buffer.concat([Buffer.alloc(12), header, Buffer.from([0, 255])]);
+  good.writeUInt32LE(header.length);
+  good.writeBigUInt64LE(2n, 4);
+  assert.equal(frame(good).header.label, "二");
+  assert.deepEqual([...frame(good).body], [0, 255]);
+  for (const length of [0, 1, 11, 12, good.length - 1]) assert.throws(() => frame(good.subarray(0, length)));
+  assert.throws(() => frame(Buffer.concat([good, Buffer.alloc(1)])));
+  for (const size of [0, 4097, 0xffffffff]) {
+    const bad = Buffer.from(good);
+    bad.writeUInt32LE(size);
+    assert.throws(() => frame(bad));
+  }
+  const full = Buffer.alloc(12 + 4096, 32);
+  full.writeUInt32LE(4096);
+  full.writeBigUInt64LE(0n, 4);
+  header.copy(full, 12);
+  assert.equal(frame(full).body.length, 0);
+  const overflow = Buffer.from(good);
+  overflow.writeBigUInt64LE(0xffffffffffffffffn, 4);
+  assert.throws(() => frame(overflow));
+  const invalid = Buffer.from(good);
+  invalid[14] = 0xff;
+  assert.throws(() => frame(invalid));
+  const large = Buffer.alloc((32 << 20) + 1);
+  good.copy(large);
+  large.writeBigUInt64LE(BigInt(large.length - 12 - header.length), 4);
+  assert.throws(() => frame(large));
+}
+
+verifyFrames();

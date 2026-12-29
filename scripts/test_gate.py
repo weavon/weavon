@@ -2355,7 +2355,12 @@ class MockedCommandPlantedFaultTests(GateTestCase):
             self.assertPasses(gate.CHECKS_BY_NAME["wasm-check"].run(ctx))
             self.assertPasses(gate.check_wasm_node(ctx))
         builds = [call for call in run.call_args_list if "--target" in call.args[0]]
-        self.assertEqual(["pdf" in call.args[0] for call in builds], [False, True])
+        self.assertEqual(["pdf" in call.args[0] for call in builds], [False, True, False])
+        self.assertIn("weavon-browser", builds[2].args[0])
+        self.assertIn("web/test_bridge.cjs", run.call_args_list[-2].args[0])
+        self.assertIn("web/test_web.py", run.call_args_list[-1].args[0])
+        self.assertEqual(Path(run.call_args_list[-1].kwargs["env"]["WEAVON_WASM_PATH"]).name,
+                         "weavon-browser.wasm")
         for call in builds:
             self.assertEqual(call.kwargs["env"]["RUSTFLAGS"], "-D warnings")
         with mock.patch.object(gate, "run_cmd", return_value=(101, "")):
