@@ -8,7 +8,7 @@ Weavon converts a document in three steps, as Pandoc does.
 
 ## Workspace crates
 
-The <!-- fact:crates -->73<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->72 of 73<!-- /fact -->).
+The <!-- fact:crates -->74<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->73 of 74<!-- /fact -->).
 
 ### Core and library
 
@@ -49,6 +49,7 @@ The <!-- fact:crates -->73<!-- /fact --> workspace members are in [`Cargo.toml`]
 | [`weavon-markdown-writer`](../crates/weavon-markdown-writer/Cargo.toml) | Markdown, CommonMark, GFM, plain text, and Markua writers. |
 | [`weavon-native`](../crates/weavon-native/Cargo.toml) | Reader and writer for the Haskell text form of the document tree. |
 | [`weavon-odt`](../crates/weavon-odt/Cargo.toml) | OpenDocument text formats. |
+| [`weavon-xlsx-adapter`](../crates/weavon-xlsx-adapter/Cargo.toml) | Workbook cells, formula results and reasons a calculation could not run. |
 | [`weavon-office`](../crates/weavon-office/Cargo.toml) | Excel spreadsheet reader and PowerPoint presentation reader and writer. |
 | [`weavon-org`](../crates/weavon-org/Cargo.toml) | Emacs Org documents. |
 | [`weavon-pod`](../crates/weavon-pod/Cargo.toml) | Perl Plain Old Documentation (POD). |

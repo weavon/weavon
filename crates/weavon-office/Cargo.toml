@@ -9,7 +9,11 @@ repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
 
+[features]
+editor = ["dep:weavon-xlsx-adapter"]
+
 [dependencies]
+weavon-xlsx-adapter = { workspace = true, optional = true }
 weavon-ast = { workspace = true }
 weavon-core = { workspace = true }
 weavon-archive = { workspace = true }

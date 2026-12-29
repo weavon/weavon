@@ -26,6 +26,7 @@
 //! | `core-bundle` (default) | Markdown and HTML |
 //! | `pdf` | PDF output with the embedded engine |
 //! | `latex` | LaTeX reader and writer |
+//! | `editor` | Addressed DOCX, PPTX and XLSX edits |
 //! | `office` | DOCX, ODT, PPTX, XLSX, RTF, CSV and TSV |
 //! | `epub` | EPUB |
 //! | `academic` | BibTeX, Typst, Org, reStructuredText and citations |

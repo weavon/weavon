@@ -1,0 +1,12 @@
+[package]
+name = "weavon-browser"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+weavon-xlsx-adapter = { path = "../../crates/weavon-xlsx-adapter" }
+weavon-wasm = { path = "../../crates/weavon-wasm", features = ["editor"] }
+weavon-xlsx-calc-core = { path = "../crates/weavon-xlsx-calc-core" }

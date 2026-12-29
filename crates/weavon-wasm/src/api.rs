@@ -426,10 +426,19 @@ fn run_operation(operation: Operation, request: &[u8], mut session: Session) -> 
             parse(request).and_then(|request| document::extract(request, session))
         }
         Operation::Check => parse(request).and_then(|request| document::check(request, session)),
-        Operation::Edit => {
-            let result = parse(request).and_then(|request| edit::edit(request, session));
-            return finish(result, max_base64_json_bytes);
-        }
+        Operation::Edit => match parse::<edit::Negotiation>(request) {
+            Ok(edit::Negotiation { protocol: Some(_) }) => {
+                let limit = max_bytes.min(MAX_OUTPUT_BYTES);
+                return finish(edit::editor(request, session, limit), limit);
+            }
+            Ok(_) => {
+                return finish(
+                    parse(request).and_then(|r| edit::edit(r, session)),
+                    max_base64_json_bytes,
+                );
+            }
+            Err(error) => Err(error),
+        },
     };
     finish(result, max_bytes)
 }
@@ -549,6 +558,10 @@ pub fn check(request: &[u8]) -> WasmOutput {
 
 /// Replaces text in a text document or a DOCX package, and returns the new
 /// document and its receipt as JSON.
+///
+/// Set `protocol` to `editor.v1` and pass an `input` binary part to
+/// [`run`] for a framed reply. See `web/README.md` for the wire format.
+/// Without that field this operation returns JSON.
 ///
 /// The request fields are `input` or `input_base64`, `from`, `source`, `old`
 /// (the text to find), `new`, `replace_all`, `address` (one block of a text

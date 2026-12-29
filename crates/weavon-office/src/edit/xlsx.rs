@@ -10,8 +10,12 @@ use crate::gather::Gather as _;
 use crate::xlsx::read_without_tables;
 
 mod book;
+#[cfg(feature = "editor")]
+pub mod calculation;
 mod cell_text;
 pub(crate) mod chart;
+#[cfg(feature = "editor")]
+pub mod computed;
 mod rows;
 mod sheet;
 mod template;

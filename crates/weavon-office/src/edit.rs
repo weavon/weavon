@@ -29,9 +29,13 @@ mod types;
 mod verify;
 pub(crate) mod xlsx;
 
+#[cfg(feature = "editor")]
+pub use pptx::slide_spans;
 pub use pptx::{PptxEdit, TextTarget, edit_pptx, fill_pptx};
 pub use types::{
     CellValue, EditError, EditErrorKind, EditOptions, EditOutcome, FillMode, FillReport,
     SEGMENTATION_VERSION,
 };
 pub use xlsx::{CellTarget, XlsxEdit, edit_xlsx, fill_xlsx};
+#[cfg(feature = "editor")]
+pub use xlsx::{calculation, computed};

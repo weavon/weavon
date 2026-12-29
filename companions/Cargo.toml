@@ -1,0 +1,10 @@
+[workspace]
+members = ["browser", "crates/weavon-xlsx-calc-core"]
+resolver = "3"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

@@ -1,3 +1,8 @@
+#![forbid(unsafe_code)]
+
+mod editor;
+pub(super) use editor::{Negotiation, editor};
+
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -41,9 +46,9 @@ pub(super) struct EditRequest {
     track_changes: Option<TrackedChange>,
 }
 
-pub(super) fn edit(request: EditRequest, session: &mut Session) -> Result<Vec<u8>, Failure> {
+pub(super) fn edit(mut request: EditRequest, session: &mut Session) -> Result<Vec<u8>, Failure> {
     let input = input_bytes(
-        request.input.clone(),
+        request.input.take(),
         request.input_base64.as_deref(),
         session,
     )?;

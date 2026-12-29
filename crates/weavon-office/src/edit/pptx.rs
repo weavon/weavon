@@ -152,6 +152,45 @@ pub fn fill_pptx(
     fill(bytes, values, mode, options).map_err(|error| error.in_source(options.source_id()))
 }
 
+#[cfg(feature = "editor")]
+/// Resolve slide and notes paragraphs in the same order used by the editor.
+///
+/// # Errors
+///
+/// Refuses an absent or invalid page or block before any package edit.
+pub fn slide_spans(
+    bytes: &[u8],
+    selection: Option<&Part>,
+    options: &EditOptions,
+) -> Result<Vec<(Part, String)>, EditError> {
+    let mut session = Session::open(bytes, options, selection)?;
+    let deck = Deck::open(&mut session.parts)?;
+    let selected = selection.map(slide_page).transpose()?;
+    let mut result = Vec::new();
+    for (n, slide) in deck.slides.iter().enumerate() {
+        let page = PageNo::new(n as u32 + 1).ok_or_else(|| edit_err!(Limit, "Too many slides"))?;
+        if selected.is_some_and(|p| p != page) {
+            continue;
+        }
+        for (index, text) in SlideText::load(&mut session.parts, slide)?
+            .texts()?
+            .into_iter()
+            .enumerate()
+        {
+            let block = BlockNo::new(index as u32 + 1)
+                .ok_or_else(|| edit_err!(Limit, "Too many paragraphs"))?;
+            let part = Part::Block { page, block };
+            if selection.is_none_or(|p| matches!(p, Part::Page { .. }) || *p == part) {
+                result.push((part, text));
+            }
+        }
+    }
+    if result.is_empty() {
+        return Err(edit_err!(NotFound, "No such slide text"));
+    }
+    Ok(result)
+}
+
 fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<EditOutcome> {
     let mut session = Session::open(bytes, options, target_part(edit))?;
     let deck = Deck::open(&mut session.parts)?;

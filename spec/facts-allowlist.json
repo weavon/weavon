@@ -1,6 +1,12 @@
 {
   "entries": [
     {
+      "path": "companions/crates/weavon-xlsx-calc-core/src/lexer.rs",
+      "text": "    /// An operator or a delimiter of one or two bytes.",
+      "class": "not-a-fact",
+      "reason": "Length of an Excel formula operator in the lexer grammar."
+    },
+    {
       "path": "crates/weavon-cli/cold_texts.txt",
       "text": "                             Key files hold 32 bytes or 64 hex digits.",
       "class": "not-a-fact",

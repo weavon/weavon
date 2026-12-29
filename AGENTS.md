@@ -15,7 +15,7 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`do
 
 | Path | Content |
 | --- | --- |
-| `crates/` | The <!-- fact:crates -->73<!-- /fact --> workspace crates. `weavon-cli` is the program, `weavon` is the library, and `weavon-harness` is the conformance test tool. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) lists each crate. |
+| `crates/` | The <!-- fact:crates -->74<!-- /fact --> workspace crates. `weavon-cli` is the program, `weavon` is the library, and `weavon-harness` is the conformance test tool. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) lists each crate. |
 | `crates/CRATE/tools/` | Generators and checks that belong to one crate |
 | `crates/CRATE/fuzz/` | Fuzz targets of one crate. They are not workspace members. |
 | `conformance/` | Differential test cases (`cases/`), stored oracle results (`expected/`), and input files (`fixtures/`). See [`conformance/README.md`](conformance/README.md). |
@@ -41,6 +41,7 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`do
 | `packaging/linux/` | The install check of the `.deb` and `.rpm` packages |
 | `benchmarks/` | Benchmark definitions, inputs, and recorded results |
 | `changelog.d/` | One fragment file for each change that a user can see. `tools/changelog/join.py` joins them into `CHANGELOG.md`. |
+| `companions/` | Separate builds for optional programs and the browser calculator |
 | `web/` | Browser tools and the offline editor |
 | `site/` | The source and the generated pages of weavon.org |
 | `assets/` | The logo, avatar, and wordmark images |

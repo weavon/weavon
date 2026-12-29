@@ -308,6 +308,22 @@
       1,
       "Row rules are a vector."
     ],
+    "crates/weavon-xlsx-adapter/src/classify.rs": [
+      3,
+      "References are vectors in expression order."
+    ],
+    "crates/weavon-xlsx-adapter/src/dependents.rs": [
+      1,
+      "Columns form an inclusive integer range."
+    ],
+    "crates/weavon-xlsx-adapter/src/workbook.rs": [
+      6,
+      "Results and refusals are indexed by address, then emitted from ordered sheets and cell trees."
+    ],
+    "crates/weavon-xlsx-adapter/src/writer.rs": [
+      2,
+      "The cell tree follows row and column order."
+    ],
     "crates/weavon-yaml/src/compose.rs": [
       1,
       "The anchor positions are a vector."

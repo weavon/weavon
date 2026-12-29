@@ -18,6 +18,25 @@ use weavon_core::{
 
 use crate::api::{MAX_INPUT_BYTES, MAX_NESTING_DEPTH, MAX_OUTPUT_BYTES};
 
+#[cfg(feature = "editor")]
+pub use weavon_office::edit::calculation::{Calculator, Request, Response};
+
+#[cfg(feature = "editor")]
+thread_local! {
+    static CALCULATOR: std::cell::Cell<Option<&'static dyn Calculator>> = const { std::cell::Cell::new(None) };
+}
+
+/// Install the host calculator for this worker's subsequent editor calls.
+#[cfg(feature = "editor")]
+pub fn set_editor_calculator(service: &'static dyn Calculator) {
+    CALCULATOR.set(Some(service));
+}
+
+#[cfg(feature = "editor")]
+pub(crate) fn editor_calculator() -> Option<&'static dyn Calculator> {
+    CALCULATOR.get()
+}
+
 const WASM_ARCHIVE_BYTES: u64 = 4 * MAX_INPUT_BYTES as u64;
 
 /// Reads the file at a path, of at most the given number of bytes.
@@ -251,6 +270,17 @@ impl Session {
         } else {
             limits.max_output_size
         }
+    }
+
+    pub(crate) fn editor_input(&mut self) -> Result<Vec<u8>, &'static str> {
+        if self.parts.len() != 1 {
+            return Err("editor.v1 needs one binary input part.");
+        }
+        let bytes = self.parts.remove("input").ok_or("Missing input part.")?;
+        if bytes.len() > self.max_input_bytes().min(MAX_INPUT_BYTES) {
+            return Err("The document exceeds the editor input limit.");
+        }
+        Ok(bytes)
     }
 
     pub(crate) fn max_input_bytes(&self) -> usize {

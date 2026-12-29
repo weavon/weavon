@@ -20,6 +20,7 @@ weavon-core = { workspace = true }
 weavon-data = { workspace = true }
 weavon-archive = { workspace = true, optional = true }
 weavon-docx = { workspace = true, optional = true }
+weavon-office = { workspace = true, optional = true, features = ["editor"] }
 weavon-pdf = { workspace = true, optional = true }
 weavon-wasm-filter = { workspace = true }
 weavon-lua = { workspace = true, optional = true }
@@ -32,7 +33,8 @@ default = ["core-bundle"]
 core-bundle = ["weavon/format-markdown", "weavon/format-html"]
 pdf = ["dep:weavon-pdf", "weavon/reader-pdf"]
 latex = ["weavon/format-latex"]
-office = ["weavon/format-office", "dep:weavon-archive", "dep:weavon-docx"]
+editor = ["dep:weavon-archive", "dep:weavon-docx", "dep:weavon-office"]
+office = ["editor", "weavon/format-office"]
 epub = ["weavon/format-epub"]
 academic = ["weavon/format-academic", "weavon/citeproc"]
 all-formats = ["weavon/all-formats", "pdf", "office"]

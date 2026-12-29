@@ -1219,10 +1219,10 @@ export function serveWorker(port) {
     });
     try {
       const result = weavon.send(operation, { ...call, host });
-      port.postMessage({ result, asks: host.asks });
+      port.postMessage({ result, asks: host.asks }, [result.data.buffer]);
     } catch (error) {
       const data = encoder.encode(JSON.stringify({ error: errorText(error) }));
-      port.postMessage({ result: { code: error?.code ?? ResultCode.PANIC, data }, asks: new Map() });
+      port.postMessage({ result: { code: error?.code ?? ResultCode.PANIC, data }, asks: new Map() }, [data.buffer]);
     }
   };
   if (typeof port.on === "function") {
