@@ -6,7 +6,7 @@ use super::{
     Cx, Peek, PeekError, all_choices, could_not_read, depth_message, haskell_type_name,
     is_none_or_nil, metatable_name, mismatch, optional, or_else, retrieving,
 };
-use crate::tree::{Constructor, Field, Kind, Map, Node, value_stats};
+use crate::tree::{Constructor, Field, Kind, Map, NO_FIELDS, Node, value_stats};
 
 impl Cx<'_> {
     /// Reads a value as the field type with this letter in the table of
@@ -47,7 +47,7 @@ impl Cx<'_> {
     /// Reads a table that has the fields of a type. `order` gives the order in
     /// which Pandoc reads them.
     fn table_node(&self, kind: Kind, value: &Value, order: &[usize]) -> Peek<Node> {
-        let mut fields = vec![Field::Nil; order.len()];
+        let mut fields = NO_FIELDS;
         for &index in order {
             if let Some(spec) = kind.fields().nth(index)
                 && let Some(field) = fields.get_mut(index)
@@ -148,10 +148,11 @@ impl Cx<'_> {
     fn list_attributes(&self, value: &Value) -> Peek<Node> {
         let result = or_else(self.object("ListAttributes", value), || {
             let table = self.raw_table(value)?;
-            let mut fields = Vec::with_capacity(3);
-            for (index, spec) in Kind::ListAttributes.fields().enumerate() {
+            let mut fields = NO_FIELDS;
+            let specs = Kind::ListAttributes.fields();
+            for (index, (slot, spec)) in fields.iter_mut().zip(specs).enumerate() {
                 let item = crate::push::raw_get_index(table, index + 1)?;
-                fields.push(self.field(spec.letter, &item)?);
+                *slot = self.field(spec.letter, &item)?;
             }
             Node::from_fields(self, Kind::ListAttributes, fields)
         });

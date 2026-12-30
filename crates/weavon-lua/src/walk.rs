@@ -23,7 +23,7 @@ use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 
 use crate::peek::{Cx, Peek, PeekError, depth_message, lua_type_name};
 use crate::push;
-use crate::tree::{Field, Kind, List, Map, Node, Stats, list_stats, value_stats};
+use crate::tree::{Field, Fields, Kind, List, Map, Node, Stats, list_stats, value_stats};
 use crate::typed::{cache_of, with_node};
 
 mod traversal;
@@ -143,6 +143,13 @@ fn enter_level(cx: &Cx, level: usize) -> Peek<()> {
 /// depth limit when `nodes` are at `level`. The recursion stops at the limit.
 fn check_nodes(cx: &Cx, nodes: &[NodeRef], level: usize) -> Peek<()> {
     for node in nodes {
+        // Most nodes are words and spaces, which have no children.
+        if let NodeRef::Inline(Inline::Str(_) | Inline::Space | Inline::SoftBreak) = node {
+            if level > cx.max_depth {
+                return Err(depth_error(cx));
+            }
+            continue;
+        }
         let mut children = node.children();
         match node {
             NodeRef::Inline(Inline::Cite(cite)) => {
@@ -333,7 +340,7 @@ impl Walk<'_> {
     /// to the node itself. The lists of the node are at `level`. The result is
     /// `None` when nothing changes.
     fn node(&self, node: &Node, level: usize) -> Peek<Option<Node>> {
-        let mut changed: Option<Vec<Field>> = None;
+        let mut changed: Option<Fields> = None;
         let count = node.fields().len();
         for step in 0..count {
             // Pandoc goes through the other types from their last field to
@@ -345,7 +352,7 @@ impl Walk<'_> {
             if let Some(field) = node.fields().get(index)
                 && let Some(new) = self.field(field, level)?
                 && let Some(slot) =
-                    (changed.get_or_insert_with(|| node.fields().to_vec())).get_mut(index)
+                    (changed.get_or_insert_with(|| node.clone_fields())).get_mut(index)
             {
                 *slot = new;
             }

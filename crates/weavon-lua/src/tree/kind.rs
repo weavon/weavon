@@ -93,6 +93,7 @@ impl Place {
             .unwrap_or_default()
     }
 
+    #[inline(always)]
     fn is(self, name: &str) -> bool {
         usize::from(self.1) == name.len() && self.text() == name
     }
@@ -236,6 +237,10 @@ impl Kind {
 
     pub(crate) fn fields(self) -> impl Iterator<Item = Spec> {
         self.packed().iter().map(|field| field.spec())
+    }
+
+    pub(crate) fn field_count(self) -> usize {
+        self.packed().len()
     }
 
     pub(crate) fn position(self, name: &str) -> Option<(usize, Spec)> {

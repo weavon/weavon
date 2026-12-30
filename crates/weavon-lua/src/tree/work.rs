@@ -61,29 +61,68 @@ fn rows(node: &Node) -> (usize, usize) {
 /// The work for the nested elements of a document, and the padding of its
 /// tables. A subtree that several nodes share is read one time.
 pub(crate) fn write_work_estimate(doc: &Node) -> (usize, usize) {
-    let mut done: HashMap<usize, (usize, usize)> = HashMap::new();
-    let mut stack = vec![(doc, false)];
-    while let Some((node, children_done)) = stack.pop() {
-        if done.contains_key(&node.ptr_id()) {
-            continue;
-        }
-        if !children_done {
-            stack.push((node, true));
-            elements(node, &mut |child, _| stack.push((child, false)));
-            continue;
-        }
-        let (mut work, mut padding) = (0_usize, 0_usize);
-        elements(node, &mut |child, counts| {
-            let below = done.get(&child.ptr_id()).copied().unwrap_or_default();
-            let own = if counts { child.stats().nodes } else { 0 };
-            work = work.saturating_add(below.0).saturating_add(own);
-            padding = padding.saturating_add(below.1);
-        });
-        if node.kind() == Kind::Table {
-            let (rows, cell) = rows(node);
-            padding = padding.saturating_add(rows.saturating_mul(cell));
-        }
-        done.insert(node.ptr_id(), (work, padding));
+    enum Step<'a> {
+        Open(&'a Node, bool),
+        Close(&'a Node, bool),
     }
-    done.get(&doc.ptr_id()).copied().unwrap_or_default()
+    let mut done: HashMap<usize, (usize, usize)> = HashMap::new();
+    let mut steps = vec![Step::Open(doc, false)];
+    let mut open: Vec<(usize, usize)> = Vec::new();
+    let mut sum = (0_usize, 0_usize);
+    while let Some(step) = steps.pop() {
+        let (node, counts, below) = match step {
+            Step::Open(node, counts) => match done.get(&node.ptr_id()) {
+                Some(below) => (node, counts, *below),
+                None => {
+                    open.push(std::mem::take(&mut sum));
+                    steps.push(Step::Close(node, counts));
+                    elements(node, &mut |child, counts| {
+                        // Most elements are words and spaces, with nothing to remember.
+                        if !matches!(child.kind(), Kind::Str | Kind::Space | Kind::SoftBreak) {
+                            steps.push(Step::Open(child, counts));
+                        } else if counts {
+                            sum.0 = sum.0.saturating_add(child.stats().nodes);
+                        }
+                    });
+                    continue;
+                }
+            },
+            Step::Close(node, counts) => {
+                let mut below = std::mem::replace(&mut sum, open.pop().unwrap_or_default());
+                if node.kind() == Kind::Table {
+                    let (rows, cell) = rows(node);
+                    below.1 = below.1.saturating_add(rows.saturating_mul(cell));
+                }
+                done.insert(node.ptr_id(), below);
+                (node, counts, below)
+            }
+        };
+        let own = if counts { node.stats().nodes } else { 0 };
+        sum.0 = sum.0.saturating_add(below.0).saturating_add(own);
+        sum.1 = sum.1.saturating_add(below.1);
+    }
+    sum
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_shared_cell_or_citation_one_time() {
+        let lua = mlua::Lua::new();
+        let node = |kind, field| Node::trusted(&lua, kind, [field]).unwrap();
+        let mut block = node(Kind::Para, Field::Inlines(Vec::new()));
+        let mut inline = node(Kind::Emph, Field::Inlines(Vec::new()));
+        for _ in 0..100 {
+            let cell = node(Kind::Cell, Field::Blocks(vec![block]));
+            let row = node(Kind::Row, Field::Nodes(vec![cell.clone(), cell]));
+            block = node(Kind::Table, Field::Nodes(vec![row]));
+            let citation = node(Kind::Citation, Field::Inlines(vec![inline]));
+            inline = node(Kind::Cite, Field::Nodes(vec![citation.clone(), citation]));
+        }
+        let blocks = vec![block, node(Kind::Para, Field::Inlines(vec![inline]))];
+        let doc = node(Kind::Pandoc, Field::Blocks(blocks));
+        assert_eq!(write_work_estimate(&doc).0, usize::MAX);
+    }
 }

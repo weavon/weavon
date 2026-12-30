@@ -348,6 +348,10 @@ impl From<&Field> for MetaValue {
 
 impl From<&Node> for Inline {
     fn from(node: &Node) -> Self {
+        // Most inlines are words, and no other inline has only a text.
+        if let [Field::Text(text)] = node.fields() {
+            return Inline::Str(text.clone());
+        }
         match node.kind() {
             Kind::Emph => Inline::Emph(node.get(0)),
             Kind::Underline => Inline::Underline(node.get(0)),

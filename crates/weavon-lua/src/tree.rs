@@ -95,11 +95,9 @@ impl AstMemory {
     /// Gives the Lua heap the part of `max_memory` that host allocations do not
     /// use, so that the Lua heap and the host together stay inside `max_memory`.
     /// The Lua allocator of `mlua` refuses an allocation above this limit.
-    fn set_used(&self, used: usize) {
+    fn set_used(&self, lua: Option<&Lua>, used: usize) {
         self.0.used.set(used);
-        if let Some((limit, lua)) = &self.0.limit
-            && let Some(lua) = lua.try_upgrade()
-        {
+        if let (Some(limit), Some(lua)) = (self.limit(), lua) {
             // A limit of 0 means "no limit" in `mlua`. The smallest limit is 1.
             let _ = lua.set_memory_limit(limit.saturating_sub(used).max(1));
         }
@@ -131,8 +129,9 @@ impl std::fmt::Debug for AstAlloc {
 
 impl Drop for AstAlloc {
     fn drop(&mut self) {
-        self.memory
-            .set_used(self.memory.used().saturating_sub(self.bytes));
+        let used = self.memory.used().saturating_sub(self.bytes);
+        let lua = (self.memory.0.limit.as_ref()).and_then(|(_, lua)| lua.try_upgrade());
+        self.memory.set_used(lua.as_ref(), used);
     }
 }
 
@@ -195,7 +194,7 @@ pub(crate) fn remaining_memory(lua: &Lua) -> Option<usize> {
 pub(crate) fn alloc_lua(lua: &Lua, bytes: usize) -> Peek<AstAlloc> {
     let memory = memory_tracker(lua);
     check_can_alloc(lua, &memory, bytes)?;
-    memory.set_used(memory.used().saturating_add(bytes));
+    memory.set_used(Some(lua), memory.used().saturating_add(bytes));
     #[cfg(test)]
     memory
         .0
@@ -259,6 +258,11 @@ pub(crate) enum Field {
     /// The metadata of a document.
     Meta(Box<Map>),
 }
+
+/// The fields of a new node. The type of the node tells how many are in use.
+pub(crate) type Fields = [Field; 6];
+
+pub(crate) const NO_FIELDS: Fields = [const { Field::Nil }; 6];
 
 /// The type of a list of elements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -504,23 +508,34 @@ impl Node {
     }
 
     /// As [`Node::new`], with the fields of a type that is not known here.
-    pub(crate) fn from_fields(cx: &Cx, kind: Kind, mut fields: Vec<Field>) -> Peek<Self> {
-        macro_rules! sized {
-            ($($len:literal)*) => {$(
-                fields = match <[Field; $len]>::try_from(fields) {
-                    Ok(fields) => return Self::new(cx, kind, fields),
-                    Err(fields) => fields,
-                };
-            )*};
+    pub(crate) fn from_fields(cx: &Cx, kind: Kind, fields: Fields) -> Peek<Self> {
+        fn first<const N: usize>(fields: Fields) -> [Field; N] {
+            let mut fields = fields.into_iter();
+            std::array::from_fn(|_| fields.next().unwrap_or(Field::Nil))
         }
-        sized!(1 2 3 4 5 6);
-        drop(fields);
-        Self::new(cx, kind, [])
+        macro_rules! sized {
+            ($($len:literal)*) => {
+                match kind.field_count() {
+                    $($len => Self::new(cx, kind, first::<$len>(fields)),)*
+                    _ => Self::new(cx, kind, []),
+                }
+            };
+        }
+        sized!(1 2 3 4 5 6)
+    }
+
+    /// Clones of the fields, for a changed copy of this node.
+    pub(crate) fn clone_fields(&self) -> Fields {
+        let mut fields = NO_FIELDS;
+        for (slot, field) in fields.iter_mut().zip(self.fields()) {
+            *slot = field.clone();
+        }
+        fields
     }
 
     /// A copy with a new value of the field at `index`.
     pub(crate) fn with_field(&self, cx: &Cx, index: usize, field: Field) -> Peek<Self> {
-        let mut fields = self.fields().to_vec();
+        let mut fields = self.clone_fields();
         if let Some(slot) = fields.get_mut(index) {
             *slot = field;
         }

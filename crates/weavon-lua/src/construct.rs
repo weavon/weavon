@@ -9,7 +9,7 @@ use weavon_ast::{Inline, Pandoc};
 
 use crate::peek::{Cx, LuaText, Peek, PeekError, argument, is_none_or_nil, retrieving};
 use crate::push;
-use crate::tree::{Constructor, Field, Kind, Map, Node, Spec};
+use crate::tree::{Constructor, Field, Kind, Map, NO_FIELDS, Node, Spec};
 use crate::typed::new_object;
 
 /// The arguments of one call of a function of the `pandoc` module.
@@ -134,8 +134,11 @@ fn default_field(cx: &Cx, spec: Spec) -> Peek<Field> {
 }
 
 fn from_defaults(cx: &Cx, kind: Kind) -> Peek<Node> {
-    let fields: Peek<Vec<Field>> = kind.fields().map(|spec| default_field(cx, spec)).collect();
-    Node::from_fields(cx, kind, fields?)
+    let mut fields = NO_FIELDS;
+    for (slot, spec) in fields.iter_mut().zip(kind.fields()) {
+        *slot = default_field(cx, spec)?;
+    }
+    Node::from_fields(cx, kind, fields)
 }
 
 /// Runs the constructor `call.name`.
@@ -143,14 +146,14 @@ pub(crate) fn construct(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let lua = cx.lua;
     if let Some(kind) = Kind::from_name(call.name).filter(|kind| *kind <= Kind::Pandoc) {
-        let mut fields = Vec::with_capacity(6);
-        for (index, spec) in kind.fields().enumerate() {
+        let mut fields = NO_FIELDS;
+        for (index, (slot, spec)) in fields.iter_mut().zip(kind.fields()).enumerate() {
             let value = call.value(index);
-            fields.push(if spec.default.is_some() && is_none_or_nil(value) {
+            *slot = if spec.default.is_some() && is_none_or_nil(value) {
                 default_field(cx, spec)?
             } else {
                 call.named(spec.parameter, cx.field(spec.letter, value))?
-            });
+            };
         }
         return new_object(lua, Node::from_fields(cx, kind, fields)?);
     }
