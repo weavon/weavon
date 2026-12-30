@@ -170,6 +170,6 @@ fn epub_a11y_control_check_has_bounds() {
         let mut context = Context::pure();
         context.set_deadline(Some(Instant::now() + Duration::from_secs(20)));
         let findings = check(&book, &mut context).unwrap();
-        assert!(findings.len() <= 1000, "{:.40}", html);
+        assert!(findings.len() <= 1000, "{html:.40}");
     }
 }

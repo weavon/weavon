@@ -116,6 +116,7 @@ pub(super) struct ParagraphFlags {
 }
 
 impl StyleTable {
+    #[inline(never)]
     pub(super) fn from_roots<'a>(
         roots: impl IntoIterator<Item = &'a XmlElement>,
         context: &Context,

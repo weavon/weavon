@@ -98,6 +98,7 @@ pub struct ArchiveLimits {
 
 impl ArchiveLimits {
     /// Derives archive bounds from [`weavon_core::Limits`].
+    #[inline(never)]
     pub fn from_limits(limits: &Limits) -> Self {
         Self {
             max_input: limits.max_input_size,
@@ -406,6 +407,7 @@ fn office_program(format: &str) -> &'static str {
     }
 }
 
+#[inline(never)]
 fn corrupt(name: &str, detail: impl AsRef<str>) -> ArchiveError {
     corrupt_str(name, detail.as_ref())
 }
@@ -458,6 +460,7 @@ impl<'a> Fields<'a> {
         bytes.get(pos..).map(|rest| Self { rest })
     }
 
+    #[inline(never)]
     fn take(&mut self, len: usize) -> Option<&'a [u8]> {
         let (head, tail) = self.rest.split_at_checked(len)?;
         self.rest = tail;

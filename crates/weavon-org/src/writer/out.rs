@@ -55,6 +55,7 @@ impl Out {
         }
     }
 
+    #[inline(never)]
     pub(super) fn start(&self) -> Start {
         Start {
             waiting: self.waiting.len(),

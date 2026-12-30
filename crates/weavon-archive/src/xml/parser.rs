@@ -1,6 +1,6 @@
 //! The streaming XML parser that builds the DOM.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 use weavon_ast::slicing::EditExt as _;
@@ -77,6 +77,14 @@ impl Namespace {
     }
 }
 
+#[derive(Clone)]
+enum Entity {
+    /// The text that replaces a reference.
+    Internal(Text),
+    /// The system identifier.
+    External(Text),
+}
+
 struct Parser<'a, 'pi> {
     root_input: &'a str,
     limits: XmlLimits,
@@ -96,10 +104,10 @@ struct Parser<'a, 'pi> {
     /// use one prefix.
     last_namespace: usize,
     interned: Vec<Arc<str>>,
-    entities: BTreeMap<Text, Text>,
-    external_system_ids: BTreeMap<Text, Text>,
-    external_parameter_entities: BTreeMap<Text, Text>,
-    internal_parameter_entities: HashSet<Text>,
+    entities: HashMap<Text, Entity>,
+    /// The parameter entities under [`ExternalEntities::Refuse`]. The value of
+    /// an internal one is empty.
+    parameter_entities: HashMap<Text, Entity>,
     entity_bytes: usize,
     dom: DomCharge,
     expanding: Vec<Text>,
@@ -132,10 +140,8 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             namespaces: Vec::new(),
             last_namespace: 0,
             interned: Vec::new(),
-            entities: BTreeMap::new(),
-            external_system_ids: BTreeMap::new(),
-            external_parameter_entities: BTreeMap::new(),
-            internal_parameter_entities: HashSet::new(),
+            entities: HashMap::new(),
+            parameter_entities: HashMap::new(),
             entity_bytes: 0,
             dom: DomCharge::new(budget),
             expanding: Vec::new(),
@@ -215,7 +221,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
     }
 
     fn undeclared_entity(&self, span: &Range<usize>, name: &str) -> Parsed<()> {
-        let external = self.external_system_ids.contains_key(name);
+        let external = matches!(self.entities.get(name), Some(Entity::External(_)));
         if external && self.external_entities == ExternalEntities::Ignore {
             return Err(external_entity_error(XmlPos::at(self.root_input, span.end), name).into());
         }
@@ -232,18 +238,18 @@ impl<'a, 'pi> Parser<'a, 'pi> {
         let XmlError::UnknownEntity { start, end, name } = error else {
             return error.into();
         };
-        let system_id = match name.strip_prefix('%') {
-            Some(parameter) => self.external_parameter_entities.get(parameter).cloned(),
-            None => self.external_system_ids.get(&*name).cloned(),
+        let entity = match name.strip_prefix('%') {
+            Some(parameter) => self.parameter_entities.get(parameter),
+            None => self.entities.get(&*name),
         };
-        match system_id {
-            Some(system_id) => XmlParseError::ExternalEntity {
+        match entity {
+            Some(Entity::External(system_id)) => XmlParseError::ExternalEntity {
                 start,
                 end,
                 name,
-                system_id,
+                system_id: system_id.clone(),
             },
-            None => XmlError::UnknownEntity { start, end, name }.into(),
+            _ => XmlError::UnknownEntity { start, end, name }.into(),
         }
     }
 
@@ -634,7 +640,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             self.push_text(ch.encode_utf8(&mut [0; 4]), &span)?;
             return Ok(());
         }
-        if let Some(replacement) = self.entities.get(name).cloned() {
+        if let Some(Entity::Internal(replacement)) = self.entities.get(name).cloned() {
             if self.expanding.iter().any(|k| k.as_str() == name) {
                 return Err(self.fault(
                     &span,
@@ -689,7 +695,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             };
             if let Some(resolved) = xml_scan::predefined_or_char_reference(name) {
                 out.push(resolved.map_err(|bad| self.fault(span, bad.message()))?);
-            } else if let Some(replacement) = self.entities.get(name).cloned() {
+            } else if let Some(Entity::Internal(replacement)) = self.entities.get(name).cloned() {
                 if self.expanding.iter().any(|k| k.as_str() == name) {
                     return Err(self.fault(
                         span,

@@ -1,4 +1,5 @@
 use std::ops::Range;
+use weavon_archive::gather::Gather as _;
 
 use weavon_pages::{
     Color, Fill, FillRule, Glyph, GlyphRun, MarkedContentSpan, PageImage, PageItem, PathOp, Point,
@@ -774,7 +775,7 @@ impl Interpreter<'_, '_> {
             .dash
             .iter()
             .map(|&dash| narrow(dash * pen.dash_scale))
-            .collect::<Option<_>>()?;
+            .gather_all()?;
         stroke.dash_phase = narrow((paint.dash_phase + offset) * pen.dash_scale)?;
         Some(stroke)
     }

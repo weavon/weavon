@@ -267,11 +267,11 @@ impl EntryWriter<'_> {
 
     fn text_field(&mut self, key: &str, text: &str) {
         if !text.is_empty() {
-            self.push_field(key, |out| out.text(text));
+            self.push_field(key, &|out| out.text(text));
         }
     }
 
-    fn push_field(&mut self, key: &str, contents: impl FnOnce(&mut Sink)) {
+    fn push_field(&mut self, key: &str, contents: &dyn Fn(&mut Sink)) {
         let out = &mut self.fields;
         if std::mem::replace(&mut self.has_fields, true) {
             out.text(",");
@@ -294,7 +294,7 @@ impl EntryWriter<'_> {
             return self.render_standalone(key, inlines, plain);
         }
         if plain.is_some() {
-            self.push_field(key, |out| write_plain(out, inlines));
+            self.push_field(key, &|out| write_plain(out, inlines));
             return Ok(());
         }
         let doc = weavon_latex::inlines_to_doc(inlines, self.options, self.context)?;
@@ -304,7 +304,7 @@ impl EntryWriter<'_> {
             contents
         });
         if !contents.is_empty() {
-            self.push_field(key, |out| out.append(&contents));
+            self.push_field(key, &|out| out.append(&contents));
         }
         Ok(())
     }
@@ -320,7 +320,7 @@ impl EntryWriter<'_> {
         if let (Some(len), Frame::Around { before, after }) = (plain, &*self.frame) {
             let (before, after) = (Rc::clone(before), Rc::clone(after));
             self.charge(before.len() + len + after.len())?;
-            self.push_field(key, |out| {
+            self.push_field(key, &|out| {
                 let start = out.mark();
                 write_words(out, &before);
                 if out.wrote_since(start) {
@@ -347,7 +347,7 @@ impl EntryWriter<'_> {
             };
         }
         if !text.trim().is_empty() {
-            self.push_field(key, |out| write_words(out, &text));
+            self.push_field(key, &|out| write_words(out, &text));
         }
         Ok(())
     }
@@ -428,7 +428,7 @@ impl EntryWriter<'_> {
                         value.push('~');
                     }
                     if value.is_empty() {
-                        self.push_field(target, |_| {});
+                        self.push_field(target, &|_| {});
                     } else {
                         self.render(target, &words(&value))?;
                     }

@@ -724,6 +724,7 @@ fn hidden_audit(bytes: &[u8]) -> std::result::Result<PdfAudit, CosError> {
     audit_text(&CosDoc::open(&source, CosLimits::default())?)
 }
 
+#[inline(never)]
 fn add_hidden(surface: &mut PdfAuditSurface, bytes: &[u8]) {
     let audit = match hidden_audit(bytes) {
         Ok(audit) => audit,

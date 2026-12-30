@@ -12,13 +12,13 @@ pub(in super::super) const PAGE_CANVAS: Canvas = Canvas {
 };
 
 pub(super) fn subset_content(list: &DisplayList, maps: &GlyphMaps) -> Vec<u8> {
-    content_with(list, |out, font, glyphs| {
+    content_with(list, &|out, font, glyphs| {
         maps.push_literal(out, font, glyphs)
     })
 }
 
 pub(in super::super) fn hex_content(list: &DisplayList) -> String {
-    let content = content_with(list, |out, font, glyphs| {
+    let content = content_with(list, &|out, font, glyphs| {
         out.push(b'<');
         for glyph in glyphs {
             for place in (0..code_digits(font)).rev() {
@@ -30,7 +30,9 @@ pub(in super::super) fn hex_content(list: &DisplayList) -> String {
     String::from_utf8(content).unwrap_or_default()
 }
 
-fn content_with(list: &DisplayList, push_string: impl Fn(&mut Vec<u8>, FontId, &[u16])) -> Vec<u8> {
+type PushString<'a> = &'a dyn Fn(&mut Vec<u8>, FontId, &[u16]);
+
+fn content_with(list: &DisplayList, push_string: PushString<'_>) -> Vec<u8> {
     let drawn = list.drawn();
     let text = drawn.text.as_bytes();
     let mut glyphs = drawn.glyphs.as_slice();

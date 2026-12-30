@@ -708,6 +708,7 @@ impl<'n> From<&'n Term> for TermKey<'n> {
     }
 }
 
+#[inline(never)]
 fn term_named(name: &str) -> TermKey<'_> {
     TermKey {
         name,

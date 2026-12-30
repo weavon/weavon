@@ -566,6 +566,7 @@ fn sort_order(value: Option<&str>) -> Option<NameAsSortOrder> {
 
 /// The name options that `style`, `citation`, `bibliography` and a sort key
 /// pass down (`getInheritableNameFormat`).
+#[inline(never)]
 fn inheritable_name_format<'a>(attr: &dyn Fn(&str) -> Option<&'a str>) -> NameFormat {
     name_options(
         attr,

@@ -204,7 +204,7 @@ fn parse_part(
 ) -> Result<xml::XmlDoc> {
     (budget.parse(text, opts).map_err(|err| {
         err.native_refusal(label).unwrap_or_else(|| Error::Xml {
-            file: weavon_core::shared::text_owned(weavon_data::concat3("'", &*name, "'")),
+            file: weavon_core::shared::text_owned(weavon_data::concat3("'", name, "'")),
             message: err.format_pandoc(),
         })
     }))

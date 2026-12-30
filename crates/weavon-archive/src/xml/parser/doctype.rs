@@ -7,7 +7,7 @@ use weavon_core::shared::text_from;
 use weavon_ast::Text;
 use weavon_core::shared::xml_scan;
 
-use super::{Parsed, Parser};
+use super::{Entity, Parsed, Parser};
 use crate::xml::{ENTITY_BYTES, ExternalEntities, XmlError};
 
 impl<'a, 'pi> Parser<'a, 'pi> {
@@ -105,31 +105,21 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             };
             Some(system_id)
         };
-        if self.external_parameter_entities.contains_key(name)
-            || self.internal_parameter_entities.contains(name)
-        {
+        if self.parameter_entities.contains_key(name) {
             return Ok(());
         }
-        let declared = self.entities.len()
-            + self.external_system_ids.len()
-            + self.external_parameter_entities.len()
-            + self.internal_parameter_entities.len();
-        if declared >= self.limits.max_entities {
+        if self.entities.len() + self.parameter_entities.len() >= self.limits.max_entities {
             return Err(XmlError::EntityBudget.into());
         }
         self.charge(
             1,
             ENTITY_BYTES + name.len().saturating_add(system_id.map_or(0, str::len)),
         )?;
-        match system_id {
-            Some(system_id) => {
-                self.external_parameter_entities
-                    .insert(text_from(name), Text::from(system_id));
-            }
-            None => {
-                self.internal_parameter_entities.insert(text_from(name));
-            }
-        }
+        let entity = system_id.map_or_else(
+            || Entity::Internal(Text::default()),
+            |system_id| Entity::External(text_from(system_id)),
+        );
+        self.parameter_entities.insert(text_from(name), entity);
         Ok(())
     }
 
@@ -140,7 +130,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
     fn check_parameter_references(&self, text: &str, span: &Range<usize>) -> Parsed<()> {
         for rest in text.split('%').skip(1) {
             if let Some((name, _)) = rest.split_once(';')
-                && self.external_parameter_entities.contains_key(name)
+                && let Some(Entity::External(_)) = self.parameter_entities.get(name)
             {
                 return Err(self.unknown_entity(span, &weavon_ast::join_text!("%", name)));
             }
@@ -152,19 +142,20 @@ impl<'a, 'pi> Parser<'a, 'pi> {
     /// external declaration. XML 1.0 section 4.2 binds the first declaration
     /// of a name.
     fn declare(&mut self, name: &str, value: &str, external: bool) -> Parsed<()> {
-        if self.entities.contains_key(name) || self.external_system_ids.contains_key(name) {
+        if self.entities.contains_key(name) {
             return Ok(());
         }
-        if self.entities.len() + self.external_system_ids.len() >= self.limits.max_entities {
+        if self.entities.len() >= self.limits.max_entities {
             return Err(XmlError::EntityBudget.into());
         }
         self.charge(1, ENTITY_BYTES + name.len().saturating_add(value.len()))?;
-        let table = if external {
-            &mut self.external_system_ids
+        let kind = if external {
+            Entity::External
         } else {
-            &mut self.entities
+            Entity::Internal
         };
-        table.insert(text_from(name), text_from(value));
+        self.entities
+            .insert(text_from(name), kind(text_from(value)));
         Ok(())
     }
 }

@@ -171,6 +171,7 @@ impl<V> NameMap<V> {
         }
     }
 
+    #[inline(never)]
     fn insert(&mut self, key: String, value: V) {
         if let Some(existing) = self.index.slot(key, self.values.len())
             && let Some(slot) = self.values.get_mut(existing)
