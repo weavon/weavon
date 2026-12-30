@@ -282,7 +282,8 @@ pub(crate) struct Parser<'a> {
     /// The note references that the parse made, with the ones of failed
     /// attempts. With none, no inline of the result is a note reference.
     pub(crate) note_refs: usize,
-    pub(crate) note_ref_uses: std::collections::HashMap<Text, NoteRefUses>,
+    pub(crate) note_ref_uses: std::collections::HashMap<Text, usize>,
+    pub(crate) note_ref_use_values: Vec<NoteRefUses>,
     /// Top-level block indices produced by `document()` that may contain note references.
     pub(crate) note_ref_blocks: Vec<usize>,
     /// The metadata of the `head` element, in source order.
@@ -290,7 +291,8 @@ pub(crate) struct Parser<'a> {
     /// The `href` of the `base` element.
     pub(crate) base: Option<BaseUri>,
     pub(crate) read_iframe: Option<&'a mut ReadIframe<'a>>,
-    iframes: std::collections::HashMap<usize, Outcome>,
+    iframes: std::collections::HashMap<usize, usize>,
+    iframe_values: Vec<Outcome>,
     /// The source spans, for `Context::track_source_spans`.
     pub(crate) spans: Option<weavon_core::SpanRecorder>,
     /// Whether to preserve native HTML semantics beyond Pandoc compatibility.
@@ -367,11 +369,13 @@ impl<'a> Parser<'a> {
             notes: Vec::new(),
             note_refs: 0,
             note_ref_uses: std::collections::HashMap::new(),
+            note_ref_use_values: Vec::new(),
             note_ref_blocks: Vec::new(),
             meta: Vec::new(),
             base: None,
             read_iframe: None,
             iframes: std::collections::HashMap::new(),
+            iframe_values: Vec::new(),
             spans: None,
             native: false,
             inline_bufs: Vec::new(),

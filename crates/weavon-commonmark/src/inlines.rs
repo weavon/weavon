@@ -40,7 +40,8 @@ pub(crate) struct Env<'a> {
     /// Implicit heading references added after first-pass heading ID assignment.
     pub(crate) implicit_refs: &'a HashMap<Text, LinkDef>,
     /// The footnotes: label to converted blocks.
-    pub(crate) notes: &'a HashMap<String, Vec<Block>>,
+    pub(crate) notes: &'a HashMap<Text, usize>,
+    pub(crate) note_bodies: &'a [Vec<Block>],
     /// The label of the footnote body that is parsed. In a body, a reference
     /// to this label stays text, and a reference to another note becomes an empty `Str`.
     pub(crate) current_note: Option<&'a str>,
@@ -53,6 +54,8 @@ pub(crate) struct Env<'a> {
     /// source spans of `Context::track_source_spans`.
     pub(crate) spans: Option<&'a crate::spans::InlineSink>,
 }
+
+type DomainChain = (FastHashMap<usize, usize>, Vec<(usize, usize)>);
 
 struct Parser<'a, 'e> {
     positions: Option<InlinePos<'a>>,
@@ -72,7 +75,7 @@ struct Parser<'a, 'e> {
     /// The brackets below this index are no link openers any more, because a link was made.
     link_floor: usize,
     /// For a position after a domain part: the end of the domain and the number of parts after it.
-    domain_chain: Option<FastHashMap<usize, (usize, usize)>>,
+    domain_chain: Option<DomainChain>,
     /// The nesting limit stopped an element. Later brackets and delimiters stay text.
     exhausted: bool,
     /// The position after the last bracket pair or link suffix that `processBs` in

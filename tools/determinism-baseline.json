@@ -208,10 +208,6 @@
       2,
       "The segment sorts entries and visits words in vector order."
     ],
-    "crates/weavon-latex-reader-core/src/scope.rs": [
-      1,
-      "Each scope value changes independently. Token pool positions stay internal."
-    ],
     "crates/weavon-markdown-core/src/inline/delimiters.rs": [
       1,
       "Delimiter processing updates each value independently."
