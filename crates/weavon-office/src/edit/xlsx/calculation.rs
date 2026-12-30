@@ -392,7 +392,20 @@ fn validate(
     max_cells: usize,
     max_bytes: u64,
 ) -> EditResult<()> {
-    let mut seen: Vec<&CellAddress> = Vec::new();
+    let total = evaluation
+        .values
+        .len()
+        .saturating_add(evaluation.unevaluated.len())
+        .saturating_add(
+            evaluation
+                .budget_exhausted
+                .as_ref()
+                .map_or(0, |b| b.cells.len()),
+        );
+    if total > max_cells {
+        return Err(invalid());
+    }
+    let mut seen: Vec<&CellAddress> = Vec::with_capacity(total);
     let mut bytes = 0_u64;
     let addresses = evaluation
         .values
@@ -405,13 +418,7 @@ fn validate(
                 .flat_map(|b| b.cells.iter()),
         );
     for address in addresses {
-        if seen.len() >= max_cells {
-            return Err(invalid());
-        }
-        match seen.binary_search(&address) {
-            Ok(_) => return Err(invalid()),
-            Err(pos) => seen.insert(pos, address),
-        }
+        seen.push(address);
         if !workbook.sheets().iter().any(|s| {
             s.name() == address.sheet
                 && matches!(
@@ -428,6 +435,10 @@ fn validate(
             }
             sheet::check_cell_text(text)?;
         }
+    }
+    seen.sort_unstable();
+    if seen.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(invalid());
     }
     Ok(())
 }

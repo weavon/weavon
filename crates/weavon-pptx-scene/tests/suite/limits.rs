@@ -284,3 +284,71 @@ fn even_the_largest_part_index_has_a_display_number() {
         format!("slide {number}")
     );
 }
+
+#[test]
+fn guide_budget_caps_single_and_split_custom_shapes_and_supports_cancellation() {
+    let chained = |count: usize| -> Element {
+        let mut guides = Vec::with_capacity(count);
+        for i in 0..count {
+            let formula = if i == 0 {
+                "val 1".to_owned()
+            } else {
+                format!("+- g{} 1 0", i - 1)
+            };
+            guides.push(Guide {
+                name: format!("g{i}"),
+                formula,
+            });
+        }
+        let last = format!("g{}", count.saturating_sub(1));
+        shape(
+            "Chained",
+            Some(at(0, 0, 1000, 1000)),
+            Shape {
+                geometry: Some(Geometry::Custom(CustomGeometry {
+                    guides,
+                    paths: vec![CustomPath {
+                        steps: vec![CustomStep::Move([last, "0".to_owned()])],
+                        ..CustomPath::default()
+                    }],
+                    text_area: None,
+                })),
+                ..Shape::default()
+            },
+        )
+    };
+
+    let within = Limits {
+        max_guides: 500,
+        ..Limits::default()
+    };
+    let ok = lower(&deck(vec![chained(500)]), &within).unwrap();
+    assert_eq!(ok.scene.slides[0].shapes.len(), 1);
+
+    assert_eq!(
+        lower(&deck(vec![chained(501)]), &within).unwrap_err(),
+        LowerError::TooLarge {
+            part: Part::Slide(0)
+        }
+    );
+    assert_eq!(
+        lower(&deck(vec![chained(251), chained(250)]), &within).unwrap_err(),
+        LowerError::TooLarge {
+            part: Part::Slide(0)
+        }
+    );
+
+    let mut calls = 0usize;
+    let cancelled =
+        weavon_pptx_scene::lower_checked(&deck(vec![chained(500)]), &within, &mut || {
+            calls += 1;
+            calls <= 6
+        })
+        .unwrap_err();
+    assert_eq!(
+        cancelled,
+        LowerError::Cancelled {
+            part: Part::Slide(0)
+        }
+    );
+}

@@ -123,7 +123,7 @@ fn element(
         "sp" | "cxnSp" => ElementKind::Shape(Box::new(shape(source, scope))),
         "pic" => ElementKind::Picture(Box::new(Picture {
             image: image(source.child_local("blipFill")?, scope)?,
-            geometry: look.and_then(geometry),
+            geometry: look.and_then(|look| geometry(look, scope)),
             line: look
                 .and_then(|look| look.child_local("ln"))
                 .map(|own| line(own, scope)),
@@ -250,7 +250,7 @@ fn shape(source: &XmlElement, scope: &Scope<'_>) -> Shape {
     let style = source.child_local("style");
     let reference = |name| style.and_then(|style| style.child_local(name));
     Shape {
-        geometry: look.and_then(geometry),
+        geometry: look.and_then(|look| geometry(look, scope)),
         fill: look.and_then(|look| fill(look, scope)),
         line: look
             .and_then(|look| look.child_local("ln"))
@@ -274,13 +274,13 @@ fn shape(source: &XmlElement, scope: &Scope<'_>) -> Shape {
 }
 
 #[inline(never)]
-fn geometry(look: &XmlElement) -> Option<Geometry> {
+fn geometry(look: &XmlElement, scope: &Scope<'_>) -> Option<Geometry> {
     if let Some(source) = look.child_local("custGeom") {
-        return Some(Geometry::Custom(custom(source)));
+        return Some(Geometry::Custom(custom(source, scope)));
     }
     let source = look.child_local("prstGeom")?;
     let mut adjust = Vec::new();
-    for guide in guides(source, "avLst") {
+    for guide in guides(source, "avLst", None) {
         if let Some(value) = guide
             .formula
             .strip_prefix("val")
@@ -296,10 +296,17 @@ fn geometry(look: &XmlElement) -> Option<Geometry> {
 }
 
 #[inline(never)]
-fn guides(source: &XmlElement, list: &str) -> Vec<Guide> {
+fn guides(source: &XmlElement, list: &str, budget: Option<&std::cell::Cell<usize>>) -> Vec<Guide> {
     let mut out = Vec::new();
     if let Some(holder) = source.child_local(list) {
         for guide in holder.children_local("gd") {
+            if let Some(left) = budget {
+                let remaining = left.get();
+                if remaining == 0 {
+                    break;
+                }
+                left.set(remaining - 1);
+            }
             if let (Some(name), Some(formula)) = (
                 guide.attr_unqualified("name"),
                 guide.attr_unqualified("fmla"),
@@ -320,7 +327,7 @@ fn attr_zero(element: &XmlElement, name: &str) -> String {
 }
 
 #[inline(never)]
-fn custom(source: &XmlElement) -> CustomGeometry {
+fn custom(source: &XmlElement, scope: &Scope<'_>) -> CustomGeometry {
     let mut paths = Vec::new();
     if let Some(list) = source.child_local("pathLst") {
         for path in list.children_local("path") {
@@ -370,8 +377,8 @@ fn custom(source: &XmlElement) -> CustomGeometry {
             });
         }
     }
-    let mut all_guides = guides(source, "avLst");
-    all_guides.extend(guides(source, "gdLst"));
+    let mut all_guides = guides(source, "avLst", Some(scope.guides_left));
+    all_guides.extend(guides(source, "gdLst", Some(scope.guides_left)));
     CustomGeometry {
         guides: all_guides,
         paths,

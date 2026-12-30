@@ -77,32 +77,46 @@ struct Readers {
     wide: Vec<(Area, usize)>,
 }
 
-fn push_grouped<K: Ord, V>(entries: &mut Vec<(K, Vec<V>)>, key: K, value: V) {
-    match entries.binary_search_by(|(k, _)| k.cmp(&key)) {
-        Ok(idx) => entries[idx].1.push(value),
-        Err(idx) => entries.insert(idx, (key, vec![value])),
+fn group_sorted<K: Ord, V>(mut raw: Vec<(K, V)>) -> Vec<(K, Vec<V>)> {
+    raw.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut grouped: Vec<(K, Vec<V>)> = Vec::new();
+    for (key, value) in raw {
+        if let Some(last) = grouped.last_mut()
+            && last.0 == key
+        {
+            last.1.push(value);
+        } else {
+            grouped.push((key, vec![value]));
+        }
     }
+    grouped
 }
 
 impl Readers {
     #[inline(never)]
     fn new(nodes: &[Node]) -> Self {
-        let mut readers = Self::default();
+        let mut raw_cells = Vec::new();
+        let mut raw_columns = Vec::new();
+        let mut wide = Vec::new();
         for (index, node) in nodes.iter().enumerate() {
             for &area in &node.reads {
                 let columns = area.first.column()..=area.last.column();
                 if area.first == area.last {
-                    push_grouped(&mut readers.cells, (area.sheet, area.first), index);
+                    raw_cells.push(((area.sheet, area.first), index));
                 } else if columns.end() - columns.start() < MAX_INDEXED_COLUMNS {
                     for column in columns {
-                        push_grouped(&mut readers.columns, (area.sheet, column), (area, index));
+                        raw_columns.push(((area.sheet, column), (area, index)));
                     }
                 } else {
-                    readers.wide.push((area, index));
+                    wide.push((area, index));
                 }
             }
         }
-        readers
+        Self {
+            cells: group_sorted(raw_cells),
+            columns: group_sorted(raw_columns),
+            wide,
+        }
     }
 
     #[inline(never)]

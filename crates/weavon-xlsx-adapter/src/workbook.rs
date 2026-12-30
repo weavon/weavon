@@ -54,16 +54,20 @@ fn map_get<V>(entries: &[(CellKey, V)], key: CellKey) -> Option<&V> {
     entries.get(idx).map(|(_, value)| value)
 }
 
-fn map_insert<V>(entries: &mut Vec<(CellKey, V)>, key: CellKey, value: V) {
-    match entries.binary_search_by_key(&key, |(k, _)| *k) {
-        Ok(idx) => entries[idx].1 = value,
-        Err(idx) => entries.insert(idx, (key, value)),
+fn normalize_latest<V>(entries: &mut Vec<(CellKey, V)>) {
+    entries.sort_by_key(|(k, _)| *k);
+    let mut write = 0usize;
+    for read in 0..entries.len() {
+        if write > 0 && entries[write - 1].0 == entries[read].0 {
+            entries.swap(write - 1, read);
+        } else {
+            if write != read {
+                entries.swap(write, read);
+            }
+            write += 1;
+        }
     }
-}
-
-fn map_remove<V>(entries: &mut Vec<(CellKey, V)>, key: CellKey) -> Option<V> {
-    let idx = entries.binary_search_by_key(&key, |(k, _)| *k).ok()?;
-    Some(entries.remove(idx).1)
+    entries.truncate(write);
 }
 
 /// An editor for the cells of a sheet. The workbook owns the sheet name.
@@ -262,48 +266,78 @@ impl Workbook {
             None => RefusalReason::Unevaluated(UnevaluatedCause::NoResult),
         };
         let key = |at: &CellAddress| Some((self.index(&at.sheet)?, at.pos));
-        let mut computed: Vec<(CellKey, CellValue)> = Vec::new();
+        let mut computed: Vec<(CellKey, CellValue)> = Vec::with_capacity(values.len());
         let mut causes: Vec<(CellKey, RefusalReason)> = Vec::new();
         for (address, value) in values {
-            let Some(at) = key(&address) else { continue };
-            if map_get(&computed, at).is_some_and(|previous| previous != &value) {
-                map_insert(
-                    &mut causes,
-                    at,
-                    RefusalReason::Unevaluated(UnevaluatedCause::NoResult),
-                );
-            } else {
-                map_insert(&mut computed, at, value);
+            if let Some(at) = key(&address) {
+                computed.push((at, value));
             }
         }
+        computed.sort_unstable_by_key(|(k, _)| *k);
+        let mut write = 0usize;
+        for read in 0..computed.len() {
+            if write > 0 && computed[write - 1].0 == computed[read].0 {
+                if computed[write - 1].1 != computed[read].1 {
+                    causes.push((
+                        computed[read].0,
+                        RefusalReason::Unevaluated(UnevaluatedCause::NoResult),
+                    ));
+                }
+            } else {
+                if write != read {
+                    computed.swap(write, read);
+                }
+                write += 1;
+            }
+        }
+        computed.truncate(write);
         for at in budget_exhausted
             .iter()
             .flat_map(|budget| &budget.cells)
             .filter_map(key)
         {
-            map_insert(&mut causes, at, no_value.clone());
+            causes.push((at, no_value.clone()));
         }
         for (address, cause) in unevaluated {
             if let Some(at) = key(&address) {
-                map_insert(&mut causes, at, RefusalReason::Unevaluated(cause));
+                causes.push((at, RefusalReason::Unevaluated(cause)));
             }
         }
-        for (at, _) in &causes {
-            map_remove(&mut computed, *at);
-        }
+        normalize_latest(&mut causes);
+        let mut ci = 0usize;
+        computed.retain(|(at, _)| {
+            while ci < causes.len() && causes[ci].0 < *at {
+                ci += 1;
+            }
+            causes.get(ci).is_none_or(|(k, _)| k != at)
+        });
         let refusals = self.refusals(&computed, &causes, Some(no_value));
         causes.clear();
         for refusal in &refusals {
             if let Some(at) = key(&refusal.at) {
-                map_remove(&mut computed, at);
-                map_insert(&mut causes, at, refusal.reason.clone());
+                causes.push((at, refusal.reason.clone()));
             }
         }
+        normalize_latest(&mut causes);
+        let mut values = computed.into_iter().peekable();
+        let mut ri = 0usize;
         for (index, sheet) in self.sheets.iter_mut().enumerate() {
             for (&pos, cell) in &mut sheet.cells {
                 if let Some(CellContent::Formula { state, .. }) = &mut cell.content {
-                    *state = map_remove(&mut computed, (index, pos))
-                        .map_or(FormulaState::StaleUncomputed, FormulaState::Evaluated);
+                    let at = (index, pos);
+                    while ri < causes.len() && causes[ri].0 < at {
+                        ri += 1;
+                    }
+                    while values.peek().is_some_and(|(k, _)| *k < at) {
+                        values.next();
+                    }
+                    let refused = causes.get(ri).is_some_and(|(k, _)| *k == at);
+                    let value = values.next_if(|(k, _)| *k == at).map(|(_, v)| v);
+                    *state = if refused {
+                        FormulaState::StaleUncomputed
+                    } else {
+                        value.map_or(FormulaState::StaleUncomputed, FormulaState::Evaluated)
+                    };
                 }
             }
         }

@@ -109,11 +109,8 @@ impl Writer<'_> {
                 self.label(&format, first, numbers.next(level, format.bullet.as_ref())?)
             })
             .flatten();
-        let mut tabs = Vec::new();
-        for tab in format.tabs.unwrap_or_default() {
-            let pos = tabs.partition_point(|other: &crate::source::Tab| other.at <= tab.at);
-            tabs.insert(pos, tab);
-        }
+        let mut tabs = format.tabs.unwrap_or_default();
+        tabs.sort_by_key(|tab| tab.at);
         Paragraph {
             level,
             margin_left: format.margin_left.unwrap_or_default(),

@@ -112,12 +112,18 @@ fn read_pptx_inner(
         designs: Vec::new(),
     };
     let mut blocks = Vec::new();
+    let max_guides = if reader.context.is_sandboxed() {
+        16_384
+    } else {
+        weavon_pptx_scene::Limits::DEFAULT_MAX_GUIDES
+    };
     let mut capture = if reader.context.capture_scene() {
         Some(from_xml::begin(
             &mut reader,
             &part,
             &presentation.root,
             &paths,
+            max_guides,
         )?)
     } else {
         None
@@ -138,10 +144,21 @@ fn read_pptx_inner(
         let max_bytes = reader.context.conversion_limits().max_xml_memory;
         let limits = weavon_pptx_scene::Limits {
             max_bytes,
+            max_guides,
             ..Default::default()
         };
-        let result = weavon_pptx_scene::lower(&capture.deck, &limits);
+        let mut timed_out = false;
+        let result = weavon_pptx_scene::lower_checked(&capture.deck, &limits, &mut || {
+            let ok = reader.context.check_deadline().is_ok();
+            if !ok {
+                timed_out = true;
+            }
+            ok
+        });
         drop(capture);
+        if timed_out {
+            reader.context.check_deadline()?;
+        }
         match result {
             Ok(lowered) => {
                 for warning in lowered.warnings {
