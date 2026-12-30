@@ -1,85 +1,37 @@
 use super::{MAX_DEPTH, MathNode, Parser, Problem, SourceError, Stop, Token, fail};
 use crate::symbols;
 
-fn text_accent(name: &str) -> Option<char> {
-    Some(match name {
-        "`" => '\u{300}',
-        "'" => '\u{301}',
-        "^" => '\u{302}',
-        "~" => '\u{303}',
-        "=" => '\u{304}',
-        "u" => '\u{306}',
-        "." => '\u{307}',
-        "\"" => '\u{308}',
-        "r" => '\u{30a}',
-        "H" => '\u{30b}',
-        "v" => '\u{30c}',
-        "d" => '\u{323}',
-        "c" => '\u{327}',
-        "k" => '\u{328}',
-        _ => return None,
+fn lookup_kv(table: &'static str, key: &str) -> Option<&'static str> {
+    table.split('|').find_map(|pair| {
+        pair.split_once('=')
+            .filter(|(k, _)| *k == key)
+            .map(|(_, v)| v)
     })
+}
+
+fn text_accent(name: &str) -> Option<char> {
+    const ACCENTS: &str = "`=\u{300}|'=\u{301}|^=\u{302}|~=\u{303}|==\u{304}|u=\u{306}|.=\u{307}|\"=\u{308}|r=\u{30a}|H=\u{30b}|v=\u{30c}|d=\u{323}|c=\u{327}|k=\u{328}";
+    if name == "=" {
+        return Some('\u{304}');
+    }
+    lookup_kv(ACCENTS, name)?.chars().next()
 }
 
 fn text_symbol(name: &str) -> Option<&'static str> {
-    Some(match name {
-        " " | "\n" | "," | ":" | ";" | "space" | "quad" | "qquad" | "enspace" | "thinspace" => " ",
-        "!" | "/" | "-" => "",
-        "ss" => "ß",
-        "ae" => "æ",
-        "AE" => "Æ",
-        "oe" => "œ",
-        "OE" => "Œ",
-        "aa" => "å",
-        "AA" => "Å",
-        "o" => "ø",
-        "O" => "Ø",
-        "l" => "ł",
-        "L" => "Ł",
-        "i" => "ı",
-        "textendash" => "–",
-        "textemdash" => "—",
-        "textquoteright" => "’",
-        "textquoteleft" => "‘",
-        "textbackslash" => "\\",
-        _ => return None,
-    })
+    const SPACES: &str = " \n , : ; space quad qquad enspace thinspace";
+    if name == " " || name == "\n" || SPACES.split(' ').any(|s| s == name) {
+        return Some(" ");
+    }
+    if matches!(name, "!" | "/" | "-") {
+        return Some("");
+    }
+    const SYMBOLS: &str = "ss=ß|ae=æ|AE=Æ|oe=œ|OE=Œ|aa=å|AA=Å|o=ø|O=Ø|l=ł|L=Ł|i=ı|textendash=–|textemdash=—|textquoteright=’|textquoteleft=‘|textbackslash=\\";
+    lookup_kv(SYMBOLS, name)
 }
 
 fn is_text_font(name: &str) -> bool {
-    matches!(
-        name,
-        "text"
-            | "textrm"
-            | "textnormal"
-            | "textup"
-            | "textmd"
-            | "textbf"
-            | "textit"
-            | "textsl"
-            | "textsc"
-            | "textsf"
-            | "texttt"
-            | "emph"
-            | "mbox"
-            | "hbox"
-            | "rm"
-            | "it"
-            | "bf"
-            | "sf"
-            | "tt"
-            | "sc"
-            | "em"
-            | "normalfont"
-            | "rmfamily"
-            | "bfseries"
-            | "itshape"
-            | "small"
-            | "footnotesize"
-            | "scriptsize"
-            | "tiny"
-            | "normalsize"
-    )
+    const FONTS: &str = "text textrm textnormal textup textmd textbf textit textsl textsc textsf texttt emph mbox hbox rm it bf sf tt sc em normalfont rmfamily bfseries itshape small footnotesize scriptsize tiny normalsize";
+    FONTS.split(' ').any(|s| s == name)
 }
 
 impl Parser<'_> {

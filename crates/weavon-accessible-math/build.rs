@@ -1,4 +1,4 @@
-//! Compresses the symbol, accent, function, entity, and Unicode name tables into `tables.zlib`.
+//! Compresses the symbol, accent, function, entity, and Unicode name tables into `tables.lzma`.
 
 use std::env;
 use std::error::Error;
@@ -16,8 +16,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     payload.push('\x1e');
     payload.push_str(&tables);
 
-    let compressed = weavon_buildutil::zlib(payload.as_bytes())?;
-    let out = PathBuf::from(env::var("OUT_DIR")?).join("tables.zlib");
+    let compressed = weavon_buildutil::lzma_compress(payload.as_bytes())?;
+    let out = PathBuf::from(env::var("OUT_DIR")?).join("tables.lzma");
     fs::write(out, compressed)?;
     Ok(())
 }

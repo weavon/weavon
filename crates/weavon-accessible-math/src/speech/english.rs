@@ -622,12 +622,12 @@ fn integer(node: &MathNode) -> Option<usize> {
 }
 
 fn common_fraction(numerator: &MathNode, denominator: &MathNode) -> Option<String> {
-    const NAMES: [&str; 9] = [
-        "half", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
-    ];
+    const NAMES: &str = "half third fourth fifth sixth seventh eighth ninth tenth";
     let count = integer(numerator).filter(|count| (1..=20).contains(count))?;
-    let name = NAMES.get(integer(denominator)?.checked_sub(2)?)?;
-    Some(match (count, *name) {
+    let name = NAMES
+        .split(' ')
+        .nth(integer(denominator)?.checked_sub(2)?)?;
+    Some(match (count, name) {
         (1, name) => format!("1 {name}"),
         (_, "half") => format!("{count} halves"),
         (_, name) => format!("{count} {name}s"),

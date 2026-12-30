@@ -8,7 +8,6 @@
 //! recognizer against a corpus. To test if two formulas are the same, compare
 //! their canonical trees.
 
-use std::collections::HashMap;
 use std::fmt;
 
 use crate::alphabet::{self, Alphabet};
@@ -86,13 +85,17 @@ impl ScoreTree {
         let (mut predicted_leaves, mut gold_leaves) = (Vec::new(), Vec::new());
         self.push_leaves(&mut predicted_leaves);
         gold.push_leaves(&mut gold_leaves);
-        let mut open: HashMap<(&str, &str), usize> = HashMap::new();
-        for leaf in &gold_leaves {
-            *open.entry(*leaf).or_default() += 1;
+        let mut open: Vec<((&str, &str), usize)> = Vec::new();
+        for &leaf in &gold_leaves {
+            if let Some((_, c)) = open.iter_mut().find(|(k, _)| *k == leaf) {
+                *c += 1;
+            } else {
+                open.push((leaf, 1));
+            }
         }
         let mut overlap = 0_u32;
-        for leaf in &predicted_leaves {
-            if let Some(count) = open.get_mut(leaf).filter(|count| **count > 0) {
+        for &leaf in &predicted_leaves {
+            if let Some((_, count)) = open.iter_mut().find(|(k, c)| *k == leaf && *c > 0) {
                 *count -= 1;
                 overlap += 1;
             }
@@ -132,7 +135,7 @@ impl ScoreTree {
 
     fn is_big_operator(&self) -> bool {
         match (self.tag.as_str(), self.children.as_slice()) {
-            ("mo" | "mi", _) => BIG_OPERATORS.contains(&self.text.as_str()),
+            ("mo" | "mi", _) => BIG_OPERATORS.split(' ').any(|s| s == self.text),
             ("mrow", [only]) => only.is_big_operator(),
             _ => false,
         }
@@ -153,17 +156,10 @@ impl fmt::Display for ScoreTree {
     }
 }
 
-const BIG_OPERATORS: &[&str] = &[
-    "∑", "∏", "∐", "∫", "∬", "∭", "∮", "∯", "∰", "⋀", "⋁", "⋂", "⋃", "⨀", "⨁", "⨂", "⨄", "⨅", "⨆",
-    "lim", "liminf", "limsup", "sup", "inf", "max", "min", "argmax", "argmin", "Pr", "det",
-];
+const BIG_OPERATORS: &str =
+    "∑ ∏ ∐ ∫ ∬ ∭ ∮ ∯ ∰ ⋀ ⋁ ⋂ ⋃ ⨀ ⨁ ⨂ ⨄ ⨅ ⨆ lim liminf limsup sup inf max min argmax argmin Pr det";
 
-const NAMED_FUNCTIONS: &[&str] = &[
-    "sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh",
-    "coth", "log", "ln", "lg", "exp", "lim", "liminf", "limsup", "sup", "inf", "max", "min",
-    "argmax", "argmin", "arg", "det", "dim", "gcd", "hom", "ker", "deg", "Pr", "Tr", "tr", "rank",
-    "diag", "sgn", "sign", "mod", "var", "Var", "cov", "Cov", "Re", "Im",
-];
+const NAMED_FUNCTIONS: &str = "sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh coth log ln lg exp lim liminf limsup sup inf max min argmax argmin arg det dim gcd hom ker deg Pr Tr tr rank diag sgn sign mod var Var cov Cov Re Im";
 
 fn reduce(element: &Element<'_>) -> Option<ScoreTree> {
     let children = || element.elements().filter_map(reduce).collect::<Vec<_>>();
@@ -236,7 +232,7 @@ fn token(tag: &str, raw: &str) -> Option<ScoreTree> {
     if text.is_empty() {
         return None;
     }
-    let is_function = NAMED_FUNCTIONS.contains(&text.as_str());
+    let is_function = NAMED_FUNCTIONS.split(' ').any(|f| f == text);
     let tag = match tag {
         _ if matches!(text.as_str(), "′" | "″" | "‴" | "⁗") => "mo",
         "mtext" | "mo" if is_function => "mi",

@@ -11,7 +11,7 @@ use crate::period::{Mentions, is_only_a_period};
 use crate::table::{Grid, Reading};
 use crate::unit::{Currency, Unit};
 use crate::verify::{SumCheck, compare};
-use crate::words::{find_phrase, has_any, has_phrase, words};
+use crate::words::{find_phrase, has_any, has_phrase, in_list, words};
 
 /// A number in a sentence, compared with a table cell.
 #[derive(Debug, Clone)]
@@ -49,9 +49,7 @@ struct Phrase {
 }
 
 fn row_phrases(grids: &[Grid<'_>]) -> Vec<Phrase> {
-    const TOO_GENERAL: &[&str] = &[
-        "total", "other", "all", "net", "combined", "subtotal", "average",
-    ];
+    const TOO_GENERAL: &str = "total other all net combined subtotal average";
     let mut phrases: Vec<Phrase> = Vec::new();
     for (table, grid) in grids.iter().enumerate() {
         for (row, read) in grid.rows.iter().enumerate() {
@@ -62,8 +60,7 @@ fn row_phrases(grids: &[Grid<'_>]) -> Vec<Phrase> {
             let core = label.strip_prefix(["total".to_owned()].as_slice());
             for name in [Some(label.as_slice()), core.filter(|core| core.len() >= 2)] {
                 let is_specific = |name: &&[String]| {
-                    !matches!(name, [word] if TOO_GENERAL.contains(&word.as_str()))
-                        && !is_only_a_period(name)
+                    !matches!(name, [word] if in_list(TOO_GENERAL, word)) && !is_only_a_period(name)
                 };
                 let Some(name) = name.filter(is_specific) else {
                     continue;
@@ -210,46 +207,10 @@ impl<'s, 'p> Sentence<'s, 'p> {
     /// Whether `clause` can only be about the row that `mention` names: it
     /// names the row itself, or it has no word that could name another thing.
     fn is_about(&self, mention: &Mention<'_>, clause: usize) -> bool {
-        const LINKING_WORDS: &[&str] = &[
-            "was",
-            "were",
-            "is",
-            "are",
-            "at",
-            "to",
-            "of",
-            "in",
-            "for",
-            "a",
-            "an",
-            "the",
-            "it",
-            "reached",
-            "totaled",
-            "totalled",
-            "amounted",
-            "came",
-            "stood",
-            "rose",
-            "fell",
-            "grew",
-            "increased",
-            "decreased",
-            "declined",
-            "year",
-            "quarter",
-            "month",
-            "fiscal",
-            "ended",
-            "million",
-            "billion",
-            "trillion",
-            "thousand",
-            "percent",
-        ];
+        const LINKING_WORDS: &str = "was were is are at to of in for a an the it reached totaled totalled amounted came stood rose fell grew increased decreased declined year quarter month fiscal ended million billion trillion thousand percent";
         mention.clause == clause
             || words(&self.clause_text(clause)).iter().all(|word| {
-                LINKING_WORDS.contains(&word.as_str())
+                in_list(LINKING_WORDS, word)
                     || word.contains(|sign: char| sign.is_ascii_digit())
                     || !Mentions::find(word).elements.is_empty()
                     || !word.contains(char::is_alphanumeric)
@@ -327,47 +288,8 @@ impl<'s, 'p> Sentence<'s, 'p> {
     /// A reason in the sentence, or in a footnote of the row, for a number that
     /// differs from the table.
     fn silence(&self, grid: &Grid<'_>, row: usize) -> Option<Silence> {
-        const RESTATED: &[&str] = &[
-            "revised",
-            "restated",
-            "restatement",
-            "preliminary",
-            "provisional",
-            "previously",
-            "originally",
-            "reclassified",
-        ];
-        const QUALIFIED: &[&str] = &[
-            "excluding",
-            "excludes",
-            "including",
-            "includes",
-            "adjusted",
-            "unadjusted",
-            "gaap",
-            "organic",
-            "proforma",
-            "underlying",
-            "about",
-            "approximately",
-            "roughly",
-            "nearly",
-            "almost",
-            "around",
-            "over",
-            "under",
-            "least",
-            "most",
-            "than",
-            "up",
-            "estimated",
-            "expected",
-            "forecast",
-            "budget",
-            "budgeted",
-            "target",
-            "planned",
-        ];
+        const RESTATED: &str = "revised restated restatement preliminary provisional previously originally reclassified";
+        const QUALIFIED: &str = "excluding excludes including includes adjusted unadjusted gaap organic proforma underlying about approximately roughly nearly almost around over under least most than up estimated expected forecast budget budgeted target planned";
         let read = grid.rows.get(row)?;
         let known = words(&format!("{} {}", grid.table.title, read.label.text));
         let notes: Vec<String> = grid
@@ -384,8 +306,7 @@ impl<'s, 'p> Sentence<'s, 'p> {
             .collect();
         if has_any(&new_words, RESTATED) {
             Some(Silence::RestatedPeriod)
-        } else if has_any(&new_words, QUALIFIED) || has_phrase(&new_words, &["net of", "pro forma"])
-        {
+        } else if has_any(&new_words, QUALIFIED) || has_phrase(&new_words, "net of|pro forma") {
             Some(Silence::AmbiguousQualifier)
         } else {
             None
@@ -403,9 +324,7 @@ fn only_row<'m, 'p>(
 }
 
 fn clauses(text: &str) -> Vec<Token<'_>> {
-    const CLAUSE_STARTS: &[&str] = &[
-        "compared", "versus", "vs", "from", "while", "whereas", "but", "and", "against",
-    ];
+    const CLAUSE_STARTS: &str = "compared versus vs from while whereas but and against";
     let mut clause = 0;
     let mut ended = false;
     text.split(' ')
@@ -413,7 +332,7 @@ fn clauses(text: &str) -> Vec<Token<'_>> {
             let word = token
                 .trim_matches(|c: char| !c.is_alphanumeric())
                 .to_lowercase();
-            if ended || CLAUSE_STARTS.contains(&word.as_str()) {
+            if ended || in_list(CLAUSE_STARTS, &word) {
                 clause += 1;
             }
             ended = token.ends_with([',', ';', ':']);
@@ -637,7 +556,10 @@ fn candidates(
         }
         if columns.conflicts()
             || period.basis.zip(columns.basis).is_some_and(|(a, b)| a != b)
-            || !period.elements.is_subset(&columns.elements)
+            || !period
+                .elements
+                .iter()
+                .all(|el| columns.elements.contains(el))
         {
             continue;
         }
@@ -703,33 +625,8 @@ fn compare_claim(
     reading: &Reading,
     percent_clause: Option<&str>,
 ) -> Option<SumCheck> {
-    const DOWN: &[&str] = &[
-        "fell",
-        "below",
-        "down",
-        "decreased",
-        "decrease",
-        "declined",
-        "decline",
-        "lower",
-        "dropped",
-        "drop",
-        "under",
-        "shrank",
-        "contracted",
-    ];
-    const UP: &[&str] = &[
-        "rose",
-        "above",
-        "up",
-        "increased",
-        "increase",
-        "grew",
-        "higher",
-        "gained",
-        "climbed",
-        "expanded",
-    ];
+    const DOWN: &str = "fell below down decreased decrease declined decline lower dropped drop under shrank contracted";
+    const UP: &str = "rose above up increased increase grew higher gained climbed expanded";
     let scale = claim.own_scale.unwrap_or(0);
     let step = scale.checked_sub(i32::try_from(claim.decimals).ok()?)?;
     let mut stated = Reading {

@@ -2,7 +2,7 @@
 
 use crate::classify::is_non_additive_label;
 use crate::table::{Grid, Row};
-use crate::words::{has_any, has_phrase};
+use crate::words::{has_any, has_phrase, in_list};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TotalKind {
@@ -41,10 +41,10 @@ pub(crate) fn role_of(
             Role::Heading
         };
     }
-    let is_part_note = has_phrase(words, &["of which"])
-        || words.first().is_some_and(|word| {
-            ["including", "memo", "memorandum", "addendum"].contains(&word.as_str())
-        });
+    let is_part_note = has_phrase(words, "of which")
+        || words
+            .first()
+            .is_some_and(|word| in_list("including memo memorandum addendum", word));
     if is_non_additive || is_non_additive_label(words) || is_part_note {
         return Role::Excluded;
     }
@@ -56,19 +56,9 @@ pub(crate) fn role_of(
 }
 
 pub(crate) fn total_kind(words: &[String]) -> Option<TotalKind> {
-    const TOTAL_WORDS: &[&str] = &["total", "totals", "subtotal", "subtotals", "combined"];
-    const LEAVES_OUT: &[&str] = &[
-        "excluding",
-        "excl",
-        "except",
-        "ex",
-        "less",
-        "before",
-        "after",
-        "without",
-    ];
-    let is_total_word =
-        |word: Option<&String>| word.is_some_and(|word| TOTAL_WORDS.contains(&word.as_str()));
+    const TOTAL_WORDS: &str = "total totals subtotal subtotals combined";
+    const LEAVES_OUT: &str = "excluding excl except ex less before after without";
+    let is_total_word = |word: Option<&String>| word.is_some_and(|word| in_list(TOTAL_WORDS, word));
     let starts = |phrase: &[&str]| {
         words.len() >= phrase.len() && words.iter().zip(phrase).all(|(a, b)| a == b)
     };
@@ -82,7 +72,7 @@ pub(crate) fn total_kind(words: &[String]) -> Option<TotalKind> {
         || starts(&["all", "items"])
         || is_total_word(words.last()) && before_last.is_none_or(|word| word != "of");
     if is_named {
-        let leaves_out = has_any(words, LEAVES_OUT) || has_phrase(words, &["other than", "net of"]);
+        let leaves_out = has_any(words, LEAVES_OUT) || has_phrase(words, "other than|net of");
         return Some(if leaves_out {
             TotalKind::Qualified
         } else {
@@ -94,55 +84,20 @@ pub(crate) fn total_kind(words: &[String]) -> Option<TotalKind> {
 
 /// Whether the label subtracts its number.
 pub(crate) fn is_contra(words: &[String]) -> bool {
-    const CONTRA_WORDS: &[&str] = &[
-        "less",
-        "minus",
-        "deduct",
-        "deductions",
-        "expense",
-        "expenses",
-        "cost",
-        "costs",
-        "imports",
-        "tax",
-        "taxes",
-        "loss",
-        "losses",
-        "discounts",
-        "returns",
-        "refunds",
-        "depreciation",
-        "amortization",
-        "outflows",
-        "payments",
-        "withdrawals",
-        "liabilities",
-    ];
+    const CONTRA_WORDS: &str = "less minus deduct deductions expense expenses cost costs imports tax taxes loss losses discounts returns refunds depreciation amortization outflows payments withdrawals liabilities";
     has_any(words, CONTRA_WORDS)
 }
 
 /// Whether the notes or the caption say that some addends are not printed.
 pub(crate) fn is_partial(grid: &Grid<'_>, target: usize) -> bool {
-    const PARTIAL_PHRASES: &[&str] = &[
-        "not shown",
-        "not listed",
-        "not separately",
-        "do not add",
-        "does not add",
-        "do not sum",
-        "does not sum",
-        "not additive",
-        "withheld",
-        "suppressed",
-        "not included",
-    ];
-    const PART_WORDS: &[&str] = &["selected", "major", "main", "principal", "leading", "top"];
+    const PARTIAL_PHRASES: &str = "not shown|not listed|not separately|do not add|does not add|do not sum|does not sum|not additive|withheld|suppressed|not included";
+    const PART_WORDS: &str = "selected major main principal leading top";
     let is_part_label = grid
         .rows
         .get(target)
         .is_some_and(|row| has_any(&row.label.words, PART_WORDS));
     is_part_label
-        || has_any(&crate::words::words(&grid.table.title), &["selected"])
+        || has_any(&crate::words::words(&grid.table.title), "selected")
         || grid
             .notes_of(target)
             .any(|note| has_phrase(&note.words(), PARTIAL_PHRASES))

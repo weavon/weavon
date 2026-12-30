@@ -1,7 +1,5 @@
 //! Builds the number graph of a document.
 
-use std::collections::BTreeMap;
-
 use crate::classify::{ColumnAdditivity, ScaleSource};
 use crate::fixed::{Fixed, Interval};
 use crate::graph::{
@@ -34,7 +32,7 @@ pub fn check(document: &Document) -> Result<NumberGraph, InputError> {
             quantities: Vec::new(),
             relations: Vec::new(),
             findings: Vec::new(),
-            verdicts: BTreeMap::new(),
+            verdicts: Vec::new(),
         },
     };
     for (table, grid) in grids.iter().enumerate() {
@@ -79,6 +77,7 @@ impl Builder<'_, '_> {
             .locator(source_id, Some((cell.row, cell.column)))
     }
 
+    #[inline(never)]
     fn add_cells(&mut self, table: usize, grid: &Grid<'_>) {
         for (row, read) in grid.rows.iter().enumerate() {
             for (column, profile) in grid.columns.iter().enumerate() {
@@ -129,11 +128,12 @@ impl Builder<'_, '_> {
                 } else {
                     Abstention::NonAdditiveColumn
                 };
-                self.graph.verdicts.insert(cell, Verdict::Abstained(reason));
+                self.graph.insert_verdict(cell, Verdict::Abstained(reason));
             }
         }
     }
 
+    #[inline(never)]
     fn add_group(&mut self, table: usize, grid: &Grid<'_>, group: &Group) {
         let (tested, held) = group.tested_and_held();
         for (column, outcome) in group.outcomes.iter().enumerate() {
@@ -175,6 +175,7 @@ impl Builder<'_, '_> {
         }
     }
 
+    #[inline(never)]
     fn add_column_group(&mut self, table: usize, grid: &Grid<'_>, group: &ColumnGroup) {
         let (tested, held) = group.tested_and_held();
         for (row, outcome) in group.outcomes.iter().enumerate() {
@@ -273,9 +274,9 @@ impl Builder<'_, '_> {
             Verdict::Holds => 1,
             Verdict::Abstained(_) => 0,
         };
-        let current = self.graph.verdicts.get(&cell).map_or(0, strength);
+        let current = self.graph.verdict(cell).map_or(0, strength);
         if current == 0 || strength(&verdict) > current {
-            self.graph.verdicts.insert(cell, verdict);
+            self.graph.insert_verdict(cell, verdict);
         }
     }
 

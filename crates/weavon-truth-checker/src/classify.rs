@@ -8,7 +8,7 @@ use crate::number::{CellValue, Mark, Printed};
 use crate::period::{Mentions, is_only_a_period};
 use crate::table::{HeaderCell, Table};
 use crate::unit::{CURRENCY_SIGNS, Currency, Unit};
-use crate::words::{Label, has_any, has_phrase, words};
+use crate::words::{Label, has_any, has_phrase, in_list, words};
 
 /// Whether the numbers of a column can be added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -60,109 +60,17 @@ pub(crate) struct ColumnProfile {
     pub(crate) has_level_form: bool,
 }
 
-const PERCENT_WORDS: &[&str] = &["%", "percent", "pct", "percentage", "percentages"];
-const CHANGE_WORDS: &[&str] = &[
-    "change",
-    "changes",
-    "chg",
-    "chng",
-    "increase",
-    "decrease",
-    "difference",
-    "variance",
-    "delta",
-    "δ",
-];
-const GROWTH_WORDS: &[&str] = &["growth", "yoy", "mom", "qoq", "inflation"];
-const GROWTH_PHRASES: &[&str] = &[
-    "y y",
-    "m m",
-    "q q",
-    "year over year",
-    "month over month",
-    "quarter over quarter",
-    "year on year",
-    "month on month",
-    "quarter on quarter",
-    "over the year",
-    "over the month",
-];
-const RATIO_WORDS: &[&str] = &[
-    "rate",
-    "rates",
-    "ratio",
-    "ratios",
-    "eps",
-    "roe",
-    "roi",
-    "roa",
-    "roic",
-    "share",
-    "proportion",
-    "margin",
-    "margins",
-    "yield",
-    "yields",
-    "utilization",
-    "utilisation",
-    "importance",
-    "weight",
-    "weights",
-    "per",
-    "multiple",
-    "density",
-    "intensity",
-    "productivity",
-    "prevalence",
-    "incidence",
-    "probability",
-    "elasticity",
-];
-const INDEX_WORDS: &[&str] = &["index", "indexes", "indices", "deflator", "deflators"];
-const NON_ADDITIVE_WORDS: &[&str] = &[
-    "average",
-    "averages",
-    "avg",
-    "mean",
-    "means",
-    "median",
-    "medians",
-    "minimum",
-    "maximum",
-    "min",
-    "max",
-    "std",
-    "stdev",
-    "coefficient",
-    "coefficients",
-    "standard",
-    "confidence",
-    "percentile",
-    "quartile",
-    "rank",
-    "ranking",
-    "score",
-    "price",
-    "prices",
-    "chained",
-    "age",
-    "duration",
-    "temperature",
-    "code",
-    "id",
-    "naics",
-    "sic",
-];
+const PERCENT_WORDS: &str = "% percent pct percentage percentages";
+const CHANGE_WORDS: &str = "change changes chg chng increase decrease difference variance delta δ";
+const GROWTH_WORDS: &str = "growth yoy mom qoq inflation";
+const GROWTH_PHRASES: &str = "y y|m m|q q|year over year|month over month|quarter over quarter|year on year|month on month|quarter on quarter|over the year|over the month";
+const RATIO_WORDS: &str = "rate rates ratio ratios eps roe roi roa roic share proportion margin margins yield yields utilization utilisation importance weight weights per multiple density intensity productivity prevalence incidence probability elasticity";
+const INDEX_WORDS: &str = "index indexes indices deflator deflators";
+const NON_ADDITIVE_WORDS: &str = "average averages avg mean means median medians minimum maximum min max std stdev coefficient coefficients standard confidence percentile quartile rank ranking score price prices chained age duration temperature code id naics sic";
 /// Headers of columns that hold dates, not amounts.
-const DATE_HEADERS: &[&str] = &["year", "fiscal year", "date"];
-const LEVEL_PHRASES: &[&str] = &[
-    "annual rate",
-    "annual rates",
-    "annualized rate",
-    "annualised rate",
-    "current prices",
-    "current price",
-];
+const DATE_HEADERS: &str = "year|fiscal year|date";
+const LEVEL_PHRASES: &str =
+    "annual rate|annual rates|annualized rate|annualised rate|current prices|current price";
 const SCALE_WORDS: &[(&str, i32)] = &[
     ("thousand", 3),
     ("thousands", 3),
@@ -176,61 +84,16 @@ const SCALE_WORDS: &[(&str, i32)] = &[
     ("trillion", 12),
     ("trillions", 12),
 ];
-const COUNT_WORDS: &[&str] = &[
-    "number",
-    "count",
-    "counts",
-    "units",
-    "quantity",
-    "employees",
-    "employment",
-    "persons",
-    "people",
-    "households",
-    "establishments",
-    "jobs",
-    "shipments",
-    "tons",
-    "tonnes",
-    "barrels",
-    "gallons",
-    "acres",
-    "hectares",
-    "headcount",
-    "population",
-];
-const AMOUNT_WORDS: &[&str] = &[
-    "amount",
-    "amounts",
-    "revenue",
-    "revenues",
-    "sales",
-    "cost",
-    "costs",
-    "expenses",
-    "expenditure",
-    "expenditures",
-    "spending",
-    "assets",
-    "liabilities",
-    "receipts",
-    "outlays",
-    "exports",
-    "imports",
-];
+const COUNT_WORDS: &str = "number count counts units quantity employees employment persons people households establishments jobs shipments tons tonnes barrels gallons acres hectares headcount population";
+const AMOUNT_WORDS: &str = "amount amounts revenue revenues sales cost costs expenses expenditure expenditures spending assets liabilities receipts outlays exports imports";
 
 fn point_unit(words: &[String]) -> Option<Unit> {
-    if has_any(words, &["bp", "bps"]) || has_phrase(words, &["basis point", "basis points"]) {
+    if has_any(words, "bp bps") || has_phrase(words, "basis point|basis points") {
         Some(Unit::BasisPoints)
-    } else if has_any(words, &["pp", "ppt", "ppts"])
+    } else if has_any(words, "pp ppt ppts")
         || has_phrase(
             words,
-            &[
-                "percentage point",
-                "percentage points",
-                "percent point",
-                "percent points",
-            ],
+            "percentage point|percentage points|percent point|percent points",
         )
     {
         Some(Unit::PercentagePoints)
@@ -244,13 +107,13 @@ pub(crate) fn is_non_additive_label(words: &[String]) -> bool {
     if point_unit(words).is_some() {
         return true;
     }
-    let averages = &["average", "averages", "mean", "median", "medians", "avg"];
+    const AVERAGES: &str = "average averages mean median medians avg";
     [
         PERCENT_WORDS,
         RATIO_WORDS,
         INDEX_WORDS,
         GROWTH_WORDS,
-        averages,
+        AVERAGES,
     ]
     .iter()
     .any(|list| has_any(words, list))
@@ -285,41 +148,36 @@ struct Evidence {
 impl Evidence {
     fn read(text: &str) -> Self {
         let mut words = words(text);
-        for phrase in LEVEL_PHRASES {
+        for phrase in LEVEL_PHRASES.split('|') {
             remove_phrase(&mut words, phrase);
         }
-        let says_percent = has_any(&words, PERCENT_WORDS) || has_phrase(&words, &["per cent"]);
+        let says_percent = has_any(&words, PERCENT_WORDS) || has_phrase(&words, "per cent");
         let says_change = has_any(&words, CHANGE_WORDS);
         let says_growth = has_any(&words, GROWTH_WORDS) || has_phrase(&words, GROWTH_PHRASES);
         let base = index_base(text);
         let points = point_unit(&words);
+        let joined = words.join(" ");
         let refusal = if points.is_some() {
             Some(ColumnAdditivity::NonAdditive)
         } else if base.is_some() || has_any(&words, INDEX_WORDS) {
             Some(ColumnAdditivity::Index)
-        } else if says_growth || says_percent && (says_change || has_any(&words, &["from"])) {
+        } else if says_growth || says_percent && (says_change || has_any(&words, "from")) {
             Some(ColumnAdditivity::PercentChange)
         } else if has_any(&words, NON_ADDITIVE_WORDS)
-            || has_phrase(&words, &["unit cost", "unit value"])
-            || DATE_HEADERS.contains(&words.join(" ").as_str())
+            || has_phrase(&words, "unit cost|unit value")
+            || DATE_HEADERS.split('|').any(|h| h == joined)
         {
             Some(ColumnAdditivity::NonAdditive)
         } else if says_percent
             || has_any(&words, RATIO_WORDS)
             || has_phrase(
                 &words,
-                &[
-                    "p e",
-                    "p b",
-                    "return on equity",
-                    "return on assets",
-                    "return on investment",
-                ],
+                "p e|p b|return on equity|return on assets|return on investment",
             )
             || text.split_once('/').is_some_and(|(_, divisor)| {
                 has_any(
                     &crate::words::words(divisor),
-                    &["employee", "person", "unit", "customer", "share"],
+                    "employee person unit customer share",
                 )
             })
         {
@@ -367,16 +225,11 @@ fn index_base(text: &str) -> Option<String> {
 fn read_level(text: &str, words: &[String]) -> Option<Level> {
     let currency = read_currency(text, words);
     let scale = read_scale(words).or_else(|| {
-        (currency.is_some()
-            && has_phrase(words, &["in dollars", "in euros", "in pounds", "in yen"]))
-        .then_some(0)
+        (currency.is_some() && has_phrase(words, "in dollars|in euros|in pounds|in yen"))
+            .then_some(0)
     });
-    let count = words
-        .iter()
-        .find(|word| COUNT_WORDS.contains(&word.as_str()));
-    let amount = words
-        .iter()
-        .find(|word| AMOUNT_WORDS.contains(&word.as_str()));
+    let count = words.iter().find(|word| in_list(COUNT_WORDS, word));
+    let amount = words.iter().find(|word| in_list(AMOUNT_WORDS, word));
     let unit = if let Some(currency) = currency {
         Some(Unit::Currency(currency))
     } else if let Some(label) = count {
@@ -416,7 +269,7 @@ fn read_scale(words: &[String]) -> Option<i32> {
 
 fn read_currency(text: &str, words: &[String]) -> Option<Currency> {
     let named = |word: &str| words.iter().any(|other| other == word);
-    let us_dollars = has_phrase(words, &["u s dollars", "us dollars"]);
+    let us_dollars = has_phrase(words, "u s dollars|us dollars");
     let sign = CURRENCY_SIGNS.iter().find(|(sign, _)| {
         if sign.chars().all(|c| c.is_ascii_alphabetic()) {
             named(&sign.to_lowercase())
@@ -465,14 +318,14 @@ pub(crate) fn non_additive_rows(table: &Table, values: &[Vec<CellValue>]) -> Vec
             } else {
                 in_section = is_non_additive_label(&label.words)
                     || has_any(&label.words, CHANGE_WORDS)
-                    || has_phrase(&label.words, &["confidence interval", "margin of error"]);
+                    || has_phrase(&label.words, "confidence interval|margin of error");
                 saw_value_in_section = false;
             }
             flags.push(false);
             continue;
         }
         let own = is_non_additive_label(&label.words)
-            || has_phrase(&label.words, &["confidence interval", "margin of error"]);
+            || has_phrase(&label.words, "confidence interval|margin of error");
         if in_section {
             saw_value_in_section = true;
         }
@@ -542,10 +395,15 @@ fn is_wide(number: &Printed) -> bool {
 }
 
 fn most_common(values: impl Iterator<Item = u32>) -> u32 {
-    let mut counts = std::collections::BTreeMap::new();
+    let mut counts: Vec<(u32, usize)> = Vec::new();
     for value in values {
-        *counts.entry(value).or_insert(0_usize) += 1;
+        if let Some((_, c)) = counts.iter_mut().find(|(v, _)| *v == value) {
+            *c += 1;
+        } else {
+            counts.push((value, 1));
+        }
     }
+    weavon_base::sort::sort_unstable_by(&mut counts, |a, b| a.0.cmp(&b.0));
     counts
         .into_iter()
         .max_by_key(|(_, count)| *count)

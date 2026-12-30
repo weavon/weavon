@@ -5,8 +5,6 @@
 //! leading/trailing group of a repeated leaf header across multi-column groups)
 //! and at least two distinct rows confirm it with `chance <= MAX_CHANCE`.
 
-use std::collections::BTreeSet;
-
 use crate::classify::ColumnAdditivity;
 use crate::number::CellValue;
 use crate::period::is_only_a_period;
@@ -274,7 +272,7 @@ fn is_confirmed(group: &ColumnGroup, is_named_total: bool) -> bool {
 }
 
 fn repeats_a_column(grid: &Grid<'_>, columns: &[usize]) -> bool {
-    let mut seen = BTreeSet::new();
+    let mut seen: Vec<(&[String], Vec<&str>)> = Vec::new();
     columns.iter().any(|column| {
         let Some(profile) = grid.columns.get(*column) else {
             return false;
@@ -290,7 +288,16 @@ fn repeats_a_column(grid: &Grid<'_>, columns: &[usize]) -> bool {
             .iter()
             .filter_map(|row| row.value(*column).number())
             .any(|number| !number.value.is_zero());
-        has_nonzero && !seen.insert((&profile.header, cells))
+        if !has_nonzero {
+            return false;
+        }
+        let key = (profile.header.as_slice(), cells);
+        if seen.contains(&key) {
+            true
+        } else {
+            seen.push(key);
+            false
+        }
     })
 }
 

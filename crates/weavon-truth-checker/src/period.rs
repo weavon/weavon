@@ -1,21 +1,7 @@
 //! Reporting periods in headers and sentences.
 
-use std::collections::BTreeSet;
-
-const MONTHS: [&str; 12] = [
-    "january",
-    "february",
-    "march",
-    "april",
-    "may",
-    "june",
-    "july",
-    "august",
-    "september",
-    "october",
-    "november",
-    "december",
-];
+const MONTHS: &str =
+    "january february march april may june july august september october november december";
 
 /// Whether a figure is a first estimate or a later revision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,7 +23,7 @@ pub(crate) enum Element {
 /// The period parts that a text names.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Mentions {
-    pub(crate) elements: BTreeSet<Element>,
+    pub(crate) elements: Vec<Element>,
     pub(crate) basis: Option<Basis>,
     conflicting_basis: bool,
     range: Option<(Element, Element)>,
@@ -45,12 +31,10 @@ pub(crate) struct Mentions {
 
 /// Whether the words name a period and nothing else, as in `November 2026`.
 pub(crate) fn is_only_a_period(words: &[String]) -> bool {
-    const OTHER_WORDS: &[&str] = &[
-        "first", "second", "third", "fourth", "quarter", "half", "year", "month", "months", "to",
-        "date", "ytd",
-    ];
+    const OTHER_WORDS: &str =
+        "first second third fourth quarter half year month months to date ytd";
     words.iter().all(|word| {
-        OTHER_WORDS.contains(&word.as_str()) || !Mentions::find(word).elements.is_empty()
+        crate::words::in_list(OTHER_WORDS, word) || !Mentions::find(word).elements.is_empty()
     })
 }
 
@@ -98,13 +82,21 @@ impl Mentions {
                 }
             }
             last = Some((element, start + word.len()));
-            found.elements.insert(element);
+            found.insert_element(element);
         }
         found
     }
 
+    fn insert_element(&mut self, element: Element) {
+        if let Err(pos) = self.elements.binary_search(&element) {
+            self.elements.insert(pos, element);
+        }
+    }
+
     pub(crate) fn include(&mut self, other: &Self) {
-        self.elements.extend(&other.elements);
+        for &el in &other.elements {
+            self.insert_element(el);
+        }
         self.conflicting_basis |=
             other.conflicting_basis || self.basis.zip(other.basis).is_some_and(|(a, b)| a != b);
         self.basis = self.basis.or(other.basis);
@@ -198,10 +190,10 @@ fn parse_month(word: &str, next: &str) -> Option<u8> {
         return None;
     }
     let lower = word.to_lowercase();
-    let position = MONTHS.iter().position(|month| {
-        *month == lower
+    let position = MONTHS.split(' ').position(|month| {
+        month == lower
             || lower.len() == 3 && month.starts_with(&lower)
-            || lower == "sept" && *month == "september"
+            || lower == "sept" && month == "september"
     })?;
     u8::try_from(position + 1).ok()
 }

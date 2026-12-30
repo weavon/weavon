@@ -6,7 +6,7 @@ use crate::graph::{
     Finding, FindingKind, NumberGraph, Origin, Quantity, Relation, RelationKind, RelationStatus,
     Severity, Silence, period_of,
 };
-use crate::json::Json;
+use crate::json::Writer;
 use crate::number::SignConvention;
 use crate::period::Basis;
 use crate::table::Revision;
@@ -19,105 +19,102 @@ impl NumberGraph {
     #[must_use]
     pub fn to_json(&self) -> String {
         let source = &self.revision;
-        Json::Object(vec![
-            ("schema", Json::text("weavon.number_graph")),
-            ("schema_version", Json::text("1.0")),
-            ("revisions", Json::Array(vec![revision(source)])),
-            (
-                "quantities",
-                Json::list(&self.quantities, |item| quantity(item, source)),
-            ),
-            ("relations", Json::list(&self.relations, relation)),
-            (
-                "findings",
-                Json::list(&self.findings, |item| finding(item, source)),
-            ),
-        ])
-        .render()
+        let mut w = Writer::new();
+        w.obj(|w| {
+            w.str_field("schema", "weavon.number_graph");
+            w.str_field("schema_version", "1.0");
+            w.arr_field("revisions", |w| {
+                w.item(|w| write_revision(w, source));
+            });
+            w.arr_field("quantities", |w| {
+                for item in &self.quantities {
+                    w.item(|w| write_quantity(w, item, source));
+                }
+            });
+            w.arr_field("relations", |w| {
+                for item in &self.relations {
+                    w.item(|w| write_relation(w, item));
+                }
+            });
+            w.arr_field("findings", |w| {
+                for item in &self.findings {
+                    w.item(|w| write_finding(w, item, source));
+                }
+            });
+        });
+        w.finish()
     }
 }
 
-fn revision(source: &Revision) -> Json {
-    Json::Object(vec![
-        ("source_id", Json::text(&source.source_id)),
-        ("digest", Json::text(&source.digest)),
-        (
-            "analysis",
-            Json::Object(vec![(
-                "segmentation_version",
-                Json::text(&source.segmentation_version),
-            )]),
-        ),
-    ])
+fn write_revision(w: &mut Writer, source: &Revision) {
+    w.obj(|w| {
+        w.str_field("source_id", &source.source_id);
+        w.str_field("digest", &source.digest);
+        w.obj_field("analysis", |w| {
+            w.str_field("segmentation_version", &source.segmentation_version);
+        });
+    });
 }
 
-fn selection(locator: &str, source: &Revision) -> Json {
-    Json::Object(vec![
-        ("locator", Json::text(locator)),
-        ("revision", revision(source)),
-    ])
+fn write_selection(w: &mut Writer, locator: &str, source: &Revision) {
+    w.obj(|w| {
+        w.str_field("locator", locator);
+        w.key("revision");
+        write_revision(w, source);
+    });
 }
 
-fn count(value: usize) -> Json {
-    Json::Integer(value as i128)
+fn exponent(value: Fixed) -> i128 {
+    i128::from(value.exponent())
 }
 
-fn exponent(value: Fixed) -> Json {
-    Json::Integer(value.exponent().into())
-}
-
-fn quantity(item: &Quantity, source: &Revision) -> Json {
-    Json::Object(vec![
-        ("id", Json::text(&item.id)),
-        ("selection", selection(&item.locator, source)),
-        ("raw_text", Json::text(&item.raw_text)),
-        ("amount_i128", Json::text(item.value.units())),
-        ("scale_pow10", exponent(item.value)),
-        ("unit", unit(&item.unit)),
-        ("column_additivity", Json::text(additivity(item.additivity))),
-        (
-            "display_rounding",
-            Json::Object(vec![
-                (
-                    "shown_decimals",
-                    Json::Integer(item.rounding.shown_decimals.into()),
-                ),
-                (
-                    "header_scale_pow10",
-                    Json::Integer(item.rounding.header_scale.into()),
-                ),
-                (
-                    "scale_source",
-                    Json::text(match item.rounding.scale_source {
-                        ScaleSource::Cell => "cell",
-                        ScaleSource::ColumnHeader => "column_header",
-                        ScaleSource::TableHeader => "table_header",
-                        ScaleSource::DocumentDefault => "document_default",
-                    }),
-                ),
-                ("rounding_mode", Json::text("unknown")),
-            ]),
-        ),
-        (
+fn write_quantity(w: &mut Writer, item: &Quantity, source: &Revision) {
+    w.obj(|w| {
+        w.str_field("id", &item.id);
+        w.key("selection");
+        write_selection(w, &item.locator, source);
+        w.str_field("raw_text", &item.raw_text);
+        w.i128_str_field("amount_i128", item.value.units());
+        w.i128_field("scale_pow10", exponent(item.value));
+        w.key("unit");
+        write_unit(w, &item.unit);
+        w.str_field("column_additivity", additivity(item.additivity));
+        w.obj_field("display_rounding", |w| {
+            w.i128_field("shown_decimals", i128::from(item.rounding.shown_decimals));
+            w.i128_field("header_scale_pow10", i128::from(item.rounding.header_scale));
+            w.str_field(
+                "scale_source",
+                match item.rounding.scale_source {
+                    ScaleSource::Cell => "cell",
+                    ScaleSource::ColumnHeader => "column_header",
+                    ScaleSource::TableHeader => "table_header",
+                    ScaleSource::DocumentDefault => "document_default",
+                },
+            );
+            w.str_field("rounding_mode", "unknown");
+        });
+        w.str_field(
             "sign_convention",
-            Json::text(match item.sign {
+            match item.sign {
                 SignConvention::ExplicitSign => "explicit_sign",
                 SignConvention::AccountingParens => "accounting_parens",
                 SignConvention::UnsignedContra => "unsigned_contra",
                 SignConvention::DebitCreditSuffix => "debit_credit_suffix",
-            }),
-        ),
-        ("label_path", label_path(&item.origin)),
-        ("period", period(&item.origin)),
-        (
+            },
+        );
+        w.key("label_path");
+        write_label_path(w, &item.origin);
+        w.key("period");
+        write_period(w, &item.origin);
+        w.str_field(
             "source_kind",
-            Json::text(match &item.origin {
+            match &item.origin {
                 Origin::Prose => "prose_inline",
                 Origin::Table { is_sheet: true, .. } => "xlsx_value",
                 Origin::Table { .. } => "table_cell",
-            }),
-        ),
-    ])
+            },
+        );
+    });
 }
 
 fn additivity(value: ColumnAdditivity) -> &'static str {
@@ -142,7 +139,9 @@ impl crate::Table {
         for (r, row) in grid.rows.iter().enumerate() {
             for c in 0..row.values.len() {
                 if let Some(value) = grid.reading(r, c) {
-                    units.insert((r, c + 1), unit(&value.unit).render());
+                    let mut w = Writer::new();
+                    write_unit(&mut w, &value.unit);
+                    units.insert((r, c + 1), w.finish());
                 }
             }
         }
@@ -150,28 +149,29 @@ impl crate::Table {
     }
 }
 
-fn unit(value: &Unit) -> Json {
-    let tagged = |kind: &str, field: Option<(&'static str, &str)>| {
-        let mut fields = vec![("kind", Json::text(kind))];
-        fields.extend(field.map(|(key, value)| (key, Json::text(value))));
-        Json::Object(fields)
-    };
-    match value {
+fn write_unit(w: &mut Writer, value: &Unit) {
+    let (kind, field): (&str, Option<(&str, &str)>) = match value {
         Unit::Currency(currency) => match currency.code {
-            Some(code) => tagged("currency", Some(("code", code))),
-            None => tagged("currency_symbol", Some(("symbol", currency.symbol))),
+            Some(code) => ("currency", Some(("code", code))),
+            None => ("currency_symbol", Some(("symbol", currency.symbol))),
         },
-        Unit::Percent => tagged("percent", None),
-        Unit::PercentagePoints => tagged("percentage_points", None),
-        Unit::BasisPoints => tagged("basis_points", None),
-        Unit::Index { base } => tagged("index", base.as_deref().map(|base| ("base", base))),
-        Unit::Count { label } => tagged("count", Some(("label", label))),
-        Unit::Dimensionless => tagged("dimensionless", None),
-        Unit::Other { label } => tagged("other", Some(("label", label))),
-    }
+        Unit::Percent => ("percent", None),
+        Unit::PercentagePoints => ("percentage_points", None),
+        Unit::BasisPoints => ("basis_points", None),
+        Unit::Index { base } => ("index", base.as_deref().map(|b| ("base", b))),
+        Unit::Count { label } => ("count", Some(("label", label.as_str()))),
+        Unit::Dimensionless => ("dimensionless", None),
+        Unit::Other { label } => ("other", Some(("label", label.as_str()))),
+    };
+    w.obj(|w| {
+        w.str_field("kind", kind);
+        if let Some((k, v)) = field {
+            w.str_field(k, v);
+        }
+    });
 }
 
-fn label_path(origin: &Origin) -> Json {
+fn write_label_path(w: &mut Writer, origin: &Origin) {
     let (table, row_path, column_path, occurrence) = match origin {
         Origin::Prose => ("prose", [].as_slice(), [].as_slice(), None),
         Origin::Table {
@@ -187,160 +187,170 @@ fn label_path(origin: &Origin) -> Json {
             *occurrence,
         ),
     };
-    let mut fields = vec![
-        ("sheet_or_table", Json::text(table)),
-        ("row_path", Json::list(row_path, Json::text)),
-        ("col_path", Json::list(column_path, Json::text)),
-    ];
-    fields.extend(occurrence.map(|index| ("occurrence_index", count(index))));
-    Json::Object(fields)
+    w.obj(|w| {
+        w.str_field("sheet_or_table", table);
+        w.arr_field("row_path", |w| {
+            for s in row_path {
+                w.item(|w| w.str_val(s));
+            }
+        });
+        w.arr_field("col_path", |w| {
+            for s in column_path {
+                w.item(|w| w.str_val(s));
+            }
+        });
+        if let Some(index) = occurrence {
+            w.i128_field("occurrence_index", index as i128);
+        }
+    });
 }
 
-fn period(origin: &Origin) -> Json {
+fn write_period(w: &mut Writer, origin: &Origin) {
     let (label, mentions) = period_of(origin);
     let Some(label) = label.filter(|_| !mentions.elements.is_empty() && !mentions.conflicts())
     else {
-        return Json::Object(vec![("kind", Json::text("unspecified"))]);
+        w.obj(|w| w.str_field("kind", "unspecified"));
+        return;
     };
-    let mut fields = vec![("kind", Json::text("named")), ("label", Json::text(label))];
-    fields.extend(
-        mentions
-            .year()
-            .map(|year| ("year", Json::Integer(year.into()))),
-    );
-    fields.extend(
-        mentions
-            .quarter()
-            .map(|quarter| ("quarter", Json::Integer(quarter.into()))),
-    );
-    fields.extend(
-        mentions
-            .month()
-            .map(|month| ("month", Json::Integer(month.into()))),
-    );
-    fields.extend(mentions.basis.map(|basis| {
-        let name = match basis {
-            Basis::Preliminary => "preliminary",
-            Basis::Revised => "revised",
-        };
-        ("basis", Json::text(name))
-    }));
-    Json::Object(fields)
+    w.obj(|w| {
+        w.str_field("kind", "named");
+        w.str_field("label", &label);
+        if let Some(year) = mentions.year() {
+            w.i128_field("year", i128::from(year));
+        }
+        if let Some(quarter) = mentions.quarter() {
+            w.i128_field("quarter", i128::from(quarter));
+        }
+        if let Some(month) = mentions.month() {
+            w.i128_field("month", i128::from(month));
+        }
+        if let Some(basis) = mentions.basis {
+            w.str_field(
+                "basis",
+                match basis {
+                    Basis::Preliminary => "preliminary",
+                    Basis::Revised => "revised",
+                },
+            );
+        }
+    });
 }
 
-fn relation(item: &Relation) -> Json {
-    let mut fields = vec![
-        ("id", Json::text(&item.id)),
-        (
+fn write_relation(w: &mut Writer, item: &Relation) {
+    w.obj(|w| {
+        w.str_field("id", &item.id);
+        w.str_field(
             "kind",
-            Json::text(match item.kind {
+            match item.kind {
                 RelationKind::Sum => "sum",
                 RelationKind::Difference => "difference",
                 RelationKind::SignedSum => "weighted_sum",
                 RelationKind::Identity => "identity",
-            }),
-        ),
-        ("inputs", Json::list(&item.inputs, |(id, _)| Json::text(id))),
-        ("output", Json::text(&item.output)),
-        (
-            "tolerance",
-            Json::Object(vec![
-                ("max_abs_error_i128", Json::text(item.tolerance.units())),
-                ("scale_pow10", exponent(item.tolerance)),
-                ("basis", Json::text("sum_of_half_ulps")),
-            ]),
-        ),
-        ("periods_tested", count(item.periods_tested)),
-        ("periods_held", count(item.periods_held)),
-        ("chance_match_rate", Json::Number(item.chance_match_rate)),
-        (
+            },
+        );
+        w.arr_field("inputs", |w| {
+            for (id, _) in &item.inputs {
+                w.item(|w| w.str_val(id));
+            }
+        });
+        w.str_field("output", &item.output);
+        w.obj_field("tolerance", |w| {
+            w.i128_str_field("max_abs_error_i128", item.tolerance.units());
+            w.i128_field("scale_pow10", exponent(item.tolerance));
+            w.str_field("basis", "sum_of_half_ulps");
+        });
+        w.i128_field("periods_tested", item.periods_tested as i128);
+        w.i128_field("periods_held", item.periods_held as i128);
+        w.f64_field("chance_match_rate", item.chance_match_rate);
+        w.str_field(
             "origin",
-            Json::text(match item.kind {
+            match item.kind {
                 RelationKind::Identity => "inferred",
                 _ => "sum_check",
-            }),
-        ),
-    ];
-    if item.kind == RelationKind::SignedSum {
-        let coefficient = |(_, is_negated): &(String, bool)| {
-            Json::Object(vec![
-                ("amount_i128", Json::text(if *is_negated { -1 } else { 1 })),
-                ("scale_pow10", Json::Integer(0)),
-            ])
-        };
-        fields.push(("coefficients", Json::list(&item.inputs, coefficient)));
-    }
-    match item.status {
-        RelationStatus::Proven => fields.push(("status", Json::text("proven"))),
-        RelationStatus::Candidate => fields.push(("status", Json::text("candidate"))),
-        RelationStatus::Discrepancy { residual } => fields.extend([
-            ("status", Json::text("discrepancy")),
-            ("observed_residual_i128", Json::text(residual.units())),
-            ("observed_residual_scale_pow10", exponent(residual)),
-        ]),
-        RelationStatus::Refused(reason) => fields.extend([
-            ("status", Json::text("refused")),
-            ("refusal_reason", Json::text(reason.wire_name())),
-        ]),
-    }
-    Json::Object(fields)
+            },
+        );
+        if item.kind == RelationKind::SignedSum {
+            w.arr_field("coefficients", |w| {
+                for (_, is_negated) in &item.inputs {
+                    w.item(|w| {
+                        w.obj(|w| {
+                            w.i128_str_field("amount_i128", if *is_negated { -1 } else { 1 });
+                            w.i128_field("scale_pow10", 0);
+                        });
+                    });
+                }
+            });
+        }
+        match item.status {
+            RelationStatus::Proven => w.str_field("status", "proven"),
+            RelationStatus::Candidate => w.str_field("status", "candidate"),
+            RelationStatus::Discrepancy { residual } => {
+                w.str_field("status", "discrepancy");
+                w.i128_str_field("observed_residual_i128", residual.units());
+                w.i128_field("observed_residual_scale_pow10", exponent(residual));
+            }
+            RelationStatus::Refused(reason) => {
+                w.str_field("status", "refused");
+                w.str_field("refusal_reason", reason.wire_name());
+            }
+        }
+    });
 }
 
-fn finding(item: &Finding, source: &Revision) -> Json {
-    let mut fields = vec![("id", Json::text(&item.id))];
-    let rule = match &item.kind {
-        FindingKind::Discrepancy {
-            stated,
-            severity,
-            expected,
-            delta,
-        } => {
-            fields.extend([
-                ("finding_kind", Json::text("discrepancy")),
-                ("relation_id", Json::text(&item.relation)),
-                (
+fn write_finding(w: &mut Writer, item: &Finding, source: &Revision) {
+    w.obj(|w| {
+        w.str_field("id", &item.id);
+        let rule = match &item.kind {
+            FindingKind::Discrepancy {
+                stated,
+                severity,
+                expected,
+                delta,
+            } => {
+                w.str_field("finding_kind", "discrepancy");
+                w.str_field("relation_id", &item.relation);
+                w.str_field(
                     "severity",
-                    Json::text(match severity {
+                    match severity {
                         Severity::Error => "error",
                         Severity::Warning => "warning",
-                    }),
-                ),
-                ("error_code", Json::text("E_TRUTH_DISCREPANCY")),
-                ("stated_quantity_id", Json::text(stated)),
-                ("expected_amount_i128", Json::text(expected.units())),
-                ("expected_scale_pow10", exponent(*expected)),
-                ("delta_i128", Json::text(delta.units())),
-                ("delta_scale_pow10", exponent(*delta)),
-            ]);
-            "truth.outside_rounding_interval"
-        }
-        FindingKind::Abstained(silence) => {
-            let (reason, rule) = match silence {
-                Silence::Rounding => ("rounding", "truth.within_rounding_interval"),
-                Silence::PercentVsPoints => ("percent_vs_pp", "truth.percent_or_points"),
-                Silence::RestatedPeriod => ("restated_period", "truth.restated_period"),
-                Silence::AmbiguousQualifier => ("ambiguous_qualifier", "truth.ambiguous_qualifier"),
-            };
-            fields.extend([
-                ("finding_kind", Json::text("abstained")),
-                ("relation_id", Json::text(&item.relation)),
-                ("abstention_reason", Json::text(reason)),
-            ]);
-            rule
-        }
-    };
-    let quote: String = item.quote.chars().take(MAX_QUOTE_CHARS).collect();
-    fields.extend([
-        ("message", Json::text(&item.message)),
-        (
-            "evidence",
-            Json::Array(vec![Json::Object(vec![
-                ("at", selection(&item.locator, source)),
-                ("rule", Json::text(rule)),
-                ("quote_excerpt", Json::text(quote)),
-                ("source_digest", Json::text(&source.digest)),
-            ])]),
-        ),
-    ]);
-    Json::Object(fields)
+                    },
+                );
+                w.str_field("error_code", "E_TRUTH_DISCREPANCY");
+                w.str_field("stated_quantity_id", stated);
+                w.i128_str_field("expected_amount_i128", expected.units());
+                w.i128_field("expected_scale_pow10", exponent(*expected));
+                w.i128_str_field("delta_i128", delta.units());
+                w.i128_field("delta_scale_pow10", exponent(*delta));
+                "truth.outside_rounding_interval"
+            }
+            FindingKind::Abstained(silence) => {
+                let (reason, rule) = match silence {
+                    Silence::Rounding => ("rounding", "truth.within_rounding_interval"),
+                    Silence::PercentVsPoints => ("percent_vs_pp", "truth.percent_or_points"),
+                    Silence::RestatedPeriod => ("restated_period", "truth.restated_period"),
+                    Silence::AmbiguousQualifier => {
+                        ("ambiguous_qualifier", "truth.ambiguous_qualifier")
+                    }
+                };
+                w.str_field("finding_kind", "abstained");
+                w.str_field("relation_id", &item.relation);
+                w.str_field("abstention_reason", reason);
+                rule
+            }
+        };
+        let quote: String = item.quote.chars().take(MAX_QUOTE_CHARS).collect();
+        w.str_field("message", &item.message);
+        w.arr_field("evidence", |w| {
+            w.item(|w| {
+                w.obj(|w| {
+                    w.key("at");
+                    write_selection(w, &item.locator, source);
+                    w.str_field("rule", rule);
+                    w.str_field("quote_excerpt", &quote);
+                    w.str_field("source_digest", &source.digest);
+                });
+            });
+        });
+    });
 }

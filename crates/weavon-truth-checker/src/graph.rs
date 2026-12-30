@@ -1,7 +1,5 @@
 //! The result of a check: numbers, relations and findings.
 
-use std::collections::BTreeMap;
-
 use crate::classify::{ColumnAdditivity, ScaleSource};
 use crate::fixed::Fixed;
 use crate::number::SignConvention;
@@ -224,7 +222,7 @@ pub struct NumberGraph {
     pub(crate) quantities: Vec<Quantity>,
     pub(crate) relations: Vec<Relation>,
     pub(crate) findings: Vec<Finding>,
-    pub(crate) verdicts: BTreeMap<CellRef, Verdict>,
+    pub(crate) verdicts: Vec<(CellRef, Verdict)>,
 }
 
 impl NumberGraph {
@@ -256,7 +254,18 @@ impl NumberGraph {
     /// The result for a cell, or `None` when the cell holds no number.
     #[must_use]
     pub fn verdict(&self, cell: CellRef) -> Option<&Verdict> {
-        self.verdicts.get(&cell)
+        let idx = self
+            .verdicts
+            .binary_search_by_key(&cell, |(k, _)| *k)
+            .ok()?;
+        Some(&self.verdicts[idx].1)
+    }
+
+    pub(crate) fn insert_verdict(&mut self, cell: CellRef, verdict: Verdict) {
+        match self.verdicts.binary_search_by_key(&cell, |(k, _)| *k) {
+            Ok(idx) => self.verdicts[idx].1 = verdict,
+            Err(idx) => self.verdicts.insert(idx, (cell, verdict)),
+        }
     }
 }
 

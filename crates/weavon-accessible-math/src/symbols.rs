@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,14 +43,14 @@ pub(crate) struct Function {
 
 struct Tables {
     names: &'static str,
-    symbols: HashMap<char, &'static Symbol>,
-    commands: HashMap<&'static str, char>,
+    symbols: &'static [Symbol],
+    commands: Vec<(&'static str, char)>,
     accents: &'static [Accent],
     functions: &'static [Function],
-    entities: HashMap<&'static str, char>,
+    entities: Vec<(&'static str, char)>,
 }
 
-const COMPRESSED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tables.zlib"));
+const COMPRESSED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tables.lzma"));
 
 fn parse_char(hex: &str) -> Option<char> {
     u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
@@ -74,8 +73,9 @@ fn parse_class(tag: &str) -> Option<Class> {
     })
 }
 
+#[inline(never)]
 fn load_tables() -> Tables {
-    let raw = weavon_data::inflate_zlib(COMPRESSED).unwrap_or_default();
+    let raw = weavon_data::lzma_decompress_prefix(COMPRESSED, usize::MAX).unwrap_or_default();
     let text: &'static str = Box::leak(String::from_utf8(raw).unwrap_or_default().into_boxed_str());
     let mut sections = text.split('\x1e');
     let names = sections.next().unwrap_or_default();
@@ -94,20 +94,23 @@ fn load_tables() -> Tables {
         ) else {
             continue;
         };
-        let tex = cols.next().unwrap_or_default();
         sym_vec.push(Symbol {
             ch,
             class: cls,
             spoken,
-            tex,
+            tex: cols.next().unwrap_or_default(),
         });
     }
-    let sym_slice: &'static [Symbol] = Box::leak(sym_vec.into_boxed_slice());
-    let symbols = sym_slice.iter().map(|s| (s.ch, s)).collect();
-    let commands = sym_slice
-        .iter()
-        .flat_map(|s| s.tex.split_whitespace().map(move |name| (name, s.ch)))
-        .collect();
+    weavon_base::sort::sort_unstable_by(&mut sym_vec, |a, b| a.ch.cmp(&b.ch));
+    let symbols: &'static [Symbol] = Box::leak(sym_vec.into_boxed_slice());
+
+    let mut commands: Vec<(&'static str, char)> = Vec::new();
+    for s in symbols {
+        for name in s.tex.split_whitespace() {
+            commands.push((name, s.ch));
+        }
+    }
+    weavon_base::sort::sort_by(&mut commands, |a, b| a.0.cmp(b.0));
 
     let mut acc_vec = Vec::new();
     for line in acc_sec.lines() {
@@ -119,12 +122,11 @@ fn load_tables() -> Tables {
         ) else {
             continue;
         };
-        let tex = cols.next().unwrap_or_default();
         acc_vec.push(Accent {
             mark,
             lookalike,
             spoken,
-            tex,
+            tex: cols.next().unwrap_or_default(),
         });
     }
     let accents: &'static [Accent] = Box::leak(acc_vec.into_boxed_slice());
@@ -135,17 +137,16 @@ fn load_tables() -> Tables {
         let (Some(name), Some(spoken), Some(lb)) = (cols.next(), cols.next(), cols.next()) else {
             continue;
         };
-        let tex = cols.next().unwrap_or_default();
         fn_vec.push(Function {
             name,
             spoken,
             limits_below: lb == "1",
-            tex,
+            tex: cols.next().unwrap_or_default(),
         });
     }
     let functions: &'static [Function] = Box::leak(fn_vec.into_boxed_slice());
 
-    let mut entities = HashMap::new();
+    let mut entities: Vec<(&'static str, char)> = Vec::new();
     for line in ent_sec.lines() {
         let Some((hex, names_str)) = line.split_once('\t') else {
             continue;
@@ -154,9 +155,10 @@ fn load_tables() -> Tables {
             continue;
         };
         for name in names_str.split_whitespace() {
-            entities.insert(name, ch);
+            entities.push((name, ch));
         }
     }
+    weavon_base::sort::sort_by(&mut entities, |a, b| a.0.cmp(b.0));
 
     Tables {
         names,
@@ -173,8 +175,15 @@ fn tables() -> &'static Tables {
     TABLES.get_or_init(load_tables)
 }
 
+fn lookup_str(pairs: &[(&'static str, char)], name: &str) -> Option<char> {
+    let idx = pairs.partition_point(|&(k, _)| k <= name).checked_sub(1)?;
+    (pairs[idx].0 == name).then_some(pairs[idx].1)
+}
+
 pub(crate) fn symbol(ch: char) -> Option<&'static Symbol> {
-    tables().symbols.get(&ch).copied()
+    let syms = tables().symbols;
+    let idx = syms.binary_search_by_key(&ch, |s| s.ch).ok()?;
+    syms.get(idx)
 }
 
 pub(crate) fn class(ch: char) -> Option<Class> {
@@ -182,11 +191,11 @@ pub(crate) fn class(ch: char) -> Option<Class> {
 }
 
 pub(crate) fn command(name: &str) -> Option<char> {
-    tables().commands.get(name).copied()
+    lookup_str(&tables().commands, name)
 }
 
 pub(crate) fn entity(name: &str) -> Option<char> {
-    tables().entities.get(name).copied()
+    lookup_str(&tables().entities, name)
 }
 
 pub(crate) fn accent_command(name: &str) -> Option<char> {

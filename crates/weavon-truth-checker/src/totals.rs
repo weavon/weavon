@@ -5,8 +5,6 @@
 //! groupings. A grouping counts when it holds in the other columns, or when it
 //! is the only one that the layout allows.
 
-use std::collections::BTreeSet;
-
 use crate::fixed::Fixed;
 use crate::number::CellValue;
 use crate::roles::{Role, Side, TotalKind, is_contra, is_partial, role_of, side_of};
@@ -487,14 +485,22 @@ impl Finder<'_, '_> {
     /// Whether two of the rows have the same label and the same numbers. One of
     /// them can be a copy.
     fn repeats_a_row(&self, rows: &[usize]) -> bool {
-        let mut seen = BTreeSet::new();
+        let mut seen: Vec<(&[String], &[String])> = Vec::new();
         rows.iter()
             .filter_map(|row| self.grid.rows.get(*row).zip(self.grid.table.rows.get(*row)))
             .filter(|(row, _)| {
                 let mut numbers = row.values.iter().filter_map(|value| value.number());
                 numbers.any(|number| !number.value.is_zero())
             })
-            .any(|(row, source)| !seen.insert((&row.path, &source.cells)))
+            .any(|(row, source)| {
+                let key = (row.path.as_slice(), source.cells.as_slice());
+                if seen.contains(&key) {
+                    true
+                } else {
+                    seen.push(key);
+                    false
+                }
+            })
     }
 
     /// Takes the evidence from each column that repeats the numbers of an

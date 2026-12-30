@@ -161,47 +161,8 @@ fn push_parts(nodes: &mut Vec<MathNode>, element: &Element<'_>) -> Result<(), So
 }
 
 fn has_no_content(name: &str) -> bool {
-    const PROPERTIES: [&str; 26] = [
-        "accPr",
-        "argPr",
-        "barPr",
-        "borderBoxPr",
-        "boxPr",
-        "ctrlPr",
-        "customXmlPr",
-        "dPr",
-        "eqArrPr",
-        "fPr",
-        "funcPr",
-        "groupChrPr",
-        "limLowPr",
-        "limUppPr",
-        "mPr",
-        "naryPr",
-        "phantPr",
-        "rPr",
-        "radPr",
-        "sPrePr",
-        "sSubPr",
-        "sSubSupPr",
-        "sSupPr",
-        "sdtEndPr",
-        "sdtPr",
-        "smartTagPr",
-    ];
-    const MARKERS: [&str; 5] = [
-        "bookmarkEnd",
-        "bookmarkStart",
-        "permEnd",
-        "permStart",
-        "proofErr",
-    ];
-    const DELETIONS: [&str; 2] = ["del", "moveFrom"];
-    PROPERTIES.contains(&name)
-        || MARKERS.contains(&name)
-        || DELETIONS.contains(&name)
-        || name.ends_with("RangeStart")
-        || name.ends_with("RangeEnd")
+    const SKIP: &str = "accPr argPr barPr borderBoxPr boxPr ctrlPr customXmlPr dPr eqArrPr fPr funcPr groupChrPr limLowPr limUppPr mPr naryPr phantPr rPr radPr sPrePr sSubPr sSubSupPr sSupPr sdtEndPr sdtPr smartTagPr bookmarkEnd bookmarkStart permEnd permStart proofErr del moveFrom";
+    SKIP.split(' ').any(|s| s == name) || name.ends_with("RangeStart") || name.ends_with("RangeEnd")
 }
 
 /// A tracked deletion of the structure alone, for example of a fraction bar,

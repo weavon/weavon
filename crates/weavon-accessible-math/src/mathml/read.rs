@@ -237,36 +237,11 @@ fn text(element: &Element<'_>) -> Result<String, SourceError> {
     Ok(trimmed.replace('\u{a0}', " "))
 }
 
-const TEXT_MARKUP: [&str; 24] = [
-    "a",
-    "abbr",
-    "b",
-    "bdi",
-    "bdo",
-    "cite",
-    "code",
-    "data",
-    "dfn",
-    "em",
-    "font",
-    "i",
-    "kbd",
-    "malignmark",
-    "mark",
-    "samp",
-    "small",
-    "span",
-    "strong",
-    "time",
-    "tt",
-    "u",
-    "var",
-    "wbr",
-];
+const TEXT_MARKUP: &str = "a abbr b bdi bdo cite code data dfn em font i kbd malignmark mark samp small span strong time tt u var wbr";
 
 fn has_only_text(element: &Element<'_>) -> Result<(), SourceError> {
     for child in element.elements() {
-        if !TEXT_MARKUP.contains(&child.name) {
+        if !TEXT_MARKUP.split(' ').any(|t| t == child.name) {
             return fail(child.offset, Problem::UnsupportedElement(child.name.into()));
         }
         has_only_text(child)?;

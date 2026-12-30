@@ -1,19 +1,34 @@
 use super::{Alphabet, Atom, Font, MathNode, Parser, Problem, SourceError, Token, binomial, fail};
 use crate::symbols::{self, Class};
 
+fn lookup_kv(table: &'static str, key: &str) -> Option<&'static str> {
+    table.split('|').find_map(|pair| {
+        pair.split_once('=')
+            .filter(|(k, _)| *k == key)
+            .map(|(_, v)| v)
+    })
+}
+
+fn in_words(list: &str, key: &str) -> bool {
+    list.split(' ').any(|w| w == key)
+}
+
 fn font_command(name: &str) -> Option<Font> {
-    let (alphabet, joins_letters) = match name {
-        "mathrm" | "mathup" => (None, true),
-        "mathnormal" => return Some(Font::default()),
-        "mathit" => (Some(Alphabet::Italic), true),
-        "mathbf" | "mathbfup" => (Some(Alphabet::Bold), true),
-        "boldsymbol" | "bm" | "pmb" | "mathbold" => (Some(Alphabet::BoldItalic), false),
-        "mathbfit" => (Some(Alphabet::BoldItalic), true),
-        "mathcal" | "mathscr" => (Some(Alphabet::Script), true),
-        "mathfrak" => (Some(Alphabet::Fraktur), true),
-        "mathbb" | "mathds" | "mathbbm" | "Bbb" => (Some(Alphabet::DoubleStruck), true),
-        "mathsf" => (Some(Alphabet::SansSerif), true),
-        "mathtt" => (Some(Alphabet::Monospace), true),
+    if name == "mathnormal" {
+        return Some(Font::default());
+    }
+    const MAP: &str = "mathrm=U|mathup=U|mathit=I|mathbf=B|mathbfup=B|boldsymbol=b|bm=b|pmb=b|mathbold=b|mathbfit=J|mathcal=S|mathscr=S|mathfrak=F|mathbb=D|mathds=D|mathbbm=D|Bbb=D|mathsf=N|mathtt=M";
+    let (alphabet, joins_letters) = match lookup_kv(MAP, name)? {
+        "U" => (None, true),
+        "I" => (Some(Alphabet::Italic), true),
+        "B" => (Some(Alphabet::Bold), true),
+        "b" => (Some(Alphabet::BoldItalic), false),
+        "J" => (Some(Alphabet::BoldItalic), true),
+        "S" => (Some(Alphabet::Script), true),
+        "F" => (Some(Alphabet::Fraktur), true),
+        "D" => (Some(Alphabet::DoubleStruck), true),
+        "N" => (Some(Alphabet::SansSerif), true),
+        "M" => (Some(Alphabet::Monospace), true),
         _ => return None,
     };
     Some(Font {
@@ -24,55 +39,26 @@ fn font_command(name: &str) -> Option<Font> {
 }
 
 fn font_switch(name: &str) -> Option<Font> {
-    font_command(match name {
-        "rm" => "mathrm",
-        "it" => "mathit",
-        "bf" => "mathbf",
-        "cal" => "mathcal",
-        "sf" => "mathsf",
-        "tt" => "mathtt",
-        "frak" => "mathfrak",
-        "boldmath" => "boldsymbol",
-        _ => return None,
-    })
+    const SWITCHES: &str = "rm=mathrm|it=mathit|bf=mathbf|cal=mathcal|sf=mathsf|tt=mathtt|frak=mathfrak|boldmath=boldsymbol";
+    font_command(lookup_kv(SWITCHES, name)?)
 }
 
 fn space_width(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "," | "thinspace" => "0.1667em",
-        ":" | ">" | "medspace" => "0.2222em",
-        ";" | "thickspace" => "0.2778em",
-        "!" | "negthinspace" | "negmedspace" | "negthickspace" => "-0.1667em",
-        " " | "\n" | "\t" | "space" | "nobreakspace" => "0.3333em",
-        "enspace" | "enskip" => "0.5em",
-        "quad" => "1em",
-        "qquad" => "2em",
-        _ => return None,
-    })
+    if matches!(name, " " | "\n" | "\t") {
+        return Some("0.3333em");
+    }
+    const SPACES: &str = ",=0.1667em|thinspace=0.1667em|:=0.2222em|>=0.2222em|medspace=0.2222em|;=0.2778em|thickspace=0.2778em|!=-0.1667em|negthinspace=-0.1667em|negmedspace=-0.1667em|negthickspace=-0.1667em|space=0.3333em|nobreakspace=0.3333em|enspace=0.5em|enskip=0.5em|quad=1em|qquad=2em";
+    lookup_kv(SPACES, name)
 }
 
 fn long_arrow(name: &str) -> Option<char> {
-    Some(match name {
-        "xrightarrow" => '→',
-        "xleftarrow" => '←',
-        "xleftrightarrow" => '↔',
-        "xRightarrow" => '⇒',
-        "xLeftarrow" => '⇐',
-        "xmapsto" => '↦',
-        "xhookrightarrow" => '↪',
-        "xlongequal" => '=',
-        _ => return None,
-    })
+    const ARROWS: &str = "xrightarrow=→|xleftarrow=←|xleftrightarrow=↔|xRightarrow=⇒|xLeftarrow=⇐|xmapsto=↦|xhookrightarrow=↪|xlongequal==";
+    lookup_kv(ARROWS, name)?.chars().next()
 }
 
 fn enclosure(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "boxed" | "fbox" => "box",
-        "cancel" => "updiagonalstrike",
-        "bcancel" => "downdiagonalstrike",
-        "xcancel" => "updiagonalstrike downdiagonalstrike",
-        _ => return None,
-    })
+    const BOXES: &str = "boxed=box|fbox=box|cancel=updiagonalstrike|bcancel=downdiagonalstrike|xcancel=updiagonalstrike downdiagonalstrike";
+    lookup_kv(BOXES, name)
 }
 
 fn space(width: &str) -> MathNode {
@@ -83,25 +69,9 @@ fn space(width: &str) -> MathNode {
 
 impl<'a> Parser<'a> {
     pub(super) fn take_switch(&mut self, name: &str) -> bool {
+        const IGNORED: &str = "displaystyle textstyle scriptstyle scriptscriptstyle nonumber notag hfill allowbreak nobreak relax null mathstrut strut /";
         let font = font_switch(name);
-        let is_switch = font.is_some()
-            || matches!(
-                name,
-                "displaystyle"
-                    | "textstyle"
-                    | "scriptstyle"
-                    | "scriptscriptstyle"
-                    | "nonumber"
-                    | "notag"
-                    | "hfill"
-                    | "allowbreak"
-                    | "nobreak"
-                    | "relax"
-                    | "null"
-                    | "mathstrut"
-                    | "strut"
-                    | "/"
-            );
+        let is_switch = font.is_some() || in_words(IGNORED, name);
         if is_switch {
             self.next();
         }
@@ -129,13 +99,32 @@ impl<'a> Parser<'a> {
             return self.enclosed(notation).map(Atom::from);
         }
         if let Some(size) = name.strip_prefix("big").or(name.strip_prefix("Big"))
-            && matches!(size, "" | "l" | "r" | "m" | "g" | "gl" | "gr" | "gm")
+            && in_words(" l r m g gl gr gm", size)
         {
             return self.delimiter().map(Atom::from);
         }
+        if in_words("frac dfrac tfrac cfrac nicefrac sfrac", name) {
+            return self.fraction();
+        }
+        if in_words("binom dbinom tbinom", name) {
+            return self.binomial();
+        }
+        if in_words(
+            "mathrel mathbin mathord mathopen mathclose mathpunct mathinner mathclap mathllap mathrlap smash ensuremath",
+            name,
+        ) {
+            return self.argument().map(Atom::from);
+        }
+        if in_words(
+            "text textrm textnormal textup textmd textbf textit textsl textsc textsf texttt emph mbox hbox",
+            name,
+        ) {
+            return self.text().map(|text| MathNode::Mrow(text).into());
+        }
+        if in_words("phantom hphantom vphantom", name) {
+            return self.argument().map(|_| space("0").into());
+        }
         match name {
-            "frac" | "dfrac" | "tfrac" | "cfrac" | "nicefrac" | "sfrac" => self.fraction(),
-            "binom" | "dbinom" | "tbinom" => self.binomial(),
             "sqrt" => self.root(),
             "left" => self.fenced().map(Atom::from),
             "middle" => self.delimiter().map(Atom::from),
@@ -143,11 +132,6 @@ impl<'a> Parser<'a> {
             "substack" => self.substack().map(Atom::from),
             "operatorname" | "operatornamewithlimits" => self.operator_name(name),
             "mathop" => self.large_operator(),
-            "mathrel" | "mathbin" | "mathord" | "mathopen" | "mathclose" | "mathpunct"
-            | "mathinner" | "mathclap" | "mathllap" | "mathrlap" | "smash" | "ensuremath" => {
-                self.argument().map(Atom::from)
-            }
-            "phantom" | "hphantom" | "vphantom" => self.argument().map(|_| space("0").into()),
             "underline" => self.marked_below('¯'),
             "underbrace" => self.marked_below('⏟'),
             "underbracket" => self.marked_below('⎵'),
@@ -155,10 +139,6 @@ impl<'a> Parser<'a> {
             "overset" | "stackrel" => self.overset(),
             "underset" => self.underset(),
             "not" => self.negated(start),
-            "text" | "textrm" | "textnormal" | "textup" | "textmd" | "textbf" | "textit"
-            | "textsl" | "textsc" | "textsf" | "texttt" | "emph" | "mbox" | "hbox" => {
-                self.text().map(|text| MathNode::Mrow(text).into())
-            }
             "color" | "label" => self.raw_group().map(|_| space("0").into()),
             "textcolor" | "mathcolor" => {
                 self.raw_group()?;

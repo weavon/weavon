@@ -6,11 +6,9 @@ use crate::unit::{CURRENCY_SIGNS, Currency};
 const MAX_DIGITS: usize = 30;
 const MAX_DECIMALS: usize = 20;
 
-const DASHES: &[&str] = &["-", "–", "—", "−", "--"];
-const MISSING_MARKS: &[&str] = &[
-    "-", "–", "—", "−", "--", "---", "...", "…", "na", "n/a", "n.a.", "n.a", "nm", "n.m.", "nil",
-    "(d)", "(s)", "(x)", "(z)", "(na)", "*", "**", "…", ":",
-];
+const DASHES: &str = "- – — − --";
+const MISSING_MARKS: &str =
+    "- – — − -- --- ... … na n/a n.a. n.a nm n.m. nil (d) (s) (x) (z) (na) * ** :";
 
 /// Scale words and letters. A longer word comes before a word that it ends with.
 const SCALE_SUFFIXES: &[(&str, i32)] = &[
@@ -173,10 +171,11 @@ pub(crate) fn parse_cell(text: &str, style: NumberStyle) -> CellValue {
     if text.is_empty() {
         return CellValue::Blank;
     }
-    if DASHES.contains(&text) {
+    if DASHES.split(' ').any(|d| d == text) {
         return CellValue::Dash;
     }
-    if MISSING_MARKS.contains(&text.to_lowercase().as_str()) {
+    let lower = text.to_lowercase();
+    if MISSING_MARKS.split(' ').any(|m| m == lower) {
         return CellValue::Missing;
     }
     Affixes::peel(text)

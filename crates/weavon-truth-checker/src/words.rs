@@ -30,9 +30,15 @@ fn push_word(found: &mut Vec<String>, word: &mut String) {
     word.clear();
 }
 
-/// Whether one of `words` is in `list`.
-pub(crate) fn has_any(words: &[String], list: &[&str]) -> bool {
-    words.iter().any(|word| list.contains(&word.as_str()))
+/// Whether `word` is one of the space-separated tokens in `list`.
+pub(crate) fn in_list(list: &str, word: &str) -> bool {
+    list.split(' ').any(|item| item == word)
+}
+
+/// Whether one of `words` is in the space-separated `list`.
+#[inline(never)]
+pub(crate) fn has_any(words: &[String], list: &str) -> bool {
+    words.iter().any(|word| in_list(list, word))
 }
 
 /// Where `phrase` starts in `words`, as word positions.
@@ -53,11 +59,17 @@ pub(crate) fn find_phrase<T: AsRef<str>>(words: &[String], phrase: &[T]) -> Vec<
         .collect()
 }
 
-/// Whether `text` holds one of the space-separated `phrases`.
-pub(crate) fn has_phrase(words: &[String], phrases: &[&str]) -> bool {
-    phrases.iter().any(|phrase| {
-        let phrase: Vec<&str> = phrase.split(' ').collect();
-        !find_phrase(words, &phrase).is_empty()
+/// Whether `words` holds one of the `|`-separated phrases (each space-separated).
+#[inline(never)]
+pub(crate) fn has_phrase(words: &[String], phrases: &str) -> bool {
+    phrases.split('|').any(|phrase| {
+        let len = phrase.split(' ').count();
+        if len == 0 || len > words.len() {
+            return false;
+        }
+        words
+            .windows(len)
+            .any(|window| window.iter().zip(phrase.split(' ')).all(|(w, p)| w == p))
     })
 }
 
