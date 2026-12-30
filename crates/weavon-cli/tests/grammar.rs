@@ -1030,7 +1030,7 @@ fn reserved_refusals_multiword_hints_compat_complete_and_sandbox_guard() -> Resu
             assert!(err.contains(&expected), "{path}: {err}");
         }
     }
-    assert_eq!(reserved_count, 41);
+    assert_eq!(reserved_count, 39);
 
     for args in [
         &["help", "destinations"][..],
@@ -1039,7 +1039,7 @@ fn reserved_refusals_multiword_hints_compat_complete_and_sandbox_guard() -> Resu
         &["verify", "proof"][..],
         &["link", "list"][..],
         &["pdf", "print"][..],
-        &["edit", "checkout"][..],
+        &["disarm"][..],
         &["fix"][..],
         &["review"][..],
         &["pack"][..],
