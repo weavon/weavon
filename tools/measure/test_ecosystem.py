@@ -1045,7 +1045,7 @@ class NeovimTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("not ok", result.stdout)
 
-    @unittest.skipUnless(shutil.which("nvim") and os.name != "nt", "needs nvim on Unix")
+    @unittest.skipUnless(shutil.which("nvim") and os.name != "nt", "needs nvim on Unix, I-SETUP-04")
     def test_preview_survives_edit_and_stops_on_bdelete(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

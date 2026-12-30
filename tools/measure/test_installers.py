@@ -18,6 +18,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -411,7 +412,6 @@ class InstallShTest(unittest.TestCase):
         self.assertIn("PATH", result.stdout)
         self.assertIn(str(self.bin / "weavon"), result.stdout)
 
-    @unittest.skipUnless(shutil.which("shasum"), "requires shasum")
     def test_download_under_a_literal_backslash_and_spaces(self):
         binary = (b'#!/bin/sh\ncase "$0" in "$TMPDIR"/* | */bin/weavon) ;; *) exit 1 ;; esac\n'
                   + f"echo weavon {TAG[1:]}\n".encode())
@@ -419,7 +419,20 @@ class InstallShTest(unittest.TestCase):
         work = self.temp / "文 [1]\\ tmp"
         work.mkdir()
         digest = self.temp / "sha256sum"
-        digest.write_text('#!/bin/sh\nexec shasum -a 256 "$@"\n')
+        digest.write_text(
+            "#!/bin/sh\n"
+            f"exec {shlex.quote(sys.executable)} -c "
+            + shlex.quote(
+                "import hashlib, pathlib, sys\n"
+                "if len(sys.argv) > 1:\n"
+                "    p = sys.argv[1]\n"
+                "    h = hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()\n"
+                "    print(('\\\\' if '\\\\' in p else '') + h + '  ' + p)\n"
+                "else:\n"
+                "    print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest() + '  -')\n"
+            )
+            + ' "$@"\n'
+        )
         digest.chmod(0o755)
         result = self.run_installer(extra={"TMPDIR": str(work), "PATH": f"{self.temp}:{os.environ['PATH']}"})
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1078,7 +1091,7 @@ class InstallPs1PandocTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(notes.read_bytes(), b"notes")
 
-    @unittest.skipIf(os.name == "nt", "the failing executable is a shell script")
+    @unittest.skipIf(os.name == "nt", "the failing executable is a shell script, I-SETUP-04")
     def test_upgrade_rolls_back_if_the_installed_program_fails(self):
         binary = b'#!/bin/sh\ncase "$0" in */bin/weavon.exe) exit 1 ;; esac\necho weavon\n'
         write_windows_release(self.temp / "release", binary)
