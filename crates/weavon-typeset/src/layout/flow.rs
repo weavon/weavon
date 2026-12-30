@@ -139,9 +139,8 @@ impl<'d> Layout<'d, '_> {
                 }
                 Block::Header(b) => {
                     let (level, attr, inlines) = &**b;
-                    const HTAGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
-                    let index = usize::try_from((*level).clamp(1, 6)).unwrap_or(1) - 1;
-                    let rule = self.resolve_element_box_rule(HTAGS[index], attr);
+                    let (_, tag) = heading_tag(*level);
+                    let rule = self.resolve_element_box_rule(tag, attr);
                     let mut hstyle = style.clone();
                     hstyle.bold = true;
                     self.apply_inline_box_style(&rule, &mut hstyle);
@@ -259,6 +258,13 @@ impl<'d> Layout<'d, '_> {
         }
         self.apply_code_rule_text(&rule, &mut code_style);
         let base_id = self.ts.intern(&code_style)?;
+        let expand_chunk = |raw: &str| -> String {
+            raw.trim_end_matches('\r')
+                .replace('\t', "    ")
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect()
+        };
         if let (Some(lines), Some(hl_style)) = (highlighted, hl_style_opt) {
             let mut token_styles = [None; TokenType::ALL.len()];
             for (line_idx, source_line) in lines.iter().enumerate() {
@@ -267,12 +273,7 @@ impl<'d> Layout<'d, '_> {
                 }
                 let mut at_line_start = true;
                 for (tt, raw_tok) in source_line {
-                    let expanded: String = raw_tok
-                        .trim_end_matches('\r')
-                        .replace('\t', "    ")
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .collect();
+                    let expanded = expand_chunk(raw_tok);
                     if expanded.is_empty() {
                         continue;
                     }
@@ -307,12 +308,7 @@ impl<'d> Layout<'d, '_> {
                 if line_idx > 0 {
                     out.push(Piece::Break);
                 }
-                let expanded = raw_line
-                    .trim_end_matches('\r')
-                    .replace('\t', "    ")
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .collect::<String>();
+                let expanded = expand_chunk(raw_line);
                 if expanded.is_empty() {
                     continue;
                 }
@@ -404,6 +400,7 @@ impl<'d> Layout<'d, '_> {
     }
 
     /// Applies the CSS text declarations `text` to `style`.
+    #[inline(never)]
     pub(super) fn apply_text_style(&mut self, text: &DivTextStyle, style: &mut RunStyle) {
         if let Some(color) = text.color {
             style.color = color;

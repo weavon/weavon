@@ -102,7 +102,7 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
     ) -> Result<(f64, bool)> {
         let lh = self.body_lh();
-        if Callout::from_block(&Block::div(attr.clone(), Vec::new())).is_some() {
+        if callout_for_attr(attr).is_some() {
             let pad = FrameKind::Callout {
                 accent: TEXT,
                 fill: TEXT,
@@ -284,7 +284,7 @@ impl<'d> Layout<'d, '_> {
         extra_pad: f64,
         lh: f64,
     ) -> Result<(f64, bool)> {
-        if Callout::from_block(&Block::div(attr.clone(), Vec::new())).is_some() {
+        if callout_for_attr(attr).is_some() {
             let pad = FrameKind::Callout {
                 accent: TEXT,
                 fill: TEXT,
@@ -345,15 +345,11 @@ impl<'d> Layout<'d, '_> {
         Ok((if lines >= 2 { 2.0 * lh } else { lh }, false))
     }
 
-    fn bullet_list_fit_height(
+    fn list_first_item_style(
         &mut self,
         items: &'d [Vec<Block>],
         list_node: Option<u32>,
-        w: f64,
-        extra_pad: f64,
-        depth: usize,
-        lh: f64,
-    ) -> Result<(f64, bool)> {
+    ) -> Result<Option<(&'d [Block], RunStyle, StyleId)>> {
         let list_rule = list_node
             .map(|node| self.resolve_node_rule(node))
             .unwrap_or_default();
@@ -365,7 +361,7 @@ impl<'d> Layout<'d, '_> {
                 .display
                 != Some(Display::None)
         }) else {
-            return Ok((0.0, false));
+            return Ok(None);
         };
         let li_rule = self
             .css_tree
@@ -376,6 +372,21 @@ impl<'d> Layout<'d, '_> {
         self.apply_inline_box_style(&list_rule, &mut style);
         self.apply_inline_box_style(&li_rule, &mut style);
         let id = self.ts.intern(&style)?;
+        Ok(Some((first_item, style, id)))
+    }
+
+    fn bullet_list_fit_height(
+        &mut self,
+        items: &'d [Vec<Block>],
+        list_node: Option<u32>,
+        w: f64,
+        extra_pad: f64,
+        depth: usize,
+        lh: f64,
+    ) -> Result<(f64, bool)> {
+        let Some((first_item, style, id)) = self.list_first_item_style(items, list_node)? else {
+            return Ok((0.0, false));
+        };
         let marker_size = self.ts.style(id).font_size();
         let bullet = if self.list_depth.is_multiple_of(2) {
             "\u{2022}"
@@ -412,11 +423,7 @@ impl<'d> Layout<'d, '_> {
             let empty = if stacked { 0.0 } else { lh };
             self.first_fit_height(first_item, cw, extra_pad, depth, empty)?
         };
-        if stacked {
-            Ok((lh + body_h, fb))
-        } else {
-            Ok((body_h, fb))
-        }
+        Ok((if stacked { lh + body_h } else { body_h }, fb))
     }
 
     fn ordered_list_fit_height(
@@ -429,28 +436,9 @@ impl<'d> Layout<'d, '_> {
         lh: f64,
     ) -> Result<(f64, bool)> {
         let (attributes, items) = b;
-        let list_rule = list_node
-            .map(|node| self.resolve_node_rule(node))
-            .unwrap_or_default();
-        let Some(first_item) = items.iter().find(|item| {
-            self.css_tree
-                .node_for_item(item)
-                .map(|node| self.resolve_node_rule(node))
-                .unwrap_or_default()
-                .display
-                != Some(Display::None)
-        }) else {
+        let Some((first_item, _, id)) = self.list_first_item_style(items, list_node)? else {
             return Ok((0.0, false));
         };
-        let li_rule = self
-            .css_tree
-            .node_for_item(first_item)
-            .map(|node| self.resolve_node_rule(node))
-            .unwrap_or_default();
-        let mut style = self.style(self.s.font_size);
-        self.apply_inline_box_style(&list_rule, &mut style);
-        self.apply_inline_box_style(&li_rule, &mut style);
-        let id = self.ts.intern(&style)?;
         let widest = ordered_markers(attributes, items.len())
             .iter()
             .map(|text| self.ts.measure(text, id))
@@ -460,11 +448,7 @@ impl<'d> Layout<'d, '_> {
         let cw = if stacked { w } else { w - gutter };
         let empty = if stacked { 0.0 } else { lh };
         let (body_h, fb) = self.first_fit_height(first_item, cw, extra_pad, depth, empty)?;
-        if stacked {
-            Ok((lh + body_h, fb))
-        } else {
-            Ok((body_h, fb))
-        }
+        Ok((if stacked { lh + body_h } else { body_h }, fb))
     }
 
     fn div_fit_height(

@@ -131,7 +131,7 @@ fn parse_compound(compound: &str) -> Option<Compound> {
                 }
                 let name = scan_ident(s, &mut i)?;
                 let lower = name.to_ascii_lowercase();
-                let pseudo = match lower.as_str() {
+                let pseudo = weavon_ast::match_name! { lower.as_str(),
                     "first-child" => PseudoClass::First,
                     "last-child" => PseudoClass::Last,
                     "nth-child" => {
@@ -142,7 +142,7 @@ fn parse_compound(compound: &str) -> Option<Compound> {
                         i = end;
                         let (a, b) = parse_an_plus_b(inner.trim())?;
                         PseudoClass::Nth { a, b }
-                    }
+                    },
                     _ => return None,
                 };
                 out.pseudos.push(pseudo);

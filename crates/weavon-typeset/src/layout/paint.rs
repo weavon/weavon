@@ -106,19 +106,19 @@ pub(super) fn stroke_edges(
         (bottom, [x, y, x2, y]),
         (true, [x, y, x, y2]),
     ];
-    let mut drawn = edges
-        .iter()
-        .zip(lines)
-        .filter_map(|(edge, (draw, line))| Some((edge.as_ref().filter(|_| draw)?, line)))
-        .peekable();
-    if drawn.peek().is_none() {
-        return;
+    let mut saved = false;
+    for (edge, (draw, line)) in edges.iter().zip(lines) {
+        if draw && let Some(edge) = edge {
+            if !saved {
+                out.push(DrawOp::Save(Saved::Cap(Cap::Square)));
+                saved = true;
+            }
+            stroke_lines(out, Pen::stroke(edge.color, edge.width), &[line]);
+        }
     }
-    out.push(DrawOp::Save(Saved::Cap(Cap::Square)));
-    for (edge, line) in drawn {
-        stroke_lines(out, Pen::stroke(edge.color, edge.width), &[line]);
+    if saved {
+        out.push(DrawOp::Restore);
     }
-    out.push(DrawOp::Restore);
 }
 
 #[inline(never)]

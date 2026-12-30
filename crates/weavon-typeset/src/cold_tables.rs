@@ -45,6 +45,33 @@ pub(crate) fn text(range: Range<usize>) -> &'static str {
     std::str::from_utf8(bytes(range)).unwrap_or_default()
 }
 
+#[inline(never)]
+pub(crate) fn word_index(range: Range<usize>, word: &str) -> Option<usize> {
+    text(range).split(' ').position(|entry| entry == word)
+}
+
+#[inline(never)]
+pub(crate) fn trimmed_word_index(range: Range<usize>, value: &str) -> Option<usize> {
+    let lower = value.trim().to_ascii_lowercase();
+    word_index(range, &lower)
+}
+
+pub(crate) fn has_word(range: Range<usize>, word: &str) -> bool {
+    word_index(range, word).is_some()
+}
+
+#[inline(never)]
+pub(crate) fn lookup_kv(range: Range<usize>, sep: char, key: &str) -> Option<&'static str> {
+    for entry in text(range).split(sep) {
+        if let Some((k, v)) = entry.split_once('=')
+            && k == key
+        {
+            return Some(v);
+        }
+    }
+    None
+}
+
 /// The ranges of characters of the tables of `data/char_classes.tsv` and
 /// `data/scripts.tsv`, and the ranges of the font packs.
 const CLASSES: [&[u8]; 2] = [

@@ -13,7 +13,6 @@ mod tests;
 mod track;
 mod work;
 
-use std::collections::HashMap;
 use std::ops::Range;
 
 use weavon_ast::{Block, Inline, Pandoc, SortCold as _};
@@ -46,7 +45,7 @@ const LAST_COLUMN: u32 = 16_383;
 pub(crate) struct SheetPlan<'a> {
     contents: Contents<'a>,
     styles: Styles,
-    links: HashMap<CellPos, usize>,
+    links: Vec<(CellPos, usize)>,
     ranges: Vec<RangePlan>,
     body: Area,
     page: (f64, f64),
@@ -80,9 +79,9 @@ impl SheetPlan<'_> {
 pub(crate) fn cell_links(
     stage: &mut Stage,
     doc: &Pandoc,
-) -> HashMap<SectionId, HashMap<CellPos, usize>> {
+) -> Vec<(SectionId, Vec<(CellPos, usize)>)> {
     let scene = stage.scene;
-    let mut out: HashMap<SectionId, HashMap<CellPos, usize>> = HashMap::new();
+    let mut out: Vec<(SectionId, Vec<(CellPos, usize)>)> = Vec::new();
     let sources = (0..scene.mirror().len()).filter_map(|index| scene.node_ix(index));
     let sources = sources.filter(|ix| scene.node(*ix).kind != NodeKind::Meta);
     let nodes = tree::nodes(doc);
@@ -104,12 +103,27 @@ pub(crate) fn cell_links(
                 let source = scene.cell_source(source, PandocCell::new(row as u32, col as u32));
                 let source = source.and_then(|index| sheet.grid.cells().get(index as usize));
                 if let Some(source) = source {
-                    let links = out.entry(*section).or_default();
-                    links.insert(source.pos, stage.links.len());
+                    let idx = match out.iter().position(|(s, _)| s == section) {
+                        Some(idx) => idx,
+                        None => {
+                            out.push((*section, Vec::new()));
+                            out.len() - 1
+                        }
+                    };
+                    let map = &mut out[idx].1;
+                    let link_id = stage.links.len();
+                    if let Some((_, existing)) = map.iter_mut().find(|(p, _)| *p == source.pos) {
+                        *existing = link_id;
+                    } else {
+                        map.push((source.pos, link_id));
+                    }
                     stage.links.push(url.to_owned());
                 }
             }
         }
+    }
+    for (_, map) in &mut out {
+        map.sort_cold_by_key(|&(p, _)| (p.row.get(), p.col.get()));
     }
     out
 }
@@ -128,7 +142,7 @@ fn first_link(blocks: &[Block]) -> Option<&str> {
 pub(crate) fn plan<'a>(
     stage: &mut Stage,
     sheet: &'a SheetSection,
-    links: HashMap<CellPos, usize>,
+    links: Vec<(CellPos, usize)>,
 ) -> Result<SheetPlan<'a>> {
     let setup = &sheet.page.setup;
     let mut page = (
@@ -227,7 +241,7 @@ fn page_places(
     (cols, col_bands): (&Track, &Bands),
     shown: &[CellRange],
 ) -> Result<Vec<((u64, u64), CellRange)>> {
-    let mut out: HashMap<_, CellRange> = HashMap::new();
+    let mut out: Vec<((u64, u64), CellRange)> = Vec::new();
     for range in shown {
         stage.context.check_deadline()?;
         let row_bands = rows.bands_of(row_bands, range.rows);
@@ -236,13 +250,13 @@ fn page_places(
         let pages = count(&row_bands).saturating_mul(count(&col_bands));
         stage.check_pages(usize::try_from(pages).unwrap_or(usize::MAX))?;
         for place in row_bands.flat_map(|row| col_bands.clone().map(move |col| (row, col))) {
-            let used = out.entry(place).or_insert(*range);
-            *used = table::joined(*used, *range);
+            match out.binary_search_by_key(&place, |&(known, _)| known) {
+                Ok(idx) => out[idx].1 = table::joined(out[idx].1, *range),
+                Err(idx) => out.insert(idx, (place, *range)),
+            }
         }
         stage.check_pages(out.len())?;
     }
-    let mut out: Vec<_> = out.into_iter().collect();
-    out.sort_cold_by_key(|(place, _)| *place);
     Ok(out)
 }
 
@@ -259,11 +273,17 @@ impl Planner<'_> {
         let sheet = self.contents.sheet;
         let rows = indexes_of(span);
         let from = |row: u32| self.text_heights.partition_point(|(known, _)| *known < row);
-        let grown = self.text_heights.get(from(rows.start)..from(rows.end));
-        let grown = grown.unwrap_or_default().iter();
-        let cuts = grown.flat_map(|(row, _)| [*row, *row + 1]);
-        let cuts = cuts.chain(size_cuts(&sheet.rows, span));
-        Track::new(span, cuts, |row| {
+        let mut cuts = Vec::new();
+        for (row, _) in self
+            .text_heights
+            .get(from(rows.start)..from(rows.end))
+            .unwrap_or_default()
+        {
+            cuts.push(*row);
+            cuts.push(*row + 1);
+        }
+        push_size_cuts(&sheet.rows, span, &mut cuts);
+        Track::new_raw(span.first().get(), span.last().get(), cuts, &|row| {
             let own = row_height(sheet, self.styles, row);
             match self.text_heights.get(from(row)) {
                 Some((known, height)) if *known == row => own.max(*height),
@@ -355,16 +375,19 @@ impl Planner<'_> {
         if sheet.page.order != PageOrder::OverThenDown {
             places.sort_cold_by_key(|(row, col)| (*col, *row));
         }
-        let pages = places
-            .into_iter()
-            .filter_map(|(row, col)| {
-                Some(SheetPage {
-                    rows: row_bands.get(row)?,
-                    cols: col_bands.get(col)?,
-                    table: *table_of.get(&row)?,
-                })
-            })
-            .collect();
+        let mut pages = Vec::with_capacity(places.len());
+        for (row, col) in places {
+            if let Ok(idx) = table_of.binary_search_by_key(&row, |&(known, _)| known)
+                && let Some(rows) = row_bands.get(row)
+                && let Some(cols) = col_bands.get(col)
+            {
+                pages.push(SheetPage {
+                    rows,
+                    cols,
+                    table: table_of[idx].1,
+                });
+            }
+        }
         let has_titles = title_rows.is_some() || title_cols.is_some();
         let header_row = pane::header_row(self.contents, &rows).filter(|_| !has_titles);
         Ok(RangePlan {
@@ -380,18 +403,24 @@ impl Planner<'_> {
     }
 }
 
-fn size_cuts<I: GridIndex, S>(bands: &SizeBands<I, S>, span: Span<I>) -> impl Iterator<Item = u32> {
+fn push_size_cuts<I: GridIndex, S>(bands: &SizeBands<I, S>, span: Span<I>, out: &mut Vec<u32>) {
     let bands = bands.get();
     let from = bands.partition_point(|band| band.span.last() < span.first());
-    let bands = bands.iter().skip(from);
-    bands
-        .take_while(move |band| band.span.first() <= span.last())
-        .flat_map(|band| [band.span.first().get(), band.span.last().get() + 1])
+    for band in bands.get(from..).unwrap_or_default() {
+        if band.span.first() > span.last() {
+            break;
+        }
+        out.push(band.span.first().get());
+        out.push(band.span.last().get() + 1);
+    }
 }
 
 fn col_track(sheet: &SheetSection, styles: &Styles, span: Span<ColIx>) -> Track {
-    let cuts = size_cuts(&sheet.columns, span);
-    Track::new(span, cuts, |col| column_width(sheet, styles, col))
+    let mut cuts = Vec::new();
+    push_size_cuts(&sheet.columns, span, &mut cuts);
+    Track::new_raw(span.first().get(), span.last().get(), cuts, &|col| {
+        column_width(sheet, styles, col)
+    })
 }
 
 fn column_width(sheet: &SheetSection, styles: &Styles, col: u32) -> f64 {
@@ -460,7 +489,7 @@ pub(crate) fn draw(stage: &mut Stage, plan: &SheetPlan) -> Result<()> {
     Ok(())
 }
 
-type KeptHeaders = HashMap<(StoryId, Align), DisplayList>;
+type KeptHeaders = Vec<((StoryId, Align), DisplayList)>;
 
 fn draw_headers(
     stage: &mut Stage,
@@ -500,7 +529,7 @@ fn draw_headers(
         stage.running(artifact, |stage| {
             for (story, align) in sides {
                 let Some(story) = story else { continue };
-                if let Some(list) = kept.get(&(story, align)) {
+                if let Some((_, list)) = kept.iter().find(|(k, _)| *k == (story, align)) {
                     let drawn = list.drawn();
                     let units = TEXT * drawn.runs.len() + drawn.glyphs.len();
                     work.draw(stage.context, units)?;
@@ -521,7 +550,7 @@ fn draw_headers(
                 let area = Area::new(plan.body.x, y, plan.body.w, laid.height);
                 let drawn = stage.record(|stage| text::draw(stage, &laid, area, Tagging::Inside));
                 if !text::shows_page_number(stage.scene, story) {
-                    kept.insert((story, align), drawn.clone());
+                    kept.push(((story, align), drawn.clone()));
                 }
                 stage.place(drawn);
             }

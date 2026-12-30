@@ -336,7 +336,9 @@ impl Fonts {
             }
             (stack, order)
         };
-        let stacks = orders.map(&build_stack);
+        let build_three =
+            |[a, b, c]: [Vec<usize>; 3]| [build_stack(a), build_stack(b), build_stack(c)];
+        let stacks = build_three(orders);
         // A core face never answers a `font-family` name, so a name of a
         // bundled family keeps the bundled stacks.
         let sourced = families.len();
@@ -371,7 +373,7 @@ impl Fonts {
                 .concat(),
                 [fallbacks.as_slice(), mono, &[2, 0], &css_only].concat(),
             ];
-            Some(cjk_orders.map(&build_stack))
+            Some(build_three(cjk_orders))
         };
         let math = math_face(&faces);
         Ok(Fonts {
@@ -382,18 +384,16 @@ impl Fonts {
             cjk_chains: Vec::new(),
             cjk_runs: false,
             family_lists: Vec::new(),
-            list_ids: HashMap::new(),
-            family_ids: HashMap::new(),
-            css_stacks: HashMap::new(),
+            family_ids: Vec::new(),
+            css_stacks: Vec::new(),
             chain_entries: 0,
             variants: Vec::new(),
             by_variant: Vec::new(),
-            widths: HashMap::new(),
+            widths: Vec::new(),
             cached_widths: 0,
             plain: Vec::new(),
             last_plain: 0,
-            box_metrics: HashMap::new(),
-            char_fast: HashMap::new(),
+            char_cache: HashMap::new(),
             missing: Vec::new(),
             complex: Vec::new(),
             extra_ids: 0,
@@ -407,15 +407,17 @@ impl Fonts {
     /// Makes the font set again, without glyph use and without the face
     /// `face`. The text then uses the next face of each fallback chain.
     pub fn without(&self, face: &Arc<FaceData>) -> Result<Self> {
-        let extras = self.extras.iter();
-        let sources = self.sources.iter().map(|source| source.without(face));
-        let mut fonts = Self::with_extras_scaled(
-            extras
-                .filter(|(_, data, _)| !Arc::ptr_eq(data, face))
-                .cloned()
-                .collect(),
-            sources.collect::<Result<_>>()?,
-        )?;
+        let mut extras = Vec::with_capacity(self.extras.len());
+        for item in &self.extras {
+            if !Arc::ptr_eq(&item.1, face) {
+                extras.push(item.clone());
+            }
+        }
+        let mut sources = Vec::with_capacity(self.sources.len());
+        for source in &self.sources {
+            sources.push(source.without(face)?);
+        }
+        let mut fonts = Self::with_extras_scaled(extras, sources)?;
         fonts.cjk_runs = self.cjk_runs;
         Ok(fonts)
     }

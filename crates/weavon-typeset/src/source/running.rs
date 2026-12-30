@@ -160,7 +160,7 @@ pub(crate) fn has_stories(boxes: &[Option<MarginBoxRule>]) -> bool {
 pub(crate) struct Running {
     sections: Vec<Section>,
     /// The stories, each with its height.
-    stories: HashMap<StoryId, (Story, f64)>,
+    stories: Vec<(StoryId, (Story, f64))>,
 }
 
 /// The place of a page in the sections of the source.
@@ -185,7 +185,13 @@ impl PagePlace {
 
     /// The text form for the running strings of the pages.
     pub(crate) fn to_text(self) -> String {
-        format!("{} {} {}", self.section, self.number, u8::from(self.first))
+        crate::text::cat_u2(
+            "",
+            self.section as u64,
+            " ",
+            self.number,
+            if self.first { " 1" } else { " 0" },
+        )
     }
 
     pub(crate) fn from_text(text: &str) -> Option<Self> {
@@ -212,11 +218,11 @@ impl Running {
             let width = points(size.width.get()) - left - points(margins.right);
             for set in [&section.headers, &section.footers] {
                 for id in [set.default, set.first, set.even].into_iter().flatten() {
-                    out.stories.entry(id).or_insert_with(|| {
+                    if !out.has(id) {
                         let story = story(scene, scene.story(id).items(), 0);
                         let height = story.estimated_height(width);
-                        (story, height)
-                    });
+                        out.stories.push((id, (story, height)));
+                    }
                 }
             }
             let format = section.numbering.format.as_deref().unwrap_or_default();
@@ -263,7 +269,7 @@ impl Running {
     }
 
     pub(super) fn has(&self, story: StoryId) -> bool {
-        self.stories.contains_key(&story)
+        self.stories.iter().any(|(id, _)| *id == story)
     }
 
     pub(crate) fn first_page(&self) -> PagePlace {
@@ -291,7 +297,11 @@ impl Running {
         } else {
             set.default
         };
-        self.stories.get(&id?)
+        let id = id?;
+        self.stories
+            .iter()
+            .find(|(story, _)| *story == id)
+            .map(|(_, entry)| entry)
     }
 
     /// The header of a page and its distance from the top of the page.
@@ -688,7 +698,7 @@ mod tests {
         };
         let running = Running {
             sections: vec![section(None), section(None), section(Some(1))],
-            stories: HashMap::new(),
+            stories: Vec::new(),
         };
         let next = running.first_page().after(2);
         assert_eq!((next.section, next.first, next.number), (0, false, 3));

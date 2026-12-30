@@ -11,6 +11,12 @@ static EMPTY_ATTR: std::sync::LazyLock<Attr> = std::sync::LazyLock::new(Attr::de
 use super::*;
 use crate::html::HtmlTables;
 
+pub(super) fn heading_tag(level: i64) -> (usize, &'static str) {
+    const HTAGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
+    let index = usize::try_from(level.clamp(1, 6)).unwrap_or(1) - 1;
+    (index, HTAGS[index])
+}
+
 /// Unwraps a reader-synthesized single-paragraph wrapper `Div` (`wrapper="1"`).
 pub(super) fn unwrap_wrapper_para(block: &Block) -> Option<(&Attr, &Block, &[Inline])> {
     if let Block::Div(b) = block
@@ -22,6 +28,17 @@ pub(super) fn unwrap_wrapper_para(block: &Block) -> Option<(&Attr, &Block, &[Inl
     None
 }
 
+fn sat_u32(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+#[inline(never)]
+fn lookup_node(map: &[(usize, u32)], key: usize) -> Option<u32> {
+    map.binary_search_by_key(&key, |&(k, _)| k)
+        .ok()
+        .map(|idx| map[idx].1)
+}
+
 #[derive(Clone, Debug)]
 struct CssNode<'d> {
     element: ElementData<&'d Attr>,
@@ -31,27 +48,20 @@ struct CssNode<'d> {
 #[derive(Default)]
 pub(super) struct CssTree<'d> {
     nodes: Vec<CssNode<'d>>,
-    by_block: HashMap<usize, u32>,
-    by_attr: HashMap<usize, u32>,
-    by_item: HashMap<usize, u32>,
+    by_block: Vec<(usize, u32)>,
+    by_attr: Vec<(usize, u32)>,
+    by_item: Vec<(usize, u32)>,
 }
 
 impl<'d> CssTree<'d> {
     pub(super) fn build(blocks: &'d [Block], html: &HtmlTables) -> Self {
         let mut tree = Self::default();
-        let root = tree.push(
-            ElementData::new("html", &*EMPTY_ATTR, 1, 1),
-            None,
-            None,
-            None,
-        );
-        let body = tree.push(
-            ElementData::new("body", &*EMPTY_ATTR, 1, 1),
-            Some(root),
-            None,
-            None,
-        );
+        let root = tree.push_plain("html", 1, 1, None, None);
+        let body = tree.push_plain("body", 1, 1, Some(root), None);
         tree.add_blocks(blocks, Some(body), html, 0);
+        for index in [&mut tree.by_block, &mut tree.by_attr, &mut tree.by_item] {
+            index.sort_cold_by_key(|&(k, _)| k);
+        }
         tree
     }
 
@@ -64,19 +74,18 @@ impl<'d> CssTree<'d> {
     }
 
     pub(super) fn node_for_block(&self, block: &Block) -> Option<u32> {
-        self.by_block
-            .get(&std::ptr::from_ref(block).addr())
-            .copied()
+        lookup_node(&self.by_block, std::ptr::from_ref(block).addr())
     }
 
     pub(super) fn node_for_attr(&self, attr: &Attr) -> Option<u32> {
-        self.by_attr.get(&std::ptr::from_ref(attr).addr()).copied()
+        lookup_node(&self.by_attr, std::ptr::from_ref(attr).addr())
     }
 
     pub(super) fn node_for_item(&self, item: &[Block]) -> Option<u32> {
-        self.by_item.get(&(item.as_ptr() as usize)).copied()
+        lookup_node(&self.by_item, item.as_ptr() as usize)
     }
 
+    #[inline(never)]
     fn push(
         &mut self,
         element: ElementData<&'d Attr>,
@@ -84,15 +93,50 @@ impl<'d> CssTree<'d> {
         block: Option<&Block>,
         attr: Option<&Attr>,
     ) -> u32 {
-        let id = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
+        let id = sat_u32(self.nodes.len());
         self.nodes.push(CssNode { element, parent });
         if let Some(block) = block {
-            self.by_block.insert(std::ptr::from_ref(block).addr(), id);
+            self.by_block.push((std::ptr::from_ref(block).addr(), id));
         }
         if let Some(attr) = attr {
-            self.by_attr.insert(std::ptr::from_ref(attr).addr(), id);
+            self.by_attr.push((std::ptr::from_ref(attr).addr(), id));
         }
         id
+    }
+
+    #[inline(never)]
+    fn push_attr(
+        &mut self,
+        tag: &'static str,
+        attr: &'d Attr,
+        index: u32,
+        siblings: u32,
+        parent: Option<u32>,
+        block: Option<&Block>,
+    ) -> u32 {
+        self.push(
+            ElementData::new(tag, attr, index, siblings),
+            parent,
+            block,
+            Some(attr),
+        )
+    }
+
+    #[inline(never)]
+    fn push_plain(
+        &mut self,
+        tag: &'static str,
+        index: u32,
+        siblings: u32,
+        parent: Option<u32>,
+        block: Option<&Block>,
+    ) -> u32 {
+        self.push(
+            ElementData::new(tag, &*EMPTY_ATTR, index, siblings),
+            parent,
+            block,
+            None,
+        )
     }
 
     fn add_blocks(
@@ -109,130 +153,61 @@ impl<'d> CssTree<'d> {
         for (offset, block) in blocks.iter().enumerate() {
             let index = u32::try_from(offset + 1).unwrap_or(u32::MAX);
             if let Some((attr, inner, _)) = unwrap_wrapper_para(block) {
-                self.push(
-                    ElementData::new("p", attr, index, siblings),
-                    parent,
-                    Some(inner),
-                    Some(attr),
-                );
+                self.push_attr("p", attr, index, siblings, parent, Some(inner));
                 continue;
             }
             match block {
                 Block::Para(_) | Block::Plain(_) => {
-                    self.push(
-                        ElementData::new("p", &*EMPTY_ATTR, index, siblings),
-                        parent,
-                        Some(block),
-                        None,
-                    );
+                    self.push_plain("p", index, siblings, parent, Some(block));
                 }
                 Block::Header(b) => {
-                    const HTAGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
                     let (level, attr, _) = &**b;
-                    let heading_index = usize::try_from((*level).clamp(1, 6)).unwrap_or(1) - 1;
-                    let tag = HTAGS.get(heading_index).copied().unwrap_or("h1");
-                    self.push(
-                        ElementData::new(tag, attr, index, siblings),
-                        parent,
-                        Some(block),
-                        Some(attr),
-                    );
+                    let (_, tag) = heading_tag(*level);
+                    self.push_attr(tag, attr, index, siblings, parent, Some(block));
                 }
                 Block::Div(b) => {
-                    let node = self.push(
-                        ElementData::new("div", &b.0, index, siblings),
-                        parent,
-                        Some(block),
-                        Some(&b.0),
-                    );
+                    let node = self.push_attr("div", &b.0, index, siblings, parent, Some(block));
                     self.add_blocks(&b.1, Some(node), html, depth + 1);
                 }
                 Block::BlockQuote(children) => {
-                    let node = self.push(
-                        ElementData::new("blockquote", &*EMPTY_ATTR, index, siblings),
-                        parent,
-                        Some(block),
-                        None,
-                    );
+                    let node = self.push_plain("blockquote", index, siblings, parent, Some(block));
                     self.add_blocks(children, Some(node), html, depth + 1);
                 }
                 Block::BulletList(items) => {
-                    let node = self.push(
-                        ElementData::new("ul", &*EMPTY_ATTR, index, siblings),
-                        parent,
-                        Some(block),
-                        None,
-                    );
+                    let node = self.push_plain("ul", index, siblings, parent, Some(block));
                     self.add_items(items, node, html, depth + 1);
                 }
                 Block::OrderedList(b) => {
-                    let node = self.push(
-                        ElementData::new("ol", &*EMPTY_ATTR, index, siblings),
-                        parent,
-                        Some(block),
-                        None,
-                    );
+                    let node = self.push_plain("ol", index, siblings, parent, Some(block));
                     self.add_items(&b.1, node, html, depth + 1);
                 }
                 Block::DefinitionList(items) => {
-                    let node = self.push(
-                        ElementData::new("dl", &*EMPTY_ATTR, index, siblings),
-                        parent,
-                        Some(block),
-                        None,
-                    );
-                    let total = u32::try_from(items.len()).unwrap_or(u32::MAX);
+                    let node = self.push_plain("dl", index, siblings, parent, Some(block));
+                    let total = sat_u32(items.len());
                     for (i, (_, definitions)) in items.iter().enumerate() {
-                        let item_idx = u32::try_from(i + 1).unwrap_or(u32::MAX);
-                        let dd = self.push(
-                            ElementData::new("dd", &*EMPTY_ATTR, item_idx, total),
-                            Some(node),
-                            None,
-                            None,
-                        );
+                        let dd = self.push_plain("dd", sat_u32(i + 1), total, Some(node), None);
                         for definition in definitions {
                             self.add_blocks(definition, Some(dd), html, depth + 1);
                         }
                     }
                 }
                 Block::CodeBlock(b) => {
-                    let (attr, _) = &**b;
-                    self.push(
-                        ElementData::new("pre", attr, index, siblings),
-                        parent,
-                        Some(block),
-                        Some(attr),
-                    );
+                    self.push_attr("pre", &b.0, index, siblings, parent, Some(block));
                 }
                 Block::Table(table) => {
                     self.add_table(table, index, siblings, parent, block, html, depth);
                 }
                 Block::Figure(b) => {
                     let (attr, caption, children) = &**b;
-                    let node = self.push(
-                        ElementData::new("figure", attr, index, siblings),
-                        parent,
-                        Some(block),
-                        Some(attr),
-                    );
+                    let node = self.push_attr("figure", attr, index, siblings, parent, Some(block));
                     if !caption.long.is_empty() {
-                        let caption_node = self.push(
-                            ElementData::new("figcaption", &*EMPTY_ATTR, 1, 1),
-                            Some(node),
-                            None,
-                            None,
-                        );
+                        let caption_node = self.push_plain("figcaption", 1, 1, Some(node), None);
                         self.add_blocks(&caption.long, Some(caption_node), html, depth + 1);
                     }
                     self.add_blocks(children, Some(node), html, depth + 1);
                 }
                 Block::HorizontalRule => {
-                    self.push(
-                        ElementData::new("hr", &*EMPTY_ATTR, index, siblings),
-                        parent,
-                        Some(block),
-                        None,
-                    );
+                    self.push_plain("hr", index, siblings, parent, Some(block));
                 }
                 _ => {}
             }
@@ -240,16 +215,10 @@ impl<'d> CssTree<'d> {
     }
 
     fn add_items(&mut self, items: &'d [Vec<Block>], list: u32, html: &HtmlTables, depth: usize) {
-        let siblings = u32::try_from(items.len()).unwrap_or(u32::MAX);
+        let siblings = sat_u32(items.len());
         for (offset, item) in items.iter().enumerate() {
-            let index = u32::try_from(offset + 1).unwrap_or(u32::MAX);
-            let node = self.push(
-                ElementData::new("li", &*EMPTY_ATTR, index, siblings),
-                Some(list),
-                None,
-                None,
-            );
-            self.by_item.insert(item.as_ptr() as usize, node);
+            let node = self.push_plain("li", sat_u32(offset + 1), siblings, Some(list), None);
+            self.by_item.push((item.as_ptr() as usize, node));
             self.add_blocks(item, Some(node), html, depth);
         }
     }
@@ -268,47 +237,22 @@ impl<'d> CssTree<'d> {
         html: &HtmlTables,
         depth: usize,
     ) {
-        let node = self.push(
-            ElementData::new("table", &table.attr, index, siblings),
-            parent,
-            Some(block),
-            Some(&table.attr),
-        );
+        let node = self.push_attr("table", &table.attr, index, siblings, parent, Some(block));
         if !table.caption.long.is_empty() {
-            let caption = self.push(
-                ElementData::new("caption", &*EMPTY_ATTR, 1, 1),
-                Some(node),
-                None,
-                None,
-            );
+            let caption = self.push_plain("caption", 1, 1, Some(node), None);
             self.add_blocks(&table.caption.long, Some(caption), html, depth + 1);
         }
         if !table.head.rows.is_empty() {
-            let group = self.push(
-                ElementData::new("thead", &table.head.attr, 1, 1),
-                Some(node),
-                None,
-                Some(&table.head.attr),
-            );
+            let group = self.push_attr("thead", &table.head.attr, 1, 1, Some(node), None);
             self.add_section_rows(&table.head.rows, &[], RowHeads::All, group, html, depth);
         }
         for body in &table.bodies {
-            let group = self.push(
-                ElementData::new("tbody", &body.attr, 1, 1),
-                Some(node),
-                None,
-                Some(&body.attr),
-            );
+            let group = self.push_attr("tbody", &body.attr, 1, 1, Some(node), None);
             let body_heads = RowHeads::Leading(usize::try_from(body.row_head_columns).unwrap_or(0));
             self.add_section_rows(&body.head, &body.body, body_heads, group, html, depth);
         }
         if !table.foot.rows.is_empty() {
-            let group = self.push(
-                ElementData::new("tfoot", &table.foot.attr, 1, 1),
-                Some(node),
-                None,
-                Some(&table.foot.attr),
-            );
+            let group = self.push_attr("tfoot", &table.foot.attr, 1, 1, Some(node), None);
             self.add_section_rows(
                 &[],
                 &table.foot.rows,
@@ -330,59 +274,49 @@ impl<'d> CssTree<'d> {
         depth: usize,
     ) {
         let total = head_rows.len().saturating_add(body_rows.len());
-        let siblings = u32::try_from(total).unwrap_or(u32::MAX);
-        let mut active_spans: Vec<(usize, usize, usize)> = Vec::new();
+        let siblings = sat_u32(total);
+        let mut occupied: Vec<usize> = Vec::new();
         for (row_idx, row) in head_rows.iter().chain(body_rows.iter()).enumerate() {
             let heads = if row_idx < head_rows.len() {
                 RowHeads::All
             } else {
                 body_heads
             };
-            let index = u32::try_from(row_idx + 1).unwrap_or(u32::MAX);
             let remaining = total - row_idx;
-            let max_occ = active_spans
-                .iter()
-                .map(|&(col, span, _)| col + span)
-                .max()
-                .unwrap_or(0);
-            let mut occupied_col = vec![false; max_occ];
-            for &(col, span, _) in &active_spans {
-                if let Some(slots) = occupied_col.get_mut(col..col + span) {
-                    slots.fill(true);
-                }
-            }
-            let node = self.push(
-                ElementData::new("tr", &row.attr, index, siblings),
+            let node = self.push_attr(
+                "tr",
+                &row.attr,
+                sat_u32(row_idx + 1),
+                siblings,
                 Some(group),
                 None,
-                Some(&row.attr),
             );
-            let cell_siblings = u32::try_from(row.cells.len()).unwrap_or(u32::MAX);
+            let cell_siblings = sat_u32(row.cells.len());
             let mut col = 0usize;
-            let mut new_spans: Vec<(usize, usize, usize)> = Vec::new();
             for (i, cell) in row.cells.iter().enumerate() {
-                while occupied_col.get(col).copied().unwrap_or(false) {
+                while occupied.get(col).copied().unwrap_or(0) > 0 {
                     col += 1;
                 }
-                let cell_index = u32::try_from(i + 1).unwrap_or(u32::MAX);
                 let tag = match html.cell_role(cell) {
                     Some(CellRole::ColumnHeader | CellRole::RowHeader) => "th",
                     Some(CellRole::Data) => "td",
                     None if heads.scope(col).is_some() => "th",
                     None => "td",
                 };
-                let cell_node = self.push(
-                    ElementData::new(tag, &cell.attr, cell_index, cell_siblings),
+                let cell_node = self.push_attr(
+                    tag,
+                    &cell.attr,
+                    sat_u32(i + 1),
+                    cell_siblings,
                     Some(node),
                     None,
-                    Some(&cell.attr),
                 );
                 self.add_blocks(&cell.content, Some(cell_node), html, depth + 1);
                 if col < MAX_TABLE_COLUMNS {
-                    let requested_span = usize::try_from(cell.col_span.max(1)).unwrap_or(1);
-                    let mut col_span = requested_span.min(MAX_TABLE_COLUMNS - col);
+                    let requested = usize::try_from(cell.col_span.max(1)).unwrap_or(1);
+                    let mut col_span = requested.min(MAX_TABLE_COLUMNS - col);
                     for offset in 1..col_span {
-                        if occupied_col.get(col + offset).copied().unwrap_or(false) {
+                        if occupied.get(col + offset).copied().unwrap_or(0) > 0 {
                             col_span = offset;
                             break;
                         }
@@ -391,29 +325,29 @@ impl<'d> CssTree<'d> {
                         .unwrap_or(1)
                         .min(remaining);
                     if row_span > 1 {
-                        new_spans.push((col, col_span, row_span - 1));
+                        let end = col + col_span;
+                        if occupied.len() < end {
+                            occupied.resize(end, 0);
+                        }
+                        occupied[col..end].fill(row_span);
                     }
                     col += col_span;
                 }
             }
-            active_spans.retain_mut(|(_, _, rows_left)| {
-                *rows_left = rows_left.saturating_sub(1);
-                *rows_left > 0
-            });
-            active_spans.extend(new_spans);
+            for left in &mut occupied {
+                *left = left.saturating_sub(1);
+            }
         }
     }
 }
 
 impl ElementChain for CssTree<'_> {
-    type Node = u32;
-
-    fn element(&self, node: u32) -> ElementData<&Attr> {
-        CssTree::element(self, node)
+    fn element(&self, node: usize) -> ElementData<&Attr> {
+        CssTree::element(self, node as u32)
     }
 
-    fn parent(&self, node: u32) -> Option<u32> {
-        CssTree::parent(self, node)
+    fn parent(&self, node: usize) -> Option<usize> {
+        CssTree::parent(self, node as u32).map(|p| p as usize)
     }
 }
 
@@ -424,12 +358,6 @@ pub(super) struct CssChain<'a> {
     inline: &'a [ElementData],
     block: Option<u32>,
     tree: &'a CssTree<'a>,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum CssCursor {
-    Inline(usize),
-    Block(u32),
 }
 
 impl<'a> CssChain<'a> {
@@ -447,32 +375,37 @@ impl<'a> CssChain<'a> {
         }
     }
 
-    pub(super) fn target_cursor(&self) -> CssCursor {
-        CssCursor::Inline(self.inline.len())
+    pub(super) fn target_cursor(&self) -> usize {
+        self.inline.len()
+    }
+
+    fn block_cursor(&self, node: u32) -> usize {
+        self.inline.len() + 1 + node as usize
     }
 }
 
 impl ElementChain for CssChain<'_> {
-    type Node = CssCursor;
-
-    fn element(&self, node: CssCursor) -> ElementData<&Attr> {
-        match node {
-            CssCursor::Inline(index) => {
-                if index < self.inline.len() {
-                    self.inline[index].borrowed()
-                } else {
-                    self.target
-                }
-            }
-            CssCursor::Block(node) => self.tree.element(node),
+    fn element(&self, node: usize) -> ElementData<&Attr> {
+        let len = self.inline.len();
+        if node < len {
+            self.inline[node].borrowed()
+        } else if node == len {
+            self.target
+        } else {
+            self.tree.element((node - len - 1) as u32)
         }
     }
 
-    fn parent(&self, node: CssCursor) -> Option<CssCursor> {
-        match node {
-            CssCursor::Inline(0) => self.block.map(CssCursor::Block),
-            CssCursor::Inline(index) => Some(CssCursor::Inline(index - 1)),
-            CssCursor::Block(node) => self.tree.parent(node).map(CssCursor::Block),
+    fn parent(&self, node: usize) -> Option<usize> {
+        let len = self.inline.len();
+        if node == 0 {
+            self.block.map(|b| self.block_cursor(b))
+        } else if node <= len {
+            Some(node - 1)
+        } else {
+            self.tree
+                .parent((node - len - 1) as u32)
+                .map(|b| self.block_cursor(b))
         }
     }
 }
@@ -482,6 +415,7 @@ pub(super) fn inline_element<'a>(tag: &'static str, attr: &'a Attr) -> ElementDa
     ElementData::new(tag, attr, 0, 0)
 }
 
+#[inline(never)]
 fn apply_style_attr(rule: &mut BoxRule, attr: &Attr) {
     for (key, value) in &attr.attributes {
         if key.eq_ignore_ascii_case("style") {
@@ -494,6 +428,7 @@ fn apply_style_attr(rule: &mut BoxRule, attr: &Attr) {
 impl<'d> Layout<'d, '_> {
     /// Resolves the stylesheet and inline `style` of an inline element. The
     /// chain is the target, the open inline ancestors and the current block.
+    #[inline(never)]
     pub(super) fn resolve_inline_box_rule(&self, tag: &'static str, attr: &Attr) -> BoxRule {
         let target = inline_element(tag, attr);
         let chain = CssChain::new(
@@ -508,11 +443,12 @@ impl<'d> Layout<'d, '_> {
     }
 
     /// Resolves a block element rule from its node in the element tree.
+    #[inline(never)]
     pub(super) fn resolve_element_box_rule(&self, tag: &'static str, attr: &Attr) -> BoxRule {
         let mut rule = if let Some(node) = self.css_tree.node_for_attr(attr) {
             let element = self.css_tree.element(node);
             if element.tag.eq_ignore_ascii_case(tag) {
-                self.s.sheet.resolve_box_in(&self.css_tree, node)
+                self.s.sheet.resolve_box_in(&self.css_tree, node as usize)
             } else {
                 let target = inline_element(tag, attr);
                 let chain = CssChain::new(target, &[], Some(node), &self.css_tree);
@@ -531,9 +467,10 @@ impl<'d> Layout<'d, '_> {
         self.paragraph_box_rule_for(block, None)
     }
 
+    #[inline(never)]
     pub(super) fn paragraph_box_rule_for(&self, block: &Block, attr: Option<&Attr>) -> BoxRule {
         if let Some(node) = self.css_tree.node_for_block(block) {
-            let mut rule = self.s.sheet.resolve_box_in(&self.css_tree, node);
+            let mut rule = self.s.sheet.resolve_box_in(&self.css_tree, node as usize);
             let element = self.css_tree.element(node);
             apply_style_attr(&mut rule, element.attr);
             rule
@@ -545,6 +482,7 @@ impl<'d> Layout<'d, '_> {
     }
 
     /// Applies the text properties of a rule, except `font-size`.
+    #[inline(never)]
     pub(super) fn apply_box_text(&mut self, rule: &BoxRule, style: &mut RunStyle) {
         if let Some(color) = rule.color {
             style.color = color;
@@ -566,6 +504,7 @@ impl<'d> Layout<'d, '_> {
     }
 
     /// Applies CSS text properties of a rule to an inline run style.
+    #[inline(never)]
     pub(super) fn apply_inline_box_style(&mut self, rule: &BoxRule, style: &mut RunStyle) {
         self.apply_box_text(rule, style);
         if let Some(size) = rule.font_size {
@@ -579,6 +518,6 @@ impl<'d> Layout<'d, '_> {
 
     /// Resolves the stylesheet rule of an element node in the tree.
     pub(super) fn resolve_node_rule(&self, node: u32) -> BoxRule {
-        self.s.sheet.resolve_box_in(&self.css_tree, node)
+        self.s.sheet.resolve_box_in(&self.css_tree, node as usize)
     }
 }

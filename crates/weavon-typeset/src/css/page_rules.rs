@@ -50,25 +50,9 @@ impl MarginBoxPos {
     }
 
     pub(super) fn parse(at_rule: &str) -> Option<Self> {
-        weavon_ast::match_name! { at_rule.trim().to_ascii_lowercase().as_str(),
-            "@top-left" => Some(MarginBoxPos::TopLeft),
-            "@top-center" => Some(MarginBoxPos::TopCenter),
-            "@top-right" => Some(MarginBoxPos::TopRight),
-            "@bottom-left" => Some(MarginBoxPos::BottomLeft),
-            "@bottom-center" => Some(MarginBoxPos::BottomCenter),
-            "@bottom-right" => Some(MarginBoxPos::BottomRight),
-            "@top-left-corner" => Some(MarginBoxPos::TopLeftCorner),
-            "@top-right-corner" => Some(MarginBoxPos::TopRightCorner),
-            "@bottom-left-corner" => Some(MarginBoxPos::BottomLeftCorner),
-            "@bottom-right-corner" => Some(MarginBoxPos::BottomRightCorner),
-            "@left-top" => Some(MarginBoxPos::LeftTop),
-            "@left-middle" => Some(MarginBoxPos::LeftMiddle),
-            "@left-bottom" => Some(MarginBoxPos::LeftBottom),
-            "@right-top" => Some(MarginBoxPos::RightTop),
-            "@right-middle" => Some(MarginBoxPos::RightMiddle),
-            "@right-bottom" => Some(MarginBoxPos::RightBottom),
-            _ => None,
-        }
+        let lower = at_rule.trim().to_ascii_lowercase();
+        crate::cold_tables::word_index(crate::cold_tables::CSS_MARGIN_BOXES, &lower)
+            .map(|i| Self::ALL[i])
     }
 }
 
@@ -83,10 +67,11 @@ pub(crate) enum MarginVAlign {
 
 impl MarginVAlign {
     pub(super) fn parse(value: &str) -> Option<Self> {
-        weavon_ast::match_name! { value.trim().to_ascii_lowercase().as_str(),
-            "top" | "text-top" => Some(MarginVAlign::Top),
-            "middle" => Some(MarginVAlign::Middle),
-            "bottom" | "text-bottom" | "baseline" => Some(MarginVAlign::Bottom),
+        match crate::cold_tables::trimmed_word_index(crate::cold_tables::CSS_MARGIN_VALIGN, value)?
+        {
+            0 | 1 => Some(MarginVAlign::Top),
+            2 => Some(MarginVAlign::Middle),
+            3..=5 => Some(MarginVAlign::Bottom),
             _ => None,
         }
     }
@@ -105,14 +90,15 @@ pub(crate) enum WhiteSpace {
 
 impl WhiteSpace {
     pub(super) fn parse(value: &str) -> Option<Self> {
-        weavon_ast::match_name! { value.trim().to_ascii_lowercase().as_str(),
-            "normal" => Some(WhiteSpace::Normal),
-            "nowrap" => Some(WhiteSpace::Nowrap),
-            "pre" => Some(WhiteSpace::Pre),
-            "pre-wrap" => Some(WhiteSpace::PreWrap),
-            "pre-line" => Some(WhiteSpace::PreLine),
-            _ => None,
-        }
+        const ALL: [WhiteSpace; 5] = [
+            WhiteSpace::Normal,
+            WhiteSpace::Nowrap,
+            WhiteSpace::Pre,
+            WhiteSpace::PreWrap,
+            WhiteSpace::PreLine,
+        ];
+        crate::cold_tables::trimmed_word_index(crate::cold_tables::CSS_WHITE_SPACE, value)
+            .and_then(|i| ALL.get(i).copied())
     }
 
     /// `true` when runs of spaces are preserved.
@@ -132,10 +118,10 @@ pub(crate) enum Overflow {
 
 impl Overflow {
     pub(super) fn parse(value: &str) -> Option<Self> {
-        weavon_ast::match_name! { value.trim().to_ascii_lowercase().as_str(),
-            "visible" => Some(Overflow::Visible),
-            "hidden" | "scroll" | "auto" => Some(Overflow::Hidden),
-            "clip" => Some(Overflow::Clip),
+        match crate::cold_tables::trimmed_word_index(crate::cold_tables::CSS_OVERFLOW, value)? {
+            0 => Some(Overflow::Visible),
+            1..=3 => Some(Overflow::Hidden),
+            4 => Some(Overflow::Clip),
             _ => None,
         }
     }
@@ -151,10 +137,13 @@ pub(crate) enum TextOverflow {
 
 impl TextOverflow {
     pub(super) fn parse(value: &str) -> Option<Self> {
-        weavon_ast::match_name! { value.trim().to_ascii_lowercase().as_str(),
-            "clip" => Some(TextOverflow::Clip),
-            "ellipsis" => Some(TextOverflow::Ellipsis),
-            _ => None,
+        let trimmed = value.trim();
+        if trimmed.eq_ignore_ascii_case("clip") {
+            Some(TextOverflow::Clip)
+        } else if trimmed.eq_ignore_ascii_case("ellipsis") {
+            Some(TextOverflow::Ellipsis)
+        } else {
+            None
         }
     }
 }
@@ -184,12 +173,12 @@ pub(crate) enum CounterStyle {
 impl CounterStyle {
     /// Parses a CSS `counter-style` name. `None` for names the engine does not format.
     pub(crate) fn parse(name: &str) -> Option<Self> {
-        weavon_ast::match_name! { name.trim().to_ascii_lowercase().as_str(),
-            "decimal" => Some(CounterStyle::Decimal),
-            "upper-roman" => Some(CounterStyle::UpperRoman),
-            "lower-roman" => Some(CounterStyle::LowerRoman),
-            "upper-alpha" | "upper-latin" => Some(CounterStyle::UpperAlpha),
-            "lower-alpha" | "lower-latin" => Some(CounterStyle::LowerAlpha),
+        match crate::cold_tables::trimmed_word_index(crate::cold_tables::CSS_COUNTER_STYLE, name)? {
+            0 => Some(CounterStyle::Decimal),
+            1 => Some(CounterStyle::UpperRoman),
+            2 => Some(CounterStyle::LowerRoman),
+            3 | 4 => Some(CounterStyle::UpperAlpha),
+            5 | 6 => Some(CounterStyle::LowerAlpha),
             _ => None,
         }
     }
@@ -197,10 +186,11 @@ impl CounterStyle {
     /// Formats a signed counter value. A negative value keeps a minus sign
     /// and formats its magnitude.
     pub(crate) fn format_signed(self, value: i64) -> String {
+        let body = self.format(value.unsigned_abs());
         if value < 0 {
-            format!("-{}", self.format(value.unsigned_abs()))
+            crate::text::cat2("-", &body)
         } else {
-            self.format(value.unsigned_abs())
+            body
         }
     }
 
@@ -218,7 +208,7 @@ impl CounterStyle {
 
 /// Formats a one-based value in the roman style. Values outside 1..=3999 use
 /// the decimal form, as CSS counter styles do when the range does not cover them.
-pub(super) fn roman(value: u64) -> String {
+pub(crate) fn roman(value: u64) -> String {
     const NUMERALS: [(u64, &str); 13] = [
         (1000, "m"),
         (900, "cm"),
@@ -250,7 +240,7 @@ pub(super) fn roman(value: u64) -> String {
 
 /// Formats a one-based value in the repeating alphabetic style: `1` is `a`,
 /// `26` is `z`, `27` is `aa`.
-pub(super) fn alpha(value: u64) -> String {
+pub(crate) fn alpha(value: u64) -> String {
     if value == 0 {
         return "0".to_owned();
     }
@@ -314,14 +304,8 @@ pub(crate) struct MarginBoxStyle {
     pub(crate) width: Option<FlexBasis>,
     pub(crate) height: Option<FlexBasis>,
     pub(crate) vertical_align: Option<MarginVAlign>,
-    pub(crate) pad_top: Option<f64>,
-    pub(crate) pad_right: Option<f64>,
-    pub(crate) pad_bottom: Option<f64>,
-    pub(crate) pad_left: Option<f64>,
-    pub(crate) margin_top: Option<f64>,
-    pub(crate) margin_right: Option<f64>,
-    pub(crate) margin_bottom: Option<f64>,
-    pub(crate) margin_left: Option<f64>,
+    pub(crate) pad: [Option<f64>; 4],
+    pub(crate) margin: [Option<f64>; 4],
     pub(crate) line_height: Option<f64>,
     pub(crate) white_space: Option<WhiteSpace>,
     pub(crate) overflow: Option<Overflow>,
@@ -342,12 +326,14 @@ impl MarginBoxRule {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn merge(&mut self, other: &MarginBoxRule) {
         std::sync::Arc::make_mut(&mut self.style).merge(&other.style);
     }
 }
 
 impl MarginBoxStyle {
+    #[inline(never)]
     fn merge(&mut self, other: &Self) {
         if other.content.is_some() {
             self.content = other.content.clone();
@@ -368,31 +354,23 @@ impl MarginBoxStyle {
             width,
             height,
             vertical_align,
-            pad_top,
-            pad_right,
-            pad_bottom,
-            pad_left,
-            margin_top,
-            margin_right,
-            margin_bottom,
-            margin_left,
             line_height,
             white_space,
             overflow,
             text_overflow,
             fill
         );
+        super::box_rule::merge_opt_f64(&mut self.pad, &other.pad);
+        super::box_rule::merge_opt_f64(&mut self.margin, &other.margin);
         if other.family.is_some() {
-            self.family.clone_from(&other.family);
+            self.family = other.family.clone();
         }
-        for (dst, src) in self.borders.iter_mut().zip(&other.borders) {
-            dst.merge(src);
-        }
+        super::box_rule::merge_borders(&mut self.borders, &other.borders);
     }
 
     /// Resolves the four borders into strokes, in top, right, bottom, left order.
     pub(crate) fn resolved_borders(&self, default_color: Rgb) -> [Option<(Rgb, f64)>; 4] {
-        std::array::from_fn(|side| self.borders[side].resolved(default_color))
+        super::box_rule::resolved_borders(&self.borders, default_color)
     }
 }
 
@@ -414,11 +392,8 @@ pub struct PageRule {
     pub(crate) fill: Option<Option<Rgb>>,
     /// The top, right, bottom and left page borders.
     pub(crate) borders: [BorderEdge; 4],
-    /// The page padding, in points.
-    pub(crate) pad_top: Option<f64>,
-    pub(crate) pad_right: Option<f64>,
-    pub(crate) pad_bottom: Option<f64>,
-    pub(crate) pad_left: Option<f64>,
+    /// The page padding, in points (`top`, `right`, `bottom`, `left`).
+    pub(crate) pad: [Option<f64>; 4],
     /// The `counter-reset: page N` value, which restarts the page counter.
     pub(crate) page_counter_start: Option<u64>,
     /// `counter-reset: name N` declarations for page counters other than `page`.
@@ -449,19 +424,17 @@ impl PageRule {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn merge(&mut self, other: &PageRule) {
         if other.size.is_some() {
             self.size = other.size;
         }
         if other.counter_resets.is_some() {
             self.page_counter_start = other.page_counter_start;
-        }
-        if other.counter_resets.is_some() {
-            self.counter_resets.clone_from(&other.counter_resets);
+            self.counter_resets = other.counter_resets.clone();
         }
         if other.counter_increments.is_some() {
-            self.counter_increments
-                .clone_from(&other.counter_increments);
+            self.counter_increments = other.counter_increments.clone();
         }
         if other.margin_top.is_some() {
             self.margin_top = other.margin_top;
@@ -478,26 +451,13 @@ impl PageRule {
         if other.fill.is_some() {
             self.fill = other.fill;
         }
-        for (dst, src) in self.borders.iter_mut().zip(&other.borders) {
-            dst.merge(src);
-        }
-        if other.pad_top.is_some() {
-            self.pad_top = other.pad_top;
-        }
-        if other.pad_right.is_some() {
-            self.pad_right = other.pad_right;
-        }
-        if other.pad_bottom.is_some() {
-            self.pad_bottom = other.pad_bottom;
-        }
-        if other.pad_left.is_some() {
-            self.pad_left = other.pad_left;
-        }
+        super::box_rule::merge_borders(&mut self.borders, &other.borders);
+        super::box_rule::merge_opt_f64(&mut self.pad, &other.pad);
         for (dst, src) in self
             .boxes
             .iter_mut()
-            .chain(&mut self.side_and_corner)
-            .zip(other.margin_boxes())
+            .zip(&other.boxes)
+            .chain(self.side_and_corner.iter_mut().zip(&other.side_and_corner))
         {
             if let Some(src_box) = src {
                 match dst {
@@ -510,7 +470,7 @@ impl PageRule {
 
     /// Resolves the four borders into strokes, in top, right, bottom, left order.
     pub(crate) fn resolved_borders(&self, default_color: Rgb) -> [Option<(Rgb, f64)>; 4] {
-        std::array::from_fn(|side| self.borders[side].resolved(default_color))
+        super::box_rule::resolved_borders(&self.borders, default_color)
     }
 }
 
@@ -539,15 +499,19 @@ pub(super) struct PageVariants {
 }
 
 impl PageVariants {
+    #[inline(never)]
     fn cascade<'a>(
         &self,
         rules: &'a [PageRule],
         page_index: usize,
         position: usize,
         blank: bool,
-        apply: &mut impl FnMut(&'a PageRule),
+        apply: &mut dyn FnMut(&'a PageRule),
     ) {
-        for &i in self.base.iter().chain(&self.sides[page_index % 2]) {
+        for &i in &self.base {
+            apply(&rules[i]);
+        }
+        for &i in &self.sides[page_index % 2] {
             apply(&rules[i]);
         }
         for (pseudo, i) in &self.selected {
@@ -590,7 +554,7 @@ pub struct PageRules {
     pub default: PageRule,
     pub(super) rules: Vec<PageRule>,
     unnamed: PageVariants,
-    pub(super) named: std::collections::BTreeMap<String, PageVariants>,
+    pub(super) named: Vec<(String, PageVariants)>,
 }
 
 /// The named page group of one page: its name, 1-based position in the group
@@ -611,12 +575,19 @@ pub(crate) struct CounterDeclarations<'a> {
 
 impl PageRules {
     pub(crate) fn has_counters(&self) -> bool {
-        self.all()
-            .any(|rule| rule.counter_resets.is_some() || rule.counter_increments.is_some())
+        let mut found = false;
+        self.for_each(&mut |rule| {
+            found |= rule.counter_resets.is_some() || rule.counter_increments.is_some();
+        });
+        found
     }
 
-    pub(crate) fn all(&self) -> impl Iterator<Item = &PageRule> {
-        std::iter::once(&self.default).chain(&self.rules)
+    #[inline(never)]
+    pub(crate) fn for_each<'a>(&'a self, f: &mut dyn FnMut(&'a PageRule)) {
+        f(&self.default);
+        for rule in &self.rules {
+            f(rule);
+        }
     }
 
     pub(super) fn insert(&mut self, targets: Vec<PageTarget>, rule: PageRule) {
@@ -635,7 +606,16 @@ impl PageRules {
                 PageTarget::Pseudo(name, pseudo) => (name, Some(pseudo)),
             };
             let variants = match name {
-                Some(name) => self.named.entry(name).or_default(),
+                Some(name) => match self
+                    .named
+                    .binary_search_by(|(k, _)| k.as_str().cmp(name.as_str()))
+                {
+                    Ok(i) => &mut self.named[i].1,
+                    Err(i) => {
+                        self.named.insert_at(i, (name, PageVariants::default()));
+                        &mut self.named[i].1
+                    }
+                },
                 None => &mut self.unnamed,
             };
             match pseudo {
@@ -651,11 +631,12 @@ impl PageRules {
         }
     }
 
+    #[inline(never)]
     fn cascade<'a>(
         &'a self,
         page_index: usize,
         group: PageGroup<'_>,
-        mut apply: impl FnMut(&'a PageRule),
+        apply: &mut dyn FnMut(&'a PageRule),
     ) {
         apply(&self.default);
         self.unnamed.cascade(
@@ -663,16 +644,15 @@ impl PageRules {
             page_index,
             page_index.saturating_add(1),
             group.blank,
-            &mut apply,
+            apply,
         );
-        if let Some(named) = group.name.and_then(|name| self.named.get(name)) {
-            named.cascade(
-                &self.rules,
-                page_index,
-                group.position,
-                group.blank,
-                &mut apply,
-            );
+        if let Some(named) = group.name.and_then(|name| {
+            self.named
+                .binary_search_by(|(k, _)| k.as_str().cmp(name))
+                .ok()
+                .map(|i| &self.named[i].1)
+        }) {
+            named.cascade(&self.rules, page_index, group.position, group.blank, apply);
         }
     }
 
@@ -682,23 +662,14 @@ impl PageRules {
         let mut out = PageDims::default();
         let mut edges = [BorderEdge::default(); 4];
         let mut pad = [None; 4];
-        self.cascade(page_index, group, |rule| {
+        self.cascade(page_index, group, &mut |rule| {
             out.size = rule.size.or(out.size);
             out.margin_top = rule.margin_top.or(out.margin_top);
             out.margin_right = rule.margin_right.or(out.margin_right);
             out.margin_bottom = rule.margin_bottom.or(out.margin_bottom);
             out.margin_left = rule.margin_left.or(out.margin_left);
-            for (dst, src) in edges.iter_mut().zip(&rule.borders) {
-                dst.merge(src);
-            }
-            for (slot, value) in
-                pad.iter_mut()
-                    .zip([rule.pad_top, rule.pad_right, rule.pad_bottom, rule.pad_left])
-            {
-                if value.is_some() {
-                    *slot = value;
-                }
-            }
+            super::box_rule::merge_borders(&mut edges, &rule.borders);
+            super::box_rule::merge_opt_f64(&mut pad, &rule.pad);
         });
         out.border = std::array::from_fn(|side| {
             edges[side]
@@ -715,7 +686,7 @@ impl PageRules {
         group: PageGroup<'_>,
     ) -> CounterDeclarations<'_> {
         let mut declarations = CounterDeclarations::default();
-        self.cascade(page_index, group, |rule| {
+        self.cascade(page_index, group, &mut |rule| {
             if let Some(items) = rule.counter_resets.as_deref() {
                 declarations.start = rule.page_counter_start;
                 declarations.resets = items;
@@ -728,9 +699,10 @@ impl PageRules {
     }
 
     /// Resolves the effective `@page` rule for 0-based `page_index`.
+    #[inline(never)]
     pub(crate) fn resolve(&self, page_index: usize, group: PageGroup<'_>) -> PageRule {
         let mut out = PageRule::default();
-        self.cascade(page_index, group, |rule| out.merge(rule));
+        self.cascade(page_index, group, &mut |rule| out.merge(rule));
         out
     }
 }

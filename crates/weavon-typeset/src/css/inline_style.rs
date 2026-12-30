@@ -40,8 +40,8 @@ pub(super) fn line_height(value: &str) -> Option<f64> {
 
 pub(super) fn is_mono(family: &str) -> bool {
     let family = family.to_ascii_lowercase();
-    ["mono", "courier", "consol", "menlo", "code"]
-        .iter()
+    crate::cold_tables::text(crate::cold_tables::CSS_MONO_WORDS)
+        .split(' ')
         .any(|word| family.contains(word))
 }
 
@@ -62,15 +62,16 @@ impl GenericFamily {
     /// Reads an unquoted name. Returns `None` for a family name.
     fn parse(name: &str) -> Option<Self> {
         Some(
-            weavon_ast::match_name! { name.to_ascii_lowercase().as_str(),
-                "serif" | "ui-serif" => Self::Serif,
-                "sans-serif" | "sans" | "system-ui" | "ui-sans-serif" | "ui-rounded" => Self::SansSerif,
-                "monospace" | "mono" | "ui-monospace" => Self::Monospace,
-                "emoji" => Self::Emoji,
-                "math" => Self::Math,
-                "cursive" | "fantasy" | "fangsong" | "inherit" | "initial" | "unset" | "revert"
-                | "revert-layer" => Self::Other,
-                _ => return None,
+            match crate::cold_tables::trimmed_word_index(
+                crate::cold_tables::CSS_GENERIC_FAMILY,
+                name,
+            )? {
+                0 | 1 => Self::Serif,
+                2..=6 => Self::SansSerif,
+                7..=9 => Self::Monospace,
+                10 => Self::Emoji,
+                11 => Self::Math,
+                _ => Self::Other,
             },
         )
     }
@@ -189,61 +190,63 @@ pub(crate) fn inline_style(style: &str) -> InlineStyle {
     let mut pending_em_pos: Option<EmphasisPosition> = None;
     for (name, value) in declarations(style) {
         let lower = value.to_ascii_lowercase();
-        weavon_ast::match_name! { name.as_str(),
-            "text-align" => {
+        match CssProp::parse(&name) {
+            Some(CssProp::TextAlign) => {
                 if let Some(a) = Align::parse(&value) {
                     out.text_align = Some(a);
                 }
-            },
-            "color" => {
+            }
+            Some(CssProp::Color) => {
                 if let Some(color) = parse_color(&value) {
                     out.color = Some(color);
                 }
-            },
-            "background" => {
+            }
+            Some(CssProp::Background) => {
                 if let Some(color) = parse_background_shorthand(&value) {
                     out.background = color;
                 }
-            },
-            "background-color" => {
+            }
+            Some(CssProp::BackgroundColor) => {
                 if let Some(color) = parse_background_color(&value) {
                     out.background = color;
                 }
-            },
-            "font-weight" => {
+            }
+            Some(CssProp::FontWeight) => {
                 out.bold = Some(
                     matches!(lower.as_str(), "bold" | "bolder")
                         || lower.parse::<u32>().is_ok_and(|weight| weight >= 600),
                 );
-            },
-            "font-style" => out.italic = Some(lower == "italic" || lower == "oblique"),
-            "font-family" => out.family = FontFamily::parse(&value).or(out.family.take()),
-            "text-decoration" | "text-decoration-line" => {
+            }
+            Some(CssProp::FontStyle) => out.italic = Some(lower == "italic" || lower == "oblique"),
+            Some(CssProp::FontFamily) => {
+                out.family = FontFamily::parse(&value).or(out.family.take())
+            }
+            Some(CssProp::TextDecoration) => {
                 out.underline |= lower.contains("underline");
                 out.strike |= lower.contains("line-through");
-            },
-            "text-emphasis" | "-webkit-text-emphasis" => {
+            }
+            Some(CssProp::TextEmphasis) => {
                 apply_emphasis_shorthand(&mut out.emphasis, &value);
-            },
-            "text-emphasis-style" | "-webkit-text-emphasis-style" => {
+            }
+            Some(CssProp::TextEmphasisStyle) => {
                 apply_emphasis_style(&mut out.emphasis, &value);
-            },
-            "text-emphasis-color" | "-webkit-text-emphasis-color" => {
+            }
+            Some(CssProp::TextEmphasisColor) => {
                 if let Some(col) = parse_color(&value) {
                     pending_em_color = Some(col);
                     if let Some(Some(em)) = out.emphasis.as_mut() {
                         em.color = Some(col);
                     }
                 }
-            },
-            "text-emphasis-position" | "-webkit-text-emphasis-position" => {
+            }
+            Some(CssProp::TextEmphasisPosition) => {
                 if let Some(pos) = parse_emphasis_position(&value) {
                     pending_em_pos = Some(pos);
                     if let Some(Some(em)) = out.emphasis.as_mut() {
                         em.position = pos;
                     }
                 }
-            },
+            }
             _ => {}
         }
     }

@@ -1,9 +1,8 @@
-use std::collections::HashMap;
 use std::ops::Range;
 
 use weavon_ast::SortCold as _;
 use weavon_core::Context;
-use weavon_scene::{CellPos, CellRange, GridIndex, Span};
+use weavon_scene::{CellPos, CellRange, GridIndex as _};
 
 use super::contents::{Contents, by_row, indexes_of};
 use super::track::{Bands, Track};
@@ -22,16 +21,20 @@ pub(super) struct Table {
 pub(super) struct Indexes(pub(super) Vec<Range<u32>>);
 
 impl Indexes {
-    fn of_pages(axis: &Axis, pages: impl Iterator<Item = (u64, Range<u32>)>) -> Self {
+    fn of_pages(axis: &Axis, pages: &[(u64, Range<u32>)]) -> Self {
         let mut out = Self::default();
-        let bands = pages.filter_map(|(page, used)| Some((axis.pages.get(page)?, used)));
-        for (index, (band, used)) in bands.enumerate() {
-            if index == 0
+        let mut first = true;
+        for (page, used) in pages {
+            let Some(band) = axis.pages.get(*page) else {
+                continue;
+            };
+            if first
                 && band.titles > 0.0
                 && let Some(titles) = axis.titles
             {
                 out.add(titles, titles.between(0.0, titles.total()));
             }
+            first = false;
             let range = axis.track.between(band.from, band.to);
             let range = range.start.max(used.start)..range.end.min(used.end);
             if !range.is_empty() {
@@ -127,19 +130,25 @@ impl Indexes {
 
 impl Table {
     fn without_blank_rows(mut self, contents: &Contents) -> Self {
-        let texts = self.rows.0.iter().flat_map(|rows| {
-            let rows = by_row(&contents.texts, rows.clone());
-            rows.filter(|(_, row)| {
-                let mut cols = row.iter().map(|cell| cell.pos.col.get());
-                cols.any(|col| self.cols.contains(col))
-            })
-            .map(|(row, _)| row)
-        });
-        let merges = contents.merges_in(self.rows.bounds()).filter(|merge| {
-            contents.has_text(merge.first()) && self.cols.first(&indexes_of(merge.cols)).is_some()
-        });
-        let merges = merges.filter_map(|merge| self.rows.first(&indexes_of(merge.rows)));
-        let mut rows: Vec<u32> = texts.chain(merges).collect();
+        let mut rows = Vec::new();
+        for span in &self.rows.0 {
+            for (row, cells) in by_row(&contents.texts, span.clone()) {
+                if cells
+                    .iter()
+                    .any(|cell| self.cols.contains(cell.pos.col.get()))
+                {
+                    rows.push(row);
+                }
+            }
+        }
+        for merge in contents.merges_in(self.rows.bounds()) {
+            if contents.has_text(merge.first())
+                && self.cols.first(&indexes_of(merge.cols)).is_some()
+                && let Some(first) = self.rows.first(&indexes_of(merge.rows))
+            {
+                rows.push(first);
+            }
+        }
         rows.sort_cold();
         self.rows = Indexes::of_sorted(rows);
         self
@@ -205,10 +214,10 @@ pub(super) struct Axis<'a> {
 impl Axis<'_> {
     /// The part of `used`, a range of the other axis, that a table needs. A
     /// title row can have a cell in each column, and a title column in each row.
-    fn used_by_other<I: GridIndex>(&self, used: Span<I>) -> Range<u32> {
+    fn used_by_other(&self, used: Range<u32>) -> Range<u32> {
         match self.titles {
             Some(_) => 0..u32::MAX,
-            None => used.first().get()..used.last().get() + 1,
+            None => used,
         }
     }
 }
@@ -227,7 +236,7 @@ pub(super) fn tables_of_equal_columns(
     cols: &Axis,
     contents: &Contents,
     work: &mut Work,
-) -> Result<(Vec<Table>, HashMap<u64, usize>)> {
+) -> Result<(Vec<Table>, Vec<(u64, usize)>)> {
     let mut pages: Vec<PageRow> = Vec::new();
     for &((row, col), used) in places {
         match pages.last_mut() {
@@ -242,7 +251,7 @@ pub(super) fn tables_of_equal_columns(
             }),
         }
     }
-    let mut table_of = HashMap::with_capacity(pages.len());
+    let mut table_of = Vec::with_capacity(pages.len());
     let mut tables = Vec::new();
     for group in pages.chunk_by(|a, b| a.cols == b.cols) {
         let Some(first) = group.first() else {
@@ -252,14 +261,19 @@ pub(super) fn tables_of_equal_columns(
         let used = group
             .iter()
             .fold(first.used, |all, page| joined(all, page.used));
-        let row_pages = group
+        let row_pages: Vec<_> = group
             .iter()
-            .map(|page| (page.row, cols.used_by_other(page.used.rows)));
-        let used_cols = rows.used_by_other(used.cols);
-        let col_pages = first.cols.iter();
+            .map(|page| (page.row, cols.used_by_other(indexes_of(page.used.rows))))
+            .collect();
+        let used_cols = rows.used_by_other(indexes_of(used.cols));
+        let col_pages: Vec<_> = first
+            .cols
+            .iter()
+            .map(|page| (*page, used_cols.clone()))
+            .collect();
         let table = Table {
-            rows: Indexes::of_pages(rows, row_pages),
-            cols: Indexes::of_pages(cols, col_pages.map(|page| (*page, used_cols.clone()))),
+            rows: Indexes::of_pages(rows, &row_pages),
+            cols: Indexes::of_pages(cols, &col_pages),
         };
         let all = table.rows.bounds();
         let texts = table.rows.0.iter().map(|rows| {

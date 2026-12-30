@@ -6,7 +6,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct StoryWalk {
     /// The item of each story after the last item of the block before.
-    next: HashMap<StoryId, usize>,
+    next: Vec<(StoryId, usize)>,
     pub(super) section: Option<SectionId>,
 }
 
@@ -18,7 +18,14 @@ impl StoryWalk {
         scene: &SceneDoc,
         (story, first, last): (StoryId, usize, usize),
     ) -> (Vec<BlankLine>, bool) {
-        let next = self.next.entry(story).or_default();
+        let pos = match self.next.iter().position(|(id, _)| *id == story) {
+            Some(pos) => pos,
+            None => {
+                self.next.push((story, 0));
+                self.next.len() - 1
+            }
+        };
+        let next = &mut self.next[pos].1;
         let items = scene.story(story).items();
         let gap = items.get(*next..first).unwrap_or_default();
         *next = (last + 1).max(*next);

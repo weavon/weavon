@@ -62,10 +62,9 @@ impl<'a> Work<'a> {
 
     fn left(&self, budget: usize, units: usize) -> Result<usize> {
         budget.checked_sub(units).ok_or_else(|| {
-            pdf_err(weavon_ast::join_text!(
-                "The sheet ",
-                self.sheet,
-                " has too many cells on its pages. Set fewer or smaller print areas."
+            pdf_err(crate::cold_tables::message(
+                crate::cold_tables::SHEET_TOO_MANY_PAGES,
+                &[self.sheet],
             ))
         })
     }

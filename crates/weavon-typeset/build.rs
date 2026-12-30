@@ -204,6 +204,181 @@ const COLD_TEXTS: &[(&str, &str)] = &[
         "TEXT_STYLES_LIMIT",
         "The document has too many different text styles.",
     ),
+    ("CSS_RULE_FIRST", "the rule '{} { {} }'"),
+    ("CSS_RULE_ONLY", "the rule '{}'"),
+    ("CSS_PROPERTY", "the property '{}' in '{} { {}: {} }'"),
+    ("CSS_VALUE", "the value '{}' of '{}' in '{} { {}: {} }'"),
+    ("CSS_IMPORTANT", "the !important priority"),
+    ("CSS_LIMIT", "the CSS after the {} limit"),
+    (
+        "MATH_ALPHABET_HELP_SUFFIX",
+        " `pdf-font` to a local font file that has the mathematical glyphs.",
+    ),
+    (
+        "MATH_ALPHABET_HELP_INSTALL",
+        "Run `weavon setup --fonts math`, or set",
+    ),
+    ("PDF_OUTPUT_EXCEEDS", "The PDF output exceeds {} bytes."),
+    (
+        "SCENE_MAX_PAGES",
+        "The document needs more than {} pages. Increase the limit with -V pdf-max-pages=N (up to {}) or shorten the document.",
+    ),
+    (
+        "SCENE_OUTPUT_LIMIT",
+        "The PDF is larger than the output size limit.",
+    ),
+    (
+        "CSS_NAMED_COLORS",
+        "black=#000 white=#fff red=#f00 green=#008000 blue=#00f yellow=#ff0 orange=#ffa500 purple=#800080 gray=#808080 grey=#808080 silver=#c0c0c0 maroon=#800000 navy=#000080 teal=#008080 olive=#808000 lime=#0f0 aqua=#0ff cyan=#0ff fuchsia=#f0f magenta=#f0f pink=#ffc0cb brown=#a52a2a",
+    ),
+    (
+        "CSS_BG_IMAGE_FNS",
+        "url image-set linear-gradient radial-gradient conic-gradient repeating-linear-gradient repeating-radial-gradient repeating-conic-gradient",
+    ),
+    (
+        "CSS_BG_TOKENS",
+        "none no-repeat repeat repeat-x repeat-y space round scroll fixed local border-box padding-box content-box",
+    ),
+    (
+        "CSS_BORDER_STYLES",
+        "solid dashed dotted double groove ridge inset outset",
+    ),
+    (
+        "DIV_BOX_ATTRS",
+        "color background background-color border border-color border-width border-style border-top border-right border-bottom border-left padding padding-top padding-right padding-bottom padding-left border-radius width gap column-gap row-gap",
+    ),
+    (
+        "CSS_MARGIN_BOXES",
+        "@top-left @top-center @top-right @bottom-left @bottom-center @bottom-right @top-left-corner @top-right-corner @bottom-left-corner @bottom-right-corner @left-top @left-middle @left-bottom @right-top @right-middle @right-bottom",
+    ),
+    (
+        "MATH_PLAIN_UNWRAP",
+        "text textrm textit textbf textsf texttt mathrm mathit mathbf mathsf mathtt mathcal mathbb mathfrak boldsymbol bm operatorname mbox hbox emph overline underline hat bar vec tilde dot ddot",
+    ),
+    (
+        "MATH_PLAIN_SKIP",
+        "left right big Big bigg Bigg bigl bigr Bigl Bigr displaystyle textstyle scriptstyle limits nolimits !",
+    ),
+    (
+        "MATH_PLAIN_SYMBOLS",
+        "cdot=\u{B7}\ncdotp=\u{B7}\ntimes=\u{D7}\ndiv=\u{F7}\npm=\u{B1}\nmp=-+\nlt= < \nless= < \ngt= > \ngreater= > \nle= \u{2264} \nleq= \u{2264} \nge= \u{2265} \ngeq= \u{2265} \nne= \u{2260} \nneq= \u{2260} \napprox= \u{2248} \nsim= ~ \nequiv= \u{2261} \nto= \u{2192} \nrightarrow= \u{2192} \nlongrightarrow= \u{2192} \nleftarrow= \u{2190} \ngets= \u{2190} \nlongleftarrow= \u{2190} \nleftrightarrow= \u{2194} \nRightarrow= \u{21D2} \nimplies= \u{21D2} \nLeftarrow= \u{21D0} \nLeftrightarrow= \u{21D4} \niff= \u{21D4} \ninfty=\u{221E}\nsum=\u{2211}\nprod=\u{220F}\nint=\u{222B}\npartial=\u{2202}\nnabla=\u{2207}\nin=\u{2208}\nnotin=\u{2209}\nforall=\u{2200}\nexists=\u{2203}\nemptyset=\u{2205}\nvarnothing=\u{2205}\nldots=\u{2026}\ndots=\u{2026}\ncdots=\u{2026}\ndotsc=\u{2026}\ndotsb=\u{2026}\ncirc=\u{B0}\ndegree=\u{B0}\nprime='\nneg=\u{AC}\nlnot=\u{AC}\nlangle=<\nrangle=>\nvert=|\nlvert=|\nrvert=|\nmid=|\nVert=||\nlVert=||\nrVert=||\nast=*\nstar=*\nland=\u{2227}\nwedge=\u{2227}\nlor=\u{2228}\nvee=\u{2228}\ncap=\u{2229}\ncup=\u{222A}\nmu=\u{B5}",
+    ),
+    (
+        "CSS_PROPS",
+        "font-size line-height margin margin-top margin-bottom color font-family font-weight font-style text-align background background-color width height min-width vertical-align border-radius direction page columns column-count column-fill column-rule column-gap row-gap gap grid-gap display flex-direction flex-wrap flex-flow justify-content align-items flex flex-grow flex-shrink flex-basis text-decoration text-decoration-line break-before page-break-before break-inside page-break-inside break-after page-break-after float string-set hyphens -webkit-hyphens hanging-punctuation text-autospace text-spacing-trim line-break word-break writing-mode text-indent text-emphasis -webkit-text-emphasis text-emphasis-style -webkit-text-emphasis-style text-emphasis-color -webkit-text-emphasis-color text-emphasis-position -webkit-text-emphasis-position microtype -weavon-microtype content white-space overflow text-overflow",
+    ),
+    (
+        "CSS_MARGIN_VALIGN",
+        "top text-top middle bottom text-bottom baseline",
+    ),
+    ("CSS_WHITE_SPACE", "normal nowrap pre pre-wrap pre-line"),
+    ("CSS_OVERFLOW", "visible hidden scroll auto clip"),
+    (
+        "CSS_COUNTER_STYLE",
+        "decimal upper-roman lower-roman upper-alpha upper-latin lower-alpha lower-latin",
+    ),
+    (
+        "CSS_DISPLAY",
+        "flex inline-flex block inline inline-block none",
+    ),
+    (
+        "CSS_BREAK",
+        "auto page always left verso right recto avoid avoid-page",
+    ),
+    ("CSS_BOOL_FLAG", "true yes on 1 auto false no off 0 none"),
+    (
+        "CSS_HANGING_PUNCT",
+        "none false off first last force-end allow-end auto true on",
+    ),
+    (
+        "CSS_FLEX_JUSTIFY",
+        "flex-start start left center flex-end end right space-between space-around space-evenly",
+    ),
+    (
+        "CSS_FLEX_ALIGN",
+        "stretch flex-start start flex-end end center",
+    ),
+    (
+        "CSS_GENERIC_FAMILY",
+        "serif ui-serif sans-serif sans system-ui ui-sans-serif ui-rounded monospace mono ui-monospace emoji math cursive fantasy fangsong inherit initial unset revert revert-layer",
+    ),
+    ("CSS_MONO_WORDS", "mono courier consol menlo code"),
+    (
+        "HTML_TAGS",
+        "div p figure figcaption table caption colgroup col thead tbody tfoot tr th td a img br style",
+    ),
+    (
+        "LATEX_CMDS",
+        "\\ newline linebreak par newpage clearpage pagebreak cleardoublepage vspace vskip bigskip medskip smallskip noindent indent centering nopagebreak relax vfill raggedright raggedleft maketitle hfill quad qquad enspace , textbf emph textit textsl texttt textmd textup textrm textsf underline mbox bfseries itshape em slshape ttfamily normalfont rmfamily usepackage RequirePackage newcommand renewcommand providecommand DeclareRobustCommand DeclareMathOperator begin % & $ # _ { } LaTeX TeX ldots dots textellipsis textendash textemdash",
+    ),
+    (
+        "OFFICE_SHAPES",
+        "aptosdisplay\naptosnarrow calibri carlito candara corbel\naptos\ncambria caladea\nconsolas inconsolata\nverdana\ntahoma\nsegoeui selawik\ncenturygothic\nbookantiqua palatino\ngeorgia gelasio\ntrebuchet\ncomicsans\ngillsans\nnarrow condensed\ncourier mono menlo lucidaconsole",
+    ),
+    ("SVG_SOLID_PAINT", r#"fill="{}" fill-opacity="{}""#),
+    (
+        "SVG_IMAGE_CLIP",
+        r#"<clipPath id="c"><path d="{}"/></clipPath><g clip-path="url(#c)"><image x="{}" y="{}" width="{}" height="{}" preserveAspectRatio="none" opacity="{}" href="{}"/></g>"#,
+    ),
+    ("SVG_PATH_PAINT", r#"<path {} d="{}"/>"#),
+    (
+        "SVG_PATH_OVER",
+        r#"<path fill="{}" fill-opacity="{}" d="{}"/>"#,
+    ),
+    (
+        "SVG_STOP",
+        r#"<stop offset="{}" stop-color="{}" stop-opacity="{}"/>"#,
+    ),
+    (
+        "SVG_RADIAL_GRAD",
+        r#"<radialGradient id="p" gradientUnits="userSpaceOnUse" cx="{}" cy="{}" r="{}">{}</radialGradient>"#,
+    ),
+    (
+        "SVG_LINEAR_GRAD",
+        r#"<linearGradient id="p" gradientUnits="userSpaceOnUse" x1="{}" y1="{}" x2="{}" y2="{}">{}</linearGradient>"#,
+    ),
+    ("SVG_PATTERN_DOT", "M{} {}h{}v{}h-{}z"),
+    (
+        "SVG_PATTERN",
+        r#"<pattern id="p" patternUnits="userSpaceOnUse" width="{}" height="{}"><rect width="{}" height="{}" fill="{}" fill-opacity="{}"/><path fill="{}" fill-opacity="{}" d="{}"/></pattern>"#,
+    ),
+    (
+        "SVG_LINE_GROUP",
+        r#"<g transform="translate({} {})" fill="none" stroke="{}" stroke-opacity="{}" stroke-width="{}" stroke-linecap="{}" stroke-linejoin="{}""#,
+    ),
+    (
+        "FOOTNOTE_TALL",
+        "A part of footnote {} is taller than the page. Make the note shorter or use -V pdf-notes=endnotes.",
+    ),
+    (
+        "SHEET_TOO_MANY_PAGES",
+        "The sheet {} has too many cells on its pages. Set fewer or smaller print areas.",
+    ),
+    (
+        "SHEET_TOO_MANY_PAGE",
+        "The sheet {} has too many cells for one page. Set a larger scale for the sheet.",
+    ),
+    (
+        "FONT_SUBSTITUTED",
+        "The PDF uses {} in place of the font {}.",
+    ),
+    (
+        "HTML_TABLE_CELLS",
+        "The raw HTML tables have more than {} cells.",
+    ),
+    (
+        "HTML_RAW_SIZE",
+        "The raw HTML of the document is larger than {} bytes.",
+    ),
+    (
+        "FONT_FILE_NOT_FOUND",
+        "the file is not found or not permitted",
+    ),
+    ("FONT_FILE_TOO_LARGE", "the file is larger than {} bytes"),
+    (
+        "MATHML_TAGS",
+        "annotation mtable mtr mtd mi mn mtext mo mspace math semantics mrow msqrt mroot mstyle mphantom menclose mfrac msub msup msubsup munder mover munderover",
+    ),
 ];
 
 /// Returns the columns of each row of a data file.

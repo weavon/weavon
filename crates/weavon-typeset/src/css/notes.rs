@@ -1,5 +1,8 @@
 use std::collections::HashSet;
 
+use crate::cold_tables::{self, message};
+use crate::text::{cat2, push_parts};
+
 /// A part of a style sheet that the embedded PDF parser ignores.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CssWarning {
@@ -35,12 +38,16 @@ impl Notes {
         self.capture
     }
 
+    #[cold]
+    #[inline(never)]
     fn push(&mut self, key: String, summary: String) {
         if self.capture && self.seen.insert(key) {
             self.list.push(CssWarning { summary });
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn rule(&mut self, selector: &str, body: &str) {
         if !self.capture {
             return;
@@ -53,37 +60,45 @@ impl Notes {
             .find(|part| !part.is_empty())
             .map(|part| clip(part, 48));
         let summary = match first {
-            Some(first) => format!("the rule '{selector} {{ {first} }}'"),
-            None => format!("the rule '{selector}'"),
+            Some(first) => message(cold_tables::CSS_RULE_FIRST, &[&selector, &first]),
+            None => message(cold_tables::CSS_RULE_ONLY, &[&selector]),
         };
-        self.push(format!("rule:{selector_key}"), summary);
+        self.push(cat2("rule:", selector_key), summary);
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn property(&mut self, rule: &str, name: &str, value: &str) {
         if !self.capture {
             return;
         }
-        let key = format!("property:{name}");
+        let key = cat2("property:", name);
         let name = clip(name, 24);
         let value = clip(value, 32);
         let context = clip(rule, 32);
         self.push(
             key,
-            format!("the property '{name}' in '{context} {{ {name}: {value} }}'"),
+            message(cold_tables::CSS_PROPERTY, &[&name, &context, &name, &value]),
         );
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn value(&mut self, rule: &str, name: &str, value: &str) {
         if !self.capture {
             return;
         }
-        let key = format!("value:{name}:{value}");
+        let mut key = String::with_capacity(7 + name.len() + value.len());
+        push_parts(&mut key, &["value:", name, ":", value]);
         let name = clip(name, 24);
         let value = clip(value, 32);
         let context = clip(rule, 32);
         self.push(
             key,
-            format!("the value '{value}' of '{name}' in '{context} {{ {name}: {value} }}'"),
+            message(
+                cold_tables::CSS_VALUE,
+                &[&value, &name, &context, &name, &value],
+            ),
         );
     }
 
@@ -93,21 +108,26 @@ impl Notes {
             && priority.trim_start().eq_ignore_ascii_case("important")
         {
             if self.capture {
-                self.push("!important".into(), "the !important priority".into());
+                self.push(
+                    "!important".into(),
+                    cold_tables::text(cold_tables::CSS_IMPORTANT).to_owned(),
+                );
             }
             return plain.trim_end();
         }
         value
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn limit(&mut self, what: &str) {
         if !self.capture {
             return;
         }
         let what = clip(what, 32);
         self.push(
-            format!("limit:{what}"),
-            format!("the CSS after the {what} limit"),
+            cat2("limit:", &what),
+            message(cold_tables::CSS_LIMIT, &[&what]),
         );
     }
 }
@@ -132,17 +152,12 @@ pub(super) fn has_var(value: &str) -> bool {
     false
 }
 
-pub(super) fn assign<T>(
-    notes: &mut Notes,
-    rule: &str,
-    name: &str,
-    value: &str,
-    slot: &mut Option<T>,
-    parsed: Option<T>,
-) {
-    match parsed {
-        Some(parsed) => *slot = Some(parsed),
-        None => notes.value(rule, name, value),
+pub(super) fn set<T>(slot: &mut Option<T>, parsed: Option<T>) -> bool {
+    if let Some(parsed) = parsed {
+        *slot = Some(parsed);
+        true
+    } else {
+        false
     }
 }
 

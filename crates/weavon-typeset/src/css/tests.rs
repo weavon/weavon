@@ -909,8 +909,6 @@ struct TestChain {
 }
 
 impl ElementChain for TestChain {
-    type Node = usize;
-
     fn element(&self, node: usize) -> ElementData<&Attr> {
         self.nodes[node].borrowed()
     }
@@ -1332,22 +1330,9 @@ fn parses_all_sixteen_margin_boxes_and_their_box_properties() {
     assert_eq!(left.style.width, Some(FlexBasis::Percent(0.5)));
     assert_eq!(left.style.height, Some(FlexBasis::Points(20.0)));
     assert_eq!(left.style.vertical_align, Some(MarginVAlign::Bottom));
+    assert_eq!(left.style.pad, [Some(1.0), Some(2.0), Some(3.0), Some(4.0)]);
     assert_eq!(
-        [
-            left.style.pad_top,
-            left.style.pad_right,
-            left.style.pad_bottom,
-            left.style.pad_left
-        ],
-        [Some(1.0), Some(2.0), Some(3.0), Some(4.0)]
-    );
-    assert_eq!(
-        [
-            left.style.margin_top,
-            left.style.margin_right,
-            left.style.margin_bottom,
-            left.style.margin_left
-        ],
+        left.style.margin,
         [Some(5.0), Some(6.0), Some(7.0), Some(8.0)]
     );
     assert_eq!(left.style.line_height, Some(1.5));

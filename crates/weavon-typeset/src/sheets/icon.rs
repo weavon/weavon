@@ -37,7 +37,7 @@ pub(super) fn draw(stage: &mut Stage, scale: f64, cell: Area, icon: &CellIcon) -
         GREEN
     };
     if name.contains("Arrows") {
-        return stage.turned(90.0 - 180.0 * level, area.center(), |stage| {
+        return stage.turned(90.0 - 180.0 * level, area.center(), &mut |stage| {
             shape(stage, area, PrstGeom::RightArrow, Vec::new(), color);
             Ok(())
         });
@@ -83,7 +83,7 @@ fn triangle(stage: &mut Stage, area: Area, level: f64, color: Rgb) -> Result<()>
         return Ok(());
     }
     let turn = if level > 0.5 { 0.0 } else { 180.0 };
-    stage.turned(turn, area.center(), |stage| {
+    stage.turned(turn, area.center(), &mut |stage| {
         shape(stage, area, PrstGeom::Triangle, Vec::new(), color);
         Ok(())
     })

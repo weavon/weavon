@@ -233,36 +233,37 @@ impl<'d> Layout<'d, '_> {
         }
     }
 
-    /// Returns the notes that `lines` call and that no earlier line
-    /// admitted, in logical order.
-    pub(super) fn note_calls<'l>(&self, lines: impl IntoIterator<Item = &'l Line>) -> Vec<usize> {
-        let mut calls = Vec::new();
+    /// Appends the notes that `lines` call and that no earlier line admitted,
+    /// in logical order.
+    pub(super) fn add_note_calls(&self, lines: &[Line], calls: &mut Vec<usize>) {
         if self.notes.is_empty()
             || self.s.notes != NotePlacement::Footnotes
             || self.foot.phase != Phase::Body
         {
-            return calls;
+            return;
         }
-        for seg in lines.into_iter().flat_map(|line| &line.segs) {
-            if let Some(link) = seg.style.link()
-                && let Some(LinkInfo {
-                    target: LinkTarget::Note(id),
-                    ..
-                }) = self.links.get(link)
-                && !self.foot.is_admitted(*id)
-                && !calls.contains(id)
-            {
-                calls.push(*id);
+        for line in lines {
+            for seg in &line.segs {
+                if let Some(link) = seg.style.link()
+                    && let Some(LinkInfo {
+                        target: LinkTarget::Note(id),
+                        ..
+                    }) = self.links.get(link)
+                    && !self.foot.is_admitted(*id)
+                    && !calls.contains(id)
+                {
+                    calls.push(*id);
+                }
             }
         }
-        calls
     }
 
     /// Reserves room for the notes that `line` calls when the line of
     /// `height` goes at the current position. Returns `false` after it
     /// moves the flow to the next column or page instead.
     pub(super) fn admit_notes(&mut self, line: &Line, height: f64) -> Result<bool> {
-        let calls = self.note_calls(slice::from_ref(line));
+        let mut calls = Vec::new();
+        self.add_note_calls(slice::from_ref(line), &mut calls);
         if calls.is_empty() || self.reserve_notes(&calls, height, false)? {
             return Ok(true);
         }
@@ -401,10 +402,10 @@ impl<'d> Layout<'d, '_> {
         let (taken, height) = fill(&rests, first, room, self.note_metrics());
         if taken.is_empty() {
             if empty {
-                return Err(pdf_err(cat_u(
-                    "A part of footnote ",
-                    self.foot.pending.front().map_or(0, |&(id, _)| id + 1) as u64,
-                    " is taller than the page. Make the note shorter or use -V pdf-notes=endnotes.",
+                let id = self.foot.pending.front().map_or(0, |&(id, _)| id + 1);
+                return Err(pdf_err(message(
+                    cold_tables::FOOTNOTE_TALL,
+                    &[&id.to_string()],
                 )));
             }
             return Ok(false);

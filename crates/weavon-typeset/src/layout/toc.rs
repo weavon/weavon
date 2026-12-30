@@ -7,57 +7,30 @@ impl<'d> Layout<'d, '_> {
         let mut entries: Vec<(usize, String, String)> = Vec::new();
         let mut counters = init_section_numbers(&self.s.number_offset);
         let max_level = self.s.toc_depth.clamp(1, 6) as i64;
-        fn collect(
-            layout: &Layout<'_, '_>,
-            blocks: &[Block],
-            max_level: i64,
-            counters: &mut Vec<i64>,
-            entries: &mut Vec<(usize, String, String)>,
-            depth: usize,
-        ) {
-            if depth > layout.max_depth {
-                return;
-            }
-            for block in blocks {
-                if layout.is_hidden_block(block) {
-                    continue;
-                }
-                match block {
-                    Block::Header(b) => {
-                        let (level, attr, inlines) = &**b;
-                        let number = layout.advance_section_number(counters, *level, attr);
-                        if *level <= max_level && !attr.classes.iter().any(|c| c == "unlisted") {
-                            let raw_title = heading_plain_text(inlines);
-                            if !raw_title.is_empty() {
-                                let label = match number {
-                                    Some(num) if !num.is_empty() => cat3(&num, " ", &raw_title),
-                                    _ => raw_title,
-                                };
-                                let anchor =
-                                    match (attr.id.is_empty(), layout.heading_anchor(inlines)) {
-                                        (false, _) => attr.id.to_string(),
-                                        (true, Some(idx)) => {
-                                            cat_u("__weavon_toc_h_", idx as u64, "")
-                                        }
-                                        (true, None) => continue,
-                                    };
-                                entries.push((
-                                    usize::try_from((*level).clamp(1, 6)).unwrap_or(1),
-                                    label,
-                                    anchor,
-                                ));
-                            }
-                        }
-                    }
-                    Block::Div(b) => collect(layout, &b.1, max_level, counters, entries, depth + 1),
-                    Block::BlockQuote(children) => {
-                        collect(layout, children, max_level, counters, entries, depth + 1)
-                    }
-                    _ => {}
+        self.walk_visible_blocks(&doc.blocks, 0, &mut |block| {
+            let Block::Header(b) = block else { return };
+            let (level, attr, inlines) = &**b;
+            let number = self.advance_section_number(&mut counters, *level, attr);
+            if *level <= max_level && !attr.classes.iter().any(|c| c == "unlisted") {
+                let raw_title = heading_plain_text(inlines);
+                if !raw_title.is_empty() {
+                    let label = match number {
+                        Some(num) if !num.is_empty() => cat3(&num, " ", &raw_title),
+                        _ => raw_title,
+                    };
+                    let anchor = match (attr.id.is_empty(), self.heading_anchor(inlines)) {
+                        (false, _) => attr.id.to_string(),
+                        (true, Some(idx)) => cat_u("__weavon_toc_h_", idx as u64, ""),
+                        (true, None) => return,
+                    };
+                    entries.push((
+                        usize::try_from((*level).clamp(1, 6)).unwrap_or(1),
+                        label,
+                        anchor,
+                    ));
                 }
             }
-        }
-        collect(self, &doc.blocks, max_level, &mut counters, &mut entries, 0);
+        });
         if entries.is_empty() {
             return Ok(());
         }
@@ -73,68 +46,40 @@ impl<'d> Layout<'d, '_> {
     pub(super) fn lof_block(&mut self, doc: &'d weavon_ast::Pandoc) -> Result<()> {
         let mut entries: Vec<(usize, String, String)> = Vec::new();
         let mut fig_idx = 0usize;
-        fn collect(
-            layout: &Layout<'_, '_>,
-            blocks: &[Block],
-            fig_idx: &mut usize,
-            entries: &mut Vec<(usize, String, String)>,
-            depth: usize,
-        ) {
-            if depth > layout.max_depth {
-                return;
-            }
-            for block in blocks {
-                if layout.is_hidden_block(block) {
-                    continue;
+        self.walk_visible_blocks(&doc.blocks, 0, &mut |block| {
+            let (attr, text) = match block {
+                Block::Figure(b) => {
+                    let (attr, caption, _) = &**b;
+                    (
+                        attr,
+                        crate::text::collapse_ws(&stringify_blocks(&caption.long)),
+                    )
                 }
-                match block {
-                    Block::Figure(b) => {
-                        let (attr, caption, _) = &**b;
-                        let idx = *fig_idx;
-                        *fig_idx += 1;
-                        let text = stringify_blocks(&caption.long);
-                        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                        let label = if text.is_empty() {
-                            cat_u("Figure ", (idx + 1) as u64, "")
-                        } else {
-                            cat_us("Figure ", (idx + 1) as u64, ": ", &text, "")
-                        };
-                        let anchor = if attr.id.is_empty() {
-                            cat_u("__weavon_lof_", idx as u64, "")
-                        } else {
-                            attr.id.to_string()
-                        };
-                        entries.push((0, label, anchor));
+                Block::Para(inlines) | Block::Plain(inlines) => {
+                    let Some((attr, alt, target)) = single_image(inlines) else {
+                        return;
+                    };
+                    if !target.title.starts_with("fig:") {
+                        return;
                     }
-                    Block::Para(inlines) | Block::Plain(inlines) => {
-                        if let Some((attr, alt, target)) = single_image(inlines)
-                            && target.title.starts_with("fig:")
-                        {
-                            let idx = *fig_idx;
-                            *fig_idx += 1;
-                            let alt_text = image_alt(attr, alt, &target.title);
-                            let label = if alt_text.is_empty() {
-                                cat_u("Figure ", (idx + 1) as u64, "")
-                            } else {
-                                cat_us("Figure ", (idx + 1) as u64, ": ", &alt_text, "")
-                            };
-                            let anchor = if attr.id.is_empty() {
-                                cat_u("__weavon_lof_", idx as u64, "")
-                            } else {
-                                attr.id.to_string()
-                            };
-                            entries.push((0, label, anchor));
-                        }
-                    }
-                    Block::Div(b) => collect(layout, &b.1, fig_idx, entries, depth + 1),
-                    Block::BlockQuote(children) => {
-                        collect(layout, children, fig_idx, entries, depth + 1)
-                    }
-                    _ => {}
+                    (attr, image_alt(attr, alt, &target.title))
                 }
-            }
-        }
-        collect(self, &doc.blocks, &mut fig_idx, &mut entries, 0);
+                _ => return,
+            };
+            let idx = fig_idx;
+            fig_idx += 1;
+            let label = if text.is_empty() {
+                cat_u("Figure ", (idx + 1) as u64, "")
+            } else {
+                cat_us("Figure ", (idx + 1) as u64, ": ", &text, "")
+            };
+            let anchor = if attr.id.is_empty() {
+                cat_u("__weavon_lof_", idx as u64, "")
+            } else {
+                attr.id.to_string()
+            };
+            entries.push((0, label, anchor));
+        });
         if entries.is_empty() {
             return Ok(());
         }
@@ -144,48 +89,24 @@ impl<'d> Layout<'d, '_> {
     pub(super) fn lot_block(&mut self, doc: &'d weavon_ast::Pandoc) -> Result<()> {
         let mut entries: Vec<(usize, String, String)> = Vec::new();
         let mut tbl_idx = 0usize;
-        fn collect(
-            layout: &Layout<'_, '_>,
-            blocks: &[Block],
-            tbl_idx: &mut usize,
-            entries: &mut Vec<(usize, String, String)>,
-            depth: usize,
-        ) {
-            if depth > layout.max_depth {
-                return;
+        self.walk_visible_blocks(&doc.blocks, 0, &mut |block| {
+            let Block::Table(table) = block else { return };
+            let idx = tbl_idx;
+            tbl_idx += 1;
+            let text = crate::text::collapse_ws(&stringify_blocks(&table.caption.long));
+            if !text.is_empty() {
+                let anchor = if table.attr.id.is_empty() {
+                    cat_u("__weavon_lot_", idx as u64, "")
+                } else {
+                    table.attr.id.to_string()
+                };
+                entries.push((
+                    0,
+                    cat_us("Table ", (idx + 1) as u64, ": ", &text, ""),
+                    anchor,
+                ));
             }
-            for block in blocks {
-                if layout.is_hidden_block(block) {
-                    continue;
-                }
-                match block {
-                    Block::Table(table) => {
-                        let idx = *tbl_idx;
-                        *tbl_idx += 1;
-                        let text = stringify_blocks(&table.caption.long);
-                        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                        if !text.is_empty() {
-                            let anchor = if table.attr.id.is_empty() {
-                                cat_u("__weavon_lot_", idx as u64, "")
-                            } else {
-                                table.attr.id.to_string()
-                            };
-                            entries.push((
-                                0,
-                                cat_us("Table ", (idx + 1) as u64, ": ", &text, ""),
-                                anchor,
-                            ));
-                        }
-                    }
-                    Block::Div(b) => collect(layout, &b.1, tbl_idx, entries, depth + 1),
-                    Block::BlockQuote(children) => {
-                        collect(layout, children, tbl_idx, entries, depth + 1)
-                    }
-                    _ => {}
-                }
-            }
-        }
-        collect(self, &doc.blocks, &mut tbl_idx, &mut entries, 0);
+        });
         if entries.is_empty() {
             return Ok(());
         }
@@ -232,7 +153,7 @@ impl<'d> Layout<'d, '_> {
             lstyle.color = LINK;
             let mut pieces = Vec::new();
             self.words(&mut pieces, label, &lstyle)?;
-            if let Some(&page_idx) = self.anchor_pages.get(anchor) {
+            if let Some(page_idx) = self.anchor_page(anchor) {
                 let mut pstyle = self.style(size);
                 pstyle.color = MUTED;
                 match self.toc_link_leader() {

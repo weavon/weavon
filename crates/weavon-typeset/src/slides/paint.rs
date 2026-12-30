@@ -5,6 +5,7 @@
 //! graphic, and the output writes it with its own shadings and masks.
 
 use std::fmt::Write as _;
+use std::ops::Range;
 
 use weavon_scene::{
     ArrowForm, ArrowSize, Fill, Fraction, Gradient, GradientPath, ImageFill, ImageFit, Line,
@@ -14,10 +15,38 @@ use weavon_scene::{
 use super::outline::{Outline, Step, degrees, path_data};
 use super::stage::{Area, BLACK, Stage, WHITE, part, points};
 use crate::PdfResult as Result;
+use crate::cold_tables;
 use crate::display::{Cap, Join, PaintOp, Pen, Segment};
 use crate::font::Rgb;
 use crate::graphics::uncropped;
-use crate::text::cat2;
+use crate::text::{cat2, cat3, push_parts};
+
+enum SvgArg<'a> {
+    S(&'a str),
+    F(f64),
+}
+
+#[inline(never)]
+fn push_svg(out: &mut String, template: Range<usize>, args: &[SvgArg<'_>]) {
+    let mut pieces = cold_tables::text(template).split("{}");
+    out.push_str(pieces.next().unwrap_or_default());
+    for (arg, piece) in args.iter().zip(pieces) {
+        match *arg {
+            SvgArg::S(s) => out.push_str(s),
+            SvgArg::F(v) => {
+                let _ = write!(out, "{v}");
+            }
+        }
+        out.push_str(piece);
+    }
+}
+
+#[inline(never)]
+fn svg_str(template: Range<usize>, args: &[SvgArg<'_>]) -> String {
+    let mut out = String::new();
+    push_svg(&mut out, template, args);
+    out
+}
 
 const MAX_TILES: f64 = 2500.0;
 const MIN_LINE: f64 = 0.25;
@@ -53,7 +82,11 @@ fn draw_fill(stage: &mut Stage, area: Area, outline: &Outline, fill: &Fill) -> R
                 return Ok(());
             }
             if opacity < 1.0 {
-                let paint = format!(r#"fill="{}" fill-opacity="{opacity}""#, hex(color));
+                let color = hex(color);
+                let paint = svg_str(
+                    cold_tables::SVG_SOLID_PAINT,
+                    &[SvgArg::S(&color), SvgArg::F(opacity)],
+                );
                 return svg_fill(stage, area, outline, "", &paint);
             }
             if is_rect {
@@ -82,9 +115,17 @@ fn draw_fill(stage: &mut Stage, area: Area, outline: &Outline, fill: &Fill) -> R
             };
             let (x, y, w, h) = image_box(image, area.w, area.h);
             let clip: String = outline.parts.iter().map(|p| path_data(&p.steps)).collect();
-            let body = format!(
-                r#"<clipPath id="c"><path d="{clip}"/></clipPath><g clip-path="url(#c)"><image x="{x}" y="{y}" width="{w}" height="{h}" preserveAspectRatio="none" opacity="{}" href="{url}"/></g>"#,
-                part(image.opacity)
+            let body = svg_str(
+                cold_tables::SVG_IMAGE_CLIP,
+                &[
+                    SvgArg::S(&clip),
+                    SvgArg::F(x),
+                    SvgArg::F(y),
+                    SvgArg::F(w),
+                    SvgArg::F(h),
+                    SvgArg::F(part(image.opacity)),
+                    SvgArg::S(&url),
+                ],
             );
             stage.svg(&body, area)?;
             return Ok(());
@@ -101,13 +142,18 @@ fn svg_fill(
     defs: &str,
     paint: &str,
 ) -> Result<()> {
-    let mut body = format!("<defs>{defs}</defs>");
+    let mut body = cat3("<defs>", defs, "</defs>");
     for part in outline
         .parts
         .iter()
         .filter(|part| part.fill != PathFill::None)
     {
-        let _ = write!(body, r#"<path {paint} d="{}"/>"#, path_data(&part.steps));
+        let d = path_data(&part.steps);
+        push_svg(
+            &mut body,
+            cold_tables::SVG_PATH_PAINT,
+            &[SvgArg::S(paint), SvgArg::S(&d)],
+        );
         let over = match part.fill {
             PathFill::Lighten => ("#fff", 0.4),
             PathFill::LightenLess => ("#fff", 0.2),
@@ -115,21 +161,27 @@ fn svg_fill(
             PathFill::DarkenLess => ("#000", 0.2),
             _ => continue,
         };
-        let _ = write!(
-            body,
-            r#"<path fill="{}" fill-opacity="{}" d="{}"/>"#,
-            over.0,
-            over.1,
-            path_data(&part.steps)
+        push_svg(
+            &mut body,
+            cold_tables::SVG_PATH_OVER,
+            &[SvgArg::S(over.0), SvgArg::F(over.1), SvgArg::S(&d)],
         );
     }
     stage.svg(&body, area)?;
     Ok(())
 }
 
+#[inline(never)]
 fn hex(color: Rgb) -> String {
-    let [r, g, b] = color.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8);
-    format!("#{r:02x}{g:02x}{b:02x}")
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(7);
+    out.push('#');
+    for channel in color {
+        let byte = (channel.clamp(0.0, 1.0) * 255.0).round() as u8;
+        out.push(DIGITS[usize::from(byte >> 4)] as char);
+        out.push(DIGITS[usize::from(byte & 0x0f)] as char);
+    }
+    out
 }
 
 fn shaded(color: Rgb, fill: PathFill) -> Rgb {
@@ -160,11 +212,15 @@ fn gradient_defs(stage: &Stage, gradient: &Gradient, Area { w, h, .. }: Area) ->
     let mut stops = String::new();
     for stop in gradient.stops.get() {
         let (color, opacity) = stage.paint(&stop.paint, WHITE);
-        let _ = write!(
-            stops,
-            r#"<stop offset="{}" stop-color="{}" stop-opacity="{opacity}"/>"#,
-            part(stop.at),
-            hex(color)
+        let color = hex(color);
+        push_svg(
+            &mut stops,
+            cold_tables::SVG_STOP,
+            &[
+                SvgArg::F(part(stop.at)),
+                SvgArg::S(&color),
+                SvgArg::F(opacity),
+            ],
         );
     }
     match gradient.path {
@@ -172,8 +228,14 @@ fn gradient_defs(stage: &Stage, gradient: &Gradient, Area { w, h, .. }: Area) ->
             let cx = w * (part(focus.left()) + 1.0 - part(focus.right())) / 2.0;
             let cy = h * (part(focus.top()) + 1.0 - part(focus.bottom())) / 2.0;
             let r = cx.max(w - cx).hypot(cy.max(h - cy));
-            format!(
-                r#"<radialGradient id="p" gradientUnits="userSpaceOnUse" cx="{cx}" cy="{cy}" r="{r}">{stops}</radialGradient>"#
+            svg_str(
+                cold_tables::SVG_RADIAL_GRAD,
+                &[
+                    SvgArg::F(cx),
+                    SvgArg::F(cy),
+                    SvgArg::F(r),
+                    SvgArg::S(&stops),
+                ],
             )
         }
         GradientPath::Linear { angle, scaled } => {
@@ -185,12 +247,15 @@ fn gradient_defs(stage: &Stage, gradient: &Gradient, Area { w, h, .. }: Area) ->
             }
             let half = (w * dx.abs() + h * dy.abs()) / 2.0;
             let (cx, cy) = (w / 2.0, h / 2.0);
-            format!(
-                r#"<linearGradient id="p" gradientUnits="userSpaceOnUse" x1="{}" y1="{}" x2="{}" y2="{}">{stops}</linearGradient>"#,
-                cx - dx * half,
-                cy - dy * half,
-                cx + dx * half,
-                cy + dy * half
+            svg_str(
+                cold_tables::SVG_LINEAR_GRAD,
+                &[
+                    SvgArg::F(cx - dx * half),
+                    SvgArg::F(cy - dy * half),
+                    SvgArg::F(cx + dx * half),
+                    SvgArg::F(cy + dy * half),
+                    SvgArg::S(&stops),
+                ],
             )
         }
         _ => String::new(),
@@ -208,22 +273,38 @@ fn pattern_defs(stage: &Stage, pattern: &PatternFill) -> String {
             let run = (row << x).leading_ones();
             if run > 0 {
                 let left = f64::from(x) * DOT;
-                let _ = write!(
-                    dots,
-                    "M{left} {}h{}v{DOT}h-{}z",
-                    y as f64 * DOT,
-                    f64::from(run) * DOT,
-                    f64::from(run) * DOT
+                let rw = f64::from(run) * DOT;
+                push_svg(
+                    &mut dots,
+                    cold_tables::SVG_PATTERN_DOT,
+                    &[
+                        SvgArg::F(left),
+                        SvgArg::F(y as f64 * DOT),
+                        SvgArg::F(rw),
+                        SvgArg::F(DOT),
+                        SvgArg::F(rw),
+                    ],
                 );
             }
             x += run + 1;
         }
     }
     let size = 8.0 * DOT;
-    format!(
-        r#"<pattern id="p" patternUnits="userSpaceOnUse" width="{size}" height="{size}"><rect width="{size}" height="{size}" fill="{}" fill-opacity="{back_opacity}"/><path fill="{}" fill-opacity="{front_opacity}" d="{dots}"/></pattern>"#,
-        hex(back),
-        hex(front)
+    let back_hex = hex(back);
+    let front_hex = hex(front);
+    svg_str(
+        cold_tables::SVG_PATTERN,
+        &[
+            SvgArg::F(size),
+            SvgArg::F(size),
+            SvgArg::F(size),
+            SvgArg::F(size),
+            SvgArg::S(&back_hex),
+            SvgArg::F(back_opacity),
+            SvgArg::S(&front_hex),
+            SvgArg::F(front_opacity),
+            SvgArg::S(&dots),
+        ],
     )
 }
 
@@ -248,7 +329,7 @@ fn image_area(stage: &mut Stage, area: Area, image: &ImageFill) -> Result<()> {
         let (w, h) = (w * scale(tile.scale_x), h * scale(tile.scale_y));
         let grow = (area.w * area.h / (w * h) / MAX_TILES).sqrt().max(1.0);
         let (w, h) = (w * grow, h * grow);
-        return stage.clipped(area, |stage| {
+        return stage.clipped(area, &mut |stage| {
             for row in 0..(area.h / h).ceil() as usize {
                 for col in 0..(area.w / w).ceil() as usize {
                     let (x, y) = (area.x + col as f64 * w, area.y + row as f64 * h);
@@ -263,7 +344,7 @@ fn image_area(stage: &mut Stage, area: Area, image: &ImageFill) -> Result<()> {
     if (full.w - area.w).abs() < 0.01 && (full.h - area.h).abs() < 0.01 {
         return stage.image(&image.src, area).map(drop);
     }
-    stage.clipped(area, |stage| stage.image(&image.src, full).map(drop))
+    stage.clipped(area, &mut |stage| stage.image(&image.src, full).map(drop))
 }
 
 fn draw_line(stage: &mut Stage, area: Area, outline: &Outline, line: &Line) -> Result<()> {
@@ -274,12 +355,6 @@ fn draw_line(stage: &mut Stage, area: Area, outline: &Outline, line: &Line) -> R
     let width = points(line.width).max(MIN_LINE);
     let parts = outline.parts.iter().filter(|part| part.line);
     if opacity < 1.0 || !line.dashes.is_empty() {
-        let dashes: Vec<String> = line
-            .dashes
-            .iter()
-            .flat_map(|dash| [dash.on, dash.off])
-            .map(|length| (f64::from(length.get()) / 100_000.0 * width).to_string())
-            .collect();
         let cap = match line.cap {
             LineCap::Round => "round",
             LineCap::Square => "square",
@@ -290,16 +365,40 @@ fn draw_line(stage: &mut Stage, area: Area, outline: &Outline, line: &Line) -> R
             LineJoin::Miter { .. } => "miter",
             _ => "round",
         };
-        let mut body = format!(
-            r#"<g transform="translate({width} {width})" fill="none" stroke="{}" stroke-opacity="{opacity}" stroke-width="{width}" stroke-linecap="{cap}" stroke-linejoin="{join}""#,
-            hex(color)
+        let color_hex = hex(color);
+        let mut body = svg_str(
+            cold_tables::SVG_LINE_GROUP,
+            &[
+                SvgArg::F(width),
+                SvgArg::F(width),
+                SvgArg::S(&color_hex),
+                SvgArg::F(opacity),
+                SvgArg::F(width),
+                SvgArg::S(cap),
+                SvgArg::S(join),
+            ],
         );
-        if !dashes.is_empty() {
-            let _ = write!(body, r#" stroke-dasharray="{}""#, dashes.join(" "));
+        if !line.dashes.is_empty() {
+            body.push_str(r#" stroke-dasharray=""#);
+            for (idx, length) in line
+                .dashes
+                .iter()
+                .flat_map(|dash| [dash.on, dash.off])
+                .enumerate()
+            {
+                if idx > 0 {
+                    body.push(' ');
+                }
+                let _ = write!(body, "{}", f64::from(length.get()) / 100_000.0 * width);
+            }
+            body.push('"');
         }
         body.push('>');
         for part in parts {
-            let _ = write!(body, r#"<path d="{}"/>"#, path_data(&part.steps));
+            push_parts(
+                &mut body,
+                &[r#"<path d=""#, &path_data(&part.steps), "\"/>"],
+            );
         }
         body.push_str("</g>");
         let around = Area::new(
@@ -431,24 +530,38 @@ fn arrow(
         )
     };
     let half = across / 2.0;
-    let points = match end.form {
-        ArrowForm::Stealth => vec![
-            at(0.0, 0.0),
-            at(length, half),
-            at(length * 0.7, 0.0),
-            at(length, -half),
-        ],
-        ArrowForm::Diamond => vec![
-            at(-length / 2.0, 0.0),
-            at(0.0, half),
-            at(length / 2.0, 0.0),
-            at(0.0, -half),
-        ],
+    let fill_poly = |stage: &mut Stage, pts: &[Point]| {
+        let mut steps = Vec::with_capacity(pts.len() + 1);
+        for (i, &p) in pts.iter().enumerate() {
+            steps.push(if i == 0 { Step::Move(p) } else { Step::Line(p) });
+        }
+        steps.push(Step::Close);
+        let segments = place(stage, area, &steps);
+        stage.segments(Pen::fill(color), segments, PaintOp::Fill);
+    };
+    match end.form {
+        ArrowForm::Stealth => fill_poly(
+            stage,
+            &[
+                at(0.0, 0.0),
+                at(length, half),
+                at(length * 0.7, 0.0),
+                at(length, -half),
+            ],
+        ),
+        ArrowForm::Diamond => fill_poly(
+            stage,
+            &[
+                at(-length / 2.0, 0.0),
+                at(0.0, half),
+                at(length / 2.0, 0.0),
+                at(0.0, -half),
+            ],
+        ),
         ArrowForm::Oval => {
             let place = |x: f64, y: f64| stage.point(area.x + x, area.y + y);
             let segments = Segment::circle(&place, tip, half);
             stage.segments(Pen::fill(color), segments, PaintOp::Fill);
-            return;
         }
         ArrowForm::Open => {
             let steps = [
@@ -459,19 +572,9 @@ fn arrow(
             let segments = place(stage, area, &steps);
             let pen = Pen::stroke(color, width).with_ends(Cap::Round, Join::Round);
             stage.segments(pen, segments, PaintOp::Stroke);
-            return;
         }
-        _ => vec![at(0.0, 0.0), at(length, half), at(length, -half)],
-    };
-    let mut steps: Vec<Step> = points.into_iter().map(Step::Line).collect();
-    if let Some(first) = steps.first_mut()
-        && let Step::Line(to) = *first
-    {
-        *first = Step::Move(to);
+        _ => fill_poly(stage, &[at(0.0, 0.0), at(length, half), at(length, -half)]),
     }
-    steps.push(Step::Close);
-    let segments = place(stage, area, &steps);
-    stage.segments(Pen::fill(color), segments, PaintOp::Fill);
 }
 
 pub(crate) fn picture_name(src: &str) -> String {

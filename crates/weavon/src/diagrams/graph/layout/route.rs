@@ -127,14 +127,14 @@ impl OrthogonalInput<'_> {
                 });
             }
         }
-        self.assign_ports(&mut spans, &ports);
+        self.assign_ports(&mut spans, &mut ports);
         (spans, ports)
     }
 
-    fn assign_ports(&self, spans: &mut [Span], ports: &[Port]) {
+    fn assign_ports(&self, spans: &mut [Span], ports: &mut [Port]) {
         let nodes = self.node_center.len();
         let mut counts = vec![0usize; 2 * (nodes + self.group_boxes.len())];
-        for port in ports {
+        for port in ports.iter() {
             if let Some(count) = counts.get_mut(port.side) {
                 *count += 1;
             }
@@ -149,20 +149,24 @@ impl OrthogonalInput<'_> {
                     0.0
                 }
         };
-        let mut order: Vec<usize> = (0..ports.len()).collect();
-        order.sort_cold_by(|&a, &b| {
-            ports[a]
-                .side
-                .cmp(&ports[b].side)
-                .then(key(&ports[a]).total_cmp(&key(&ports[b])))
+        ports.sort_cold_by(|a, b| {
+            a.side
+                .cmp(&b.side)
+                .then(key(a).total_cmp(&key(b)))
+                .then(a.edge.cmp(&b.edge))
         });
-        for group in order.chunk_by(|&a, &b| ports[a].side == ports[b].side) {
-            let side = ports[group[0]].side;
+        let mut start = 0;
+        while start < ports.len() {
+            let side = ports[start].side;
+            let mut end = start + 1;
+            while end < ports.len() && ports[end].side == side {
+                end += 1;
+            }
+            let group = &ports[start..end];
             let count = group.len() as f64;
-            let extent = ports[group[0]].extent;
+            let extent = group[0].extent;
             let step = (spacing * count).min((extent - 16.0).max(0.0)) / (count - 1.0).max(1.0);
-            for (rank, &index) in group.iter().enumerate() {
-                let port = ports[index];
+            for (rank, port) in group.iter().enumerate() {
                 let offset = if single(side) {
                     spacing / 2.0
                 } else {
@@ -170,6 +174,7 @@ impl OrthogonalInput<'_> {
                 };
                 spans[port.edge].ports[port.side % 2] = port.base + offset;
             }
+            start = end;
         }
     }
 
@@ -327,7 +332,7 @@ impl Router<'_> {
                     port.other = lane;
                 }
             }
-            input.assign_ports(&mut spans, &ports);
+            input.assign_ports(&mut spans, &mut ports);
         }
         for (edge, span) in spans.iter().enumerate() {
             self.budget.step()?;

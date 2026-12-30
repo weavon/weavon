@@ -17,15 +17,23 @@ pub(super) struct Contents<'a> {
 
 impl<'a> Contents<'a> {
     pub(super) fn new(sheet: &'a SheetSection) -> Self {
-        let cells = sheet.grid.cells().iter();
-        let max_last_rows = sheet.grid.merges().iter().scan(0, |last, merge| {
-            *last = merge.rows.last().get().max(*last);
-            Some(*last)
-        });
+        let mut texts = Vec::new();
+        for cell in sheet.grid.cells() {
+            if cells::has_text(cell) {
+                texts.push(cell);
+            }
+        }
+        let merges = sheet.grid.merges();
+        let mut max_last_rows = Vec::with_capacity(merges.len());
+        let mut last = 0u32;
+        for merge in merges {
+            last = merge.rows.last().get().max(last);
+            max_last_rows.push(last);
+        }
         Self {
             sheet,
-            texts: cells.filter(|cell| cells::has_text(cell)).collect(),
-            max_last_rows: max_last_rows.collect(),
+            texts,
+            max_last_rows,
         }
     }
 
@@ -117,18 +125,22 @@ impl<'a> MergesByRow<'a> {
         self.at(col).is_some()
     }
 
-    pub(super) fn in_cols(
-        &self,
-        cols: Range<u32>,
-    ) -> impl Iterator<Item = (Range<u32>, &'a CellRange)> {
+    pub(super) fn in_cols(&self, cols: Range<u32>) -> Vec<(Range<u32>, &'a CellRange)> {
         let next = cols.start.saturating_add(1);
         let after = self.from(next)..self.from(cols.end.max(next));
         let after = self.by_first_col.get(after).unwrap_or_default();
-        let merges = self.at(cols.start).into_iter();
-        merges.chain(after.iter().copied()).map(move |merge| {
+        let mut out = Vec::with_capacity(after.len() + 1);
+        let mut push = |merge: &'a CellRange| {
             let own = indexes_of(merge.cols);
-            (own.start.max(cols.start)..own.end.min(cols.end), merge)
-        })
+            out.push((own.start.max(cols.start)..own.end.min(cols.end), merge));
+        };
+        if let Some(merge) = self.at(cols.start) {
+            push(merge);
+        }
+        for &merge in after {
+            push(merge);
+        }
+        out
     }
 }
 

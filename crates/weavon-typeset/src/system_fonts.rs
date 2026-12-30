@@ -97,6 +97,31 @@ fn disabled(context: &mut Context) -> bool {
         .is_some_and(|value| !value.is_empty() && value != "0")
 }
 
+fn push_regular_candidate(
+    dir: &str,
+    name: &str,
+    lower: &str,
+    lang: CjkLang,
+    class: FontClass,
+    out: &mut Vec<Candidate>,
+) {
+    if let Some(hint) = file_hint_for_class(lower, lang, class) {
+        out.push(Candidate {
+            path: join(dir, name),
+            class_tier: 0,
+            hint,
+            style: style_penalty(lower),
+        });
+    } else if let Some(hint) = file_hint_for_class(lower, lang, class.opposite()) {
+        out.push(Candidate {
+            path: join(dir, name),
+            class_tier: 1,
+            hint,
+            style: style_penalty(lower),
+        });
+    }
+}
+
 /// Returns the candidates for `lang` and `class` in `dirs`, best first.
 fn discover_in(
     context: &mut Context,
@@ -105,10 +130,9 @@ fn discover_in(
     dirs: Vec<(String, usize)>,
 ) -> Vec<FontFile> {
     let mut found = Vec::new();
-    let mut budget = Budget::default();
-    for (dir, depth) in dirs {
-        scan(context, &dir, depth, lang, class, &mut found, &mut budget);
-    }
+    collect_candidates(context, dirs, &mut |dir, name, lower| {
+        push_regular_candidate(dir, name, lower, lang, class, &mut found);
+    });
     ranked_files(found, lang)
 }
 
@@ -125,21 +149,32 @@ fn discover_bold_in(
     let regular_lower = normalize_nfc(regular_name).to_lowercase();
     let regular_hint = file_hint_for_class(&regular_lower, lang, class);
     let mut found = Vec::new();
+    collect_candidates(context, dirs, &mut |dir, name, lower| {
+        let path = join(dir, name);
+        if path != regular_path
+            && let Some(hint) = file_hint_for_class(lower, lang, class)
+            && let Some(style) = bold_style_penalty(lower)
+        {
+            found.push(Candidate {
+                path,
+                class_tier: usize::from(regular_hint != Some(hint)),
+                hint,
+                style,
+            });
+        }
+    });
+    ranked_files(found, lang)
+}
+
+fn collect_candidates(
+    context: &mut Context,
+    dirs: Vec<(String, usize)>,
+    visit: &mut dyn FnMut(&str, &str, &str),
+) {
     let mut budget = Budget::default();
     for (dir, depth) in dirs {
-        scan_bold(
-            context,
-            &dir,
-            depth,
-            lang,
-            class,
-            regular_path,
-            regular_hint,
-            &mut found,
-            &mut budget,
-        );
+        scan_dir(context, &dir, depth, &mut budget, visit);
     }
-    ranked_files(found, lang)
 }
 
 fn ranked_files(mut found: Vec<Candidate>, lang: CjkLang) -> Vec<FontFile> {
@@ -163,16 +198,14 @@ fn ranked_files(mut found: Vec<Candidate>, lang: CjkLang) -> Vec<FontFile> {
         .collect()
 }
 
-/// Reads the font folders of `dir` and returns the matching files. A folder
-/// that the host cannot read gives no file.
-fn scan(
+/// Reads the font folders of `dir` and visits each matching font file. A
+/// folder that the host cannot read gives no file.
+fn scan_dir(
     context: &mut Context,
     dir: &str,
     depth: usize,
-    lang: CjkLang,
-    class: FontClass,
-    out: &mut Vec<Candidate>,
     budget: &mut Budget,
+    visit: &mut dyn FnMut(&str, &str, &str),
 ) {
     if depth == 0 {
         return;
@@ -195,92 +228,11 @@ fn scan(
         // normalize the name before matching it.
         let lower = normalize_nfc(name).to_lowercase();
         if is_font_name(&lower) {
-            if let Some(hint) = file_hint_for_class(&lower, lang, class) {
-                out.push(Candidate {
-                    path: join(dir, name),
-                    class_tier: 0,
-                    hint,
-                    style: style_penalty(&lower),
-                });
-            } else if let Some(hint) = file_hint_for_class(&lower, lang, class.opposite()) {
-                out.push(Candidate {
-                    path: join(dir, name),
-                    class_tier: 1,
-                    hint,
-                    style: style_penalty(&lower),
-                });
-            }
+            visit(dir, name, &lower);
         } else if depth > 1 {
             let path = join(dir, name);
             if context.host().path_kind(&path, true).ok() == Some(PathKind::Directory) {
-                scan(context, &path, depth - 1, lang, class, out, budget);
-            }
-        }
-    }
-}
-
-/// Reads the font folders of `dir` and collects bold companion files of `class`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "recursive directory scan carries language, class, regular family anchor, and budget"
-)]
-fn scan_bold(
-    context: &mut Context,
-    dir: &str,
-    depth: usize,
-    lang: CjkLang,
-    class: FontClass,
-    regular_path: &str,
-    regular_hint: Option<usize>,
-    out: &mut Vec<Candidate>,
-    budget: &mut Budget,
-) {
-    if depth == 0 {
-        return;
-    }
-    let Ok(mut names) = context.host().list_directory(dir) else {
-        return;
-    };
-    names.sort_cold_by(|a, b| a.as_str().cmp(b.as_str()));
-    for name in names {
-        if !budget.take() {
-            return;
-        }
-        let name = name.as_str();
-        if name.is_empty() || name.starts_with('.') {
-            continue;
-        }
-        let lower = normalize_nfc(name).to_lowercase();
-        if is_font_name(&lower) {
-            let path = join(dir, name);
-            if path == regular_path {
-                continue;
-            }
-            if let Some(hint) = file_hint_for_class(&lower, lang, class)
-                && let Some(style) = bold_style_penalty(&lower)
-            {
-                let family_tier = usize::from(regular_hint != Some(hint));
-                out.push(Candidate {
-                    path,
-                    class_tier: family_tier,
-                    hint,
-                    style,
-                });
-            }
-        } else if depth > 1 {
-            let path = join(dir, name);
-            if context.host().path_kind(&path, true).ok() == Some(PathKind::Directory) {
-                scan_bold(
-                    context,
-                    &path,
-                    depth - 1,
-                    lang,
-                    class,
-                    regular_path,
-                    regular_hint,
-                    out,
-                    budget,
-                );
+                scan_dir(context, &path, depth - 1, budget, visit);
             }
         }
     }
@@ -298,12 +250,9 @@ fn font_dirs(context: &mut Context) -> Vec<(String, usize)> {
     #[cfg(target_os = "windows")]
     {
         let windows = variable(context, "WINDIR").unwrap_or_else(|| "C:/Windows".to_owned());
-        let mut dirs = vec![(format!("{}/Fonts", windows.trim_end_matches('/')), 1)];
+        let mut dirs = vec![(crate::text::join_path(&windows, "Fonts"), 1)];
         if let Some(local) = variable(context, "LOCALAPPDATA") {
-            dirs.push((
-                weavon_ast::join_text!(local.trim_end_matches('/'), "/Microsoft/Windows/Fonts"),
-                1,
-            ));
+            dirs.push((crate::text::join_path(&local, "Microsoft/Windows/Fonts"), 1));
         }
         dirs
     }
@@ -315,10 +264,7 @@ fn font_dirs(context: &mut Context) -> Vec<(String, usize)> {
             ("/Library/Fonts".to_owned(), 1),
         ];
         if let Some(home) = variable(context, "HOME") {
-            dirs.push((
-                weavon_ast::join_text!(home.trim_end_matches('/'), "/Library/Fonts"),
-                1,
-            ));
+            dirs.push((crate::text::join_path(&home, "Library/Fonts"), 1));
         }
         dirs
     }
@@ -330,13 +276,10 @@ fn font_dirs(context: &mut Context) -> Vec<(String, usize)> {
         ];
         if let Some(home) = variable(context, "HOME") {
             dirs.push((
-                weavon_ast::join_text!(home.trim_end_matches('/'), "/.local/share/fonts"),
+                crate::text::join_path(&home, ".local/share/fonts"),
                 MAX_DEPTH,
             ));
-            dirs.push((
-                weavon_ast::join_text!(home.trim_end_matches('/'), "/.fonts"),
-                MAX_DEPTH,
-            ));
+            dirs.push((crate::text::join_path(&home, ".fonts"), MAX_DEPTH));
         }
         dirs
     }
@@ -447,11 +390,9 @@ fn style_penalty(name: &str) -> usize {
 /// Returns a preference score when `name` names an upright bold companion file
 /// (`0` for standard Bold / W6 / W7, higher for Semibold / Heavy / Black).
 fn bold_style_penalty(name: &str) -> Option<usize> {
-    if name.contains("italic")
-        || name.contains("oblique")
-        || name.contains("condensed")
-        || name.contains("-vf")
-        || name.contains("variable")
+    if ["italic", "oblique", "condensed", "-vf", "variable"]
+        .iter()
+        .any(|word| name.contains(word))
     {
         return None;
     }
@@ -486,7 +427,7 @@ fn is_font_name(name: &str) -> bool {
 
 /// Joins a folder and an entry name with `/`, the separator of host paths.
 fn join(dir: &str, name: &str) -> String {
-    weavon_ast::join_text!(dir.trim_end_matches('/'), "/", name)
+    crate::text::join_path(dir, name)
 }
 
 #[cfg(test)]
@@ -631,6 +572,20 @@ mod tests {
         assert!(language_score("Malgun Gothic", CjkLang::Korean).is_some());
         assert!(language_score("Microsoft YaHei", CjkLang::ChineseSimplified).is_some());
         assert!(language_score("SimHei", CjkLang::ChineseSimplified).is_some());
+    }
+
+    fn scan(
+        context: &mut Context,
+        dir: &str,
+        depth: usize,
+        lang: CjkLang,
+        class: FontClass,
+        out: &mut Vec<Candidate>,
+        budget: &mut Budget,
+    ) {
+        scan_dir(context, dir, depth, budget, &mut |d, name, lower| {
+            push_regular_candidate(d, name, lower, lang, class, out);
+        });
     }
 
     #[test]

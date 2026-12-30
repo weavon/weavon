@@ -1,13 +1,50 @@
 use super::box_rule::BorderEdge;
-use super::notes::{Notes, assign, has_var};
+use super::notes::{Notes, has_var, set};
 use super::*;
+
+pub(super) fn apply_four_sides(
+    name: &str,
+    value: &str,
+    prefix: &str,
+    sides: &mut [Option<f64>; 4],
+) -> Option<bool> {
+    let rest = name.strip_prefix(prefix)?;
+    if rest.is_empty() {
+        return Some(if let Some(vals) = parse_padding_value(value) {
+            *sides = vals.map(Some);
+            true
+        } else {
+            false
+        });
+    }
+    let idx = match rest {
+        "-top" => 0,
+        "-right" => 1,
+        "-bottom" => 2,
+        "-left" => 3,
+        _ => return None,
+    };
+    Some(set(&mut sides[idx], parse_non_neg_pts(value)))
+}
+
+pub(super) fn parse_display(lower: &str) -> Option<Display> {
+    match crate::cold_tables::word_index(crate::cold_tables::CSS_DISPLAY, lower)? {
+        0 | 1 => Some(Display::Flex),
+        2..=4 => Some(Display::Block),
+        5 => Some(Display::None),
+        _ => None,
+    }
+}
 
 /// Parses a CSS or HTML `direction` value (`rtl` or `ltr`).
 pub fn parse_direction(value: &str) -> Option<Direction> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "rtl" => Some(Direction::Rtl),
-        "ltr" => Some(Direction::Ltr),
-        _ => None,
+    let trimmed = value.trim();
+    if trimmed.eq_ignore_ascii_case("rtl") {
+        Some(Direction::Rtl)
+    } else if trimmed.eq_ignore_ascii_case("ltr") {
+        Some(Direction::Ltr)
+    } else {
+        None
     }
 }
 
@@ -17,6 +54,7 @@ pub(crate) fn parse_box_declarations(decls: &[(String, String)], out: &mut BoxRu
     parse_box_declarations_with(decls, out, &mut notes, "");
 }
 
+#[inline(never)]
 pub(super) fn parse_box_declarations_with(
     decls: &[(String, String)],
     out: &mut BoxRule,
@@ -28,282 +66,161 @@ pub(super) fn parse_box_declarations_with(
         if notes.capturing() && has_var(value) {
             notes.value(label, name, value);
         }
-        weavon_ast::match_name! { name.as_str(),
-            "display" | "flex-direction" | "flex-wrap" | "flex-flow" | "justify-content"
-            | "align-items" | "flex" | "flex-grow" | "flex-shrink" | "flex-basis" => {
-                apply_flex_property(name, value, &lower, out, notes, label);
-            },
-            "direction" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut out.direction,
-                parse_direction(value),
-            ),
-            "page" => assign(notes, label, name, value, &mut out.page, parse_page_name(value)),
-            "columns" | "column-count" => {
-                assign(notes, label, name, value, &mut out.columns, column_count(value));
-                if column_ignored(value) {
-                    notes.value(label, name, value);
+        let ok = if let Some(ok) = apply_four_sides(name, value, "padding", &mut out.pad) {
+            ok
+        } else if name == "border" || (name.starts_with("border-") && name != "border-radius") {
+            apply_border_property(name, value, &lower, &mut out.borders, notes, label);
+            true
+        } else {
+            match CssProp::parse(name) {
+                Some(
+                    prop @ (CssProp::Display
+                    | CssProp::FlexDirection
+                    | CssProp::FlexWrap
+                    | CssProp::FlexFlow
+                    | CssProp::JustifyContent
+                    | CssProp::AlignItems
+                    | CssProp::Flex
+                    | CssProp::FlexGrow
+                    | CssProp::FlexShrink
+                    | CssProp::FlexBasis),
+                ) => apply_flex_property(prop, value, &lower, out),
+                Some(CssProp::Direction) => set(&mut out.direction, parse_direction(value)),
+                Some(CssProp::Page) => set(&mut out.page, parse_page_name(value)),
+                Some(CssProp::Columns) => {
+                    set(&mut out.columns, column_count(value)) && !column_ignored(value)
                 }
-            },
-            "column-fill" => assign(notes, label, name, value, &mut out.balance, column_fill(value)),
-            "column-rule" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut out.column_rule,
-                border_edge(value),
-            ),
-            "gap" | "grid-gap" => {
-                if let Some([row, column]) = Gap::parse_pair(value) {
-                    out.row_gap = Some(row);
-                    out.column_gap = Some(column);
-                } else {
-                    notes.value(label, name, value);
+                Some(CssProp::ColumnFill) => set(&mut out.balance, column_fill(value)),
+                Some(CssProp::ColumnRule) => set(&mut out.column_rule, border_edge(value)),
+                Some(CssProp::Gap) => {
+                    if let Some([row, column]) = Gap::parse_pair(value) {
+                        out.row_gap = Some(row);
+                        out.column_gap = Some(column);
+                        true
+                    } else {
+                        false
+                    }
                 }
-            },
-            "column-gap" => assign(notes, label, name, value, &mut out.column_gap, Gap::parse(value)),
-            "row-gap" => assign(notes, label, name, value, &mut out.row_gap, Gap::parse(value)),
-            "width" => {
-                if let Some(basis) = parse_flex_basis(value) {
-                    out.width = Some(basis);
-                } else {
-                    notes.value(label, name, value);
+                Some(CssProp::ColumnGap) => set(&mut out.column_gap, Gap::parse(value)),
+                Some(CssProp::RowGap) => set(&mut out.row_gap, Gap::parse(value)),
+                Some(CssProp::Width) => set(&mut out.width, parse_flex_basis(value)),
+                Some(CssProp::MinWidth) => set(&mut out.min_width, parse_non_neg_pts(value)),
+                Some(CssProp::VerticalAlign) => {
+                    set(&mut out.vertical_align, VerticalAlign::parse(value))
                 }
-            },
-            "min-width" => {
-                if let Some(pts) = parse_non_neg_pts(value) {
-                    out.min_width = Some(pts);
-                } else {
-                    notes.value(label, name, value);
+                Some(CssProp::Background) => set(&mut out.fill, parse_background_shorthand(value)),
+                Some(CssProp::BackgroundColor) => set(&mut out.fill, parse_background_color(value)),
+                Some(CssProp::BorderRadius) => {
+                    let pts = value.split_whitespace().next().and_then(parse_non_neg_pts);
+                    set(&mut out.border_radius, pts.map(|v| v.clamp(0., 36.)))
                 }
-            },
-            "vertical-align" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut out.vertical_align,
-                VerticalAlign::parse(value),
-            ),
-            "background" => {
-                if let Some(color) = parse_background_shorthand(value) {
-                    out.fill = Some(color);
-                } else {
-                    notes.value(label, name, value);
+                Some(CssProp::Margin) => {
+                    let (top, bottom) = margin_ends(value, Gap::parse);
+                    set(&mut out.margin_top, top) & set(&mut out.margin_bottom, bottom)
                 }
-            },
-            "background-color" => {
-                if let Some(color) = parse_background_color(value) {
-                    out.fill = Some(color);
-                } else {
-                    notes.value(label, name, value);
+                Some(CssProp::MarginTop) => set(&mut out.margin_top, Gap::parse(value)),
+                Some(CssProp::MarginBottom) => set(&mut out.margin_bottom, Gap::parse(value)),
+                Some(CssProp::FontSize) => set(&mut out.font_size, size(value)),
+                Some(CssProp::LineHeight) => set(&mut out.line_height, line_height(value)),
+                Some(CssProp::TextAlign) => set(&mut out.text_align, Align::parse(value)),
+                Some(CssProp::Color) => set(&mut out.color, parse_color(value)),
+                Some(CssProp::FontWeight) => set(&mut out.bold, is_bold(&lower)),
+                Some(CssProp::FontStyle) => set(&mut out.italic, is_slanted(&lower)),
+                Some(CssProp::FontFamily) => set(&mut out.family, FontFamily::parse(value)),
+                Some(CssProp::TextDecoration) => {
+                    out.underline |= lower.contains("underline");
+                    out.strike |= lower.contains("line-through");
+                    true
                 }
-            },
-            "border" | "border-color" | "border-width" | "border-style"
-            | "border-top" | "border-right" | "border-bottom" | "border-left" | "border-top-color"
-            | "border-right-color" | "border-bottom-color" | "border-left-color"
-            | "border-top-width" | "border-right-width" | "border-bottom-width"
-            | "border-left-width" | "border-top-style" | "border-right-style"
-            | "border-bottom-style" | "border-left-style" => {
-                apply_border_property(name, value, &lower, &mut out.borders, notes, label);
-            },
-            "border-radius" => {
-                let pts = value.split_whitespace().next().and_then(parse_non_neg_pts);
-                assign(notes,label,name,value,&mut out.border_radius,pts.map(|v| v.clamp(0.,36.)));
-            },
-            "padding" => {
-                if let Some([top, right, bottom, left]) = parse_padding_value(value) {
-                    out.pad_top = Some(top);
-                    out.pad_right = Some(right);
-                    out.pad_bottom = Some(bottom);
-                    out.pad_left = Some(left);
-                } else {
-                    notes.value(label, name, value);
+                Some(CssProp::BreakBefore) => set(&mut out.break_before, parse_break_before(value)),
+                Some(CssProp::BreakInside) => set(&mut out.break_inside, parse_break_inside(value)),
+                Some(CssProp::BreakAfter) => set(&mut out.break_after, parse_break_after(value)),
+                Some(CssProp::Float) => set(&mut out.float, parse_page_float(&lower)),
+                Some(CssProp::StringSet) => set(&mut out.string_set, parse_string_sets(value)),
+                _ => {
+                    notes.property(label, name, value);
+                    true
                 }
-            },
-            "padding-top" => {
-                if let Some(pts) = parse_non_neg_pts(value) {
-                    out.pad_top = Some(pts);
-                } else {
-                    notes.value(label, name, value);
-                }
-            },
-            "padding-bottom" => {
-                if let Some(pts) = parse_non_neg_pts(value) {
-                    out.pad_bottom = Some(pts);
-                } else {
-                    notes.value(label, name, value);
-                }
-            },
-            "padding-left" => {
-                if let Some(pts) = parse_non_neg_pts(value) {
-                    out.pad_left = Some(pts);
-                } else {
-                    notes.value(label, name, value);
-                }
-            },
-            "padding-right" => {
-                if let Some(pts) = parse_non_neg_pts(value) {
-                    out.pad_right = Some(pts);
-                } else {
-                    notes.value(label, name, value);
-                }
-            },
-            "margin" => {
-                let (top, bottom) = margin_ends(value, Gap::parse);
-                assign(notes, label, name, value, &mut out.margin_top, top);
-                assign(notes, label, name, value, &mut out.margin_bottom, bottom);
-            },
-            "margin-top" => assign(notes, label, name, value, &mut out.margin_top, Gap::parse(value)),
-            "margin-bottom" => assign(notes, label, name, value, &mut out.margin_bottom, Gap::parse(value)),
-            "font-size" => assign(notes, label, name, value, &mut out.font_size, size(value)),
-            "line-height" => assign(notes, label, name, value, &mut out.line_height, line_height(value)),
-            "text-align" => assign(notes, label, name, value, &mut out.text_align, Align::parse(value)),
-            "color" => assign(notes, label, name, value, &mut out.color, parse_color(value)),
-            "font-weight" => assign(notes, label, name, value, &mut out.bold, is_bold(&lower)),
-            "font-style" => assign(notes, label, name, value, &mut out.italic, is_slanted(&lower)),
-            "font-family" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut out.family,
-                FontFamily::parse(value),
-            ),
-            "text-decoration" | "text-decoration-line" => {
-                out.underline |= lower.contains("underline");
-                out.strike |= lower.contains("line-through");
-            },
-            "break-before" | "page-break-before" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut out.break_before,
-                parse_break_before(value),
-            ),
-            "break-inside" | "page-break-inside" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut out.break_inside,
-                parse_break_inside(value),
-            ),
-            "break-after" | "page-break-after" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut out.break_after,
-                parse_break_after(value),
-            ),
-            "float" => assign(notes, label, name, value, &mut out.float, parse_page_float(&lower)),
-            "string-set" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut out.string_set,
-                parse_string_sets(value),
-            ),
-            _ => notes.property(label, name, value),
+            }
+        };
+        if !ok {
+            notes.value(label, name, value);
         }
     }
 }
 
-fn apply_flex_property(
-    name: &str,
-    value: &str,
-    lower: &str,
-    out: &mut BoxRule,
-    notes: &mut Notes,
-    label: &str,
-) {
-    weavon_ast::match_name! { name,
-        "display" => weavon_ast::match_name! { lower,
-            "flex" | "inline-flex" => out.display = Some(Display::Flex),
-            "block" | "inline" | "inline-block" => out.display = Some(Display::Block),
-            "none" => out.display = Some(Display::None),
-            _ => notes.value(label, name, value),
-        },
-        "flex-direction" => match lower {
-            "row" => out.flex_direction = Some(FlexDirection::Row),
-            "column" => out.flex_direction = Some(FlexDirection::Column),
-            _ => notes.value(label, name, value),
-        },
-        "flex-wrap" => match lower {
-            "wrap" => out.flex_wrap = Some(FlexWrap::Wrap),
-            "nowrap" => out.flex_wrap = Some(FlexWrap::Nowrap),
-            _ => notes.value(label, name, value),
-        },
-        "flex-flow" => {
-            if lower.trim().is_empty() {
-                notes.value(label, name, value);
-            }
+#[inline(never)]
+fn apply_flex_property(prop: CssProp, value: &str, lower: &str, out: &mut BoxRule) -> bool {
+    match prop {
+        CssProp::Display => set(&mut out.display, parse_display(lower)),
+        CssProp::FlexDirection => set(
+            &mut out.flex_direction,
+            match lower {
+                "row" => Some(FlexDirection::Row),
+                "column" => Some(FlexDirection::Column),
+                _ => None,
+            },
+        ),
+        CssProp::FlexWrap => set(
+            &mut out.flex_wrap,
+            match lower {
+                "wrap" => Some(FlexWrap::Wrap),
+                "nowrap" => Some(FlexWrap::Nowrap),
+                _ => None,
+            },
+        ),
+        CssProp::FlexFlow => {
+            let mut ok = !lower.trim().is_empty();
             for tok in lower.split_whitespace() {
-                weavon_ast::match_name! { tok,
+                match tok {
                     "row" => out.flex_direction = Some(FlexDirection::Row),
                     "column" => out.flex_direction = Some(FlexDirection::Column),
                     "wrap" => out.flex_wrap = Some(FlexWrap::Wrap),
                     "nowrap" => out.flex_wrap = Some(FlexWrap::Nowrap),
-                    _ => notes.value(label, name, value),
+                    _ => ok = false,
                 }
             }
-        },
-        "justify-content" => weavon_ast::match_name! { lower,
-            "flex-start" | "start" | "left" => {
-                out.justify_content = Some(JustifyContent::FlexStart);
-            },
-            "center" => out.justify_content = Some(JustifyContent::Center),
-            "flex-end" | "end" | "right" => {
-                out.justify_content = Some(JustifyContent::FlexEnd);
-            },
-            "space-between" => out.justify_content = Some(JustifyContent::SpaceBetween),
-            "space-around" => out.justify_content = Some(JustifyContent::SpaceAround),
-            "space-evenly" => out.justify_content = Some(JustifyContent::SpaceEvenly),
-            _ => notes.value(label, name, value),
-        },
-        "align-items" => weavon_ast::match_name! { lower,
-            "stretch" => out.align_items = Some(AlignItems::Stretch),
-            "flex-start" | "start" => out.align_items = Some(AlignItems::FlexStart),
-            "flex-end" | "end" => out.align_items = Some(AlignItems::FlexEnd),
-            "center" => out.align_items = Some(AlignItems::Center),
-            _ => notes.value(label, name, value),
-        },
-        "flex" => {
-            if !apply_flex_shorthand(value, out) {
-                notes.value(label, name, value);
-            }
-        },
-        "flex-grow" => assign(
-            notes,
-            label,
-            name,
-            value,
-            &mut out.flex_grow,
-            flex_factor(lower),
-        ),
-        "flex-shrink" => assign(
-            notes,
-            label,
-            name,
-            value,
-            &mut out.flex_shrink,
-            flex_factor(lower),
-        ),
-        "flex-basis" => {
-            if let Some(basis) = parse_flex_basis(value) {
-                out.flex_basis = Some(basis);
-            } else {
-                notes.value(label, name, value);
-            }
-        },
-        _ => {}
+            ok
+        }
+        CssProp::JustifyContent => {
+            const ALL: [JustifyContent; 10] = [
+                JustifyContent::FlexStart,
+                JustifyContent::FlexStart,
+                JustifyContent::FlexStart,
+                JustifyContent::Center,
+                JustifyContent::FlexEnd,
+                JustifyContent::FlexEnd,
+                JustifyContent::FlexEnd,
+                JustifyContent::SpaceBetween,
+                JustifyContent::SpaceAround,
+                JustifyContent::SpaceEvenly,
+            ];
+            set(
+                &mut out.justify_content,
+                crate::cold_tables::word_index(crate::cold_tables::CSS_FLEX_JUSTIFY, lower)
+                    .and_then(|i| ALL.get(i).copied()),
+            )
+        }
+        CssProp::AlignItems => {
+            const ALL: [AlignItems; 6] = [
+                AlignItems::Stretch,
+                AlignItems::FlexStart,
+                AlignItems::FlexStart,
+                AlignItems::FlexEnd,
+                AlignItems::FlexEnd,
+                AlignItems::Center,
+            ];
+            set(
+                &mut out.align_items,
+                crate::cold_tables::word_index(crate::cold_tables::CSS_FLEX_ALIGN, lower)
+                    .and_then(|i| ALL.get(i).copied()),
+            )
+        }
+        CssProp::Flex => apply_flex_shorthand(value, out),
+        CssProp::FlexGrow => set(&mut out.flex_grow, flex_factor(lower)),
+        CssProp::FlexShrink => set(&mut out.flex_shrink, flex_factor(lower)),
+        CssProp::FlexBasis => set(&mut out.flex_basis, parse_flex_basis(value)),
+        _ => true,
     }
 }
 
@@ -322,6 +239,7 @@ pub(super) fn border_edge(value: &str) -> Option<BorderEdge> {
     })
 }
 
+#[inline(never)]
 pub(super) fn apply_border_property(
     property: &str,
     value: &str,
@@ -375,12 +293,8 @@ pub(super) fn apply_border_property(
             change.style = if matches!(lower, "none" | "hidden") {
                 Some(false)
             } else {
-                weavon_ast::is_name!(
-                    lower,
-                    "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset"
-                        | "outset"
-                )
-                .then_some(true)
+                crate::cold_tables::has_word(crate::cold_tables::CSS_BORDER_STYLES, lower)
+                    .then_some(true)
             };
             if change.style.is_none() {
                 notes.value(label, property, value);
@@ -395,10 +309,7 @@ pub(super) fn apply_border_property(
     }
 }
 
-pub(super) fn parse_four_values(
-    value: &str,
-    parse: impl Fn(&str) -> Option<f64>,
-) -> Option<[f64; 4]> {
+pub(super) fn parse_four_values(value: &str, parse: fn(&str) -> Option<f64>) -> Option<[f64; 4]> {
     let mut tokens = value.split_whitespace();
     let first = parse(tokens.next()?)?;
     let second = match tokens.next() {
@@ -510,28 +421,28 @@ fn parse_page_float(lower: &str) -> Option<PageFloat> {
 }
 
 pub(super) fn parse_break_before(value: &str) -> Option<BreakBefore> {
-    weavon_ast::match_name! { value.trim().to_ascii_lowercase().as_str(),
-        "auto" => Some(BreakBefore::Auto),
-        "page" | "always" => Some(BreakBefore::Page),
-        "left" | "verso" => Some(BreakBefore::Left),
-        "right" | "recto" => Some(BreakBefore::Right),
+    match crate::cold_tables::trimmed_word_index(crate::cold_tables::CSS_BREAK, value)? {
+        0 => Some(BreakBefore::Auto),
+        1 | 2 => Some(BreakBefore::Page),
+        3 | 4 => Some(BreakBefore::Left),
+        5 | 6 => Some(BreakBefore::Right),
         _ => None,
     }
 }
 
 pub(super) fn parse_break_inside(value: &str) -> Option<BreakInside> {
-    weavon_ast::match_name! { value.trim().to_ascii_lowercase().as_str(),
-        "auto" => Some(BreakInside::Auto),
-        "avoid" | "avoid-page" => Some(BreakInside::Avoid),
+    match crate::cold_tables::trimmed_word_index(crate::cold_tables::CSS_BREAK, value)? {
+        0 => Some(BreakInside::Auto),
+        7 | 8 => Some(BreakInside::Avoid),
         _ => None,
     }
 }
 
 pub(super) fn parse_break_after(value: &str) -> Option<BreakAfter> {
-    weavon_ast::match_name! { value.trim().to_ascii_lowercase().as_str(),
-        "auto" => Some(BreakAfter::Auto),
-        "avoid" | "avoid-page" => Some(BreakAfter::Avoid),
-        "page" | "always" => Some(BreakAfter::Page),
+    match crate::cold_tables::trimmed_word_index(crate::cold_tables::CSS_BREAK, value)? {
+        0 => Some(BreakAfter::Auto),
+        1 | 2 => Some(BreakAfter::Page),
+        7 | 8 => Some(BreakAfter::Avoid),
         _ => None,
     }
 }
@@ -556,10 +467,7 @@ pub(super) fn parse_border_value(value: &str) -> Option<Option<(Option<Rgb>, f64
         if matches!(lower_tok.as_str(), "none" | "hidden") {
             return Some(None);
         }
-        if weavon_ast::is_name!(
-            lower_tok.as_str(),
-            "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset"
-        ) {
+        if crate::cold_tables::has_word(crate::cold_tables::CSS_BORDER_STYLES, &lower_tok) {
             saw_style = true;
             continue;
         }
@@ -602,25 +510,24 @@ pub(crate) fn parse_padding_value(value: &str) -> Option<[f64; 4]> {
 
 pub(super) fn parse_hanging_punctuation(value: &str) -> Option<bool> {
     let lower = value.trim().to_ascii_lowercase();
-    if lower == "none" || lower == "false" || lower == "off" {
+    if matches!(
+        crate::cold_tables::word_index(crate::cold_tables::CSS_HANGING_PUNCT, &lower),
+        Some(0..=2)
+    ) {
         return Some(false);
     }
-    if lower.split_whitespace().any(|tok| {
-        weavon_ast::is_name!(
-            tok,
-            "first" | "last" | "force-end" | "allow-end" | "auto" | "true" | "on"
-        )
-    }) {
-        return Some(true);
-    }
-    None
+    lower
+        .split_whitespace()
+        .any(|tok| {
+            matches!(
+                crate::cold_tables::word_index(crate::cold_tables::CSS_HANGING_PUNCT, tok),
+                Some(3..)
+            )
+        })
+        .then_some(true)
 }
 
 /// Reads a flag such as `true`, `on` or `none`. Returns `None` for other text.
 pub fn parse_bool_flag(value: &str) -> Option<bool> {
-    weavon_ast::match_name! { value.trim().to_ascii_lowercase().as_str(),
-        "true" | "yes" | "on" | "1" | "auto" => Some(true),
-        "false" | "no" | "off" | "0" | "none" => Some(false),
-        _ => None,
-    }
+    crate::cold_tables::trimmed_word_index(crate::cold_tables::CSS_BOOL_FLAG, value).map(|i| i < 5)
 }

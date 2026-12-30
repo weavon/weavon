@@ -10,20 +10,21 @@ pub(super) fn node_key(inline: &Inline) -> usize {
 
 /// Returns the path of each math node of `blocks`, by the address of the
 /// node.
-fn math_paths(blocks: &[Block]) -> HashMap<usize, NodePath> {
-    let mut paths = HashMap::new();
+fn math_paths(blocks: &[Block]) -> Vec<(usize, NodePath)> {
+    let mut paths = Vec::new();
     for_each_node(blocks, &mut |path, node| {
         if let NodeRef::Inline(inline @ Inline::Math(..)) = node {
-            paths.insert(node_key(inline), path.clone());
+            paths.push((node_key(inline), path.clone()));
         }
         true
     });
+    paths.sort_cold_by_key(|&(k, _)| k);
     paths
 }
 
 /// Returns a short form of a formula for a message.
 pub(super) fn short(tex: &str) -> String {
-    let tex = tex.split_whitespace().collect::<Vec<_>>().join(" ");
+    let tex = crate::text::collapse_ws(tex);
     if tex.chars().count() > 60 {
         let start: String = tex.chars().take(57).collect();
         cat3("`", &start, "...`")
@@ -96,11 +97,11 @@ impl<'d> Layout<'d, '_> {
 
     fn math_warning(&mut self, mut warning: Diagnostic, node: usize) {
         let blocks = self.blocks;
-        let path = self
-            .math_paths
-            .get_or_insert_with(|| math_paths(blocks))
-            .get(&node)
-            .map(|path| self.s.html.original_path(path));
+        let paths = self.math_paths.get_or_insert_with(|| math_paths(blocks));
+        let path = paths
+            .binary_search_by_key(&node, |&(k, _)| k)
+            .ok()
+            .map(|idx| self.s.html.original_path(&paths[idx].1));
         if let Some(path) = &path {
             warning.primary = self
                 .ctx

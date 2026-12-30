@@ -109,7 +109,7 @@ impl SourceTable {
         scene: &SceneDoc,
         source: NodeIx,
         tree: &Table,
-        ends: &HashMap<StoryId, usize>,
+        ends: &[(StoryId, usize)],
     ) -> Option<Self> {
         let Some(Attach::Table { table: id }) = &scene.node(source).attach else {
             return None;
@@ -132,7 +132,10 @@ impl SourceTable {
                 line.push(cell.map(|(word, cell)| {
                     word_row = cell.row as usize;
                     let tail = scene.cell_story(*id, word).map_or(0.0, |story| {
-                        let end = ends.get(&story).map(|last| last + 1);
+                        let end = ends
+                            .iter()
+                            .find(|(id, _)| *id == story)
+                            .map(|(_, last)| last + 1);
                         let items = cell_items(scene, story, cell);
                         let items = items.get(end.unwrap_or(0)..);
                         let tail = blank_height(scene, items.unwrap_or_default());

@@ -243,6 +243,16 @@ impl Settings {
     /// Applies the paragraph and body rules of the style sheet, and the
     /// typography fields that `flag` gives.
     pub fn apply_typography(&mut self, sheet: &Sheet, flag: &dyn Fn(&str) -> Option<String>) {
+        fn parse_flag<T>(
+            flag: &dyn Fn(&str) -> Option<String>,
+            names: &[&str],
+            parse: fn(&str) -> Option<T>,
+        ) -> Option<T> {
+            names
+                .iter()
+                .find_map(|name| flag(name))
+                .and_then(|v| parse(&v))
+        }
         if let Some(align) = sheet.para.text_align.or(sheet.body.text_align) {
             self.text_align = align;
         }
@@ -255,41 +265,32 @@ impl Settings {
         if let Some(expansion) = sheet.para.expansion.or(sheet.body.expansion) {
             self.expansion = expansion;
         }
-        if let Some(align) = flag("text-align")
-            .or_else(|| flag("pdf-align"))
-            .and_then(|v| Align::parse(&v))
-        {
+        if let Some(align) = parse_flag(flag, &["text-align", "pdf-align"], Align::parse) {
             self.text_align = align;
         }
-        if let Some(hyphens) = flag("hyphens")
-            .or_else(|| flag("hyphenate"))
-            .and_then(|v| Hyphens::parse(&v))
-        {
+        if let Some(hyphens) = parse_flag(flag, &["hyphens", "hyphenate"], Hyphens::parse) {
             self.hyphens = hyphens;
         }
-        if let Some(microtype) = flag("microtype")
-            .or_else(|| flag("pdf-microtype"))
-            .and_then(|v| parse_bool_flag(&v))
+        if let Some(microtype) = parse_flag(flag, &["microtype", "pdf-microtype"], parse_bool_flag)
         {
             self.protrusion = microtype;
             self.expansion = microtype;
         }
-        if let Some(protrusion) = flag("hanging-punctuation")
-            .or_else(|| flag("protrusion"))
-            .and_then(|v| parse_bool_flag(&v))
-        {
+        if let Some(protrusion) = parse_flag(
+            flag,
+            &["hanging-punctuation", "protrusion"],
+            parse_bool_flag,
+        ) {
             self.protrusion = protrusion;
         }
-        if let Some(expansion) = flag("font-expansion")
-            .or_else(|| flag("expansion"))
-            .and_then(|v| parse_bool_flag(&v))
+        if let Some(expansion) = parse_flag(flag, &["font-expansion", "expansion"], parse_bool_flag)
         {
             self.expansion = expansion;
         }
         if let Some(autospace) = sheet.para.text_autospace.or(sheet.body.text_autospace) {
             self.text_autospace = autospace;
         }
-        if let Some(autospace) = flag("text-autospace").and_then(|v| TextAutospace::parse(&v)) {
+        if let Some(autospace) = parse_flag(flag, &["text-autospace"], TextAutospace::parse) {
             self.text_autospace = autospace;
         }
         if let Some(trim) = sheet
@@ -299,19 +300,19 @@ impl Settings {
         {
             self.text_spacing_trim = trim;
         }
-        if let Some(trim) = flag("text-spacing-trim").and_then(|v| TextSpacingTrim::parse(&v)) {
+        if let Some(trim) = parse_flag(flag, &["text-spacing-trim"], TextSpacingTrim::parse) {
             self.text_spacing_trim = trim;
         }
         if let Some(lb) = sheet.para.line_break.or(sheet.body.line_break) {
             self.line_break = lb;
         }
-        if let Some(lb) = flag("line-break").and_then(|v| cjk::parse_line_break(&v)) {
+        if let Some(lb) = parse_flag(flag, &["line-break"], cjk::parse_line_break) {
             self.line_break = lb;
         }
         if let Some(wb) = sheet.para.word_break.or(sheet.body.word_break) {
             self.word_break = wb;
         }
-        if let Some(wb) = flag("word-break").and_then(|v| cjk::parse_word_break(&v)) {
+        if let Some(wb) = parse_flag(flag, &["word-break"], cjk::parse_word_break) {
             self.word_break = wb;
         }
         if let Some(indent) = sheet.para.text_indent.or(sheet.body.text_indent) {
@@ -323,7 +324,7 @@ impl Settings {
         if let Some(color) = sheet.body.color {
             self.color = color;
         }
-        let vertical = flag("writing-mode").and_then(|v| cjk::parse_vertical(&v));
+        let vertical = parse_flag(flag, &["writing-mode"], cjk::parse_vertical);
         self.vertical = vertical.or(sheet.body.vertical).unwrap_or(self.vertical);
         if self.vertical {
             // The width scale of a PDF text makes an upright glyph narrow, and

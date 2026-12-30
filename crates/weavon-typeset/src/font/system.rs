@@ -250,10 +250,7 @@ pub fn resolve_system_font_family(context: &mut Context, family: &str) -> Option
         if let Some(home) = context.host().environment_variable("HOME")
             && !home.is_empty()
         {
-            dirs.push(weavon_ast::join_text!(
-                home.trim_end_matches('/'),
-                "/Library/Fonts"
-            ));
+            dirs.push(crate::text::join_path(&home, "Library/Fonts"));
         }
         dirs.extend(
             [
@@ -270,9 +267,8 @@ pub fn resolve_system_font_family(context: &mut Context, family: &str) -> Option
         if let Some(home) = context.host().environment_variable("HOME")
             && !home.is_empty()
         {
-            let base = home.trim_end_matches('/');
-            dirs.push(weavon_ast::join_text!(base, "/.local/share/fonts"));
-            dirs.push(weavon_ast::join_text!(base, "/.fonts"));
+            dirs.push(crate::text::join_path(&home, ".local/share/fonts"));
+            dirs.push(crate::text::join_path(&home, ".fonts"));
         }
         dirs.push("/usr/local/share/fonts".to_owned());
         dirs.push("/usr/share/fonts".to_owned());
@@ -282,9 +278,9 @@ pub fn resolve_system_font_family(context: &mut Context, family: &str) -> Option
         if let Some(windir) = context.host().environment_variable("WINDIR")
             && !windir.is_empty()
         {
-            dirs.push(weavon_ast::join_text!(
+            dirs.push(crate::text::join_path(
                 windir.trim_end_matches(['/', '\\']),
-                "/Fonts"
+                "Fonts",
             ));
         }
     }
@@ -308,7 +304,7 @@ pub fn resolve_system_font_family(context: &mut Context, family: &str) -> Option
                 break;
             }
             let name = entry.as_str();
-            let path = weavon_ast::join_text!(dir_prefix, "/", name);
+            let path = crate::text::join_path(dir_prefix, name);
             if context.host().path_kind(&path, true).ok() == Some(PathKind::Directory) {
                 if depth < 3 {
                     stack.push((path, depth + 1));
@@ -557,9 +553,11 @@ pub(super) fn read_faces(
         .read_font(&file.path, max)
         .map_err(|error| FontLoadError {
             reason: match error.kind() {
-                std::io::ErrorKind::NotFound => "the file is not found or not permitted".to_owned(),
+                std::io::ErrorKind::NotFound => {
+                    cold_tables::text(cold_tables::FONT_FILE_NOT_FOUND).to_owned()
+                }
                 std::io::ErrorKind::FileTooLarge => {
-                    weavon_ast::join_text!("the file is larger than ", max, " bytes")
+                    message(cold_tables::FONT_FILE_TOO_LARGE, &[&max.to_string()])
                 }
                 _ => error.to_string(),
             },
@@ -616,7 +614,7 @@ pub(super) fn read_faces(
     for (role, index) in picks {
         let face = FaceData::from_arc_index(Arc::clone(&bytes), index, &limits)?;
         let name = if collection.is_collection() {
-            format!("{}#{index}", file.path)
+            crate::text::cat_u(&crate::text::cat2(&file.path, "#"), index as u64, "")
         } else {
             file.path.clone()
         };

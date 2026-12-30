@@ -345,9 +345,9 @@ fn distribute_cjk_slack(
             // all inter-character, autospace, word-space, and punctuation glues
             // proportionally so single commas and stops (`，`, `。`, `、`) do
             // not open wide holes while ideograph gaps stay unstretched.
-            distribute_glue_tier(entries, adjusts, rem, true, |k| {
+            distribute_tier(entries, adjusts, rem, true, &|g| {
                 matches!(
-                    k,
+                    g.kind,
                     GlueKind::Cjk(
                         CjkGlueKind::InterChar
                             | CjkGlueKind::Autospace
@@ -355,6 +355,8 @@ fn distribute_cjk_slack(
                             | CjkGlueKind::PunctCompressed
                     ) | GlueKind::WordSpace(_)
                 )
+                .then_some(g.stretch)
+                .unwrap_or(0.0)
             });
             // Overflow beyond r = 1.0: distribute proportionally across all stretchable glues.
             if *rem > 1e-6 {
@@ -370,22 +372,28 @@ fn distribute_cjk_slack(
         }
     } else if *rem < -1e-6 && total_shrink > 1e-6 {
         // Tier 1: outer and compressed fullwidth punctuation spaces shrink first (JLReq §3.8.2).
-        distribute_glue_tier(entries, adjusts, rem, false, |k| {
+        distribute_tier(entries, adjusts, rem, false, &|g| {
             matches!(
-                k,
+                g.kind,
                 GlueKind::Cjk(CjkGlueKind::PunctOuter | CjkGlueKind::PunctCompressed)
             )
+            .then_some(g.shrink)
+            .unwrap_or(0.0)
         });
         // Tier 2: word spaces and CJK–Latin autospace.
-        distribute_glue_tier(entries, adjusts, rem, false, |k| {
+        distribute_tier(entries, adjusts, rem, false, &|g| {
             matches!(
-                k,
+                g.kind,
                 GlueKind::WordSpace(_) | GlueKind::Cjk(CjkGlueKind::Autospace)
             )
+            .then_some(g.shrink)
+            .unwrap_or(0.0)
         });
         // Tier 3: inter-character CJK glue.
-        distribute_glue_tier(entries, adjusts, rem, false, |k| {
-            matches!(k, GlueKind::Cjk(CjkGlueKind::InterChar))
+        distribute_tier(entries, adjusts, rem, false, &|g| {
+            matches!(g.kind, GlueKind::Cjk(CjkGlueKind::InterChar))
+                .then_some(g.shrink)
+                .unwrap_or(0.0)
         });
         if *rem < -1e-6 {
             let scale = *rem / total_shrink;
@@ -416,25 +424,37 @@ fn distribute_hangul_slack(
     //    set that line flush-left rather than letter-spacing Hangul.
     let syl_cap = 0.03 * base_size;
     if has_word_space {
-        distribute_scaled_tier(entries, adjusts, rem, 2.0, |k| {
-            matches!(
-                k,
+        distribute_tier(entries, adjusts, rem, true, &|g| {
+            if matches!(
+                g.kind,
                 GlueKind::WordSpace(_)
                     | GlueKind::Cjk(CjkGlueKind::PunctOuter | CjkGlueKind::PunctCompressed)
-            )
+            ) {
+                g.stretch * 2.0
+            } else {
+                0.0
+            }
         });
     }
     if *rem > 1e-6 {
-        distribute_capped_tier(entries, adjusts, rem, syl_cap, |k| {
-            matches!(
-                k,
+        distribute_tier(entries, adjusts, rem, true, &|g| {
+            if matches!(
+                g.kind,
                 GlueKind::Cjk(CjkGlueKind::InterChar | CjkGlueKind::Autospace)
-            )
+            ) {
+                g.stretch.min(syl_cap)
+            } else {
+                0.0
+            }
         });
     }
     if *rem > 1e-6 && has_word_space {
-        distribute_scaled_tier(entries, adjusts, rem, 2.0, |k| {
-            matches!(k, GlueKind::WordSpace(_))
+        distribute_tier(entries, adjusts, rem, true, &|g| {
+            if matches!(g.kind, GlueKind::WordSpace(_)) {
+                g.stretch * 2.0
+            } else {
+                0.0
+            }
         });
     }
     if *rem > 0.5 {
@@ -479,22 +499,26 @@ pub(super) fn push_cjk_seg(line: &mut Line, seg: Seg, ts: &mut Typeset) {
     line.segs.push(seg);
 }
 
-pub(super) fn distribute_glue_tier(
+#[inline(never)]
+fn distribute_tier(
     entries: &[(Seg, Option<CjkLineGlue>)],
     adjusts: &mut [f64],
     rem: &mut f64,
     stretch: bool,
-    matches_kind: impl Fn(GlueKind) -> bool,
+    weight: &dyn Fn(CjkLineGlue) -> f64,
 ) {
-    if rem.abs() <= 1e-9 {
+    if (stretch && *rem <= 1e-9) || (!stretch && rem.abs() <= 1e-9) {
         return;
     }
-    let cap: f64 = entries
-        .iter()
-        .filter_map(|(_, g)| *g)
-        .filter(|g| matches_kind(g.kind))
-        .map(|g| if stretch { g.stretch } else { g.shrink })
-        .sum();
+    let mut cap = 0.0;
+    for (_, g) in entries {
+        if let Some(g) = *g {
+            let w = weight(g);
+            if w > 0.0 {
+                cap += w;
+            }
+        }
+    }
     if cap <= 1e-9 {
         return;
     }
@@ -505,81 +529,11 @@ pub(super) fn distribute_glue_tier(
     };
     let ratio = take / cap;
     for ((_, g), adj) in entries.iter().zip(adjusts.iter_mut()) {
-        if let Some(g) = g
-            && matches_kind(g.kind)
-        {
-            let w = if stretch { g.stretch } else { g.shrink };
+        if let Some(g) = *g {
+            let w = weight(g);
             if w > 0.0 {
                 *adj += w * ratio;
             }
-        }
-    }
-    *rem -= take;
-}
-
-/// Distributes positive slack proportionally across matching glues up to
-/// `factor * g.stretch` per glue.
-pub(super) fn distribute_scaled_tier(
-    entries: &[(Seg, Option<CjkLineGlue>)],
-    adjusts: &mut [f64],
-    rem: &mut f64,
-    factor: f64,
-    matches_kind: impl Fn(GlueKind) -> bool,
-) {
-    if *rem <= 1e-9 || factor <= 0.0 {
-        return;
-    }
-    let cap: f64 = entries
-        .iter()
-        .filter_map(|(_, g)| *g)
-        .filter(|g| matches_kind(g.kind))
-        .map(|g| g.stretch * factor)
-        .sum();
-    if cap <= 1e-9 {
-        return;
-    }
-    let take = (*rem).min(cap);
-    let ratio = take / cap;
-    for ((_, g), adj) in entries.iter().zip(adjusts.iter_mut()) {
-        if let Some(g) = g
-            && matches_kind(g.kind)
-            && g.stretch > 0.0
-        {
-            *adj += g.stretch * factor * ratio;
-        }
-    }
-    *rem -= take;
-}
-
-/// Distributes positive slack proportionally across matching glues, capping
-/// each glue's contribution at `max_per_glue`.
-pub(super) fn distribute_capped_tier(
-    entries: &[(Seg, Option<CjkLineGlue>)],
-    adjusts: &mut [f64],
-    rem: &mut f64,
-    max_per_glue: f64,
-    matches_kind: impl Fn(GlueKind) -> bool,
-) {
-    if *rem <= 1e-9 || max_per_glue <= 0.0 {
-        return;
-    }
-    let cap: f64 = entries
-        .iter()
-        .filter_map(|(_, g)| *g)
-        .filter(|g| matches_kind(g.kind) && g.stretch > 0.0)
-        .map(|g| g.stretch.min(max_per_glue))
-        .sum();
-    if cap <= 1e-9 {
-        return;
-    }
-    let take = (*rem).min(cap);
-    let ratio = take / cap;
-    for ((_, g), adj) in entries.iter().zip(adjusts.iter_mut()) {
-        if let Some(g) = g
-            && matches_kind(g.kind)
-            && g.stretch > 0.0
-        {
-            *adj += g.stretch.min(max_per_glue) * ratio;
         }
     }
     *rem -= take;

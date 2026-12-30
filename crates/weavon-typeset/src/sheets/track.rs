@@ -31,14 +31,29 @@ impl Run {
 }
 
 impl Track {
+    #[cfg(test)]
     pub(super) fn new<I: GridIndex>(
         span: Span<I>,
         cuts: impl IntoIterator<Item = u32>,
         size: impl Fn(u32) -> f64,
     ) -> Self {
-        let (first, last) = (span.first().get(), span.last().get());
-        let inside = |cut: &u32| (first..=last).contains(cut);
-        let mut cuts: Vec<u32> = cuts.into_iter().filter(inside).chain([first]).collect();
+        Self::new_raw(
+            span.first().get(),
+            span.last().get(),
+            cuts.into_iter().collect(),
+            &size,
+        )
+    }
+
+    #[inline(never)]
+    pub(super) fn new_raw(
+        first: u32,
+        last: u32,
+        mut cuts: Vec<u32>,
+        size: &dyn Fn(u32) -> f64,
+    ) -> Self {
+        cuts.retain(|cut| (first..=last).contains(cut));
+        cuts.push(first);
         cuts.sort_cold();
         let mut runs: Vec<Run> = Vec::new();
         for first in cuts {
@@ -84,7 +99,8 @@ impl Track {
         self.start(index.saturating_add(1))
     }
 
-    fn after_last_edge(&self, before: impl Fn(f64) -> bool) -> u32 {
+    #[inline(never)]
+    fn after_last_edge(&self, before: &dyn Fn(f64) -> bool) -> u32 {
         let next = self.runs.partition_point(|run| before(run.at));
         let Some(run) = next.checked_sub(1).and_then(|at| self.runs.get(at)) else {
             return self.first;
@@ -94,25 +110,40 @@ impl Track {
             .get(next)
             .map_or(self.after() + 1, |run| run.first);
         let edges = u64::from(run.first) + 1..u64::from(end);
-        partition(edges, |index| before(run.start(index as u32))) as u32
+        partition(edges, &|index| before(run.start(index as u32))) as u32
     }
 
     pub(super) fn between(&self, from: f64, to: f64) -> Range<u32> {
-        let first = self.after_last_edge(|edge| edge <= from + SAME_EDGE);
+        let first = self.after_last_edge(&|edge| edge <= from + SAME_EDGE);
         let end = self
-            .after_last_edge(|edge| edge < to - SAME_EDGE)
+            .after_last_edge(&|edge| edge < to - SAME_EDGE)
             .min(self.after());
         first.saturating_sub(1).clamp(self.first, end)..end
     }
 
-    pub(super) fn shown_runs(&self, range: Range<u32>) -> impl Iterator<Item = Range<u32>> {
-        let from = self.runs.partition_point(|run| run.first <= range.start);
-        let from = from.saturating_sub(1);
-        let ends = self.runs.iter().skip(from + 1).map(|run| run.first);
-        let runs = self.runs.iter().skip(from).zip(ends.chain([self.after()]));
-        runs.take_while(move |(run, _)| run.first < range.end)
-            .filter(|(run, _)| run.size > 0.0)
-            .map(move |(run, end)| run.first.max(range.start)..end.min(range.end))
+    pub(super) fn shown_runs(&self, range: Range<u32>) -> Vec<Range<u32>> {
+        let from = self
+            .runs
+            .partition_point(|run| run.first <= range.start)
+            .saturating_sub(1);
+        let mut out = Vec::new();
+        for (idx, run) in self.runs.iter().enumerate().skip(from) {
+            if run.first >= range.end {
+                break;
+            }
+            if run.size > 0.0 {
+                let end = self
+                    .runs
+                    .get(idx + 1)
+                    .map_or(self.after(), |next| next.first);
+                let start = run.first.max(range.start);
+                let end = end.min(range.end);
+                if start < end {
+                    out.push(start..end);
+                }
+            }
+        }
+        out
     }
 
     pub(super) fn shown_before(&self, index: u32) -> Option<u32> {
@@ -127,7 +158,26 @@ impl Track {
     }
 
     fn shown_from(&self, index: u32) -> Option<u32> {
-        self.shown_runs(index..self.after()).next()?.next()
+        let from = self
+            .runs
+            .partition_point(|run| run.first <= index)
+            .saturating_sub(1);
+        for (idx, run) in self.runs.iter().enumerate().skip(from) {
+            if run.first >= self.after() {
+                break;
+            }
+            if run.size > 0.0 {
+                let end = self
+                    .runs
+                    .get(idx + 1)
+                    .map_or(self.after(), |next| next.first);
+                let start = run.first.max(index);
+                if start < end {
+                    return Some(start);
+                }
+            }
+        }
+        None
     }
 
     fn contains(&self, index: u32) -> bool {
@@ -162,12 +212,17 @@ impl Track {
     }
 
     pub(super) fn bands_of<I: GridIndex>(&self, bands: &Bands, span: Span<I>) -> Range<u64> {
-        let (from, to) = (self.start(span.first().get()), self.end(span.last().get()));
+        self.bands_of_raw(bands, span.first().get(), span.last().get())
+    }
+
+    #[inline(never)]
+    fn bands_of_raw(&self, bands: &Bands, first: u32, last: u32) -> Range<u64> {
+        let (from, to) = (self.start(first), self.end(last));
         if to <= from + SLACK {
             return 0..0;
         }
-        bands.after_bands(|band| band.to <= from + SLACK)
-            ..bands.after_bands(|band| band.from < to - SLACK)
+        bands.after_bands(&|band| band.to <= from + SLACK)
+            ..bands.after_bands(&|band| band.from < to - SLACK)
     }
 
     pub(super) fn bands<I: GridIndex>(
@@ -177,7 +232,20 @@ impl Track {
         titles: Option<&Track>,
         breaks: Option<&Breaks<I>>,
     ) -> Result<Bands> {
-        let breaks = breaks.map_or(&[][..], Breaks::get);
+        let breaks: Vec<u32> = breaks
+            .map(|b| b.get().iter().map(|at| at.get()).collect())
+            .unwrap_or_default();
+        self.bands_raw(context, room, titles, &breaks)
+    }
+
+    #[inline(never)]
+    fn bands_raw(
+        &self,
+        context: &Context,
+        room: f64,
+        titles: Option<&Track>,
+        breaks: &[u32],
+    ) -> Result<Bands> {
         let end = self.total();
         let mut out = Bands::default();
         let mut from = 0.0;
@@ -190,8 +258,8 @@ impl Track {
             let with_titles = titles_size > 0.0 && room - titles_size >= room * MIN_CELLS_FRACTION;
             let titles_size = if with_titles { titles_size } else { 0.0 };
             let body = room - titles_size;
-            let next_break = breaks.partition_point(|at| at.get() <= first);
-            let next_break = breaks.get(next_break).map(|at| at.get());
+            let next_break = breaks.partition_point(|&at| at <= first);
+            let next_break = breaks.get(next_break).copied();
 
             let (run, run_end) = self.run_and_end(first);
             if (from - run.start(first)).abs() < SAME_EDGE {
@@ -234,7 +302,7 @@ impl Track {
                 }
             }
 
-            let fits = self.after_last_edge(|edge| edge <= from + body + SLACK);
+            let fits = self.after_last_edge(&|edge| edge <= from + body + SLACK);
             let mut to = self.start(fits.saturating_sub(1));
             if to <= from + SLACK {
                 to = (from + body).min(end);
@@ -259,7 +327,8 @@ impl Track {
     }
 }
 
-fn partition(range: Range<u64>, before: impl Fn(u64) -> bool) -> u64 {
+#[inline(never)]
+fn partition(range: Range<u64>, before: &dyn Fn(u64) -> bool) -> u64 {
     let Range { mut start, mut end } = range;
     while start < end {
         let middle = start.midpoint(end);
@@ -325,13 +394,14 @@ impl Bands {
         (index < group.after()).then(|| group.band(index))
     }
 
-    fn after_bands(&self, before: impl Fn(Band) -> bool) -> u64 {
+    #[inline(never)]
+    fn after_bands(&self, before: &dyn Fn(Band) -> bool) -> u64 {
         let is_before = |group: &Group| before(group.band(group.first));
         let next = self.groups.partition_point(is_before);
         let Some(group) = next.checked_sub(1).and_then(|at| self.groups.get(at)) else {
             return 0;
         };
-        partition(group.first + 1..group.after(), |at| before(group.band(at)))
+        partition(group.first + 1..group.after(), &|at| before(group.band(at)))
     }
 }
 
@@ -414,7 +484,13 @@ mod tests {
     fn hidden_rows_have_no_place() {
         let rows = track(0, &[0.0, 10.0, 0.0, 0.0, 10.0]);
         assert_eq!(rows.between(0.0, 20.0), 1..5);
-        assert_eq!(rows.shown_runs(0..5).flatten().collect::<Vec<_>>(), [1, 4]);
+        assert_eq!(
+            rows.shown_runs(0..5)
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>(),
+            [1, 4]
+        );
         assert_eq!(rows.shown_from(2), Some(4));
         assert_eq!(rows.shown_before(4), Some(1));
         assert_eq!(rows.shown_before(1), None);

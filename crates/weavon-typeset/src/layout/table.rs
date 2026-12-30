@@ -193,23 +193,17 @@ impl<'d> Layout<'d, '_> {
             } else {
                 let mut band_nat = natural.get(band.clone()).unwrap_or(&[]).to_vec();
                 let mut band_min = minimum.get(band.clone()).unwrap_or(&[]).to_vec();
-                let band_spans: Vec<(usize, usize, f64, f64)> = spanned_metrics
-                    .iter()
-                    .filter_map(|&(col, span, nat, min_w)| {
-                        let end = col + span;
-                        if end <= band.start || col >= band.end {
-                            return None;
-                        }
+                let mut band_spans: Vec<(usize, usize, f64, f64)> = Vec::new();
+                for &(col, span, nat, min_w) in &spanned_metrics {
+                    let end = col + span;
+                    if end > band.start && col < band.end {
                         let cs = col.max(band.start);
                         let ce = end.min(band.end);
-                        let lspan = ce - cs;
-                        if lspan > 1 {
-                            Some((cs - band.start, lspan, nat, min_w))
-                        } else {
-                            None
+                        if ce - cs > 1 {
+                            band_spans.push((cs - band.start, ce - cs, nat, min_w));
                         }
-                    })
-                    .collect();
+                    }
+                }
                 distribute_spanned_widths(&band_spans, &mut band_nat, &mut band_min, pad.x());
                 shared_widths_slice(&band_nat, &band_min, w, pad.x())
             };
@@ -359,24 +353,22 @@ impl<'d> Layout<'d, '_> {
                     },
                 });
             }
-            let local_gaps: Vec<SpannedGap> = spanned_gaps
-                .iter()
-                .filter_map(|g| {
-                    let g_end = g.col + g.col_span;
-                    if g_end <= band.start || g.col >= band.end {
-                        return None;
-                    }
-                    let cs = g.col.max(band.start);
-                    let ce = g_end.min(band.end);
-                    Some(SpannedGap {
-                        col: cs - band.start,
-                        col_span: ce - cs,
-                        rows_left: g.rows_left,
-                        fill: g.fill,
-                        edges: g.edges,
-                    })
-                })
-                .collect();
+            let mut local_gaps = Vec::new();
+            for g in spanned_gaps {
+                let g_end = g.col + g.col_span;
+                if g_end <= band.start || g.col >= band.end {
+                    continue;
+                }
+                let cs = g.col.max(band.start);
+                let ce = g_end.min(band.end);
+                local_gaps.push(SpannedGap {
+                    col: cs - band.start,
+                    col_span: ce - cs,
+                    rows_left: g.rows_left,
+                    fill: g.fill,
+                    edges: g.edges,
+                });
+            }
             layouts.push(RowLayout {
                 cells: cell_layouts,
                 spanned_gaps: local_gaps,

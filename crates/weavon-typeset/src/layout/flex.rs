@@ -113,6 +113,17 @@ impl<'d> Layout<'d, '_> {
         }
     }
 
+    fn measure_block_unwrapped_width(
+        &mut self,
+        block: &'d Block,
+        base_style: &RunStyle,
+        depth: usize,
+    ) -> Result<f64> {
+        let pieces = self.measure_flow(slice::from_ref(block), base_style, depth)?;
+        let lines = wrap(&pieces, f64::INFINITY, &mut self.ts)?;
+        Ok(lines.iter().map(|l| l.width).fold(0.0, f64::max))
+    }
+
     /// Estimates the natural (single-line max-content) width of a flex item,
     /// capped at `max_w`.
     pub(super) fn measure_flex_item_natural_width(
@@ -122,36 +133,30 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
     ) -> Result<f64> {
         let base_style = self.style(self.s.font_size);
-        if let Some((attr, inner, _)) = unwrap_wrapper_para(block) {
-            let style = self.resolve_wrapper_para_style(attr, inner);
-            let padding = style.resolved_padding();
-            let pieces = self.measure_flow(slice::from_ref(block), &base_style, depth)?;
-            let lines = wrap(&pieces, f64::INFINITY, &mut self.ts)?;
-            let w = lines.iter().map(|l| l.width).fold(0.0, f64::max);
-            return Ok((w + padding.left + padding.right).clamp(MIN_COLUMN_WIDTH.min(max_w), max_w));
-        }
-        match block {
-            Block::Div(b) => {
-                let (attr, children) = &**b;
-                let style = self.resolve_div_style(attr);
-                let padding = style.resolved_padding();
-                let mut widest = 0.0f64;
-                for child in children {
-                    let pieces = self.measure_flow(slice::from_ref(child), &base_style, depth)?;
-                    let lines = wrap(&pieces, f64::INFINITY, &mut self.ts)?;
-                    let w = lines.iter().map(|l| l.width).fold(0.0, f64::max);
-                    widest = widest.max(w);
-                }
-                Ok((widest + padding.left + padding.right)
-                    .clamp(MIN_COLUMN_WIDTH.min(max_w), max_w))
+        let (widest, pad_x) = if let Some((attr, inner, _)) = unwrap_wrapper_para(block) {
+            let padding = self
+                .resolve_wrapper_para_style(attr, inner)
+                .resolved_padding();
+            (
+                self.measure_block_unwrapped_width(block, &base_style, depth)?,
+                padding.left + padding.right,
+            )
+        } else if let Block::Div(b) = block {
+            let (attr, children) = &**b;
+            let padding = self.resolve_div_style(attr).resolved_padding();
+            let mut widest = 0.0f64;
+            for child in children {
+                widest =
+                    widest.max(self.measure_block_unwrapped_width(child, &base_style, depth)?);
             }
-            other => {
-                let pieces = self.measure_flow(slice::from_ref(other), &base_style, depth)?;
-                let lines = wrap(&pieces, f64::INFINITY, &mut self.ts)?;
-                let w = lines.iter().map(|l| l.width).fold(0.0, f64::max);
-                Ok(w.clamp(MIN_COLUMN_WIDTH.min(max_w), max_w))
-            }
-        }
+            (widest, padding.left + padding.right)
+        } else {
+            (
+                self.measure_block_unwrapped_width(block, &base_style, depth)?,
+                0.0,
+            )
+        };
+        Ok((widest + pad_x).clamp(MIN_COLUMN_WIDTH.min(max_w), max_w))
     }
 
     /// Partitions flex children into rows according to `flex-wrap`, `gap`, and
@@ -412,7 +417,7 @@ impl<'d> Layout<'d, '_> {
             if stretch
                 && depth <= self.max_depth
                 && let Some((item_attr, inner, inlines)) = unwrap_wrapper_para(child)
-                && Callout::from_block(&Block::div(item_attr.clone(), Vec::new())).is_none()
+                && callout_for_attr(item_attr).is_none()
             {
                 let mut deferred = None;
                 let res = self.tagged("Div", |layout| {
@@ -436,8 +441,7 @@ impl<'d> Layout<'d, '_> {
                         if stretch
                             && depth <= self.max_depth
                             && !b.0.classes.iter().any(|c| c == "columns")
-                            && Callout::from_block(&Block::div(b.0.clone(), Vec::new()))
-                                .is_none() =>
+                            && callout_for_attr(&b.0).is_none() =>
                     {
                         let (item_attr, item_children) = &**b;
                         let item_style = self.resolve_div_style(item_attr);

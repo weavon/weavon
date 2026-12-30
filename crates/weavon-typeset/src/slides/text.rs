@@ -100,12 +100,12 @@ impl Laid {
 
     pub(crate) fn drop_lines_outside(&mut self, visible: Range<f64>) {
         self.lines.retain(|line| {
-            let looks = line.spans.iter().map(|span| &span.look);
-            let looks = looks.chain(line.label.iter().map(|(_, look, _)| look));
-            looks.into_iter().any(|look| {
+            let shown = |look: &Look| {
                 let reach = 2.0 * look.size + look.rise.abs();
                 line.baseline + reach > visible.start && line.baseline - reach < visible.end
-            })
+            };
+            line.spans.iter().any(|span| shown(&span.look))
+                || line.label.as_ref().is_some_and(|(_, look, _)| shown(look))
         });
     }
 }
@@ -216,11 +216,18 @@ fn line_box(spans: &[Span], strut: &Look) -> (f64, f64) {
             (below * look.size - look.rise).max(0.0),
         )
     };
-    let visible = spans.iter().filter(|span| !span.text.is_empty());
-    visible
-        .map(|span| one(&span.look))
-        .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
-        .unwrap_or_else(|| one(strut))
+    let mut best: Option<(f64, f64)> = None;
+    for span in spans {
+        if span.text.is_empty() {
+            continue;
+        }
+        let (a, b) = one(&span.look);
+        best = Some(match best {
+            Some((ba, bb)) => (ba.max(a), bb.max(b)),
+            None => (a, b),
+        });
+    }
+    best.unwrap_or_else(|| one(strut))
 }
 
 type Filled = Vec<(Vec<Span>, f64, f64)>;
@@ -633,24 +640,22 @@ pub(crate) fn source_para(stage: &mut Stage, source: &Paragraph, fit: Fit) -> Re
 }
 
 pub(crate) fn shows_page_number(scene: &SceneDoc, story: StoryId) -> bool {
-    let paras = scene
-        .story(story)
-        .items()
-        .iter()
-        .filter_map(|item| match item {
-            Content::Para { para } => Some(scene.para(*para)),
-            _ => None,
-        });
-    let mut kinds = paras.flat_map(|para| &para.runs).map(|run| &run.kind);
-    kinds.any(|kind| {
-        matches!(
-            kind,
-            RunKind::FieldBegin {
-                kind: FieldKind::Page,
-                ..
+    for item in scene.story(story).items() {
+        if let Content::Para { para } = item {
+            for run in &scene.para(*para).runs {
+                if matches!(
+                    run.kind,
+                    RunKind::FieldBegin {
+                        kind: FieldKind::Page,
+                        ..
+                    }
+                ) {
+                    return true;
+                }
             }
-        )
-    })
+        }
+    }
+    false
 }
 
 struct Field {
@@ -674,11 +679,26 @@ fn field_value(stage: &mut Stage, instruction: &str, kind: FieldKind) -> Option<
     let seconds = weavon_core::shared::archive_timestamp(stage.context);
     let (year, month, day) = weavon_core::shared::civil_date(seconds.div_euclid(86_400));
     let minutes = seconds.rem_euclid(86_400) / 60;
-    Some(if date {
-        format!("{year:04}-{month:02}-{day:02}")
+    let push_padded = |out: &mut String, n: i64, width: usize| {
+        let s = n.to_string();
+        for _ in s.len()..width {
+            out.push('0');
+        }
+        out.push_str(&s);
+    };
+    let mut out = String::with_capacity(10);
+    if date {
+        push_padded(&mut out, year, 4);
+        out.push('-');
+        push_padded(&mut out, i64::from(month), 2);
+        out.push('-');
+        push_padded(&mut out, i64::from(day), 2);
     } else {
-        format!("{:02}:{:02}", minutes / 60, minutes % 60)
-    })
+        push_padded(&mut out, minutes / 60, 2);
+        out.push(':');
+        push_padded(&mut out, minutes % 60, 2);
+    }
+    Some(out)
 }
 
 fn space(space: Space, size: f64) -> f64 {

@@ -1,7 +1,5 @@
 mod presets;
 
-use std::fmt::Write as _;
-
 use weavon_scene::{Geometry, PathFill, PathStep, RelativeRect, ShapePath};
 
 use self::presets::Preset;
@@ -101,19 +99,51 @@ impl Outline {
     }
 }
 
+fn push_fixed3(out: &mut String, value: f64) {
+    let scaled = if value.is_finite() {
+        (value * 1000.0).round()
+    } else {
+        0.0
+    };
+    if scaled.is_sign_negative() && value.is_finite() {
+        out.push('-');
+    }
+    let abs = scaled.abs() as u64;
+    weavon_data::push_u64(out, abs / 1000);
+    out.push('.');
+    let frac = abs % 1000;
+    out.push(char::from(b'0' + (frac / 100) as u8));
+    out.push(char::from(b'0' + ((frac / 10) % 10) as u8));
+    out.push(char::from(b'0' + (frac % 10) as u8));
+}
+
 pub(crate) fn path_data(steps: &[Step]) -> String {
     let mut out = String::new();
+    let pair = |out: &mut String, p: Point| {
+        push_fixed3(out, p.0);
+        out.push(' ');
+        push_fixed3(out, p.1);
+    };
     for step in steps {
-        let _ = match step {
-            Step::Move((x, y)) => write!(out, "M{x:.3} {y:.3}"),
-            Step::Line((x, y)) => write!(out, "L{x:.3} {y:.3}"),
-            Step::Cubic(a, b, to) => write!(
-                out,
-                "C{:.3} {:.3} {:.3} {:.3} {:.3} {:.3}",
-                a.0, a.1, b.0, b.1, to.0, to.1
-            ),
-            Step::Close => write!(out, "Z"),
-        };
+        match *step {
+            Step::Move(p) => {
+                out.push('M');
+                pair(&mut out, p);
+            }
+            Step::Line(p) => {
+                out.push('L');
+                pair(&mut out, p);
+            }
+            Step::Cubic(a, b, to) => {
+                out.push('C');
+                pair(&mut out, a);
+                out.push(' ');
+                pair(&mut out, b);
+                out.push(' ');
+                pair(&mut out, to);
+            }
+            Step::Close => out.push('Z'),
+        }
     }
     out
 }
@@ -128,6 +158,7 @@ fn insets(area: &RelativeRect, w: f64, h: f64) -> [f64; 4] {
     ]
 }
 
+#[inline(never)]
 fn polygon(points: &[Point]) -> Vec<Step> {
     let mut steps = Vec::with_capacity(points.len() + 1);
     for (index, &point) in points.iter().enumerate() {
@@ -141,12 +172,14 @@ fn polygon(points: &[Point]) -> Vec<Step> {
     steps
 }
 
+#[inline(never)]
 fn rect(w: f64, h: f64) -> Vec<Step> {
     polygon(&[(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)])
 }
 
 /// Adds an elliptical arc. The angles are in degrees, clockwise from the
 /// right. The current point is the start of the arc.
+#[inline(never)]
 fn arc(steps: &mut Vec<Step>, center: Point, (rx, ry): Point, start: f64, sweep: f64) {
     let sweep = sweep.clamp(-360.0, 360.0);
     let count = (sweep.abs() / 90.0).ceil().max(1.0);
@@ -166,6 +199,7 @@ fn arc(steps: &mut Vec<Step>, center: Point, (rx, ry): Point, start: f64, sweep:
     }
 }
 
+#[inline(never)]
 fn ellipse(center: Point, radius: Point, clockwise: bool) -> Vec<Step> {
     let mut steps = vec![Step::Move((center.0 + radius.0, center.1))];
     let sweep = if clockwise { 360.0 } else { -360.0 };

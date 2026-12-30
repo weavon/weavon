@@ -362,12 +362,9 @@ impl<'d> Layout<'d, '_> {
         self.ctx.check_deadline()?;
         let next = self.page + 1;
         if next >= self.pages.len() && self.pages.len() >= self.s.max_pages {
-            return Err(pdf_err(cat_u2(
-                "The document needs more than ",
-                self.s.max_pages as u64,
-                " pages. Increase the limit with -V pdf-max-pages=N (up to ",
-                MAX_PAGE_LIMIT as u64,
-                ") or shorten the document.",
+            return Err(pdf_err(message(
+                cold_tables::SCENE_MAX_PAGES,
+                &[&self.s.max_pages.to_string(), &MAX_PAGE_LIMIT.to_string()],
             )));
         }
         self.draw_outgoing_frames();
@@ -454,10 +451,9 @@ impl<'d> Layout<'d, '_> {
     pub(super) fn check_size(&mut self) -> Result<()> {
         let current = self.page().byte_len();
         if self.content_bytes.saturating_add(current) > self.output_limit {
-            return Err(pdf_err(cat_u(
-                "The PDF output exceeds ",
-                self.output_limit as u64,
-                " bytes.",
+            return Err(pdf_err(message(
+                cold_tables::PDF_OUTPUT_EXCEEDS,
+                &[&self.output_limit.to_string()],
             )));
         }
         Ok(())

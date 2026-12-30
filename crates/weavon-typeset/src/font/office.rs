@@ -42,23 +42,23 @@ const TIMES: Metrics = shape([9100, 9100], [9337, 2163], 5000);
 
 /// The widths are from the text of PDF files of Word.
 #[rustfmt::skip]
-const SHAPES: [(&str, Metrics); 16] = [
-    ("aptosdisplay", shape([8920, 8860], [9390, 2820], 5230)),
-    ("aptosnarrow calibri carlito candara corbel", shape([9150, 8640], [9521, 2686], 5070)),
-    ("aptos", shape([9660, 9450], [9390, 2820], 5340)),
-    ("cambria caladea", shape([9770, 9700], [9502, 2222], 5540)),
-    ("consolas inconsolata", mono(9160, [9060, 2640], 5500)),
-    ("verdana", shape([11_500, 11_800], [10_054, 2100], 6360)),
-    ("tahoma", shape([10_100, 10_700], [10_005, 2065], 5460)),
-    ("segoeui selawik", shape([9960, 9950], [10_791, 2510], 5390)),
-    ("centurygothic", shape([10_950, 10_040], [10_054, 2207], 5540)),
-    ("bookantiqua palatino", shape([9980, 9630], [9233, 2832], 5000)),
-    ("georgia gelasio", shape([9950, 10_740], [9170, 2192], 6140)),
-    ("trebuchet", shape([10_270, 10_300], [9390, 2222], 5240)),
-    ("comicsans", shape([10_700, 10_740], [11_025, 2915], 6100)),
-    ("gillsans", shape([9190, 9970], [9180, 2305], 5010)),
-    ("narrow condensed", shape([8200, 8200], [9381, 2119], 4560)),
-    ("courier mono menlo lucidaconsole", mono(10_000, [8325, 3003], 6000)),
+const SHAPE_METRICS: [Metrics; 16] = [
+    shape([8920, 8860], [9390, 2820], 5230),
+    shape([9150, 8640], [9521, 2686], 5070),
+    shape([9660, 9450], [9390, 2820], 5340),
+    shape([9770, 9700], [9502, 2222], 5540),
+    mono(9160, [9060, 2640], 5500),
+    shape([11_500, 11_800], [10_054, 2100], 6360),
+    shape([10_100, 10_700], [10_005, 2065], 5460),
+    shape([9960, 9950], [10_791, 2510], 5390),
+    shape([10_950, 10_040], [10_054, 2207], 5540),
+    shape([9980, 9630], [9233, 2832], 5000),
+    shape([9950, 10_740], [9170, 2192], 6140),
+    shape([10_270, 10_300], [9390, 2222], 5240),
+    shape([10_700, 10_740], [11_025, 2915], 6100),
+    shape([9190, 9970], [9180, 2305], 5010),
+    shape([8200, 8200], [9381, 2119], 4560),
+    mono(10_000, [8325, 3003], 6000),
 ];
 
 fn share(part: u16) -> f64 {
@@ -68,11 +68,11 @@ fn share(part: u16) -> f64 {
 impl Metrics {
     pub(crate) fn of(name: &str) -> Self {
         let key = normalize_font_key(name);
-        let row = SHAPES
-            .iter()
-            .find(|(words, _)| words.split(' ').any(|word| key.contains(word)));
+        let row = crate::cold_tables::text(crate::cold_tables::OFFICE_SHAPES)
+            .lines()
+            .position(|words| words.split(' ').any(|word| key.contains(word)));
         match row {
-            Some((_, metrics)) => *metrics,
+            Some(i) => SHAPE_METRICS[i],
             None if classify_font_name(name) == Some(FontClass::Serif) => TIMES,
             None => ARIAL,
         }

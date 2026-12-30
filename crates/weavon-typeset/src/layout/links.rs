@@ -129,7 +129,7 @@ impl<'d> Layout<'d, '_> {
                         if record_use {
                             self.used_target_anchors.insert(id.to_owned());
                         }
-                        if let Some(&page) = self.anchor_pages.get(id) {
+                        if let Some(page) = self.anchor_page(id) {
                             push_bounded(
                                 &mut text,
                                 &style.format(self.printed_page(page)),

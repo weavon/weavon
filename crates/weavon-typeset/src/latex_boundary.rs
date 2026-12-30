@@ -256,54 +256,60 @@ impl Scanner<'_> {
     }
 
     fn command(&mut self, name: &str, flags: &mut Flags, depth: usize) {
+        if name.is_empty() {
+            return;
+        }
+        if name == " " {
+            self.text(" ", *flags);
+            return;
+        }
+        let Some(cmd) = crate::cold_tables::word_index(crate::cold_tables::LATEX_CMDS, name) else {
+            self.out.push(Tex::Unknown(name.to_owned()));
+            return;
+        };
         let styled = |bold: Option<bool>, italic: Option<bool>, mono: Option<bool>| Flags {
             bold: bold.unwrap_or(flags.bold),
             italic: italic.unwrap_or(flags.italic),
             mono: mono.unwrap_or(flags.mono),
         };
-        weavon_ast::match_name! { name,
-            "" => {},
-            "\\" | "newline" | "linebreak" | "par" => {
+        match cmd {
+            0..=3 => {
                 self.optional();
                 self.out.push(Tex::Break);
-            },
-            "newpage" | "clearpage" | "pagebreak" | "cleardoublepage" => {
+            }
+            4..=7 => {
                 self.optional();
                 self.out.push(Tex::PageBreak);
-            },
-            "vspace" | "vskip" => {
+            }
+            8..=9 => {
                 if self.peek() == Some('*') {
                     self.pos += 1;
                 }
                 let length = self.argument();
                 let points = self.length(&length).unwrap_or(0.0);
                 self.out.push(Tex::VSpace(points));
-            },
-            "bigskip" => self.out.push(Tex::VSpace(12.0)),
-            "medskip" => self.out.push(Tex::VSpace(6.0)),
-            "smallskip" => self.out.push(Tex::VSpace(3.0)),
-            "noindent" | "indent" | "centering" | "nopagebreak" | "relax" | "vfill"
-            | "raggedright" | "raggedleft" | "maketitle" => {},
-            "hfill" | "quad" | "qquad" | "enspace" | "," | " " => self.text(" ", *flags),
-            "textbf" | "emph" | "textit" | "texttt" | "textrm" | "textsf" | "textmd" | "textup"
-            | "textsl" | "underline" | "mbox" => {
+            }
+            10..=12 => self.out.push(Tex::VSpace([12.0, 6.0, 3.0][cmd - 10])),
+            13..=21 => {}
+            22..=26 => self.text(" ", *flags),
+            27..=37 => {
                 let argument = self.argument();
-                let inner = weavon_ast::match_name! { name,
-                    "textbf" => styled(Some(true), None, None),
-                    "emph" => styled(None, Some(!flags.italic), None),
-                    "textit" | "textsl" => styled(None, Some(true), None),
-                    "texttt" => styled(None, None, Some(true)),
-                    "textmd" => styled(Some(false), None, None),
-                    "textup" => styled(None, Some(false), None),
+                let inner = match cmd {
+                    27 => styled(Some(true), None, None),
+                    28 => styled(None, Some(!flags.italic), None),
+                    29 | 30 => styled(None, Some(true), None),
+                    31 => styled(None, None, Some(true)),
+                    32 => styled(Some(false), None, None),
+                    33 => styled(None, Some(false), None),
                     _ => *flags,
                 };
                 self.nested(&argument, inner, depth);
-            },
-            "bfseries" => flags.bold = true,
-            "itshape" | "em" | "slshape" => flags.italic = true,
-            "ttfamily" => flags.mono = true,
-            "normalfont" | "rmfamily" => *flags = Flags::default(),
-            "usepackage" | "RequirePackage" => {
+            }
+            38 => flags.bold = true,
+            39..=41 => flags.italic = true,
+            42 => flags.mono = true,
+            43 | 44 => *flags = Flags::default(),
+            45 | 46 => {
                 let options = self.optional().unwrap_or_default();
                 for package in self.argument().split(',') {
                     let package = package.trim();
@@ -314,8 +320,8 @@ impl Scanner<'_> {
                         });
                     }
                 }
-            },
-            "newcommand" | "renewcommand" | "providecommand" | "DeclareRobustCommand" => {
+            }
+            47..=50 => {
                 if self.peek() == Some('*') {
                     self.pos += 1;
                 }
@@ -336,8 +342,8 @@ impl Scanner<'_> {
                         body,
                     });
                 }
-            },
-            "DeclareMathOperator" => {
+            }
+            51 => {
                 if self.peek() == Some('*') {
                     self.pos += 1;
                 }
@@ -347,15 +353,15 @@ impl Scanner<'_> {
                     self.out.push(Tex::Define {
                         name: target.to_owned(),
                         args: 0,
-                        body: format!("\\operatorname{{{text}}}"),
+                        body: crate::text::cat3("\\operatorname{", &text, "}"),
                     });
                 }
-            },
-            "begin" => {
+            }
+            52 => {
                 let start = self.pos - "\\begin".len();
                 let env = self.argument();
-                let close = format!("\\end{{{env}}}");
-                let open = format!("\\begin{{{env}}}");
+                let close = crate::text::cat3("\\end{", &env, "}");
+                let open = crate::text::cat3("\\begin{", &env, "}");
                 let mut depth = 1usize;
                 let mut cursor = self.pos;
                 let end = loop {
@@ -382,14 +388,12 @@ impl Scanner<'_> {
                     name: env,
                     source: str_range(self.src, start, end).to_owned(),
                 });
-            },
-            "%" | "&" | "$" | "#" | "_" | "{" | "}" => self.text(name, *flags),
-            "LaTeX" => self.text("LaTeX", *flags),
-            "TeX" => self.text("TeX", *flags),
-            "ldots" | "dots" | "textellipsis" => self.text("\u{2026}", *flags),
-            "textendash" => self.text("\u{2013}", *flags),
-            "textemdash" => self.text("\u{2014}", *flags),
-            other => self.out.push(Tex::Unknown(other.to_owned())),
+            }
+            53..=61 => self.text(name, *flags),
+            62..=64 => self.text("\u{2026}", *flags),
+            65 => self.text("\u{2013}", *flags),
+            66 => self.text("\u{2014}", *flags),
+            _ => self.out.push(Tex::Unknown(name.to_owned())),
         }
     }
 
@@ -515,9 +519,7 @@ pub struct Preamble {
 
 /// Returns `true` for a package that needs no warning.
 pub(crate) fn is_supported_package(name: &str) -> bool {
-    crate::cold_tables::text(crate::cold_tables::SUPPORTED_PACKAGES)
-        .split(' ')
-        .any(|p| p == name)
+    crate::cold_tables::has_word(crate::cold_tables::SUPPORTED_PACKAGES, name)
 }
 
 /// Reads the header includes and the macros of the raw LaTeX in the body.

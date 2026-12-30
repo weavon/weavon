@@ -16,7 +16,7 @@ impl<'d, 'c> Layout<'d, 'c> {
         max_depth: usize,
         output_limit: usize,
         canvas: Canvas,
-        anchor_pages: HashMap<String, usize>,
+        anchor_pages: Vec<(String, usize)>,
         known_page_count: usize,
         known_page_names: PageNames,
         known_page_blanks: Vec<bool>,
@@ -79,7 +79,7 @@ impl<'d, 'c> Layout<'d, 'c> {
             pending_diagnostics: Vec::new(),
             section_numbers: initial_section_numbers,
             min_heading_level: 1,
-            heading_index: HashMap::new(),
+            heading_index: Vec::new(),
             blocks: &[],
             math_paths: None,
             drawn_para_format: None,
@@ -122,6 +122,7 @@ impl<'d, 'c> Layout<'d, 'c> {
                 .enumerate()
                 .map(|(index, key)| (key, index))
                 .collect();
+            self.heading_index.sort_cold_by_key(|&(k, _)| k);
             self.toc_block(doc, info)?;
         }
         if self.s.list_of_figures {
@@ -682,43 +683,18 @@ impl<'d> Layout<'d, '_> {
                 inner.bg = Some(PILL);
                 // The engine style above is the default; an author rule on
                 // `code` (element, class or inline style) wins.
-                if let Some(size) = rule.font_size {
-                    let parent = inner.size * inner.scale;
-                    let resolved = size.resolve(parent);
-                    if inner.size > 0.0 {
-                        inner.scale = (resolved / inner.size).max(0.01);
-                    }
-                } else {
+                self.apply_inline_box_style(&rule, &mut inner);
+                if rule.font_size.is_none() {
                     inner.scale *= 0.92;
                 }
-                if let Some(bold) = rule.bold {
-                    inner.bold = bold;
-                }
-                if let Some(italic) = rule.italic {
-                    inner.italic = italic;
-                }
-                inner.underline |= rule.underline;
-                inner.strike |= rule.strike;
-                if let Some(color) = rule.color {
-                    inner.color = color;
-                }
-                if let Some(fill) = rule.fill {
-                    inner.bg = fill;
-                }
-                if let Some(family) = &rule.family {
-                    inner.set_family(self.ts.fonts_mut(), family);
-                }
                 let border = rule.resolved_border(CODE_BORDER);
-                if rule.pad_top.is_some()
-                    || rule.pad_right.is_some()
-                    || rule.pad_bottom.is_some()
-                    || rule.pad_left.is_some()
+                if rule.pad.iter().any(Option::is_some)
                     || border.is_some()
                     || rule.border_radius.is_some()
                 {
                     inner.code_box = Some(CodeBox {
-                        pad_x: rule.pad_left.or(rule.pad_right).unwrap_or(1.5),
-                        pad_y: rule.pad_top.or(rule.pad_bottom).unwrap_or(0.0),
+                        pad_x: rule.pad[3].or(rule.pad[1]).unwrap_or(1.5),
+                        pad_y: rule.pad[0].or(rule.pad[2]).unwrap_or(0.0),
                         border,
                         radius: rule.border_radius.unwrap_or(0.0),
                     });
@@ -825,7 +801,7 @@ impl<'d> Layout<'d, '_> {
             inner.link = Some(idx);
             inner.color = link_color;
             let text = stringify(children);
-            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let text = crate::text::collapse_ws(&text);
             self.links.push(LinkInfo {
                 target: parsed,
                 text,
@@ -871,15 +847,11 @@ impl<'d> Layout<'d, '_> {
             && link_info.text.is_empty()
         {
             let generated = cat3(&before_text, " ", &after_text);
-            let generated = generated.split_whitespace().collect::<Vec<_>>().join(" ");
+            let generated = crate::text::collapse_ws(&generated);
             if !generated.is_empty() {
                 link_info.text = generated;
             } else if !target.title.trim().is_empty() {
-                link_info.text = target
-                    .title
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                link_info.text = crate::text::collapse_ws(&target.title);
             } else if !target.url.trim().is_empty() {
                 link_info.text = target.url.trim().to_owned();
             }

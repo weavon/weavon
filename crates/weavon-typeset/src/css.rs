@@ -36,14 +36,14 @@ mod tokens;
 
 use media::{MAX_MEDIA_DEPTH, MediaEval, evaluate_media_query_list, media_query_list};
 pub use notes::CssWarning;
-use notes::{Notes, assign, has_var};
+use notes::{Notes, has_var, set};
 
 pub(crate) use box_declarations::parse_box_declarations;
 use box_declarations::parse_box_declarations_with;
 #[cfg(test)]
 pub(crate) use box_declarations::parse_padding_value;
 use box_declarations::{
-    border_edge, parse_break_after, parse_break_before, parse_break_inside,
+    border_edge, parse_break_after, parse_break_before, parse_break_inside, parse_display,
     parse_hanging_punctuation,
 };
 pub use box_declarations::{parse_bool_flag, parse_direction};
@@ -74,7 +74,7 @@ pub use page_rules::PageRule;
 pub use page_rules::PageRules;
 pub(crate) use page_rules::{
     ContentItem, CounterStyle, LeaderKind, MarginBoxPos, MarginVAlign, NthOf, Overflow, PageGroup,
-    StringPolicy, TextOverflow, WhiteSpace,
+    StringPolicy, TextOverflow, WhiteSpace, alpha, roman,
 };
 pub(crate) use pseudo::PseudoStyle;
 use pseudo::{PseudoRule, PseudoTarget, parse_pseudo_body, parse_pseudo_selector};
@@ -241,7 +241,7 @@ impl FlexBasis {
 }
 
 /// The parsed style sheet.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Sheet {
     /// The page size of the default `@page` rule.
     pub page_size: Option<PageSize>,
@@ -263,6 +263,25 @@ pub struct Sheet {
     pseudos: Vec<PseudoRule>,
 }
 
+impl Default for Sheet {
+    #[inline(never)]
+    fn default() -> Self {
+        Self {
+            page_size: None,
+            margin: None,
+            page: PageRules::default(),
+            body: Rule::default(),
+            para: Rule::default(),
+            headings: std::array::from_fn(|_| Rule::default()),
+            class_rules: Vec::new(),
+            tag_rules: Vec::new(),
+            id_rules: Vec::new(),
+            any_rules: Vec::new(),
+            pseudos: Vec::new(),
+        }
+    }
+}
+
 impl Sheet {
     /// The distinct family names that the `font-family` declarations of the
     /// sheet name, in first-seen order. A generic family or a CSS-wide
@@ -280,22 +299,21 @@ impl Sheet {
         for rule in &self.headings {
             add(&rule.family);
         }
-        for (_, rules) in [&self.class_rules, &self.tag_rules, &self.id_rules]
-            .into_iter()
-            .flatten()
-        {
-            for rule in rules {
-                add(&rule.rule.family);
+        for buckets in [&self.class_rules, &self.tag_rules, &self.id_rules] {
+            for (_, rules) in buckets {
+                for rule in rules {
+                    add(&rule.rule.family);
+                }
             }
         }
         for rule in &self.any_rules {
             add(&rule.rule.family);
         }
-        for rule in self.page.all() {
+        self.page.for_each(&mut |rule| {
             for mbox in rule.margin_boxes().flatten() {
                 add(&mbox.style.family);
             }
-        }
+        });
         names
     }
 }
@@ -343,11 +361,8 @@ impl Sheet {
 
     /// Resolves all matching stylesheet [`BoxRule`]s for the element at
     /// `node` of `chain`.
-    pub(crate) fn resolve_box_in<'a, C: ElementChain>(
-        &'a self,
-        chain: &C,
-        node: C::Node,
-    ) -> BoxRule {
+    #[inline(never)]
+    pub(crate) fn resolve_box_in<'a>(&'a self, chain: &dyn ElementChain, node: usize) -> BoxRule {
         let element = chain.element(node);
         let mut matched = Vec::new();
         let mut collect = |rules: &'a [IndexedBoxRule]| {
@@ -373,7 +388,7 @@ impl Sheet {
         out
     }
 
-    pub(crate) fn has_targeted_box_in<C: ElementChain>(&self, chain: &C, node: C::Node) -> bool {
+    pub(crate) fn has_targeted_box_in(&self, chain: &dyn ElementChain, node: usize) -> bool {
         let element = chain.element(node);
         let matches_box = |rules: &[IndexedBoxRule]| {
             rules
@@ -405,7 +420,6 @@ impl Sheet {
             nodes: Vec<ElementData>,
         }
         impl ElementChain for Ancestors {
-            type Node = usize;
             fn element(&self, node: usize) -> ElementData<&Attr> {
                 self.nodes[node].borrowed()
             }
@@ -633,12 +647,18 @@ fn declarations_with(body: &str, notes: &mut Notes) -> (Vec<(String, String)>, b
 }
 
 /// Parses the top and bottom sizes of a `margin` shorthand.
-fn margin_ends<T: Copy>(value: &str, parse: impl Fn(&str) -> Option<T>) -> (Option<T>, Option<T>) {
-    let parts: Vec<&str> = value.split_whitespace().collect();
-    let top = parts.first().copied().and_then(&parse);
-    let bottom = match parts.len() {
-        3 | 4 => parts.get(2).copied().and_then(&parse),
-        _ => top,
+fn margin_ends<T: Copy>(value: &str, parse: fn(&str) -> Option<T>) -> (Option<T>, Option<T>) {
+    let mut parts = value.split_whitespace();
+    let first = parts.next();
+    let second = parts.next();
+    let third = parts.next();
+    let fourth = parts.next();
+    let top = first.and_then(parse);
+    let bottom = if third.is_some() && (fourth.is_none() || parts.next().is_none()) {
+        third.and_then(parse)
+    } else {
+        let _ = second;
+        top
     };
     (top, bottom)
 }
@@ -688,6 +708,150 @@ fn column_fill(value: &str) -> Option<bool> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(super) enum CssProp {
+    FontSize,
+    LineHeight,
+    Margin,
+    MarginTop,
+    MarginBottom,
+    Color,
+    FontFamily,
+    FontWeight,
+    FontStyle,
+    TextAlign,
+    Background,
+    BackgroundColor,
+    Width,
+    Height,
+    MinWidth,
+    VerticalAlign,
+    BorderRadius,
+    Direction,
+    Page,
+    Columns,
+    ColumnFill,
+    ColumnRule,
+    ColumnGap,
+    RowGap,
+    Gap,
+    Display,
+    FlexDirection,
+    FlexWrap,
+    FlexFlow,
+    JustifyContent,
+    AlignItems,
+    Flex,
+    FlexGrow,
+    FlexShrink,
+    FlexBasis,
+    TextDecoration,
+    BreakBefore,
+    BreakInside,
+    BreakAfter,
+    Float,
+    StringSet,
+    Hyphens,
+    HangingPunctuation,
+    TextAutospace,
+    TextSpacingTrim,
+    LineBreak,
+    WordBreak,
+    WritingMode,
+    TextIndent,
+    TextEmphasis,
+    TextEmphasisStyle,
+    TextEmphasisColor,
+    TextEmphasisPosition,
+    Microtype,
+    Content,
+    WhiteSpace,
+    Overflow,
+    TextOverflow,
+}
+
+impl CssProp {
+    const ALL: [Self; 70] = [
+        Self::FontSize,
+        Self::LineHeight,
+        Self::Margin,
+        Self::MarginTop,
+        Self::MarginBottom,
+        Self::Color,
+        Self::FontFamily,
+        Self::FontWeight,
+        Self::FontStyle,
+        Self::TextAlign,
+        Self::Background,
+        Self::BackgroundColor,
+        Self::Width,
+        Self::Height,
+        Self::MinWidth,
+        Self::VerticalAlign,
+        Self::BorderRadius,
+        Self::Direction,
+        Self::Page,
+        Self::Columns,
+        Self::Columns,
+        Self::ColumnFill,
+        Self::ColumnRule,
+        Self::ColumnGap,
+        Self::RowGap,
+        Self::Gap,
+        Self::Gap,
+        Self::Display,
+        Self::FlexDirection,
+        Self::FlexWrap,
+        Self::FlexFlow,
+        Self::JustifyContent,
+        Self::AlignItems,
+        Self::Flex,
+        Self::FlexGrow,
+        Self::FlexShrink,
+        Self::FlexBasis,
+        Self::TextDecoration,
+        Self::TextDecoration,
+        Self::BreakBefore,
+        Self::BreakBefore,
+        Self::BreakInside,
+        Self::BreakInside,
+        Self::BreakAfter,
+        Self::BreakAfter,
+        Self::Float,
+        Self::StringSet,
+        Self::Hyphens,
+        Self::Hyphens,
+        Self::HangingPunctuation,
+        Self::TextAutospace,
+        Self::TextSpacingTrim,
+        Self::LineBreak,
+        Self::WordBreak,
+        Self::WritingMode,
+        Self::TextIndent,
+        Self::TextEmphasis,
+        Self::TextEmphasis,
+        Self::TextEmphasisStyle,
+        Self::TextEmphasisStyle,
+        Self::TextEmphasisColor,
+        Self::TextEmphasisColor,
+        Self::TextEmphasisPosition,
+        Self::TextEmphasisPosition,
+        Self::Microtype,
+        Self::Microtype,
+        Self::Content,
+        Self::WhiteSpace,
+        Self::Overflow,
+        Self::TextOverflow,
+    ];
+
+    pub(super) fn parse(name: &str) -> Option<Self> {
+        crate::cold_tables::word_index(crate::cold_tables::CSS_PROPS, name)
+            .and_then(|i| Self::ALL.get(i).copied())
+    }
+}
+
+#[inline(never)]
 fn apply(
     rule: &mut Rule,
     decls: &[(String, String)],
@@ -699,190 +863,102 @@ fn apply(
         if notes.capturing() && has_var(value) {
             notes.value(label, name, value);
         }
-        weavon_ast::match_name! { name.as_str(),
-            "font-size" => assign(notes, label, name, value, &mut rule.font_size, size(value)),
-            "line-height" => {
-                assign(notes, label, name, value, &mut rule.line_height, line_height(value));
-            },
-            "margin" => {
+        let ok = match CssProp::parse(name) {
+            Some(CssProp::FontSize) => set(&mut rule.font_size, size(value)),
+            Some(CssProp::LineHeight) => set(&mut rule.line_height, line_height(value)),
+            Some(CssProp::Margin) => {
                 let (top, bottom) = margin_ends(value, size);
-                assign(notes, label, name, value, &mut rule.margin_top, top);
-                assign(notes, label, name, value, &mut rule.margin_bottom, bottom);
-            },
-            "margin-top" => assign(notes, label, name, value, &mut rule.margin_top, size(value)),
-            "margin-bottom" => assign(notes, label, name, value, &mut rule.margin_bottom, size(value)),
-            "color" => assign(notes, label, name, value, &mut rule.color, parse_color(value)),
-            "font-family" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut rule.family,
-                FontFamily::parse(value),
-            ),
-            "columns" | "column-count" => {
-                assign(notes, label, name, value, &mut rule.columns, column_count(value));
-                if column_ignored(value) {
-                    notes.value(label, name, value);
-                }
-            },
-            "column-gap" => assign(notes, label, name, value, &mut rule.column_gap, Gap::parse(value)),
-            "gap" | "grid-gap" => {
-                if let Some([_, column]) = Gap::parse_pair(value) {
-                    rule.column_gap = Some(column);
-                } else {
-                    notes.value(label, name, value);
-                }
-            },
-            "column-fill" => assign(notes, label, name, value, &mut rule.balance, column_fill(value)),
-            "column-rule" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut rule.column_rule,
-                border_edge(value),
-            ),
-            "text-align" => assign(notes, label, name, value, &mut rule.text_align, Align::parse(value)),
-            "direction" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut rule.direction,
-                parse_direction(value),
-            ),
-            "hyphens" | "-webkit-hyphens" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut rule.hyphens,
-                Hyphens::parse(value),
-            ),
-            "hanging-punctuation" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut rule.protrusion,
-                parse_hanging_punctuation(value),
-            ),
-            "text-autospace" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut rule.text_autospace,
-                TextAutospace::parse(value),
-            ),
-            "text-spacing-trim" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut rule.text_spacing_trim,
-                TextSpacingTrim::parse(value),
-            ),
-            "line-break" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut rule.line_break,
-                parse_line_break(value),
-            ),
-            "word-break" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut rule.word_break,
-                parse_word_break(value),
-            ),
-            "writing-mode" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut rule.vertical,
-                parse_vertical(value),
-            ),
-            "text-indent" => assign(notes, label, name, value, &mut rule.text_indent, size(value)),
-            "text-emphasis" | "-webkit-text-emphasis" => {
+                set(&mut rule.margin_top, top) & set(&mut rule.margin_bottom, bottom)
+            }
+            Some(CssProp::MarginTop) => set(&mut rule.margin_top, size(value)),
+            Some(CssProp::MarginBottom) => set(&mut rule.margin_bottom, size(value)),
+            Some(CssProp::Color) => set(&mut rule.color, parse_color(value)),
+            Some(CssProp::FontFamily) => set(&mut rule.family, FontFamily::parse(value)),
+            Some(CssProp::Columns) => {
+                set(&mut rule.columns, column_count(value)) && !column_ignored(value)
+            }
+            Some(CssProp::ColumnGap) => set(&mut rule.column_gap, Gap::parse(value)),
+            Some(CssProp::Gap) => set(&mut rule.column_gap, Gap::parse_pair(value).map(|[_, c]| c)),
+            Some(CssProp::ColumnFill) => set(&mut rule.balance, column_fill(value)),
+            Some(CssProp::ColumnRule) => set(&mut rule.column_rule, border_edge(value)),
+            Some(CssProp::TextAlign) => set(&mut rule.text_align, Align::parse(value)),
+            Some(CssProp::Direction) => set(&mut rule.direction, parse_direction(value)),
+            Some(CssProp::Hyphens) => set(&mut rule.hyphens, Hyphens::parse(value)),
+            Some(CssProp::HangingPunctuation) => {
+                set(&mut rule.protrusion, parse_hanging_punctuation(value))
+            }
+            Some(CssProp::TextAutospace) => {
+                set(&mut rule.text_autospace, TextAutospace::parse(value))
+            }
+            Some(CssProp::TextSpacingTrim) => {
+                set(&mut rule.text_spacing_trim, TextSpacingTrim::parse(value))
+            }
+            Some(CssProp::LineBreak) => set(&mut rule.line_break, parse_line_break(value)),
+            Some(CssProp::WordBreak) => set(&mut rule.word_break, parse_word_break(value)),
+            Some(CssProp::WritingMode) => set(&mut rule.vertical, parse_vertical(value)),
+            Some(CssProp::TextIndent) => set(&mut rule.text_indent, size(value)),
+            Some(CssProp::TextEmphasis) => {
                 apply_emphasis_shorthand(&mut rule.text_emphasis, value);
-            },
-            "text-emphasis-style" | "-webkit-text-emphasis-style" => {
+                true
+            }
+            Some(CssProp::TextEmphasisStyle) => {
                 apply_emphasis_style(&mut rule.text_emphasis, value);
-            },
-            "text-emphasis-color" | "-webkit-text-emphasis-color" => {
+                true
+            }
+            Some(CssProp::TextEmphasisColor) => {
                 if let Some(col) = parse_color(value) {
                     if let Some(Some(em)) = rule.text_emphasis.as_mut() {
                         em.color = Some(col);
                     }
+                    true
                 } else {
-                    notes.value(label, name, value);
+                    false
                 }
-            },
-            "text-emphasis-position" | "-webkit-text-emphasis-position" => {
+            }
+            Some(CssProp::TextEmphasisPosition) => {
                 if let Some(pos) = parse_emphasis_position(value) {
                     if let Some(Some(em)) = rule.text_emphasis.as_mut() {
                         em.position = pos;
                     }
+                    true
                 } else {
-                    notes.value(label, name, value);
+                    false
                 }
-            },
-            "microtype" | "-weavon-microtype" => {
+            }
+            Some(CssProp::Microtype) => {
                 if let Some(enabled) = parse_bool_flag(value) {
                     rule.protrusion = Some(enabled);
                     rule.expansion = Some(enabled);
+                    true
                 } else {
-                    notes.value(label, name, value);
+                    false
                 }
-            },
-            "break-before" | "page-break-before" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut rule.break_before,
-                parse_break_before(value),
+            }
+            Some(CssProp::BreakBefore) => set(&mut rule.break_before, parse_break_before(value)),
+            Some(CssProp::BreakInside) => set(&mut rule.break_inside, parse_break_inside(value)),
+            Some(CssProp::BreakAfter) => set(&mut rule.break_after, parse_break_after(value)),
+            Some(CssProp::StringSet) => set(&mut rule.string_set, parse_string_sets(value)),
+            Some(CssProp::Page) => set(&mut rule.page, parse_page_name(value)),
+            Some(CssProp::Display) => set(
+                &mut rule.display,
+                parse_display(&value.to_ascii_lowercase()),
             ),
-            "break-inside" | "page-break-inside" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut rule.break_inside,
-                parse_break_inside(value),
-            ),
-            "break-after" | "page-break-after" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut rule.break_after,
-                parse_break_after(value),
-            ),
-            "string-set" => assign(
-                notes,
-                label,
-                name,
-                value,
-                &mut rule.string_set,
-                parse_string_sets(value),
-            ),
-            "page" => assign(notes, label, name, value, &mut rule.page, parse_page_name(value)),
-            "display" => weavon_ast::match_name! { value.to_ascii_lowercase().as_str(),
-                "none" => rule.display = Some(Display::None),
-                "flex" | "inline-flex" => rule.display = Some(Display::Flex),
-                "block" | "inline" | "inline-block" => rule.display = Some(Display::Block),
-                _ => notes.value(label, name, value),
-            },
-            _ => if paired && notes.capturing() {
-                parse_box_declarations_with(std::slice::from_ref(decl), &mut BoxRule::default(), notes, label);
-            } else { notes.property(label, name, value); },
+            _ => {
+                if paired && notes.capturing() {
+                    parse_box_declarations_with(
+                        std::slice::from_ref(decl),
+                        &mut BoxRule::default(),
+                        notes,
+                        label,
+                    );
+                } else {
+                    notes.property(label, name, value);
+                }
+                true
+            }
+        };
+        if !ok {
+            notes.value(label, name, value);
         }
     }
 }

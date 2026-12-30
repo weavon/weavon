@@ -559,8 +559,13 @@ pub(crate) struct Extent {
 }
 
 type PunctMetricsEntry = (f64, Option<(f64, f64)>, bool);
-/// A cache of one value for each font, CJK preference and character.
-type CharCache<T> = HashMap<(Font, bool, char), Option<T>>;
+type FastCharEntry = (usize, u16, f64);
+
+#[derive(Clone, Copy, Default)]
+struct CharCacheEntry {
+    box_metrics: Option<Option<PunctMetricsEntry>>,
+    fast: Option<Option<FastCharEntry>>,
+}
 
 /// A stack and the face index of each stack entry.
 type Chain = (FontStack, Vec<usize>);
@@ -597,25 +602,22 @@ pub struct Fonts {
     cjk_runs: bool,
     /// The interned `font-family` lists, by [`FamilyId`].
     family_lists: Vec<FamilyList>,
-    /// The [`FamilyId`] of each interned list.
-    list_ids: HashMap<FamilyList, FamilyId>,
     /// The list of each resolved `font-family` value.
-    family_ids: HashMap<Vec<FamilyName>, Option<FamilyId>>,
+    family_ids: Vec<(Vec<FamilyName>, Option<FamilyId>)>,
     /// The chains of each font with a list and the CJK chain 0.
-    css_stacks: HashMap<Font, StackPair>,
+    css_stacks: Vec<(Font, StackPair)>,
     /// The number of entries of all chains in `css_stacks`.
     chain_entries: usize,
     /// The font resources that the text uses, in the order of first use.
     pub variants: Vec<Variant>,
     by_variant: Vec<((usize, bool, bool, Codes), usize)>,
     /// The cached widths of each font.
-    widths: HashMap<Font, HashMap<String, f64>>,
+    widths: Vec<(Font, HashMap<String, f64>)>,
     /// The number of widths in `widths`.
     cached_widths: usize,
     plain: Vec<plain::PlainFont>,
     last_plain: usize,
-    box_metrics: CharCache<PunctMetricsEntry>,
-    char_fast: CharCache<(usize, u16, f64)>,
+    char_cache: HashMap<(Font, bool, char), CharCacheEntry>,
     missing: Vec<char>,
     complex: Vec<&'static str>,
     extra_ids: usize,

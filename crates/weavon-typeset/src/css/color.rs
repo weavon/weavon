@@ -37,17 +37,7 @@ pub(super) fn is_bg_image_fn(lower: &str) -> bool {
     if let Some((name, _)) = lower.split_once('(')
         && lower.ends_with(')')
     {
-        return weavon_ast::is_name!(
-            name,
-            "url"
-                | "image-set"
-                | "linear-gradient"
-                | "radial-gradient"
-                | "conic-gradient"
-                | "repeating-linear-gradient"
-                | "repeating-radial-gradient"
-                | "repeating-conic-gradient"
-        );
+        return crate::cold_tables::has_word(crate::cold_tables::CSS_BG_IMAGE_FNS, name);
     }
     false
 }
@@ -57,22 +47,8 @@ pub(super) fn is_background_shorthand_token(token: &str) -> bool {
     if is_bg_image_fn(&lower) {
         return true;
     }
-    if weavon_ast::is_name!(
-        lower.as_str(),
-        "none"
-            | "no-repeat"
-            | "repeat"
-            | "repeat-x"
-            | "repeat-y"
-            | "space"
-            | "round"
-            | "scroll"
-            | "fixed"
-            | "local"
-            | "border-box"
-            | "padding-box"
-            | "content-box"
-    ) || is_bg_position_token(&lower)
+    if crate::cold_tables::has_word(crate::cold_tables::CSS_BG_TOKENS, &lower)
+        || is_bg_position_token(&lower)
         || is_bg_size_token(&lower)
     {
         return true;
@@ -202,31 +178,6 @@ pub(crate) fn parse_color(value: &str) -> Option<Rgb> {
         let [r, g, b] = parts;
         return Some([r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)]);
     }
-    let rgb = weavon_ast::match_name! { value.as_str(),
-        "black" => [0u8, 0, 0],
-        "white" => [255, 255, 255],
-        "red" => [255, 0, 0],
-        "green" => [0, 128, 0],
-        "blue" => [0, 0, 255],
-        "yellow" => [255, 255, 0],
-        "orange" => [255, 165, 0],
-        "purple" => [128, 0, 128],
-        "gray" | "grey" => [128, 128, 128],
-        "silver" => [192, 192, 192],
-        "maroon" => [128, 0, 0],
-        "navy" => [0, 0, 128],
-        "teal" => [0, 128, 128],
-        "olive" => [128, 128, 0],
-        "lime" => [0, 255, 0],
-        "aqua" | "cyan" => [0, 255, 255],
-        "fuchsia" | "magenta" => [255, 0, 255],
-        "pink" => [255, 192, 203],
-        "brown" => [165, 42, 42],
-        _ => return None,
-    };
-    Some([
-        f64::from(rgb[0]) / 255.0,
-        f64::from(rgb[1]) / 255.0,
-        f64::from(rgb[2]) / 255.0,
-    ])
+    let hex = crate::cold_tables::lookup_kv(crate::cold_tables::CSS_NAMED_COLORS, ' ', &value)?;
+    parse_color(hex)
 }

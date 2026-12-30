@@ -1,7 +1,7 @@
 use super::*;
 
 /// The declarations of one body/paragraph/heading rule that the engine uses.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Rule {
     /// The font size.
     pub font_size: Option<Size>,
@@ -36,6 +36,42 @@ pub struct Rule {
     pub(crate) display: Option<Display>,
     /// The CSS `page` property, as in [`BoxRule::page`].
     pub(crate) page: Option<Option<String>>,
+}
+
+impl Default for Rule {
+    #[inline(never)]
+    fn default() -> Self {
+        Self {
+            font_size: None,
+            line_height: None,
+            margin_top: None,
+            margin_bottom: None,
+            color: None,
+            family: None,
+            columns: None,
+            balance: None,
+            column_rule: None,
+            column_gap: None,
+            text_align: None,
+            direction: None,
+            hyphens: None,
+            protrusion: None,
+            expansion: None,
+            text_autospace: None,
+            text_spacing_trim: None,
+            line_break: None,
+            word_break: None,
+            vertical: None,
+            text_indent: None,
+            text_emphasis: None,
+            break_before: None,
+            break_inside: None,
+            break_after: None,
+            string_set: None,
+            display: None,
+            page: None,
+        }
+    }
 }
 
 /// One piece of the value of a CSS `string-set` assignment.
@@ -182,10 +218,7 @@ pub(crate) struct BoxRule {
     pub(crate) fill: Option<Option<Rgb>>,
     pub(crate) borders: [BorderEdge; 4],
     pub(crate) border_radius: Option<f64>,
-    pub(crate) pad_top: Option<f64>,
-    pub(crate) pad_right: Option<f64>,
-    pub(crate) pad_bottom: Option<f64>,
-    pub(crate) pad_left: Option<f64>,
+    pub(crate) pad: [Option<f64>; 4],
     pub(crate) margin_top: Option<Gap>,
     pub(crate) margin_bottom: Option<Gap>,
     pub(crate) font_size: Option<Size>,
@@ -230,10 +263,6 @@ macro_rules! with_optional_fields {
             min_width,
             fill,
             border_radius,
-            pad_top,
-            pad_right,
-            pad_bottom,
-            pad_left,
             margin_top,
             margin_bottom,
             font_size,
@@ -255,7 +284,32 @@ macro_rules! with_optional_fields {
     };
 }
 
+#[inline(never)]
+pub(super) fn merge_borders(dst: &mut [BorderEdge; 4], src: &[BorderEdge; 4]) {
+    for (d, s) in dst.iter_mut().zip(src) {
+        d.merge(s);
+    }
+}
+
+#[inline(never)]
+pub(super) fn resolved_borders(
+    borders: &[BorderEdge; 4],
+    default_color: Rgb,
+) -> [Option<(Rgb, f64)>; 4] {
+    std::array::from_fn(|side| borders[side].resolved(default_color))
+}
+
+#[inline(never)]
+pub(super) fn merge_opt_f64(dst: &mut [Option<f64>], src: &[Option<f64>]) {
+    for (d, &s) in dst.iter_mut().zip(src) {
+        if s.is_some() {
+            *d = s;
+        }
+    }
+}
+
 impl BoxRule {
+    #[inline(never)]
     pub(crate) fn merge(&mut self, other: &BoxRule) {
         macro_rules! opt {
             ($($field:ident),*) => {
@@ -265,9 +319,8 @@ impl BoxRule {
             };
         }
         with_optional_fields!(opt);
-        for (dst, src) in self.borders.iter_mut().zip(&other.borders) {
-            dst.merge(src);
-        }
+        merge_opt_f64(&mut self.pad, &other.pad);
+        merge_borders(&mut self.borders, &other.borders);
         self.underline |= other.underline;
         self.strike |= other.strike;
     }
@@ -275,7 +328,7 @@ impl BoxRule {
     /// Resolves the border of each side (`top`, `right`, `bottom`, `left`)
     /// into a stroke when that side is visible.
     pub(crate) fn resolved_borders(&self, default_color: Rgb) -> [Option<(Rgb, f64)>; 4] {
-        std::array::from_fn(|side| self.borders[side].resolved(default_color))
+        resolved_borders(&self.borders, default_color)
     }
 
     pub(crate) fn has_border(&self) -> bool {
@@ -285,10 +338,7 @@ impl BoxRule {
     pub(crate) fn has_visible_box(&self) -> bool {
         self.fill.flatten().is_some()
             || self.resolved_borders([0.0; 3]).iter().any(Option::is_some)
-            || [self.pad_top, self.pad_right, self.pad_bottom, self.pad_left]
-                .into_iter()
-                .flatten()
-                .any(|pad| pad > 0.0)
+            || self.pad.into_iter().flatten().any(|pad| pad > 0.0)
     }
 
     /// Resolves a uniform border on all four sides, or `None` when the sides
@@ -308,6 +358,7 @@ impl BoxRule {
             ($($field:ident),*) => { true $(&& self.$field.is_none())* };
         }
         with_optional_fields!(none)
+            && self.pad.iter().all(Option::is_none)
             && self.borders.iter().all(BorderEdge::is_empty)
             && !self.underline
             && !self.strike
@@ -395,9 +446,8 @@ impl ElementData {
 
 /// The ancestor chain that selector matching walks from a target element.
 pub(crate) trait ElementChain {
-    type Node: Copy;
-    fn element(&self, node: Self::Node) -> ElementData<&Attr>;
-    fn parent(&self, node: Self::Node) -> Option<Self::Node>;
+    fn element(&self, node: usize) -> ElementData<&Attr>;
+    fn parent(&self, node: usize) -> Option<usize>;
 }
 
 /// The most ancestor steps that selector matching walks.
@@ -419,7 +469,7 @@ impl BoxSelector {
         (ids, classes, tags)
     }
 
-    pub(crate) fn matches<C: ElementChain>(&self, chain: &C, node: C::Node) -> bool {
+    pub(crate) fn matches(&self, chain: &dyn ElementChain, node: usize) -> bool {
         let mut pending = 1u32 << (self.parts.len() - 1);
         let mut current = Some(node);
         // Each bit is a compound that can match this ancestor. A descendant

@@ -343,13 +343,13 @@ impl HyphenTable {
         // moves each place by one.
         let mut levels = vec![0u8; letters.len()];
         self.trie.raise_levels(&letters, &mut levels);
-        let places = char_starts.iter().zip(levels.iter().skip(1)).enumerate();
-        places
-            .filter(|&(at, (_, level))| {
-                at >= MIN_BEFORE_BREAK && word_len - at >= self.right_min && level % 2 == 1
-            })
-            .map(|(_, (&start, _))| start)
-            .collect()
+        let mut out = Vec::new();
+        for at in MIN_BEFORE_BREAK..word_len.saturating_sub(self.right_min.saturating_sub(1)) {
+            if levels.get(at + 1).is_some_and(|level| level % 2 == 1) {
+                out.push(char_starts[at]);
+            }
+        }
+        out
     }
 
     /// The number of a letter in the patterns. A letter that no pattern has

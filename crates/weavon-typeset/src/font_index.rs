@@ -8,7 +8,7 @@
 //! stores face metadata and `cmap` page bitmaps so a hit skips font parsing when
 //! the scan roots, depths and modification times of directories and fonts match.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use weavon_ast::SortCold as _;
@@ -261,7 +261,7 @@ fn write_cache(host: &mut dyn Host, path: &str, bytes: &[u8]) {
     let Ok(dir) = host.create_temporary_directory(parent, "weavon-fonts") else {
         return;
     };
-    let tmp = weavon_ast::join_text!(dir.as_str(), "/index.bin");
+    let tmp = crate::text::join_path(&dir, "index.bin");
     if host.write_file(&tmp, bytes).is_err() || host.rename(&tmp, path).is_err() {
         let _ = host.remove_file(&tmp);
     }
@@ -280,9 +280,9 @@ fn cache_file_path(context: &mut Context) -> Option<String> {
     if let Some(home) = context.host().environment_variable("HOME")
         && !home.is_empty()
     {
-        return Some(weavon_ast::join_text!(
-            home.trim_end_matches('/'),
-            "/Library/Caches/weavon/font-index-v3.bin"
+        return Some(crate::text::join_path(
+            &home,
+            "Library/Caches/weavon/font-index-v3.bin",
         ));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -290,17 +290,14 @@ fn cache_file_path(context: &mut Context) -> Option<String> {
         if let Some(xdg) = context.host().environment_variable("XDG_CACHE_HOME")
             && !xdg.is_empty()
         {
-            return Some(weavon_ast::join_text!(
-                xdg.trim_end_matches('/'),
-                "/weavon/font-index-v3.bin"
-            ));
+            return Some(crate::text::join_path(&xdg, "weavon/font-index-v3.bin"));
         }
         if let Some(home) = context.host().environment_variable("HOME")
             && !home.is_empty()
         {
-            return Some(weavon_ast::join_text!(
-                home.trim_end_matches('/'),
-                "/.cache/weavon/font-index-v3.bin"
+            return Some(crate::text::join_path(
+                &home,
+                ".cache/weavon/font-index-v3.bin",
             ));
         }
     }
@@ -308,9 +305,9 @@ fn cache_file_path(context: &mut Context) -> Option<String> {
     if let Some(local) = context.host().environment_variable("LOCALAPPDATA")
         && !local.is_empty()
     {
-        return Some(weavon_ast::join_text!(
-            local.replace('\\', "/").trim_end_matches('/'),
-            "/weavon/cache/font-index-v3.bin"
+        return Some(crate::text::join_path(
+            &local.replace('\\', "/"),
+            "weavon/cache/font-index-v3.bin",
         ));
     }
     context
@@ -318,7 +315,7 @@ fn cache_file_path(context: &mut Context) -> Option<String> {
         .user_data_dir
         .as_deref()
         .filter(|d| !d.is_empty())
-        .map(|d| weavon_ast::join_text!(d.trim_end_matches('/'), "/font-index-v3.bin"))
+        .map(|d| crate::text::join_path(d, "font-index-v3.bin"))
 }
 
 /// Returns platform system font directories with search depths.
@@ -337,10 +334,7 @@ pub(crate) fn platform_font_dirs(context: &mut Context) -> Vec<(String, usize)> 
             ("/Library/Fonts".to_owned(), 1),
         ];
         if let Some(home) = var(context, "HOME") {
-            dirs.push((
-                weavon_ast::join_text!(home.trim_end_matches('/'), "/Library/Fonts"),
-                2,
-            ));
+            dirs.push((crate::text::join_path(&home, "Library/Fonts"), 2));
         }
         dirs
     }
@@ -352,12 +346,11 @@ pub(crate) fn platform_font_dirs(context: &mut Context) -> Vec<(String, usize)> 
             "/usr/local/share/fonts".to_owned(),
         ];
         if let Some(xdg) = var(context, "XDG_DATA_HOME") {
-            defaults.push(weavon_ast::join_text!(xdg.trim_end_matches('/'), "/fonts"));
+            defaults.push(crate::text::join_path(&xdg, "fonts"));
         }
         if let Some(home) = var(context, "HOME") {
-            let base = home.trim_end_matches('/');
-            defaults.push(weavon_ast::join_text!(base, "/.local/share/fonts"));
-            defaults.push(weavon_ast::join_text!(base, "/.fonts"));
+            defaults.push(crate::text::join_path(&home, ".local/share/fonts"));
+            defaults.push(crate::text::join_path(&home, ".fonts"));
         }
         for d in defaults {
             if !dirs.iter().any(|(existing, _)| existing == &d) {
@@ -369,18 +362,12 @@ pub(crate) fn platform_font_dirs(context: &mut Context) -> Vec<(String, usize)> 
     #[cfg(target_os = "windows")]
     {
         let win = var(context, "WINDIR").unwrap_or_else(|| "C:/Windows".to_owned());
-        let mut dirs = vec![(format!("{}/Fonts", win.trim_end_matches('/')), 1)];
+        let mut dirs = vec![(crate::text::join_path(&win, "Fonts"), 1)];
         if let Some(local) = var(context, "LOCALAPPDATA") {
-            dirs.push((
-                weavon_ast::join_text!(local.trim_end_matches('/'), "/Microsoft/Windows/Fonts"),
-                1,
-            ));
+            dirs.push((crate::text::join_path(&local, "Microsoft/Windows/Fonts"), 1));
         } else if let Some(profile) = var(context, "USERPROFILE") {
             dirs.push((
-                weavon_ast::join_text!(
-                    profile.trim_end_matches('/'),
-                    "/AppData/Local/Microsoft/Windows/Fonts"
-                ),
+                crate::text::join_path(&profile, "AppData/Local/Microsoft/Windows/Fonts"),
                 1,
             ));
         }
@@ -408,19 +395,15 @@ pub(crate) fn collect_fontconfig_dirs(context: &mut Context) -> Vec<(String, usi
     if let Some(xdg) = context.host().environment_variable("XDG_CONFIG_HOME")
         && !xdg.is_empty()
     {
-        seeds.push(weavon_ast::join_text!(
-            xdg.trim_end_matches('/'),
-            "/fontconfig/fonts.conf"
-        ));
+        seeds.push(crate::text::join_path(&xdg, "fontconfig/fonts.conf"));
     } else if let Some(home) = context.host().environment_variable("HOME")
         && !home.is_empty()
     {
-        let base = home.trim_end_matches('/');
-        seeds.push(weavon_ast::join_text!(
-            base,
-            "/.config/fontconfig/fonts.conf"
+        seeds.push(crate::text::join_path(
+            &home,
+            ".config/fontconfig/fonts.conf",
         ));
-        seeds.push(weavon_ast::join_text!(base, "/.fonts.conf"));
+        seeds.push(crate::text::join_path(&home, ".fonts.conf"));
     }
 
     let mut out = Vec::new();
@@ -574,7 +557,9 @@ fn resolve_fc_path(
     let trimmed = raw.trim();
     if let Some(rest) = trimmed.strip_prefix("~/") {
         return match context.host().environment_variable("HOME") {
-            Some(home) if !home.is_empty() => format!("{}/{rest}", home.trim_end_matches('/')),
+            Some(home) if !home.is_empty() => {
+                weavon_ast::join_text!(home.trim_end_matches('/'), "/", rest)
+            }
             _ => String::new(),
         };
     }
@@ -703,21 +688,23 @@ impl FontIndex {
         }
 
         scored.sort_cold_by(|a, b| a.0.cmp(&b.0));
-        scored
-            .into_iter()
-            .take(limit)
-            .filter_map(|(_, idx)| {
-                let face = self.faces.get(idx)?;
-                let path = self.paths.get(face.path_id as usize)?.clone();
-                Some(RankedCandidate {
-                    path,
-                    face_index: usize::from(face.face_index),
-                    family: face.family.clone(),
-                    class: face.class,
-                    has_pictures: face.has_pictures,
-                })
-            })
-            .collect()
+        let mut out = Vec::with_capacity(scored.len().min(limit));
+        for (_, idx) in scored.into_iter().take(limit) {
+            let Some(face) = self.faces.get(idx) else {
+                continue;
+            };
+            let Some(path) = self.paths.get(face.path_id as usize) else {
+                continue;
+            };
+            out.push(RankedCandidate {
+                path: path.clone(),
+                face_index: usize::from(face.face_index),
+                family: face.family.clone(),
+                class: face.class,
+                has_pictures: face.has_pictures,
+            });
+        }
+        out
     }
 
     /// Finds a bold companion face (`weight >= 600`, upright) in the same family

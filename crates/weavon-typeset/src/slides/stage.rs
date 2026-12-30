@@ -4,8 +4,6 @@
 //! display list has its origin at the bottom left corner, and [`Stage`]
 //! converts each position one time.
 
-use std::collections::HashMap;
-
 use weavon_core::Context;
 use weavon_font::Direction;
 use weavon_scene::{
@@ -13,6 +11,7 @@ use weavon_scene::{
     SceneDoc, SignedLength, Strike, ThemeColors,
 };
 
+use crate::cold_tables::{self, message};
 use crate::css::FamilyName;
 use crate::display::{
     Artifact, Canvas, Cap, DisplayList, DrawOp, Join, PaintOp, Path, Pen, Rect, Saved, Segment,
@@ -23,7 +22,7 @@ use crate::font::{Font, Fonts, Rgb};
 use crate::graphics::Graphics;
 use crate::layout::{Action, Annot, MAX_PAGE_LIMIT, Outline, Rendered};
 use crate::tags::{Mark, Tagger};
-use crate::text::cat_u2;
+use crate::text::push_parts;
 use crate::{PdfResult as Result, pdf_err};
 
 pub(crate) const BLACK: Rgb = [0.0; 3];
@@ -126,7 +125,7 @@ pub(crate) struct Stage<'a> {
     annots: Vec<Annot>,
     outlines: Vec<Outline>,
     out: DisplayList,
-    substitutes: HashMap<(Option<FontId>, bool, bool), Substitute>,
+    substitutes: Vec<((Option<FontId>, bool, bool), Substitute)>,
 }
 
 impl<'a> Stage<'a> {
@@ -159,7 +158,7 @@ impl<'a> Stage<'a> {
             annots: Vec::new(),
             outlines: Vec::new(),
             out: DisplayList::new(canvas),
-            substitutes: HashMap::new(),
+            substitutes: Vec::new(),
         }
     }
 
@@ -167,12 +166,9 @@ impl<'a> Stage<'a> {
         if pages <= self.max_pages {
             return Ok(());
         }
-        Err(pdf_err(cat_u2(
-            "The document needs more than ",
-            self.max_pages as u64,
-            " pages. Increase the limit with -V pdf-max-pages=N (up to ",
-            MAX_PAGE_LIMIT as u64,
-            ") or shorten the document.",
+        Err(pdf_err(message(
+            cold_tables::SCENE_MAX_PAGES,
+            &[&self.max_pages.to_string(), &MAX_PAGE_LIMIT.to_string()],
         )))
     }
 
@@ -189,7 +185,7 @@ impl<'a> Stage<'a> {
         self.output = self.output.saturating_add(page.byte_len());
         self.pages.push(page);
         if self.output > self.output_limit {
-            return Err(pdf_err("The PDF is larger than the output size limit."));
+            return Err(pdf_err(cold_tables::text(cold_tables::SCENE_OUTPUT_LIMIT)));
         }
         Ok(())
     }
@@ -219,7 +215,7 @@ impl<'a> Stage<'a> {
     }
 
     pub(crate) fn outline(&mut self, title: &str) {
-        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = crate::text::collapse_ws(title);
         if !title.is_empty() {
             self.outlines.push(Outline {
                 level: 1,
@@ -266,11 +262,12 @@ impl<'a> Stage<'a> {
         [area.x, self.page_height() - area.bottom(), area.w, area.h].into()
     }
 
+    #[inline(never)]
     fn scoped(
         &mut self,
         saved: Saved,
         matrix: Option<[f64; 6]>,
-        body: impl FnOnce(&mut Self) -> Result<()>,
+        body: &mut dyn FnMut(&mut Self) -> Result<()>,
     ) -> Result<()> {
         // A marked-content sequence and a graphics state nest completely.
         self.tags.close(&mut self.out);
@@ -287,16 +284,17 @@ impl<'a> Stage<'a> {
     pub(crate) fn clipped(
         &mut self,
         area: Area,
-        body: impl FnOnce(&mut Self) -> Result<()>,
+        body: &mut dyn FnMut(&mut Self) -> Result<()>,
     ) -> Result<()> {
         self.scoped(Saved::Clip(self.rect(area)), None, body)
     }
 
+    #[inline(never)]
     pub(crate) fn turned(
         &mut self,
         degrees: f64,
         center: (f64, f64),
-        body: impl FnOnce(&mut Self) -> Result<()>,
+        body: &mut dyn FnMut(&mut Self) -> Result<()>,
     ) -> Result<()> {
         if degrees.rem_euclid(360.0) == 0.0 {
             return body(self);
@@ -411,11 +409,23 @@ impl<'a> Stage<'a> {
     }
 
     pub(crate) fn svg(&mut self, body: &str, area: Area) -> Result<bool> {
-        let (w, h) = (area.w.max(0.01), area.h.max(0.01));
-        let mut url = String::from("data:image/svg+xml,");
-        let head = format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">"#
+        let (w, h) = (area.w.max(0.01).to_string(), area.h.max(0.01).to_string());
+        let mut head = String::new();
+        push_parts(
+            &mut head,
+            &[
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width=""#,
+                &w,
+                r#"" height=""#,
+                &h,
+                r#"" viewBox="0 0 "#,
+                &w,
+                " ",
+                &h,
+                r#"">"#,
+            ],
         );
+        let mut url = String::from("data:image/svg+xml,");
         for part in [head.as_str(), body, "</svg>"] {
             for c in part.chars() {
                 match c {
@@ -454,7 +464,7 @@ impl<'a> Stage<'a> {
 
     fn substitute(&mut self, face: Option<FontId>, bold: bool, italic: bool) -> Result<Substitute> {
         let key = (face, bold, italic);
-        if let Some(found) = self.substitutes.get(&key) {
+        if let Some((_, found)) = self.substitutes.iter().find(|(k, _)| *k == key) {
             return Ok(*found);
         }
         let mut found = Substitute {
@@ -471,7 +481,7 @@ impl<'a> Stage<'a> {
             found.line = Metrics::of(name).line();
             self.fonts.prepare_stack(found.font)?;
         }
-        self.substitutes.insert(key, found);
+        self.substitutes.push((key, found));
         Ok(found)
     }
 

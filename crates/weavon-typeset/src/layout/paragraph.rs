@@ -344,7 +344,7 @@ impl<'d> Layout<'d, '_> {
         align: Align,
     ) -> Result<()> {
         let base_dir = paragraph_base_direction(pieces, self.effective_dir());
-        self.flow_lines(x, w, base, lh, align, |layout, width| {
+        self.flow_lines(x, w, base, lh, align, &mut |layout, width| {
             layout.wrap_prose_with_dir(pieces, x, width, base, align, base_dir)
         })?;
         Ok(())
@@ -352,6 +352,7 @@ impl<'d> Layout<'d, '_> {
 
     /// Draws the lines that `wrap` makes for a width. Returns the lines, or
     /// `None` when a page of another width changed them.
+    #[inline(never)]
     pub(super) fn flow_lines(
         &mut self,
         x: f64,
@@ -359,7 +360,7 @@ impl<'d> Layout<'d, '_> {
         base: f64,
         lh: f64,
         align: Align,
-        mut wrap: impl FnMut(&mut Self, f64) -> Result<Vec<Line>>,
+        wrap: &mut dyn FnMut(&mut Self, f64) -> Result<Vec<Line>>,
     ) -> Result<Option<Vec<Line>>> {
         let mut cur_w = self.effective_width(x, w);
         let mut lines = wrap(self, cur_w)?;

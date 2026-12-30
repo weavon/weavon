@@ -45,48 +45,44 @@ impl Preset<'_> {
         use PrstGeom as P;
         let &Self { w, h, .. } = self;
         let short = self.short();
-        Some(match self.shape {
+        let (is_round, radii, inset) = match self.shape {
             P::RoundRect | P::FlowChartAlternateProcess => {
                 let r = self.corner(0);
-                Outline::closed(rounded(w, h, [r; 4])).with_text([r * 0.29; 4])
+                (true, [r; 4], r * 0.29)
             }
-            P::Round1Rect => Outline::closed(rounded(w, h, [0.0, self.corner(0), 0.0, 0.0])),
+            P::Round1Rect => (true, [0.0, self.corner(0), 0.0, 0.0], 0.0),
             P::Round2SameRect => {
-                let bottom = self.part(1, 0.0, 0.5) * short;
-                Outline::closed(rounded(
-                    w,
-                    h,
-                    [self.corner(0), self.corner(0), bottom, bottom],
-                ))
+                let c = self.corner(0);
+                let b = self.part(1, 0.0, 0.5) * short;
+                (true, [c, c, b, b], 0.0)
             }
             P::Round2DiagRect => {
-                let other = self.part(1, 0.0, 0.5) * short;
-                Outline::closed(rounded(
-                    w,
-                    h,
-                    [self.corner(0), other, self.corner(0), other],
-                ))
+                let c = self.corner(0);
+                let o = self.part(1, 0.0, 0.5) * short;
+                (true, [c, o, c, o], 0.0)
             }
-            P::Snip1Rect => Outline::closed(snipped(w, h, [0.0, self.corner(0), 0.0, 0.0])),
+            P::Snip1Rect => (false, [0.0, self.corner(0), 0.0, 0.0], 0.0),
             P::Snip2SameRect => {
-                let bottom = self.part(1, 0.0, 0.5) * short;
-                Outline::closed(snipped(
-                    w,
-                    h,
-                    [self.corner(0), self.corner(0), bottom, bottom],
-                ))
+                let c = self.corner(0);
+                let b = self.part(1, 0.0, 0.5) * short;
+                (false, [c, c, b, b], 0.0)
             }
             P::Snip2DiagRect => {
-                let other = self.part(1, 0.166_67, 0.5) * short;
-                let own = self.part(0, 0.0, 0.5) * short;
-                Outline::closed(snipped(w, h, [own, other, own, other]))
+                let o = self.part(1, 0.166_67, 0.5) * short;
+                let a = self.part(0, 0.0, 0.5) * short;
+                (false, [a, o, a, o], 0.0)
             }
-            P::FlowChartPunchedCard => {
-                Outline::closed(snipped(w, h, [w.min(h) * 0.2, 0.0, 0.0, 0.0]))
-            }
-            P::FlowChartTerminator => Outline::closed(rounded(w, h, [short / 2.0; 4])),
+            P::FlowChartPunchedCard => (false, [short * 0.2, 0.0, 0.0, 0.0], 0.0),
+            P::FlowChartTerminator => (true, [short / 2.0; 4], 0.0),
+            P::Octagon => (false, [self.part(0, 0.292_89, 0.5) * short; 4], 0.0),
             _ => return None,
-        })
+        };
+        let steps = if is_round {
+            rounded(w, h, radii)
+        } else {
+            snipped(w, h, radii)
+        };
+        Some(Outline::closed(steps).with_text([inset; 4]))
     }
 
     fn polygons(&self) -> Option<Outline> {
@@ -94,6 +90,34 @@ impl Preset<'_> {
         let &Self { shape, w, h, .. } = self;
         let short = self.short();
         let (cx, cy) = (w / 2.0, h / 2.0);
+        for &(s, pts, text) in FIXED_POLYGONS {
+            if s == shape {
+                let scaled: Vec<Point> = pts
+                    .iter()
+                    .map(|&(x, y)| (w * f64::from(x) / 100.0, h * f64::from(y) / 100.0))
+                    .collect();
+                return Some(Outline::polygon(&scaled).with_text([
+                    w * f64::from(text[0]) / 100.0,
+                    h * f64::from(text[1]) / 100.0,
+                    w * f64::from(text[2]) / 100.0,
+                    h * f64::from(text[3]) / 100.0,
+                ]));
+            }
+        }
+        for &(s, n, def, text) in STAR_SPECS {
+            if s == shape {
+                let mut out = Outline::polygon(&star(n, self.part(0, def, 0.5) * 2.0, w, h));
+                if text != [0; 4] {
+                    out = out.with_text([
+                        w * f64::from(text[0]) / 100.0,
+                        h * f64::from(text[1]) / 100.0,
+                        w * f64::from(text[2]) / 100.0,
+                        h * f64::from(text[3]) / 100.0,
+                    ]);
+                }
+                return Some(out);
+            }
+        }
         Some(match self.shape {
             P::Ellipse | P::FlowChartConnector => {
                 Outline::closed(ellipse((cx, cy), (cx, cy), true)).with_text([
@@ -112,25 +136,6 @@ impl Preset<'_> {
                     0.0,
                 ])
             }
-            P::FlowChartMerge => Outline::polygon(&[(0.0, 0.0), (w, 0.0), (cx, h)]).with_text([
-                w * 0.25,
-                0.0,
-                w * 0.25,
-                h * 0.5,
-            ]),
-            P::RtTriangle => Outline::polygon(&[(0.0, 0.0), (w, h), (0.0, h)]).with_text([
-                w * 0.08,
-                h * 0.58,
-                w * 0.42,
-                h * 0.08,
-            ]),
-            P::Diamond | P::FlowChartDecision => Outline::polygon(&[
-                (cx, 0.0),
-                (w, cy),
-                (cx, h),
-                (0.0, cy),
-            ])
-            .with_text([w * 0.25, h * 0.25, w * 0.25, h * 0.25]),
             P::Parallelogram | P::FlowChartInputOutput => {
                 let inset = (self.part(0, 0.25, 10.0) * short).min(w);
                 let inset = if shape == P::FlowChartInputOutput {
@@ -154,20 +159,6 @@ impl Preset<'_> {
                     0.0,
                 ])
             }
-            P::FlowChartManualOperation => Outline::polygon(&[
-                (0.0, 0.0),
-                (w, 0.0),
-                (w * 0.8, h),
-                (w * 0.2, h),
-            ])
-            .with_text([w * 0.2, 0.0, w * 0.2, 0.0]),
-            P::FlowChartManualInput => Outline::polygon(&[
-                (0.0, h * 0.2),
-                (w, 0.0),
-                (w, h),
-                (0.0, h),
-            ])
-            .with_text([0.0, h * 0.2, 0.0, 0.0]),
             P::Pentagon => {
                 let point = |angle: f64| {
                     let (sin, cos) = angle.to_radians().sin_cos();
@@ -197,14 +188,6 @@ impl Preset<'_> {
                 ])
                 .with_text([inset * 0.7, h * 0.1, inset * 0.7, h * 0.1])
             }
-            P::Octagon => Outline::closed(snipped(w, h, [self.part(0, 0.292_89, 0.5) * short; 4])),
-            P::Star4 => Outline::polygon(&star(4, self.part(0, 0.125, 0.5) * 2.0, w, h)),
-            P::Star5 => Outline::polygon(&star(5, self.part(0, 0.190_98, 0.5) * 2.0, w, h))
-                .with_text([w * 0.31, h * 0.38, w * 0.31, h * 0.24]),
-            P::Star6 => Outline::polygon(&star(6, self.part(0, 0.288_68, 0.5) * 2.0, w, h)),
-            P::Star8 => Outline::polygon(&star(8, self.part(0, 0.375, 0.5) * 2.0, w, h)),
-            P::Star12 => Outline::polygon(&star(12, self.part(0, 0.375, 0.5) * 2.0, w, h)),
-            P::Star16 => Outline::polygon(&star(16, self.part(0, 0.375, 0.5) * 2.0, w, h)),
             _ => return None,
         })
     }
@@ -213,7 +196,7 @@ impl Preset<'_> {
         use PrstGeom as P;
         let &Self { shape, w, h, .. } = self;
         let short = self.short();
-        let (cx, cy) = (w / 2.0, h / 2.0);
+        let cy = h / 2.0;
         Some(match self.shape {
             P::RightArrow | P::LeftArrow | P::UpArrow | P::DownArrow | P::NotchedRightArrow => {
                 arrow(
@@ -224,62 +207,50 @@ impl Preset<'_> {
                     h,
                 )
             }
-            P::LeftRightArrow => {
-                let head = (self.part(1, 0.5, 100.0) * short).min(cx);
-                let side = h * (1.0 - self.part(0, 0.5, 1.0)) / 2.0;
-                Outline::polygon(&[
-                    (0.0, cy),
+            P::LeftRightArrow | P::UpDownArrow => {
+                let vert = shape == P::UpDownArrow;
+                let (long, high) = if vert { (h, w) } else { (w, h) };
+                let head = (self.part(1, 0.5, 100.0) * short).min(long / 2.0);
+                let side = high * (1.0 - self.part(0, 0.5, 1.0)) / 2.0;
+                let mid = high / 2.0;
+                let mut pts = [
+                    (0.0, mid),
                     (head, 0.0),
                     (head, side),
-                    (w - head, side),
-                    (w - head, 0.0),
-                    (w, cy),
-                    (w - head, h),
-                    (w - head, h - side),
-                    (head, h - side),
-                    (head, h),
-                ])
-                .with_text([head / 2.0, side, head / 2.0, side])
+                    (long - head, side),
+                    (long - head, 0.0),
+                    (long, mid),
+                    (long - head, high),
+                    (long - head, high - side),
+                    (head, high - side),
+                    (head, high),
+                ];
+                let text = if vert {
+                    for p in &mut pts {
+                        *p = (p.1, p.0);
+                    }
+                    [side, head / 2.0, side, head / 2.0]
+                } else {
+                    [head / 2.0, side, head / 2.0, side]
+                };
+                Outline::polygon(&pts).with_text(text)
             }
-            P::UpDownArrow => {
-                let head = (self.part(1, 0.5, 100.0) * short).min(cy);
-                let side = w * (1.0 - self.part(0, 0.5, 1.0)) / 2.0;
-                Outline::polygon(&[
-                    (cx, 0.0),
-                    (w, head),
-                    (w - side, head),
-                    (w - side, h - head),
-                    (w, h - head),
-                    (cx, h),
-                    (0.0, h - head),
-                    (side, h - head),
-                    (side, head),
-                    (0.0, head),
-                ])
-                .with_text([side, head / 2.0, side, head / 2.0])
-            }
-            P::HomePlate => {
+            P::HomePlate | P::Chevron => {
                 let head = (self.part(0, 0.5, 100.0) * short).min(w);
-                Outline::polygon(&[
+                let mut pts = vec![
                     (0.0, 0.0),
                     (w - head, 0.0),
                     (w, cy),
                     (w - head, h),
                     (0.0, h),
-                ])
-                .with_text([0.0, 0.0, head / 2.0, 0.0])
-            }
-            P::Chevron => {
-                let head = (self.part(0, 0.5, 100.0) * short).min(w);
-                Outline::polygon(&[
-                    (0.0, 0.0),
-                    (w - head, 0.0),
-                    (w, cy),
-                    (w - head, h),
-                    (0.0, h),
-                    (head, cy),
-                ])
-                .with_text([head, 0.0, head, 0.0])
+                ];
+                let text = if shape == P::Chevron {
+                    pts.push((head, cy));
+                    [head, 0.0, head, 0.0]
+                } else {
+                    [0.0, 0.0, head / 2.0, 0.0]
+                };
+                Outline::polygon(&pts).with_text(text)
             }
             _ => return None,
         })
@@ -407,12 +378,6 @@ impl Preset<'_> {
                     text: [0.0, side, side, 0.0],
                 }
             }
-            P::MathMinus => Outline::closed(polygon(&[
-                (0.0, h * 0.38),
-                (w, h * 0.38),
-                (w, h * 0.62),
-                (0.0, h * 0.62),
-            ])),
             _ => return None,
         })
     }
@@ -423,16 +388,14 @@ impl Preset<'_> {
         let short = self.short();
         let (cx, cy) = (w / 2.0, h / 2.0);
         Some(match self.shape {
-            P::FlowChartDocument => {
-                let mut steps = vec![
-                    Step::Move((0.0, 0.0)),
-                    Step::Line((w, 0.0)),
-                    Step::Line((w, h * 0.8)),
-                ];
-                steps.push(Step::Cubic((cx, h * 0.8), (cx, h * 1.1), (0.0, h * 0.93)));
-                steps.push(Step::Close);
-                Outline::closed(steps).with_text([0.0, 0.0, 0.0, h * 0.2])
-            }
+            P::FlowChartDocument => Outline::closed(vec![
+                Step::Move((0.0, 0.0)),
+                Step::Line((w, 0.0)),
+                Step::Line((w, h * 0.8)),
+                Step::Cubic((cx, h * 0.8), (cx, h * 1.1), (0.0, h * 0.93)),
+                Step::Close,
+            ])
+            .with_text([0.0, 0.0, 0.0, h * 0.2]),
             P::FlowChartPredefinedProcess => {
                 let mut outline =
                     Outline::closed(rect(w, h)).with_text([w / 8.0, 0.0, w / 8.0, 0.0]);
@@ -452,23 +415,17 @@ impl Preset<'_> {
                 steps.push(Step::Close);
                 Outline::closed(steps).with_text([0.0, h * 0.146, w * 0.146, h * 0.146])
             }
-            P::FlowChartOffpageConnector => {
-                Outline::polygon(&[(0.0, 0.0), (w, 0.0), (w, h * 0.8), (cx, h), (0.0, h * 0.8)])
-                    .with_text([0.0, 0.0, 0.0, h * 0.2])
-            }
-            P::Heart => {
-                let steps = vec![
-                    Step::Move((cx, h * 0.25)),
-                    Step::Cubic((w * 0.708, h * -0.333), (w * 1.52, h * 0.25), (cx, h)),
-                    Step::Cubic(
-                        (w * -0.52, h * 0.25),
-                        (w * 0.292, h * -0.333),
-                        (cx, h * 0.25),
-                    ),
-                    Step::Close,
-                ];
-                Outline::closed(steps).with_text([w * 0.2, h * 0.25, w * 0.2, h * 0.33])
-            }
+            P::Heart => Outline::closed(vec![
+                Step::Move((cx, h * 0.25)),
+                Step::Cubic((w * 0.708, h * -0.333), (w * 1.52, h * 0.25), (cx, h)),
+                Step::Cubic(
+                    (w * -0.52, h * 0.25),
+                    (w * 0.292, h * -0.333),
+                    (cx, h * 0.25),
+                ),
+                Step::Close,
+            ])
+            .with_text([w * 0.2, h * 0.25, w * 0.2, h * 0.33]),
             P::WedgeRectCallout | P::WedgeRoundRectCallout | P::WedgeEllipseCallout => {
                 callout(shape, (self.adj(0, -0.208_33), self.adj(1, 0.625)), w, h)
             }
@@ -526,20 +483,75 @@ impl Preset<'_> {
     }
 }
 
-fn rounded(w: f64, h: f64, radius: [f64; 4]) -> Vec<Step> {
-    let [tl, tr, br, bl] = radius;
-    let mut steps = vec![Step::Move((tl, 0.0)), Step::Line((w - tr, 0.0))];
-    arc(&mut steps, (w - tr, tr), (tr, tr), -90.0, 90.0);
-    steps.push(Step::Line((w, h - br)));
-    arc(&mut steps, (w - br, h - br), (br, br), 0.0, 90.0);
-    steps.push(Step::Line((bl, h)));
-    arc(&mut steps, (bl, h - bl), (bl, bl), 90.0, 90.0);
-    steps.push(Step::Line((0.0, tl)));
-    arc(&mut steps, (tl, tl), (tl, tl), 180.0, 90.0);
+const FIXED_POLYGONS: &[(PrstGeom, &[(u8, u8)], [u8; 4])] = &[
+    (
+        PrstGeom::FlowChartMerge,
+        &[(0, 0), (100, 0), (50, 100)],
+        [25, 0, 25, 50],
+    ),
+    (
+        PrstGeom::RtTriangle,
+        &[(0, 0), (100, 100), (0, 100)],
+        [8, 58, 42, 8],
+    ),
+    (
+        PrstGeom::Diamond,
+        &[(50, 0), (100, 50), (50, 100), (0, 50)],
+        [25, 25, 25, 25],
+    ),
+    (
+        PrstGeom::FlowChartDecision,
+        &[(50, 0), (100, 50), (50, 100), (0, 50)],
+        [25, 25, 25, 25],
+    ),
+    (
+        PrstGeom::FlowChartManualOperation,
+        &[(0, 0), (100, 0), (80, 100), (20, 100)],
+        [20, 0, 20, 0],
+    ),
+    (
+        PrstGeom::FlowChartManualInput,
+        &[(0, 20), (100, 0), (100, 100), (0, 100)],
+        [0, 20, 0, 0],
+    ),
+    (
+        PrstGeom::FlowChartOffpageConnector,
+        &[(0, 0), (100, 0), (100, 80), (50, 100), (0, 80)],
+        [0, 0, 0, 20],
+    ),
+    (
+        PrstGeom::MathMinus,
+        &[(0, 38), (100, 38), (100, 62), (0, 62)],
+        [0, 0, 0, 0],
+    ),
+];
+
+const STAR_SPECS: &[(PrstGeom, usize, f64, [u8; 4])] = &[
+    (PrstGeom::Star4, 4, 0.125, [0; 4]),
+    (PrstGeom::Star5, 5, 0.190_98, [31, 38, 31, 24]),
+    (PrstGeom::Star6, 6, 0.288_68, [0; 4]),
+    (PrstGeom::Star8, 8, 0.375, [0; 4]),
+    (PrstGeom::Star12, 12, 0.375, [0; 4]),
+    (PrstGeom::Star16, 16, 0.375, [0; 4]),
+];
+
+#[inline(never)]
+fn rounded(w: f64, h: f64, [tl, tr, br, bl]: [f64; 4]) -> Vec<Step> {
+    let mut steps = vec![Step::Move((tl, 0.0))];
+    for (line_to, center, r, start) in [
+        ((w - tr, 0.0), (w - tr, tr), tr, -90.0),
+        ((w, h - br), (w - br, h - br), br, 0.0),
+        ((bl, h), (bl, h - bl), bl, 90.0),
+        ((0.0, tl), (tl, tl), tl, 180.0),
+    ] {
+        steps.push(Step::Line(line_to));
+        arc(&mut steps, center, (r, r), start, 90.0);
+    }
     steps.push(Step::Close);
     steps
 }
 
+#[inline(never)]
 fn snipped(w: f64, h: f64, [tl, tr, br, bl]: [f64; 4]) -> Vec<Step> {
     polygon(&[
         (tl, 0.0),
@@ -700,30 +712,47 @@ fn callout(shape: PrstGeom, (x, y): Point, w: f64, h: f64) -> Outline {
     let (x1, x2) = along(x > 0.0, w);
     let (y1, y2) = along(y > 0.0, h);
     let mut steps = vec![Step::Move((r, 0.0))];
-    let wedge = |steps: &mut Vec<Step>, on: bool, from: Point, to: Point| {
+    for (on, from, to, edge, center, start) in [
+        (
+            vertical && y < 0.0,
+            (x1, 0.0),
+            (x2, 0.0),
+            (w - r, 0.0),
+            (w - r, r),
+            -90.0,
+        ),
+        (
+            !vertical && x > 0.0,
+            (w, y1),
+            (w, y2),
+            (w, h - r),
+            (w - r, h - r),
+            0.0,
+        ),
+        (
+            vertical && y >= 0.0,
+            (x2, h),
+            (x1, h),
+            (r, h),
+            (r, h - r),
+            90.0,
+        ),
+        (
+            !vertical && x <= 0.0,
+            (0.0, y2),
+            (0.0, y1),
+            (0.0, r),
+            (r, r),
+            180.0,
+        ),
+    ] {
         if on {
             steps.extend([Step::Line(from), Step::Line(tip), Step::Line(to)]);
         }
-    };
-    wedge(&mut steps, vertical && y < 0.0, (x1, 0.0), (x2, 0.0));
-    steps.push(Step::Line((w - r, 0.0)));
-    if r > 0.0 {
-        arc(&mut steps, (w - r, r), (r, r), -90.0, 90.0);
-    }
-    wedge(&mut steps, !vertical && x > 0.0, (w, y1), (w, y2));
-    steps.push(Step::Line((w, h - r)));
-    if r > 0.0 {
-        arc(&mut steps, (w - r, h - r), (r, r), 0.0, 90.0);
-    }
-    wedge(&mut steps, vertical && y >= 0.0, (x2, h), (x1, h));
-    steps.push(Step::Line((r, h)));
-    if r > 0.0 {
-        arc(&mut steps, (r, h - r), (r, r), 90.0, 90.0);
-    }
-    wedge(&mut steps, !vertical && x <= 0.0, (0.0, y2), (0.0, y1));
-    steps.push(Step::Line((0.0, r)));
-    if r > 0.0 {
-        arc(&mut steps, (r, r), (r, r), 180.0, 90.0);
+        steps.push(Step::Line(edge));
+        if r > 0.0 {
+            arc(&mut steps, center, (r, r), start, 90.0);
+        }
     }
     steps.push(Step::Close);
     Outline::closed(steps)

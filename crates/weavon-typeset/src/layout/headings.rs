@@ -87,7 +87,7 @@ pub(super) fn heading_plain_text(inlines: &[Inline]) -> String {
     }
     let mut raw = String::new();
     push_inlines(inlines, &mut raw, 0);
-    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+    crate::text::collapse_ws(&raw)
 }
 
 pub(super) fn init_section_numbers(number_offset: &[i64]) -> Vec<i64> {
@@ -163,53 +163,42 @@ impl<'d> Layout<'d, '_> {
         self.resolve_element_box_rule(tag, attr).display == Some(Display::None)
     }
 
+    fn is_in_hidden_cell(&self, block: &Block) -> bool {
+        self.css_tree
+            .node_for_block(block)
+            .and_then(|node| self.css_tree.parent(node))
+            .is_some_and(|cell| {
+                matches!(self.css_tree.element(cell).tag, "td" | "th")
+                    && (self.resolve_node_rule(cell).display == Some(Display::None)
+                        || self.css_tree.parent(cell).is_some_and(|row| {
+                            self.resolve_node_rule(row).display == Some(Display::None)
+                        }))
+            })
+    }
+
     pub(super) fn is_hidden_block(&self, block: &Block) -> bool {
         if self.foot.floats.is_taken(block) {
             return true;
         }
         if let Some((attr, inner, _)) = unwrap_wrapper_para(block) {
-            if self.foot.floats.is_taken(inner) {
-                return true;
-            }
-            if let Some(cell) = self
-                .css_tree
-                .node_for_block(inner)
-                .and_then(|node| self.css_tree.parent(node))
-                && matches!(self.css_tree.element(cell).tag, "td" | "th")
-                && (self.resolve_node_rule(cell).display == Some(Display::None)
-                    || self.css_tree.parent(cell).is_some_and(|row| {
-                        self.resolve_node_rule(row).display == Some(Display::None)
-                    }))
-            {
+            if self.foot.floats.is_taken(inner) || self.is_in_hidden_cell(inner) {
                 return true;
             }
             let rule = self.paragraph_box_rule_for(inner, Some(attr));
             return rule.display.or(self.s.sheet.para.display) == Some(Display::None);
         }
-        if let Some(cell) = self
-            .css_tree
-            .node_for_block(block)
-            .and_then(|node| self.css_tree.parent(node))
-            && matches!(self.css_tree.element(cell).tag, "td" | "th")
-            && (self.resolve_node_rule(cell).display == Some(Display::None)
-                || self
-                    .css_tree
-                    .parent(cell)
-                    .is_some_and(|row| self.resolve_node_rule(row).display == Some(Display::None)))
-        {
+        if self.is_in_hidden_cell(block) {
             return true;
         }
         match block {
             Block::Div(b) => self.is_hidden_attr("div", &b.0),
             Block::Header(b) => {
-                const HTAGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
-                let index = usize::try_from(b.0.clamp(1, 6)).unwrap_or(1) - 1;
-                let rule = self.resolve_element_box_rule(HTAGS[index], &b.1);
-                match rule.display {
-                    Some(Display::None) => true,
-                    Some(_) => false,
-                    None => self.s.sheet.headings[index].display == Some(Display::None),
-                }
+                let (index, tag) = heading_tag(b.0);
+                let rule = self.resolve_element_box_rule(tag, &b.1);
+                rule.display.map_or(
+                    self.s.sheet.headings[index].display == Some(Display::None),
+                    |d| d == Display::None,
+                )
             }
             Block::Table(table) => self.is_hidden_attr("table", &table.attr),
             Block::CodeBlock(b) => {
@@ -229,33 +218,36 @@ impl<'d> Layout<'d, '_> {
         }
     }
 
-    pub(super) fn find_min_heading_level(&self, blocks: &[Block]) -> Option<i64> {
-        let mut min_level: Option<i64> = None;
-        fn walk(
-            layout: &Layout<'_, '_>,
-            blocks: &[Block],
-            min_level: &mut Option<i64>,
-            depth: usize,
-        ) {
-            if depth > layout.max_depth {
-                return;
+    #[inline(never)]
+    pub(super) fn walk_visible_blocks<'a>(
+        &self,
+        blocks: &'a [Block],
+        depth: usize,
+        visit: &mut dyn FnMut(&'a Block),
+    ) {
+        if depth > self.max_depth {
+            return;
+        }
+        for block in blocks {
+            if self.is_hidden_block(block) {
+                continue;
             }
-            for block in blocks {
-                if layout.is_hidden_block(block) {
-                    continue;
-                }
-                match block {
-                    Block::Header(b) => {
-                        let level = b.0.clamp(1, 6);
-                        *min_level = Some(min_level.map_or(level, |cur| cur.min(level)));
-                    }
-                    Block::Div(b) => walk(layout, &b.1, min_level, depth + 1),
-                    Block::BlockQuote(children) => walk(layout, children, min_level, depth + 1),
-                    _ => {}
-                }
+            match block {
+                Block::Div(b) => self.walk_visible_blocks(&b.1, depth + 1, visit),
+                Block::BlockQuote(children) => self.walk_visible_blocks(children, depth + 1, visit),
+                _ => visit(block),
             }
         }
-        walk(self, blocks, &mut min_level, 0);
+    }
+
+    pub(super) fn find_min_heading_level(&self, blocks: &[Block]) -> Option<i64> {
+        let mut min_level: Option<i64> = None;
+        self.walk_visible_blocks(blocks, 0, &mut |block| {
+            if let Block::Header(b) = block {
+                let level = b.0.clamp(1, 6);
+                min_level = Some(min_level.map_or(level, |cur| cur.min(level)));
+            }
+        });
         min_level
     }
 
@@ -374,24 +366,35 @@ impl<'d> Layout<'d, '_> {
 
     /// Returns the index of the heading that holds `inlines` in the table of
     /// contents order. Returns `None` when the table of contents is off.
+    pub(super) fn anchor_page(&self, id: &str) -> Option<usize> {
+        self.anchor_pages
+            .binary_search_by(|(k, _)| k.as_str().cmp(id))
+            .ok()
+            .map(|i| self.anchor_pages[i].1)
+    }
+
     pub(super) fn heading_anchor(&self, inlines: &[Inline]) -> Option<usize> {
-        self.heading_index.get(&heading_key(inlines)).copied()
+        let key = heading_key(inlines);
+        self.heading_index
+            .binary_search_by_key(&key, |&(k, _)| k)
+            .ok()
+            .map(|i| self.heading_index[i].1)
     }
 
     /// The style of heading `index` with the element rule of `attr` on top of
     /// the sheet defaults. The bare `h1`..`h6` rule is in both, so the element
     /// rule wins for a class, id, ancestor or inline `style`.
     pub(super) fn heading_style_for(&self, index: usize, attr: &Attr) -> HeadingStyle {
-        const HTAGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
         let mut heading = self
             .s
             .headings
             .get(index)
             .cloned()
             .unwrap_or_else(|| HeadingStyle::defaults(self.s.font_size)[0].clone());
-        let Some(tag) = HTAGS.get(index) else {
+        if index >= 6 {
             return heading;
-        };
+        }
+        let (_, tag) = heading_tag(index as i64 + 1);
         let rule = self.resolve_element_box_rule(tag, attr);
         if let Some(size) = rule.font_size {
             let base = self.inherited_font_size(self.s.font_size);
@@ -448,6 +451,25 @@ impl<'d> Layout<'d, '_> {
         (2.5 * self.body_lh()).max(heading.after + line_height)
     }
 
+    #[inline(never)]
+    pub(super) fn apply_heading_style(&mut self, heading: &HeadingStyle, style: &mut RunStyle) {
+        style.color = heading.color;
+        if let Some(bold) = heading.bold {
+            style.bold = bold;
+        }
+        if let Some(italic) = heading.italic {
+            style.italic = italic;
+        }
+        style.underline |= heading.underline;
+        style.strike |= heading.strike;
+        if let Some(fill) = heading.fill {
+            style.bg = Some(fill);
+        }
+        if let Some(family) = &heading.family {
+            style.set_family(self.ts.fonts_mut(), family);
+        }
+    }
+
     pub(super) fn heading(
         &mut self,
         level: i64,
@@ -479,21 +501,7 @@ impl<'d> Layout<'d, '_> {
         let mut style = self.style_in(size, source.and_then(|format| format.font));
         style.bold = source.is_none_or(|format| format.bold);
         style.italic |= source.is_some_and(|format| format.italic);
-        style.color = heading.color;
-        if let Some(bold) = heading.bold {
-            style.bold = bold;
-        }
-        if let Some(italic) = heading.italic {
-            style.italic = italic;
-        }
-        style.underline |= heading.underline;
-        style.strike |= heading.strike;
-        if let Some(fill) = heading.fill {
-            style.bg = Some(fill);
-        }
-        if let Some(family) = &heading.family {
-            style.set_family(self.ts.fonts_mut(), family);
-        }
+        self.apply_heading_style(&heading, &mut style);
         style.emphasis = self.s.sheet.body.text_emphasis.flatten();
         let mut counters = std::mem::take(&mut self.section_numbers);
         let section_number = self.advance_section_number(&mut counters, level, attr);
@@ -552,14 +560,14 @@ impl<'d> Layout<'d, '_> {
             _ => raw_title,
         };
         if !title.is_empty() {
-            const HTAGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
+            let (_, tag) = heading_tag(level);
             let string_set = self
-                .resolve_element_box_rule(HTAGS[index], attr)
+                .resolve_element_box_rule(tag, attr)
                 .string_set
                 .or_else(|| heading.string_set.clone());
             if let Some(sets) = string_set {
                 let at_top = self.at_physical_page_top();
-                self.record_string_sets(&sets, page, HTAGS[index], attr, &title, at_top);
+                self.record_string_sets(&sets, page, tag, attr, &title, at_top);
             }
             self.outlines.push(Outline {
                 level: index + 1,

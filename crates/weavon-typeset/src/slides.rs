@@ -4,9 +4,8 @@ pub(crate) mod paint;
 pub(crate) mod stage;
 pub(crate) mod text;
 
-use std::collections::HashSet;
-
-use weavon_ast::Pandoc;
+use weavon_ast::slicing::EditExt as _;
+use weavon_ast::{Pandoc, SortCold as _};
 use weavon_core::Context;
 use weavon_scene::tree::NodeKind;
 use weavon_scene::{
@@ -80,11 +79,12 @@ pub fn render_scene_sections(
         let plan = match (scene.sheet(id), scene.slide(id)) {
             (Some(sheet), _) => {
                 stage.context.check_deadline()?;
-                Plan::Sheet(Box::new(sheets::plan(
-                    &mut stage,
-                    sheet,
-                    links.remove(&id).unwrap_or_default(),
-                )?))
+                let sheet_links = links
+                    .iter()
+                    .position(|(sec, _)| *sec == id)
+                    .map(|i| links.swap_remove(i).1)
+                    .unwrap_or_default();
+                Plan::Sheet(Box::new(sheets::plan(&mut stage, sheet, sheet_links)?))
             }
             (_, Some(slide)) => Plan::Slide(slide),
             _ => continue,
@@ -112,14 +112,18 @@ impl ShownText {
     /// Reads the shown text of `scene`.
     pub fn of(scene: &SceneDoc) -> Self {
         let mut out = Self::default();
-        let mut fonts = HashSet::new();
-        let mut formats = HashSet::new();
+        let mut fonts = Vec::new();
+        let mut formats = Vec::new();
         let mut add = |out: &mut Self, text: &str, format: Option<RunFormatId>| {
             out.text.push_str(text);
             out.text.push(' ');
-            let Some(format) = format.filter(|format| formats.insert(*format)) else {
+            let Some(format) = format else {
                 return;
             };
+            match formats.binary_search(&format) {
+                Ok(_) => return,
+                Err(i) => formats.insert_at(i, format),
+            }
             let FontSet {
                 ascii,
                 h_ansi,
@@ -127,7 +131,8 @@ impl ShownText {
                 ..
             } = scene.run_format(format).fonts;
             for font in [ascii, h_ansi, east_asia].into_iter().flatten() {
-                if fonts.insert(font) {
+                if let Err(i) = fonts.binary_search(&font) {
+                    fonts.insert_at(i, font);
                     out.fonts.push(scene.font(font).clone());
                 }
             }
@@ -215,9 +220,10 @@ fn draw_slide(stage: &mut Stage, slide: &SlideSection) -> Result<()> {
     });
     stage.outline(&title.unwrap_or_else(|| crate::text::cat_u("Slide ", number, "")));
     stage.tags.begin("Sect");
-    let own: HashSet<DrawingId> = slide.shapes.iter().copied().collect();
+    let mut own: Vec<DrawingId> = slide.shapes.clone();
+    own.sort_cold();
     for id in scene.slide_shapes(slide) {
-        let of_base = !own.contains(&id);
+        let of_base = own.binary_search(&id).is_err();
         // A placeholder of a master or a layout has only a sample text.
         if of_base && scene.drawing(id).placeholder.is_some() {
             continue;
@@ -287,9 +293,9 @@ fn draw_at(
 ) -> Result<()> {
     let drawing = stage.scene.drawing(id);
     let angle = degrees(drawing.rotation.angle) + turn;
-    stage.turned(angle, area.center(), |stage| match &drawing.content {
+    stage.turned(angle, area.center(), &mut |stage| match &drawing.content {
         DrawingContent::Picture { src } => {
-            draw_picture(stage, area, src, |stage| stage.image(src, area))
+            draw_picture(stage, area, src, &mut |stage| stage.image(src, area))
         }
         DrawingContent::Shape { format } => draw_shape(stage, area, format, flip),
         DrawingContent::TextBox { format } => draw_text_box(stage, id, area, format, flip),
@@ -367,11 +373,12 @@ fn vertical(position: VPos, within: Area, height: f64) -> f64 {
         }
 }
 
+#[inline(never)]
 fn draw_picture(
     stage: &mut Stage,
     area: Area,
     src: &str,
-    draw: impl FnOnce(&mut Stage) -> Result<bool>,
+    draw: &mut dyn FnMut(&mut Stage) -> Result<bool>,
 ) -> Result<()> {
     let name = paint::picture_name(src);
     let elem = stage.tags.begin("Figure");
@@ -401,7 +408,7 @@ fn draw_shape(stage: &mut Stage, area: Area, format: &ShapeFormat, flip: Flip) -
     outline.flip(flip.horizontal, flip.vertical, area.w, area.h);
     let (fill, line) = (format.fill.as_ref(), format.line.as_ref());
     if let Some(src) = format.image_src() {
-        return draw_picture(stage, area, src, |stage| {
+        return draw_picture(stage, area, src, &mut |stage| {
             let loads = stage.image_size(src)?.is_some();
             paint::draw(stage, area, &outline, fill, line)?;
             Ok(loads)
@@ -437,7 +444,7 @@ fn draw_text_box(
     // A vertical flip turns the text upside down, and no flip mirrors it.
     let turn = turn + if flip.vertical { 180.0 } else { 0.0 };
     let tag = if is_title(stage.scene, id) { "H1" } else { "P" };
-    stage.turned(turn, inner.center(), |stage| {
+    stage.turned(turn, inner.center(), &mut |stage| {
         let box_area = if turn % 180.0 == 0.0 {
             inner
         } else {

@@ -45,21 +45,36 @@ impl<'a> Strips<'a> {
         work: &mut Work,
     ) -> Result<Self> {
         let sheet = contents.sheet;
-        let cells = by_row(sheet.grid.cells(), rows.clone());
-        let cells = cells.map(|(_, row)| in_cols(row, &cols));
-        let cells: Vec<_> = cells.filter(|row| !row.is_empty()).collect();
-        let cell_rows = cells.iter().filter_map(|row| row.first());
-        let cell_rows = cell_rows.map(|cell| indexes_of(CellRange::new(cell.pos, cell.pos).rows));
-        let merges = contents.merges_in(rows.clone());
-        let mut cuts: Vec<u32> = merges
-            .map(|merge| indexes_of(merge.rows))
-            .chain(cell_rows)
-            .chain(styled(&sheet.rows, &rows).map(|(rows, _)| rows))
-            .flat_map(|rows| [rows.start, rows.end])
-            .filter(|cut| rows.contains(cut))
-            .chain([rows.start, rows.end])
-            .collect();
-        let col_styles: Vec<_> = styled(&sheet.columns, &cols).collect();
+        let mut cells = Vec::new();
+        for (_, row) in by_row(sheet.grid.cells(), rows.clone()) {
+            let row = in_cols(row, &cols);
+            if !row.is_empty() {
+                cells.push(row);
+            }
+        }
+        let mut cuts = vec![rows.start, rows.end];
+        let mut push_range = |r: Range<u32>| {
+            if rows.contains(&r.start) {
+                cuts.push(r.start);
+            }
+            if rows.contains(&r.end) {
+                cuts.push(r.end);
+            }
+        };
+        for merge in contents.merges_in(rows.clone()) {
+            push_range(indexes_of(merge.rows));
+        }
+        for row in &cells {
+            if let Some(cell) = row.first() {
+                let r = cell.pos.row.get();
+                push_range(r..r + 1);
+            }
+        }
+        let row_styles = styled_vec(&sheet.rows, &rows);
+        for (r, _) in row_styles {
+            push_range(r);
+        }
+        let col_styles = styled_vec(&sheet.columns, &cols);
         let found = cuts.len() + col_styles.len() + contents.merge_work(&rows);
         work.charge(context, found)?;
         cuts.sort_cold();
@@ -171,31 +186,36 @@ impl<'a> Row<'a> {
         let from = self
             .col_styles
             .partition_point(|(styled, _)| styled.end <= cols.start);
-        let styled = self.col_styles.iter().skip(from);
-        let mut styled = styled
-            .take_while(|(styled, _)| styled.start < cols.end)
-            .peekable();
-        if styled.peek().is_none() && cell.is_some() {
-            return part(cols, None);
+        let mut any = false;
+        for (styled, style) in self.col_styles.get(from..).unwrap_or_default() {
+            if styled.start >= cols.end {
+                break;
+            }
+            any = true;
+            part(
+                styled.start.max(cols.start)..styled.end.min(cols.end),
+                Some(*style),
+            );
         }
-        for (styled, style) in styled {
-            let styled = styled.start.max(cols.start)..styled.end.min(cols.end);
-            part(styled, Some(*style));
+        if !any && cell.is_some() {
+            part(cols, None);
         }
     }
 }
 
-fn styled<'a, I: GridIndex, S>(
-    bands: &'a Bands<I, S>,
+fn styled_vec<I: GridIndex, S>(
+    bands: &Bands<I, S>,
     range: &Range<u32>,
-) -> impl Iterator<Item = (Range<u32>, SheetStyleId)> + use<'a, I, S> {
+) -> Vec<(Range<u32>, SheetStyleId)> {
     let bands = bands.get();
     let from = bands.partition_point(|band| band.span.last().get() < range.start);
     let to = bands.partition_point(|band| band.span.first().get() < range.end);
-    let (start, end) = (range.start, range.end);
-    let bands = bands.get(from..to).unwrap_or_default().iter();
-    bands.filter_map(move |band| {
-        let own = indexes_of(band.span);
-        Some((own.start.max(start)..own.end.min(end), band.style?))
-    })
+    let mut out = Vec::new();
+    for band in bands.get(from..to).unwrap_or_default() {
+        if let Some(style) = band.style {
+            let own = indexes_of(band.span);
+            out.push((own.start.max(range.start)..own.end.min(range.end), style));
+        }
+    }
+    out
 }

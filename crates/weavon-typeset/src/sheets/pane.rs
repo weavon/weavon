@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::ops::Range;
 
 use weavon_ast::SortCold as _;
@@ -30,7 +29,7 @@ const GRIDLINE: Rgb = [0.75; 3];
 
 pub(super) struct Pane<'a> {
     pub(super) contents: &'a Contents<'a>,
-    pub(super) links: &'a HashMap<CellPos, usize>,
+    pub(super) links: &'a [(CellPos, usize)],
     pub(super) scale: f64,
     pub(super) area: Area,
     pub(super) cols: Side<'a>,
@@ -99,30 +98,35 @@ struct Part<'a> {
 }
 
 fn parts<'a>(band: Band, titles: Option<&'a Track>, track: &'a Track) -> Vec<Part<'a>> {
-    let titles = titles.filter(|_| band.titles > 0.0).map(|track| Part {
-        track,
-        from: 0.0,
-        to: track.total(),
-        at: 0.0,
-    });
-    let body = Part {
+    let mut out = Vec::with_capacity(2);
+    if band.titles > 0.0
+        && let Some(track) = titles
+    {
+        out.push(Part {
+            track,
+            from: 0.0,
+            to: track.total(),
+            at: 0.0,
+        });
+    }
+    out.push(Part {
         track,
         from: band.from,
         to: band.to,
         at: band.titles,
-    };
-    titles.into_iter().chain([body]).collect()
+    });
+    out
 }
 
 #[derive(Default)]
 pub(super) struct Tags {
-    tables: HashMap<usize, TableTags>,
+    tables: Vec<(usize, TableTags)>,
     last_elem: usize,
 }
 
 struct TableTags {
     elem: usize,
-    rows: HashMap<u32, RowTags>,
+    rows: Vec<(u32, RowTags)>,
 }
 
 #[derive(Clone, Copy)]
@@ -185,10 +189,9 @@ pub(super) fn draw_page(
             let (cols, rows) = (Side::new(cols, x1, x2), Side::new(rows, y1, y2));
             let count = |side: &Side| side.shown.len() as usize;
             if count(&cols).saturating_mul(count(&rows)) > MAX_PANE_CELLS {
-                return Err(pdf_err(weavon_ast::join_text!(
-                    "The sheet ",
-                    sheet.name,
-                    " has too many cells for one page. Set a larger scale for the sheet."
+                return Err(pdf_err(crate::cold_tables::message(
+                    crate::cold_tables::SHEET_TOO_MANY_PAGE,
+                    &[&sheet.name],
                 )));
             }
             let ranges = cols.shown.0.len() + rows.shown.0.len();
@@ -358,16 +361,40 @@ struct PageTable<'a> {
 
 impl Tags {
     fn row(&mut self, stage: &mut Stage, table: &PageTable, row: u32) -> &mut RowTags {
-        let table = self.tables.entry(table.id).or_insert_with(|| TableTags {
-            elem: stage.tags.create("Table", crate::tags::DOCUMENT),
-            rows: HashMap::new(),
-        });
+        let pos = match self.tables.iter().position(|(id, _)| *id == table.id) {
+            Some(pos) => pos,
+            None => {
+                self.tables.push((
+                    table.id,
+                    TableTags {
+                        elem: stage.tags.create("Table", crate::tags::DOCUMENT),
+                        rows: Vec::new(),
+                    },
+                ));
+                self.tables.len() - 1
+            }
+        };
+        let table = &mut self.tables[pos].1;
         let elem = table.elem;
-        table.rows.entry(row).or_insert_with(|| {
-            let elem = stage.tags.create("TR", elem);
-            self.last_elem = elem;
-            RowTags { elem, next_col: 0 }
-        })
+        let row_pos = match table.rows.binary_search_by_key(&row, |&(r, _)| r) {
+            Ok(idx) => idx,
+            Err(idx) => {
+                let row_elem = stage.tags.create("TR", elem);
+                self.last_elem = row_elem;
+                table.rows.insert(
+                    idx,
+                    (
+                        row,
+                        RowTags {
+                            elem: row_elem,
+                            next_col: 0,
+                        },
+                    ),
+                );
+                idx
+            }
+        };
+        &mut table.rows[row_pos].1
     }
 }
 
@@ -398,15 +425,25 @@ fn draw_cells(
 ) -> Result<()> {
     let contents = pane.contents;
     let (rows, all_cols) = (pane.rows.shown.bounds(), pane.cols.shown.bounds());
-    let texts = by_row(&contents.texts, rows.clone()).map(|(row, _)| row);
-    let merges = contents.merges_in(rows.clone());
-    let merges = merges.filter(|merge| contents.has_text(merge.first()));
-    let merges = merges.filter_map(|merge| pane.rows.shown.first(&indexes_of(merge.rows)));
-    let mut with_cells: Vec<u32> = texts
-        .chain(merges)
-        .chain(table.shape.rows.each(&rows))
-        .filter(|row| pane.rows.shown.contains(*row))
-        .collect();
+    let mut with_cells: Vec<u32> = Vec::new();
+    for (row, _) in by_row(&contents.texts, rows.clone()) {
+        if pane.rows.shown.contains(row) {
+            with_cells.push(row);
+        }
+    }
+    for merge in contents.merges_in(rows.clone()) {
+        if contents.has_text(merge.first())
+            && let Some(row) = pane.rows.shown.first(&indexes_of(merge.rows))
+            && pane.rows.shown.contains(row)
+        {
+            with_cells.push(row);
+        }
+    }
+    for row in table.shape.rows.each(&rows) {
+        if pane.rows.shown.contains(row) {
+            with_cells.push(row);
+        }
+    }
     let units = with_cells.len() + contents.merge_work(&rows);
     work.charge(stage.context, units)?;
     with_cells.sort_cold();
@@ -500,25 +537,28 @@ fn find_shown<'a>(
         cells::has_text(cell) && !format.is_some_and(|format| format.hide_text)
     };
     let cols = pane.cols.shown.bounds();
-    let single = in_cols(texts, &cols).iter().copied();
-    let single = single.filter(|cell| {
+    for &cell in in_cols(texts, &cols) {
         let col = cell.pos.col.get();
-        is_text(cell) && pane.cols.shown.contains(col) && !merges.covers(col)
-    });
-    out.extend(single.map(|cell| Shown {
-        cols: indexes_of(CellRange::new(cell.pos, cell.pos).cols),
-        merge: None,
-        cell: Some(cell),
-    }));
-    out.extend(merges.in_cols(cols).filter_map(|(cols, merge)| {
+        if is_text(&cell) && pane.cols.shown.contains(col) && !merges.covers(col) {
+            out.push(Shown {
+                cols: indexes_of(CellRange::new(cell.pos, cell.pos).cols),
+                merge: None,
+                cell: Some(cell),
+            });
+        }
+    }
+    for (cols, merge) in merges.in_cols(cols) {
+        let Some(cols) = pane.cols.shown.trim(&cols) else {
+            continue;
+        };
         let starts = pane.rows.shown.first(&indexes_of(merge.rows)) == Some(row);
         let cell = sheet.grid.cell(merge.first());
-        Some(Shown {
-            cols: pane.cols.shown.trim(&cols)?,
+        out.push(Shown {
+            cols,
             merge: Some(merge),
             cell: cell.filter(is_text).filter(|_| starts),
-        })
-    }));
+        });
+    }
     out.sort_cold_by_key(|shown| shown.cols.start);
 }
 

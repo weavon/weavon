@@ -1,7 +1,9 @@
 use std::ops::Range;
 
 use weavon_ast::SortCold as _;
-use weavon_scene::{BasicBorder, Border, CellRange, ColIx, ColorRef, RowIx, SheetBorders};
+use weavon_scene::{
+    BasicBorder, Border, CellRange, ColIx, ColorRef, GridIndex as _, RowIx, SheetBorders,
+};
 
 use super::contents::indexes_of;
 use super::pane::Pane;
@@ -23,8 +25,8 @@ struct Edge {
 
 pub(super) fn draw(stage: &mut Stage, pane: &Pane, work: &mut Work) -> Result<()> {
     // The cells around the pane share a line with its outer cells.
-    let around_rows = pane.rows.with_neighbors::<RowIx>();
-    let around_cols = pane.cols.with_neighbors::<ColIx>();
+    let around_rows = pane.rows.with_neighbors(|i| RowIx::new(i).is_some());
+    let around_cols = pane.cols.with_neighbors(|i| ColIx::new(i).is_some());
     let bounds = (around_rows.bounds(), around_cols.bounds());
     let mut strips = Strips::new(
         stage.context,
@@ -79,7 +81,7 @@ pub(super) fn draw(stage: &mut Stage, pane: &Pane, work: &mut Work) -> Result<()
                 for row in pane.rows.shown.each(&row_lines.before) {
                     for col in pane.cols.shown.each(&col_lines.before) {
                         work.charge(stage.context, 2 * LINE)?;
-                        diagonals.extend(diagonal_lines(pane, part.merge, (row, col), b));
+                        push_diagonal_lines(&mut diagonals, pane, part.merge, (row, col), b);
                     }
                 }
             }
@@ -184,22 +186,24 @@ impl Lines {
     }
 }
 
-fn diagonal_lines(
+fn push_diagonal_lines(
+    out: &mut Vec<(Border, [f64; 4])>,
     pane: &Pane,
     merge: Option<&CellRange>,
     (row, col): (u32, u32),
     borders: &SheetBorders,
-) -> impl Iterator<Item = (Border, [f64; 4])> + use<> {
+) {
     let area = match merge {
         Some(merge) => pane.area_of(&indexes_of(merge.rows), &indexes_of(merge.cols)),
         None => pane.area_of(&(row..row + 1), &(col..col + 1)),
     };
     let (x1, y1, x2, y2) = (area.x, area.y, area.right(), area.bottom());
-    let down = borders
-        .diagonal_down
-        .map(|border| (border, [x1, y1, x2, y2]));
-    let up = borders.diagonal_up.map(|border| (border, [x1, y2, x2, y1]));
-    down.into_iter().chain(up)
+    if let Some(border) = borders.diagonal_down {
+        out.push((border, [x1, y1, x2, y2]));
+    }
+    if let Some(border) = borders.diagonal_up {
+        out.push((border, [x1, y2, x2, y1]));
+    }
 }
 
 fn line_work(border: &Border, [x1, y1, x2, y2]: [f64; 4], scale: f64) -> usize {
@@ -219,8 +223,11 @@ fn join_heavier(mut edges: Vec<Edge>, track: &Track) -> Vec<Edge> {
     let mut out: Vec<Edge> = Vec::with_capacity(edges.len());
     for edges in edges.chunk_by(|a, b| a.line == b.line) {
         let (before, after) = edges.split_at(edges.partition_point(|edge| !edge.cell_is_after));
-        let ends = edges.iter().flat_map(|edge| [edge.at.start, edge.at.end]);
-        let mut cuts: Vec<u32> = ends.collect();
+        let mut cuts: Vec<u32> = Vec::with_capacity(edges.len() * 2);
+        for edge in edges {
+            cuts.push(edge.at.start);
+            cuts.push(edge.at.end);
+        }
         cuts.sort_cold();
         cuts.dedup();
         let (mut before, mut after) = (before.iter().peekable(), after.iter().peekable());

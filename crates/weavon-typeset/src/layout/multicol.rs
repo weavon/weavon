@@ -125,11 +125,12 @@ impl<'d> Layout<'d, '_> {
         ColumnFlow::new(style.columns, gap, style.column_rule)
     }
 
+    #[inline(never)]
     pub(super) fn ensure_section_start_with(
         &mut self,
         style: &DivStyle,
         w: f64,
-        first_unit: impl FnOnce(&mut Self, f64) -> Result<f64>,
+        first_unit: &mut dyn FnMut(&mut Self, f64) -> Result<f64>,
     ) -> Result<()> {
         let (_, width, _) = self.section_flow(style).geometry(w);
         let height = first_unit(self, width)?;
@@ -144,18 +145,19 @@ impl<'d> Layout<'d, '_> {
         w: f64,
         depth: usize,
     ) -> Result<()> {
-        self.ensure_section_start_with(style, w, |layout, width| {
+        self.ensure_section_start_with(style, w, &mut |layout, width| {
             layout.first_unit_height(children, width, depth)
         })
     }
 
+    #[inline(never)]
     pub(super) fn flow_columns_with(
         &mut self,
         style: &DivStyle,
         x: f64,
         w: f64,
-        measure: impl FnOnce(&mut Self, f64) -> Result<f64>,
-        draw: impl FnOnce(&mut Self, f64, f64) -> Result<()>,
+        measure: &mut dyn FnMut(&mut Self, f64) -> Result<f64>,
+        draw: &mut dyn FnMut(&mut Self, f64, f64) -> Result<()>,
     ) -> Result<()> {
         let mut flow = self.section_flow(style);
         let (count, width, _) = flow.geometry(w);
@@ -195,8 +197,8 @@ impl<'d> Layout<'d, '_> {
             style,
             x,
             w,
-            |layout, width| layout.measure_blocks_height(children, width, depth),
-            |layout, col_x, width| layout.blocks(children, col_x, width, depth),
+            &mut |layout, width| layout.measure_blocks_height(children, width, depth),
+            &mut |layout, col_x, width| layout.blocks(children, col_x, width, depth),
         )
     }
 

@@ -63,7 +63,7 @@ impl Scan {
             if name.is_empty() || name.starts_with('.') {
                 continue;
             }
-            let path = weavon_ast::join_text!(prefix, "/", name);
+            let path = crate::text::join_path(prefix, name);
             let lower = normalize_nfc(name).to_lowercase();
             if is_font_extension(&lower) {
                 if is_placeholder_file(&lower) || !self.seen_files.insert(path.clone()) {

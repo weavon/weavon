@@ -49,7 +49,7 @@ impl<'d> Layout<'d, '_> {
 
         let stories = has_stories(&page_rule.boxes);
         let default_page_num = (self.s.page_numbers && !css_places_page_counter && !stories)
-            .then(|| page_text.format_page(CounterStyle::Decimal));
+            .then(|| page_text.counter_value.to_string());
         let suppress_first_header = index == 0 && self.has_title_on_page_1;
         let header = |slot: usize| {
             (!suppress_first_header)
@@ -149,73 +149,11 @@ impl<'d> Layout<'d, '_> {
         let [pt, pr, pb, pl] = entry.pad;
         let hp = bl + br + pl + pr;
         let vp = bt + bb + pt + pb;
-        let (outer_w, content_w) = match entry.width {
-            Some(basis) => match basis.resolve(avail.w) {
-                Some(width) => {
-                    let width = width.max(0.0);
-                    (width + hp, width)
-                }
-                None => (avail.w, (avail.w - hp).max(0.0)),
-            },
-            None => (avail.w, (avail.w - hp).max(0.0)),
-        };
-        let (outer_h, content_h) = match entry.height {
-            Some(basis) => match basis.resolve(avail.h) {
-                Some(height) => {
-                    let height = height.max(0.0);
-                    (height + vp, height)
-                }
-                None => (avail.h, (avail.h - vp).max(0.0)),
-            },
-            None => (avail.h, (avail.h - vp).max(0.0)),
-        };
-        let anchor_top = avail.y + avail.h - outer_h;
-        let anchor_center = avail.y + (avail.h - outer_h) * 0.5;
-        let top_side = matches!(
-            pos,
-            MarginBoxPos::TopLeft | MarginBoxPos::TopCenter | MarginBoxPos::TopRight
-        );
-        let (bx, by) = match pos {
-            MarginBoxPos::TopLeft | MarginBoxPos::BottomLeft => {
-                (avail.x, if top_side { anchor_top } else { avail.y })
-            }
-            MarginBoxPos::TopCenter | MarginBoxPos::BottomCenter => (
-                avail.x + (avail.w - outer_w) * 0.5,
-                if top_side { anchor_top } else { avail.y },
-            ),
-            MarginBoxPos::TopRight | MarginBoxPos::BottomRight => (
-                avail.x + avail.w - outer_w,
-                if top_side { anchor_top } else { avail.y },
-            ),
-            MarginBoxPos::TopLeftCorner => (avail.x, anchor_top),
-            MarginBoxPos::TopRightCorner => (avail.x + avail.w - outer_w, anchor_top),
-            MarginBoxPos::BottomLeftCorner => (avail.x, avail.y),
-            MarginBoxPos::BottomRightCorner => (avail.x + avail.w - outer_w, avail.y),
-            MarginBoxPos::LeftTop | MarginBoxPos::RightTop => (
-                if matches!(pos, MarginBoxPos::LeftTop) {
-                    avail.x
-                } else {
-                    avail.x + avail.w - outer_w
-                },
-                anchor_top,
-            ),
-            MarginBoxPos::LeftMiddle | MarginBoxPos::RightMiddle => (
-                if matches!(pos, MarginBoxPos::LeftMiddle) {
-                    avail.x
-                } else {
-                    avail.x + avail.w - outer_w
-                },
-                anchor_center,
-            ),
-            MarginBoxPos::LeftBottom | MarginBoxPos::RightBottom => (
-                if matches!(pos, MarginBoxPos::LeftBottom) {
-                    avail.x
-                } else {
-                    avail.x + avail.w - outer_w
-                },
-                avail.y,
-            ),
-        };
+        let (outer_w, content_w) = resolve_axis(entry.width, avail.w, hp);
+        let (outer_h, content_h) = resolve_axis(entry.height, avail.h, vp);
+        let spec = MARGIN_BOX_SPEC[pos.index()];
+        let bx = avail.x + (avail.w - outer_w) * (f64::from(spec.hx) * 0.5);
+        let by = avail.y + (avail.h - outer_h) * (f64::from(spec.vy) * 0.5);
         let cx = bx + bl + pl;
         let cy = by + bb + pb;
         out.push(DrawOp::BeginArtifact(kind));
@@ -373,8 +311,11 @@ impl<'d> Layout<'d, '_> {
                         push_bounded(&mut text, s, MAX_GENERATED_TEXT_BYTES);
                     }
                     ContentItem::CounterPage(style) => {
-                        let formatted = page.format_page(*style);
-                        push_bounded(&mut text, &formatted, MAX_GENERATED_TEXT_BYTES);
+                        push_bounded(
+                            &mut text,
+                            &style.format(page.counter_value),
+                            MAX_GENERATED_TEXT_BYTES,
+                        );
                     }
                     ContentItem::CounterPages(style) => {
                         let count = self.s.prepend_pages + page.count + self.s.append_pages;
@@ -389,8 +330,11 @@ impl<'d> Layout<'d, '_> {
                             .page_names
                             .group_len(page.index, page.count)
                             .unwrap_or(page.count);
-                        let s = style.format(len as u64);
-                        push_bounded(&mut text, &s, MAX_GENERATED_TEXT_BYTES);
+                        push_bounded(
+                            &mut text,
+                            &style.format(len as u64),
+                            MAX_GENERATED_TEXT_BYTES,
+                        );
                     }
                     ContentItem::CounterNamed(name, style) => {
                         let value = page.counters.named_value(page.index, name).unwrap_or(0);
@@ -404,17 +348,16 @@ impl<'d> Layout<'d, '_> {
                         let resolved = self.resolve_string(name, *policy, page.index);
                         push_bounded(&mut text, resolved, MAX_GENERATED_TEXT_BYTES);
                     }
-                    ContentItem::Attr(_) => {}
-                    ContentItem::TargetCounterPage(_) => {}
-                    // A margin box has no line to fill between.
-                    ContentItem::Leader(_) => {}
+                    ContentItem::Attr(_)
+                    | ContentItem::TargetCounterPage(_)
+                    | ContentItem::Leader(_) => {}
                 }
             }
             let white_space = mbox.white_space.unwrap_or_default();
             if white_space.preserves_spaces() {
                 text
             } else {
-                text.split_whitespace().collect::<Vec<_>>().join(" ")
+                crate::text::collapse_ws(&text)
             }
         };
         if text.is_empty() && fill.is_none() && !has_border {
@@ -452,18 +395,8 @@ impl<'d> Layout<'d, '_> {
             fill,
             borders,
             border_widths,
-            pad: [
-                mbox.pad_top.unwrap_or(0.0),
-                mbox.pad_right.unwrap_or(0.0),
-                mbox.pad_bottom.unwrap_or(0.0),
-                mbox.pad_left.unwrap_or(0.0),
-            ],
-            margin: [
-                mbox.margin_top.unwrap_or(0.0),
-                mbox.margin_right.unwrap_or(0.0),
-                mbox.margin_bottom.unwrap_or(0.0),
-                mbox.margin_left.unwrap_or(0.0),
-            ],
+            pad: mbox.pad.map(|v| v.unwrap_or(0.0)),
+            margin: mbox.margin.map(|v| v.unwrap_or(0.0)),
             width: mbox.width,
             height: mbox.height,
         })
@@ -519,46 +452,151 @@ struct PageText<'a> {
     counters: &'a PageCounter,
 }
 
-impl PageText<'_> {
-    fn format_page(&self, style: CounterStyle) -> String {
-        style.format(self.counter_value)
+fn resolve_axis(basis: Option<FlexBasis>, avail: f64, pad: f64) -> (f64, f64) {
+    match basis.and_then(|b| b.resolve(avail)) {
+        Some(len) => {
+            let len = len.max(0.0);
+            (len + pad, len)
+        }
+        None => (avail, (avail - pad).max(0.0)),
     }
 }
 
+#[derive(Clone, Copy)]
+struct MarginBoxSpec {
+    hx: u8,
+    vy: u8,
+    align: Align,
+    valign: MarginVAlign,
+    footer: bool,
+}
+
+const MARGIN_BOX_SPEC: [MarginBoxSpec; 16] = [
+    MarginBoxSpec {
+        hx: 0,
+        vy: 2,
+        align: Align::Left,
+        valign: MarginVAlign::Middle,
+        footer: false,
+    },
+    MarginBoxSpec {
+        hx: 1,
+        vy: 2,
+        align: Align::Center,
+        valign: MarginVAlign::Middle,
+        footer: false,
+    },
+    MarginBoxSpec {
+        hx: 2,
+        vy: 2,
+        align: Align::Right,
+        valign: MarginVAlign::Middle,
+        footer: false,
+    },
+    MarginBoxSpec {
+        hx: 0,
+        vy: 0,
+        align: Align::Left,
+        valign: MarginVAlign::Middle,
+        footer: true,
+    },
+    MarginBoxSpec {
+        hx: 1,
+        vy: 0,
+        align: Align::Center,
+        valign: MarginVAlign::Middle,
+        footer: true,
+    },
+    MarginBoxSpec {
+        hx: 2,
+        vy: 0,
+        align: Align::Right,
+        valign: MarginVAlign::Middle,
+        footer: true,
+    },
+    MarginBoxSpec {
+        hx: 0,
+        vy: 2,
+        align: Align::Right,
+        valign: MarginVAlign::Middle,
+        footer: false,
+    },
+    MarginBoxSpec {
+        hx: 2,
+        vy: 2,
+        align: Align::Left,
+        valign: MarginVAlign::Middle,
+        footer: false,
+    },
+    MarginBoxSpec {
+        hx: 0,
+        vy: 0,
+        align: Align::Right,
+        valign: MarginVAlign::Middle,
+        footer: true,
+    },
+    MarginBoxSpec {
+        hx: 2,
+        vy: 0,
+        align: Align::Left,
+        valign: MarginVAlign::Middle,
+        footer: true,
+    },
+    MarginBoxSpec {
+        hx: 0,
+        vy: 2,
+        align: Align::Center,
+        valign: MarginVAlign::Top,
+        footer: false,
+    },
+    MarginBoxSpec {
+        hx: 0,
+        vy: 1,
+        align: Align::Center,
+        valign: MarginVAlign::Middle,
+        footer: false,
+    },
+    MarginBoxSpec {
+        hx: 0,
+        vy: 0,
+        align: Align::Center,
+        valign: MarginVAlign::Bottom,
+        footer: true,
+    },
+    MarginBoxSpec {
+        hx: 2,
+        vy: 2,
+        align: Align::Center,
+        valign: MarginVAlign::Top,
+        footer: false,
+    },
+    MarginBoxSpec {
+        hx: 2,
+        vy: 1,
+        align: Align::Center,
+        valign: MarginVAlign::Middle,
+        footer: false,
+    },
+    MarginBoxSpec {
+        hx: 2,
+        vy: 0,
+        align: Align::Center,
+        valign: MarginVAlign::Bottom,
+        footer: true,
+    },
+];
+
 fn margin_box_defaults(pos: MarginBoxPos) -> (Align, MarginVAlign) {
-    match pos {
-        MarginBoxPos::TopLeft | MarginBoxPos::BottomLeft => (Align::Left, MarginVAlign::Middle),
-        MarginBoxPos::TopCenter | MarginBoxPos::BottomCenter => {
-            (Align::Center, MarginVAlign::Middle)
-        }
-        MarginBoxPos::TopRight | MarginBoxPos::BottomRight => (Align::Right, MarginVAlign::Middle),
-        MarginBoxPos::TopLeftCorner | MarginBoxPos::BottomLeftCorner => {
-            (Align::Right, MarginVAlign::Middle)
-        }
-        MarginBoxPos::TopRightCorner | MarginBoxPos::BottomRightCorner => {
-            (Align::Left, MarginVAlign::Middle)
-        }
-        MarginBoxPos::LeftTop | MarginBoxPos::RightTop => (Align::Center, MarginVAlign::Top),
-        MarginBoxPos::LeftMiddle | MarginBoxPos::RightMiddle => {
-            (Align::Center, MarginVAlign::Middle)
-        }
-        MarginBoxPos::LeftBottom | MarginBoxPos::RightBottom => {
-            (Align::Center, MarginVAlign::Bottom)
-        }
-    }
+    let spec = MARGIN_BOX_SPEC[pos.index()];
+    (spec.align, spec.valign)
 }
 
 /// The artifact kind of a margin box.
 fn margin_box_artifact(pos: MarginBoxPos) -> Artifact {
-    match pos {
-        MarginBoxPos::BottomLeft
-        | MarginBoxPos::BottomCenter
-        | MarginBoxPos::BottomRight
-        | MarginBoxPos::BottomLeftCorner
-        | MarginBoxPos::BottomRightCorner
-        | MarginBoxPos::LeftBottom
-        | MarginBoxPos::RightBottom => Artifact::Footer,
-        _ => Artifact::Header,
+    if MARGIN_BOX_SPEC[pos.index()].footer {
+        Artifact::Footer
+    } else {
+        Artifact::Header
     }
 }
 
@@ -568,28 +606,29 @@ fn margin_region(pos: MarginBoxPos, geom: PageGeom) -> Rect {
     let mr = geom.margin_right;
     let mt = geom.margin_top;
     let mb = geom.margin_bottom;
-    let band_w = (geom.width - ml - mr).max(0.0);
     let band_h = (geom.height - mt - mb).max(0.0);
     let third_h = band_h / 3.0;
-    match pos {
-        MarginBoxPos::TopLeftCorner => Rect::new(0.0, geom.height - mt, ml, mt),
-        MarginBoxPos::TopRightCorner => Rect::new(geom.width - mr, geom.height - mt, mr, mt),
-        MarginBoxPos::BottomLeftCorner => Rect::new(0.0, 0.0, ml, mb),
-        MarginBoxPos::BottomRightCorner => Rect::new(geom.width - mr, 0.0, mr, mb),
-        MarginBoxPos::LeftTop => Rect::new(0.0, geom.height - mt - third_h, ml, third_h),
-        MarginBoxPos::LeftMiddle => Rect::new(0.0, geom.height - mt - 2.0 * third_h, ml, third_h),
-        MarginBoxPos::LeftBottom => Rect::new(0.0, mb, ml, third_h),
-        MarginBoxPos::RightTop => {
-            Rect::new(geom.width - mr, geom.height - mt - third_h, mr, third_h)
-        }
-        MarginBoxPos::RightMiddle => Rect::new(
-            geom.width - mr,
-            geom.height - mt - 2.0 * third_h,
-            mr,
-            third_h,
-        ),
-        MarginBoxPos::RightBottom => Rect::new(geom.width - mr, mb, mr, third_h),
-        _ => Rect::new(ml, mb, band_w, band_h),
+    let idx = pos.index();
+    let spec = MARGIN_BOX_SPEC[idx];
+    let (x, w) = if spec.hx == 0 {
+        (0.0, ml)
+    } else {
+        (geom.width - mr, mr)
+    };
+    if idx < 10 {
+        let (y, h) = if spec.vy == 2 {
+            (geom.height - mt, mt)
+        } else {
+            (0.0, mb)
+        };
+        Rect::new(x, y, w, h)
+    } else {
+        let y = match spec.vy {
+            2 => geom.height - mt - third_h,
+            1 => geom.height - mt - 2.0 * third_h,
+            _ => mb,
+        };
+        Rect::new(x, y, w, third_h)
     }
 }
 
@@ -627,28 +666,24 @@ fn fill_box_borders(
     borders: &[Option<(Rgb, f64)>; 4],
     [x, y, w, h]: [f64; 4],
 ) {
-    if let Some((color, width)) = borders[0] {
-        let width = width.clamp(0.0, h);
-        if width > 0.0 {
-            fill(out, color, x, y + h - width, w, width);
-        }
-    }
-    if let Some((color, width)) = borders[2] {
-        let width = width.clamp(0.0, h);
-        if width > 0.0 {
-            fill(out, color, x, y, w, width);
-        }
-    }
-    if let Some((color, width)) = borders[3] {
-        let width = width.clamp(0.0, w);
-        if width > 0.0 {
-            fill(out, color, x, y, width, h);
-        }
-    }
-    if let Some((color, width)) = borders[1] {
-        let width = width.clamp(0.0, w);
-        if width > 0.0 {
-            fill(out, color, x + w - width, y, width, h);
+    for (side, border) in borders.iter().enumerate() {
+        let Some((color, width)) = *border else {
+            continue;
+        };
+        let (rx, ry, rw, rh) = match side {
+            0 => {
+                let b = width.clamp(0.0, h);
+                (x, y + h - b, w, b)
+            }
+            1 => {
+                let b = width.clamp(0.0, w);
+                (x + w - b, y, b, h)
+            }
+            2 => (x, y, w, width.clamp(0.0, h)),
+            _ => (x, y, width.clamp(0.0, w), h),
+        };
+        if rw > 0.0 && rh > 0.0 {
+            fill(out, color, rx, ry, rw, rh);
         }
     }
 }
@@ -660,9 +695,9 @@ fn fallback_box_entry(
 ) -> Option<ResolvedBox> {
     let raw = raw?;
     let text = raw
-        .replace("{page}", &page.format_page(CounterStyle::Decimal))
+        .replace("{page}", &page.counter_value.to_string())
         .replace("{pages}", &page.pages_str);
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = crate::text::collapse_ws(&text);
     if text.is_empty() {
         return None;
     }

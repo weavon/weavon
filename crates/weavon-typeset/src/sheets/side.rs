@@ -1,7 +1,5 @@
 use std::ops::Range;
 
-use weavon_scene::GridIndex;
-
 use super::table::Indexes;
 use super::track::Track;
 
@@ -17,7 +15,7 @@ impl<'a> Side<'a> {
         Self { track, shown }
     }
 
-    pub(super) fn with_neighbors<I: GridIndex>(&self) -> Indexes {
+    pub(super) fn with_neighbors(&self, valid: fn(u32) -> bool) -> Indexes {
         let Range { start, end } = self.shown.bounds();
         if start == end {
             return Indexes::default();
@@ -26,9 +24,11 @@ impl<'a> Side<'a> {
         let before = before.or_else(|| self.track.first.checked_sub(1));
         let after = self.track.next_shown(end - 1);
         let mut out = Indexes::default();
-        out.0.extend(before.map(|index| index..index + 1));
+        if let Some(index) = before {
+            out.0.push(index..index + 1);
+        }
         out.0.extend_from_slice(&self.shown.0);
-        if I::new(after).is_some() {
+        if valid(after) {
             out.0.push(after..after + 1);
         }
         out

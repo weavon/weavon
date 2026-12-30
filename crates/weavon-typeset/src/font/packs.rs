@@ -52,8 +52,11 @@ pub(crate) fn font_pack_paths_for_lang(user_data_dir: &str, lang: Option<CjkLang
 
 /// The path of one font pack in the user data folder.
 pub(super) fn font_pack_path(user_data_dir: &str, pack: &FontPackSpec) -> String {
-    let dir = user_data_dir.trim_end_matches('/');
-    format!("{dir}/fonts/{}", pack.filename)
+    crate::text::cat3(
+        user_data_dir.trim_end_matches('/'),
+        "/fonts/",
+        pack.filename,
+    )
 }
 
 /// Returns `true` when the font pack for `lang` exists and matches `class`.

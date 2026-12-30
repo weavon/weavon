@@ -169,8 +169,11 @@ impl Layout<'_, '_> {
         force: bool,
     ) -> Result<Option<Part>> {
         let calls_in = |layout: &Self, part: &Part| {
-            let cells = row.cells.cells.iter().zip(part);
-            layout.note_calls(cells.flat_map(|(cell, part)| lines_of(cell, Some(part))))
+            let mut calls = Vec::new();
+            for (cell, part) in row.cells.cells.iter().zip(part) {
+                layout.add_note_calls(lines_of(cell, Some(part)), &mut calls);
+            }
+            calls
         };
         if calls_in(self, &part).is_empty() {
             return Ok(Some(part));

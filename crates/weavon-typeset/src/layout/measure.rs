@@ -223,6 +223,24 @@ impl<'d> Layout<'d, '_> {
         Ok((top + body_h, gap))
     }
 
+    fn measure_callout_height(
+        &mut self,
+        children: &'d [Block],
+        w: f64,
+        depth: usize,
+        lh: f64,
+        para_gap: f64,
+    ) -> Result<(f64, f64)> {
+        let pad = FrameKind::Callout {
+            accent: TEXT,
+            fill: TEXT,
+        }
+        .padding();
+        let cw = if w - 20.0 >= MIN_WIDTH { w - 20.0 } else { w };
+        let inner_h = self.measure_blocks_height(children, cw, depth + 1)?;
+        Ok((2.0 * pad + lh + self.s.font_size * 0.3 + inner_h, para_gap))
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "wrapper paragraph measurement needs attributes, inner block, geometry, depth and metrics"
@@ -237,15 +255,8 @@ impl<'d> Layout<'d, '_> {
         lh: f64,
         para_gap: f64,
     ) -> Result<(f64, f64)> {
-        if Callout::from_block(&Block::div(attr.clone(), Vec::new())).is_some() {
-            let pad = FrameKind::Callout {
-                accent: TEXT,
-                fill: TEXT,
-            }
-            .padding();
-            let cw = if w - 20.0 >= MIN_WIDTH { w - 20.0 } else { w };
-            let inner_h = self.measure_blocks_height(slice::from_ref(inner), cw, depth + 1)?;
-            return Ok((2.0 * pad + lh + self.s.font_size * 0.3 + inner_h, para_gap));
+        if callout_for_attr(attr).is_some() {
+            return self.measure_callout_height(slice::from_ref(inner), w, depth, lh, para_gap);
         }
         let style = self.resolve_wrapper_para_style(attr, inner);
         if style.display.or(self.s.sheet.para.display) == Some(Display::None) {
@@ -295,15 +306,16 @@ impl<'d> Layout<'d, '_> {
         }
         let inline_block = self.css_tree.node_for_block(block);
         let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
-        let measured = self.measure_lines(inlines, &style, w, size, align, |layout, lines| {
+        let mut h = 0.0f64;
+        let measured = self.measure_lines(inlines, &style, w, size, align, &mut |layout, lines| {
             let height = |line: &Line| {
                 let (a, b) = line.line_vertical_extra(size, lh, &layout.ts);
                 lh + a.max(0.0) + b.max(0.0)
             };
-            lines.iter().map(height).sum()
+            h = lines.iter().map(height).sum();
         });
         self.inline_block = prev_inline_block;
-        let h: f64 = measured?;
+        measured?;
         let top = source.map_or(0.0, |f| f.before);
         Ok((top + h, gap))
     }
@@ -317,15 +329,8 @@ impl<'d> Layout<'d, '_> {
         para_gap: f64,
     ) -> Result<(f64, f64)> {
         let (attr, children) = b;
-        if Callout::from_block(&Block::div(attr.clone(), Vec::new())).is_some() {
-            let pad = FrameKind::Callout {
-                accent: TEXT,
-                fill: TEXT,
-            }
-            .padding();
-            let cw = if w - 20.0 >= MIN_WIDTH { w - 20.0 } else { w };
-            let inner_h = self.measure_blocks_height(children, cw, depth + 1)?;
-            return Ok((2.0 * pad + lh + self.s.font_size * 0.3 + inner_h, para_gap));
+        if callout_for_attr(attr).is_some() {
+            return self.measure_callout_height(children, w, depth, lh, para_gap);
         }
         let style = self.resolve_div_style(attr);
         let pushed = self.push_div_mods(attr, &style, false);
@@ -425,19 +430,8 @@ impl<'d> Layout<'d, '_> {
         let heading = self.heading_style_for(idx, attr);
         let heading_lh = heading.size * heading.line_height;
         let mut style = self.style(heading.size);
-        style.bold = heading.bold.unwrap_or(true);
-        if let Some(italic) = heading.italic {
-            style.italic = italic;
-        }
-        style.underline |= heading.underline;
-        style.strike |= heading.strike;
-        if let Some(fill) = heading.fill {
-            style.bg = Some(fill);
-        }
-        style.color = heading.color;
-        if let Some(family) = &heading.family {
-            style.set_family(self.ts.fonts_mut(), family);
-        }
+        style.bold = true;
+        self.apply_heading_style(&heading, &mut style);
         let inline_block = self.css_tree.node_for_attr(attr);
         let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
         let mut pieces = Vec::new();
@@ -612,30 +606,35 @@ impl<'d> Layout<'d, '_> {
     ) -> Result<usize> {
         let align = self.s.text_align;
         if depth == 0 {
-            return self
-                .measure_lines(inlines, style, w, style.size, align, |_, lines| lines.len());
+            let mut count = 0;
+            self.measure_lines(inlines, style, w, style.size, align, &mut |_, lines| {
+                count = lines.len();
+            })?;
+            return Ok(count);
         }
         let mut pieces = Vec::new();
         self.measure_inlines_into(inlines, style, depth, &mut pieces)?;
         Ok(self.wrap_prose(&pieces, w, style.size, align)?.len())
     }
 
-    fn measure_lines<T>(
+    #[inline(never)]
+    fn measure_lines(
         &mut self,
         inlines: &'d [Inline],
         style: &RunStyle,
         w: f64,
         base: f64,
         align: Align,
-        measure: impl FnOnce(&Self, &[Line]) -> T,
-    ) -> Result<T> {
+        measure: &mut dyn FnMut(&Self, &[Line]),
+    ) -> Result<()> {
         if let Some(prose) = self.as_prose(inlines)? {
             return self.measure_prose(prose, style, w, base, align, measure);
         }
         let mut pieces = Vec::new();
         self.measure_inlines_into(inlines, style, 0, &mut pieces)?;
         let lines = self.wrap_prose(&pieces, w, base, align)?;
-        Ok(measure(self, &lines))
+        measure(self, &lines);
+        Ok(())
     }
 
     pub(super) fn measure_inlines_into(

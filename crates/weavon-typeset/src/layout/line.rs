@@ -19,7 +19,7 @@ pub(crate) struct CodeBox {
     pub(crate) radius: f64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RunStyle {
     pub(crate) size: f64,
     pub(crate) bold: bool,

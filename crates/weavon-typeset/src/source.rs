@@ -1,9 +1,10 @@
 //! The page and paragraph formats of a Word source, for the layout.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use weavon_scene::SceneContext as _;
 
 use weavon_align::{TreeIx, link};
+use weavon_ast::SortCold as _;
 use weavon_ast::walk::query_inlines;
 use weavon_ast::{Attr, Block, Inline, Pandoc, Table, Text};
 use weavon_scene::tree::{NodeRef, Slot, TreeNode};
@@ -236,11 +237,11 @@ pub struct SourceLayout {
     /// The distance between the default tab stops, in points.
     pub(crate) tab: f64,
     first_para: Option<BlockFormat>,
-    families: HashMap<FontId, FontFamily>,
+    families: Vec<(FontId, FontFamily)>,
     named: Vec<(FontId, Option<FontId>)>,
-    entries: HashMap<usize, Entry>,
-    border_rules: HashSet<usize>,
-    pictures: HashMap<usize, BodyPicture>,
+    entries: Vec<(usize, Entry)>,
+    border_rules: Vec<usize>,
+    pictures: Vec<(usize, BodyPicture)>,
     /// The page margin boxes that select the Word headers and footers.
     pub running: [Option<MarginBoxRule>; 6],
     pub(crate) stories: Running,
@@ -272,10 +273,10 @@ impl SourceLayout {
 
     fn new(scene: &SceneDoc, doc: &Pandoc, max_bytes: u64) -> Self {
         let linked = link(scene, doc, max_bytes);
-        let mut entries = HashMap::new();
+        let mut entries = Vec::new();
         let mut walk = StoryWalk::default();
         let mut first_para = None;
-        let sections: HashMap<_, _> = (0..scene.sections().len())
+        let sections: Vec<_> = (0..scene.sections().len())
             .filter_map(|index| Some((scene.section_id(index)?, index)))
             .collect();
         let mut shown = Some(scene.first_section());
@@ -284,8 +285,8 @@ impl SourceLayout {
             let placed = linked.placed(TreeIx::new(u32::try_from(index).ok()?))?;
             Some((placed, placed.format.source()))
         };
-        let mut ends = HashMap::new();
-        let mut pictures = HashMap::new();
+        let mut ends: Vec<(StoryId, usize)> = Vec::new();
+        let mut pictures = Vec::new();
         for (index, node) in nodes.iter().enumerate() {
             let (NodeRef::Block(block), Some((_, Some(source)))) = (node.node, node_source(index))
             else {
@@ -293,12 +294,15 @@ impl SourceLayout {
             };
             add_pictures(scene, source, block, &mut pictures);
             if let Some((story, _, last)) = story_items(scene, source) {
-                let end = ends.entry(story).or_insert(0);
-                *end = last.max(*end);
+                if let Some((_, end)) = ends.iter_mut().find(|(id, _)| *id == story) {
+                    *end = last.max(*end);
+                } else {
+                    ends.push((story, last));
+                }
             }
         }
         let mut after_border = false;
-        let mut border_rules = HashSet::new();
+        let mut border_rules = Vec::new();
         for (index, node) in nodes.iter().enumerate() {
             let NodeRef::Block(block) = node.node else {
                 continue;
@@ -315,7 +319,7 @@ impl SourceLayout {
                 && attach.is_none()
                 && (after_border || in_cell)
             {
-                border_rules.insert(key(block));
+                border_rules.push(key(block));
                 continue;
             }
             let (mut lead, mut break_before) = source
@@ -361,20 +365,33 @@ impl SourceLayout {
                 let entry = Entry {
                     lead,
                     break_before,
-                    section: section.and_then(|at| sections.get(&at).copied()),
+                    section: section.and_then(|at| {
+                        sections
+                            .iter()
+                            .find(|(id, _)| *id == at)
+                            .map(|&(_, idx)| idx)
+                    }),
                     source,
                     label,
                 };
-                entries.insert(key(block), entry);
+                entries.push((key(block), entry));
             }
         }
+        entries.sort_cold_by_key(|&(k, _)| k);
+        entries.dedup_by_key(|(k, _)| *k);
+        pictures.sort_cold_by_key(|&(k, _)| k);
+        pictures.dedup_by_key(|(k, _)| *k);
+        border_rules.sort_cold();
         let stories = Running::new(scene);
         let named = named_fonts(scene, &stories);
-        let used = named.iter().filter_map(|(_, used)| *used);
+        let mut families: Vec<(FontId, FontFamily)> = Vec::new();
+        for id in named.iter().filter_map(|(_, used)| *used) {
+            if !families.iter().any(|(known, _)| *known == id) {
+                families.push((id, FontFamily::named(&scene.font(id).name)));
+            }
+        }
         Self {
-            families: used
-                .map(|id| (id, FontFamily::named(&scene.font(id).name)))
-                .collect(),
+            families,
             named,
             page: page(scene, &stories),
             has_section_pages: false,
@@ -398,7 +415,10 @@ impl SourceLayout {
     }
 
     fn fit_labels(&mut self, fonts: &Fonts) {
-        for label in self.entries.values_mut().filter_map(|e| e.label.as_mut()) {
+        for (_, entry) in &mut self.entries {
+            let Some(label) = entry.label.as_mut() else {
+                continue;
+            };
             let shown = |c| {
                 if fonts.has_outline(c) {
                     c
@@ -417,22 +437,27 @@ impl SourceLayout {
 
     pub(crate) fn family(&self, font: Option<FontId>) -> Option<&FontFamily> {
         let body = || self.first_para.and_then(|format| format.font);
-        self.families.get(&font.or_else(body)?)
+        let target = font.or_else(body)?;
+        self.families
+            .iter()
+            .find(|(id, _)| *id == target)
+            .map(|(_, family)| family)
     }
 
     fn report_fonts(&self, scene: &SceneDoc, fonts: &Fonts, context: &mut Context) {
-        let mut told = HashSet::new();
+        let mut told: Vec<(&str, &str)> = Vec::new();
         let mut helps = !context.host().is_sandboxed();
         for (named, used) in &self.named {
             let name = first_name(&scene.font(*named).name);
             let family = self.family(*used).and_then(|family| family.names.first());
             let drawn = fonts.drawn_family(family);
-            if name.is_empty() || has_widths_of(drawn, name) || !told.insert((name, drawn)) {
+            if name.is_empty() || has_widths_of(drawn, name) || told.contains(&(name, drawn)) {
                 continue;
             }
+            told.push((name, drawn));
             let mut warning = Diagnostic::warning(
                 "W_FONT_SUBSTITUTED",
-                weavon_ast::join_text!("The PDF uses ", drawn, " in place of the font ", name, "."),
+                cold_tables::message(cold_tables::FONT_SUBSTITUTED, &[drawn, name]),
             );
             if helps
                 && family.is_some()
@@ -449,48 +474,59 @@ impl SourceLayout {
         }
     }
 
+    #[inline(never)]
+    fn entry(&self, k: usize) -> Option<&Entry> {
+        self.entries
+            .binary_search_by_key(&k, |&(id, _)| id)
+            .ok()
+            .and_then(|i| self.entries.get(i))
+            .map(|(_, e)| e)
+    }
+
     pub(crate) fn block(&self, block: &Block) -> Option<&BlockFormat> {
-        match &self.entries.get(&key(block))?.source {
+        match &self.entry(key(block))?.source {
             Source::Block(format) => Some(format),
             Source::Table(_) | Source::Rule => None,
         }
     }
 
     pub(crate) fn table(&self, table: &Table) -> Option<&SourceTable> {
-        match &self.entries.get(&address(table))?.source {
+        match &self.entry(address(table))?.source {
             Source::Table(table) => Some(table),
             Source::Block(_) | Source::Rule => None,
         }
     }
 
     pub(crate) fn is_border(&self, block: &Block) -> bool {
-        self.border_rules.contains(&key(block))
+        self.border_rules.binary_search(&key(block)).is_ok()
     }
 
     pub(crate) fn picture(&self, attr: &Attr) -> BodyPicture {
-        let picture = self.pictures.get(&address(attr));
-        picture.copied().unwrap_or_default()
+        let k = address(attr);
+        self.pictures
+            .binary_search_by_key(&k, |&(id, _)| id)
+            .ok()
+            .and_then(|i| self.pictures.get(i))
+            .map_or_default(|&(_, p)| p)
     }
 
     #[inline(never)]
     pub(crate) fn label(&self, block: &Block) -> Option<&Label> {
-        self.entries.get(&key(block))?.label.as_ref()
+        self.entry(key(block))?.label.as_ref()
     }
 
     /// The empty Word paragraphs before `block`.
     pub(crate) fn lead(&self, block: &Block) -> &[BlankLine] {
-        let entry = self.entries.get(&key(block));
-        entry.map_or(&[], |entry| &entry.lead)
+        self.entry(key(block)).map_or(&[], |entry| &entry.lead)
     }
 
     /// The section that starts with `block`, by its index.
     pub(crate) fn section_start(&self, block: &Block) -> Option<usize> {
-        self.entries.get(&key(block))?.section
+        self.entry(key(block))?.section
     }
 
     pub(crate) fn break_before(&self, block: &Block) -> bool {
-        self.entries
-            .get(&key(block))
+        self.entry(key(block))
             .is_some_and(|entry| entry.break_before)
     }
 }
@@ -510,23 +546,31 @@ fn add_pictures(
     scene: &SceneDoc,
     source: NodeIx,
     block: &Block,
-    out: &mut HashMap<usize, BodyPicture>,
+    out: &mut Vec<(usize, BodyPicture)>,
 ) {
-    let attach = scene.node(source).attach.iter();
-    let paras = attach.flat_map(|attach| scene.attach_paras(attach));
-    let mut pictures: HashMap<&Text, VecDeque<BodyPicture>> = HashMap::new();
-    for run in paras.flat_map(|para| &scene.para(para).runs) {
-        let RunKind::Drawing { drawing } = &run.kind else {
-            continue;
-        };
-        let drawing = scene.drawing(*drawing);
-        if let Some((src, crop)) = picture(&drawing.content) {
-            let place = match &drawing.placement {
-                DrawingPlacement::Floating { floating } => Some(floating.position.h),
-                _ => None,
-            };
-            let shown = BodyPicture { crop, place };
-            pictures.entry(src).or_default().push_back(shown);
+    let mut pictures: Vec<(&Text, VecDeque<BodyPicture>)> = Vec::new();
+    if let Some(attach) = &scene.node(source).attach {
+        for para in scene.attach_paras(attach) {
+            for run in &scene.para(para).runs {
+                let RunKind::Drawing { drawing } = &run.kind else {
+                    continue;
+                };
+                let drawing = scene.drawing(*drawing);
+                if let Some((src, crop)) = picture(&drawing.content) {
+                    let place = match &drawing.placement {
+                        DrawingPlacement::Floating { floating } => Some(floating.position.h),
+                        _ => None,
+                    };
+                    let shown = BodyPicture { crop, place };
+                    if let Some((_, queue)) = pictures.iter_mut().find(|(k, _)| *k == src) {
+                        queue.push_back(shown);
+                    } else {
+                        let mut queue = VecDeque::new();
+                        queue.push_back(shown);
+                        pictures.push((src, queue));
+                    }
+                }
+            }
         }
     }
     if pictures.is_empty() {
@@ -534,10 +578,11 @@ fn add_pictures(
     }
     query_inlines(block, |inline| {
         if let Inline::Image(image) = inline
-            && let Some(shown) = pictures.get_mut(&image.2.url).and_then(VecDeque::pop_front)
+            && let Some((_, queue)) = pictures.iter_mut().find(|(k, _)| *k == &image.2.url)
+            && let Some(shown) = queue.pop_front()
             && shown != BodyPicture::default()
         {
-            out.insert(address(&image.0), shown);
+            out.push((address(&image.0), shown));
         }
     });
 }
@@ -643,26 +688,26 @@ pub fn column_losses(context: &Context, columns: usize) -> Vec<Diagnostic> {
     let Some(scene) = context.scene() else {
         return Vec::new();
     };
-    scene
-        .sections()
-        .iter()
-        .filter_map(|section| match &section.kind {
-            SectionKind::Word { section } => Some(column_count(section)),
-            _ => None,
-        })
-        .filter(|count| *count != columns)
-        .map(|count| {
-            let message = if count == 1 {
-                cold_tables::text(cold_tables::ONE_COLUMN_LOST).to_owned()
-            } else {
-                cold_tables::message(
-                    cold_tables::COLUMNS_LOST,
-                    &[&count.to_string(), &columns.to_string()],
-                )
-            };
-            Diagnostic::warning("W_LAYOUT_UNSUPPORTED", message)
-        })
-        .collect()
+    let mut out = Vec::new();
+    for section in scene.sections() {
+        let SectionKind::Word { section } = &section.kind else {
+            continue;
+        };
+        let count = column_count(section);
+        if count == columns {
+            continue;
+        }
+        let message = if count == 1 {
+            cold_tables::text(cold_tables::ONE_COLUMN_LOST).to_owned()
+        } else {
+            cold_tables::message(
+                cold_tables::COLUMNS_LOST,
+                &[&count.to_string(), &columns.to_string()],
+            )
+        };
+        out.push(Diagnostic::warning("W_LAYOUT_UNSUPPORTED", message));
+    }
+    out
 }
 
 fn page(scene: &SceneDoc, running: &Running) -> Option<FirstSectionPage> {
@@ -704,7 +749,6 @@ fn stories_have_page_field(scene: &SceneDoc, set: &HeaderSet) -> bool {
 
 fn named_fonts(scene: &SceneDoc, running: &Running) -> Vec<(FontId, Option<FontId>)> {
     let mut out = Vec::new();
-    let mut seen = HashSet::new();
     for story in scene.story_ids() {
         let each_run = running.has(story);
         for item in scene.story(story).items() {
@@ -720,8 +764,12 @@ fn named_fonts(scene: &SceneDoc, running: &Running) -> Vec<(FontId, Option<FontI
                 } else {
                     main
                 };
-                let pair = latin_font(format).map(|named| (named, used));
-                out.extend(pair.filter(|pair| seen.insert(*pair)));
+                if let Some(named) = latin_font(format) {
+                    let pair = (named, used);
+                    if !out.contains(&pair) {
+                        out.push(pair);
+                    }
+                }
             }
         }
     }
@@ -788,16 +836,21 @@ fn placed_format(scene: &SceneDoc, id: ParaId) -> (BlockFormat, bool) {
 }
 
 fn main_format<'s>(scene: &'s SceneDoc, para: &Paragraph) -> &'s RunFormat {
-    let mut lengths: HashMap<RunFormatId, usize> = HashMap::new();
+    let mut lengths: Vec<(RunFormatId, usize)> = Vec::new();
     let mut main = (0, para.mark);
     for run in para.runs.iter().filter(|run| has_text(run)) {
         let RunKind::Text { text } = &run.kind else {
             continue;
         };
-        let length = lengths.entry(run.format).or_default();
-        *length += text.len();
-        if *length > main.0 {
-            main = (*length, run.format);
+        let len = if let Some((_, total)) = lengths.iter_mut().find(|(id, _)| *id == run.format) {
+            *total += text.len();
+            *total
+        } else {
+            lengths.push((run.format, text.len()));
+            text.len()
+        };
+        if len > main.0 {
+            main = (len, run.format);
         }
     }
     scene.run_format(main.1)

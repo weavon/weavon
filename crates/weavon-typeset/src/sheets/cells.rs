@@ -218,7 +218,12 @@ pub(super) fn draw(
     let style = style::at(scene, pane.contents.sheet, cell.pos, Some(cell));
     let mut shape = Shape::of(style, cell.value, pane.scale);
     let mut para = para(stage, styles, cell, style, shape.align, pane.scale)?;
-    let link = pane.links.get(&cell.pos).copied();
+    let key = (cell.pos.row.get(), cell.pos.col.get());
+    let link = pane
+        .links
+        .binary_search_by_key(&key, |&(p, _)| (p.row.get(), p.col.get()))
+        .ok()
+        .map(|i| pane.links[i].1);
     for piece in &mut para.pieces {
         if let Piece::Text(_, look) = piece {
             look.link = link;
@@ -248,7 +253,11 @@ pub(super) fn draw(
     }
     if style.is_some_and(|style| style.h == CellHAlign::Fill) && laid.width > 0.0 {
         let times = (width / laid.width).floor().clamp(1.0, 256.0) as usize;
-        para.pieces = std::iter::repeat_n(para.pieces, times).flatten().collect();
+        let base = std::mem::take(&mut para.pieces);
+        para.pieces.reserve(base.len() * times);
+        for _ in 0..times {
+            para.pieces.extend(base.iter().cloned());
+        }
         laid = text::lay_out(stage, std::slice::from_ref(&para), width, false);
     }
     let above = style::free_above(style);
@@ -290,12 +299,12 @@ pub(super) fn draw(
 }
 
 fn draw_laid(stage: &mut Stage, laid: &Laid, area: Area, clip: Option<Area>) -> Result<()> {
-    let body = |stage: &mut Stage| {
+    let mut body = |stage: &mut Stage| {
         text::draw(stage, laid, area, Tagging::Inside);
         Ok(())
     };
     match clip {
-        Some(clip) => stage.clipped(clip, body),
+        Some(clip) => stage.clipped(clip, &mut body),
         None => body(stage),
     }
 }
@@ -334,8 +343,8 @@ fn draw_turned(
         area.x + across + bounds.0 / 2.0,
         area.y + pad + (free.1 - 2.0 * pad) * style::free_above(style) + bounds.1 / 2.0,
     );
-    stage.clipped(shown, |stage| {
-        stage.turned(-turn, center, |stage| {
+    stage.clipped(shown, &mut |stage| {
+        stage.turned(-turn, center, &mut |stage| {
             let text = Area::new(center.0 - w / 2.0, center.1 - h / 2.0, w, h);
             draw_laid(stage, &laid, text, None)
         })

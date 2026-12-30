@@ -297,15 +297,15 @@ impl<'d> Layout<'d, '_> {
         let mut code_w = (inner_w - gutter_w).max(1.0);
         let mut checkbox_w = char_width.min(code_w).max(0.01);
 
-        let line_label = if number_lines {
-            Some(format!(
-                "{:>width$}",
-                start_from.saturating_add(line_idx as i64),
-                width = digits
-            ))
-        } else {
-            None
-        };
+        let line_label = number_lines.then(|| {
+            let num = start_from.saturating_add(line_idx as i64).to_string();
+            let mut label = String::with_capacity(digits.max(num.len()));
+            for _ in num.len()..digits {
+                label.push(' ');
+            }
+            label.push_str(&num);
+            label
+        });
         let mut first_visual = true;
         let mut emitted_visual = false;
 

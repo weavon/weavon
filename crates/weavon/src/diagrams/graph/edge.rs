@@ -544,24 +544,23 @@ fn subtract_interval(intervals: &mut Vec<(f64, f64)>, (low, high): (f64, f64)) {
     if high <= low {
         return;
     }
-    let mut split = None;
-    intervals.retain_mut(|(from, to)| {
-        if high <= *from || low >= *to {
-            return true;
-        }
-        if low > *from {
-            if high < *to {
-                split = Some((high, *to));
+    let mut i = 0;
+    while i < intervals.len() {
+        let (from, to) = intervals[i];
+        if high <= from || low >= to {
+            i += 1;
+        } else if low > from {
+            intervals[i].1 = low;
+            if high < to {
+                intervals.push((high, to));
             }
-            *to = low;
-            true
+            i += 1;
+        } else if high < to {
+            intervals[i].0 = high;
+            i += 1;
         } else {
-            *from = high;
-            high < *to
+            intervals.swap_remove(i);
         }
-    });
-    if let Some(part) = split {
-        intervals.push(part);
     }
 }
 
@@ -574,25 +573,14 @@ fn label_slots(
     areas: LabelAreas<'_>,
     budget: &Budget,
 ) -> crate::StrResult<Vec<LabelSlot>> {
-    let (flow_size, across_size) = if horizontal {
-        (size.0, size.1)
-    } else {
-        (size.1, size.0)
-    };
-    let along = |point: Point| {
-        if horizontal {
-            (point.0, point.1)
-        } else {
-            (point.1, point.0)
-        }
-    };
+    let (flow_size, across_size) = turn(size, !horizontal);
+    let along = |point: Point| turn(point, !horizontal);
     let rect_bounds = |rect: &Rect| {
-        if horizontal {
-            (rect.0, rect.1, rect.2, rect.3)
-        } else {
-            (rect.1, rect.0, rect.3, rect.2)
-        }
+        let (flow0, across0) = turn((rect.0, rect.1), !horizontal);
+        let (flow1, across1) = turn((rect.2, rect.3), !horizontal);
+        (flow0, across0, flow1, across1)
     };
+    let half_flow = flow_size / 2.0;
     let mut slots = Vec::new();
     for pair in points.windows(2) {
         budget.step()?;
@@ -601,17 +589,13 @@ fn label_slots(
             continue;
         }
         let across = start.1;
-        let low = start.0.min(end.0) + flow_size / 2.0;
-        let high = start.0.max(end.0) - flow_size / 2.0;
+        let low = start.0.min(end.0) + half_flow;
+        let high = start.0.max(end.0) - half_flow;
         if high - low <= 0.5 {
             continue;
         }
         let middle = f64::midpoint(start.0, end.0);
-        let (x, y) = if horizontal {
-            (middle, across)
-        } else {
-            (across, middle)
-        };
+        let (x, y) = turn((middle, across), !horizontal);
         let inside_group = areas
             .group_boxes
             .iter()
@@ -623,10 +607,7 @@ fn label_slots(
         for rect in areas.obstacles {
             let (flow0, across0, flow1, across1) = rect_bounds(rect);
             if across_high > across0 && across_low < across1 {
-                subtract_interval(
-                    &mut intervals,
-                    (flow0 - flow_size / 2.0, flow1 + flow_size / 2.0),
-                );
+                subtract_interval(&mut intervals, (flow0 - half_flow, flow1 + half_flow));
             }
         }
         for (index, route) in areas.routes.iter().enumerate() {
@@ -639,22 +620,18 @@ fn label_slots(
             }
             for segment in route.windows(2) {
                 let (a, b) = (along(segment[0]), along(segment[1]));
-                let (flow_low, flow_high) = (a.0.min(b.0), a.0.max(b.0));
-                let (segment_low, segment_high) = (a.1.min(b.1), a.1.max(b.1));
-                if (b.1 - a.1).abs() < 0.1 {
-                    if a.1 > across_low && a.1 < across_high {
-                        subtract_interval(
-                            &mut intervals,
-                            (flow_low - flow_size / 2.0, flow_high + flow_size / 2.0),
-                        );
-                    }
+                let hit = if (b.1 - a.1).abs() < 0.1 && a.1 > across_low && a.1 < across_high {
+                    Some((a.0.min(b.0), a.0.max(b.0)))
                 } else if (b.0 - a.0).abs() < 0.1
-                    && (segment_high > across_low && segment_low < across_high)
+                    && a.1.max(b.1) > across_low
+                    && a.1.min(b.1) < across_high
                 {
-                    subtract_interval(
-                        &mut intervals,
-                        (a.0 - flow_size / 2.0, a.0 + flow_size / 2.0),
-                    );
+                    Some((a.0, a.0))
+                } else {
+                    None
+                };
+                if let Some((lo, hi)) = hit {
+                    subtract_interval(&mut intervals, (lo - half_flow, hi + half_flow));
                 }
             }
         }
@@ -685,11 +662,7 @@ fn select_on_row(
     const LABEL_GAP: f64 = 4.0;
     let mut candidates: Vec<(usize, Point, f64, f64)> = Vec::new();
     for &index in remaining {
-        let half = if horizontal {
-            sizes[index].1 / 2.0
-        } else {
-            sizes[index].0 / 2.0
-        };
+        let half = turn(sizes[index], !horizontal).1 / 2.0;
         let mut chosen: Option<(f64, Point, f64, f64)> = None;
         for slot in &slots[index] {
             if !slot
@@ -699,11 +672,7 @@ fn select_on_row(
             {
                 continue;
             }
-            let anchor = if horizontal {
-                (row, slot.across)
-            } else {
-                (slot.across, row)
-            };
+            let anchor = turn((row, slot.across), !horizontal);
             let dx = anchor.0 - middles[index].0;
             let dy = anchor.1 - middles[index].1;
             let distance = dx * dx + dy * dy;

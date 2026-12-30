@@ -36,32 +36,14 @@ pub(super) fn alpha(number: i64) -> String {
     if number < 1 {
         return number.to_string();
     }
-    let mut number = number;
-    let mut letters = String::new();
-    while number > 0 {
-        number -= 1;
-        letters.insert(0, char::from(b'A' + (number % 26) as u8));
-        number /= 26;
-    }
-    letters
+    css::alpha(number as u64).to_ascii_uppercase()
 }
 
 pub(super) fn roman(number: i64) -> String {
     if !(1..4000).contains(&number) {
         return number.to_string();
     }
-    const VALS: [u16; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-    const SYMS: &str = "M CM D CD C XC L XL X IX V IV I";
-    let mut number = number;
-    let mut out = String::new();
-    for (&value, letters) in VALS.iter().zip(SYMS.split(' ')) {
-        let value = i64::from(value);
-        while number >= value {
-            out.push_str(letters);
-            number -= value;
-        }
-    }
-    out
+    css::roman(number as u64).to_ascii_uppercase()
 }
 
 /// Checks whether a bullet-list item starts with a task checkbox

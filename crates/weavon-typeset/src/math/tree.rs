@@ -180,24 +180,25 @@ fn element(
     content: Content,
     out: &mut Vec<Child>,
 ) -> Option<()> {
-    let node = weavon_ast::match_name! { name,
-        "annotation" => return Some(()),
-        "mtable" => {
+    let idx = crate::cold_tables::word_index(crate::cold_tables::MATHML_TAGS, name)?;
+    let node = match idx {
+        0 => return Some(()),
+        1 => {
             let lines = content.children.into_iter().map(|child| match child {
                 Child::Line(cells) => Some(cells),
                 Child::Node(_) | Child::Cell(_) => None,
             });
             Node::Table(lines.collect::<Option<_>>()?)
-        },
-        "mtr" => {
+        }
+        2 => {
             let cells = content.children.into_iter().map(|child| match child {
                 Child::Cell(cell) => Some(cell),
                 Child::Node(_) | Child::Line(_) => None,
             });
             out.push(Child::Line(cells.collect::<Option<_>>()?));
             return Some(());
-        },
-        "mtd" => {
+        }
+        3 => {
             out.push(Child::Cell(Cell {
                 align: match attrs.get("columnalign") {
                     "left" => Align::Left,
@@ -208,18 +209,23 @@ fn element(
                 body: content.nodes()?,
             }));
             return Some(());
-        },
-        "mi" => if attrs.get("minsize").is_empty() { Node::Identifier {
-            italic: attrs.get("mathvariant").is_empty() && content.text.chars().count() == 1,
-            text: content.text,
-        } } else {
-            return operator(&content.text, attrs, out);
-        },
-        "mn" => Node::Number(content.text),
-        "mtext" => Node::Text(content.text),
-        "mo" => return operator(&content.text, attrs, out),
-        "mspace" => Node::Space(attrs.number("width", "em")?),
-        name => composite(name, attrs, content.nodes()?)?,
+        }
+        4 => {
+            if attrs.get("minsize").is_empty() {
+                Node::Identifier {
+                    italic: attrs.get("mathvariant").is_empty()
+                        && content.text.chars().count() == 1,
+                    text: content.text,
+                }
+            } else {
+                return operator(&content.text, attrs, out);
+            }
+        }
+        5 => Node::Number(content.text),
+        6 => Node::Text(content.text),
+        7 => return operator(&content.text, attrs, out),
+        8 => Node::Space(attrs.number("width", "em")?),
+        _ => composite(idx, attrs, content.nodes()?)?,
     };
     out.push(Child::Node(node));
     Some(())
@@ -255,11 +261,14 @@ fn operator(text: &str, attrs: &Attributes<'_>, out: &mut Vec<Child>) -> Option<
     Some(())
 }
 
-fn composite(name: &str, attrs: &Attributes<'_>, nodes: Vec<Node>) -> Option<Node> {
-    let mut parts = match name {
-        "msqrt" | "mstyle" | "mphantom" | "menclose" => vec![row(nodes)],
-        "math" | "semantics" | "mrow" => return Some(row(nodes)),
-        _ => nodes,
+fn composite(idx: usize, attrs: &Attributes<'_>, nodes: Vec<Node>) -> Option<Node> {
+    if matches!(idx, 9..=11) {
+        return Some(row(nodes));
+    }
+    let mut parts = if matches!(idx, 12 | 14..=16) {
+        vec![row(nodes)]
+    } else {
+        nodes
     }
     .into_iter()
     .map(Box::new);
@@ -268,31 +277,42 @@ fn composite(name: &str, attrs: &Attributes<'_>, nodes: Vec<Node>) -> Option<Nod
         (true, None) | (false, Some(_)) => None,
         (_, part) => Some(part),
     };
-    Some(weavon_ast::match_name! { name,
-        "msqrt" => Node::Radical { body: base, degree: next(false)? },
-        "mroot" => Node::Radical { body: base, degree: next(true)? },
-        "mstyle" => Node::Styled { display: attrs.get("displaystyle") == "true", body: base },
-        "mphantom" => Node::Phantom(base),
-        "menclose" => {
-            let notation = attrs.get("notation");
-            let enclosure = Enclosure {
-                frame: notation == "box",
-                rising: notation.contains("updiagonalstrike"),
-                falling: notation.contains("downdiagonalstrike"),
-            };
-            Node::Enclosed(enclosure, base)
+    Some(match idx {
+        12 | 13 => Node::Radical {
+            body: base,
+            degree: next(idx == 13)?,
         },
-        "mfrac" => Node::Fraction {
+        14 => Node::Styled {
+            display: attrs.get("displaystyle") == "true",
+            body: base,
+        },
+        15 => Node::Phantom(base),
+        16 => {
+            let notation = attrs.get("notation");
+            Node::Enclosed(
+                Enclosure {
+                    frame: notation == "box",
+                    rising: notation.contains("updiagonalstrike"),
+                    falling: notation.contains("downdiagonalstrike"),
+                },
+                base,
+            )
+        }
+        17 => Node::Fraction {
             numerator: base,
             denominator: next(true)??,
             bar: attrs.get("linethickness") != "0",
         },
-        "msub" => Node::Scripts { base, sub: next(true)?, sup: next(false)? },
-        "msup" => Node::Scripts { base, sub: None, sup: next(true)? },
-        "msubsup" => Node::Scripts { base, sub: next(true)?, sup: next(true)? },
-        "munder" => Node::Limits { base, under: next(true)?, over: next(false)? },
-        "mover" => Node::Limits { base, under: None, over: next(true)? },
-        "munderover" => Node::Limits { base, under: next(true)?, over: next(true)? },
+        18..=20 => Node::Scripts {
+            base,
+            sub: if idx == 19 { None } else { next(true)? },
+            sup: next(idx != 18)?,
+        },
+        21..=23 => Node::Limits {
+            base,
+            under: if idx == 22 { None } else { next(true)? },
+            over: next(idx != 21)?,
+        },
         _ => return None,
     })
 }

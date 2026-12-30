@@ -248,22 +248,6 @@
       1,
       "Union preserves set membership in any order."
     ],
-    "crates/weavon-typeset/src/font/cascade.rs": [
-      1,
-      "The font families are an ordered vector."
-    ],
-    "crates/weavon-typeset/src/html.rs": [
-      3,
-      "Decorations and table rows are vectors."
-    ],
-    "crates/weavon-typeset/src/html/table.rs": [
-      5,
-      "Table and group rows are vectors."
-    ],
-    "crates/weavon-typeset/src/latex_boundary.rs": [
-      2,
-      "Header and footer rows are vectors."
-    ],
     "crates/weavon-typeset/src/layout.rs": [
       1,
       "The predicate must hold for all entries and has no side effects."
@@ -271,30 +255,6 @@
     "crates/weavon-typeset/src/layout/prose.rs": [
       6,
       "The filter is independent per entry and paragraphs are a vector."
-    ],
-    "crates/weavon-typeset/src/layout/story.rs": [
-      1,
-      "Row rules are a vector."
-    ],
-    "crates/weavon-typeset/src/layout/table_widths.rs": [
-      2,
-      "Table header and footer rows are vectors."
-    ],
-    "crates/weavon-typeset/src/sheets.rs": [
-      1,
-      "The sheet sorts entries by their unique positions."
-    ],
-    "crates/weavon-typeset/src/source.rs": [
-      1,
-      "The source pass updates each value independently."
-    ],
-    "crates/weavon-typeset/src/source/running.rs": [
-      1,
-      "Row rules are a vector."
-    ],
-    "crates/weavon-typeset/src/source/table.rs": [
-      1,
-      "Row rules are a vector."
     ],
     "crates/weavon-yaml/src/compose.rs": [
       1,
@@ -577,7 +537,7 @@
       "The font scan sorts names before it reads and fingerprints files."
     ],
     "crates/weavon-typeset/src/system_fonts.rs": [
-      2,
+      1,
       "System font discovery sorts filenames."
     ],
     "crates/weavon-wasm/src/session.rs": [

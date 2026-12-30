@@ -39,6 +39,10 @@ fn resolve_pseudo_items(items: &[ContentItem], attr: &Attr) -> String {
     out
 }
 
+pub(super) fn callout_for_attr(attr: &Attr) -> Option<Callout> {
+    Callout::from_block(&Block::div(attr.clone(), Vec::new()))
+}
+
 /// Returns `true` when `block` is a `Div` with the `column` class.
 pub(super) fn is_column_div(block: &Block) -> bool {
     matches!(block, Block::Div(b) if b.0.classes.iter().any(|class| class == "column"))
@@ -52,16 +56,12 @@ fn div_attr_declarations(attr: &Attr) -> Vec<(String, String)> {
     let mut decls: Vec<(String, String)> = Vec::new();
     for (key, value) in &attr.attributes {
         let lower = key.to_ascii_lowercase();
-        weavon_ast::match_name! { lower.as_str(),
-            "style" => decls.extend(css::declarations(value)),
-            "dir" => decls.push(("direction".to_owned(), value.to_string())),
-            "color" | "background" | "background-color" | "border" | "border-color"
-            | "border-width" | "border-style" | "border-top" | "border-right" | "border-bottom"
-            | "border-left" | "padding" | "padding-top" | "padding-right" | "padding-bottom"
-            | "padding-left" | "border-radius" | "width" | "gap" | "column-gap" | "row-gap" => {
-                decls.push((lower.into_string(), value.to_string()));
-            },
-            _ => {}
+        if lower == "style" {
+            decls.extend(css::declarations(value));
+        } else if lower == "dir" {
+            decls.push(("direction".to_owned(), value.to_string()));
+        } else if cold_tables::has_word(cold_tables::DIV_BOX_ATTRS, &lower) {
+            decls.push((lower.into_string(), value.to_string()));
         }
     }
     decls
@@ -92,7 +92,7 @@ fn div_style_resolved(
         let mut attr_rule = BoxRule::default();
         css::parse_box_declarations(&decls, &mut attr_rule);
         attr_has_box = attr_rule.has_visible_box();
-        css::parse_box_declarations(&decls, &mut rule);
+        rule.merge(&attr_rule);
     }
     let own_size = rule
         .font_size
@@ -108,10 +108,10 @@ fn div_style_resolved(
         inline_bg: None,
         borders: rule.resolved_borders(CODE_BORDER),
         border_radius: rule.border_radius.unwrap_or(0.0).clamp(0.0, 36.0),
-        pad_top: rule.pad_top,
-        pad_right: rule.pad_right,
-        pad_bottom: rule.pad_bottom,
-        pad_left: rule.pad_left,
+        pad_top: rule.pad[0],
+        pad_right: rule.pad[1],
+        pad_bottom: rule.pad[2],
+        pad_left: rule.pad[3],
         margin_top: rule.margin_top.map(|sz| sz.resolve(margin_base, body_size)),
         margin_bottom: rule
             .margin_bottom
@@ -151,6 +151,7 @@ impl<'d> Layout<'d, '_> {
         self.inline_block = prev;
     }
 
+    #[inline(never)]
     pub(super) fn resolve_div_style(&self, attr: &Attr) -> DivStyle {
         let base = self.resolve_element_box_rule("div", attr);
         let size = self.s.font_size;
@@ -159,7 +160,9 @@ impl<'d> Layout<'d, '_> {
 
     fn has_targeted_wrapper_box(&self, inner: &Block, attr: &Attr) -> bool {
         if let Some(node) = self.css_tree.node_for_block(inner) {
-            self.s.sheet.has_targeted_box_in(&self.css_tree, node)
+            self.s
+                .sheet
+                .has_targeted_box_in(&self.css_tree, node as usize)
         } else {
             let target = inline_element("p", attr);
             let chain = css_tree::CssChain::new(
@@ -174,6 +177,7 @@ impl<'d> Layout<'d, '_> {
         }
     }
 
+    #[inline(never)]
     pub(super) fn resolve_wrapper_para_style(&self, attr: &Attr, inner: &Block) -> DivStyle {
         let base = self.paragraph_box_rule_for(inner, Some(attr));
         let size = self.s.font_size;
@@ -341,11 +345,11 @@ impl<'d> Layout<'d, '_> {
                             &self.css_tree,
                         );
                         let items = match self.css_tree.node_for_attr(attr) {
-                            Some(node) => {
-                                self.s
-                                    .sheet
-                                    .pseudo_element_content(pos, &self.css_tree, node)
-                            }
+                            Some(node) => self.s.sheet.pseudo_element_content(
+                                pos,
+                                &self.css_tree,
+                                node as usize,
+                            ),
                             None => self.s.sheet.pseudo_element_content(
                                 pos,
                                 &chain,
@@ -428,10 +432,9 @@ impl<'d> Layout<'d, '_> {
             Block::CodeBlock(b) => ("pre", &b.0),
             Block::Header(b) => {
                 let (level, attr, _) = &**b;
-                let idx = usize::try_from((*level).clamp(1, 6)).unwrap_or(1) - 1;
+                let (idx, tag) = heading_tag(*level);
                 let h = &self.s.headings[idx];
-                const HTAGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
-                let rule = self.resolve_element_box_rule(HTAGS[idx], attr);
+                let rule = self.resolve_element_box_rule(tag, attr);
                 return (
                     rule.break_before.or(h.break_before),
                     rule.break_inside,
@@ -456,39 +459,22 @@ impl<'d> Layout<'d, '_> {
     }
 
     pub(super) fn apply_break_before(&mut self, br: Option<BreakBefore>) -> Result<()> {
-        if !matches!(br, Some(BreakBefore::Auto) | None) && !self.at_physical_page_top() {
+        let Some(br) = br.filter(|b| *b != BreakBefore::Auto) else {
+            return Ok(());
+        };
+        if !self.at_physical_page_top() {
             self.flush_floats()?;
+            self.new_physical_page()?;
+            self.pending_gap = 0.0;
         }
-        match br {
-            Some(BreakBefore::Page) => {
-                if !self.at_physical_page_top() {
-                    self.new_physical_page()?;
-                    self.pending_gap = 0.0;
-                }
-            }
-            Some(BreakBefore::Left) => {
-                // Target an even 1-based physical page (`page_index % 2 == 1`).
-                if !self.at_physical_page_top() || self.page_index().is_multiple_of(2) {
-                    self.new_physical_page()?;
-                    self.pending_gap = 0.0;
-                }
-                if self.page_index().is_multiple_of(2) {
-                    self.new_physical_page()?;
-                    self.pending_gap = 0.0;
-                }
-            }
-            Some(BreakBefore::Right) => {
-                // Target an odd 1-based physical page (`page_index % 2 == 0`).
-                if !self.at_physical_page_top() || !self.page_index().is_multiple_of(2) {
-                    self.new_physical_page()?;
-                    self.pending_gap = 0.0;
-                }
-                if !self.page_index().is_multiple_of(2) {
-                    self.new_physical_page()?;
-                    self.pending_gap = 0.0;
-                }
-            }
-            Some(BreakBefore::Auto) | None => {}
+        let wrong_parity = match br {
+            BreakBefore::Left => self.page_index().is_multiple_of(2),
+            BreakBefore::Right => !self.page_index().is_multiple_of(2),
+            _ => false,
+        };
+        if wrong_parity {
+            self.new_physical_page()?;
+            self.pending_gap = 0.0;
         }
         Ok(())
     }
@@ -590,6 +576,7 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
+    #[inline(never)]
     pub(super) fn div(
         &mut self,
         attr: &Attr,
@@ -607,30 +594,20 @@ impl<'d> Layout<'d, '_> {
             self.dir_stack.push(d);
         }
         let page_before = self.start_page_group(style.page.as_ref())?;
-        let res = if let Some(callout) = Callout::from_block(&Block::div(attr.clone(), Vec::new()))
-        {
-            let prev = self.push_ancestors(attr);
-            let res = self.callout(&callout, children, x, w, depth);
-            self.pop_ancestors(prev);
-            res
+        let prev = self.push_ancestors(attr);
+        let res = if let Some(callout) = callout_for_attr(attr) {
+            self.callout(&callout, children, x, w, depth)
         } else if attr.classes.iter().any(|class| class == "columns")
             && (style.columns <= 1 || children.iter().any(is_column_div))
         {
-            let prev = self.push_ancestors(attr);
-            let res = self.columns_div(attr, children, x, w, depth);
-            self.pop_ancestors(prev);
-            res
+            self.columns_div(attr, children, x, w, depth)
         } else if style.display == Some(Display::Flex) {
-            let prev = self.push_ancestors(attr);
-            let res = self.flex_div(attr, &style, children, x, w, depth);
-            self.pop_ancestors(prev);
-            res
+            self.flex_div(attr, &style, children, x, w, depth)
         } else {
-            let prev = self.push_ancestors(attr);
-            let res = self.styled_div_with(attr, &style, children, x, w, depth, false);
-            self.pop_ancestors(prev);
-            res.map(|_| ())
+            self.styled_div_with(attr, &style, children, x, w, depth, false)
+                .map(|_| ())
         };
+        self.pop_ancestors(prev);
         self.end_page_group(page_before);
         if pushed_dir.is_some() {
             self.dir_stack.pop();
@@ -638,6 +615,7 @@ impl<'d> Layout<'d, '_> {
         res
     }
 
+    #[inline(never)]
     pub(super) fn styled_div(
         &mut self,
         attr: &Attr,
@@ -755,6 +733,30 @@ impl<'d> Layout<'d, '_> {
         self.frames = restored;
     }
 
+    pub(super) fn close_div_frame(
+        &mut self,
+        start_page: usize,
+        start_col: usize,
+        defer_box_frame: bool,
+        margin_bottom: Option<f64>,
+    ) -> Option<Frame> {
+        let mut deferred = None;
+        self.pending_gap = 0.0;
+        if let Some(frame) = self.frames.pop() {
+            self.y -= frame.kind.pad_bottom();
+            if defer_box_frame && self.page == start_page && self.col == start_col {
+                deferred = Some(frame);
+            } else {
+                self.draw_frame(frame, frame.top, self.y);
+            }
+        }
+        if !defer_box_frame {
+            let gap = margin_bottom.unwrap_or_else(|| self.para_gap());
+            self.gap(gap);
+        }
+        deferred
+    }
+
     /// Renders a styled div, optionally returning its outer box `Frame`
     /// undrawn (when `defer_box_frame` is true and the div stayed on its
     /// starting page/column) so a stretched flex row can equalize heights.
@@ -762,6 +764,7 @@ impl<'d> Layout<'d, '_> {
         clippy::too_many_arguments,
         reason = "styled div needs style, geometry, depth and optional deferred frame flag"
     )]
+    #[inline(never)]
     pub(super) fn styled_div_with(
         &mut self,
         attr: &Attr,
@@ -796,29 +799,20 @@ impl<'d> Layout<'d, '_> {
         } else {
             self.blocks(children, cx, cw, depth + 1)
         };
-        let mut deferred = None;
-        if framed {
-            self.pending_gap = 0.0;
-            if let Some(frame) = self.frames.pop() {
-                self.y -= frame.kind.pad_bottom();
-                if defer_box_frame && self.page == start_page && self.col == start_col {
-                    deferred = Some(frame);
-                } else {
-                    self.draw_frame(frame, frame.top, self.y);
-                }
+        let deferred = if framed {
+            self.close_div_frame(start_page, start_col, defer_box_frame, style.margin_bottom)
+        } else {
+            if let Some(mb) = style.margin_bottom {
+                self.gap(mb);
             }
-            if !defer_box_frame {
-                let gap = style.margin_bottom.unwrap_or_else(|| self.para_gap());
-                self.gap(gap);
-            }
-        } else if let Some(mb) = style.margin_bottom {
-            self.gap(mb);
-        }
+            None
+        };
         self.mods.truncate(self.mods.len().saturating_sub(pushed));
         result?;
         Ok(deferred)
     }
 
+    #[inline(never)]
     pub(super) fn callout(
         &mut self,
         callout: &Callout,

@@ -23,8 +23,8 @@ mod parse;
 mod table;
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
 
+use weavon_ast::SortCold as _;
 use weavon_ast::source::{NodeRef, resolve};
 use weavon_ast::walk::{Visitor, query};
 use weavon_ast::{Attr, Block, Cell, Inline, Pandoc, Text};
@@ -74,8 +74,8 @@ pub(crate) enum CellRole {
 #[derive(Default)]
 pub struct HtmlTables {
     origins: Origins,
-    roles: HashMap<usize, CellRole>,
-    decorative: HashSet<usize>,
+    roles: Vec<(usize, CellRole)>,
+    decorative: Vec<usize>,
 }
 
 impl HtmlTables {
@@ -86,13 +86,19 @@ impl HtmlTables {
 
     /// Returns the role of a cell that an HTML `<th>` or `<td>` made.
     pub(crate) fn cell_role(&self, cell: &Cell) -> Option<CellRole> {
-        self.roles.get(&std::ptr::from_ref(cell).addr()).copied()
+        let key = std::ptr::from_ref(cell).addr();
+        self.roles
+            .binary_search_by_key(&key, |&(k, _)| k)
+            .ok()
+            .map(|idx| self.roles[idx].1)
     }
 
     /// Returns `true` for an HTML image with an empty `alt`, which is
     /// decoration. `attr` is the attribute set of the image node.
     pub(crate) fn is_decorative(&self, attr: &Attr) -> bool {
-        self.decorative.contains(&std::ptr::from_ref(attr).addr())
+        self.decorative
+            .binary_search(&std::ptr::from_ref(attr).addr())
+            .is_ok()
     }
 }
 
@@ -143,18 +149,20 @@ pub fn prepare<'d>(doc: &'d Pandoc, context: &Context) -> PdfResult<Prepared<'d>
             ..Prepared::unchanged(doc)
         });
     }
+    let mut decorative: Vec<usize> = decorative
+        .iter()
+        .filter_map(|path| match resolve(&owned.blocks, path) {
+            Some(NodeRef::Inline(Inline::Image(image))) => {
+                Some(std::ptr::from_ref(&image.0).addr())
+            }
+            _ => None,
+        })
+        .collect();
+    decorative.sort_cold();
     let tables = HtmlTables {
         origins: origins.finish(),
         roles: table::cell_addresses(&owned.blocks, roles),
-        decorative: decorative
-            .iter()
-            .filter_map(|path| match resolve(&owned.blocks, path) {
-                Some(NodeRef::Inline(Inline::Image(image))) => {
-                    Some(std::ptr::from_ref(&image.0).addr())
-                }
-                _ => None,
-            })
-            .collect(),
+        decorative,
     };
     Ok(Prepared {
         doc: Cow::Owned(owned),
@@ -267,36 +275,32 @@ impl Element {
 }
 
 fn classify(name: &str) -> TagClass {
-    let element = weavon_ast::match_name! { name,
-        "div" => Element::Div,
-        "p" => Element::P,
-        "figure" => Element::Figure,
-        "figcaption" => Element::FigCaption,
-        "table" => Element::Table,
-        "caption" => Element::Caption,
-        "colgroup" => Element::ColGroup,
-        "col" => Element::Col,
-        "thead" => Element::THead,
-        "tbody" => Element::TBody,
-        "tfoot" => Element::TFoot,
-        "tr" => Element::Tr,
-        "th" => Element::Th,
-        "td" => Element::Td,
-        "a" => Element::A,
-        "img" => Element::Img,
-        "br" => Element::Br,
-        "style" => return TagClass::Sheet,
-        _ => {
-            return if inline_html::is_inert(name) {
-                TagClass::Inert
-            } else if inline_html::is_style_tag(name) {
-                TagClass::Style
-            } else {
-                TagClass::Other
-            };
-        }
-    };
-    TagClass::Element(element)
+    const ELEMENTS: [Element; 17] = [
+        Element::Div,
+        Element::P,
+        Element::Figure,
+        Element::FigCaption,
+        Element::Table,
+        Element::Caption,
+        Element::ColGroup,
+        Element::Col,
+        Element::THead,
+        Element::TBody,
+        Element::TFoot,
+        Element::Tr,
+        Element::Th,
+        Element::Td,
+        Element::A,
+        Element::Img,
+        Element::Br,
+    ];
+    match crate::cold_tables::word_index(crate::cold_tables::HTML_TAGS, name) {
+        Some(17) => TagClass::Sheet,
+        Some(i) => TagClass::Element(ELEMENTS[i]),
+        None if inline_html::is_inert(name) => TagClass::Inert,
+        None if inline_html::is_style_tag(name) => TagClass::Style,
+        None => TagClass::Other,
+    }
 }
 
 /// The tag name of a token in ASCII lowercase, or `None` for text and comments.
@@ -479,10 +483,9 @@ impl<'c> Converter<'c> {
     fn add_cells(&mut self, count: usize) -> PdfResult<()> {
         self.cells = self.cells.saturating_add(count);
         if self.cells > self.context.limits.max_table_cells {
-            return Err(pdf_err(weavon_ast::join_text!(
-                "The raw HTML tables have more than ",
-                self.context.limits.max_table_cells,
-                " cells."
+            return Err(pdf_err(crate::cold_tables::message(
+                crate::cold_tables::HTML_TABLE_CELLS,
+                &[&self.context.limits.max_table_cells.to_string()],
             )));
         }
         Ok(())
@@ -492,10 +495,9 @@ impl<'c> Converter<'c> {
     fn scan(&mut self, text: &str, block: bool) -> PdfResult<Scan> {
         let size = u64::try_from(text.len()).unwrap_or(u64::MAX);
         self.raw_budget = self.raw_budget.checked_sub(size).ok_or_else(|| {
-            pdf_err(weavon_ast::join_text!(
-                "The raw HTML of the document is larger than ",
-                self.context.limits.max_input_size,
-                " bytes."
+            pdf_err(crate::cold_tables::message(
+                crate::cold_tables::HTML_RAW_SIZE,
+                &[&self.context.limits.max_input_size.to_string()],
             ))
         })?;
         let tokens = tokenize(text);

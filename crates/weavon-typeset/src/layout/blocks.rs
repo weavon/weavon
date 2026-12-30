@@ -12,6 +12,7 @@ pub(super) fn has_visible_piece(pieces: &[Piece]) -> bool {
     })
 }
 
+#[derive(Clone, Copy)]
 struct ParaContext<'a> {
     rule: Option<&'a BoxRule>,
     outer_id: &'a str,
@@ -34,15 +35,7 @@ impl<'d> Layout<'d, '_> {
                 rule.page.or_else(|| self.s.sheet.para.page.clone())
             }
             Block::Header(b) => {
-                let index = usize::try_from(b.0.clamp(1, 6)).unwrap_or(1) - 1;
-                let tag = match index {
-                    0 => "h1",
-                    1 => "h2",
-                    2 => "h3",
-                    3 => "h4",
-                    4 => "h5",
-                    _ => "h6",
-                };
+                let (index, tag) = heading_tag(b.0);
                 let rule = self.resolve_element_box_rule(tag, &b.1);
                 rule.page
                     .or_else(|| self.s.sheet.headings[index].page.clone())
@@ -51,28 +44,31 @@ impl<'d> Layout<'d, '_> {
         }
     }
 
-    pub(super) fn paragraph_margin_top(&self, rule: Option<&BoxRule>, size: f64) -> Option<f64> {
-        rule.and_then(|rule| rule.margin_top)
+    fn resolve_para_margin(
+        &self,
+        rule_gap: Option<css::Gap>,
+        sheet_gap: Option<css::Size>,
+        size: f64,
+    ) -> Option<f64> {
+        rule_gap
             .map(|margin| margin.resolve(size, self.s.font_size))
-            .or_else(|| {
-                self.s
-                    .sheet
-                    .para
-                    .margin_top
-                    .map(|margin| margin.resolve(size))
-            })
+            .or_else(|| sheet_gap.map(|margin| margin.resolve(size)))
+    }
+
+    pub(super) fn paragraph_margin_top(&self, rule: Option<&BoxRule>, size: f64) -> Option<f64> {
+        self.resolve_para_margin(
+            rule.and_then(|rule| rule.margin_top),
+            self.s.sheet.para.margin_top,
+            size,
+        )
     }
 
     pub(super) fn paragraph_margin_bottom(&self, rule: Option<&BoxRule>, size: f64) -> Option<f64> {
-        rule.and_then(|rule| rule.margin_bottom)
-            .map(|margin| margin.resolve(size, self.s.font_size))
-            .or_else(|| {
-                self.s
-                    .sheet
-                    .para
-                    .margin_bottom
-                    .map(|margin| margin.resolve(size))
-            })
+        self.resolve_para_margin(
+            rule.and_then(|rule| rule.margin_bottom),
+            self.s.sheet.para.margin_bottom,
+            size,
+        )
     }
 
     pub(super) fn refresh_content_box(&mut self) -> (f64, f64) {
@@ -324,6 +320,7 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
+    #[inline(never)]
     pub(super) fn wrapper_paragraph(
         &mut self,
         attr: &Attr,
@@ -342,36 +339,27 @@ impl<'d> Layout<'d, '_> {
             .clone()
             .or_else(|| self.s.sheet.para.page.clone());
         let page_before = self.start_page_group(page.as_ref())?;
-        let para_dir = style.direction.or_else(|| {
-            if self.effective_dir().is_none()
-                && let [Inline::Span(b)] = inlines
-            {
-                attr_direction(&b.0)
-            } else {
-                None
-            }
-        });
+        let para_dir = style.direction.or_else(|| self.span_dir(inlines));
         if let Some(d) = para_dir {
             self.dir_stack.push(d);
         }
-        let result =
-            if let Some(callout) = Callout::from_block(&Block::div(attr.clone(), Vec::new())) {
-                if self.marker.is_some() {
-                    self.place_marker()?;
-                }
-                self.callout(&callout, slice::from_ref(inner), x, w, depth)
-                    .map(|()| None)
-            } else {
-                self.styled_wrapper_paragraph(
-                    attr,
-                    inner,
-                    inlines,
-                    &style,
-                    (x, w),
-                    depth,
-                    defer_box_frame,
-                )
-            };
+        let result = if let Some(callout) = callout_for_attr(attr) {
+            if self.marker.is_some() {
+                self.place_marker()?;
+            }
+            self.callout(&callout, slice::from_ref(inner), x, w, depth)
+                .map(|()| None)
+        } else {
+            self.styled_wrapper_paragraph(
+                attr,
+                inner,
+                inlines,
+                &style,
+                (x, w),
+                depth,
+                defer_box_frame,
+            )
+        };
         self.end_page_group(page_before);
         if para_dir.is_some() {
             self.dir_stack.pop();
@@ -412,7 +400,7 @@ impl<'d> Layout<'d, '_> {
             self.flush_gap();
         }
         if multicol
-            && let Err(err) = self.ensure_section_start_with(style, w, |layout, width| {
+            && let Err(err) = self.ensure_section_start_with(style, w, &mut |layout, width| {
                 let (h, _) = layout.inner_para_fit_height(inner, inlines, width, 0.0)?;
                 Ok(h)
             })
@@ -448,33 +436,22 @@ impl<'d> Layout<'d, '_> {
                 style,
                 cx,
                 cw,
-                |layout, width| {
+                &mut |layout, width| {
                     let (h, _) = layout.measure_para_body(inner, inlines, width, None, para_gap)?;
                     Ok(h)
                 },
-                |layout, col_x, col_w| {
+                &mut |layout, col_x, col_w| {
                     layout.render_paragraph(inner, inlines, para_ctx, (col_x, col_w), depth)
                 },
             )
         } else {
             self.render_paragraph(inner, inlines, para_ctx, (cx, cw), depth)
         };
-        let mut deferred = None;
-        if framed {
-            self.pending_gap = 0.0;
-            if let Some(frame) = self.frames.pop() {
-                self.y -= frame.kind.pad_bottom();
-                if defer_box_frame && self.page == start_page && self.col == start_col {
-                    deferred = Some(frame);
-                } else {
-                    self.draw_frame(frame, frame.top, self.y);
-                }
-            }
-            if !defer_box_frame {
-                let gap = margin_bottom.unwrap_or_else(|| self.para_gap());
-                self.gap(gap);
-            }
-        }
+        let deferred = if framed {
+            self.close_div_frame(start_page, start_col, defer_box_frame, margin_bottom)
+        } else {
+            None
+        };
         self.mods.truncate(self.mods.len().saturating_sub(pushed));
         result?;
         Ok(deferred)
@@ -569,15 +546,9 @@ impl<'d> Layout<'d, '_> {
         self.label_indent(source.as_mut(), block, &style)?;
         self.drawn_para_format = source;
         let para_dir = if ctx.handle_page_and_dir {
-            ctx.rule.and_then(|rule| rule.direction).or_else(|| {
-                if self.effective_dir().is_none()
-                    && let [Inline::Span(b)] = inlines
-                {
-                    attr_direction(&b.0)
-                } else {
-                    None
-                }
-            })
+            ctx.rule
+                .and_then(|rule| rule.direction)
+                .or_else(|| self.span_dir(inlines))
         } else {
             None
         };
@@ -627,6 +598,17 @@ impl<'d> Layout<'d, '_> {
         (left, right - left)
     }
 
+    fn span_dir(&self, inlines: &[Inline]) -> Option<Direction> {
+        if self.effective_dir().is_none()
+            && let [Inline::Span(b)] = inlines
+        {
+            attr_direction(&b.0)
+        } else {
+            None
+        }
+    }
+
+    #[inline(never)]
     fn empty_paragraph(&mut self, mut format: BlockFormat, x: f64, w: f64) -> Result<()> {
         let (x, w) = self.source_frame(Some(&mut format), x, w);
         let lh = format.line_height();

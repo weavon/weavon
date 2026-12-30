@@ -51,16 +51,22 @@ impl Engine<'_> {
             return Some(self.glyph(base, symbol, size));
         };
         let known = |glyph: GlyphId| glyph.0 < self.face.num_glyphs();
-        let variants = construction.variants().filter(|v| known(v.glyph));
+        let mut variants = Vec::new();
+        for v in construction.variants() {
+            if known(v.glyph) {
+                variants.push(v);
+            }
+        }
         let (least, assemble) = match target {
             Target::AtLeast(length) => (units(length), true),
             Target::Glyph(length) => (units(length), false),
             Target::AtMost(length) => {
-                if let Some(widest) = variants
-                    .take_while(|v| f64::from(v.advance) <= units(length))
-                    .last()
-                {
-                    best = widest.glyph;
+                let limit = units(length);
+                for v in variants {
+                    if f64::from(v.advance) > limit {
+                        break;
+                    }
+                    best = v.glyph;
                 }
                 return Some(self.glyph(best, symbol, size));
             }
@@ -71,15 +77,18 @@ impl Engine<'_> {
                 return Some(self.glyph(best, symbol, size));
             }
         }
-        let parts = construction
-            .assembly()
-            .filter(|_| assemble)
-            .and_then(|assembly| {
-                let parts: Vec<_> = assembly.parts().filter(|part| known(part.glyph)).collect();
-                let placed = self.assemble(&parts, least)?;
-                Some(self.assembled(symbol, &placed, assembly, stretch, size))
-            });
-        Some(parts.unwrap_or_else(|| self.glyph(best, symbol, size)))
+        if assemble && let Some(assembly) = construction.assembly() {
+            let mut parts = Vec::new();
+            for part in assembly.parts() {
+                if known(part.glyph) {
+                    parts.push(part);
+                }
+            }
+            if let Some(placed) = self.assemble(&parts, least) {
+                return Some(self.assembled(symbol, &placed, assembly, stretch, size));
+            }
+        }
+        Some(self.glyph(best, symbol, size))
     }
 
     /// Returns the glyphs of an assembly that is at least `target` font units
@@ -121,7 +130,9 @@ impl Engine<'_> {
             } else {
                 1
             };
-            sequence.extend(std::iter::repeat_n(part, times));
+            for _ in 0..times {
+                sequence.push(part);
+            }
         }
         let mut overlap = if joints > 0.0 {
             (length(repeats, 0.0) - target) / joints

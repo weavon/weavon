@@ -68,7 +68,7 @@ pub(super) struct KnownProse {
     paragraphs: HashMap<Place, Known>,
     base: Option<Arc<Typeset>>,
     waiting_inlines: usize,
-    unread_by_end: HashMap<usize, usize>,
+    unread_by_end: Vec<(usize, usize)>,
     right_box: usize,
     wrong_box: usize,
     paused_paragraphs: usize,
@@ -316,9 +316,10 @@ impl<'d> Layout<'d, '_> {
             mut paragraphs,
         } = broken;
         let known = self.known.base.as_ref().map_or(0, |base| base.styles.len());
-        let ids: Vec<StyleId> = (styles.iter())
-            .map(|style| self.ts.intern(style))
-            .collect::<Result<_>>()?;
+        let mut ids = Vec::with_capacity(styles.len());
+        for style in &styles {
+            ids.push(self.ts.intern(style)?);
+        }
         for (_, paragraph) in &mut paragraphs {
             let Some(Known::Lines { lines, .. }) = paragraph else {
                 continue;
@@ -351,7 +352,7 @@ impl<'d> Layout<'d, '_> {
     ) -> Result<()> {
         self.flush_gap();
         let mut prose_box = 0;
-        let lines = self.flow_lines(x, w, base, lh, align, |layout, width| {
+        let lines = self.flow_lines(x, w, base, lh, align, &mut |layout, width| {
             let (number, lines) = layout.prose_lines(prose, style, x, width, base, align)?;
             prose_box = number;
             Ok(lines)
@@ -397,20 +398,21 @@ impl<'d> Layout<'d, '_> {
         self.known.paragraphs.insert(Place::of(prose.0), known);
     }
 
-    pub(super) fn measure_prose<T>(
+    #[inline(never)]
+    pub(super) fn measure_prose(
         &mut self,
         prose: Prose<'d>,
         style: &RunStyle,
         w: f64,
         base: f64,
         align: Align,
-        measure: impl FnOnce(&Self, &[Line]) -> T,
-    ) -> Result<T> {
+        measure: &mut dyn FnMut(&Self, &[Line]),
+    ) -> Result<()> {
         let x = self.page_geom(self.page).left;
         let (prose_box, lines) = self.prose_lines(prose, style, x, w, base, align)?;
-        let measured = measure(self, &lines);
+        measure(self, &lines);
         self.keep_prose(prose, prose_box, lines);
-        Ok(measured)
+        Ok(())
     }
 
     fn break_ahead(&mut self, current: Prose<'d>, number: usize, prose_box: &ProseBox) {
@@ -435,7 +437,11 @@ impl<'d> Layout<'d, '_> {
             return;
         }
         let end = self.following.as_ptr_range().end as usize;
-        let unread = known.unread_by_end.get(&end).copied().unwrap_or(usize::MAX);
+        let unread = known
+            .unread_by_end
+            .iter()
+            .find(|&&(k, _)| k == end)
+            .map_or(usize::MAX, |&(_, v)| v);
         let read = self.following.len().saturating_sub(unread);
         let mut jobs: Vec<Vec<&[Inline]>> = Vec::new();
         let (mut size, mut job_size) = (0, JOB_INLINES);
@@ -464,7 +470,11 @@ impl<'d> Layout<'d, '_> {
             known.paused_paragraphs = jobs.iter().map(Vec::len).sum();
             return;
         }
-        known.unread_by_end.insert(end, blocks.len());
+        if let Some((_, slot)) = known.unread_by_end.iter_mut().find(|(k, _)| *k == end) {
+            *slot = blocks.len();
+        } else {
+            known.unread_by_end.push((end, blocks.len()));
+        }
         known.waiting_inlines += size;
         let base = (known.base).get_or_insert_with(|| Arc::new(self.ts.fork_for_measuring()));
         let prose_box = Arc::new(prose_box.clone());

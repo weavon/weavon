@@ -78,7 +78,12 @@ impl Fonts {
         {
             return adv;
         }
-        if let Some(&width) = self.widths.get(&font).and_then(|cache| cache.get(text)) {
+        if let Some(&width) = self
+            .widths
+            .iter()
+            .find(|(f, _)| *f == font)
+            .and_then(|(_, cache)| cache.get(text))
+        {
             return width;
         }
         let width = self.extent(text, font).width;
@@ -86,10 +91,16 @@ impl Fonts {
             self.widths.clear();
             self.cached_widths = 0;
         }
-        self.widths
-            .entry(font)
-            .or_default()
-            .insert(text.into(), width);
+        match self.widths.iter_mut().find(|(f, _)| *f == font) {
+            Some((_, cache)) => {
+                cache.insert(text.into(), width);
+            }
+            None => {
+                let mut cache = HashMap::new();
+                cache.insert(text.into(), width);
+                self.widths.push((font, cache));
+            }
+        }
         self.cached_widths += 1;
         width
     }
@@ -471,11 +482,29 @@ impl Fonts {
         }
         groups.sort_cold_by_key(|&(k, _)| k);
         for ((script, pack), chars) in groups {
-            let shown: Vec<String> = chars
-                .iter()
-                .take(8)
-                .map(|c| format!("U+{:04X}", u32::from(*c)))
-                .collect();
+            let mut shown = String::new();
+            for (idx, &c) in chars.iter().take(8).enumerate() {
+                if idx > 0 {
+                    shown.push_str(", ");
+                }
+                shown.push_str("U+");
+                let code = u32::from(c);
+                let digits = if code > 0xFFFFF {
+                    6
+                } else if code > 0xFFFF {
+                    5
+                } else {
+                    4
+                };
+                for shift in (0..digits).rev() {
+                    let nib = ((code >> (shift * 4)) & 0xF) as u8;
+                    shown.push(char::from(if nib < 10 {
+                        b'0' + nib
+                    } else {
+                        b'A' + (nib - 10)
+                    }));
+                }
+            }
             let more = if chars.len() > 8 { ", ..." } else { "" };
             let count = chars.len();
             let noun = if count == 1 {
@@ -483,16 +512,18 @@ impl Fonts {
             } else {
                 "characters"
             };
+            let mut count_str = String::new();
+            weavon_data::push_u64(&mut count_str, count as u64);
             context.emit_diagnostic(
                 Diagnostic::warning(
                     "W_PDF_GLYPH_MISSING",
                     message(
                         cold_tables::GLYPH_MISSING,
                         &[
-                            &count.to_string(),
+                            &count_str,
                             script.name(),
                             noun,
-                            &shown.join(", "),
+                            &shown,
                             more,
                             script.missing_font_name(),
                         ],

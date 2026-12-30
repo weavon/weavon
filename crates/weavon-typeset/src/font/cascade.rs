@@ -65,21 +65,27 @@ impl Fonts {
     /// Resolves a `font-family` list to its interned choices, or to `None`
     /// when no name of the list matches a loaded face or a generic family.
     pub(crate) fn resolve_family(&mut self, names: &[FamilyName]) -> Option<FamilyId> {
-        if let Some(&id) = self.family_ids.get(names) {
-            return id;
+        if let Some((_, id)) = self.family_ids.iter().find(|(k, _)| k.as_slice() == names) {
+            return *id;
         }
-        let choices: Vec<Choice> = names.iter().filter_map(|name| self.choice(name)).collect();
+        let mut choices = Vec::with_capacity(names.len());
+        for name in names {
+            if let Some(choice) = self.choice(name) {
+                choices.push(choice);
+            }
+        }
         let id = (!choices.is_empty()).then(|| {
             let list = FamilyList(choices.into_boxed_slice());
-            let next = FamilyId(self.family_lists.len());
-            let id = *self.list_ids.entry(list.clone()).or_insert(next);
-            if id == next {
+            if let Some(pos) = self.family_lists.iter().position(|known| known == &list) {
+                FamilyId(pos)
+            } else {
+                let id = FamilyId(self.family_lists.len());
                 self.family_lists.push(list);
+                id
             }
-            id
         });
         if self.family_ids.len() < MAX_REMEMBERED_LISTS {
-            self.family_ids.insert(names.to_vec(), id);
+            self.family_ids.push((names.to_vec(), id));
         }
         id
     }
@@ -145,7 +151,7 @@ impl Fonts {
             return Ok(());
         };
         let key = font.with_cjk(0);
-        if self.css_stacks.contains_key(&key) {
+        if self.css_stacks.iter().any(|(k, _)| *k == key) {
             return Ok(());
         }
         let picks = self.picks(id, font);
@@ -159,14 +165,14 @@ impl Fonts {
         if self.chain_entries > MAX_CHAIN_ENTRIES {
             return Err(pdf_err(cold_tables::text(cold_tables::FAMILY_LISTS_LIMIT)));
         }
-        self.css_stacks.insert(
+        self.css_stacks.push((
             key,
             StackPair {
                 normal,
                 cjk_first,
                 css_len: picks.len(),
             },
-        );
+        ));
         Ok(())
     }
 
@@ -247,7 +253,11 @@ impl Fonts {
 
     /// The prepared chains of a font with a `font-family` list.
     pub(super) fn css_stack(&self, font: Font) -> Option<&StackPair> {
-        self.css_stacks.get(&font.with_cjk(0))
+        let key = font.with_cjk(0);
+        self.css_stacks
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, stack)| stack)
     }
 
     pub(crate) fn fork_for_measuring(&self) -> Self {
@@ -260,18 +270,16 @@ impl Fonts {
             cjk_chains: self.cjk_chains.clone(),
             cjk_runs: self.cjk_runs,
             family_lists: self.family_lists.clone(),
-            list_ids: self.list_ids.clone(),
             family_ids: self.family_ids.clone(),
             css_stacks: self.css_stacks.clone(),
             chain_entries: self.chain_entries,
             variants: Vec::new(),
             by_variant: Vec::new(),
-            widths: HashMap::new(),
+            widths: Vec::new(),
             cached_widths: 0,
             plain,
             last_plain: self.last_plain,
-            box_metrics: HashMap::new(),
-            char_fast: HashMap::new(),
+            char_cache: HashMap::new(),
             missing: Vec::new(),
             complex: Vec::new(),
             extra_ids: 0,

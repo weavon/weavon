@@ -106,7 +106,7 @@ impl<'d> Layout<'d, '_> {
         }
         if let Some((original, replacement)) = self.math_alphabet_fallback {
             let install = if super::super::pack_coverage::covers("math", original) {
-                "Run `weavon setup --fonts math`, or set"
+                cold_tables::text(cold_tables::MATH_ALPHABET_HELP_INSTALL)
             } else {
                 "Set"
             };
@@ -120,7 +120,7 @@ impl<'d> Layout<'d, '_> {
                 )
                 .with_help(cat2(
                     install,
-                    " `pdf-font` to a local font file that has the mathematical glyphs.",
+                    cold_tables::text(cold_tables::MATH_ALPHABET_HELP_SUFFIX),
                 )),
             );
         }
@@ -159,12 +159,14 @@ impl<'d> Layout<'d, '_> {
         let counters = PageCounter::compute(&self.s.sheet.page, &self.page_names, count, &blanks);
         // The margin boxes resolve each `font-family` list once, before the
         // pages borrow the layout.
-        let rules = &self.s.sheet.page;
-        let mut families: Vec<FontFamily> = rules
-            .all()
-            .flat_map(|rule| rule.margin_boxes().flatten())
-            .filter_map(|mbox| mbox.style.family.clone())
-            .collect();
+        let mut families: Vec<FontFamily> = Vec::new();
+        self.s.sheet.page.for_each(&mut |rule| {
+            for mbox in rule.margin_boxes().flatten() {
+                if let Some(family) = &mbox.style.family {
+                    families.push(family.clone());
+                }
+            }
+        });
         families.sort_cold();
         families.dedup();
         let mut family_faces: Vec<MarginFamily> = Vec::with_capacity(families.len());
@@ -190,12 +192,8 @@ impl<'d> Layout<'d, '_> {
         let mut pages = Vec::with_capacity(count);
         let mut total_bytes = 0usize;
         let bodies = std::mem::take(&mut self.pages);
-        for (index, ((mut page, mut layer), blank)) in bodies
-            .into_iter()
-            .zip(layers)
-            .zip(blanks.iter().copied())
-            .enumerate()
-        {
+        for (index, (mut page, mut layer)) in bodies.into_iter().zip(layers).enumerate() {
+            let blank = blanks.get(index).copied().unwrap_or(false);
             self.ctx.check_deadline()?;
             page.bg.sort_cold_by_key(|(z, _, _)| *z);
             let mut content = DisplayList::new(self.canvas);
@@ -227,10 +225,9 @@ impl<'d> Layout<'d, '_> {
             content.append(self.decorations(index, count, &counters, &family_faces, blank));
             total_bytes = total_bytes.saturating_add(content.byte_len());
             if total_bytes > self.output_limit {
-                return Err(pdf_err(cat_u(
-                    "The PDF output exceeds ",
-                    self.output_limit as u64,
-                    " bytes.",
+                return Err(pdf_err(message(
+                    cold_tables::PDF_OUTPUT_EXCEEDS,
+                    &[&self.output_limit.to_string()],
                 )));
             }
             pages.push(content);

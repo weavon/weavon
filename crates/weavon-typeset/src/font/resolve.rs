@@ -245,11 +245,14 @@ impl Fonts {
             return (placed, missing, norm);
         }
         let shaped = shape_placed(&norm, stack, dir);
-        let placed = (shaped.glyphs.iter())
-            .filter_map(|glyph| {
+        let mut placed = Vec::with_capacity(shaped.glyphs.len());
+        for glyph in &shaped.glyphs {
+            if let Some(p) =
                 self.placed(&norm, &glyph.glyph, [glyph.x_offset, glyph.y_offset], order)
-            })
-            .collect();
+            {
+                placed.push(p);
+            }
+        }
         (placed, shaped.missing_chars, norm)
     }
 
@@ -341,7 +344,7 @@ impl Fonts {
     ) -> Option<PunctMetricsEntry> {
         let prefer = prefer_cjk && self.cjk_stacks.is_some();
         let key = (font, prefer, c);
-        if let Some(&cached) = self.box_metrics.get(&key) {
+        if let Some(Some(cached)) = self.char_cache.get(&key).map(|e| e.box_metrics) {
             return cached;
         }
         let (stack, order) = self.stack_for(font, prefer);
@@ -376,10 +379,10 @@ impl Fonts {
             };
             Some((adv, gpos_trims, centered_hint))
         });
-        if self.box_metrics.len() >= 4096 {
-            self.box_metrics.clear();
+        if self.char_cache.len() >= 8192 {
+            self.char_cache.clear();
         }
-        self.box_metrics.insert(key, computed);
+        self.char_cache.entry(key).or_default().box_metrics = Some(computed);
         computed
     }
 
@@ -435,7 +438,7 @@ impl Fonts {
         }
         let prefer = prefer_cjk && self.cjk_stacks.is_some();
         let key = (font, prefer, c);
-        if let Some(&cached) = self.char_fast.get(&key) {
+        if let Some(Some(cached)) = self.char_cache.get(&key).map(|e| e.fast) {
             return cached;
         }
         let mut buf = [0u8; 4];
@@ -452,10 +455,10 @@ impl Fonts {
                 Some((face_idx, gid.0, adv * face.scale))
             })
         };
-        if self.char_fast.len() >= 8192 {
-            self.char_fast.clear();
+        if self.char_cache.len() >= 8192 {
+            self.char_cache.clear();
         }
-        self.char_fast.insert(key, computed);
+        self.char_cache.entry(key).or_default().fast = Some(computed);
         computed
     }
 

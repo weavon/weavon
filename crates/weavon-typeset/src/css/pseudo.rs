@@ -17,11 +17,11 @@ pub(super) struct PseudoRule {
 }
 
 impl Sheet {
-    pub(crate) fn pseudo_style<C: ElementChain>(
+    pub(crate) fn pseudo_style(
         &self,
         pos: LinkPseudoPos,
-        chain: &C,
-        node: C::Node,
+        chain: &dyn ElementChain,
+        node: usize,
         internal: bool,
     ) -> Option<&Arc<PseudoStyle>> {
         self.pseudos
@@ -38,11 +38,11 @@ impl Sheet {
             .map(|rule| &rule.style)
     }
 
-    pub(crate) fn pseudo_element_content<C: ElementChain>(
+    pub(crate) fn pseudo_element_content(
         &self,
         pos: LinkPseudoPos,
-        chain: &C,
-        node: C::Node,
+        chain: &dyn ElementChain,
+        node: usize,
     ) -> &[ContentItem] {
         self.pseudo_style(pos, chain, node, false)
             .map_or(&[], |style| style.content.as_slice())
@@ -120,20 +120,32 @@ pub(crate) fn parse_pseudo_body(
         if notes.capturing() && has_var(value) {
             notes.value(label, name, value);
         }
-        weavon_ast::match_name! { name.as_str(),
-            "content" => {
+        let ok = match CssProp::parse(name) {
+            Some(CssProp::Content) => {
                 saw_content = true;
                 match parse_content_with(value, notes, label) {
-                    Some(Some(items)) => content = Some(items),
-                    Some(None) => content = Some(Vec::new()),
-                    None => notes.value(label, name, value),
+                    Some(Some(items)) => {
+                        content = Some(items);
+                        true
+                    }
+                    Some(None) => {
+                        content = Some(Vec::new());
+                        true
+                    }
+                    None => false,
                 }
-            },
-            "color" => assign(notes, label, name, value, &mut color, parse_color(value)),
-            "font-weight" => assign(notes, label, name, value, &mut bold, is_bold(&lower)),
-            "font-style" => assign(notes, label, name, value, &mut italic, is_slanted(&lower)),
-            "font-size" => assign(notes, label, name, value, &mut font_size, size(value)),
-            _ => notes.property(label, name, value),
+            }
+            Some(CssProp::Color) => set(&mut color, parse_color(value)),
+            Some(CssProp::FontWeight) => set(&mut bold, is_bold(&lower)),
+            Some(CssProp::FontStyle) => set(&mut italic, is_slanted(&lower)),
+            Some(CssProp::FontSize) => set(&mut font_size, size(value)),
+            _ => {
+                notes.property(label, name, value);
+                true
+            }
+        };
+        if !ok {
+            notes.value(label, name, value);
         }
     }
     let Some(content) = content else {

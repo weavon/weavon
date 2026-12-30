@@ -1,8 +1,6 @@
 //! The glyphs that a font draws in color layers or as PNG images. A PDF
 //! cannot embed them as a font program, so each one is a picture.
 
-use std::collections::HashMap;
-
 use weavon_font::{Color, FaceData, GlyphBitmap, GlyphId, PaintOp};
 
 /// The number of pictures that one [`Variant`](super::Variant) has.
@@ -17,7 +15,6 @@ const PIXELS_PER_EM: u16 = 128;
 pub struct Pictures {
     has_pictures: bool,
     glyphs: Vec<(GlyphId, Vec<char>)>,
-    places: HashMap<GlyphId, usize>,
 }
 
 impl Pictures {
@@ -50,8 +47,10 @@ impl Pictures {
     }
 
     pub(super) fn text(&self, glyph: GlyphId) -> Option<&[char]> {
-        let (_, text) = self.glyphs.get(*self.places.get(&glyph)?)?;
-        Some(text)
+        self.glyphs
+            .iter()
+            .find(|(known, _)| *known == glyph)
+            .map(|(_, text)| text.as_slice())
     }
 
     /// Records the use of `glyph` for `text`. Returns its place, and `false`
@@ -63,8 +62,12 @@ impl Pictures {
         glyph: GlyphId,
         text: &[char],
     ) -> Option<(usize, bool)> {
-        if let Some(&place) = self.places.get(&glyph) {
-            let (_, first) = self.glyphs.get(place)?;
+        if let Some((place, (_, first))) = self
+            .glyphs
+            .iter()
+            .enumerate()
+            .find(|(_, (known, _))| *known == glyph)
+        {
             return Some((place, first == text));
         }
         // A font of images has no outline, also not for a space.
@@ -74,14 +77,12 @@ impl Pictures {
             return None;
         }
         let place = self.glyphs.len();
-        self.places.insert(glyph, place);
         self.glyphs.push((glyph, text.to_vec()));
         Some((place, true))
     }
 
     pub(super) fn clear(&mut self) {
         self.glyphs.clear();
-        self.places.clear();
     }
 }
 

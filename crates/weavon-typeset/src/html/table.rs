@@ -7,8 +7,7 @@
 //! leading rows of `<th>` cells are the head. Content outside the cells
 //! goes before the table, as HTML puts it.
 
-use std::collections::HashMap;
-
+use weavon_ast::SortCold as _;
 use weavon_ast::source::{NodeRef, resolve};
 use weavon_ast::{
     Alignment, Attr, Block, Caption, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableFoot,
@@ -402,8 +401,8 @@ fn row_head_columns(rows: &[Row], builder: &Builder) -> i64 {
 pub(super) fn cell_addresses(
     blocks: &[Block],
     tables: Vec<(NodePath, Vec<CellRole>)>,
-) -> HashMap<usize, CellRole> {
-    let mut roles = HashMap::new();
+) -> Vec<(usize, CellRole)> {
+    let mut roles = Vec::new();
     for (path, table_roles) in tables {
         let Some(NodeRef::Block(Block::Table(table))) = resolve(blocks, &path) else {
             continue;
@@ -420,8 +419,9 @@ pub(super) fn cell_addresses(
             )
             .chain(&table.foot.rows);
         for (cell, role) in rows.flat_map(|row| &row.cells).zip(table_roles) {
-            roles.insert(std::ptr::from_ref(cell).addr(), role);
+            roles.push((std::ptr::from_ref(cell).addr(), role));
         }
     }
+    roles.sort_cold_by_key(|&(k, _)| k);
     roles
 }

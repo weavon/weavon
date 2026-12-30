@@ -45,11 +45,11 @@ use super::cjk::tategaki::UprightGraphics;
 use super::cjk::{self, EmphasisPosition, EmphasisStyle, TextAutospace, TextSpacingTrim};
 use super::cold_tables::{self, message};
 use super::css::{
-    self, AlignItems, BoxRule, BreakAfter, BreakBefore, BreakInside, ContentItem, CounterStyle,
-    Display, ElementChain, ElementData, FlexBasis, FlexDirection, FlexWrap, FontFamily,
-    JustifyContent, LeaderKind, LinkPseudoPos, MarginBoxPos, MarginBoxRule, MarginVAlign, Overflow,
-    PageGroup, PageRule, PageRules, Sheet, Size, StringPiece, StringPolicy, StringSet,
-    TextOverflow, VerticalAlign,
+    self, AlignItems, BoxRule, BreakAfter, BreakBefore, BreakInside, ContentItem, Display,
+    ElementChain, ElementData, FlexBasis, FlexDirection, FlexWrap, FontFamily, JustifyContent,
+    LeaderKind, LinkPseudoPos, MarginBoxPos, MarginBoxRule, MarginVAlign, Overflow, PageGroup,
+    PageRule, PageRules, Sheet, Size, StringPiece, StringPolicy, StringSet, TextOverflow,
+    VerticalAlign,
 };
 use super::display::{Canvas, DisplayList, DrawOp};
 use super::font::{FamilyId, Font, Fonts, Rgb};
@@ -63,7 +63,7 @@ use super::math::{self, tex_to_text};
 use super::page_size::{PageSize, parse_points};
 use super::source::{BlankLine, BlockFormat, Edge, Pad, SourceLayout};
 use super::tags::{Attributes, HEADINGS, HeaderScope, Mark, StructTree, Tagger};
-use super::text::{cat_u, cat_u2, cat_us, cat2, cat3, push_num};
+use super::text::{cat_u, cat_us, cat2, cat3, push_num};
 use super::workers::serve;
 
 mod bidi;
@@ -120,10 +120,10 @@ use code::{
     token_run_style,
 };
 use columns::{column_gap, side_by_side, track_widths};
-use css_tree::{CssTree, inline_element, unwrap_wrapper_para};
+use css_tree::{CssTree, heading_tag, inline_element, unwrap_wrapper_para};
 #[cfg(test)]
 use divs::div_style_with_base;
-use divs::{is_column_div, parse_non_negative_points};
+use divs::{callout_for_attr, is_column_div, parse_non_negative_points};
 use headings::{heading_order, heading_plain_text, init_section_numbers};
 use inline_tex::node_key;
 pub use line::Align;
@@ -748,7 +748,7 @@ fn render_passes<'d>(
             max_depth,
             output_limit,
             canvas,
-            HashMap::new(),
+            Vec::new(),
             0,
             PageNames::default(),
             Vec::new(),
@@ -759,7 +759,7 @@ fn render_passes<'d>(
         return Ok(layout.finish()?.on_paper(canvas.mode));
     }
 
-    let mut anchor_pages: HashMap<String, usize> = HashMap::new();
+    let mut anchor_pages: Vec<(String, usize)> = Vec::new();
     let mut known_pages: usize = 0;
     let mut known_page_names = PageNames::default();
     let mut known_page_blanks: Vec<bool> = Vec::new();
@@ -788,13 +788,19 @@ fn render_passes<'d>(
         layout.run_document(doc, info)?;
 
         let new_pages = layout.pages.len();
-        let new_anchor_pages: HashMap<String, usize> = layout
+        let new_anchor_pages: Vec<(String, usize)> = layout
             .anchors
             .iter()
             .map(|(id, (page, _, _))| (id.clone(), *page))
             .collect();
         let new_page_names = layout.page_names.clone();
         let new_page_blanks: Vec<bool> = layout.pages.iter().map(PageBuf::is_blank).collect();
+        let lookup = |pages: &[(String, usize)], id: &str| {
+            pages
+                .binary_search_by(|(k, _)| k.as_str().cmp(id))
+                .ok()
+                .map(|i| pages[i].1)
+        };
         let converged = !dry_run
             && new_pages == known_pages
             && new_page_names == known_page_names
@@ -802,7 +808,7 @@ fn render_passes<'d>(
             && layout
                 .used_target_anchors
                 .iter()
-                .all(|id| anchor_pages.get(id) == new_anchor_pages.get(id));
+                .all(|id| lookup(&anchor_pages, id) == lookup(&new_anchor_pages, id));
         if converged || is_final_allowed {
             if !converged {
                 layout.defer(Diagnostic::warning(
@@ -898,7 +904,7 @@ struct Layout<'d, 'c> {
     /// Named running strings captured by CSS `string-set`, per string name.
     page_strings: Vec<(String, Vec<PageString>)>,
     /// Resolved 0-based page indices for anchors from an earlier pass (`target-counter`).
-    anchor_pages: HashMap<String, usize>,
+    anchor_pages: Vec<(String, usize)>,
     /// Resolved total page count from an earlier pass (`counter(pages)` in inline content).
     known_page_count: usize,
     /// Anchor IDs queried by `target-counter(attr(href), page)` during this pass.
@@ -916,12 +922,12 @@ struct Layout<'d, 'c> {
     /// The address of each heading block to its index in document order. A
     /// heading without an id takes its table of contents anchor from this
     /// index, so the contents and the page agree.
-    heading_index: HashMap<usize, usize>,
+    heading_index: Vec<(usize, usize)>,
     /// The blocks of the document, for the path of a node.
     blocks: &'d [Block],
     /// The path of each math node, by the address of the node. The first
     /// formula that does not lay out fills it.
-    math_paths: Option<HashMap<usize, NodePath>>,
+    math_paths: Option<Vec<(usize, NodePath)>>,
     drawn_para_format: Option<BlockFormat>,
     /// The end of the box of the paragraph before.
     box_end: Option<FlowPos>,

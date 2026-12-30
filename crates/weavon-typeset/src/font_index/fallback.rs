@@ -38,7 +38,7 @@ pub(super) fn cjk_runs(text: &str) -> Vec<String> {
 pub(super) fn distinct_clusters(text: &str) -> Vec<&str> {
     let bytes = text.as_bytes();
     let mut single = [false; 256];
-    let mut longer: HashSet<&str> = HashSet::new();
+    let mut longer: Vec<&str> = Vec::new();
     let mut out = Vec::new();
     let mut start = 0;
     while let Some(first) = bytes.get(start) {
@@ -56,7 +56,13 @@ pub(super) fn distinct_clusters(text: &str) -> Vec<&str> {
             let cluster = part.at(range);
             let is_new = match cluster.as_bytes() {
                 [byte] => !std::mem::replace(&mut single[usize::from(*byte)], true),
-                _ => longer.insert(cluster),
+                _ => match longer.binary_search(&cluster) {
+                    Ok(_) => false,
+                    Err(i) => {
+                        longer.insert(i, cluster);
+                        true
+                    }
+                },
             };
             if is_new {
                 out.push(cluster);
@@ -262,20 +268,22 @@ pub(crate) fn discover_for_uncovered_clusters(
     }
 
     let limits = FontLimits::default();
-    let mut file_bytes: HashMap<String, Arc<Vec<u8>>> = HashMap::new();
-    let mut loaded_keys: HashSet<(String, usize)> = HashSet::new();
+    let mut file_bytes: Vec<(String, Arc<Vec<u8>>)> = Vec::new();
+    let mut loaded_keys: Vec<(String, usize)> = Vec::new();
     let mut added_regular: Vec<Arc<FaceData>> = Vec::new();
     let mut out: Vec<(Role, Arc<FaceData>, f64)> = Vec::new();
     let bold_weight = main_weight.saturating_add(300).clamp(600, 900);
 
     // Each face loads once. `None` marks a face that cannot be used.
-    let mut faces: HashMap<(String, usize), Option<Arc<FaceData>>> = HashMap::new();
+    let mut faces: Vec<((String, usize), Option<Arc<FaceData>>)> = Vec::new();
     let mut load_face = |ctx: &mut Context, path: &str, face_idx: usize| -> Option<Arc<FaceData>> {
-        let key = (path.to_owned(), face_idx);
-        if let Some(loaded) = faces.get(&key) {
+        if let Some((_, loaded)) = faces
+            .iter()
+            .find(|((p, idx), _)| p == path && *idx == face_idx)
+        {
             return loaded.clone();
         }
-        let bytes = if let Some(cached) = file_bytes.get(path) {
+        let bytes = if let Some((_, cached)) = file_bytes.iter().find(|(p, _)| p == path) {
             Some(Arc::clone(cached))
         } else {
             ctx.host()
@@ -283,7 +291,7 @@ pub(crate) fn discover_for_uncovered_clusters(
                 .ok()
                 .map(|raw| {
                     let arc = Arc::new(raw);
-                    file_bytes.insert(path.to_owned(), Arc::clone(&arc));
+                    file_bytes.push((path.to_owned(), Arc::clone(&arc)));
                     arc
                 })
         };
@@ -291,7 +299,7 @@ pub(crate) fn discover_for_uncovered_clusters(
             .and_then(|bytes| FaceData::from_arc_index(bytes, face_idx, &limits).ok())
             .filter(usable)
             .map(Arc::new);
-        faces.insert(key, face.clone());
+        faces.push(((path.to_owned(), face_idx), face.clone()));
         face
     };
 
@@ -358,7 +366,7 @@ pub(crate) fn discover_for_uncovered_clusters(
             if !face_covers_cluster(&face_data.face(), unit) {
                 continue;
             }
-            loaded_keys.insert(key);
+            loaded_keys.push(key);
             let scale = compute_fallback_scale(
                 &main_face.face(),
                 &face_data.face(),
@@ -380,7 +388,7 @@ pub(crate) fn discover_for_uncovered_clusters(
                     && let Some(bold_data) = load_face(context, &b_path, b_idx)
                     && face_covers_cluster(&bold_data.face(), unit)
                 {
-                    loaded_keys.insert(b_key);
+                    loaded_keys.push(b_key);
                     let bold_role = if role == Role::StyledFallback {
                         Role::StyledFallbackBold
                     } else {

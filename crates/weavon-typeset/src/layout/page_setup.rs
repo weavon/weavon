@@ -246,30 +246,26 @@ impl Settings {
         let mut right = margin_right + dims.border[1] + dims.pad[1];
         let mut bottom = margin_bottom + dims.border[2] + dims.pad[2];
         let mut left = margin_left + dims.border[3] + dims.pad[3];
-        if !left.is_finite()
-            || !right.is_finite()
-            || left < 0.0
-            || right < 0.0
-            || width - left - right < 72.0
-        {
-            let fallback = self.margin.min(((width - 72.0) * 0.5).max(0.0));
-            left = fallback;
-            right = fallback;
-            margin_left = fallback;
-            margin_right = fallback;
-        }
-        if !top.is_finite()
-            || !bottom.is_finite()
-            || top < 0.0
-            || bottom < 0.0
-            || height - top - bottom < 72.0
-        {
-            let fallback = self.margin.min(((height - 72.0) * 0.5).max(0.0));
-            top = fallback;
-            bottom = fallback;
-            margin_top = fallback;
-            margin_bottom = fallback;
-        }
+        let clamp_axis = |a: &mut f64, b: &mut f64, ma: &mut f64, mb: &mut f64, span: f64| {
+            if !a.is_finite() || !b.is_finite() || *a < 0.0 || *b < 0.0 || span - *a - *b < 72.0 {
+                let fallback = self.margin.min(((span - 72.0) * 0.5).max(0.0));
+                (*a, *b, *ma, *mb) = (fallback, fallback, fallback, fallback);
+            }
+        };
+        clamp_axis(
+            &mut left,
+            &mut right,
+            &mut margin_left,
+            &mut margin_right,
+            width,
+        );
+        clamp_axis(
+            &mut top,
+            &mut bottom,
+            &mut margin_top,
+            &mut margin_bottom,
+            height,
+        );
         let page = PageGeom {
             width,
             height,
