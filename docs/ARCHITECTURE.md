@@ -25,7 +25,7 @@ The <!-- fact:crates -->83<!-- /fact --> workspace members are in [`Cargo.toml`]
 | [`weavon-office-metrics`](../crates/weavon-office-metrics/Cargo.toml) | Word font selection and line metrics. |
 | [`weavon-office-pagination`](../crates/weavon-office-pagination/Cargo.toml) | Word paragraph spacing, keep rules and page breaks. |
 | [`weavon-office-layout-rules`](../crates/weavon-office-layout-rules/Cargo.toml) | Word tables, drawings, sections and fields. |
-| [`weavon-scene-docx`](../crates/weavon-scene-docx/Cargo.toml) | Word XML parts for reconstructed pages. |
+| [`weavon-scene-docx`](../crates/weavon-scene-docx/Cargo.toml) | Word XML parts for reconstructed pages, reserved for PDF-to-DOCX decompilation and reference style transfer (`--like`). |
 | [`weavon-pptx-scene`](../crates/weavon-pptx-scene/Cargo.toml) | PowerPoint theme, placeholder and shape resolution. |
 | [`weavon-xlsx-adapter`](../crates/weavon-xlsx-adapter/Cargo.toml) | Spreadsheet formula analysis and typed calculation results. |
 | [`weavon-for`](../crates/weavon-for/Cargo.toml) | Destination rules and validation reports. |
