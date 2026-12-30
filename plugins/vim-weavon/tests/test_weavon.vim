@@ -603,9 +603,9 @@ if has('unix') && executable('python3')
   call delete(s:log_file)
   execute 'edit! ' . fnameescape(s:folder . '/live.md')
   call weavon#preview(0, '')
-  call s:wait({-> s:logged(s:log_file, '^GET /cursor/events$')}, 5000)
+  call s:wait({-> s:logged(s:log_file, '^GET /cursor/events$') && line('.') == 2}, 5000)
   edit
-  sleep 400m
+  sleep 500m
   call weavon#preview_sync(4)
   call s:check('reloading the buffer with :e keeps its preview running',
         \ !s:logged(s:log_file, '^stopped$')
