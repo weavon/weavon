@@ -190,7 +190,7 @@ impl Tags {
         if self.prefix.is_empty() {
             local.to_owned()
         } else {
-            format!("{}:{local}", self.prefix)
+            weavon_ast::join_text!(self.prefix, ":", local)
         }
     }
 
@@ -205,7 +205,7 @@ impl Tags {
     }
 
     fn start(&self, local: &str, attributes: &str) -> String {
-        format!("{}{attributes}>", self.open(local))
+        [&self.open(local), attributes, ">"].concat()
     }
 
     fn empty(&self, local: &str) -> String {
@@ -262,9 +262,18 @@ impl fmt::Display for RunTextError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RunTextError::Scope { scope, len } => {
-                write!(f, "the scope {scope:?} is not in a part of {len} bytes")
+                f.write_str("the scope ")?;
+                fmt::Debug::fmt(scope, f)?;
+                f.write_str(" is not in a part of ")?;
+                fmt::Display::fmt(len, f)?;
+                f.write_str(" bytes")
             }
-            RunTextError::Syntax { offset, detail } => write!(f, "byte {offset}: {detail}"),
+            RunTextError::Syntax { offset, detail } => {
+                f.write_str("byte ")?;
+                fmt::Display::fmt(offset, f)?;
+                f.write_str(": ")?;
+                f.write_str(detail)
+            }
         }
     }
 }
@@ -302,18 +311,25 @@ impl fmt::Display for ReplaceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ReplaceError::EmptyOld => f.write_str("the text to find is empty"),
-            ReplaceError::InvalidChar { offset } => write!(
-                f,
-                "the new text has a carriage return or a character that XML does not allow at byte {offset}"
-            ),
+            ReplaceError::InvalidChar { offset } => {
+                f.write_str(
+                    "the new text has a carriage return or a character that XML does not allow at byte ",
+                )?;
+                fmt::Display::fmt(offset, f)
+            }
             ReplaceError::PartChanged => {
                 f.write_str("the part is not the part that the run text came from")
             }
             ReplaceError::NoMatch => f.write_str("the text does not occur"),
             ReplaceError::ManyMatches { count, .. } => {
-                write!(f, "the text occurs {count} times, not once")
+                f.write_str("the text occurs ")?;
+                fmt::Display::fmt(count, f)?;
+                f.write_str(" times, not once")
             }
-            ReplaceError::Conflict(error) => write!(f, "the edits overlap: {error}"),
+            ReplaceError::Conflict(error) => {
+                f.write_str("the edits overlap: ")?;
+                fmt::Display::fmt(error, f)
+            }
         }
     }
 }

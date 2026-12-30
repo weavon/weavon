@@ -210,18 +210,25 @@ impl fmt::Display for Malformed {
             Malformed::VersionNeeded(_) => {
                 f.write_str("This archive requires zip >= 2.0 to extract.")
             }
-            Malformed::UnknownMethod(method) => write!(f, "Unknown compression method {method}"),
+            Malformed::UnknownMethod(method) => {
+                f.write_str("Unknown compression method ")?;
+                fmt::Display::fmt(method, f)
+            }
             Malformed::Zip64 => f.write_str("Can't read ZIP64 archive."),
             Malformed::NoDataAtOffset(offset) => {
-                write!(f, "Unable to find data at offset {offset}")
+                f.write_str("Unable to find data at offset ")?;
+                fmt::Display::fmt(offset, f)
             }
             Malformed::NoDescriptorSignature => {
                 f.write_str("getCompressedData can't find data descriptor signature")
             }
-            Malformed::DescriptorSize { expected, got } => write!(
-                f,
-                "Content size mismatch in data descriptor record: expected {expected}, got {got} bytes"
-            ),
+            Malformed::DescriptorSize { expected, got } => {
+                f.write_str("Content size mismatch in data descriptor record: expected ")?;
+                fmt::Display::fmt(expected, f)?;
+                f.write_str(", got ")?;
+                fmt::Display::fmt(got, f)?;
+                f.write_str(" bytes")
+            }
         }
     }
 }
@@ -230,38 +237,58 @@ impl fmt::Display for ArchiveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ArchiveError::InputTooLarge { size, limit } => {
-                write!(f, "archive size {size} exceeds limit of {limit} bytes")
+                f.write_str("archive size ")?;
+                fmt::Display::fmt(size, f)?;
+                f.write_str(" exceeds limit of ")?;
+                fmt::Display::fmt(limit, f)?;
+                f.write_str(" bytes")
             }
             ArchiveError::NotEnoughBytes => f.write_str("not enough bytes"),
             ArchiveError::NoCentralDirectory => {
                 f.write_str("Did not find end of central directory signature")
             }
             ArchiveError::TooManyEntries { count, limit } => {
-                write!(f, "archive has {count} entries, exceeding limit of {limit}")
+                f.write_str("archive has ")?;
+                fmt::Display::fmt(count, f)?;
+                f.write_str(" entries, exceeding limit of ")?;
+                fmt::Display::fmt(limit, f)
             }
             ArchiveError::DuplicateNames => f.write_str("archive contains duplicate entry names"),
             ArchiveError::EntryTooLarge { name, limit } => {
-                write!(f, "archive entry '{name}' exceeds limit of {limit} bytes")
+                f.write_str("archive entry '")?;
+                f.write_str(name)?;
+                f.write_str("' exceeds limit of ")?;
+                fmt::Display::fmt(limit, f)?;
+                f.write_str(" bytes")
             }
             ArchiveError::TotalTooLarge { limit } => {
-                write!(
-                    f,
-                    "decompressed archive size exceeds limit of {limit} bytes"
-                )
+                f.write_str("decompressed archive size exceeds limit of ")?;
+                fmt::Display::fmt(limit, f)?;
+                f.write_str(" bytes")
             }
             ArchiveError::CompressionRatioExceeded { name, ratio, limit } => {
-                write!(
-                    f,
-                    "archive entry '{name}' has compression ratio {ratio}x, exceeding limit of {limit}x"
-                )
+                f.write_str("archive entry '")?;
+                f.write_str(name)?;
+                f.write_str("' has compression ratio ")?;
+                fmt::Display::fmt(ratio, f)?;
+                f.write_str("x, exceeding limit of ")?;
+                fmt::Display::fmt(limit, f)?;
+                f.write_str("x")
             }
             ArchiveError::Corrupt { name, detail } if name.is_empty() => {
-                write!(f, "corrupt archive: {detail}")
+                f.write_str("corrupt archive: ")?;
+                f.write_str(detail)
             }
             ArchiveError::Corrupt { name, detail } => {
-                write!(f, "corrupt archive entry '{name}': {detail}")
+                f.write_str("corrupt archive entry '")?;
+                f.write_str(name)?;
+                f.write_str("': ")?;
+                f.write_str(detail)
             }
-            ArchiveError::Write { detail } => write!(f, "failed to write archive: {detail}"),
+            ArchiveError::Write { detail } => {
+                f.write_str("failed to write archive: ")?;
+                f.write_str(detail)
+            }
         }
     }
 }
@@ -333,14 +360,24 @@ impl ArchiveOpenError {
                 format,
                 " file is cut off. Its ZIP archive has no end-of-central-directory record, so the archive is incomplete and invalid. Get a complete copy of the file and convert it again."
             ),
-            ArchiveOpenError::CompoundFile(CompoundFile::Encrypted) => format!(
-                "The {format} file is encrypted with a password. It is an encrypted OLE compound file, not a ZIP archive, so Weavon cannot read it. Open it in {} and save it with no password.",
-                office_program(format)
-            ),
-            ArchiveOpenError::CompoundFile(CompoundFile::Binary) => format!(
-                "The {format} file is a legacy binary Office file (an OLE compound file), not a ZIP archive. Open it in {} and save it in the {format} format.",
-                office_program(format)
-            ),
+            ArchiveOpenError::CompoundFile(CompoundFile::Encrypted) => [
+                "The ",
+                format,
+                " file is encrypted with a password. It is an encrypted OLE compound file, not a ZIP archive, so Weavon cannot read it. Open it in ",
+                office_program(format),
+                " and save it with no password.",
+            ]
+            .concat(),
+            ArchiveOpenError::CompoundFile(CompoundFile::Binary) => [
+                "The ",
+                format,
+                " file is a legacy binary Office file (an OLE compound file), not a ZIP archive. Open it in ",
+                office_program(format),
+                " and save it in the ",
+                format,
+                " format.",
+            ]
+            .concat(),
             _ => return None,
         };
         Some(Error::Parse(message.into_text()))

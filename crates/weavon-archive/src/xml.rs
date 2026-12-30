@@ -419,7 +419,12 @@ impl XmlPos {
 
 impl fmt::Display for XmlPos {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{} ({})", self.line, self.column, self.offset)
+        fmt::Display::fmt(&self.line, f)?;
+        f.write_str(":")?;
+        fmt::Display::fmt(&self.column, f)?;
+        f.write_str(" (")?;
+        fmt::Display::fmt(&self.offset, f)?;
+        f.write_str(")")
     }
 }
 
@@ -511,8 +516,13 @@ fn external_entity_error(at: XmlPos, name: &str) -> XmlError {
     XmlError::Syntax {
         start: at,
         end: at,
-        detail: format!("reference to external entity '{name}' (external entities are not loaded)")
-            .into_text(),
+        detail: [
+            "reference to external entity '",
+            name,
+            "' (external entities are not loaded)",
+        ]
+        .concat()
+        .into_text(),
     }
 }
 

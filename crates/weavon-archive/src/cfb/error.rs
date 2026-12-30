@@ -153,34 +153,43 @@ impl fmt::Display for CfbFault {
                 f.write_str("the header names more FAT sectors than the file holds")
             }
             CfbFault::SectorOutOfRange { sector } => {
-                write!(
-                    f,
-                    "a sector chain names sector {sector}, which is not in the file"
-                )
+                f.write_str("a sector chain names sector ")?;
+                fmt::Display::fmt(sector, f)?;
+                f.write_str(", which is not in the file")
             }
             CfbFault::ChainLoop { sector } => {
-                write!(f, "a sector chain reaches sector {sector} a second time")
+                f.write_str("a sector chain reaches sector ")?;
+                fmt::Display::fmt(sector, f)?;
+                f.write_str(" a second time")
             }
             CfbFault::ChainTooShort => {
                 f.write_str("a sector chain ends before the end of its stream")
             }
             CfbFault::RootEntry => f.write_str("the first directory entry is not the root"),
             CfbFault::EntryName { id } => {
-                write!(f, "directory entry {id} has a name that is not valid")
+                f.write_str("directory entry ")?;
+                fmt::Display::fmt(id, f)?;
+                f.write_str(" has a name that is not valid")
             }
             CfbFault::EntryKind { id } => {
-                write!(f, "directory entry {id} is not a storage or a stream")
+                f.write_str("directory entry ")?;
+                fmt::Display::fmt(id, f)?;
+                f.write_str(" is not a storage or a stream")
             }
             CfbFault::EntryOutOfRange { id } => {
-                write!(f, "the directory has no entry {id}")
+                f.write_str("the directory has no entry ")?;
+                fmt::Display::fmt(id, f)
             }
             CfbFault::EntryRevisited { id } => {
-                write!(f, "the directory tree reaches entry {id} a second time")
+                f.write_str("the directory tree reaches entry ")?;
+                fmt::Display::fmt(id, f)?;
+                f.write_str(" a second time")
             }
-            CfbFault::DuplicateName { id } => write!(
-                f,
-                "directory entry {id} has the same name as another entry of its storage"
-            ),
+            CfbFault::DuplicateName { id } => {
+                f.write_str("directory entry ")?;
+                fmt::Display::fmt(id, f)?;
+                f.write_str(" has the same name as another entry of its storage")
+            }
         }
     }
 }
@@ -188,49 +197,76 @@ impl fmt::Display for CfbFault {
 impl fmt::Display for CfbError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CfbError::InputTooLarge { size, limit } => write!(
-                f,
-                "the compound file has {size} bytes, more than the limit of {limit}"
-            ),
+            CfbError::InputTooLarge { size, limit } => {
+                f.write_str("the compound file has ")?;
+                fmt::Display::fmt(size, f)?;
+                f.write_str(" bytes, more than the limit of ")?;
+                fmt::Display::fmt(limit, f)
+            }
             CfbError::NotCompoundFile => {
                 f.write_str("the input does not start with the compound file signature")
             }
             CfbError::UnsupportedVersion {
                 major,
                 sector_shift,
-            } => write!(
-                f,
-                "the compound file has major version {major} and sector shift {sector_shift}, which MS-CFB does not define"
-            ),
+            } => {
+                f.write_str("the compound file has major version ")?;
+                fmt::Display::fmt(major, f)?;
+                f.write_str(" and sector shift ")?;
+                fmt::Display::fmt(sector_shift, f)?;
+                f.write_str(", which MS-CFB does not define")
+            }
             CfbError::Malformed(fault) => {
-                write!(f, "the compound file is malformed because {fault}")
+                f.write_str("the compound file is malformed because ")?;
+                fmt::Display::fmt(fault, f)
             }
-            CfbError::TooManyEntries { limit } => write!(
-                f,
-                "the compound file has more directory entries than the limit of {limit}"
-            ),
-            CfbError::TooDeep { limit } => write!(
-                f,
-                "the storages of the compound file nest deeper than the limit of {limit}"
-            ),
-            CfbError::TooManyFatSectors { limit } => write!(
-                f,
-                "a sector table of the compound file has more sectors than the limit of {limit}"
-            ),
-            CfbError::NotFound { path } => write!(f, "the compound file has no entry '{path}'"),
+            CfbError::TooManyEntries { limit } => {
+                f.write_str("the compound file has more directory entries than the limit of ")?;
+                fmt::Display::fmt(limit, f)
+            }
+            CfbError::TooDeep { limit } => {
+                f.write_str("the storages of the compound file nest deeper than the limit of ")?;
+                fmt::Display::fmt(limit, f)
+            }
+            CfbError::TooManyFatSectors { limit } => {
+                f.write_str(
+                    "a sector table of the compound file has more sectors than the limit of ",
+                )?;
+                fmt::Display::fmt(limit, f)
+            }
+            CfbError::NotFound { path } => {
+                f.write_str("the compound file has no entry '")?;
+                f.write_str(path)?;
+                f.write_str("'")
+            }
             CfbError::NotAStream { path } => {
-                write!(f, "the entry '{path}' of the compound file is not a stream")
+                f.write_str("the entry '")?;
+                f.write_str(path)?;
+                f.write_str("' of the compound file is not a stream")
             }
-            CfbError::StreamTooLarge { path, size, limit } => write!(
-                f,
-                "the stream '{path}' has {size} bytes, more than the limit of {limit}"
-            ),
-            CfbError::TotalTooLarge { limit } => write!(
-                f,
-                "the streams read from the compound file pass the limit of {limit} bytes in total"
-            ),
-            CfbError::Io { detail } => write!(f, "the compound file cannot be read ({detail})"),
-            CfbError::Write { detail } => write!(f, "the stream cannot be written ({detail})"),
+            CfbError::StreamTooLarge { path, size, limit } => {
+                f.write_str("the stream '")?;
+                f.write_str(path)?;
+                f.write_str("' has ")?;
+                fmt::Display::fmt(size, f)?;
+                f.write_str(" bytes, more than the limit of ")?;
+                fmt::Display::fmt(limit, f)
+            }
+            CfbError::TotalTooLarge { limit } => {
+                f.write_str("the streams read from the compound file pass the limit of ")?;
+                fmt::Display::fmt(limit, f)?;
+                f.write_str(" bytes in total")
+            }
+            CfbError::Io { detail } => {
+                f.write_str("the compound file cannot be read (")?;
+                f.write_str(detail)?;
+                f.write_str(")")
+            }
+            CfbError::Write { detail } => {
+                f.write_str("the stream cannot be written (")?;
+                f.write_str(detail)?;
+                f.write_str(")")
+            }
         }
     }
 }

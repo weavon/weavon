@@ -54,18 +54,26 @@ pub enum SpliceError {
 impl fmt::Display for SpliceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SpliceError::OutOfBounds { range, len } => write!(
-                f,
-                "the splice range {range:?} is not in an input of {len} bytes"
-            ),
-            SpliceError::Overlap { range, existing } => write!(
-                f,
-                "the splice range {range:?} overlaps the splice range {existing:?}"
-            ),
-            SpliceError::InputLength { expected, actual } => write!(
-                f,
-                "the splices are for an input of {expected} bytes, not {actual} bytes"
-            ),
+            SpliceError::OutOfBounds { range, len } => {
+                f.write_str("the splice range ")?;
+                fmt::Debug::fmt(range, f)?;
+                f.write_str(" is not in an input of ")?;
+                fmt::Display::fmt(len, f)?;
+                f.write_str(" bytes")
+            }
+            SpliceError::Overlap { range, existing } => {
+                f.write_str("the splice range ")?;
+                fmt::Debug::fmt(range, f)?;
+                f.write_str(" overlaps the splice range ")?;
+                fmt::Debug::fmt(existing, f)
+            }
+            SpliceError::InputLength { expected, actual } => {
+                f.write_str("the splices are for an input of ")?;
+                fmt::Display::fmt(expected, f)?;
+                f.write_str(" bytes, not ")?;
+                fmt::Display::fmt(actual, f)?;
+                f.write_str(" bytes")
+            }
         }
     }
 }
