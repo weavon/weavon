@@ -53,15 +53,26 @@ impl Html<'_> {
         mut i: usize,
         depth: usize,
     ) -> Result<()> {
+        let recording = self.out.is_recording();
         while i < inlines.len() {
             let start = i;
-            let end = if self.cancel.is_some() || self.deadline.is_some() {
+            let end = if !recording {
+                if self.out.is_stopped() {
+                    self.check_deadline()?;
+                    return Ok(());
+                }
+                inlines.len()
+            } else if self.cancel.is_some() || self.deadline.is_some() {
                 self.check_deadline()?;
                 inlines.len().min(i + 256)
             } else {
                 inlines.len()
             };
             self.fast_plain_inlines(&inlines[..end], &mut i, depth);
+            if !recording && self.out.is_stopped() {
+                self.check_deadline()?;
+                return Ok(());
+            }
             if i == start && i < inlines.len() {
                 self.inline(&inlines[i], depth)?;
                 i += 1;

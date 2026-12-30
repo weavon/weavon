@@ -17,7 +17,7 @@ impl Parser {
     }
 
     fn resolve_in_order(&mut self, blocks: &mut Vec<Block>, top_resolve: &[usize]) {
-        if self.strip_comments || self.deadline.is_some() || self.cancel.is_some() {
+        if self.strip_comments {
             self.resolve_blocks_in_place(blocks);
         } else if self.depth < self.max_depth {
             self.depth += 1;

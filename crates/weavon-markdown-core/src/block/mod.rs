@@ -560,10 +560,18 @@ impl Parser {
 
     #[inline(always)]
     pub fn can_read(&mut self) -> bool {
-        if (self.deadline.is_some() || self.cancel.is_some()) && self.read_error.is_none() {
-            self.check_deadline_slow();
+        if self.read_error.is_some() {
+            return false;
         }
-        self.read_error.is_none()
+        if self.deadline.is_some() || self.cancel.is_some() {
+            let step = self.deadline_steps;
+            self.deadline_steps = step.wrapping_add(1);
+            if (step & 255) == 0 {
+                self.check_deadline_slow();
+                return self.read_error.is_none();
+            }
+        }
+        true
     }
 
     /// Stops the read with an error. `can_read` then returns `false`.

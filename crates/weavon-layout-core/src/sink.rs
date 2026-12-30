@@ -281,8 +281,6 @@ impl Sink {
                 && self.stack.is_empty()
                 && self.base_deferred.is_empty()
                 && let Base::Layout(engine) = &mut self.base
-                && !engine.exceeded
-                && engine.stop.is_none()
                 && !engine.count_only
                 && engine.pending.is_empty()
                 && engine.look.is_none()
@@ -290,6 +288,9 @@ impl Sink {
                 && engine.prefix.is_empty()
                 && engine.runs.last().is_some_and(|r| !r.space)
             {
+                if engine.stopped_for(text.len()) {
+                    return;
+                }
                 if let Some(run) = engine.runs.last_mut()
                     && !run.is_empty()
                 {
@@ -342,8 +343,6 @@ impl Sink {
             && self.stack.is_empty()
             && self.base_deferred.is_empty()
             && let Base::Layout(engine) = &mut self.base
-            && !engine.exceeded
-            && engine.stop.is_none()
             && !engine.count_only
             && engine.look.is_none()
             && engine.in_place.is_none()
@@ -354,6 +353,9 @@ impl Sink {
             && (engine.prefix.is_empty() || !engine.use_prefix || !engine.pending.is_empty())
             && engine.runs.last().is_some_and(|r| !r.space)
         {
+            if engine.stopped_for(text.len()) {
+                return;
+            }
             if let Some(run) = engine.runs.last_mut()
                 && !run.is_empty()
             {
@@ -782,6 +784,12 @@ impl Sink {
     /// Returns `true` when the sink records events.
     pub fn is_recorder(&self) -> bool {
         matches!(self.base, Base::Tape(_))
+    }
+
+    /// Returns `true` when the layout sink has stopped at its byte limit or stop check.
+    #[inline(always)]
+    pub fn is_stopped(&self) -> bool {
+        matches!(&self.base, Base::Layout(engine) if engine.exceeded)
     }
 
     /// Ends the layout and returns the text, or `None` when the text

@@ -143,13 +143,15 @@ pub(crate) fn limit_conversion(
     let Some(limit) = limit else {
         return Ok(None);
     };
-    let mut report = limit.message(LimitOptions::Memory);
-    if json.enabled() {
-        report = weavon::error::ErrorRecord::new("E_LIMIT", &report, None).json();
-    }
-    report.push('\n');
-    let code = child::limit(limit, report)
-        .map_err(|error| app_err!("--max-memory: {}", display: error))?;
+    let code = child::limit(limit, || {
+        let mut report = limit.message(LimitOptions::Memory);
+        if json.enabled() {
+            report = weavon::error::ErrorRecord::new("E_LIMIT", &report, None).json();
+        }
+        report.push('\n');
+        report
+    })
+    .map_err(|error| app_err!("--max-memory: {}", display: error))?;
     Ok(code)
 }
 
