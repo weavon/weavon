@@ -1466,12 +1466,6 @@
     },
     {
       "path": "crates/weavon-font/src/subset.rs",
-      "text": "// `checkSumAdjustment` (bytes 8..12 of `head`) as 0.",
-      "class": "not-a-fact",
-      "reason": "Rust code comment describing algorithm, limit, offset, or unit test (bytes 8)"
-    },
-    {
-      "path": "crates/weavon-font/src/subset.rs",
       "text": "/// `head`, `hhea`, `maxp`, `OS/2`, `hmtx`, `cmap` (formats 4 and 12),",
       "class": "not-a-fact",
       "reason": "OpenType cmap format numbers and post table version 3.0 specification"
