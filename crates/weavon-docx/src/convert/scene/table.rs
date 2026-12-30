@@ -5,7 +5,7 @@ use weavon_scene::{
     Row, RowHeight, Shading, SignedLength, Table, TableFormat, Width,
 };
 
-use super::props::{color, length, on, signed_length, twips};
+use super::props::{color_attr, length, on, signed_length, twips};
 use super::table_style::{Regions, StyledTable, TableStyle, edges};
 use crate::convert::tables::collect_table_children;
 use crate::ns::DocxNs;
@@ -312,13 +312,23 @@ fn cell_format(ns: &DocxNs, tc_pr: Option<ElemRef<'_>>) -> CellFormat {
 
 /// Reads the fill of a `w:shd`. An automatic fill is no fill.
 pub(super) fn shading(ns: &DocxNs, shd: ElemRef<'_>) -> Option<Shading> {
-    let fill = shd
-        .attr_w(ns.w_uri, "fill")
-        .and_then(color)
-        .filter(|fill| matches!(fill, ColorRef::Rgb { .. }))?;
+    let fill = color_attr(
+        ns,
+        shd,
+        "fill",
+        "themeFill",
+        "themeFillTint",
+        "themeFillShade",
+    )
+    .filter(|fill| !matches!(fill, ColorRef::Auto))?;
     let mut shading = Shading::default();
     shading.fill = fill;
     Some(shading)
+}
+
+pub(super) fn shading_has_pattern(ns: &DocxNs, shd: ElemRef<'_>) -> bool {
+    let val = shd.attr_w(ns.w_uri, "val");
+    val.is_some_and(|v| !weavon_ast::is_name!(v, "clear" | "nil" | "solid"))
 }
 
 pub(super) fn over_sides(sides: &mut Sides, top: &Sides) {
@@ -340,7 +350,7 @@ pub(super) fn sides(ns: &DocxNs, el: ElemRef<'_>) -> Sides {
 }
 
 /// Reads one border line. `nil`, `none` and a missing `w:val` draw no line.
-fn border(ns: &DocxNs, el: ElemRef<'_>) -> Option<Border> {
+pub(super) fn border(ns: &DocxNs, el: ElemRef<'_>) -> Option<Border> {
     let attr = |name| el.attr_w(ns.w_uri, name);
     let style = weavon_ast::match_name! { attr("val")?,
         "nil" | "none" => return None,
@@ -351,6 +361,7 @@ fn border(ns: &DocxNs, el: ElemRef<'_>) -> Option<Border> {
         "triple" => BorderStyle::Triple,
         "wave" => BorderStyle::Wave,
         "dotDash" => BorderStyle::DotDash,
+        "dotDotDash" => BorderStyle::DotDotDash,
         "inset" => BorderStyle::Inset,
         "outset" => BorderStyle::Outset,
         _ => BorderStyle::Single,
@@ -364,7 +375,8 @@ fn border(ns: &DocxNs, el: ElemRef<'_>) -> Option<Border> {
     border.style = style;
     border.width = Length::eighth_points(u32::from(number("sz")));
     border.space = Length::points(number("space"));
-    border.color = attr("color").and_then(color).unwrap_or_default();
+    border.color =
+        color_attr(ns, el, "color", "themeColor", "themeTint", "themeShade").unwrap_or_default();
     Some(border)
 }
 

@@ -72,6 +72,8 @@ pub struct WordSection {
     pub notes: NotePlacement,
     /// The direction of the lines (`w:textDirection`).
     pub writing_mode: WritingMode,
+    /// True when the source section properties included an unmodeled element.
+    pub has_unmodeled: bool,
 }
 
 /// The direction of the lines and of the characters in them.

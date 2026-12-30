@@ -464,6 +464,17 @@ pub enum ColorRef {
         /// The shade (`w:themeShade`), which makes the colour darker.
         shade: u8,
     },
+    /// An sRGB colour that also keeps its theme colour link (`w:val` with `w:themeColor`).
+    ThemedRgb {
+        /// The resolved sRGB colour.
+        color: Color,
+        /// The theme colour.
+        theme: ThemeColor,
+        /// The tint (`w:themeTint`), which makes the colour lighter.
+        tint: u8,
+        /// The shade (`w:themeShade`), which makes the colour darker.
+        shade: u8,
+    },
 }
 
 /// A width and a height.

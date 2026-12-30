@@ -3,11 +3,11 @@ use std::num::NonZeroU16;
 
 use weavon_ast::Text;
 use weavon_scene::{
-    Align, Baseline, Color, ColorRef, Column, ColumnLayout, Columns, Direction, Indent, LangSet,
-    Length, LineFraction, LineHundredths, LineSpacing, NonEmpty, Orientation, OutlineLevel,
-    PageMargins, PageNumbering, PageSetup, PageSize, ParaFormat, PositiveLength, RunFormat,
-    SectionStart, Shading, SignedLength, Space, Strike, TabAlign, TabLeader, TabStop, TabStops,
-    ThemeColor, Underline, UnderlineStyle, VerticalAlign, WordSection,
+    Align, Baseline, Border, Color, ColorRef, Column, ColumnLayout, Columns, Direction, Indent,
+    LangSet, Length, LineFraction, LineHundredths, LineSpacing, NonEmpty, Orientation,
+    OutlineLevel, PageMargins, PageNumbering, PageSetup, PageSize, ParaFormat, PositiveLength,
+    RunFormat, SectionStart, Shading, SignedLength, Space, Strike, TabAlign, TabLeader, TabStop,
+    TabStops, ThemeColor, Underline, UnderlineStyle, VerticalAlign, WordSection,
 };
 
 use super::table::{self, BOTTOM, END, INSIDE_H, START, Sides, TOP};
@@ -41,6 +41,7 @@ pub(super) struct ParaProps {
     tabs: Vec<TabStop>,
     num: Option<u32>,
     level: Option<u8>,
+    has_unmodeled: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -62,20 +63,36 @@ pub(super) struct RunProps {
     hidden: Option<bool>,
     rtl: Option<bool>,
     lang: Option<LangSet>,
-    font: Option<FontRef>,
+    font_ascii: Option<FontRef>,
+    font_h_ansi: Option<FontRef>,
+    font_east_asia: Option<FontRef>,
+    font_cs: Option<FontRef>,
+    emboss: Option<bool>,
+    scale: Option<Option<u16>>,
+    border: Option<Option<Border>>,
+    shading: Option<Option<Shading>>,
+    has_unmodeled: bool,
 }
 
 #[derive(Debug, Clone)]
 enum FontRef {
     Name(String),
-    Major,
-    Minor,
+    MajorLatin,
+    MinorLatin,
+    MajorEa,
+    MinorEa,
+    MajorBidi,
+    MinorBidi,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct ThemeFonts {
-    major: Option<String>,
-    minor: Option<String>,
+    major_latin: Option<String>,
+    minor_latin: Option<String>,
+    major_ea: Option<String>,
+    minor_ea: Option<String>,
+    major_bidi: Option<String>,
+    minor_bidi: Option<String>,
 }
 
 impl ThemeFonts {
@@ -83,14 +100,18 @@ impl ThemeFonts {
         fn child<'a>(el: ElemRef<'a>, name: &str) -> Option<ElemRef<'a>> {
             el.elements().find(|c| c.local_is(name))
         }
-        let latin = |name: &str| {
+        let face = |group: &str, script: &str| {
             let scheme = child(child(doc?.root(), "themeElements")?, "fontScheme")?;
-            let face = child(child(scheme, name)?, "latin")?.attr_unqualified("typeface")?;
-            Some(face.trim().to_owned()).filter(|face| !face.is_empty())
+            let value = child(child(scheme, group)?, script)?.attr_unqualified("typeface")?;
+            Some(value.trim().to_owned()).filter(|value| !value.is_empty())
         };
         Self {
-            major: latin("majorFont"),
-            minor: latin("minorFont"),
+            major_latin: face("majorFont", "latin"),
+            minor_latin: face("minorFont", "latin"),
+            major_ea: face("majorFont", "ea"),
+            minor_ea: face("minorFont", "ea"),
+            major_bidi: face("majorFont", "cs"),
+            minor_bidi: face("minorFont", "cs"),
         }
     }
 }
@@ -129,6 +150,7 @@ impl ParaProps {
         );
         table::over_sides(&mut self.borders, &top.borders);
         self.tabs.extend_from_slice(&top.tabs);
+        self.has_unmodeled |= top.has_unmodeled;
     }
 
     /// The `w:numId` and the `w:ilvl` of a paragraph with these style
@@ -184,6 +206,7 @@ impl ParaProps {
         (borders.top, borders.start) = (side(TOP), side(START));
         (borders.bottom, borders.end) = (side(BOTTOM), side(END));
         borders.between = side(INSIDE_H);
+        f.has_unmodeled = self.has_unmodeled;
         f
     }
 
@@ -236,7 +259,8 @@ impl ParaProps {
                         .and_then(|v| v.trim().parse::<u8>().ok())
                         .map(OutlineLevel::new);
                 },
-                _ => {}
+                "pStyle" | "rPr" | "sectPr" | "pPrChange" | "cnfStyle" | "divId" => {},
+                _ => p.has_unmodeled = true,
             }
         }
         p
@@ -246,17 +270,63 @@ impl ParaProps {
 impl RunProps {
     pub(super) fn over(&mut self, top: &Self) {
         over!(
-            self, top, size, size_cs, color, highlight, bold, italic, caps, small_caps, strike,
-            underline, baseline, position, spacing, kerning, hidden, rtl, lang, font
+            self,
+            top,
+            size,
+            size_cs,
+            color,
+            highlight,
+            bold,
+            italic,
+            caps,
+            small_caps,
+            strike,
+            underline,
+            baseline,
+            position,
+            spacing,
+            kerning,
+            hidden,
+            rtl,
+            lang,
+            font_ascii,
+            font_h_ansi,
+            font_east_asia,
+            font_cs,
+            emboss,
+            scale,
+            border,
+            shading
         );
+        self.has_unmodeled |= top.has_unmodeled;
+    }
+
+    fn resolve_font<'a>(slot: Option<&'a FontRef>, theme: &'a ThemeFonts) -> Option<&'a str> {
+        match slot? {
+            FontRef::Name(name) => Some(name),
+            FontRef::MajorLatin => theme.major_latin.as_deref(),
+            FontRef::MinorLatin => theme.minor_latin.as_deref(),
+            FontRef::MajorEa => theme.major_ea.as_deref(),
+            FontRef::MinorEa => theme.minor_ea.as_deref(),
+            FontRef::MajorBidi => theme.major_bidi.as_deref(),
+            FontRef::MinorBidi => theme.minor_bidi.as_deref(),
+        }
     }
 
     pub(super) fn latin_font<'a>(&'a self, theme: &'a ThemeFonts) -> Option<&'a str> {
-        match self.font.as_ref()? {
-            FontRef::Name(name) => Some(name),
-            FontRef::Major => theme.major.as_deref(),
-            FontRef::Minor => theme.minor.as_deref(),
-        }
+        Self::resolve_font(
+            self.font_ascii.as_ref().or(self.font_h_ansi.as_ref()),
+            theme,
+        )
+    }
+
+    pub(super) fn fonts<'a>(&'a self, theme: &'a ThemeFonts) -> [Option<&'a str>; 4] {
+        [
+            Self::resolve_font(self.font_ascii.as_ref(), theme),
+            Self::resolve_font(self.font_h_ansi.as_ref(), theme),
+            Self::resolve_font(self.font_east_asia.as_ref(), theme),
+            Self::resolve_font(self.font_cs.as_ref(), theme),
+        ]
     }
 
     pub(super) fn format(&self) -> RunFormat {
@@ -277,11 +347,12 @@ impl RunProps {
         }
         set!(
             color, highlight, bold, italic, caps, small_caps, strike, underline, baseline,
-            position, spacing, kerning, hidden, rtl
+            position, spacing, kerning, hidden, rtl, emboss, scale, border, shading
         );
         if let Some(lang) = &self.lang {
             f.lang = lang.clone();
         }
+        f.has_unmodeled = self.has_unmodeled;
         f
     }
 
@@ -293,26 +364,14 @@ impl RunProps {
                 "sz" => r.size = val.and_then(half_points),
                 "szCs" => r.size_cs = val.and_then(half_points),
                 "color" => {
-                    let theme = child.attr_w(ns.w_uri, "themeColor").and_then(theme_color);
-                    r.color = val.and_then(color).or_else(|| {
-                        theme.map(|theme| ColorRef::Theme {
-                            theme,
-                            tint: child
-                                .attr_w(ns.w_uri, "themeTint")
-                                .and_then(|v| u8::from_str_radix(v.trim(), 16).ok())
-                                .unwrap_or(u8::MAX),
-                            shade: child
-                                .attr_w(ns.w_uri, "themeShade")
-                                .and_then(|v| u8::from_str_radix(v.trim(), 16).ok())
-                                .unwrap_or(u8::MAX),
-                        })
-                    });
+                    r.color = color_attr(ns, child, "val", "themeColor", "themeTint", "themeShade");
                 },
                 "highlight" => r.highlight = val.and_then(highlight_color),
                 "b" => r.bold = Some(on(ns, child)),
                 "i" => r.italic = Some(on(ns, child)),
                 "caps" => r.caps = Some(on(ns, child)),
                 "smallCaps" => r.small_caps = Some(on(ns, child)),
+                "emboss" => r.emboss = Some(on(ns, child)),
                 "strike" => {
                     r.strike = Some(if on(ns, child) {
                         Strike::Single
@@ -327,7 +386,9 @@ impl RunProps {
                 },
                 "u" => {
                     r.underline = Some(val.and_then(underline).map(|mut line| {
-                        if let Some(c) = child.attr_w(ns.w_uri, "color").and_then(color) {
+                        if let Some(c) =
+                            color_attr(ns, child, "color", "themeColor", "themeTint", "themeShade")
+                        {
                             line.color = c;
                         }
                         line
@@ -346,10 +407,22 @@ impl RunProps {
                         .map(SignedLength::half_points);
                 },
                 "spacing" => r.spacing = val.and_then(twips).map(signed_length),
+                "w" => {
+                    r.scale = val
+                        .and_then(|v| v.trim().parse::<u16>().ok())
+                        .map(|n| (n > 0 && n != 100).then_some(n));
+                },
                 "kern" => {
                     r.kerning = val.and_then(|v| v.trim().parse::<u16>().ok()).map(|half| {
                         (half > 0).then(|| Length::half_points(half))
                     });
+                },
+                "bdr" => r.border = Some(table::border(ns, child)),
+                "shd" => {
+                    r.shading = Some(table::shading(ns, child));
+                    if table::shading_has_pattern(ns, child) {
+                        r.has_unmodeled = true;
+                    }
                 },
                 "vanish" => r.hidden = Some(on(ns, child)),
                 "rtl" => r.rtl = Some(on(ns, child)),
@@ -369,10 +442,22 @@ impl RunProps {
                 },
                 "rFonts" => {
                     let w = |name: &str| child.attr_w(ns.w_uri, name);
-                    r.font = font_ref(w("asciiTheme"), w("ascii"))
-                        .or_else(|| font_ref(w("hAnsiTheme"), w("hAnsi")));
+                    if let Some(f) = font_ref(w("asciiTheme"), w("ascii")) {
+                        r.font_ascii = Some(f);
+                    }
+                    if let Some(f) = font_ref(w("hAnsiTheme"), w("hAnsi")) {
+                        r.font_h_ansi = Some(f);
+                    }
+                    if let Some(f) = font_ref(w("eastAsiaTheme"), w("eastAsia")) {
+                        r.font_east_asia = Some(f);
+                    }
+                    if let Some(f) = font_ref(w("cstheme").or_else(|| w("csTheme")), w("cs")) {
+                        r.font_cs = Some(f);
+                    }
                 },
-                _ => {}
+                "rStyle" | "bCs" | "iCs" | "noProof" | "snapToGrid" | "cs" | "rPrChange"
+                | "oMath" => {},
+                _ => r.has_unmodeled = true,
             }
         }
         r
@@ -642,7 +727,8 @@ impl SectionProps {
                         list.push((kind, rid.to_owned()));
                     }
                 },
-                _ => {}
+                "sectPrChange" | "printerSettings" => {},
+                _ => section.has_unmodeled = true,
             }
         }
         section.page = PageSetup::new(PageSize::new(size.width, size.height), margins, orientation);
@@ -826,6 +912,38 @@ pub(super) fn tab_leader(value: Option<&str>) -> TabLeader {
     }
 }
 
+pub(super) fn color_attr(
+    ns: &DocxNs,
+    el: ElemRef<'_>,
+    val_attr: &str,
+    theme_attr: &str,
+    tint_attr: &str,
+    shade_attr: &str,
+) -> Option<ColorRef> {
+    let val = el.attr_w(ns.w_uri, val_attr).and_then(color);
+    let theme = el.attr_w(ns.w_uri, theme_attr).and_then(theme_color);
+    let byte = |name| {
+        el.attr_w(ns.w_uri, name)
+            .and_then(|v| u8::from_str_radix(v.trim(), 16).ok())
+            .unwrap_or(u8::MAX)
+    };
+    match (val, theme) {
+        (Some(ColorRef::Rgb { color }), Some(theme)) => Some(ColorRef::ThemedRgb {
+            color,
+            theme,
+            tint: byte(tint_attr),
+            shade: byte(shade_attr),
+        }),
+        (Some(c), _) => Some(c),
+        (None, Some(theme)) => Some(ColorRef::Theme {
+            theme,
+            tint: byte(tint_attr),
+            shade: byte(shade_attr),
+        }),
+        (None, None) => None,
+    }
+}
+
 pub(super) fn color(value: &str) -> Option<ColorRef> {
     let value = value.trim();
     if value.eq_ignore_ascii_case("auto") {
@@ -885,8 +1003,12 @@ fn highlight_color(value: &str) -> Option<Option<Color>> {
 /// A theme attribute takes the place of the name (ECMA-376 17.3.2.26).
 fn font_ref(theme: Option<&str>, name: Option<&str>) -> Option<FontRef> {
     match theme {
-        Some(theme) if theme.starts_with("major") => Some(FontRef::Major),
-        Some(_) => Some(FontRef::Minor),
+        Some("majorEastAsia") => Some(FontRef::MajorEa),
+        Some("minorEastAsia") => Some(FontRef::MinorEa),
+        Some("majorBidi") => Some(FontRef::MajorBidi),
+        Some("minorBidi") => Some(FontRef::MinorBidi),
+        Some(theme) if theme.starts_with("major") => Some(FontRef::MajorLatin),
+        Some(_) => Some(FontRef::MinorLatin),
         None => {
             let name = name?.trim();
             (!name.is_empty()).then(|| FontRef::Name(name.to_owned()))

@@ -377,7 +377,7 @@ impl<'a> Stage<'a> {
 
     pub(crate) fn color(&self, color: ColorRef, auto: Rgb) -> Rgb {
         match color {
-            ColorRef::Rgb { color } => color_rgb(color),
+            ColorRef::Rgb { color } | ColorRef::ThemedRgb { color, .. } => color_rgb(color),
             ColorRef::Theme { theme, tint, shade } => {
                 let Some(colors) = &self.theme else {
                     return auto;

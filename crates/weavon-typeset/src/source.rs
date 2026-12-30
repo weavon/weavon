@@ -904,7 +904,7 @@ fn align(format: &ParaFormat) -> Align {
 
 fn rgb(color: ColorRef) -> Option<Rgb> {
     match color {
-        ColorRef::Rgb { color } => Some([
+        ColorRef::Rgb { color } | ColorRef::ThemedRgb { color, .. } => Some([
             f64::from(color.r) / 255.0,
             f64::from(color.g) / 255.0,
             f64::from(color.b) / 255.0,

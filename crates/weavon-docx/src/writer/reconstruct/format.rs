@@ -1,7 +1,7 @@
 use super::super::xml::{Arg, Xml};
 use super::{
-    Emitter, Rels, Result, attr, empty_val, half_points, highlight_name, signed_twips, twips,
-    unsupported,
+    Emitter, Rels, Result, attr, eighth_points, empty_val, half_points, highlight_name, points,
+    signed_twips, twips, unsupported,
 };
 use weavon_scene as src;
 
@@ -53,7 +53,8 @@ impl Emitter<'_> {
         self.style_loss |= para.style.is_some()
             || p.shading.is_some()
             || p.borders != Default::default()
-            || p.ignore_grid;
+            || p.ignore_grid
+            || p.has_unmodeled;
         let indent_start = self.indent(p.start);
         let indent_end = self.indent(p.end);
         let indent_first = self.indent(p.first_line);
@@ -138,9 +139,6 @@ impl Emitter<'_> {
             _ => xml.raw(" w:line=\"240\" w:lineRule=\"auto\""),
         }
         xml.raw("/>");
-        if p.contextual_spacing {
-            xml.raw("<w:contextualSpacing/>");
-        }
         if indent_start.is_some() || indent_end.is_some() || indent_first.is_some() {
             xml.raw("<w:ind");
             if let Some(v) = indent_start {
@@ -158,6 +156,9 @@ impl Emitter<'_> {
             }
             xml.raw("/>");
         }
+        if p.contextual_spacing {
+            xml.raw("<w:contextualSpacing/>");
+        }
         let jc = match p.align {
             src::Align::Center => "center",
             src::Align::End => "right",
@@ -168,6 +169,9 @@ impl Emitter<'_> {
         empty_val(xml, "w:jc", Arg::Raw(jc));
         if let Some(level) = p.outline_level {
             empty_val(xml, "w:outlineLvl", Arg::U64(u64::from(level.get().min(9))));
+        }
+        if para.runs.is_empty() || para.explicit_mark_size {
+            self.write_rpr(xml, self.scene.run_format(para.mark));
         }
         if let Some(sect_pr) = sect_pr {
             xml.raw(sect_pr);
@@ -196,7 +200,9 @@ impl Emitter<'_> {
                     if in_field {
                         return Err(unsupported().into());
                     }
-                    xml.raw("<w:r><w:tab/></w:r>");
+                    xml.raw("<w:r>");
+                    self.write_rpr(xml, fmt);
+                    xml.raw("<w:tab/></w:r>");
                 }
                 src::RunKind::Break { kind } => {
                     if in_field {
@@ -256,8 +262,8 @@ impl Emitter<'_> {
     }
 
     #[inline(never)]
-    fn write_text_run(&mut self, xml: &mut Xml, text: &str, r: &src::RunFormat) {
-        xml.raw("<w:r><w:rPr>");
+    fn write_rpr(&mut self, xml: &mut Xml, r: &src::RunFormat) {
+        xml.raw("<w:rPr>");
         let fonts = [
             ("w:ascii", r.fonts.ascii.map(|f| self.note_font(f))),
             ("w:hAnsi", r.fonts.h_ansi.map(|f| self.note_font(f))),
@@ -280,6 +286,9 @@ impl Emitter<'_> {
             src::Strike::Double => xml.raw("<w:dstrike/>"),
             _ => self.style_loss = true,
         }
+        if r.emboss {
+            xml.raw("<w:emboss/>");
+        }
         if r.hidden {
             xml.raw("<w:vanish/>");
         }
@@ -289,6 +298,9 @@ impl Emitter<'_> {
         let spacing = signed_twips(r.spacing);
         if spacing != 0 {
             empty_val(xml, "w:spacing", Arg::I64(spacing));
+        }
+        if let Some(scale) = r.scale {
+            empty_val(xml, "w:w", Arg::U64(u64::from(scale)));
         }
         if let Some(kern) = r.kerning {
             empty_val(xml, "w:kern", Arg::U64(half_points(kern)));
@@ -322,6 +334,41 @@ impl Emitter<'_> {
             }
             xml.raw("/>");
         }
+        if let Some(b) = r.border {
+            let kind = match b.style {
+                src::BorderStyle::Double => "double",
+                src::BorderStyle::Dotted => "dotted",
+                src::BorderStyle::Dashed => "dashed",
+                src::BorderStyle::Thick => "thick",
+                src::BorderStyle::Triple => "triple",
+                src::BorderStyle::Wave => "wave",
+                src::BorderStyle::DotDash => "dotDash",
+                src::BorderStyle::DotDotDash => "dotDotDash",
+                src::BorderStyle::Inset => "inset",
+                src::BorderStyle::Outset => "outset",
+                _ => "single",
+            };
+            xml.raw("<w:bdr");
+            attr(xml, "w:val", Arg::Raw(kind));
+            attr(xml, "w:sz", Arg::U64(eighth_points(b.width)));
+            attr(xml, "w:space", Arg::U64(points(b.space)));
+            self.color_attr(xml, "w:color", b.color);
+            xml.raw("/>");
+        }
+        if let Some(s) = r.shading {
+            xml.raw("<w:shd w:val=\"clear\" w:color=\"auto\"");
+            self.write_color_attrs(
+                xml,
+                [
+                    "w:fill",
+                    "w:themeFill",
+                    "w:themeFillTint",
+                    "w:themeFillShade",
+                ],
+                s.fill,
+            );
+            xml.raw("/>");
+        }
         match r.baseline {
             src::Baseline::Normal => {}
             src::Baseline::Super => xml.raw("<w:vertAlign w:val=\"superscript\"/>"),
@@ -340,10 +387,16 @@ impl Emitter<'_> {
                 ("w:bidi", r.lang.bidi.as_deref()),
             ],
         );
-        if r.style.is_some() || r.position != src::SignedLength::ZERO {
+        if r.style.is_some() || r.position != src::SignedLength::ZERO || r.has_unmodeled {
             self.style_loss = true;
         }
         xml.raw("</w:rPr>");
+    }
+
+    #[inline(never)]
+    fn write_text_run(&mut self, xml: &mut Xml, text: &str, r: &src::RunFormat) {
+        xml.raw("<w:r>");
+        self.write_rpr(xml, r);
         let preserve = text.starts_with(|c: char| c.is_whitespace())
             || text.ends_with(|c: char| c.is_whitespace());
         if preserve {

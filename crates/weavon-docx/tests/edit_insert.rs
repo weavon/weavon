@@ -17,7 +17,7 @@ use weavon_archive::zip::{Archive, ArchiveLimits};
 use weavon_core::revision::{EditChange, Sha256Digest};
 use weavon_docx::edit::{
     DocxEditError, DocxEditOutput, DocxInsert, ParagraphAnchor, StaleAddress, index_docx,
-    insert_docx,
+    insert_docx, set_docx_paragraph_text,
 };
 
 const SOURCE: &str = "deal.docx";
@@ -267,4 +267,70 @@ fn an_insert_refuses_a_bad_place_or_bad_text() {
         missing,
         DocxEditError::Stale(stale) if matches!(*stale, StaleAddress::MissingParaId { .. })
     ));
+}
+
+#[test]
+fn filling_a_tracked_empty_paragraph_strips_mark_revisions_from_the_new_run() {
+    let body = concat!(
+        r#"<w:p w14:paraId="000000E1" w14:textId="77777777"><w:pPr><w:rPr>"#,
+        r#"<w:ins w:id="9" w:author="x" w:date="2026-01-01T00:00:00Z"/><w:b/>"#,
+        r#"</w:rPr></w:pPr></w:p>"#,
+        r#"<w:p w14:paraId="000000E2" w14:textId="77777777"><w:pPr><w:rPr>"#,
+        r#"<w:del w:id="10" w:author="x" w:date="2026-01-01T00:00:00Z"/>"#,
+        r#"<w:moveFrom w:id="11" w:author="x" w:date="2026-01-01T00:00:00Z"/>"#,
+        r#"<w:moveTo w:id="12" w:author="x" w:date="2026-01-01T00:00:00Z"/>"#,
+        r#"<w:i/></w:rPr></w:pPr></w:p>"#,
+    );
+    let source = docx(body, &[]);
+    let first = set_docx_paragraph_text(
+        &source,
+        SOURCE,
+        &after_para_id(&source, "000000E1"),
+        "filled",
+        ArchiveLimits::default(),
+    )
+    .unwrap();
+    let second = set_docx_paragraph_text(
+        &first.bytes,
+        SOURCE,
+        &after_para_id(&first.bytes, "000000E2"),
+        "also filled",
+        ArchiveLimits::default(),
+    )
+    .unwrap();
+    let xml = document(&second.bytes);
+    assert!(
+        xml.contains(r#"<w:r><w:rPr><w:b/></w:rPr><w:t>filled</w:t></w:r>"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<w:r><w:rPr><w:i/></w:rPr><w:t>also filled</w:t></w:r>"#),
+        "{xml}"
+    );
+    for id in ["9", "10", "11", "12"] {
+        let needle = format!(r#"w:id="{id}""#);
+        assert_eq!(
+            xml.matches(&needle).count(),
+            1,
+            "{needle} duplicated: {xml}"
+        );
+    }
+    let path =
+        std::env::temp_dir().join(format!("weavon-tracked-empty-{}.docx", std::process::id()));
+    std::fs::write(&path, &second.bytes).unwrap();
+    let checker =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/check_ooxml_package.py");
+    let result = std::process::Command::new("python3")
+        .arg("-I")
+        .arg(&checker)
+        .arg(&path)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
 }

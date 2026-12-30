@@ -86,6 +86,8 @@ pub struct ParaFormat {
     pub shading: Option<Shading>,
     /// The outline level of the paragraph (`w:outlineLvl`).
     pub outline_level: Option<OutlineLevel>,
+    /// The source paragraph properties contained an unmodeled visual property.
+    pub has_unmodeled: bool,
 }
 
 /// The alignment of a paragraph (`w:jc`).
@@ -519,6 +521,16 @@ pub struct RunFormat {
     pub rtl: bool,
     /// The languages.
     pub lang: LangSet,
+    /// Embossed text (`w:emboss`).
+    pub emboss: bool,
+    /// Horizontal character scale in percent (`w:w`), when other than 100.
+    pub scale: Option<u16>,
+    /// The border of the run (`w:bdr`).
+    pub border: Option<Border>,
+    /// The background fill of the run (`w:shd`).
+    pub shading: Option<Shading>,
+    /// The source run properties contained an unmodeled visual property.
+    pub has_unmodeled: bool,
 }
 
 impl Default for RunFormat {
@@ -545,6 +557,11 @@ impl Default for RunFormat {
             hidden: false,
             rtl: false,
             lang: LangSet::default(),
+            emboss: false,
+            scale: None,
+            border: None,
+            shading: None,
+            has_unmodeled: false,
         }
     }
 }

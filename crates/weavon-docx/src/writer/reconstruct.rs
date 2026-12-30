@@ -89,6 +89,14 @@ pub(super) fn half_points(value: src::Length) -> u64 {
     (value.half_emu() / 12700).min(u64::from(u16::MAX))
 }
 
+pub(super) fn eighth_points(value: src::Length) -> u64 {
+    (value.half_emu() / 3175).min(u64::from(u16::MAX))
+}
+
+pub(super) fn points(value: src::Length) -> u64 {
+    (value.half_emu() / 25_400).min(u64::from(u16::MAX))
+}
+
 pub(super) fn signed_twips(value: src::SignedLength) -> i64 {
     (value.half_emu() / 1270).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
 }
@@ -113,6 +121,30 @@ fn rgb_hex(color: src::Color) -> [u8; 6] {
         HEX[(color.b >> 4) as usize],
         HEX[(color.b & 0xF) as usize],
     ]
+}
+
+fn byte_hex(v: u8) -> [u8; 2] {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    [HEX[(v >> 4) as usize], HEX[(v & 0xF) as usize]]
+}
+
+#[inline(never)]
+fn theme_color_name(theme: src::ThemeColor) -> &'static str {
+    match theme {
+        src::ThemeColor::Dark1 => "dark1",
+        src::ThemeColor::Light1 => "light1",
+        src::ThemeColor::Dark2 => "dark2",
+        src::ThemeColor::Light2 => "light2",
+        src::ThemeColor::Accent1 => "accent1",
+        src::ThemeColor::Accent2 => "accent2",
+        src::ThemeColor::Accent3 => "accent3",
+        src::ThemeColor::Accent4 => "accent4",
+        src::ThemeColor::Accent5 => "accent5",
+        src::ThemeColor::Accent6 => "accent6",
+        src::ThemeColor::Hyperlink => "hyperlink",
+        src::ThemeColor::FollowedHyperlink => "followedHyperlink",
+        _ => "dark1",
+    }
 }
 
 #[inline(never)]
@@ -229,31 +261,71 @@ impl<'a> Emitter<'a> {
     }
 
     #[inline(never)]
-    pub(super) fn color_attr(&mut self, xml: &mut Xml, key: &str, color: src::ColorRef) {
+    pub(super) fn write_color_attrs(
+        &mut self,
+        xml: &mut Xml,
+        keys: [&str; 4],
+        color: src::ColorRef,
+    ) {
+        let [val_key, theme_key, tint_key, shade_key] = keys;
+        let write_theme = |xml: &mut Xml, theme: src::ThemeColor, tint: u8, shade: u8| {
+            attr(xml, theme_key, Arg::Raw(theme_color_name(theme)));
+            if tint != u8::MAX {
+                let buf = byte_hex(tint);
+                if let Ok(hex) = std::str::from_utf8(&buf) {
+                    attr(xml, tint_key, Arg::Raw(hex));
+                }
+            }
+            if shade != u8::MAX {
+                let buf = byte_hex(shade);
+                if let Ok(hex) = std::str::from_utf8(&buf) {
+                    attr(xml, shade_key, Arg::Raw(hex));
+                }
+            }
+        };
         match color {
-            src::ColorRef::Auto => attr(xml, key, Arg::Raw("auto")),
+            src::ColorRef::Auto => attr(xml, val_key, Arg::Raw("auto")),
             src::ColorRef::Rgb { color } => {
                 let buf = rgb_hex(color);
                 if let Ok(hex) = std::str::from_utf8(&buf) {
-                    attr(xml, key, Arg::Raw(hex));
+                    attr(xml, val_key, Arg::Raw(hex));
                 }
+            }
+            src::ColorRef::ThemedRgb {
+                color,
+                theme,
+                tint,
+                shade,
+            } => {
+                let buf = rgb_hex(color);
+                if let Ok(hex) = std::str::from_utf8(&buf) {
+                    attr(xml, val_key, Arg::Raw(hex));
+                }
+                write_theme(xml, theme, tint, shade);
+            }
+            src::ColorRef::Theme { theme, tint, shade } => {
+                attr(xml, val_key, Arg::Raw("auto"));
+                write_theme(xml, theme, tint, shade);
+                self.style_loss = true;
             }
             _ => self.style_loss = true,
         }
     }
 
     #[inline(never)]
+    pub(super) fn color_attr(&mut self, xml: &mut Xml, key: &str, color: src::ColorRef) {
+        self.write_color_attrs(
+            xml,
+            [key, "w:themeColor", "w:themeTint", "w:themeShade"],
+            color,
+        );
+    }
+
+    #[inline(never)]
     pub(super) fn color_elem(&mut self, xml: &mut Xml, tag: &str, color: src::ColorRef) {
-        match color {
-            src::ColorRef::Auto => empty_val(xml, tag, Arg::Raw("auto")),
-            src::ColorRef::Rgb { color } => {
-                let buf = rgb_hex(color);
-                if let Ok(hex) = std::str::from_utf8(&buf) {
-                    empty_val(xml, tag, Arg::Raw(hex));
-                }
-            }
-            _ => self.style_loss = true,
-        }
+        xml.fill("<\0", &[Arg::Raw(tag)]);
+        self.color_attr(xml, "w:val", color);
+        xml.raw("/>");
     }
 
     pub(super) fn indent(&mut self, value: src::Indent) -> Option<i64> {
@@ -455,11 +527,12 @@ impl<'a> Emitter<'a> {
 
     #[inline(never)]
     fn write_sect_pr(
-        &self,
+        &mut self,
         xml: &mut Xml,
         section: &src::WordSection,
         refs: &[(bool, &'static str, String)],
     ) {
+        self.style_loss |= section.has_unmodeled;
         xml.raw("<w:sectPr>");
         for (is_footer, kind, rid) in refs {
             let tag = if *is_footer {
@@ -476,6 +549,7 @@ impl<'a> Emitter<'a> {
             src::SectionStart::Continuous => Some("continuous"),
             src::SectionStart::EvenPage => Some("evenPage"),
             src::SectionStart::OddPage => Some("oddPage"),
+            src::SectionStart::NextColumn => Some("nextColumn"),
             _ => None,
         };
         if let Some(start) = start {
@@ -502,10 +576,53 @@ impl<'a> Emitter<'a> {
                 Arg::U64(twips(m.gutter)),
             ],
         );
-        if let Some(start) = section.numbering.start {
+        if section.numbering.start.is_some() || section.numbering.format.is_some() {
             xml.raw("<w:pgNumType");
-            attr(xml, "w:start", Arg::U64(u64::from(start)));
+            if let Some(fmt) = section.numbering.format.as_deref() {
+                attr(xml, "w:fmt", Arg::Esc(fmt));
+            }
+            if let Some(start) = section.numbering.start {
+                attr(xml, "w:start", Arg::U64(u64::from(start)));
+            }
             xml.raw("/>");
+        }
+        match &section.columns.columns {
+            src::Columns::Equal { count, gap } => {
+                if count.get() > 1 || *gap != src::Length::twips(720) || section.columns.separator {
+                    xml.raw("<w:cols");
+                    attr(xml, "w:num", Arg::U64(u64::from(count.get())));
+                    attr(xml, "w:space", Arg::U64(twips(*gap)));
+                    if section.columns.separator {
+                        xml.raw(" w:sep=\"1\"");
+                    }
+                    xml.raw("/>");
+                }
+            }
+            src::Columns::Custom { columns } => {
+                xml.raw("<w:cols");
+                attr(xml, "w:num", Arg::U64(columns.get().len() as u64));
+                if section.columns.separator {
+                    xml.raw(" w:sep=\"1\"");
+                }
+                xml.raw(" w:equalWidth=\"0\">");
+                for col in columns.get() {
+                    xml.raw("<w:col");
+                    attr(xml, "w:w", Arg::U64(twips(col.width.get())));
+                    attr(xml, "w:space", Arg::U64(twips(col.gap_after)));
+                    xml.raw("/>");
+                }
+                xml.raw("</w:cols>");
+            }
+            _ => self.style_loss = true,
+        }
+        let valign = match section.vertical_align {
+            src::VerticalAlign::Center => Some("center"),
+            src::VerticalAlign::Both => Some("both"),
+            src::VerticalAlign::Bottom => Some("bottom"),
+            _ => None,
+        };
+        if let Some(valign) = valign {
+            empty_val(xml, "w:vAlign", Arg::Raw(valign));
         }
         if section.title_page {
             xml.raw("<w:titlePg/>");
@@ -582,17 +699,50 @@ impl<'a> Emitter<'a> {
             depth,
         };
         let mut carried: Vec<(u32, u32, u32)> = Vec::new();
-        for (row, cells) in source.rows().iter().zip(by_row) {
+        let grid_cols = grid.len() as u32;
+        for (row, mut cells) in source.rows().iter().zip(by_row) {
+            cells.sort_by_key(|(_, cell)| cell.col);
+            let first_col = cells
+                .first()
+                .map(|(_, c)| c.col)
+                .into_iter()
+                .chain(carried.first().map(|&(s, _, _)| s))
+                .min();
+            let last_end = cells
+                .last()
+                .map(|(_, c)| c.col.saturating_add(c.cols.get()))
+                .into_iter()
+                .chain(carried.last().map(|&(s, span, _)| s.saturating_add(span)))
+                .max();
+            let grid_before = first_col.unwrap_or(0);
+            let grid_after = last_end.map_or(0, |end| grid_cols.saturating_sub(end));
             xml.raw("<w:tr>");
-            let has_tr_pr =
-                row.header || row.cant_split || !matches!(row.height, src::RowHeight::Auto);
+            let has_tr_pr = grid_before > 0
+                || grid_after > 0
+                || row.header
+                || row.cant_split
+                || !matches!(row.height, src::RowHeight::Auto);
             if has_tr_pr {
                 xml.raw("<w:trPr>");
+                if grid_before > 0 {
+                    let w_before: u64 = grid
+                        .get(..grid_before as usize)
+                        .map_or(0, |s| s.iter().copied().sum());
+                    empty_val(xml, "w:gridBefore", Arg::U64(u64::from(grid_before)));
+                    xml.raw("<w:wBefore");
+                    attr(xml, "w:w", Arg::U64(w_before));
+                    xml.raw(" w:type=\"dxa\"/>");
+                }
+                if grid_after > 0 {
+                    let end = grid_cols.saturating_sub(grid_after) as usize;
+                    let w_after: u64 = grid.get(end..).map_or(0, |s| s.iter().copied().sum());
+                    empty_val(xml, "w:gridAfter", Arg::U64(u64::from(grid_after)));
+                    xml.raw("<w:wAfter");
+                    attr(xml, "w:w", Arg::U64(w_after));
+                    xml.raw(" w:type=\"dxa\"/>");
+                }
                 if row.cant_split {
                     xml.raw("<w:cantSplit/>");
-                }
-                if row.header {
-                    xml.raw("<w:tblHeader/>");
                 }
                 match row.height {
                     src::RowHeight::AtLeast { length } => {
@@ -607,7 +757,20 @@ impl<'a> Emitter<'a> {
                     }
                     _ => {}
                 }
+                if row.header {
+                    xml.raw("<w:tblHeader/>");
+                }
                 xml.raw("</w:trPr>");
+            }
+            if cells.is_empty() && carried.is_empty() {
+                xml.raw("<w:tc><w:tcPr><w:tcW");
+                attr(xml, "w:w", Arg::U64(sum));
+                xml.raw(" w:type=\"dxa\"/>");
+                if grid_cols > 1 {
+                    empty_val(xml, "w:gridSpan", Arg::U64(u64::from(grid_cols)));
+                }
+                xml.raw("</w:tcPr><w:p/></w:tc></w:tr>");
+                continue;
             }
             let mut row_cells = cells.into_iter().peekable();
             let mut next_carried = Vec::new();
@@ -711,12 +874,13 @@ impl<'a> Emitter<'a> {
         if s.mirror_margins {
             xml.raw("<w:mirrorMargins/>");
         }
+        empty_val(&mut xml, "w:defaultTabStop", Arg::U64(twips(s.default_tab)));
         if s.even_and_odd_headers {
             xml.raw("<w:evenAndOddHeaders/>");
         }
         xml.fill(
-            "<w:defaultTabStop w:val=\"\0\"/><w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"\0\"/></w:compat></w:settings>",
-            &[Arg::U64(twips(s.default_tab)), Arg::U64(compat)],
+            "<w:compat><w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"\0\"/></w:compat></w:settings>",
+            &[Arg::U64(compat)],
         );
         Ok(xml.into_string()?.into_bytes())
     }
