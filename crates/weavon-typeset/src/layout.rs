@@ -357,6 +357,7 @@ impl BoxPadding {
 #[derive(Clone, Default)]
 struct DivStyle {
     fill: Option<Rgb>,
+    inline_bg: Option<Rgb>,
     borders: [Option<(Rgb, f64)>; 4],
     border_radius: f64,
     pad_top: Option<f64>,

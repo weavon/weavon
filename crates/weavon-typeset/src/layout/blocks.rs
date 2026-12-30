@@ -18,6 +18,7 @@ struct ParaContext<'a> {
     margin_bottom: Option<f64>,
     framed: bool,
     handle_page_and_dir: bool,
+    inline_bg: Option<Rgb>,
 }
 
 impl<'d> Layout<'d, '_> {
@@ -394,8 +395,18 @@ impl<'d> Layout<'d, '_> {
         if let Some(mt) = margin_top {
             self.gap(mt);
         }
-        if style.has_box() {
+        let multicol = self.can_flow_columns(style, w);
+        if style.has_box() || multicol {
             self.flush_gap();
+        }
+        if multicol
+            && let Err(err) = self.ensure_section_start_with(style, w, |layout, width| {
+                let (h, _) = layout.inner_para_fit_height(inner, inlines, width, 0.0)?;
+                Ok(h)
+            })
+        {
+            self.mods.truncate(self.mods.len().saturating_sub(pushed));
+            return Err(err);
         }
         let start_page = self.page;
         let start_col = self.col;
@@ -411,19 +422,31 @@ impl<'d> Layout<'d, '_> {
             self.record_string_sets(sets, page, "p", attr, &text, at_top);
         }
         let outer_id = if framed { "" } else { attr.id.as_str() };
-        let result = self.render_paragraph(
-            inner,
-            inlines,
-            ParaContext {
-                rule: None,
-                outer_id,
-                margin_bottom,
-                framed,
-                handle_page_and_dir: false,
-            },
-            (cx, cw),
-            depth,
-        );
+        let para_ctx = ParaContext {
+            rule: None,
+            outer_id,
+            margin_bottom,
+            framed,
+            handle_page_and_dir: false,
+            inline_bg: style.inline_bg,
+        };
+        let result = if multicol {
+            let para_gap = self.para_gap();
+            self.flow_columns_with(
+                style,
+                cx,
+                cw,
+                |layout, width| {
+                    let (h, _) = layout.measure_para_body(inner, inlines, width, None, para_gap)?;
+                    Ok(h)
+                },
+                |layout, col_x, col_w| {
+                    layout.render_paragraph(inner, inlines, para_ctx, (col_x, col_w), depth)
+                },
+            )
+        } else {
+            self.render_paragraph(inner, inlines, para_ctx, (cx, cw), depth)
+        };
         let mut deferred = None;
         if framed {
             self.pending_gap = 0.0;
@@ -469,6 +492,7 @@ impl<'d> Layout<'d, '_> {
                 margin_bottom,
                 framed: false,
                 handle_page_and_dir: true,
+                inline_bg: None,
             },
             (x, w),
             depth,
@@ -525,6 +549,8 @@ impl<'d> Layout<'d, '_> {
         let mut style = self.para_style(size, source);
         if let Some(rule) = ctx.rule {
             self.apply_box_text(rule, &mut style);
+        } else if let Some(bg) = ctx.inline_bg {
+            style.bg = Some(bg);
         }
         let inline_block = self.css_tree.node_for_block(block);
         let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);

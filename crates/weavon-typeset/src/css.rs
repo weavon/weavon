@@ -373,6 +373,25 @@ impl Sheet {
         out
     }
 
+    pub(crate) fn has_targeted_box_in<C: ElementChain>(&self, chain: &C, node: C::Node) -> bool {
+        let element = chain.element(node);
+        let matches_box = |rules: &[IndexedBoxRule]| {
+            rules
+                .iter()
+                .any(|entry| entry.rule.has_visible_box() && entry.selector.matches(chain, node))
+        };
+        if element
+            .attr
+            .classes
+            .iter()
+            .any(|class| matches_box(find_rules(&self.class_rules, class.as_str())))
+        {
+            return true;
+        }
+        !element.attr.id.is_empty()
+            && matches_box(find_rules(&self.id_rules, element.attr.id.as_str()))
+    }
+
     /// Resolves matching stylesheet rules against a synthetic chain that has
     /// only ancestor classes, for unit tests of the older selector subset.
     #[cfg(test)]

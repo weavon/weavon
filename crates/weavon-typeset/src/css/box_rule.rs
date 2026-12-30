@@ -282,6 +282,15 @@ impl BoxRule {
         self.borders.iter().any(|edge| !edge.is_empty())
     }
 
+    pub(crate) fn has_visible_box(&self) -> bool {
+        self.fill.flatten().is_some()
+            || self.resolved_borders([0.0; 3]).iter().any(Option::is_some)
+            || [self.pad_top, self.pad_right, self.pad_bottom, self.pad_left]
+                .into_iter()
+                .flatten()
+                .any(|pad| pad > 0.0)
+    }
+
     /// Resolves a uniform border on all four sides, or `None` when the sides
     /// differ or no side is visible.
     pub(crate) fn resolved_border(&self, default_color: Rgb) -> Option<(Rgb, f64)> {

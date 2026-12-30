@@ -110,9 +110,30 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
+    pub(super) fn can_flow_columns(&self, style: &DivStyle, w: f64) -> bool {
+        style.columns > 1
+            && !style.has_box()
+            && self.columns.is_none()
+            && self.frames.is_empty()
+            && self.frame_z == 0
+            && !self.foot.in_note()
+            && (w - self.w_ref).abs() < 0.01
+    }
+
     fn section_flow(&self, style: &DivStyle) -> ColumnFlow {
         let gap = style.column_gap.unwrap_or(self.s.font_size * 2.0);
         ColumnFlow::new(style.columns, gap, style.column_rule)
+    }
+
+    pub(super) fn ensure_section_start_with(
+        &mut self,
+        style: &DivStyle,
+        w: f64,
+        first_unit: impl FnOnce(&mut Self, f64) -> Result<f64>,
+    ) -> Result<()> {
+        let (_, width, _) = self.section_flow(style).geometry(w);
+        let height = first_unit(self, width)?;
+        self.ensure(height.max(self.body_lh()))
     }
 
     /// Moves to a page with room for the first unit of a section with columns.
@@ -123,9 +144,43 @@ impl<'d> Layout<'d, '_> {
         w: f64,
         depth: usize,
     ) -> Result<()> {
-        let (_, width, _) = self.section_flow(style).geometry(w);
-        let height = self.first_unit_height(children, width, depth)?;
-        self.ensure(height.max(self.body_lh()))
+        self.ensure_section_start_with(style, w, |layout, width| {
+            layout.first_unit_height(children, width, depth)
+        })
+    }
+
+    pub(super) fn flow_columns_with(
+        &mut self,
+        style: &DivStyle,
+        x: f64,
+        w: f64,
+        measure: impl FnOnce(&mut Self, f64) -> Result<f64>,
+        draw: impl FnOnce(&mut Self, f64, f64) -> Result<()>,
+    ) -> Result<()> {
+        let mut flow = self.section_flow(style);
+        let (count, width, _) = flow.geometry(w);
+        if count == 1 {
+            return draw(self, x, w);
+        }
+        flow.state.head = self.y;
+        if style.balance {
+            flow.state.remaining = Some(measure(self, width)?);
+        }
+        let start = self.flow_pos();
+        let outer_width = self.w_ref;
+        self.columns = Some(flow);
+        self.col_top = self.y;
+        self.w_ref = width;
+        let result = draw(self, x, width);
+        self.finish_columns();
+        self.w_ref = outer_width;
+        if self.page == start.page {
+            self.col_top = start.col_top;
+            self.page_top = start.page_top;
+        } else {
+            self.page_top = self.top();
+        }
+        result
     }
 
     pub(super) fn flow_columns(
@@ -136,30 +191,13 @@ impl<'d> Layout<'d, '_> {
         w: f64,
         depth: usize,
     ) -> Result<()> {
-        let mut flow = self.section_flow(style);
-        let (count, width, _) = flow.geometry(w);
-        if count == 1 {
-            return self.blocks(children, x, w, depth);
-        }
-        flow.state.head = self.y;
-        if style.balance {
-            flow.state.remaining = Some(self.measure_blocks_height(children, width, depth)?);
-        }
-        let start = self.flow_pos();
-        let outer_width = self.w_ref;
-        self.columns = Some(flow);
-        self.col_top = self.y;
-        self.w_ref = width;
-        let result = self.blocks(children, x, width, depth);
-        self.finish_columns();
-        self.w_ref = outer_width;
-        if self.page == start.page {
-            self.col_top = start.col_top;
-            self.page_top = start.page_top;
-        } else {
-            self.page_top = self.top();
-        }
-        result
+        self.flow_columns_with(
+            style,
+            x,
+            w,
+            |layout, width| layout.measure_blocks_height(children, width, depth),
+            |layout, col_x, width| layout.blocks(children, col_x, width, depth),
+        )
     }
 
     pub(super) fn keep_in_column(&mut self, height: f64) {

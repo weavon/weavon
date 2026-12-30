@@ -48,15 +48,7 @@ pub(super) fn parse_non_negative_points(value: &str) -> Option<f64> {
     parse_points(value).filter(|pts| pts.is_finite() && *pts >= 0.0)
 }
 
-/// Resolves box, flexbox, pagination, and text styling for a `Div` by
-/// starting from a stylesheet [`BoxRule`] and overlaying direct attributes
-/// and inline `style="..."` declarations.
-pub(super) fn div_style_with_base(
-    mut rule: BoxRule,
-    attr: &Attr,
-    body_size: f64,
-    parent_size: f64,
-) -> DivStyle {
+fn div_attr_declarations(attr: &Attr) -> Vec<(String, String)> {
     let mut decls: Vec<(String, String)> = Vec::new();
     for (key, value) in &attr.attributes {
         let lower = key.to_ascii_lowercase();
@@ -72,23 +64,56 @@ pub(super) fn div_style_with_base(
             _ => {}
         }
     }
+    decls
+}
+
+/// Resolves box, flexbox, pagination, and text styling for a `Div` by
+/// starting from a stylesheet [`BoxRule`] and overlaying direct attributes
+/// and inline `style="..."` declarations.
+pub(super) fn div_style_with_base(
+    rule: BoxRule,
+    attr: &Attr,
+    body_size: f64,
+    parent_size: f64,
+) -> DivStyle {
+    div_style_resolved(rule, attr, body_size, parent_size, false).0
+}
+
+fn div_style_resolved(
+    mut rule: BoxRule,
+    attr: &Attr,
+    body_size: f64,
+    parent_size: f64,
+    margin_uses_own_size: bool,
+) -> (DivStyle, bool) {
+    let decls = div_attr_declarations(attr);
+    let mut attr_has_box = false;
     if !decls.is_empty() {
+        let mut attr_rule = BoxRule::default();
+        css::parse_box_declarations(&decls, &mut attr_rule);
+        attr_has_box = attr_rule.has_visible_box();
         css::parse_box_declarations(&decls, &mut rule);
     }
     let own_size = rule
         .font_size
         .map_or(parent_size, |size| size.resolve(parent_size));
+    let margin_base = if margin_uses_own_size {
+        own_size
+    } else {
+        body_size
+    };
     let gap = |gap: Option<css::Gap>| gap.map(|gap| gap.resolve(own_size, body_size));
-    DivStyle {
+    let style = DivStyle {
         fill: rule.fill.flatten(),
+        inline_bg: None,
         borders: rule.resolved_borders(CODE_BORDER),
         border_radius: rule.border_radius.unwrap_or(0.0).clamp(0.0, 36.0),
         pad_top: rule.pad_top,
         pad_right: rule.pad_right,
         pad_bottom: rule.pad_bottom,
         pad_left: rule.pad_left,
-        margin_top: rule.margin_top.map(|sz| sz.resolve(body_size)),
-        margin_bottom: rule.margin_bottom.map(|sz| sz.resolve(body_size)),
+        margin_top: rule.margin_top.map(|sz| sz.resolve(margin_base)),
+        margin_bottom: rule.margin_bottom.map(|sz| sz.resolve(margin_base)),
         text: DivTextStyle::of(&rule),
         display: rule.display,
         flex_direction: rule.flex_direction.unwrap_or_default(),
@@ -110,7 +135,8 @@ pub(super) fn div_style_with_base(
         string_set: rule.string_set,
         direction: rule.direction,
         page: rule.page,
-    }
+    };
+    (style, attr_has_box)
 }
 
 impl<'d> Layout<'d, '_> {
@@ -129,10 +155,38 @@ impl<'d> Layout<'d, '_> {
         div_style_with_base(base, attr, size, self.inherited_font_size(size))
     }
 
+    fn has_targeted_wrapper_box(&self, inner: &Block, attr: &Attr) -> bool {
+        if let Some(node) = self.css_tree.node_for_block(inner) {
+            self.s.sheet.has_targeted_box_in(&self.css_tree, node)
+        } else {
+            let target = inline_element("p", attr);
+            let chain = css_tree::CssChain::new(
+                target,
+                &self.inline_ancestors,
+                self.inline_block,
+                &self.css_tree,
+            );
+            self.s
+                .sheet
+                .has_targeted_box_in(&chain, chain.target_cursor())
+        }
+    }
+
     pub(super) fn resolve_wrapper_para_style(&self, attr: &Attr, inner: &Block) -> DivStyle {
         let base = self.paragraph_box_rule_for(inner, Some(attr));
         let size = self.s.font_size;
-        div_style_with_base(base, attr, size, self.inherited_font_size(size))
+        let (mut style, attr_has_box) =
+            div_style_resolved(base, attr, size, self.inherited_font_size(size), true);
+        if style.has_box() && !attr_has_box && !self.has_targeted_wrapper_box(inner, attr) {
+            style.inline_bg = style.fill.take();
+            style.borders = [None; 4];
+            style.border_radius = 0.0;
+            style.pad_top = None;
+            style.pad_right = None;
+            style.pad_bottom = None;
+            style.pad_left = None;
+        }
+        style
     }
 
     /// Applies a CSS `page` property. A name other than the name of the
@@ -720,14 +774,7 @@ impl<'d> Layout<'d, '_> {
             self.gap(mt);
         }
         self.flush_gap();
-        let multicol = style.columns > 1
-            && !children.is_empty()
-            && !style.has_box()
-            && self.columns.is_none()
-            && self.frames.is_empty()
-            && self.frame_z == 0
-            && !self.foot.in_note()
-            && (w - self.w_ref).abs() < 0.01;
+        let multicol = !children.is_empty() && self.can_flow_columns(style, w);
         let pushed = self.push_div_mods(attr, style, true);
         if multicol && let Err(err) = self.ensure_section_start(style, children, w, depth + 1) {
             self.mods.truncate(self.mods.len().saturating_sub(pushed));

@@ -257,6 +257,24 @@ impl<'d> Layout<'d, '_> {
         }
     }
 
+    pub(super) fn inner_para_fit_height(
+        &mut self,
+        inner: &'d Block,
+        inlines: &'d [Inline],
+        w: f64,
+        extra_pad: f64,
+    ) -> Result<(f64, bool)> {
+        let source = self.s.source.block(inner).copied();
+        let cw = source.map_or(w, |format| format.frame(0.0, w).3);
+        let inline_block = self.css_tree.node_for_block(inner);
+        let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
+        let measured = self.para_fit_height(inlines, cw, extra_pad, source, None);
+        self.inline_block = prev_inline_block;
+        let (height, force) = measured?;
+        let before = source.map_or(0.0, |format| format.before);
+        Ok((before + height, force))
+    }
+
     fn wrapper_para_fit_height(
         &mut self,
         attr: &Attr,
@@ -283,19 +301,13 @@ impl<'d> Layout<'d, '_> {
         } else {
             0.0
         };
-        let source = self.s.source.block(inner).copied();
-        let cw = source.map_or(cw, |format| format.frame(0.0, cw).3);
-        let inline_block = self.css_tree.node_for_block(inner);
-        let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
-        let measured = self.para_fit_height(inlines, cw, extra_pad + padding.top, source, None);
-        self.inline_block = prev_inline_block;
+        let measured = self.inner_para_fit_height(inner, inlines, cw, extra_pad + padding.top);
         self.mods.truncate(self.mods.len().saturating_sub(pushed));
         let (height, force) = measured?;
-        let top = source.map_or(0.0, |format| format.before);
         let top = style
             .margin_top
             .or_else(|| self.s.sheet.para.margin_top.map(|m| m.resolve(own_size)))
-            .map_or(top, |margin| top + margin);
+            .unwrap_or(0.0);
         Ok((top + (padding.vertical() + height).max(box_min), force))
     }
 

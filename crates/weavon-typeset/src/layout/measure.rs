@@ -268,7 +268,7 @@ impl<'d> Layout<'d, '_> {
         Ok((mt + padding.vertical() + inner_h, gap))
     }
 
-    fn measure_para_body(
+    pub(super) fn measure_para_body(
         &mut self,
         block: &'d Block,
         inlines: &'d [Inline],

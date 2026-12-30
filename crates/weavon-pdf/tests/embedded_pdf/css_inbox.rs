@@ -817,3 +817,168 @@ fn wrapper_paragraph_single_image_keeps_id_anchor_and_page_rule() {
         pages_page[1]
     );
 }
+
+#[test]
+fn wrapper_paragraph_keeps_multicol_layout_and_section_start() {
+    let find_x = |page: &super::footnotes::Page, needle: &str| {
+        page.texts
+            .iter()
+            .find(|glyphs| glyphs.text.contains(needle))
+            .map(|glyphs| glyphs.x)
+    };
+    let body = (0..120)
+        .map(|i| format!("word{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let wrapper_blocks = vec![
+        Block::div(
+            Attr::new("", vec!["two".into()], vec![("wrapper".into(), "1".into())]),
+            vec![para(&body)],
+        ),
+        para("After"),
+    ];
+    let div_blocks = vec![
+        Block::div(Attr::new("", vec!["two".into()], vec![]), vec![para(&body)]),
+        para("After"),
+    ];
+    let wrapper_pdf = render_css(".two { column-count: 2; }", wrapper_blocks);
+    let div_pdf = render_css(".two { column-count: 2; }", div_blocks);
+    assert_eq!(content_streams(&wrapper_pdf), content_streams(&div_pdf));
+    let wrapper_pages = super::footnotes::read_pages(&wrapper_pdf, 72.0);
+    let first_x = find_x(&wrapper_pages[0], "word0").expect("word0");
+    let last_x = find_x(&wrapper_pages[0], "word119").expect("word119");
+    assert!(
+        first_x < 100.0 && last_x > 250.0,
+        "expected two columns for wrapper paragraph, got word0 x={first_x}, word119 x={last_x}"
+    );
+
+    let gap_blocks = vec![
+        Block::div(
+            Attr::new("", vec!["two".into()], vec![("wrapper".into(), "1".into())]),
+            vec![para(&body)],
+        ),
+        para("After"),
+    ];
+    let gap_pdf = render_css(".two { columns: 2; column-gap: 20pt; }", gap_blocks);
+    let gap_pages = super::footnotes::read_pages(&gap_pdf, 72.0);
+    let gap_last_x = find_x(&gap_pages[0], "word119").expect("word119");
+    let expected_right = 72.0 + (468.0 + 20.0) / 2.0;
+    assert!(
+        (gap_last_x - expected_right).abs() < 1.0,
+        "expected second column near {expected_right} for 20pt gap, got {gap_last_x}"
+    );
+
+    let inline_blocks = vec![
+        Block::div(
+            Attr::new(
+                "",
+                vec![],
+                vec![
+                    ("style".into(), "column-count: 2".into()),
+                    ("wrapper".into(), "1".into()),
+                ],
+            ),
+            vec![para(&body)],
+        ),
+        para("After"),
+    ];
+    let inline_pdf = render_css("", inline_blocks);
+    let inline_pages = super::footnotes::read_pages(&inline_pdf, 72.0);
+    let inline_last_x = find_x(&inline_pages[0], "word119").expect("word119");
+    assert!(
+        inline_last_x > 250.0,
+        "expected two columns for inline column-count, got word119 x={inline_last_x}"
+    );
+
+    let foot_css = "@page { margin: 78pt; } .two { column-count: 2; }";
+    let mut foot_wrapper: Vec<Block> = (0..28).map(|i| para(&format!("Filler line {i}"))).collect();
+    let mut foot_div = foot_wrapper.clone();
+    foot_wrapper.push(Block::div(
+        Attr::new("", vec!["two".into()], vec![("wrapper".into(), "1".into())]),
+        vec![para(&body)],
+    ));
+    foot_div.push(Block::div(
+        Attr::new("", vec!["two".into()], vec![]),
+        vec![para(&body)],
+    ));
+    let foot_wrapper_pdf = render_css(foot_css, foot_wrapper);
+    let foot_div_pdf = render_css(foot_css, foot_div);
+    let foot_wrapper_streams = content_streams(&foot_wrapper_pdf);
+    let foot_div_streams = content_streams(&foot_div_pdf);
+    assert_eq!(foot_wrapper_streams.len(), 2);
+    assert_eq!(foot_wrapper_streams, foot_div_streams);
+    let foot_pages = super::footnotes::read_pages(&foot_wrapper_pdf, 78.0);
+    assert!(
+        find_x(&foot_pages[0], "word0").is_none()
+            && find_x(&foot_pages[1], "word0").expect("word0 on page 2") < 100.0
+            && find_x(&foot_pages[1], "word119").expect("word119 on page 2") > 250.0,
+        "multicol wrapper near page foot should start cleanly in two columns on page 2"
+    );
+}
+
+#[test]
+fn wrapper_paragraph_matches_plain_para_em_margins_and_p_box_rules() {
+    let em_css = "p { font-size: 1.5em; margin-top: 2em; }";
+    let plain_pdf = render_css(em_css, vec![para("First"), para("Second")]);
+    let wrapped_pdf = render_css(
+        em_css,
+        vec![
+            para("First"),
+            Block::div(
+                Attr::new("", vec!["tag".into()], vec![("wrapper".into(), "1".into())]),
+                vec![para("Second")],
+            ),
+        ],
+    );
+    let plain_stream = &content_streams(&plain_pdf)[0];
+    let wrapped_stream = &content_streams(&wrapped_pdf)[0];
+    let (_, plain_y1) = text_xy(plain_stream, "First").expect("First");
+    let (_, plain_y2) = text_xy(plain_stream, "Second").expect("Second");
+    let (_, wrapped_y1) = text_xy(wrapped_stream, "First").expect("First");
+    let (_, wrapped_y2) = text_xy(wrapped_stream, "Second").expect("Second");
+    assert!(
+        ((plain_y1 - plain_y2) - (wrapped_y1 - wrapped_y2)).abs() < 0.1,
+        "em margin diverged: plain={} wrapped={}",
+        plain_y1 - plain_y2,
+        wrapped_y1 - wrapped_y2
+    );
+
+    let p_box_css = "p { border: 1pt solid #ff0000; padding: 6pt; background: #eeeeee; }";
+    let p_box_pdf = render_css(
+        p_box_css,
+        vec![
+            para("Plain"),
+            Block::div(
+                Attr::new("", vec!["tag".into()], vec![("wrapper".into(), "1".into())]),
+                vec![para("Tagged")],
+            ),
+        ],
+    );
+    let p_box_stream = &content_streams(&p_box_pdf)[0];
+    let (plain_x, _) = text_xy(p_box_stream, "Plain").expect("Plain");
+    let (tagged_x, _) = text_xy(p_box_stream, "Tagged").expect("Tagged");
+    assert!(
+        (plain_x - tagged_x).abs() < 0.1,
+        "p box rule padded attributed paragraph: plain_x={plain_x} tagged_x={tagged_x}"
+    );
+    assert!(
+        !p_box_stream.contains("1 0 0 RG"),
+        "p border rule should not draw a box frame on an attributed paragraph:\n{p_box_stream}"
+    );
+
+    let class_box_css = ".box { border: 1pt solid #ff0000; padding: 6pt; background: #eeeeee; }";
+    let class_box_pdf = render_css(
+        class_box_css,
+        vec![Block::div(
+            Attr::new("", vec!["box".into()], vec![("wrapper".into(), "1".into())]),
+            vec![para("Boxed")],
+        )],
+    );
+    let class_box_stream = &content_streams(&class_box_pdf)[0];
+    let (boxed_x, _) = text_xy(class_box_stream, "Boxed").expect("Boxed");
+    assert!(
+        (boxed_x - 78.0).abs() < 0.5 && class_box_stream.contains("1 0 0 RG"),
+        "class box rule lost frame or padding: boxed_x={boxed_x}"
+    );
+}
