@@ -27,7 +27,17 @@ pub(crate) fn check() -> weavon::Result<()> {
     }
 }
 
-pub(crate) fn install() -> std::io::Result<()> {
+pub(crate) fn install_or_report() -> bool {
+    if let Err(error) = install() {
+        let _ = crate::stderr::text(&format!(
+            "weavon: cannot install the interrupt handler. {error}\n"
+        ));
+        return false;
+    }
+    true
+}
+
+fn install() -> std::io::Result<()> {
     let token = TOKEN.get_or_init(weavon::CancelToken::new);
     #[cfg(unix)]
     {

@@ -196,32 +196,22 @@ fn main_impl(mut args: Vec<String>, process: bool) -> i32 {
         return code;
     }
     if process && cfg!(unix) && shallow::can_run_on_main_thread(&program, rest) {
-        if let Err(error) = termination::install() {
-            let _ = stderr::text(&format!(
-                "weavon: cannot install the interrupt handler. {error}\n"
-            ));
-            return 62;
-        }
-        let code = shallow::run_shallow(&args);
-        if !shallow::take_large_stack_request() || termination::interrupted() {
-            return termination::finish_direct(code);
-        }
-        return on_conversion_thread_installed(true, Box::new(move || run(&args)));
+        return shallow::run_or_escalate(args);
     }
     on_conversion_thread(process, move || run(&args))
 }
 
 fn on_conversion_thread(process: bool, work: impl FnOnce() -> i32 + Send + 'static) -> i32 {
-    if process && let Err(error) = termination::install() {
-        let _ = stderr::text(&format!(
-            "weavon: cannot install the interrupt handler. {error}\n"
-        ));
+    if process && !termination::install_or_report() {
         return 62;
     }
     on_conversion_thread_installed(process, Box::new(work))
 }
 
-fn on_conversion_thread_installed(process: bool, work: Box<dyn FnOnce() -> i32 + Send>) -> i32 {
+pub(crate) fn on_conversion_thread_installed(
+    process: bool,
+    work: Box<dyn FnOnce() -> i32 + Send>,
+) -> i32 {
     let caller = std::thread::current();
     let worker = std::thread::Builder::new()
         .stack_size(CONVERSION_STACK_BYTES)

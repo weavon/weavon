@@ -937,15 +937,9 @@ fn write_document(
     if mode.is_compat() && !settings.sandbox && is_epub(&to_spec.name) {
         check_epub_cover(&doc, writer_options, context)?;
     }
-    if let Some(res) = output::try_write_html_chunks(
-        writer,
-        &to_spec.name,
-        &doc,
-        writer_options,
-        standalone,
-        settings,
-        context,
-    ) {
+    if let Some(res) =
+        output::try_write_html_chunks(writer, format, &doc, writer_options, settings, context)
+    {
         report_template_messages(context);
         let chunks = res?;
         if process_exits {
