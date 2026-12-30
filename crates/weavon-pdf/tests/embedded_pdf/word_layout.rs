@@ -1126,3 +1126,89 @@ fn a_word_paragraph_with_keep_lines_goes_whole_to_the_next_page() {
     );
     assert!(pages[1].contains("First") && pages[1].contains("Last"));
 }
+
+#[test]
+fn word_footnotes_do_not_cause_premature_page_breaks() {
+    use weavon_ast::{Block, Inline};
+
+    fn next_rand(state: &mut u64) -> usize {
+        *state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((*state >> 33) & 0xFFFF_FFFF) as usize
+    }
+
+    fn words_inlines(n: usize, seed: usize) -> Vec<Inline> {
+        let vocab = [
+            "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india",
+            "juliet", "kilo", "lima", "mike", "november", "oscar", "papa",
+        ];
+        let mut out = Vec::with_capacity(n * 2);
+        for i in 0..n {
+            if i > 0 {
+                out.push(Inline::Space);
+            }
+            out.push(Inline::Str(vocab[(i + seed) % vocab.len()].into()));
+        }
+        out
+    }
+
+    fn build_doc(seed: u64, min_note: usize, max_note: usize) -> (Pandoc, Vec<Source>) {
+        let mut rng = seed;
+        let para_count = 6 + (next_rand(&mut rng) % 4);
+        let mut blocks = Vec::with_capacity(para_count);
+        let mut sources = Vec::with_capacity(para_count);
+        for p in 0..para_count {
+            let note_count = 3 + (next_rand(&mut rng) % 6);
+            let mut inlines = Vec::new();
+            let mut plain = String::new();
+            for chunk in 0..=note_count {
+                let len = 80 + (next_rand(&mut rng) % 100);
+                if !inlines.is_empty() {
+                    inlines.push(Inline::Space);
+                    plain.push(' ');
+                }
+                inlines.extend(words_inlines(len, p * 7 + chunk));
+                plain.push_str(&"word ".repeat(len));
+                if chunk < note_count {
+                    let note_len = min_note + (next_rand(&mut rng) % (max_note - min_note + 1));
+                    let note_block = Block::Para(words_inlines(note_len, p * 13 + chunk * 3));
+                    inlines.push(Inline::Note(vec![note_block]));
+                }
+            }
+            blocks.push(Block::Para(inlines));
+            let mut src = Source::text(&plain, TreePath::top(p as u32));
+            src.format.widow_control = true;
+            sources.push(src);
+        }
+        (doc(&[], blocks), sources)
+    }
+
+    let mut excess_docs = 0usize;
+    let mut details = Vec::new();
+    for (label, count, min_w, max_w, base_seed) in [
+        ("mixed", 12u64, 6usize, 320usize, 100u64),
+        ("short", 24u64, 10usize, 40usize, 200u64),
+        ("split", 6u64, 500usize, 900usize, 300u64),
+    ] {
+        for i in 0..count {
+            let (document, sources) = build_doc(base_seed + i, min_w, max_w);
+            let plain_pages = content_streams(&render_word(&document, None)).len();
+            let word_pages = content_streams(&render_word(
+                &document,
+                Some(flow_scene(&document, sources)),
+            ))
+            .len();
+            if word_pages > plain_pages {
+                excess_docs += 1;
+                details.push(format!(
+                    "{label}[{i}]: word={word_pages} plain={plain_pages}"
+                ));
+            }
+        }
+    }
+    assert_eq!(
+        excess_docs, 0,
+        "Word footnote documents broke pages early: {details:?}"
+    );
+}
