@@ -1,5 +1,5 @@
 use crate::CrateResult as Result;
-use weavon_archive::xml::{XmlBudget, XmlElement, XmlNode, XmlOptions};
+use weavon_archive::xml::{XmlBudget, XmlElement, XmlNode, XmlOptions, drop_nodes};
 use weavon_ast::*;
 use weavon_core::{Context, Error, ReaderOptions, Sources};
 
@@ -25,14 +25,14 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
     };
     let mut blocks = Vec::new();
     for source in &sources.0 {
-        let fragment = xml_budget
+        let mut fragment = xml_budget
             .parse_fragment(&source.text, XmlOptions::default())
             .map_err(|cause| {
                 cause
                     .native_refusal("Pandoc XML")
                     .unwrap_or_else(|| error(cause.format_pandoc()))
             })?;
-        let result = decoder.push_blocks(&fragment.nodes, &mut blocks);
+        let result = decoder.document(&mut fragment.nodes, &mut blocks);
         drop_nodes(fragment.nodes);
         result?;
     }
@@ -40,14 +40,6 @@ pub(crate) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
         meta: decoder.meta,
         blocks,
     })
-}
-
-fn drop_nodes(mut nodes: Vec<XmlNode>) {
-    while let Some(node) = nodes.pop() {
-        if let XmlNode::Element(mut element) = node {
-            nodes.append(&mut element.children);
-        }
-    }
 }
 
 #[cold]
@@ -67,6 +59,10 @@ fn unexpected(name: &str, place: &str) -> crate::BoxError {
     let mut message = weavon_data::wrap_debug_str("unexpected element ", name, " in ");
     message.push_str(place);
     error(message).into()
+}
+
+fn is_wrapper(name: &str) -> bool {
+    weavon_ast::is_name!(name, "Pandoc" | "blocks")
 }
 
 /// The element in `node`. White space gives `None`, and other text is an error.
@@ -139,6 +135,33 @@ impl Decoder {
         Ok(parts)
     }
 
+    fn enter_wrapper(&mut self) -> Result<()> {
+        self.wrappers += 1;
+        self.enter()?;
+        self.depth -= 1;
+        Ok(())
+    }
+
+    /// Reads the top blocks and frees the nodes of each one before the next.
+    fn document(&mut self, nodes: &mut [XmlNode], out: &mut Vec<Block>) -> Result<()> {
+        for node in nodes {
+            match node {
+                XmlNode::Element(element) if is_wrapper(&element.name.local) => {
+                    self.enter_wrapper()?;
+                    self.document(&mut element.children, out)?;
+                    self.wrappers -= 1;
+                }
+                _ => {
+                    self.push_blocks(std::slice::from_ref(node), out)?;
+                    if let XmlNode::Element(element) = node {
+                        drop_nodes(std::mem::take(&mut element.children));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn blocks(&mut self, nodes: &[XmlNode]) -> Result<Vec<Block>> {
         let mut out = Vec::new();
         self.push_blocks(nodes, &mut out)?;
@@ -154,10 +177,8 @@ impl Decoder {
             let name = element.name.local.as_str();
             if name == "meta" {
                 self.entries(element, None)?;
-            } else if weavon_ast::is_name!(name, "Pandoc" | "blocks") {
-                self.wrappers += 1;
-                self.enter()?;
-                self.depth -= 1;
+            } else if is_wrapper(name) {
+                self.enter_wrapper()?;
                 self.push_blocks(&element.children, out)?;
                 self.wrappers -= 1;
             } else {
