@@ -105,7 +105,7 @@ pub(super) fn run(request: Request<'_>) -> Result<(bool, bool)> {
     let options = MatrixOptions {
         limits: (&run_context(request.sandbox).limits).into(),
     };
-    let matrix = if request.pages {
+    let mut matrix = if request.pages {
         None
     } else {
         Some(clause_matrix(&named, &options, &mut || true).map_err(failed)?)
@@ -114,9 +114,12 @@ pub(super) fn run(request: Request<'_>) -> Result<(bool, bool)> {
         && changes
             .iter()
             .all(|p| p.diff.complete && p.coverage.complete);
+    if let Some(matrix) = &mut matrix {
+        matrix.complete = complete;
+    }
     let bytes = if request.format == DiffFormat::Json {
         let matrix = matrix.as_ref().map_or_else(
-            || String::from(r#"{"schema":"weavon-page-matrix/1"}"#),
+            || format!(r#"{{"schema":"weavon-page-matrix/1","complete":{complete}}}"#),
             |m| m.to_json(None),
         );
         let open = matrix.strip_suffix('}').unwrap_or(&matrix);

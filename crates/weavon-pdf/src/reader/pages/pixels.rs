@@ -12,6 +12,12 @@ use crate::{PdfResult, pdf_err};
 /// Content digests keyed by PDF image resource identifier.
 pub type ImageDigests = BTreeMap<String, [u8; 32]>;
 
+#[derive(Clone, Copy)]
+struct CachedImageDigest {
+    base: [u8; 32],
+    is_image_mask: bool,
+}
+
 impl PdfPages<'_> {
     /// Decode an image object from a page of this PDF for a preview.
     /// Returns no pixels for an unsupported encoding.
@@ -39,7 +45,9 @@ impl PdfPages<'_> {
         image: &PageImage,
         max_bytes: usize,
     ) -> Result<Option<[u8; 32]>> {
-        Ok(self.digest(image, None, max_bytes)?)
+        Ok(self
+            .base_digest(image, max_bytes)?
+            .and_then(|cached| finalize_digest(cached, None)))
     }
 
     /// Collects all pages along with content digests for each readable image.
@@ -56,36 +64,37 @@ impl PdfPages<'_> {
     ) -> Result<(Vec<Page>, ImageDigests)> {
         let mut pages = Vec::new();
         let mut digests = BTreeMap::new();
-        let mut first_place: BTreeMap<String, String> = BTreeMap::new();
-        let mut multi_keys: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut base_cache: BTreeMap<(String, u32, u32), Option<CachedImageDigest>> =
+            BTreeMap::new();
         while let Some(page) = self.next() {
             let page = page?;
             let fills = std::mem::take(&mut self.last_image_fills);
             for (item_index, item) in page.items.iter().enumerate() {
                 if let PageItem::Image(image) = item {
+                    let cache_key = (image.key.clone(), image.width, image.height);
+                    let cached = if let Some(&entry) = base_cache.get(&cache_key) {
+                        entry
+                    } else {
+                        let entry = self.base_digest(image, max_image_bytes).ok().flatten();
+                        base_cache.insert(cache_key, entry);
+                        entry
+                    };
+                    let Some(cached) = cached else {
+                        continue;
+                    };
+                    if !cached.is_image_mask {
+                        digests.entry(image.key.clone()).or_insert(cached.base);
+                        continue;
+                    }
                     let fill = fills
                         .iter()
                         .find(|(idx, _)| *idx == item_index)
                         .map(|(_, fill)| *fill);
-                    let Ok(Some(digest)) = self.digest(image, fill, max_image_bytes) else {
+                    let Some(digest) = finalize_digest(cached, fill) else {
                         continue;
                     };
                     let place_key = format!("{}@{}:{item_index}", image.key, page.number.get());
-                    if multi_keys.contains(&image.key) {
-                        digests.insert(place_key, digest);
-                    } else if let Some(&existing) = digests.get(&image.key) {
-                        if existing != digest {
-                            if let Some(prev_place) = first_place.remove(&image.key) {
-                                digests.insert(prev_place, existing);
-                            }
-                            digests.remove(&image.key);
-                            multi_keys.insert(image.key.clone());
-                            digests.insert(place_key, digest);
-                        }
-                    } else {
-                        digests.insert(image.key.clone(), digest);
-                        first_place.insert(image.key.clone(), place_key);
-                    }
+                    digests.insert(place_key, digest);
                 }
             }
             pages.push(page);
@@ -93,12 +102,11 @@ impl PdfPages<'_> {
         Ok((pages, digests))
     }
 
-    fn digest(
+    fn base_digest(
         &mut self,
         image: &PageImage,
-        fill: Option<Option<(Color, f32)>>,
         max_bytes: usize,
-    ) -> PdfResult<Option<[u8; 32]>> {
+    ) -> PdfResult<Option<CachedImageDigest>> {
         let Some(id) = image
             .key
             .split_once(' ')
@@ -133,18 +141,14 @@ impl PdfPages<'_> {
                 return Ok(None);
             }
         }
-        if matches!(
+        let is_image_mask = matches!(
             self.document.lookup(&stream.dict, "ImageMask")?,
             Object::Bool(true)
-        ) {
-            let Some(Some((color, alpha))) = fill else {
-                return Ok(None);
-            };
-            hasher.update(b"fill=");
-            hash_color(color, alpha, &mut hasher);
-            hasher.update(b";");
-        }
-        Ok(Some(hasher.finish()))
+        );
+        Ok(Some(CachedImageDigest {
+            base: hasher.finish(),
+            is_image_mask,
+        }))
     }
 
     fn hash_dict_entry(
@@ -382,6 +386,25 @@ impl PdfPages<'_> {
     }
 }
 
+fn finalize_digest(
+    cached: CachedImageDigest,
+    fill: Option<Option<(Color, f32)>>,
+) -> Option<[u8; 32]> {
+    if !cached.is_image_mask {
+        return Some(cached.base);
+    }
+    let Some(Some((color, alpha))) = fill else {
+        return None;
+    };
+    let mut hasher = Sha256Hasher::new();
+    hasher.update(b"mask\0");
+    hasher.update(&cached.base);
+    hasher.update(b"fill=");
+    hash_color(color, alpha, &mut hasher);
+    hasher.update(b";");
+    Some(hasher.finish())
+}
+
 fn hash_color(color: Color, alpha: f32, hasher: &mut Sha256Hasher) {
     match color {
         Color::Transparent => hasher.update(&[0]),
@@ -391,4 +414,95 @@ fn hash_color(color: Color, alpha: f32, hasher: &mut Sha256Hasher) {
         _ => hasher.update(&[255]),
     }
     hasher.update(&alpha.to_bits().to_le_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
+    use std::io::Write;
+    use weavon_core::Context;
+
+    fn shared_logo_pdf(page_count: usize, rgb: [u8; 3]) -> Vec<u8> {
+        let mut raw = Vec::with_capacity(3 * 1000 * 1000);
+        for _ in 0..1_000_000 {
+            raw.extend_from_slice(&rgb);
+        }
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
+        enc.write_all(&raw).expect("compress image");
+        let compressed = enc.finish().expect("finish zlib");
+
+        let kids: String = (0..page_count)
+            .map(|i| format!("{} 0 R", 5 + i))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let content = b"q 100 0 0 100 50 50 cm /I Do Q";
+        let mut objs: Vec<Vec<u8>> = vec![
+            b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+            format!("<</Type/Pages/Count {page_count}/Kids[{kids}]>>").into_bytes(),
+            [
+                format!(
+                    "<</Type/XObject/Subtype/Image/Width 1000/Height 1000/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode/Length {}>>stream\n",
+                    compressed.len()
+                )
+                .into_bytes(),
+                compressed,
+                b"\nendstream".to_vec(),
+            ]
+            .concat(),
+            [
+                format!("<</Length {}>>stream\n", content.len()).into_bytes(),
+                content.to_vec(),
+                b"\nendstream".to_vec(),
+            ]
+            .concat(),
+        ];
+        let page_obj = b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Contents 4 0 R/Resources<</XObject<</I 3 0 R>>>>>>".to_vec();
+        for _ in 0..page_count {
+            objs.push(page_obj.clone());
+        }
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offs = Vec::with_capacity(objs.len());
+        for (i, obj) in objs.iter().enumerate() {
+            offs.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+            out.extend_from_slice(obj);
+            out.extend_from_slice(b"\nendobj\n");
+        }
+        let xref = out.len();
+        out.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes(),
+        );
+        for off in offs {
+            out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!(
+                "trailer<</Size {}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n",
+                objs.len() + 1
+            )
+            .as_bytes(),
+        );
+        out
+    }
+
+    #[test]
+    fn collect_with_image_digests_reuses_cached_xobject_across_60_pages() {
+        let context = Context::pure();
+        let pdf_a = shared_logo_pdf(60, [0x20, 0x40, 0x80]);
+        let pdf_b = shared_logo_pdf(60, [0x20, 0x40, 0x81]);
+        let (pages_a, digests_a) = crate::extract_pdf_pages(&pdf_a, &context)
+            .expect("open pdf_a")
+            .collect_with_image_digests(16 << 20)
+            .expect("collect 60-page pdf_a");
+        let (pages_b, digests_b) = crate::extract_pdf_pages(&pdf_b, &context)
+            .expect("open pdf_b")
+            .collect_with_image_digests(16 << 20)
+            .expect("collect 60-page pdf_b");
+        assert_eq!(pages_a.len(), 60);
+        assert_eq!(pages_b.len(), 60);
+        assert_eq!(digests_a.len(), 1);
+        assert_eq!(digests_b.len(), 1);
+        assert_ne!(digests_a, digests_b);
+    }
 }

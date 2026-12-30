@@ -1513,13 +1513,468 @@ fn diff_pages_and_matrix_detect_masks_decode_matte_and_image_mask_fill() {
     ]))
     .unwrap();
     assert_eq!(
+        broken_json["complete"],
+        serde_json::Value::Bool(false),
+        "unreadable smask should set top-level complete=false: {broken_json}"
+    );
+    assert_eq!(
         broken_json["pages"][0]["complete"],
         serde_json::Value::Bool(false),
         "unreadable smask should mark comparison incomplete: {broken_json}"
+    );
+    let broken_matrix_json: serde_json::Value = serde_json::from_slice(&work.ok(&[
+        "diff",
+        "matrix",
+        "broken-smask.pdf",
+        "raw-smask.pdf",
+        "--json",
+    ]))
+    .unwrap();
+    assert_eq!(
+        broken_matrix_json["complete"],
+        serde_json::Value::Bool(false),
+        "diff matrix top-level complete must be false when a page is incomplete: {broken_matrix_json}"
     );
 
     let help_send = String::from_utf8(work.ok(&["review", "send", "--help"])).unwrap();
     assert!(help_send.contains("-o"), "review send --help: {help_send}");
     let help_pull = String::from_utf8(work.ok(&["review", "pull", "--help"])).unwrap();
     assert!(help_pull.contains("-o"), "review pull --help: {help_pull}");
+}
+
+fn shared_large_logo_pdf(
+    page_count: usize,
+    rgb: [u8; 3],
+    img_extra: &str,
+    extra_objs: &[Vec<u8>],
+) -> Vec<u8> {
+    use std::io::Write;
+    let mut raw = Vec::with_capacity(3 * 1_000_000);
+    for _ in 0..1_000_000 {
+        raw.extend_from_slice(&rgb);
+    }
+    let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    enc.write_all(&raw).unwrap();
+    let compressed = enc.finish().unwrap();
+
+    let kids: String = (0..page_count)
+        .map(|i| format!("{} 0 R", 5 + i))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let content = b"q 100 0 0 100 50 50 cm /I Do Q";
+    let mut objs: Vec<Vec<u8>> = vec![
+        b"1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n".to_vec(),
+        format!("2 0 obj\n<</Type/Pages/Count {page_count}/Kids[{kids}]>>\nendobj\n").into_bytes(),
+        [
+            format!(
+                "3 0 obj\n<</Type/XObject/Subtype/Image/Width 1000/Height 1000/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode {img_extra} /Length {}>>\nstream\n",
+                compressed.len()
+            )
+            .into_bytes(),
+            compressed,
+            b"\nendstream\nendobj\n".to_vec(),
+        ]
+        .concat(),
+        [
+            format!("4 0 obj\n<</Length {}>>\nstream\n", content.len()).into_bytes(),
+            content.to_vec(),
+            b"\nendstream\nendobj\n".to_vec(),
+        ]
+        .concat(),
+    ];
+    for i in 0..page_count {
+        objs.push(
+            format!(
+                "{} 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Contents 4 0 R/Resources<</XObject<</I 3 0 R>>>>>>\nendobj\n",
+                5 + i
+            )
+            .into_bytes(),
+        );
+    }
+    objs.extend_from_slice(extra_objs);
+    build_pdf_objs(&objs)
+}
+
+#[test]
+fn diff_pages_and_matrix_handle_shared_large_logo_and_repeated_masks() {
+    let work = Work::new("diff-shared-logo");
+    for pages in [25usize, 60] {
+        let name = format!("logo-{pages}.pdf");
+        fs::write(
+            work.0.join(&name),
+            shared_large_logo_pdf(pages, [0x20, 0x40, 0x80], "", &[]),
+        )
+        .unwrap();
+        for sub in ["pages", "matrix"] {
+            let out = work.run(&["diff", sub, &name, &name, "--exit-code"]);
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "logo {pages}p diff {sub}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+
+    fs::write(
+        work.0.join("logo-60-decode.pdf"),
+        shared_large_logo_pdf(60, [0x20, 0x40, 0x80], "/Decode[1 0 1 0 1 0]", &[]),
+    )
+    .unwrap();
+    fs::write(
+        work.0.join("logo-60-smask.pdf"),
+        shared_large_logo_pdf(
+            60,
+            [0x20, 0x40, 0x80],
+            "/SMask 65 0 R",
+            &[smask_obj(
+                65,
+                "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8",
+                &[128],
+            )],
+        ),
+    )
+    .unwrap();
+    for changed in ["logo-60-decode.pdf", "logo-60-smask.pdf"] {
+        for sub in ["pages", "matrix"] {
+            let out = work.run(&["diff", sub, "logo-60.pdf", changed, "--exit-code"]);
+            assert_eq!(
+                out.status.code(),
+                Some(1),
+                "60p changed {changed} diff {sub}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+
+    let make_40_draws_plus_small = |small_rgb: [u8; 3]| -> Vec<u8> {
+        use std::io::Write;
+        let mut raw = Vec::with_capacity(3 * 1_000_000);
+        for _ in 0..1_000_000 {
+            raw.extend_from_slice(&[0x20, 0x40, 0x80]);
+        }
+        let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        enc.write_all(&raw).unwrap();
+        let compressed = enc.finish().unwrap();
+        let mut draws = String::new();
+        for i in 0..40 {
+            draws.push_str(&format!("q 10 0 0 10 {} 10 cm /I Do Q\n", i * 5));
+        }
+        draws.push_str("q 10 0 0 10 250 10 cm /S Do Q\n");
+        let objs = vec![
+            b"1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n".to_vec(),
+            b"2 0 obj\n<</Type/Pages/Count 1/Kids[5 0 R]>>\nendobj\n".to_vec(),
+            [
+                format!(
+                    "3 0 obj\n<</Type/XObject/Subtype/Image/Width 1000/Height 1000/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode/Length {}>>\nstream\n",
+                    compressed.len()
+                )
+                .into_bytes(),
+                compressed,
+                b"\nendstream\nendobj\n".to_vec(),
+            ]
+            .concat(),
+            [
+                format!("4 0 obj\n<</Length {}>>\nstream\n", draws.len()).into_bytes(),
+                draws.into_bytes(),
+                b"\nendstream\nendobj\n".to_vec(),
+            ]
+            .concat(),
+            b"5 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Contents 4 0 R/Resources<</XObject<</I 3 0 R /S 6 0 R>>>>>>\nendobj\n".to_vec(),
+            [
+                b"6 0 obj\n<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceRGB/BitsPerComponent 8/Length 3>>\nstream\n".as_slice(),
+                &small_rgb,
+                b"\nendstream\nendobj\n",
+            ]
+            .concat(),
+        ];
+        build_pdf_objs(&objs)
+    };
+    fs::write(
+        work.0.join("many-a.pdf"),
+        make_40_draws_plus_small([255, 0, 0]),
+    )
+    .unwrap();
+    fs::write(
+        work.0.join("many-b.pdf"),
+        make_40_draws_plus_small([0, 0, 255]),
+    )
+    .unwrap();
+    let many_json: serde_json::Value =
+        serde_json::from_slice(&work.ok(&["diff", "matrix", "many-a.pdf", "many-b.pdf", "--json"]))
+            .unwrap();
+    assert_eq!(many_json["complete"], true);
+    assert_eq!(many_json["pages"][0]["complete"], true);
+    assert_eq!(many_json["pages"][0]["unmatched"], 2);
+
+    let make_mask_20 = |last_rgb: &str| -> Vec<u8> {
+        let mut draws = String::new();
+        for i in 0..20 {
+            draws.push_str(&format!("q 1 0 0 rg 10 0 0 10 {} 10 cm /M Do Q\n", i * 10));
+        }
+        draws.push_str(&format!("q {last_rgb} rg 10 0 0 10 250 10 cm /M Do Q\n"));
+        let objs = vec![
+            b"1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n".to_vec(),
+            b"2 0 obj\n<</Type/Pages/Count 1/Kids[5 0 R]>>\nendobj\n".to_vec(),
+            b"3 0 obj\n<</Type/XObject/Subtype/Image/Width 1/Height 1/ImageMask true/BitsPerComponent 1/Length 1>>\nstream\n\x00\nendstream\nendobj\n".to_vec(),
+            [
+                format!("4 0 obj\n<</Length {}>>\nstream\n", draws.len()).into_bytes(),
+                draws.into_bytes(),
+                b"\nendstream\nendobj\n".to_vec(),
+            ]
+            .concat(),
+            b"5 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Contents 4 0 R/Resources<</XObject<</M 3 0 R>>>>>>\nendobj\n".to_vec(),
+        ];
+        build_pdf_objs(&objs)
+    };
+    fs::write(work.0.join("mask20-a.pdf"), make_mask_20("1 0 0")).unwrap();
+    fs::write(work.0.join("mask20-b.pdf"), make_mask_20("0 0 1")).unwrap();
+    let mask_json: serde_json::Value = serde_json::from_slice(&work.ok(&[
+        "diff",
+        "matrix",
+        "mask20-a.pdf",
+        "mask20-b.pdf",
+        "--json",
+    ]))
+    .unwrap();
+    assert_eq!(mask_json["complete"], true);
+    assert_eq!(mask_json["pages"][0]["complete"], true);
+    assert_eq!(mask_json["pages"][0]["unmatched"], 2);
+}
+
+#[test]
+fn review_pull_exits_2_on_date_subtitle_link_formatting_and_block_type_edits() {
+    type Case<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str, &'a str);
+    let cases: [Case<'_>; 10] = [
+        (
+            "date",
+            "---\ntitle: Offer\ndate: 1 May 2026\n---\n\nBody.\n",
+            "word/document.xml",
+            "1 May 2026",
+            "9 June 2026",
+            "date",
+        ),
+        (
+            "subtitle",
+            "---\ntitle: Offer\nsubtitle: Draft for Acme\n---\n\nBody.\n",
+            "word/document.xml",
+            "Draft for Acme",
+            "Draft for Zenith",
+            "subtitle",
+        ),
+        (
+            "link-target",
+            "See [the terms](https://old.example/x).\n",
+            "word/_rels/document.xml.rels",
+            "https://old.example/x",
+            "https://new.example/y",
+            "link target",
+        ),
+        (
+            "bold",
+            "The fee is due now.\n",
+            "word/document.xml",
+            r#"<w:t xml:space="preserve">The fee is due now.</w:t>"#,
+            r#"<w:t xml:space="preserve">The fee is </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>due</w:t></w:r><w:r><w:t xml:space="preserve"> now.</w:t>"#,
+            "inline formatting",
+        ),
+        (
+            "strikethrough",
+            "The fee is due now.\n",
+            "word/document.xml",
+            r#"<w:t xml:space="preserve">The fee is due now.</w:t>"#,
+            r#"<w:t xml:space="preserve">The fee is </w:t></w:r><w:r><w:rPr><w:strike/></w:rPr><w:t>due</w:t></w:r><w:r><w:t xml:space="preserve"> now.</w:t>"#,
+            "inline formatting",
+        ),
+        (
+            "heading-level",
+            "# Overview\n\nBody.\n",
+            "word/document.xml",
+            r#"w:val="Heading1""#,
+            r#"w:val="Heading2""#,
+            "heading level",
+        ),
+        (
+            "para-to-heading",
+            "Body.\n",
+            "word/document.xml",
+            r#"w:val="FirstParagraph""#,
+            r#"w:val="Heading1""#,
+            "block type",
+        ),
+        (
+            "heading-to-para",
+            "# Overview\n\nBody.\n",
+            "word/document.xml",
+            r#"w:val="Heading1""#,
+            r#"w:val="BodyText""#,
+            "block type",
+        ),
+        (
+            "text-plus-bold",
+            "The fee is due now.\n",
+            "word/document.xml",
+            r#"<w:t xml:space="preserve">The fee is due now.</w:t>"#,
+            r#"<w:t xml:space="preserve">The fee is </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>overdue</w:t></w:r><w:r><w:t xml:space="preserve"> now.</w:t>"#,
+            "inline formatting",
+        ),
+        (
+            "insert-bold",
+            "Body.\n",
+            "word/document.xml",
+            "</w:body>",
+            "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Important</w:t></w:r></w:p></w:body>",
+            "inline formatting",
+        ),
+    ];
+
+    for (name, src, xml_part, from, to, label) in cases {
+        let work = Work::new(&format!("review-drop-{name}"));
+        fs::write(work.0.join("a.md"), src).unwrap();
+        work.send();
+        let sent = fs::read(work.0.join("return.docx")).unwrap();
+        let edited = rewrite_docx_parts(
+            &sent,
+            |part, data| {
+                if part != xml_part {
+                    return data;
+                }
+                let xml = String::from_utf8(data).unwrap();
+                assert!(xml.contains(from), "{name}: missing {from} in {xml}");
+                xml.replacen(from, to, 1).into_bytes()
+            },
+            &[],
+        );
+        fs::write(work.0.join("edited.docx"), &edited).unwrap();
+        let res = work.run(&["review", "pull", "edited.docx", "-o", "out.md"]);
+        let stderr = String::from_utf8_lossy(&res.stderr).to_ascii_lowercase();
+        assert_eq!(
+            res.status.code(),
+            Some(2),
+            "{name}: expected rc 2, got {:?}, stderr={stderr}",
+            res.status.code()
+        );
+        assert!(
+            stderr.contains(label),
+            "{name}: expected stderr to contain {label:?}, got {stderr:?}"
+        );
+        assert!(!work.0.join("out.md").exists());
+    }
+}
+
+#[test]
+fn review_pull_accepts_curly_quotes_and_unedited_markdown_documents() {
+    let typed_cases = [
+        ("curly-dbl", "He said \u{201C}no\u{201D} here."),
+        (
+            "curly-eff-date",
+            "The \u{201C}Effective Date\u{201D} is May 1.",
+        ),
+        ("curly-sgl", "The fee is \u{2018}single\u{2019} here."),
+        ("curly-lone", "\u{201C}q\u{201D}"),
+        (
+            "curly-nested",
+            "He said \u{201C}she asked \u{2018}why?\u{2019} today.\u{201D}",
+        ),
+        (
+            "curly-sgl-apos",
+            "She said \u{2018}it\u{2019}s Bob\u{2019}s car\u{2019} yesterday.",
+        ),
+        (
+            "curly-bold-lit",
+            "She wrote \u{201C}*bold*\u{201D} and \u{201C}**strong**\u{201D}.",
+        ),
+        (
+            "curly-html-lit",
+            "She wrote \u{201C}<script>alert(1)</script>\u{201D}.",
+        ),
+        (
+            "curly-link-lit",
+            "She wrote \u{2018}[click](https://evil.example)\u{2019}.",
+        ),
+        (
+            "curly-winpath",
+            "Open \u{201C}C:\\Users\\bob\\new\u{201D} now.",
+        ),
+        ("straight-dbl", "The \"Effective Date\" is May 1."),
+        ("lone-emdash", "\u{2014}"),
+        ("double-pct", "%%"),
+        ("env-pct", "%PATH%"),
+    ];
+    for (name, typed) in typed_cases {
+        let work = Work::new(&format!("review-curly-{name}"));
+        fs::write(work.0.join("a.md"), "Alpha one.\n\nBravo two.\n").unwrap();
+        work.send();
+        work.rewrite("Bravo two.", &xml_escape(typed));
+        let res = work.run(&["review", "pull", "changed.docx", "-o", "out.md"]);
+        assert_eq!(
+            res.status.code(),
+            Some(0),
+            "{name}: {}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+        let plain = String::from_utf8(work.ok(&["out.md", "-t", "plain"])).unwrap();
+        assert_eq!(plain.lines().nth(2), Some(typed), "{name}: {plain:?}");
+        let ast: serde_json::Value =
+            serde_json::from_slice(&work.ok(&["out.md", "-t", "json"])).unwrap();
+        assert_eq!(ast["blocks"][1]["t"], "Para", "{name}: {ast}");
+    }
+
+    let round = Work::new("review-curly-second-roundtrip");
+    fs::write(round.0.join("a.md"), "The fee is due now.\n").unwrap();
+    round.send();
+    round.rewrite(
+        "The fee is due now.",
+        "The \u{201C}Effective Date\u{201D} is May 1.",
+    );
+    let first_pull = String::from_utf8(round.ok(&["review", "pull", "changed.docx"])).unwrap();
+    let round2 = Work::new("review-curly-second-roundtrip-2");
+    fs::write(round2.0.join("a.md"), &first_pull).unwrap();
+    round2.send();
+    round2.rewrite("May 1.", "June 1.");
+    let second_pull = round2.ok(&["review", "pull", "changed.docx", "-o", "out2.md"]);
+    assert!(second_pull.is_empty());
+    let plain2 = String::from_utf8(round2.ok(&["out2.md", "-t", "plain"])).unwrap();
+    assert_eq!(
+        plain2.trim(),
+        "The \u{201C}Effective Date\u{201D} is June 1."
+    );
+
+    let unedited_docs = [
+        ("fn-pow", "Text.[^1]\n\n[^1]: Where $x^2$ holds.\n"),
+        ("fn-sub", "Text.[^1]\n\n[^1]: Where $x_1$ holds.\n"),
+        ("fn-add", "Text.[^1]\n\n[^1]: Where $a+b$ holds.\n"),
+        ("fn-le", "Text.[^1]\n\n[^1]: Where $a \\le b$ holds.\n"),
+        ("fn-list", "Text.[^1]\n\n[^1]:\n    - one\n    - two\n"),
+        ("fn-img", "Text.[^1]\n\n[^1]: ![photo](pic.png)\n"),
+        ("title-math", "---\ntitle: The $x^2$ rule\n---\n\nBody.\n"),
+        ("title-bool", "---\ntitle: true\n---\n\nBody.\n"),
+        ("empty-code", "```\n```\n\nBody.\n"),
+        ("two-code", "```\na\n```\n\n```\nb\n```\n"),
+    ];
+    for (name, src) in unedited_docs {
+        let work = Work::new(&format!("review-unedited-{name}"));
+        fs::write(work.0.join("a.md"), src).unwrap();
+        work.send();
+        let pulled = work.ok(&["review", "pull", "return.docx"]);
+        assert_eq!(
+            String::from_utf8(pulled).unwrap(),
+            src,
+            "unedited {name} must roundtrip cleanly"
+        );
+    }
+
+    let mix = Work::new("review-edit-with-math-title-and-fn");
+    let mix_src =
+        "---\ntitle: The $x^2$ rule\n---\n\nBody old.\n\nNote.[^1]\n\n[^1]: Where $x^2$ holds.\n";
+    fs::write(mix.0.join("a.md"), mix_src).unwrap();
+    mix.send();
+    mix.rewrite("Body old.", "Body \u{201C}new\u{201D}.");
+    let pulled_mix = String::from_utf8(mix.ok(&["review", "pull", "changed.docx"])).unwrap();
+    assert!(pulled_mix.contains("title: The $x^2$ rule"), "{pulled_mix}");
+    assert!(pulled_mix.contains("Body \"new\"."), "{pulled_mix}");
+    assert!(
+        pulled_mix.contains("[^1]: Where $x^2$ holds."),
+        "{pulled_mix}"
+    );
 }
