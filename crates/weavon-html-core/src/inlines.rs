@@ -94,7 +94,7 @@ fn step_without_fast_line<'a>(
                     continue;
                 }
                 let flags = text_flags(text) & TEXT_ONLY_MASK;
-                if flags != 0 && !(flags == 4 && !wraps) {
+                if flags != 0 && (wraps || flags != 4) {
                     InlineStep::Escape(text.as_str())
                 } else {
                     let followed_by_space = wraps

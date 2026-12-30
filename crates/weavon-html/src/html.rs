@@ -61,24 +61,7 @@ pub(crate) fn write(
     write_with_slides(doc, options, context, version, None)
 }
 
-pub(crate) fn write_chunks(
-    doc: &Pandoc,
-    options: &WriterOptions,
-    context: &mut Context,
-    version: Version,
-) -> Result<Vec<String>> {
-    if let Some(chunks) =
-        sections::parallel::try_write_parallel_chunks(doc, options, context, version)?
-    {
-        return Ok(chunks);
-    }
-    let text = write_with_slides_serial(doc, options, context, version, None)?;
-    if text.is_empty() {
-        Ok(Vec::new())
-    } else {
-        Ok(vec![text.into_string()])
-    }
-}
+pub(crate) use sections::parallel::write_chunks;
 
 pub(crate) fn write_with_slides(
     doc: &Pandoc,
@@ -571,83 +554,9 @@ impl<'a> Html<'a> {
         Self::new_with_limits(
             options,
             version,
-            context.limits.max_nesting_depth,
-            context.limits.max_table_cells,
-            usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX),
-            context.deadline(),
-            context.cancel_token().cloned(),
+            sections::parallel::WorkerLimits::from_context(context),
             min_level,
         )
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "worker constructor receives sync limit and cancellation scalars without borrowing Context"
-    )]
-    pub(crate) fn new_with_limits(
-        options: &'a WriterOptions,
-        version: Version,
-        max_depth: usize,
-        max_table_cells: usize,
-        max_output_size: usize,
-        deadline: Option<Instant>,
-        cancel: Option<weavon_core::CancelToken>,
-        min_level: i64,
-    ) -> Html<'a> {
-        Html {
-            options,
-            version,
-            max_depth,
-            max_table_cells,
-            deadline,
-            cancel,
-            slides: None,
-            slide_group_depth: 0,
-            group_ends: None,
-            incremental_flags: Vec::new(),
-            out: Sink::recorder(),
-            notes: Vec::new(),
-            pending_from: 0,
-            section_numbers: SectionCounters::new(
-                if matches!(version, Version::Epub2 | Version::Epub3) {
-                    &[]
-                } else {
-                    &options.number_offset
-                },
-                max_output_size,
-            ),
-            flushed: 0,
-            note_groups: 0,
-            block_level: 0,
-            plain_paragraphs: false,
-            trailing: Attrs::new(),
-            incremental: options.incremental,
-            in_link: false,
-            in_cite: false,
-            obfuscating: false,
-            may_be_indented: false,
-            min_level,
-            warnings: RefCell::new(Vec::new()),
-            leading_levels: RefCell::new(HashMap::new()),
-            toc_entries: Vec::new(),
-            writing_toc: false,
-            toc_hidden: false,
-            toc_open: Vec::new(),
-            wrote_q_tags: false,
-            wrote_math: false,
-            wrote_bibliography: false,
-            registry: None,
-            code_blocks: 0,
-            wrote_highlighting: false,
-            native: options.native_features,
-            note_source: &[],
-            taken_note_ids: None,
-            math_buf: String::new(),
-            code_buf: String::new(),
-            highlight_session: None,
-            last_highlight_syntax: None,
-            last_unknown_class: None,
-        }
     }
 }
 
