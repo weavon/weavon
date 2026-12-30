@@ -1,6 +1,6 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::{PushCold as _, text_from};
+use weavon_core::shared::PushCold as _;
 
 mod resolve;
 
@@ -101,43 +101,5 @@ pub fn normalize_key_into(label: &str, out: &mut Text) {
 pub fn normalize_key(label: &str) -> Text {
     let mut out = Text::with_capacity(label.len());
     normalize_key_into(label, &mut out);
-    out
-}
-
-/// Escapes the characters of a URL that Pandoc escapes, borrowing when unchanged.
-pub fn escape_uri_cow(url: &str) -> Cow<'_, str> {
-    let needs_escape = url.chars().any(|c| {
-        c.is_whitespace() || matches!(c, '<' | '>' | '|' | '"' | '{' | '}' | '[' | ']' | '^' | '`')
-    });
-    if !needs_escape {
-        return Cow::Borrowed(url);
-    }
-    Cow::Owned(escape_uri(url).into_string())
-}
-
-/// Escapes the characters of a URL that Pandoc escapes.
-pub fn escape_uri(url: &str) -> Text {
-    let needs_escape = url.chars().any(|c| {
-        c.is_whitespace() || matches!(c, '<' | '>' | '|' | '"' | '{' | '}' | '[' | ']' | '^' | '`')
-    });
-    if !needs_escape {
-        return text_from(url);
-    }
-    let mut out = Text::with_capacity(url.len() + 8);
-    for c in url.chars() {
-        if c.is_whitespace()
-            || matches!(c, '<' | '>' | '|' | '"' | '{' | '}' | '[' | ']' | '^' | '`')
-        {
-            let mut buf = [0u8; 4];
-            for b in c.encode_utf8(&mut buf).bytes() {
-                const HEX: &[u8; 16] = b"0123456789ABCDEF";
-                out.push_cold('%');
-                out.push_cold(char::from(HEX[usize::from(b >> 4)]));
-                out.push_cold(char::from(HEX[usize::from(b & 0x0f)]));
-            }
-        } else {
-            out.push_cold(c);
-        }
-    }
     out
 }

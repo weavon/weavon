@@ -37,9 +37,8 @@ use paragraph::{contiguous_lines_span, has_eager_blocker};
 pub use pending::{
     PLACEHOLDER, PendingInline, PendingText, encode_placeholder_index, placeholder_index,
 };
-pub use references::{
-    escape_uri, escape_uri_cow, normalize_key, normalize_key_into, rebase_target, source_directory,
-};
+pub use references::{normalize_key, normalize_key_into, rebase_target, source_directory};
+pub use weavon_core::shared::{escape_uri, escape_uri_cow};
 
 /// The rest of a line after an HTML element is read in a loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
