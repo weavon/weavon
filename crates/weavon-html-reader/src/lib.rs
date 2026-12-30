@@ -65,6 +65,21 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
     read_html(&input, SOURCE_NAME, options, context)
 }
 
+/// Reads HTML text that is a part of a different document, for example an
+/// attribute value. The `html` reader adds newlines at the end of its input.
+/// This function reads `input` as it is.
+///
+/// # Errors
+///
+/// Returns the errors of the `html` reader.
+pub fn read_fragment(
+    input: &str,
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> Result<Pandoc> {
+    read_html(input, SOURCE_NAME, options, context)
+}
+
 /// Reads HTML text. `source` is the source name for the positions in messages.
 fn read_html(
     input: &str,

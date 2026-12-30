@@ -41,11 +41,6 @@ pub(crate) fn read(input: &str, options: &ReaderOptions, context: &mut Context) 
             weavon_core::shared::text_from("markdown"),
         )));
     };
-    let Some(Reader::Text(html)) = weavon_html_reader::reader("html") else {
-        return Err(crate::BoxError::from(Error::UnknownReader(
-            weavon_core::shared::text_from("html"),
-        )));
-    };
     let mut options = options.clone();
     options.standalone = false;
     let mut blocks = Vec::new();
@@ -81,13 +76,11 @@ pub(crate) fn read(input: &str, options: &ReaderOptions, context: &mut Context) 
             let mut xs = if is_plain_label(text) {
                 inline::words(text)
             } else {
-                let blocks = read_attribute(&*html, text, &options, depth, context)?;
-                let mut xs = blocks_into_inlines(blocks, context.limits.max_nesting_depth)
-                    .ok_or_else(|| crate::app_err("The outline label is nested too deeply."))?;
-                if !text.ends_with(char::is_whitespace) {
-                    drop_final_break(&mut xs);
-                }
-                xs
+                let blocks = read_at_depth(depth, context, |context| {
+                    weavon_html_reader::read_fragment(text, &options, context)
+                })?;
+                blocks_into_inlines(blocks, context.limits.max_nesting_depth)
+                    .ok_or_else(|| crate::app_err("The outline label is nested too deeply."))?
             };
             if element
                 .attr_unqualified("type")
@@ -105,7 +98,9 @@ pub(crate) fn read(input: &str, options: &ReaderOptions, context: &mut Context) 
                 xs,
             ));
             if !note.trim().is_empty() {
-                blocks.extend(read_attribute(&*markdown, note, &options, depth, context)?);
+                blocks.extend(read_at_depth(depth, context, |context| {
+                    markdown.read(&Sources::from_text(note), &options, context)
+                })?);
             }
         }
         stack.extend(element.children.iter().rev().map(|child| (child, depth)));
@@ -220,31 +215,17 @@ fn metadata_text(text: &str) -> Vec<Inline> {
     out
 }
 
-/// Reads one attribute of an outline at `depth` as a document.
-fn read_attribute(
-    reader: &dyn weavon_core::TextReader,
-    text: &str,
-    options: &ReaderOptions,
+/// Calls `read` with the nesting levels that remain in an outline at `depth`.
+fn read_at_depth(
     depth: usize,
     context: &mut Context,
+    read: impl FnOnce(&mut Context) -> weavon_core::Result<Pandoc>,
 ) -> Result<Vec<Block>> {
     let limits = context.limits;
     context.limits.max_nesting_depth = limits.max_nesting_depth.saturating_sub(depth);
-    let parsed = reader.read(&Sources::from_text(text), options, context);
+    let parsed = read(context);
     context.limits = limits;
     Ok(parsed?.blocks)
-}
-
-/// Removes the break for the newline that the HTML reader adds to its input.
-/// It is in the result only when the label does not close an element.
-fn drop_final_break(mut xs: &mut Vec<Inline>) {
-    while !matches!(xs.last(), Some(Inline::SoftBreak)) {
-        let Some(inner) = xs.last_mut().and_then(inline::children) else {
-            return;
-        };
-        xs = inner;
-    }
-    xs.pop();
 }
 
 /// Whether HTML gives only the words of `text`, with each reader extension.
