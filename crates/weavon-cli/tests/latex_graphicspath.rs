@@ -105,6 +105,215 @@ impl Drop for Work {
 }
 
 #[test]
+fn extract_media_resolves_latex_graphicspath_folders_for_html_and_docx() {
+    let main_tex = concat!(
+        "\\documentclass{article}\n",
+        "\\graphicspath{{art/}{more/}}\n",
+        "\\begin{document}\n",
+        "\\includegraphics{alpha.png}\n",
+        "\\includegraphics{beta.png}\n",
+        "\\includegraphics{art/alpha.png}\n",
+        "\\end{document}\n",
+    );
+    let alpha = png(1);
+    let beta = png(2);
+    let alt_alpha = png(3);
+    let work = Work::new(
+        "extract-media",
+        &[
+            ("main.tex", main_tex.as_bytes()),
+            ("sub/nested.tex", main_tex.as_bytes()),
+            ("art/alpha.png", &alpha),
+            ("more/beta.png", &beta),
+            ("more/alpha.png", &alt_alpha),
+            ("override/alpha.png", &alt_alpha),
+            (
+                "extless.tex",
+                b"\\documentclass{article}\n\\graphicspath{{art/}}\n\\begin{document}\n\\includegraphics{alpha}\n\\end{document}\n",
+            ),
+            (
+                "md.md",
+                b"\\graphicspath{{art/}{more/}}\n\n![](alpha.png)\n\n![](beta.png)\n",
+            ),
+        ],
+    );
+
+    for (tag, mode) in [("native", &[][..]), ("compat", &["--compat=pandoc"][..])] {
+        let media = format!("media-{tag}");
+        let extract_arg = format!("--extract-media={media}");
+        let out = work.run(&[mode, &["main.tex", "-t", "html", &extract_arg]].concat());
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(String::from_utf8(out.stderr).unwrap(), "");
+        let html = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            html.contains(&format!("src=\"{media}/alpha.png\"")),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!("src=\"{media}/beta.png\"")),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!("src=\"{media}/art/alpha.png\"")),
+            "{html}"
+        );
+        assert!(!html.contains("placeholder"), "{html}");
+        assert_eq!(
+            fs::read(work.0.join(&media).join("alpha.png")).unwrap(),
+            alpha
+        );
+        assert_eq!(
+            fs::read(work.0.join(&media).join("beta.png")).unwrap(),
+            beta
+        );
+        assert_eq!(
+            fs::read(work.0.join(&media).join("art/alpha.png")).unwrap(),
+            alpha
+        );
+
+        let docx_media_dir = format!("media-docx-{tag}");
+        let docx_extract_arg = format!("--extract-media={docx_media_dir}");
+        let docx_name = format!("out-{tag}.docx");
+        let out = work.run(&[mode, &["main.tex", "-o", &docx_name, &docx_extract_arg]].concat());
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(String::from_utf8(out.stderr).unwrap(), "");
+        assert_eq!(
+            fs::read(work.0.join(&docx_media_dir).join("alpha.png")).unwrap(),
+            alpha
+        );
+        assert_eq!(
+            fs::read(work.0.join(&docx_media_dir).join("beta.png")).unwrap(),
+            beta
+        );
+        assert_eq!(
+            fs::read(work.0.join(&docx_media_dir).join("art/alpha.png")).unwrap(),
+            alpha
+        );
+        let bytes = fs::read(work.0.join(&docx_name)).unwrap();
+        let mut archive = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
+        let media_entries: Vec<String> = archive
+            .entry_names()
+            .into_iter()
+            .filter(|name| name.starts_with("word/media/"))
+            .map(str::to_owned)
+            .collect();
+        let mut media_bytes: Vec<Vec<u8>> = media_entries
+            .iter()
+            .map(|name| archive.read(name).unwrap().unwrap())
+            .collect();
+        media_bytes.sort();
+        let mut expected_bytes = vec![alpha.clone(), alpha.clone(), beta.clone()];
+        expected_bytes.sort();
+        assert_eq!(media_bytes, expected_bytes, "{media_entries:?}");
+
+        let out = work.run(
+            &[
+                mode,
+                &[
+                    "main.tex",
+                    "-t",
+                    "html",
+                    "--embed-resources",
+                    "--standalone",
+                ],
+            ]
+            .concat(),
+        );
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(String::from_utf8(out.stderr).unwrap(), "");
+        let html = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(html.matches("data:image/png;base64,").count(), 3, "{html}");
+    }
+
+    let out = work.run(&[
+        "--compat=pandoc",
+        "main.tex",
+        "-t",
+        "html",
+        "--resource-path=override",
+        "--extract-media=media-override",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), "");
+    assert_eq!(
+        fs::read(work.0.join("media-override/alpha.png")).unwrap(),
+        alt_alpha
+    );
+
+    let out = work.run(&[
+        "--compat=pandoc",
+        "sub/nested.tex",
+        "-t",
+        "html",
+        "--extract-media=media-nested",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), "");
+    assert_eq!(
+        fs::read(work.0.join("media-nested/alpha.png")).unwrap(),
+        alpha
+    );
+
+    let out = work.run(&[
+        "--compat=pandoc",
+        "md.md",
+        "-t",
+        "html",
+        "--extract-media=media-md",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), "");
+    assert_eq!(fs::read(work.0.join("media-md/alpha.png")).unwrap(), alpha);
+    assert_eq!(fs::read(work.0.join("media-md/beta.png")).unwrap(), beta);
+
+    let out = work.run(&[
+        "--compat=pandoc",
+        "extless.tex",
+        "-t",
+        "html",
+        "--extract-media=media-extless",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("Could not fetch resource alpha"),
+    );
+
+    let out = work.run(&[
+        "--compat=pandoc",
+        "--sandbox",
+        "main.tex",
+        "-t",
+        "html",
+        "--extract-media=media-sandbox",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), "");
+    assert!(!work.0.join("media-sandbox").exists());
+    let html = String::from_utf8(out.stdout).unwrap();
+    assert!(html.contains("src=\"alpha.png\""), "{html}");
+
+    let work_name = work.0.file_name().unwrap().to_string_lossy().into_owned();
+    let trav_tex = format!(
+        "\\documentclass{{article}}\n\\graphicspath{{{{art/}}}}\n\\begin{{document}}\n\\includegraphics{{../{work_name}/art/alpha.png}}\n\\end{{document}}\n"
+    );
+    fs::write(work.0.join("trav.tex"), trav_tex).unwrap();
+    let out = work.run(&[
+        "--compat=pandoc",
+        "trav.tex",
+        "-t",
+        "html",
+        "--extract-media=media-trav",
+    ]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), "");
+    let html = String::from_utf8(out.stdout).unwrap();
+    assert!(html.contains("src=\"media-trav/"), "{html}");
+    assert!(!html.contains(".."), "{html}");
+}
+
+#[test]
 fn docx_embeds_an_image_from_a_graphicspath_folder() {
     let work = Work::new(
         "docx",

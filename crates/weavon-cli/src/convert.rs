@@ -276,8 +276,11 @@ pub fn log_text(messages: &[LogMessage]) -> String {
 
 /// Returns the folders of the image check of `--loss-report`: the resource
 /// path, then the folder of the first input file.
-fn media_dirs(settings: &Settings, inputs: &[String]) -> Vec<String> {
-    let mut dirs: Vec<String> = settings.resource_path.iter().cloned().collect_vec();
+fn media_dirs(resource_path: &[weavon::ast::Text], inputs: &[String]) -> Vec<String> {
+    let mut dirs: Vec<String> = resource_path
+        .iter()
+        .map(|dir| dir.as_str().to_owned())
+        .collect_vec();
     if let Some(input) = inputs
         .first()
         .filter(|input| *input != "-" && !is_http_url(input))

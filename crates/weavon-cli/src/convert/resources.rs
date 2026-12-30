@@ -336,7 +336,8 @@ fn fetch_media_for_url(
     let limit = usize::try_from(remaining).unwrap_or(usize::MAX);
     let mut loaded: Option<Vec<u8>> = None;
     let mime_src = classified.mime_source(&url, mode);
-    for candidate in resource_candidates(path, &settings.resource_path) {
+    let candidates = state_resource_candidates(path, &context.state.resource_path);
+    for candidate in candidates {
         if let Ok(bytes) = context.host().read_file_limited(&candidate, limit) {
             loaded = Some(bytes);
             break;
@@ -755,6 +756,16 @@ fn keeps_own_root(name: &str) -> bool {
 /// folder of the resource path. An absolute NAME is only itself. The resource
 /// path always ends with the working folder (`Settings::add_resource_path`).
 pub fn resource_candidates(name: &str, resource_path: &VecDeque<String>) -> Vec<String> {
+    if keeps_own_root(name) {
+        return vec![name.to_owned()];
+    }
+    resource_path
+        .iter()
+        .map(|dir| join_resource(dir, name))
+        .collect_vec()
+}
+
+fn state_resource_candidates(name: &str, resource_path: &[weavon::ast::Text]) -> Vec<String> {
     if keeps_own_root(name) {
         return vec![name.to_owned()];
     }

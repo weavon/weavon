@@ -333,7 +333,7 @@ pub(super) fn audit_loss(
             let options = weavon::audit::AuditOptions {
                 target: loss.writer.clone(),
                 citations_processed: citeproc_enabled,
-                media_dirs: media_dirs(settings, inputs),
+                media_dirs: media_dirs(&context.state.resource_path, inputs),
             };
             loss.events
                 .extend(weavon::audit::analyze_document(doc, &options, context));
