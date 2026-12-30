@@ -43,7 +43,6 @@ pub(crate) fn escape_custom_xml(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// Returns `true` when the XML prolog contains a `<!DOCTYPE` declaration.
 pub(crate) fn has_doctype(source: &str) -> bool {
     let mut scanner = weavon_core::shared::xml_scan::Scanner::new(source.as_bytes());
     while let Ok(tok) = scanner.read() {

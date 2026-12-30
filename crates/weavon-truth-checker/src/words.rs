@@ -30,12 +30,10 @@ fn push_word(found: &mut Vec<String>, word: &mut String) {
     word.clear();
 }
 
-/// Whether `word` is one of the space-separated tokens in `list`.
 pub(crate) fn in_list(list: &str, word: &str) -> bool {
     list.split(' ').any(|item| item == word)
 }
 
-/// Whether one of `words` is in the space-separated `list`.
 #[inline(never)]
 pub(crate) fn has_any(words: &[String], list: &str) -> bool {
     words.iter().any(|word| in_list(list, word))
@@ -59,7 +57,6 @@ pub(crate) fn find_phrase<T: AsRef<str>>(words: &[String], phrase: &[T]) -> Vec<
         .collect()
 }
 
-/// Whether `words` holds one of the `|`-separated phrases (each space-separated).
 #[inline(never)]
 pub(crate) fn has_phrase(words: &[String], phrases: &str) -> bool {
     phrases.split('|').any(|phrase| {

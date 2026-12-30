@@ -180,10 +180,6 @@
       2,
       "The EPUB resources form an ordered vector."
     ],
-    "crates/weavon-for-inspect/src/image_inspect/eps.rs": [
-      1,
-      "Font names enter a sorted set before publication."
-    ],
     "crates/weavon-highlight-core/src/tokenizer/frames.rs": [
       1,
       "Capture groups are a vector of ranges."
@@ -267,10 +263,6 @@
     "crates/weavon-pdf/src/reader/layout.rs": [
       2,
       "Page tables and their anchors are parallel vectors in detection order."
-    ],
-    "crates/weavon-review-manifest/src/reconcile/align.rs": [
-      3,
-      "Unique anchors are sorted in document order before the sequence match."
     ],
     "crates/weavon-trust/src/diff/compare.rs": [
       1,

@@ -175,7 +175,6 @@ pub fn inspect_document(bytes: &[u8], limits: Limits) -> Result<ExtractedFactSet
 /// Collects facts and gaps. It keeps the first place of each value.
 struct Recorder {
     set: ExtractedFactSet,
-    /// Bitmask of checks whose facts are incomplete (`Check` has 88 variants).
     withdrawn: u128,
 }
 

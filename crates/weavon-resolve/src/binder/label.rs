@@ -43,8 +43,6 @@ fn attr_from_code(code: &str) -> Option<Attribute> {
     })
 }
 
-/// Packed attribute rules: records separated by `\x1e`, fields by `\x1f`
-/// (`code\x1fphrases\x1fnot_in_label\x1fnot_in_context`).
 const ATTRIBUTES_DATA: &str = "\
 T\x1fsocial security number\nssn\ns s n\ntaxpayer identification number\ntin\x1f\x1f\x1e\
 D\x1fdate of birth\nbirth date\nbirthdate\ndob\x1f\x1f\x1e\
@@ -170,7 +168,6 @@ apt|suite|unit|box|po|rfd|urb|route
 section|part|item|number|no|line|schedule|step #
 ^ #";
 
-/// Packed columns: records separated by `\x1e`, fields by `\x1f` (`names\x1fcodes`).
 const COLUMNS_DATA: &str = "\
 state\x1fS\x1e\
 city\x1fC\x1e\
