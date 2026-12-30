@@ -12,6 +12,7 @@ mod inlines;
 mod tests;
 mod trace;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -113,14 +114,12 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
 }
 
 fn resolve_section_links(blocks: &mut Vec<Block>, native: bool) {
-    let mut ids: Vec<(weavon_ast::Text, weavon_ast::Text)> = Vec::new();
+    let mut ids: HashMap<weavon_ast::Text, weavon_ast::Text> = HashMap::new();
     if native {
         query_blocks(blocks, |block| {
             if let Block::Header(header) = block {
-                let key = stringify(&header.2);
-                if !ids.iter().any(|(existing, _)| *existing == key) {
-                    ids.push((key, header.1.id.clone()));
-                }
+                ids.entry(stringify(&header.2))
+                    .or_insert_with(|| header.1.id.clone());
             }
         });
     }
@@ -134,7 +133,7 @@ fn resolve_section_links(blocks: &mut Vec<Block>, native: bool) {
                 .position(|(key, _)| key == "section")
         {
             let (_, section) = link.0.attributes.remove_at(index);
-            if let Some((_, id)) = ids.iter().find(|(key, _)| *key == section) {
+            if let Some(id) = ids.get(&section) {
                 link.2.url = weavon_data::concat2("#", id).into_text();
             }
         }
