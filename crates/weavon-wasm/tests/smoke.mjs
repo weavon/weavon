@@ -699,6 +699,30 @@ await check("an on-demand client starts a failed load again, and a cancel does n
   await assert.rejects(call, { code: ResultCode.CANCELLED });
 });
 
+await check("convert localizes abstract-title from document lang", () => {
+  const pandocCompat = `pandoc-${weavon.version().pandoc_version}`;
+  for (const [lang, expected] of [
+    ["fr", "Résumé"],
+    ["fr-CA", "Résumé"],
+    ["de", "Zusammenfassung"],
+    ["es", "Resumen"],
+  ]) {
+    const md = `---\ntitle: Doc\nlang: ${lang}\nabstract: Body.\n---\n\nText.\n`;
+    for (const compat of [pandocCompat, "native"]) {
+      const html = weavon.convert({ input: md, from: "markdown", to: "html", standalone: true, compat });
+      assert.ok(html.includes(`<div class="abstract-title">${expected}</div>`), `${lang} ${compat}: ${html}`);
+    }
+  }
+  const explicit = weavon.convert({
+    input: "---\ntitle: Doc\nlang: fr\nabstract-title: Sommaire\nabstract: Body.\n---\n\nText.\n",
+    from: "markdown",
+    to: "html",
+    standalone: true,
+    compat: pandocCompat,
+  });
+  assert.ok(explicit.includes('<div class="abstract-title">Sommaire</div>'), explicit);
+});
+
 for (const [name, run] of playgroundChecks(createWeavon, wasmBytes, weavon)) {
   await check(name, run);
 }

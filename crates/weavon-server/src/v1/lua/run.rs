@@ -154,6 +154,7 @@ pub(in crate::v1) fn convert(
             options.base_url.as_deref(),
         );
         context.check_deadline().map_err(fail)?;
+        weavon_core::set_language_from_meta(context, &document.meta);
         let writer = writer_with_mode(&to.name, mode)
             .ok_or_else(|| fail(Error::UnknownWriter(to.name.clone())))?;
         let output = writer

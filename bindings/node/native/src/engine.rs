@@ -142,6 +142,7 @@ pub fn render_document(
     context: &mut Context,
 ) -> Result<Output, EngineError> {
     context.set_compat_mode(compat);
+    weavon_core::set_language_from_meta(context, &doc.meta);
 
     let to_spec = formats::format_spec_with_mode(to, compat);
     if to_spec.name == "pdf" {
@@ -191,6 +192,7 @@ pub fn render_pdf(
     context: &mut Context,
 ) -> Result<Vec<u8>, EngineError> {
     context.set_compat_mode(CompatMode::Native);
+    weavon_core::set_language_from_meta(context, &doc.meta);
 
     let parsed_preset = match preset {
         Some(text) => Some(PdfPreset::parse(text).ok_or_else(|| {

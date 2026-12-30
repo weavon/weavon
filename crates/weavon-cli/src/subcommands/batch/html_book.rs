@@ -161,11 +161,10 @@ fn sidebar_label(meta: &weavon::ast::Meta, lang: &str) -> String {
     {
         return title;
     }
-    let base = lang.split(['-', '_']).next().unwrap_or(lang);
-    [lang, base, "en"]
-        .into_iter()
-        .find_map(|tag| {
-            weavon_data::terms::term_table(tag)?
+    weavon_data::terms::resolve_term_table(lang, true)
+        .or_else(|| weavon_data::terms::term_table("en"))
+        .and_then(|table| {
+            table
                 .iter()
                 .find(|(term, value)| *term == "Contents" && !value.is_empty())
                 .map(|(_, value)| *value)

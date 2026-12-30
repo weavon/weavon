@@ -271,6 +271,7 @@ fn convert_pdf(
             resolve_relative_urls(&mut document, base);
         }
         start(Stage::Write, context)?;
+        weavon_core::set_language_from_meta(context, &document.meta);
         let bytes = write_pdf(&document, request.table_of_contents, context)
             .map_err(|error| map_convert_error(error, context))?;
         Ok(bytes)
@@ -377,9 +378,12 @@ pub(super) fn diff(
     // colored, underlined and struck-through text.
     let output = match writer {
         None => Ok(Output::Text(render_criticmarkup_diff(&document).into())),
-        Some(name) if name == FormatId::Pdf => write_pdf(&document, false, &mut context)
-            .map(Output::Binary)
-            .map_err(|error| map_convert_error(error, &context)),
+        Some(name) if name == FormatId::Pdf => {
+            weavon_core::set_language_from_meta(&mut context, &document.meta);
+            write_pdf(&document, false, &mut context)
+                .map(Output::Binary)
+                .map_err(|error| map_convert_error(error, &context))
+        }
         Some(name) => formats::write_native(&document, name, extra, &mut context)
             .map_err(|error| map_convert_error(error, &context)),
     };

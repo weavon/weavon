@@ -274,6 +274,7 @@ fn convert_with_formats(
         }
         context.report_progress(&ProgressEvent::new(Stage::Write));
         context.check_deadline()?;
+        weavon_core::set_language_from_meta(context, &doc.meta);
         let writer = formats::writer_with_mode(&to_spec.name, mode)
             .ok_or_else(|| Error::UnknownWriter(weavon_core::shared::text_from(&options.to)))?;
         let mut writer_options = options.writer_options.clone();
@@ -581,6 +582,42 @@ mod crlf_tests {
             read.document.blocks.as_slice(),
             [Block::Header(h1), Block::Header(h2)] if h1.0 == 1 && h2.0 == 3
         ));
+    }
+
+    #[test]
+    fn convert_bytes_localizes_abstract_heading_from_lang_and_resets_between_runs() {
+        let mut context = Context::pure();
+        let mut options = PipelineOptions::new(CompatMode::Pandoc, "html");
+        options.from = Some("markdown".into());
+        options.reader_options.standalone = true;
+        options.writer_options.template =
+            weavon_core::compile_default_template("html5", 128).unwrap();
+
+        let fr = b"---\ntitle: Titre\nlang: fr-CA\nabstract: Un texte.\n---\n\nBonjour.\n";
+        let html = String::from_utf8(
+            convert_bytes(fr, None, &options, &mut context)
+                .unwrap()
+                .output
+                .into_bytes(),
+        )
+        .unwrap();
+        assert!(
+            html.contains("<div class=\"abstract-title\">Résumé</div>"),
+            "{html}"
+        );
+
+        let en = b"---\ntitle: Title\nabstract: Body.\n---\n\nHello.\n";
+        let html = String::from_utf8(
+            convert_bytes(en, None, &options, &mut context)
+                .unwrap()
+                .output
+                .into_bytes(),
+        )
+        .unwrap();
+        assert!(
+            html.contains("<div class=\"abstract-title\">Abstract</div>"),
+            "{html}"
+        );
     }
 }
 

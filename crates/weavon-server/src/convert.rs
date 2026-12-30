@@ -6,7 +6,7 @@ use weavon::formats;
 use weavon::templates::{CompileError, Template, Val};
 use weavon_archive::media::base64_encode;
 use weavon_ast::json::{JsonKind, JsonValue, JsonWriter};
-use weavon_ast::{Inline, MetaValue, Pandoc};
+use weavon_ast::{Inline, Pandoc};
 use weavon_core::{
     CancelToken, Context, ConversionLimits, Error, Extension, FormatId, FormatSpec, Limits,
     LoadedFile, LogMessage, Output, PureHost, Reader, Result, Sources,
@@ -138,7 +138,11 @@ pub(crate) fn convert(
         }
     }
     configure_highlighting(&mut params.writer, &mut context)?;
-    set_language(params.metadata.get("lang"), &mut context);
+    let reader_lang = params
+        .metadata
+        .get("lang")
+        .and_then(weavon_core::metadata_language);
+    weavon_core::set_language(&mut context, reader_lang.as_deref());
 
     let max_input = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
     if params.text.len() > max_input {
@@ -181,7 +185,7 @@ pub(crate) fn convert(
     if params.citeproc {
         crate::citations::apply(&mut doc, &params.reader, &mut context)?;
     }
-    set_language(doc.meta.get("lang"), &mut context);
+    weavon_core::set_language_from_meta(&mut context, &doc.meta);
     context.check_deadline()?;
     let mut output = writer.write(&doc, &params.writer, &mut context)?;
     if params.embed_resources
@@ -437,36 +441,6 @@ pub(crate) fn find_resource(context: &mut Context, name: &str) -> Option<String>
             }
         })
         .find(|path| context.host().file_exists(path))
-}
-
-fn set_language(language: Option<&MetaValue>, context: &mut Context) {
-    use weavon_citeproc::lang::{parse_lang, render_lang};
-
-    let text = language.map(weavon_core::shared::stringify_meta);
-    let table = text
-        .as_deref()
-        .filter(|tag| !tag.is_empty())
-        .and_then(|tag| parse_lang(tag).ok())
-        .and_then(|lang| {
-            let full = render_lang(&lang);
-            let base = lang.language.as_str();
-            let script = lang
-                .script
-                .as_ref()
-                .filter(|_| lang.region.is_some())
-                .map(|script| weavon_ast::join_text!(base, "-", script));
-            [Some(full.as_str()), script.as_deref(), Some(base)]
-                .into_iter()
-                .flatten()
-                .find_map(weavon_data::terms::term_table)
-        });
-    context.set_translations(table.map(|table| {
-        let mut map = std::collections::BTreeMap::new();
-        for &(term, value) in table {
-            map.insert(term.into_text(), value.into_text());
-        }
-        map
-    }));
 }
 
 fn configure_highlighting(
@@ -885,6 +859,31 @@ mod tests {
         ] {
             assert_eq!(native(source, false)?, expected);
             assert_eq!(native(source, true)?, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn standalone_conversion_localizes_abstract_heading_from_lang() -> Result<()> {
+        let deadline = Deadline::new(std::time::Duration::from_secs(5));
+        let input = "---\ntitle: Titre\nlang: fr-CA\nabstract: Un texte.\n---\n\nBonjour.\n";
+        for (to, expected) in [
+            ("html", "<div class=\"abstract-title\">Résumé</div>"),
+            ("typst", "abstract-title: [Résumé]"),
+        ] {
+            let mut params = Params::new(input);
+            params.from = "markdown";
+            params.to = to;
+            params.reader.standalone = true;
+            let output = text(convert(
+                params,
+                &mut file_budget(),
+                1 << 20,
+                1 << 20,
+                deadline,
+                None,
+            )?);
+            assert!(output.contains(expected), "{to}: {output}");
         }
         Ok(())
     }

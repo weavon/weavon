@@ -238,49 +238,14 @@ pub(super) fn translated_notes_title(lang: &str, context: &mut Context) -> Optio
     if is_english {
         return None;
     }
-    let norm = trimmed.replace('_', "-");
-    let parts: Vec<&str> = norm.split('-').filter(|s| !s.is_empty()).collect();
-    let base = *parts.first()?;
-    let script = parts
-        .iter()
-        .skip(1)
-        .find(|s| s.len() == 4 && s.bytes().all(|b| b.is_ascii_alphabetic()))
-        .copied();
-    let region = parts
-        .iter()
-        .skip(1)
-        .find(|s| {
-            (s.len() == 2 && s.bytes().all(|b| b.is_ascii_alphabetic()))
-                || (s.len() == 3 && s.bytes().all(|b| b.is_ascii_digit()))
-        })
-        .copied();
-    let mut candidates: Vec<String> = Vec::with_capacity(4);
-    candidates.push(norm.clone());
-    if let Some(sc) = script {
-        candidates.push(weavon_ast::join_text!(base, "-", sc));
-    } else if base.eq_ignore_ascii_case("zh") {
-        let likely = match region {
-            Some(r)
-                if r.eq_ignore_ascii_case("TW")
-                    || r.eq_ignore_ascii_case("HK")
-                    || r.eq_ignore_ascii_case("MO") =>
-            {
-                "zh-Hant"
-            }
-            _ => "zh-Hans",
-        };
-        candidates.push(likely.to_owned());
-    }
-    candidates.push(base.to_owned());
-    for tag in candidates {
-        if let Some(table) = weavon_data::terms::term_table(&tag)
-            && let Some(&(_, value)) = table.iter().find(|&&(k, _)| k == "Note")
-            && !value.is_empty()
-        {
-            return Some(value.to_owned());
-        }
-    }
-    None
+    weavon_data::terms::resolve_term_table(trimmed, context.compat_mode().is_native()).and_then(
+        |table| {
+            table
+                .iter()
+                .find(|&&(k, v)| k == "Note" && !v.is_empty())
+                .map(|&(_, value)| value.to_owned())
+        },
+    )
 }
 
 pub(super) fn doc_info(meta: &Meta) -> DocInfo {

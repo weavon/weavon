@@ -314,6 +314,7 @@ pub fn write_native(
     if let Some(extension) = extra {
         options.extensions.enable(extension);
     }
+    weavon_core::set_language_from_meta(context, &doc.meta);
     writer.write(doc, &options, context)
 }
 

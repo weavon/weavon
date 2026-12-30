@@ -22,6 +22,9 @@ mod start;
 mod template;
 #[cfg(test)]
 mod tests;
+mod translations;
+
+pub use translations::{metadata_language, set_language, set_language_from_meta};
 
 use std::any::Any;
 use std::collections::BTreeMap;

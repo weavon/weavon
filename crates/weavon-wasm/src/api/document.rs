@@ -126,6 +126,7 @@ pub(super) fn diff(request: DiffRequest, session: &mut Session) -> Result<Vec<u8
         Some(name) if name == FormatId::Pdf => {
             let mut options = WriterOptions::default();
             options.native_features = true;
+            weavon_core::set_language_from_meta(&mut context, &document.meta);
             write_pdf(&document, &options, session, &mut context).map(Output::Binary)
         }
         Some(name) => {

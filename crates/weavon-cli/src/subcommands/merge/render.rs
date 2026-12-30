@@ -346,6 +346,7 @@ fn write_target_document(
     if row_vars.get("pandoc-version").is_none() {
         row_vars.insert("pandoc-version", Val::text(weavon::PANDOC_VERSION));
     }
+    weavon::set_language_from_meta(ctx, &doc.meta);
     if target_spec.name == FormatId::Pdf {
         return write_pdf_document(doc, row_vars, shared, ctx);
     }

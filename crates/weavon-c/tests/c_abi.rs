@@ -1214,3 +1214,57 @@ fn readme_quickstart_compiles_and_runs_as_strict_c99() {
     let stdout = String::from_utf8(run.stdout).unwrap();
     assert_eq!(stdout, "<h1 id=\"hello\">Hello</h1>\n");
 }
+
+#[test]
+#[allow(unsafe_code, reason = "calls the C ABI of `weavon-c`")]
+fn convert_ex_localizes_abstract_heading_from_lang() {
+    let from = c("markdown");
+    let to_html = c("html");
+    let to_typst = c("typst");
+    for (lang, expected) in [
+        ("fr", "Résumé"),
+        ("fr-CA", "Résumé"),
+        ("de", "Zusammenfassung"),
+        ("es", "Resumen"),
+    ] {
+        let input = format!("---\ntitle: Doc\nlang: {lang}\nabstract: Body.\n---\n\nText.\n");
+        for mode in [WEAVON_MODE_NATIVE, weavon_c::WEAVON_MODE_COMPAT_PANDOC] {
+            let mut opts = weavon_convert_options_default();
+            opts.mode = mode;
+            opts.standalone = 1;
+            // SAFETY: pointers come from live buffers and C strings for this call.
+            let html = take(unsafe {
+                weavon_convert_ex(
+                    input.as_ptr(),
+                    input.len(),
+                    from.as_ptr(),
+                    to_html.as_ptr(),
+                    &opts,
+                )
+            });
+            assert!(
+                html.text()
+                    .contains(&format!("<div class=\"abstract-title\">{expected}</div>")),
+                "{lang} mode={mode}: {}",
+                html.text()
+            );
+            // SAFETY: pointers come from live buffers and C strings for this call.
+            let typst = take(unsafe {
+                weavon_convert_ex(
+                    input.as_ptr(),
+                    input.len(),
+                    from.as_ptr(),
+                    to_typst.as_ptr(),
+                    &opts,
+                )
+            });
+            assert!(
+                typst
+                    .text()
+                    .contains(&format!("abstract-title: [{expected}]")),
+                "{lang} mode={mode}: {}",
+                typst.text()
+            );
+        }
+    }
+}

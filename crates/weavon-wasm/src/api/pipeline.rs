@@ -153,6 +153,13 @@ impl Conversion {
         let mode = self.mode;
         let from = self.from.name.as_str();
         let context = &mut self.context;
+        let reader_lang = self
+            .metadata
+            .iter()
+            .rev()
+            .find(|(key, _)| key == "lang")
+            .and_then(|(_, value)| weavon_core::metadata_language(value));
+        weavon_core::set_language(context, reader_lang.as_deref());
         let options = &mut self.reader_options;
         let input = std::mem::take(&mut self.input);
         context.report_progress(&ProgressEvent::new(Stage::Read));
@@ -277,6 +284,7 @@ impl Conversion {
         let context = &mut self.context;
         context.report_progress(&ProgressEvent::new(Stage::Write));
         context.check_deadline()?;
+        weavon_core::set_language_from_meta(context, &doc.meta);
         if self.pdf {
             return write_pdf(doc, &self.writer_options, session, context)
                 .map(ConvertedOutput::Binary);

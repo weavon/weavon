@@ -646,6 +646,7 @@ fn render_pdf(
     #[cfg(not(feature = "lua"))]
     let _ = lua;
     clean_or_resolve(document, clean, base_url);
+    weavon_core::set_language_from_meta(context, &document.meta);
     write_pdf(document, context, scope)
 }
 

@@ -1061,3 +1061,123 @@ fn latex_listings_and_top_level_division_change_output() {
     assert!(tex.contains("\\chapter{Part One}"), "{tex}");
     assert!(tex.contains("\\begin{lstlisting}"), "{tex}");
 }
+
+#[test]
+fn standalone_html_localizes_abstract_title_from_lang_and_honors_override() {
+    for (lang, expected) in [
+        ("fr", "Résumé"),
+        ("fr-CA", "Résumé"),
+        ("de", "Zusammenfassung"),
+        ("es", "Resumen"),
+    ] {
+        let input = format!("---\ntitle: Doc\nlang: {lang}\nabstract: Body.\n---\n\nText.\n");
+        for compat in ["pandoc-3.15", "native"] {
+            let output = convert(json!({
+                "input": input,
+                "from": "markdown",
+                "to": "html",
+                "standalone": true,
+                "compat": compat,
+            }));
+            let html = text(&output);
+            assert!(
+                html.contains(&format!("<div class=\"abstract-title\">{expected}</div>")),
+                "{lang} {compat}: {html}"
+            );
+        }
+    }
+
+    let explicit = convert(json!({
+        "input": "---\ntitle: Doc\nlang: fr\nabstract-title: Sommaire\nabstract: Body.\n---\n\nText.\n",
+        "from": "markdown",
+        "to": "html",
+        "standalone": true,
+        "compat": "pandoc-3.15",
+    }));
+    let html = text(&explicit);
+    assert!(
+        html.contains("<div class=\"abstract-title\">Sommaire</div>"),
+        "{html}"
+    );
+    assert!(!html.contains(">Résumé<"), "{html}");
+
+    let meta_override = convert(json!({
+        "input": "---\ntitle: Doc\nabstract: Body.\n---\n\nText.\n",
+        "from": "markdown",
+        "to": "html",
+        "standalone": true,
+        "metadata": { "lang": "fr" },
+    }));
+    assert!(
+        text(&meta_override).contains("<div class=\"abstract-title\">Résumé</div>"),
+        "{}",
+        text(&meta_override)
+    );
+
+    let zh_native = convert(json!({
+        "input": "---\ntitle: Doc\nlang: zh-CN\nabstract: Body.\n---\n\nText.\n",
+        "from": "markdown",
+        "to": "html",
+        "standalone": true,
+        "compat": "native",
+    }));
+    assert!(
+        text(&zh_native).contains("<div class=\"abstract-title\">摘要</div>"),
+        "{}",
+        text(&zh_native)
+    );
+
+    let unknown = convert_with_log_json(json!({
+        "input": "---\ntitle: Doc\nlang: xx-ZZ\nabstract: Body.\n---\n\nText.\n",
+        "from": "markdown",
+        "to": "html",
+        "standalone": true,
+        "compat": "pandoc-3.15",
+    }));
+    let log = unknown["log"].as_array().unwrap();
+    assert!(
+        log.iter()
+            .any(|entry| entry["type"] == "CouldNotLoadTranslations"),
+        "{log:?}"
+    );
+}
+
+#[cfg(any(feature = "academic", feature = "all-formats"))]
+#[test]
+fn standalone_typst_localizes_abstract_title_from_lang_and_honors_override() {
+    for (lang, expected) in [
+        ("fr", "Résumé"),
+        ("fr-CA", "Résumé"),
+        ("de", "Zusammenfassung"),
+        ("es", "Resumen"),
+    ] {
+        let input = format!(
+            "---\ntitle: Titre\nlang: {lang}\nabstract: |\n  Un petit résumé.\n---\n\nBonjour.\n"
+        );
+        for compat in ["pandoc-3.15", "native"] {
+            let output = convert(json!({
+                "input": input,
+                "from": "markdown",
+                "to": "typst",
+                "standalone": true,
+                "compat": compat,
+            }));
+            let typst = text(&output);
+            assert!(
+                typst.contains(&format!("abstract-title: [{expected}]")),
+                "{lang} {compat}: {typst}"
+            );
+        }
+    }
+
+    let explicit = convert(json!({
+        "input": "---\ntitle: Titre\nlang: fr\nabstract-title: Sommaire\nabstract: |\n  Un petit résumé.\n---\n\nBonjour.\n",
+        "from": "markdown",
+        "to": "typst",
+        "standalone": true,
+        "compat": "pandoc-3.15",
+    }));
+    let typst = text(&explicit);
+    assert!(typst.contains("abstract-title: [Sommaire]"), "{typst}");
+    assert!(!typst.contains("abstract-title: [Résumé]"), "{typst}");
+}

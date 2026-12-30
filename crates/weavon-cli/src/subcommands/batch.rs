@@ -857,6 +857,7 @@ fn emit_book_target(
     if !syntax_definitions.is_empty() && !crate::convert::doc_has_classified_code(&doc) {
         syntax_definitions.clear();
     }
+    weavon::set_language_from_meta(&mut ctx, &doc.meta);
 
     let bytes = match FormatId::from_name(format) {
         Some(FormatId::Pdf) => {

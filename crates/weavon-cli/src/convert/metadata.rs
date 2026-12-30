@@ -291,15 +291,7 @@ pub(super) fn add_citation_metadata(doc: &mut Pandoc, settings: &Settings) {
     }
 }
 
-pub(super) fn metadata_language(value: &MetaValue) -> Option<Text> {
-    match value {
-        MetaValue::MetaString(_) | MetaValue::MetaInlines(_) | MetaValue::MetaBlocks(_) => {
-            Some(weavon::shared::stringify_meta(value))
-        }
-        MetaValue::MetaBool(value) => Some(value.to_string().into_text()),
-        _ => None,
-    }
-}
+pub(super) use weavon::metadata_language;
 
 pub(super) fn reader_language(settings: &Settings) -> Option<Text> {
     let mut values = settings.metadata.iter().filter(|(key, _)| key == "lang");
@@ -336,72 +328,41 @@ pub(super) fn load_translations(
     data_dir: &str,
     context: &mut Context,
 ) {
-    use weavon_citeproc::lang::parse_lang;
-
     let text = lang.filter(|lang| !lang.is_empty()).unwrap_or("en");
     if phase == Phase::Reader && text != "en" {
-        // An invalid reader language gives a warning before the reader runs.
-        let Ok(lang) = parse_lang(text) else {
+        let Some(lookup) =
+            weavon_data::terms::lang_candidates(text, context.compat_mode().is_native())
+        else {
             context.report(LogMessage::InvalidLang(text.into_text()));
             context.set_translations(Some(BTreeMap::new()));
             return;
         };
         let data_dir = data_dir.to_owned();
         context.set_lazy_translations(Box::new(move |context| {
-            load_translation_table(&lang, &data_dir, context);
+            load_translation_table(&lookup, &data_dir, context);
         }));
         return;
     }
     let text = text_from(text);
     let data_dir = data_dir.to_owned();
-    context.set_lazy_translations(Box::new(move |context| match parse_lang(&text) {
-        Ok(lang) => load_translation_table(&lang, &data_dir, context),
-        Err(_) => context.set_translations(Some(BTreeMap::new())),
-    }));
+    context.set_lazy_translations(Box::new(
+        move |context| match weavon_data::terms::lang_candidates(
+            &text,
+            context.compat_mode().is_native(),
+        ) {
+            Some(lookup) => load_translation_table(&lookup, &data_dir, context),
+            None => context.set_translations(Some(BTreeMap::new())),
+        },
+    ));
 }
 
-/// Sets the translation table of `lang` now: the first file of the user
+/// Sets the translation table of `lookup` now: the first file of the user
 /// data folder or the first embedded table of the candidate tags.
 fn load_translation_table(
-    lang: &weavon_citeproc::lang::Lang,
+    lookup: &weavon_data::terms::LangTagLookup,
     data_dir: &str,
     context: &mut Context,
 ) {
-    use weavon_citeproc::lang::render_lang;
-
-    let full = render_lang(lang);
-    let base = lang.language.as_str();
-    let script = lang
-        .script
-        .as_ref()
-        .filter(|_| lang.region.is_some())
-        .map(|script| weavon_data::concat3(base, "-", script));
-    let likely_script = if context.compat_mode().is_native()
-        && base.eq_ignore_ascii_case("zh")
-        && lang.script.is_none()
-    {
-        match lang.region.as_deref() {
-            Some(region)
-                if region.eq_ignore_ascii_case("TW")
-                    || region.eq_ignore_ascii_case("HK")
-                    || region.eq_ignore_ascii_case("MO") =>
-            {
-                Some("zh-Hant")
-            }
-            _ => Some("zh-Hans"),
-        }
-    } else {
-        None
-    };
-    let mut tags = vec![full.as_str()];
-    for tag in [script.as_deref(), likely_script, Some(base)]
-        .into_iter()
-        .flatten()
-    {
-        if !tags.contains(&tag) {
-            tags.push(tag);
-        }
-    }
     let extra: Vec<String> = context
         .state
         .data_dirs
@@ -417,7 +378,7 @@ fn load_translation_table(
     'dirs: for dir in dirs {
         let directory = data_path(dir, "translations");
         let mut names = None;
-        for tag in &tags {
+        for tag in &lookup.candidates {
             let name = weavon_data::concat2(tag, ".yaml");
             let found =
                 read_translation_file(&data_path(&directory, &name), context).or_else(|| {
@@ -441,7 +402,8 @@ fn load_translation_table(
         }
     }
     let table = table.or_else(|| {
-        let pairs = tags
+        let pairs = lookup
+            .candidates
             .iter()
             .find_map(|tag| weavon_data::terms::term_table(tag))?;
         let mut map = BTreeMap::new();
@@ -453,8 +415,8 @@ fn load_translation_table(
     match table {
         Some(table) => context.set_translations(Some(table)),
         None => context.set_translation_missing(
-            full.into_text(),
-            weavon_data::concat3("translations/", base, ".yaml").into_text(),
+            lookup.full.as_str().into_text(),
+            weavon_data::concat3("translations/", &lookup.base, ".yaml").into_text(),
         ),
     }
 }
