@@ -98,31 +98,20 @@ pub(super) struct Pos {
     pub(super) col: usize,
 }
 
+/// The place of an error, or `None` for a limit of the parser, and its text.
 #[derive(Debug)]
-pub(super) struct RawError {
-    pos: Pos,
-    message: String,
-    is_limit: bool,
-}
+pub(super) struct RawError(Box<(Option<Pos>, String)>);
 
 #[cold]
 #[inline(never)]
 pub(super) fn err_at(pos: Pos, message: impl Into<String>) -> RawError {
-    RawError {
-        pos,
-        message: message.into(),
-        is_limit: false,
-    }
+    RawError(Box::new((Some(pos), message.into())))
 }
 
 #[cold]
 #[inline(never)]
 pub(super) fn limit_error(message: String) -> RawError {
-    RawError {
-        pos: Pos { line: 1, col: 1 },
-        message,
-        is_limit: true,
-    }
+    RawError(Box::new((None, message)))
 }
 
 #[derive(Debug, Clone)]
@@ -323,11 +312,11 @@ pub(crate) fn parse_document(input: &str, max_depth: usize) -> Result<XmlElement
     let input = input.trim_start_matches('\u{feff}');
     let mut parser = Parser::new(max_depth);
     parser.parse(input).map_err(|err| {
-        if err.is_limit {
-            XmlError::new(err.message)
-        } else {
-            XmlError::new(format!("{}:{}: {}", err.pos.line, err.pos.col, err.message))
-        }
+        let (pos, message) = *err.0;
+        XmlError::new(match pos {
+            Some(pos) => format!("{}:{}: {message}", pos.line, pos.col),
+            None => message,
+        })
     })
 }
 
@@ -808,10 +797,9 @@ impl Parser {
 #[cold]
 #[inline(never)]
 fn wrap_entity_error(name: &str, ref_pos: Pos, err: RawError) -> RawError {
-    if err.is_limit {
-        err
-    } else {
-        err_at(ref_pos, format!("in entity '{name}': {}", err.message))
+    match *err.0 {
+        (Some(_), message) => err_at(ref_pos, format!("in entity '{name}': {message}")),
+        (None, message) => limit_error(message),
     }
 }
 

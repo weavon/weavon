@@ -657,7 +657,7 @@ impl Pages<'_> {
             Val::List(
                 self.styles
                     .iter()
-                    .map(|style| Val::text(weavon_data::concat2(&*prefix, &(style.href))))
+                    .map(|style| Val::text(weavon_data::concat2(prefix, &style.href)))
                     .gather(),
             ),
         );

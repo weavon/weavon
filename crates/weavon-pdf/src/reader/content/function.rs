@@ -2,6 +2,7 @@
 //! `/Separation` colour space is such a function.
 
 use super::*;
+use weavon_archive::gather::Gather as _;
 
 const MAX_OUTPUTS: usize = 32;
 const MAX_PARTS: usize = 64;
@@ -241,7 +242,7 @@ impl Function {
                         let decode = [*decode.get(2 * output)?, *decode.get(2 * output + 1)?];
                         Some(interpolate(a + part * (b - a), [0.0, most], decode))
                     })
-                    .collect::<Option<_>>()?
+                    .gather_all()?
             }
             Kind::Exponential { c0, c1, n } => {
                 let power = x.powf(*n);

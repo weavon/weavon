@@ -44,6 +44,7 @@ impl<V: Copy> PosMap<V> {
         self.values.push(value);
     }
 
+    #[inline(never)]
     fn finish(&mut self) {
         if let Some(order) = finish_order(&mut self.keys) {
             self.values = order.iter().map(|&index| self.values[index]).gather();

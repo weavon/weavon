@@ -332,6 +332,7 @@ impl Reader {
     /// Copies the parts of an element that the other methods read. In a
     /// property element, which has a name that ends in `Pr`, they read only
     /// the values of the children.
+    #[inline(never)]
     fn copy<'a>(
         &mut self,
         el: impl OmmlNode<'a>,

@@ -87,6 +87,7 @@ impl XmlLimits {
 
     /// Derives XML limits from `limits`. [`ConversionLimits::max_xml_memory`]
     /// limits the tree, so there is no node limit.
+    #[inline(never)]
     pub fn from_conversion_limits(limits: &ConversionLimits) -> Self {
         let cap = usize::try_from(limits.limits.max_resource_size).unwrap_or(usize::MAX);
         Self {
@@ -134,6 +135,7 @@ pub struct XmlBudget {
 impl XmlBudget {
     /// Returns a budget with `limits`, a new memory count and
     /// [`ExternalEntities::Ignore`].
+    #[inline(never)]
     pub fn new(limits: XmlLimits) -> Self {
         Self {
             limits,

@@ -1,5 +1,5 @@
 use super::*;
-use weavon_archive::gather::Keep as _;
+use weavon_archive::gather::{Gather as _, Keep as _};
 
 /// Returns `true` when a space belongs between two runs across a group/wrapper
 /// boundary (where `assemble()` trims outer whitespace).
@@ -272,10 +272,7 @@ pub(crate) fn ordered_attributes(labels: &[&str]) -> Option<ListAttributes> {
             .or_else(|| label.strip_suffix('.'))?;
         (!label.is_empty()).then(|| label.to_owned())
     };
-    let cores: Vec<String> = labels
-        .iter()
-        .map(|label| core(label))
-        .collect::<Option<_>>()?;
+    let cores: Vec<String> = labels.iter().map(|label| core(label)).gather_all()?;
     let first_core = cores.first()?;
     let (style, start) = if cores
         .iter()

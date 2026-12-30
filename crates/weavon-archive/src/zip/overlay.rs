@@ -108,7 +108,10 @@ impl<'a> ArchiveOverlay<'a> {
     /// a part above `max_ratio`. Returns an error when the package has no part
     /// `name`, or when `bytes` is larger than `max_entry`.
     pub fn replace(&mut self, name: impl Into<String>, bytes: Vec<u8>) -> Result<(), ArchiveError> {
-        let name = name.into();
+        self.replace_part(name.into(), bytes)
+    }
+
+    fn replace_part(&mut self, name: String, bytes: Vec<u8>) -> Result<(), ArchiveError> {
         self.check_size(&name, &bytes)?;
         match self.slot(&name) {
             Some(Slot::Source(idx)) => {
@@ -137,7 +140,10 @@ impl<'a> ArchiveOverlay<'a> {
     /// Replace them when the new part needs a content type or a
     /// relationship.
     pub fn add(&mut self, name: impl Into<String>, bytes: Vec<u8>) -> Result<(), ArchiveError> {
-        let name = name.into();
+        self.add_part(name.into(), bytes)
+    }
+
+    fn add_part(&mut self, name: String, bytes: Vec<u8>) -> Result<(), ArchiveError> {
         check_safe_relative_path(&name)?;
         self.check_size(&name, &bytes)?;
         if self.slot(&name).is_some() {

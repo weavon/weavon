@@ -84,6 +84,7 @@ impl XmlElement {
     }
 
     /// Iterates over all child elements with matching namespace URI and local name.
+    #[inline(never)]
     pub fn children_ns<'a, 'b>(&'a self, ns: &'b str, local: &'b str) -> FilteredElements<'a, 'b> {
         FilteredElements {
             inner: self.children.iter(),
@@ -93,6 +94,7 @@ impl XmlElement {
     }
 
     /// Iterates over all child elements with matching local name.
+    #[inline(never)]
     pub fn children_local<'a, 'b>(&'a self, local: &'b str) -> FilteredElements<'a, 'b> {
         FilteredElements {
             inner: self.children.iter(),

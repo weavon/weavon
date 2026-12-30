@@ -213,7 +213,7 @@ fn parse_xml_with(value: &str, name: &str, budget: &XmlBudget) -> Result<XmlDoc>
         error
             .native_refusal("ODT reference")
             .unwrap_or_else(|| Error::Xml {
-                file: weavon_core::shared::text_owned(weavon_data::concat3("'", &*name, "'")),
+                file: weavon_core::shared::text_owned(weavon_data::concat3("'", name, "'")),
                 message: error.format_pandoc(),
             })
     }))

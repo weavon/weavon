@@ -191,6 +191,7 @@ impl<V> U32Map<V> {
         self.idx.get(key).map(|&i| &self.vals[i].1)
     }
 
+    #[inline(never)]
     pub(crate) fn insert(&mut self, key: u32, value: V) {
         if let Some(&i) = self.idx.get(&key) {
             self.vals[i].1 = value;

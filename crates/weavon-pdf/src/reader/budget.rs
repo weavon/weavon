@@ -72,6 +72,7 @@ fn take(left: &mut usize, amount: usize, exhausted: &mut bool) -> bool {
 impl Budget {
     /// Returns the full budget. The text budget is also at most the output
     /// size limit of `context`.
+    #[inline(never)]
     pub(crate) fn new(context: &Context) -> Self {
         let output = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
         Budget {

@@ -26,6 +26,7 @@ pub(super) fn table_rows(table: &Table) -> (bool, Vec<&Row>) {
 
 /// Renders the cells of `rows` and puts them in a grid of `width` columns.
 /// The other places of a span and the places without a cell get the default.
+#[inline(never)]
 pub(super) fn expand<'w, T: Default>(
     writer: &mut Writer<'w>,
     rows: &[&Row],
