@@ -1,0 +1,109 @@
+[workspace]
+resolver = "3"
+members = [
+    "press",
+    "proof",
+    "crates/weavon-accessible-math",
+    "crates/weavon-again",
+    "crates/weavon-book",
+    "crates/weavon-brotli",
+    "crates/weavon-bst",
+    "crates/weavon-change-set",
+    "crates/weavon-companion-ipc",
+    "crates/weavon-current-engine",
+    "crates/weavon-disclose",
+    "crates/weavon-drawingml",
+    "crates/weavon-einvoice-eval",
+    "crates/weavon-flow",
+    "crates/weavon-ixbrl",
+    "crates/weavon-layout-fit",
+    "crates/weavon-living",
+    "crates/weavon-norm",
+    "crates/weavon-office-io",
+    "crates/weavon-office-layout-rules",
+    "crates/weavon-office-merge",
+    "crates/weavon-office-metrics",
+    "crates/weavon-office-pagination",
+    "crates/weavon-page-diff",
+    "crates/weavon-proof-check",
+    "crates/weavon-resolve",
+    "crates/weavon-safe-output",
+    "crates/weavon-scene-docx",
+    "crates/weavon-smt",
+    "crates/weavon-tex-semantic",
+    "crates/weavon-truth-checker",
+    "crates/weavon-unplot",
+    "crates/weavon-vector-raster",
+    "crates/weavon-word-layout",
+    "crates/weavon-xlsx-adapter",
+    "crates/weavon-xlsx-calc-core",
+    "crates/weavon-zk",
+]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+weavon-alloc = { path = "../crates/weavon-alloc", version = "=0.3.3" }
+weavon-accessible-math = { path = "crates/weavon-accessible-math" }
+weavon-again = { path = "crates/weavon-again" }
+weavon-base = { path = "../crates/weavon-base", version = "=0.3.3" }
+weavon-brotli = { path = "crates/weavon-brotli" }
+weavon-bst = { path = "crates/weavon-bst" }
+weavon-change-set = { path = "crates/weavon-change-set", default-features = false }
+weavon-companion-ipc = { path = "crates/weavon-companion-ipc" }
+weavon-current-engine = { path = "crates/weavon-current-engine" }
+weavon-disclose = { path = "crates/weavon-disclose" }
+weavon-drawingml = { path = "crates/weavon-drawingml" }
+weavon-einvoice-eval = { path = "crates/weavon-einvoice-eval" }
+weavon-flow = { path = "crates/weavon-flow" }
+weavon-ixbrl = { path = "crates/weavon-ixbrl" }
+weavon-office-io = { path = "crates/weavon-office-io" }
+weavon-office-layout-rules = { path = "crates/weavon-office-layout-rules" }
+weavon-office-metrics = { path = "crates/weavon-office-metrics" }
+weavon-office-pagination = { path = "crates/weavon-office-pagination" }
+weavon-opc-kernel = { path = "../crates/weavon-opc-kernel", version = "=0.3.3" }
+weavon-page-diff = { path = "crates/weavon-page-diff" }
+weavon-proof-check = { path = "crates/weavon-proof-check" }
+weavon-resolve = { path = "crates/weavon-resolve" }
+weavon-scene-docx = { path = "crates/weavon-scene-docx" }
+weavon-smt = { path = "crates/weavon-smt" }
+weavon-truth-checker = { path = "crates/weavon-truth-checker" }
+weavon-unplot = { path = "crates/weavon-unplot" }
+weavon-vector-raster = { path = "crates/weavon-vector-raster" }
+weavon-xlsx-adapter = { path = "crates/weavon-xlsx-adapter" }
+weavon-xlsx-calc-core = { path = "crates/weavon-xlsx-calc-core" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+
+[workspace.lints.clippy]
+allow_attributes_without_reason = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+
+[profile.dev]
+debug = false
+
+[profile.test]
+debug = false
+opt-level = 1
+
+[profile.test.package.weavon-zk]
+opt-level = 2
+
+[profile.release]
+debug = false
+
+[profile.dist]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

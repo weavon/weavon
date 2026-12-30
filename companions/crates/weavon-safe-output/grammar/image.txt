@@ -1,0 +1,22 @@
+safe.image.v1
+disarm.image.strict
+PNG with dimensions 1 through 65535. Verify each CRC, the color model and strict zlib.
+Allow only IHDR PLTE tRNS sRGB gAMA cHRM pHYs bKGD IDAT IEND. Only IDAT repeats. All other chunks
+come before IDAT, the color space chunks before PLTE, and PLTE before tRNS and bKGD.
+gAMA is 45455 and cHRM holds the sRGB values. A density is 1 through 2147483647 per meter or as a
+ratio. A tRNS or bKGD sample fits the bit depth, and an index names a palette entry.
+Decode all rows including Adam7. Filters are 0 through 4, spare bits are zero, and each indexed
+sample names a palette entry.
+Zlib has no dictionary. Codes are complete, distances stay inside the declared window and the output,
+only the last block can be empty, padding bits are zero and the checksum ends the stream.
+JPEG with SOI, optional JFIF 1.0 through 1.2 without thumbnail, DQT DHT DRI SOF0 or SOF2, SOS and EOI.
+Samples and quantization steps have 8 bits, and a step is not zero. Components have the numbers 1, 1
+through 3, or 1 through 4 without JFIF. Sampling factors are 1 through 4 and divide the largest one.
+An interleaved unit has at most 10 blocks. A scan uses each table and interval before a new one
+replaces it and before EOI.
+Decode each Huffman symbol of each scan. DC sizes are 0 through 11 with values in 12 signed bits, AC
+sizes are 0 through 10, and each run ends inside its band. Progressive scans send each bit of each
+coefficient once, from high to low. Padding bits are one, and restart markers follow each interval in
+order. No byte is left between the last symbol and the next marker.
+Compare one image page by decoded samples and color model. No suffix.
+rules-sha256 61534433099ae5a9c762f44503838e66dd4f678d15171e5fa9516b00570410c7

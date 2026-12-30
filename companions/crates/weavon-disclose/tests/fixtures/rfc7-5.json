@@ -1,0 +1,62 @@
+{
+  "schema": "weavon.certificate",
+  "schema_version": "1.0",
+  "certificate_id": "cert_9988776655443322",
+  "claim": "faithful_redaction",
+  "inputs": [
+    {
+      "role": "commitment_root",
+      "artifact_id": "radix3-root-01",
+      "digest_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "byte_size": 32
+    },
+    {
+      "role": "issuer_registration",
+      "artifact_id": "issuer-reg-2026",
+      "digest_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "byte_size": 256
+    }
+  ],
+  "output": {
+    "role": "disclosed_pdf",
+    "artifact_id": "disclosed-view.pdf",
+    "digest_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "byte_size": 94208
+  },
+  "policy": {
+    "policy_id": "disclose.radix3_order_v1",
+    "policy_version": "1.0.0",
+    "policy_digest_sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+  },
+  "revision": {
+    "revision_id": "disclose-view-01",
+    "source_tree_digest_sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+  },
+  "checker_version": "0.4.0",
+  "producer": "weavon-disclose 0.4.0",
+  "coverage": {
+    "applicability": "applicable",
+    "unit": "word",
+    "covered": 412,
+    "total": 412,
+    "population_digest": "6666666666666666666666666666666666666666666666666666666666666666",
+    "population_source": "disclosed_visible_word_inventory_v1"
+  },
+  "evidence": {
+    "kind": "digest_binding",
+    "artifact_schema": "weavon.disclosure",
+    "artifact_digest_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+    "artifact_bytes": 379318,
+    "proof_profile": "disclose.radix3_order_v1",
+    "bound_digests": [
+      {
+        "label": "commitment_root",
+        "digest_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      {
+        "label": "disclosed_pdf",
+        "digest_sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+      }
+    ]
+  }
+}

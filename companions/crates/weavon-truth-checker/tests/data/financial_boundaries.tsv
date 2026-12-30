@@ -1,0 +1,19 @@
+source	financial.pdf	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+table	1	1
+title	Revenue (USD millions)
+head	Region	2025	2026	bps	pp	Basis points	% change
+row	North	1,204	1,310	220	2.2	220	8.8
+row	South	2,417	2,290	530	5.3	530	-5.3
+row	Total	3,621	3,600	400	4.0	400	-0.6
+table	2	1
+title	Fund results
+head	Item	2026 (%)
+row	Bond return	-12.34
+prose	2	2	Bond return was -12.34% in 2026.
+table	3	1
+title	Revenue (USD millions)
+head	Item	2026
+row	Other services	1,200
+row	Other services	1,200
+row	Total	1,200
+prose	3	2	Other services were $1,200 million in 2026.

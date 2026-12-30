@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase" xmlns:xlink="http://www.w3.org/1999/xlink">
+<link:calculationLink xlink:type="extended" xlink:role="http://example.com/role/Income">
+<link:loc xlink:type="locator" xlink:href="ex-2025.xsd#ex_Profit" xlink:label="profit"/>
+<link:loc xlink:type="locator" xlink:href="ex-2025.xsd#ex_Sales" xlink:label="sales"/>
+<link:loc xlink:type="locator" xlink:href="ex-2025.xsd#ex_Costs" xlink:label="costs"/>
+<link:calculationArc xlink:type="arc" xlink:arcrole="http://www.xbrl.org/2003/arcrole/summation-item" xlink:from="profit" xlink:to="sales" order="1" weight="1"/>
+<link:calculationArc xlink:type="arc" xlink:arcrole="http://www.xbrl.org/2003/arcrole/summation-item" xlink:from="profit" xlink:to="costs" order="2" weight="-1"/>
+</link:calculationLink>
+</link:linkbase>

@@ -1,6 +1,408 @@
 {
   "entries": [
     {
+      "path": "companions/README.md",
+      "text": "64-bit body length. The header occupies 1 to 4,096 bytes. Job IDs start",
+      "class": "not-a-fact",
+      "reason": "The limit belongs to the frame format."
+    },
+    {
+      "path": "companions/crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "203B:reference mark,double exclamation mark,interrobang,overline,undertie,character tie",
+      "class": "not-a-fact",
+      "reason": "The leading hexadecimal digits are Unicode code points."
+    },
+    {
+      "path": "companions/crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "210B:script capital h,black-letter capital h,double-struck capital h,planck constant",
+      "class": "not-a-fact",
+      "reason": "The leading hexadecimal digits are Unicode code points."
+    },
+    {
+      "path": "companions/crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "212B:angstrom sign,script capital b,black-letter capital c,estimated symbol,script small e",
+      "class": "not-a-fact",
+      "reason": "The leading hexadecimal digits are Unicode code points."
+    },
+    {
+      "path": "companions/crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "213B:facsimile sign,double-struck small pi,double-struck small gamma,double-struck capital gamma",
+      "class": "not-a-fact",
+      "reason": "The leading hexadecimal digits are Unicode code points."
+    },
+    {
+      "path": "companions/crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "225B:star equals,delta equal to,equal to by definition,measured by,questioned equal to",
+      "class": "not-a-fact",
+      "reason": "The leading hexadecimal digits are Unicode code points."
+    },
+    {
+      "path": "companions/crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "228B:superset of with not equal to,multiset,multiset multiplication,multiset union",
+      "class": "not-a-fact",
+      "reason": "The leading hexadecimal digits are Unicode code points."
+    },
+    {
+      "path": "companions/crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "229B:circled asterisk operator,circled equals,circled dash,squared plus,squared minus",
+      "class": "not-a-fact",
+      "reason": "The leading hexadecimal digits are Unicode code points."
+    },
+    {
+      "path": "companions/crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "292B:rising diagonal crossing falling diagonal,falling diagonal crossing rising diagonal",
+      "class": "not-a-fact",
+      "reason": "The leading hexadecimal digits are Unicode code points."
+    },
+    {
+      "path": "companions/crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "293B:bottom arc anticlockwise arrow,top arc clockwise arrow with minus",
+      "class": "not-a-fact",
+      "reason": "The leading hexadecimal digits are Unicode code points."
+    },
+    {
+      "path": "companions/crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "296B:leftwards harpoon with barb down below long dash",
+      "class": "not-a-fact",
+      "reason": "The leading hexadecimal digits are Unicode code points."
+    },
+    {
+      "path": "companions/crates/weavon-accessible-math/src/symbols/names.txt",
+      "text": "299B:measured angle opening left,right angle variant with square,measured right angle with dot",
+      "class": "not-a-fact",
+      "reason": "The leading hexadecimal digits are Unicode code points."
+    },
+    {
+      "path": "companions/crates/weavon-again/src/decimal.rs",
+      "text": "/// The normalized base unit. Percent values use 5 for 5%.",
+      "class": "not-a-fact",
+      "reason": "The example defines the representation of decimal values."
+    },
+    {
+      "path": "companions/crates/weavon-brotli/NOTICE.md",
+      "text": "[MIT licence](https://github.com/google/brotli/blob/v1.2.0/LICENSE)",
+      "class": "not-a-fact",
+      "reason": "The licence link pins a specific upstream revision."
+    },
+    {
+      "path": "companions/crates/weavon-brotli/README.md",
+      "text": "Each input length must fit in 16 MiB. The maximum output is the smallest of",
+      "class": "not-a-fact",
+      "reason": "The value describes the decoder limits or its fixture inputs."
+    },
+    {
+      "path": "companions/crates/weavon-brotli/README.md",
+      "text": "The release tests include 100,000 deterministic mutations.",
+      "class": "not-a-fact",
+      "reason": "The value describes the decoder limits or its fixture inputs."
+    },
+    {
+      "path": "companions/crates/weavon-brotli/README.md",
+      "text": "[`BrotliLimits`] defaults to a 16 MiB cap and a maximum window width of 62.",
+      "class": "not-a-fact",
+      "reason": "The value describes the decoder limits or its fixture inputs."
+    },
+    {
+      "path": "companions/crates/weavon-brotli/README.md",
+      "text": "output as history. [`decode_to`] sends provisional chunks of at most 64 KiB.",
+      "class": "not-a-fact",
+      "reason": "The value describes the decoder limits or its fixture inputs."
+    },
+    {
+      "path": "companions/crates/weavon-brotli/README.md",
+      "text": "the allowance, 16 MiB, and 65,536 plus 128 times the shorter input length.",
+      "class": "not-a-fact",
+      "reason": "The value describes the decoder limits or its fixture inputs."
+    },
+    {
+      "path": "companions/crates/weavon-brotli/src/lib.rs",
+      "text": "/// Send provisional chunks of at most 64 KiB and return the decoded byte count.",
+      "class": "not-a-fact",
+      "reason": "The value describes the decoder limits or its fixture inputs."
+    },
+    {
+      "path": "companions/crates/weavon-bst/README.md",
+      "text": "A long token can exceed 79 bytes. URLs and citation keys stay intact.",
+      "class": "not-a-fact",
+      "reason": "The threshold describes line wrapping in the bibliography formatter."
+    },
+    {
+      "path": "companions/crates/weavon-bst/README.md",
+      "text": "It wraps at whitespace near 79 bytes and indents continuations by two spaces.",
+      "class": "not-a-fact",
+      "reason": "The threshold describes line wrapping in the bibliography formatter."
+    },
+    {
+      "path": "companions/crates/weavon-change-set/README.md",
+      "text": "A writer builds a private candidate, reads it back, runs `Readback::validate` on it and flushes it. Then it creates the next entry in `heads/` with an exclusive hard link. The file system refuses the link when the entry exists, so two writers cannot both win. The lock only prevents repeated work. When a writer crashes, the next one removes its lock after 5 seconds. `FsDisk::with_lease` changes this time.",
+      "class": "not-a-fact",
+      "reason": "The value describes the file store protocol and its bounds."
+    },
+    {
+      "path": "companions/crates/weavon-change-set/src/fs.rs",
+      "text": "/// removes it. The default is 5 seconds. A short lease costs repeated work",
+      "class": "not-a-fact",
+      "reason": "The value describes the file store protocol and its bounds."
+    },
+    {
+      "path": "companions/crates/weavon-change-set/src/recover.rs",
+      "text": "/// How many names one cleanup lists. Names of 255 bytes still fit in",
+      "class": "not-a-fact",
+      "reason": "The value describes the file store protocol and its bounds."
+    },
+    {
+      "path": "companions/crates/weavon-change-set/tests/suite/concurrent.rs",
+      "text": "/// Memory worlds have no writer lock. File worlds have a lease of 20 ms, which",
+      "class": "not-a-fact",
+      "reason": "The value belongs to a test case or its test setup."
+    },
+    {
+      "path": "companions/crates/weavon-change-set/tests/suite/concurrent.rs",
+      "text": "/// Two writers and two readers, each with its own handle.",
+      "class": "not-a-fact",
+      "reason": "The value belongs to a test case or its test setup."
+    },
+    {
+      "path": "companions/crates/weavon-change-set/tests/suite/crash.rs",
+      "text": "/// The known-bad control for the two tests above.",
+      "class": "not-a-fact",
+      "reason": "The value belongs to a test case or its test setup."
+    },
+    {
+      "path": "companions/crates/weavon-flow/src/frontier.rs",
+      "text": "/// Neutral unmodified typography (`100% hz`, `0 em tracking`, `100% leading`).",
+      "class": "not-a-fact",
+      "reason": "The values describe the layout scale in basis points."
+    },
+    {
+      "path": "companions/crates/weavon-flow/src/measure.rs",
+      "text": "/// - `hz_scale_min_bps..=hz_scale_max_bps` lies within `[9500, 10500]` (`[95.0%, 105.0%]`).",
+      "class": "not-a-fact",
+      "reason": "The values describe the layout scale in basis points."
+    },
+    {
+      "path": "companions/crates/weavon-flow/src/measure.rs",
+      "text": "/// - `leading_min_bps..=leading_max_bps` lies within `[8500, 12000]` (`[85.0%, 120.0%]`).",
+      "class": "not-a-fact",
+      "reason": "The values describe the layout scale in basis points."
+    },
+    {
+      "path": "companions/crates/weavon-flow/src/measure.rs",
+      "text": "/// Exact integer scaling by basis points (`10_000 bps = 100%`), rounded to nearest",
+      "class": "not-a-fact",
+      "reason": "The values describe the layout scale in basis points."
+    },
+    {
+      "path": "companions/crates/weavon-ixbrl/src/decimal.rs",
+      "text": "/// An exact decimal number, `units * 10^exponent`.",
+      "class": "not-a-fact",
+      "reason": "The example defines the representation of decimal values."
+    },
+    {
+      "path": "companions/crates/weavon-ixbrl/src/decimal.rs",
+      "text": "/// Makes the number `units * 10^exponent`.",
+      "class": "not-a-fact",
+      "reason": "The example defines the representation of decimal values."
+    },
+    {
+      "path": "companions/crates/weavon-ixbrl/src/emit.rs",
+      "text": "//! Writes a graph as `weavon.number_graph` JSON of version 1.0.",
+      "class": "not-a-fact",
+      "reason": "The number identifies a wire format."
+    },
+    {
+      "path": "companions/crates/weavon-ixbrl/src/emit.rs",
+      "text": "/// Writes the graph as a `weavon.number_graph` document of version 1.0.",
+      "class": "not-a-fact",
+      "reason": "The number identifies a wire format."
+    },
+    {
+      "path": "companions/crates/weavon-ixbrl/src/ixbrl.rs",
+      "text": "/// The text is longer than 256 bytes.",
+      "class": "not-a-fact",
+      "reason": "This is the limit on a filing field."
+    },
+    {
+      "path": "companions/crates/weavon-living/src/pdf.rs",
+      "text": "// The vector reader counts each use of a cached stream against its 16 MiB limit.",
+      "class": "not-a-fact",
+      "reason": "This is the decoded stream budget."
+    },
+    {
+      "path": "companions/crates/weavon-office-layout-rules/src/table_layout.rs",
+      "text": "/// The preferred width of the table in twips. 100% is the text column, less the outer",
+      "class": "not-a-fact",
+      "reason": "These are Office layout units and ratios."
+    },
+    {
+      "path": "companions/crates/weavon-office-layout-rules/src/table_layout.rs",
+      "text": "/// The width in twips when `whole` is 100%. `None` for [`PreferredWidth::Auto`] and for a",
+      "class": "not-a-fact",
+      "reason": "These are Office layout units and ratios."
+    },
+    {
+      "path": "companions/crates/weavon-office-layout-rules/src/table_layout/autofit.rs",
+      "text": "/// Turns the shares into widths of a table that is `whole` wide. Shares above 100% together",
+      "class": "not-a-fact",
+      "reason": "These are Office layout units and ratios."
+    },
+    {
+      "path": "companions/crates/weavon-office-layout-rules/src/table_layout/fixed.rs",
+      "text": "/// width of the table. Word keeps the saved grid when the shares of a row are above 100%.",
+      "class": "not-a-fact",
+      "reason": "The example defines the representation of decimal values."
+    },
+    {
+      "path": "companions/crates/weavon-office-layout-rules/src/units.rs",
+      "text": "//! The two length units of the Office formats, as separate types.",
+      "class": "not-a-fact",
+      "reason": "These are Office layout units and ratios."
+    },
+    {
+      "path": "companions/crates/weavon-office-metrics/src/word_leading.rs",
+      "text": "/// - An exact height has its baseline at 80% of the height.",
+      "class": "not-a-fact",
+      "reason": "This is the definition of a line metric."
+    },
+    {
+      "path": "companions/crates/weavon-office-metrics/src/word_leading.rs",
+      "text": "/// Integer scaled points. One point contains 65,536 units.",
+      "class": "not-a-fact",
+      "reason": "This is the definition of a line metric."
+    },
+    {
+      "path": "companions/crates/weavon-office-pagination/tests/notes.rs",
+      "text": "// 25 points hold 6 of 7 lines, but two lines must go on.",
+      "class": "not-a-fact",
+      "reason": "The value belongs to a test case or its test setup."
+    },
+    {
+      "path": "companions/crates/weavon-page-diff/src/raster.rs",
+      "text": "/// Multi-plate separation surface (e.g. CMYK or spot color plates, 1 byte per pixel per plate).",
+      "class": "not-a-fact",
+      "reason": "The value describes the pixel representation."
+    },
+    {
+      "path": "companions/crates/weavon-proof-check/src/living.rs",
+      "text": "/// The exact two-sided sign test with a 95% interval for the median.",
+      "class": "not-a-fact",
+      "reason": "The interval is part of the statistical method."
+    },
+    {
+      "path": "companions/crates/weavon-proof-check/src/wire.rs",
+      "text": "/// Version 1.1 adds only the glyph claim.",
+      "class": "not-a-fact",
+      "reason": "The version identifies a certificate format."
+    },
+    {
+      "path": "companions/crates/weavon-proof-check/tests/suite/numbers.rs",
+      "text": "// The widest tail that holds at most 2.5% on each side.",
+      "class": "not-a-fact",
+      "reason": "The value belongs to a test case or its test setup."
+    },
+    {
+      "path": "companions/crates/weavon-resolve/src/graph/relation.rs",
+      "text": "/// `rose 5% from 40 to 42`. A solver without such words can prove the",
+      "class": "not-a-fact",
+      "reason": "This is an example claim."
+    },
+    {
+      "path": "companions/crates/weavon-safe-output/grammar/font.txt",
+      "text": "string    a name record with 1 through 512 bytes of text without controls",
+      "class": "not-a-fact",
+      "reason": "This is a fixed constraint in the acceptance grammar."
+    },
+    {
+      "path": "companions/crates/weavon-safe-output/grammar/office.txt",
+      "text": "%label         1 through 255 bytes of trimmed text",
+      "class": "not-a-fact",
+      "reason": "This is a fixed constraint in the acceptance grammar."
+    },
+    {
+      "path": "companions/crates/weavon-safe-output/grammar/office.txt",
+      "text": "%sheet         1 through 31 bytes without the characters [ ] : * ? / \\ and the apostrophe, and",
+      "class": "not-a-fact",
+      "reason": "This is a fixed constraint in the acceptance grammar."
+    },
+    {
+      "path": "companions/crates/weavon-safe-output/grammar/office.txt",
+      "text": "XML is UTF-8 without a byte order mark. An optional declaration has version 1.0, encoding UTF-8 and",
+      "class": "not-a-fact",
+      "reason": "This is a fixed constraint in the acceptance grammar."
+    },
+    {
+      "path": "companions/crates/weavon-tex-semantic/src/bibliography/control.rs",
+      "text": "/// The control file format of BibLaTeX 3, from version 3.0 to 3.11.",
+      "class": "not-a-fact",
+      "reason": "The versions identify BibLaTeX control formats."
+    },
+    {
+      "path": "companions/crates/weavon-truth-checker/src/fixed.rs",
+      "text": "/// An exact decimal, equal to `units * 10^exponent`.",
+      "class": "not-a-fact",
+      "reason": "The example defines the representation of decimal values."
+    },
+    {
+      "path": "companions/crates/weavon-truth-checker/src/fixed.rs",
+      "text": "/// Makes the value `units * 10^exponent`.",
+      "class": "not-a-fact",
+      "reason": "The example defines the representation of decimal values."
+    },
+    {
+      "path": "companions/crates/weavon-truth-checker/src/prose.rs",
+      "text": "/// Compares a claim with a cell. `fell 1.1 percent` equals a cell of `-1.1`.",
+      "class": "not-a-fact",
+      "reason": "This is an example comparison."
+    },
+    {
+      "path": "companions/crates/weavon-truth-checker/src/wire.rs",
+      "text": "//! The `weavon.number_graph` JSON of version 1.0.",
+      "class": "not-a-fact",
+      "reason": "The number identifies a wire format."
+    },
+    {
+      "path": "companions/crates/weavon-truth-checker/src/wire.rs",
+      "text": "/// Writes the graph as a `weavon.number_graph` document of version 1.0.",
+      "class": "not-a-fact",
+      "reason": "The number identifies a wire format."
+    },
+    {
+      "path": "companions/crates/weavon-word-layout/README.md",
+      "text": "`examples/unicode_conformance.rs` runs the bidirectional and line break rules on the Unicode 18.0 test files. The [Unicode licence](UNICODE-LICENSE.txt) covers those tables.",
+      "class": "not-a-fact",
+      "reason": "This is the version of the Unicode conformance data."
+    },
+    {
+      "path": "companions/crates/weavon-xlsx-adapter/src/writer.rs",
+      "text": "/// The formula is longer than 8,192 UTF-16 units.",
+      "class": "not-a-fact",
+      "reason": "The value is a spreadsheet format limit."
+    },
+    {
+      "path": "companions/crates/weavon-xlsx-adapter/src/writer.rs",
+      "text": "/// The text is longer than 32,767 UTF-16 units.",
+      "class": "not-a-fact",
+      "reason": "The value is a spreadsheet format limit."
+    },
+    {
+      "path": "companions/crates/weavon-xlsx-calc-core/src/lexer.rs",
+      "text": "/// An operator or a delimiter of one or two bytes.",
+      "class": "not-a-fact",
+      "reason": "This is a property of the formula tokenizer."
+    },
+    {
+      "path": "companions/press/NOTICE.md",
+      "text": "[MIT licence](https://github.com/google/brotli/blob/v1.2.0/LICENSE)",
+      "class": "not-a-fact",
+      "reason": "The licence link pins a specific upstream revision."
+    },
+    {
+      "path": "companions/proof/NOTICE.md",
+      "text": "[MIT licence](https://github.com/google/brotli/blob/v1.2.0/LICENSE)",
+      "class": "not-a-fact",
+      "reason": "The licence link pins a specific upstream revision."
+    },
+    {
       "path": "crates/weavon-cli/cold_texts.txt",
       "text": "                             Key files hold 32 bytes or 64 hex digits.",
       "class": "not-a-fact",

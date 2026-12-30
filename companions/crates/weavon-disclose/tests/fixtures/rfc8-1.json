@@ -1,0 +1,141 @@
+{
+  "schema": "weavon.disclosure",
+  "schema_version": "1.0",
+  "merkle_root": "19d08165688f39e0fa8eb54826adccbc015a73c8e3c66b259f1be27af456b5a2",
+  "capacity_pages": 1,
+  "capacity_units": 1280,
+  "layers": 7,
+  "start_node": "a1000000000000000000000000000001",
+  "end_node": "a100000000000000000000000000000b",
+  "proof_class": {
+    "class_id": "radix3_registered_p1",
+    "tree_height": 15,
+    "padded_envelope_bytes": 65536,
+    "leaf_byte_layout": "radix3_single_block_50b_v1",
+    "filler_domain_tag": "03"
+  },
+  "handle": {
+    "kind": "registered",
+    "document_handle": "doc_2026_q4_settlement_001",
+    "registry_id": "registry.weavon_issuer_v1",
+    "issuer_key_fingerprint_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "policy_id": "disclose.radix3_redaction_v1",
+    "policy_digest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "canonicalizer_id": "canon.pdf_stream_v1",
+    "signature_algorithm": "ecdsa_p384_sha384",
+    "issuer_root_signature_b64": "MEYCIQDf0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=="
+  },
+  "disclosed_output": {
+    "digest_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "page_count": 1,
+    "byte_size": 24576
+  },
+  "steps": [
+    {
+      "step_kind": "visible_unit",
+      "unit_kind": "word",
+      "tree_slot": 0,
+      "from_node": "a1000000000000000000000000000001",
+      "to_node": "a1000000000000000000000000000002",
+      "salt": "b1000000000000000000000000000001",
+      "text": "Amount",
+      "style_digest_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "outline_digest_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "step_kind": "mask",
+      "mask_id": "m_1",
+      "from_node": "a1000000000000000000000000000002",
+      "to_node": "a1000000000000000000000000000009",
+      "edges": [
+        {
+          "layer": 0,
+          "tree_slot": 1,
+          "from_node": "a1000000000000000000000000000002",
+          "to_node": "a1000000000000000000000000000003",
+          "salt": "b1000000000000000000000000000002"
+        },
+        {
+          "layer": 1,
+          "tree_slot": 2,
+          "from_node": "a1000000000000000000000000000003",
+          "to_node": "a1000000000000000000000000000004",
+          "salt": "b1000000000000000000000000000003"
+        },
+        {
+          "layer": 2,
+          "tree_slot": 3,
+          "from_node": "a1000000000000000000000000000004",
+          "to_node": "a1000000000000000000000000000005",
+          "salt": "b1000000000000000000000000000004"
+        },
+        {
+          "layer": 3,
+          "tree_slot": 4,
+          "from_node": "a1000000000000000000000000000005",
+          "to_node": "a1000000000000000000000000000006",
+          "salt": "b1000000000000000000000000000005"
+        },
+        {
+          "layer": 4,
+          "tree_slot": 5,
+          "from_node": "a1000000000000000000000000000006",
+          "to_node": "a1000000000000000000000000000007",
+          "salt": "b1000000000000000000000000000006"
+        },
+        {
+          "layer": 5,
+          "tree_slot": 6,
+          "from_node": "a1000000000000000000000000000007",
+          "to_node": "a1000000000000000000000000000008",
+          "salt": "b1000000000000000000000000000007"
+        },
+        {
+          "layer": 6,
+          "tree_slot": 7,
+          "from_node": "a1000000000000000000000000000008",
+          "to_node": "a1000000000000000000000000000009",
+          "salt": "b1000000000000000000000000000008"
+        }
+      ]
+    },
+    {
+      "step_kind": "visible_unit",
+      "unit_kind": "para_break",
+      "tree_slot": 8,
+      "from_node": "a1000000000000000000000000000009",
+      "to_node": "a100000000000000000000000000000a",
+      "salt": "b1000000000000000000000000000009"
+    },
+    {
+      "step_kind": "visible_unit",
+      "unit_kind": "word",
+      "tree_slot": 9,
+      "from_node": "a100000000000000000000000000000a",
+      "to_node": "a100000000000000000000000000000b",
+      "salt": "b100000000000000000000000000000a",
+      "text": "Approved",
+      "style_digest_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "outline_digest_sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+    }
+  ],
+  "merkle_proof": {
+    "hash_algorithm": "sha256",
+    "tree_height": 15,
+    "siblings": [
+      "f50d220994e023ea32be4743999196334dedb990a5eb3c9d721fcf33b8655da8",
+      "41d999d612c5d03a51dabfe0ed4673535b396bb2c5ee64e44f1d2ed5602a5f8c",
+      "f24cef8657b2834a9b07e178c689cccc5d90e492e1cd7e3283530ab02e68c790",
+      "a6f1cea8fb6272a426ddeade043d140013a82f58b9fad9a04209dbec65aa46e9",
+      "242d659ea661640066fa809b3002099855fbe57638c5ac738efb444c31c96611",
+      "ec6e22fed8b93717d77ba63f7949de9579f535b6b673fb45bc319a01929939cb",
+      "d03bfbc473e41ce49028b82a13f158720ad018431665756a197f3969e33c7f3e",
+      "859810975ab890a11366d83d3f05de1a90918905e9d51f678dbe60693b092f13",
+      "c92f0adf935f1fcf6f8c55fa326669dd8aafd4a761368f1a4a601386ffa7b381",
+      "58957cd0dcc0e9c637946f0903a1707443476ea02ef7456ee504e39f60a616fe",
+      "755938c5ac7201aa35b248d27e4e13e18e0db6f430cbffdbf20fac66f06b96a5",
+      "1e7ccbcb077ad55b09431cc4a83a422cbfb752dc025783de7301e22350ab07f5",
+      "23b30cb2906869c256829320f89ea7d202b6c255f92ce37b1348918aac18f4c3"
+    ]
+  }
+}

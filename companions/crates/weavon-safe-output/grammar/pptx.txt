@@ -1,0 +1,108 @@
+safe.pptx.v1
+disarm.pptx.strict
+ppt/presentation.xml with p:presentation. Allow slides, masters, layouts and charts.
+Compare text, shapes, tables and pictures in slide order.
+The shared productions of safe.office.v1 apply. The last line binds them.
+A slide owns its layout and a layout owns its master. The graph is acyclic, so a master does not
+name its layouts. A chart holds its own values.
+
+productions
+part ppt/presentation.xml p:presentation officeDocument application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml -
+part ppt/slides/slide#.xml p:sld slide application/vnd.openxmlformats-officedocument.presentationml.slide+xml -
+part ppt/slideLayouts/slideLayout#.xml p:sldLayout slideLayout application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml p:sld
+part ppt/slideMasters/slideMaster#.xml p:sldMaster slideMaster application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml p:sldLayout
+part ppt/theme/theme#.xml a:theme theme application/vnd.openxmlformats-officedocument.theme+xml p:presentation|p:sldMaster
+part ppt/charts/chart#.xml c:chartSpace chart application/vnd.openxmlformats-officedocument.drawingml.chart+xml -
+part ppt/media/*.png png image image/png -
+part ppt/media/*.jpg jpeg image image/jpeg -
+part ppt/media/*.jpeg jpeg image image/jpeg -
+part ppt/fonts/*.ttf ttf font font/ttf -
+part ppt/fonts/*.otf otf font font/otf -
+part ppt/_rels/presentation.xml.rels Relationships - application/vnd.openxmlformats-package.relationships+xml -
+part ppt/slides/_rels/slide#.xml.rels Relationships - application/vnd.openxmlformats-package.relationships+xml -
+part ppt/slideLayouts/_rels/slideLayout#.xml.rels Relationships - application/vnd.openxmlformats-package.relationships+xml -
+part ppt/slideMasters/_rels/slideMaster#.xml.rels Relationships - application/vnd.openxmlformats-package.relationships+xml -
+%xmlns:p http://schemas.openxmlformats.org/presentationml/2006/main
+%xmlns:c http://schemas.openxmlformats.org/drawingml/2006/chart
+p:presentation xmlns:a=?%xmlns:a xmlns:p=%xmlns:p xmlns:r=?%xmlns:r > p:sldMasterIdLst p:sldIdLst! p:sldSz p:notesSz! p:embeddedFontLst
+p:sldMasterIdLst > p:sldMasterId+
+p:sldMasterId id=2147483648-4294967295&+masterid r:id=@slideMaster&+masterpart
+p:sldIdLst > p:sldId+
+p:sldId id=256-2147483647&+slideid r:id=@slide&+slidepart
+p:sldSz cx=914400-51206400 cy=914400-51206400
+p:notesSz cx=%uint cy=%uint
+p:embeddedFontLst > p:embeddedFont+
+p:embeddedFont > p:font! p:regular!
+p:font typeface=%label&+font
+p:regular r:id=@font
+p:sld xmlns:a=?%xmlns:a xmlns:c=?%xmlns:c xmlns:p=%xmlns:p xmlns:r=?%xmlns:r > p:cSld! p:clrMapOvr
+p:sldLayout xmlns:a=?%xmlns:a xmlns:c=?%xmlns:c xmlns:p=%xmlns:p xmlns:r=?%xmlns:r > p:cSld! p:clrMapOvr
+p:sldMaster xmlns:a=?%xmlns:a xmlns:c=?%xmlns:c xmlns:p=%xmlns:p xmlns:r=?%xmlns:r > p:cSld! p:clrMap!
+p:clrMap bg1=%slot tx1=%slot bg2=%slot tx2=%slot accent1=%slot accent2=%slot accent3=%slot accent4=%slot accent5=%slot accent6=%slot hlink=%slot folHlink=%slot
+p:clrMapOvr > a:masterClrMapping!
+a:masterClrMapping
+p:cSld name=?%label > p:spTree!
+p:spTree > p:nvGrpSpPr! p:grpSpPr! p:sp|p:pic|p:graphicFrame*
+p:nvGrpSpPr > p:cNvPr! p:cNvGrpSpPr! p:nvPr!
+p:cNvPr descr=?%text id=%uint&~shape name=%label|
+p:cNvGrpSpPr
+p:nvPr
+p:grpSpPr > a:xfrm/group
+a:xfrm/group rot=?%int > a:off! a:ext! a:chOff! a:chExt!
+a:chOff x=%int y=%int
+a:chExt cx=%uint cy=%uint
+p:sp > p:nvSpPr! p:spPr! p:txBody
+p:nvSpPr > p:cNvPr! p:cNvSpPr! p:nvPr!
+p:cNvSpPr
+p:spPr > a:xfrm a:prstGeom a:solidFill|a:noFill a:ln
+p:txBody > a:bodyPr! a:lstStyle a:p+
+p:pic > p:nvPicPr! p:blipFill! p:spPr!
+p:nvPicPr > p:cNvPr! p:cNvPicPr! p:nvPr!
+p:cNvPicPr
+p:blipFill > a:blip! a:stretch
+p:graphicFrame > p:nvGraphicFramePr! p:xfrm! a:graphic!
+p:nvGraphicFramePr > p:cNvPr! p:cNvGraphicFramePr! p:nvPr!
+p:cNvGraphicFramePr
+p:xfrm > a:off! a:ext!
+a:graphicData uri=http://schemas.openxmlformats.org/drawingml/2006/table > a:tbl!
+a:graphicData uri=http://schemas.openxmlformats.org/drawingml/2006/chart > c:chart/frame!
+a:tbl > a:tblPr a:tblGrid! a:tr+
+a:tblPr
+a:tblGrid > a:gridCol+
+a:gridCol w=1-51206400
+a:tr h=%uint > a:tc+
+a:tc > a:txBody! a:tcPr
+a:txBody > a:bodyPr! a:lstStyle a:p+
+a:tcPr > a:solidFill|a:noFill
+a:bodyPr
+a:lstStyle
+a:p > a:pPr a:r* a:endParaRPr
+a:pPr algn=?l|ctr|r|just
+a:r > a:rPr a:t!
+a:rPr b=?%bool i=?%bool lang=?%name sz=?100-400000 > a:solidFill a:latin a:ea a:cs
+a:endParaRPr b=?%bool i=?%bool lang=?%name sz=?100-400000 > a:solidFill a:latin a:ea a:cs
+a:t > #?%text
+c:chart/frame r:id=@chart
+c:chartSpace xmlns:a=?%xmlns:a xmlns:c=%xmlns:c xmlns:r=?%xmlns:r > c:chart!
+c:chart > c:plotArea!
+c:plotArea > c:layout c:barChart|c:lineChart|c:pieChart!
+c:layout
+c:barChart > c:barDir! c:grouping c:ser+
+c:barDir val=bar|col
+c:lineChart > c:grouping! c:ser+
+c:grouping val=clustered|stacked|percentStacked|standard
+c:pieChart > c:ser+
+c:ser > c:idx! c:order! c:tx c:cat c:val!
+c:idx val=%uint&~series
+c:order val=%uint&~order
+c:tx > c:v!
+c:cat > c:strLit|c:numLit!
+c:val > c:numLit!
+c:strLit > c:ptCount! c:pt+
+c:numLit > c:ptCount! c:pt/number+
+c:ptCount val=%siblings
+c:pt idx=%position > c:v!
+c:pt/number idx=%position > c:v/number!
+c:v > #?%text
+c:v/number > #%number
+rules-sha256 2982a902d2a5eb48bca1b7823f6c375f5471d133ffb5d9b519439802e4a52635

@@ -1,0 +1,75 @@
+\providecommand{\Lab}{Laboratory}
+\begin{thebibliography}{10}
+
+\bibitem{report}
+A.~Brown.
+\newblock Mapping the sea.
+\newblock Technical Report~A2, Lab, 1989.
+
+\bibitem{guide}
+M.~de~la Cruz.
+\newblock Tides and time.
+\newblock Museum handout, Kent, 1997.
+
+\bibitem{manual}
+The Delta Group, Berlin.
+\newblock {\em The Tool Manual}.
+\newblock 2001.
+
+\bibitem{collection}
+J.-P. Durand.
+\newblock Earth: A history.
+\newblock In A.~Bond, editor, {\em Sky}, pages 6--10. Hub, 1995.
+
+\bibitem{misc}
+M.~Green and A.~Scott.
+\newblock Grain and salt.
+\newblock Online, 2005.
+\newblock Revised.
+
+\bibitem{event}
+P.~Jones and I.~Black, editors.
+\newblock {\em A Meeting}.
+\newblock West Press, 2010.
+
+\bibitem{kn-one}
+D.~E. Knuth.
+\newblock {\em The Algorithms Book}.
+\newblock Reading Press, Toronto, second edition, 1984.
+
+\bibitem{kn-two}
+D.~E. Knuth.
+\newblock The second {CPU} study.
+\newblock {\em Annals of Computation}, 7(3):10--17, Feb. 1984.
+
+\bibitem{panel}
+E.~Lee, A.~Kho, D.~Teal, and N.~Grey.
+\newblock A case study.
+\newblock In {\em Methods}, pages 1--5, Paris, 2022. ACM, Wing.
+
+\bibitem{ms}
+H.~Li.
+\newblock Our {GPU} method.
+\newblock Master's thesis, East College, 2018.
+
+\bibitem{chapter}
+T.~Long, Jr, editor.
+\newblock {\em The Whole}, volume~2 of {\em Essays}, chapter~3.
+\newblock Lake, 1987.
+
+\bibitem{phd}
+L.~Quill.
+\newblock {\em Rare Materials}.
+\newblock PhD thesis, West College, York, 2021.
+
+\bibitem{paper}
+R.~B. Wang et~al.
+\newblock Signals.
+\newblock In {\em Annual Meeting}, page~5, Sept. 1994.
+
+\bibitem{draft}
+J.~West.
+\newblock Early results.
+\newblock Draft, Mar. 2012.
+
+\end{thebibliography}

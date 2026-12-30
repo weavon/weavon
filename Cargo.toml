@@ -79,6 +79,7 @@ members = [
 # Each fuzz crate is its own workspace because it needs the nightly toolchain.
 # Cargo has no glob for this list. A path that does not exist yet does no harm.
 exclude = [
+    "companions",
     "bindings/python/native",
     "bindings/node/native",
     "plugins/packs",

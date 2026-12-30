@@ -1,0 +1,138 @@
+{
+  "schema": "weavon.disclosure",
+  "schema_version": "1.0",
+  "merkle_root": "abcdf3fe032f9d7ba5bb0ec582388602eb8d0620d16ee2f3d8679118b9cd98b1",
+  "capacity_pages": 1,
+  "capacity_units": 1280,
+  "layers": 7,
+  "start_node": "c2000000000000000000000000000001",
+  "end_node": "c200000000000000000000000000000a",
+  "proof_class": {
+    "class_id": "radix3_registered_p1",
+    "tree_height": 15,
+    "padded_envelope_bytes": 65536,
+    "leaf_byte_layout": "radix3_single_block_50b_v1",
+    "filler_domain_tag": "03"
+  },
+  "handle": {
+    "kind": "registered",
+    "document_handle": "doc_form_w9_2026_0042",
+    "registry_id": "registry.tax_forms_v1",
+    "issuer_key_fingerprint_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "policy_id": "disclose.fixed_slot_form_v1",
+    "policy_digest_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "canonicalizer_id": "canon.form_slots_v1",
+    "signature_algorithm": "ed25519",
+    "issuer_root_signature_b64": "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXowMTIzNDU2Nzg5QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo="
+  },
+  "disclosed_output": {
+    "digest_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "page_count": 1,
+    "byte_size": 18432
+  },
+  "steps": [
+    {
+      "step_kind": "visible_unit",
+      "unit_kind": "fixed_slot",
+      "tree_slot": 16,
+      "from_node": "c2000000000000000000000000000001",
+      "to_node": "c2000000000000000000000000000002",
+      "salt": "d2000000000000000000000000000001",
+      "template_id": "forms.irs_w9_v1",
+      "slot_id": "payee_name",
+      "slot_byte_length": 64,
+      "value_text": "Northwind Trading LLC",
+      "outline_digest_sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+    },
+    {
+      "step_kind": "mask",
+      "mask_id": "m_1",
+      "from_node": "c2000000000000000000000000000002",
+      "to_node": "c2000000000000000000000000000009",
+      "edges": [
+        {
+          "layer": 0,
+          "tree_slot": 17,
+          "from_node": "c2000000000000000000000000000002",
+          "to_node": "c2000000000000000000000000000003",
+          "salt": "d2000000000000000000000000000002"
+        },
+        {
+          "layer": 1,
+          "tree_slot": 18,
+          "from_node": "c2000000000000000000000000000003",
+          "to_node": "c2000000000000000000000000000004",
+          "salt": "d2000000000000000000000000000003"
+        },
+        {
+          "layer": 2,
+          "tree_slot": 19,
+          "from_node": "c2000000000000000000000000000004",
+          "to_node": "c2000000000000000000000000000005",
+          "salt": "d2000000000000000000000000000004"
+        },
+        {
+          "layer": 3,
+          "tree_slot": 20,
+          "from_node": "c2000000000000000000000000000005",
+          "to_node": "c2000000000000000000000000000006",
+          "salt": "d2000000000000000000000000000005"
+        },
+        {
+          "layer": 4,
+          "tree_slot": 21,
+          "from_node": "c2000000000000000000000000000006",
+          "to_node": "c2000000000000000000000000000007",
+          "salt": "d2000000000000000000000000000006"
+        },
+        {
+          "layer": 5,
+          "tree_slot": 22,
+          "from_node": "c2000000000000000000000000000007",
+          "to_node": "c2000000000000000000000000000008",
+          "salt": "d2000000000000000000000000000007"
+        },
+        {
+          "layer": 6,
+          "tree_slot": 23,
+          "from_node": "c2000000000000000000000000000008",
+          "to_node": "c2000000000000000000000000000009",
+          "salt": "d2000000000000000000000000000008"
+        }
+      ]
+    },
+    {
+      "step_kind": "visible_unit",
+      "unit_kind": "fixed_slot",
+      "tree_slot": 24,
+      "from_node": "c2000000000000000000000000000009",
+      "to_node": "c200000000000000000000000000000a",
+      "salt": "d2000000000000000000000000000009",
+      "template_id": "forms.irs_w9_v1",
+      "slot_id": "filing_year",
+      "slot_byte_length": 4,
+      "value_text": "2026",
+      "outline_digest_sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+    }
+  ],
+  "merkle_proof": {
+    "hash_algorithm": "sha256",
+    "tree_height": 15,
+    "siblings": [
+      "2da9c3c1bb0dca27fd393c9f27329685d23633d387f24f1b7b8e0983358e2509",
+      "f32bc32d1f30aca5f6888c5cac34640a0adc2dc70368c5ebae0ee9b3c9384db9",
+      "83330660c074b769235423eb2588f71e23d13382862cabaf9b9b66613e017f76",
+      "6545d925688e2658c8071655f18de4476944e33d2fd36cee6b971438dacc3388",
+      "86fe853d277a00696362defbf1fbb09df0895574dc88134cc0ff88cbbf504cc7",
+      "098e252cfbb7765c57cf5c7c2cd0ca1e2a9f75cc872523a9b7640668ef23076f",
+      "8dee3c1181b9fc3eb2ee910e790725c88e6c22ceb8d58de27793f25e923767e6",
+      "3cf0a55f6fbf34fa0cd345c8f9ea9368d5b92b02df0bca80e286041e5a099f51",
+      "1c9829e1e2698a6342831016af41f9569c584852a7b609b35b868316b08c1c04",
+      "e4f022cdd2a8dd901b2f89f86896619b7cc14a2f312cb52b63dd60cc89ebdf40",
+      "f88678ef02b9c90e626484aa5608d63338f3851406ab82b065eebd8478dc3f66",
+      "45405a4a2def067710adb8216ebac1349e1818e136282ec72518c9651a25723d",
+      "0c0a2f2ed232aa0ec6080a22991fa9b8728bc1d0e2be33a28c5b6869c884429e",
+      "84d4179613716dddd8aa73fceeec2c9c79628b90d938ee1024e1395fcdb9deff"
+    ]
+  }
+}

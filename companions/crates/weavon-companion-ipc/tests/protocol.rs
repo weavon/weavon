@@ -1,0 +1,398 @@
+use Sender::{Companion, Host};
+use weavon_base::{
+    Fuel,
+    hash::{Digest32, Sha256},
+};
+use weavon_companion_ipc::{
+    Error, Frame, FrameDecoder, Result, encode_frame, protocol::*, records::InvoiceMeta,
+};
+
+const HELLO: &str = r#"{"t":"hello","protocol":"companion-ipc-v1","core":"0.4.0"}"#;
+const READY: &str = r#"{"t":"ready","protocol":"companion-ipc-v1","name":"press","version":"0.4.0","ops":["pdf.brotli","invoice.xml"]}"#;
+const JOB: &str = r#"{"t":"job","id":1,"op":"pdf.brotli","max_out":4,"bytes":20,"steps":30,"depth":2,"ms":50,"meta":{}}"#;
+const DONE: &str = r#"{"t":"done","id":1,"bytes_used":20,"steps_used":30}"#;
+const FAIL: &str = r#"{"t":"fail","id":1,"code":"limit"}"#;
+const OPS: &[Operation] = &[Operation::InvoiceXml, Operation::PdfBrotli];
+const ID: Identity<'static> = Identity {
+    peer: Peer::Press,
+    version: "0.4.0",
+    generation: 17,
+    executable_sha256: Digest32::from_bytes([1; 32]),
+};
+const VERIFIED: Installation<'static> = Installation {
+    actual: ID,
+    signature_valid: true,
+    revoked: false,
+    host_version_supported: true,
+};
+const GRANT: Grant = Grant {
+    max_out: 4,
+    bytes: 20,
+    steps: 30,
+    depth: 2,
+    ms: 50,
+};
+
+fn message(header: &str, body: &[u8]) -> Result<Frame<Vec<u8>>> {
+    let mut fuel = Fuel::new(65536, 65536, 10);
+    let wire = encode_frame(header.as_bytes(), body, 4096, &mut fuel)?;
+    let mut decoder = FrameDecoder::new(4096, &mut fuel);
+    decoder.feed(&wire)?;
+    decoder.finish()
+}
+
+fn start() -> Result<Session<'static>> {
+    Session::new("0.4.0", ID, OPS, VERIFIED)
+}
+
+fn connected() -> Result<Session<'static>> {
+    let mut s = start()?;
+    assert_eq!(s.body_grant(Host, 1000), 0);
+    assert_eq!(s.accept(Host, &message(HELLO, &[])?)?, Message::Hello);
+    assert_eq!(s.body_grant(Host, 1000), 0);
+    assert_eq!(s.accept(Companion, &message(READY, &[])?)?, Message::Ready);
+    assert_eq!(s.body_grant(Host, 1000), 1000);
+    Ok(s)
+}
+
+fn running() -> Result<Session<'static>> {
+    let mut s = connected()?;
+    assert_eq!(
+        s.accept(Host, &message(JOB, b"abc")?)?,
+        Message::Job {
+            id: 1,
+            grant: GRANT,
+            meta: JobMeta::PdfBrotli
+        }
+    );
+    Ok(s)
+}
+
+#[test]
+fn independent_installation_checks_precede_handshake() {
+    let open = |installed| Session::new("0.4.0", ID, OPS, installed);
+    for actual in [
+        Identity {
+            peer: Peer::Proof,
+            ..ID
+        },
+        Identity {
+            version: "0.4.1",
+            ..ID
+        },
+        Identity {
+            generation: 16,
+            ..ID
+        },
+        Identity {
+            executable_sha256: Sha256::digest(b"substitute"),
+            ..ID
+        },
+    ] {
+        assert_eq!(
+            open(Installation { actual, ..VERIFIED }).err(),
+            Some(Error::UnverifiedPeer)
+        );
+    }
+    for installed in [
+        Installation {
+            signature_valid: false,
+            ..VERIFIED
+        },
+        Installation {
+            revoked: true,
+            ..VERIFIED
+        },
+    ] {
+        assert_eq!(open(installed).err(), Some(Error::UnverifiedPeer));
+    }
+    assert_eq!(
+        open(Installation {
+            host_version_supported: false,
+            ..VERIFIED
+        })
+        .err(),
+        Some(Error::VersionMismatch)
+    );
+    for ops in [
+        &[][..],
+        &[Operation::PdfBrotli, Operation::PdfBrotli],
+        &[Operation::PdfGlyphs],
+    ] {
+        assert_eq!(
+            Session::new("0.4.0", ID, ops, VERIFIED).err(),
+            Some(Error::UnsupportedOperation)
+        );
+    }
+}
+
+#[test]
+fn handshake_requires_matching_identity_protocol_and_exact_operations() -> Result<()> {
+    let hello = message(HELLO, &[])?;
+    assert_eq!(
+        start()?.accept(Companion, &hello),
+        Err(Error::UnexpectedMessage)
+    );
+    assert_eq!(
+        start()?.accept(Host, &message(HELLO, b"a")?),
+        Err(Error::InvalidMessage)
+    );
+    for changed in [HELLO.replace("v1", "v2"), HELLO.replace("0.4.0", "0.3.0")] {
+        assert_eq!(
+            start()?.accept(Host, &message(&changed, &[])?),
+            Err(Error::VersionMismatch)
+        );
+    }
+    for (header, err) in [
+        (READY.replace("press", "proof"), Error::UnverifiedPeer),
+        (READY.replace("0.4.0", "0.3.0"), Error::UnverifiedPeer),
+        (READY.replace("v1", "v2"), Error::VersionMismatch),
+        (
+            READY.replace("invoice.xml", "pdf.brotli"),
+            Error::UnsupportedOperation,
+        ),
+        (
+            READY.replace("invoice.xml", "forged"),
+            Error::UnsupportedOperation,
+        ),
+        (
+            READY.replace("]}", r#"],"signature_valid":true}"#),
+            Error::InvalidMessage,
+        ),
+        (READY.replace("ready", "unknown"), Error::UnknownKind),
+    ] {
+        let mut s = start()?;
+        s.accept(Host, &hello)?;
+        assert_eq!(s.accept(Companion, &message(&header, &[])?), Err(err));
+        assert_eq!(
+            s.accept(Companion, &message(READY, &[])?),
+            Err(Error::UnexpectedMessage)
+        );
+        assert_eq!(s.body_grant(Host, 4096), 0);
+    }
+    let mut s = start()?;
+    s.accept(Host, &hello)?;
+    assert_eq!(
+        s.accept(Companion, &message(READY, b"body")?),
+        Err(Error::InvalidMessage)
+    );
+    Ok(())
+}
+
+#[test]
+fn no_early_job_or_nested_requests() -> Result<()> {
+    let job = message(JOB, b"data")?;
+    assert_eq!(start()?.accept(Host, &job), Err(Error::UnexpectedMessage));
+    let mut s = start()?;
+    s.accept(Host, &message(HELLO, &[])?)?;
+    assert_eq!(s.accept(Host, &job), Err(Error::UnexpectedMessage));
+    assert_eq!(connected()?.accept(Companion, &job), Err(Error::NestedCall));
+    for sender in [Host, Companion] {
+        let mut s = running()?;
+        assert_eq!(s.accept(sender, &job), Err(Error::NestedCall));
+        assert_eq!(s.finish(true), Err(Error::UncleanExit));
+    }
+    Ok(())
+}
+
+#[test]
+fn matching_replies_and_monotonic_ids() -> Result<()> {
+    let mut s = running()?;
+    assert_eq!(s.body_grant(Companion, 100), 4);
+    assert_eq!(s.body_grant(Companion, 2), 2);
+    assert_eq!(s.body_grant(Host, 100), 0);
+    let done = message(DONE, b"abcd")?;
+    assert_eq!(
+        s.accept(Companion, &done)?,
+        Message::Done {
+            id: 1,
+            bytes_used: 20,
+            steps_used: 30
+        }
+    );
+    s.accept(Host, &message(&JOB.replace("id\":1", "id\":2"), b"next")?)?;
+    s.accept(Companion, &message(&DONE.replace("id\":1", "id\":2"), b"")?)?;
+    s.finish(true)?;
+    let mut replay = running()?;
+    replay.accept(Companion, &done)?;
+    assert_eq!(
+        replay.accept(Host, &message(JOB, b"")?),
+        Err(Error::InvalidId)
+    );
+    let mut duplicate = running()?;
+    duplicate.accept(Companion, &done)?;
+    assert_eq!(
+        duplicate.accept(Companion, &done),
+        Err(Error::UnexpectedMessage)
+    );
+    assert_eq!(running()?.finish(true), Err(Error::UncleanExit));
+    assert_eq!(connected()?.finish(false), Err(Error::UncleanExit));
+    Ok(())
+}
+
+#[test]
+fn invalid_grants_and_counter_overruns() -> Result<()> {
+    for (job, err) in [
+        (
+            JOB.replace("depth\":2", "depth\":65536"),
+            Error::InvalidGrant,
+        ),
+        (JOB.replace("ms\":50", "ms\":0"), Error::InvalidGrant),
+        (
+            JOB.replace("steps\":30", "steps\":1.0"),
+            Error::InvalidMessage,
+        ),
+        (
+            JOB.replace("steps\":30", "steps\":1e1"),
+            Error::InvalidMessage,
+        ),
+        (
+            JOB.replace("steps\":30", "steps\":18446744073709551616"),
+            Error::InvalidMessage,
+        ),
+        (
+            JOB.replace("steps\":30", "steps\":-1"),
+            Error::InvalidMessage,
+        ),
+        (JOB.replace("id\":1", "id\":0"), Error::InvalidId),
+        (
+            JOB.replace("pdf.brotli", "pdf.glyphs"),
+            Error::UnsupportedOperation,
+        ),
+        (JOB.replace("{}", r#"{"path":"/x"}"#), Error::InvalidMessage),
+    ] {
+        assert_eq!(connected()?.accept(Host, &message(&job, b"")?), Err(err));
+    }
+    for changed in [DONE.replace("20", "21"), DONE.replace("30", "31")] {
+        assert_eq!(
+            running()?.accept(Companion, &message(&changed, b"")?),
+            Err(Error::GrantExceeded)
+        );
+    }
+    assert_eq!(
+        running()?.accept(Companion, &message(DONE, b"abcde")?),
+        Err(Error::GrantExceeded)
+    );
+    assert_eq!(
+        running()?.accept(Companion, &message(&DONE.replace("id\":1", "id\":2"), b"")?),
+        Err(Error::InvalidId)
+    );
+    Ok(())
+}
+
+#[test]
+fn failed_jobs_debit_the_whole_grant() -> Result<()> {
+    let mut s = running()?;
+    assert_eq!(
+        s.accept(Companion, &message(FAIL, &[])?)?,
+        Message::Fail {
+            id: 1,
+            code: FailCode::Limit,
+            debit: GRANT
+        }
+    );
+    assert_eq!(s.body_grant(Host, 100), 0);
+    s.finish(true)?;
+    assert_eq!(
+        running()?.accept(Companion, &message(FAIL, b"child text")?),
+        Err(Error::InvalidMessage)
+    );
+    assert_eq!(
+        running()?.accept(Companion, &message(&FAIL.replace("limit", "other"), b"")?),
+        Err(Error::InvalidMessage)
+    );
+    Ok(())
+}
+
+#[test]
+fn typed_suffix_metadata_matches_operation() -> Result<()> {
+    let key = Sha256::digest(b"map");
+    let invoice = JOB.replace("pdf.brotli", "invoice.xml").replace(
+        "{}",
+        &format!(r#"{{"scenario":"ubl","closure_bytes":36,"closure_sha256":"{key}"}}"#),
+    );
+    let frame = message(&invoice, &[1; 40])?;
+    assert_eq!(
+        connected()?.accept(Host, &frame)?,
+        Message::Job {
+            id: 1,
+            grant: GRANT,
+            meta: JobMeta::InvoiceXml(InvoiceMeta {
+                scenario: "ubl",
+                closure_bytes: 36,
+                closure_sha256: key
+            })
+        }
+    );
+    assert_eq!(
+        connected()?.accept(Host, &message(&invoice, b"short")?),
+        Err(Error::BodyLimit)
+    );
+    let proof = Identity {
+        peer: Peer::Proof,
+        ..ID
+    };
+    let mut s = Session::new(
+        "0.4.0",
+        proof,
+        &[Operation::PdfGlyphs],
+        Installation {
+            actual: proof,
+            ..VERIFIED
+        },
+    )?;
+    s.accept(Host, &message(HELLO, &[])?)?;
+    let ready = READY
+        .replace("press", "proof")
+        .replace(r#"pdf.brotli","invoice.xml"#, "pdf.glyphs");
+    s.accept(Companion, &message(&ready, &[])?)?;
+    let glyphs = JOB.replace("pdf.brotli", "pdf.glyphs").replace(
+        "{}",
+        &format!(r#"{{"policy_sha256":"{key}","references_sha256":"{key}","transcript_bytes":0}}"#),
+    );
+    assert_eq!(
+        s.accept(Host, &message(&glyphs, b"%PDF")?)?,
+        Message::Job {
+            id: 1,
+            grant: GRANT,
+            meta: JobMeta::PdfGlyphs {
+                policy_sha256: key,
+                references_sha256: key,
+                transcript_bytes: 0
+            }
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn only_a_valid_trusted_root_makes_the_fix_actionable() {
+    for validation in [Err("malformed key"), Err("absent key"), Ok(())] {
+        let d = missing_companion(Peer::Press, validation.is_ok());
+        assert_eq!(d.exit as u8, 4);
+        if validation.is_ok() {
+            assert_eq!(d.code, "E_COMPANION_MISSING");
+            assert_eq!(d.fix, Some("Fix: weavon pack install press"));
+            assert_eq!(d.guidance, None);
+        } else {
+            assert_eq!(d.code, "E_PACK_ROOT_MISSING");
+            assert_eq!(d.fix, None);
+            assert_eq!(d.guidance, Some("weavon doctor pack"));
+        }
+    }
+}
+
+#[test]
+fn exit_priority_is_order_independent() {
+    use Exit::*;
+    for a in [Clean, Finding, Incomplete, RequiredCompanion] {
+        for b in [Clean, Finding, Incomplete, RequiredCompanion] {
+            assert_eq!(a.combine(b) as u8, (a as u8).max(b as u8));
+        }
+    }
+    assert_eq!(Finding.combine(Incomplete) as u8, 2);
+    assert_eq!(
+        Incomplete.combine(RequiredCompanion).combine(Finding) as u8,
+        4
+    );
+}

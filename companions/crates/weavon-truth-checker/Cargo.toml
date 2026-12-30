@@ -1,0 +1,11 @@
+[package]
+name = "weavon-truth-checker"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Checks the totals of a table and the numbers of the text around it with exact rounding intervals"
+
+[lints]
+workspace = true

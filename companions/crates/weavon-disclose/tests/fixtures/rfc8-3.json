@@ -1,0 +1,157 @@
+{
+  "schema": "weavon.disclosure",
+  "schema_version": "1.0",
+  "merkle_root": "a6e15967159ca7db048683d71478cbc59517d0f007c9606efce7c9006448aad9",
+  "capacity_pages": 10,
+  "capacity_units": 12800,
+  "layers": 9,
+  "start_node": "e3000000000000000000000000000001",
+  "end_node": "e300000000000000000000000000000c",
+  "proof_class": {
+    "class_id": "radix3_signed_by_p10",
+    "tree_height": 19,
+    "padded_envelope_bytes": 2752512,
+    "leaf_byte_layout": "radix3_single_block_50b_v1",
+    "filler_domain_tag": "03"
+  },
+  "handle": {
+    "kind": "signed_by",
+    "signer_key_fingerprint_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+    "signer_subject": "CN=Example Counsel LLP,O=Example Counsel,C=US",
+    "policy_id": "disclose.radix3_zk_d2_v1",
+    "policy_digest_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
+    "canonicalizer_id": "canon.pdf_tiled_transcript_v1",
+    "relation_id": "zk.signed_pdf_radix3_v1",
+    "proof_system": "binary_field_sumcheck_v1",
+    "zero_knowledge_masked": true,
+    "witness_proof_handle": {
+      "proof_id": "zkp_0123456789abcdef0123456789abcdef",
+      "proof_digest_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+      "proof_bytes": 1482912
+    }
+  },
+  "disclosed_output": {
+    "digest_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+    "page_count": 10,
+    "byte_size": 312400
+  },
+  "steps": [
+    {
+      "step_kind": "visible_unit",
+      "unit_kind": "word",
+      "tree_slot": 32,
+      "from_node": "e3000000000000000000000000000001",
+      "to_node": "e3000000000000000000000000000002",
+      "salt": "f3000000000000000000000000000001",
+      "text": "Clause",
+      "style_digest_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+      "outline_digest_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+      "table_cell_role": "r1c1"
+    },
+    {
+      "step_kind": "mask",
+      "mask_id": "m_1",
+      "from_node": "e3000000000000000000000000000002",
+      "to_node": "e300000000000000000000000000000b",
+      "edges": [
+        {
+          "layer": 0,
+          "tree_slot": 33,
+          "from_node": "e3000000000000000000000000000002",
+          "to_node": "e3000000000000000000000000000003",
+          "salt": "f3000000000000000000000000000002"
+        },
+        {
+          "layer": 1,
+          "tree_slot": 34,
+          "from_node": "e3000000000000000000000000000003",
+          "to_node": "e3000000000000000000000000000004",
+          "salt": "f3000000000000000000000000000003"
+        },
+        {
+          "layer": 2,
+          "tree_slot": 35,
+          "from_node": "e3000000000000000000000000000004",
+          "to_node": "e3000000000000000000000000000005",
+          "salt": "f3000000000000000000000000000004"
+        },
+        {
+          "layer": 3,
+          "tree_slot": 36,
+          "from_node": "e3000000000000000000000000000005",
+          "to_node": "e3000000000000000000000000000006",
+          "salt": "f3000000000000000000000000000005"
+        },
+        {
+          "layer": 4,
+          "tree_slot": 37,
+          "from_node": "e3000000000000000000000000000006",
+          "to_node": "e3000000000000000000000000000007",
+          "salt": "f3000000000000000000000000000006"
+        },
+        {
+          "layer": 5,
+          "tree_slot": 38,
+          "from_node": "e3000000000000000000000000000007",
+          "to_node": "e3000000000000000000000000000008",
+          "salt": "f3000000000000000000000000000007"
+        },
+        {
+          "layer": 6,
+          "tree_slot": 39,
+          "from_node": "e3000000000000000000000000000008",
+          "to_node": "e3000000000000000000000000000009",
+          "salt": "f3000000000000000000000000000008"
+        },
+        {
+          "layer": 7,
+          "tree_slot": 40,
+          "from_node": "e3000000000000000000000000000009",
+          "to_node": "e300000000000000000000000000000a",
+          "salt": "f3000000000000000000000000000009"
+        },
+        {
+          "layer": 8,
+          "tree_slot": 41,
+          "from_node": "e300000000000000000000000000000a",
+          "to_node": "e300000000000000000000000000000b",
+          "salt": "f300000000000000000000000000000a"
+        }
+      ]
+    },
+    {
+      "step_kind": "visible_unit",
+      "unit_kind": "word",
+      "tree_slot": 42,
+      "from_node": "e300000000000000000000000000000b",
+      "to_node": "e300000000000000000000000000000c",
+      "salt": "f300000000000000000000000000000b",
+      "text": "applies.",
+      "style_digest_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+      "outline_digest_sha256": "8888888888888888888888888888888888888888888888888888888888888888"
+    }
+  ],
+  "merkle_proof": {
+    "hash_algorithm": "sha256",
+    "tree_height": 19,
+    "siblings": [
+      "d42ab347f4099aba49e04163a72e39e58599e7036fc53caaf6d38e6b83c50078",
+      "5b77fce7a124b99b647b529875c4896496cee79eede8f7a43dd84ced6806372e",
+      "a499c2c7f42f30794578c6f97cd8a6145542d53b75532730da63069931a06570",
+      "afb9489da870edc702f798d01a628c7174742b5f9451a296bdf40b961733bf4c",
+      "06c3a6de4349a6dc47fc5860f9233fcf17bc552833afc6813eba342e3a583ca1",
+      "b87e7cccf5521c38df7cddb6218a3438d12e7ff570a0f4035aba803b1396f4ed",
+      "0b503ad4356244b2ff12ad18deae3e5ff550e32567e88c3a1815df9cc4ac90d7",
+      "3a4000f81a039f812c9a0b6ccd6f9602055751ce5da70e4baab99d6d80a953aa",
+      "2798b238a9c2a848055cdc13ef6b8c6a342ade8d7e467b3d346f8e42aaef259e",
+      "068263ebcb905e32a6ff587276b50b80fd7fc7875dfe16707c45e20154cc24ba",
+      "766bc322e1dc9d54daa9f36a4da5f15c2622e4a8a30817a33ba5a89b4316421d",
+      "efc9b3fa4e56c917650458f1e43a11d9419f326e7a6ea8d656e3690856bbd9f1",
+      "132079e85928ff21ec82c3250e3406eb51850d0c33af44597030eba6b0f9b381",
+      "776917f8308bd6dbb83f9103a4194479354e298f9c69b5cb728dcf17090a397a",
+      "56be56741076ae3b1f816153df9b10914aa8876bbf017256e5df1e3622867b2a",
+      "5bf04af088ad1056061aeb8b9c9941c674cf7a8c496737adb9535bed967c45c6",
+      "e15b5b2416939701699aa1938d568c50a2f540701afa091b68c961e585dff051"
+    ]
+  }
+}

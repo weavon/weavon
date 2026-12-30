@@ -1,0 +1,11 @@
+[package]
+name = "weavon-current-engine"
+version = "0.3.2"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Consolidates regulatory and contract amendments, and refuses instead of guessing"
+
+[lints]
+workspace = true

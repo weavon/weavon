@@ -1,0 +1,17 @@
+[package]
+name = "weavon-office-merge"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Three-way structural merges of Word and Excel packages"
+
+[dependencies]
+weavon-base.workspace = true
+weavon-office-io.workspace = true
+weavon-opc-kernel.workspace = true
+weavon-xlsx-calc-core.workspace = true
+
+[lints]
+workspace = true

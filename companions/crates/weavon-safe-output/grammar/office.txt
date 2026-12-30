@@ -1,0 +1,115 @@
+safe.office.v1
+Shared productions of the three package profiles.
+Single ZIP with up to 65534 entries. Each name matches one part production below or in the profile.
+Members are Stored or strict raw Deflate. A Deflate stream has zero padding bits, and only its last
+block can be empty. Local and central headers match. Flags, extras, comments and attributes are zero,
+the time stamp is 1980-01-01 and the creator version is 20. Names differ without regard to case.
+XML is UTF-8 without a byte order mark. An optional declaration has version 1.0, encoding UTF-8 and
+standalone yes. Tags use single spaces and double quotes. Text and values escape markup characters
+with amp, lt, gt, quot and the references 9, 10 and 13. White space outside a text production,
+comments, instructions, CDATA and document type declarations are not permitted.
+Text has no control characters except a tab or a line break, and no noncharacters U+FFFE or U+FFFF.
+The root declares each used prefix, and only the root production lists namespace attributes.
+A part production names the path, root, relationship kind, content type and the roots that own the
+part without a reference. In a path, a number sign is a decimal number and a star is 1 through 64
+ASCII letters, digits, hyphens and underscores. An element production lists the attributes, a >
+and the groups of child elements in order. A group is optional, or ! once, * any number, + at least
+one. A ^ makes a group optional and the last one when it is present. A name after a slash selects
+the production for that position. A question mark is an optional attribute or text. After a number
+sign comes the type of the text. Types are
+  literals, inclusive integer ranges and aliases such as %bool, with alternatives after a bar
+  %text %trim    any text, and text without white space at its ends
+  %label         1 through 255 bytes of trimmed text
+  %sheet         1 through 31 bytes without the characters [ ] : * ? / \ and the apostrophe, and
+                 different from each other sheet name without regard to case
+  %name          1 through 64 letters, digits, hyphens and underscores
+  %uint %int     canonical decimal integers of 32 bits
+  %number        a canonical decimal number that equals the pending formula result
+  %size          a canonical decimal number from 1 to below 410
+  %formula       two canonical integers and one of + - * with a signed 64-bit result
+  %format        a number format where each section prints a digit or a date field
+  %row %cell     a row number and a cell reference of that row, to the right of the cell before it
+  %range %merge  one cell or two ordered corners. A merge has two or more cells, does not meet
+                 another merge and has no content outside its first cell
+  %rising %reach an integer above the previous one of the siblings, or not below it
+  %position      the position among the siblings of the group from 0
+  %children %siblings   the exact number of child elements or of the siblings that follow
+  %hex6 %hex8    hexadecimal colours
+  +kind ~kind    a unique definition in the package or in the part
+  -kind ^kind    a reference to a definition, or to one whose element ended before the reference
+  *kind <kind    a counted element and an index below that count
+  &kind          a counted element that at least one index uses
+  =kind          the parent of the parent continues with the groups of that kind
+  @kind          a relationship of the same part with that kind
+Each relationship resolves to a part of its kind. A relationship without a reference is not permitted
+unless its source owns the target. A source has one relationship for each target. Parts form an
+acyclic graph of at most 16 levels from the package.
+
+productions
+part [Content_Types].xml Types - -
+part _rels/.rels Relationships - application/vnd.openxmlformats-package.relationships+xml -
+%contenttypes http://schemas.openxmlformats.org/package/2006/content-types
+%relationships http://schemas.openxmlformats.org/package/2006/relationships
+%xmlns:a http://schemas.openxmlformats.org/drawingml/2006/main
+%xmlns:pic http://schemas.openxmlformats.org/drawingml/2006/picture
+%xmlns:r http://schemas.openxmlformats.org/officeDocument/2006/relationships
+Types xmlns=%contenttypes > Default|Override+
+Default ContentType=application/xml Extension=xml&+extension
+Default ContentType=%package Extension=rels&+extension
+Default ContentType=image/png Extension=png&+extension
+Default ContentType=image/jpeg Extension=jpg|jpeg&+extension
+Default ContentType=font/ttf Extension=ttf&+extension
+Default ContentType=font/otf Extension=otf&+extension
+%package application/vnd.openxmlformats-package.relationships+xml
+Override ContentType=%text PartName=%text
+Relationships xmlns=%relationships > Relationship+
+Relationship Id=%name Target=%text TargetMode=?Internal Type=%text
+%bool 0|1|true|false
+%slot dk1|lt1|dk2|lt2|accent1|accent2|accent3|accent4|accent5|accent6|hlink|folHlink
+%color bg1|tx1|bg2|tx2|accent1|accent2|accent3|accent4|accent5|accent6|hlink|folHlink|dk1|lt1|dk2|lt2
+%shape rect|roundRect|ellipse|line|triangle|rtTriangle|diamond|parallelogram|trapezoid|hexagon
+a:theme name=?%label xmlns:a=%xmlns:a > a:themeElements!
+a:themeElements > a:clrScheme! a:fontScheme! a:fmtScheme!
+a:clrScheme name=%label > a:dk1! a:lt1! a:dk2! a:lt2! a:accent1! a:accent2! a:accent3! a:accent4! a:accent5! a:accent6! a:hlink! a:folHlink!
+a:dk1 > a:srgbClr!
+a:lt1 > a:srgbClr!
+a:dk2 > a:srgbClr!
+a:lt2 > a:srgbClr!
+a:accent1 > a:srgbClr!
+a:accent2 > a:srgbClr!
+a:accent3 > a:srgbClr!
+a:accent4 > a:srgbClr!
+a:accent5 > a:srgbClr!
+a:accent6 > a:srgbClr!
+a:hlink > a:srgbClr!
+a:folHlink > a:srgbClr!
+a:fontScheme name=%label > a:majorFont! a:minorFont!
+a:majorFont > a:latin! a:ea! a:cs!
+a:minorFont > a:latin! a:ea! a:cs!
+a:latin typeface=%label|
+a:ea typeface=%label|
+a:cs typeface=%label|
+a:fmtScheme name=?%label > a:fillStyleLst! a:lnStyleLst! a:effectStyleLst! a:bgFillStyleLst!
+a:fillStyleLst > a:solidFill/theme+
+a:lnStyleLst > a:ln/theme+
+a:effectStyleLst > a:effectStyle+
+a:effectStyle > a:effectLst!
+a:effectLst
+a:bgFillStyleLst > a:solidFill/theme+
+a:ln/theme w=?0-20116800 > a:solidFill/theme!
+a:solidFill/theme > a:srgbClr|a:schemeClr/theme!
+a:schemeClr/theme val=phClr
+a:srgbClr val=%hex6
+a:schemeClr val=%color
+a:solidFill > a:srgbClr|a:schemeClr!
+a:noFill
+a:ln w=?0-20116800 > a:solidFill|a:noFill
+a:xfrm rot=?%int > a:off! a:ext!
+a:off x=%int y=%int
+a:ext cx=%uint cy=%uint
+a:prstGeom prst=%shape > a:avLst
+a:avLst
+a:blip r:embed=@image
+a:stretch > a:fillRect
+a:fillRect
+a:graphic > a:graphicData!
