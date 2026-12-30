@@ -1,6 +1,7 @@
 //! Builds a document tree from XML 1.0 input.
 //! Error wording matches the oracle replay in `tests/replay/parse-errors.txt`.
 
+use crate::gather::Put as _;
 use std::collections::{HashMap, HashSet};
 
 use weavon_ast::SortCold as _;
@@ -518,7 +519,7 @@ impl Parser {
             };
             if let Some(prefix) = prefix {
                 let prev = self.namespaces.insert(prefix.clone(), value);
-                bindings.push((prefix, prev));
+                bindings.put((prefix, prev));
             } else {
                 plain.push((name, value));
             }
@@ -551,7 +552,7 @@ impl Parser {
             attributes,
             children: Vec::new(),
         };
-        self.stack.push(Open {
+        self.stack.put(Open {
             qname,
             element,
             bindings,

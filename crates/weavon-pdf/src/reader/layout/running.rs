@@ -1,4 +1,5 @@
 use super::*;
+use weavon_archive::gather::{Put as _, one};
 
 /// Identifies text run indices on each page that belong to repeated running
 /// headers or footers across documents with 3 or more pages.
@@ -44,7 +45,7 @@ pub(crate) fn running_header_footer_runs(
                 last.2.push((run_idx, run));
                 continue;
             }
-            line_groups.push((run.y, run.font_size, vec![(run_idx, run)]));
+            line_groups.put((run.y, run.font_size, one((run_idx, run))));
         }
 
         let top_cut = y_min + height * 0.88;
@@ -103,7 +104,7 @@ pub(crate) fn running_header_footer_runs(
             let rel_y = y - y_min;
             let y_bucket = (rel_y / bucket_size).round() as i32;
             let run_indices: Vec<usize> = group.into_iter().map(|(idx, _)| idx).collect();
-            occurrences.push(((band, y_bucket, norm), (page_idx, run_indices)));
+            occurrences.put(((band, y_bucket, norm), (page_idx, run_indices)));
         }
     }
 

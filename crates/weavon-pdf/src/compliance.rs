@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::rc::Rc;
+use weavon_archive::gather::Put as _;
 
 use weavon_ast::json::JsonWriter;
 use weavon_core::{Context, Password, Result};
@@ -253,7 +254,7 @@ struct Checks {
 impl Checks {
     #[inline(never)]
     fn push(&mut self, id: &str, (passed, message): Verdict) {
-        self.list.push(ComplianceCheck {
+        self.list.put(ComplianceCheck {
             id: id.to_owned(),
             standard: self.standard,
             passed,

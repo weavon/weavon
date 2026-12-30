@@ -1,5 +1,6 @@
 //! The extension schemas of a packet (ISO 19005-2, 6.6.2.3.3).
 
+use crate::gather::Put as _;
 use crate::map::CosMap;
 
 use super::types::{self, Structure, Structures};
@@ -89,7 +90,7 @@ fn schema(value: &Value) -> Option<Structure> {
             fields: CosMap::new(),
             types: Structures::new(),
         });
-        lists.push((name, found.list));
+        lists.put((name, found.list));
     }
     for (structure, list) in lists {
         for item in list {

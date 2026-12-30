@@ -1,5 +1,6 @@
 //! The texts of an ICC profile (ISO 15076-1, clauses 7.3 and 10).
 
+use crate::gather::Put as _;
 use crate::map::CosSet;
 use std::cmp::Reverse;
 use std::ops::Range;
@@ -125,7 +126,7 @@ pub(super) fn names(profile: &[u8]) -> Option<Names> {
         let name = Encoding::Utf16Be.decode(profile.get(start..end)?);
         let parts = name.split(|c| is_control(c) || c == char::REPLACEMENT_CHARACTER);
         let parts = parts.filter(|part| !part.is_empty());
-        texts.extend(parts.map(str::to_owned));
+        texts.put_all(parts.map(str::to_owned));
         if places.last().is_none_or(|last| last.end < end) {
             places.push(start..end);
         }

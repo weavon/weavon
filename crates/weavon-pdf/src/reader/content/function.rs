@@ -2,7 +2,7 @@
 //! `/Separation` colour space is such a function.
 
 use super::*;
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, one};
 
 const MAX_OUTPUTS: usize = 32;
 const MAX_PARTS: usize = 64;
@@ -129,7 +129,7 @@ impl Functions {
                 }
             }
             (Some(2), _) => {
-                let c0 = numbers("C0").unwrap_or_else(|| vec![0.0]);
+                let c0 = numbers("C0").unwrap_or_else(|| one(0.0));
                 let c1 = numbers("C1").unwrap_or_else(|| vec![1.0]);
                 let Some(n) = dict.get("N").and_then(Object::as_f64) else {
                     return Ok(None);
@@ -156,7 +156,7 @@ impl Functions {
                     let Some(part) = self.load_part(document, item, parts_left)? else {
                         return Ok(None);
                     };
-                    parts.push(part);
+                    parts.put(part);
                 }
                 Kind::Stitching {
                     parts,
@@ -465,7 +465,7 @@ fn procedure<'a>(
     loop {
         match words.next()? {
             b"}" => return procedures.is_empty().then_some(out),
-            b"{" => procedures.push(procedure(words, nesting + 1)?),
+            b"{" => procedures.put(procedure(words, nesting + 1)?),
             b"if" => {
                 let [then] = std::mem::take(&mut procedures).try_into().ok()?;
                 out.push(Instruction::SkipUnless(then.len()));
@@ -501,7 +501,7 @@ fn procedure<'a>(
 }
 
 fn run(program: &[Instruction], x: f64, steps_left: &mut usize) -> Option<Vec<f64>> {
-    let mut stack = vec![Value::Number(x)];
+    let mut stack = one(Value::Number(x));
     let mut next = 0;
     while let Some(instruction) = program.get(next) {
         *steps_left = steps_left.checked_sub(1)?;

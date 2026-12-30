@@ -5,7 +5,7 @@
 //! writes one space for adjacent spaces, and drops a space at each end of a
 //! group.
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, one};
 use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -109,7 +109,7 @@ fn push_char(ch: char, out: &mut Vec<Tok>) {
     match entry.spacing {
         Spacing::None => out.push(run),
         Spacing::Spaced => out.extend([Tok::Space, run, Tok::Space]),
-        Spacing::Grouped => out.push(Tok::Group(vec![run])),
+        Spacing::Grouped => out.push(Tok::Group(one(run))),
     }
 }
 
@@ -361,7 +361,7 @@ fn special(item: &Exp, pair: (&str, &str), out: &mut Vec<Tok>) -> bool {
                 ("⟨", "⟩") => out.push(lit("\\genfrac{\\langle}{\\rangle}{0pt}{}")),
                 (open, close) => {
                     fenced(open, close, out, &mut |out| {
-                        matrix("matrix", &[vec![num], vec![den]], out);
+                        matrix("matrix", &[one(num), one(den)], out);
                     });
                     return true;
                 }

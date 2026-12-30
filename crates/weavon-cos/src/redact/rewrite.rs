@@ -1,6 +1,6 @@
 mod patterns;
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use std::rc::Rc;
 
 use weavon_core::SortCold as _;
@@ -223,7 +223,7 @@ impl<'p> Redactor<'p> {
                         pattern_paints.dropped.push((name.clone(), *bounds));
                     }
                     if *clip {
-                        replace.insert(index, vec![Item::op(b"n", Vec::new())]);
+                        replace.insert(index, one(Item::op(b"n", Vec::new())));
                     } else {
                         let path = (*first..=index).filter(|&at| is_path_op(&items[at]));
                         drop.extend(path);
@@ -286,7 +286,7 @@ impl<'p> Redactor<'p> {
                                 overlay.dict(resources.get(b"XObject"))?.unwrap_or_default();
                             xobjects.insert(fresh.clone(), Object::Ref(copy));
                             resources.set("XObject", Object::Dict(xobjects));
-                            replace.insert(index, vec![Item::op(b"Do", vec![Object::Name(fresh)])]);
+                            replace.insert(index, one(Item::op(b"Do", one(Object::Name(fresh)))));
                             boxes.extend(form_boxes);
                             invoked.extend(&inherits);
                             pattern_paints
@@ -373,7 +373,7 @@ impl<'p> Redactor<'p> {
                 || gone.get(pos).is_some_and(|&i| i < held.end);
             match self.marked_content(overlay, &items[index], lost, resources)? {
                 Some(Stripped::Inline(item)) => {
-                    replace.insert(index, vec![item]);
+                    replace.insert(index, one(item));
                 }
                 Some(Stripped::Named(name, kept)) => {
                     let mut named = overlay
@@ -416,7 +416,7 @@ impl<'p> Redactor<'p> {
                     .map(|(glyph, _)| glyph.bounds)
                     .filter(|bounds| bounds.is_finite())
                     .reduce(Bounds::union);
-                boxes.extend(cover);
+                boxes.put_all(cover);
                 replace.insert(item, text_items(&items[item], slice, gone));
             }
             start = end;
@@ -776,7 +776,7 @@ fn push_advance(parts: &mut Vec<Object>, advance: f64) {
 
 fn text_items(item: &Item, glyphs: &[Glyph], gone: &[bool]) -> Vec<Item> {
     let Item::Op { operands, operator } = item else {
-        return vec![item.clone()];
+        return one(item.clone());
     };
     let array = |part: usize, string: &PdfString, out: &mut Vec<Object>| {
         let mut run = Vec::new();
@@ -824,12 +824,12 @@ fn text_items(item: &Item, glyphs: &[Glyph], gone: &[bool]) -> Vec<Item> {
             array(0, string, &mut parts);
         }
         (b"\"", [word, char_spacing, Object::String(string)]) => {
-            before.push(Item::op(b"Tw", vec![word.clone()]));
-            before.push(Item::op(b"Tc", vec![char_spacing.clone()]));
+            before.put(Item::op(b"Tw", one(word.clone())));
+            before.put(Item::op(b"Tc", one(char_spacing.clone())));
             before.push(Item::op(b"T*", Vec::new()));
             array(2, string, &mut parts);
         }
-        _ => return vec![item.clone()],
+        _ => return one(item.clone()),
     }
     before.push(Item::op(b"TJ", vec![Object::Array(parts)]));
     before

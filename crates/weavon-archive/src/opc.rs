@@ -1,6 +1,7 @@
 //! Open Packaging Conventions (OPC) helpers shared across OOXML formats
 //! (DOCX, PPTX, XLSX).
 
+use crate::gather::Put as _;
 use weavon_ast::Text;
 use weavon_core::shared::text_from;
 
@@ -104,7 +105,7 @@ pub fn parse_relationships(doc: &XmlDoc) -> Vec<Relationship> {
         let external = el
             .attr_local("TargetMode")
             .is_some_and(|m| m.eq_ignore_ascii_case("External"));
-        out.push(Relationship {
+        out.put(Relationship {
             id: text_from(id),
             kind: text_from(kind),
             target: text_from(target),

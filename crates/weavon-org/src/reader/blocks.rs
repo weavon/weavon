@@ -1,3 +1,4 @@
+use crate::gather::{Put as _, one};
 use weavon_core::shared::is_haskell_alphanum;
 mod boundaries;
 mod greater;
@@ -171,7 +172,7 @@ fn planning_entries(mut line: &str) -> Vec<(&str, &str)> {
         }) {
             break;
         }
-        entries.push((key, rest.at(..=end)));
+        entries.put((key, rest.at(..=end)));
         line = weavon_core::shared::str_from(rest, end + 1);
     }
     entries.sort_cold_by_key(|(key, _)| *key);
@@ -355,7 +356,7 @@ impl Parser<'_> {
                 walk.index += 1;
             }
             let Some(&line) = lines.get(walk.index) else {
-                walk.output.extend(
+                walk.output.put_all(
                     lines
                         .get(start..walk.index)
                         .unwrap_or_default()
@@ -393,7 +394,7 @@ impl Parser<'_> {
                     }
                 }
                 walk.output
-                    .extend(lines.at(start..walk.index).iter().map(|line| raw_org(line)));
+                    .put_all(lines.at(start..walk.index).iter().map(|line| raw_org(line)));
                 continue;
             }
             if let Some((key, value)) = directive(line) {
@@ -560,7 +561,7 @@ impl Parser<'_> {
         {
             if first_element {
                 walk.output
-                    .extend(lines[start..walk.index].iter().map(|line| raw_org(line)));
+                    .put_all(lines[start..walk.index].iter().map(|line| raw_org(line)));
             }
             walk.output.push(
                 self.grid_table(
@@ -588,7 +589,7 @@ impl Parser<'_> {
             }
             if first_element {
                 walk.output
-                    .extend(lines[start..first].iter().map(|line| raw_org(line)));
+                    .put_all(lines[start..first].iter().map(|line| raw_org(line)));
             }
             walk.output.push(self.table(
                 lines.get(first..walk.index).unwrap_or_default(),
@@ -670,7 +671,7 @@ impl Parser<'_> {
                 lines.get(walk.index + 1..end).unwrap_or_default(),
                 depth + 1,
             )?;
-            let mut attr = Attr::new("", vec![weavon_core::shared::text_from(name)], vec![]);
+            let mut attr = Attr::new("", one(weavon_core::shared::text_from(name)), vec![]);
             attr.attributes.extend(block_parameters(args));
             walk.output.push(Block::div(attr, body));
             walk.index = end + 1;
@@ -709,7 +710,7 @@ impl Parser<'_> {
                 for line in properties {
                     if let Some((key, value)) = property(line) {
                         self.properties
-                            .push((key.to_ascii_lowercase(), value.to_owned()));
+                            .put((key.to_ascii_lowercase(), value.to_owned()));
                     }
                 }
             } else if settings == "t"

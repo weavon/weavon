@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::{Put as _, one};
 use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Format, Inline, MathType, QuoteType, Target};
@@ -219,7 +220,7 @@ impl Writer<'_> {
             Inline::Image(b) => return self.image(out, b, None, depth),
             Inline::Note(blocks) => {
                 self.check_limits(depth)?;
-                self.notes.push(Note {
+                self.notes.put(Note {
                     blocks: blocks.clone(),
                     depth,
                     table_level: self.table_level,
@@ -256,7 +257,7 @@ impl Writer<'_> {
             if known.is_none_or(|(_, known)| known == target) {
                 if known.is_none() {
                     indices.push(self.links.len());
-                    self.links.push((label.to_vec(), target.clone()));
+                    self.links.put((label.to_vec(), target.clone()));
                 }
                 out.ascii("`_");
                 return Ok(());
@@ -312,7 +313,7 @@ impl Writer<'_> {
         if label.is_empty() || !named {
             self.image_number += 1;
             let name = crate::concat_slices(&["image", &crate::usize_str(self.image_number)]);
-            image.label = vec![Inline::Str(name.into())];
+            image.label = one(Inline::Str(name.into()));
             let indices = self.image_labels.indices(&image.label);
             indices.push(self.images.len());
             self.images.push(image.clone());

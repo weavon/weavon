@@ -1,6 +1,7 @@
 use super::image::MAX_IMAGE_MIB;
 use super::*;
 use std::thread::available_parallelism;
+use weavon_archive::gather::one;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_typeset::workers::MAX_THREADS;
 
@@ -321,7 +322,7 @@ pub(super) fn meta_texts(meta: &Meta, name: &str) -> Vec<String> {
     let texts = match meta.0.get(name) {
         None | Some(MetaValue::MetaBool(_)) => Vec::new(),
         Some(MetaValue::MetaList(items)) => items.iter().map(to_text).gather(),
-        Some(value) => vec![to_text(value)],
+        Some(value) => one(to_text(value)),
     };
     clean_texts(texts)
 }
@@ -330,7 +331,7 @@ pub(super) fn meta_texts(meta: &Meta, name: &str) -> Vec<String> {
 pub(super) fn meta_flag(meta: &Meta, name: &str) -> Option<String> {
     match meta.0.get(name)? {
         MetaValue::MetaBool(flag) => Some(if *flag { "true" } else { "false" }.to_owned()),
-        other => clean_texts(vec![stringify_meta(other).into_string()])
+        other => clean_texts(one(stringify_meta(other).into_string()))
             .into_iter()
             .next(),
     }
@@ -372,7 +373,7 @@ pub(super) fn variable_texts(options: &WriterOptions, name: &str) -> Vec<String>
 pub(super) fn variable_flag(options: &WriterOptions, name: &str) -> Option<String> {
     match options.variables.get(name)? {
         Val::Bool(flag) => Some(if *flag { "true" } else { "false" }.to_owned()),
-        Val::Simple(doc) => clean_texts(vec![doc.render(None)]).into_iter().next(),
+        Val::Simple(doc) => clean_texts(one(doc.render(None))).into_iter().next(),
         _ => None,
     }
 }

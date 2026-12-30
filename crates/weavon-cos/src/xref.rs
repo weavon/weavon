@@ -3,7 +3,7 @@
 
 pub(crate) use crate::header::{HEADER_SEARCH_LEN, Version};
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use weavon_core::byte_source::ByteSource;
 
 use crate::cursor::{Cursor, read_range};
@@ -339,7 +339,7 @@ pub(crate) fn read_chain(
             }
         };
         let supplement = revision.xref.stream_offset();
-        chain.revisions.push(revision);
+        chain.revisions.put(revision);
         Ok(Some(Links { prev, supplement }))
     };
     match walk(

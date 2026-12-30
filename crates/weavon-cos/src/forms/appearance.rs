@@ -2,7 +2,7 @@ use crate::content::{self, Item};
 use crate::error::{Fault, Result, skip_damage};
 use crate::font::{Font, StandardFont};
 use crate::forms::{FieldTree, TerminalField};
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, one};
 use crate::geometry::{Bounds, Matrix, number};
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::overlay::{Overlay, Stream};
@@ -118,7 +118,7 @@ fn style(
                 }
             }
             b"g" | b"rg" | b"k" if operands.iter().all(|value| value.as_number().is_some()) => {
-                color = vec![item];
+                color = one(item);
             }
             _ => {}
         }

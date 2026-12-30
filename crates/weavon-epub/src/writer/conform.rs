@@ -8,6 +8,7 @@
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use weavon_archive::gather::Put as _;
 
 use weavon_core::shared::{Quotes, escape_html_into};
 use weavon_core::{Context, LogMessage};
@@ -722,7 +723,7 @@ impl<'a> Writer<'a, '_> {
         }
         let start = self.page.text.len();
         self.attribute(name, &weavon_data::concat2(target, &fragment));
-        self.page.links.push(Link {
+        self.page.links.put(Link {
             start,
             end: self.page.text.len(),
             name,

@@ -1,5 +1,5 @@
 use super::{names::begins_with_space, *};
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, one};
 
 impl<'a> Eval<'a, '_> {
     pub(super) fn variable(
@@ -62,7 +62,7 @@ impl<'a> Eval<'a, '_> {
                     None
                 };
                 let label = |x: Vec<Inline>, suffix: Option<Output>| {
-                    let mut parts = vec![Output::Literal(x)];
+                    let mut parts = one(Output::Literal(x));
                     parts.extend(suffix);
                     Output::Tagged(
                         Tag::CitationLabel,
@@ -97,7 +97,7 @@ impl<'a> Eval<'a, '_> {
                         self.used.identifier = true;
                         Output::Linked(
                             identifier_url(special, &text),
-                            vec![Output::Literal(output::from_text(&text))],
+                            one(Output::Literal(output::from_text(&text))),
                         )
                     }
                 }
@@ -294,7 +294,7 @@ impl<'a> Eval<'a, '_> {
                 .then(|| weavon_core::shared::str_from(suffix, 1).to_owned());
             return Ok(output::formatted(formatting, vec![term]));
         }
-        Ok(output::formatted(formatting.clone(), vec![term]))
+        Ok(output::formatted(formatting.clone(), one(term)))
     }
 
     fn page_range(&self, text: &str, depth: usize) -> Result<Output, EvalError> {
@@ -558,7 +558,7 @@ pub fn format_page_range(format: Option<PageRangeFormat>, delimiter: &str, text:
         return text.to_owned();
     }
     let parts: Vec<String> = if text.contains("\\-") {
-        vec![text.replace("\\-", "-")]
+        one(text.replace("\\-", "-"))
     } else {
         text.split(['-', '\u{2013}'])
             .map(|p| crate::haskell::strip(p).to_owned())

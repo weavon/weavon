@@ -4,7 +4,7 @@ use weavon_core::shared::IntoText;
 use weavon_ast::SortCold as _;
 
 use crate::CrateResult as Result;
-use weavon_archive::gather::{Gather as _, Keep as _};
+use weavon_archive::gather::{Gather as _, Keep as _, Put as _, one};
 use weavon_archive::media::{image_size_and_mime, mime_from_extension};
 use weavon_archive::xml::{self, XmlElement, XmlError, XmlOptions, XmlParseError};
 use weavon_archive::zip::{Archive, ArchiveLimits};
@@ -179,11 +179,11 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
     let mut blocks = Vec::new();
     if let Some(cover) = cover(&items, metadata) {
         let resolved = media.load(cover.href, context)?;
-        blocks.push(Block::Para(vec![Inline::image(
+        blocks.put(Block::Para(one(Inline::image(
             Attr::default(),
             Vec::new(),
             Target::new(resolved, ""),
-        )]));
+        ))));
     }
     let Some(Reader::Text(html)) = weavon_html_reader::reader("html") else {
         return Err(crate::BoxError::from(crate::app_err(
@@ -206,14 +206,14 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
         let chapter_id = native_id
             .cloned()
             .unwrap_or_else(|| path::decode(name).replace(' ', "%20"));
-        blocks.push(Block::Para(vec![Inline::span(
+        blocks.put(Block::Para(one(Inline::span(
             Attr::new(
                 native_id.map_or(name, String::as_str),
                 Vec::new(),
                 Vec::new(),
             ),
             Vec::new(),
-        )]));
+        ))));
         // Each occurrence consumes the cumulative archive budget because it
         // also contributes a separate chapter to the document.
         let bytes = entry(media.archive, &archive_path)?;
@@ -361,7 +361,7 @@ fn append_chapter(
         return;
     };
     let lang_attr = || ("lang".into(), language.clone());
-    let wrap = |blocks| Block::div(Attr::new("", Vec::new(), vec![lang_attr()]), blocks);
+    let wrap = |blocks| Block::div(Attr::new("", Vec::new(), one(lang_attr())), blocks);
     // Keep headings visible to the EPUB chapter splitter and table of contents.
     let mut body = Vec::new();
     for mut block in chapter.blocks {
@@ -405,13 +405,13 @@ fn read_metadata(metadata: Option<&XmlElement>, native: bool) -> Meta {
             | "subject" | "type" => &element.name.local,
             _ => continue,
         };
-        let entry = MetaValue::MetaInlines(vec![Inline::Str(element.all_text())]);
+        let entry = MetaValue::MetaInlines(one(Inline::Str(element.all_text())));
         let (key, mut list) = match values.iter().position(|(key, _)| key.as_str() == name) {
             Some(index) => values.remove(index),
             None => (weavon_core::shared::text_from(name), Vec::new()),
         };
-        list.push(entry);
-        values.push((key, list));
+        list.put(entry);
+        values.put((key, list));
     }
     let mut map = OrderedMap::new();
     // Pandoc puts the last element first.

@@ -17,7 +17,7 @@
 
 use std::fmt::{self, Write as _};
 use std::sync::Arc;
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, Put as _};
 use weavon_ast::SortCold as _;
 
 use weavon_core::shared::{civil_date, sha256_parts};
@@ -130,7 +130,7 @@ impl PdfFile {
 
     /// Reserves the next object number.
     fn alloc(&mut self) -> u32 {
-        self.offsets.push(None);
+        self.offsets.put(None);
         self.offsets.len() as u32
     }
 
@@ -661,7 +661,7 @@ fn write_annots(
                 rect_text(annot.rect)
             ),
         )?;
-        annot_refs.push(tagged);
+        annot_refs.put(tagged);
     }
     Ok(annot_refs)
 }

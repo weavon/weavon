@@ -1,3 +1,4 @@
+use crate::gather::Put as _;
 use std::collections::VecDeque;
 use std::io::Write;
 
@@ -99,7 +100,7 @@ impl<'a, 's> Copier<'a, 's> {
         let bytes = self.object_bytes(r, &Object::Null)?;
         let body = Body::Object(bytes);
         let added = body.len(num);
-        self.bodies.push(body);
+        self.bodies.put(body);
         self.planned_len = self.planned_len.saturating_add(added);
         if self.planned_len > self.limits.max_output_len {
             return Err(Fault::limit(Limit::OutputLen));

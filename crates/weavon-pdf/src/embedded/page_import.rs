@@ -9,7 +9,7 @@
 //! All work is bounded: the object count, the stream bytes and the nesting.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, Put as _, one};
 
 /// Compact 8-byte boxed string error for internal page-import functions.
 #[derive(Debug)]
@@ -514,7 +514,7 @@ pub(super) fn import_all_pages(
     let mut page_obj_to_index: HashMap<u32, usize> = HashMap::new();
     let mut visited_nodes: HashSet<u32> = HashSet::new();
     let mut nodes_seen = 0usize;
-    let mut stack = vec![(pages_root, Inherited::default(), 0)];
+    let mut stack = one((pages_root, Inherited::default(), 0));
 
     while let Some((node_ref, mut inherited, depth)) = stack.pop() {
         if depth > MAX_DEPTH {
@@ -556,7 +556,7 @@ pub(super) fn import_all_pages(
                 return Err(cold!("the page tree has too many nodes").into());
             }
             for kid in items.into_iter().rev() {
-                stack.push((kid, inherited.clone(), depth + 1));
+                stack.put((kid, inherited.clone(), depth + 1));
             }
             continue;
         }
@@ -586,7 +586,7 @@ pub(super) fn import_all_pages(
         if let Obj::Ref(page_num) = node_ref {
             page_obj_to_index.insert(page_num, raw_pages.len());
         }
-        raw_pages.push(RawPage {
+        raw_pages.put(RawPage {
             media_box,
             crop_box,
             rotate: inherited.rotate,
@@ -614,7 +614,7 @@ pub(super) fn import_all_pages(
             Some(value) => Some(copier.copy_inner(&value, 0, CopyMode::Normal)?),
             None => None,
         };
-        pages.push(ImportedStandalonePage {
+        pages.put(ImportedStandalonePage {
             media_box: raw.media_box,
             crop_box: raw.crop_box,
             rotate: raw.rotate,

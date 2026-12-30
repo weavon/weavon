@@ -1,3 +1,4 @@
+use crate::gather::Put as _;
 use crate::map::CosSet;
 use std::sync::Arc;
 
@@ -192,7 +193,7 @@ impl Walk<'_, '_> {
             for (at, key) in INHERITABLE.into_iter().enumerate() {
                 sets[at] = self.is_set(dict.get(key.as_bytes()))?;
             }
-            self.leaves.push(Leaf {
+            self.leaves.put(Leaf {
                 r,
                 dict,
                 sets,
@@ -219,7 +220,7 @@ impl Walk<'_, '_> {
             }
         };
         let index = self.nodes.len();
-        self.nodes.push(Node {
+        self.nodes.put(Node {
             r,
             parent,
             inheritable,

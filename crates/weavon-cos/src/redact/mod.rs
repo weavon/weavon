@@ -13,7 +13,7 @@ mod uses;
 mod verify;
 mod walk;
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use std::io::Write;
 
 pub(crate) use markup::is_inline_element;
@@ -442,7 +442,7 @@ impl Run<'_> {
                 Some((r, _)) => streams.push(r),
                 None => {
                     for (_, state) in overlay.dict(Some(value))?.unwrap_or_default().iter() {
-                        streams.extend(state.as_reference());
+                        streams.put_all(state.as_reference());
                     }
                 }
             }

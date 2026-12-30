@@ -91,7 +91,7 @@ impl Geometry {
             && start < end
         {
             self.artifacts
-                .push(MarkedContentSpan::new("Artifact", start..end));
+                .put(MarkedContentSpan::new("Artifact", start..end));
         }
     }
 
@@ -350,7 +350,7 @@ impl ShownGlyphs {
             return false;
         }
         self.glyphs
-            .push(Glyph::new(glyph_id, start..end, origin, advance, bbox));
+            .put(Glyph::new(glyph_id, start..end, origin, advance, bbox));
         true
     }
 }
@@ -514,7 +514,7 @@ impl Interpreter<'_, '_> {
 
     fn push_item(&mut self, item: PageItem) {
         if let Some(geometry) = &mut self.geometry {
-            geometry.items.push(item);
+            geometry.items.put(item);
         }
     }
 
@@ -725,7 +725,7 @@ impl Interpreter<'_, '_> {
         let pens = painting.stroke.then(|| Pens::of(&full, &ops));
         let mut lines = Vec::new();
         if let Some(Pens::Each) = pens {
-            for_each_line(&ops, |from, to, first| lines.push((from, to, first)));
+            for_each_line(&ops, |from, to, first| lines.put((from, to, first)));
         }
         let pen = match pens {
             Some(Pens::One(pen)) => Some(pen),

@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::{Put as _, one};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Block, Inline, ListAttributes, ListNumberStyle};
 
@@ -122,7 +123,7 @@ impl Parser {
                     if frames.len() >= self.depth.saturating_sub(depth) {
                         return Err(crate::BoxError::from(depth_error()));
                     }
-                    frames.push(ListFrame {
+                    frames.put(ListFrame {
                         level: mark.level,
                         kind: mark.kind,
                         items: Vec::new(),
@@ -269,10 +270,10 @@ impl Parser {
                         values.push(blocks);
                     }
                 } else {
-                    out.push((Vec::new(), vec![blocks]));
+                    out.put((Vec::new(), one(blocks)));
                 }
             } else {
-                out.push((self.inlines(term, depth, false)?, vec![blocks]));
+                out.put((self.inlines(term, depth, false)?, one(blocks)));
             }
         }
         for (_, definitions) in &mut out {

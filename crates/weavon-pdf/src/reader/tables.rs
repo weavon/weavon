@@ -4,7 +4,7 @@
 //! and rectangles) and whitespace-aligned multi-column tables with `col_span`
 //! and `row_span` populated on Pandoc [`Cell`] values.
 
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, Put as _, one};
 use weavon_ast::SortCold as _;
 use weavon_ast::{
     Attr, Block, Caption, Cell, ColSpec, Row, Table, TableBody, TableFoot, TableHead,
@@ -175,7 +175,7 @@ fn merge_rules(mut rules: Vec<PageRule>, horizontal: bool) -> Vec<PageRule> {
             last.push(rule);
             continue;
         }
-        clusters.push(vec![rule]);
+        clusters.put(one(rule));
     }
     let mut merged = Vec::new();
     for mut cluster in clusters {
@@ -358,7 +358,7 @@ fn detect_ruled_grids(
         let Some(&table_y0) = ys.last() else {
             continue;
         };
-        grids.push(RuledGrid {
+        grids.put(RuledGrid {
             ch,
             cv,
             xs,
@@ -576,17 +576,17 @@ pub(crate) fn extract_ruled_tables(
                 attr: Attr::default(),
                 rows: head,
             },
-            bodies: vec![TableBody {
+            bodies: one(TableBody {
                 body: body_rows,
                 ..TableBody::default()
-            }],
+            }),
             foot: TableFoot::default(),
         };
         debug_assert!(
             verify_table_grid_invariant(&table),
             "ruled table violates Pandoc grid invariant"
         );
-        tables.push(RecoveredTable {
+        tables.put(RecoveredTable {
             block: Block::Table(Box::new(table)),
             bbox: [table_x0, table_y0, table_x1, table_y1],
         });

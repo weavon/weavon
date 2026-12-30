@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::{Put as _, one};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Block, ListAttributes};
@@ -140,12 +141,12 @@ impl Parser<'_> {
                 {
                     self.block_range(scan, content_start, end, depth)?
                 } else {
-                    vec![Block::Plain(self.inlines(
+                    one(Block::Plain(self.inlines(
                         scan,
                         content_start,
                         end,
                         depth,
-                    )?)]
+                    )?))
                 };
                 *current += 1;
             }
@@ -192,7 +193,7 @@ impl Parser<'_> {
                 {
                     return (Err(error), next);
                 }
-                entries.push(ListEntry {
+                entries.put(ListEntry {
                     extras: vec![],
                     marker,
                     level,

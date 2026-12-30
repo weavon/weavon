@@ -3,6 +3,7 @@ mod tags;
 
 pub use tags::{TagSources, merge_tags};
 
+use crate::gather::Put as _;
 use std::io::Write;
 
 use crate::doc::{CosDoc, resolve_readable};
@@ -93,7 +94,7 @@ pub fn merge_documents(
         limits.check()?;
         let tree = doc.page_tree(limits)?;
         let picked = (0..tree.pages.len()).collect();
-        parts.push(Part { doc, tree, picked });
+        parts.put(Part { doc, tree, picked });
     }
     Ok(assemble(&parts, limits, Outlines::Merge, out)?)
 }

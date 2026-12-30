@@ -167,7 +167,7 @@ pub(super) fn code_text(runs: &[&TextRun]) -> String {
                 }
                 line.push_str(&run.text);
             }
-            _ => lines.push((run.y, run.font_size, run.text.clone())),
+            _ => lines.put((run.y, run.font_size, run.text.clone())),
         }
         previous = Some(run);
     }

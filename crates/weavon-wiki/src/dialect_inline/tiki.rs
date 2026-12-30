@@ -1,4 +1,4 @@
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use std::ops::Range;
 
 use weavon_ast::{Attr, Inline, Target, Text};
@@ -57,7 +57,7 @@ pub(super) fn markers(text: &str) -> Vec<Range<usize>> {
     while let Some(offset) = weavon_core::shared::str_from(text, at).find(['^', ':', '~']) {
         at += offset;
         let len = marker(weavon_core::shared::str_from(text, at)).map_or(1, |(len, _)| len);
-        markers.push(at..at + len);
+        markers.put(at..at + len);
         at += len;
     }
     markers
@@ -110,7 +110,7 @@ pub(super) fn image(content: &str) -> Option<Inline> {
             ),
         )));
     };
-    let label = vec![Inline::Str(get("alt").unwrap_or(src).clone())];
+    let label = one(Inline::Str(get("alt").unwrap_or(src).clone()));
     let target = Target::new(src.clone(), get("desc").unwrap_or(src).clone());
     let attr = Attr {
         attributes: attributes.clone(),

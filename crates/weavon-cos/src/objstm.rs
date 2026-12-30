@@ -1,6 +1,6 @@
 //! Object streams (ISO 32000-1, 7.5.7) and the cache of decoded ones.
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
@@ -75,7 +75,7 @@ impl PackedIndex {
                 break;
             };
             let Ok(at) = u32::try_from(at) else { break };
-            pairs.push((num, at));
+            pairs.put((num, at));
         }
         pairs.shrink_to_fit();
         let by_number = sorted_by(pairs.clone(), |a, b| a.0.cmp(&b.0));
@@ -150,7 +150,7 @@ impl ObjStm {
                 Err(_) if repair => break,
                 Err(reason) => return Err(malformed(reason)),
             };
-            header.push((num, first.saturating_add(at)));
+            header.put((num, first.saturating_add(at)));
         }
         if !repair && (cur.pos() > first as u64 || first > data.len()) {
             return Err(malformed(

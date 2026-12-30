@@ -1,4 +1,4 @@
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use std::io::Write;
 use std::sync::Arc;
 
@@ -245,7 +245,7 @@ fn packed(
         for (index, &(inner, _)) in chunk.iter().enumerate() {
             rows[inner as usize] = [2, u64::from(num), index as u64];
         }
-        packs.push((num, object_stream(chunk)?));
+        packs.put((num, object_stream(chunk)?));
     }
     let direct = bodies
         .iter()

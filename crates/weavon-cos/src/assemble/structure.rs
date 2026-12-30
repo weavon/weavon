@@ -1,4 +1,5 @@
 use crate::error::{CosError, Fault, Result};
+use crate::gather::{Put as _, one};
 use crate::limits::{CosLimits, Limit};
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Indirect, Name, ObjRef, Object, PdfString};
@@ -97,7 +98,7 @@ pub(super) fn assemble<'a, 's>(
             },
             None => None,
         };
-        inputs.push((source, input, lang));
+        inputs.put((source, input, lang));
     }
     let same_lang =
         |a: &Option<PdfString>, b: &PdfString| a.as_ref().is_some_and(|a| a.bytes == b.bytes);
@@ -158,7 +159,7 @@ pub(super) fn assemble<'a, 's>(
             lead_input = Some((source, input));
         }
         let lang = lang.filter(|lang| !same_lang(&shared, lang));
-        parts.push(tree.part(copier, source, dict, to, lang, limits)?);
+        parts.put(tree.part(copier, source, dict, to, lang, limits)?);
     }
     for part in parts {
         tree.append(copier, part, limits)?;
@@ -380,7 +381,7 @@ impl Tree {
         dict.set("ParentTreeNextKey", Object::Int(self.parents.len() as i64));
         for (i, value) in self.parents.into_iter().enumerate() {
             limits.check()?;
-            nums.extend([Object::Int(i as i64), value]);
+            nums.put_all([Object::Int(i as i64), value]);
         }
         let mut parents = Dict::new();
         parents.set("Nums", Object::Array(nums));
@@ -426,7 +427,7 @@ impl Tree {
         seen: &mut CosSet<ObjRef>,
         limits: &CosLimits,
     ) -> Result<()> {
-        let mut stack = vec![ns];
+        let mut stack = one(ns);
         while let Some(r) = stack.pop() {
             limits.check()?;
             if !seen.insert(r) {
@@ -510,14 +511,14 @@ impl Tree {
         root: Dict,
         limits: &CosLimits,
     ) -> Result<Vec<Element>> {
-        let mut nodes = vec![Element {
+        let mut nodes = one(Element {
             from: None,
             parent: 0,
             depth: 0,
             dict: root,
             kids: Vec::new(),
             keep: true,
-        }];
+        });
         let mut seen = CosSet::new();
         let mut at = 0;
         while at < nodes.len() {
@@ -537,7 +538,7 @@ impl Tree {
             let (single, kids) = match value {
                 Object::Array(kids) => (None, kids),
                 Object::Null if holder.is_none() => (None, Vec::new()),
-                kid => (holder, vec![kid]),
+                kid => (holder, one(kid)),
             };
             self.charge(kids.len(), limits)?;
             if kids.is_empty() && selected != Some(false) {
@@ -602,7 +603,7 @@ impl Tree {
                         let Object::Dict(dict) = item else {
                             return Err(invalid());
                         };
-                        nodes.push(Element {
+                        nodes.put(Element {
                             from,
                             parent: at,
                             depth,

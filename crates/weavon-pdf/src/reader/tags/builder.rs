@@ -1,5 +1,5 @@
 use super::*;
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, one};
 use weavon_core::Context;
 use weavon_core::shared::IntoText;
 
@@ -48,7 +48,7 @@ pub(crate) fn build(
     for (page, content) in contents.iter().enumerate() {
         for run in &content.runs {
             if let (Some(mcid), false) = (run.mcid, run.is_artifact) {
-                flat_runs.push(((page, mcid), run));
+                flat_runs.put(((page, mcid), run));
             }
         }
     }
@@ -60,7 +60,7 @@ pub(crate) fn build(
         {
             last.1.push(run);
         } else {
-            runs.push((k, vec![run]));
+            runs.put((k, one(run)));
         }
     }
     let mut explicit_dests: Vec<(usize, Option<f64>)> = Vec::new();
@@ -195,7 +195,7 @@ impl<'r> Builder<'r> {
             let slice = nodes.get(index..end).unwrap_or_default();
             let page = slice.iter().find_map(|node| first_page(node));
             for block in self.blocks(slice) {
-                out.push((page, block));
+                out.put((page, block));
             }
             index = end;
         }
@@ -240,7 +240,7 @@ impl<'r> Builder<'r> {
                     Some(id) => Attr::new(id, Vec::new(), Vec::new()),
                     None => Attr::default(),
                 };
-                vec![Block::header(level, attr, inlines)]
+                one(Block::header(level, attr, inlines))
             };
         }
         weavon_ast::match_name! { elem.tag,
@@ -260,7 +260,7 @@ impl<'r> Builder<'r> {
                 if runs.is_empty() {
                     Vec::new()
                 } else {
-                    vec![Block::code_block(Attr::default(), code_text(&runs).into())]
+                    one(Block::code_block(Attr::default(), code_text(&runs).into()))
                 }
             },
             "Note" | "FENote" => {
@@ -268,10 +268,10 @@ impl<'r> Builder<'r> {
                 if blocks.is_empty() {
                     Vec::new()
                 } else if let Some(id) = self.notes.id_of(elem) {
-                    vec![Block::div(
-                        Attr::new(id, vec!["footnote".into_text()], Vec::new()),
+                    one(Block::div(
+                        Attr::new(id, one("footnote".into_text()), Vec::new()),
                         blocks,
-                    )]
+                    ))
                 } else {
                     blocks
                 }
@@ -306,7 +306,7 @@ impl<'r> Builder<'r> {
         let inner = self.blocks(&fig_kids);
         let long = self.blocks(&elem_kids(caption));
         let body = if inner.is_empty() {
-            vec![Block::Plain(vec![image(&alt)])]
+            one(Block::Plain(one(image(&alt))))
         } else {
             inner
         };
@@ -351,7 +351,7 @@ impl<'r> Builder<'r> {
         for node in nodes {
             match node {
                 Node::Content { page, mcid } => {
-                    out.extend(self.runs_of(*page, *mcid).into_iter().map(Piece::Run));
+                    out.put_all(self.runs_of(*page, *mcid).into_iter().map(Piece::Run));
                 }
                 Node::Annot(_) => {}
                 Node::Elem(elem) => {
@@ -497,7 +497,7 @@ impl<'r> Builder<'r> {
                                 loose.clear();
                                 body.extend(self.blocks(&elem_kids(lbody)));
                             }
-                            other => loose.push(other),
+                            other => loose.put(other),
                         }
                     }
                     body.extend(self.blocks(&loose));
@@ -535,7 +535,7 @@ impl<'r> Builder<'r> {
                     (term, vec![body])
                 })
                 .collect();
-            return vec![Block::DefinitionList(def_items)];
+            return one(Block::DefinitionList(def_items));
         }
         let mut bodies: Vec<Vec<Block>> = items
             .into_iter()
@@ -547,10 +547,10 @@ impl<'r> Builder<'r> {
             })
             .collect();
         tighten(&mut bodies);
-        vec![match attributes {
+        one(match attributes {
             Some(attributes) => Block::ordered_list(attributes, bodies),
             None => Block::BulletList(bodies),
-        }]
+        })
     }
 
     pub(super) fn table(&mut self, elem: &Elem) -> Vec<Block> {
@@ -643,10 +643,10 @@ impl<'r> Builder<'r> {
         let bodies = if body.is_empty() {
             Vec::new()
         } else {
-            vec![TableBody {
+            one(TableBody {
                 body,
                 ..TableBody::default()
-            }]
+            })
         };
         vec![Block::Table(Box::new(Table {
             attr: Attr::default(),

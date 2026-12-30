@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::Put as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
@@ -78,7 +79,7 @@ fn keep_gap(child: &mut Vec<&str>, blank: &mut usize, pending_blank: &mut bool) 
     } else {
         usize::from(*pending_blank)
     };
-    child.extend(std::iter::repeat_n("", lines));
+    child.put_all(std::iter::repeat_n("", lines));
     (*blank, *pending_blank) = (0, false);
 }
 

@@ -1,5 +1,6 @@
 //! Objects from tokens (ISO 32000-1, 7.3).
 
+use crate::gather::Put as _;
 use std::ops::Range;
 use std::result::Result as ReadResult;
 
@@ -326,7 +327,7 @@ trait Values<'a, T: Value>: Sized {
         self.enter(depth)?;
         let mut items = Vec::new();
         while let Some((start, token)) = self.array_item()? {
-            items.push(self.value(token, start, depth + 1)?);
+            items.put(self.value(token, start, depth + 1)?);
         }
         Ok(T::ARRAY(items))
     }
@@ -345,7 +346,7 @@ trait Values<'a, T: Value>: Sized {
             {
                 reader.note(AnomalyKind::DuplicateKey, entry.key_start)?;
             }
-            entries.push((entry.key, entry.value));
+            entries.put((entry.key, entry.value));
             Ok(())
         })?;
         Ok(T::dict(entries))

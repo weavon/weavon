@@ -1,4 +1,4 @@
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use std::str::Split;
 
 use crate::CrateResult as Result;
@@ -226,7 +226,7 @@ impl Writer<'_> {
                             })?;
                         }
                     }
-                    row.push(Slot {
+                    row.put(Slot {
                         part,
                         start,
                         end,
@@ -234,7 +234,7 @@ impl Writer<'_> {
                     });
                     start = end;
                 }
-                rows.push(row);
+                rows.put(row);
             }
         }
         let mut fractions: Vec<_> = table.col_specs.iter().map(fraction).gather();
@@ -304,8 +304,8 @@ impl Layout {
             let mut cells = Vec::new();
             for cell in row {
                 let empty = cell.end - cell.start - usize::from(cell.kind == Kind::Cell);
-                cells.push(tape_to_doc(&cell.part.tape));
-                cells.extend((0..empty).map(|_| literal("- ") + cr()));
+                cells.put(tape_to_doc(&cell.part.tape));
+                cells.put_all((0..empty).map(|_| literal("- ") + cr()));
             }
             hang(2, literal("* "), chomp(vcat(cells))) + cr()
         }))

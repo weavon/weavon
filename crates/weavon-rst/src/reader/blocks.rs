@@ -1,5 +1,5 @@
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
@@ -368,7 +368,7 @@ impl Parser<'_> {
             .iter()
             .position(|s| *s == style)
             .unwrap_or_else(|| {
-                self.adornments.push(style);
+                self.adornments.put(style);
                 self.adornments.len() - 1
             });
         let auto = if self.enabled(Extension::AutoIdentifiers) {
@@ -433,7 +433,7 @@ impl Parser<'_> {
             if definition.len() == 1 {
                 plain_first(&mut definition);
             }
-            fields.push((self.inlines(name, &row.pos()), vec![definition]));
+            fields.put((self.inlines(name, &row.pos()), one(definition)));
             i = skip_blanks(input, end);
         }
         let block = if self.options.standalone
@@ -470,16 +470,16 @@ impl Parser<'_> {
                     body.insert(0, line.with(description));
                 }
                 (
-                    vec![Inline::code(
+                    one(Inline::code(
                         Attr::default(),
                         weavon_core::shared::text_from(name),
-                    )],
+                    )),
                     body,
                 )
             } else {
                 (self.inlines(line.text, &line.pos()), body)
             };
-            items.push((term, vec![self.blocks(&body, depth + 1)?]));
+            items.put((term, one(self.blocks(&body, depth + 1)?)));
             i = skip_blanks(input, end);
         }
         Ok((Block::DefinitionList(items), i))
@@ -581,7 +581,7 @@ impl Parser<'_> {
                 }
                 end += 1;
             }
-            let mut body = vec![row.cut(m.len)];
+            let mut body = one(row.cut(m.len));
             if let Some(line) = input
                 .get(i + 1)
                 .filter(|l| !l.blank() && l.indent_capped(m.len + 1) == m.len)
@@ -589,7 +589,7 @@ impl Parser<'_> {
             {
                 body.push(line.with(""));
             }
-            body.extend(
+            body.put_all(
                 input
                     .get(i + 1..end)
                     .unwrap_or_default()
@@ -676,7 +676,7 @@ impl Parser<'_> {
             !classes.is_empty() && (!targets.is_empty() || !matches!(block, Block::Header(..)));
         self.check_depth(depth + targets.len() + usize::from(class_div))?;
         for id in targets.drain(..).rev() {
-            block = Block::div(attr(id, &[]), vec![block]);
+            block = Block::div(attr(id, &[]), one(block));
         }
         if !classes.is_empty() {
             let classes = std::mem::take(classes);

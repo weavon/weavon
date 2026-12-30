@@ -1,7 +1,7 @@
 use crate::Token;
 use crate::content::{self, Item};
 use crate::error::Result as CosResult;
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use crate::limits::CosLimits;
 use crate::object::Object;
 use crate::read::Counted;
@@ -41,10 +41,10 @@ impl CMap {
             };
             for mapping in kind.mappings(&operands, Mode::Compact).flatten() {
                 match mapping {
-                    Mapping::Space(space) => cmap.codespaces.push(space),
+                    Mapping::Space(space) => cmap.codespaces.put(space),
                     Mapping::Char(from, to) => {
                         if let Some(text) = text(to) {
-                            cmap.chars.push((from, text));
+                            cmap.chars.put((from, text));
                         }
                     }
                     Mapping::Range(low, high, target) => {

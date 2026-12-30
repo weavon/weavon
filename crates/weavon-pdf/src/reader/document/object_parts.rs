@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
+use weavon_archive::gather::one;
 
 use weavon_core::Context;
 use weavon_cos::{
@@ -193,7 +194,7 @@ impl Document<'_> {
 
     pub(crate) fn object_parts(&mut self, id: u32, first_beyond_size: u32) -> Result<Vec<Object>> {
         if let Some(cached) = self.cache.get(&id) {
-            return cached.clone().map(|object| vec![object]);
+            return cached.clone().map(one);
         }
         let mut parts = ObjectParts::new(first_beyond_size, false);
         let object = self.load(id, Some(&mut parts))?;

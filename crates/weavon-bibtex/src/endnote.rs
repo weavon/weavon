@@ -1,5 +1,6 @@
 use crate::CrateResult as Result;
 use std::{borrow::Cow, ops::Range};
+use weavon_archive::gather::{Put as _, one};
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlError, XmlNode, XmlOptions};
 use weavon_ast::{Inline, MetaValue, Pandoc, Text};
 use weavon_core::shared::xml_scan::{Kind, Scanner, Token, split_name};
@@ -49,7 +50,7 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
             }
             drop_nodes(element.children);
         } else {
-            pending.extend(element.children.into_iter().rev());
+            pending.put_all(element.children.into_iter().rev());
         }
     }
     if has_extra_content {
@@ -93,7 +94,7 @@ fn records(input: &str) -> Vec<Range<usize>> {
         }
         depth = (depth + opens).saturating_sub(usize::from(kind == Kind::End));
         if depth == 0 {
-            records.push(start..scanner.position());
+            records.put(start..scanner.position());
         }
     }
 }
@@ -163,7 +164,7 @@ fn text(element: &XmlElement) -> Cow<'_, str> {
         return Cow::Borrowed(text);
     }
     let mut value = String::new();
-    let mut pending = vec![element.children.iter()];
+    let mut pending = one(element.children.iter());
     while let Some(children) = pending.last_mut() {
         match children.next() {
             Some(XmlNode::Text(text)) => value.push_str(text),

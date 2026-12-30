@@ -2,6 +2,7 @@ use super::{
     block_mark, drawer, dynamic_block, dynamic_end, heading, latex_env, latex_name, lookup_pos,
     note_definition,
 };
+use crate::gather::Put as _;
 use crate::reader::lists::marker;
 use crate::reader::tables::grid_table_len;
 use weavon_ast::slicing::SliceExt as _;
@@ -54,7 +55,7 @@ impl Boundaries {
                     if let Some((_, existing)) = next_end.iter_mut().find(|(k, _)| *k == lower) {
                         *existing = index;
                     } else {
-                        next_end.push((lower, index));
+                        next_end.put((lower, index));
                     }
                 } else if let Some((name, args)) = block_mark(trimmed, "#+begin_")
                     && (!name.eq_ignore_ascii_case("export") || !args.is_empty())
@@ -73,7 +74,7 @@ impl Boundaries {
                 if let Some((_, existing)) = latex_ends.iter_mut().find(|(k, _)| *k == env) {
                     *existing = index;
                 } else {
-                    latex_ends.push((env, index));
+                    latex_ends.put((env, index));
                 }
             }
             if first == b'\\'

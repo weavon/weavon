@@ -41,6 +41,7 @@ pub(crate) mod cold_tables {
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
+use weavon_archive::gather::Put as _;
 
 use weavon_ast::Pandoc;
 use weavon_core::{Context, Output, Reader, Result, Text, Writer, WriterOptions};
@@ -197,7 +198,7 @@ impl<V> U32Map<V> {
             self.vals[i].1 = value;
         } else {
             let i = self.vals.len();
-            self.vals.push((key, value));
+            self.vals.put((key, value));
             self.idx.insert(key, i);
         }
     }

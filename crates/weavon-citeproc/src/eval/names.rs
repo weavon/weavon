@@ -1,4 +1,5 @@
 use super::*;
+use crate::gather::{Put as _, one};
 
 impl<'a> Eval<'a, '_> {
     /// `eNames`: the names of the variables, or the first `substitute`
@@ -77,7 +78,7 @@ impl<'a> Eval<'a, '_> {
                 "editortranslator" => "editor",
                 folded => folded,
             };
-            contributions.push((name, self.ask_variable(asked)));
+            contributions.put((name, self.ask_variable(asked)));
         }
         if contributions.iter().all(|(_, value)| value.is_none()) {
             if substitute.is_empty() || self.substitute_names_form.is_some() {
@@ -90,7 +91,7 @@ impl<'a> Eval<'a, '_> {
             let found = found?;
             return Ok(match found {
                 Some(found @ Output::Tagged(Tag::Names { .. }, _)) => {
-                    output::formatted(formatting, vec![found])
+                    output::formatted(formatting, one(found))
                 }
                 found => output::formatted(
                     formatting,
@@ -337,14 +338,14 @@ impl<'a> Eval<'a, '_> {
                     prefix: Some(before_et_al),
                     ..Formatting::default()
                 }),
-                vec![Output::Literal(output::from_text("\u{2026} "))],
+                one(Output::Literal(output::from_text("\u{2026} "))),
             ),
             None => Output::Formatted(
                 Box::new(Formatting {
                     prefix: Some(before_et_al),
                     ..Formatting::default()
                 }),
-                vec![self.term(term_named("et-al"), depth)?],
+                one(self.term(term_named("et-al"), depth)?),
             ),
         };
         Ok(Output::Tagged(
@@ -367,7 +368,7 @@ impl<'a> Eval<'a, '_> {
                     prefix: Some(prefix),
                     ..Formatting::default()
                 },
-                vec![name],
+                one(name),
             )
         };
         let names_before_et_al = cut.names_before_et_al;
@@ -448,10 +449,10 @@ impl<'a> Eval<'a, '_> {
                 let literal = Output::Literal(output::from_text(text));
                 output::formatted(
                     formatting.clone(),
-                    vec![match name_format.family_formatting {
+                    one(match name_format.family_formatting {
                         Some(f) => Output::Formatted(Box::new(f.clone()), vec![literal]),
                         None => literal,
-                    }],
+                    }),
                 )
             }
             None => self.display_name(name_format, formatting, order, name),
@@ -502,7 +503,7 @@ impl<'a> Eval<'a, '_> {
                 suffix: None,
                 ..f.clone()
             });
-            output::formatted(f, vec![Output::Literal(output::from_text(&text))])
+            output::formatted(f, one(Output::Literal(output::from_text(&text))))
         };
         let family_affixes = |parts| affixes(name_format.family_formatting, parts);
         let given_affixes = |parts| affixes(name_format.given_formatting, parts);
@@ -539,8 +540,8 @@ impl<'a> Eval<'a, '_> {
                 {
                     sort_join(
                         sort_join(
-                            family_affixes(vec![join(non_dropping(), family())]),
-                            given_affixes(vec![join(given(), dropping())]),
+                            family_affixes(one(join(non_dropping(), family()))),
+                            given_affixes(one(join(given(), dropping()))),
                         ),
                         suffix(),
                     )
@@ -552,40 +553,40 @@ impl<'a> Eval<'a, '_> {
                 {
                     sort_join(
                         sort_join(
-                            family_affixes(vec![family()]),
-                            given_affixes(vec![join(join(given(), dropping()), non_dropping())]),
+                            family_affixes(one(family())),
+                            given_affixes(one(join(join(given(), dropping()), non_dropping()))),
                         ),
                         suffix(),
                     )
                 }
                 NameForm::Long if name.comma_suffix => join(
-                    given_affixes(vec![given()]),
-                    family_affixes(vec![sort_join(
+                    given_affixes(one(given())),
+                    family_affixes(one(sort_join(
                         join(join(dropping(), non_dropping()), family()),
                         suffix(),
-                    )]),
+                    ))),
                 ),
                 NameForm::Long => join(
-                    given_affixes(vec![given()]),
-                    family_affixes(vec![join(
+                    given_affixes(one(given())),
+                    family_affixes(one(join(
                         join(join(dropping(), non_dropping()), family()),
                         suffix(),
-                    )]),
+                    ))),
                 ),
-                NameForm::Short => family_affixes(vec![join(non_dropping(), family())]),
+                NameForm::Short => family_affixes(one(join(non_dropping(), family()))),
                 NameForm::Count => Output::Null,
             }
         } else {
             match form {
                 NameForm::Long => output::plain(vec![
-                    family_affixes(vec![family()]),
-                    given_affixes(vec![given()]),
+                    family_affixes(one(family())),
+                    given_affixes(one(given())),
                 ]),
-                NameForm::Short => family_affixes(vec![family()]),
+                NameForm::Short => family_affixes(one(family())),
                 NameForm::Count => Output::Null,
             }
         };
-        output::formatted(formatting.clone(), vec![output])
+        output::formatted(formatting.clone(), one(output))
     }
 }
 

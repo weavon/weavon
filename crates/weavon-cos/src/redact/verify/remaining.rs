@@ -1,4 +1,4 @@
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use crate::map::CosSet;
 
 use super::Check;
@@ -102,7 +102,7 @@ impl Reader<'_> {
             } else {
                 let mut patterns = self.names.patterns.iter();
                 self.holds_target |= patterns.any(|one| pattern::in_bytes(one, unused));
-                self.texts.extend(plain::read(unused)?.texts);
+                self.texts.put_all(plain::read(unused)?.texts);
             }
         }
         Some(())
@@ -199,7 +199,7 @@ fn count_glyph_matches(patterns: &[Pattern], glyphs: &[walk::Glyph]) -> usize {
                 }
             }
             if let Some(&first_glyph) = deduped.first() {
-                candidates.push((read_pos[first_glyph], deduped.len(), deduped));
+                candidates.put((read_pos[first_glyph], deduped.len(), deduped));
             }
         }
     };

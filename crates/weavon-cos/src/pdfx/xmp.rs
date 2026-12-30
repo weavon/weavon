@@ -4,7 +4,7 @@ mod extension;
 mod types;
 mod value;
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use std::ops::Range;
 
 use self::types::Structures;
@@ -127,7 +127,7 @@ impl Reader {
 
     fn text(&mut self, value: &str, place: Range<usize>, is_editable: bool) {
         if !value.trim().is_empty() {
-            self.xmp.texts.push(Text {
+            self.xmp.texts.put(Text {
                 value: value.to_owned(),
                 place,
                 is_editable,
@@ -190,7 +190,7 @@ impl Reader {
                     text: attribute.value,
                     place: attribute.place,
                 });
-            self.xmp.properties.extend(properties);
+            self.xmp.properties.put_all(properties);
         } else if is_property {
             self.property = Some(Property {
                 name: name.clone(),
@@ -219,7 +219,7 @@ impl Reader {
             property.text = property.text.trim().to_owned();
             property.value = value;
             property.place.end = place.end;
-            self.xmp.properties.push(property);
+            self.xmp.properties.put(property);
             return;
         }
         if self.level == self.rdf + 4 {

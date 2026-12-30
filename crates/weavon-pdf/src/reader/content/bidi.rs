@@ -1,5 +1,5 @@
 use super::*;
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, one};
 use weavon_ast::slicing::SliceExt as _;
 
 pub(super) fn is_combining_mark(c: char) -> bool {
@@ -194,7 +194,7 @@ fn chars_with_actual(text: &str, actual_ranges: &[std::ops::Range<usize>]) -> Ve
         let from_actual = actual_ranges
             .get(range_idx)
             .is_some_and(|r| r.start <= byte_idx && byte_idx < r.end);
-        chars.push((c, from_actual));
+        chars.put((c, from_actual));
     }
     chars
 }
@@ -276,10 +276,10 @@ fn bidi_tokens(clusters: Vec<(String, bool, BidiClass)>) -> Vec<(BidiClass, Vec<
         if let Some((last_class, list)) = raw_tokens.last_mut()
             && *last_class == class
         {
-            list.push((cluster, from_actual));
+            list.put((cluster, from_actual));
             continue;
         }
-        raw_tokens.push((class, vec![(cluster, from_actual)]));
+        raw_tokens.put((class, one((cluster, from_actual))));
     }
 
     // Merge common numeric separators between digit runs (UAX #9 W4/W6) so

@@ -7,7 +7,7 @@ use weavon_core::locator::{Cell, ColNo, RowNo};
 
 use crate::CrateResult as Result;
 use crate::ns::{OFFICE, TABLE, TEXT};
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, Put as _, one};
 
 type Cells = Vec<(Cell, String)>;
 
@@ -62,7 +62,7 @@ fn read_sheets(bytes: &[u8], context: &Context) -> Result<Vec<(String, Cells)>> 
     let mut sheets = Vec::new();
     for table in spreadsheet.children_ns(TABLE, "table") {
         let name = table.attr(TABLE, "name").unwrap_or_default().to_owned();
-        sheets.push((name, table_cells(table, &mut copies, context)?));
+        sheets.put((name, table_cells(table, &mut copies, context)?));
     }
     Ok(sheets)
 }
@@ -110,7 +110,7 @@ fn table_cells(table: &XmlElement, copies: &mut CopiesLeft, context: &Context) -
                 let cell = Cell { col: *col, row };
                 (cell, text.clone())
             };
-            cells.extend(texts.iter().map(place));
+            cells.put_all(texts.iter().map(place));
         }
     }
     Ok(cells)
@@ -122,7 +122,7 @@ fn row_texts(row: &XmlElement, copies: &mut CopiesLeft) -> Result<Vec<(ColNo, St
         let text = cell_text(cell);
         if !text.is_empty() && !cols.is_empty() {
             copies.take(cols.len() - 1, 1, text.len())?;
-            texts.extend(
+            texts.put_all(
                 cols.filter_map(|col| ColNo::new(u16::try_from(col).ok()?))
                     .map(|col| (col, text.clone())),
             );
@@ -182,7 +182,7 @@ pub(crate) fn placed<'a>(
             }
             let name = element.name.local.as_str();
             if axis.groups.contains(&name) {
-                open.push(element.elements());
+                open.put(element.elements());
             } else if axis.items.contains(&name) {
                 let count = element
                     .attr(TABLE, axis.repeat)
@@ -201,7 +201,7 @@ pub(crate) fn placed<'a>(
 /// A file can store a value with no text.
 pub(crate) fn cell_text(cell: &XmlElement) -> String {
     let mut text = String::new();
-    let mut open = vec![cell.children.iter()];
+    let mut open = one(cell.children.iter());
     while let Some(nodes) = open.last_mut() {
         match nodes.next() {
             None => {
@@ -215,7 +215,7 @@ pub(crate) fn cell_text(cell: &XmlElement) -> String {
                 ) {
                     text.push(' ');
                 }
-                open.push(element.children.iter());
+                open.put(element.children.iter());
             }
             Some(XmlNode::Element(_)) => {}
         }

@@ -1,7 +1,7 @@
 mod patterns;
 mod remaining;
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -157,13 +157,13 @@ pub fn verify_redaction(
                 compiled.push(Pattern::new(text, true).ok_or_else(|| {
                     Fault::invalid("a text target has no character other than whitespace")
                 })?);
-                forms.push(needles(text));
+                forms.put(needles(text));
                 texts.push(index);
             }
             RedactTarget::Region { page, rect } => {
                 areas
                     .get_or_default(*page)
-                    .push((index, Bounds::of_rect(*rect)));
+                    .put((index, Bounds::of_rect(*rect)));
             }
         }
     }
@@ -183,7 +183,7 @@ pub fn verify_redaction(
             if headers.len() >= doc.limits().max_objects as usize {
                 return Err(Fault::limit(Limit::Objects));
             }
-            headers.push((r, offset));
+            headers.put((r, offset));
             Ok(())
         })?;
         for revision in doc.revisions() {
@@ -305,7 +305,7 @@ impl Check<'_> {
                 break;
             }
             at += chunk.len() as u64;
-            window.extend(chunk.iter().map(u8::to_ascii_lowercase));
+            window.put_all(chunk.iter().map(u8::to_ascii_lowercase));
             for (pattern, forms) in needles.iter().enumerate() {
                 for needle in forms {
                     for found in find_all(&window, needle) {
@@ -547,7 +547,7 @@ impl Check<'_> {
                     Some(found) => streams.push(found),
                     None => {
                         for (_, state) in overlay.dict(Some(value))?.unwrap_or_default().iter() {
-                            streams.extend(overlay.stream(Some(state))?);
+                            streams.put_all(overlay.stream(Some(state))?);
                         }
                     }
                 }
@@ -574,7 +574,7 @@ impl Check<'_> {
     ) -> Result<()> {
         self.work = FormWork::default();
         self.forms.clear();
-        let stack = &mut vec![r];
+        let stack = &mut one(r);
         let prev = std::mem::take(&mut self.active_areas);
         let shown = self.glyphs(overlay, data, &[r], resources, Matrix::IDENTITY, stack)?;
         self.active_areas = prev;
@@ -747,7 +747,7 @@ impl Check<'_> {
             stack.pop();
             let base = out.len();
             out.extend(inner.glyphs);
-            actual_spans.extend(
+            actual_spans.put_all(
                 inner
                     .actual_spans
                     .into_iter()
@@ -790,7 +790,7 @@ impl Check<'_> {
         let mut images = Vec::new();
         for item in items {
             if let Item::Image { dict, data } = item {
-                images.push(inline_image(dict, data, doc)?);
+                images.put(inline_image(dict, data, doc)?);
             }
         }
         for image in images {

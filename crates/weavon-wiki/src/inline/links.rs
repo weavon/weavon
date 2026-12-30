@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::{Put as _, one};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, Target};
 use weavon_core::shared::stringify;
@@ -41,20 +42,20 @@ impl Parser<'_> {
             } else if body.starts_with([' ', '\t'])
                 && self.logical_line(scan, region.body, region.close) == region.close
             {
-                vec![Block::Plain(self.inlines(
+                one(Block::Plain(self.inlines(
                     scan,
                     region.body,
                     region.close,
                     depth,
-                )?)]
+                )?))
             } else {
                 self.block_range(scan, region.body, region.close, depth)?
             };
         if let [Block::Para(items)] = content.as_mut_slice() {
-            content = vec![Block::Plain(std::mem::take(items))];
+            content = one(Block::Plain(std::mem::take(items)));
         }
         for _ in 0..nested {
-            content = vec![Block::Plain(vec![Inline::Note(content)])];
+            content = one(Block::Plain(one(Inline::Note(content))));
         }
         Ok(Some((end, Some(Inline::Note(content)))))
     }
@@ -68,14 +69,14 @@ impl Parser<'_> {
             if url_start(weavon_core::shared::str_range(scan.text, start, stop))
                 && url_end(weavon_core::shared::str_range(scan.text, start, stop)) == stop - start
             {
-                vec![Inline::Str(weavon_core::shared::text_from(
+                one(Inline::Str(weavon_core::shared::text_from(
                     weavon_core::shared::str_range(scan.text, start, stop),
-                ))]
+                )))
             } else {
                 self.inlines(scan, start, stop, depth)?
             }
         } else {
-            vec![Inline::Str(weavon_core::shared::text_from(url.as_str()))]
+            one(Inline::Str(weavon_core::shared::text_from(url.as_str())))
         };
         Ok(Some((r.end, Some(link(Attr::default(), label, &url, "")))))
     }
@@ -99,7 +100,7 @@ impl Parser<'_> {
             if start == stop
                 && let Some((_, suffix)) = name.split_once(':')
             {
-                vec![Inline::Str(weavon_core::shared::text_from(suffix))]
+                one(Inline::Str(weavon_core::shared::text_from(suffix)))
             } else {
                 let stop = if fields.len() > 2 { r.close } else { stop };
                 let mut label = self.inlines(scan, start, stop, depth)?;
@@ -140,7 +141,7 @@ impl Parser<'_> {
             target.push_str(word);
         }
         let node = link(
-            Attr::new("", vec![weavon_core::shared::text_from("wikilink")], vec![]),
+            Attr::new("", one(weavon_core::shared::text_from("wikilink")), vec![]),
             label,
             &target,
             &title,
@@ -203,7 +204,7 @@ impl Parser<'_> {
                 );
                 content
             } else {
-                vec![Inline::Str(weavon_core::shared::text_from(file.as_str()))]
+                one(Inline::Str(weavon_core::shared::text_from(file.as_str())))
             };
             let title = stringify(&content);
             return Ok(Some(Inline::image(attr, content, Target::new(file, title))));
@@ -226,18 +227,18 @@ impl Parser<'_> {
             }
             let label = if label == target {
                 let label = label.strip_prefix("mailto:").unwrap_or(label);
-                vec![Inline::Str(weavon_core::shared::text_from(
+                one(Inline::Str(weavon_core::shared::text_from(
                     label.trim_start_matches('^'),
-                ))]
+                )))
             } else {
                 self.inlines(scan, r.body, r.body + label.len(), depth)?
             };
             if target.starts_with('^') {
                 attr.classes
-                    .push(weavon_core::shared::text_from("attachment"));
+                    .put(weavon_core::shared::text_from("attachment"));
             } else if target.starts_with('~') {
                 attr.classes
-                    .push(weavon_core::shared::text_from("user-account"));
+                    .put(weavon_core::shared::text_from("user-account"));
             }
             (target.trim_start_matches('^'), label)
         } else {
@@ -252,9 +253,9 @@ impl Parser<'_> {
             }
             let label = if rest.trim().is_empty() {
                 self.external_count += 1;
-                vec![Inline::Str(weavon_core::shared::text_owned(
+                one(Inline::Str(weavon_core::shared::text_owned(
                     weavon_data::usize_str(self.external_count),
-                ))]
+                )))
             } else {
                 self.inlines(scan, r.body + size, r.close, depth)?
             };
@@ -300,7 +301,7 @@ impl Parser<'_> {
         }
         let caption = if label.is_empty() {
             let name = path.rsplit([':', '/']).next().unwrap_or(path);
-            vec![Inline::Str(weavon_core::shared::text_from(name))]
+            one(Inline::Str(weavon_core::shared::text_from(name)))
         } else {
             self.inlines(scan, r.close - label.len(), r.close, depth)?
         };
@@ -337,7 +338,7 @@ pub(super) fn creole_image(text: &str) -> Inline {
     let (path, label) = text.split_once('|').unwrap_or((text, ""));
     Inline::image(
         Attr::default(),
-        vec![Inline::Str(weavon_core::shared::text_from(label))],
+        one(Inline::Str(weavon_core::shared::text_from(label))),
         Target::new(path, ""),
     )
 }

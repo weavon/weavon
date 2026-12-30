@@ -1,7 +1,7 @@
 //! The values of the properties of a packet, as RDF gives them (ISO
 //! 16684-1, 7).
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use crate::pdfx::xml::{Attribute, QName, RDF, XML, XMLNS};
 use crate::sort::sorted_by;
 use crate::syntax::is_one_of;
@@ -127,7 +127,7 @@ impl Builder {
                 self.attribute(&mut frame, attribute, is_top);
             }
         }
-        self.stack.push(frame);
+        self.stack.put(frame);
     }
 
     fn attribute(&mut self, frame: &mut Frame, attribute: &Attribute, is_top: bool) {
@@ -201,7 +201,7 @@ impl Builder {
                     self.refuse("a property has two values");
                 }
             }
-            Kind::Array(_) => parent.items.push(Item {
+            Kind::Array(_) => parent.items.put(Item {
                 value,
                 has_language: frame.has_language,
             }),

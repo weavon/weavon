@@ -1,5 +1,5 @@
 use crate::CrateResult as Result;
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, Put as _, one};
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Attr, Block, Inline};
 use weavon_core::shared::{blocks_to_inlines, text_from, words_to_inlines};
@@ -74,8 +74,8 @@ impl Converter<'_, '_> {
             self.convert_shape(frame, 1, &mut notes)?;
         }
         if !notes.is_empty() {
-            out.push(Block::div(
-                Attr::new("", vec![text_from("notes")], vec![]),
+            out.put(Block::div(
+                Attr::new("", one(text_from("notes")), vec![]),
                 notes,
             ));
         }
@@ -124,7 +124,7 @@ impl Converter<'_, '_> {
             self.convert_inline_element(shape, depth + 1, &mut inlines)?;
             vec![Block::Para(inlines)]
         };
-        out.extend(
+        out.put_all(
             blocks
                 .into_iter()
                 .filter(|block| !matches!(block, Block::Para(text) if is_effectively_empty(text))),

@@ -9,7 +9,7 @@
 //! `-t csljson`). `docs/ISSUES.md` lists the forms that the oracle matrix
 //! does not cover.
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, one};
 use std::sync::Arc;
 
 use weavon_ast::{
@@ -147,17 +147,17 @@ fn parse_json_text(input: &str) -> Result<Json> {
 }
 
 fn nocite_all() -> MetaValue {
-    MetaValue::MetaInlines(vec![Inline::cite(
-        vec![Citation {
+    MetaValue::MetaInlines(one(Inline::cite(
+        one(Citation {
             id: text_from("*"),
             prefix: Vec::new(),
             suffix: Vec::new(),
             mode: CitationMode::NormalCitation,
             note_num: 0,
             hash: 0,
-        }],
-        vec![Inline::Str(text_from("[@*]"))],
-    )])
+        }),
+        one(Inline::Str(text_from("[@*]"))),
+    )))
 }
 
 /// The metadata map of a reference, as the oracle gives it.
@@ -335,7 +335,7 @@ fn markup_to_inlines(markup: &[Markup]) -> Vec<Inline> {
                     Inline::span(
                         weavon_ast::Attr::new(
                             "",
-                            vec![weavon_core::shared::text_from(class)],
+                            one(weavon_core::shared::text_from(class)),
                             Vec::new(),
                         ),
                         inner,
@@ -358,9 +358,9 @@ fn markup_to_inlines(markup: &[Markup]) -> Vec<Inline> {
             Markup::Div(class, parts) => out.push(Inline::span(
                 weavon_ast::Attr::new(
                     "",
-                    vec![weavon_core::shared::text_owned(weavon_data::concat2(
+                    one(weavon_core::shared::text_owned(weavon_data::concat2(
                         "csl-", class,
-                    ))],
+                    ))),
                     Vec::new(),
                 ),
                 markup_to_inlines(parts),
@@ -457,7 +457,7 @@ pub(crate) fn meta_to_reference(
 /// than the thread stack permits.
 fn meta_text(value: &MetaValue) -> Option<String> {
     let mut out = String::new();
-    let mut stack = vec![Some(value)];
+    let mut stack = one(Some(value));
     while let Some(node) = stack.pop() {
         match node {
             None => out.push(' '),

@@ -7,6 +7,7 @@
 //! local entry at the central offset. The reader ignores the CRC, the
 //! encryption flag, the central sizes and the fields of the end record.
 
+use crate::gather::Put as _;
 use flate2::{FlushDecompress, Status};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
@@ -44,7 +45,7 @@ pub(super) fn entries<'a>(
     let mut locals = Vec::new();
     while signature(bytes, pos)? == LOCAL_SIG {
         let (data, next) = local_entry(bytes, pos, limits, inflater)?;
-        locals.push(Local { offset: pos, data });
+        locals.put(Local { offset: pos, data });
         count_entry(locals.len(), limits)?;
         pos = next;
     }

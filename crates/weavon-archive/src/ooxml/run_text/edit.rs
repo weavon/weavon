@@ -1,4 +1,4 @@
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use std::ops::Range;
 
 use super::{PieceKind, Run, RunPiece, RunText, Tags, TextElement, XML_SPACE};
@@ -57,7 +57,7 @@ impl RunText {
                 if piece.text.start >= found.end {
                     break;
                 }
-                cuts.push(Cut {
+                cuts.put(Cut {
                     range: found.start.max(piece.text.start)..found.end.min(piece.text.end),
                     insert: idx == 0 && !new.is_empty(),
                 });

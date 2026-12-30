@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use weavon_archive::gather::Put as _;
 
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlError, XmlOptions, XmlParseError, XmlPos};
 use weavon_core::shared::xml_scan::{
@@ -133,7 +134,7 @@ impl<'a> Declarations<'a> {
             };
             let (name, rest) = split_name(rest);
             if let Some(value) = entity_value(trim_space(rest), at) {
-                table.entry(name).or_default().push(value);
+                table.entry(name).or_default().put(value);
             }
         }
         declarations

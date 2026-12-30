@@ -1,6 +1,6 @@
 use crate::CrateResult as Result;
 use std::{borrow::Cow, rc::Rc};
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, one};
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Text};
 use weavon_citeproc::case_transform::add_text_case;
 use weavon_citeproc::reference::{Date, DateParts, raw_date_edtf};
@@ -181,7 +181,7 @@ impl EntryWriter<'_> {
                 )
                 .map_err(|_| depth_error())?;
             } else if !self.latex {
-                content = vec![Inline::span(Attr::default(), content)];
+                content = one(Inline::span(Attr::default(), content));
             }
             self.render("title", &content)?;
         }
@@ -359,7 +359,7 @@ impl EntryWriter<'_> {
             return Ok(Frame::NotReusable);
         }
         let mark = weavon_core::shared::text_from(FIELD_MARK);
-        let text = self.latex_document(vec![Inline::Str(mark)])?;
+        let text = self.latex_document(one(Inline::Str(mark)))?;
         Ok(match text.split_once(FIELD_MARK) {
             Some((before, after))
                 if !after.contains(FIELD_MARK)
@@ -540,7 +540,7 @@ fn protect_title(parts: &mut [Inline], first: &mut bool) {
             Inline::Str(text) if !text.is_empty() => {
                 if !*first && text.chars().any(char::is_uppercase) {
                     let inner = Inline::Str(std::mem::take(text));
-                    *item = Inline::span(protected_attr(), vec![inner]);
+                    *item = Inline::span(protected_attr(), one(inner));
                 }
                 *first = false;
             }
@@ -624,7 +624,7 @@ fn literal_name(text: &str) -> Vec<Inline> {
     if text.is_empty() {
         Vec::new()
     } else {
-        vec![Inline::span(Attr::default(), words(text))]
+        one(Inline::span(Attr::default(), words(text)))
     }
 }
 
@@ -687,7 +687,7 @@ fn date_parts(map: &Fields) -> Option<DateParts> {
             .and_then(|value| weavon_data::parse_i64(&stringify_meta(value)))
     };
     let year = get("year")?;
-    let mut parts = vec![year];
+    let mut parts = one(year);
     if let Some(month) = get("month").or_else(|| get("season")?.checked_add(20)) {
         parts.push(month);
         if let Some(day) = get("day") {

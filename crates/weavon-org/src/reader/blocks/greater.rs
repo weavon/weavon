@@ -1,5 +1,5 @@
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, one};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Block, Caption, Format, Inline, MetaValue};
 use weavon_core::shared::is_haskell_alphanum;
@@ -107,13 +107,13 @@ impl Parser<'_> {
                     code
                 } else {
                     let title = Block::div(
-                        Attr::new("", vec![weavon_core::shared::text_from("caption")], vec![]),
+                        Attr::new("", one(weavon_core::shared::text_from("caption")), vec![]),
                         self.caption(affiliated, depth)?.long,
                     );
                     Block::div(
                         Attr::new(
                             "",
-                            vec![weavon_core::shared::text_from("captioned-content")],
+                            one(weavon_core::shared::text_from("captioned-content")),
                             vec![],
                         ),
                         vec![title, code],
@@ -165,10 +165,10 @@ impl Parser<'_> {
                     body.insert_at(
                         0,
                         Block::div(
-                            Attr::new("", vec![weavon_core::shared::text_from("title")], vec![]),
-                            vec![Block::Para(vec![Inline::Str(
+                            Attr::new("", one(weavon_core::shared::text_from("title")), vec![]),
+                            one(Block::Para(one(Inline::Str(
                                 weavon_core::shared::text_owned(title),
-                            )])],
+                            )))),
                         ),
                     );
                     attr.classes.push(weavon_core::shared::text_owned(kind));

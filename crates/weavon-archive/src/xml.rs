@@ -3,6 +3,7 @@
 //! Designed for strict OOXML (DOCX/PPTX/XLSX), ODF (ODT/FODT), EPUB (OPF/NCX),
 //! and future XML readers without recursion on document depth.
 
+use crate::gather::{Put as _, one};
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
@@ -626,13 +627,13 @@ pub fn decode_utf8(bytes: &[u8]) -> Result<&str, XmlError> {
 /// Releases a tree of [`XmlNode`] values iteratively without overflowing the
 /// call stack on deeply nested XML documents.
 pub fn drop_nodes(nodes: Vec<XmlNode>) {
-    let mut lists = vec![nodes];
+    let mut lists = one(nodes);
     while let Some(mut list) = lists.pop() {
         for node in &mut list {
             if let XmlNode::Element(element) = node
                 && !element.children.is_empty()
             {
-                lists.push(std::mem::take(&mut element.children));
+                lists.put(std::mem::take(&mut element.children));
             }
         }
     }

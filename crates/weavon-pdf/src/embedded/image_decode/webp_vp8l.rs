@@ -1,5 +1,6 @@
 //! VP8L lossless WebP decoder.
 
+use weavon_archive::gather::Put as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Context;
 
@@ -391,7 +392,7 @@ fn decode_vp8l_stream(
         let b = read_vp8l_tree(bits, 256)?;
         let a = read_vp8l_tree(bits, 256)?;
         let d = read_vp8l_tree(bits, VP8L_DISTANCE_ALPHABET)?;
-        groups.push((g, r, b, a, d));
+        groups.put((g, r, b, a, d));
     }
 
     let total = width

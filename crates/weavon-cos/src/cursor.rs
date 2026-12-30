@@ -1,3 +1,4 @@
+use crate::gather::Put as _;
 use std::io;
 
 use weavon_core::byte_source::ByteSource;
@@ -85,7 +86,7 @@ impl<'a> Cursor<'a> {
         if notes.len() == self.limits.max_entries {
             return Err(Fault::limit(Limit::Entries));
         }
-        notes.push(Anomaly { span, kind });
+        notes.put(Anomaly { span, kind });
         Ok(())
     }
 

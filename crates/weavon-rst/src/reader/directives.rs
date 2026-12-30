@@ -1,4 +1,4 @@
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use weavon_ast::slicing::SliceExt as _;
@@ -200,7 +200,7 @@ fn image(arg: &str, fields: &Options, alt: Vec<Inline>, figure: bool) -> Inline 
         Target::new(arg.replace(' ', "%20").replace('\n', "%0A"), ""),
     );
     match field(fields, "target") {
-        Some(url) => Inline::link(Attr::default(), vec![img], Target::new(url, "")),
+        Some(url) => Inline::link(Attr::default(), one(img), Target::new(url, "")),
         None => img,
     }
 }
@@ -314,7 +314,7 @@ fn directive_head(arg: &str, body: &[Line<'_>], code: bool) -> DirectiveHead {
             }
             start = end;
         }
-        fields.push((key.to_ascii_lowercase(), value));
+        fields.put((key.to_ascii_lowercase(), value));
     }
     DirectiveHead {
         arg,
@@ -372,7 +372,7 @@ fn math(arg: &str, fields: &Options, body: &[Line<'_>]) -> Block {
     Block::Para(if a.is_empty() {
         inlines
     } else {
-        vec![Inline::span(a, inlines)]
+        one(Inline::span(a, inlines))
     })
 }
 
@@ -467,10 +467,10 @@ impl Parser<'_> {
             if !body.is_empty() {
                 let blocks = self.blocks(body, depth + 1)?;
                 return Ok((
-                    vec![Block::div(
+                    one(Block::div(
                         Attr::new("", names.collect(), Vec::new()),
                         blocks,
-                    )],
+                    )),
                     end,
                 ));
             }
@@ -546,7 +546,7 @@ impl Parser<'_> {
         }
         let content = self.blocks(&body, depth + 1)?;
         if !is_note(label) {
-            self.citations.push((label.to_owned(), content));
+            self.citations.put((label.to_owned(), content));
         } else if label == "#" || label == "*" {
             self.auto_notes[usize::from(label == "*")].push_back(content);
         } else {
@@ -617,7 +617,7 @@ impl Parser<'_> {
                 weavon_core::shared::text_owned(joined(body)),
             ),
             "image" | "figure" => self.image_directive(d, depth)?,
-            "rubric" => Block::Para(vec![Inline::Strong(self.inlines(arg, &pos))]),
+            "rubric" => Block::Para(one(Inline::Strong(self.inlines(arg, &pos)))),
             "epigraph" | "highlights" | "pull-quote" => {
                 Block::BlockQuote(self.blocks(body, depth)?)
             }
@@ -638,7 +638,7 @@ impl Parser<'_> {
                 if let Some((_, slot)) = self.roles.iter_mut().find(|(k, _)| k == name) {
                     *slot = role;
                 } else {
-                    self.roles.push((name.to_owned(), role));
+                    self.roles.put((name.to_owned(), role));
                 }
                 return Ok(Vec::new());
             }
@@ -652,7 +652,7 @@ impl Parser<'_> {
                 return Ok(Vec::new());
             }
             "replace" if substitution.is_some() => {
-                let mut replacement = vec![line.with(arg)];
+                let mut replacement = one(line.with(arg));
                 if arg.is_empty()
                     || body
                         .first()
@@ -672,7 +672,7 @@ impl Parser<'_> {
             }
             _ => self.generic_directive(d, depth)?,
         };
-        Ok(vec![single])
+        Ok(one(single))
     }
 
     fn image_directive(&mut self, d: &Directive<'_>, depth: usize) -> Result<Block> {
@@ -694,7 +694,7 @@ impl Parser<'_> {
             if kind == "figure" {
                 self.inlines(text, &line.pos())
             } else {
-                vec![str_inline(text)]
+                one(str_inline(text))
             }
         } else if let Some(Block::Plain(inlines)) = caption.first() {
             inlines.clone()
@@ -722,10 +722,10 @@ impl Parser<'_> {
                     short: None,
                     long: caption,
                 },
-                vec![Block::Plain(vec![inline])],
+                one(Block::Plain(one(inline))),
             )
         } else {
-            Block::Para(vec![inline])
+            Block::Para(one(inline))
         })
     }
 
@@ -745,9 +745,9 @@ impl Parser<'_> {
             if let Some(first) = title.get_mut(..1) {
                 first.make_ascii_uppercase();
             }
-            content.push(Block::div(
+            content.put(Block::div(
                 super::attr("", &["title"]),
-                vec![Block::Para(vec![str_inline(title)])],
+                one(Block::Para(one(str_inline(title)))),
             ));
         }
         if kind == "container" {
@@ -762,7 +762,7 @@ impl Parser<'_> {
             };
             let inlines = self.inlines(&title, &line.pos());
             content.push(Block::Para(if matches!(kind, "topic" | "sidebar") {
-                vec![Inline::Strong(inlines)]
+                one(Inline::Strong(inlines))
             } else {
                 inlines
             }));
@@ -831,7 +831,7 @@ impl Parser<'_> {
                     (key.clone(), value)
                 })
                 .collect();
-            Ok(vec![code(language, &code_fields, text)])
+            Ok(one(code(language, &code_fields, text)))
         } else if let Some((path_key, _)) = file {
             if self
                 .include_stack
@@ -852,7 +852,7 @@ impl Parser<'_> {
                     root_pos,
                 )));
             }
-            self.include_stack.push(IncludeFrame {
+            self.include_stack.put(IncludeFrame {
                 name: resolved.clone(),
                 path_key,
                 source: source.into(),
@@ -939,7 +939,7 @@ impl Parser<'_> {
                 let cached_bytes = self.cached_bytes.saturating_add(text.len());
                 if self.file_cache.len() < 256 && cached_bytes <= 8 * 1024 * 1024 {
                     self.file_cache
-                        .push((cache_key.clone(), (Rc::clone(&text), bytes.len())));
+                        .put((cache_key.clone(), (Rc::clone(&text), bytes.len())));
                     self.cached_bytes = cached_bytes;
                 }
                 (text, bytes.len())

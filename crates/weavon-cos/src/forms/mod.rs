@@ -9,7 +9,7 @@ pub use fill::{FillOptions, FillValue, fill_form};
 use crate::doc::CosDoc;
 use crate::edit::Rect;
 use crate::error::{CosError, CosResult, Fault, Result};
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use crate::geometry::Bounds;
 use crate::limits::Limit;
 use crate::map::CosMap;
@@ -117,7 +117,7 @@ pub fn list_form_fields(doc: &CosDoc<'_>) -> CosResult<Vec<FormField>> {
         let mut widgets = Vec::with_capacity(field.widgets.len());
         for &widget in &field.widgets {
             let dict = overlay.dict_at(widget)?;
-            widgets.push(Widget {
+            widgets.put(Widget {
                 page: pages.get(&widget).copied(),
                 rect: overlay
                     .array(dict.get(b"Rect"))?
@@ -145,7 +145,7 @@ pub fn list_form_fields(doc: &CosDoc<'_>) -> CosResult<Vec<FormField>> {
             }
             _ => Vec::new(),
         };
-        out.push(FormField {
+        out.put(FormField {
             name: field.name.clone(),
             kind: field.kind,
             value: field_value(&overlay, field)?,
@@ -310,7 +310,7 @@ impl FieldTree {
             }
             if let Some(kind) = field_kind(&own) {
                 let flags = own.get_int(b"Ff").unwrap_or(0);
-                self.fields.push(TerminalField {
+                self.fields.put(TerminalField {
                     r,
                     name,
                     kind,
@@ -427,7 +427,7 @@ pub(crate) fn choice_options(
             }
             _ => continue,
         };
-        options.push(option);
+        options.put(option);
     }
     Ok(options)
 }

@@ -1,5 +1,6 @@
 //! Per-locale locator terms for compact built-in locales.
 
+use crate::gather::one;
 use weavon_ast::keyword::Column;
 use weavon_ast::slicing::EditExt as _;
 
@@ -185,7 +186,7 @@ pub(super) fn extend(locale: &mut Locale, tag: &str) {
                     locale.terms[idx].1.push(entry);
                 }
             }
-            Err(idx) => locale.terms.insert_at(idx, (name.to_owned(), vec![entry])),
+            Err(idx) => locale.terms.insert_at(idx, (name.to_owned(), one(entry))),
         }
     }
 }

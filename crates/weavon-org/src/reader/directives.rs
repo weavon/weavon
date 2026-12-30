@@ -1,4 +1,4 @@
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use weavon_ast::slicing::SliceExt as _;
@@ -99,10 +99,10 @@ pub(super) fn block_parameters(args: &str) -> Vec<(Text, Text)> {
     org_parameters(args)
         .or_else(|| python_parameters(args))
         .unwrap_or_else(|| {
-            vec![(
+            one((
                 weavon_core::shared::text_from("parameters"),
                 weavon_core::shared::text_from(args),
-            )]
+            ))
         })
 }
 
@@ -338,7 +338,7 @@ impl Parser<'_> {
                     self.custom_exclude = true;
                 }
                 self.exclude
-                    .extend(value.split_whitespace().map(str::to_owned));
+                    .put_all(value.split_whitespace().map(str::to_owned));
             },
             "title" => self.titles.push(value.to_owned()),
             "link" => {
@@ -429,7 +429,7 @@ impl Parser<'_> {
                 if let Some((_, slot)) = self.keywords.iter_mut().find(|(k, _)| k == word) {
                     *slot = val;
                 } else {
-                    self.keywords.push((word.into(), val));
+                    self.keywords.put((word.into(), val));
                 }
             }
         }
@@ -493,24 +493,24 @@ impl Parser<'_> {
                 };
                 self.append_meta(
                     "header-includes",
-                    MetaValue::MetaInlines(vec![Inline::raw_inline(
+                    MetaValue::MetaInlines(one(Inline::raw_inline(
                         Format::new(format),
                         weavon_core::shared::text_from(value),
-                    )]),
+                    ))),
                 );
             },
             "html" | "latex" | "texinfo" | "beamer" => {
-                return Ok(vec![Block::raw_block(
+                return Ok(one(Block::raw_block(
                     Format::new(name),
                     weavon_core::shared::text_from(value),
-                )]);
+                )));
             },
             "include" => return self.include(line, value, depth, number),
             _ => {
-                return Ok(vec![Block::raw_block(
+                return Ok(one(Block::raw_block(
                     Format::new("org"),
                     weavon_core::shared::text_from(line.trim_start()),
-                )]);
+                )));
             }
         }
         Ok(Vec::new())
@@ -523,7 +523,7 @@ impl Parser<'_> {
             .entry(weavon_core::shared::text_from(key))
             .or_insert_with(|| MetaValue::MetaList(Vec::new()));
         if let MetaValue::MetaList(values) = item {
-            values.push(value);
+            values.put(value);
         }
     }
 
@@ -535,10 +535,10 @@ impl Parser<'_> {
         number: usize,
     ) -> Result<Vec<Block>> {
         let raw = || {
-            vec![Block::raw_block(
+            one(Block::raw_block(
                 Format::new("org"),
                 weavon_core::shared::text_from(line.trim_start()),
-            )]
+            ))
         };
         let mut args = words(value).peekable();
         let Some(file) = args
@@ -704,7 +704,7 @@ impl Parser<'_> {
                 {
                     paths.push(parent.join(resource));
                 }
-                paths.extend(
+                paths.put_all(
                     self.context
                         .state
                         .resource_path
@@ -720,20 +720,18 @@ impl Parser<'_> {
 
 fn literal(kind: &str, lang: &str, body: String) -> Vec<Block> {
     match kind {
-        "src" if !lang.is_empty() => {
-            vec![Block::code_block(
-                Attr::new("", vec![weavon_core::shared::text_from(lang)], vec![]),
-                weavon_core::shared::text_owned(body),
-            )]
-        }
-        "src" | "example" => vec![Block::code_block(
+        "src" if !lang.is_empty() => one(Block::code_block(
+            Attr::new("", one(weavon_core::shared::text_from(lang)), vec![]),
+            weavon_core::shared::text_owned(body),
+        )),
+        "src" | "example" => one(Block::code_block(
             Attr::default(),
             weavon_core::shared::text_owned(body),
-        )],
-        "export" => vec![Block::raw_block(
+        )),
+        "export" => one(Block::raw_block(
             Format::new(lang),
             weavon_core::shared::text_owned(body),
-        )],
+        )),
         _ => Vec::new(),
     }
 }

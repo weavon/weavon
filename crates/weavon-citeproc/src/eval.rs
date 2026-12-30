@@ -6,6 +6,7 @@
 //! of disambiguation. [`crate::citeproc`] evaluates a whole document;
 //! [`eval_citation`] evaluates one citation alone.
 
+use crate::gather::one;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -183,7 +184,7 @@ pub(crate) fn reference_lang(reference: &Reference<Vec<Inline>>) -> Option<Lang>
 
 /// `addLangToFormatting` on each formatted part (`transform`).
 fn add_lang(output: &mut Output, lang: &Lang) {
-    let mut pending = vec![output];
+    let mut pending = one(output);
     while let Some(output) = pending.pop() {
         match output {
             Output::Formatted(formatting, parts) => {
@@ -466,7 +467,7 @@ impl<'a> Eval<'a, '_> {
         if formatting.text_case == Some(TextCase::TitleCase) && !is_english {
             formatting.text_case = None;
         }
-        output::formatted(formatting, vec![output])
+        output::formatted(formatting, one(output))
     }
 
     /// `askVariable`: the value of a variable, counted for the group rule.

@@ -1,3 +1,4 @@
+use crate::gather::{Put as _, one};
 use std::cell::Cell;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::{is_citation_alphanum, is_haskell_alphanum};
@@ -157,9 +158,7 @@ impl Index {
                 {
                     list.push(end_pos);
                 } else {
-                    result
-                        .environment_ends
-                        .push((name.to_owned(), vec![end_pos]));
+                    result.environment_ends.put((name.to_owned(), one(end_pos)));
                 }
             }
             for (pattern, matches) in PATTERNS.iter().zip(&mut result.matches) {

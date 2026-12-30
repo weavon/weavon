@@ -2,6 +2,7 @@
 //! from a reference document: empty elements end with ` />`, and text and
 //! attribute values escape `&`, `<`, `>`, `"` and `'`.
 
+use weavon_archive::gather::one;
 use weavon_archive::xml::{QName, XmlElement, XmlNode};
 
 pub(super) const DECLARATION: &str = r#"<?xml version="1.0" encoding="UTF-8"?>"#;
@@ -18,7 +19,7 @@ pub(super) fn element(out: &mut String, element: &XmlElement) {
         return;
     }
     out.push('>');
-    let mut stack = vec![Step::Close(element)];
+    let mut stack = one(Step::Close(element));
     stack.extend(element.children.iter().rev().map(Step::Node));
     while let Some(step) = stack.pop() {
         match step {

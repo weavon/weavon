@@ -1,5 +1,6 @@
 //! The stream filters (ISO 32000-1, 7.4) that the crate decodes.
 
+use crate::gather::Put as _;
 use std::io::{self, BufRead, BufReader, Read, Write};
 
 use flate2::Compression;
@@ -315,7 +316,7 @@ fn lzw(input: &mut dyn BufRead, early: bool, limits: &CosLimits, out: &mut Vec<u
     const CLEAR: usize = 256;
     const END: usize = 257;
     let mut table: Vec<(u16, u8)> = (0..=255).map(|byte| (u16::MAX, byte)).collect();
-    table.extend([(u16::MAX, 0); 2]);
+    table.put_all([(u16::MAX, 0); 2]);
     let mut word = Vec::new();
     let mut previous: Option<usize> = None;
     let (mut width, mut buffer, mut buffered) = (9u32, 0u32, 0u32);
@@ -361,7 +362,7 @@ fn lzw(input: &mut dyn BufRead, early: bool, limits: &CosLimits, out: &mut Vec<u
         if let Some(previous) = previous
             && table.len() < 4096
         {
-            table.push((previous as u16, word[0]));
+            table.put((previous as u16, word[0]));
         }
         previous = Some(code);
         push(out, &word, limits)?;

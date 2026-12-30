@@ -2,7 +2,7 @@
 //! `Name`, `Date`, `DateParts` and `Variable` of `Citeproc.Types`
 //! (`citeproc` 0.14.1.1), with their `FromJSON` and `ToJSON` instances.
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use weavon_ast::sort::SortCold;
 
 use std::collections::BTreeMap;
@@ -157,7 +157,7 @@ pub fn read_reference(value: &Json, max_depth: usize) -> Result<Reference<Vec<Ma
     // `M.Map Variable Value`: of two keys that differ only in case, the first in code point order wins.
     let mut raw: Vec<(Variable, &Json)> = Vec::with_capacity(object.len());
     for (key, value) in object {
-        raw.push((Variable::new(key), value));
+        raw.put((Variable::new(key), value));
     }
     raw.sort_cold_by(|a, b| a.0.cmp(&b.0));
     raw.dedup_by(|a, b| a.0 == b.0);
@@ -229,7 +229,7 @@ fn add_field(
                     _ => None,
                 },
             };
-            fields.extend(parsed.map(|parsed| (variable, parsed)));
+            fields.put_all(parsed.map(|parsed| (variable, parsed)));
         }
     }
     Ok(())
@@ -276,7 +276,7 @@ fn add_note(
     }
     let rest = text.get(rest..range.end).unwrap_or("");
     if !rest.is_empty() {
-        fields.push((Variable::new("note"), Val::Text(rest.to_owned())));
+        fields.put((Variable::new("note"), Val::Text(rest.to_owned())));
     }
     Ok(())
 }
@@ -393,8 +393,8 @@ fn consolidate_names<'a>(text: &str, fields: Vec<(&'a str, NoteRange)>) -> Vec<N
                     items.push(value());
                 }
             } else {
-                name_index.push((variable, out.len()));
-                out.push(NoteField::Other(name, Json::Array(vec![value()])));
+                name_index.put((variable, out.len()));
+                out.put(NoteField::Other(name, Json::Array(one(value()))));
             }
         } else {
             out.push(NoteField::Other(name, value()));
@@ -718,9 +718,9 @@ fn iso_parts(text: &str) -> Option<DateParts> {
     };
     let pieces: Vec<&str> = text.split('-').collect();
     match pieces.as_slice() {
-        [""] => Some(DateParts(vec![0])),
+        [""] => Some(DateParts(one(0))),
         [year, rest @ ..] if rest.len() <= 2 => {
-            let mut parts = vec![read_year(year)?];
+            let mut parts = one(read_year(year)?);
             for piece in rest {
                 parts.push(two(piece)?);
             }
@@ -754,7 +754,7 @@ fn raw_date_old(raw: &str) -> Option<Date> {
             [y] => (None, None, y),
             _ => return None,
         };
-        let mut date = vec![read_as_int(y)?];
+        let mut date = one(read_as_int(y)?);
         if let Some(m) = m {
             date.push(month(m)?);
         }

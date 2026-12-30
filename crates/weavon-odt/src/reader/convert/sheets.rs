@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::CrateResult as Result;
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, Put as _, one};
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Attr, Block, Cell, ColSpec, Inline, Row, Table, TableBody, TableHead};
 use weavon_core::shared::{text_from, words_to_inlines};
@@ -128,7 +128,7 @@ impl Converter<'_, '_> {
                 let copies = rows.len().saturating_mul(cols.len());
                 let content =
                     self.with_repeat(copies, |conv| conv.convert_sheet_cell(cell, props))?;
-                cells.push((cols, content));
+                cells.put((cols, content));
             }
             let last_row = rows.end - 1;
             for row in rows {
@@ -144,10 +144,10 @@ impl Converter<'_, '_> {
         }
         let mut table = Table {
             col_specs: vec![ColSpec::default(); area.cols.len()],
-            bodies: vec![TableBody {
+            bodies: one(TableBody {
                 body: out,
                 ..TableBody::default()
-            }],
+            }),
             ..Table::default()
         };
         use_first_row_as_header(&mut table);

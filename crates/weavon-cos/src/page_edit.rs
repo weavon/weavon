@@ -1,5 +1,6 @@
 use crate::content::{self, Item};
 use crate::error::{Fault, Result, skip_damage};
+use crate::gather::one;
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Node, Overlay, Stream};
@@ -100,7 +101,7 @@ impl PageEdit {
         let mut after = b"\n".to_vec();
         after.extend(b"Q\n".repeat(pops));
         after.extend_from_slice(&self.over);
-        let mut contents = vec![Object::Ref(add_content(overlay, before)?)];
+        let mut contents = one(Object::Ref(add_content(overlay, before)?));
         contents.extend(streams.into_iter().map(Object::Ref));
         contents.push(Object::Ref(add_content(overlay, after)?));
         self.dict.set("Contents", Object::Array(contents));

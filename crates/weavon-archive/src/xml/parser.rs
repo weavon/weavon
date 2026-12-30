@@ -1,5 +1,6 @@
 //! The streaming XML parser that builds the DOM.
 
+use crate::gather::{Put as _, one};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -68,7 +69,7 @@ impl Namespace {
     fn new(prefix: Option<Arc<str>>, uri: Arc<str>) -> Self {
         Self {
             prefix,
-            uris: vec![uri],
+            uris: one(uri),
         }
     }
 
@@ -527,7 +528,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
                         prefix: None,
                         local: text_from(key),
                     };
-                    attrs.push((raw, value));
+                    attrs.put((raw, value));
                     continue;
                 }
             };
@@ -538,7 +539,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             let uri = self.intern(&value)?;
             self.charge(1, NS_DECL_BYTES)?;
             self.push_ns(prefix.clone(), Arc::clone(&uri));
-            ns_decls.push((prefix, uri));
+            ns_decls.put((prefix, uri));
         }
         if scan.is_some() {
             attrs.shrink_to_fit();
@@ -550,7 +551,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             self.resolve_attr_qname(name, span)?;
         }
         self.check_duplicate_resolved_attrs(&attrs, span)?;
-        self.stack.push(OpenElement {
+        self.stack.put(OpenElement {
             node: self.nodes.len(),
             element_id: self.element_count,
             name: start..name_end,

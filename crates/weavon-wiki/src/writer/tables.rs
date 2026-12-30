@@ -1,5 +1,6 @@
 //! The table grid of the dialects that write one line per table row.
 
+use crate::gather::Put as _;
 use weavon_ast::{Cell, Row, Table};
 
 use super::Writer;
@@ -61,7 +62,7 @@ pub(super) fn expand<'w, T: Default>(
         }
         writer.charge(width.saturating_sub(cells.len()))?;
         cells.resize_with(width, T::default);
-        grid.push(cells);
+        grid.put(cells);
     }
     Ok(grid)
 }

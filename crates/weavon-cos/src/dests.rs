@@ -1,5 +1,6 @@
 use crate::doc::{CosDoc, resolve_readable};
 use crate::error::Result;
+use crate::gather::{Put as _, one};
 use crate::limits::CosLimits;
 use crate::map::{CosMap, CosSet};
 use crate::object::{ObjRef, Object};
@@ -32,7 +33,7 @@ impl NamedDests {
     }
 
     fn read_tree(&mut self, doc: &CosDoc<'_>, root: Object, limits: &CosLimits) -> Result<()> {
-        let mut stack = vec![root];
+        let mut stack = one(root);
         let mut seen = CosSet::new();
         while let Some(node) = stack.pop() {
             limits.check()?;
@@ -53,7 +54,7 @@ impl NamedDests {
                 }
             }
             if let Some(Object::Array(kids)) = resolve_readable(doc, dict.get(b"Kids"))? {
-                stack.extend(kids.into_iter().rev());
+                stack.put_all(kids.into_iter().rev());
             }
         }
         Ok(())

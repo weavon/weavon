@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::CrateResult as Result;
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, one};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::walk::{query_blocks, walk_blocks_mut};
 use weavon_ast::{Attr, Block, Inline, Text};
@@ -122,7 +122,7 @@ pub(super) fn split(
         } else {
             let attr = Attr::new(
                 identifiers.unique(&auto_identifier(title, options.extensions)),
-                vec![weavon_core::shared::text_from("unnumbered")],
+                one(weavon_core::shared::text_from("unnumbered")),
                 Vec::new(),
             );
             blocks.insert_at(0, Block::header(1, attr, title.to_vec()));
@@ -272,7 +272,7 @@ fn flatten(sections: Vec<Block>, split_level: i64, output: &mut Vec<Block>) {
                     flatten(items.gather(), split_level, output);
                     continue;
                 }
-                let mut blocks = vec![Block::header(level, heading, text)];
+                let mut blocks = one(Block::header(level, heading, text));
                 let mut rest = Vec::new();
                 for block in items {
                     if rest.is_empty()

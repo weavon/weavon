@@ -1,3 +1,4 @@
+use crate::gather::Put as _;
 use std::ops::Range;
 
 use super::markup::{self, Bare, MARKUP_DIVIDER};
@@ -47,7 +48,7 @@ fn joined(
     };
     let tags = xmp.inline_tags.iter();
     let tags = tags.filter_map(|tag| text.get(tag.clone()));
-    removed.extend(tags.map(str::to_owned));
+    removed.put_all(tags.map(str::to_owned));
     let texts = xmp.texts.into_iter().map(|text| text.value);
     Ok(Joined {
         text: markup::without(&text, &xmp.inline_tags, markup_divider),

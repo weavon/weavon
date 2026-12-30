@@ -1,3 +1,4 @@
+use weavon_archive::gather::Put as _;
 use weavon_ast::SortCold as _;
 use weavon_core::{Context, Diagnostic};
 use weavon_font::{FontStack, paragraph_direction};
@@ -239,7 +240,7 @@ impl PdfTextEmitter for SvgText<'_> {
                 measure_text_with_checkboxes_dir(self.fonts, &span.text, font, size, base_dir);
             let rgb = self.resolve_rgb(span.fill.as_ref(), span.stroke.as_ref());
             total_width += span.dx + width;
-            prepared.push((span, font, size, base_dir, width, rgb));
+            prepared.put((span, font, size, base_dir, width, rgb));
         }
         let mut pen_x = match chunk.anchor {
             TextAnchor::Start => 0.0,

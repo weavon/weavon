@@ -1,7 +1,7 @@
 use weavon_ast::SortCold as _;
 
 use crate::CrateResult as Result;
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, one};
 use weavon_archive::xml::{self, XmlElement, XmlNode};
 use weavon_ast::{Meta, MetaValue};
 use weavon_citeproc::{Lang, parse_lang};
@@ -376,11 +376,11 @@ fn iso_time(unix_seconds: i64) -> String {
 
 /// Returns the child elements of `office:meta`.
 fn metadata(meta: &Meta, timestamp: i64) -> Vec<String> {
-    let mut out = vec![weavon_data::concat3(
+    let mut out = one(weavon_data::concat3(
         "<meta:generator>Pandoc/",
         weavon_core::PANDOC_VERSION,
         "</meta:generator>",
-    )];
+    ));
     for (field, tag) in [
         ("title", "dc:title"),
         ("description", "dc:description"),

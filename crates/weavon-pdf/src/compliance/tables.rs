@@ -1,5 +1,6 @@
 use super::structure::{RoleMap, incomplete, walk_struct_tree};
 use super::*;
+use weavon_archive::gather::one;
 
 pub(super) const MAX_STEPS: usize = 20_000_000;
 
@@ -67,7 +68,7 @@ fn irregularity(
             "TR" => rows.push(dict),
             "THead" | "TBody" | "TFoot" => {
                 let group = children(doc, role_map, &dict, budget);
-                rows.extend(
+                rows.put_all(
                     group
                         .into_iter()
                         .filter(|(tag, _)| *tag == "TR")
@@ -83,7 +84,7 @@ fn irregularity(
         let mut cells = Vec::new();
         for (tag, cell) in children(doc, role_map, row, budget) {
             if tag == "TH" || tag == "TD" {
-                cells.push(spans(doc, root, &cell));
+                cells.put(spans(doc, root, &cell));
             }
         }
         *budget = budget.saturating_sub(above.len());
@@ -124,7 +125,7 @@ fn place(cells: &[(u64, u64)], above: Vec<Span>) -> Option<(u64, Vec<Span>)> {
         covered = covered.saturating_add(end - start);
         if rows > 1 {
             let rows = rows - 1;
-            below.push(Span { start, end, rows });
+            below.put(Span { start, end, rows });
         }
     };
     let mut above = above.into_iter().peekable();
@@ -156,7 +157,7 @@ pub(super) fn children(
 ) -> Vec<(&'static str, Rc<Dict>)> {
     let kids = match doc.lookup(parent, "K") {
         Ok(Object::Array(kids)) => kids.to_vec(),
-        Ok(kid) => vec![kid],
+        Ok(kid) => one(kid),
         Err(_) => Vec::new(),
     };
     let mut found = Vec::new();
@@ -166,7 +167,7 @@ pub(super) fn children(
             && let Object::Name(tag) = doc.entry(dict, "S")
             && let Some(role) = role_map.role(&tag)
         {
-            found.push((role, Rc::clone(dict)));
+            found.put((role, Rc::clone(dict)));
         }
     }
     found

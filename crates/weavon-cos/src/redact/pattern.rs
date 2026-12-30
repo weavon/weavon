@@ -1,6 +1,6 @@
 mod normalize;
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use std::ops::Range;
 
 use weavon_core::shared::nfc_with_spans;
@@ -462,7 +462,7 @@ pub(crate) fn count_in_xml(patterns: &[Pattern], text: &str) -> usize {
 pub(crate) fn count_in_string(patterns: &[Pattern], text: &str) -> usize {
     let mut spans = scrub_spans(patterns, text);
     if text.contains(['&', '<']) {
-        spans.extend(scrub_xml_spans(patterns, text));
+        spans.put_all(scrub_xml_spans(patterns, text));
     }
     count_disjoint_spans(spans)
 }

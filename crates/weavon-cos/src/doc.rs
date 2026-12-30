@@ -1,3 +1,4 @@
+use crate::gather::one;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use weavon_core::byte_source::ByteSource;
@@ -371,7 +372,7 @@ impl<'s> CosDoc<'s> {
         let Some(&XrefEntry::Compressed { stream, index }) = self.index.get(&num) else {
             return Ok(None);
         };
-        let objstm = self.object_stream(stream, &mut vec![ObjRef::new(num, 0)])?;
+        let objstm = self.object_stream(stream, &mut one(ObjRef::new(num, 0)))?;
         let range = objstm.range(num, index)?;
         Ok(Some(Member { objstm, range }))
     }
@@ -417,7 +418,7 @@ impl<'s> CosDoc<'s> {
             let changed = entries.iter().map(|(num, _)| *num).collect();
             index.extend(entries.into_iter().rev());
             let chain = Chain {
-                revisions: vec![revision.clone()],
+                revisions: one(revision.clone()),
                 index,
             };
             let limits = self.limits.clone();

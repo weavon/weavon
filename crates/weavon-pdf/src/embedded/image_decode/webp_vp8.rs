@@ -1,5 +1,6 @@
 //! VP8 lossy WebP decoder (RFC 6386 intra keyframe).
 
+use weavon_archive::gather::Put as _;
 use weavon_ast::slicing::CopyExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Context;
@@ -159,7 +160,7 @@ pub(super) fn decode_vp8_lossy(
             bytes.len().saturating_sub(part_start)
         };
         let end = part_start.saturating_add(len).min(bytes.len());
-        parts.push(BoolDec::new(&bytes[part_start..end])?);
+        parts.put(BoolDec::new(&bytes[part_start..end])?);
         part_start = end;
     }
 

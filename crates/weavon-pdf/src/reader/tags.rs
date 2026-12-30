@@ -13,6 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use weavon_archive::gather::{Put as _, one};
 
 use crate::{BoxError, PdfResult as Result};
 use weavon_ast::{
@@ -130,14 +131,14 @@ impl Tree {
     /// marked-content `(page, mcid)` leaf in the structure tree.
     pub(crate) fn mcid_directions(&self) -> HashMap<(usize, i64), bool> {
         let mut out = HashMap::new();
-        let mut stack: Vec<(&[Node], Option<bool>)> = vec![(&self.nodes, None)];
+        let mut stack: Vec<(&[Node], Option<bool>)> = one((&self.nodes, None));
         while let Some((nodes, inherited)) = stack.pop() {
             for node in nodes {
                 match node {
                     Node::Elem(elem) => {
                         let dir = elem.writing_mode_rtl.or(inherited);
                         if !elem.kids.is_empty() {
-                            stack.push((&elem.kids, dir));
+                            stack.put((&elem.kids, dir));
                         }
                     }
                     Node::Content { page, mcid } => {

@@ -1,5 +1,5 @@
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableHead};
 
@@ -38,7 +38,7 @@ impl Parser<'_> {
                 }
             } else {
                 self.charge_table_cells(columns)?;
-                rows.push(cells(text).take(columns).gather());
+                rows.put(cells(text).take(columns).gather());
             }
         }
         let total = cookies
@@ -86,10 +86,10 @@ impl Parser<'_> {
                 rows: headers,
                 ..TableHead::default()
             },
-            bodies: vec![TableBody {
+            bodies: one(TableBody {
                 body,
                 ..TableBody::default()
-            }],
+            }),
             ..Table::default()
         })))
     }
@@ -132,12 +132,12 @@ impl Parser<'_> {
         let mut current = Vec::new();
         for (index, line) in lines.iter().enumerate().skip(1) {
             if !grid_border(line) {
-                current.push(line.chars().collect::<Vec<_>>());
+                current.put(line.chars().collect::<Vec<_>>());
                 continue;
             }
             if !current.is_empty() {
                 self.charge_table_cells(columns)?;
-                rows.push(self.grid_row(&std::mem::take(&mut current), &bounds, depth)?);
+                rows.put(self.grid_row(&std::mem::take(&mut current), &bounds, depth)?);
             }
             if separator == Some(index) {
                 head = rows.len();
@@ -170,10 +170,10 @@ impl Parser<'_> {
                 rows: headers,
                 ..TableHead::default()
             },
-            bodies: vec![TableBody {
+            bodies: one(TableBody {
                 body,
                 ..TableBody::default()
-            }],
+            }),
             ..Table::default()
         })))
     }

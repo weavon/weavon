@@ -1,6 +1,7 @@
 //! ODF style table: paragraph styles, text styles, and list styles.
 
 use std::collections::HashMap;
+use weavon_archive::gather::Put as _;
 
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{ListNumberDelim, ListNumberStyle, SortCold as _};
@@ -162,7 +163,7 @@ impl StyleTable {
                 }
                 match self.styles.get_mut(position) {
                     Some(slot) => *slot = def,
-                    None => self.styles.push(def),
+                    None => self.styles.put(def),
                 }
             } else if is_el(child, TEXT, "list-style") {
                 self.list_styles
@@ -186,7 +187,7 @@ impl StyleTable {
                     inherited = style.inherited;
                     break;
                 }
-                path.push(position);
+                path.put(position);
                 let parent = style.parent.as_deref();
                 next = parent.and_then(|name| self.positions.get(name).copied());
                 inherited.preformatted = next.is_none() && parent.is_some_and(is_preformatted);
@@ -434,7 +435,7 @@ fn parse_list_style(el: &XmlElement) -> ListStyle {
         } else {
             continue;
         };
-        levels.push((level, kind));
+        levels.put((level, kind));
     }
     levels.sort_cold_by_key(|(level, _)| *level);
     levels.dedup_by(|later, earlier| {

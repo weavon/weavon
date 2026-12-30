@@ -4,7 +4,7 @@
 
 mod tex;
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use weavon_ast::Text;
 
 use crate::mathml::is_known_func;
@@ -247,7 +247,7 @@ fn joined(items: Vec<Exp>) -> Vec<Exp> {
     pending.reverse();
     while let Some(item) = pending.pop() {
         match (out.last_mut(), item) {
-            (_, Exp::Group(inner)) => pending.extend(inner.into_iter().rev()),
+            (_, Exp::Group(inner)) => pending.put_all(inner.into_iter().rev()),
             (Some(Exp::Text(previous)), Exp::Text(text)) => previous.push_str(&text),
             (Some(Exp::Styled(previous, list)), Exp::Styled(style, items))
                 if *previous == style =>
@@ -262,7 +262,7 @@ fn joined(items: Vec<Exp>) -> Vec<Exp> {
 
 fn run_items(text: &str) -> Vec<Exp> {
     if is_known_func(text) {
-        return vec![Exp::Operator(text.to_owned())];
+        return one(Exp::Operator(text.to_owned()));
     }
     let mut items = Vec::new();
     let mut digits = String::new();
@@ -635,7 +635,7 @@ fn root_binding<'a>(math: &'a XmlElement, prefix: &str) -> Option<&'a str> {
     {
         return Some(uri);
     }
-    let mut stack = vec![math];
+    let mut stack = one(math);
     while let Some(el) = stack.pop() {
         let names = std::iter::once(&el.name).chain(el.attrs.iter().map(|(name, _)| name));
         for name in names {

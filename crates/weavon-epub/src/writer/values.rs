@@ -6,7 +6,7 @@ use weavon_templates::{Context as TemplateContext, Val};
 
 use crate::CrateResult as Result;
 use crate::path;
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, Put as _, one};
 
 pub(super) struct Values<'a> {
     options: &'a WriterOptions,
@@ -65,7 +65,7 @@ impl<'a> Values<'a> {
                 Val::Map(TemplateContext(map))
             }
             MetaValue::MetaInlines(inlines) => {
-                self.blocks(vec![Block::Plain(inlines.clone())], context)?
+                self.blocks(one(Block::Plain(inlines.clone())), context)?
             }
             MetaValue::MetaBlocks(blocks) => self.blocks(blocks.clone(), context)?,
         })
@@ -74,7 +74,7 @@ impl<'a> Values<'a> {
     fn blocks(&mut self, mut blocks: Vec<Block>, context: &mut Context) -> Result<Val> {
         walk_inlines_mut(&mut blocks, |inline| {
             if let Inline::Note(note) = inline {
-                self.notes.push(std::mem::take(note));
+                self.notes.put(std::mem::take(note));
                 *inline = note_marker(self.notes.len(), self.options, self.version);
             }
         });

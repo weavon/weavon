@@ -1,7 +1,7 @@
 use super::color::Violation;
 use super::{Check, PdfXRuleId, dict_of, follow, list_of, value_of};
 use crate::error::Result;
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, one};
 use crate::object::{Dict, Indirect, ObjRef, Object};
 
 #[derive(Default)]
@@ -20,11 +20,11 @@ impl Font {
         let doc = check.doc;
         let Some((object, Indirect::Object(Object::Dict(font)))) = follow(doc, value)? else {
             return Ok(Font {
-                violations: vec![Violation {
+                violations: one(Violation {
                     rule: PdfXRuleId::Unreadable,
                     object: value.and_then(Object::as_reference),
                     message: "a font that shows text is missing".to_owned(),
-                }],
+                }),
                 type3: None,
             });
         };
@@ -61,17 +61,17 @@ impl Font {
             message,
         };
         let violations = match program {
-            Program::Missing => vec![violation(
+            Program::Missing => one(violation(
                 PdfXRuleId::FontEmbedding,
                 format!("the font {name} is not embedded"),
-            )],
-            Program::OpenType if check.profile.is_opaque() => vec![violation(
+            )),
+            Program::OpenType if check.profile.is_opaque() => one(violation(
                 PdfXRuleId::FontFormat,
                 format!(
                     "the font {name} is an OpenType font file, which {} does not permit",
                     check.profile
                 ),
-            )],
+            )),
             Program::OpenType | Program::Other => Vec::new(),
         };
         Ok(Font {

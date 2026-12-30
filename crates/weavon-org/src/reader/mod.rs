@@ -4,6 +4,7 @@ mod inlines;
 mod lists;
 mod tables;
 
+use crate::gather::one;
 use std::collections::HashMap;
 
 use crate::CrateResult as Result;
@@ -98,8 +99,8 @@ pub(super) fn read(
         abbreviations: HashMap::new(),
         keywords: vec![("TODO".into(), false), ("DONE".into(), true)],
         custom_keywords: false,
-        select: vec!["export".into()],
-        exclude: vec!["noexport".into()],
+        select: one("export".into()),
+        exclude: one("noexport".into()),
         custom_exclude: false,
         titles: Vec::new(),
         targets: HashMap::new(),
