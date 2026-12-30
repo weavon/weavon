@@ -821,7 +821,17 @@ impl Parser {
         self.defs
             .pending
             .resize_with(sections + 1, Pending::default);
-        let mut blocks = Vec::with_capacity(self.ready.iter().map(|s| s.blocks.len()).sum());
+        let mut total_blocks = 0usize;
+        let mut total_headers = 0usize;
+        let mut total_resolve = 0usize;
+        for section in &self.ready {
+            total_blocks += section.blocks.len();
+            total_headers += section.part.top_headers.len();
+            total_resolve += section.part.top_resolve.len();
+        }
+        self.top_header_blocks.reserve(total_headers);
+        self.top_resolve_blocks.reserve(total_resolve);
+        let mut blocks = Vec::with_capacity(total_blocks);
         let (mut at, mut line) = (0, 1);
         while self.read_error.is_none()
             && let Some(span) = self.take_section(line, &mut blocks)
