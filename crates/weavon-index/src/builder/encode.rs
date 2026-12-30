@@ -1,6 +1,5 @@
-use std::collections::HashMap;
-
 use weavon_ast::SortCold as _;
+use weavon_core::shared::FastHashMap;
 
 use super::{AnalyzedDoc, FieldTf};
 use crate::codec::bytes::ByteWriter;
@@ -34,7 +33,7 @@ pub(super) fn encode(
     block_section.u32(u32::try_from(block_count).unwrap_or(u32::MAX));
     let mut total_tokens = 0u64;
     let mut posting_count = 0u64;
-    let mut term_index: HashMap<&str, usize> = HashMap::new();
+    let mut term_index: FastHashMap<&str, usize> = FastHashMap::default();
     let mut terms: Vec<(&str, Vec<(u32, FieldTf)>)> = Vec::new();
     let mut entities: Vec<EntityOrder<'_>> = Vec::new();
     for (id, (path, doc)) in docs.iter().enumerate() {

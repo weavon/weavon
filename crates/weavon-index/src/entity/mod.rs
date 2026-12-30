@@ -3,11 +3,11 @@ mod date;
 mod terms;
 mod xref;
 
-use std::collections::HashMap;
 use std::ops::Range;
 
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_core::shared::FastHashMap;
 
 use crate::analyze::ascii_words;
 use crate::error::Result;
@@ -118,7 +118,7 @@ pub(crate) fn extract(
     let scan = Scan::new(text);
     let mut found = Found {
         entities: Vec::new(),
-        seen: HashMap::new(),
+        seen: FastHashMap::default(),
         next: Vec::new(),
         entities_before,
         max_entities,
@@ -140,7 +140,7 @@ pub(crate) fn extract(
 
 pub(super) struct Found<'a> {
     entities: Vec<Entity>,
-    seen: HashMap<u64, usize>,
+    seen: FastHashMap<u64, usize>,
     next: Vec<usize>,
     entities_before: u64,
     max_entities: u64,

@@ -5,7 +5,7 @@ use std::ops::{Index, IndexMut, Range};
 use std::sync::Arc;
 
 use weavon_ast::SortCold as _;
-use weavon_core::shared::sha256;
+use weavon_core::shared::{FastHashMap, sha256};
 
 use crate::analyze::Analyzer;
 use crate::document::{BlockKind, Corpus, DocPath, DocumentText, FileStamp, SourceDocument};
@@ -322,7 +322,7 @@ impl IndexBuilder {
             }
             .into());
         }
-        let mut index: HashMap<String, usize> = HashMap::new();
+        let mut index: FastHashMap<String, usize> = FastHashMap::default();
         let mut terms: Vec<(Arc<str>, FieldTf)> = Vec::new();
         let mut tokens = 0u64;
         let mut add = |raw: &str, kind: BlockKind| {
