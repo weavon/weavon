@@ -69,7 +69,6 @@ pub struct IncludeOrigin {
 struct SourceFile {
     name: String,
     content: String,
-    lines: LineIndex,
     line_offset: u32,
     origin: Option<IncludeOrigin>,
 }
@@ -78,7 +77,6 @@ impl SourceFile {
     fn new(name: String, content: String, origin: Option<IncludeOrigin>) -> Self {
         SourceFile {
             name,
-            lines: LineIndex::new(&content),
             line_offset: 0,
             content,
             origin,
@@ -86,14 +84,19 @@ impl SourceFile {
     }
 
     fn line_col(&self, offset: u32) -> Option<LineCol> {
-        let mut position = self.lines.line_col(&self.content, offset)?;
+        let lines = LineIndex::new(&self.content);
+        self.line_col_with(&lines, offset)
+    }
+
+    fn line_col_with(&self, lines: &LineIndex, offset: u32) -> Option<LineCol> {
+        let mut position = lines.line_col(&self.content, offset)?;
         position.line = position.line.checked_add(self.line_offset)?;
         Some(position)
     }
 
     fn line_text(&self, line: u32) -> Option<&str> {
         let index = usize::try_from(line.checked_sub(self.line_offset)?.checked_sub(1)?).ok()?;
-        let range = self.lines.line_range(&self.content, index)?;
+        let range = LineIndex::new(&self.content).line_range(&self.content, index)?;
         self.content.get(range)
     }
 }
@@ -150,6 +153,29 @@ impl SourceMap {
             }
             offset += len;
             if !source.text.is_empty() && !source.text.ends_with('\n') {
+                offset += 1;
+            }
+        }
+        map
+    }
+
+    /// Moves owned sources into a map without cloning their text buffers.
+    #[doc(hidden)]
+    pub fn from_owned_sources(sources: Sources) -> Self {
+        let mut map = SourceMap::new();
+        let mut offset: u64 = 0;
+        for (index, source) in sources.0.into_iter().enumerate() {
+            if index > 0 {
+                offset += 1;
+            }
+            let len = source.text.len() as u64;
+            let ends_nl = source.text.ends_with('\n');
+            let file = map.add_file(source.name.into_string(), source.text.into_string());
+            if let (Ok(start), Ok(len)) = (u32::try_from(offset), u32::try_from(len)) {
+                map.segments.push(ConcatSegment { start, file, len });
+            }
+            offset += len;
+            if len > 0 && !ends_nl {
                 offset += 1;
             }
         }
@@ -265,10 +291,11 @@ impl SourceMap {
             return None;
         }
         let file = self.file(span.file)?;
+        let lines = LineIndex::new(&file.content);
         Some(SourceRange {
             file_name: file.name.clone(),
-            start: file.line_col(span.start)?,
-            end: file.line_col(span.end)?,
+            start: file.line_col_with(&lines, span.start)?,
+            end: file.line_col_with(&lines, span.end)?,
             byte_span: span,
         })
     }
