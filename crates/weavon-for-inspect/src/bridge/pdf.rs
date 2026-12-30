@@ -129,7 +129,7 @@ fn sheets(out: &mut Recorder, pdf: &PdfFacts) {
         None => out.flag((Check::PageSpreads, FILE), false),
         Some(page) => out.gap(
             Check::PageSpreads,
-            format!(
+            &format!(
                 "page {} is wide, so it is a landscape page or a spread",
                 page.number
             ),
@@ -138,23 +138,27 @@ fn sheets(out: &mut Recorder, pdf: &PdfFacts) {
 }
 
 fn margins(out: &mut Recorder, pdf: &PdfFacts, unread: Option<&str>) {
-    const BOOK: &[Check] = &[
+    const ALL: &[Check] = &[
         Check::MarginInside,
         Check::MarginOutside,
         Check::MarginAllSides,
+        Check::MarginLeft,
+        Check::MarginRight,
+        Check::TextAreaWidth,
+        Check::MarginTop,
+        Check::MarginBottom,
+        Check::TextAreaHeight,
     ];
-    const SIDES: &[Check] = &[Check::MarginLeft, Check::MarginRight, Check::TextAreaWidth];
     const ENDS: &[Check] = &[Check::MarginTop, Check::MarginBottom, Check::TextAreaHeight];
-    let all = || [BOOK, SIDES, ENDS].concat();
     if let Some(reason) = unread {
-        return out.gaps(&all(), reason);
+        return out.gaps(ALL, reason);
     }
     if let Some(page) = pdf.pages.iter().find(|page| !page.is_text_measured) {
         let reason = format!("a font of page {} has no character widths", page.number);
-        return out.gaps(&all(), &reason);
+        return out.gaps(ALL, &reason);
     }
     if pdf.pages.iter().all(|page| page.text_area.is_none()) {
-        return out.gaps(&all(), "no page has text");
+        return out.gaps(ALL, "no page has text");
     }
     for page in &pdf.pages {
         let (Some(text), number) = (page.text_area, page.number) else {
@@ -303,11 +307,11 @@ fn text(out: &mut Recorder, pdf: &PdfFacts, unread: Option<&str>) {
         move |text: &TextUse| value(pdf.fonts.get(text.font)?)
     };
     let mut record = |check: Check, value: &dyn Fn(&TextUse) -> Option<FactValue>, reason: &str| {
-        let texts = pdf
+        let mut texts = pdf
             .text
             .iter()
             .map(|text| (text.role, value(text), format!("p{}", text.page)));
-        out.texts(check, texts, reason);
+        out.texts(check, &mut texts, reason);
     };
     record(
         Check::FontFamily,
@@ -341,7 +345,7 @@ fn text(out: &mut Recorder, pdf: &PdfFacts, unread: Option<&str>) {
         let font = pdf.fonts.get(text.font);
         font.is_some_and(|font| font.is_monospaced == Some(true))
     };
-    let pitches = pdf.text.iter().filter(is_monospaced).map(|text| {
+    let mut pitches = pdf.text.iter().filter(is_monospaced).map(|text| {
         let font = pdf.fonts.get(text.font);
         let pitch = font
             .and_then(|font| font.unit_pitch)
@@ -351,7 +355,7 @@ fn text(out: &mut Recorder, pdf: &PdfFacts, unread: Option<&str>) {
     });
     out.texts(
         Check::MonospacedPitch,
-        pitches,
+        &mut pitches,
         "a monospaced font does not tell its character width",
     );
     if out.set.values(Check::MonospacedPitch).next().is_none() {
@@ -390,7 +394,7 @@ fn colors(out: &mut Recorder, pdf: &PdfFacts, unread: Option<&str>) {
             (Some(reason), _) => out.gap(Check::TotalInkCoverage, reason),
             (None, Some(page)) => out.gap(
                 Check::TotalInkCoverage,
-                format!("page {page} has a color that a printer converts to ink"),
+                &format!("page {page} has a color that a printer converts to ink"),
             ),
             (None, None) => {
                 let key = (Check::TotalInkCoverage, FILE);
@@ -501,7 +505,7 @@ fn bit_depth(out: &mut Recorder, image: &PlacedImage) {
         }
         None => out.gap(
             key.0,
-            format!(
+            &format!(
                 "an image of page {} does not state its bit depth",
                 image.page
             ),

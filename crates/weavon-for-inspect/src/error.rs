@@ -58,7 +58,6 @@ pub(crate) struct Budget {
     expanded: Cell<usize>,
     items: Cell<usize>,
     scanned: Cell<usize>,
-    pub(crate) depth: usize,
 }
 
 impl Budget {
@@ -66,7 +65,6 @@ impl Budget {
         Self {
             expanded: Cell::new(limits.expanded_bytes),
             items: Cell::new(limits.items),
-            depth: limits.depth,
             scanned: Cell::new(limits.expanded_bytes.saturating_mul(4)),
         }
     }

@@ -9,7 +9,7 @@ use crate::scope::{Element, FileKind, Scope};
 use crate::unit::Unit;
 use crate::vocabulary::CheckType;
 
-const COMPRESSED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/packs.zlib"));
+const COMPRESSED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/packs.lzma"));
 
 /// The destinations that the crate knows.
 pub static BUILTIN_PACKS: LazyLock<&'static [DestinationPack<'static>]> = LazyLock::new(load_packs);
@@ -223,7 +223,7 @@ impl<'a> Decoder<'a> {
 
 fn load_packs() -> &'static [DestinationPack<'static>] {
     let raw: &'static [u8] = Box::leak(
-        weavon_data::inflate_zlib(COMPRESSED)
+        weavon_data::lzma_decompress_prefix(COMPRESSED, usize::MAX)
             .unwrap_or_default()
             .into_boxed_slice(),
     );

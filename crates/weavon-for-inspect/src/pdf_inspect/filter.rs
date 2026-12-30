@@ -1,8 +1,8 @@
 //! The stream filters that keep their data byte for byte, backed by `weavon-cos`.
 
-use weavon_cos::{CosError, CosLimits, Filter, FilterParms};
+use weavon_cos::{CosError, CosLimits, Dict, Filter, FilterParms};
 
-use super::value::{Dict, Value};
+use super::file::{obj_integer, obj_name};
 
 /// The reason that a stream gives no data.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +22,7 @@ pub(super) fn run(
 ) -> Result<Vec<u8>, FilterError> {
     if name == "Crypt"
         && matches!(
-            parameters.get("Name").and_then(Value::name),
+            parameters.get(b"Name").and_then(obj_name),
             None | Some("Identity")
         )
     {
@@ -34,7 +34,7 @@ pub(super) fn run(
     let Some(filter) = Filter::from_name(name.as_bytes()) else {
         return Err(FilterError::Unsupported(name.to_owned()));
     };
-    let parms = FilterParms::new(|key| parameters.get(key).and_then(Value::integer));
+    let parms = FilterParms::new(|key| parameters.get(key.as_bytes()).and_then(obj_integer));
     let limits = CosLimits {
         max_decoded_len: limit as u64,
         max_total_decoded_len: limit as u64,
@@ -64,23 +64,27 @@ fn map_cos_error(error: CosError) -> FilterError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use weavon_cos::Object;
 
     fn dict(entries: &[(&str, f64)]) -> Dict {
-        let entry = |(key, value): &(&str, f64)| ((*key).to_owned(), Value::Number(*value));
-        Dict(entries.iter().map(entry).collect())
+        let mut out = Dict::new();
+        for &(key, value) in entries {
+            out.insert(key, Object::Real(value));
+        }
+        out
     }
 
     #[test]
     fn the_lzw_example_of_the_pdf_standard_expands() -> Result<(), FilterError> {
         let encoded = [0x80, 0x0b, 0x60, 0x50, 0x22, 0x0c, 0x0c, 0x85, 0x01];
-        let out = run("LZWDecode", &Dict::default(), &encoded, 1 << 10)?;
+        let out = run("LZWDecode", &Dict::new(), &encoded, 1 << 10)?;
         assert_eq!(out, [45, 45, 45, 45, 45, 65, 45, 45, 45, 66]);
         Ok(())
     }
 
     #[test]
     fn ascii_filters_expand() -> Result<(), FilterError> {
-        let plain = Dict::default();
+        let plain = Dict::new();
         assert_eq!(
             run("A85", &plain, b"87cUR D]j7BEbo7~>", 99)?,
             b"Hello world"
@@ -113,7 +117,7 @@ mod tests {
 
     #[test]
     fn an_image_codec_is_not_expanded() {
-        let error = run("DCTDecode", &Dict::default(), b"", 1);
+        let error = run("DCTDecode", &Dict::new(), b"", 1);
         assert_eq!(error, Err(FilterError::Unsupported("DCTDecode".to_owned())));
     }
 }

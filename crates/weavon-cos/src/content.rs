@@ -10,15 +10,23 @@ use crate::parser::Parser;
 use crate::serialize::write_object;
 use crate::syntax::{is_number_start, is_regular, is_whitespace};
 
+/// One item in a PDF content stream.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Item {
+pub enum Item {
     /// An operator with the operands before it, as in `1 0 0 1 5 5 cm`.
     Op {
+        /// Operands appearing before the operator.
         operands: Vec<Object>,
+        /// Operator keyword bytes.
         operator: Vec<u8>,
     },
     /// An inline image, from `BI` to `EI`.
-    Image { dict: Dict, data: Vec<u8> },
+    Image {
+        /// Inline image parameter dictionary.
+        dict: Dict,
+        /// Raw image bytes between `ID` and `EI`.
+        data: Vec<u8>,
+    },
 }
 
 impl Item {
@@ -48,7 +56,8 @@ impl Unused {
     }
 }
 
-pub(crate) fn parse(bytes: &[u8], limits: &CosLimits) -> Result<Vec<Item>> {
+/// Parses a PDF content stream into operators and inline images.
+pub fn parse(bytes: &[u8], limits: &CosLimits) -> Result<Vec<Item>> {
     parse_all(bytes, limits).map(|(items, _)| items)
 }
 

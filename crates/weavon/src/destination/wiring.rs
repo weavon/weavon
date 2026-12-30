@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::fmt;
 
 use weavon_for::{
@@ -45,18 +44,27 @@ pub(super) fn document_facts(
 ) -> Result<DocumentFacts, WiringError> {
     let input = files.first().map_or("", |(path, _)| *path);
     let mut facts = DocumentFacts::new(input);
-    let mut present = BTreeSet::new();
+    let mut present_mask = 0u16;
     for (path, set) in files {
-        present.insert(set.file_kind.as_str());
+        if let Ok(fk) = file_kind(set.file_kind.as_str()) {
+            present_mask |= 1u16 << (fk as u8);
+        }
         for fact in &set.facts {
-            present.insert(fact.file_kind.as_str());
+            let fk = file_kind(fact.file_kind.as_str())?;
+            present_mask |= 1u16 << (fk as u8);
             let name = fact.check.as_str();
             let key = FactKey {
                 check: Check::parse(name).ok_or(WiringError::UnknownName(name))?,
                 element: element(fact.element.as_str())?,
-                file_kind: file_kind(fact.file_kind.as_str())?,
+                file_kind: fk,
             };
-            let loc = fact.place.as_ref().map(|place| format!("{path}#{place}"));
+            let loc = fact.place.as_ref().map(|place| {
+                let mut s = String::with_capacity(path.len() + place.len() + 1);
+                s.push_str(path);
+                s.push('#');
+                s.push_str(place);
+                s
+            });
             match &fact.value {
                 FactValue::Measure(value, unit) => {
                     let name = unit.as_str();
@@ -90,10 +98,9 @@ pub(super) fn document_facts(
         }
         for absent in &set.absent_files {
             let kind = file_kind(absent.as_str())?;
-            let is_present = present
+            let is_present = FileKind::ALL
                 .iter()
-                .filter_map(|name| FileKind::parse(name))
-                .any(|present| kind.covers(present));
+                .any(|&p| (present_mask & (1u16 << (p as u8))) != 0 && kind.covers(p));
             if !is_present {
                 facts.declare_no_file(kind);
             }

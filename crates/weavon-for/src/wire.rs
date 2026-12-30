@@ -21,10 +21,7 @@ macro_rules! wire_enum {
             /// The value that has this name in packs and in reports.
             #[must_use]
             pub fn parse(name: &str) -> Option<Self> {
-                match name {
-                    $($wire => Some(Self::$variant),)+
-                    _ => None,
-                }
+                Self::ALL.iter().copied().find(|v| v.as_str() == name)
             }
         }
 

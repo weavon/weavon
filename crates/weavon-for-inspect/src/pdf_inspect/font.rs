@@ -1,11 +1,10 @@
 //! Fonts: their names, their embedding and the widths of their characters.
 
-use std::collections::{BTreeMap, HashSet};
+use weavon_cos::{CmapEvent, Dict, visit_cmap};
 
-use super::file::Pdf;
+use super::file::{Pdf, obj_items, obj_number, obj_text};
 use super::page;
 use super::standard;
-use super::value::{Dict, Lexer, Value};
 use crate::typeface;
 
 /// The type of a PDF font.
@@ -53,8 +52,8 @@ pub struct PdfFont {
 enum Codes {
     /// One byte for each character, with the first code and the widths.
     One(usize, Vec<f64>),
-    /// A 16-bit glyph selector, with width ranges by their first selector.
-    Two(BTreeMap<u32, (u32, f64)>),
+    /// A 16-bit glyph selector, with width ranges sorted by first selector `(first, last, width)`.
+    Two(Vec<(u32, u32, f64)>),
     /// A character map that this crate does not read.
     Unknown,
 }
@@ -66,7 +65,7 @@ pub(super) struct Metrics {
     pub(super) index: usize,
     codes: Codes,
     default_width: Option<f64>,
-    spaces: HashSet<u32>,
+    spaces: Vec<u32>,
     pub(super) ascent: f64,
     pub(super) descent: f64,
     /// Whether the size operand is the type size. A Type 3 font can scale its glyphs.
@@ -106,11 +105,13 @@ impl Metrics {
             }
             (Codes::Two(ranges), [a, b]) => {
                 let code = u32::from(u16::from_be_bytes([*a, *b]));
-                let width = ranges
-                    .range(..=code)
-                    .next_back()
-                    .filter(|(_, (last, _))| code <= *last);
-                glyph(code, width.map(|(_, (_, width))| *width), false)
+                let pos = ranges.partition_point(|&(first, _, _)| first <= code);
+                let width = pos
+                    .checked_sub(1)
+                    .and_then(|i| ranges.get(i))
+                    .filter(|&&(_, last, _)| code <= last)
+                    .map(|&(_, _, w)| w);
+                glyph(code, width, false)
             }
             _ => Glyph {
                 width: None,
@@ -125,8 +126,8 @@ pub(super) fn read(pdf: &Pdf<'_>, font: &Dict, index: usize, page: u32) -> (PdfF
     let subtype = pdf.name(font, "Subtype").unwrap_or_default();
     let descendant = pdf
         .get(font, "DescendantFonts")
-        .and_then(|fonts| fonts.items().first())
-        .and_then(|font| pdf.resolve(font).dict());
+        .and_then(|fonts| obj_items(fonts).first())
+        .and_then(|font| pdf.resolve(font).as_dict());
     let inner = descendant.unwrap_or(font);
     let kind = match pdf.name(inner, "Subtype").unwrap_or(subtype) {
         "Type1" | "MMType1" => FontKind::Type1,
@@ -146,7 +147,7 @@ pub(super) fn read(pdf: &Pdf<'_>, font: &Dict, index: usize, page: u32) -> (PdfF
     let (name, is_subset) = typeface::without_subset_prefix(base);
     let declared_family = descriptor
         .and_then(|descriptor| pdf.get(descriptor, "FontFamily"))
-        .and_then(Value::text)
+        .and_then(obj_text)
         .map(super::text_string)
         .filter(|family| !family.trim().is_empty());
     let family = declared_family.map_or_else(
@@ -174,7 +175,7 @@ pub(super) fn read(pdf: &Pdf<'_>, font: &Dict, index: usize, page: u32) -> (PdfF
         typeface::is_serif(&family)
     };
     let has_program = descriptor.is_some_and(|descriptor| {
-        ["FontFile", "FontFile2", "FontFile3"]
+        [b"FontFile".as_slice(), b"FontFile2", b"FontFile3"]
             .iter()
             .filter_map(|key| descriptor.get(key))
             .any(|program| {
@@ -265,7 +266,7 @@ impl Widths {
     fn each(&self) -> Vec<f64> {
         let widths = match &self.codes {
             Codes::One(_, widths) => widths.clone(),
-            Codes::Two(ranges) => ranges.values().map(|(_, width)| *width).collect(),
+            Codes::Two(ranges) => ranges.iter().map(|&(_, _, width)| width).collect(),
             Codes::Unknown => Vec::new(),
         };
         widths.into_iter().filter(|width| *width > 0.0).collect()
@@ -294,30 +295,41 @@ impl Widths {
     }
 }
 
-fn cid_widths(pdf: &Pdf<'_>, font: &Dict) -> BTreeMap<u32, (u32, f64)> {
-    let mut ranges = BTreeMap::new();
+fn cid_widths(pdf: &Pdf<'_>, font: &Dict) -> Vec<(u32, u32, f64)> {
+    let mut ranges = Vec::new();
     let mut items = pdf
         .get(font, "W")
-        .map(Value::items)
+        .map(obj_items)
         .unwrap_or_default()
         .iter()
         .map(|item| pdf.resolve(item));
-    while let (Some(first), Some(next)) = (items.next().and_then(Value::number), items.next()) {
+    while let (Some(first), Some(next)) = (items.next().and_then(obj_number), items.next()) {
         let first = first as u32;
-        if let Some(last) = next.number() {
-            let Some(width) = items.next().and_then(Value::number) else {
+        if let Some(last) = next.as_number() {
+            let Some(width) = items.next().and_then(obj_number) else {
                 break;
             };
-            ranges.insert(first, (last as u32, width / 1000.0));
+            ranges.push((first, last as u32, width / 1000.0));
         } else {
-            for (code, width) in (first..=u32::MAX).zip(next.items()) {
-                if let Some(width) = pdf.resolve(width).number() {
-                    ranges.insert(code, (code, width / 1000.0));
+            for (code, width) in (first..=u32::MAX).zip(obj_items(next)) {
+                if let Some(width) = pdf.resolve(width).as_number() {
+                    ranges.push((code, code, width / 1000.0));
                 }
             }
         }
     }
-    ranges
+    weavon_base::sort::sort_by(&mut ranges, |a, b| a.0.cmp(&b.0));
+    let mut deduped: Vec<(u32, u32, f64)> = Vec::with_capacity(ranges.len());
+    for entry in ranges {
+        if let Some(last) = deduped.last_mut()
+            && last.0 == entry.0
+        {
+            *last = entry;
+        } else {
+            deduped.push(entry);
+        }
+    }
+    deduped
 }
 
 /// The height above and below the baseline at a size of 1.
@@ -337,50 +349,19 @@ fn extent(pdf: &Pdf<'_>, font: &Dict, descriptor: Option<&Dict>, kind: FontKind)
 }
 
 /// The codes that `/ToUnicode` maps to a space.
-fn space_codes(pdf: &Pdf<'_>, font: &Dict) -> HashSet<u32> {
-    let mut codes = HashSet::new();
-    let Some(Ok(map)) = font.get("ToUnicode").map(|map| pdf.stream(map)) else {
+fn space_codes(pdf: &Pdf<'_>, font: &Dict) -> Vec<u32> {
+    let mut codes = Vec::new();
+    let Some(Ok(map)) = font.get(b"ToUnicode").map(|map| pdf.stream(map)) else {
         return codes;
     };
-    let mut lexer = Lexer::new(&map, 0, &pdf.budget);
-    let mut texts: Vec<Value> = Vec::new();
-    while let Some(value) = lexer.value() {
-        let Value::Word(word) = value else {
-            texts.push(value);
-            continue;
-        };
-        let step = match word.as_str() {
-            "endbfchar" => 2,
-            "endbfrange" => 3,
-            _ => {
-                texts.clear();
-                continue;
-            }
-        };
-        for entry in texts.chunks_exact(step) {
-            let (Some(first), Some(target)) = (entry.first().and_then(code), entry.last()) else {
-                continue;
-            };
-            let targets = match target {
-                Value::Array(items) => items.as_slice(),
-                single => std::slice::from_ref(single),
-            };
-            codes.extend(
-                (first..=u32::MAX)
-                    .zip(targets)
-                    .filter(|(_, target)| matches!(code(target), Some(0x20 | 0xa0)))
-                    .map(|(code, _)| code),
-            );
+    let _ = visit_cmap(&map, &mut |event| {
+        if let CmapEvent::Text(code, text) = event
+            && matches!(text.as_str(), " " | "\u{00a0}")
+            && !codes.contains(&code)
+        {
+            codes.push(code);
         }
-        texts.clear();
-    }
+        Ok::<bool, ()>(true)
+    });
     codes
-}
-
-fn code(value: &Value) -> Option<u32> {
-    let text = value.text().filter(|text| text.len() <= 4)?;
-    Some(
-        text.iter()
-            .fold(0, |code, byte| code << 8 | u32::from(*byte)),
-    )
 }

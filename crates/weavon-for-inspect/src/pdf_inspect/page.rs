@@ -1,7 +1,8 @@
 //! The page tree and the page boxes.
 
-use super::file::Pdf;
-use super::value::{Dict, Value};
+use weavon_cos::{Dict, Object};
+
+use super::file::{Pdf, obj_integer, obj_items, obj_ref};
 use crate::error::InspectError;
 use crate::geometry::{Matrix, Rect};
 
@@ -42,7 +43,7 @@ pub(super) struct PageNode<'p> {
 /// The pages in reading order.
 pub(super) fn pages<'p>(pdf: &'p Pdf<'_>) -> Result<Vec<PageNode<'p>>, InspectError> {
     let mut out = Vec::new();
-    if let Some(root) = pdf.catalog().and_then(|catalog| catalog.get("Pages")) {
+    if let Some(root) = pdf.catalog().and_then(|catalog| catalog.get(b"Pages")) {
         collect(pdf, root, Inherited::default(), &mut Vec::new(), &mut out)?;
     }
     Ok(out)
@@ -50,7 +51,7 @@ pub(super) fn pages<'p>(pdf: &'p Pdf<'_>) -> Result<Vec<PageNode<'p>>, InspectEr
 
 fn collect<'p>(
     pdf: &'p Pdf<'_>,
-    node: &'p Value,
+    node: &'p Object,
     inherited: Inherited<'p>,
     path: &mut Vec<Option<u32>>,
     out: &mut Vec<PageNode<'p>>,
@@ -59,19 +60,17 @@ fn collect<'p>(
     if path.len() > pdf.limits.depth.min(128) {
         return Err(InspectError::OverLimit("the depth of the page tree"));
     }
-    let number = node.reference();
+    let number = obj_ref(node);
     if number.is_some() && path.contains(&number) {
         return Err(InspectError::Damaged("the page tree has a loop"));
     }
     let dict = pdf
         .resolve(node)
-        .dict()
+        .as_dict()
         .ok_or(InspectError::Damaged("a page tree entry"))?;
-    let rotate = match dict.get("Rotate") {
+    let rotate = match dict.get(b"Rotate") {
         None => inherited.rotate,
-        Some(value) => pdf
-            .resolve(value)
-            .integer()
+        Some(value) => obj_integer(pdf.resolve(value))
             .filter(|angle| angle % 90 == 0)
             .ok_or(InspectError::Damaged("the page rotation"))?,
     };
@@ -89,7 +88,7 @@ fn collect<'p>(
         return Ok(());
     };
     path.push(number);
-    for kid in kids.items() {
+    for kid in obj_items(kids) {
         collect(pdf, kid, own, path, out)?;
     }
     path.pop();
@@ -97,7 +96,7 @@ fn collect<'p>(
 }
 
 fn page_box(pdf: &Pdf<'_>, dict: &Dict, key: &str) -> Result<Option<Rect>, InspectError> {
-    dict.get(key)
+    dict.get(key.as_bytes())
         .map(|_| rect(pdf, dict, key).ok_or(InspectError::Damaged("a page box")))
         .transpose()
 }
@@ -119,11 +118,11 @@ fn page<'p>(
     let crop = within(inherited.crop, media)?;
     let bleed = page_box(pdf, dict, "BleedBox")?;
     let trim = page_box(pdf, dict, "TrimBox")?;
-    let unit = match dict.get("UserUnit") {
+    let unit = match dict.get(b"UserUnit") {
         None => 1.0,
         Some(value) => pdf
             .resolve(value)
-            .number()
+            .as_number()
             .filter(|unit| *unit > 0.0)
             .ok_or(InspectError::Damaged("the page scale"))?,
     };
@@ -161,10 +160,10 @@ fn page<'p>(
 }
 
 pub(super) fn rect(pdf: &Pdf<'_>, dict: &Dict, key: &str) -> Option<Rect> {
-    let [a, b, c, d] = pdf.get(dict, key)?.items() else {
+    let [a, b, c, d] = obj_items(pdf.get(dict, key)?) else {
         return None;
     };
-    let n = |value| pdf.resolve(value).number();
+    let n = |value| pdf.resolve(value).as_number();
     let rect = Rect::around(&[(n(a)?, n(b)?), (n(c)?, n(d)?)]);
     (rect.width() > 0.0
         && rect.height() > 0.0

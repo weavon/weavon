@@ -1,10 +1,10 @@
-//! Compresses the built-in destination packs into `packs.zlib`.
+//! Compresses the built-in destination packs into `packs.lzma`.
 
 #![allow(
     unreachable_pub,
     dead_code,
     unused_imports,
-    reason = "build script compiles src pack modules solely to serialize them into packs.zlib"
+    reason = "build script compiles src pack modules solely to serialize them into packs.lzma"
 )]
 
 use std::collections::HashMap;
@@ -303,8 +303,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let raw = enc.finish()?;
-    let compressed = weavon_buildutil::zlib(&raw)?;
-    let out = PathBuf::from(env::var("OUT_DIR")?).join("packs.zlib");
+    let compressed = weavon_buildutil::lzma_compress(&raw)?;
+    let out = PathBuf::from(env::var("OUT_DIR")?).join("packs.lzma");
     fs::write(out, compressed)?;
     Ok(())
 }

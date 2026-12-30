@@ -1,7 +1,6 @@
 //! The parts of a ZIP package, backed by `weavon-opc-kernel`.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 
 use flate2::{Crc, Decompress, FlushDecompress, Status};
 use weavon_base::deflate::DeflateError;
@@ -72,7 +71,7 @@ impl Codec for ReadOnlyFlate {
 /// The parts of a package by name. Part names ignore the case of ASCII letters.
 #[derive(Debug)]
 pub(super) enum Package<'a> {
-    Plain(BTreeMap<String, &'a [u8]>),
+    Plain(Vec<(String, &'a [u8])>),
     Zip {
         index: Index<'a>,
         names: Vec<String>,
@@ -84,14 +83,16 @@ impl<'a> Package<'a> {
         parts: impl IntoIterator<Item = (&'a str, &'a [u8])>,
         budget: &Budget,
     ) -> Result<Self, InspectError> {
-        let mut map = BTreeMap::new();
+        let mut entries: Vec<(String, &'a [u8])> = Vec::new();
         for (name, data) in parts {
             budget.item()?;
-            if map.insert(key(name), data).is_some() {
+            let k = key(name);
+            if entries.iter().any(|(existing, _)| *existing == k) {
                 return Err(InspectError::Damaged("two parts have one name"));
             }
+            entries.push((k, data));
         }
-        Ok(Self::Plain(map))
+        Ok(Self::Plain(entries))
     }
 
     pub(super) fn open(bytes: &'a [u8], budget: &Budget) -> Result<Self, InspectError> {
@@ -110,10 +111,10 @@ impl<'a> Package<'a> {
         Ok(Self::Zip { index, names })
     }
 
-    pub(super) fn names(&self) -> Box<dyn Iterator<Item = &str> + '_> {
+    pub(super) fn names(&self) -> Vec<&str> {
         match self {
-            Self::Plain(map) => Box::new(map.keys().map(String::as_str)),
-            Self::Zip { names, .. } => Box::new(names.iter().map(String::as_str)),
+            Self::Plain(entries) => entries.iter().map(|(k, _)| k.as_str()).collect(),
+            Self::Zip { names, .. } => names.iter().map(String::as_str).collect(),
         }
     }
 
@@ -123,13 +124,16 @@ impl<'a> Package<'a> {
         budget: &Budget,
     ) -> Result<Option<Cow<'a, [u8]>>, InspectError> {
         match self {
-            Self::Plain(map) => match map.get(&key(name)) {
-                None => Ok(None),
-                Some(data) => {
-                    budget.scan(data.len())?;
-                    Ok(Some(Cow::Borrowed(data)))
+            Self::Plain(entries) => {
+                let target = key(name);
+                match entries.iter().find(|(k, _)| *k == target) {
+                    None => Ok(None),
+                    Some((_, data)) => {
+                        budget.scan(data.len())?;
+                        Ok(Some(Cow::Borrowed(data)))
+                    }
                 }
-            },
+            }
             Self::Zip { index, .. } => {
                 let Some(member) = index.member(name.trim_start_matches('/')) else {
                     return Ok(None);

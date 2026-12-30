@@ -1,15 +1,15 @@
 //! What the pages of a PDF use.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
+use weavon_cos::{Dict, ObjRef, Object};
+
 use super::color::{self, ColorModel, ColorUse, Ink, Paint, Space};
-use super::file::Pdf;
+use super::file::{Pdf, obj_items, obj_name, obj_size};
 use super::filter::FilterError;
 use super::font::{self, Metrics, PdfFont};
 use super::page::PageBoxes;
 use super::tags::Tags;
-use super::value::{Dict, Value};
 use crate::error::InspectError;
 use crate::geometry::{POINTS_PER_INCH, Rect};
 use crate::role::TextRole;
@@ -168,17 +168,17 @@ pub(super) struct Ledger<'p> {
     pub(super) fonts: Vec<PdfFont>,
     pub(super) images: Vec<PlacedImage>,
     /// Each colour space with the first page that has it.
-    pub(super) colors: BTreeMap<ColorUse, u32>,
+    pub(super) colors: Vec<(ColorUse, u32)>,
     pub(super) unknown_color: Option<u32>,
     pub(super) max_ink: f64,
     pub(super) unknown_ink: Option<u32>,
     pub(super) transparency: Option<u32>,
     pub(super) hidden_text: Option<u32>,
-    text: BTreeMap<TextKey, u32>,
+    text: Vec<(TextKey, u32)>,
     /// The fonts by the address of their dictionary.
-    metrics: HashMap<usize, Rc<Metrics>>,
-    seen_images: HashSet<(usize, u64, u64)>,
-    image_ink: HashMap<u32, Ink>,
+    metrics: Vec<(usize, Rc<Metrics>)>,
+    seen_images: Vec<(usize, u64, u64)>,
+    image_ink: Vec<(u32, Ink)>,
 }
 
 impl<'p> Ledger<'p> {
@@ -195,29 +195,32 @@ impl<'p> Ledger<'p> {
         resources: Option<&'p Dict>,
         page: u32,
     ) {
-        let fonts = resources.and_then(|resources| pdf.dict(resources, "Font"));
-        for (_, font) in fonts.map(|fonts| fonts.0.as_slice()).unwrap_or_default() {
-            self.font(pdf, font, page);
+        if let Some(fonts) = resources.and_then(|resources| pdf.dict(resources, "Font")) {
+            for (_, font) in fonts.iter() {
+                self.font(pdf, font, page);
+            }
         }
     }
 
-    pub(super) fn font(&mut self, pdf: &Pdf<'_>, font: &Value, page: u32) -> Option<Rc<Metrics>> {
-        let dict = pdf.resolve(font).dict()?;
+    pub(super) fn font(&mut self, pdf: &Pdf<'_>, font: &Object, page: u32) -> Option<Rc<Metrics>> {
+        let dict = pdf.resolve(font).as_dict()?;
         let address = std::ptr::from_ref(dict).addr();
-        if let Some(known) = self.metrics.get(&address) {
+        if let Some((_, known)) = self.metrics.iter().find(|(addr, _)| *addr == address) {
             return Some(Rc::clone(known));
         }
         let (facts, metrics) = font::read(pdf, dict, self.fonts.len(), page);
         self.fonts.push(facts);
         let metrics = Rc::new(metrics);
-        self.metrics.insert(address, Rc::clone(&metrics));
+        self.metrics.push((address, Rc::clone(&metrics)));
         Some(metrics)
     }
 
     fn see_color(&mut self, color: Option<ColorUse>, page: u32) {
         match color {
             Some(color) => {
-                self.colors.entry(color).or_insert(page);
+                if !self.colors.iter().any(|(c, _)| *c == color) {
+                    self.colors.push((color, page));
+                }
             }
             None => {
                 self.unknown_color.get_or_insert(page);
@@ -261,7 +264,9 @@ impl<'p> Ledger<'p> {
             role,
             color: paint.text_color(),
         };
-        self.text.entry(key).or_insert(page);
+        if let Err(pos) = self.text.binary_search_by(|(k, _)| k.cmp(&key)) {
+            self.text.insert(pos, (key, page));
+        }
     }
 
     pub(super) fn text_uses(&self) -> Vec<TextUse> {
@@ -275,6 +280,11 @@ impl<'p> Ledger<'p> {
                 page: *page,
             })
             .collect()
+    }
+
+    pub(super) fn sorted_colors(mut self) -> Vec<(ColorUse, u32)> {
+        weavon_base::sort::sort_unstable_by(&mut self.colors, |a, b| a.0.cmp(&b.0));
+        self.colors
     }
 
     /// Records an image that covers `place`, its printed width and height in points.
@@ -294,8 +304,11 @@ impl<'p> Ledger<'p> {
     ) -> Result<(), Unread> {
         let address = std::ptr::from_ref(dict).addr();
         let key = (address, place.0.to_bits(), place.1.to_bits());
-        if number.is_some() && !self.seen_images.insert(key) {
-            return Ok(());
+        if number.is_some() {
+            match self.seen_images.binary_search(&key) {
+                Ok(_) => return Ok(()),
+                Err(pos) => self.seen_images.insert(pos, key),
+            }
         }
         if pdf.get(dict, "SMask").is_some() {
             self.transparency.get_or_insert(page);
@@ -303,11 +316,11 @@ impl<'p> Ledger<'p> {
         let either = |long: &str, short: &str| pdf.get(dict, long).or_else(|| pdf.get(dict, short));
         let size = |long, short| {
             either(long, short)
-                .and_then(Value::size)
+                .and_then(obj_size)
                 .and_then(|size| u32::try_from(size).ok())
                 .filter(|size| *size > 0)
         };
-        let is_mask = either("ImageMask", "IM") == Some(&Value::Bool(true));
+        let is_mask = either("ImageMask", "IM") == Some(&Object::Bool(true));
         let bits = if is_mask {
             Some(1)
         } else {
@@ -369,27 +382,27 @@ impl<'p> Ledger<'p> {
             _ => return None,
         }
         let number = number?;
-        if let Some(known) = self.image_ink.get(&number) {
-            return *known;
+        if let Some(&(_, known)) = self.image_ink.iter().find(|(n, _)| *n == number) {
+            return known;
         }
         let ink = cmyk_ink(pdf, dict, number);
-        self.image_ink.insert(number, ink);
+        self.image_ink.push((number, ink));
         ink
     }
 }
 
 /// The highest ink sum of the pixels, or of the colour table, of a CMYK image.
 fn cmyk_ink(pdf: &Pdf<'_>, dict: &Dict, number: u32) -> Ink {
-    let table = match pdf.get(dict, "ColorSpace").map(Value::items) {
-        Some([kind, _, _, table]) if pdf.resolve(kind).name() == Some("Indexed") => Some(table),
+    let table = match pdf.get(dict, "ColorSpace").map(obj_items) {
+        Some([kind, _, _, table]) if obj_name(pdf.resolve(kind)) == Some("Indexed") => Some(table),
         _ => None,
     };
     let is_inverted = pdf.numbers(dict, "Decode").first() == Some(&1.0);
     let data = match table.map(|table| pdf.resolve(table)) {
-        Some(Value::Text(text)) => text.as_slice().into(),
+        Some(Object::String(text)) => text.bytes.as_slice().into(),
         Some(_) => pdf.stream(table?).ok()?,
         None if pdf.number(dict, "BitsPerComponent") == Some(8.0) => {
-            pdf.stream(&Value::Ref(number)).ok()?
+            pdf.stream(&Object::Ref(ObjRef::new(number, 0))).ok()?
         }
         None => return None,
     };

@@ -1,16 +1,15 @@
 //! The roles that the structure tree of a tagged PDF gives to its text.
 
-use crate::InspectError;
-use std::collections::{HashMap, HashSet};
+use weavon_cos::{Dict, Object};
 
-use super::file::Pdf;
-use super::value::{Dict, Value};
+use super::file::{Pdf, obj_integer, obj_items};
+use crate::InspectError;
 use crate::role::TextRole;
 
 /// The structure elements of the marked content, by the `/StructParents` key of a page or a form.
 #[derive(Debug, Default)]
 pub(super) struct Tags<'p> {
-    parents: HashMap<i64, &'p Value>,
+    parents: Vec<(i64, &'p Object)>,
     role_map: Option<&'p Dict>,
 }
 
@@ -20,36 +19,39 @@ impl<'p> Tags<'p> {
         if let Some(root) = pdf.dict(catalog, "StructTreeRoot") {
             tags.role_map = pdf.dict(root, "RoleMap");
             if let Some(tree) = pdf.get(root, "ParentTree") {
-                tags.add(pdf, tree, 0, &mut HashSet::new())?;
+                tags.add(pdf, tree, 0, &mut Vec::new())?;
             }
         }
+        weavon_base::sort::sort_by(&mut tags.parents, |a, b| a.0.cmp(&b.0));
         Ok(tags)
     }
 
     fn add(
         &mut self,
         pdf: &'p Pdf<'_>,
-        node: &'p Value,
+        node: &'p Object,
         depth: usize,
-        seen: &mut HashSet<usize>,
+        seen: &mut Vec<usize>,
     ) -> Result<(), InspectError> {
-        let Some(node) = pdf.resolve(node).dict() else {
+        let Some(node) = pdf.resolve(node).as_dict() else {
             return Ok(());
         };
         pdf.budget.item()?;
         if depth > pdf.limits.depth.min(64) {
             return Err(InspectError::OverLimit("the depth of the PDF parent tree"));
         }
-        if !seen.insert(std::ptr::from_ref(node).addr()) {
+        let addr = std::ptr::from_ref(node).addr();
+        if seen.contains(&addr) {
             return Err(InspectError::Damaged("a repeated PDF parent tree node"));
         }
-        let pairs = pdf.get(node, "Nums").map(Value::items).unwrap_or_default();
+        seen.push(addr);
+        let pairs = pdf.get(node, "Nums").map(obj_items).unwrap_or_default();
         for [key, value] in pairs.as_chunks::<2>().0 {
-            if let Some(key) = key.integer() {
-                self.parents.insert(key, pdf.resolve(value));
+            if let Some(key) = obj_integer(key) {
+                self.parents.push((key, pdf.resolve(value)));
             }
         }
-        for kid in pdf.get(node, "Kids").map(Value::items).unwrap_or_default() {
+        for kid in pdf.get(node, "Kids").map(obj_items).unwrap_or_default() {
             self.add(pdf, kid, depth + 1, seen)?;
         }
         Ok(())
@@ -61,10 +63,10 @@ impl<'p> Tags<'p> {
         parents: Option<i64>,
         content: usize,
     ) -> Option<TextRole> {
-        let element = parents
-            .and_then(|key| self.parents.get(&key))
-            .and_then(|elements| elements.items().get(content));
-        let mut element = element.and_then(|element| pdf.resolve(element).dict());
+        let key = parents?;
+        let idx = self.parents.binary_search_by_key(&key, |(k, _)| *k).ok()?;
+        let element = obj_items(self.parents[idx].1).get(content);
+        let mut element = element.and_then(|element| pdf.resolve(element).as_dict());
         for _ in 0..32 {
             let Some(dict) = element else {
                 break;

@@ -1,29 +1,13 @@
 //! Names of typefaces, their families and their classes.
 
-const WEIGHTS: &[&str] = &[
-    "thin",
-    "hairline",
-    "extralight",
-    "ultralight",
-    "light",
-    "semilight",
-    "demilight",
-    "regular",
-    "normal",
-    "book",
-    "medium",
-    "semibold",
-    "demibold",
-    "demi",
-    "bold",
-    "extrabold",
-    "ultrabold",
-    "heavy",
-    "black",
-];
+const WEIGHTS: &str = "thin hairline extralight ultralight light semilight demilight regular normal book medium semibold demibold demi bold extrabold ultrabold heavy black";
 /// Words that belong to the next word, for example `Semi Bold`.
-const WEIGHT_PREFIXES: &[&str] = &["semi", "demi", "extra", "ultra"];
-const SLANTS: &[&str] = &["italic", "oblique", "ital", "it"];
+const WEIGHT_PREFIXES: &str = "semi demi extra ultra";
+const SLANTS: &str = "italic oblique ital it";
+
+fn has_word(list: &str, word: &str) -> bool {
+    list.split(' ').any(|w| w.eq_ignore_ascii_case(word))
+}
 
 /// The family of a typeface name in a DOCX file.
 ///
@@ -32,14 +16,17 @@ const SLANTS: &[&str] = &["italic", "oblique", "ital", "it"];
 /// weight after a hyphen is a part of the family name, for example `HYSinMyeongJo-Medium`.
 pub(crate) fn family(typeface: &str) -> String {
     let mut words: Vec<&str> = typeface.split_whitespace().collect();
-    let has = |list: &[&str], word: &str| list.contains(&word.to_ascii_lowercase().as_str());
     while words.len() > 1
         && words
             .last()
-            .is_some_and(|word| has(WEIGHTS, word) || has(SLANTS, word))
+            .is_some_and(|word| has_word(WEIGHTS, word) || has_word(SLANTS, word))
     {
         words.pop();
-        if words.len() > 1 && words.last().is_some_and(|word| has(WEIGHT_PREFIXES, word)) {
+        if words.len() > 1
+            && words
+                .last()
+                .is_some_and(|word| has_word(WEIGHT_PREFIXES, word))
+        {
             words.pop();
         }
     }
@@ -59,7 +46,7 @@ pub(crate) fn postscript_family(name: &str) -> String {
         .filter(|base| !base.is_empty())
         .unwrap_or(base);
     let known = base.to_ascii_lowercase();
-    if FUSED.iter().any(|fused| known.starts_with(fused)) {
+    if is_listed(FUSED, &known) {
         return base.to_owned();
     }
     let mut spaced = String::with_capacity(base.len() + 4);
@@ -88,32 +75,21 @@ pub(crate) fn without_subset_prefix(name: &str) -> (&str, bool) {
 }
 
 /// Family names in one word that have a capital inside.
-const FUSED: &[&str] = &[
-    "mingliu",
-    "pmingliu",
-    "simsun",
-    "nsimsun",
-    "simhei",
-    "dengxian",
-    "kaiti",
-    "fangsong",
-    "stixgeneral",
-    "dejavu",
-    "mathjax",
-];
+const FUSED: &str =
+    "mingliu pmingliu simsun nsimsun simhei dengxian kaiti fangsong stixgeneral dejavu mathjax";
 
 fn is_style(style: &str) -> bool {
     let style = style.to_ascii_lowercase();
     let style = style.trim_end_matches("mt").trim_end_matches("ps");
     let mut rest = style;
     while !rest.is_empty() {
-        let Some(next) = WEIGHTS
-            .iter()
-            .chain(WEIGHT_PREFIXES)
-            .chain(SLANTS)
-            .chain(&["roman", "-", " "])
-            .find_map(|word| rest.strip_prefix(word))
-        else {
+        let next = WEIGHTS
+            .split(' ')
+            .chain(WEIGHT_PREFIXES.split(' '))
+            .chain(SLANTS.split(' '))
+            .chain(["roman", "-", " "])
+            .find_map(|word| rest.strip_prefix(word));
+        let Some(next) = next else {
             return false;
         };
         rest = next;
@@ -151,110 +127,13 @@ fn letters(family: &str) -> String {
         .collect()
 }
 
-fn is_listed(families: &[&str], name: &str) -> bool {
-    families.iter().any(|known| name.starts_with(known))
+fn is_listed(families: &str, name: &str) -> bool {
+    families.split(' ').any(|known| name.starts_with(known))
 }
 
-const MONOSPACED: &[&str] = &[
-    "courier",
-    "consolas",
-    "cousine",
-    "menlo",
-    "monaco",
-    "lucidaconsole",
-    "lucidasanstypewriter",
-    "inconsolata",
-    "sourcecode",
-    "cascadiacode",
-    "firacode",
-    "andale",
-    "lettergothic",
-    "cmtt",
-    "texgyrecursor",
-    "ocrb",
-    "pragmata",
-];
-
-const SERIF: &[&str] = &[
-    "times",
-    "tinos",
-    "liberationserif",
-    "georgia",
-    "garamond",
-    "ebgaramond",
-    "cambria",
-    "caladea",
-    "bookantiqua",
-    "palatino",
-    "bookman",
-    "century",
-    "newcentury",
-    "charter",
-    "baskerville",
-    "constantia",
-    "couriernew",
-    "courier",
-    "notoserif",
-    "sourceserif",
-    "lmroman",
-    "cmr",
-    "cmbx",
-    "cmti",
-    "sfrm",
-    "texgyretermes",
-    "texgyrepagella",
-    "texgyreschola",
-    "stix",
-    "minion",
-    "dejavuserif",
-    "libertinus",
-    "linuxlibertine",
-    "equity",
-    "ptserif",
-];
-const SANS: &[&str] = &[
-    "arial",
-    "arimo",
-    "helvetica",
-    "liberationsans",
-    "calibri",
-    "carlito",
-    "aptos",
-    "verdana",
-    "tahoma",
-    "trebuchet",
-    "segoe",
-    "centurygothic",
-    "gillsans",
-    "futura",
-    "franklingothic",
-    "lucidasans",
-    "notosans",
-    "opensans",
-    "roboto",
-    "lato",
-    "sourcesans",
-    "ptsans",
-    "dejavusans",
-    "lmsans",
-    "cmss",
-    "texgyreheros",
-    "candara",
-    "corbel",
-    "bierstadt",
-    "inter",
-    "consolas",
-    "cousine",
-    "menlo",
-    "monaco",
-    "lucidaconsole",
-    "liberationmono",
-    "inconsolata",
-    "sourcecode",
-    "cascadia",
-    "firacode",
-    "jetbrainsmono",
-];
+const MONOSPACED: &str = "courier consolas cousine menlo monaco lucidaconsole lucidasanstypewriter inconsolata sourcecode cascadiacode firacode andale lettergothic cmtt texgyrecursor ocrb pragmata";
+const SERIF: &str = "times tinos liberationserif georgia garamond ebgaramond cambria caladea bookantiqua palatino bookman century newcentury charter baskerville constantia couriernew courier notoserif sourceserif lmroman cmr cmbx cmti sfrm texgyretermes texgyrepagella texgyreschola stix minion dejavuserif libertinus linuxlibertine equity ptserif";
+const SANS: &str = "arial arimo helvetica liberationsans calibri carlito aptos verdana tahoma trebuchet segoe centurygothic gillsans futura franklingothic lucidasans notosans opensans roboto lato sourcesans ptsans dejavusans lmsans cmss texgyreheros candara corbel bierstadt inter consolas cousine menlo monaco lucidaconsole liberationmono inconsolata sourcecode cascadia firacode jetbrainsmono";
 
 #[cfg(test)]
 mod tests {

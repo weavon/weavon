@@ -101,6 +101,8 @@ mod xref;
 #[cfg(feature = "document")]
 pub use {
     assemble::{TagSources, extract_pages, merge_documents, merge_tags, repair_document},
+    cmap::{CmapEvent, visit_cmap},
+    content::{Item as ContentItem, parse as parse_content},
     doc::CosDoc,
     edit::{
         InfoKey, Rect, Rotation, Turn, crop_pages, rect_of, reorder_pages, rotate_pages, set_info,

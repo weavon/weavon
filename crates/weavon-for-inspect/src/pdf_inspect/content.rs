@@ -2,12 +2,13 @@
 
 use std::rc::Rc;
 
+use weavon_cos::{ContentItem, CosError, CosLimits, Dict, Object, parse_content};
+
 use super::color::{self, ColorModel, Paint, Space};
-use super::file::Pdf;
+use super::file::{Pdf, obj_items, obj_name, obj_number, obj_ref, obj_size, obj_text};
 use super::font::Metrics;
 use super::ledger::{Ledger, PageScope, Unread};
 use super::page::{matrix, rect};
-use super::value::{Dict, Lexer, Value};
 use crate::geometry::{Matrix, Rect};
 use crate::role::TextRole;
 
@@ -91,11 +92,11 @@ impl<'p, 'a, 'l> Painter<'p, 'a, 'l> {
     ) -> Result<(), Unread> {
         self.ledger
             .see_resources(self.pdf, resources, self.page.number);
-        let Some(contents) = dict.get("Contents") else {
+        let Some(contents) = dict.get(b"Contents") else {
             return Ok(());
         };
         let data = match self.pdf.resolve(contents) {
-            Value::Array(parts) => {
+            Object::Array(parts) => {
                 let mut joined = Vec::new();
                 for part in parts {
                     let bytes = self.pdf.stream(part)?;
@@ -117,8 +118,8 @@ impl<'p, 'a, 'l> Painter<'p, 'a, 'l> {
     }
 
     /// Runs the appearance of an annotation in the rectangle of the annotation.
-    pub(super) fn appearance(&mut self, form: &'p Value, place: Rect) -> Result<(), Unread> {
-        let Some(dict) = self.pdf.resolve(form).dict() else {
+    pub(super) fn appearance(&mut self, form: &'p Object, place: Rect) -> Result<(), Unread> {
+        let Some(dict) = self.pdf.resolve(form).as_dict() else {
             return Ok(());
         };
         let bounds = rect(self.pdf, dict, "BBox").unwrap_or(place);
@@ -142,7 +143,7 @@ impl<'p, 'a, 'l> Painter<'p, 'a, 'l> {
 
     fn form(
         &mut self,
-        form: &'p Value,
+        form: &'p Object,
         outer: Option<&'p Dict>,
         mut state: State,
         depth: usize,
@@ -152,7 +153,7 @@ impl<'p, 'a, 'l> Painter<'p, 'a, 'l> {
             return Err(Unread::OverLimit);
         }
         self.pdf.budget.item()?;
-        let Some(dict) = self.pdf.resolve(form).dict() else {
+        let Some(dict) = self.pdf.resolve(form).as_dict() else {
             return Ok(());
         };
         if self.is_transparency_group(dict) {
@@ -193,73 +194,71 @@ impl<'p, 'a, 'l> Painter<'p, 'a, 'l> {
         outer_mark: Mark,
     ) -> Result<(), Unread> {
         let pdf = self.pdf;
-        let mut lexer = Lexer::new(data, 0, &pdf.budget);
-        let mut operands: Vec<Value> = Vec::new();
+        let cos_limits = CosLimits {
+            max_entries: pdf.limits.items,
+            max_depth: pdf.limits.depth.min(64),
+            ..CosLimits::default()
+        };
+        let items = parse_content(data, &cos_limits).map_err(|err| match err {
+            CosError::Limit(_) => Unread::OverLimit,
+            _ => Unread::Damaged,
+        })?;
         let (mut saved, mut marks) = (Vec::<State>::new(), Vec::<Mark>::new());
         let mut path: Option<Rect> = None;
         let mut clips_next = false;
         let (mut text, mut line) = (Matrix::IDENTITY, Matrix::IDENTITY);
-        loop {
-            lexer.space();
-            if lexer.peek().is_none() {
-                return Ok(());
-            }
-            let operator = match lexer.value() {
-                Some(Value::Word(operator)) => operator,
-                Some(value) => {
-                    if operands.len() == MAX_OPERANDS {
-                        return Err(Unread::OverLimit);
-                    }
-                    operands.push(value);
+        for item in items {
+            pdf.budget.item()?;
+            let (operands, operator) = match item {
+                ContentItem::Image { dict, .. } => {
+                    self.image(&dict, None, stream, &state)?;
                     continue;
                 }
-                None => {
-                    pdf.budget.item()?;
-                    return Err(Unread::Damaged);
-                }
+                ContentItem::Op { operands, operator } => (operands, operator),
             };
-            let numbers: Vec<f64> = operands.iter().filter_map(Value::number).collect();
+            if operands.len() > MAX_OPERANDS {
+                return Err(Unread::OverLimit);
+            }
+            let numbers: Vec<f64> = operands.iter().filter_map(obj_number).collect();
             let number = numbers.first().copied();
-            match operator.as_str() {
-                "q" => {
+            let op = operator.as_slice();
+            match op {
+                b"q" => {
                     if saved.len() == MAX_SAVED_STATES {
                         return Err(Unread::OverLimit);
                     }
                     saved.push(state.clone());
                 }
-                "Q" => state = saved.pop().unwrap_or(state),
-                "cm" => {
+                b"Q" => state = saved.pop().unwrap_or(state),
+                b"cm" => {
                     if let Ok(change) = <[f64; 6]>::try_from(numbers) {
                         state.ctm = Matrix(change).then(state.ctm);
                     }
                 }
-                "w" => state.line_width = number.unwrap_or(1.0),
-                "gs" => self.graphics_state(&operands, stream, &mut state),
+                b"w" => state.line_width = number.unwrap_or(1.0),
+                b"gs" => self.graphics_state(&operands, stream, &mut state),
 
-                "m" | "l" | "c" | "v" | "y" => {
+                b"m" | b"l" | b"c" | b"v" | b"y" => {
                     let (points, _) = numbers.as_chunks::<2>();
                     for [x, y] in points {
                         let point = Rect::around(&[state.ctm.apply(*x, *y)]);
                         path = Some(path.map_or(point, |path| path.union(point)));
                     }
                 }
-                "re" => {
+                b"re" => {
                     if let [x, y, width, height] = numbers.as_slice() {
                         let corners = Rect::around(&[(*x, *y), (x + width, y + height)]);
                         let corners = state.ctm.map(corners);
                         path = Some(path.map_or(corners, |path| path.union(corners)));
                     }
                 }
-                "W" | "W*" => clips_next = true,
-                "f" | "F" | "f*" | "S" | "s" | "B" | "B*" | "b" | "b*" | "n" => {
+                b"W" | b"W*" => clips_next = true,
+                b"f" | b"F" | b"f*" | b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
                     if let Some(path) = path {
-                        if matches!(
-                            operator.as_str(),
-                            "f" | "F" | "f*" | "B" | "B*" | "b" | "b*"
-                        ) {
+                        if matches!(op, b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*") {
                             self.paint(path, &state, &state.fill);
                         }
-                        if matches!(operator.as_str(), "S" | "s" | "B" | "B*" | "b" | "b*") {
+                        if matches!(op, b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*") {
                             let scale = state.ctm.x_scale().max(state.ctm.y_scale());
                             let area = path.grown(state.line_width * scale / 2.0);
                             self.paint(area, &state, &state.stroke);
@@ -274,8 +273,8 @@ impl<'p, 'a, 'l> Painter<'p, 'a, 'l> {
                     clips_next = false;
                     path = None;
                 }
-                "sh" => {
-                    if let Some(name) = operands.first().and_then(Value::name)
+                b"sh" => {
+                    if let Some(name) = operands.first().and_then(obj_name)
                         && let Some(shading) = self.resource(stream, "Shading", name)
                     {
                         self.shading(shading, stream);
@@ -285,118 +284,117 @@ impl<'p, 'a, 'l> Painter<'p, 'a, 'l> {
                     }
                 }
 
-                "g" => state.fill = Paint::new(ColorModel::Gray, numbers),
-                "G" => state.stroke = Paint::new(ColorModel::Gray, numbers),
-                "rg" => state.fill = Paint::new(ColorModel::Rgb, numbers),
-                "RG" => state.stroke = Paint::new(ColorModel::Rgb, numbers),
-                "k" => state.fill = Paint::new(ColorModel::Cmyk, numbers),
-                "K" => state.stroke = Paint::new(ColorModel::Cmyk, numbers),
-                "cs" | "CS" => {
+                b"g" => state.fill = Paint::new(ColorModel::Gray, numbers),
+                b"G" => state.stroke = Paint::new(ColorModel::Gray, numbers),
+                b"rg" => state.fill = Paint::new(ColorModel::Rgb, numbers),
+                b"RG" => state.stroke = Paint::new(ColorModel::Rgb, numbers),
+                b"k" => state.fill = Paint::new(ColorModel::Cmyk, numbers),
+                b"K" => state.stroke = Paint::new(ColorModel::Cmyk, numbers),
+                b"cs" | b"CS" => {
                     let space = operands.first().map_or(Space::Unknown, |name| {
                         color::space(pdf, name, stream.resources)
                     });
                     let paint = Paint::initial(space);
-                    if operator == "cs" {
+                    if op == b"cs" {
                         state.fill = paint;
                     } else {
                         state.stroke = paint;
                     }
                 }
-                "sc" | "scn" | "SC" | "SCN" => {
-                    let paint = if operator.starts_with('s') {
+                b"sc" | b"scn" | b"SC" | b"SCN" => {
+                    let paint = if op.first() == Some(&b's') {
                         &mut state.fill
                     } else {
                         &mut state.stroke
                     };
                     paint.values = numbers;
-                    if let Some(name) = operands.last().and_then(Value::name).map(str::to_owned) {
+                    if let Some(name) = operands.last().and_then(obj_name).map(str::to_owned) {
                         self.pattern(&name, stream, &state)?;
                     }
                 }
 
-                "BT" => (text, line) = (Matrix::IDENTITY, Matrix::IDENTITY),
-                "Tc" => state.char_space = number.unwrap_or_default(),
-                "Tw" => state.word_space = number.unwrap_or_default(),
-                "Tz" => state.stretch = number.unwrap_or(100.0) / 100.0,
-                "TL" => state.leading = number.unwrap_or_default(),
-                "Ts" => state.rise = number.unwrap_or_default(),
-                "Tr" => state.render_mode = number.unwrap_or_default() as i64,
-                "Tf" => {
+                b"BT" => (text, line) = (Matrix::IDENTITY, Matrix::IDENTITY),
+                b"Tc" => state.char_space = number.unwrap_or_default(),
+                b"Tw" => state.word_space = number.unwrap_or_default(),
+                b"Tz" => state.stretch = number.unwrap_or(100.0) / 100.0,
+                b"TL" => state.leading = number.unwrap_or_default(),
+                b"Ts" => state.rise = number.unwrap_or_default(),
+                b"Tr" => state.render_mode = number.unwrap_or_default() as i64,
+                b"Tf" => {
                     state.size = number.unwrap_or_default();
-                    let font = operands.first().and_then(Value::name);
+                    let font = operands.first().and_then(obj_name);
                     let font = font.and_then(|name| self.resource(stream, "Font", name));
                     state.font =
                         font.and_then(|font| self.ledger.font(pdf, font, self.page.number));
                 }
-                "Td" | "TD" | "Tm" | "T*" | "'" | "\"" => {
-                    let next = match (operator.as_str(), numbers.as_slice()) {
-                        ("Td" | "TD", [x, y]) => Matrix([1.0, 0.0, 0.0, 1.0, *x, *y]).then(line),
-                        ("Tm", [a, b, c, d, e, f]) => Matrix([*a, *b, *c, *d, *e, *f]),
-                        ("Td" | "TD" | "Tm", _) => line,
+                b"Td" | b"TD" | b"Tm" | b"T*" | b"'" | b"\"" => {
+                    let next = match (op, numbers.as_slice()) {
+                        (b"Td" | b"TD", [x, y]) => Matrix([1.0, 0.0, 0.0, 1.0, *x, *y]).then(line),
+                        (b"Tm", [a, b, c, d, e, f]) => Matrix([*a, *b, *c, *d, *e, *f]),
+                        (b"Td" | b"TD" | b"Tm", _) => line,
                         _ => Matrix([1.0, 0.0, 0.0, 1.0, 0.0, -state.leading]).then(line),
                     };
                     (text, line) = (next, next);
-                    match (operator.as_str(), numbers.as_slice()) {
-                        ("TD", [_, y]) => state.leading = -y,
-                        ("\"", [word_space, char_space]) => {
+                    match (op, numbers.as_slice()) {
+                        (b"TD", [_, y]) => state.leading = -y,
+                        (b"\"", [word_space, char_space]) => {
                             (state.word_space, state.char_space) = (*word_space, *char_space);
                         }
                         _ => {}
                     }
-                    if matches!(operator.as_str(), "'" | "\"")
+                    if matches!(op, b"'" | b"\"")
                         && let Some(string) = operands.last()
                     {
                         let role = current(&marks, outer_mark);
                         self.show(std::slice::from_ref(string), &state, &mut text, role)?;
                     }
                 }
-                "Tj" => {
+                b"Tj" => {
                     let role = current(&marks, outer_mark);
                     self.show(&operands, &state, &mut text, role)?;
                 }
-                "TJ" => {
+                b"TJ" => {
                     let role = current(&marks, outer_mark);
-                    let items = operands.first().map(Value::items).unwrap_or_default();
+                    let items = operands.first().map(obj_items).unwrap_or_default();
                     self.show(items, &state, &mut text, role)?;
                 }
 
-                "BMC" | "BDC" => {
+                b"BMC" | b"BDC" => {
                     if marks.len() >= pdf.limits.depth.min(MAX_SAVED_STATES) {
                         return Err(Unread::OverLimit);
                     }
                     marks.push(self.marked(&operands, stream));
                 }
-                "EMC" => {
+                b"EMC" => {
                     marks.pop();
                 }
-                "Do" => {
-                    let name = operands.first().and_then(Value::name);
+                b"Do" => {
+                    let name = operands.first().and_then(obj_name);
                     let object = name
                         .and_then(|name| self.resource(stream, "XObject", name))
                         .ok_or(Unread::Damaged)?;
                     self.object(object, stream, &state, current(&marks, outer_mark))?;
                 }
-                "BI" => self.inline_image(&mut lexer, data, stream, &state)?,
                 _ => {}
             }
             if !state.ctm.0.iter().chain(&text.0).all(|n| n.is_finite()) {
                 return Err(Unread::Damaged);
             }
-            operands.clear();
         }
+        Ok(())
     }
 
-    fn resource(&self, stream: &Stream<'p>, kind: &str, name: &str) -> Option<&'p Value> {
-        self.pdf.dict(stream.resources?, kind)?.get(name)
+    fn resource(&self, stream: &Stream<'p>, kind: &str, name: &str) -> Option<&'p Object> {
+        self.pdf.dict(stream.resources?, kind)?.get(name.as_bytes())
     }
 
-    fn graphics_state(&mut self, operands: &[Value], stream: &Stream<'p>, state: &mut State) {
+    fn graphics_state(&mut self, operands: &[Object], stream: &Stream<'p>, state: &mut State) {
         let pdf = self.pdf;
         let Some(settings) = operands
             .first()
-            .and_then(Value::name)
+            .and_then(obj_name)
             .and_then(|name| self.resource(stream, "ExtGState", name))
-            .and_then(|settings| pdf.resolve(settings).dict())
+            .and_then(|settings| pdf.resolve(settings).as_dict())
         else {
             return;
         };
@@ -406,10 +404,10 @@ impl<'p, 'a, 'l> Painter<'p, 'a, 'l> {
         };
         let has_mask = pdf
             .get(settings, "SMask")
-            .is_some_and(|mask| mask.name() != Some("None"));
+            .is_some_and(|mask| obj_name(mask) != Some("None"));
         let blend = pdf.get(settings, "BM").and_then(|mode| match mode {
-            Value::Array(modes) => modes.first().and_then(|mode| pdf.resolve(mode).name()),
-            mode => mode.name(),
+            Object::Array(modes) => modes.first().and_then(|mode| obj_name(pdf.resolve(mode))),
+            mode => obj_name(mode),
         });
         let is_blended = blend.is_some_and(|mode| !matches!(mode, "Normal" | "Compatible"));
         if is_faint("ca") || is_faint("CA") || has_mask || is_blended {
@@ -418,9 +416,9 @@ impl<'p, 'a, 'l> Painter<'p, 'a, 'l> {
         if let Some(width) = pdf.number(settings, "LW") {
             state.line_width = width;
         }
-        if let Some([font, size]) = pdf.get(settings, "Font").map(Value::items) {
+        if let Some([font, size]) = pdf.get(settings, "Font").map(obj_items) {
             state.font = self.ledger.font(pdf, font, self.page.number);
-            state.size = size.number().unwrap_or(state.size);
+            state.size = size.as_number().unwrap_or(state.size);
         }
     }
 
@@ -433,12 +431,12 @@ impl<'p, 'a, 'l> Painter<'p, 'a, 'l> {
         }
     }
 
-    fn shading(&mut self, shading: &'p Value, stream: &Stream<'p>) {
+    fn shading(&mut self, shading: &'p Object, stream: &Stream<'p>) {
         let space = self
             .pdf
             .resolve(shading)
-            .dict()
-            .and_then(|shading| shading.get("ColorSpace"))
+            .as_dict()
+            .and_then(|shading| shading.get(b"ColorSpace"))
             .map_or(Space::Unknown, |space| {
                 color::space(self.pdf, space, stream.resources)
             });
@@ -449,10 +447,10 @@ impl<'p, 'a, 'l> Painter<'p, 'a, 'l> {
         let Some(pattern) = self.resource(stream, "Pattern", name) else {
             return Ok(());
         };
-        let Some(dict) = self.pdf.resolve(pattern).dict() else {
+        let Some(dict) = self.pdf.resolve(pattern).as_dict() else {
             return Ok(());
         };
-        if let Some(shading) = dict.get("Shading") {
+        if let Some(shading) = dict.get(b"Shading") {
             self.shading(shading, stream);
             return Ok(());
         }
@@ -467,28 +465,28 @@ impl<'p, 'a, 'l> Painter<'p, 'a, 'l> {
     }
 
     /// The role of a marked-content sequence.
-    fn marked(&self, operands: &[Value], stream: &Stream<'p>) -> Mark {
-        if operands.first().and_then(Value::name) == Some("Artifact") {
+    fn marked(&self, operands: &[Object], stream: &Stream<'p>) -> Mark {
+        if operands.first().and_then(obj_name) == Some("Artifact") {
             return Some(TextRole::HeaderOrFooter);
         }
         let properties = match operands.get(1) {
-            Some(Value::Dict(dict)) => Some(dict),
-            Some(Value::Name(name)) => self
-                .resource(stream, "Properties", name)
-                .and_then(|dict| self.pdf.resolve(dict).dict()),
+            Some(Object::Dict(dict)) => Some(dict),
+            Some(obj) if obj_name(obj).is_some() => obj_name(obj)
+                .and_then(|name| self.resource(stream, "Properties", name))
+                .and_then(|dict| self.pdf.resolve(dict).as_dict()),
             _ => None,
         };
         let content = properties
-            .and_then(|dict| dict.get("MCID"))
-            .and_then(Value::size);
+            .and_then(|dict| dict.get(b"MCID"))
+            .and_then(obj_size);
         content
             .and_then(|content| self.ledger.tags.role(self.pdf, stream.parents, content))
-            .or_else(|| super::tags::standard_role(operands.first()?.name()?))
+            .or_else(|| super::tags::standard_role(obj_name(operands.first()?)?))
     }
 
     fn show(
         &mut self,
-        items: &[Value],
+        items: &[Object],
         state: &State,
         text: &mut Matrix,
         role: TextRole,
@@ -498,10 +496,10 @@ impl<'p, 'a, 'l> Painter<'p, 'a, 'l> {
         let mut at = 0.0;
         let mut inked: Option<(f64, f64)> = None;
         for item in items {
-            if let Some(kern) = item.number() {
+            if let Some(kern) = item.as_number() {
                 at -= kern / 1000.0 * state.size * state.stretch;
             }
-            for glyph in font.glyphs(item.text().unwrap_or_default()) {
+            for glyph in font.glyphs(obj_text(item).unwrap_or_default()) {
                 self.page.has_unknown_extent |= glyph.width.is_none();
                 let end = at + glyph.width.unwrap_or_default() * state.size * state.stretch;
                 if !glyph.is_space {
@@ -550,18 +548,18 @@ impl<'p, 'a, 'l> Painter<'p, 'a, 'l> {
 
     fn object(
         &mut self,
-        object: &'p Value,
+        object: &'p Object,
         stream: &Stream<'p>,
         state: &State,
         mark: TextRole,
     ) -> Result<(), Unread> {
-        let dict = self.pdf.resolve(object).dict().ok_or(Unread::Damaged)?;
+        let dict = self.pdf.resolve(object).as_dict().ok_or(Unread::Damaged)?;
         match self.pdf.name(dict, "Subtype") {
             Some("Form") => {
                 let mark = (mark != TextRole::Body).then_some(mark);
                 self.form(object, stream.resources, state.clone(), stream.depth, mark)
             }
-            Some("Image") => self.image(dict, object.reference(), stream, state),
+            Some("Image") => self.image(dict, obj_ref(object), stream, state),
             _ => Ok(()),
         }
     }
@@ -588,25 +586,6 @@ impl<'p, 'a, 'l> Painter<'p, 'a, 'l> {
             &state.fill,
             self.page.number,
         )
-    }
-
-    fn inline_image(
-        &mut self,
-        lexer: &mut Lexer<'_, '_>,
-        data: &[u8],
-        stream: &Stream<'p>,
-        state: &State,
-    ) -> Result<(), Unread> {
-        let dict = lexer.entries(b"ID", 0).ok_or(Unread::Damaged)?;
-        let rest = data.get(lexer.at..).unwrap_or_default();
-        let is_end = |window: &[u8]| {
-            matches!(window, [before, b'E', b'I', after]
-                if before.is_ascii_whitespace() && (after.is_ascii_whitespace() || *after == b'Q'))
-        };
-        let len = rest.windows(4).position(is_end);
-        let len = len.or_else(|| rest.strip_suffix(b"EI")?.len().checked_sub(1));
-        lexer.at += len.ok_or(Unread::Damaged)? + 3;
-        self.image(&dict, None, stream, state)
     }
 }
 

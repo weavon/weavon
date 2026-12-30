@@ -1,6 +1,5 @@
 //! What an inspector measured in a submission.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::check::Check;
@@ -120,10 +119,10 @@ impl std::error::Error for FactError {}
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DocumentFacts {
     input: String,
-    document_types: BTreeSet<String>,
-    absent_elements: BTreeSet<Element>,
-    absent_files: BTreeSet<FileKind>,
-    observations: BTreeMap<FactKey, Vec<Observation>>,
+    document_types: Vec<String>,
+    absent_elements: u64,
+    absent_files: u16,
+    observations: Vec<(FactKey, Vec<Observation>)>,
     upstream: Option<UpstreamReport>,
     expected_upstream_binding: Option<UpstreamBinding>,
 }
@@ -144,18 +143,31 @@ impl DocumentFacts {
     ///
     /// Returns [`FactError::EmptyToken`] for a text with no letter and no digit.
     pub fn declare_type(&mut self, document_type: &str) -> Result<(), FactError> {
-        self.document_types.insert(token(document_type)?);
+        let name = token(document_type)?;
+        if let Err(pos) = self.document_types.binary_search(&name) {
+            self.document_types.insert(pos, name);
+        }
         Ok(())
     }
 
     /// Declares that the document has no such element, so rules on it do not apply.
     pub fn declare_absent(&mut self, element: Element) {
-        self.absent_elements.insert(element);
+        self.absent_elements |= 1u64 << (element as u8);
     }
 
     /// Declares that the submission has no such file, so rules on it do not apply.
     pub fn declare_no_file(&mut self, file_kind: FileKind) {
-        self.absent_files.insert(file_kind);
+        self.absent_files |= 1u16 << (file_kind as u8);
+    }
+
+    fn slot_mut(&mut self, key: FactKey) -> &mut Vec<Observation> {
+        match self.observations.binary_search_by_key(&key, |(k, _)| *k) {
+            Ok(idx) => &mut self.observations[idx].1,
+            Err(idx) => {
+                self.observations.insert(idx, (key, Vec::new()));
+                &mut self.observations[idx].1
+            }
+        }
     }
 
     /// Attaches the result of the validator that the publisher of a format supplies.
@@ -204,9 +216,7 @@ impl DocumentFacts {
         {
             let classes = key.check.spec().values;
             if name == "mixed" {
-                self.observations
-                    .entry(key)
-                    .or_default()
+                self.slot_mut(key)
                     .extend(classes.iter().map(|class| Observation {
                         value: FactValue::Token((*class).to_owned()),
                         loc: loc.clone(),
@@ -220,10 +230,7 @@ impl DocumentFacts {
         if !takes(key.check, &value) {
             return Err(FactError::WrongValue(key.check, value));
         }
-        self.observations
-            .entry(key)
-            .or_default()
-            .push(Observation { value, loc });
+        self.slot_mut(key).push(Observation { value, loc });
         Ok(())
     }
 
@@ -269,15 +276,16 @@ impl DocumentFacts {
     }
 
     pub(crate) fn has_type(&self, document_type: &str) -> bool {
-        self.document_types.contains(document_type)
+        self.document_types.iter().any(|t| t == document_type)
     }
 
     pub(crate) fn lacks(&self, element: Element, file_kind: FileKind) -> bool {
-        self.absent_elements.contains(&element)
-            || self
-                .absent_files
-                .iter()
-                .any(|absent| absent.covers(file_kind))
+        if (self.absent_elements & (1u64 << (element as u8))) != 0 {
+            return true;
+        }
+        FileKind::ALL.iter().any(|&absent| {
+            (self.absent_files & (1u16 << (absent as u8))) != 0 && absent.covers(file_kind)
+        })
     }
 
     pub(crate) fn observed(&self, key: FactKey) -> impl Iterator<Item = &Observation> {

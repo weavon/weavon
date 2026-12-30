@@ -1,7 +1,7 @@
 //! Styles, theme fonts and the properties that they give to text.
 
 use crate::InspectError;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::xml::{Child, Namespace, Node};
 use crate::role::TextRole;
@@ -336,7 +336,7 @@ pub struct StyleTypeface {
 
 #[derive(Debug, Default)]
 pub(super) struct Styles {
-    styles: BTreeMap<String, Style>,
+    styles: Vec<(String, Style)>,
     default_run: RunProperties,
     default_paragraph: ParagraphProperties,
     default_style: Option<String>,
@@ -344,6 +344,14 @@ pub(super) struct Styles {
 }
 
 impl Styles {
+    fn get_style(&self, id: &str) -> Option<&Style> {
+        self.styles
+            .iter()
+            .rev()
+            .find(|(k, _)| k == id)
+            .map(|(_, s)| s)
+    }
+
     pub(super) fn read(root: &Node<'_>, theme: &Theme, depth: usize) -> Result<Self, InspectError> {
         let mut styles = Self::default();
         if let Some(defaults) = root.child("docDefaults") {
@@ -379,15 +387,23 @@ impl Styles {
                     typefaces.push((id, is_table, name.to_owned()));
                 }
             }
-            styles.styles.insert(id.to_owned(), style);
+            if let Some((_, slot)) = styles.styles.iter_mut().find(|(k, _)| k == id) {
+                *slot = style;
+            } else {
+                styles.styles.push((id.to_owned(), style));
+            }
         }
-        for id in styles.styles.keys() {
-            let mut seen = BTreeSet::new();
+        for (id, _) in &styles.styles {
+            let mut seen: Vec<&str> = Vec::new();
             let mut next = Some(id.as_str());
-            while let Some((id, style)) = next.and_then(|id| styles.styles.get_key_value(id)) {
-                if !seen.insert(id) {
+            while let Some(cur) = next {
+                let Some(style) = styles.get_style(cur) else {
+                    break;
+                };
+                if seen.contains(&cur) {
                     return Err(InspectError::Damaged("a style refers to itself"));
                 }
+                seen.push(cur);
                 if seen.len() > depth.min(MAX_BASE_STYLES) {
                     return Err(InspectError::OverLimit("the depth of the style hierarchy"));
                 }
@@ -416,7 +432,7 @@ impl Styles {
     pub(super) fn resolve(&self, id: Option<&str>) -> Resolved {
         let mut resolved = Resolved::default();
         let mut next = id;
-        while let Some(style) = next.and_then(|id| self.styles.get(id)) {
+        while let Some(style) = next.and_then(|id| self.get_style(id)) {
             resolved.run = resolved.run.over(&style.run);
             resolved.paragraph = resolved.paragraph.over(style.paragraph);
             resolved.role = resolved.role.or_else(|| role(&style.name));

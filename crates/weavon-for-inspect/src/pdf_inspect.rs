@@ -9,9 +9,8 @@ mod ledger;
 mod page;
 mod standard;
 mod tags;
-mod value;
 
-use std::collections::HashSet;
+use weavon_cos::{Dict, Object};
 
 pub use color::{ColorModel, ColorUse};
 pub use font::{FontKind, PdfFont};
@@ -19,11 +18,10 @@ pub use ledger::{PlacedImage, TextUse, Unread};
 pub use page::PageBoxes;
 
 use content::Painter;
-use file::Pdf;
+use file::{Pdf, obj_items, obj_ref, obj_size, obj_text};
 use ledger::{Ledger, PageScope};
 use page::PageNode;
 use tags::Tags;
-use value::{Dict, Value};
 
 use crate::error::{InspectError, Limits};
 use crate::geometry::{POINTS_PER_INCH, Rect};
@@ -184,7 +182,7 @@ pub struct PdfMetadata {
 pub fn inspect_pdf(bytes: &[u8], limits: Limits) -> Result<PdfFacts, InspectError> {
     let pdf = Pdf::open(bytes, limits)?;
     let is_encrypted = pdf.is_encrypted();
-    let empty = Dict::default();
+    let empty = Dict::new();
     let catalog = match pdf.catalog() {
         Some(catalog) => catalog,
         None if is_encrypted => &empty,
@@ -223,6 +221,15 @@ pub fn inspect_pdf(bytes: &[u8], limits: Limits) -> Result<PdfFacts, InspectErro
         });
     }
     let (layers, has_hidden_layer) = layers(&pdf, catalog);
+    let text = ledger.text_uses();
+    let fonts = std::mem::take(&mut ledger.fonts);
+    let images = std::mem::take(&mut ledger.images);
+    let unknown_color = ledger.unknown_color;
+    let max_ink_percent = ledger.max_ink;
+    let unknown_ink = ledger.unknown_ink;
+    let transparency = ledger.transparency;
+    let hidden_text = ledger.hidden_text;
+    let colors = ledger.sorted_colors();
     Ok(PdfFacts {
         byte_len: bytes.len() as u64,
         is_encrypted,
@@ -230,18 +237,18 @@ pub fn inspect_pdf(bytes: &[u8], limits: Limits) -> Result<PdfFacts, InspectErro
         declared_page_count: pdf
             .dict(catalog, "Pages")
             .and_then(|root| pdf.get(root, "Count"))
-            .and_then(Value::size)
+            .and_then(obj_size)
             .and_then(|count| u32::try_from(count).ok()),
         bookmarks: bookmarks(&pdf, catalog),
-        text: ledger.text_uses(),
-        fonts: ledger.fonts,
-        images: ledger.images,
-        colors: ledger.colors.into_iter().collect(),
-        unknown_color: ledger.unknown_color,
-        max_ink_percent: ledger.max_ink,
-        unknown_ink: ledger.unknown_ink,
-        transparency: ledger.transparency,
-        hidden_text: ledger.hidden_text,
+        text,
+        fonts,
+        images,
+        colors,
+        unknown_color,
+        max_ink_percent,
+        unknown_ink,
+        transparency,
+        hidden_text,
         layers,
         has_hidden_layer,
         annotations,
@@ -250,7 +257,7 @@ pub fn inspect_pdf(bytes: &[u8], limits: Limits) -> Result<PdfFacts, InspectErro
         } else {
             metadata(&pdf, catalog, &nodes)
         },
-        is_tagged: catalog.get("StructTreeRoot").is_some(),
+        is_tagged: catalog.get(b"StructTreeRoot").is_some(),
         is_right_to_left: pdf
             .dict(catalog, "ViewerPreferences")
             .and_then(|preferences| pdf.name(preferences, "Direction"))
@@ -283,14 +290,14 @@ fn draw<'p>(
         };
         let normal = pdf
             .dict(annotation, "AP")
-            .and_then(|appearance| appearance.get("N"));
+            .and_then(|appearance| appearance.get(b"N"));
         let state = pdf.name(annotation, "AS");
         let form = match normal.map(|normal| (normal, pdf.raw_stream(normal))) {
             Some((form, Ok(Some(_)))) => Some(form),
             Some((states, _)) => pdf
                 .resolve(states)
-                .dict()
-                .and_then(|states| states.get(state?)),
+                .as_dict()
+                .and_then(|states| states.get(state?.as_bytes())),
             None => None,
         };
         if let Some(form) = form {
@@ -305,10 +312,10 @@ fn annotation_dicts<'p>(
     page: &'p Dict,
 ) -> impl Iterator<Item = &'p Dict> + use<'p> {
     pdf.get(page, "Annots")
-        .map(Value::items)
+        .map(obj_items)
         .unwrap_or_default()
         .iter()
-        .filter_map(|annotation| pdf.resolve(annotation).dict())
+        .filter_map(|annotation| pdf.resolve(annotation).as_dict())
 }
 
 fn is_hidden(pdf: &Pdf<'_>, annotation: &Dict) -> bool {
@@ -332,7 +339,7 @@ fn page_annotations(pdf: &Pdf<'_>, node: &PageNode<'_>, page: u32) -> Vec<Annota
                     Some("Launch" | "GoToR") => true,
                     Some("URI") => pdf
                         .get(action, "URI")
-                        .and_then(Value::text)
+                        .and_then(obj_text)
                         .is_some_and(|uri| crate::link::is_local(&text_string(uri))),
                     _ => false,
                 }
@@ -343,13 +350,22 @@ fn page_annotations(pdf: &Pdf<'_>, node: &PageNode<'_>, page: u32) -> Vec<Annota
 
 fn bookmarks(pdf: &Pdf<'_>, catalog: &Dict) -> Option<usize> {
     let root = pdf.dict(catalog, "Outlines")?;
-    let mut seen = HashSet::new();
-    let mut waiting: Vec<&Value> = root.get("First").into_iter().collect();
+    let mut seen: Vec<u32> = Vec::new();
+    let mut waiting: Vec<&Object> = root.get(b"First").into_iter().collect();
     while let Some(item) = waiting.pop() {
-        let is_new = item.reference().is_none_or(|number| seen.insert(number));
-        if let Some(dict) = pdf.resolve(item).dict().filter(|_| is_new) {
-            waiting.extend(dict.get("Next"));
-            waiting.extend(dict.get("First"));
+        let is_new = match obj_ref(item) {
+            None => true,
+            Some(number) => match seen.binary_search(&number) {
+                Ok(_) => false,
+                Err(pos) => {
+                    seen.insert(pos, number);
+                    true
+                }
+            },
+        };
+        if let Some(dict) = pdf.resolve(item).as_dict().filter(|_| is_new) {
+            waiting.extend(dict.get(b"Next"));
+            waiting.extend(dict.get(b"First"));
         }
     }
     Some(seen.len())
@@ -361,34 +377,31 @@ fn layers(pdf: &Pdf<'_>, catalog: &Dict) -> (usize, bool) {
     };
     let count = pdf
         .get(properties, "OCGs")
-        .map_or(0, |groups| groups.items().len());
+        .map_or(0, |groups| obj_items(groups).len());
     let is_off = pdf.dict(properties, "D").is_some_and(|default| {
-        let off = pdf
-            .get(default, "OFF")
-            .map(Value::items)
-            .unwrap_or_default();
+        let off = pdf.get(default, "OFF").map(obj_items).unwrap_or_default();
         !off.is_empty() || pdf.name(default, "BaseState") == Some("OFF")
     });
     (count, count > 0 && is_off)
 }
 
 fn metadata(pdf: &Pdf<'_>, catalog: &Dict, pages: &[PageNode<'_>]) -> PdfMetadata {
-    let empty = Dict::default();
+    let empty = Dict::new();
     let info = pdf.dict(&pdf.trailer, "Info").unwrap_or(&empty);
     let text = |dict: &Dict, key: &str| {
         pdf.get(dict, key)
-            .and_then(Value::text)
+            .and_then(obj_text)
             .map(text_string)
             .filter(|text| !text.trim().is_empty())
     };
     let has_pdfx_intent = pdf
         .get(catalog, "OutputIntents")
-        .map(Value::items)
+        .map(obj_items)
         .unwrap_or_default()
         .iter()
-        .filter_map(|intent| pdf.resolve(intent).dict())
+        .filter_map(|intent| pdf.resolve(intent).as_dict())
         .any(|intent| pdf.name(intent, "S") == Some("GTS_PDFX"));
-    let xmp = catalog.get("Metadata").map(|stream| pdf.stream(stream));
+    let xmp = catalog.get(b"Metadata").map(|stream| pdf.stream(stream));
     let claim = text(info, "GTS_PDFXConformance")
         .or_else(|| text(info, "GTS_PDFXVersion"))
         .or_else(|| match &xmp {
@@ -400,7 +413,11 @@ fn metadata(pdf: &Pdf<'_>, catalog: &Dict, pages: &[PageNode<'_>]) -> PdfMetadat
         .map(|page| page.dict)
         .chain([catalog])
         .filter_map(|dict| pdf.dict(dict, "PieceInfo"))
-        .flat_map(|programs| programs.0.iter().map(|(program, _)| program.clone()))
+        .flat_map(|programs| {
+            programs
+                .iter()
+                .map(|(program, _)| program.clone().into_string_lossy())
+        })
         .collect();
     weavon_base::sort::sort(&mut piece_info);
     piece_info.dedup();

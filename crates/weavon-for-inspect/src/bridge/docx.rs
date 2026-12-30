@@ -1,7 +1,5 @@
 //! The facts of a DOCX file.
 
-use std::collections::BTreeMap;
-
 use super::{
     Check, Element, ExtractedFactSet, FactValue, FileKind, Recorder, Unit, language_name,
     serif_name, spacing_name,
@@ -58,7 +56,9 @@ fn layout(out: &mut Recorder, docx: &DocxFacts) {
     const TEXT_AREA: &[Check] = &[Check::TextAreaWidth, Check::TextAreaHeight];
     if docx.sections.is_empty() {
         let reason = "the document has no section properties, so each program uses its own page";
-        out.gaps(&[SIZE, MARGINS, TEXT_AREA].concat(), reason);
+        out.gaps(SIZE, reason);
+        out.gaps(MARGINS, reason);
+        out.gaps(TEXT_AREA, reason);
     }
     for (number, section) in (1..).zip(&docx.sections) {
         let mut inches = |check: Check, twips: f64| {
@@ -105,10 +105,14 @@ fn layout(out: &mut Recorder, docx: &DocxFacts) {
             format!("section {number} has no {name}, so each program uses its own value")
         };
         if section.page_size.is_none() {
-            out.gaps(&[SIZE, TEXT_AREA].concat(), &missing("w:pgSz"));
+            let msg = missing("w:pgSz");
+            out.gaps(SIZE, &msg);
+            out.gaps(TEXT_AREA, &msg);
         }
         if section.margins.is_none() {
-            out.gaps(&[MARGINS, TEXT_AREA].concat(), &missing("w:pgMar"));
+            let msg = missing("w:pgMar");
+            out.gaps(MARGINS, &msg);
+            out.gaps(TEXT_AREA, &msg);
         }
         let key = (Check::ColumnCount, DOCUMENT);
         let columns = section.columns as f64;
@@ -164,14 +168,11 @@ fn text(out: &mut Recorder, docx: &DocxFacts) {
             "the document has no text",
         );
     }
-    let mut classes = BTreeMap::new();
-    for (name, class) in &docx.font_table {
-        classes.insert(name.to_ascii_lowercase(), *class);
-    }
     let class = |typeface: &str| {
-        classes
-            .get(&typeface.to_ascii_lowercase())
-            .copied()
+        docx.font_table
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(typeface))
+            .map(|(_, class)| *class)
             .unwrap_or_default()
     };
     let used = docx
@@ -187,12 +188,13 @@ fn text(out: &mut Recorder, docx: &DocxFacts) {
         let place = format!("word/styles.xml/{}", named.style);
         (named.role, family(&named.typeface), place)
     });
-    out.texts(Check::FontFamily, of_text.chain(of_styles), "");
+    let mut families = of_text.chain(of_styles);
+    out.texts(Check::FontFamily, &mut families, "");
     let mut record = |check: Check, value: &dyn Fn(&str) -> Option<FactValue>, reason: &str| {
-        let texts = used
+        let mut texts = used
             .clone()
             .map(|(role, typeface, place)| (role, value(typeface), place));
-        out.texts(check, texts, reason);
+        out.texts(check, &mut texts, reason);
     };
     record(
         Check::FontSerifStyle,
@@ -224,7 +226,7 @@ fn text(out: &mut Recorder, docx: &DocxFacts) {
     }
     out.texts(
         Check::FontSize,
-        docx.text.iter().map(|text| {
+        &mut docx.text.iter().map(|text| {
             let points = f64::from(text.half_points) / 2.0;
             let value = FactValue::Measure(points, Unit::Point);
             (text.role, Some(value), text.part.clone())
@@ -233,7 +235,7 @@ fn text(out: &mut Recorder, docx: &DocxFacts) {
     );
     out.texts(
         Check::TextColor,
-        docx.text.iter().map(|text| {
+        &mut docx.text.iter().map(|text| {
             let value = FactValue::Name(text.color.clone());
             (text.role, Some(value), text.part.clone())
         }),
@@ -287,7 +289,7 @@ fn spacing(out: &mut Recorder, docx: &DocxFacts) {
     let paragraphs = || docx.paragraphs.iter();
     out.texts(
         Check::LineSpacing,
-        paragraphs().map(|paragraph| {
+        &mut paragraphs().map(|paragraph| {
             let name = match paragraph.line {
                 LineSpacing::Multiple(line) => Some(match line {
                     ..240 => "less_than_single",
@@ -305,7 +307,7 @@ fn spacing(out: &mut Recorder, docx: &DocxFacts) {
     );
     out.texts(
         Check::LineLeading,
-        paragraphs().map(|paragraph| {
+        &mut paragraphs().map(|paragraph| {
             let points = match paragraph.line {
                 LineSpacing::Exact(twips) => {
                     let size = f64::from(paragraph.half_points) / 2.0;
@@ -367,7 +369,7 @@ fn lengths(out: &mut Recorder, docx: &DocxFacts) {
     }
     if !unknown.is_empty() {
         let reason = format!("no paragraph has the style of: {}", unknown.join(", "));
-        out.partial_gap(Check::WordLimit, reason);
+        out.partial_gap(Check::WordLimit, &reason);
     }
     if out.set.file_kind != FileKind::Document {
         return;

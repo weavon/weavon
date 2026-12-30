@@ -145,13 +145,11 @@ pub(super) fn page_facts(
 
 /// The name that a rule has for a program. The programs of a LaTeX system have their own names.
 pub(super) fn tool(software: &str) -> &str {
-    const LATEX: &[&str] = &[
-        "dvips", "dvipsk", "tex", "latex", "pdftex", "pdflatex", "xetex", "luatex", "miktex",
-        "metapost", "dvipdfmx",
-    ];
+    const LATEX: &str =
+        "dvips dvipsk tex latex pdftex pdflatex xetex luatex miktex metapost dvipdfmx";
     let is_latex = software
         .split(|c: char| !c.is_alphanumeric())
-        .any(|word| LATEX.contains(&word.to_ascii_lowercase().as_str()));
+        .any(|word| LATEX.split(' ').any(|w| w.eq_ignore_ascii_case(word)));
     if is_latex { "LaTeX" } else { software }
 }
 
@@ -212,7 +210,7 @@ fn font_facts(out: &mut Recorder, image: &ImageFacts) {
                 Some(value) => out.fact_in(FileKind::Figure, key, value, place.clone()),
                 None => out.gap(
                     check,
-                    format!("the class of the font {} is unknown", font.name),
+                    &format!("the class of the font {} is unknown", font.name),
                 ),
             }
         }

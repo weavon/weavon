@@ -2,8 +2,9 @@
 //!
 //! A PDF can use these fonts with no font program and no widths, because each viewer knows them.
 
-use super::file::Pdf;
-use super::value::Dict;
+use weavon_cos::Dict;
+
+use super::file::{Pdf, obj_name};
 
 struct Standard {
     /// The widths of the codes from 32 to 126 in the standard encoding, in thousandths.
@@ -27,7 +28,7 @@ pub(super) fn ascii_widths(pdf: &Pdf<'_>, font: &Dict, name: &str) -> Option<Vec
     };
     let has_straight_quotes = match pdf.get(font, "Encoding") {
         None => false,
-        Some(encoding) => match encoding.name()? {
+        Some(encoding) => match obj_name(encoding)? {
             "WinAnsiEncoding" | "MacRomanEncoding" => true,
             "StandardEncoding" => false,
             _ => return None,

@@ -1,20 +1,51 @@
 //! The objects of a PDF file, backed by `weavon-cos`.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 use weavon_core::byte_source::SliceSource;
-use weavon_cos::{
-    CosDoc, CosError, CosLimits, Dict as CosDict, Indirect, ObjRef, Object as CosObject, XrefEntry,
-};
+use weavon_cos::{CosDoc, CosError, CosLimits, Dict, Indirect, ObjRef, Object, XrefEntry};
 
 use super::filter::{self, FilterError};
-use super::value::{Dict, Value};
 use crate::error::{Budget, InspectError, Limits};
 
+pub(super) fn obj_number(obj: &Object) -> Option<f64> {
+    obj.as_number()
+}
+
+pub(super) fn obj_integer(obj: &Object) -> Option<i64> {
+    match obj {
+        Object::Int(v) => Some(*v),
+        Object::Real(r) if r.fract() == 0.0 && *r >= i64::MIN as f64 && *r < -(i64::MIN as f64) => {
+            Some(*r as i64)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn obj_size(obj: &Object) -> Option<usize> {
+    usize::try_from(obj_integer(obj)?).ok()
+}
+
+pub(super) fn obj_name(obj: &Object) -> Option<&str> {
+    std::str::from_utf8(obj.as_name()?.as_bytes()).ok()
+}
+
+pub(super) fn obj_text(obj: &Object) -> Option<&[u8]> {
+    Some(&obj.as_string()?.bytes)
+}
+
+pub(super) fn obj_ref(obj: &Object) -> Option<u32> {
+    obj.as_reference().map(|r| r.num)
+}
+
+pub(super) fn obj_items(obj: &Object) -> &[Object] {
+    obj.as_array().unwrap_or(&[])
+}
+
 #[derive(Debug)]
-struct Object {
-    value: Value,
+struct Entry {
+    num: u32,
+    value: Object,
     /// Offset and length of stream bytes in `Pdf::bytes`.
     stream_range: Option<(usize, usize)>,
 }
@@ -25,7 +56,7 @@ pub(super) struct Pdf<'a> {
     pub(super) trailer: Dict,
     pub(super) budget: Budget,
     pub(super) limits: Limits,
-    objects: HashMap<u32, Object>,
+    objects: Vec<Entry>,
 }
 
 /// The place of the header.
@@ -51,14 +82,14 @@ impl<'a> Pdf<'a> {
         let doc = match CosDoc::open(&source, cos_limits) {
             Ok(doc) => doc,
             Err(CosError::Encrypted) => {
-                let mut trailer = Dict::default();
-                trailer.0.push(("Encrypt".to_owned(), Value::Bool(true)));
+                let mut trailer = Dict::new();
+                trailer.insert("Encrypt", Object::Bool(true));
                 return Ok(Self {
                     bytes,
                     trailer,
                     budget,
                     limits,
-                    objects: HashMap::new(),
+                    objects: Vec::new(),
                 });
             }
             Err(CosError::Limit(_)) => return Err(InspectError::OverLimit("PDF structure")),
@@ -68,8 +99,8 @@ impl<'a> Pdf<'a> {
         let decoded = usize::try_from(doc.decoded_len()).unwrap_or(usize::MAX);
         budget.expand(decoded)?;
 
-        let trailer = dict_from_cos(doc.trailer().clone());
-        let mut objects = HashMap::new();
+        let trailer = doc.trailer().clone();
+        let mut objects = Vec::new();
         for num in doc.object_numbers() {
             let r = match doc.xref_entry(num) {
                 Some(XrefEntry::InUse { generation, .. }) => ObjRef::new(num, generation),
@@ -78,15 +109,11 @@ impl<'a> Pdf<'a> {
             };
             budget.item()?;
             match doc.get_object(r) {
-                Ok(Indirect::Object(obj)) => {
-                    objects.insert(
-                        num,
-                        Object {
-                            value: value_from_cos(obj),
-                            stream_range: None,
-                        },
-                    );
-                }
+                Ok(Indirect::Object(value)) => objects.push(Entry {
+                    num,
+                    value,
+                    stream_range: None,
+                }),
                 Ok(Indirect::Stream(st)) => {
                     let start = usize::try_from(st.data_offset)
                         .map_err(|_| InspectError::Damaged("a PDF stream"))?;
@@ -96,18 +123,17 @@ impl<'a> Pdf<'a> {
                         .checked_add(len)
                         .filter(|&end| end <= bytes.len())
                         .ok_or(InspectError::Damaged("a PDF stream"))?;
-                    objects.insert(
+                    objects.push(Entry {
                         num,
-                        Object {
-                            value: Value::Dict(dict_from_cos(st.dict)),
-                            stream_range: Some((start, end - start)),
-                        },
-                    );
+                        value: Object::Dict(st.dict),
+                        stream_range: Some((start, end - start)),
+                    });
                 }
                 Err(CosError::Limit(_)) => return Err(InspectError::OverLimit("PDF objects")),
                 Err(_) => return Err(InspectError::Damaged("a PDF object")),
             }
         }
+        weavon_base::sort::sort_by(&mut objects, |a, b| a.num.cmp(&b.num));
 
         Ok(Self {
             bytes,
@@ -118,68 +144,73 @@ impl<'a> Pdf<'a> {
         })
     }
 
+    fn find_object(&self, num: u32) -> Option<&Entry> {
+        let idx = self.objects.binary_search_by_key(&num, |e| e.num).ok()?;
+        self.objects.get(idx)
+    }
+
     pub(super) fn is_encrypted(&self) -> bool {
-        self.trailer.get("Encrypt").is_some()
+        self.trailer.get(b"Encrypt").is_some()
     }
 
     pub(super) fn catalog(&self) -> Option<&Dict> {
         let catalog = self.dict(&self.trailer, "Root")?;
-        catalog.get("Pages").map(|_| catalog)
+        catalog.get(b"Pages").map(|_| catalog)
     }
 
-    /// Follows references to a value. A missing object and a loop give [`Value::Null`].
-    pub(super) fn resolve<'v>(&'v self, value: &'v Value) -> &'v Value {
+    /// Follows references to a value. A missing object and a loop give [`Object::Null`].
+    pub(super) fn resolve<'v>(&'v self, value: &'v Object) -> &'v Object {
         let mut value = value;
         for _ in 0..16 {
-            let Value::Ref(number) = value else {
+            let Some(number) = obj_ref(value) else {
                 return value;
             };
-            match self.objects.get(number) {
-                Some(object) => value = &object.value,
-                None => return &Value::Null,
+            match self.find_object(number) {
+                Some(entry) => value = &entry.value,
+                None => return &Object::Null,
             }
         }
-        &Value::Null
+        &Object::Null
     }
 
-    pub(super) fn get<'v>(&'v self, dict: &'v Dict, key: &str) -> Option<&'v Value> {
-        dict.get(key)
+    pub(super) fn get<'v>(&'v self, dict: &'v Dict, key: &str) -> Option<&'v Object> {
+        dict.get(key.as_bytes())
             .map(|value| self.resolve(value))
-            .filter(|value| **value != Value::Null)
+            .filter(|value| !matches!(value, Object::Null))
     }
 
     pub(super) fn dict<'v>(&'v self, dict: &'v Dict, key: &str) -> Option<&'v Dict> {
-        self.get(dict, key)?.dict()
+        self.get(dict, key)?.as_dict()
     }
 
     pub(super) fn name<'v>(&'v self, dict: &'v Dict, key: &str) -> Option<&'v str> {
-        self.get(dict, key)?.name()
+        obj_name(self.get(dict, key)?)
     }
 
     pub(super) fn number(&self, dict: &Dict, key: &str) -> Option<f64> {
-        self.get(dict, key)?.number()
+        self.get(dict, key)?.as_number()
     }
 
     pub(super) fn numbers(&self, dict: &Dict, key: &str) -> Vec<f64> {
         self.get(dict, key)
-            .map(Value::items)
+            .map(obj_items)
             .unwrap_or_default()
             .iter()
-            .filter_map(|item| self.resolve(item).number())
+            .filter_map(|item| self.resolve(item).as_number())
             .collect()
     }
 
     /// The stored data of a stream object.
     pub(super) fn raw_stream(
         &self,
-        value: &Value,
+        value: &Object,
     ) -> Result<Option<(&Dict, &'a [u8])>, InspectError> {
-        let mut number = value.reference();
+        let mut number = obj_ref(value);
         for _ in 0..16 {
-            let Some(object) = number.and_then(|number| self.objects.get(&number)) else {
+            let Some(entry) = number.and_then(|num| self.find_object(num)) else {
                 break;
             };
-            if let (Value::Dict(dict), Some((start, len))) = (&object.value, object.stream_range) {
+            if let (Object::Dict(dict), Some((start, len))) = (&entry.value, entry.stream_range) {
                 let data = self
                     .bytes
                     .get(start..start + len)
@@ -187,13 +218,13 @@ impl<'a> Pdf<'a> {
                 return Ok(Some((dict, data)));
             }
             self.budget.item()?;
-            number = object.value.reference();
+            number = obj_ref(&entry.value);
         }
         Ok(None)
     }
 
     /// The expanded data of a stream object.
-    pub(super) fn stream(&self, value: &Value) -> Result<Cow<'a, [u8]>, FilterError> {
+    pub(super) fn stream(&self, value: &Object) -> Result<Cow<'a, [u8]>, FilterError> {
         let (dict, raw) = self
             .raw_stream(value)
             .map_err(|error| match error {
@@ -210,16 +241,16 @@ impl<'a> Pdf<'a> {
             .scan(raw.len())
             .map_err(|_| FilterError::OverLimit)?;
         let mut data = Cow::Borrowed(raw);
-        let no_parameters = Dict::default();
+        let no_parameters = Dict::new();
         let parameters = self
             .get(dict, "DecodeParms")
             .or_else(|| self.get(dict, "DP"));
         for (at, name) in self.filters(dict).into_iter().enumerate() {
             let own = match parameters {
-                Some(Value::Array(items)) => {
-                    items.get(at).and_then(|item| self.resolve(item).dict())
+                Some(Object::Array(items)) => {
+                    items.get(at).and_then(|item| self.resolve(item).as_dict())
                 }
-                Some(value) => value.dict(),
+                Some(value) => value.as_dict(),
                 None => None,
             };
             let own = own.unwrap_or(&no_parameters);
@@ -233,35 +264,13 @@ impl<'a> Pdf<'a> {
 
     pub(super) fn filters<'v>(&'v self, dict: &'v Dict) -> Vec<&'v str> {
         match self.get(dict, "Filter").or_else(|| self.get(dict, "F")) {
-            Some(Value::Name(name)) => vec![name],
-            Some(Value::Array(items)) => items
+            Some(obj) if obj_name(obj).is_some() => obj_name(obj).into_iter().collect(),
+            Some(Object::Array(items)) => items
                 .iter()
-                .filter_map(|item| self.resolve(item).name())
+                .filter_map(|item| obj_name(self.resolve(item)))
                 .collect(),
             _ => Vec::new(),
         }
-    }
-}
-
-fn dict_from_cos(dict: CosDict) -> Dict {
-    Dict(
-        dict.iter()
-            .map(|(k, v)| (k.clone().into_string_lossy(), value_from_cos(v.clone())))
-            .collect(),
-    )
-}
-
-fn value_from_cos(obj: CosObject) -> Value {
-    match obj {
-        CosObject::Null => Value::Null,
-        CosObject::Bool(b) => Value::Bool(b),
-        CosObject::Int(i) => Value::Number(i as f64),
-        CosObject::Real(r) => Value::Number(r),
-        CosObject::Name(n) => Value::Name(n.into_string_lossy()),
-        CosObject::String(s) => Value::Text(s.bytes),
-        CosObject::Array(items) => Value::Array(items.into_iter().map(value_from_cos).collect()),
-        CosObject::Dict(dict) => Value::Dict(dict_from_cos(dict)),
-        CosObject::Ref(r) => Value::Ref(r.num),
     }
 }
 

@@ -80,20 +80,20 @@ impl ApplicationPart {
 /// What the stories of a document have in common.
 #[derive(Debug, Default)]
 pub(super) struct Findings {
-    pub(super) text: BTreeSet<DocxTextUse>,
-    pub(super) paragraphs: BTreeSet<ParagraphUse>,
+    pub(super) text: Vec<DocxTextUse>,
+    pub(super) paragraphs: Vec<ParagraphUse>,
     pub(super) lengths: BTreeMap<TextRole, TextLength>,
     pub(super) application_parts: BTreeMap<ApplicationPart, usize>,
     pub(super) deepest_heading: u8,
     pub(super) figures: usize,
     pub(super) pictures: Vec<Picture>,
     pub(super) tables: usize,
-    pub(super) footnotes: BTreeSet<String>,
-    pub(super) endnotes: BTreeSet<String>,
+    pub(super) footnotes: Vec<String>,
+    pub(super) endnotes: Vec<String>,
     pub(super) fields: BTreeSet<String>,
     pub(super) field_links: Vec<String>,
     pub(super) has_hidden_text: bool,
-    pub(super) languages: BTreeMap<String, usize>,
+    pub(super) languages: Vec<(String, usize)>,
 }
 
 /// The type of a story.
@@ -225,16 +225,21 @@ impl<'s> Walker<'s> {
         length.words += words;
         length.characters += paragraph.text.trim().chars().count();
         length.paragraphs += 1;
-        self.findings.paragraphs.insert(ParagraphUse {
+        let para = ParagraphUse {
             role,
             line: layout.line(),
             half_points: paragraph.half_points,
             part: self.story.part.to_owned(),
-        });
-        let runs = paragraph.runs.into_iter();
-        self.findings
-            .text
-            .extend(runs.map(|run| DocxTextUse { role, ..run }));
+        };
+        if !self.findings.paragraphs.contains(&para) {
+            self.findings.paragraphs.push(para);
+        }
+        for run in paragraph.runs {
+            let item = DocxTextUse { role, ..run };
+            if !self.findings.text.contains(&item) {
+                self.findings.text.push(item);
+            }
+        }
         self.shown.has_text |= paragraph.has_own_words;
     }
 
@@ -303,11 +308,16 @@ impl<'s> Walker<'s> {
                 .any(|word| !matches!(word.to_lowercase().as_str(), "" | "page" | "of"));
         if let Some(language) = run.language() {
             let words = text.split_whitespace().count();
-            *self
+            if let Some((_, count)) = self
                 .findings
                 .languages
-                .entry(language.to_owned())
-                .or_default() += words;
+                .iter_mut()
+                .find(|(lang, _)| lang == language)
+            {
+                *count += words;
+            } else {
+                self.findings.languages.push((language.to_owned(), words));
+            }
         }
         paragraph.half_points = paragraph.half_points.max(run.half_points());
         for script in [
@@ -369,11 +379,20 @@ impl<'s> Walker<'s> {
                 }
                 "footnoteReference" => {
                     let id = child.get("id").unwrap_or_default();
-                    self.findings.footnotes.insert(id.to_owned());
+                    if !self
+                        .findings
+                        .footnotes
+                        .iter()
+                        .any(|existing| existing == id)
+                    {
+                        self.findings.footnotes.push(id.to_owned());
+                    }
                 }
                 "endnoteReference" => {
                     let id = child.get("id").unwrap_or_default();
-                    self.findings.endnotes.insert(id.to_owned());
+                    if !self.findings.endnotes.iter().any(|existing| existing == id) {
+                        self.findings.endnotes.push(id.to_owned());
+                    }
                 }
                 "drawing" | "pict" | "object" => {
                     self.findings.figures += 1;

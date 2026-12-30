@@ -2,7 +2,7 @@
 
 use crate::check::Check;
 use crate::facts::{DocumentFacts, FactValue, Observation};
-use crate::json::Json;
+use crate::json::Writer;
 use crate::pack::{DestinationPack, PackBacking};
 use crate::rule::{Condition, Limit, Rule, RuleValue, Severity};
 use crate::upstream::{UpstreamBinding, UpstreamReport, UpstreamVerdict, ValidationStage};
@@ -254,63 +254,65 @@ impl<'a> ForReport<'a> {
     #[must_use]
     pub fn to_json(&self) -> String {
         let count = |name: &str| {
-            let same = self
-                .rules
+            self.rules
                 .iter()
-                .filter(|result| result.outcome.as_str() == name);
-            Json::Count(same.count())
+                .filter(|result| result.outcome.as_str() == name)
+                .count()
         };
-        let sources = self.pack.sources.iter().map(|source| {
-            let mut fields = vec![
-                ("title", Json::text(source.title)),
-                ("url", Json::text(source.url)),
-            ];
-            push_text(&mut fields, "publication_date", source.publication_date);
-            push_text(&mut fields, "effective_date", source.effective_date);
-            Json::Object(fields)
-        });
-        let mut fields = vec![
-            ("schema", Json::text(REPORT_SCHEMA)),
-            ("schema_version", Json::text(REPORT_SCHEMA_VERSION)),
-            ("destination", Json::text(self.pack.id)),
-            ("title", Json::text(self.pack.title)),
-            ("verified_date", Json::text(self.pack.verified_date)),
-            ("sources", Json::List(sources.collect())),
-            ("backing", backing_json(self.pack.backing)),
-            ("input", Json::text(self.input)),
-            ("status", Json::text(self.status.as_str())),
-            (
-                "counts",
-                Json::Object(vec![
-                    ("passed", count("passed")),
-                    ("failed", count("failed")),
-                    ("not_measured", count("not_measured")),
-                    ("not_applicable", count("not_applicable")),
-                ]),
-            ),
-            (
-                "rules",
-                Json::List(self.rules.iter().map(rule_json).collect()),
-            ),
-        ];
-        if let Some(upstream) = self.upstream {
-            let verdict = match upstream.verdict {
-                UpstreamVerdict::Accepted => "accepted",
-                UpstreamVerdict::Rejected => "rejected",
-            };
-            let mut report = vec![
-                ("tool", Json::text(&upstream.tool)),
-                ("edition", Json::text(&upstream.edition)),
-                ("verdict", Json::text(verdict)),
-            ];
-            if let Some(binding) = &upstream.binding {
-                report.push(("binding", binding_json(binding)));
+        let mut w = Writer::new();
+        w.obj(|w| {
+            w.str_field("schema", REPORT_SCHEMA);
+            w.str_field("schema_version", REPORT_SCHEMA_VERSION);
+            w.str_field("destination", self.pack.id);
+            w.str_field("title", self.pack.title);
+            w.str_field("verified_date", self.pack.verified_date);
+            w.arr_field("sources", |w| {
+                for source in self.pack.sources {
+                    w.item(|w| {
+                        w.obj(|w| {
+                            w.str_field("title", source.title);
+                            w.str_field("url", source.url);
+                            w.opt_str_field("publication_date", source.publication_date);
+                            w.opt_str_field("effective_date", source.effective_date);
+                        });
+                    });
+                }
+            });
+            w.obj_field("backing", |w| write_backing(w, self.pack.backing));
+            w.str_field("input", self.input);
+            w.str_field("status", self.status.as_str());
+            w.obj_field("counts", |w| {
+                w.usize_field("passed", count("passed"));
+                w.usize_field("failed", count("failed"));
+                w.usize_field("not_measured", count("not_measured"));
+                w.usize_field("not_applicable", count("not_applicable"));
+            });
+            w.arr_field("rules", |w| {
+                for result in &self.rules {
+                    w.item(|w| write_rule(w, result));
+                }
+            });
+            if let Some(upstream) = self.upstream {
+                let verdict = match upstream.verdict {
+                    UpstreamVerdict::Accepted => "accepted",
+                    UpstreamVerdict::Rejected => "rejected",
+                };
+                w.obj_field("upstream", |w| {
+                    w.str_field("tool", &upstream.tool);
+                    w.str_field("edition", &upstream.edition);
+                    w.str_field("verdict", verdict);
+                    if let Some(binding) = &upstream.binding {
+                        w.obj_field("binding", |w| write_binding(w, binding));
+                    }
+                });
             }
-            fields.push(("upstream", Json::Object(report)));
-        }
-        let diagnostics = self.diagnostics.iter().map(diagnostic_json).collect();
-        fields.push(("diagnostics", Json::List(diagnostics)));
-        Json::Object(fields).to_string()
+            w.arr_field("diagnostics", |w| {
+                for diagnostic in &self.diagnostics {
+                    w.item(|w| write_diagnostic(w, diagnostic));
+                }
+            });
+        });
+        w.finish()
     }
 }
 
@@ -396,39 +398,31 @@ fn binding_mismatch(
     None
 }
 
-fn binding_json(binding: &UpstreamBinding) -> Json {
-    let mut fields = vec![
-        ("outer_file", Json::text(&binding.outer_file)),
-        ("xml", Json::text(&binding.xml)),
-    ];
-    push_text(&mut fields, "xmp_profile", binding.xmp_profile.as_deref());
-    fields.extend([
-        ("policy_date", Json::text(&binding.policy_date)),
-        ("edition", Json::text(&binding.edition)),
-        ("closure_digest", Json::text(&binding.closure_digest)),
-        ("engine_build", Json::text(&binding.engine_build)),
-        (
-            "ordered_stages",
-            Json::List(
-                binding
-                    .ordered_stages
-                    .iter()
-                    .map(|stage| match stage {
-                        ValidationStage::Xsd { member } => Json::Object(vec![
-                            ("kind", Json::text("xsd")),
-                            ("member", Json::text(member)),
-                        ]),
-                        ValidationStage::Schematron { member, phase } => Json::Object(vec![
-                            ("kind", Json::text("schematron")),
-                            ("member", Json::text(member)),
-                            ("phase", Json::text(phase)),
-                        ]),
-                    })
-                    .collect(),
-            ),
-        ),
-    ]);
-    Json::Object(fields)
+fn write_binding(w: &mut Writer, binding: &UpstreamBinding) {
+    w.str_field("outer_file", &binding.outer_file);
+    w.str_field("xml", &binding.xml);
+    w.opt_str_field("xmp_profile", binding.xmp_profile.as_deref());
+    w.str_field("policy_date", &binding.policy_date);
+    w.str_field("edition", &binding.edition);
+    w.str_field("closure_digest", &binding.closure_digest);
+    w.str_field("engine_build", &binding.engine_build);
+    w.arr_field("ordered_stages", |w| {
+        for stage in &binding.ordered_stages {
+            w.item(|w| {
+                w.obj(|w| match stage {
+                    ValidationStage::Xsd { member } => {
+                        w.str_field("kind", "xsd");
+                        w.str_field("member", member);
+                    }
+                    ValidationStage::Schematron { member, phase } => {
+                        w.str_field("kind", "schematron");
+                        w.str_field("member", member);
+                        w.str_field("phase", phase);
+                    }
+                });
+            });
+        }
+    });
 }
 
 fn type_not_declared(choice: &[&str]) -> Diagnostic {
@@ -507,148 +501,145 @@ fn rule_diagnostic(
     }
 }
 
-fn push_text(fields: &mut Vec<(&'static str, Json)>, name: &'static str, text: Option<&str>) {
-    if let Some(text) = text {
-        fields.push((name, Json::text(text)));
-    }
-}
-
-fn backing_json(backing: PackBacking<'_>) -> Json {
-    Json::Object(match backing {
-        PackBacking::SpecOnly { .. } => vec![("kind", Json::text("spec_only"))],
+fn write_backing(w: &mut Writer, backing: PackBacking<'_>) {
+    match backing {
+        PackBacking::SpecOnly { .. } => w.str_field("kind", "spec_only"),
         PackBacking::UpstreamValidator {
             upstream_tool,
             schema_uri,
             edition,
-        } => vec![
-            ("kind", Json::text("upstream_validator")),
-            ("upstream_tool", Json::text(upstream_tool)),
-            ("schema_uri", Json::text(schema_uri)),
-            ("edition", Json::text(edition)),
-        ],
-    })
+        } => {
+            w.str_field("kind", "upstream_validator");
+            w.str_field("upstream_tool", upstream_tool);
+            w.str_field("schema_uri", schema_uri);
+            w.str_field("edition", edition);
+        }
+    }
 }
 
-fn rule_json(result: &RuleResult<'_>) -> Json {
+fn write_rule(w: &mut Writer, result: &RuleResult<'_>) {
     let rule = result.rule;
-    let scope = Json::Object(vec![
-        (
-            "document_subclass",
-            Json::text(rule.scope.document_subclass),
-        ),
-        ("element", Json::text(rule.scope.element.as_str())),
-        ("file_kind", Json::text(rule.scope.file_kind.as_str())),
-    ]);
-    let mut fields = vec![
-        ("id", Json::text(rule.id)),
-        ("check_type", Json::text(rule.check_type.as_str())),
-        ("scope", scope),
-    ];
-    fields.extend(limit_fields(rule.limit()));
-    if let Some(condition) = rule.applies_when {
-        fields.push(("applies_when", condition_json(condition)));
-    }
-    push_text(&mut fields, "any_of", rule.any_of);
-    fields.extend([
-        ("severity", Json::text(rule.severity.as_str())),
-        ("clause_quote", Json::text(rule.clause_quote)),
-        ("source_url", Json::text(rule.source_url)),
-        ("remediation", Json::text(rule.remediation)),
-        ("outcome", Json::text(result.outcome.as_str())),
-    ]);
-    match &result.outcome {
-        Outcome::Passed => {}
-        Outcome::NotMeasured(reason) | Outcome::NotApplicable(reason) => {
-            fields.push(("reason", Json::text(reason)));
+    w.obj(|w| {
+        w.str_field("id", rule.id);
+        w.str_field("check_type", rule.check_type.as_str());
+        w.obj_field("scope", |w| {
+            w.str_field("document_subclass", rule.scope.document_subclass);
+            w.str_field("element", rule.scope.element.as_str());
+            w.str_field("file_kind", rule.scope.file_kind.as_str());
+        });
+        write_limit_fields(w, rule.limit());
+        if let Some(condition) = rule.applies_when {
+            w.obj_field("applies_when", |w| write_condition(w, condition));
         }
-        Outcome::Failed { violations, .. } => {
-            let violations = violations.iter().map(|found| observation_json(found));
-            fields.push(("violations", Json::List(violations.collect())));
+        w.opt_str_field("any_of", rule.any_of);
+        w.str_field("severity", rule.severity.as_str());
+        w.str_field("clause_quote", rule.clause_quote);
+        w.str_field("source_url", rule.source_url);
+        w.str_field("remediation", rule.remediation);
+        w.str_field("outcome", result.outcome.as_str());
+        match &result.outcome {
+            Outcome::Passed => {}
+            Outcome::NotMeasured(reason) | Outcome::NotApplicable(reason) => {
+                w.str_field("reason", reason);
+            }
+            Outcome::Failed { violations, .. } => {
+                w.arr_field("violations", |w| {
+                    for found in violations {
+                        w.item(|w| write_observation(w, found));
+                    }
+                });
+            }
         }
-    }
-    Json::Object(fields)
-}
-
-fn limit_fields(limit: Limit<'_>) -> [(&'static str, Json); 3] {
-    let value = match limit.value {
-        RuleValue::Present => Json::Bool(true),
-        RuleValue::Number(value) => Json::Number(value),
-        RuleValue::Range(low, high) => Json::List(vec![Json::Number(low), Json::Number(high)]),
-        RuleValue::Token(token) => Json::text(token),
-        RuleValue::Set(tokens) => {
-            Json::List(tokens.iter().map(|token| Json::text(token)).collect())
-        }
-        RuleValue::Cases(cases) => Json::List(
-            cases
-                .iter()
-                .map(|case| {
-                    Json::Object(vec![
-                        ("when", condition_json(case.when)),
-                        ("value", Json::Number(case.value)),
-                    ])
-                })
-                .collect(),
-        ),
-    };
-    [
-        ("operator", Json::text(limit.operator.as_str())),
-        ("unit", Json::text(limit.unit.as_str())),
-        ("value", value),
-    ]
-}
-
-fn condition_json(condition: Condition<'_>) -> Json {
-    match condition {
-        Condition::NotType(name) => Json::Object(vec![("not_document_subclass", Json::text(name))]),
-        Condition::Measured(key, limit) => {
-            let mut fields = vec![
-                ("check_type", Json::text(key.check.as_str())),
-                ("element", Json::text(key.element.as_str())),
-                ("file_kind", Json::text(key.file_kind.as_str())),
-            ];
-            fields.extend(limit_fields(limit));
-            Json::Object(fields)
-        }
-    }
-}
-
-fn observation_json(found: &Observation) -> Json {
-    let mut fields = match &found.value {
-        FactValue::Measure(quantity) => vec![
-            ("value", Json::Number(quantity.value())),
-            ("unit", Json::text(quantity.unit().as_str())),
-        ],
-        FactValue::Token(token) => vec![("value", Json::text(token))],
-        FactValue::Flag(present) => vec![("value", Json::Bool(*present))],
-    };
-    push_text(&mut fields, "loc", found.loc.as_deref());
-    Json::Object(fields)
-}
-
-fn diagnostic_json(diagnostic: &Diagnostic) -> Json {
-    let mut fields = vec![
-        ("code", Json::text(&diagnostic.code)),
-        ("severity", Json::text(diagnostic.severity.as_str())),
-        ("message", Json::text(&diagnostic.message)),
-    ];
-    push_text(&mut fields, "rule_id", diagnostic.rule_id.as_deref());
-    push_text(&mut fields, "loc", diagnostic.loc.as_deref());
-    if let Some(fix) = &diagnostic.fix {
-        fields.push(("fix", Json::Object(vec![("text", Json::text(fix))])));
-    }
-    let secondary = diagnostic.secondary.iter().map(|(label, loc)| {
-        let mut related = vec![("location", Json::Null), ("label", Json::text(label))];
-        push_text(&mut related, "loc", loc.as_deref());
-        Json::Object(related)
     });
-    fields.extend([
-        ("location", Json::Null),
-        ("secondary", Json::List(secondary.collect())),
-        (
-            "help",
-            diagnostic.fix.as_deref().map_or(Json::Null, Json::text),
-        ),
-        ("suggestion", Json::Null),
-    ]);
-    Json::Object(fields)
+}
+
+fn write_limit_fields(w: &mut Writer, limit: Limit<'_>) {
+    w.str_field("operator", limit.operator.as_str());
+    w.str_field("unit", limit.unit.as_str());
+    w.key("value");
+    match limit.value {
+        RuleValue::Present => w.bool_val(true),
+        RuleValue::Number(value) => w.f64_val(value),
+        RuleValue::Range(low, high) => w.arr(|w| {
+            w.item(|w| w.f64_val(low));
+            w.item(|w| w.f64_val(high));
+        }),
+        RuleValue::Token(token) => w.str_val(token),
+        RuleValue::Set(tokens) => w.arr(|w| {
+            for token in tokens {
+                w.item(|w| w.str_val(token));
+            }
+        }),
+        RuleValue::Cases(cases) => w.arr(|w| {
+            for case in cases {
+                w.item(|w| {
+                    w.obj(|w| {
+                        w.obj_field("when", |w| write_condition(w, case.when));
+                        w.key("value");
+                        w.f64_val(case.value);
+                    });
+                });
+            }
+        }),
+    }
+}
+
+fn write_condition(w: &mut Writer, condition: Condition<'_>) {
+    match condition {
+        Condition::NotType(name) => w.str_field("not_document_subclass", name),
+        Condition::Measured(key, limit) => {
+            w.str_field("check_type", key.check.as_str());
+            w.str_field("element", key.element.as_str());
+            w.str_field("file_kind", key.file_kind.as_str());
+            write_limit_fields(w, limit);
+        }
+    }
+}
+
+fn write_observation(w: &mut Writer, found: &Observation) {
+    w.obj(|w| {
+        match &found.value {
+            FactValue::Measure(quantity) => {
+                w.key("value");
+                w.f64_val(quantity.value());
+                w.str_field("unit", quantity.unit().as_str());
+            }
+            FactValue::Token(token) => w.str_field("value", token),
+            FactValue::Flag(present) => {
+                w.key("value");
+                w.bool_val(*present);
+            }
+        }
+        w.opt_str_field("loc", found.loc.as_deref());
+    });
+}
+
+fn write_diagnostic(w: &mut Writer, diagnostic: &Diagnostic) {
+    w.obj(|w| {
+        w.str_field("code", &diagnostic.code);
+        w.str_field("severity", diagnostic.severity.as_str());
+        w.str_field("message", &diagnostic.message);
+        w.opt_str_field("rule_id", diagnostic.rule_id.as_deref());
+        w.opt_str_field("loc", diagnostic.loc.as_deref());
+        if let Some(fix) = &diagnostic.fix {
+            w.obj_field("fix", |w| w.str_field("text", fix));
+        }
+        w.null_field("location");
+        w.arr_field("secondary", |w| {
+            for (label, loc) in &diagnostic.secondary {
+                w.item(|w| {
+                    w.obj(|w| {
+                        w.null_field("location");
+                        w.str_field("label", label);
+                        w.opt_str_field("loc", loc.as_deref());
+                    });
+                });
+            }
+        });
+        match diagnostic.fix.as_deref() {
+            Some(fix) => w.str_field("help", fix),
+            None => w.null_field("help"),
+        }
+        w.null_field("suggestion");
+    });
 }

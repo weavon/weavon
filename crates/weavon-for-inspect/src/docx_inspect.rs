@@ -222,6 +222,7 @@ impl<'a> Reader<'_, 'a> {
         Ok(Some(page))
     }
 
+    #[inline(never)]
     fn source(&self, name: &str) -> Result<Option<Cow<'a, str>>, InspectError> {
         let Some(bytes) = self.package.read(name, self.budget)? else {
             return Ok(None);
@@ -232,49 +233,50 @@ impl<'a> Reader<'_, 'a> {
         }))
     }
 
-    fn with<T>(
-        &self,
-        name: &str,
-        read: impl FnOnce(&Node<'_>) -> T,
-    ) -> Result<Option<T>, InspectError> {
-        self.source(name)?
-            .map(|source| {
-                let root = xml::parse(&source, self.limits.depth, self.budget)?;
-                Ok(read(&root))
-            })
-            .transpose()
+    #[inline(never)]
+    fn parse_xml<'s>(&self, source: &'s str) -> Result<Node<'s>, InspectError> {
+        xml::parse(source, self.limits.depth, self.budget)
     }
 
     /// The relations of a part. The empty name is the package.
+    #[inline(never)]
     fn relations(&self, part: &str) -> Result<Vec<Relation>, InspectError> {
         let (folder, file) = part.rsplit_once('/').unwrap_or(("", part));
-        let separator = if folder.is_empty() { "" } else { "/" };
-        let name = format!("{folder}{separator}_rels/{file}.rels");
-        let relations = self.with(&name, |root| {
-            root.nodes()
-                .filter(|node| node.namespace == Namespace::PackageRelationship)
-                .map(|node| {
-                    let field = |name| node.attribute(Namespace::None, name).unwrap_or_default();
-                    let is_external = field("TargetMode") == "External";
-                    let target = field("Target");
-                    Relation {
-                        id: field("Id").to_owned(),
-                        kind: field("Type")
-                            .rsplit('/')
-                            .next()
-                            .unwrap_or_default()
-                            .to_owned(),
-                        target: if is_external {
-                            target.to_owned()
-                        } else {
-                            join(folder, target)
-                        },
-                        is_external,
-                    }
-                })
-                .collect()
-        })?;
-        Ok(relations.unwrap_or_default())
+        let mut name = String::with_capacity(folder.len() + file.len() + 12);
+        if !folder.is_empty() {
+            name.push_str(folder);
+            name.push('/');
+        }
+        name.push_str("_rels/");
+        name.push_str(file);
+        name.push_str(".rels");
+        let Some(source) = self.source(&name)? else {
+            return Ok(Vec::new());
+        };
+        let root = self.parse_xml(&source)?;
+        Ok(root
+            .nodes()
+            .filter(|node| node.namespace == Namespace::PackageRelationship)
+            .map(|node| {
+                let field = |name| node.attribute(Namespace::None, name).unwrap_or_default();
+                let is_external = field("TargetMode") == "External";
+                let target = field("Target");
+                Relation {
+                    id: field("Id").to_owned(),
+                    kind: field("Type")
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    target: if is_external {
+                        target.to_owned()
+                    } else {
+                        join(folder, target)
+                    },
+                    is_external,
+                }
+            })
+            .collect())
     }
 }
 
@@ -343,34 +345,50 @@ fn inspect_package(
             .or(relations.is_empty().then_some(default))
     };
     let theme = match part("theme", "word/theme/theme1.xml") {
-        Some(name) => reader.with(name, Theme::read)?.unwrap_or_default(),
+        Some(name) => match reader.source(name)? {
+            Some(src) => Theme::read(&reader.parse_xml(&src)?),
+            None => Theme::default(),
+        },
         None => Theme::default(),
     };
     let styles = match part("styles", "word/styles.xml") {
-        Some(name) => reader
-            .with(name, |root| Styles::read(root, &theme, limits.depth))?
-            .transpose()?
-            .unwrap_or_default(),
+        Some(name) => match reader.source(name)? {
+            Some(src) => Styles::read(&reader.parse_xml(&src)?, &theme, limits.depth)?,
+            None => Styles::default(),
+        },
         None => Styles::default(),
     };
     let fonts = match part("fontTable", "word/fontTable.xml") {
-        Some(name) => reader.with(name, font_table)?.unwrap_or_default(),
+        Some(name) => match reader.source(name)? {
+            Some(src) => font_table(&reader.parse_xml(&src)?),
+            None => BTreeMap::new(),
+        },
         None => BTreeMap::new(),
     };
     let comments = match part("comments", "word/comments.xml") {
-        Some(name) => reader.with(name, |root| {
-            root.nodes().filter(|node| node.word() == "comment").count()
-        })?,
+        Some(name) => match reader.source(name)? {
+            Some(src) => Some(
+                reader
+                    .parse_xml(&src)?
+                    .nodes()
+                    .filter(|node| node.word() == "comment")
+                    .count(),
+            ),
+            None => None,
+        },
         None => None,
     };
     let settings = match part("settings", "word/settings.xml") {
-        Some(name) => reader.with(name, Settings::read)?.unwrap_or_default(),
+        Some(name) => match reader.source(name)? {
+            Some(src) => Settings::read(&reader.parse_xml(&src)?),
+            None => Settings::default(),
+        },
         None => Settings::default(),
     };
 
     let mut findings = Findings::default();
     let mut census = Census::default();
-    let mut shown: BTreeMap<&str, Shown> = BTreeMap::new();
+    let mut shown: Vec<(&str, Shown)> = Vec::new();
     let mut local_links = Vec::new();
     let stories = relations
         .iter()
@@ -392,8 +410,9 @@ fn inspect_package(
     let mut raw_sections = Vec::new();
     let mut images = Vec::new();
     for (id, story) in [("", body)].into_iter().chain(stories) {
-        let seen = reader
-            .with(story.part, |root| {
+        let seen = match reader.source(story.part)? {
+            Some(src) => {
+                let root = reader.parse_xml(&src)?;
                 let content = if story.kind == Kind::Body {
                     if root.word() != "document" {
                         return Err(InspectError::Damaged("the main document root"));
@@ -404,15 +423,20 @@ fn inspect_package(
                     current_sections(body, settings.has_top_gutter, &mut raw_sections);
                     body
                 } else {
-                    root
+                    &root
                 };
                 census.count(content);
-                Ok(Walker::new(&styles, &theme, &mut findings, story).run(content))
-            })?
-            .transpose()?;
+                Some(Walker::new(&styles, &theme, &mut findings, story).run(content))
+            }
+            None => None,
+        };
         match seen {
             Some(seen) => {
-                shown.insert(id, seen);
+                if let Some((_, slot)) = shown.iter_mut().find(|(k, _)| *k == id) {
+                    *slot = seen;
+                } else {
+                    shown.push((id, seen));
+                }
             }
             None if story.kind == Kind::Body => {
                 return Err(InspectError::Damaged("it has no main document part"));
@@ -446,8 +470,12 @@ fn inspect_package(
 
     let custom_parts = package
         .names()
+        .into_iter()
         .filter(|name| name.starts_with("customxml/") && !name.contains("/_rels/"))
         .count();
+    weavon_base::sort::sort_unstable(&mut findings.text);
+    weavon_base::sort::sort_unstable(&mut findings.paragraphs);
+    weavon_base::sort::sort_unstable_by(&mut findings.languages, |a, b| a.0.cmp(&b.0));
     let most_words = findings
         .languages
         .into_iter()
@@ -457,8 +485,8 @@ fn inspect_package(
         is_encrypted: false,
         is_locked: settings.is_locked,
         sections: sections(raw_sections, &shown),
-        text: findings.text.into_iter().collect(),
-        paragraphs: findings.paragraphs.into_iter().collect(),
+        text: findings.text,
+        paragraphs: findings.paragraphs,
         style_typefaces: styles.typefaces,
         font_table: fonts,
         lengths: findings.lengths,
@@ -591,14 +619,24 @@ impl RawSection {
 
 /// Gives each section its headers and footers. A section with none takes those of the section
 /// before it.
-fn sections(raw: Vec<RawSection>, shown: &BTreeMap<&str, Shown>) -> Vec<DocxSection> {
-    let mut current: BTreeMap<(bool, String), String> = BTreeMap::new();
+fn sections(raw: Vec<RawSection>, shown: &[(&str, Shown)]) -> Vec<DocxSection> {
+    let mut current: Vec<((bool, String), String)> = Vec::new();
     raw.into_iter()
         .map(|raw| {
-            current.extend(raw.references);
+            for (k, v) in raw.references {
+                if let Some((_, slot)) = current.iter_mut().find(|(ek, _)| *ek == k) {
+                    *slot = v;
+                } else {
+                    current.push((k, v));
+                }
+            }
             let mut section = raw.section;
             for ((is_header, _), id) in &current {
-                let seen = shown.get(id.as_str()).copied().unwrap_or_default();
+                let seen = shown
+                    .iter()
+                    .find(|(k, _)| *k == id.as_str())
+                    .map(|(_, s)| *s)
+                    .unwrap_or_default();
                 if *is_header {
                     section.has_header |= seen.has_text;
                 } else {

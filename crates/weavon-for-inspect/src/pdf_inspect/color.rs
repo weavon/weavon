@@ -1,7 +1,8 @@
 //! Colour spaces and the ink that a colour needs.
 
-use super::file::Pdf;
-use super::value::{Dict, Value};
+use weavon_cos::{Dict, Name, Object};
+
+use super::file::{Pdf, obj_items, obj_name};
 
 /// The type of a colour space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -161,16 +162,24 @@ pub(crate) fn color_name([red, green, blue]: [u8; 3]) -> String {
     match [red, green, blue] {
         [0, 0, 0] => "black".to_owned(),
         [255, 255, 255] => "white".to_owned(),
-        _ => format!("{red:02x}{green:02x}{blue:02x}"),
+        _ => {
+            const HEX: &[u8; 16] = b"0123456789abcdef";
+            let mut out = String::with_capacity(6);
+            for b in [red, green, blue] {
+                out.push(HEX[usize::from(b >> 4)] as char);
+                out.push(HEX[usize::from(b & 0x0f)] as char);
+            }
+            out
+        }
     }
 }
 
 /// Reads a colour space, by its name or its array.
-pub(super) fn space(pdf: &Pdf<'_>, value: &Value, resources: Option<&Dict>) -> Space {
+pub(super) fn space(pdf: &Pdf<'_>, value: &Object, resources: Option<&Dict>) -> Space {
     space_at(pdf, value, resources, 0)
 }
 
-fn space_at(pdf: &Pdf<'_>, value: &Value, resources: Option<&Dict>, depth: usize) -> Space {
+fn space_at(pdf: &Pdf<'_>, value: &Object, resources: Option<&Dict>, depth: usize) -> Space {
     let plain = |model, is_icc| {
         Space::Plain(ColorUse {
             model,
@@ -182,7 +191,7 @@ fn space_at(pdf: &Pdf<'_>, value: &Value, resources: Option<&Dict>, depth: usize
     if depth > 4 {
         return Space::Unknown;
     }
-    if let Some(name) = value.name() {
+    if let Some(name) = obj_name(value) {
         return match name {
             "DeviceGray" | "G" | "CalGray" => plain(ColorModel::Gray, false),
             "DeviceRGB" | "RGB" | "CalRGB" => plain(ColorModel::Rgb, false),
@@ -190,20 +199,20 @@ fn space_at(pdf: &Pdf<'_>, value: &Value, resources: Option<&Dict>, depth: usize
             "Pattern" => Space::Pattern,
             _ => resources
                 .and_then(|resources| pdf.dict(resources, "ColorSpace"))
-                .and_then(|spaces| spaces.get(name))
+                .and_then(|spaces| spaces.get(name.as_bytes()))
                 .map_or(Space::Unknown, |found| {
                     space_at(pdf, found, None, depth + 1)
                 }),
         };
     }
-    let items = value.items();
+    let items = obj_items(value);
     let item = |at: usize| items.get(at).map(|item| pdf.resolve(item));
-    match item(0).and_then(Value::name) {
+    match item(0).and_then(obj_name) {
         Some("CalGray") => plain(ColorModel::Gray, false),
         Some("CalRGB") => plain(ColorModel::Rgb, false),
         Some("Lab") => plain(ColorModel::Lab, false),
         Some("ICCBased") => {
-            let profile = item(1).and_then(Value::dict);
+            let profile = item(1).and_then(Object::as_dict);
             match profile.and_then(|profile| pdf.number(profile, "N")) {
                 Some(1.0) => plain(ColorModel::Gray, true),
                 Some(3.0) => plain(ColorModel::Rgb, true),
@@ -217,22 +226,22 @@ fn space_at(pdf: &Pdf<'_>, value: &Value, resources: Option<&Dict>, depth: usize
         Some("Separation") => Space::Inks(inks(item(1).into_iter())),
         Some("DeviceN") => Space::Inks(inks(
             item(1)
-                .map(Value::items)
+                .map(obj_items)
                 .unwrap_or_default()
                 .iter()
                 .map(|name| pdf.resolve(name)),
         )),
         Some("Pattern") => Space::Pattern,
         Some(name) if items.len() == 1 => {
-            space_at(pdf, &Value::Name(name.to_owned()), resources, depth + 1)
+            space_at(pdf, &Object::Name(Name::from(name)), resources, depth + 1)
         }
         _ => Space::Unknown,
     }
 }
 
-fn inks<'v>(names: impl Iterator<Item = &'v Value>) -> Option<Vec<ProcessInk>> {
+fn inks<'v>(names: impl Iterator<Item = &'v Object>) -> Option<Vec<ProcessInk>> {
     names
-        .map(|name| match name.name()? {
+        .map(|name| match obj_name(name)? {
             "Cyan" | "Magenta" | "Yellow" | "Black" => Some(ProcessInk::One),
             "All" => Some(ProcessInk::All),
             "None" => Some(ProcessInk::None),

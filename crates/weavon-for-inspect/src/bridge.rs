@@ -5,7 +5,7 @@ mod image;
 mod pdf;
 mod vocabulary;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::fmt;
 
 pub use vocabulary::{Check, Element, FileKind, Unit};
@@ -175,9 +175,19 @@ pub fn inspect_document(bytes: &[u8], limits: Limits) -> Result<ExtractedFactSet
 /// Collects facts and gaps. It keeps the first place of each value.
 struct Recorder {
     set: ExtractedFactSet,
-    seen: HashSet<(Check, Element, FileKind, String)>,
-    /// The checks whose facts are incomplete.
-    withdrawn: BTreeSet<Check>,
+    /// Bitmask of checks whose facts are incomplete (`Check` has 88 variants).
+    withdrawn: u128,
+}
+
+fn same_value(a: &FactValue, b: &FactValue) -> bool {
+    match (a, b) {
+        (FactValue::Measure(av, au), FactValue::Measure(bv, bu)) => {
+            au == bu && av.to_bits() == bv.to_bits()
+        }
+        (FactValue::Name(an), FactValue::Name(bn)) => an == bn,
+        (FactValue::Flag(af), FactValue::Flag(bf)) => af == bf,
+        _ => false,
+    }
 }
 
 impl Recorder {
@@ -191,11 +201,11 @@ impl Recorder {
                 absent_files: BTreeSet::new(),
                 claimed_format: None,
             },
-            seen: HashSet::new(),
-            withdrawn: BTreeSet::new(),
+            withdrawn: 0,
         }
     }
 
+    #[inline(never)]
     fn fact_in(
         &mut self,
         file_kind: FileKind,
@@ -203,15 +213,19 @@ impl Recorder {
         value: FactValue,
         place: Option<String>,
     ) {
-        if self
-            .seen
-            .insert((check, element, file_kind, format!("{value:?}")))
-        {
-            self.each_in(file_kind, (check, element), value, place);
+        if self.set.facts.iter().any(|f| {
+            f.check == check
+                && f.element == element
+                && f.file_kind == file_kind
+                && same_value(&f.value, &value)
+        }) {
+            return;
         }
+        self.each_in(file_kind, (check, element), value, place);
     }
 
     /// Records a value again for each place that has it.
+    #[inline(never)]
     fn each_in(
         &mut self,
         file_kind: FileKind,
@@ -253,19 +267,24 @@ impl Recorder {
     }
 
     /// Records that a check has no complete measurement, and withdraws its facts.
-    fn gap(&mut self, check: Check, reason: impl Into<String>) {
-        self.withdrawn.insert(check);
+    #[inline(never)]
+    fn gap(&mut self, check: Check, reason: &str) {
+        self.withdrawn |= 1u128 << (check as u8);
         self.partial_gap(check, reason);
     }
 
     /// Records that a check has no measurement for one element. Its other facts stay.
-    fn partial_gap(&mut self, check: Check, reason: impl Into<String>) {
+    #[inline(never)]
+    fn partial_gap(&mut self, check: Check, reason: &str) {
         if self.set.gap(check).is_none() {
-            let reason = reason.into();
-            self.set.gaps.push(Gap { check, reason });
+            self.set.gaps.push(Gap {
+                check,
+                reason: reason.to_owned(),
+            });
         }
     }
 
+    #[inline(never)]
     fn gaps(&mut self, checks: &[Check], reason: &str) {
         for check in checks {
             self.gap(*check, reason);
@@ -274,6 +293,7 @@ impl Recorder {
 
     /// Records whether the file has a feature. One place proves that it has the feature. Only a
     /// file with no unread part proves that it does not.
+    #[inline(never)]
     fn feature(&mut self, check: Check, place: Option<Option<String>>, unread: Option<&str>) {
         let key = (check, Element::File);
         match (place, unread) {
@@ -284,6 +304,7 @@ impl Recorder {
     }
 
     /// Records the format, the size and the protection of the file.
+    #[inline(never)]
     fn file(&mut self, format: &str, byte_len: Option<u64>, is_protected: bool) {
         self.fact(
             (Check::FileFormat, Element::File),
@@ -309,10 +330,11 @@ impl Recorder {
     }
 
     /// Records one value for each text, or the reason that one of them has no value.
+    #[inline(never)]
     fn texts(
         &mut self,
         check: Check,
-        texts: impl Iterator<Item = (TextRole, Option<FactValue>, String)>,
+        texts: &mut dyn Iterator<Item = (TextRole, Option<FactValue>, String)>,
         reason: &str,
     ) {
         let mut found = Vec::new();
@@ -322,7 +344,14 @@ impl Recorder {
             };
             match value {
                 Some(value) => found.push((element, value, place)),
-                None => return self.gap(check, format!("{reason} ({place})")),
+                None => {
+                    let mut msg = String::with_capacity(reason.len() + place.len() + 3);
+                    msg.push_str(reason);
+                    msg.push_str(" (");
+                    msg.push_str(&place);
+                    msg.push(')');
+                    return self.gap(check, &msg);
+                }
             }
         }
         for (element, value, place) in found {
@@ -405,11 +434,12 @@ impl Recorder {
     }
 
     /// Gives a reason to each check that has no fact and no gap yet.
+    #[inline(never)]
     fn finish(mut self, other: &str) -> ExtractedFactSet {
-        let withdrawn = std::mem::take(&mut self.withdrawn);
+        let withdrawn = self.withdrawn;
         self.set
             .facts
-            .retain(|fact| !withdrawn.contains(&fact.check));
+            .retain(|fact| (withdrawn & (1u128 << (fact.check as u8))) == 0);
         for check in Check::ALL {
             if self.set.facts.iter().any(|fact| fact.check == *check) {
                 continue;
@@ -457,40 +487,16 @@ fn color_name(model: ColorModel) -> &'static str {
 /// The English name of a language tag, which is the form that rules use. A tag that is not in
 /// the list stays as it is.
 fn language_name(tag: &str) -> String {
+    const LANGUAGES: &str = "ar:arabic cs:czech da:danish de:german el:greek en:english es:spanish fa:persian fi:finnish fr:french he:hebrew hi:hindi hu:hungarian id:indonesian it:italian ja:japanese ko:korean la:latin nb:norwegian nn:norwegian no:norwegian nl:dutch pl:polish pt:portuguese ro:romanian ru:russian sv:swedish tr:turkish uk:ukrainian vi:vietnamese zh:chinese";
     let code = tag.split(['-', '_']).next().unwrap_or_default();
-    let name = match code.to_ascii_lowercase().as_str() {
-        "ar" => "arabic",
-        "cs" => "czech",
-        "da" => "danish",
-        "de" => "german",
-        "el" => "greek",
-        "en" => "english",
-        "es" => "spanish",
-        "fa" => "persian",
-        "fi" => "finnish",
-        "fr" => "french",
-        "he" => "hebrew",
-        "hi" => "hindi",
-        "hu" => "hungarian",
-        "id" => "indonesian",
-        "it" => "italian",
-        "ja" => "japanese",
-        "ko" => "korean",
-        "la" => "latin",
-        "nb" | "nn" | "no" => "norwegian",
-        "nl" => "dutch",
-        "pl" => "polish",
-        "pt" => "portuguese",
-        "ro" => "romanian",
-        "ru" => "russian",
-        "sv" => "swedish",
-        "tr" => "turkish",
-        "uk" => "ukrainian",
-        "vi" => "vietnamese",
-        "zh" => "chinese",
-        _ => tag,
-    };
-    name.to_owned()
+    for entry in LANGUAGES.split(' ') {
+        if let Some((k, v)) = entry.split_once(':')
+            && code.eq_ignore_ascii_case(k)
+        {
+            return v.to_owned();
+        }
+    }
+    tag.to_owned()
 }
 
 fn spacing_name(is_monospaced: bool) -> FactValue {
