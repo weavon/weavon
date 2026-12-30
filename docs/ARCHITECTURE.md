@@ -8,7 +8,7 @@ Weavon converts a document in three steps, as Pandoc does.
 
 ## Workspace crates
 
-The <!-- fact:crates -->75<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->74 of 75<!-- /fact -->).
+The <!-- fact:crates -->83<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->82 of 83<!-- /fact -->).
 
 ### Core and library
 

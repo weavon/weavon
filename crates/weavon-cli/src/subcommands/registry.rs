@@ -512,13 +512,20 @@ pub(crate) fn normalize(args: &mut Vec<String>, json: JsonMode, policy: Policy) 
         } else {
             (&["--at", "--value"][..], "--at=", "--value=")
         };
-        if !has_option(root, &args[n..], names)
-            && let [Some(_), Some(a_idx), Some(b_idx)] = operand_positions(root, &args[n..], n)
-        {
-            let b = args.remove(b_idx);
-            let a = args.remove(a_idx);
-            args.insert(n, weavon_data::concat2(second, &b));
-            args.insert(n, weavon_data::concat2(first, &a));
+        if !has_option(root, &args[n..], names) {
+            match operand_positions(root, &args[n..], n) {
+                [Some(_), Some(a_idx), Some(b_idx)] => {
+                    let b = args.remove(b_idx);
+                    let a = args.remove(a_idx);
+                    args.insert(n, weavon_data::concat2(second, &b));
+                    args.insert(n, weavon_data::concat2(first, &a));
+                }
+                [Some(_), Some(a_idx), None] if path == "edit cell" => {
+                    let a = args.remove(a_idx);
+                    args.insert(n, weavon_data::concat2(first, &a));
+                }
+                _ => {}
+            }
         }
     }
     if path == "extract fields" {
