@@ -1,4 +1,4 @@
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use weavon_core::shared::is_haskell_alphanum;
 mod tiki;
 
@@ -110,6 +110,10 @@ fn pairs(text: &str, dialect: Dialect, smart: bool) -> Vec<Pair> {
     };
     let mut pairs = Vec::new();
     for (at, ch) in text.char_indices().rev() {
+        // No rule starts with one of these.
+        if ch.is_ascii_alphanumeric() || ch == ' ' {
+            continue;
+        }
         while markers.last().is_some_and(|marker| marker.start >= at) {
             markers.pop();
         }
@@ -156,7 +160,7 @@ fn pairs(text: &str, dialect: Dialect, smart: bool) -> Vec<Pair> {
                 && (!matches!(mark, Mark::Quote(_)) || !within_word)
                 && (allows_repeat || !repeated(text, at, open, close, ch, left))
             {
-                pairs.push(Pair {
+                pairs.put(Pair {
                     start: at,
                     end: stop,
                     rule,
@@ -433,9 +437,9 @@ impl InlineScan<'_> {
             return true;
         }
         if tail.starts_with("TODO:") {
-            items.push(Inline::span(
+            items.put(Inline::span(
                 class("todo"),
-                vec![Inline::Str(weavon_core::shared::text_from("TODO:"))],
+                one(Inline::Str(weavon_core::shared::text_from("TODO:"))),
             ));
             self.at += 5;
             return true;
@@ -476,9 +480,9 @@ impl InlineScan<'_> {
         let Some((word, attr, target)) = auto_link else {
             return false;
         };
-        items.push(link(
+        items.put(link(
             attr,
-            vec![Inline::Str(weavon_core::shared::text_from(word))],
+            one(Inline::Str(weavon_core::shared::text_from(word))),
             &target,
             "",
         ));
@@ -530,7 +534,7 @@ fn mark_atom(dialect: Dialect, open: &str, mark: Mark, content: &str) -> Option<
             };
             let code = Inline::code(attr, weavon_core::shared::text_from(code));
             Some(if open == "==" {
-                Inline::Strong(vec![code])
+                Inline::Strong(one(code))
             } else {
                 code
             })
@@ -544,7 +548,7 @@ fn mark_atom(dialect: Dialect, open: &str, mark: Mark, content: &str) -> Option<
                 };
                 link(
                     attr,
-                    vec![Inline::Str(weavon_core::shared::text_from(target))],
+                    one(Inline::Str(weavon_core::shared::text_from(target))),
                     &url,
                     "",
                 )
@@ -612,7 +616,7 @@ fn finish(
                 }
                 Inline::Strong(items)
             }
-            Mark::StrongEmph => Inline::Emph(vec![Inline::Strong(items)]),
+            Mark::StrongEmph => Inline::Emph(one(Inline::Strong(items))),
             Mark::Underline => Inline::Underline(items),
             Mark::Strike => Inline::Strikeout(items),
             Mark::Sup => Inline::Superscript(items),
@@ -818,14 +822,14 @@ fn tag_inlines(text: &str, tag_at_end: bool) -> Option<(usize, Vec<Inline>)> {
                 id: weavon_core::shared::text_owned(weavon_data::concat2("-", tag)),
                 ..Attr::default()
             },
-            vec![Inline::Str(Default::default())],
+            one(Inline::Str(Default::default())),
         ));
         items.push(Inline::span(
             Attr {
                 id: weavon_core::shared::text_from(tag),
                 ..class("tag")
             },
-            vec![Inline::Str(weavon_core::shared::text_from(tag))],
+            one(Inline::Str(weavon_core::shared::text_from(tag))),
         ));
         at += part.len();
     }
@@ -910,7 +914,7 @@ impl MacroIndex {
         let (len, content) = match body {
             Some((close, body)) => (
                 close + 2,
-                vec![Inline::Str(macro_args(body, &mut attr).into())],
+                one(Inline::Str(macro_args(body, &mut attr).into())),
             ),
             None => (end + 1, Vec::new()),
         };

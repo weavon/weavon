@@ -1,4 +1,5 @@
 use super::*;
+use crate::gather::Put as _;
 use weavon_ast::SortCold as _;
 
 /// The facts of a citation in the document that the output step needs.
@@ -64,7 +65,7 @@ pub(super) fn collect_citations(
                 *used = true;
             }
             out.push(citation);
-            places.push(Place {
+            places.put(Place {
                 location: note_location,
                 author_in_text: citations
                     .first()
@@ -425,14 +426,15 @@ fn units_to_inlines(units: &[Unit<'_>]) -> Vec<Inline> {
 }
 
 fn units_text(units: &[Unit<'_>]) -> String {
-    units
-        .iter()
-        .map(|u| match u {
-            Unit::Char(c) => c.to_string(),
-            Unit::Space => " ".to_owned(),
-            Unit::Other(inline) => (stringify(std::slice::from_ref(*inline))).into_string(),
-        })
-        .collect()
+    let mut out = String::new();
+    for unit in units {
+        match unit {
+            Unit::Char(c) => out.push(*c),
+            Unit::Space => out.push(' '),
+            Unit::Other(inline) => out.push_str(&stringify(std::slice::from_ref(*inline))),
+        }
+    }
+    out
 }
 
 fn is_space_unit(unit: Option<&Unit<'_>>) -> bool {
@@ -615,17 +617,16 @@ fn match_label(
             Unit::Space => text.push(' '),
             Unit::Other(..) => break,
         }
-        ends.push((text.chars().count(), n + 1));
+        ends.push((text.len(), n + 1));
         if ends.len() > 40 {
             break;
         }
     }
     for (term, name) in terms {
-        let length = term.chars().count();
-        if !text.chars().take(length).eq(term.chars()) {
+        if !text.starts_with(term) {
             continue;
         }
-        let Some(&(_, after)) = ends.iter().find(|(count, _)| *count == length) else {
+        let Some(&(_, after)) = ends.iter().find(|&&(end, _)| end == term.len()) else {
             continue;
         };
         let ends_with_letter = term.chars().last().is_some_and(char::is_alphanumeric);

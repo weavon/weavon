@@ -1,4 +1,4 @@
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, exact, one};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target};
@@ -220,7 +220,7 @@ fn autolink(label: &str, email: bool) -> Inline {
     };
     Inline::link(
         Attr::default(),
-        vec![str_inline(label)],
+        one(str_inline(label)),
         Target::new(url, ""),
     )
 }
@@ -537,7 +537,7 @@ impl Parser<'_> {
             s.update_name_bounds();
         }
         flush(&mut s.word, &mut s.out);
-        s.out
+        exact(s.out)
     }
 
     #[inline(always)]
@@ -704,7 +704,7 @@ impl Parser<'_> {
             return None;
         }
         let name = s.word.split_from(s.name_start);
-        let label = vec![str_inline(&name)];
+        let label = one(str_inline(&name));
         let reference = if len == 2 {
             Reference::Anonymous(label)
         } else {
@@ -809,7 +809,7 @@ impl Parser<'_> {
                 };
                 Inline::link(
                     Attr::default(),
-                    vec![str_inline(&name)],
+                    one(str_inline(&name)),
                     Target::new(url, name),
                 )
             }
@@ -818,11 +818,11 @@ impl Parser<'_> {
             _ => Inline::code(
                 Attr::new(
                     "",
-                    vec![weavon_core::shared::text_from("interpreted-text")],
-                    vec![(
+                    one(weavon_core::shared::text_from("interpreted-text")),
+                    one((
                         weavon_core::shared::text_from("role"),
                         weavon_core::shared::text_from(role),
-                    )],
+                    )),
                 ),
                 weavon_core::shared::text_from(value),
             ),
@@ -859,7 +859,7 @@ fn citation(role: &str, value: &str) -> Inline {
             }
         })
         .gather();
-    Inline::cite(citations, vec![str_inline(value)])
+    Inline::cite(citations, one(str_inline(value)))
 }
 
 #[cfg(test)]

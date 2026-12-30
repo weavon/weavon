@@ -15,7 +15,7 @@ mod values;
 use std::collections::{HashMap, HashSet};
 
 use crate::CrateResult as Result;
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, Put as _};
 use weavon_archive::media::image_size_and_mime;
 use weavon_archive::zip::ArchiveWriter;
 use weavon_ast::{Block, Meta, Pandoc};
@@ -145,7 +145,7 @@ fn write(
     };
     let mut chapters = render_chapters(
         &pages,
-        &chapters,
+        chapters,
         &metadata.title,
         options,
         context,
@@ -382,7 +382,7 @@ fn render_title_page(
 
 fn render_chapters(
     pages: &Pages<'_>,
-    chapters: &[Chapter],
+    chapters: Vec<Chapter>,
     book_title: &str,
     options: &WriterOptions,
     context: &mut Context,
@@ -392,7 +392,7 @@ fn render_chapters(
     let mut rendered = Vec::new();
     let mut chapter_fields = pages.context("", None, "../");
     let native = context.compat_mode().is_native();
-    for (index, chapter) in chapters.iter().enumerate() {
+    for (index, chapter) in chapters.into_iter().enumerate() {
         if !native {
             if chapters::has_bibliography(&chapter.blocks) {
                 chapter_fields.insert("csl-css", Val::Bool(true));
@@ -440,7 +440,7 @@ fn render_chapters(
         let mut page = Page::new(&weavon_data::concat2("text/", &name), output);
         page.math = html.has_math;
         page.svg = html.has_svg;
-        rendered.push(page);
+        rendered.put(page);
     }
     Ok(rendered)
 }

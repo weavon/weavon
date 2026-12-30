@@ -1,4 +1,4 @@
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, SortCold};
 use weavon_core::shared::is_haskell_alphanum;
@@ -54,7 +54,7 @@ impl<V: Copy> PosMap<V> {
     fn insert(&mut self, key: usize, value: V) {
         if self.keys.last().is_none_or(|&last| last < key) {
             self.keys.push(key);
-            self.values.push(value);
+            self.values.put(value);
         } else {
             match self.keys.binary_search(&key) {
                 Ok(idx) => self.values[idx] = value,
@@ -383,7 +383,7 @@ impl<'a> Scan<'a> {
                     } else {
                         1
                     };
-                    scan.brackets.push((at + offset, width, None));
+                    scan.brackets.put((at + offset, width, None));
                     offset += width;
                 }
                 run
@@ -474,7 +474,7 @@ impl<'a> Scan<'a> {
         self.tags.insert(at, tag);
         if wiki == Wiki::Media && name == "ref" {
             if tag.close || !(tag.single || tag.attrs.contains('/')) {
-                scan.references.push((at, tag));
+                scan.references.put((at, tag));
             }
         } else if tag.close {
             if let Some((start, body)) = scan
@@ -502,7 +502,7 @@ impl<'a> Scan<'a> {
                 if let Some((_, stack)) = scan.tags.iter_mut().find(|(k, _)| *k == name) {
                     stack.push((at, tag.end));
                 } else {
-                    scan.tags.push((name, vec![(at, tag.end)]));
+                    scan.tags.put((name, one((at, tag.end))));
                 }
             }
         }
@@ -867,6 +867,7 @@ pub(crate) fn attrs(mut text: &str) -> Attr {
 }
 
 /// Regions and tags start only at these characters.
+#[inline(always)]
 fn opens_region(byte: u8) -> bool {
     matches!(byte, b'<' | b'[' | b'{' | b'(')
 }

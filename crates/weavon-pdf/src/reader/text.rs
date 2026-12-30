@@ -1,7 +1,7 @@
 //! Text helpers: PDF text strings, the joining of text runs into inlines
 //! and the inline clean-up.
 
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, Put as _, exact, one};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline};
@@ -264,20 +264,20 @@ fn styled(out: &mut Vec<Inline>, style: Style, text: &str) {
     if style.monospace {
         let code = Inline::code(Attr::default(), core.into_text());
         if style.superscript {
-            out.push(Inline::Superscript(vec![code]));
+            out.put(Inline::Superscript(one(code)));
         } else {
             out.push(code);
         }
     } else {
         let mut inner = words(core);
         if style.italic {
-            inner = vec![Inline::Emph(inner)];
+            inner = one(Inline::Emph(inner));
         }
         if style.bold {
-            inner = vec![Inline::Strong(inner)];
+            inner = one(Inline::Strong(inner));
         }
         if style.superscript {
-            inner = vec![Inline::Superscript(inner)];
+            inner = one(Inline::Superscript(inner));
         }
         out.extend(inner);
     }
@@ -311,7 +311,7 @@ pub(crate) fn clean(inlines: Vec<Inline>) -> Vec<Inline> {
     if matches!(out.first(), Some(Inline::Space)) {
         out.remove_at(0);
     }
-    out
+    exact(out)
 }
 
 /// Returns the plain text of inlines.

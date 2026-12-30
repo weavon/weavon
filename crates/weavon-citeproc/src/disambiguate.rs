@@ -5,7 +5,7 @@
 //! The searches that upstream makes over all pairs of items use maps here,
 //! with the same result.
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -31,13 +31,14 @@ type Group = Vec<Rc<DisambData>>;
 
 type States = Vec<DisambiguationData>;
 
-/// `disambiguateCitations`: the outputs of the citations after
-/// disambiguation.
+/// `disambiguateCitations`: calls `finish` with the output of each citation
+/// after disambiguation.
 pub(crate) fn disambiguate_citations(
     engine: &mut Engine,
     bib_sort_keys: &SortKeys,
     citations: &[Citation],
-) -> Result<Vec<Output>, EvalError> {
+    finish: &mut dyn FnMut(Output) -> Result<(), EvalError>,
+) -> Result<(), EvalError> {
     let mut ids: Vec<String> = engine.refs.iter().map(|r| r.id.clone()).gather();
     ids.sort_cold();
     let clean = |citation: &Citation| {
@@ -52,10 +53,10 @@ pub(crate) fn disambiguate_citations(
             [i1, i2, rest @ ..]
                 if i1.kind == ItemType::AuthorOnly && i2.kind == ItemType::SuppressAuthor =>
             {
-                let mut items = vec![CitationItem {
+                let mut items = one(CitationItem {
                     kind: ItemType::NormalCite,
                     ..remove_affixes(i2)
-                }];
+                });
                 items.extend(rest.iter().map(remove_affixes));
                 items
             }
@@ -67,8 +68,8 @@ pub(crate) fn disambiguate_citations(
         }
     };
     let mut all: Vec<Citation> = citations.iter().map(clean).gather();
-    all.extend(ids.iter().map(|id| Citation {
-        items: vec![CitationItem::new(id)],
+    all.put_all(ids.iter().map(|id| Citation {
+        items: one(CitationItem::new(id)),
         ..Citation::default()
     }));
     let mut cache = ItemCache::new(engine, citations);
@@ -109,11 +110,10 @@ pub(crate) fn disambiguate_citations(
     }
     engine.clear_history();
     let layout = &engine.style.citation;
-    let mut outputs = Vec::with_capacity(citations.len());
     for (group, citation) in (1..).zip(citations) {
-        outputs.push(engine.eval_layout(layout, group, citation, Some(&mut cache))?);
+        finish(engine.eval_layout(layout, group, citation, Some(&mut cache))?)?;
     }
-    Ok(outputs)
+    Ok(())
 }
 
 /// `renderAll`: each citation with an empty cite history at the start.
@@ -132,7 +132,7 @@ fn analyze_all(
             &citation.items,
             &mut |engine, item, positions| {
                 let analysis = analyze_item(engine, cache, citation, item, &positions, seen.len())?;
-                seen.push((item.kind, positions, analysis));
+                seen.put((item.kind, positions, analysis));
                 Ok(())
             },
         )?;
@@ -141,12 +141,12 @@ fn analyze_all(
             items: Vec::with_capacity(seen.len()),
         };
         for (kind, positions, analysis) in seen {
-            rendered.positions.push(positions);
+            rendered.positions.put(positions);
             rendered
                 .items
                 .extend(analysis.map(|analysis| (kind, analysis)));
         }
-        out.push(rendered);
+        out.put(rendered);
     }
     Ok(out)
 }
@@ -229,7 +229,7 @@ fn global_names_map(
             } else {
                 names
             };
-            relevant.extend(names.iter().filter(|name| name.family.is_some()));
+            relevant.put_all(names.iter().filter(|name| name.family.is_some()));
         }
     }
     fn short(name: &Name) -> (&Option<String>, &Option<String>) {
@@ -256,7 +256,7 @@ fn global_names_map(
                 (false, _) if primary_only => NameHint::AddInitialsIfPrimary,
                 (false, _) => NameHint::AddInitials,
             };
-            map.push(((*name).clone(), hint));
+            map.put(((*name).clone(), hint));
         }
     }
     map.sort_cold_by(|(a, _), (b, _)| a.cmp(b));
@@ -351,7 +351,7 @@ impl Disambiguation<'_, '_, '_> {
             if new != old {
                 self.cache.forget(n);
             }
-            changed.push(new != old);
+            changed.put(new != old);
         }
         self.states = self.engine.disamb.clone();
         changed
@@ -501,7 +501,7 @@ impl Disambiguation<'_, '_, '_> {
                         entry.push(n);
                     }
                 } else {
-                    membership.push((d, vec![n]));
+                    membership.put((d, one(n)));
                 }
             }
         }
@@ -514,7 +514,7 @@ impl Disambiguation<'_, '_, '_> {
             if done.contains(&slice) {
                 continue;
             }
-            done.push(slice);
+            done.put(slice);
             let mut list: Group = indices
                 .iter()
                 .filter_map(|n| groups.get(*n))
