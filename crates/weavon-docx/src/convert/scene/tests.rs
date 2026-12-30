@@ -550,12 +550,13 @@ fn a_run_inherits_the_last_definition_of_a_style_through_its_parents() {
     );
     let (_, scene) = read_word(&word_docx(body, styles, ""));
     let runs = &scene.para(source(&scene, 0)).runs;
-    let font = |index: usize| {
-        let id = scene.run_format(runs[index].format).fonts.ascii.unwrap();
-        scene.font(id).name.as_str()
-    };
-    assert_eq!(font(0), "NewFont");
-    assert_eq!(font(1), "Georgia");
+    let name = |id: Option<weavon_scene::FontId>| id.map(|id| scene.font(id).name.as_str());
+    let f0 = scene.run_format(runs[0].format).fonts;
+    let f1 = scene.run_format(runs[1].format).fonts;
+    assert_eq!(name(f0.ascii), Some("NewFont"));
+    assert_eq!(name(f1.ascii), Some("NewFont"));
+    assert_eq!(name(f1.h_ansi), Some("Georgia"));
+    assert_eq!(name(f1.east_asia), Some("MS Mincho"));
 }
 
 #[test]
@@ -703,8 +704,11 @@ fn reconstruction_preserves_formatting_and_emits_style_loss_for_dropped_props() 
     for lossy_body in [
         r#"<w:p><w:r><w:rPr><w:position w:val="6"/></w:rPr><w:t>Raised</w:t></w:r></w:p>"#,
         r#"<w:p><w:r><w:rPr><w:color w:themeColor="accent1"/></w:rPr><w:t>Themed</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:rPr><w:shadow/></w:rPr><w:t>Shadow</w:t></w:r></w:p>"#,
         r#"<w:p><w:pPr><w:snapToGrid w:val="0"/></w:pPr><w:r><w:t>NoGrid</w:t></w:r></w:p>"#,
         r#"<w:p><w:pPr><w:ind w:leftChars="100"/></w:pPr><w:r><w:t>Chars</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:mirrorIndents/></w:pPr><w:r><w:t>Mirror</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>Border</w:t></w:r></w:p><w:sectPr><w:pgBorders><w:top w:val="single" w:sz="4" w:color="000000"/></w:pgBorders></w:sectPr>"#,
     ] {
         let (doc, scene) = read_word(&word_docx(lossy_body, "", ""));
         let mut ctx = Context::pure().with_compat(CompatMode::Native);
@@ -718,4 +722,201 @@ fn reconstruction_preserves_formatting_and_emits_style_loss_for_dropped_props() 
             ctx.diagnostics()
         );
     }
+}
+
+#[test]
+fn reconstruction_preserves_schema_order_grid_before_links_and_rich_formatting() {
+    use crate::writer::DocxWriter;
+    use weavon_core::{BinaryWriter, WriterOptions};
+    use weavon_scene::{Columns, ThemeColor, VerticalAlign};
+
+    let root = format!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{REL}/officeDocument" Target="word/document.xml"/></Relationships>"#
+    );
+    let rels = format!(
+        concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rId1" Type="{REL}/settings" Target="settings.xml"/>"#,
+            r#"<Relationship Id="rId2" Type="{REL}/hyperlink" Target="https://example.com/spec" TargetMode="External"/>"#,
+            r#"</Relationships>"#,
+        ),
+        REL = REL,
+    );
+    let settings = format!(
+        r#"<w:settings xmlns:w="{W}"><w:mirrorMargins/><w:defaultTabStop w:val="360"/><w:evenAndOddHeaders/></w:settings>"#
+    );
+    let document = format!(
+        concat!(
+            r#"<w:document xmlns:w="{W}" xmlns:r="{R}"><w:body>"#,
+            r#"<w:p><w:pPr><w:ind w:left="720" w:hanging="360"/><w:contextualSpacing/></w:pPr>"#,
+            r#"<w:hyperlink r:id="rId2"><w:r><w:t>Spec</w:t></w:r></w:hyperlink>"#,
+            r#"<w:r><w:rPr><w:u w:val="single" w:color="FF0000"/></w:rPr><w:tab/></w:r>"#,
+            r#"<w:hyperlink w:anchor="sec1"><w:r><w:t>Section</w:t></w:r></w:hyperlink></w:p>"#,
+            r#"<w:p><w:r><w:rPr>"#,
+            r#"<w:rFonts w:ascii="Calibri" w:hAnsi="Cambria" w:eastAsia="MS Mincho" w:cs="Arial"/>"#,
+            r#"<w:emboss/><w:color w:val="2F5496" w:themeColor="accent1" w:themeShade="BF"/>"#,
+            r#"<w:w w:val="120"/><w:bdr w:val="single" w:sz="6" w:space="1" w:color="0000FF"/>"#,
+            r#"<w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/>"#,
+            r#"</w:rPr><w:t>Styled</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:rPr><w:sz w:val="36"/></w:rPr></w:pPr></w:p>"#,
+            r#"<w:tbl><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc></w:tr>"#,
+            r#"<w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr><w:tc><w:p><w:r><w:t>B2</w:t></w:r></w:p></w:tc></w:tr>"#,
+            r#"</w:tbl>"#,
+            r#"<w:sectPr><w:pgNumType w:fmt="lowerRoman" w:start="3"/><w:cols w:num="2" w:space="720" w:sep="1"/><w:vAlign w:val="center"/></w:sectPr>"#,
+            r#"</w:body></w:document>"#,
+        ),
+        W = W,
+        R = R,
+    );
+    let mut zip = ArchiveWriter::new();
+    for (name, data) in [
+        ("_rels/.rels", root),
+        ("word/_rels/document.xml.rels", rels),
+        ("word/settings.xml", settings),
+        ("word/document.xml", document),
+    ] {
+        zip.write_deflated(name, data.as_bytes()).unwrap();
+    }
+    let source_bytes = zip.finish().unwrap();
+
+    let (doc, scene) = read_word(&source_bytes);
+    let mut ctx = Context::pure().with_compat(CompatMode::Native);
+    ctx.set_scene(Some(scene));
+    let mut options = WriterOptions::default();
+    options
+        .variables
+        .0
+        .insert("docx-reconstruct".into(), weavon_templates::Val::Bool(true));
+    let written = DocxWriter.write(&doc, &options, &mut ctx).unwrap();
+    let mut archive = weavon_archive::zip::Archive::open(&written, Default::default()).unwrap();
+    let doc_xml = String::from_utf8(archive.read("word/document.xml").unwrap().unwrap()).unwrap();
+    let settings_xml =
+        String::from_utf8(archive.read("word/settings.xml").unwrap().unwrap()).unwrap();
+
+    assert!(
+        doc_xml.find("<w:ind").unwrap() < doc_xml.find("<w:contextualSpacing/>").unwrap(),
+        "w:ind must precede w:contextualSpacing: {doc_xml}"
+    );
+    assert!(
+        settings_xml.find("<w:defaultTabStop").unwrap()
+            < settings_xml.find("<w:evenAndOddHeaders/>").unwrap(),
+        "w:defaultTabStop must precede w:evenAndOddHeaders: {settings_xml}"
+    );
+    assert!(
+        doc_xml.contains(r#"<w:gridBefore w:val="1"/>"#),
+        "{doc_xml}"
+    );
+
+    let (_, reopened) = read_word(&written);
+    let story = reopened.story(reopened.body());
+    let mut paras = story.items().iter().filter_map(|item| match item {
+        Content::Para { para } => Some(reopened.para(*para)),
+        _ => None,
+    });
+    let p0 = paras.next().unwrap();
+    assert!(
+        p0.runs.iter().any(|r| matches!(
+            &r.kind,
+            RunKind::HyperlinkStart {
+                target: LinkTarget::External { url }
+            } if url.as_str() == "https://example.com/spec"
+        )),
+        "external link target lost: {:?}",
+        p0.runs
+    );
+    assert!(
+        p0.runs.iter().any(|r| matches!(
+            &r.kind,
+            RunKind::HyperlinkStart {
+                target: LinkTarget::Bookmark { name }
+            } if name.as_str() == "sec1"
+        )),
+        "bookmark link target lost: {:?}",
+        p0.runs
+    );
+    let tab_run = p0
+        .runs
+        .iter()
+        .find(|r| matches!(r.kind, RunKind::Tab))
+        .unwrap();
+    assert!(
+        reopened.run_format(tab_run.format).underline.is_some(),
+        "tab underline lost"
+    );
+
+    let p1 = paras.next().unwrap();
+    let r1 = reopened.run_format(p1.runs[0].format);
+    let font_name = |id: Option<weavon_scene::FontId>| id.map(|id| reopened.font(id).name.as_str());
+    assert_eq!(font_name(r1.fonts.ascii), Some("Calibri"));
+    assert_eq!(font_name(r1.fonts.h_ansi), Some("Cambria"));
+    assert_eq!(font_name(r1.fonts.east_asia), Some("MS Mincho"));
+    assert_eq!(font_name(r1.fonts.cs), Some("Arial"));
+    assert!(r1.emboss);
+    assert_eq!(r1.scale, Some(120));
+    assert!(r1.border.is_some());
+    assert!(r1.shading.is_some());
+    assert_eq!(
+        r1.color,
+        ColorRef::ThemedRgb {
+            color: Color::rgb(0x2F, 0x54, 0x96),
+            theme: ThemeColor::Accent1,
+            tint: u8::MAX,
+            shade: 0xBF,
+        }
+    );
+
+    let p2 = paras.next().unwrap();
+    assert!(p2.runs.is_empty());
+    assert_eq!(
+        reopened.run_format(p2.mark).size.get(),
+        Length::half_points(36)
+    );
+
+    let table_id = story
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            Content::Table { table } => Some(*table),
+            _ => None,
+        })
+        .unwrap();
+    let table = reopened.table(table_id);
+    let b2 = table
+        .cells()
+        .iter()
+        .find(|c| c.row == 1)
+        .expect("row 1 cell");
+    assert_eq!(b2.col, 1, "gridBefore must keep B2 in column B");
+
+    let sect = word(&reopened, 0);
+    assert_eq!(sect.numbering.format.as_deref(), Some("lowerRoman"));
+    assert_eq!(sect.numbering.start, Some(3));
+    assert_eq!(sect.vertical_align, VerticalAlign::Center);
+    assert!(sect.columns.separator);
+    assert!(matches!(
+        sect.columns.columns,
+        Columns::Equal { count, gap } if count.get() == 2 && gap == Length::twips(720)
+    ));
+
+    let path = std::env::temp_dir().join(format!(
+        "weavon-reconstruct-check-{}.docx",
+        std::process::id()
+    ));
+    std::fs::write(&path, &written).unwrap();
+    let checker =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/check_ooxml_package.py");
+    let result = std::process::Command::new("python3")
+        .arg("-I")
+        .arg(&checker)
+        .arg(&path)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        result.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
 }

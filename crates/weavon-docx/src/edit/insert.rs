@@ -24,6 +24,7 @@ const PARAGRAPH_DROPS: [&str; 8] = [
     "moveTo",
 ];
 const RUN_DROPS: [&str; 1] = ["rPrChange"];
+const PARA_MARK_RUN_DROPS: [&str; 5] = ["ins", "del", "moveFrom", "moveTo", "rPrChange"];
 const ROW_DROPS: [&str; 6] = [
     "tblHeader",
     "cnfStyle",
@@ -645,7 +646,7 @@ impl<'p> Source<'p> {
             self.qname(node, "rPr"),
             self.qname(node, "pPr"),
         );
-        let props = elements
+        let run_props = elements
             .iter()
             .find(|element| element.name == run)
             .and_then(|first| {
@@ -654,8 +655,10 @@ impl<'p> Source<'p> {
                         && element.depth == first.depth + 1
                         && element.name == r_pr
                 })
-            })
-            .or_else(|| {
+            });
+        let (props, drops): (Option<&Element<'_>>, &[&str]) = match run_props {
+            Some(props) => (Some(props), &RUN_DROPS),
+            None => (
                 elements
                     .iter()
                     .find(|element| element.depth == 0 && element.name == p_pr)
@@ -663,11 +666,13 @@ impl<'p> Source<'p> {
                         elements.iter().find(|element| {
                             ppr.contains(element) && element.depth == 1 && element.name == r_pr
                         })
-                    })
-            });
+                    }),
+                &PARA_MARK_RUN_DROPS,
+            ),
+        };
         push_parts(&mut out, &["<", &run, ">"]);
         if let Some(props) = props {
-            self.copy_without(props, &elements, &RUN_DROPS, &mut out);
+            self.copy_without(props, &elements, drops, &mut out);
         }
         push_text(&self.qname(node, ""), text, &mut out);
         push_parts(&mut out, &["</", &run, ">"]);

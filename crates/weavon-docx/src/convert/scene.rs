@@ -10,10 +10,10 @@ mod table_style;
 use weavon_scene::tree::{PandocCell, Slot, TreePath, table_rows};
 use weavon_scene::{
     Attach, BreakKind, DocSettings, Drawing, DrawingContent, DrawingId, DrawingPlacement, Family,
-    FieldKind, FontFace, HeaderSet, Length, LevelDef, ListDef, ListId, ListInstance, ListLevel,
-    ListMark, ListRef, NonEmpty, ParaId, ParaPiece, Paragraph, PtabAlign, PtabBase, Run, RunFormat,
-    RunFormatId, RunKind, SceneBuilder, SceneDoc, SceneError, Section, SectionKind, StoryId,
-    TableId, TextBoxFormat, TrackChanges as SourceChanges,
+    FieldKind, FontFace, HeaderSet, Length, LevelDef, LinkTarget, ListDef, ListId, ListInstance,
+    ListLevel, ListMark, ListRef, NonEmpty, ParaId, ParaPiece, Paragraph, PtabAlign, PtabBase, Run,
+    RunFormat, RunFormatId, RunKind, SceneBuilder, SceneDoc, SceneError, Section, SectionKind,
+    StoryId, TableId, TextBoxFormat, TrackChanges as SourceChanges,
 };
 
 use self::drawing::{Frame, group_parts, picture, picture_rids};
@@ -92,6 +92,7 @@ struct ParaRuns {
     runs: Vec<Run>,
     fields: Vec<usize>,
     has_drawing: bool,
+    in_link: bool,
 }
 
 impl SceneFill {
@@ -166,7 +167,7 @@ impl SceneFill {
             } else if let [BodyItem::Table(_, _, sources)] = added
                 && ns.is_w(child, "tbl")
             {
-                let table = self.table(ns, child, sources);
+                let table = self.table(ns, child, sources, rels);
                 self.items.push(table);
             } else if ns.is_w(child, "sdt") || ns.is_w(child, "customXml") {
                 let mut found = Vec::new();
@@ -187,12 +188,13 @@ impl SceneFill {
         ns: &DocxNs,
         tbl: ElemRef<'_>,
         sources: &[(PandocCell, u32)],
+        rels: &RelsIndex,
     ) -> Option<SourceItem> {
         let StoryTable {
             table,
             owners,
             mut paras,
-        } = self.story_table(ns, tbl, self.b.body())?;
+        } = self.story_table(ns, tbl, self.b.body(), rels)?;
         let mut cells = Vec::new();
         for &(pandoc, tc) in sources {
             if let Some(word) = owners.get(tc as usize).copied().flatten()
@@ -208,7 +210,13 @@ impl SceneFill {
         Some(SourceItem::Table { table, cells })
     }
 
-    fn story_table(&mut self, ns: &DocxNs, tbl: ElemRef<'_>, story: StoryId) -> Option<StoryTable> {
+    fn story_table(
+        &mut self,
+        ns: &DocxNs,
+        tbl: ElemRef<'_>,
+        story: StoryId,
+        rels: &RelsIndex,
+    ) -> Option<StoryTable> {
         let name = ns
             .w_child(tbl, "tblPr")
             .and_then(|pr| ns.w_child(pr, "tblStyle"))
@@ -236,7 +244,7 @@ impl SceneFill {
                     let mut base = (self.styles.para.clone(), self.styles.run.clone());
                     style.text(regions, &mut base.0, &mut base.1);
                     self.base = base;
-                    self.story_items(ns, tc, story, found);
+                    self.story_items(ns, tc, story, rels, found);
                 }
             }
         }
@@ -283,7 +291,7 @@ impl SceneFill {
         rels_part: &str,
     ) -> Option<SourcePara> {
         let body = self.b.body();
-        let para = self.para(ns, p, body);
+        let para = self.para(ns, p, body, rels);
         let sect = ns
             .w_child(p, "pPr")
             .and_then(|ppr| ns.w_child(ppr, "sectPr"));
@@ -371,9 +379,10 @@ impl SceneFill {
                 continue;
             };
             let ns = DocxNs::from_doc(&doc);
+            let rels = load_part_rels(conv.archive, &path, limits).unwrap_or_default();
             let images = conv.part_images(&ns, doc.root(), &path, limits);
             self.images = images.unwrap_or_default();
-            self.story_items(&ns, doc.root(), story, &mut Vec::new());
+            self.story_items(&ns, doc.root(), story, &rels, &mut Vec::new());
         }
     }
 
@@ -382,6 +391,7 @@ impl SceneFill {
         ns: &DocxNs,
         parent: ElemRef<'_>,
         story: StoryId,
+        rels: &RelsIndex,
         found: &mut Vec<SourcePara>,
     ) {
         if self.depth > MAX_DEPTH {
@@ -390,18 +400,26 @@ impl SceneFill {
         self.depth += 1;
         for child in parent.elements().filter(|c| ns.in_w(*c)) {
             weavon_ast::match_name! { child.local(),
-                "p" => found.extend(self.para(ns, child, story)),
+                "p" => found.extend(self.para(ns, child, story, rels)),
                 "tbl" => {
-                    self.story_table(ns, child, story);
+                    self.story_table(ns, child, story, rels);
                 },
-                "sdt" | "sdtContent" | "customXml" => self.story_items(ns, child, story, found),
+                "sdt" | "sdtContent" | "customXml" => {
+                    self.story_items(ns, child, story, rels, found);
+                },
                 _ => {}
             }
         }
         self.depth -= 1;
     }
 
-    fn para(&mut self, ns: &DocxNs, p: ElemRef<'_>, story: StoryId) -> Option<SourcePara> {
+    fn para(
+        &mut self,
+        ns: &DocxNs,
+        p: ElemRef<'_>,
+        story: StoryId,
+        rels: &RelsIndex,
+    ) -> Option<SourcePara> {
         if self.failed {
             return None;
         }
@@ -471,8 +489,9 @@ impl SceneFill {
             runs: Vec::new(),
             fields: Vec::new(),
             has_drawing: false,
+            in_link: false,
         };
-        self.inlines(ns, p, &base, &mut runs, 0);
+        self.inlines(ns, p, &base, &mut runs, rels, 0);
         let count = u32::try_from(runs.runs.len()).ok()?;
         let has_text = |run: &Run| matches!(&run.kind, RunKind::Text { text } if text.bytes().any(|b| !b.is_ascii_whitespace()));
         let has_content = runs.has_drawing || runs.runs.iter().any(has_text);
@@ -547,8 +566,16 @@ impl SceneFill {
 
     fn format(&mut self, props: &RunProps) -> std::result::Result<RunFormat, SceneError> {
         let mut format = props.format();
-        if let Some(name) = props.latin_font(&self.theme) {
-            format.fonts.ascii = Some(self.b.font(FontFace::new(name.into_text()))?);
+        let [ascii, h_ansi, east_asia, cs] = props.fonts(&self.theme);
+        for (name, slot) in [
+            (ascii, &mut format.fonts.ascii),
+            (h_ansi, &mut format.fonts.h_ansi),
+            (east_asia, &mut format.fonts.east_asia),
+            (cs, &mut format.fonts.cs),
+        ] {
+            if let Some(name) = name {
+                *slot = Some(self.b.font(FontFace::new(name.into_text()))?);
+            }
         }
         Ok(format)
     }
@@ -567,6 +594,7 @@ impl SceneFill {
         parent: ElemRef<'_>,
         base: &RunProps,
         out: &mut ParaRuns,
+        rels: &RelsIndex,
         depth: usize,
     ) {
         if depth > MAX_DEPTH || self.failed {
@@ -574,21 +602,39 @@ impl SceneFill {
         }
         for child in shown_children(ns, parent) {
             match child.local() {
-                "r" => self.run(ns, child, base, out),
+                "r" => self.run(ns, child, base, out, rels),
                 "br" | "cr" => {
                     let Some(format) = self.run_format(base) else {
                         return;
                     };
                     out.runs.push(Run::new(break_run(ns, child), format));
                 }
-                "hyperlink" | "smartTag" | "customXml" | "sdt" | "sdtContent" | "dir" | "bdo" => {
-                    self.inlines(ns, child, base, out, depth + 1);
+                "hyperlink" => {
+                    let target = (!out.in_link)
+                        .then(|| hyperlink_target(ns, child, rels))
+                        .flatten();
+                    if let Some(target) = target {
+                        let Some(format) = self.run_format(base) else {
+                            return;
+                        };
+                        out.runs
+                            .push(Run::new(RunKind::HyperlinkStart { target }, format));
+                        out.in_link = true;
+                        self.inlines(ns, child, base, out, rels, depth + 1);
+                        out.in_link = false;
+                        out.runs.push(Run::new(RunKind::HyperlinkEnd, format));
+                    } else {
+                        self.inlines(ns, child, base, out, rels, depth + 1);
+                    }
+                }
+                "smartTag" | "customXml" | "sdt" | "sdtContent" | "dir" | "bdo" => {
+                    self.inlines(ns, child, base, out, rels, depth + 1);
                 }
                 "ins" | "moveTo" if self.keeps_inserted_runs => {
-                    self.inlines(ns, child, base, out, depth + 1);
+                    self.inlines(ns, child, base, out, rels, depth + 1);
                 }
                 "del" | "moveFrom" if self.keeps_deleted_runs => {
-                    self.inlines(ns, child, base, out, depth + 1);
+                    self.inlines(ns, child, base, out, rels, depth + 1);
                 }
                 "fldSimple" => {
                     let Some(format) = self.run_format(base) else {
@@ -602,7 +648,7 @@ impl SceneFill {
                     };
                     out.runs.push(Run::new(begin, format));
                     out.runs.push(Run::new(RunKind::FieldSeparate, format));
-                    self.inlines(ns, child, base, out, depth + 1);
+                    self.inlines(ns, child, base, out, rels, depth + 1);
                     out.runs.push(Run::new(RunKind::FieldEnd, format));
                 }
                 _ => {}
@@ -610,7 +656,14 @@ impl SceneFill {
         }
     }
 
-    fn run(&mut self, ns: &DocxNs, r: ElemRef<'_>, base: &RunProps, out: &mut ParaRuns) {
+    fn run(
+        &mut self,
+        ns: &DocxNs,
+        r: ElemRef<'_>,
+        base: &RunProps,
+        out: &mut ParaRuns,
+        rels: &RelsIndex,
+    ) {
         let mut props = base.clone();
         if let Some(rpr) = ns.w_child(r, "rPr") {
             let char_style = ns
@@ -655,7 +708,7 @@ impl SceneFill {
                 "tab" => RunKind::Tab,
                 "ptab" => positional_tab(ns, child),
                 "drawing" | "pict" | "object" => {
-                    self.drawings(ns, child, format, out);
+                    self.drawings(ns, child, format, out, rels);
                     continue;
                 }
                 "br" | "cr" => break_run(ns, child),
@@ -694,7 +747,14 @@ impl SceneFill {
         }
     }
 
-    fn drawings(&mut self, ns: &DocxNs, el: ElemRef<'_>, format: RunFormatId, out: &mut ParaRuns) {
+    fn drawings(
+        &mut self,
+        ns: &DocxNs,
+        el: ElemRef<'_>,
+        format: RunFormatId,
+        out: &mut ParaRuns,
+        rels: &RelsIndex,
+    ) {
         out.has_drawing = true;
         let mut frames = Vec::new();
         if ns.is_w(el, "drawing") {
@@ -713,7 +773,7 @@ impl SceneFill {
                 group_parts(ns, container)
             };
             if parts.is_empty() {
-                self.shape(ns, container, frame, format, out);
+                self.shape(ns, container, frame, format, out, rels);
                 continue;
             }
             let Some((group, _)) = self.drawing(frame, DrawingContent::Group, format, out) else {
@@ -725,7 +785,7 @@ impl SceneFill {
                     placement: DrawingPlacement::InGroup { group, offset },
                     extent: part.extent,
                 };
-                self.shape(ns, part.shape, frame, format, out);
+                self.shape(ns, part.shape, frame, format, out, rels);
             }
         }
     }
@@ -738,6 +798,7 @@ impl SceneFill {
         frame: Frame,
         format: RunFormatId,
         out: &mut ParaRuns,
+        rels: &RelsIndex,
     ) {
         let mut rids = picture_rids(ns, shape).into_iter().flatten();
         if let Some(src) = rids
@@ -758,7 +819,7 @@ impl SceneFill {
                 format: TextBoxFormat::default(),
             };
             if let Some((_, Some(story))) = self.drawing(frame, content, format, out) {
-                self.story_items(ns, text, story, &mut Vec::new());
+                self.story_items(ns, text, story, rels, &mut Vec::new());
             }
         }
     }
@@ -953,6 +1014,27 @@ fn positional_tab(ns: &DocxNs, ptab: ElemRef<'_>) -> RunKind {
         },
         leader: tab_leader(w("leader")),
     }
+}
+
+fn hyperlink_target(ns: &DocxNs, el: ElemRef<'_>, rels: &RelsIndex) -> Option<LinkTarget> {
+    let rid = el
+        .attr_ns_id(ns.r_uri, "id")
+        .or_else(|| el.attr_local("id"));
+    let anchor = el.attr_w(ns.w_uri, "anchor").filter(|a| !a.is_empty());
+    if let Some(target) = rid
+        .and_then(|id| rels.get(id))
+        .map(|rel| rel.target)
+        .filter(|target| !target.is_empty())
+    {
+        let url = match anchor {
+            Some(anchor) => format!("{target}#{anchor}").into_text(),
+            None => target.into_text(),
+        };
+        return Some(LinkTarget::External { url });
+    }
+    anchor.map(|name| LinkTarget::Bookmark {
+        name: name.into_text(),
+    })
 }
 
 fn break_run(ns: &DocxNs, el: ElemRef<'_>) -> RunKind {
