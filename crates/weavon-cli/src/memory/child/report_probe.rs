@@ -1,7 +1,7 @@
 //! Private supervised child probe for `weavon report` reduction attempts.
 
 use std::io::{self, Read, Write};
-use std::process::{ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{ChildStderr, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
@@ -100,6 +100,23 @@ impl Drop for RunningChildGuard {
     }
 }
 
+enum PipeTask<'a> {
+    Write(ChildStdin, Vec<u8>, &'a [u8]),
+    Drain(ChildStderr),
+}
+
+fn run_pipe_task(task: PipeTask<'_>) -> Unforwarded {
+    match task {
+        PipeTask::Write(mut stdin, header, candidate) => {
+            let _ = stdin.write_all(&header);
+            let _ = stdin.write_all(candidate);
+            let _ = stdin.flush();
+            Unforwarded::default()
+        }
+        PipeTask::Drain(stderr) => drain_probe_stderr(stderr),
+    }
+}
+
 /// Runs one candidate document in a fresh, isolated child process with bounded
 /// pipes, no inherited logging, no output file, and a shared monotonic deadline.
 #[cold]
@@ -150,7 +167,7 @@ pub(crate) fn run_report_probe(
         }
         Err(_) => return FaultPredicate::Inconclusive,
     };
-    let (Some(mut stdin), Some(stdout), Some(stderr)) =
+    let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
         let _ = child.kill();
@@ -161,14 +178,11 @@ pub(crate) fn run_report_probe(
     *lock_running() = Some(child);
     let guard = RunningChildGuard;
 
-    let (timed_out, status, stdout_bytes, stderr_state) = std::thread::scope(|scope| {
-        let _writer = scope.spawn(move || {
-            let _ = stdin.write_all(&header);
-            let _ = stdin.write_all(candidate);
-            let _ = stdin.flush();
-        });
-        let stdout_handle = scope.spawn(move || read_probe_stdout(stdout));
-        let stderr_handle = scope.spawn(move || drain_probe_stderr(stderr));
+    let (timed_out, status, stderr_state) = std::thread::scope(|scope| {
+        let write_job = PipeTask::Write(stdin, header, candidate);
+        let drain_job = PipeTask::Drain(stderr);
+        let _writer = scope.spawn(move || run_pipe_task(write_job));
+        let stderr_handle = scope.spawn(move || run_pipe_task(drain_job));
 
         let mut timed_out = false;
         let status = loop {
@@ -202,9 +216,8 @@ pub(crate) fn run_report_probe(
             }
         };
 
-        let stdout_bytes = stdout_handle.join().unwrap_or_default();
         let stderr_state = stderr_handle.join().unwrap_or_default();
-        (timed_out, status, stdout_bytes, stderr_state)
+        (timed_out, status, stderr_state)
     });
     drop(guard);
 
@@ -220,6 +233,10 @@ pub(crate) fn run_report_probe(
     {
         return FaultPredicate::Limit;
     }
+    let mut stdout_bytes = Vec::with_capacity(PROBE_RES_LEN);
+    let _ = stdout
+        .take((PROBE_RES_LEN + 1) as u64)
+        .read_to_end(&mut stdout_bytes);
     if let Some(predicate) = decode_probe_status(&stdout_bytes) {
         return predicate;
     }
@@ -229,24 +246,12 @@ pub(crate) fn run_report_probe(
     FaultPredicate::Inconclusive
 }
 
-fn read_probe_stdout(stdout: ChildStdout) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(PROBE_RES_LEN);
-    let _ = stdout
-        .take((PROBE_RES_LEN + 1) as u64)
-        .read_to_end(&mut bytes);
-    bytes
-}
-
 fn drain_probe_stderr(mut stderr: ChildStderr) -> Unforwarded {
     let mut state = Unforwarded::default();
     let mut buf = [0u8; 1024];
     let overlap = STOP_MARK.len().max(ALLOCATION_FAILURE.len());
     let mut window = Vec::with_capacity(overlap + buf.len());
-    loop {
-        let read = match stderr.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => n,
-        };
+    while let Ok(read @ 1..) = stderr.read(&mut buf) {
         let chunk = buf.at(..read);
         window.extend_from_slice(chunk);
         if !state.stop_marked && find(&window, STOP_MARK).is_some() {
@@ -277,10 +282,7 @@ fn drain_probe_stderr(mut stderr: ChildStderr) -> Unforwarded {
 #[cfg(unix)]
 fn is_resource_signal(status: ExitStatus) -> bool {
     use std::os::unix::process::ExitStatusExt;
-    const SIGKILL: i32 = 9;
-    const SIGXCPU: i32 = 24;
-    const SIGXFSZ: i32 = 25;
-    matches!(status.signal(), Some(SIGKILL | SIGXCPU | SIGXFSZ))
+    matches!(status.signal(), Some(9 | 24 | 25))
 }
 
 #[cfg(not(unix))]
@@ -391,18 +393,19 @@ fn encode_probe_header(
     attempt_timeout: Duration,
     candidate_len: usize,
 ) -> Option<Vec<u8>> {
-    let from = spec.from_name.as_bytes();
-    let to = spec.to_name.as_bytes();
+    let (from, to) = (spec.from_name.as_bytes(), spec.to_name.as_bytes());
     if from.len() > PROBE_MAX_FORMAT_NAME || to.len() > PROBE_MAX_FORMAT_NAME {
         return None;
     }
     let timeout_ms = u64::try_from(attempt_timeout.as_millis()).unwrap_or(u64::MAX);
     let mut buf = Vec::with_capacity(40 + from.len() + to.len());
     buf.extend_from_slice(PROBE_REQ_MAGIC);
-    buf.push(encode_format(spec.input_format));
-    buf.push(encode_format(spec.target_format));
-    buf.push(u8::from(!spec.compat.is_native()));
-    buf.push(u8::from(spec.standalone));
+    buf.extend_from_slice(&[
+        encode_format(spec.input_format),
+        encode_format(spec.target_format),
+        u8::from(!spec.compat.is_native()),
+        u8::from(spec.standalone),
+    ]);
     buf.extend_from_slice(&spec.memory_limit.bytes().to_le_bytes());
     buf.extend_from_slice(&timeout_ms.to_le_bytes());
     buf.extend_from_slice(&(from.len() as u16).to_le_bytes());
@@ -416,20 +419,16 @@ fn encode_probe_header(
 fn read_probe_header(stdin: &mut impl Read) -> Option<DecodedProbeRequest> {
     let mut fixed = [0u8; 40];
     stdin.read_exact(&mut fixed).ok()?;
-    if fixed.at(..8) != PROBE_REQ_MAGIC {
+    if fixed.at(..8) != PROBE_REQ_MAGIC || fixed[11] > 1 {
         return None;
     }
-    let input_format = decode_format(fixed[8])?;
-    let target_format = decode_format(fixed[9])?;
+    let input_format = FORMATS.get(usize::from(fixed[8])).copied()?;
+    let target_format = FORMATS.get(usize::from(fixed[9])).copied()?;
     let compat = match fixed[10] {
         0 => weavon::CompatMode::Native,
         1 => weavon::CompatMode::Pandoc,
         _ => return None,
     };
-    if fixed[11] > 1 {
-        return None;
-    }
-    let standalone = fixed[11] == 1;
     let memory_limit = u64::from_le_bytes(fixed.at(12..20).try_into().ok()?);
     let attempt_timeout_ms = u64::from_le_bytes(fixed.at(20..28).try_into().ok()?);
     let from_len = usize::from(u16::from_le_bytes(fixed.at(28..30).try_into().ok()?));
@@ -449,7 +448,7 @@ fn read_probe_header(stdin: &mut impl Read) -> Option<DecodedProbeRequest> {
         input_format,
         target_format,
         compat,
-        standalone,
+        standalone: fixed[11] == 1,
         memory_limit,
         attempt_timeout_ms,
         from_name: String::from_utf8(from_buf).ok()?,
@@ -469,7 +468,7 @@ fn write_probe_status(predicate: FaultPredicate) {
             frame[4] = 3;
             frame[5] = encode_format(sig.target);
             frame[6] = encode_stage(sig.stage);
-            frame[7] = encode_fault_code(sig.code);
+            frame[7] = FAULT_CODES.iter().position(|c| *c == sig.code).unwrap_or(0) as u8;
             frame[8..12].copy_from_slice(&sig.class.to_le_bytes());
             frame[12..20].copy_from_slice(&sig.site.to_le_bytes());
         }
@@ -488,9 +487,9 @@ fn decode_probe_status(bytes: &[u8]) -> Option<FaultPredicate> {
         1 => Some(FaultPredicate::Limit),
         2 => Some(FaultPredicate::Inconclusive),
         3 => Some(FaultPredicate::Reproduced(Signature {
-            target: decode_format(bytes[5])?,
+            target: FORMATS.get(usize::from(bytes[5])).copied()?,
             stage: decode_stage(bytes[6])?,
-            code: decode_fault_code(bytes[7])?,
+            code: FAULT_CODES.get(usize::from(bytes[7])).copied()?,
             class: u32::from_le_bytes(bytes.at(8..12).try_into().ok()?),
             site: u64::from_le_bytes(bytes.at(12..20).try_into().ok()?),
         })),
@@ -515,13 +514,10 @@ fn run_probe_conversion(
     context.set_progress_sink(Some(Arc::new(move |event: &ProgressEvent| {
         let mapped = match event.stage {
             weavon::Stage::Read => Stage::Read,
-            weavon::Stage::Include
-            | weavon::Stage::Filter
-            | weavon::Stage::Crossref
-            | weavon::Stage::Citeproc => Stage::Transform,
             weavon::Stage::Layout => Stage::Layout,
             weavon::Stage::Write => Stage::Write,
             weavon::Stage::Lint | weavon::Stage::Chunk | weavon::Stage::Diff => Stage::Check,
+            _ => Stage::Transform,
         };
         tracked.store(encode_stage(mapped), Ordering::Release);
     })));
@@ -540,8 +536,8 @@ fn run_probe_conversion(
         };
         let mut reader_options = weavon::ReaderOptions::default();
         reader_options.native_features = req.compat.is_native();
-        let doc = (|| -> weavon::Result<weavon::ast::Pandoc> {
-            reader_options.extensions = from_spec.extensions_with_mode(req.compat)?;
+        let doc = from_spec.extensions_with_mode(req.compat).and_then(|exts| {
+            reader_options.extensions = exts;
             match reader {
                 Reader::Binary(r) => r.read(candidate, &reader_options, &mut context),
                 Reader::Text(r) => {
@@ -560,21 +556,14 @@ fn run_probe_conversion(
                     r.read(&sources, &reader_options, &mut context)
                 }
             }
-        })();
-        match doc {
-            Ok(doc) => {
-                stage.store(encode_stage(Stage::Layout), Ordering::Release);
-                let mut writer_options = WriterOptions::default();
-                writer_options.native_features = req.compat.is_native();
-                weavon_pdf::write_embedded_pdf_from_writer_options(
-                    &doc,
-                    &writer_options,
-                    &mut context,
-                )
+        });
+        doc.and_then(|doc| {
+            stage.store(encode_stage(Stage::Layout), Ordering::Release);
+            let mut writer_options = WriterOptions::default();
+            writer_options.native_features = req.compat.is_native();
+            weavon_pdf::write_embedded_pdf_from_writer_options(&doc, &writer_options, &mut context)
                 .map(|_| ())
-            }
-            Err(err) => Err(err),
-        }
+        })
     } else {
         let mut options = PipelineOptions::new(req.compat, req.to_name.as_str());
         options.from = Some(from.to_owned());
@@ -699,20 +688,7 @@ fn hash_panic_location(location: Option<&std::panic::Location<'_>>) -> u64 {
     hash
 }
 
-const PUBLIC_ERROR_QUOTES: &[&str] = &[
-    "pandoc-api-version",
-    "meta",
-    "blocks",
-    "t",
-    "c",
-    "citationId",
-    "citationPrefix",
-    "citationSuffix",
-    "citationMode",
-    "citationNoteNum",
-    "citationHash",
-    "unMeta",
-];
+const PUBLIC_ERROR_QUOTES: &str = "pandoc-api-version meta blocks t c citationId citationPrefix citationSuffix citationMode citationNoteNum citationHash unMeta";
 
 fn hash_normalized_line(hash: &mut u64, emitted: &mut usize, text: &str) {
     let bytes = text.as_bytes();
@@ -739,7 +715,9 @@ fn hash_normalized_line(hash: &mut u64, emitted: &mut usize, text: &str) {
             if quote == b'"'
                 && content_end <= bytes.len()
                 && let Ok(inner) = std::str::from_utf8(&bytes[content_start..content_end])
-                && PUBLIC_ERROR_QUOTES.contains(&inner)
+                && PUBLIC_ERROR_QUOTES
+                    .split_ascii_whitespace()
+                    .any(|k| k == inner)
             {
                 for byte in inner.bytes() {
                     *hash = fnv1a_step(*hash, byte.to_ascii_lowercase());
@@ -821,23 +799,18 @@ fn is_yaml_snippet_line(line: &str) -> bool {
 }
 
 fn hash_normalized_detail(text: &str) -> u64 {
-    let lines: Vec<&str> = text.lines().collect();
+    let mut lines = text.lines().peekable();
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     let mut emitted = 0usize;
     let mut saw_error_at = false;
-    let mut idx = 0usize;
-    while idx < lines.len() && emitted < 256 {
-        let line = lines[idx];
-        if is_yaml_snippet_line(line) {
-            idx += 1;
+    while emitted < 256
+        && let Some(line) = lines.next()
+    {
+        if is_yaml_snippet_line(line) || is_caret_line(line) {
             continue;
         }
-        if lines.get(idx + 1).is_some_and(|next| is_caret_line(next)) {
-            idx += 2;
-            continue;
-        }
-        if is_caret_line(line) {
-            idx += 1;
+        if lines.peek().is_some_and(|next| is_caret_line(next)) {
+            let _ = lines.next();
             continue;
         }
         if emitted > 0 {
@@ -847,58 +820,58 @@ fn hash_normalized_detail(text: &str) -> u64 {
         if line.starts_with("Error at ") {
             saw_error_at = true;
             hash_normalized_line(&mut hash, &mut emitted, line);
-        } else if saw_error_at && let Some(after) = line.strip_prefix("unexpected ") {
+            continue;
+        }
+        if saw_error_at && let Some(after) = line.strip_prefix("unexpected ") {
             let trimmed = after.trim();
-            if trimmed == "end of input" {
-                hash_normalized_line(&mut hash, &mut emitted, line);
+            let normalized = if trimmed == "end of input" {
+                line
             } else if trimmed.starts_with("\\end{") && trimmed.ends_with('}') {
-                hash_normalized_line(&mut hash, &mut emitted, "unexpected \\end{E}");
+                "unexpected \\end{E}"
             } else if !trimmed.is_empty()
                 && trimmed.chars().all(|c| c.is_alphanumeric() || c == '_')
             {
-                hash_normalized_line(&mut hash, &mut emitted, "unexpected W");
+                "unexpected W"
             } else {
-                hash_normalized_line(&mut hash, &mut emitted, line);
+                line
+            };
+            hash_normalized_line(&mut hash, &mut emitted, normalized);
+            continue;
+        }
+        let mut matched = false;
+        for (pat, repl) in [
+            ("Unknown MetaValue constructor ", "W"),
+            ("], but got ", "W"),
+            ("undefined alias *", "K"),
+            ("Loop encountered in expanding macro ", "M"),
+        ] {
+            if let Some(pos) = line.find(pat) {
+                hash_normalized_line(&mut hash, &mut emitted, &line[..pos + pat.len()]);
+                hash_normalized_line(&mut hash, &mut emitted, repl);
+                matched = true;
+                break;
             }
-        } else if let Some(pos) = line.find("Unknown MetaValue constructor ") {
-            let prefix_end = pos + "Unknown MetaValue constructor ".len();
-            hash_normalized_line(&mut hash, &mut emitted, &line[..prefix_end]);
-            hash_normalized_line(&mut hash, &mut emitted, "W");
-        } else if let Some(pos) = line.find("], but got ") {
-            let prefix_end = pos + "], but got ".len();
-            hash_normalized_line(&mut hash, &mut emitted, &line[..prefix_end]);
-            hash_normalized_line(&mut hash, &mut emitted, "W");
-        } else if let Some(pos) = line.find("undefined alias *") {
-            let prefix_end = pos + "undefined alias *".len();
-            hash_normalized_line(&mut hash, &mut emitted, &line[..prefix_end]);
+        }
+        if matched {
+            continue;
+        }
+        if let Some(alias_pos) = line.find(": the alias *")
+            && let Some(colon_pos) = line[..alias_pos].rfind(": ")
+        {
+            let tail = &line[alias_pos + ": the alias *".len()..];
+            let suffix = tail.find(' ').map_or("", |sp| &tail[sp..]);
+            hash_normalized_line(&mut hash, &mut emitted, &line[..colon_pos + 2]);
+            hash_normalized_line(&mut hash, &mut emitted, "K: the alias *K");
+            hash_normalized_line(&mut hash, &mut emitted, suffix);
+        } else if let Some(alias_pos) = line.find(": the aliases add more than ")
+            && let Some(colon_pos) = line[..alias_pos].rfind(": ")
+        {
+            hash_normalized_line(&mut hash, &mut emitted, &line[..colon_pos + 2]);
             hash_normalized_line(&mut hash, &mut emitted, "K");
-        } else if let Some(pos) = line.find("Loop encountered in expanding macro ") {
-            let prefix_end = pos + "Loop encountered in expanding macro ".len();
-            hash_normalized_line(&mut hash, &mut emitted, &line[..prefix_end]);
-            hash_normalized_line(&mut hash, &mut emitted, "M");
-        } else if let Some(alias_pos) = line.find(": the alias *") {
-            let suffix = line[alias_pos + ": the alias *".len()..]
-                .find(' ')
-                .map_or("", |sp| &line[alias_pos + ": the alias *".len() + sp..]);
-            if let Some(colon_pos) = line[..alias_pos].rfind(": ") {
-                hash_normalized_line(&mut hash, &mut emitted, &line[..colon_pos + 2]);
-                hash_normalized_line(&mut hash, &mut emitted, "K: the alias *K");
-                hash_normalized_line(&mut hash, &mut emitted, suffix);
-            } else {
-                hash_normalized_line(&mut hash, &mut emitted, line);
-            }
-        } else if let Some(alias_pos) = line.find(": the aliases add more than ") {
-            if let Some(colon_pos) = line[..alias_pos].rfind(": ") {
-                hash_normalized_line(&mut hash, &mut emitted, &line[..colon_pos + 2]);
-                hash_normalized_line(&mut hash, &mut emitted, "K");
-                hash_normalized_line(&mut hash, &mut emitted, &line[alias_pos..]);
-            } else {
-                hash_normalized_line(&mut hash, &mut emitted, line);
-            }
+            hash_normalized_line(&mut hash, &mut emitted, &line[alias_pos..]);
         } else {
             hash_normalized_line(&mut hash, &mut emitted, line);
         }
-        idx += 1;
     }
     hash
 }
@@ -907,24 +880,12 @@ fn encode_format(format: Format) -> u8 {
     FORMATS.iter().position(|f| *f == format).unwrap_or(0) as u8
 }
 
-fn decode_format(tag: u8) -> Option<Format> {
-    FORMATS.get(usize::from(tag)).copied()
-}
-
 fn encode_stage(stage: Stage) -> u8 {
     STAGES.iter().position(|s| *s == stage).unwrap_or(0) as u8
 }
 
 fn decode_stage(tag: u8) -> Option<Stage> {
     STAGES.get(usize::from(tag)).copied()
-}
-
-fn encode_fault_code(code: FaultCode) -> u8 {
-    FAULT_CODES.iter().position(|c| *c == code).unwrap_or(0) as u8
-}
-
-fn decode_fault_code(tag: u8) -> Option<FaultCode> {
-    FAULT_CODES.get(usize::from(tag)).copied()
 }
 
 #[cfg(test)]

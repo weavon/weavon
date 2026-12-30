@@ -12,53 +12,70 @@ struct Ids {
 }
 
 impl Ids {
-    fn write(&mut self, prefix: &str, tag: &str, out: &mut Output<'_>) -> Result<()> {
+    fn write(&mut self, prefix: &str, tag: &str, out: &mut Output<'_>) {
         match (prefix, tag) {
             ("w", "style") => {
-                write!(out, r#" w:styleId="w{}""#, self.style)?;
+                out.push(" w:styleId=\"w");
+                out.uint(self.style);
+                out.byte(b'"');
                 self.style += 1;
             }
             ("w", "bookmarkStart") => {
-                write!(out, r#" w:id="{0}" w:name="w{0}""#, self.bookmark)?;
+                out.push(" w:id=\"");
+                out.uint(self.bookmark);
+                out.push("\" w:name=\"w");
+                out.uint(self.bookmark);
+                out.byte(b'"');
                 self.bookmark += 1;
             }
             ("w", "bookmarkEnd") => {
-                write!(out, r#" w:id="{}""#, self.end)?;
+                out.push(" w:id=\"");
+                out.uint(self.end);
+                out.byte(b'"');
                 self.end += 1;
             }
             ("p", "cNvPr") => {
                 self.shape += 1;
-                write!(out, r#" id="{0}" name="w{0}""#, self.shape)?;
+                out.push(" id=\"");
+                out.uint(self.shape);
+                out.push("\" name=\"w");
+                out.uint(self.shape);
+                out.byte(b'"');
             }
             ("w", "footnote" | "endnote") => {
                 self.note += 1;
-                write!(out, r#" w:id="{}""#, self.note)?;
+                out.push(" w:id=\"");
+                out.uint(self.note);
+                out.byte(b'"');
             }
             ("w", "num") => {
                 self.num += 1;
-                write!(out, r#" w:numId="{}""#, self.num)?;
+                out.push(" w:numId=\"");
+                out.uint(self.num);
+                out.byte(b'"');
             }
             ("w", "abstractNum") => {
-                write!(out, r#" w:abstractNumId="{}""#, self.abstract_num)?;
+                out.push(" w:abstractNumId=\"");
+                out.uint(self.abstract_num);
+                out.byte(b'"');
                 self.abstract_num += 1;
             }
             _ => {}
         }
-        Ok(())
     }
 }
 
+#[inline(never)]
 fn emit(t: &Tree, parent: usize, ids: &mut Ids, out: &mut Output<'_>) -> Result<()> {
     for i in t.children(Some(parent)) {
         match t.piece(i) {
-            Pair(text, "") => out.write_str(text)?,
+            Pair(text, "") => out.push(text),
             Tag(prefix, local, attr) => {
-                let sep = if prefix.is_empty() { "" } else { ":" };
-                write!(out, "<{prefix}{sep}{local}{attr}")?;
-                ids.write(prefix, local, out)?;
-                out.write_char('>')?;
+                out.open_tag(prefix, local, attr);
+                ids.write(prefix, local, out);
+                out.byte(b'>');
                 emit(t, i, ids, out)?;
-                write!(out, "</{prefix}{sep}{local}>")?;
+                out.close_tag(prefix, local);
             }
             _ => return Err(Unsafe),
         }
@@ -73,12 +90,67 @@ fn uses(t: &Tree, parent: usize, prefix: &str) -> bool {
 
 fn numbered(path: &str, n: usize, suffix: &str, f: &mut Fuel) -> Result<String> {
     let mut out = Output::new(f);
-    write!(out, "{path}{n}{suffix}")?;
-    String::from_utf8(out.finish()).map_err(|_| Unsafe)
+    out.push(path);
+    out.uint(n);
+    out.push(suffix);
+    String::from_utf8(out.finish()?).map_err(|_| Unsafe)
 }
 
-type Parts = BoundedVec<(Cow<'static, str>, Vec<u8>)>;
+fn push_rel(out: &mut Output<'_>, id: usize, rel: &str, target: &str) {
+    out.push("<Relationship Id=\"r");
+    out.uint(id);
+    out.push("\" Type=\"");
+    out.push(REL);
+    out.byte(b'/');
+    out.push(rel);
+    out.push("\" Target=\"");
+    out.push(target);
+    out.push("\"/>");
+}
 
+struct PartEntry {
+    name: Cow<'static, str>,
+    data: Vec<u8>,
+    ty: &'static str,
+    rel: &'static str,
+}
+
+fn push_part(
+    parts: &mut BoundedVec<PartEntry>,
+    name: Cow<'static, str>,
+    data: Vec<u8>,
+    ty: &'static str,
+    rel: &'static str,
+    f: &mut Fuel,
+) -> Result<()> {
+    parts.push(
+        PartEntry {
+            name,
+            data,
+            ty,
+            rel,
+        },
+        f,
+    )?;
+    Ok(())
+}
+
+fn push_single_rel(
+    parts: &mut BoundedVec<PartEntry>,
+    path: Cow<'static, str>,
+    rel: &str,
+    target: &str,
+    f: &mut Fuel,
+) -> Result<()> {
+    let mut out = Output::new(f);
+    out.push(REL_START);
+    push_rel(&mut out, 1, rel, target);
+    out.push("</Relationships>");
+    let data = out.finish()?;
+    push_part(parts, path, data, "", "", f)
+}
+
+#[inline(never)]
 pub(crate) fn render(
     t: &Tree,
     reusable: &mut Vec<u8>,
@@ -86,12 +158,11 @@ pub(crate) fn render(
     codec: &mut dyn Codec,
 ) -> Result<Vec<u8>> {
     let (main, rel_name, main_type) = main_part(t.format)?;
-    let mut parts = Parts::new();
+    let mut parts: BoundedVec<PartEntry> = BoundedVec::new();
     let mut pages = 0;
     let mut headers = 0;
     let mut footers = 0;
     let mut layouts = 0;
-    let mut relationships = BoundedVec::new();
     let mut shared = false;
     let mut needs_shared = false;
     let mut styles = false;
@@ -121,19 +192,28 @@ pub(crate) fn render(
         } else {
             Output::new(f)
         };
-        write!(out, "<{root}")?;
+        out.byte(b'<');
+        out.push(root);
         let root_prefix = root.split_once(':').map_or("", |(p, _)| p);
         for (prefix, ns) in [("w", W), ("", X), ("p", P), ("a", A), ("m", M)] {
             if prefix == root_prefix || uses(t, i, prefix) {
-                let sep = if prefix.is_empty() { "" } else { ":" };
-                write!(out, r#" xmlns{sep}{prefix}="{ns}""#)?;
+                out.push(" xmlns");
+                if !prefix.is_empty() {
+                    out.byte(b':');
+                    out.push(prefix);
+                }
+                out.push("=\"");
+                out.push(ns);
+                out.byte(b'"');
             }
         }
-        out.write_char('>')?;
+        out.byte(b'>');
         let mut ids = Ids::default();
         emit(t, i, &mut ids, &mut out)?;
-        write!(out, "</{root}>")?;
-        let xml = out.finish();
+        out.push("</");
+        out.push(root);
+        out.byte(b'>');
+        let xml = out.finish()?;
         let s = core::str::from_utf8(&xml).map_err(|_| Unsafe)?;
         match role {
             Document => {
@@ -146,108 +226,119 @@ pub(crate) fn render(
             Sheet => needs_shared |= s.contains("t=\"s\""),
             _ => {}
         }
-        relationships.push((ty, rel), f)?;
-        parts.push((name, xml), f)?;
+        push_part(&mut parts, name, xml, ty, rel, f)?;
     }
     if needs_styles && !styles || needs_shared && !shared || t.format != Format::Docx && pages == 0
     {
         return Err(Unsafe);
     }
     let mut rels = Output::new(f);
-    rels.write_str(REL_START)?;
+    rels.push(REL_START);
     let mut has_links = false;
-    for (i, ((name, _), (_, rel))) in parts.iter().zip(relationships.iter()).enumerate() {
-        if !matches!(*rel, "" | "slideLayout") {
-            let target = name.split_once('/').ok_or(Unsafe)?.1;
-            write!(
-                rels,
-                r#"<Relationship Id="r{}" Type="{REL}/{rel}" Target="{target}"/>"#,
-                i + 1
-            )?;
+    for (i, p) in parts.iter().enumerate() {
+        if !matches!(p.rel, "" | "slideLayout") {
+            let target = p.name.split_once('/').ok_or(Unsafe)?.1;
+            push_rel(&mut rels, i + 1, p.rel, target);
             has_links = true;
         }
     }
-    rels.write_str("</Relationships>")?;
-    let rels = rels.finish();
+    rels.push("</Relationships>");
+    let rels = rels.finish()?;
     if t.format != Format::Docx {
         let mut out = Output::new(f);
         if t.format == Format::Xlsx {
-            write!(out, r#"<workbook xmlns="{X}" xmlns:r="{REL}"><sheets>"#)?;
+            out.push("<workbook xmlns=\"");
+            out.push(X);
+            out.push("\" xmlns:r=\"");
+            out.push(REL);
+            out.push("\"><sheets>");
         } else {
-            write!(
-                out,
-                r#"<p:presentation xmlns:p="{P}" xmlns:r="{REL}"><p:sldIdLst>"#
-            )?;
+            out.push("<p:presentation xmlns:p=\"");
+            out.push(P);
+            out.push("\" xmlns:r=\"");
+            out.push(REL);
+            out.push("\"><p:sldIdLst>");
         }
         let mut page = 0;
-        for (i, (_, rel)) in relationships.iter().enumerate() {
-            if *rel == "worksheet" {
+        for (i, p) in parts.iter().enumerate() {
+            if p.rel == "worksheet" {
                 page += 1;
-                write!(
-                    out,
-                    r#"<sheet name="t{page}" sheetId="{page}" r:id="r{}"/>"#,
-                    i + 1
-                )?;
+                out.push("<sheet name=\"t");
+                out.uint(page);
+                out.push("\" sheetId=\"");
+                out.uint(page);
+                out.push("\" r:id=\"r");
+                out.uint(i + 1);
+                out.push("\"/>");
             }
-            if *rel == "slide" {
+            if p.rel == "slide" {
                 page += 1;
-                write!(out, r#"<p:sldId id="{}" r:id="r{}"/>"#, 255 + page, i + 1)?;
+                out.push("<p:sldId id=\"");
+                out.uint(255 + page);
+                out.push("\" r:id=\"r");
+                out.uint(i + 1);
+                out.push("\"/>");
             }
         }
-        out.write_str(if t.format == Format::Xlsx {
+        out.push(if t.format == Format::Xlsx {
             "</sheets></workbook>"
         } else {
             "</p:sldIdLst></p:presentation>"
-        })?;
-        let data = out.finish();
-        relationships.push((main_type, ""), f)?;
-        parts.push((Cow::Borrowed(main), data), f)?;
+        });
+        let data = out.finish()?;
+        push_part(&mut parts, Cow::Borrowed(main), data, main_type, "", f)?;
     }
     let mut types = Output::new(f);
-    types.write_str(concat!(r#"<Types xmlns=""#,schema!("package/2006/content-types"),r#""><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#))?;
+    types.push(concat!(r#"<Types xmlns=""#,schema!("package/2006/content-types"),r#""><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#));
     if generic {
-        types.write_str(r#"<Default Extension="xml" ContentType="application/xml"/>"#)?;
+        types.push(r#"<Default Extension="xml" ContentType="application/xml"/>"#);
     } else {
-        for ((name, _), (ty, _)) in parts.iter().zip(relationships.iter()) {
-            write!(
-                types,
-                r#"<Override PartName="/{name}" ContentType="application/vnd.openxmlformats-officedocument.{ty}+xml"/>"#
-            )?;
+        for p in parts.iter() {
+            types.push("<Override PartName=\"/");
+            types.push(&p.name);
+            types.push("\" ContentType=\"application/vnd.openxmlformats-officedocument.");
+            types.push(p.ty);
+            types.push("+xml\"/>");
         }
     }
-    types.write_str("</Types>")?;
-    let data = types.finish();
-    parts.push((Cow::Borrowed("[Content_Types].xml"), data), f)?;
+    types.push("</Types>");
+    let data = types.finish()?;
+    push_part(
+        &mut parts,
+        Cow::Borrowed("[Content_Types].xml"),
+        data,
+        "",
+        "",
+        f,
+    )?;
     if has_links {
-        parts.push((Cow::Borrowed(rel_name), rels), f)?;
+        push_part(&mut parts, Cow::Borrowed(rel_name), rels, "", "", f)?;
     }
     if layouts > 0 {
         for slide in 1..=pages {
             let layout = (slide - 1) % layouts + 1;
             let path = numbered("ppt/slides/_rels/slide", slide, ".xml.rels", f)?;
-            let mut out = Output::new(f);
-            write!(
-                out,
-                r#"{REL_START}<Relationship Id="r1" Type="{REL}/slideLayout" Target="../slideLayouts/slideLayout{layout}.xml"/></Relationships>"#
-            )?;
-            let data = out.finish();
-            parts.push((Cow::Owned(path), data), f)?;
+            let target = numbered("../slideLayouts/slideLayout", layout, ".xml", f)?;
+            push_single_rel(&mut parts, Cow::Owned(path), "slideLayout", &target, f)?;
         }
     }
-    let mut root = Output::new(f);
-    write!(
-        root,
-        r#"{REL_START}<Relationship Id="r1" Type="{REL}/officeDocument" Target="{main}"/></Relationships>"#
+    push_single_rel(
+        &mut parts,
+        Cow::Borrowed("_rels/.rels"),
+        "officeDocument",
+        main,
+        f,
     )?;
-    let data = root.finish();
-    parts.push((Cow::Borrowed("_rels/.rels"), data), f)?;
-    let archive = with_session(f, codec, |s| {
-        zip::write(parts.iter().map(|(n, b)| (n.as_ref(), b.as_slice())), s)
-    })?;
-    if let Some((_, largest)) = parts
+    let mut entries: BoundedVec<(&str, &[u8])> = BoundedVec::new();
+    for p in parts.iter() {
+        entries.push((p.name.as_ref(), p.data.as_slice()), f)?;
+    }
+    let archive = crate::archive::write_entries(&mut entries, f, codec)?;
+    if let Some(largest) = parts
         .into_vec()
         .into_iter()
-        .max_by_key(|(_, b)| b.capacity())
+        .map(|p| p.data)
+        .max_by_key(Vec::capacity)
     {
         *reusable = largest;
     }

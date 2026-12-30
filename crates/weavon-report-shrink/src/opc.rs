@@ -1,21 +1,16 @@
 use crate::{
-    Codec, Format, Inventory, Result, Tree, Unsafe,
+    Codec, Format, Inventory, Result, Tree, Unsafe, open_zip,
     privacy::Audit,
     text::xml_text,
     tree::{
         Output,
         Piece::{Pair, Part, Tag},
     },
-    with_session,
+    xml::{self, Attr, Event},
 };
 use alloc::{borrow::Cow, string::String, vec::Vec};
-use core::fmt::Write;
 use weavon_base::{BoundedVec, Fuel};
-use weavon_opc_kernel::{
-    opc::{Package, Target},
-    xml_ns::{Kind, NodeId, XmlDoc},
-    zip,
-};
+use weavon_opc_kernel::Session;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Role {
@@ -39,6 +34,9 @@ macro_rules! schema {
     };
 }
 const REL: &str = schema!("officeDocument/2006/relationships");
+const CT_NS: &str = schema!("package/2006/content-types");
+const RELS_NS: &str = schema!("package/2006/relationships");
+const REL_TYPE: &str = "application/vnd.openxmlformats-package.relationships+xml";
 const REL_START: &str = concat!(
     r#"<Relationships xmlns=""#,
     schema!("package/2006/relationships"),
@@ -77,67 +75,32 @@ fn main_part(format: Format) -> Result<(&'static str, &'static str, &'static str
     }
 }
 
+const ROLE_TABLE: &str = concat!(
+    "word/document.xml|w:document|wordprocessingml.document.main|\n",
+    "word/styles.xml|w:styles|wordprocessingml.styles|styles\n",
+    "word/numbering.xml|w:numbering|wordprocessingml.numbering|numbering\n",
+    "word/footnotes.xml|w:footnotes|wordprocessingml.footnotes|footnotes\n",
+    "word/endnotes.xml|w:endnotes|wordprocessingml.endnotes|endnotes\n",
+    "word/header|w:hdr|wordprocessingml.header|header\n",
+    "word/footer|w:ftr|wordprocessingml.footer|footer\n",
+    "ppt/slideLayouts/slideLayout|p:sldLayout|presentationml.slideLayout|slideLayout\n",
+    "xl/worksheets/sheet|worksheet|spreadsheetml.worksheet|worksheet\n",
+    "ppt/slides/slide|p:sld|presentationml.slide|slide\n",
+    "xl/sharedStrings.xml|sst|spreadsheetml.sharedStrings|sharedStrings\n",
+    "xl/styles.xml|styleSheet|spreadsheetml.styles|styles",
+);
+
 impl Role {
+    #[inline(never)]
     fn spec(self) -> (&'static str, &'static str, &'static str, &'static str) {
-        match self {
-            Document => (
-                "word/document.xml",
-                "w:document",
-                "wordprocessingml.document.main",
-                "",
-            ),
-            WordStyles => (
-                "word/styles.xml",
-                "w:styles",
-                "wordprocessingml.styles",
-                "styles",
-            ),
-            Numbering => (
-                "word/numbering.xml",
-                "w:numbering",
-                "wordprocessingml.numbering",
-                "numbering",
-            ),
-            Footnotes => (
-                "word/footnotes.xml",
-                "w:footnotes",
-                "wordprocessingml.footnotes",
-                "footnotes",
-            ),
-            Endnotes => (
-                "word/endnotes.xml",
-                "w:endnotes",
-                "wordprocessingml.endnotes",
-                "endnotes",
-            ),
-            Header => ("word/header", "w:hdr", "wordprocessingml.header", "header"),
-            Footer => ("word/footer", "w:ftr", "wordprocessingml.footer", "footer"),
-            CellStyles => (
-                "xl/styles.xml",
-                "styleSheet",
-                "spreadsheetml.styles",
-                "styles",
-            ),
-            Shared => (
-                "xl/sharedStrings.xml",
-                "sst",
-                "spreadsheetml.sharedStrings",
-                "sharedStrings",
-            ),
-            Sheet => (
-                "xl/worksheets/sheet",
-                "worksheet",
-                "spreadsheetml.worksheet",
-                "worksheet",
-            ),
-            Slide => ("ppt/slides/slide", "p:sld", "presentationml.slide", "slide"),
-            Layout => (
-                "ppt/slideLayouts/slideLayout",
-                "p:sldLayout",
-                "presentationml.slideLayout",
-                "slideLayout",
-            ),
-        }
+        let row = ROLE_TABLE.split('\n').nth(self as usize).unwrap_or("");
+        let mut parts = row.split('|');
+        (
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+            parts.next().unwrap_or(""),
+        )
     }
 }
 
@@ -152,9 +115,103 @@ fn roles(format: Format) -> &'static [Role] {
     }
 }
 
-fn has_xml_ext(name: &str) -> bool {
+fn has_ext(name: &str, ext: &[u8]) -> bool {
     let bytes = name.as_bytes();
-    bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".xml")
+    bytes.len() >= ext.len() && bytes[bytes.len() - ext.len()..].eq_ignore_ascii_case(ext)
+}
+
+fn is_rels(name: &str) -> bool {
+    if name.eq_ignore_ascii_case("_rels/.rels") {
+        return true;
+    }
+    has_ext(name, b".rels")
+        && name.rsplit_once('/').is_some_and(|(dir, leaf)| {
+            !leaf.is_empty()
+                && (dir.eq_ignore_ascii_case("_rels")
+                    || dir
+                        .rsplit_once('/')
+                        .is_some_and(|(_, tail)| tail.eq_ignore_ascii_case("_rels")))
+        })
+}
+
+fn rels_source(name: &str) -> Result<Option<String>> {
+    if name.eq_ignore_ascii_case("_rels/.rels") {
+        return Ok(None);
+    }
+    let (dir, leaf) = name.rsplit_once('/').ok_or(Unsafe)?;
+    let part = leaf
+        .get(..leaf.len().saturating_sub(5))
+        .filter(|s| !s.is_empty())
+        .ok_or(Unsafe)?;
+    if dir.eq_ignore_ascii_case("_rels") {
+        return Ok(Some(String::from(part)));
+    }
+    let (parent, tail) = dir.rsplit_once('/').ok_or(Unsafe)?;
+    if !tail.eq_ignore_ascii_case("_rels") {
+        return Err(Unsafe);
+    }
+    let mut s = String::with_capacity(parent.len() + 1 + part.len());
+    s.push_str(parent);
+    s.push('/');
+    s.push_str(part);
+    Ok(Some(s))
+}
+
+fn resolve_target(source: Option<&str>, target: &str, f: &mut Fuel) -> Result<String> {
+    let path = target.split_once('#').map_or(target, |p| p.0);
+    if path.is_empty() && target.starts_with('#') {
+        return Ok(String::from(source.unwrap_or("")));
+    }
+    if path.is_empty()
+        || path.ends_with('/')
+        || path.contains('\\')
+        || matches!(path.rsplit('/').next(), Some("." | ".."))
+    {
+        return Err(Unsafe);
+    }
+    let mut segs = [""; 64];
+    let mut n = 0usize;
+    if !path.starts_with('/')
+        && let Some((parent, _)) = source.and_then(|s| s.rsplit_once('/'))
+    {
+        for s in parent.split('/') {
+            if n >= segs.len() {
+                return Err(Unsafe);
+            }
+            segs[n] = s;
+            n += 1;
+        }
+    }
+    for s in path.strip_prefix('/').unwrap_or(path).split('/') {
+        match s {
+            "" => return Err(Unsafe),
+            "." => {}
+            ".." => {
+                if n == 0 {
+                    return Err(Unsafe);
+                }
+                n -= 1;
+            }
+            _ => {
+                if n >= segs.len() {
+                    return Err(Unsafe);
+                }
+                segs[n] = s;
+                n += 1;
+            }
+        }
+    }
+    if n == 0 {
+        return Err(Unsafe);
+    }
+    let mut out = Output::new(f);
+    for (i, s) in segs[..n].iter().enumerate() {
+        if i > 0 {
+            out.byte(b'/');
+        }
+        out.push(s);
+    }
+    String::from_utf8(out.finish()?).map_err(|_| Unsafe)
 }
 
 fn role(format: Format, name: &str) -> Option<Role> {
@@ -163,7 +220,7 @@ fn role(format: Format, name: &str) -> Option<Role> {
         if path.ends_with(".xml") {
             return name.eq_ignore_ascii_case(path);
         }
-        if !has_xml_ext(name) {
+        if !has_ext(name, b".xml") {
             return false;
         }
         let base = &name[..name.len() - 4];
@@ -180,6 +237,180 @@ fn role(format: Format, name: &str) -> Option<Role> {
     })
 }
 
+fn req_attr<'a>(attrs: &'a [Attr<'a>], name: &str) -> Result<&'a str> {
+    find_attr(attrs, name)
+        .filter(|s| !s.is_empty())
+        .ok_or(Unsafe)
+}
+
+fn find_attr<'a>(attrs: &'a [Attr<'a>], name: &str) -> Option<&'a str> {
+    attrs
+        .iter()
+        .find(|a| a.ns.is_empty() && a.local == name)
+        .map(|a| a.value.as_ref())
+}
+
+struct ContentTypes {
+    defaults: BoundedVec<(String, String)>,
+    overrides: BoundedVec<(String, String)>,
+}
+
+impl ContentTypes {
+    fn parse(bytes: &[u8], f: &mut Fuel) -> Result<Self> {
+        let text = xml::decode_text(bytes, f)?;
+        let mut defaults: BoundedVec<(String, String)> = BoundedVec::new();
+        let mut overrides: BoundedVec<(String, String)> = BoundedVec::new();
+        let mut depth = 0usize;
+        xml::walk(&text, true, f, &mut |ev, f| {
+            match ev {
+                Event::Start { ns, local, attrs } => {
+                    if depth == 0 {
+                        if ns != CT_NS || local != "Types" {
+                            return Err(Unsafe);
+                        }
+                    } else if depth == 1 && ns == CT_NS {
+                        let ct = req_attr(attrs, "ContentType")?;
+                        if local == "Default" {
+                            let ext = req_attr(attrs, "Extension")?;
+                            if defaults.iter().any(|(e, _)| e.eq_ignore_ascii_case(ext)) {
+                                return Err(Unsafe);
+                            }
+                            f.reserve(ext.len() + ct.len())?;
+                            defaults.push((String::from(ext), String::from(ct)), f)?;
+                        } else if local == "Override" {
+                            let part = req_attr(attrs, "PartName")?
+                                .strip_prefix('/')
+                                .filter(|s| !s.is_empty())
+                                .ok_or(Unsafe)?;
+                            if overrides.iter().any(|(p, _)| p.eq_ignore_ascii_case(part)) {
+                                return Err(Unsafe);
+                            }
+                            f.reserve(part.len() + ct.len())?;
+                            overrides.push((String::from(part), String::from(ct)), f)?;
+                        } else {
+                            return Err(Unsafe);
+                        }
+                    } else {
+                        return Err(Unsafe);
+                    }
+                    depth += 1;
+                }
+                Event::End => depth -= 1,
+                Event::Text(t) if !t.bytes().all(|b| b.is_ascii_whitespace()) => {
+                    return Err(Unsafe);
+                }
+                _ => {}
+            }
+            Ok(())
+        })?;
+        Ok(Self {
+            defaults,
+            overrides,
+        })
+    }
+
+    fn content_type(&self, name: &str) -> Option<&str> {
+        if let Some((_, ct)) = self
+            .overrides
+            .iter()
+            .find(|(p, _)| p.eq_ignore_ascii_case(name))
+        {
+            return Some(ct);
+        }
+        let leaf = name.rsplit('/').next().unwrap_or(name);
+        let (_, ext) = leaf.rsplit_once('.')?;
+        self.defaults
+            .iter()
+            .find(|(e, _)| e.eq_ignore_ascii_case(ext))
+            .map(|(_, ct)| ct.as_str())
+    }
+}
+
+fn check_rels(
+    name: &str,
+    data: &[u8],
+    has_entry: &dyn Fn(&str) -> bool,
+    verify_mode: bool,
+    inv: Option<&mut Inventory>,
+    f: &mut Fuel,
+) -> Result<()> {
+    let source = rels_source(name)?;
+    if let Some(src) = source.as_deref()
+        && !has_entry(src)
+    {
+        return Err(Unsafe);
+    }
+    let text = xml::decode_text(data, f)?;
+    let mut ids: BoundedVec<String> = BoundedVec::new();
+    let mut depth = 0usize;
+    let mut inv = inv;
+    xml::walk(&text, !verify_mode, f, &mut |ev, f| {
+        match ev {
+            Event::Start { ns, local, attrs } => {
+                if depth == 0 {
+                    if ns != RELS_NS || local != "Relationships" {
+                        return Err(Unsafe);
+                    }
+                } else if depth == 1 && ns == RELS_NS && local == "Relationship" {
+                    let id = req_attr(attrs, "Id")?;
+                    let _ty = req_attr(attrs, "Type")?;
+                    let target = req_attr(attrs, "Target")?;
+                    let external = match find_attr(attrs, "TargetMode") {
+                        None => false,
+                        Some(m) if m.eq_ignore_ascii_case("Internal") => false,
+                        Some(m) if m.eq_ignore_ascii_case("External") => true,
+                        Some(_) => return Err(Unsafe),
+                    };
+                    if ids.iter().any(|x| x == id) {
+                        return Err(Unsafe);
+                    }
+                    f.reserve(id.len())?;
+                    ids.push(String::from(id), f)?;
+                    if let Some(inv) = inv.as_deref_mut() {
+                        inv.payload(target.as_bytes(), f)?;
+                    }
+                    if external {
+                        if verify_mode {
+                            return Err(Unsafe);
+                        }
+                    } else {
+                        let resolved = resolve_target(source.as_deref(), target, f)?;
+                        if resolved.eq_ignore_ascii_case("[Content_Types].xml")
+                            || is_rels(&resolved)
+                        {
+                            return Err(Unsafe);
+                        }
+                        if verify_mode && !has_entry(&resolved) {
+                            return Err(Unsafe);
+                        }
+                    }
+                } else {
+                    return Err(Unsafe);
+                }
+                depth += 1;
+            }
+            Event::End => depth -= 1,
+            Event::Text(t) if !t.bytes().all(|b| b.is_ascii_whitespace()) => return Err(Unsafe),
+            _ => {}
+        }
+        Ok(())
+    })
+}
+
+fn read_member_capped(
+    member: weavon_opc_kernel::zip::Member<'_>,
+    inv: &Inventory,
+    f: &mut Fuel,
+    codec: &mut dyn Codec,
+) -> Result<Vec<u8>> {
+    let (capped, cap_bytes, steps) = inv.decode_cap(f)?;
+    let mut session = Session::new(capped, codec);
+    let res = member.read(&mut session);
+    inv.decode_commit(f, session.fuel, cap_bytes, steps)?;
+    Ok(res?)
+}
+
+#[inline(never)]
 pub(crate) fn build(
     source: &[u8],
     t: &mut Tree,
@@ -187,96 +418,79 @@ pub(crate) fn build(
     f: &mut Fuel,
     codec: &mut dyn Codec,
 ) -> Result<()> {
-    let p = inv.decode_session(f, codec, |s| Package::open(source, s))?;
+    let (capped, cap_bytes, steps) = inv.decode_cap(f)?;
+    let (index_res, rem_fuel) = {
+        let mut session = Session::new(capped, &mut *codec);
+        let res = open_zip(source, &mut session);
+        (res, session.fuel)
+    };
+    inv.decode_commit(f, rem_fuel, cap_bytes, steps)?;
+    let index = index_res?;
+
+    let ct_member = index
+        .member("[Content_Types].xml")
+        .filter(|m| m.name() == "[Content_Types].xml")
+        .ok_or(Unsafe)?;
+    let ct_bytes = read_member_capped(ct_member, inv, f, codec)?;
+    inv.decoded(&ct_bytes, f)?;
+    let types = ContentTypes::parse(&ct_bytes, f)?;
+
     let (main, _, _) = main_part(t.format)?;
-    for set in p.all_relationships() {
-        for link in set.links() {
-            inv.payload(link.target.as_bytes(), f)?;
+    let mut found_main = false;
+    let has_entry = |n: &str| {
+        index
+            .member(n)
+            .is_some_and(|m| !m.is_directory() && m.name() != "[Content_Types].xml")
+    };
+
+    let mut members: BoundedVec<weavon_opc_kernel::zip::Member<'_>> = BoundedVec::new();
+    for m in index.members() {
+        members.push(m, f)?;
+    }
+    for i in 1..members.len() {
+        let mut j = i;
+        while j > 0
+            && crate::archive::cmp_ascii_icase(members[j - 1].name(), members[j].name())
+                == core::cmp::Ordering::Greater
+        {
+            members.swap(j - 1, j);
+            j -= 1;
         }
     }
-    let mut found_main = false;
-    for entry in p.entries() {
-        let data = inv.decode_session(f, codec, |s| entry.read(s))?;
-        inv.decoded(&data, f)?;
-        let Some(part) = p.part(entry.name()) else {
-            continue;
-        };
-        let path = part.name();
-        if !has_xml_ext(path) {
+
+    for &member in members.iter() {
+        let path = member.name();
+        if path == "[Content_Types].xml" || member.is_directory() {
             continue;
         }
-        let text = data.xml_text(f)?;
-        let xml = XmlDoc::parse(text.as_bytes(), f)?;
-        let root = xml
-            .node(xml.root())
-            .and_then(|n| n.element())
-            .ok_or(Unsafe)?;
-        let selected = role(t.format, path);
-        for n in xml.nodes() {
-            match &n.kind {
-                Kind::Element(e) => {
-                    for a in &e.attributes {
-                        if matches!(
-                            a.name.local,
-                            "author"
-                                | "name"
-                                | "styleId"
-                                | "descr"
-                                | "title"
-                                | "instr"
-                                | "alt"
-                                | "val"
-                                | "font"
-                        ) {
-                            inv.payload(a.value.as_bytes(), f)?;
-                        }
-                    }
-                }
-                Kind::Cdata(value) | Kind::Comment(value) | Kind::Text(value) => {
-                    let tag = n
-                        .parent
-                        .and_then(|id| xml.node(id)?.element())
-                        .map(|e| e.name.local);
-                    let content = if matches!(tag, Some("f" | "formula")) {
-                        value
-                            .split_once('(')
-                            .map_or(value.as_ref(), |(_, args)| args)
-                    } else {
-                        value.as_ref()
-                    };
-                    inv.payload(content.as_bytes(), f)?;
-                }
-                _ => {}
-            }
-        }
-        if path.eq_ignore_ascii_case(main) {
-            found_main = true;
-            if !matches!(
-                (t.format, root.name.local),
-                (Format::Docx, "document")
-                    | (Format::Xlsx, "workbook")
-                    | (Format::Pptx, "presentation")
-            ) {
-                return Err(Unsafe);
-            }
-        }
-        let Some(role) = selected else {
-            continue;
-        };
-        let expected = role.spec().1.rsplit(':').next().ok_or(Unsafe)?;
-        if root.name.local != expected {
+        let ct = types.content_type(path).ok_or(Unsafe)?;
+        let rels_part = is_rels(path);
+        if rels_part != ct.eq_ignore_ascii_case(REL_TYPE) {
             return Err(Unsafe);
         }
-        let parent = t.start(
-            Part(
-                role,
-                part.content_type.eq_ignore_ascii_case("application/xml"),
-            ),
-            role == Document,
+        let data = read_member_capped(member, inv, f, codec)?;
+        inv.decoded(&data, f)?;
+        if rels_part {
+            check_rels(path, &data, &has_entry, false, Some(inv), f)?;
+            continue;
+        }
+        if !has_ext(path, b".xml") {
+            continue;
+        }
+        let text = xml::decode_text(&data, f)?;
+        let selected = role(t.format, path);
+        let is_main = path.eq_ignore_ascii_case(main);
+        let plain_xml = ct.eq_ignore_ascii_case("application/xml");
+        build_xml_part(
+            &text,
+            t,
+            inv,
+            selected,
+            is_main,
+            plain_xml,
+            &mut found_main,
             f,
         )?;
-        children(&xml, xml.root(), role, t, f)?;
-        t.end(parent, f)?;
     }
     if !found_main {
         return Err(Unsafe);
@@ -284,14 +498,301 @@ pub(crate) fn build(
     Ok(())
 }
 
-fn field<'a>(xml: &'a XmlDoc<'_>, node: NodeId) -> Option<&'a str> {
-    xml.children(node).find_map(|n| match &n.kind {
-        Kind::Text(v) | Kind::Cdata(v) => Some(v.as_ref()),
-        _ => None,
+#[derive(Clone, Copy)]
+struct BuildFrame {
+    local: &'static str,
+    c_type: u8,
+    saw_text: bool,
+    saw_tr: bool,
+    node: Option<usize>,
+    is_formula: bool,
+}
+
+const EMIT_ATTRS: &str = concat!(
+    "w:sym| w:font=\"Symbol\" w:char=\"0041\"\n",
+    "w:highlight| w:val=\"yellow\"\n",
+    "w:fldSimple| w:instr=\"REF w\"\n",
+    "w:style| w:type=\"paragraph\"\n",
+    "w:pStyle| w:val=\"w0\"\n",
+    "w:rStyle| w:val=\"w0\"\n",
+    "w:tblStyle| w:val=\"w0\"\n",
+    "w:name| w:val=\"w0\"\n",
+    "w:basedOn| w:val=\"w0\"\n",
+    "w:next| w:val=\"w0\"\n",
+    "w:jc| w:val=\"center\"\n",
+    "w:gridSpan| w:val=\"1\"\n",
+    "w:vMerge| w:val=\"1\"\n",
+    "w:ilvl| w:val=\"1\"\n",
+    "w:numId| w:val=\"1\"\n",
+    "w:sz| w:val=\"1\"\n",
+    ":mergeCell| ref=\"A1:B1\"\n",
+    ":pageSetup| fitToWidth=\"1\" fitToHeight=\"1\"\n",
+    "a:buAutoNum| type=\"arabicPeriod\"",
+);
+
+fn emit_attr(prefix: &str, local: &str) -> &'static str {
+    for row in EMIT_ATTRS.split('\n') {
+        if let Some((key, val)) = row.split_once('|')
+            && let Some((p, l)) = key.split_once(':')
+            && p == prefix
+            && l == local
+        {
+            return val;
+        }
+    }
+    ""
+}
+
+const EMPTY_FRAME: BuildFrame = BuildFrame {
+    local: "",
+    c_type: 0,
+    saw_text: false,
+    saw_tr: false,
+    node: None,
+    is_formula: false,
+};
+
+#[allow(clippy::too_many_arguments, reason = "streaming OPC part builder")]
+fn build_xml_part(
+    text: &str,
+    t: &mut Tree,
+    inv: &mut Inventory,
+    selected: Option<Role>,
+    is_main: bool,
+    plain_xml: bool,
+    found_main: &mut bool,
+    f: &mut Fuel,
+) -> Result<()> {
+    let mut stack = [EMPTY_FRAME; 65];
+    let mut depth = 0usize;
+    let mut skipped_depth = 0usize;
+    let mut root_part: Option<usize> = None;
+
+    xml::walk(text, true, f, &mut |ev, f| {
+        match ev {
+            Event::Start { ns, local, attrs } => {
+                for a in attrs {
+                    if matches!(
+                        a.local,
+                        "author"
+                            | "name"
+                            | "styleId"
+                            | "descr"
+                            | "title"
+                            | "instr"
+                            | "alt"
+                            | "val"
+                            | "font"
+                    ) {
+                        inv.payload(a.value.as_bytes(), f)?;
+                    }
+                }
+                let is_formula = matches!(local, "f" | "formula");
+                if depth == 0 {
+                    if is_main {
+                        *found_main = true;
+                        if !matches!(
+                            (t.format, local),
+                            (Format::Docx, "document")
+                                | (Format::Xlsx, "workbook")
+                                | (Format::Pptx, "presentation")
+                        ) {
+                            return Err(Unsafe);
+                        }
+                    }
+                    if let Some(r) = selected {
+                        let expected = r.spec().1.rsplit(':').next().ok_or(Unsafe)?;
+                        if local != expected {
+                            return Err(Unsafe);
+                        }
+                        root_part = Some(t.start(Part(r, plain_xml), r == Document, f)?);
+                    }
+                    stack[0] = BuildFrame {
+                        is_formula,
+                        ..EMPTY_FRAME
+                    };
+                    depth = 1;
+                    return Ok(());
+                }
+                if selected == Some(Shared) && skipped_depth == 0 && ns == X {
+                    let parent = &mut stack[depth - 1];
+                    if (parent.local == "si" && matches!(local, "t" | "r"))
+                        || (parent.local == "r" && local == "t")
+                    {
+                        parent.saw_tr = true;
+                    }
+                }
+                let mut node = None;
+                let mut kept_local: &'static str = "";
+                let mut c_type = 0u8;
+                if let Some(r) = selected {
+                    if skipped_depth > 0 {
+                        skipped_depth += 1;
+                    } else if let Some((prefix, allowed)) = match ns {
+                        W => Some(("w", WORD)),
+                        X => Some(("", SHEET)),
+                        P => Some(("p", PRESENTATION)),
+                        A => Some(("a", DRAWING)),
+                        M => Some(("m", MATH)),
+                        _ => None,
+                    } && let Some(matched) =
+                        allowed.split_ascii_whitespace().find(|n| *n == local)
+                    {
+                        kept_local = matched;
+                        let attr = if prefix.is_empty() && matched == "c" {
+                            match find_attr(attrs, "t") {
+                                Some("s") => " t=\"s\"",
+                                Some("inlineStr") => " t=\"inlineStr\"",
+                                Some("b") => " t=\"b\"",
+                                Some("e") => {
+                                    c_type = 1;
+                                    " t=\"e\""
+                                }
+                                Some("str") => {
+                                    c_type = 2;
+                                    " t=\"str\""
+                                }
+                                _ => "",
+                            }
+                        } else {
+                            emit_attr(prefix, matched)
+                        };
+                        let required =
+                            matches!(matched, "body" | "sheetData" | "spTree" | "cSld" | "v")
+                                || r == Shared && matches!(matched, "r" | "t");
+                        node = Some(t.start(Tag(prefix, matched, attr), required, f)?);
+                    } else {
+                        skipped_depth = 1;
+                    }
+                }
+                stack[depth] = BuildFrame {
+                    local: kept_local,
+                    c_type,
+                    saw_text: false,
+                    saw_tr: false,
+                    node,
+                    is_formula,
+                };
+                depth += 1;
+            }
+            Event::Text(value) => {
+                handle_text(
+                    value.as_ref(),
+                    false,
+                    selected,
+                    skipped_depth,
+                    &mut stack[..depth],
+                    t,
+                    inv,
+                    f,
+                )?;
+            }
+            Event::Cdata(value) => {
+                handle_text(
+                    value,
+                    false,
+                    selected,
+                    skipped_depth,
+                    &mut stack[..depth],
+                    t,
+                    inv,
+                    f,
+                )?;
+            }
+            Event::Comment(value) => {
+                handle_text(
+                    value,
+                    true,
+                    selected,
+                    skipped_depth,
+                    &mut stack[..depth],
+                    t,
+                    inv,
+                    f,
+                )?;
+            }
+            Event::End => {
+                depth -= 1;
+                let frame = stack[depth];
+                if depth == 0 {
+                    if let Some(root) = root_part.take() {
+                        t.end(root, f)?;
+                    }
+                } else if skipped_depth > 0 {
+                    skipped_depth -= 1;
+                } else if let Some(n) = frame.node {
+                    if selected == Some(Shared)
+                        && matches!(frame.local, "si" | "r")
+                        && !frame.saw_tr
+                    {
+                        t.fixed("<t>w</t>", f)?;
+                    }
+                    t.end(n, f)?;
+                }
+            }
+        }
+        Ok(())
     })
 }
 
-fn formula(value: &str) -> &'static str {
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared text/cdata/comment handler"
+)]
+fn handle_text(
+    value: &str,
+    is_comment: bool,
+    selected: Option<Role>,
+    skipped_depth: usize,
+    stack: &mut [BuildFrame],
+    t: &mut Tree,
+    inv: &mut Inventory,
+    f: &mut Fuel,
+) -> Result<()> {
+    let is_formula = stack.last().is_some_and(|fr| fr.is_formula);
+    let content = if is_formula {
+        value.split_once('(').map_or(value, |(_, args)| args)
+    } else {
+        value
+    };
+    inv.payload(content.as_bytes(), f)?;
+    if is_comment || skipped_depth > 0 {
+        return Ok(());
+    }
+    let Some(r) = selected else {
+        return Ok(());
+    };
+    let len = stack.len();
+    if len < 2 {
+        return Ok(());
+    }
+    let parent_c_type = stack[len - 2].c_type;
+    let cur = &mut stack[len - 1];
+    if cur.saw_text || cur.node.is_none() {
+        return Ok(());
+    }
+    cur.saw_text = true;
+    if value.trim().is_empty() {
+        return Ok(());
+    }
+    match cur.local {
+        "t" | "oddHeader" | "oddFooter" => t.fixed("w", f)?,
+        "v" => t.fixed(
+            match parent_c_type {
+                1 => "#N/A",
+                2 => "w",
+                _ => "0",
+            },
+            f,
+        )?,
+        "f" if r == Sheet => t.fixed(formula(value), f)?,
+        "formula" => t.fixed(formula(value), f)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(crate) fn formula(value: &str) -> &'static str {
     match value.trim_start_matches('=').split_once('(').map(|p| p.0) {
         Some("SUM") => "SUM(B1:B2)",
         Some("AVERAGE") => "AVERAGE(B1:B2)",
@@ -307,103 +808,11 @@ fn formula(value: &str) -> &'static str {
     }
 }
 
-fn children(
-    xml: &XmlDoc<'_>,
-    parent: NodeId,
-    role: Role,
-    t: &mut Tree,
-    f: &mut Fuel,
-) -> Result<()> {
-    for node in xml.children(parent) {
-        let Some(e) = node.element() else { continue };
-        let (prefix, allowed) = match e.expanded.namespace.as_ref() {
-            W => ("w", WORD),
-            X => ("", SHEET),
-            P => ("p", PRESENTATION),
-            A => ("a", DRAWING),
-            M => ("m", MATH),
-            _ => continue,
-        };
-        let Some(local) = allowed
-            .split_ascii_whitespace()
-            .find(|n| *n == e.name.local)
-        else {
-            continue;
-        };
-        let attr = match (prefix, local) {
-            ("w", "sym") => " w:font=\"Symbol\" w:char=\"0041\"",
-            ("w", "highlight") => " w:val=\"yellow\"",
-            ("w", "fldSimple") => " w:instr=\"REF w\"",
-            ("w", "style") => " w:type=\"paragraph\"",
-            ("w", "pStyle" | "rStyle" | "tblStyle" | "name" | "basedOn" | "next") => {
-                " w:val=\"w0\""
-            }
-            ("w", "jc") => " w:val=\"center\"",
-            ("w", "gridSpan" | "vMerge" | "ilvl" | "numId" | "sz") => " w:val=\"1\"",
-            ("", "c") => match e.attr("", "t") {
-                Some("s") => " t=\"s\"",
-                Some("inlineStr") => " t=\"inlineStr\"",
-                Some("b") => " t=\"b\"",
-                Some("e") => " t=\"e\"",
-                Some("str") => " t=\"str\"",
-                _ => "",
-            },
-            ("", "mergeCell") => " ref=\"A1:B1\"",
-            ("", "pageSetup") => " fitToWidth=\"1\" fitToHeight=\"1\"",
-            ("a", "buAutoNum") => " type=\"arabicPeriod\"",
-            _ => "",
-        };
-        let required = matches!(local, "body" | "sheetData" | "spTree" | "cSld" | "v")
-            || role == Shared && matches!(local, "r" | "t");
-        let i = t.start(Tag(prefix, local, attr), required, f)?;
-        if let Some(value) = field(xml, node.id).filter(|s| !s.trim().is_empty()) {
-            match local {
-                "t" | "oddHeader" | "oddFooter" => t.fixed("w", f)?,
-                "v" => {
-                    let ty = xml
-                        .node(parent)
-                        .and_then(|n| n.element())
-                        .and_then(|c| c.attr("", "t"));
-                    t.fixed(
-                        match ty {
-                            Some("e") => "#N/A",
-                            Some("str") => "w",
-                            _ => "0",
-                        },
-                        f,
-                    )?;
-                }
-                "f" if role == Sheet => t.fixed(formula(value), f)?,
-                "formula" => t.fixed(formula(value), f)?,
-                _ => {}
-            }
-        }
-        if role == Shared
-            && local == "si"
-            && !xml
-                .children(node.id)
-                .any(|n| n.element().is_some_and(|e| e.is(X, "t") || e.is(X, "r")))
-        {
-            t.fixed("<t>w</t>", f)?;
-        }
-        if role == Shared
-            && local == "r"
-            && !xml
-                .children(node.id)
-                .any(|n| n.element().is_some_and(|e| e.is(X, "t")))
-        {
-            t.fixed("<t>w</t>", f)?;
-        }
-        children(xml, node.id, role, t, f)?;
-        t.end(i, f)?;
-    }
-    Ok(())
-}
-
 mod render;
 pub(crate) mod syntax;
 pub(crate) use render::render;
 
+#[inline(never)]
 pub(crate) fn verify(
     bytes: &[u8],
     format: Format,
@@ -411,37 +820,47 @@ pub(crate) fn verify(
     f: &mut Fuel,
     codec: &mut dyn Codec,
 ) -> Result<()> {
-    let package = with_session(f, codec, |s| Package::open(bytes, s))?;
-    let (main, rels, _) = main_part(format)?;
-    if package.part(main).is_none() {
-        return Err(Unsafe);
-    }
-    for set in package.all_relationships() {
-        for link in set.links() {
-            let Target::Internal(target) = &link.resolved else {
-                return Err(Unsafe);
-            };
-            if package.part(target.as_str()).is_none() {
-                return Err(Unsafe);
-            }
-        }
-    }
-    for entry in package.entries() {
-        let n = entry.name();
-        if !matches!(n, "[Content_Types].xml" | "_rels/.rels")
-            && n != main
-            && n != rels
-            && !(format == Format::Pptx
-                && n.starts_with("ppt/slides/_rels/slide")
-                && n.ends_with(".xml.rels"))
-            && role(format, n).is_none()
-        {
+    let taken = core::mem::replace(f, Fuel::new(0, 0, 0));
+    let mut session = Session::new(taken, codec);
+    let res = (|| -> Result<()> {
+        let index = open_zip(bytes, &mut session)?;
+        let (main, rels, _) = main_part(format)?;
+        if index.member(main).is_none() {
             return Err(Unsafe);
         }
-        let data = with_session(f, codec, |s| entry.read(s))?;
-        xml_text(&data, format, audit, f)?;
-    }
-    Ok(())
+        let ct_member = index
+            .member("[Content_Types].xml")
+            .filter(|m| m.name() == "[Content_Types].xml")
+            .ok_or(Unsafe)?;
+        let ct_bytes = ct_member.read(&mut session)?;
+        let _types = ContentTypes::parse(&ct_bytes, &mut session.fuel)?;
+        let has_entry = |n: &str| {
+            index
+                .member(n)
+                .is_some_and(|m| !m.is_directory() && m.name() != "[Content_Types].xml")
+        };
+        for entry in index.members() {
+            let n = entry.name();
+            if !matches!(n, "[Content_Types].xml" | "_rels/.rels")
+                && n != main
+                && n != rels
+                && !(format == Format::Pptx
+                    && n.starts_with("ppt/slides/_rels/slide")
+                    && n.ends_with(".xml.rels"))
+                && role(format, n).is_none()
+            {
+                return Err(Unsafe);
+            }
+            let data = entry.read(&mut session)?;
+            if is_rels(n) {
+                check_rels(n, &data, &has_entry, true, None, &mut session.fuel)?;
+            }
+            xml_text(&data, format, audit, &mut session.fuel)?;
+        }
+        Ok(())
+    })();
+    *f = session.fuel;
+    res
 }
 
 #[cfg(test)]

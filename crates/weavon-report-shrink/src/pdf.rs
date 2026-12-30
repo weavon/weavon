@@ -8,14 +8,28 @@ use crate::{
     zlib::{decode_zlib, encode_zlib},
 };
 use alloc::{borrow::Cow, vec::Vec};
-use core::fmt::Write;
 use weavon_base::{BoundedVec, Fuel};
 
 mod file;
 mod syntax;
 use file::File;
+pub(crate) use syntax::integer as parse_usize;
 use syntax::{strings, trim, value};
 
+const OPS: &str = "Tj|(w) Tj\n;TJ|[(w)] TJ\n;'|(w) '\n;\"|0 0 (w) \"\n;Td|0 0 Td\n;TD|0 0 TD\n;Tm|1 0 0 1 0 0 Tm\n;T*|T*\n;Tc|0 Tc\n;Tw|0 Tw\n;Tz|100 Tz\n;TL|12 TL\n;Tr|0 Tr\n;Ts|0 Ts\n;cm|1 0 0 1 0 0 cm\n;re|0 0 1 1 re\n;m|0 0 m\n;l|1 1 l\n;c|0 0 1 1 0 0 c\n;v|0 0 1 1 v\n;y|0 0 1 1 y\n;h|h\n;f|f\n;F|f\n;f*|f*\n;S|S\n;s|s\n;B|B\n;B*|B*\n;n|n\n;W|W\n;W*|W*\n;w|1 w\n;J|0 J\n;j|0 j\n;d|[] 0 d\n;M|1 M\n;rg|0 0 0 rg\n;RG|0 0 0 RG\n;g|0 g\n;G|0 G\n;k|0 0 0 0 k\n;K|0 0 0 0 K\n";
+
+fn lookup_op(token: &[u8]) -> Option<&'static str> {
+    for entry in OPS.split(';') {
+        if let Some((k, v)) = entry.split_once('|')
+            && k.as_bytes() == token
+        {
+            return Some(v);
+        }
+    }
+    None
+}
+
+#[inline(never)]
 pub(crate) fn build(
     source: &[u8],
     t: &mut Tree,
@@ -30,13 +44,16 @@ pub(crate) fn build(
         let mut compressed = false;
         let mut decoded = Output::new(f);
         for &stream in refs.iter() {
-            let (flate, content) = inv.decode(decoded.fuel, |f| file.stream(stream, f, codec))?;
+            let (mut capped, cap_bytes, steps) = inv.decode_cap(decoded.fuel)?;
+            let res = file.stream(stream, &mut capped, codec);
+            inv.decode_commit(decoded.fuel, capped, cap_bytes, steps)?;
+            let (flate, content) = res?;
             inv.decoded(&content, decoded.fuel)?;
             compressed |= flate;
-            decoded.raw(&content)?;
-            decoded.raw(b"\n")?;
+            decoded.raw(&content);
+            decoded.byte(b'\n');
         }
-        let data = decoded.finish();
+        let data = decoded.finish()?;
         let i = t.start(Page(compressed), false, f)?;
         strings(&data, f, &mut |s, f| inv.payload(s, f))?;
         operators(&mut data.as_slice(), None, t, f)?;
@@ -54,7 +71,7 @@ fn operators(s: &mut &[u8], close: Option<&[u8]>, t: &mut Tree, f: &mut Fuel) ->
         }
         if token
             .iter()
-            .all(|b| b.is_ascii_digit() || b"+-.".contains(b))
+            .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.'))
         {
             continue;
         }
@@ -73,52 +90,13 @@ fn operators(s: &mut &[u8], close: Option<&[u8]>, t: &mut Tree, f: &mut Fuel) ->
             t.end(i, f)?;
             continue;
         }
-        let op = match token {
-            b"Tf" | b"Do" | b"gs" | b"CS" | b"cs" | b"sh" | b"MP" | b"DP" => continue,
-            b"Tj" => "(w) Tj\n",
-            b"TJ" => "[(w)] TJ\n",
-            b"'" => "(w) '\n",
-            b"\"" => "0 0 (w) \"\n",
-            b"Td" => "0 0 Td\n",
-            b"TD" => "0 0 TD\n",
-            b"Tm" => "1 0 0 1 0 0 Tm\n",
-            b"T*" => "T*\n",
-            b"Tc" => "0 Tc\n",
-            b"Tw" => "0 Tw\n",
-            b"Tz" => "100 Tz\n",
-            b"TL" => "12 TL\n",
-            b"Tr" => "0 Tr\n",
-            b"Ts" => "0 Ts\n",
-            b"cm" => "1 0 0 1 0 0 cm\n",
-            b"re" => "0 0 1 1 re\n",
-            b"m" => "0 0 m\n",
-            b"l" => "1 1 l\n",
-            b"c" => "0 0 1 1 0 0 c\n",
-            b"v" => "0 0 1 1 v\n",
-            b"y" => "0 0 1 1 y\n",
-            b"h" => "h\n",
-            b"f" | b"F" => "f\n",
-            b"f*" => "f*\n",
-            b"S" => "S\n",
-            b"s" => "s\n",
-            b"B" => "B\n",
-            b"B*" => "B*\n",
-            b"n" => "n\n",
-            b"W" => "W\n",
-            b"W*" => "W*\n",
-            b"w" => "1 w\n",
-            b"J" => "0 J\n",
-            b"j" => "0 j\n",
-            b"d" => "[] 0 d\n",
-            b"M" => "1 M\n",
-            b"rg" => "0 0 0 rg\n",
-            b"RG" => "0 0 0 RG\n",
-            b"g" => "0 g\n",
-            b"G" => "0 G\n",
-            b"k" => "0 0 0 0 k\n",
-            b"K" => "0 0 0 0 K\n",
-            _ => return Err(Unsafe),
-        };
+        if matches!(
+            token,
+            b"Tf" | b"Do" | b"gs" | b"CS" | b"cs" | b"sh" | b"MP" | b"DP"
+        ) {
+            continue;
+        }
+        let op = lookup_op(token).ok_or(Unsafe)?;
         t.leaf(op, f)?;
     }
     if close.is_some() { Err(Unsafe) } else { Ok(()) }
@@ -126,10 +104,12 @@ fn operators(s: &mut &[u8], close: Option<&[u8]>, t: &mut Tree, f: &mut Fuel) ->
 
 fn object(out: &mut Output<'_>, offsets: &mut BoundedVec<usize>) -> Result<()> {
     offsets.push(out.bytes.len(), out.fuel)?;
-    writeln!(out, "{} 0 obj", offsets.len())?;
+    out.uint(offsets.len());
+    out.push(" 0 obj\n");
     Ok(())
 }
 
+#[inline(never)]
 pub(crate) fn render(
     t: &Tree,
     bytes: &mut Vec<u8>,
@@ -143,15 +123,18 @@ pub(crate) fn render(
     }
     let mut out = Output::reuse(bytes, f);
     let mut offsets = BoundedVec::new();
-    out.write_str("%PDF-1.4\n")?;
+    out.push("%PDF-1.4\n");
     object(&mut out, &mut offsets)?;
-    out.write_str("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")?;
+    out.push("<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
     object(&mut out, &mut offsets)?;
-    write!(out, "<< /Type /Pages /Count {count} /Kids [")?;
+    out.push("<< /Type /Pages /Count ");
+    out.uint(count);
+    out.push(" /Kids [");
     for i in 0..count {
-        write!(out, "{} 0 R ", 3 + 2 * i)?;
+        out.uint(3 + 2 * i);
+        out.push(" 0 R ");
     }
-    out.write_str("] >>\nendobj\n")?;
+    out.push("] >>\nendobj\n");
     for (n, i) in t.children(None).enumerate() {
         let Page(compressed) = t.piece(i) else {
             return Err(Unsafe);
@@ -159,9 +142,9 @@ pub(crate) fn render(
         let mut stream = Output::reuse(page, out.fuel);
         t.emit(Some(i), &mut stream)?;
         if stream.bytes.is_empty() {
-            stream.write_str("q\nQ\n")?;
+            stream.push("q\nQ\n");
         }
-        *page = stream.finish();
+        *page = stream.finish()?;
         let font = if page.windows(3).any(|s| s == b"/F1") {
             " /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>"
         } else {
@@ -175,29 +158,37 @@ pub(crate) fn render(
             (page.as_slice(), "")
         };
         object(&mut out, &mut offsets)?;
-        writeln!(
-            out,
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources <<{font} >> /Contents {} 0 R >>\nendobj",
-            4 + 2 * n
-        )?;
+        out.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources <<");
+        out.push(font);
+        out.push(" >> /Contents ");
+        out.uint(4 + 2 * n);
+        out.push(" 0 R >>\nendobj\n");
         object(&mut out, &mut offsets)?;
-        writeln!(out, "<< /Length {}{filter} >>\nstream", content.len())?;
-        out.raw(content)?;
-        out.write_str("\nendstream\nendobj\n")?;
+        out.push("<< /Length ");
+        out.uint(content.len());
+        out.push(filter);
+        out.push(" >>\nstream\n");
+        out.raw(content);
+        out.push("\nendstream\nendobj\n");
     }
     let xref = out.bytes.len();
     let size = offsets.len() + 1;
-    writeln!(out, "xref\n0 {size}\n0000000000 65535 f ")?;
-    for pos in offsets.iter() {
-        writeln!(out, "{pos:010} 00000 n ")?;
+    out.push("xref\n0 ");
+    out.uint(size);
+    out.push("\n0000000000 65535 f \n");
+    for &pos in offsets.iter() {
+        out.uint10(pos);
+        out.push(" 00000 n \n");
     }
-    writeln!(
-        out,
-        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
-    )?;
-    Ok(out.finish())
+    out.push("trailer\n<< /Size ");
+    out.uint(size);
+    out.push(" /Root 1 0 R >>\nstartxref\n");
+    out.uint(xref);
+    out.push("\n%%EOF\n");
+    out.finish()
 }
 
+#[inline(never)]
 pub(crate) fn verify(
     bytes: &[u8],
     audit: &mut Audit<'_>,
@@ -216,7 +207,6 @@ pub(crate) fn verify(
             return Err(Unsafe);
         }
         let (_, content) = file.stream(id + 1, f, codec)?;
-
         let text = core::str::from_utf8(&content).map_err(|_| Unsafe)?;
         audit.syntax(text)?;
         strings(&content, f, &mut |run, f| {

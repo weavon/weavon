@@ -625,17 +625,17 @@ fn no_budget_for_final_replay_means_no_archive() {
 
 #[test]
 fn pandoc_api_version_integers_never_copy_private_numbers_into_bundle() {
-    let secret = "ZEPHYRINE QUILLFEATHER 523-41-9087 +1 415 555 0134";
-    let codes: Vec<String> = secret.bytes().map(|b| b.to_string()).collect();
-    let encoded_secret = format!(
+    let sample_payload = "ZEPHYRINE QUILLFEATHER 523-41-9087 +1 415 555 0134";
+    let codes: Vec<String> = sample_payload.bytes().map(|b| b.to_string()).collect();
+    let encoded_payload = format!(
         r#"{{"pandoc-api-version":[{}],"meta":{{}},"blocks":[]}}"#,
         codes.join(",")
     );
-    let zeros = vec!["0"; secret.len()].join(",");
-    let expected_secret = format!(r#""pandoc-api-version":[{zeros}]"#);
+    let zeros = vec!["0"; sample_payload.len()].join(",");
+    let expected_array = format!(r#""pandoc-api-version":[{zeros}]"#);
     let mut keep_all = judge(|_, bytes| {
         if bytes.windows(18).any(|w| w == b"pandoc-api-version")
-            && bytes.iter().filter(|&&b| b == b',').count() >= secret.len() - 1
+            && bytes.iter().filter(|&&b| b == b',').count() >= sample_payload.len() - 1
         {
             Reproduced(PIN)
         } else {
@@ -645,7 +645,7 @@ fn pandoc_api_version_integers_never_copy_private_numbers_into_bundle() {
     let bundle = shrink(
         LocalCli,
         Json,
-        || Ok(encoded_secret.as_str()),
+        || Ok(encoded_payload.as_str()),
         2048,
         &mut fuel(),
         &mut BaseCodec::default(),
@@ -655,7 +655,7 @@ fn pandoc_api_version_integers_never_copy_private_numbers_into_bundle() {
     .unwrap();
     let text = String::from_utf8(read_zip(bundle.bytes()).unwrap()[0].1.clone()).unwrap();
     assert!(
-        text.contains(&expected_secret),
+        text.contains(&expected_array),
         "expected zeroed version array, got: {text}"
     );
     for forbidden in ["90", "69", "80", "52", "41", "87", "34"] {
@@ -665,7 +665,7 @@ fn pandoc_api_version_integers_never_copy_private_numbers_into_bundle() {
         );
     }
 
-    for (source, expected_fragment, forbidden_tokens) in [
+    for (source, expected_fragment, forbidden_fragments) in [
         (
             r#"{"pandoc-api-version":[1,17,5,4],"meta":{},"blocks":[]}"#,
             r#""pandoc-api-version":[1,0,0,0]"#,
@@ -711,10 +711,10 @@ fn pandoc_api_version_integers_never_copy_private_numbers_into_bundle() {
             text.contains(expected_fragment),
             "{source} -> expected {expected_fragment} in {text}"
         );
-        for token in forbidden_tokens {
+        for fragment in forbidden_fragments {
             assert!(
-                !text.contains(token),
-                "{source} -> leaked {token} in {text}"
+                !text.contains(fragment),
+                "{source} -> leaked {fragment} in {text}"
             );
         }
     }

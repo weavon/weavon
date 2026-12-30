@@ -9,11 +9,11 @@
 
 extern crate alloc;
 
-use alloc::{format, vec::Vec};
+use alloc::vec::Vec;
 pub use weavon_base::Fuel;
-use weavon_base::{BudgetError, deflate::DeflateError, json::JsonError};
+use weavon_base::{BudgetError, deflate::DeflateError};
 pub use weavon_opc_kernel::Codec;
-use weavon_opc_kernel::{Error as PackageError, Session, zip};
+use weavon_opc_kernel::{Error as PackageError, Session, Source, zip};
 
 mod archive;
 mod opc;
@@ -21,16 +21,16 @@ mod pdf;
 mod privacy;
 mod text;
 mod tree;
+mod xml;
 mod zlib;
 use privacy::Inventory;
-use tree::Tree;
+use tree::{Output, Tree};
 
 /// Maximum oracle trials permitted for one reduction job.
 pub const MAX_TRIALS: usize = 2048;
 /// Maximum input size in bytes permitted for one reduction job.
 pub const MAX_INPUT: usize = 64 << 20;
 const MAX_DECODED: usize = 256 << 20;
-const SCHEMA_VERSION: usize = 1;
 
 /// Execution context of the caller invoking [`shrink`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,23 +231,9 @@ impl From<BudgetError> for ShrinkError {
         Limit
     }
 }
-impl From<core::fmt::Error> for ShrinkError {
-    fn from(_: core::fmt::Error) -> Self {
-        Limit
-    }
-}
 impl From<PackageError> for ShrinkError {
     fn from(e: PackageError) -> Self {
         if matches!(e, PackageError::Budget(_) | PackageError::Stopped) {
-            Limit
-        } else {
-            Unsafe
-        }
-    }
-}
-impl From<JsonError> for ShrinkError {
-    fn from(e: JsonError) -> Self {
-        if matches!(e, JsonError::Budget(_)) {
             Limit
         } else {
             Unsafe
@@ -288,16 +274,11 @@ impl VerifiedBundle {
     }
 }
 
-pub(crate) fn with_session<T>(
-    f: &mut Fuel,
-    codec: &mut dyn Codec,
-    work: impl FnOnce(&mut Session<'_>) -> weavon_opc_kernel::Result<T>,
-) -> Result<T> {
-    let taken = core::mem::replace(f, Fuel::new(0, 0, 0));
-    let mut session = Session::new(taken, codec);
-    let result = work(&mut session);
-    *f = session.fuel;
-    Ok(result?)
+pub(crate) fn open_zip<'a>(
+    bytes: &'a [u8],
+    session: &mut Session<'_>,
+) -> weavon_opc_kernel::Result<zip::Index<'a>> {
+    zip::Index::open_limited(Source::Bytes(bytes), session, usize::MAX)
 }
 
 pub(crate) struct Trials<'a> {
@@ -357,14 +338,14 @@ pub fn shrink<B: AsRef<[u8]>>(
         return Err(ShrinkError::LocalOnly);
     }
     let depth = fuel.depth();
-    let result = reduce(format, open, max_trials, fuel, codec, oracle, verifier);
+    let result = shrink_inner(format, open, max_trials, fuel, codec, oracle, verifier);
     while fuel.depth() > depth {
         fuel.leave()?;
     }
     result
 }
 
-fn reduce<B: AsRef<[u8]>>(
+fn shrink_inner<B: AsRef<[u8]>>(
     format: Format,
     open: impl FnOnce() -> Result<B>,
     max_trials: usize,
@@ -383,7 +364,28 @@ fn reduce<B: AsRef<[u8]>>(
         return Err(Limit);
     }
     let input = open()?;
-    let source = input.as_ref();
+    let (signature, inventory, tree) = prepare(format, input.as_ref(), &mut trials, fuel, codec)?;
+    drop(input);
+    finish(
+        format,
+        signature,
+        inventory,
+        tree,
+        &mut trials,
+        fuel,
+        codec,
+        verifier,
+    )
+}
+
+#[inline(never)]
+fn prepare(
+    format: Format,
+    source: &[u8],
+    trials: &mut Trials<'_>,
+    fuel: &mut Fuel,
+    codec: &mut dyn Codec,
+) -> Result<(Signature, Inventory, Tree)> {
     let original = trials.run(source, fuel)?;
     let second = trials.run(source, fuel)?;
     let third = trials.run(source, fuel)?;
@@ -399,13 +401,30 @@ fn reduce<B: AsRef<[u8]>>(
         Format::Pdf => pdf::build(source, &mut tree, &mut inventory, fuel, codec)?,
         _ => text::build(source, &mut tree, &mut inventory, fuel)?,
     }
-    drop(input);
+    Ok((signature, inventory, tree))
+}
+
+#[inline(never)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal non-generic shrink stage"
+)]
+fn finish(
+    format: Format,
+    signature: Signature,
+    mut inventory: Inventory,
+    mut tree: Tree,
+    trials: &mut Trials<'_>,
+    fuel: &mut Fuel,
+    codec: &mut dyn Codec,
+    verifier: &mut dyn RedactVerifier,
+) -> Result<VerifiedBundle> {
     trials.check()?;
     let rebuilt = tree.render(fuel, codec)?;
     if trials.run(&rebuilt, fuel)? != Some(signature) {
         return Err(NeedsPrivateText);
     }
-    let case = tree.reduce(rebuilt, &mut trials, signature, fuel, codec)?;
+    let case = tree.reduce(rebuilt, trials, signature, fuel, codec)?;
     trials.check()?;
     if trials.used + 3 > trials.cap {
         return Err(Limit);
@@ -414,32 +433,41 @@ fn reduce<B: AsRef<[u8]>>(
         return Err(Unsafe);
     }
     inventory.seal(fuel)?;
-    fuel.reserve(512)?;
     let name = inventory.case_name.as_str();
-    let report = format!(
-        "{{\"case_bytes\":{},\"fault_code\":\"{}\",\"format\":\"{}\",\"privacy_verified\":true,\"rebuild\":\"synthetic\",\"schema_version\":{SCHEMA_VERSION}}}",
-        case.len(),
-        signature.code.as_str(),
-        format.extension()
-    );
-    let bytes = archive::write(name, &case, report.as_bytes(), fuel, codec)?;
-    let reopened_case = with_session(fuel, codec, |session| {
-        let index = zip::Index::open(bytes.as_slice(), session)?;
-        let mut members = index.members();
-        let (Some(file), Some(manifest), None) = (members.next(), members.next(), members.next())
-        else {
-            return Err(PackageError::Directory);
-        };
-        if file.name() != name || manifest.name() != "report.json" {
-            return Err(PackageError::Directory);
-        }
-        let file_bytes = file.read(session)?;
-        let manifest_bytes = manifest.read(session)?;
-        if file_bytes != case || manifest_bytes != report.as_bytes() {
-            return Err(PackageError::Size);
-        }
-        Ok(file_bytes)
-    })?;
+    let mut report = Output::new(fuel);
+    report.push("{\"case_bytes\":");
+    report.uint(case.len());
+    report.push(",\"fault_code\":\"");
+    report.push(signature.code.as_str());
+    report.push("\",\"format\":\"");
+    report.push(format.extension());
+    report.push("\",\"privacy_verified\":true,\"rebuild\":\"synthetic\",\"schema_version\":1}");
+    let report = report.finish()?;
+    let bytes = archive::write(name, &case, &report, fuel, codec)?;
+    let reopened_case = {
+        let taken = core::mem::replace(fuel, Fuel::new(0, 0, 0));
+        let mut session = Session::new(taken, &mut *codec);
+        let reopened = (|| -> weavon_opc_kernel::Result<Vec<u8>> {
+            let index = open_zip(&bytes, &mut session)?;
+            let mut members = index.members();
+            let (Some(file), Some(manifest), None) =
+                (members.next(), members.next(), members.next())
+            else {
+                return Err(PackageError::Directory);
+            };
+            if file.name() != name || manifest.name() != "report.json" {
+                return Err(PackageError::Directory);
+            }
+            let file_bytes = file.read(&mut session)?;
+            let manifest_bytes = manifest.read(&mut session)?;
+            if file_bytes != case || manifest_bytes != report {
+                return Err(PackageError::Size);
+            }
+            Ok(file_bytes)
+        })();
+        *fuel = session.fuel;
+        reopened?
+    };
     let mut audit = privacy::Audit::new(&inventory, verifier);
     match format {
         Format::Docx | Format::Xlsx | Format::Pptx => {

@@ -1,9 +1,9 @@
-use super::{NameTable, Payload, balanced, known, prose};
+use super::{NameTable, Payload, balanced, find_any, known, known_exact, prose};
 use crate::{
     Result, Tree, Unsafe,
     tree::Piece::{CloseCustomEnv, CloseEnv, Command, CustomEnv, Environment, OpenEnv, Pair},
 };
-use weavon_base::{BoundedVec, Fuel};
+use weavon_base::Fuel;
 
 const COMMANDS: &str = "section subsection subsubsection chapter paragraph subparagraph title subtitle maketitle tableofcontents listoffigures listoftables text textbf textit texttt textsf textrm textsc textsl textup textmd emph underline sout footnote footnotemark footnotetext marginpar caption label ref pageref eqref nameref autoref cref Cref cite citep citet autocite parencite textcite footcite nocite item frac dfrac tfrac binom sqrt sum prod int oint lim left right big Big bigg Bigg over overset underset stackrel hat bar vec tilde dot ddot overline overbrace underbrace mathrm mathbf mathit mathsf mathtt mathcal mathbb mathfrak mathscr boldsymbol operatorname displaystyle textstyle scriptstyle times cdot cdots ldots dots alpha beta gamma delta epsilon theta lambda mu pi sigma omega infty partial nabla forall exists in notin subset subseteq cup cap pm mp leq geq neq approx equiv sim to rightarrow leftarrow Rightarrow Leftarrow iff mapsto linebreak newline pagebreak newpage clearpage cleardoublepage hline cline toprule midrule bottomrule multicolumn multirow centering raggedright raggedleft url nolinkurl href hyperlink hypertarget includegraphics par thanks part frame frametitle framesubtitle parbox mbox sbox hbox vbox fbox framebox makebox raisebox colorbox fcolorbox textcolor color index glossary LaTeX TeX setcounter addtocounter stepcounter setlength addtolength vspace hspace quad qquad phantom vphantom hphantom rule noindent indent tiny scriptsize footnotesize small normalsize large Large LARGE huge Huge bfseries itshape ttfamily sffamily rmfamily scshape mdseries upshape slshape normalfont newblock bibitem";
 
@@ -13,12 +13,15 @@ const VERBATIM_ENVS: &str = "verbatim verbatim* Verbatim BVerbatim LVerbatim Sav
 
 const PREAMBLE_CMDS: &str = "documentclass documentstyle usepackage RequirePackage author date institute address email hypersetup geometry bibliography bibliographystyle newenvironment renewenvironment NewDocumentCommand RenewDocumentCommand ProvideDocumentCommand DeclareDocumentCommand DeclareRobustCommand DeclareOption DeclareTextCommand DeclareFontEncoding DeclareFontSubstitution DeclareSymbolFont DeclareMathAlphabet DeclareMathSymbol let";
 
-const SYNTHETIC_MACROS: [&str; 52] = [
-    "mza", "mzb", "mzc", "mzd", "mze", "mzf", "mzg", "mzh", "mzi", "mzj", "mzk", "mzl", "mzm",
-    "mzn", "mzo", "mzp", "mzq", "mzr", "mzs", "mzt", "mzu", "mzv", "mzw", "mzx", "mzy", "mzz",
-    "nza", "nzb", "nzc", "nzd", "nze", "nzf", "nzg", "nzh", "nzi", "nzj", "nzk", "nzl", "nzm",
-    "nzn", "nzo", "nzp", "nzq", "nzr", "nzs", "nzt", "nzu", "nzv", "nzw", "nzx", "nzy", "nzz",
-];
+const MACRO_TABLE: &str = concat!(
+    "mzamzbmzcmzdmzemzfmzgmzhmzimzjmzkmzlmzmmznmzomzpmzqmzrmzsmztmzumzvmzwmzxmzymzz",
+    "nzanzbnzcnzdnzenzfnzgnzhnzinzjnzknzlnzmnznnzonzpnzqnzrnzsnztnzunzvnzwnzxnzynzz",
+);
+
+fn macro_slot(idx: usize) -> Option<&'static str> {
+    let start = idx * 3;
+    MACRO_TABLE.get(start..start + 3)
+}
 
 fn synthetic_macro(
     macros: &mut NameTable,
@@ -26,7 +29,7 @@ fn synthetic_macro(
     f: &mut Fuel,
 ) -> Result<Option<&'static str>> {
     let idx = macros.intern(name.as_bytes(), f)?;
-    Ok(SYNTHETIC_MACROS.get(usize::from(idx)).copied())
+    Ok(macro_slot(usize::from(idx)))
 }
 
 fn parse_macro_header<'a>(cmd: &str, after_cmd: &'a str) -> Option<(&'a str, bool, &'a str)> {
@@ -107,7 +110,7 @@ fn find_macro(macros: &NameTable, name: &str) -> Option<&'static str> {
         .hashes
         .iter()
         .position(|h| *h == hash)
-        .and_then(|pos| SYNTHETIC_MACROS.get(pos).copied())
+        .and_then(macro_slot)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -122,19 +125,15 @@ enum Close {
     Env(EnvId),
 }
 
-fn known_exact(name: &str, names: &'static str) -> Option<&'static str> {
-    names.split_ascii_whitespace().find(|n| *n == name)
-}
-
 fn is_valid_tabular_spec(spec: &str) -> bool {
     let mut saw_col = false;
     let mut depth = 0usize;
-    for c in spec.chars() {
-        if c == '{' {
+    for b in spec.bytes() {
+        if b == b'{' {
             depth += 1;
             continue;
         }
-        if c == '}' {
+        if b == b'}' {
             if depth == 0 {
                 return false;
             }
@@ -144,19 +143,17 @@ fn is_valid_tabular_spec(spec: &str) -> bool {
         if depth > 0 {
             continue;
         }
-        match c {
-            'l' | 'c' | 'r' | 'p' | 'm' | 'b' | 'X' | 'S' | 'L' | 'C' | 'R' => saw_col = true,
-            '|' | '@' | '!' | '*' | '>' | '<' | ':' | ' ' | '\t' | '\n' | '\r' => {}
-            _ => return false,
+        if b"lcrpmbXSLCR".contains(&b) {
+            saw_col = true;
+        } else if !b"|@!*>:< \t\n\r".contains(&b) {
+            return false;
         }
     }
     depth == 0 && saw_col
 }
 
-fn skip_preamble_cmd(s: &mut &str, inv: &mut dyn Payload, f: &mut Fuel) -> Result<()> {
-    *s = s.strip_prefix('*').unwrap_or(s);
-    let trimmed = s.trim_start();
-    if let Some(after_bs) = trimmed.strip_prefix('\\') {
+fn consume_cs(s: &mut &str, inv: &mut dyn Payload, f: &mut Fuel) -> Result<()> {
+    if let Some(after_bs) = s.trim_start().strip_prefix('\\') {
         let len = after_bs
             .bytes()
             .take_while(|b| b.is_ascii_alphabetic() || *b == b'@')
@@ -171,34 +168,31 @@ fn skip_preamble_cmd(s: &mut &str, inv: &mut dyn Payload, f: &mut Fuel) -> Resul
             *s = &after_bs[take..];
         }
     }
+    Ok(())
+}
+
+fn skip_preamble_cmd(s: &mut &str, inv: &mut dyn Payload, f: &mut Fuel) -> Result<()> {
+    *s = s.strip_prefix('*').unwrap_or(s);
+    consume_cs(s, inv, f)?;
     loop {
         let rest = s.trim_start();
         if let Some(after_hash) = rest.strip_prefix('#') {
-            if let Some(d) = after_hash.chars().next().filter(char::is_ascii_digit) {
-                *s = &after_hash[d.len_utf8()..];
+            if after_hash
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_digit)
+            {
+                *s = &after_hash[1..];
                 continue;
             }
             break;
         }
         if let Some(after_eq) = rest.strip_prefix('=') {
             *s = after_eq;
-            let next = s.trim_start();
-            if let Some(after_bs) = next.strip_prefix('\\') {
-                let len = after_bs
-                    .bytes()
-                    .take_while(|b| b.is_ascii_alphabetic() || *b == b'@')
-                    .count();
-                let take = if len > 0 {
-                    len
-                } else {
-                    after_bs.chars().next().map_or(0, char::len_utf8)
-                };
-                inv.preamble(&after_bs.as_bytes()[..take], f)?;
-                *s = &after_bs[take..];
-            }
+            consume_cs(s, inv, f)?;
             break;
         }
-        if rest.starts_with(['{', '[']) {
+        if rest.starts_with('{') || rest.starts_with('[') {
             let (left, right) = if rest.starts_with('{') {
                 ("{", "}")
             } else {
@@ -229,8 +223,7 @@ fn find_verbatim_end<'a>(
         f.step(1)?;
         let idx = scan + rel;
         let after = &s[idx + 4..];
-        let trimmed = after.trim_start();
-        if let Some(inside) = trimmed.strip_prefix('{')
+        if let Some(inside) = after.trim_start().strip_prefix('{')
             && let Some(after_name) = inside.strip_prefix(raw_env)
             && let Some(rest) = after_name.strip_prefix('}')
         {
@@ -257,7 +250,8 @@ fn intern_env(
 }
 
 struct TexState {
-    open_envs: BoundedVec<EnvId>,
+    open_envs: [EnvId; 65],
+    open_len: usize,
     envs: NameTable,
     macros: NameTable,
 }
@@ -301,6 +295,27 @@ fn scan_macro_def<'a>(
     Ok(())
 }
 
+fn take_arg<'a>(
+    s: &mut &'a str,
+    left: &str,
+    right: &str,
+    inv: &mut dyn Payload,
+    f: &mut Fuel,
+) -> Result<Option<&'a str>> {
+    let Some(rest) = s.trim_start().strip_prefix(left) else {
+        return Ok(None);
+    };
+    let (val, tail) = balanced(rest, left, right, f)?;
+    inv.payload(val.as_bytes(), f)?;
+    if let Some(tail) = tail {
+        *s = tail;
+        Ok(Some(val))
+    } else {
+        *s = "";
+        Ok(None)
+    }
+}
+
 fn scan_env_args(
     name: &'static str,
     s: &mut &str,
@@ -308,76 +323,37 @@ fn scan_env_args(
     inv: &mut dyn Payload,
     f: &mut Fuel,
 ) -> Result<()> {
-    if matches!(name, "tabular*" | "tabularx")
-        && let Some(rest) = s.trim_start().strip_prefix('{')
-    {
-        let (width, tail) = balanced(rest, "{", "}", f)?;
-        inv.payload(width.as_bytes(), f)?;
-        if let Some(tail) = tail {
-            *s = tail;
-            t.fixed("{1in}", f)?;
-        } else {
-            *s = "";
-        }
+    if matches!(name, "tabular*" | "tabularx") && take_arg(s, "{", "}", inv, f)?.is_some() {
+        t.fixed("{1in}", f)?;
     }
     if matches!(
         name,
         "tabular" | "tabular*" | "tabularx" | "array" | "longtable"
     ) {
-        if let Some(rest) = s.trim_start().strip_prefix('[') {
-            let (alignment, tail) = balanced(rest, "[", "]", f)?;
-            inv.payload(alignment.as_bytes(), f)?;
-            if let Some(tail) = tail {
-                *s = tail;
-                t.fixed(
-                    match alignment.trim() {
-                        "b" => "[b]",
-                        "t" => "[t]",
-                        _ => "[c]",
-                    },
-                    f,
-                )?;
-            } else {
-                *s = "";
-            }
+        if let Some(alignment) = take_arg(s, "[", "]", inv, f)? {
+            t.fixed(
+                match alignment.trim() {
+                    "b" => "[b]",
+                    "t" => "[t]",
+                    _ => "[c]",
+                },
+                f,
+            )?;
         }
-        if let Some(rest) = s.trim_start().strip_prefix('{') {
-            let (spec, tail) = balanced(rest, "{", "}", f)?;
-            inv.payload(spec.as_bytes(), f)?;
-            if let Some(tail) = tail {
-                *s = tail;
-                t.fixed(
-                    if is_valid_tabular_spec(spec) {
-                        "{cc}"
-                    } else {
-                        "{q}"
-                    },
-                    f,
-                )?;
-            } else {
-                *s = "";
-            }
+        if let Some(spec) = take_arg(s, "{", "}", inv, f)? {
+            t.fixed(
+                if is_valid_tabular_spec(spec) {
+                    "{cc}"
+                } else {
+                    "{q}"
+                },
+                f,
+            )?;
         }
     } else if name == "minipage" {
-        while let Some(rest) = s.trim_start().strip_prefix('[') {
-            let (opt, tail) = balanced(rest, "[", "]", f)?;
-            inv.payload(opt.as_bytes(), f)?;
-            if let Some(tail) = tail {
-                *s = tail;
-            } else {
-                *s = "";
-                break;
-            }
-        }
-        if let Some(rest) = s.trim_start().strip_prefix('{') {
-            let (width, tail) = balanced(rest, "{", "}", f)?;
-            inv.payload(width.as_bytes(), f)?;
-            if let Some(tail) = tail {
-                *s = tail;
-                t.fixed("{1in}", f)?;
-            } else {
-                *s = "";
-            }
+        while take_arg(s, "[", "]", inv, f)?.is_some() {}
+        if take_arg(s, "{", "}", inv, f)?.is_some() {
+            t.fixed("{1in}", f)?;
         }
     }
     Ok(())
@@ -429,9 +405,13 @@ fn scan_begin_env(
         .strip_prefix("\r\n")
         .or_else(|| s.strip_prefix('\n'))
         .unwrap_or(s);
-    state.open_envs.push(env_id, f)?;
+    if state.open_len >= state.open_envs.len() {
+        return Err(crate::Limit);
+    }
+    state.open_envs[state.open_len] = env_id;
+    state.open_len += 1;
     let matched = scan_tex(s, Some(Close::Env(env_id)), state, t, inv, f)?;
-    let _ = state.open_envs.pop();
+    state.open_len -= 1;
     if !matched {
         t.unclose(i);
     }
@@ -446,7 +426,7 @@ fn scan_verb(s: &mut &str, t: &mut Tree, inv: &mut dyn Payload, f: &mut Fuel) ->
     };
     let body_start = &rest[delimiter.len_utf8()..];
     if let Some((value, tail)) = body_start.split_once(delimiter)
-        && !value.contains(['\r', '\n'])
+        && !value.as_bytes().iter().any(|b| matches!(b, b'\r' | b'\n'))
     {
         inv.payload(value.as_bytes(), f)?;
         t.leaf(if star { r"\verb*|w|" } else { r"\verb|w|" }, f)?;
@@ -458,6 +438,22 @@ fn scan_verb(s: &mut &str, t: &mut Tree, inv: &mut dyn Payload, f: &mut Fuel) ->
         *s = tail;
     }
     Ok(())
+}
+
+fn scan_delim(
+    s: &mut &str,
+    (piece, right): (crate::tree::Piece, &'static str),
+    required: bool,
+    state: &mut TexState,
+    t: &mut Tree,
+    inv: &mut dyn Payload,
+    f: &mut Fuel,
+) -> Result<()> {
+    let i = t.start(piece, required, f)?;
+    if !scan_tex(s, Some(Close::Delim(right)), state, t, inv, f)? {
+        t.unclose(i);
+    }
+    t.end(i, f)
 }
 
 fn scan_known_cmd(
@@ -474,23 +470,19 @@ fn scan_known_cmd(
         t.leaf("*", f)?;
         *s = rest;
     }
-    while s.starts_with(['{', '[']) {
+    while s.starts_with('{') || s.starts_with('[') {
         let (left, right) = if s.starts_with('{') {
             ("{", "}")
         } else {
             ("[", "]")
         };
         *s = &s[1..];
-        let j = t.start(Pair(left, right), true, f)?;
-        let matched = scan_tex(s, Some(Close::Delim(right)), state, t, inv, f)?;
-        if !matched {
-            t.unclose(j);
-        }
-        t.end(j, f)?;
+        scan_delim(s, (Pair(left, right), right), true, state, t, inv, f)?;
     }
     t.end(i, f)
 }
 
+#[inline(never)]
 fn scan_tex(
     s: &mut &str,
     close: Option<Close>,
@@ -530,12 +522,7 @@ fn scan_tex(
                     } else {
                         ("\\(", "\\)")
                     };
-                    let i = t.start(Pair(l, r), false, f)?;
-                    let matched = scan_tex(s, Some(Close::Delim(r)), state, t, inv, f)?;
-                    if !matched {
-                        t.unclose(i);
-                    }
-                    t.end(i, f)?;
+                    scan_delim(s, (Pair(l, r), r), false, state, t, inv, f)?;
                 }
                 continue;
             }
@@ -592,7 +579,7 @@ fn scan_tex(
                     *s = rest;
                     return Ok(true);
                 }
-                if state.open_envs.contains(&env_id) {
+                if state.open_envs[..state.open_len].contains(&env_id) {
                     return Ok(false);
                 }
                 *s = rest;
@@ -619,27 +606,17 @@ fn scan_tex(
             continue;
         }
         let pair = if s.starts_with("$$") {
-            Some(("$$", "$$"))
+            Some(("$$", "$$", "$$ ", " $$"))
         } else if s.starts_with('$') {
-            Some(("$", "$"))
+            Some(("$", "$", "$ ", " $"))
         } else if s.starts_with('{') {
-            Some(("{", "}"))
+            Some(("{", "}", "{", "}"))
         } else {
             None
         };
-        if let Some((left, right)) = pair {
+        if let Some((left, right, open, end)) = pair {
             *s = &s[left.len()..];
-            let piece = match left {
-                "$$" => Pair("$$ ", " $$"),
-                "$" => Pair("$ ", " $"),
-                _ => Pair(left, right),
-            };
-            let i = t.start(piece, false, f)?;
-            let matched = scan_tex(s, Some(Close::Delim(right)), state, t, inv, f)?;
-            if !matched {
-                t.unclose(i);
-            }
-            t.end(i, f)?;
+            scan_delim(s, (Pair(open, end), right), false, state, t, inv, f)?;
         } else if let Some(rest) = s.strip_prefix('}') {
             t.leaf("}", f)?;
             *s = rest;
@@ -662,15 +639,10 @@ fn scan_tex(
                 *s = rest;
             }
         } else {
-            let n = s
-                .find(['\\', '$', '{', '}', '%', '&', ']', '|', '#', '\n'])
-                .unwrap_or(s.len());
+            let n = find_any(s, b"\\${}%&]|#\n");
             if n == 0 {
                 if let Some(after_nl) = s.strip_prefix('\n') {
-                    if !after_nl
-                        .trim_start_matches([' ', '\t'])
-                        .starts_with("\\end{")
-                    {
+                    if !super::trim_start_bytes(after_nl, b" \t").starts_with("\\end{") {
                         t.leaf("\n", f)?;
                     }
                     *s = after_nl;
@@ -689,10 +661,12 @@ fn scan_tex(
     Ok(close.is_none())
 }
 
+#[inline(never)]
 pub(super) fn build(s: &str, t: &mut Tree, inv: &mut dyn Payload, f: &mut Fuel) -> Result<()> {
     let mut rest = s.trim();
     let mut state = TexState {
-        open_envs: BoundedVec::new(),
+        open_envs: [EnvId::Custom(0); 65],
+        open_len: 0,
         envs: NameTable::new(),
         macros: NameTable::new(),
     };

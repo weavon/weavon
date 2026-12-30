@@ -1,4 +1,5 @@
 use super::*;
+use weavon_base::BoundedBuf;
 
 pub(super) fn trim(mut s: &[u8]) -> &[u8] {
     loop {
@@ -41,23 +42,38 @@ pub(super) fn token<'a>(s: &mut &'a [u8]) -> Result<&'a [u8]> {
         b'[' | b']' => 1,
         b')' | b'>' => return Err(Unsafe),
         _ => {
-            let first = usize::from(input[0] == b'/');
-            first
-                + input[first..]
-                    .iter()
-                    .take_while(|c| !c.is_ascii_whitespace() && !b"/<>[]()%".contains(c))
-                    .count()
+            let mut i = usize::from(input[0] == b'/');
+            while i < input.len()
+                && !input[i].is_ascii_whitespace()
+                && !matches!(
+                    input[i],
+                    b'/' | b'<' | b'>' | b'[' | b']' | b'(' | b')' | b'%'
+                )
+            {
+                i += 1;
+            }
+            i
         }
     };
     *s = &input[n..];
     Ok(&input[..n])
 }
 
-pub(super) fn integer(s: &[u8]) -> Result<usize> {
-    core::str::from_utf8(s)
-        .map_err(|_| Unsafe)?
-        .parse()
-        .map_err(|_| Unsafe)
+pub(crate) fn integer(s: &[u8]) -> Result<usize> {
+    if s.is_empty() {
+        return Err(Unsafe);
+    }
+    let mut v = 0usize;
+    for &b in s {
+        if !b.is_ascii_digit() {
+            return Err(Unsafe);
+        }
+        v = v
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(usize::from(b - b'0')))
+            .ok_or(Unsafe)?;
+    }
+    Ok(v)
 }
 
 pub(super) fn number(s: &mut &[u8]) -> Result<usize> {
@@ -124,8 +140,7 @@ pub(super) fn field<'a>(dict: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
 }
 
 fn literal(s: &[u8], f: &mut Fuel) -> Result<Vec<u8>> {
-    let mut buf = BoundedVec::new();
-    buf.try_reserve_exact(s.len(), f)?;
+    let mut buf = BoundedBuf::new();
     let mut i = 0;
     while i < s.len() {
         let mut c = s[i];
@@ -164,10 +179,12 @@ fn literal(s: &[u8], f: &mut Fuel) -> Result<Vec<u8>> {
 }
 
 fn hex(s: &[u8], f: &mut Fuel) -> Result<Vec<u8>> {
-    let mut buf = BoundedVec::new();
-    buf.try_reserve_exact(s.len().div_ceil(2), f)?;
+    let mut buf = BoundedBuf::new();
     let mut high = None;
-    for &b in s.iter().filter(|b| !b.is_ascii_whitespace()) {
+    for &b in s {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
         let digit = (b as char).to_digit(16).ok_or(Unsafe)? as u8;
         if let Some(upper) = high.take() {
             buf.push(upper | digit, f)?;
@@ -200,20 +217,8 @@ pub(super) fn strings(
                 .then_some(data.as_ref())
         });
         if let Some(utf) = be {
-            if utf.len() % 2 != 0 {
-                return Err(Unsafe);
-            }
-            let mut text = Output::new(f);
-            for c in char::decode_utf16(
-                utf.as_chunks::<2>()
-                    .0
-                    .iter()
-                    .copied()
-                    .map(u16::from_be_bytes),
-            ) {
-                text.write_char(c.map_err(|_| Unsafe)?)?;
-            }
-            visit(&text.finish(), f)?;
+            let text = crate::xml::decode_utf16(utf, false, f)?;
+            visit(&text, f)?;
         } else {
             visit(&data, f)?;
         }

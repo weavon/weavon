@@ -112,10 +112,16 @@ impl<'a> Object<'a> {
                                     0
                                 };
                                 let p = left as i16 + up as i16 - diag as i16;
-                                [left, up, diag]
-                                    .into_iter()
-                                    .min_by_key(|v| (p - *v as i16).abs())
-                                    .ok_or(Unsafe)?
+                                let pa = (p - left as i16).abs();
+                                let pb = (p - up as i16).abs();
+                                let pc = (p - diag as i16).abs();
+                                if pa <= pb && pa <= pc {
+                                    left
+                                } else if pb <= pc {
+                                    up
+                                } else {
+                                    diag
+                                }
                             }
                             _ => return Err(Unsafe),
                         };
@@ -130,14 +136,29 @@ impl<'a> Object<'a> {
     }
 }
 
+fn decode_capped<'a>(
+    obj: &Object<'a>,
+    inv: &Inventory,
+    f: &mut Fuel,
+    codec: &mut dyn Codec,
+) -> Result<(bool, Cow<'a, [u8]>)> {
+    let (mut capped, cap_bytes, steps) = inv.decode_cap(f)?;
+    let res = obj.decode(&mut capped, codec);
+    inv.decode_commit(f, capped, cap_bytes, steps)?;
+    res
+}
+
 fn big_endian(s: &mut &[u8], n: usize) -> Result<usize> {
     let bytes = s.get(..n).ok_or(Unsafe)?;
     *s = &s[n..];
-    bytes.iter().try_fold(0usize, |v, &b| {
-        v.checked_mul(256)
+    let mut v = 0usize;
+    for &b in bytes {
+        v = v
+            .checked_mul(256)
             .and_then(|v| v.checked_add(b as usize))
-            .ok_or(Unsafe)
-    })
+            .ok_or(Unsafe)?;
+    }
+    Ok(v)
 }
 
 impl<'a> File<'a> {
@@ -269,7 +290,7 @@ impl<'a> File<'a> {
         }
         let size = integer(field(dict, b"/Size").ok_or(Unsafe)?)?;
         let mut index = field(dict, b"/Index").map(array).transpose()?;
-        let (_, decoded) = inv.decode(f, |f| obj.decode(f, codec))?;
+        let (_, decoded) = decode_capped(&obj, inv, f, codec)?;
         inv.decoded(&decoded, f)?;
         let mut rows = decoded.as_ref();
         loop {
@@ -324,19 +345,21 @@ impl<'a> File<'a> {
         }
         let count = integer(field(obj.body, b"/N").ok_or(Unsafe)?)?;
         let first = integer(field(obj.body, b"/First").ok_or(Unsafe)?)?;
-        let (_, decoded) = inv.decode(f, |f| obj.decode(f, codec))?;
+        let (_, decoded) = decode_capped(&obj, inv, f, codec)?;
         inv.decoded(&decoded, f)?;
         let mut table = decoded.get(..first).ok_or(Unsafe)?;
-        let mut locations = BoundedVec::new();
+        let mut locations: BoundedVec<usize> = BoundedVec::new();
         for _ in 0..count {
             let id = number(&mut table)?;
             let start = first.checked_add(number(&mut table)?).ok_or(Unsafe)?;
-            locations.push((id, start), f)?;
+            locations.push(id, f)?;
+            locations.push(start, f)?;
         }
-        locations.push((0, decoded.len()), f)?;
-        for (i, entries) in locations.windows(2).enumerate() {
-            let (id, start) = entries[0];
-            let body = decoded.get(start..entries[1].1).ok_or(Unsafe)?;
+        locations.push(0, f)?;
+        locations.push(decoded.len(), f)?;
+        for i in 0..count {
+            let (id, start, end) = (locations[i * 2], locations[i * 2 + 1], locations[i * 2 + 3]);
+            let body = decoded.get(start..end).ok_or(Unsafe)?;
             if matches!(self.slots.get(id), Some(&Slot::Packed(owner, index)) if owner == stream && index == i)
             {
                 let mut s = body;
@@ -393,7 +416,7 @@ impl<'a> File<'a> {
             if field(object.body, b"/Type") == Some(b"/Metadata")
                 || field(object.body, b"/Subtype") == Some(b"/XML")
             {
-                let (_, data) = inv.decode(f, |f| object.decode(f, codec))?;
+                let (_, data) = decode_capped(&object, inv, f, codec)?;
                 inv.decoded(&data, f)?;
                 inv.payload(&data, f)?;
             }

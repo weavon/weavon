@@ -378,14 +378,14 @@ fn incremental_update_wins_and_numeric_constants_do_not_collide() {
 
 #[test]
 fn pdf_inventory_and_errors() {
-    for secret in [
+    for encoded_name in [
         r"<7265706f72742e6a736f6e>",
         r"<feff007200650070006f00720074002e006a0073006f006e>",
         r"(\162eport\056json)",
         r"(\376\377\000r\000e\000p\000o\000r\000t\000.\000j\000s\000o\000n)",
     ] {
         let source = pdf(
-            &objects(format!("BT {secret} Tj ET").as_bytes()),
+            &objects(format!("BT {encoded_name} Tj ET").as_bytes()),
             false,
             800,
         );
@@ -394,7 +394,7 @@ fn pdf_inventory_and_errors() {
             !case
                 .windows(11)
                 .any(|w| w.eq_ignore_ascii_case(b"report.json")),
-            "{secret}"
+            "{encoded_name}"
         );
     }
     let mut list = objects(b"q Q");

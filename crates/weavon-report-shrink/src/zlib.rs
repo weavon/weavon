@@ -1,4 +1,4 @@
-use crate::{Codec, MAX_DECODED, Result, Unsafe};
+use crate::{Codec, Limit, MAX_DECODED, Result, Unsafe};
 use alloc::vec::Vec;
 use weavon_base::hash::adler32;
 use weavon_base::{BoundedBuf, Fuel};
@@ -31,7 +31,7 @@ pub(crate) fn decode_zlib(raw: &[u8], fuel: &mut Fuel, codec: &mut dyn Codec) ->
         }
         fuel.step(step.read.max(step.written).max(1))?;
         if out.len().saturating_add(step.written) > cap {
-            return Err(crate::Limit);
+            return Err(Limit);
         }
         out.extend_from_slice(&scratch[..step.written], fuel)?;
         offset += step.read;
@@ -48,9 +48,8 @@ pub(crate) fn decode_zlib(raw: &[u8], fuel: &mut Fuel, codec: &mut dyn Codec) ->
     Ok(out.into_vec())
 }
 
-pub(crate) fn encode_zlib(plain: &[u8], fuel: &mut Fuel, codec: &mut dyn Codec) -> Result<Vec<u8>> {
+pub(crate) fn encode_raw(plain: &[u8], fuel: &mut Fuel, codec: &mut dyn Codec) -> Result<Vec<u8>> {
     let mut out = BoundedBuf::new();
-    out.extend_from_slice(&[0x78, 0x9c], fuel)?;
     codec.start_encode()?;
     let mut offset = 0;
     let mut scratch = [0u8; 4096];
@@ -70,6 +69,14 @@ pub(crate) fn encode_zlib(plain: &[u8], fuel: &mut Fuel, codec: &mut dyn Codec) 
             return Err(Unsafe);
         }
     }
+    Ok(out.into_vec())
+}
+
+pub(crate) fn encode_zlib(plain: &[u8], fuel: &mut Fuel, codec: &mut dyn Codec) -> Result<Vec<u8>> {
+    let mut out = BoundedBuf::new();
+    out.extend_from_slice(&[0x78, 0x9c], fuel)?;
+    let deflated = encode_raw(plain, fuel, codec)?;
+    out.extend_from_slice(&deflated, fuel)?;
     out.extend_from_slice(&adler32(plain), fuel)?;
     Ok(out.into_vec())
 }

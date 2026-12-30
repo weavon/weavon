@@ -1,92 +1,13 @@
-use super::Payload;
+use super::{Payload, known_exact};
 use crate::{
     Limit, Result, ShrinkError, Tree, Unsafe,
-    tree::Piece::{Array, Field, Object, Pair},
+    tree::Piece::{Array, Field, Object, Pair, Quoted},
 };
-use weavon_base::{BoundedBuf, BoundedVec, Fuel};
+use weavon_base::{BoundedBuf, Fuel};
 
-const PANDOC_KEYS: &[(&str, &str)] = &[
-    ("pandoc-api-version", "\"pandoc-api-version\""),
-    ("meta", "\"meta\""),
-    ("blocks", "\"blocks\""),
-    ("t", "\"t\""),
-    ("c", "\"c\""),
-    ("citationId", "\"citationId\""),
-    ("citationPrefix", "\"citationPrefix\""),
-    ("citationSuffix", "\"citationSuffix\""),
-    ("citationMode", "\"citationMode\""),
-    ("citationNoteNum", "\"citationNoteNum\""),
-    ("citationHash", "\"citationHash\""),
-    ("unMeta", "\"unMeta\""),
-];
+const PANDOC_KEYS: &str = "pandoc-api-version meta blocks t c citationId citationPrefix citationSuffix citationMode citationNoteNum citationHash unMeta";
 
-const PANDOC_TAGS: &[(&str, &str)] = &[
-    ("Plain", "\"Plain\""),
-    ("Para", "\"Para\""),
-    ("LineBlock", "\"LineBlock\""),
-    ("CodeBlock", "\"CodeBlock\""),
-    ("RawBlock", "\"RawBlock\""),
-    ("BlockQuote", "\"BlockQuote\""),
-    ("OrderedList", "\"OrderedList\""),
-    ("BulletList", "\"BulletList\""),
-    ("DefinitionList", "\"DefinitionList\""),
-    ("Header", "\"Header\""),
-    ("HorizontalRule", "\"HorizontalRule\""),
-    ("Table", "\"Table\""),
-    ("Figure", "\"Figure\""),
-    ("Div", "\"Div\""),
-    ("Null", "\"Null\""),
-    ("Str", "\"Str\""),
-    ("Emph", "\"Emph\""),
-    ("Underline", "\"Underline\""),
-    ("Strong", "\"Strong\""),
-    ("Strikeout", "\"Strikeout\""),
-    ("Superscript", "\"Superscript\""),
-    ("Subscript", "\"Subscript\""),
-    ("SmallCaps", "\"SmallCaps\""),
-    ("Quoted", "\"Quoted\""),
-    ("Cite", "\"Cite\""),
-    ("Code", "\"Code\""),
-    ("Space", "\"Space\""),
-    ("SoftBreak", "\"SoftBreak\""),
-    ("LineBreak", "\"LineBreak\""),
-    ("Math", "\"Math\""),
-    ("RawInline", "\"RawInline\""),
-    ("Link", "\"Link\""),
-    ("Image", "\"Image\""),
-    ("Note", "\"Note\""),
-    ("Span", "\"Span\""),
-    ("MetaMap", "\"MetaMap\""),
-    ("MetaList", "\"MetaList\""),
-    ("MetaBool", "\"MetaBool\""),
-    ("MetaString", "\"MetaString\""),
-    ("MetaInlines", "\"MetaInlines\""),
-    ("MetaBlocks", "\"MetaBlocks\""),
-    ("DefaultStyle", "\"DefaultStyle\""),
-    ("Example", "\"Example\""),
-    ("Decimal", "\"Decimal\""),
-    ("LowerRoman", "\"LowerRoman\""),
-    ("UpperRoman", "\"UpperRoman\""),
-    ("LowerAlpha", "\"LowerAlpha\""),
-    ("UpperAlpha", "\"UpperAlpha\""),
-    ("DefaultDelim", "\"DefaultDelim\""),
-    ("Period", "\"Period\""),
-    ("OneParen", "\"OneParen\""),
-    ("TwoParens", "\"TwoParens\""),
-    ("SingleQuote", "\"SingleQuote\""),
-    ("DoubleQuote", "\"DoubleQuote\""),
-    ("DisplayMath", "\"DisplayMath\""),
-    ("InlineMath", "\"InlineMath\""),
-    ("AuthorInText", "\"AuthorInText\""),
-    ("SuppressAuthor", "\"SuppressAuthor\""),
-    ("NormalCitation", "\"NormalCitation\""),
-    ("AlignLeft", "\"AlignLeft\""),
-    ("AlignRight", "\"AlignRight\""),
-    ("AlignCenter", "\"AlignCenter\""),
-    ("AlignDefault", "\"AlignDefault\""),
-    ("ColWidth", "\"ColWidth\""),
-    ("ColWidthDefault", "\"ColWidthDefault\""),
-];
+const PANDOC_TAGS: &str = "Plain Para LineBlock CodeBlock RawBlock BlockQuote OrderedList BulletList DefinitionList Header HorizontalRule Table Figure Div Null Str Emph Underline Strong Strikeout Superscript Subscript SmallCaps Quoted Cite Code Space SoftBreak LineBreak Math RawInline Link Image Note Span MetaMap MetaList MetaBool MetaString MetaInlines MetaBlocks DefaultStyle Example Decimal LowerRoman UpperRoman LowerAlpha UpperAlpha DefaultDelim Period OneParen TwoParens SingleQuote DoubleQuote DisplayMath InlineMath AuthorInText SuppressAuthor NormalCitation AlignLeft AlignRight AlignCenter AlignDefault ColWidth ColWidthDefault";
 
 enum ScanError {
     Syntax,
@@ -147,6 +68,7 @@ impl VersionSlot {
     }
 }
 
+#[derive(Clone, Copy)]
 enum Frame {
     Object {
         node: usize,
@@ -169,10 +91,6 @@ enum Need {
     AfterValue,
 }
 
-fn lookup(table: &[(&'static str, &'static str)], s: &str) -> Option<(&'static str, &'static str)> {
-    table.iter().copied().find(|(k, _)| *k == s)
-}
-
 fn clear_buf(buf: &mut BoundedBuf) {
     while buf.pop().is_some() {}
 }
@@ -183,30 +101,14 @@ fn skip_ws(bytes: &[u8], pos: &mut usize) {
     }
 }
 
-fn hex_val(b: u8) -> Option<u32> {
-    match b {
-        b'0'..=b'9' => Some(u32::from(b - b'0')),
-        b'a'..=b'f' => Some(u32::from(b - b'a') + 10),
-        b'A'..=b'F' => Some(u32::from(b - b'A') + 10),
-        _ => None,
-    }
-}
-
 fn read_hex4(bytes: &[u8], pos: usize) -> Option<u32> {
-    if pos + 4 > bytes.len() {
-        return None;
+    let slice = bytes.get(pos..pos + 4)?;
+    let mut v = 0u32;
+    for &b in slice {
+        let d = (b as char).to_digit(16)?;
+        v = (v << 4) | d;
     }
-    let a = hex_val(bytes[pos])?;
-    let b = hex_val(bytes[pos + 1])?;
-    let c = hex_val(bytes[pos + 2])?;
-    let d = hex_val(bytes[pos + 3])?;
-    Some((a << 12) | (b << 8) | (c << 4) | d)
-}
-
-fn push_char(buf: &mut BoundedBuf, c: char, f: &mut Fuel) -> Result<()> {
-    let mut enc = [0u8; 4];
-    buf.extend_from_slice(c.encode_utf8(&mut enc).as_bytes(), f)?;
-    Ok(())
+    Some(v)
 }
 
 fn decode_string(
@@ -269,7 +171,8 @@ fn decode_string(
                         first
                     };
                     let ch = char::from_u32(code).ok_or(ScanError::Syntax)?;
-                    push_char(buf, ch, f)?;
+                    let mut enc = [0u8; 4];
+                    buf.extend_from_slice(ch.encode_utf8(&mut enc).as_bytes(), f)?;
                 }
                 _ => return Err(ScanError::Syntax),
             }
@@ -323,14 +226,54 @@ fn scan_number<'a>(s: &'a str, pos: &mut usize) -> core::result::Result<&'a str,
     Ok(&s[start..*pos])
 }
 
+fn parse_signed_i32(s: &str) -> Option<i32> {
+    let (neg, digits) = if let Some(r) = s.strip_prefix('-') {
+        (true, r)
+    } else {
+        (false, s.strip_prefix('+').unwrap_or(s))
+    };
+    let mut v = 0i32;
+    for b in digits.bytes() {
+        let d = i32::from(b - b'0');
+        v = v.checked_mul(10)?;
+        v = if neg {
+            v.checked_sub(d)?
+        } else {
+            v.checked_add(d)?
+        };
+    }
+    Some(v)
+}
+
+fn fits_i64(raw: &str) -> bool {
+    let (neg, digits) = match raw.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, raw),
+    };
+    if digits.len() < 19 {
+        return true;
+    }
+    if digits.len() > 19 {
+        return false;
+    }
+    let max = if neg {
+        "9223372036854775808"
+    } else {
+        "9223372036854775807"
+    };
+    digits <= max
+}
+
 fn classify_number(raw: &str) -> &'static str {
-    if let Some((mantissa, exp)) = raw.split_once(['e', 'E']) {
-        let exp_val = exp.parse::<i32>().ok();
-        let neg = mantissa.starts_with('-');
+    let neg = raw.starts_with('-');
+    let ei = crate::text::find_any(raw, b"eE");
+    if ei < raw.len() {
+        let mantissa = &raw[..ei];
+        let exp = &raw[ei + 1..];
         let frac_nonzero = mantissa
             .split_once('.')
             .is_some_and(|(_, frac)| frac.bytes().any(|b| b != b'0'));
-        return match exp_val {
+        return match parse_signed_i32(exp) {
             Some(e) if e > 18 => "1e30",
             Some(e) if e < 0 => "1.5",
             None => "1e30",
@@ -343,15 +286,46 @@ fn classify_number(raw: &str) -> &'static str {
         if frac.bytes().any(|b| b != b'0') {
             return "1.5";
         }
-        return if raw.starts_with('-') { "-1" } else { "0" };
+        return if neg { "-1" } else { "0" };
     }
-    if raw.parse::<i64>().is_err() {
+    if !fits_i64(raw) {
         "1e30"
-    } else if raw.starts_with('-') {
+    } else if neg {
         "-1"
     } else {
         "0"
     }
+}
+
+fn push_frame(
+    frames: &mut [Frame; 66],
+    fdepth: &mut usize,
+    frame: Frame,
+) -> core::result::Result<(), ScanError> {
+    if *fdepth >= frames.len() {
+        return Err(ScanError::Shrink(Limit));
+    }
+    frames[*fdepth] = frame;
+    *fdepth += 1;
+    Ok(())
+}
+
+fn scan_keyword(
+    bytes: &[u8],
+    pos: &mut usize,
+    (lit, emit): (&[u8], &'static str),
+    required: bool,
+    t: &mut Tree,
+    inv: &mut dyn Payload,
+    f: &mut Fuel,
+) -> core::result::Result<(), ScanError> {
+    if bytes.get(*pos..*pos + lit.len()) != Some(lit) {
+        return Err(ScanError::Syntax);
+    }
+    *pos += lit.len();
+    inv.syntax(emit)?;
+    t.leaf_piece(Pair(emit, ""), required, f)?;
+    Ok(())
 }
 
 fn build_structured(
@@ -362,7 +336,8 @@ fn build_structured(
 ) -> core::result::Result<(), ScanError> {
     let bytes = s.as_bytes();
     let mut pos = 0usize;
-    let mut frames: BoundedVec<Frame> = BoundedVec::new();
+    let mut frames = [Frame::Object { node: 0 }; 66];
+    let mut fdepth = 0usize;
     let mut buf = BoundedBuf::new();
     let mut need = Need::Value;
 
@@ -373,7 +348,11 @@ fn build_structured(
             Need::KeyOrEnd => {
                 if bytes.get(pos) == Some(&b'}') {
                     pos += 1;
-                    let Some(Frame::Object { node }) = frames.pop() else {
+                    if fdepth == 0 {
+                        return Err(ScanError::Syntax);
+                    }
+                    fdepth -= 1;
+                    let Frame::Object { node } = frames[fdepth] else {
                         return Err(ScanError::Syntax);
                     };
                     t.end(node, f)?;
@@ -390,15 +369,16 @@ fn build_structured(
                     return Err(ScanError::Syntax);
                 }
                 pos += 1;
-                if let Some((key, _)) = lookup(PANDOC_KEYS, decoded) {
+                if let Some(key) = known_exact(decoded, PANDOC_KEYS) {
                     inv.syntax(key)?;
                     let node = t.start(Field(key), false, f)?;
-                    frames.push(
+                    push_frame(
+                        &mut frames,
+                        &mut fdepth,
                         Frame::Field {
                             node,
                             key: Some(key),
                         },
-                        f,
                     )?;
                 } else {
                     inv.field(decoded.as_bytes(), f)?;
@@ -406,25 +386,28 @@ fn build_structured(
                 need = Need::Value;
             }
             Need::Value => {
-                if matches!(frames.last(), Some(Frame::Array { first: true, .. }))
+                if fdepth > 0
+                    && matches!(frames[fdepth - 1], Frame::Array { first: true, .. })
                     && bytes.get(pos) == Some(&b']')
                 {
                     pos += 1;
-                    let Some(Frame::Array { node, .. }) = frames.pop() else {
+                    fdepth -= 1;
+                    let Frame::Array { node, .. } = frames[fdepth] else {
                         return Err(ScanError::Syntax);
                     };
                     t.end(node, f)?;
                     need = Need::AfterValue;
                     continue;
                 }
-                let required =
-                    frames.is_empty() || matches!(frames.last(), Some(Frame::Field { .. }));
-                let key_ctx = match frames.last() {
-                    Some(Frame::Field { key, .. }) => *key,
+                let top = (fdepth > 0).then(|| frames[fdepth - 1]);
+                let required = top.is_none() || matches!(top, Some(Frame::Field { .. }));
+                let key_ctx = match top {
+                    Some(Frame::Field { key, .. }) => key,
                     _ => None,
                 };
                 if !matches!(bytes.get(pos), Some(b'-' | b'0'..=b'9'))
-                    && let Some(Frame::Array { version, .. }) = frames.last_mut()
+                    && fdepth > 0
+                    && let Frame::Array { version, .. } = &mut frames[fdepth - 1]
                 {
                     version.stop();
                 }
@@ -432,19 +415,21 @@ fn build_structured(
                     Some(b'{') => {
                         pos += 1;
                         let node = t.start(Object, required, f)?;
-                        frames.push(Frame::Object { node }, f)?;
+                        push_frame(&mut frames, &mut fdepth, Frame::Object { node })?;
                         need = Need::KeyOrEnd;
                     }
                     Some(b'[') => {
                         pos += 1;
                         let node = t.start(Array, required, f)?;
-                        frames.push(
+                        let version = VersionSlot::from_key(key_ctx);
+                        push_frame(
+                            &mut frames,
+                            &mut fdepth,
                             Frame::Array {
                                 node,
                                 first: true,
-                                version: VersionSlot::from_key(key_ctx),
+                                version,
                             },
-                            f,
                         )?;
                         need = Need::Value;
                     }
@@ -452,39 +437,33 @@ fn build_structured(
                         decode_string(bytes, &mut pos, &mut buf, f)?;
                         let decoded = core::str::from_utf8(&buf).map_err(|_| Unsafe)?;
                         if key_ctx == Some("t")
-                            && let Some((tag, quoted)) = lookup(PANDOC_TAGS, decoded)
+                            && let Some(tag) = known_exact(decoded, PANDOC_TAGS)
                         {
                             inv.syntax(tag)?;
-                            t.leaf_piece(Pair(quoted, ""), required, f)?;
+                            t.leaf_piece(Quoted(tag), required, f)?;
                         } else {
                             inv.payload(decoded.as_bytes(), f)?;
                             t.leaf_piece(Pair("\"w\"", ""), required, f)?;
                         }
                         need = Need::AfterValue;
                     }
-                    Some(b't') if bytes.get(pos..pos + 4) == Some(b"true") => {
-                        pos += 4;
-                        inv.syntax("false")?;
-                        t.leaf_piece(Pair("false", ""), required, f)?;
-                        need = Need::AfterValue;
-                    }
-                    Some(b'f') if bytes.get(pos..pos + 5) == Some(b"false") => {
-                        pos += 5;
-                        inv.syntax("false")?;
-                        t.leaf_piece(Pair("false", ""), required, f)?;
-                        need = Need::AfterValue;
-                    }
-                    Some(b'n') if bytes.get(pos..pos + 4) == Some(b"null") => {
-                        pos += 4;
-                        inv.syntax("null")?;
-                        t.leaf_piece(Pair("null", ""), required, f)?;
+                    Some(b @ (b't' | b'f' | b'n')) => {
+                        let pair: (&[u8], &'static str) = match b {
+                            b't' => (b"true", "false"),
+                            b'f' => (b"false", "false"),
+                            _ => (b"null", "null"),
+                        };
+                        scan_keyword(bytes, &mut pos, pair, required, t, inv, f)?;
                         need = Need::AfterValue;
                     }
                     Some(b'-' | b'0'..=b'9') => {
                         let raw = scan_number(s, &mut pos)?;
-                        let kept = match frames.last_mut() {
-                            Some(Frame::Array { version, .. }) => version.take(raw),
-                            _ => None,
+                        let kept = if fdepth > 0
+                            && let Frame::Array { version, .. } = &mut frames[fdepth - 1]
+                        {
+                            version.take(raw)
+                        } else {
+                            None
                         };
                         if let Some(tok) = kept {
                             inv.syntax(tok)?;
@@ -498,55 +477,61 @@ fn build_structured(
                     _ => return Err(ScanError::Syntax),
                 }
             }
-            Need::AfterValue => {
-                if let Some(Frame::Field { node, .. }) = frames.last() {
-                    let node = *node;
-                    let _ = frames.pop();
-                    t.end(node, f)?;
-                }
-                match frames.last_mut() {
-                    None => {
-                        return if pos == bytes.len() {
-                            Ok(())
-                        } else {
-                            Err(ScanError::Syntax)
-                        };
-                    }
-                    Some(Frame::Object { node }) => {
-                        let node = *node;
-                        match bytes.get(pos) {
-                            Some(b',') => {
-                                pos += 1;
-                                need = Need::Key;
-                            }
-                            Some(b'}') => {
-                                pos += 1;
-                                let _ = frames.pop();
-                                t.end(node, f)?;
-                            }
-                            _ => return Err(ScanError::Syntax),
-                        }
-                    }
-                    Some(Frame::Array { node, first, .. }) => {
-                        let node = *node;
-                        *first = false;
-                        match bytes.get(pos) {
-                            Some(b',') => {
-                                pos += 1;
-                                need = Need::Value;
-                            }
-                            Some(b']') => {
-                                pos += 1;
-                                let _ = frames.pop();
-                                t.end(node, f)?;
-                            }
-                            _ => return Err(ScanError::Syntax),
-                        }
-                    }
-                    Some(Frame::Field { .. }) => return Err(ScanError::Syntax),
-                }
-            }
+            Need::AfterValue => match after_value(bytes, &mut pos, &mut frames, &mut fdepth, t, f)?
+            {
+                Some(next) => need = next,
+                None => return Ok(()),
+            },
         }
+    }
+}
+
+fn after_value(
+    bytes: &[u8],
+    pos: &mut usize,
+    frames: &mut [Frame; 66],
+    fdepth: &mut usize,
+    t: &mut Tree,
+    f: &mut Fuel,
+) -> core::result::Result<Option<Need>, ScanError> {
+    if *fdepth > 0
+        && let Frame::Field { node, .. } = frames[*fdepth - 1]
+    {
+        *fdepth -= 1;
+        t.end(node, f)?;
+    }
+    if *fdepth == 0 {
+        return if *pos == bytes.len() {
+            Ok(None)
+        } else {
+            Err(ScanError::Syntax)
+        };
+    }
+    let (close, next) = match &mut frames[*fdepth - 1] {
+        Frame::Object { .. } => (b'}', Need::Key),
+        Frame::Array { first, .. } => {
+            *first = false;
+            (b']', Need::Value)
+        }
+        Frame::Field { .. } => return Err(ScanError::Syntax),
+    };
+    match bytes.get(*pos) {
+        Some(b',') => {
+            *pos += 1;
+            Ok(Some(next))
+        }
+        Some(&b) if b == close => {
+            *pos += 1;
+            *fdepth -= 1;
+            let node = match frames[*fdepth] {
+                Frame::Object { node } | Frame::Array { node, .. } | Frame::Field { node, .. } => {
+                    node
+                }
+            };
+            t.end(node, f)?;
+            Ok(Some(Need::AfterValue))
+        }
+        _ => Err(ScanError::Syntax),
     }
 }
 
@@ -562,12 +547,11 @@ fn fallback_string(
     match decode_string(bytes, &mut try_pos, buf, f) {
         Ok(()) => {
             let decoded = core::str::from_utf8(buf).map_err(|_| Unsafe)?;
-            if let Some((key, quoted)) = lookup(PANDOC_KEYS, decoded) {
-                inv.syntax(key)?;
-                t.leaf(quoted, f)?;
-            } else if let Some((tag, quoted)) = lookup(PANDOC_TAGS, decoded) {
-                inv.syntax(tag)?;
-                t.leaf(quoted, f)?;
+            if let Some(tok) =
+                known_exact(decoded, PANDOC_KEYS).or_else(|| known_exact(decoded, PANDOC_TAGS))
+            {
+                inv.syntax(tok)?;
+                t.leaf_piece(Quoted(tok), false, f)?;
             } else {
                 inv.payload(decoded.as_bytes(), f)?;
                 t.leaf("\"w\"", f)?;
@@ -600,8 +584,7 @@ fn fallback_string(
                         if read_hex4(bytes, *pos + 1).is_none() {
                             bad_escape = true;
                         }
-                    } else if !matches!(esc, b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't')
-                    {
+                    } else if !b"\"\\/bfnrt".contains(&esc) {
                         bad_escape = true;
                     }
                     *pos += 1;
@@ -724,7 +707,7 @@ fn build_structural_fallback(
                     inv.payload(raw.as_bytes(), f)?;
                     let leaf = if raw == "-" {
                         "-"
-                    } else if raw.starts_with("0")
+                    } else if raw.starts_with('0')
                         && raw.len() > 1
                         && raw.as_bytes()[1].is_ascii_digit()
                     {
@@ -771,6 +754,7 @@ fn build_structural_fallback(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn build(s: &str, t: &mut Tree, inv: &mut dyn Payload, f: &mut Fuel) -> Result<()> {
     match build_structured(s, t, inv, f) {
         Ok(()) => Ok(()),

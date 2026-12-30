@@ -533,8 +533,8 @@ fn real_faults_in_yaml_csv_pandoc_json_and_latex_reproduce_with_exact_pin() {
         }
     }
 
-    let secret = "ZEPHYRINE QUILLFEATHER 523-41-9087 +1 415 555 0134";
-    let codes: Vec<String> = secret.bytes().map(|b| b.to_string()).collect();
+    let sample_payload = "ZEPHYRINE QUILLFEATHER 523-41-9087 +1 415 555 0134";
+    let codes: Vec<String> = sample_payload.bytes().map(|b| b.to_string()).collect();
     let covert_json = format!(
         r#"{{"pandoc-api-version":[{}],"meta":{{}},"blocks":[]}}"#,
         codes.join(",")

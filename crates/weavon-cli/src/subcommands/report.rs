@@ -188,7 +188,7 @@ fn emit_refusal(error: ShrinkError, json: crate::JsonMode) -> i32 {
 }
 
 struct ReportArgs<'a> {
-    input: Option<&'a str>,
+    input: &'a str,
     output: &'a str,
     format: Format,
     from_name: &'a str,
@@ -309,7 +309,7 @@ fn parse_report_args(arguments: &[String]) -> Result<ReportArgs<'_>> {
     let replaced = replaced_permissions(Path::new(output), "-o takes")?;
 
     Ok(ReportArgs {
-        input: Some(input),
+        input,
         output,
         format,
         from_name: from.unwrap_or(""),
@@ -327,23 +327,10 @@ fn parse_report_args(arguments: &[String]) -> Result<ReportArgs<'_>> {
 #[inline(never)]
 pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     let context = invocation_context();
-    let cfg = if context == InvocationContext::LocalCli {
-        parse_report_args(arguments)?
-    } else {
-        ReportArgs {
-            input: None,
-            output: "",
-            format: Format::Plain,
-            from_name: "",
-            to_name: "html",
-            target_format: Format::Html,
-            standalone: false,
-            max_trials: MAX_TRIALS,
-            timeout_secs: DEFAULT_TIMEOUT_SECS,
-            memory_limit: MemoryLimit::from_bytes(DEFAULT_MEMORY_MIB << 20),
-            replaced: None,
-        }
-    };
+    if context != InvocationContext::LocalCli {
+        return Ok(emit_refusal(ShrinkError::LocalOnly, json));
+    }
+    let cfg = parse_report_args(arguments)?;
 
     let deadline = Instant::now()
         .checked_add(Duration::from_secs(cfg.timeout_secs))
@@ -369,19 +356,15 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
 
     let mut open_io_err: Option<std::io::Error> = None;
     let open = || -> core::result::Result<Vec<u8>, ShrinkError> {
-        let Some(input) = cfg.input else {
-            return Err(ShrinkError::LocalOnly);
-        };
-        let bytes = weavon::read_regular_nofollow_file(Path::new(input), Some(MAX_INPUT)).map_err(
-            |err| {
+        let bytes = weavon::read_regular_nofollow_file(Path::new(cfg.input), Some(MAX_INPUT))
+            .map_err(|err| {
                 if err.kind() == std::io::ErrorKind::FileTooLarge {
                     ShrinkError::Limit
                 } else {
                     open_io_err = Some(err);
                     ShrinkError::Unsafe
                 }
-            },
-        )?;
+            })?;
         if bytes.len() > MAX_INPUT {
             return Err(ShrinkError::Limit);
         }
@@ -400,8 +383,8 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     ) {
         Ok(bundle) => bundle,
         Err(ShrinkError::Unsafe) => {
-            if let (Some(input), Some(io_err)) = (cfg.input, open_io_err) {
-                return Err(crate::native::hints::native_io_error(input, &io_err).into());
+            if let Some(io_err) = open_io_err {
+                return Err(crate::native::hints::native_io_error(cfg.input, &io_err).into());
             }
             return Ok(emit_refusal(ShrinkError::Unsafe, json));
         }

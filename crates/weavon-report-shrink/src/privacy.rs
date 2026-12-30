@@ -1,14 +1,12 @@
-use crate::{Codec, Format, Limit, MAX_DECODED, RedactVerifier, Result, Unsafe};
+use crate::{Format, Limit, MAX_DECODED, RedactVerifier, Result, Unsafe};
 use alloc::string::String;
-use core::fmt::Write;
 use weavon_base::{BoundedBuf, BoundedVec, Fuel, hash::Sha256};
-use weavon_opc_kernel::Session;
 
 pub(crate) struct Inventory {
     words: BoundedVec<[u8; 8]>,
     markers: BoundedVec<[u8; 32]>,
     digest: [u8; 32],
-    hex: String,
+    hex: [u8; 64],
     size: usize,
     decoded: usize,
     pub(crate) case_name: String,
@@ -16,8 +14,9 @@ pub(crate) struct Inventory {
 
 fn key(bytes: &[u8]) -> [u8; 8] {
     let mut key = [0; 8];
-    for (slot, &b) in key.iter_mut().zip(bytes) {
-        *slot = b.to_ascii_lowercase();
+    let n = bytes.len().min(8);
+    for i in 0..n {
+        key[i] = bytes[i].to_ascii_lowercase();
     }
     key
 }
@@ -27,35 +26,29 @@ fn contains(data: &[u8], pattern: &[u8]) -> bool {
         .any(|s| s.eq_ignore_ascii_case(pattern))
 }
 
-fn chunks(data: &[u8]) -> impl Iterator<Item = &[u8]> {
-    data.split(|b| b.is_ascii_whitespace() || matches!(b, b'"' | b'\'' | b'<' | b'>' | b'(' | b')'))
+fn is_chunk_sep(b: u8) -> bool {
+    b.is_ascii_whitespace() || matches!(b, b'"' | b'\'' | b'<' | b'>' | b'(' | b')')
 }
 
+const MARKER_PREFIXES: &str =
+    "/home/ /users/ /private/ /var/ /tmp/ /volumes/ /\x2f ~/ http:/\x2f https:/\x2f file:/\x2f";
+
 fn is_marker(s: &[u8]) -> bool {
-    s.len() >= 5
-        && (s.contains(&b'@')
-            || s.windows(2).any(|w| w == b":\\")
-            || [
-                b"/home/".as_slice(),
-                b"/users/",
-                b"/private/",
-                b"/var/",
-                b"/tmp/",
-                b"/volumes/",
-                b"/\x2f",
-                b"~/",
-                b"http:/\x2f",
-                b"https:/\x2f",
-                b"file:/\x2f",
-            ]
-            .iter()
-            .any(|prefix| {
-                s.get(..prefix.len())
-                    .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
-            })
-            || s.iter()
-                .all(|c| c.is_ascii_digit() || matches!(c, b'+' | b'-'))
-                && s.contains(&b'-'))
+    if s.len() < 5 {
+        return false;
+    }
+    if s.contains(&b'@') || s.windows(2).any(|w| w == b":\\") {
+        return true;
+    }
+    for prefix in MARKER_PREFIXES.split_ascii_whitespace() {
+        let p = prefix.as_bytes();
+        if s.len() >= p.len() && s[..p.len()].eq_ignore_ascii_case(p) {
+            return true;
+        }
+    }
+    s.contains(&b'-')
+        && s.iter()
+            .all(|c| c.is_ascii_digit() || matches!(c, b'+' | b'-'))
 }
 
 fn fingerprint(s: &[u8]) -> [u8; 32] {
@@ -70,51 +63,31 @@ fn fingerprint(s: &[u8]) -> [u8; 32] {
     hash.finalize().into_bytes()
 }
 
-trait SortSlice {
-    fn sort_len(&self) -> usize;
-    fn sort_less(&self, a: usize, b: usize) -> bool;
-    fn sort_swap(&mut self, a: usize, b: usize);
-}
-
-struct ByteSlice<'a, const N: usize>(&'a mut [[u8; N]]);
-
-impl<const N: usize> SortSlice for ByteSlice<'_, N> {
-    fn sort_len(&self) -> usize {
-        self.0.len()
-    }
-    fn sort_less(&self, a: usize, b: usize) -> bool {
-        self.0[a] < self.0[b]
-    }
-    fn sort_swap(&mut self, a: usize, b: usize) {
-        self.0.swap(a, b);
-    }
-}
-
-fn heapsort(slice: &mut dyn SortSlice) {
-    fn sift(slice: &mut dyn SortSlice, mut root: usize, end: usize) {
+fn sort_fixed<const N: usize>(slice: &mut [[u8; N]]) {
+    fn sift<const N: usize>(slice: &mut [[u8; N]], mut root: usize, end: usize) {
         while let Some(left) = root.checked_mul(2).and_then(|v| v.checked_add(1)) {
             if left >= end {
                 break;
             }
             let right = left + 1;
-            let child = if right < end && slice.sort_less(left, right) {
+            let child = if right < end && slice[left] < slice[right] {
                 right
             } else {
                 left
             };
-            if !slice.sort_less(root, child) {
+            if slice[root] >= slice[child] {
                 break;
             }
-            slice.sort_swap(root, child);
+            slice.swap(root, child);
             root = child;
         }
     }
-    let len = slice.sort_len();
+    let len = slice.len();
     for start in (0..len / 2).rev() {
         sift(slice, start, len);
     }
     for end in (1..len).rev() {
-        slice.sort_swap(0, end);
+        slice.swap(0, end);
         sift(slice, 0, end);
     }
 }
@@ -122,17 +95,23 @@ fn heapsort(slice: &mut dyn SortSlice) {
 impl Inventory {
     pub(crate) fn new(source: &[u8], format: Format, f: &mut Fuel) -> Result<Self> {
         f.step(source.len())?;
-        let name_len = 5 + format.extension().len();
+        let ext = format.extension();
+        let name_len = 5 + ext.len();
         f.reserve(64 + name_len)?;
-        let digest = Sha256::digest(source);
-        let mut hex = String::with_capacity(64);
-        write!(hex, "{digest}")?;
+        let digest = Sha256::digest(source).into_bytes();
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut hex = [0u8; 64];
+        for (i, &b) in digest.iter().enumerate() {
+            hex[i * 2] = HEX[usize::from(b >> 4)];
+            hex[i * 2 + 1] = HEX[usize::from(b & 0x0f)];
+        }
         let mut case_name = String::with_capacity(name_len);
-        write!(case_name, "case.{}", format.extension())?;
+        case_name.push_str("case.");
+        case_name.push_str(ext);
         Ok(Self {
             words: BoundedVec::new(),
             markers: BoundedVec::new(),
-            digest: digest.into_bytes(),
+            digest,
             hex,
             size: source.len(),
             decoded: 0,
@@ -140,15 +119,8 @@ impl Inventory {
         })
     }
 
-    pub(crate) fn decode<T>(
-        &self,
-        f: &mut Fuel,
-        work: impl FnOnce(&mut Fuel) -> Result<T>,
-    ) -> Result<T> {
+    pub(crate) fn decode_cap(&self, f: &mut Fuel) -> Result<(Fuel, usize, usize)> {
         let bytes = MAX_DECODED - self.decoded;
-        if f.bytes_left() <= bytes {
-            return work(f);
-        }
         let steps = f.steps_left();
         let mut depth = 0;
         while depth < 64 && f.enter().is_ok() {
@@ -157,20 +129,20 @@ impl Inventory {
         for _ in 0..depth {
             f.leave()?;
         }
-        let mut capped = Fuel::new(bytes, steps, depth);
-        let result = work(&mut capped);
-        f.step(steps - capped.steps_left())?;
-        f.reserve(bytes - capped.bytes_left())?;
-        result
+        let cap_bytes = bytes.min(f.bytes_left());
+        Ok((Fuel::new(cap_bytes, steps, depth), cap_bytes, steps))
     }
 
-    pub(crate) fn decode_session<T>(
+    pub(crate) fn decode_commit(
         &self,
         f: &mut Fuel,
-        codec: &mut dyn Codec,
-        work: impl FnOnce(&mut Session<'_>) -> weavon_opc_kernel::Result<T>,
-    ) -> Result<T> {
-        self.decode(f, |f| crate::with_session(f, codec, work))
+        capped: Fuel,
+        cap_bytes: usize,
+        steps: usize,
+    ) -> Result<()> {
+        f.step(steps - capped.steps_left())?;
+        f.reserve(cap_bytes - capped.bytes_left())?;
+        Ok(())
     }
 
     pub(crate) fn decoded(&mut self, data: &[u8], f: &mut Fuel) -> Result<()> {
@@ -183,26 +155,30 @@ impl Inventory {
 
     fn collect_markers(&mut self, data: &[u8], f: &mut Fuel) -> Result<()> {
         f.step(data.len())?;
-        for marker in chunks(data).filter(|s| is_marker(s)) {
-            self.markers.push(fingerprint(marker), f)?;
+        for s in data.split(|&b| is_chunk_sep(b)) {
+            if is_marker(s) {
+                self.markers.push(fingerprint(s), f)?;
+            }
         }
         Ok(())
     }
 
     pub(crate) fn payload(&mut self, data: &[u8], f: &mut Fuel) -> Result<()> {
         self.collect_markers(data, f)?;
-        for word in chunks(data)
-            .filter(|s| !is_marker(s))
-            .flat_map(|s| s.split(|b| b.is_ascii() && !b.is_ascii_alphanumeric()))
-        {
-            if word.len() >= 5 {
-                for chunk in word.chunks(64) {
-                    if chunk.len() >= 5 {
-                        self.words.push(key(chunk), f)?;
+        for s in data.split(|&b| is_chunk_sep(b)) {
+            if is_marker(s) {
+                continue;
+            }
+            for word in s.split(|b| b.is_ascii() && !b.is_ascii_alphanumeric()) {
+                if word.len() >= 5 {
+                    for chunk in word.chunks(64) {
+                        if chunk.len() >= 5 {
+                            self.words.push(key(chunk), f)?;
+                        }
                     }
-                }
-                if word.len() > 8 {
-                    self.words.push(key(&word[word.len() - 8..]), f)?;
+                    if word.len() > 8 {
+                        self.words.push(key(&word[word.len() - 8..]), f)?;
+                    }
                 }
             }
         }
@@ -212,20 +188,20 @@ impl Inventory {
     pub(crate) fn seal(&mut self, f: &mut Fuel) -> Result<()> {
         let n = self.words.len().saturating_add(self.markers.len());
         f.step(n.saturating_mul(32))?;
-        heapsort(&mut ByteSlice(&mut self.words));
-        heapsort(&mut ByteSlice(&mut self.markers));
+        sort_fixed(&mut self.words);
+        sort_fixed(&mut self.markers);
         Ok(())
     }
 
     fn check(&self, data: &[u8], f: &mut Fuel) -> Result<()> {
         f.step(data.len().saturating_mul(8))?;
-        if contains(data, &self.digest)
-            || contains(data, self.hex.as_bytes())
-            || chunks(data)
-                .filter(|s| is_marker(s))
-                .any(|s| self.markers.binary_search(&fingerprint(s)).is_ok())
-        {
+        if contains(data, &self.digest) || contains(data, &self.hex) {
             return Err(Unsafe);
+        }
+        for s in data.split(|&b| is_chunk_sep(b)) {
+            if is_marker(s) && self.markers.binary_search(&fingerprint(s)).is_ok() {
+                return Err(Unsafe);
+            }
         }
         if !self.words.is_empty() {
             for i in 0..data.len().saturating_sub(4) {
@@ -270,7 +246,7 @@ impl<'a> Audit<'a> {
         }
     }
     pub(crate) fn field(&mut self, s: &str, f: &mut Fuel) -> Result<()> {
-        if s.parse::<usize>().ok() == Some(self.inventory.size) {
+        if crate::pdf::parse_usize(s.as_bytes()).ok() == Some(self.inventory.size) {
             return Err(Unsafe);
         }
         self.inventory.check(s.as_bytes(), f)?;
