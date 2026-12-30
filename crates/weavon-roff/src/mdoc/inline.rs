@@ -125,7 +125,7 @@ struct Level {
     /// The index of the macro that opens the enclosure.
     open: usize,
     close: &'static str,
-    /// The `Sm off` that has no `Sm on` yet.
+    /// The slot in `InlineTokens::unspaced` for an open `Sm off` without `Sm on` yet.
     off: Option<usize>,
     /// The tokens of the current line that are not in an inner enclosure.
     line: Vec<usize>,
@@ -174,10 +174,15 @@ impl<'a, 'text> InlineTokens<'a, 'text> {
                 outer.push(std::mem::replace(&mut level, inner));
             } else if token.text == "Sm" && starts_line(token) {
                 match tokens.get(index + 1).map(|arg| arg.text) {
-                    Some("off") => level.off = level.off.or(Some(index)),
+                    Some("off") => {
+                        if level.off.is_none() {
+                            level.off = Some(unspaced.len());
+                            unspaced.push((index, usize::MAX));
+                        }
+                    }
                     Some("on") => {
-                        if let Some(start) = level.off.take() {
-                            unspaced.push((start, index));
+                        if let Some(slot) = level.off.take() {
+                            unspaced.at_mut(slot).1 = index;
                         }
                     }
                     _ => {}
@@ -366,8 +371,9 @@ impl<'a> Parser<'a> {
                         }
                         let on = line
                             .unspaced
-                            .iter()
-                            .rfind(|&&(s, _)| s == start)
+                            .binary_search_by_key(&start, |&(s, _)| s)
+                            .ok()
+                            .and_then(|i| line.unspaced.get(i))
                             .map(|&(_, on)| on)
                             .filter(|&on| self.spacing && on < end);
                         self.spacing = !off;
@@ -729,5 +735,28 @@ mod tests {
         for name in list.lines() {
             assert!(callable(name), "{name}");
         }
+    }
+
+    #[test]
+    fn nested_sm_off_pairs_stay_sorted_for_binary_search() {
+        let arg = |text, offset| Arg {
+            text,
+            quoted: false,
+            offset,
+        };
+        let tokens = [
+            arg("Sm", 1),
+            arg("off", 4),
+            arg("Bo", 1),
+            arg("Sm", 1),
+            arg("off", 4),
+            arg("Sm", 1),
+            arg("on", 4),
+            arg("Bc", 1),
+            arg("Sm", 1),
+            arg("on", 4),
+        ];
+        let indexed = InlineTokens::new(&tokens);
+        assert_eq!(indexed.unspaced, vec![(0, 8), (3, 5)]);
     }
 }
