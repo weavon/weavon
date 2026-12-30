@@ -28,7 +28,7 @@ use weavon_core::byte_source::SliceSource;
 use crate::content;
 use crate::doc::CosDoc;
 use crate::edit::Rect;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosError, CosResult, Fault, Result, skip_damage};
 use crate::filters::flate_encode;
 use crate::font::{Font, StandardFont};
 use crate::forms::FieldTree;
@@ -161,13 +161,13 @@ pub(crate) fn inline_image(
 pub(crate) fn readable<T>(result: Result<T>) -> Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
-        Err(
-            error @ (CosError::Cancelled
+        Err(error) => match *error {
+            CosError::Cancelled
             | CosError::Timeout
             | CosError::Io(_)
-            | CosError::Limit(Limit::TotalDecodedLen)),
-        ) => Err(error),
-        Err(_) => Ok(None),
+            | CosError::Limit(Limit::TotalDecodedLen) => Err(error),
+            _ => Ok(None),
+        },
     }
 }
 
@@ -226,7 +226,7 @@ pub fn redact_pdf(
     targets: &[RedactTarget],
     options: &RedactOptions,
     out: &mut dyn Write,
-) -> Result<RedactStats> {
+) -> CosResult<RedactStats> {
     let PageTree { pages, nodes } = doc.page_tree(doc.limits())?;
     let mut patterns = Vec::new();
     let mut regions: Vec<Vec<Bounds>> = vec![Vec::new(); pages.len()];
@@ -242,9 +242,9 @@ pub fn redact_pdf(
                 regions[page - 1].push(Bounds::of_rect(*rect));
             }
             RedactTarget::Text { text, ignore_case } => {
-                patterns.push(Pattern::new(text, *ignore_case).ok_or(CosError::Invalid(
-                    "a text target has no character other than whitespace",
-                ))?)
+                patterns.push(Pattern::new(text, *ignore_case).ok_or_else(|| {
+                    Fault::invalid("a text target has no character other than whitespace")
+                })?)
             }
         }
     }
@@ -259,9 +259,9 @@ pub fn redact_pdf(
         Some(label) => Some(
             Font::standard(StandardFont::Helvetica)
                 .encode(label)
-                .ok_or(CosError::Invalid(
-                    "Helvetica has no glyph for a character of the label",
-                ))?,
+                .ok_or_else(|| {
+                    Fault::invalid("Helvetica has no glyph for a character of the label")
+                })?,
         ),
         None => None,
     };
@@ -354,9 +354,11 @@ impl Run<'_> {
         if let Some(inherited) = page.inherited(b"Resources") {
             dict.insert("Resources", inherited.clone());
         }
-        let refuse = || CosError::Page {
-            number,
-            reason: "a content stream of the page cannot be decoded",
+        let refuse = || {
+            Fault::from(CosError::Page {
+                number,
+                reason: "a content stream of the page cannot be decoded",
+            })
         };
         let mut data = Vec::new();
         for r in content_refs(overlay, dict.get(b"Contents"))? {

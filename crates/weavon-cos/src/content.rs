@@ -3,7 +3,7 @@ use std::ops::Range;
 use weavon_core::byte_source::SliceSource;
 
 use crate::cursor::Cursor;
-use crate::error::{CosError, Result};
+use crate::error::{CosError, Fault, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Object};
 use crate::parser::Parser;
@@ -66,7 +66,7 @@ pub(crate) fn parse_all(bytes: &[u8], limits: &CosLimits) -> Result<(Vec<Item>, 
         };
         entries += 1;
         if entries > limits.max_entries {
-            return Err(CosError::Limit(Limit::Entries));
+            return Err(Fault::limit(Limit::Entries));
         }
         if !is_regular(byte) || is_number_start(byte) {
             operands.push(Parser::new(&mut cur).object(0)?);
@@ -105,21 +105,18 @@ fn inline_image(cur: &mut Cursor<'_>, bytes: &[u8]) -> Result<Item> {
         let start = cur.pos();
         match cur.peek()? {
             None => {
-                return Err(CosError::malformed(start, "an inline image has no ID"));
+                return Err(Fault::malformed(start, "an inline image has no ID"));
             }
             Some(b'/') => {
                 let Object::Name(key) = Parser::new(cur).object(0)? else {
-                    return Err(CosError::malformed(
-                        start,
-                        "an inline image key is not a name",
-                    ));
+                    return Err(Fault::malformed(start, "an inline image key is not a name"));
                 };
                 let value = Parser::new(cur).object(0)?;
                 entries.push((key, value));
             }
             Some(_) => {
                 if cur.operator()? != b"ID" {
-                    return Err(CosError::malformed(
+                    return Err(Fault::malformed(
                         start,
                         "an inline image has an operator before ID",
                     ));
@@ -136,9 +133,8 @@ fn inline_image(cur: &mut Cursor<'_>, bytes: &[u8]) -> Result<Item> {
     };
     let (end, resume) = match data_len(&dict).and_then(|len| ends_at(bytes, start, len)) {
         Some(found) => found,
-        None => find_end(bytes, start).ok_or_else(|| {
-            CosError::malformed(start as u64, "an inline image has no EI operator")
-        })?,
+        None => find_end(bytes, start)
+            .ok_or_else(|| Fault::malformed(start as u64, "an inline image has no EI operator"))?,
     };
     cur.seek(resume as u64);
     Ok(Item::Image {
@@ -238,7 +234,14 @@ pub(crate) fn shows_text(data: &[u8], limits: &CosLimits) -> Result<bool> {
         Ok(items) => Ok(items.iter().any(
             |item| matches!(item, Item::Op { operator, .. } if SHOW.contains(&operator.as_slice())),
         )),
-        Err(error @ (CosError::Cancelled | CosError::Timeout | CosError::Io(_))) => Err(error),
+        Err(error)
+            if matches!(
+                *error,
+                CosError::Cancelled | CosError::Timeout | CosError::Io(_)
+            ) =>
+        {
+            Err(error)
+        }
         Err(_) => Ok((1..data.len()).any(|at| {
             let rest = data[at..].trim_ascii_start();
             matches!(data[at - 1], b')' | b'>' | b']')
@@ -381,7 +384,7 @@ mod tests {
         };
         assert!(matches!(
             parse(b"1 2 3 4 re", &limits),
-            Err(CosError::Limit(Limit::Entries))
+            Err(error) if matches!(*error, CosError::Limit(Limit::Entries))
         ));
     }
 }

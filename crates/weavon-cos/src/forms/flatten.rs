@@ -1,5 +1,5 @@
 use crate::content;
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::forms::appearance::Fallback;
 use crate::forms::fill::refresh;
 use crate::forms::tags::Tags;
@@ -22,7 +22,7 @@ pub(crate) fn flatten(
     fallback: &mut Fallback<'_>,
 ) -> Result<()> {
     if !signatures && has_signature(overlay, Some(tree))? {
-        return Err(CosError::Invalid(
+        return Err(Fault::invalid(
             "a flatten breaks the signature of the document",
         ));
     }
@@ -43,7 +43,7 @@ pub(crate) fn flatten(
         .collect();
     let resources = tree.form.get(b"DR").cloned();
     let mut tags = Tags::read(overlay)?;
-    for page in overlay.doc().pages()? {
+    for page in overlay.doc().page_list()? {
         overlay.limits().check()?;
         let mut edit = PageEdit::new(overlay, &page)?;
         let annots = overlay.array(edit.dict.get(b"Annots"))?.unwrap_or_default();

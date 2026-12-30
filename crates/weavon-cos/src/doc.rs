@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use weavon_core::byte_source::ByteSource;
 
 use crate::cursor::Cursor;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosError, CosResult, Fault, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Indirect, ObjRef, Object, PdfString, StreamRef};
@@ -64,7 +64,11 @@ impl<'s> CosDoc<'s> {
     /// [`CosError::Malformed`] for a file that is not a PDF file or that
     /// the repair scan cannot read, [`CosError::Limit`] when the file
     /// passes a limit, and the errors of the source.
-    pub fn open(source: &'s dyn ByteSource, limits: CosLimits) -> Result<Self> {
+    pub fn open(source: &'s dyn ByteSource, limits: CosLimits) -> CosResult<Self> {
+        Ok(Self::read(source, limits)?)
+    }
+
+    fn read(source: &'s dyn ByteSource, limits: CosLimits) -> Result<Self> {
         limits.check()?;
         let version = xref::find_header(source, limits.policy)?;
         let repairable = source.len() <= limits.max_repair_len;
@@ -73,7 +77,7 @@ impl<'s> CosDoc<'s> {
         let decoded = Arc::new(Mutex::new(decoded));
         let chain = match chain {
             Ok(chain) => chain,
-            Err(CosError::Malformed { .. }) if repairable => {
+            Err(error) if error.is_malformed() && repairable => {
                 return Self::repaired(source, limits, version, decoded);
             }
             Err(error) => return Err(error),
@@ -82,10 +86,12 @@ impl<'s> CosDoc<'s> {
         doc.refuse_encrypted()?;
         match doc.catalog() {
             Ok(_) => Ok(doc),
-            Err(CosError::Malformed { .. }) if repairable => {
+            Err(error) if error.is_malformed() && repairable => {
                 Self::repaired(source, doc.limits, version, doc.decoded)
             }
-            Err(CosError::Malformed { .. }) if doc.limits.policy == ParsePolicy::Repair => Ok(doc),
+            Err(error) if error.is_malformed() && doc.limits.policy == ParsePolicy::Repair => {
+                Ok(doc)
+            }
             Err(error) => Err(error),
         }
     }
@@ -141,15 +147,15 @@ impl<'s> CosDoc<'s> {
 
     fn refuse_encrypted(&self) -> Result<()> {
         if self.revisions.iter().any(|rev| encrypts(&rev.trailer)) {
-            return Err(CosError::Encrypted);
+            return Err(CosError::Encrypted.into());
         }
         Ok(())
     }
 
     pub(crate) fn catalog(&self) -> Result<Dict> {
-        match self.root().map(|root| self.get_object(root)).transpose()? {
+        match self.root().map(|root| self.load_object(root)).transpose()? {
             Some(Indirect::Object(Object::Dict(catalog))) => Ok(catalog),
-            _ => Err(CosError::malformed(
+            _ => Err(Fault::malformed(
                 0,
                 "the trailer names no catalog dictionary",
             )),
@@ -230,7 +236,11 @@ impl<'s> CosDoc<'s> {
     /// [`CosError::Malformed`] when the bytes at the offset of the object
     /// are not that object, [`CosError::Cycle`] when the `/Length` of a
     /// stream refers back to the stream, and the errors of the source.
-    pub fn get_object(&self, r: ObjRef) -> Result<Indirect> {
+    pub fn get_object(&self, r: ObjRef) -> CosResult<Indirect> {
+        Ok(self.load_object(r)?)
+    }
+
+    pub(crate) fn load_object(&self, r: ObjRef) -> Result<Indirect> {
         self.load(r, &mut Vec::new())
     }
 
@@ -242,7 +252,11 @@ impl<'s> CosDoc<'s> {
     /// [`CosError::Cycle`] when the references come back to one of them,
     /// [`CosError::Limit`] after [`CosLimits::max_ref_depth`] references,
     /// and the errors of [`CosDoc::get_object`].
-    pub fn resolve(&self, object: &Object) -> Result<Indirect> {
+    pub fn resolve(&self, object: &Object) -> CosResult<Indirect> {
+        Ok(self.resolve_value(object)?)
+    }
+
+    pub(crate) fn resolve_value(&self, object: &Object) -> Result<Indirect> {
         Ok(self.resolve_with_holder(object)?.1)
     }
 
@@ -264,10 +278,10 @@ impl<'s> CosDoc<'s> {
         let mut seen = Vec::new();
         loop {
             if seen.contains(&current) {
-                return Err(CosError::Cycle(current));
+                return Err(CosError::Cycle(current).into());
             }
             if seen.len() == self.limits.max_ref_depth {
-                return Err(CosError::Limit(Limit::RefDepth));
+                return Err(Fault::limit(Limit::RefDepth));
             }
             seen.push(current);
             match self.load(current, stack)? {
@@ -287,7 +301,11 @@ impl<'s> CosDoc<'s> {
     /// [`CosLimits::max_decoded_len`] or
     /// [`CosLimits::max_total_decoded_len`], and [`CosError::Malformed`] for
     /// data that the filter cannot decode.
-    pub fn decode_stream(&self, stream: &StreamRef) -> Result<Vec<u8>> {
+    pub fn decode_stream(&self, stream: &StreamRef) -> CosResult<Vec<u8>> {
+        Ok(self.stream_data(stream)?)
+    }
+
+    pub(crate) fn stream_data(&self, stream: &StreamRef) -> Result<Vec<u8>> {
         self.decode_in(stream, &mut Vec::new())
     }
 
@@ -304,7 +322,7 @@ impl<'s> CosDoc<'s> {
     fn filters(&self, stream: &StreamRef, stack: &mut Vec<ObjRef>) -> Result<(Vec<Step>, Codec)> {
         let mut resolve = |object: &Object| match self.resolve_in(object, stack)?.1 {
             Indirect::Object(object) => Ok(object),
-            Indirect::Stream(_) => Err(CosError::malformed(
+            Indirect::Stream(_) => Err(Fault::malformed(
                 stream.data_offset,
                 "a filter value is a stream",
             )),
@@ -349,7 +367,7 @@ impl<'s> CosDoc<'s> {
     ///
     /// The errors of [`CosDoc::get_object`] and [`CosDoc::decode_stream`]
     /// for the object stream.
-    pub fn compressed_bytes(&self, num: u32) -> Result<Option<impl AsRef<[u8]> + use<>>> {
+    pub fn compressed_bytes(&self, num: u32) -> CosResult<Option<impl AsRef<[u8]> + use<>>> {
         let Some(&XrefEntry::Compressed { stream, index }) = self.index.get(&num) else {
             return Ok(None);
         };
@@ -378,7 +396,7 @@ impl<'s> CosDoc<'s> {
         if !is_counted(&decoded) {
             let total = decoded.total + data.len() as u64;
             if total > self.limits.max_total_decoded_len {
-                return Err(CosError::Limit(Limit::TotalDecodedLen));
+                return Err(Fault::limit(Limit::TotalDecodedLen));
             }
             decoded.total = total;
             decoded.counted_offsets.extend(data_offset);
@@ -425,10 +443,10 @@ impl<'s> CosDoc<'s> {
     fn load(&self, r: ObjRef, stack: &mut Vec<ObjRef>) -> Result<Indirect> {
         self.limits.check()?;
         if stack.contains(&r) {
-            return Err(CosError::Cycle(r));
+            return Err(CosError::Cycle(r).into());
         }
         if stack.len() == self.limits.max_ref_depth {
-            return Err(CosError::Limit(Limit::RefDepth));
+            return Err(Fault::limit(Limit::RefDepth));
         }
         stack.push(r);
         let any_generation = self.limits.policy == ParsePolicy::Repair;
@@ -495,7 +513,7 @@ impl<'s> CosDoc<'s> {
             return Ok(objstm);
         }
         let Indirect::Stream(stream) = self.load(ObjRef::new(num, 0), stack)? else {
-            return Err(CosError::malformed(
+            return Err(Fault::malformed(
                 0,
                 "a compressed object names an object stream that is not a stream",
             ));
@@ -523,7 +541,7 @@ pub(crate) fn resolve_readable(doc: &CosDoc<'_>, value: Option<&Object>) -> Resu
     let Some(value) = value else {
         return Ok(None);
     };
-    Ok(match skip_damage(doc.resolve(value))? {
+    Ok(match skip_damage(doc.resolve_value(value))? {
         Some(Indirect::Object(object)) => Some(object),
         _ => None,
     })

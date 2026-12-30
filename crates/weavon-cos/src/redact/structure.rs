@@ -1,4 +1,4 @@
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::limits::Limit;
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object};
@@ -130,7 +130,7 @@ impl Pass<'_, '_> {
     ) -> Result<Pruned<Object>> {
         overlay.limits().check()?;
         if depth > overlay.limits().max_depth {
-            return Err(CosError::Limit(Limit::Depth));
+            return Err(Fault::limit(Limit::Depth));
         }
         match kid {
             Object::Int(mcid) => Ok(Pruned {

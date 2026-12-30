@@ -1,7 +1,7 @@
 //! The optional content of a new file (ISO 32000-1, 8.11.4).
 
 use crate::doc::{CosDoc, resolve_readable};
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::map::CosMap;
 use crate::object::{Dict, Name, ObjRef, Object};
@@ -287,7 +287,7 @@ impl Reader<'_> {
             Some(label @ Object::String(_)) => Some(label),
             Some(Object::Array(items)) => {
                 if depth >= self.limits.max_depth {
-                    return Err(CosError::Limit(Limit::Depth));
+                    return Err(Fault::limit(Limit::Depth));
                 }
                 let mut kept = Vec::with_capacity(items.len());
                 for item in &items {

@@ -1,4 +1,4 @@
-use crate::error::{CosError, Result};
+use crate::error::{CosError, Fault, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Indirect, Name, ObjRef, Object, PdfString};
@@ -46,8 +46,8 @@ enum Kid {
     },
 }
 
-fn invalid() -> CosError {
-    CosError::malformed(0, "invalid PDF structure tree")
+fn invalid() -> Fault {
+    Fault::malformed(0, "invalid PDF structure tree")
 }
 
 fn resolve(source: Source<'_, '_>, value: Object) -> Result<Object> {
@@ -432,7 +432,7 @@ impl Tree {
             if !seen.insert(r) {
                 continue;
             }
-            let Indirect::Object(Object::Dict(dict)) = source.doc.get_object(r)? else {
+            let Indirect::Object(Object::Dict(dict)) = source.doc.load_object(r)? else {
                 continue;
             };
             if let Object::Ref(to) = copier.remap(source, &Object::Ref(r))? {
@@ -441,12 +441,12 @@ impl Tree {
             let Some(map) = dict.get(b"RoleMapNS") else {
                 continue;
             };
-            let Indirect::Object(Object::Dict(map)) = source.doc.resolve(map)? else {
+            let Indirect::Object(Object::Dict(map)) = source.doc.resolve_value(map)? else {
                 continue;
             };
             for (_, target) in map.iter() {
                 limits.check()?;
-                if let Indirect::Object(Object::Array(target)) = source.doc.resolve(target)?
+                if let Indirect::Object(Object::Array(target)) = source.doc.resolve_value(target)?
                     && let Some(&Object::Ref(next)) = target.get(1)
                 {
                     stack.push(next);
@@ -459,7 +459,7 @@ impl Tree {
     fn charge(&mut self, count: usize, limits: &CosLimits) -> Result<()> {
         self.entries = self.entries.saturating_add(count);
         if self.entries > limits.max_entries {
-            return Err(CosError::Limit(Limit::Entries));
+            return Err(Fault::limit(Limit::Entries));
         }
         Ok(())
     }
@@ -482,7 +482,9 @@ impl Tree {
             self.parents[key] = Object::Ref(target);
             return Ok(());
         };
-        let size = mcid.checked_add(1).ok_or(CosError::Limit(Limit::Entries))?;
+        let size = mcid
+            .checked_add(1)
+            .ok_or_else(|| Fault::limit(Limit::Entries))?;
         let len = self.parents[key].as_array().map_or(0, <[_]>::len);
         self.charge(size.saturating_sub(len), limits)?;
         if self.parents[key] == Object::Null {
@@ -522,7 +524,7 @@ impl Tree {
             limits.check()?;
             let depth = nodes[at].depth + 1;
             if depth > limits.max_depth.min(source.doc.limits().max_depth) {
-                return Err(CosError::Limit(Limit::Depth));
+                return Err(Fault::limit(Limit::Depth));
             }
             let dict = &mut nodes[at].dict;
             let page = page_of(dict, None)?;
@@ -565,14 +567,14 @@ impl Tree {
                             if copier.omitted(source, obj) {
                                 continue;
                             }
-                            if source.doc.get_object(obj)?.dict().is_none() {
+                            if source.doc.load_object(obj)?.dict().is_none() {
                                 return Err(invalid());
                             }
                             (obj, None)
                         } else {
                             let owner = match d.get(b"Stm") {
                                 Some(Object::Ref(stream))
-                                    if source.doc.get_object(*stream)?.as_stream().is_some() =>
+                                    if source.doc.load_object(*stream)?.as_stream().is_some() =>
                                 {
                                     if copier.omitted(source, *stream) {
                                         continue;
@@ -589,10 +591,10 @@ impl Tree {
                         if let Some(r) = from
                             && !seen.insert(r)
                         {
-                            return Err(CosError::Cycle(r));
+                            return Err(CosError::Cycle(r).into());
                         }
                         if nodes.len() >= limits.max_objects as usize {
-                            return Err(CosError::Limit(Limit::Objects));
+                            return Err(Fault::limit(Limit::Objects));
                         }
                         self.charge(d.len(), limits)?;
                         let index = nodes.len();
@@ -803,7 +805,7 @@ fn merge_map<'a, 's>(
             continue;
         }
         if map.len() >= limits.max_entries {
-            return Err(CosError::Limit(Limit::Entries));
+            return Err(Fault::limit(Limit::Entries));
         }
         map.insert(name, value);
     }

@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use crate::cursor::Cursor;
 use crate::doc::{CosDoc, resolve_readable};
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosResult, Fault, Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::object::{ObjRef, Object};
 use crate::parser::{Parsed, check_object, entry_span, parse_header, parse_indirect};
@@ -74,9 +74,9 @@ impl CosDoc<'_> {
     /// The errors of [`CosDoc::open`] for the sections of the file, and
     /// [`CosError::Limit`](crate::CosError::Limit) when an object before the
     /// `startxref` passes a limit.
-    pub fn revision_end(&self, revision: &Revision) -> Result<Option<u64>> {
+    pub fn revision_end(&self, revision: &Revision) -> CosResult<Option<u64>> {
         if self.revisions()[0].xref == revision.xref {
-            return self.newest_end();
+            return Ok(self.newest_end()?);
         }
         let mut end = None;
         self.earlier_revisions(|doc, _| {
@@ -146,7 +146,7 @@ impl CosDoc<'_> {
     /// # Errors
     ///
     /// The errors of [`CosDoc::open`] for the section.
-    pub fn revision_entries(&self, revision: &Revision) -> Result<BTreeMap<u32, XrefEntry>> {
+    pub fn revision_entries(&self, revision: &Revision) -> CosResult<BTreeMap<u32, XrefEntry>> {
         let section = Section::of(self.source(), revision, self.limits())?;
         let entries = section.map(|section| section.entries(self.limits().policy));
         Ok(entries.into_iter().flatten().rev().collect())
@@ -164,7 +164,7 @@ impl CosDoc<'_> {
     /// # Errors
     ///
     /// The errors of [`CosDoc::get_object`].
-    pub fn value_span(&self, r: ObjRef, key: &[u8]) -> Result<Option<Range<u64>>> {
+    pub fn value_span(&self, r: ObjRef, key: &[u8]) -> CosResult<Option<Range<u64>>> {
         let Some(XrefEntry::InUse { offset, generation }) = self.xref_entry(r.num) else {
             return Ok(None);
         };
@@ -172,7 +172,7 @@ impl CosDoc<'_> {
             return Ok(None);
         }
         let mut cur = Cursor::new(self.source(), offset, self.limits());
-        entry_span(&mut cur, r, key)
+        Ok(entry_span(&mut cur, r, key)?)
     }
 
     /// Lists the anomalies of the file in the order of their offsets. The
@@ -186,7 +186,7 @@ impl CosDoc<'_> {
     /// [`CosError::Limit`](crate::CosError::Limit) for more than [`CosLimits::max_entries`]
     /// anomalies or when an object passes a limit, and the errors of the
     /// source.
-    pub fn anomalies(&self) -> Result<Vec<Anomaly>> {
+    pub fn anomalies(&self) -> CosResult<Vec<Anomaly>> {
         let limits = repairing(self.limits());
         let mut checks = Checks {
             limits: &limits,
@@ -420,7 +420,7 @@ fn object_with_end(doc: &CosDoc<'_>, cur: &mut Cursor<'_>, wanted: Option<ObjRef
     if is_stream && cur.next_token()? != Some(Token::Keyword(b"endstream"))
         || cur.next_token()? != Some(Token::Keyword(b"endobj"))
     {
-        return Err(CosError::malformed(start, "an object has no endobj"));
+        return Err(Fault::malformed(start, "an object has no endobj"));
     }
     match wanted {
         Some(wanted) => check_object(found, wanted, ParsePolicy::Strict, start),

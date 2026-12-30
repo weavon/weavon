@@ -5,7 +5,7 @@ use weavon_core::shared::Sha256Hasher;
 use crate::content::{self, Item};
 use crate::cursor::read_range;
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosError, CosResult, Result, skip_damage};
 use crate::filters::flate_encode;
 use crate::forms::{FieldTree, has_signature, strip_signatures};
 use crate::map::{CosMap, CosSet};
@@ -95,7 +95,7 @@ pub fn optimize_pdf(
     doc: &CosDoc<'_>,
     options: &OptimizeOptions,
     out: &mut dyn Write,
-) -> Result<OptimizeStats> {
+) -> CosResult<OptimizeStats> {
     let mut overlay = Overlay::new(doc);
     if options.strip_signatures {
         strip_signatures(&mut overlay)?;
@@ -191,7 +191,7 @@ enum Used {
 
 fn remove_unused_resources(overlay: &mut Overlay<'_, '_>) -> Result<()> {
     let mut owners: CosMap<Owner, (Dict, Used)> = CosMap::new();
-    for page in overlay.doc().pages()? {
+    for page in overlay.doc().page_list()? {
         overlay.limits().check()?;
         let Some(value) = page.get(b"Resources") else {
             continue;

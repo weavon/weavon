@@ -6,7 +6,7 @@ pub(crate) use crate::header::{HEADER_SEARCH_LEN, Version};
 use weavon_core::byte_source::ByteSource;
 
 use crate::cursor::{Cursor, read_range};
-use crate::error::{CosError, Result};
+use crate::error::{CosResult, Fault, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Object};
@@ -118,7 +118,7 @@ pub(crate) fn find_header(src: &dyn ByteSource, policy: ParsePolicy) -> Result<V
     let marked = || head.windows(5).any(|window| window == b"%PDF-");
     Version::from_header(&head)
         .or_else(|| (policy == ParsePolicy::Repair && marked()).then_some(FALLBACK_VERSION))
-        .ok_or_else(|| CosError::malformed(0, "the first 1024 bytes have no %PDF-x.y header"))
+        .ok_or_else(|| Fault::malformed(0, "the first 1024 bytes have no %PDF-x.y header"))
 }
 
 pub(crate) struct Footer {
@@ -151,7 +151,7 @@ impl Footer {
         let start = src.len().saturating_sub(STARTXREF_SEARCH_LEN as u64);
         let tail = read_range(src, start, STARTXREF_SEARCH_LEN)?;
         let Some(at) = last_startxref(&tail) else {
-            return Err(CosError::malformed(
+            return Err(Fault::malformed(
                 start,
                 "the last 1024 bytes have no startxref keyword",
             ));
@@ -166,8 +166,8 @@ impl Footer {
     }
 }
 
-fn not_an_offset(keyword: u64) -> CosError {
-    CosError::malformed(keyword, "the startxref value is not an offset in the file")
+fn not_an_offset(keyword: u64) -> Fault {
+    Fault::malformed(keyword, "the startxref value is not an offset in the file")
 }
 
 pub(crate) fn ends_with_marker(src: &dyn ByteSource, limits: &CosLimits) -> Result<bool> {
@@ -241,7 +241,7 @@ pub fn walk_sections<E>(
         return Ok(false);
     };
     let mut lexer = Lexer::new(tail, at + STARTXREF.len(), ParsePolicy::Repair);
-    let Ok(Some(Token::Int(value))) = lexer.next_token() else {
+    let Ok(Some(Token::Int(value))) = lexer.read_token() else {
         return Ok(false);
     };
     let Ok(start) = usize::try_from(value) else {
@@ -326,7 +326,7 @@ pub(crate) fn read_chain(
         let (revision, section) = Section::read(src, offset, limits, decoded)?;
         for (num, entry) in section.entries(limits.policy) {
             if chain.index.len() >= limits.max_objects as usize && !chain.index.contains_key(&num) {
-                return Err(CosError::Limit(Limit::Objects));
+                return Err(Fault::limit(Limit::Objects));
             }
             chain.index.get_or_insert(num, entry);
         }
@@ -334,10 +334,7 @@ pub(crate) fn read_chain(
             None => None,
             Some(&Object::Int(prev)) if prev >= 0 => Some(prev as u64),
             Some(_) => {
-                return Err(CosError::malformed(
-                    offset,
-                    "the /Prev value is not an offset",
-                ));
+                return Err(Fault::malformed(offset, "the /Prev value is not an offset"));
             }
         };
         let supplement = revision.xref.stream_offset();
@@ -353,11 +350,11 @@ pub(crate) fn read_chain(
         Ok(_) => Ok(chain),
         Err(ChainFault::Source(error)) => Err(error),
         Err(ChainFault::Cycle(_)) if limits.policy == ParsePolicy::Repair => Ok(chain),
-        Err(ChainFault::Cycle(offset)) => Err(CosError::malformed(
+        Err(ChainFault::Cycle(offset)) => Err(Fault::malformed(
             offset,
             "the /Prev chain comes back to a section that it read before",
         )),
-        Err(ChainFault::TooMany) => Err(CosError::Limit(Limit::Revisions)),
+        Err(ChainFault::TooMany) => Err(Fault::limit(Limit::Revisions)),
     }
 }
 
@@ -395,9 +392,8 @@ impl Section {
         let (xref, stream) = match trailer.get_int(b"XRefStm") {
             None => (XrefKind::Table { offset }, Vec::new()),
             Some(stream_offset) => {
-                let stream_offset = u64::try_from(stream_offset).map_err(|_| {
-                    CosError::malformed(offset, "the /XRefStm value is not an offset")
-                })?;
+                let stream_offset = u64::try_from(stream_offset)
+                    .map_err(|_| Fault::malformed(offset, "the /XRefStm value is not an offset"))?;
                 let (_, stream) = read_stream_section(src, stream_offset, limits, decoded)?;
                 let xref = XrefKind::Hybrid {
                     offset,
@@ -438,7 +434,7 @@ impl Section {
 
 pub(crate) fn skip_table(cur: &mut Cursor<'_>) -> Result<()> {
     if cur.next_token()? != Some(Token::Keyword(b"xref")) {
-        return Err(CosError::malformed(cur.token_start(), "expected xref"));
+        return Err(Fault::malformed(cur.token_start(), "expected xref"));
     }
     let mut left = cur.limits().max_objects;
     table_rows(
@@ -477,7 +473,7 @@ pub(crate) fn read_table(
     let at = cur.pos();
     match Parser::new(cur).object(0)? {
         Object::Dict(trailer) => Ok((trailer, entries)),
-        _ => Err(CosError::malformed(at, "the trailer is not a dictionary")),
+        _ => Err(Fault::malformed(at, "the trailer is not a dictionary")),
     }
 }
 
@@ -528,7 +524,7 @@ impl Tokens<'static> for Cursor<'_> {
 
 impl<'t> Tokens<'t> for Lexer<'t> {
     fn next(&mut self) -> Result<Option<Token<'t>>> {
-        self.next_token()
+        self.read_token()
     }
 
     fn offset(&self) -> u64 {
@@ -555,8 +551,12 @@ impl<'t> Lexer<'t> {
         &mut self,
         permit: &mut dyn FnMut(u32) -> bool,
         visit: &mut dyn FnMut(TableRow<'t>) -> Option<()>,
-    ) -> Result<()> {
-        table_rows(self, &mut |subsection| permit(subsection.count), visit)
+    ) -> CosResult<()> {
+        Ok(table_rows(
+            self,
+            &mut |subsection| permit(subsection.count),
+            visit,
+        )?)
     }
 }
 
@@ -568,7 +568,7 @@ fn table_rows<'t>(
     loop {
         let start = tokens.offset();
         let not_subsection = || {
-            CosError::malformed(
+            Fault::malformed(
                 start,
                 "a cross-reference table has a line that is not a subsection",
             )
@@ -582,13 +582,13 @@ fn table_rows<'t>(
             return Err(not_subsection());
         };
         let subsection = Subsection::new(first, count).ok_or_else(|| {
-            CosError::malformed(
+            Fault::malformed(
                 start,
                 "a cross-reference subsection has a negative count or an object number past 4294967295",
             )
         })?;
         if !permit(subsection) {
-            return Err(CosError::Limit(Limit::Objects));
+            return Err(Fault::limit(Limit::Objects));
         }
         for num in subsection.nums() {
             let at = tokens.offset();
@@ -604,7 +604,7 @@ fn table_rows<'t>(
                 _ => None,
             };
             row.and_then(&mut *visit).ok_or_else(|| {
-                CosError::malformed(at, "a cross-reference table entry is not N G n or N G f")
+                Fault::malformed(at, "a cross-reference table entry is not N G n or N G f")
             })?;
         }
     }
@@ -640,7 +640,7 @@ fn check_disjoint(subsections: Vec<Subsection>, policy: ParsePolicy, offset: u64
             .windows(2)
             .any(|pair| u64::from(pair[1].first) < pair[0].end())
     {
-        return Err(CosError::malformed(
+        return Err(Fault::malformed(
             offset,
             "two subsections of a cross-reference section share an object number",
         ));
@@ -672,24 +672,24 @@ fn read_stream_section(
     let mut cur = Cursor::new(src, offset, limits);
     let (_, parsed) = parse_indirect(&mut cur)?;
     let Parsed::Stream { dict, data_offset } = parsed else {
-        return Err(CosError::malformed(
+        return Err(Fault::malformed(
             offset,
             "the cross-reference offset names no xref table and no stream",
         ));
     };
     if !dict.has_name(b"Type", b"XRef") {
-        return Err(CosError::malformed(
+        return Err(Fault::malformed(
             offset,
             "the cross-reference stream has no /Type /XRef",
         ));
     }
     let layout = RowLayout::read(&dict, limits.policy, offset)?;
     if layout.rows() > u64::from(limits.max_objects) {
-        return Err(CosError::Limit(Limit::Objects));
+        return Err(Fault::limit(Limit::Objects));
     }
     let data_len = stream::extent(src, data_offset, dict.get_int(b"Length"), limits)?;
     let mut direct = |object: &Object| match object {
-        Object::Ref(_) => Err(CosError::malformed(
+        Object::Ref(_) => Err(Fault::malformed(
             offset,
             "a cross-reference stream has an indirect filter value",
         )),
@@ -815,7 +815,7 @@ struct RowLayout {
 impl RowLayout {
     fn read(dict: &Dict, policy: ParsePolicy, offset: u64) -> Result<Self> {
         let malformed = || {
-            CosError::malformed(
+            Fault::malformed(
                 offset,
                 "the /W, /Index or /Size value of a cross-reference stream is not valid",
             )
@@ -874,7 +874,7 @@ impl RowLayout {
             .ok()
             .and_then(|rows| rows.checked_mul(row_len));
         if needed.is_none_or(|needed| data.len() < needed) {
-            return Err(CosError::malformed(
+            return Err(Fault::malformed(
                 offset,
                 "the data of a cross-reference stream ends before its last row",
             ));
@@ -890,7 +890,7 @@ impl RowLayout {
             Some(())
         })
         .ok_or_else(|| {
-            CosError::malformed(
+            Fault::malformed(
                 offset,
                 "a field of a cross-reference stream row is out of range",
             )

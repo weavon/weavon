@@ -8,7 +8,7 @@ pub use fill::{FillOptions, FillValue, fill_form};
 
 use crate::doc::CosDoc;
 use crate::edit::Rect;
-use crate::error::{CosError, Result};
+use crate::error::{CosError, CosResult, Fault, Result};
 use crate::geometry::Bounds;
 use crate::limits::Limit;
 use crate::map::CosMap;
@@ -104,7 +104,7 @@ pub struct FormField {
 /// [`CosError::Limit`] when the field tree passes
 /// [`CosLimits::max_depth`](crate::CosLimits::max_depth), and the errors
 /// of [`CosDoc::pages`].
-pub fn list_form_fields(doc: &CosDoc<'_>) -> Result<Vec<FormField>> {
+pub fn list_form_fields(doc: &CosDoc<'_>) -> CosResult<Vec<FormField>> {
     let overlay = Overlay::new(doc);
     let Some(tree) = FieldTree::read(&overlay)? else {
         return Ok(Vec::new());
@@ -164,7 +164,7 @@ pub fn list_form_fields(doc: &CosDoc<'_>) -> Result<Vec<FormField>> {
 /// # Errors
 ///
 /// The errors of [`list_form_fields`].
-pub fn drawn_text(doc: &CosDoc<'_>, values: &[(&str, FillValue)]) -> Result<String> {
+pub fn drawn_text(doc: &CosDoc<'_>, values: &[(&str, FillValue)]) -> CosResult<String> {
     let overlay = Overlay::new(doc);
     let mut text = String::new();
     for field in FieldTree::read(&overlay)?
@@ -263,11 +263,11 @@ impl FieldTree {
     ) -> Result<()> {
         overlay.limits().check()?;
         if path.contains(&r) {
-            return Err(CosError::Cycle(r));
+            return Err(CosError::Cycle(r).into());
         }
         path.push(r);
         if path.len() > overlay.limits().max_depth {
-            return Err(CosError::Limit(Limit::Depth));
+            return Err(Fault::limit(Limit::Depth));
         }
         let Some(dict) = overlay.dict(Some(&Object::Ref(r)))? else {
             path.pop();
@@ -436,7 +436,7 @@ pub(crate) fn choice_options(
 /// `/Annots` arrays are the record of the page (ISO 32000-1, Table 164).
 pub(crate) fn annotation_pages(overlay: &Overlay<'_, '_>) -> Result<CosMap<ObjRef, usize>> {
     let mut pages = CosMap::new();
-    for (index, page) in overlay.doc().pages()?.iter().enumerate() {
+    for (index, page) in overlay.doc().page_list()?.iter().enumerate() {
         overlay.limits().check()?;
         let dict = match overlay.changed(page.r) {
             Some(Node::Object(Object::Dict(dict))) => dict.clone(),

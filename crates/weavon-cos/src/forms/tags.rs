@@ -1,4 +1,4 @@
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::forms::fill::update;
 use crate::forms::{FieldKind, TerminalField};
 use crate::limits::Limit;
@@ -162,7 +162,7 @@ fn read_numbers(
 ) -> Result<()> {
     overlay.limits().check()?;
     if depth > overlay.limits().max_depth {
-        return Err(CosError::Limit(Limit::Depth));
+        return Err(Fault::limit(Limit::Depth));
     }
     if node.as_reference().is_some_and(|r| !seen.insert(r)) {
         return Ok(());

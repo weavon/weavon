@@ -1,5 +1,5 @@
 use crate::content::{self, Item};
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{Fault, Result, skip_damage};
 use crate::font::{Font, StandardFont};
 use crate::forms::{FieldTree, TerminalField};
 use crate::geometry::{Bounds, Matrix, number};
@@ -154,7 +154,7 @@ fn style(
         (Some(named), Some(_)) if is_embedded || !fallback.needs_embedded_fonts => named,
         (_, Some((given, metrics))) => (Object::Ref(fallback.embed(overlay, given)?), metrics),
         (None, None) => {
-            return Err(CosError::Invalid(
+            return Err(Fault::invalid(
                 "no font of the form has a glyph for each character of the value",
             ));
         }

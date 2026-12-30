@@ -6,7 +6,7 @@ use std::result::Result as ReadResult;
 use weavon_core::byte_source::SliceSource;
 
 use crate::cursor::Cursor;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosError, CosResult, Fault, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::map::CosSet;
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
@@ -28,8 +28,8 @@ pub(crate) enum Parsed {
 ///
 /// [`CosError::Malformed`] when `bytes` do not start with one object, or
 /// [`CosError::Limit`] when the object passes a limit.
-pub fn parse_object(bytes: &[u8], limits: &CosLimits) -> Result<Object> {
-    parse(bytes, limits)
+pub fn parse_object(bytes: &[u8], limits: &CosLimits) -> CosResult<Object> {
+    Ok(parse(bytes, limits)?)
 }
 
 /// Reads a direct object with every dictionary entry and the original
@@ -40,8 +40,8 @@ pub fn parse_object(bytes: &[u8], limits: &CosLimits) -> Result<Object> {
 ///
 /// The errors of [`parse_object`]. In repair mode a numeric word must
 /// still be a complete number.
-pub fn parse_raw_object(bytes: &[u8], limits: &CosLimits) -> Result<RawObject> {
-    parse(bytes, limits)
+pub fn parse_raw_object(bytes: &[u8], limits: &CosLimits) -> CosResult<RawObject> {
+    Ok(parse(bytes, limits)?)
 }
 
 /// Reads one object starting at `offset`, skipping space and comments.
@@ -51,8 +51,12 @@ pub fn parse_raw_object(bytes: &[u8], limits: &CosLimits) -> Result<RawObject> {
 /// # Errors
 ///
 /// The errors of [`parse_object`] for the object at `offset`.
-pub fn parse_object_at(bytes: &[u8], offset: usize, limits: &CosLimits) -> Result<(Object, usize)> {
-    parse_at(bytes, offset, limits)
+pub fn parse_object_at(
+    bytes: &[u8],
+    offset: usize,
+    limits: &CosLimits,
+) -> CosResult<(Object, usize)> {
+    Ok(parse_at(bytes, offset, limits)?)
 }
 
 /// Reads one object as [`parse_object_at`] does, keeping every dictionary
@@ -66,8 +70,8 @@ pub fn parse_raw_object_at(
     bytes: &[u8],
     offset: usize,
     limits: &CosLimits,
-) -> Result<(RawObject, usize)> {
-    parse_at(bytes, offset, limits)
+) -> CosResult<(RawObject, usize)> {
+    Ok(parse_at(bytes, offset, limits)?)
 }
 
 fn parse_at<T: Build>(bytes: &[u8], offset: usize, limits: &CosLimits) -> Result<(T, usize)> {
@@ -77,7 +81,7 @@ fn parse_at<T: Build>(bytes: &[u8], offset: usize, limits: &CosLimits) -> Result
     Ok((object, cur.pos() as usize))
 }
 
-fn parse<T: Build>(bytes: &[u8], limits: &CosLimits) -> Result<T> {
+pub(crate) fn parse<T: Build>(bytes: &[u8], limits: &CosLimits) -> Result<T> {
     let src = SliceSource(bytes);
     let mut cur = Cursor::new(&src, 0, limits);
     let object = Parser::new(&mut cur).object(0)?;
@@ -87,7 +91,7 @@ fn parse<T: Build>(bytes: &[u8], limits: &CosLimits) -> Result<T> {
     let end = cur.pos();
     match cur.next_token()? {
         None => Ok(object),
-        Some(_) => Err(CosError::malformed(end, "more bytes follow the object")),
+        Some(_) => Err(Fault::malformed(end, "more bytes follow the object")),
     }
 }
 
@@ -107,14 +111,13 @@ pub(crate) fn parse_header(cur: &mut Cursor<'_>) -> Result<ObjRef> {
     let Some((num, generation)) =
         header_numbers(cur.next_token()?, cur.next_token()?, cur.next_token()?)
     else {
-        return Err(CosError::malformed(
+        return Err(Fault::malformed(
             start,
             "an indirect object does not start with N G obj",
         ));
     };
-    object_ref(num, generation, cur.limits().policy).ok_or_else(|| {
-        CosError::malformed(start, "an object number or a generation is out of range")
-    })
+    object_ref(num, generation, cur.limits().policy)
+        .ok_or_else(|| Fault::malformed(start, "an object number or a generation is out of range"))
 }
 
 pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
@@ -128,7 +131,7 @@ pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
         return Ok((r, Parsed::Object(object)));
     }
     let Object::Dict(dict) = object else {
-        return Err(CosError::malformed(
+        return Err(Fault::malformed(
             after_object,
             "a stream keyword follows an object that is not a dictionary",
         ));
@@ -140,7 +143,7 @@ pub(crate) fn parse_indirect(cur: &mut Cursor<'_>) -> Result<(ObjRef, Parsed)> {
     if cur.peek()? == Some(b'\n') {
         cur.advance();
     } else if policy == ParsePolicy::Strict {
-        return Err(CosError::malformed(
+        return Err(Fault::malformed(
             eol,
             "the stream keyword is not followed by CR LF or LF",
         ));
@@ -163,7 +166,7 @@ pub(crate) fn check_object(
 ) -> Result<()> {
     let same_generation = found.generation == wanted.generation || policy == ParsePolicy::Repair;
     if found.num != wanted.num || !same_generation {
-        return Err(CosError::malformed(
+        return Err(Fault::malformed(
             offset,
             "the object at the offset of an entry has another number",
         ));
@@ -394,11 +397,11 @@ trait Values<'a, T: Value>: Sized {
 }
 
 impl<T: Build> Values<'static, T> for Parser<'_, '_> {
-    type Error = CosError;
+    type Error = Fault;
 
     fn entry_start(&mut self) -> Result<Option<EntryStart<'static>>> {
         <Self as Values<T>>::named_entry(self, |start| {
-            CosError::malformed(start, "a dictionary key is not a name")
+            Fault::malformed(start, "a dictionary key is not a name")
         })
     }
 
@@ -414,13 +417,13 @@ impl<T: Build> Values<'static, T> for Parser<'_, '_> {
             (Slot::Key, Some(token @ Token::Name(_))) | (Slot::Array, Some(token)) => {
                 self.entries += 1;
                 if self.entries > self.limits.max_entries {
-                    return Err(CosError::Limit(Limit::Entries));
+                    return Err(Fault::limit(Limit::Entries));
                 }
                 Ok(token)
             }
             (_, Some(token)) => Ok(token),
         }
-        .map_err(|reason| CosError::malformed(start, reason))?;
+        .map_err(|reason| Fault::malformed(start, reason))?;
         Ok((start, token))
     }
 
@@ -428,7 +431,7 @@ impl<T: Build> Values<'static, T> for Parser<'_, '_> {
         match token {
             Token::Int(value) => self.int_or_ref(value),
             Token::Real(value) => T::number(self.cur, Object::Real(value)),
-            _ => Err(CosError::malformed(start, "a token that starts no object")),
+            _ => Err(Fault::malformed(start, "a token that starts no object")),
         }
     }
 
@@ -442,7 +445,7 @@ impl<T: Build> Values<'static, T> for Parser<'_, '_> {
 
     fn enter(&self, depth: usize) -> Result<()> {
         if depth >= self.limits.max_depth {
-            return Err(CosError::Limit(Limit::Depth));
+            return Err(Fault::limit(Limit::Depth));
         }
         Ok(())
     }
@@ -515,8 +518,8 @@ impl<'a> Values<'a, RawObject> for Import<'a> {
         }
         if let Ok(number) = text.parse::<u32>() {
             let mut ahead = self.lexer.clone();
-            if let Ok(Some(Token::Int(0..))) = ahead.next_token()
-                && let Ok(Some(Token::Keyword(b"R"))) = ahead.next_token()
+            if let Ok(Some(Token::Int(0..))) = ahead.read_token()
+                && let Ok(Some(Token::Keyword(b"R"))) = ahead.read_token()
             {
                 self.lexer.pos = ahead.pos;
                 return Ok(RawObject::Ref(ObjRef::new(number, 0)));
@@ -618,7 +621,7 @@ impl<'a> Counted<'a> {
         if self.at_token_limit() {
             return Err(ReadFault::Tokens);
         }
-        let token = self.source.next_token().map_err(|error| match error {
+        let token = self.source.read_token().map_err(|error| match *error {
             CosError::Malformed { offset, .. }
                 if self.source.data.get(offset as usize) == Some(&b'<') =>
             {

@@ -3,8 +3,8 @@ use std::ops::RangeInclusive;
 
 use crate::content;
 use crate::doc::CosDoc;
-use crate::edit::{Rect, Rotation, rect_of, rotation_of};
-use crate::error::{CosError, Result};
+use crate::edit::{Rect, Rotation, rect_at, rotation_of};
+use crate::error::{CosError, CosResult, Fault, Result};
 use crate::filters::flate_encode;
 use crate::geometry::{Matrix, number};
 use crate::object::{Dict, Object, PdfString};
@@ -200,10 +200,10 @@ pub fn stamp_pages(
     pages: &PageRange,
     stamp: &Stamp,
     out: &mut dyn Write,
-) -> Result<()> {
+) -> CosResult<()> {
     let mut overlay = Overlay::new(doc);
     let drawing = Drawing::new(&mut overlay, stamp)?;
-    let all = doc.pages()?;
+    let all = doc.page_list()?;
     for (number, page) in pages.select(&all)? {
         overlay.limits().check()?;
         let page_box = visible_box(doc, page, number)?;
@@ -216,14 +216,14 @@ pub fn stamp_pages(
         }
         edit.finish(&mut overlay)?;
     }
-    overlay.write_update(out)
+    Ok(overlay.write_update(out)?)
 }
 
 /// Returns the part of the page that a viewer shows, which is the
 /// `/CropBox` clipped to the `/MediaBox` (ISO 32000-1, 14.11.2.1).
 fn visible_box(doc: &CosDoc<'_>, page: &Page, number: usize) -> Result<Rect> {
-    let refuse = |reason| CosError::Page { number, reason };
-    let rect = |key: &[u8]| page.get(key).map_or(Ok(None), |value| rect_of(doc, value));
+    let refuse = |reason| Fault::from(CosError::Page { number, reason });
+    let rect = |key: &[u8]| page.get(key).map_or(Ok(None), |value| rect_at(doc, value));
     match (rect(b"MediaBox")?, rect(b"CropBox")?) {
         (Some(media), Some(crop)) => media
             .intersect(crop)
@@ -254,32 +254,32 @@ enum Kind {
 impl Drawing {
     fn new(overlay: &mut Overlay<'_, '_>, stamp: &Stamp) -> Result<Drawing> {
         if !(0.0..=1.0).contains(&stamp.opacity) {
-            return Err(CosError::Invalid("the opacity is not a number from 0 to 1"));
+            return Err(Fault::invalid("the opacity is not a number from 0 to 1"));
         }
         if !stamp.rotation.is_finite() {
-            return Err(CosError::Invalid("the rotation is not a finite number"));
+            return Err(Fault::invalid("the rotation is not a finite number"));
         }
         if let Placement::At { x, y } = stamp.placement
             && !(x.abs() <= MAX_SIDE && y.abs() <= MAX_SIDE)
         {
-            return Err(CosError::Invalid(
+            return Err(Fault::invalid(
                 "the position is not from -14400 to 14400 points",
             ));
         }
         match &stamp.content {
             StampContent::Text(text) => {
                 if !SIZES.contains(&text.size) {
-                    return Err(CosError::Invalid(
+                    return Err(Fault::invalid(
                         "the font size is not from 0.0001 to 14400 points",
                     ));
                 }
                 if !text.color.iter().all(|part| (0.0..=1.0).contains(part)) {
-                    return Err(CosError::Invalid(
+                    return Err(Fault::invalid(
                         "a color component is not a number from 0 to 1",
                     ));
                 }
                 if text.text.is_empty() {
-                    return Err(CosError::Invalid("the stamp text is empty"));
+                    return Err(Fault::invalid("the stamp text is empty"));
                 }
                 let lettering = text.font.letter(overlay, &text.text, text.size)?;
                 Ok(Drawing {
@@ -296,7 +296,7 @@ impl Drawing {
             }
             StampContent::Image(image) => {
                 if !(SIZES.contains(&image.width) && SIZES.contains(&image.height)) {
-                    return Err(CosError::Invalid(
+                    return Err(Fault::invalid(
                         "the image size is not from 0.0001 to 14400 points",
                     ));
                 }
@@ -351,7 +351,7 @@ impl Drawing {
             .then(Matrix::translate(center_x, center_y))
             .then(shown_to_user);
         if !matrix.has_pdf_form() {
-            return Err(CosError::Invalid(
+            return Err(Fault::invalid(
                 "the page coordinates are outside the range of a PDF number",
             ));
         }
@@ -431,9 +431,7 @@ fn image_stream(image: &StampImage) -> Result<Stream> {
                 .checked_mul(u64::from(*height))
                 .and_then(|count| count.checked_mul(components));
             if *width == 0 || *height == 0 || expected != Some(pixels.len() as u64) {
-                return Err(CosError::Invalid(
-                    "the pixel data does not fit the image size",
-                ));
+                return Err(Fault::invalid("the pixel data does not fit the image size"));
             }
             dict.insert("Width", Object::Int(i64::from(*width)));
             dict.insert("Height", Object::Int(i64::from(*height)));
@@ -443,9 +441,9 @@ fn image_stream(image: &StampImage) -> Result<Stream> {
             flate_encode(pixels)?
         }
         StampImage::Jpeg(data) => {
-            let frame = jpeg_frame(data).ok_or(CosError::Invalid(
-                "the JPEG data has no 8-bit frame header, scan and end of image",
-            ))?;
+            let frame = jpeg_frame(data).ok_or_else(|| {
+                Fault::invalid("the JPEG data has no 8-bit frame header, scan and end of image")
+            })?;
             let space = match frame.components {
                 1 => "DeviceGray",
                 3 => "DeviceRGB",

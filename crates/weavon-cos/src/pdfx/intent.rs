@@ -134,7 +134,7 @@ pub(super) fn target_of(
     };
     let place = Place { page, object };
     let bytes = match &found {
-        Indirect::Stream(stream) => skip_damage(doc.decode_stream(stream))?,
+        Indirect::Stream(stream) => skip_damage(doc.stream_data(stream))?,
         Indirect::Object(_) => None,
     };
     let Some((bytes, header)) =

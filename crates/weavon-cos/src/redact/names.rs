@@ -249,7 +249,7 @@ mod tests {
         token.cancel();
         assert!(matches!(
             names.rename(&Name::from("asecret")),
-            Err(CosError::Cancelled)
+            Err(error) if matches!(*error, CosError::Cancelled)
         ));
     }
 }

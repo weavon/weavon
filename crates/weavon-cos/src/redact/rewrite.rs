@@ -6,7 +6,7 @@ use weavon_core::SortCold as _;
 
 use crate::content::{self, Item, Unused};
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{Fault, Result, skip_damage};
 use crate::filters::flate_encode;
 use crate::geometry::{Bounds, Matrix, number};
 use crate::limits::{CosLimits, FormWork, Limit};
@@ -593,7 +593,7 @@ impl<'p> Redactor<'p> {
             return Ok(FormResult::Cycle);
         }
         if self.stack.len() >= overlay.limits().max_depth {
-            return Err(CosError::Limit(Limit::Depth));
+            return Err(Fault::limit(Limit::Depth));
         }
         let Some(source) = self.source(overlay, r)? else {
             return Ok(FormResult::Same {

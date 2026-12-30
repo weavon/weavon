@@ -1,5 +1,5 @@
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::incremental::IncrementalWriter;
 use crate::limits::Limit;
 use crate::map::{CosMap, CosSet};
@@ -50,7 +50,7 @@ pub(super) fn reorder(
         match step {
             Step::Visit(value, page, depth) => {
                 if depth > doc.limits().max_depth {
-                    return Err(CosError::Limit(Limit::Depth));
+                    return Err(Fault::limit(Limit::Depth));
                 }
                 match value {
                     Object::Ref(r) => {
@@ -70,7 +70,7 @@ pub(super) fn reorder(
                     Object::Array(items) => {
                         remaining = remaining
                             .checked_sub(items.len())
-                            .ok_or(CosError::Limit(Limit::Entries))?;
+                            .ok_or_else(|| Fault::limit(Limit::Entries))?;
                         pending.push(Step::Array(items.len()));
                         pending.extend(
                             items
@@ -82,7 +82,7 @@ pub(super) fn reorder(
                     Object::Dict(mut dict) => {
                         remaining = remaining
                             .checked_sub(dict.len())
-                            .ok_or(CosError::Limit(Limit::Entries))?;
+                            .ok_or_else(|| Fault::limit(Limit::Entries))?;
                         let rank = match dict.get_ref(b"Pg") {
                             Some(r) => ranks.get(&r).copied(),
                             None => page,
@@ -107,14 +107,14 @@ pub(super) fn reorder(
             Step::Element(mut dict) => {
                 let kid = kids
                     .last_mut()
-                    .ok_or(CosError::Invalid("missing structure child"))?;
+                    .ok_or_else(|| Fault::invalid("missing structure child"))?;
                 dict.insert("K", std::mem::replace(&mut kid.value, Object::Null));
                 kid.value = Object::Dict(dict);
             }
             Step::Reference(original, holder) => {
                 let kid = kids
                     .last_mut()
-                    .ok_or(CosError::Invalid("missing structure child"))?;
+                    .ok_or_else(|| Fault::invalid("missing structure child"))?;
                 if kid.changed && matches!(kid.value, Object::Array(_)) {
                     continue;
                 }

@@ -3,13 +3,13 @@ use std::io::Write;
 
 use crate::dests::{NamedDests, Target};
 use crate::doc::{CosDoc, resolve_readable};
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{Fault, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object};
 use crate::output::{Body, Layout, StreamBytes, Trailer, write_file};
 use crate::overlay::{Data, Node, Overlay, Stream, node_of};
-use crate::serialize::{MaxLen, TooLong, write_capped, write_dict_capped};
+use crate::serialize::{TooLong, write_capped, write_dict_capped};
 use crate::xref::Version;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +43,7 @@ impl<'a, 's> Source<'a, 's> {
     fn get(self, r: ObjRef) -> Result<Node> {
         match self.overlay {
             Some(overlay) => overlay.get(r),
-            None => Ok(node_of(self.doc.get_object(r)?)),
+            None => Ok(node_of(self.doc.load_object(r)?)),
         }
     }
 }
@@ -94,7 +94,7 @@ impl<'a, 's> Copier<'a, 's> {
         let num = u32::try_from(self.bodies.len() + 1)
             .ok()
             .filter(|&num| num < self.limits.max_objects)
-            .ok_or(CosError::Limit(Limit::Objects))?;
+            .ok_or_else(|| Fault::limit(Limit::Objects))?;
         let r = ObjRef::new(num, 0);
         let bytes = self.object_bytes(r, &Object::Null)?;
         let body = Body::Object(bytes);
@@ -102,7 +102,7 @@ impl<'a, 's> Copier<'a, 's> {
         self.bodies.push(body);
         self.planned_len = self.planned_len.saturating_add(added);
         if self.planned_len > self.limits.max_output_len {
-            return Err(CosError::Limit(Limit::OutputLen));
+            return Err(Fault::limit(Limit::OutputLen));
         }
         Ok(r)
     }
@@ -114,18 +114,18 @@ impl<'a, 's> Copier<'a, 's> {
 
     fn object_bytes(&self, r: ObjRef, object: &Object) -> Result<Vec<u8>> {
         let mut out = Vec::new();
-        write_capped(object, &mut out, &self.room(r.num)).map_err(output_len)?;
+        write_capped(object, &mut out, self.room(r.num)).map_err(output_len)?;
         Ok(out)
     }
 
-    fn room(&self, num: u32) -> MaxLen {
+    fn room(&self, num: u32) -> usize {
         let replaced = self
             .bodies
             .get((num - 1) as usize)
             .map_or(0, |body| body.len(num));
         let used = self.planned_len.saturating_sub(replaced);
         let room = self.limits.max_output_len.saturating_sub(used);
-        MaxLen(usize::try_from(room).unwrap_or(usize::MAX))
+        usize::try_from(room).unwrap_or(usize::MAX)
     }
 
     fn set_body(&mut self, num: u32, body: Body<'s>) -> Result<()> {
@@ -137,7 +137,7 @@ impl<'a, 's> Copier<'a, 's> {
             .saturating_sub(replaced)
             .saturating_add(added);
         if self.planned_len > self.limits.max_output_len {
-            return Err(CosError::Limit(Limit::OutputLen));
+            return Err(Fault::limit(Limit::OutputLen));
         }
         Ok(())
     }
@@ -162,7 +162,7 @@ impl<'a, 's> Copier<'a, 's> {
         self.pages
             .get(&(source.index, page))
             .map(Option::is_some)
-            .ok_or_else(|| CosError::malformed(0, "a structure element names an unknown page"))
+            .ok_or_else(|| Fault::malformed(0, "a structure element names an unknown page"))
     }
 
     pub(crate) fn omitted(&self, source: Source<'a, 's>, r: ObjRef) -> bool {
@@ -219,7 +219,7 @@ impl<'a, 's> Copier<'a, 's> {
             .parent_keys
             .get_or_insert((source.index, from), (name, next));
         if kind != name {
-            return Err(CosError::malformed(
+            return Err(Fault::malformed(
                 0,
                 "an object has both kinds of structure parent",
             ));
@@ -339,7 +339,7 @@ impl<'a, 's> Copier<'a, 's> {
     fn enter(&self, depth: usize) -> Result<()> {
         self.limits.check()?;
         if depth >= self.limits.max_depth {
-            return Err(CosError::Limit(Limit::Depth));
+            return Err(Fault::limit(Limit::Depth));
         }
         Ok(())
     }
@@ -453,12 +453,12 @@ impl<'a, 's> Copier<'a, 's> {
             StreamBytes::Owned(data) => data.len() as u64,
         };
         let len = i64::try_from(len)
-            .map_err(|_| CosError::Overflow("a stream is longer than an integer"))?;
+            .map_err(|_| Fault::overflow("a stream is longer than an integer"))?;
         let mut dict = stream.dict;
         dict.insert("Length", Object::Int(len));
         let dict = self.remap_dict(source, &dict)?;
         let mut head = Vec::new();
-        write_dict_capped(&dict, &mut head, &self.room(to.num)).map_err(output_len)?;
+        write_dict_capped(&dict, &mut head, self.room(to.num)).map_err(output_len)?;
         Ok(Body::Stream { dict: head, data })
     }
 
@@ -509,8 +509,8 @@ fn is_go_to(doc: &CosDoc<'_>, action: &Dict) -> Result<bool> {
         .is_some_and(|name| name.as_bytes() == b"GoTo"))
 }
 
-fn output_len(_: TooLong) -> CosError {
-    CosError::Limit(Limit::OutputLen)
+fn output_len(_: TooLong) -> Fault {
+    Fault::limit(Limit::OutputLen)
 }
 
 fn is_file_structure(dict: &Dict) -> bool {

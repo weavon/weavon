@@ -2,7 +2,7 @@ use std::io;
 
 use weavon_core::byte_source::ByteSource;
 
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::revision::{Anomaly, AnomalyKind};
 use crate::syntax::{Lexer, Token, is_whitespace};
@@ -82,7 +82,7 @@ impl<'a> Cursor<'a> {
             return Ok(());
         };
         if notes.len() == self.limits.max_entries {
-            return Err(CosError::Limit(Limit::Entries));
+            return Err(Fault::limit(Limit::Entries));
         }
         notes.push(Anomaly { span, kind });
         Ok(())
@@ -228,7 +228,7 @@ impl<'a> Cursor<'a> {
                 return result.map_err(|error| error.after(at));
             }
             if len >= max_window {
-                return Err(CosError::Limit(Limit::StringLen));
+                return Err(Fault::limit(Limit::StringLen));
             }
             self.fill(if from == 0 {
                 (len * 4).min(max_window)

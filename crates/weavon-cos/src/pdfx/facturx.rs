@@ -8,7 +8,7 @@ use super::xml::{Event, Grammar, QName, decode, read};
 use super::xmp::Xmp;
 use super::{dict_of, follow, list_of, show, text_of, value_of};
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosError, CosResult, Result, skip_damage};
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 
 const CII: &str = "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100";
@@ -129,7 +129,7 @@ impl FacturXReport {
 /// [`CosError::Malformed`] when the document has no readable catalog,
 /// [`CosError::Limit`] when the document passes a limit, and the errors of
 /// the source.
-pub fn check_facturx(doc: &CosDoc<'_>) -> Result<FacturXReport> {
+pub fn check_facturx(doc: &CosDoc<'_>) -> CosResult<FacturXReport> {
     let mut check = Check {
         doc,
         findings: Findings::default(),
@@ -360,7 +360,7 @@ impl Check<'_, '_> {
     }
 
     fn invoice_xml(&mut self, stream: &StreamRef, place: Place) -> Result<()> {
-        let Some(bytes) = skip_damage(self.doc.decode_stream(stream))? else {
+        let Some(bytes) = skip_damage(self.doc.stream_data(stream))? else {
             let message = "the data of the embedded file is damaged";
             self.report(FacturXRuleId::InvoiceXml, place, message);
             return Ok(());
@@ -373,14 +373,13 @@ impl Check<'_, '_> {
                 }
             })
         });
-        match result {
-            Ok(()) => {}
-            Err(CosError::Malformed { reason, .. }) => {
-                let message = format!("the invoice is not well-formed XML ({reason})");
-                self.report(FacturXRuleId::InvoiceXml, place, message);
-                return Ok(());
-            }
-            Err(error) => return Err(error),
+        if let Err(error) = result {
+            let CosError::Malformed { reason, .. } = *error else {
+                return Err(error);
+            };
+            let message = format!("the invoice is not well-formed XML ({reason})");
+            self.report(FacturXRuleId::InvoiceXml, place, message);
+            return Ok(());
         }
         if !root.is_some_and(|root| root.is(CII, "CrossIndustryInvoice")) {
             let message = "the root element of the invoice is not rsm:CrossIndustryInvoice";

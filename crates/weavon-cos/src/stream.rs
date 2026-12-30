@@ -1,7 +1,7 @@
 use weavon_core::byte_source::{ByteSource, SliceSource};
 
 use crate::cursor::{RangeReader, find_forward, read_range};
-use crate::error::{CosError, Result};
+use crate::error::{CosError, Fault, Result};
 use crate::filters::{Checked, Filter, FilterParms, read_capped};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Name, Object};
@@ -40,7 +40,7 @@ pub(crate) fn extent(
     }
     let ends_object = |at: u64| followed_by(src, at + ENDSTREAM.len() as u64, b"endobj");
     let Some(at) = find_forward(src, data_offset, ENDSTREAM, limits, ends_object)? else {
-        return Err(CosError::malformed(
+        return Err(Fault::malformed(
             data_offset,
             "a stream has no endstream keyword that endobj follows",
         ));
@@ -83,7 +83,7 @@ impl Step {
         let mut out = Vec::new();
         self.filter
             .decode_source(src, offset, len, &self.parms, limits, &mut out)?;
-        self.filter.undo_predictor(out, &self.parms, limits)
+        Ok(self.filter.undo_predictor(out, &self.parms, limits)?)
     }
 }
 
@@ -101,7 +101,7 @@ pub(crate) fn filter_chain(
 
 pub(crate) fn without_codec((steps, codec): (Vec<Step>, Codec)) -> Result<Vec<Step>> {
     match codec.into_iter().next() {
-        Some((name, _)) => Err(CosError::UnsupportedFilter(name)),
+        Some((name, _)) => Err(CosError::UnsupportedFilter(name).into()),
         None => Ok(steps),
     }
 }
@@ -111,7 +111,7 @@ pub(crate) fn split_at_image_codec(
     data_offset: u64,
     resolve: &mut dyn FnMut(&Object) -> Result<Object>,
 ) -> Result<(Vec<Step>, Codec)> {
-    let malformed = |reason| CosError::malformed(data_offset, reason);
+    let malformed = |reason| Fault::malformed(data_offset, reason);
     let names = match dict.get(b"Filter").map(&mut *resolve).transpose()? {
         None | Some(Object::Null) => return Ok((Vec::new(), Vec::new())),
         Some(Object::Name(name)) => vec![name],

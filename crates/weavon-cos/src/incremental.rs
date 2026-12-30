@@ -6,7 +6,7 @@ use weavon_core::shared::Sha256Hasher;
 
 use crate::cursor::read_range;
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result};
+use crate::error::{CosError, CosResult, Fault, Result};
 use crate::limits::Limit;
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object, PdfString};
@@ -90,7 +90,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
     /// [`CosError::DamagedXref`] when a repair scan read `doc`, or when the
     /// source does not end with `startxref`, the offset of its newest
     /// section and `%%EOF` (ISO 32000-1, 7.5.5).
-    pub fn new(doc: &'d CosDoc<'s>) -> Result<Self> {
+    pub fn new(doc: &'d CosDoc<'s>) -> CosResult<Self> {
         let (style, prev) = match doc.revisions()[0].xref {
             XrefKind::Table { offset } | XrefKind::Hybrid { offset, .. } => {
                 (XrefStyle::Table, offset)
@@ -196,7 +196,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
     /// [`CosError::Cancelled`] or [`CosError::Timeout`] when the limits of
     /// the document stop the write, also in the last write to `out`. It also
     /// returns the errors of the source and of `out`.
-    pub fn write_to(&self, out: &mut dyn Write) -> Result<()> {
+    pub fn write_to(&self, out: &mut dyn Write) -> CosResult<()> {
         let src = self.doc.source();
         let base_len = src.len();
         let mut update = Vec::new();
@@ -226,7 +226,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
         let id = new_id(old_id, source_digest, &update, &rows);
         update.extend(self.section(&rows, size, id, xref_offset));
         out.write_all(&update)?;
-        self.doc.limits().check()
+        Ok(self.doc.limits().check()?)
     }
 
     fn section(
@@ -253,7 +253,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             XrefStyle::Stream => self.next_num + 1,
         };
         u32::try_from(size)
-            .map_err(|_| CosError::Overflow("an object number of the update is above 4294967294"))
+            .map_err(|_| Fault::overflow("an object number of the update is above 4294967294"))
     }
 
     fn check_offsets(&self, rows: &CosMap<u32, Row>) -> Result<()> {
@@ -261,7 +261,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             .values()
             .any(|row| matches!(*row, Row::InUse { offset, .. } if offset > MAX_TABLE_OFFSET));
         if matches!(self.style, XrefStyle::Table) && too_far {
-            return Err(CosError::Overflow(
+            return Err(Fault::overflow(
                 "an object offset of the update has more than the 10 digits of a cross-reference table",
             ));
         }

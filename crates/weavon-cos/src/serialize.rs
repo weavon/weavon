@@ -1,5 +1,3 @@
-use std::convert::Infallible;
-
 use crate::object::{Dict, Name, Object, PdfString, StringForm};
 use crate::raw::RawObject;
 use crate::syntax::is_regular;
@@ -8,32 +6,11 @@ const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
 pub(crate) const MAX_NUMBER_LEN: usize = 400;
 
-pub(crate) trait Cap {
-    type Exceeded;
-
-    fn check(&self, len: usize) -> Result<(), Self::Exceeded>;
-}
-
-struct NoCap;
-
-impl Cap for NoCap {
-    type Exceeded = Infallible;
-
-    fn check(&self, _len: usize) -> Result<(), Infallible> {
-        Ok(())
-    }
-}
-
-pub(crate) struct MaxLen(pub(crate) usize);
-
+/// The output passes the limit of a write.
 pub(crate) struct TooLong;
 
-impl Cap for MaxLen {
-    type Exceeded = TooLong;
-
-    fn check(&self, len: usize) -> Result<(), TooLong> {
-        if len > self.0 { Err(TooLong) } else { Ok(()) }
-    }
+fn check(len: usize, max: usize) -> Result<(), TooLong> {
+    if len > max { Err(TooLong) } else { Ok(()) }
 }
 
 /// Appends the PDF syntax of `object` to `out`.
@@ -46,7 +23,7 @@ impl Cap for MaxLen {
 /// bytes. A real number has a decimal point and no exponent. A real number
 /// that is not finite has no PDF form, so it is written as `0.0`.
 pub fn write_object(object: &Object, out: &mut Vec<u8>) {
-    let Ok(()) = write_capped(object, out, &NoCap);
+    let _ = write_capped(object, out, usize::MAX);
 }
 
 /// Appends the PDF syntax of `object` to `out`. Every dictionary entry
@@ -61,34 +38,39 @@ pub fn write_raw_object(object: &RawObject, out: &mut Vec<u8>) {
         RawObject::Name(name) => write_name(name, out),
         RawObject::String(string) => write_string(string, out),
         RawObject::Array(items) => {
-            let Ok(()) = write_array(items, out, write_raw);
+            out.push(b'[');
+            for (index, item) in items.iter().enumerate() {
+                separate(index, out);
+                write_raw_object(item, out);
+            }
+            out.push(b']');
         }
         RawObject::Dict(dict) => {
-            let Ok(()) = write_entries(
-                dict.entries().iter().map(|(key, value)| (key, value)),
-                out,
-                &NoCap,
-                write_raw,
-            );
+            out.extend_from_slice(b"<<");
+            for (index, (key, value)) in dict.entries().iter().enumerate() {
+                separate(index, out);
+                write_name(key, out);
+                out.push(b' ');
+                write_raw_object(value, out);
+            }
+            out.extend_from_slice(b">>");
         }
         RawObject::Ref(r) => out.extend_from_slice(r.to_string().as_bytes()),
     }
 }
 
-fn write_raw(object: &RawObject, out: &mut Vec<u8>) -> Result<(), Infallible> {
-    write_raw_object(object, out);
-    Ok(())
+fn separate(index: usize, out: &mut Vec<u8>) {
+    if index > 0 {
+        out.push(b' ');
+    }
 }
 
 pub(crate) fn write_dict(dict: &Dict, out: &mut Vec<u8>) {
-    let Ok(()) = write_dict_capped(dict, out, &NoCap);
+    let _ = write_dict_capped(dict, out, usize::MAX);
 }
 
-pub(crate) fn write_capped<C: Cap>(
-    object: &Object,
-    out: &mut Vec<u8>,
-    cap: &C,
-) -> Result<(), C::Exceeded> {
+/// Writes as [`write_object`] does, and stops when `out` gets longer than `max`.
+pub(crate) fn write_capped(object: &Object, out: &mut Vec<u8>, max: usize) -> Result<(), TooLong> {
     match object {
         Object::Null => out.extend_from_slice(b"null"),
         Object::Bool(true) => out.extend_from_slice(b"true"),
@@ -96,64 +78,41 @@ pub(crate) fn write_capped<C: Cap>(
         Object::Int(value) => out.extend_from_slice(value.to_string().as_bytes()),
         Object::Real(value) => write_real(*value, out),
         Object::Name(name) => {
-            cap.check(out.len().saturating_add(name_len(name)))?;
+            check(out.len().saturating_add(name_len(name)), max)?;
             write_name(name, out);
         }
         Object::String(string) => {
-            cap.check(out.len().saturating_add(string_len(string)))?;
+            check(out.len().saturating_add(string_len(string)), max)?;
             write_string(string, out);
         }
-        Object::Array(items) => write_array(items, out, |item, out| write_capped(item, out, cap))?,
-        Object::Dict(dict) => write_dict_capped(dict, out, cap)?,
+        Object::Array(items) => {
+            out.push(b'[');
+            for (index, item) in items.iter().enumerate() {
+                separate(index, out);
+                write_capped(item, out, max)?;
+            }
+            out.push(b']');
+        }
+        Object::Dict(dict) => write_dict_capped(dict, out, max)?,
         Object::Ref(r) => out.extend_from_slice(r.to_string().as_bytes()),
     }
-    cap.check(out.len())
+    check(out.len(), max)
 }
 
-fn write_array<T, E>(
-    items: &[T],
-    out: &mut Vec<u8>,
-    write: impl Fn(&T, &mut Vec<u8>) -> Result<(), E>,
-) -> Result<(), E> {
-    out.push(b'[');
-    for (index, item) in items.iter().enumerate() {
-        if index > 0 {
-            out.push(b' ');
-        }
-        write(item, out)?;
-    }
-    out.push(b']');
-    Ok(())
-}
-
-pub(crate) fn write_dict_capped<C: Cap>(
-    dict: &Dict,
-    out: &mut Vec<u8>,
-    cap: &C,
-) -> Result<(), C::Exceeded> {
-    write_entries(dict.iter(), out, cap, |item, out| {
-        write_capped(item, out, cap)
-    })
-}
-
-fn write_entries<'a, T: 'a, C: Cap>(
-    entries: impl IntoIterator<Item = (&'a Name, &'a T)>,
-    out: &mut Vec<u8>,
-    cap: &C,
-    write: impl Fn(&T, &mut Vec<u8>) -> Result<(), C::Exceeded>,
-) -> Result<(), C::Exceeded> {
+pub(crate) fn write_dict_capped(dict: &Dict, out: &mut Vec<u8>, max: usize) -> Result<(), TooLong> {
     out.extend_from_slice(b"<<");
-    for (index, (key, value)) in entries.into_iter().enumerate() {
-        cap.check(out.len().saturating_add(name_len(key)).saturating_add(2))?;
-        if index > 0 {
-            out.push(b' ');
-        }
+    for (index, (key, value)) in dict.iter().enumerate() {
+        check(
+            out.len().saturating_add(name_len(key)).saturating_add(2),
+            max,
+        )?;
+        separate(index, out);
         write_name(key, out);
         out.push(b' ');
-        write(value, out)?;
+        write_capped(value, out, max)?;
     }
     out.extend_from_slice(b">>");
-    cap.check(out.len())
+    check(out.len(), max)
 }
 
 fn write_real(value: f64, out: &mut Vec<u8>) {
@@ -259,8 +218,7 @@ mod tests {
         ];
         for object in objects {
             let mut out = b"[".to_vec();
-            let cap = MaxLen(100);
-            assert!(write_capped(&object, &mut out, &cap).is_err());
+            assert!(write_capped(&object, &mut out, 100).is_err());
             assert_eq!(out, b"[");
         }
     }
@@ -271,7 +229,7 @@ mod tests {
             .into_iter()
             .collect();
         let mut out = b"[".to_vec();
-        assert!(write_capped(&Object::Dict(dict), &mut out, &MaxLen(100)).is_err());
+        assert!(write_capped(&Object::Dict(dict), &mut out, 100).is_err());
         assert!(out.len() <= 100, "{} bytes", out.len());
     }
 
@@ -287,7 +245,7 @@ mod tests {
             let mut out = Vec::new();
             write_object(&object, &mut out);
             let mut exact = Vec::new();
-            assert!(write_capped(&object, &mut exact, &MaxLen(out.len())).is_ok());
+            assert!(write_capped(&object, &mut exact, out.len()).is_ok());
             assert_eq!(exact, out);
         }
     }
