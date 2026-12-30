@@ -46,19 +46,18 @@ impl<'a, 'c> Parser<'a, 'c> {
             }
             scratch.0.clear();
             let window = self.cell_window(pos, scratch)?;
-            let mut plain = window < MAX_FAST_SCAN_TOKENS
-                && (self.context.deadline().is_some() || self.context.cancel_token().is_some());
-            let mut checked = 0usize;
+            let mut plain =
+                self.context.deadline().is_some() || self.context.cancel_token().is_some();
             let row_done = loop {
                 *steps += 1;
                 if *steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
-                    if plain && checked == scratch.0.len() {
+                    if plain {
                         discard_plain(scratch);
                     }
                     return Err(Stop::Late);
                 }
                 let end = tokens.len().min(pos + window);
-                let (next_pos, added) = plain_scan::scan_plain_inlines(
+                let (next_pos, added, all_inline) = plain_scan::scan_plain_inlines_tracked(
                     tokens,
                     input,
                     pos..end,
@@ -66,18 +65,10 @@ impl<'a, 'c> Parser<'a, 'c> {
                     code_text,
                     scratch,
                 );
+                plain &= all_inline;
                 *extra_bumps += added;
                 pos = next_pos;
                 if pos >= end && pos < tokens.len() {
-                    if plain {
-                        // The scan can extend the preceding string.
-                        plain = scratch
-                            .0
-                            .at(checked.saturating_sub(1)..)
-                            .iter()
-                            .all(inline_only);
-                        checked = scratch.0.len();
-                    }
                     if self.context.check_deadline().is_err() {
                         if plain {
                             discard_plain(scratch);
@@ -86,8 +77,11 @@ impl<'a, 'c> Parser<'a, 'c> {
                     }
                     continue;
                 }
-                plain = false;
                 let Some(&tok) = tokens.get(pos) else {
+                    if plain && self.context.check_deadline().is_err() {
+                        discard_plain(scratch);
+                        return Err(Stop::Late);
+                    }
                     return Ok(None);
                 };
                 match tok.tag() {
@@ -99,6 +93,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         break true;
                     }
                     KindTag::Dollar => {
+                        plain = false;
                         if let Some((after_math, added, math)) = plain_scan::scan_fast_inline_math(
                             tokens,
                             input,
@@ -126,6 +121,11 @@ impl<'a, 'c> Parser<'a, 'c> {
                             t.tag() == KindTag::Other && t.raw_payload() == u32::from(b'-')
                         });
                         scratch.push_str(if is_em { "\u{2014}" } else { "\u{2013}" });
+                        if let Some(Inline::Str(last)) = scratch.0.last()
+                            && last.is_heap_allocated()
+                        {
+                            plain = false;
+                        }
                         pos += if is_em { 3 } else { 2 };
                         continue;
                     }
@@ -141,6 +141,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                         if w == "end" && is_env_word(tokens, pos, input, "end", name) {
                             break true;
                         }
+                        plain = false;
                         if matches!(w, "textbf" | "emph" | "textit" | "textsl" | "texttt")
                             && !overlay_may_follow(tokens, pos)
                             && tokens
@@ -167,6 +168,12 @@ impl<'a, 'c> Parser<'a, 'c> {
                     _ => return Ok(None),
                 }
             };
+            if self.context.check_deadline().is_err() {
+                if plain {
+                    discard_plain(scratch);
+                }
+                return Err(Stop::Late);
+            }
             let trimmed = take_cell(scratch);
             let cell = if trimmed.is_empty() {
                 Cell::default()
@@ -226,6 +233,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 }
 
+#[cfg(test)]
 fn inline_only(item: &Inline) -> bool {
     match item {
         Inline::Str(text) => !text.is_heap_allocated(),

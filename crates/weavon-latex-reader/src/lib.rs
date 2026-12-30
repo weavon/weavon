@@ -109,6 +109,7 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
     let spans = parser.spans.take();
     let meta = std::mem::take(&mut parser.meta);
     drop(parser);
+    drop(input);
     // A loop can stop at the deadline after the last round. The blocks then
     // have no meaning.
     context.check_deadline()?;

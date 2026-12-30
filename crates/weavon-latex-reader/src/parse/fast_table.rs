@@ -112,6 +112,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             pos = next_pos;
             rows.push(row);
         }
+        if self.context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
         self.bumps += (pos - start_pos) + extra_bumps;
         self.position = pos;
         self.expansion_call = None;
