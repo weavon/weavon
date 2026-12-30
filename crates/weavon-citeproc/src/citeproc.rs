@@ -9,7 +9,7 @@
 use crate::gather::{Gather as _, Put as _, one};
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use weavon_ast::slicing::EditExt as _;
+use weavon_ast::slicing::{EditExt as _, SliceExt as _};
 use weavon_ast::{Inline, SortCold as _};
 use weavon_data::{concat2, concat3, prefix_i64_padded};
 
@@ -544,15 +544,12 @@ impl<'a> Engine<'a> {
         note: Option<i64>,
         item: &CitationItem,
         position_in_group: i64,
+        previous: Option<&Cited>,
     ) -> Vec<Position> {
         let options = &self.style.options;
-        let Ok(prev_idx) = self
-            .last_cited
-            .binary_search_by(|(k, _)| k.as_str().cmp(item.id.as_str()))
-        else {
+        let Some(previous) = previous else {
             return one(Position::First);
         };
-        let previous = &self.last_cited[prev_idx].1;
         let near_note_distance = options.near_note_distance.unwrap_or(5);
         let note_number = note.unwrap_or(group);
         let previous_note_number = previous.note.unwrap_or(previous.group);
@@ -605,6 +602,7 @@ impl<'a> Engine<'a> {
         citation: &Citation,
         item: &CitationItem,
         position_in_group: i64,
+        place: Result<usize, usize>,
     ) {
         if let Some(note) = citation.note_number {
             match self.notes.binary_search_by_key(&note, |&(n, _)| n) {
@@ -619,11 +617,8 @@ impl<'a> Engine<'a> {
                 Err(i) => self.notes.insert_at(i, (note, Some(item.id.clone()))),
             }
         }
-        let prev_pos = self
-            .last_cited
-            .binary_search_by(|(k, _)| k.as_str().cmp(item.id.as_str()));
         if self.style.options.is_note_style
-            && prev_pos.is_err()
+            && place.is_err()
             && let Some(&n) = self.index.get(&item.id)
             && let Some(reference) = self.refs.get_mut(n)
         {
@@ -648,7 +643,7 @@ impl<'a> Engine<'a> {
             label: item.label.clone(),
             locator: item.locator.clone(),
         };
-        match prev_pos {
+        match place {
             Ok(i) => {
                 if let Some(slot) = self.last_cited.get_mut(i) {
                     slot.1 = cited;
@@ -667,12 +662,10 @@ impl<'a> Engine<'a> {
     /// The value of [`eval::FIRST_NOTE`]. Only a note style changes it, so a
     /// different style gives `None`.
     pub(crate) fn first_note(&self, reference: usize) -> Option<&Val<Vec<Inline>>> {
-        let reference = self.refs.get(reference)?;
-        let is_note = self.style.options.is_note_style;
-        reference
-            .variables
-            .get(eval::FIRST_NOTE)
-            .filter(|_| is_note)
+        if !self.style.options.is_note_style {
+            return None;
+        }
+        self.refs.get(reference)?.variables.get(eval::FIRST_NOTE)
     }
 
     /// Calls `eval` with each item of a citation and its positions, and
@@ -692,9 +685,14 @@ impl<'a> Engine<'a> {
             _ => 1,
         };
         for (position_in_group, item) in (first_position..).zip(items) {
-            let positions = self.position(group, citation.note_number, item, position_in_group);
+            let place = self
+                .last_cited
+                .binary_search_by(|(id, _)| id.as_str().cmp(&item.id));
+            let previous = place.ok().map(|place| &self.last_cited.at(place).1);
+            let note = citation.note_number;
+            let positions = self.position(group, note, item, position_in_group, previous);
             eval(self, item, positions)?;
-            self.update_history(group, citation, item, position_in_group);
+            self.update_history(group, citation, item, position_in_group, place);
         }
         Ok(())
     }

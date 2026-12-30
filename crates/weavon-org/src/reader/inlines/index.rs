@@ -54,13 +54,15 @@ impl Index {
         {
             end = pos;
             let (head, tail) = text.split_at(pos);
-            let c = char::from(bytes[pos]);
+            let byte = bytes[pos];
+            let c = char::from(byte);
+            let place = |marks: &[u8]| marks.iter().position(|&mark| mark == byte);
             let before = head.chars().next_back();
             let next = tail.chars().nth(1).or(following);
             if c == '\n' {
                 line += 1;
             }
-            if let Some(k) = "*/_+=~".find(c) {
+            if let Some(k) = place(b"*/_+=~") {
                 let code = matches!(c, '=' | '~');
                 if next.is_some_and(|c: char| !c.is_whitespace() && (code || c != '\\'))
                     && let Some(&(end, close_line)) = closing.at(k).last()
@@ -80,7 +82,7 @@ impl Index {
                     closing.at_mut(k).push((pos, line));
                 }
             }
-            if let Some(k) = "'\"".find(c) {
+            if let Some(k) = place(b"'\"") {
                 if next.is_some_and(|c: char| !c.is_whitespace())
                     && let Some(end) = quote_end.copy_at(k)
                     && end > pos + 1
@@ -114,10 +116,10 @@ impl Index {
                 separator = pos;
             }
             if before != Some('\\') {
-                if let Some(k) = "]})".find(c) {
+                if let Some(k) = place(b"]})") {
                     stacks.at_mut(k).push(pos);
                 }
-                if let Some(k) = "[{(".find(c)
+                if let Some(k) = place(b"[{(")
                     && let Some(end) = stacks[k].pop()
                 {
                     result.groups.push((pos, end));
@@ -156,7 +158,7 @@ impl Index {
                 }
             }
             for (pattern, matches) in PATTERNS.iter().zip(&mut result.matches) {
-                if tail.starts_with(pattern) {
+                if pattern.starts_with(c) && tail.starts_with(pattern) {
                     matches.push(pos);
                 }
             }

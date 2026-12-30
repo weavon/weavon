@@ -587,8 +587,11 @@ impl Parser<'_> {
             }
         }
         if parsed.is_none() {
+            let first_byte = tail.as_bytes().first();
             for (kind, marker) in DELIMITERS.iter().enumerate() {
-                if kind >= 5 && (!s.smart || s.depth >= 16) {
+                if marker.as_bytes().first() != first_byte
+                    || kind >= 5 && (!s.smart || s.depth >= 16)
+                {
                     continue;
                 }
                 let Some(content) = tail.strip_prefix(marker) else {
