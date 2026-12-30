@@ -1,5 +1,5 @@
 //! Bounded, static checks for Pandoc jobs and opt-in conversions from older versions.
-#![no_std]
+#![cfg_attr(not(feature = "cold-tables"), no_std)]
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![forbid(unsafe_code)]
 
@@ -90,5 +90,16 @@ fn join(parts: &[&str], fuel: &mut Fuel) -> Result<String> {
     for part in parts {
         buf.extend_from_slice(part.as_bytes(), fuel)?;
     }
+    into_utf8(buf)
+}
+
+#[inline(never)]
+pub(crate) fn push_bytes(buf: &mut BoundedBuf, bytes: &[u8], fuel: &mut Fuel) -> Result<()> {
+    buf.extend_from_slice(bytes, fuel)?;
+    Ok(())
+}
+
+#[inline(never)]
+pub(crate) fn into_utf8(buf: BoundedBuf) -> Result<String> {
     String::from_utf8(buf.into_vec()).map_err(|_| Error::InvalidInput)
 }

@@ -198,35 +198,45 @@ fn has_word(text: &str, word: &str) -> bool {
 }
 
 impl Query<'_> {
-    fn fold<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
-        if self.case_sensitive {
-            std::borrow::Cow::Borrowed(text)
-        } else {
-            std::borrow::Cow::Owned(text.to_lowercase())
-        }
-    }
-
     #[inline(never)]
     fn matches(&self, text: &str) -> bool {
-        let value = self.fold(text);
+        let folded;
+        let value = if self.case_sensitive {
+            text
+        } else {
+            folded = text.to_lowercase();
+            &folded
+        };
         if self.literal {
             value.contains(self.needle)
         } else {
-            self.tokens.iter().all(|word| has_word(&value, word))
+            self.tokens.iter().all(|word| has_word(value, word))
         }
     }
 
     #[inline(never)]
     fn has_any_token(&self, text: &str) -> bool {
-        let value = self.fold(text);
-        self.tokens.iter().any(|word| has_word(&value, word))
+        let folded;
+        let value = if self.case_sensitive {
+            text
+        } else {
+            folded = text.to_lowercase();
+            &folded
+        };
+        self.tokens.iter().any(|word| has_word(value, word))
     }
 
     #[inline(never)]
     fn all_tokens_across(&self, texts: &[(String, Option<String>)]) -> bool {
-        self.tokens
-            .iter()
-            .all(|word| texts.iter().any(|(t, _)| has_word(&self.fold(t), word)))
+        self.tokens.iter().all(|word| {
+            texts.iter().any(|(t, _)| {
+                if self.case_sensitive {
+                    has_word(t, word)
+                } else {
+                    has_word(&t.to_lowercase(), word)
+                }
+            })
+        })
     }
 }
 

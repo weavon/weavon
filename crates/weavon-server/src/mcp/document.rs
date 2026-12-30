@@ -281,43 +281,35 @@ fn write_blocks(blocks: &[weavon::ast::Block], w: &mut weavon::ast::json::JsonWr
 #[inline(never)]
 fn write_block_tree(block: &weavon::ast::Block, w: &mut weavon::ast::json::JsonWriter) {
     use weavon::ast::Block;
-    let has_children = match block {
-        Block::BlockQuote(b) => !b.is_empty(),
-        Block::Div(b) => !b.1.is_empty(),
-        Block::BulletList(items) => items.iter().any(|b| !b.is_empty()),
-        Block::OrderedList(b) => b.1.iter().any(|i| !i.is_empty()),
-        Block::DefinitionList(items) => items.iter().any(|(_, d)| d.iter().any(|b| !b.is_empty())),
-        Block::Figure(b) => !b.2.is_empty(),
-        _ => false,
-    };
+    let mut kids = weavon::ast::json::JsonWriter::new();
+    kids.array(|w| match block {
+        Block::BlockQuote(b) => write_blocks(b, w),
+        Block::Div(b) => write_blocks(&b.1, w),
+        Block::BulletList(items) => {
+            for item in items {
+                write_blocks(item, w);
+            }
+        }
+        Block::OrderedList(b) => {
+            for item in &b.1 {
+                write_blocks(item, w);
+            }
+        }
+        Block::DefinitionList(items) => {
+            for (_, defs) in items {
+                for def in defs {
+                    write_blocks(def, w);
+                }
+            }
+        }
+        Block::Figure(b) => write_blocks(&b.2, w),
+        _ => {}
+    });
+    let kids = kids.into_string();
     w.object(|w| {
         w.field_str("type", weavon_core::shared::block_kind_name(block));
-        if has_children {
-            w.field("children", |w| {
-                w.array(|w| match block {
-                    Block::BlockQuote(b) => write_blocks(b, w),
-                    Block::Div(b) => write_blocks(&b.1, w),
-                    Block::BulletList(items) => {
-                        for item in items {
-                            write_blocks(item, w);
-                        }
-                    }
-                    Block::OrderedList(b) => {
-                        for item in &b.1 {
-                            write_blocks(item, w);
-                        }
-                    }
-                    Block::DefinitionList(items) => {
-                        for (_, defs) in items {
-                            for def in defs {
-                                write_blocks(def, w);
-                            }
-                        }
-                    }
-                    Block::Figure(b) => write_blocks(&b.2, w),
-                    _ => {}
-                });
-            });
+        if kids.len() > 2 {
+            w.field_raw("children", &kids);
         }
     });
 }

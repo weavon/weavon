@@ -8,20 +8,17 @@ fn is_word_char(b: u8) -> bool {
 #[inline(never)]
 pub(super) fn has_pandoc_word(text: &str) -> bool {
     let bytes = text.as_bytes();
-    for (i, _) in text.match_indices("pandoc") {
+    text.match_indices("pandoc").any(|(i, _)| {
         let before_ok = i == 0 || !is_word_char(bytes[i - 1]);
         let after = i + 6;
-        let end = if bytes.get(after..after + 4) == Some(b".exe") {
-            after + 4
-        } else {
-            after
-        };
-        let after_ok = bytes.get(end).is_none_or(|&b| !is_word_char(b));
-        if before_ok && after_ok {
-            return true;
-        }
-    }
-    false
+        let end = after
+            + if bytes.get(after..after + 4) == Some(b".exe") {
+                4
+            } else {
+                0
+            };
+        before_ok && bytes.get(end).is_none_or(|&b| !is_word_char(b))
+    })
 }
 
 struct Word {
@@ -52,27 +49,14 @@ fn cmd_base(word: &str) -> &str {
 }
 
 fn is_pandoc_name(word: &str) -> bool {
-    in_list(
-        "pandoc\npandoc.exe\n$(PANDOC)\n${PANDOC}\n$PANDOC",
-        cmd_base(word),
-    )
+    in_pool_list(rules::LIST_PANDOC_NAMES, cmd_base(word))
 }
 
 fn wrapper_takes_arg(cmd: &str, arg: &str) -> bool {
-    match cmd {
-        "env" => in_list("-u\n-C\n-S\n--unset\n--chdir\n--split-string", arg),
-        "nice" => matches!(arg, "-n" | "--adjustment"),
-        "timeout" => in_list("-k\n-s\n--kill-after\n--signal", arg),
-        "sudo" => in_list(
-            "-u\n-g\n-C\n-D\n-h\n-p\n-r\n-t\n-T\n-U\n--user\n--group\n--chdir",
-            arg,
-        ),
-        "xargs" => in_list(
-            "-a\n-d\n-E\n-I\n-L\n-l\n-n\n-P\n-s\n--arg-file\n--delimiter\n--eof\n--replace\n--max-lines\n--max-args\n--max-procs\n--max-chars",
-            arg,
-        ),
-        _ => false,
-    }
+    pool_str(rules::LIST_SHELL_WRAPPER_ARGS)
+        .split('\n')
+        .find_map(|row| row.strip_prefix(cmd)?.strip_prefix(':'))
+        .is_some_and(|opts| opts.split(':').any(|k| k == arg))
 }
 
 #[inline(never)]
@@ -84,28 +68,17 @@ fn command(
     fuel: &mut Fuel,
 ) -> Result<()> {
     let mut i = 0;
-    let mut saw_eval_wrapper = false;
+    let mut saw_env = false;
     while let Some(w) = words.get(i) {
         let t = w.text.as_str();
         let skip = redirect_skip(t);
         if skip != 0 {
             i += skip;
-            continue;
-        }
-        if !t.starts_with('-') && t.contains('=') {
+        } else if (!t.starts_with('-') && t.contains('=')) || in_pool_list(rules::LIST_SHELL_KW, t)
+        {
             i += 1;
-            continue;
-        }
-        if in_list(
-            "if\nthen\nelse\nelif\nwhile\nuntil\ndo\n{\n!\nnohup\nrun:\nscript:\n-",
-            t,
-        ) {
-            i += 1;
-            continue;
-        }
-        if in_list("env\ncommand\nexec\ntime\nnice\nsudo\nxargs\ntimeout", t) {
-            let wrap = t;
-            saw_eval_wrapper |= wrap == "env";
+        } else if in_pool_list(rules::LIST_SHELL_WRAPPERS, t) {
+            saw_env |= t == "env";
             i += 1;
             while let Some(arg) = words.get(i).map(|w| w.text.as_str()) {
                 if arg == "--" {
@@ -116,28 +89,28 @@ fn command(
                     break;
                 }
                 i += 1;
-                if wrapper_takes_arg(wrap, arg) && i < words.len() {
+                if wrapper_takes_arg(t, arg) && i < words.len() {
                     i += 1;
                 }
             }
-            if wrap == "timeout" && i < words.len() {
+            if t == "timeout" && i < words.len() {
                 i += 1;
             }
-            continue;
+        } else {
+            break;
         }
-        break;
     }
     let Some(cmd) = words.get(i) else {
-        if saw_eval_wrapper && words.iter().any(|w| has_pandoc_word(&w.text)) {
+        if saw_env && words.iter().any(|w| has_pandoc_word(&w.text)) {
             report.complete = false;
         }
         return Ok(());
     };
     let name = cmd_base(&cmd.text);
     if !is_pandoc_name(&cmd.text) && name != "weavon" {
-        let is_shell = in_list("sh\nbash\nzsh\ndash\nksh\neval", name);
         if words.iter().any(|w| is_pandoc_name(&w.text))
-            || ((is_shell || saw_eval_wrapper) && words.iter().any(|w| has_pandoc_word(&w.text)))
+            || ((saw_env || in_pool_list(rules::LIST_SHELL_NAMES, name))
+                && words.iter().any(|w| has_pandoc_word(&w.text)))
         {
             report.complete = false;
         }
@@ -152,7 +125,7 @@ fn command(
     let mut opts = parse(&args, fuel)?;
     let dynamic = words.iter().any(|w| w.dynamic);
     if dynamic {
-        report.complete = false
+        report.complete = false;
     }
     for o in opts.iter_mut() {
         o.at = words[o.at.1 - 1].at;
@@ -161,59 +134,37 @@ fn command(
     inspect(&opts, ctx, Target::Shell, piped, report, fuel)
 }
 
-fn is_make_var(inner: &str) -> bool {
-    !inner.is_empty()
-        && inner
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-}
-
 #[inline(never)]
-fn find_subst_end(rest: &str) -> Option<usize> {
+fn find_close(rest: &str, backtick: bool) -> Option<usize> {
     let mut depth = 1usize;
-    let mut quote = None;
+    let mut quote = 0u8;
     let mut escaped = false;
-    for (i, c) in rest.char_indices() {
+    for (i, &b) in rest.as_bytes().iter().enumerate() {
         if escaped {
             escaped = false;
-            continue;
-        }
-        if let Some(q) = quote {
-            if c == q {
-                quote = None;
-            } else if q == '"' && c == '\\' {
+        } else if backtick {
+            if b == b'\\' {
+                escaped = true;
+            } else if b == b'\x60' {
+                return Some(i);
+            }
+        } else if quote != 0 {
+            if b == quote {
+                quote = 0;
+            } else if quote == b'"' && b == b'\\' {
                 escaped = true;
             }
-            continue;
-        }
-        match c {
-            '\\' => escaped = true,
-            '\'' | '"' => quote = Some(c),
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-#[inline(never)]
-fn find_backtick_end(rest: &str) -> Option<usize> {
-    let mut escaped = false;
-    for (i, c) in rest.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if c == '\\' {
+        } else if b == b'\\' {
             escaped = true;
-        } else if c == '\x60' {
-            return Some(i);
+        } else if matches!(b, b'\'' | b'"') {
+            quote = b;
+        } else if b == b'(' {
+            depth += 1;
+        } else if b == b')' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
         }
     }
     None
@@ -221,13 +172,13 @@ fn find_backtick_end(rest: &str) -> Option<usize> {
 
 #[inline(never)]
 fn heredoc_delim(after: &str) -> Option<&str> {
-    let tail = after.trim_start_matches('-').trim_start();
-    let token = tail
+    let token = after
+        .trim_start_matches('-')
+        .trim_start()
         .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | ')' | '#'))
         .next()
         .filter(|s| !s.is_empty())?;
-    let trimmed = token.strip_prefix('\\').unwrap_or(token);
-    Some(scalar_plain(trimmed))
+    Some(scalar_plain(token.strip_prefix('\\').unwrap_or(token)))
 }
 
 struct ShellWord {
@@ -240,15 +191,13 @@ impl ShellWord {
     #[inline(never)]
     fn push(&mut self, at: (usize, usize), slice: &[u8], fuel: &mut Fuel) -> Result<()> {
         self.start.get_or_insert(at);
-        self.buf.extend_from_slice(slice, fuel)?;
-        Ok(())
+        push_bytes(&mut self.buf, slice, fuel)
     }
 
     #[inline(never)]
     fn flush(&mut self, words: &mut BoundedVec<Word>, fuel: &mut Fuel) -> Result<()> {
         if let Some(at) = self.start.take() {
-            let text = String::from_utf8(core::mem::take(&mut self.buf).into_vec())
-                .map_err(|_| Error::InvalidInput)?;
+            let text = into_utf8(core::mem::take(&mut self.buf))?;
             words.push(
                 Word {
                     text,
@@ -273,20 +222,23 @@ impl ShellWord {
         fuel: &mut Fuel,
     ) -> Result<Option<(usize, usize)>> {
         let bytes = line.as_bytes();
-        let (prefix_len, end_opt, is_dollar) = match bytes.get(byte_idx) {
-            Some(b'$') if bytes.get(byte_idx + 1) == Some(&b'(') => {
-                (2usize, find_subst_end(&line[byte_idx + 2..]), true)
-            }
-            Some(b'\x60') => (1usize, find_backtick_end(&line[byte_idx + 1..]), false),
+        let (prefix_len, backtick) = match bytes.get(byte_idx) {
+            Some(b'$') if bytes.get(byte_idx + 1) == Some(&b'(') => (2, false),
+            Some(b'\x60') => (1, true),
             _ => return Ok(None),
         };
-        let Some(end) = end_opt else {
+        let Some(end) = find_close(&line[byte_idx + prefix_len..], backtick) else {
             report.complete = false;
             self.dynamic = true;
             return Ok(None);
         };
         let inner = &line[byte_idx + prefix_len..byte_idx + prefix_len + end];
-        if !is_dollar || !is_make_var(inner) {
+        let make_var = !backtick
+            && !inner.is_empty()
+            && inner
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+        if !make_var {
             self.dynamic = true;
             scan_shell(inner, at.0, at.1 + prefix_len, ctx, report, fuel)?;
         } else if inner != "PANDOC" {
@@ -327,20 +279,19 @@ fn scan_shell_inner(
         start: None,
         dynamic: false,
     };
-    let mut quote = None;
+    let mut quote = 0u8;
     let mut heredoc: Option<&str> = None;
     let mut escaped = false;
     let mut program = None;
     for (n, line) in text.lines().enumerate() {
         let line_no = base_line + n;
-        let col_offset = if n == 0 { base_col } else { 1 };
         if let Some(end) = heredoc {
             if line.trim() == end {
                 heredoc = None;
             }
             continue;
         }
-        if quote.is_none()
+        if quote == 0
             && words.is_empty()
             && let Some((key, value)) = line.trim().split_once('=')
             && key.trim_end_matches([' ', ':', '?']) == "PANDOC"
@@ -349,80 +300,59 @@ fn scan_shell_inner(
             continue;
         }
         let mut pending_heredoc = None;
-        let mut byte_idx = 0usize;
-        let mut col = col_offset;
+        let mut i = 0usize;
+        let mut col = if n == 0 { base_col } else { 1 };
         let bytes = line.as_bytes();
-        while byte_idx <= bytes.len() {
-            let at_eol = byte_idx == bytes.len();
-            let (b, step) = if at_eol {
-                (b'\n', 1)
-            } else if bytes[byte_idx] < 0x80 {
-                (bytes[byte_idx], 1)
-            } else {
-                (
-                    0x80,
-                    line[byte_idx..].chars().next().map_or(1, char::len_utf8),
-                )
-            };
+        while i <= bytes.len() {
+            let at_eol = i == bytes.len();
+            let b = if at_eol { b'\n' } else { bytes[i] };
             let at = (line_no, col);
-            let slice = if at_eol {
-                b"\n"
-            } else {
-                &bytes[byte_idx..byte_idx + step]
-            };
             let redir_amp = !at_eol
                 && b == b'&'
                 && (matches!(word.buf.last(), Some(b'>' | b'<'))
-                    || (word.start.is_none() && bytes.get(byte_idx + 1) == Some(&b'>')));
+                    || (word.start.is_none() && bytes.get(i + 1) == Some(&b'>')));
             if escaped {
                 escaped = false;
                 if at_eol {
                     break;
                 }
-                word.push(at, slice, fuel)?;
+                word.push(at, &bytes[i..i + 1], fuel)?;
             } else if !at_eol
-                && quote != Some(b'\'')
-                && let Some((db, dc)) = word.try_subst(line, byte_idx, at, ctx, report, fuel)?
+                && quote != b'\''
+                && let Some((db, dc)) = word.try_subst(line, i, at, ctx, report, fuel)?
             {
-                byte_idx += db;
+                i += db;
                 col += dc;
                 continue;
-            } else if let Some(q) = quote {
-                if !at_eol && q == b'"' && b == b'\\' {
+            } else if quote != 0 {
+                if !at_eol && quote == b'"' && b == b'\\' {
                     escaped = true;
-                } else if !at_eol && b == q {
-                    quote = None;
+                } else if !at_eol && b == quote {
+                    quote = 0;
                 } else {
-                    if !at_eol && q == b'"' && b == b'$' {
+                    if !at_eol && quote == b'"' && b == b'$' {
                         word.dynamic = true;
                     }
-                    word.push(at, slice, fuel)?;
+                    word.push(at, &[b], fuel)?;
                 }
             } else if !at_eol && b == b'\\' {
                 escaped = true;
             } else if !at_eol && b == b'#' && word.start.is_none() {
-                byte_idx = bytes.len();
+                i = bytes.len();
                 continue;
-            } else if !at_eol && b == b'<' && bytes.get(byte_idx + 1) == Some(&b'<') {
-                let skip = if bytes.get(byte_idx + 2) == Some(&b'<') {
+            } else if !at_eol && b == b'<' && bytes.get(i + 1) == Some(&b'<') {
+                let skip = if bytes.get(i + 2) == Some(&b'<') {
                     3
                 } else {
-                    if pending_heredoc.is_none() {
-                        pending_heredoc = heredoc_delim(&line[byte_idx + 2..]);
-                    }
+                    pending_heredoc = pending_heredoc.or_else(|| heredoc_delim(&line[i + 2..]));
                     2
                 };
-                byte_idx += skip;
+                i += skip;
                 col += skip;
                 continue;
-            } else if !redir_amp
-                && matches!(
-                    b,
-                    b' ' | b'\t' | b'\r' | b'\n' | b';' | b'|' | b'&' | b'(' | b')'
-                )
-            {
+            } else if !redir_amp && b" \t\r\n;|&()".contains(&b) {
                 word.flush(&mut words, fuel)?;
-                if matches!(b, b'\n' | b';' | b'|' | b'&' | b'(' | b')') {
+                if b"\n;|&()".contains(&b) {
                     if at_eol && let Some(delim) = pending_heredoc.take() {
                         heredoc = Some(delim);
                     }
@@ -440,18 +370,20 @@ fn scan_shell_inner(
                 }
             } else if matches!(b, b'\'' | b'"') {
                 word.start.get_or_insert(at);
-                quote = Some(b);
+                quote = b;
             } else {
                 if b == b'$' {
                     word.dynamic = true;
                 }
-                word.push(at, slice, fuel)?;
+                word.push(at, &[b], fuel)?;
             }
-            byte_idx += step;
-            col += 1;
+            i += 1;
+            if (b & 0xc0) != 0x80 {
+                col += 1;
+            }
         }
     }
-    if quote.is_some() || heredoc.is_some() || !words.is_empty() {
+    if quote != 0 || heredoc.is_some() || !words.is_empty() {
         report.complete = false;
     }
     Ok(())

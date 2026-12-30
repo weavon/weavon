@@ -115,6 +115,8 @@ pub(crate) fn complete_path(prior: &[String]) -> Option<(&'static str, &'static 
 pub(crate) fn topic(name: &str) -> &'static str {
     let all = if name == "paths"
         || name == "choices"
+        || name == "valued"
+        || name == "scoped"
         || name.starts_with("flags ")
         || name.starts_with("allowed ")
     {
@@ -125,6 +127,14 @@ pub(crate) fn topic(name: &str) -> &'static str {
     all.split('\x0c')
         .find_map(|s| s.strip_prefix(name)?.strip_prefix('\t'))
         .unwrap_or_default()
+}
+
+fn scoped_arity(command: &str, flag: &str) -> Option<bool> {
+    topic("scoped").lines().find_map(|line| {
+        let rest = line.strip_prefix(command)?.strip_prefix(' ')?;
+        let tail = rest.strip_prefix(flag)?.strip_prefix(' ')?;
+        Some(tail == "1")
+    })
 }
 
 pub(crate) fn takes_value(command: &str, flag: &str) -> bool {
@@ -138,7 +148,7 @@ pub(crate) fn takes_value(command: &str, flag: &str) -> bool {
         || flag == "--error-format"
         || command != "convert"
             && words().any(|root| root == command)
-            && VALUED.split(' ').any(|name| name == flag)
+            && topic("valued").split(' ').any(|name| name == flag)
     {
         return true;
     }

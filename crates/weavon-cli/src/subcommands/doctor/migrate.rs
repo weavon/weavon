@@ -24,27 +24,20 @@ struct Scan<'a> {
     ancestors: Vec<String>,
 }
 
-fn run_len(bytes: &[u8], ch: u8) -> usize {
-    bytes.iter().take_while(|&&b| b == ch).count()
+fn has_word(val: Option<&str>, list: &str) -> bool {
+    val.is_some_and(|s| list.split(' ').any(|k| s.eq_ignore_ascii_case(k)))
 }
 
 fn heading_prefix(path: &str, from: Option<&str>) -> u8 {
-    let base_from = from.and_then(|f| f.split(['+', '-']).next());
+    let base = from.and_then(|f| f.split(['+', '-']).next());
     let ext = Path::new(path).extension().and_then(|e| e.to_str());
-    let has = |v: Option<&str>, list: &str| {
-        v.is_some_and(|s| list.split(' ').any(|k| s.eq_ignore_ascii_case(k)))
-    };
-    if has(base_from, "org") || base_from.is_none() && has(ext, "org") {
+    let check = base.or(ext);
+    if has_word(check, "org") {
         b'*'
-    } else if has(
-        base_from,
-        "asciidoc mediawiki dokuwiki creole twiki tikiwiki vimwiki typst",
-    ) || base_from.is_none()
-        && has(
-            ext,
-            "adoc asciidoc asc wiki mediawiki dokuwiki creole typ typst",
-        )
-    {
+    } else if has_word(
+        check,
+        "asciidoc mediawiki dokuwiki creole twiki tikiwiki vimwiki typst adoc asc wiki typ",
+    ) {
         b'='
     } else {
         b'#'
@@ -57,74 +50,68 @@ fn first_heading_level(text: &str, marker: u8) -> Option<u8> {
     let mut fence: Option<(u8, usize)> = None;
     let mut prev_text = false;
     for (idx, line) in text.lines().enumerate() {
-        let trimmed = line.trim();
-        if idx == 0 && trimmed == "---" {
+        let t = line.trim();
+        if idx == 0 && t == "---" {
             in_front = true;
             continue;
         }
         if in_front {
-            if matches!(trimmed, "---" | "...") {
-                in_front = false;
-            }
+            in_front = !matches!(t, "---" | "...");
             continue;
         }
-        let trimmed = line.trim_start();
-        let bytes = trimmed.as_bytes();
+        let s = line.trim_start();
+        let b = s.as_bytes();
+        let run = |ch: u8| b.iter().take_while(|&&c| c == ch).count();
         if let Some((ch, len)) = fence {
-            let run = run_len(bytes, ch);
-            if run >= len && trimmed[run..].trim().is_empty() {
+            if run(ch) >= len && s[run(ch)..].trim().is_empty() {
                 fence = None;
             }
             prev_text = false;
             continue;
         }
-        if let Some(&ch @ (b'`' | b'~')) = bytes.first() {
-            let run = run_len(bytes, ch);
-            if run >= 3 {
-                fence = Some((ch, run));
-                prev_text = false;
-                continue;
-            }
+        if let Some(&ch @ (b'`' | b'~')) = b.first()
+            && run(ch) >= 3
+        {
+            fence = Some((ch, run(ch)));
+            prev_text = false;
+            continue;
         }
-        if bytes.first() == Some(&marker) {
-            let run = run_len(bytes, marker);
+        if b.first() == Some(&marker) {
+            let n = run(marker);
             let ok = if marker == b'#' {
-                bytes.get(run).is_none_or(|b| *b == b' ' || *b == b'\t')
+                b.get(n).is_none_or(|c| *c == b' ' || *c == b'\t')
             } else {
-                bytes.get(run) == Some(&b' ')
+                b.get(n) == Some(&b' ')
             };
-            if (1..=6).contains(&run) && ok {
-                return Some(run as u8);
+            if (1..=6).contains(&n) && ok {
+                return Some(n as u8);
             }
         }
-        if prev_text {
-            let t = trimmed.trim_end();
-            if !t.is_empty() && t.bytes().all(|b| b == b'=') {
+        if prev_text && !t.is_empty() {
+            if t.bytes().all(|c| c == b'=') {
                 return Some(1);
             }
-            if t.len() >= 2 && t.bytes().all(|b| b == b'-') {
+            if t.len() >= 2 && t.bytes().all(|c| c == b'-') {
                 return Some(2);
             }
         }
-        if let Some(rest) = trimmed
-            .strip_prefix("<h")
-            .or_else(|| trimmed.strip_prefix("<H"))
-            && let Some(&digit) = rest.as_bytes().first()
-            && (b'1'..=b'6').contains(&digit)
-            && matches!(rest.as_bytes().get(1), Some(b'>' | b' ' | b'\t'))
+        if b.len() >= 4
+            && b[0] == b'<'
+            && b[1].eq_ignore_ascii_case(&b'h')
+            && (b'1'..=b'6').contains(&b[2])
+            && matches!(b[3], b'>' | b' ' | b'\t')
         {
-            return Some(digit - b'0');
+            return Some(b[2] - b'0');
         }
-        for (prefix, level) in [
-            ("\\section", 1),
-            ("\\subsection", 2),
-            ("\\subsubsection", 3),
-        ] {
-            if trimmed.starts_with(prefix) {
-                return Some(level);
+        for (i, p) in ["\\section", "\\subsection", "\\subsubsection"]
+            .iter()
+            .enumerate()
+        {
+            if s.starts_with(p) {
+                return Some((i + 1) as u8);
             }
         }
-        prev_text = !trimmed.is_empty();
+        prev_text = !s.is_empty();
     }
     None
 }
@@ -141,66 +128,58 @@ fn is_local_candidate(path: &str) -> bool {
 fn positional_inputs<'a>(words: &[&'a str]) -> (Vec<&'a str>, Option<&'a str>) {
     let mut out = Vec::new();
     let mut from = None;
-    let mut i = 0;
-    if let Some(&first) = words.first() {
-        let base = first.rsplit(['/', '\\']).next().unwrap_or("");
-        if matches!(base, "pandoc" | "pandoc.exe" | "weavon") {
-            i = 1;
-        }
-    }
-    let mut after_double_dash = false;
+    let mut i = usize::from(words.first().is_some_and(|w| {
+        matches!(
+            w.rsplit(['/', '\\']).next().unwrap_or(""),
+            "pandoc" | "pandoc.exe" | "weavon"
+        )
+    }));
+    let mut literal = false;
     while let Some(&raw) = words.get(i) {
         i += 1;
-        if after_double_dash {
+        if literal {
             out.push(raw);
-            continue;
-        }
-        if raw == "--" {
-            after_double_dash = true;
-            continue;
-        }
-        if raw.starts_with("--") {
-            if let Some((k, v)) = raw.split_once('=') {
-                if matches!(k, "--from" | "--read") {
-                    from = Some(v);
-                }
+        } else if raw == "--" {
+            literal = true;
+        } else if let Some((k, v)) = raw.starts_with("--").then(|| raw.split_once('=')).flatten() {
+            if matches!(k, "--from" | "--read") {
+                from = Some(v);
+            }
+        } else if raw.starts_with('-') && raw.len() > 1 {
+            if let Some(rest) = raw
+                .strip_prefix("-f")
+                .or_else(|| raw.strip_prefix("-r"))
+                .filter(|s| !s.is_empty())
+            {
+                from = Some(rest);
             } else if opts::requires_value(raw) && i < words.len() {
-                if matches!(raw, "--from" | "--read") {
+                if matches!(raw, "--from" | "--read" | "-f" | "-r") {
                     from = Some(words[i]);
                 }
                 i += 1;
             }
-            continue;
+        } else {
+            out.push(raw);
         }
-        if raw.starts_with('-') && raw.len() > 1 {
-            if matches!(raw, "-f" | "-r") && i < words.len() {
-                from = Some(words[i]);
-                i += 1;
-            } else if let Some(rest) = raw.strip_prefix("-f").or_else(|| raw.strip_prefix("-r")) {
-                from = Some(rest);
-            } else if opts::requires_value(raw) && i < words.len() {
-                i += 1;
-            }
-            continue;
-        }
-        out.push(raw);
     }
     (out, from)
 }
 
 #[inline(never)]
 fn defaults_inputs(text: &str) -> (Vec<&str>, Option<&str>) {
+    fn unquote(s: &str) -> &str {
+        s.trim().trim_matches(['\'', '"'])
+    }
     let mut out = Vec::new();
     let mut from = None;
     let mut in_list = false;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
             continue;
         }
         if in_list {
-            if let Some(rest) = trimmed.strip_prefix("- ") {
-                let item = rest.trim().trim_matches(['\'', '"']);
+            if let Some(rest) = line.strip_prefix("- ") {
+                let item = unquote(rest);
                 if is_local_candidate(item) {
                     out.push(item);
                 }
@@ -208,20 +187,16 @@ fn defaults_inputs(text: &str) -> (Vec<&str>, Option<&str>) {
             }
             in_list = false;
         }
-        if let Some(rest) = trimmed
-            .strip_prefix("from:")
-            .or_else(|| trimmed.strip_prefix("reader:"))
-            .or_else(|| trimmed.strip_prefix("read:"))
-        {
-            let v = rest.trim().trim_matches(['\'', '"']);
+        let Some((k, rest)) = line.split_once(':') else {
+            continue;
+        };
+        let rest = rest.trim();
+        if matches!(k, "from" | "reader" | "read") {
+            let v = unquote(rest);
             if !v.is_empty() {
                 from = Some(v);
             }
-        } else if let Some(rest) = trimmed
-            .strip_prefix("input-files:")
-            .or_else(|| trimmed.strip_prefix("input-file:"))
-        {
-            let rest = rest.trim();
+        } else if matches!(k, "input-files" | "input-file") {
             if rest.is_empty() {
                 in_list = true;
             } else {
@@ -229,10 +204,9 @@ fn defaults_inputs(text: &str) -> (Vec<&str>, Option<&str>) {
                     .strip_prefix('[')
                     .and_then(|s| s.strip_suffix(']'))
                     .unwrap_or(rest);
-                for part in inner.split(',') {
-                    let item = part.trim().trim_matches(['\'', '"']);
-                    if is_local_candidate(item) {
-                        out.push(item);
+                for part in inner.split(',').map(unquote) {
+                    if is_local_candidate(part) {
+                        out.push(part);
                     }
                 }
             }
@@ -253,17 +227,12 @@ impl Scan<'_> {
             if !is_local_candidate(candidate) || self.inputs >= MAX_INPUTS || self.remaining == 0 {
                 continue;
             }
-            let path = parent.join(candidate);
-            let Some(name) = path.to_str() else {
+            let Some(name) = parent.join(candidate).to_str().map(str::to_owned) else {
                 continue;
             };
-            let Ok(CurrentFolder::Inside(bytes)) =
-                read_under_root(name, self.remaining.min(MAX_BYTES) as u64, 0)
-            else {
+            let Ok(bytes) = self.bytes(&name) else {
                 continue;
             };
-            self.inputs += 1;
-            self.remaining = self.remaining.saturating_sub(bytes.len());
             if let Ok(text) = std::str::from_utf8(&bytes)
                 && !text.contains('\0')
                 && let Some(level) = first_heading_level(text, heading_prefix(candidate, from))
@@ -316,7 +285,7 @@ impl Scan<'_> {
                 return Err(rules::Error::InvalidInput);
             }
             reference.path = name.to_owned();
-            self.ancestors.push(report.file.to_owned());
+            self.ancestors.push(file.clone());
             let result = self
                 .bytes(name)
                 .and_then(|bytes| reference.scan(&bytes, self.context.source, &mut self.fuel))
@@ -357,24 +326,19 @@ impl Scan<'_> {
         }
         let ext = Path::new(name).extension().and_then(|e| e.to_str());
         let parent = Path::new(name).parent().unwrap_or(Path::new(""));
-        let is_ext = |list: &str| {
-            ext.is_some_and(|e| list.split(' ').any(|want| e.eq_ignore_ascii_case(want)))
-        };
-        let report = if is_ext("yaml yml")
-            || ext.is_some_and(|e| e.eq_ignore_ascii_case(weavon::FormatId::Json.as_str()))
-        {
+        let report = if has_word(ext, "yaml yml json") {
             let mut ctx = self.context;
             if ctx.first_heading.is_none() {
                 let (inputs, from) = defaults_inputs(text);
                 ctx.first_heading = self.probe_first_heading(parent, &inputs, from);
             }
             doctor::defaults(name, text, ctx, &mut self.fuel)?
-        } else if is_ext("lua py js mjs cjs rb css template") {
-            let kind = if is_ext("lua") {
+        } else if has_word(ext, "lua py js mjs cjs rb css template") {
+            let kind = if has_word(ext, "lua") {
                 Script::LuaFilter
-            } else if is_ext("css") {
+            } else if has_word(ext, "css") {
                 Script::Stylesheet
-            } else if is_ext("template") {
+            } else if has_word(ext, "template") {
                 Script::Template
             } else {
                 Script::External
@@ -387,18 +351,16 @@ impl Scan<'_> {
             {
                 let mut candidates = Vec::new();
                 let mut from = None;
-                for line in text.lines() {
-                    if line.contains("pandoc") {
-                        let words: Vec<&str> = line.split_whitespace().collect();
-                        let (inputs, line_from) = positional_inputs(&words);
-                        from = from.or(line_from);
-                        for input in inputs {
-                            let clean = input.trim_matches(['\'', '"', ';']);
-                            if is_local_candidate(clean) {
-                                candidates.push(clean);
-                            }
-                        }
-                    }
+                for line in text.lines().filter(|l| l.contains("pandoc")) {
+                    let words: Vec<&str> = line.split_whitespace().collect();
+                    let (inputs, line_from) = positional_inputs(&words);
+                    from = from.or(line_from);
+                    candidates.extend(
+                        inputs
+                            .into_iter()
+                            .map(|s| s.trim_matches(['\'', '"', ';']))
+                            .filter(|s| is_local_candidate(s)),
+                    );
                 }
                 ctx.first_heading = self.probe_first_heading(parent, &candidates, from);
             }
@@ -411,9 +373,7 @@ impl Scan<'_> {
 #[inline(never)]
 pub(super) fn run(flags: &[String], job: Option<&[String]>) -> Result<i32> {
     let mut args = flags.iter().map(String::as_str);
-    let mut pin = None;
-    let mut files = Vec::new();
-    let mut json = false;
+    let (mut pin, mut files, mut json) = (None, Vec::new(), false);
     while let Some(arg) = args.next() {
         match arg {
             "--json" => json = true,
@@ -422,12 +382,10 @@ pub(super) fn run(flags: &[String], job: Option<&[String]>) -> Result<i32> {
                 pin = Some(
                     args.next()
                         .ok_or_else(|| opt_err!("Give a Pandoc version after --from."))?,
-                )
+                );
             }
             _ if arg.starts_with("--from=") => pin = arg.strip_prefix("--from="),
-            _ if arg.starts_with('-') => {
-                return Err(opt_err!("Unknown migration option {}.", arg));
-            }
+            _ if arg.starts_with('-') => return Err(opt_err!("Unknown migration option {}.", arg)),
             _ => files.push(arg),
         }
     }

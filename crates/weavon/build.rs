@@ -36,6 +36,14 @@ macro_rules! messages {
 
 include!("data/shield/messages.rs");
 
+macro_rules! ops_messages {
+    ($($name:ident = $text:literal;)*) => {
+        const OPS_MESSAGES: &[&str] = &[$($text),*];
+    };
+}
+
+include!("data/edit_ops_messages.rs");
+
 fn invalid(what: &str) -> io::Error {
     io::Error::other(format!("cannot pack {what}"))
 }
@@ -91,11 +99,12 @@ fn pack_patterns() -> io::Result<String> {
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=data/shield");
+    println!("cargo:rerun-if-changed=data/edit_ops_messages.rs");
     println!("cargo:rerun-if-changed=src/shield/intent/kind.rs");
     let out_dir = PathBuf::from(
         env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is missing"))?,
     );
-    let fields = [RULES, MESSAGES].concat();
+    let fields = [RULES, MESSAGES, OPS_MESSAGES].concat();
     if fields.iter().any(|field| field.contains('\0')) {
         return Err(invalid("shield text with a null byte"));
     }

@@ -1,4 +1,8 @@
-use crate::{rules::Id::*, *};
+use crate::{
+    doctor::{has_ext_in, in_pool_list},
+    rules::{self, Id::*, pool_str},
+    *,
+};
 
 /// Pandoc's diagnostic for the retired external citation filter.
 pub const CITEPROC_WARNING: &str =
@@ -27,13 +31,9 @@ pub enum Script {
     Template,
 }
 
-fn has_ext(file: &str, expected: &str) -> bool {
-    crate::doctor::has_ext_in(file, expected)
-}
-
 /// Inspect a Lua or external JSON filter, inferred from its file name.
 pub fn scan_filter<'a>(file: &'a str, bytes: &[u8], fuel: &mut Fuel) -> Result<Report<'a>> {
-    let kind = if has_ext(file, "lua") {
+    let kind = if has_ext_in(file, "lua") {
         Script::LuaFilter
     } else {
         Script::External
@@ -47,70 +47,88 @@ enum BlockEnd {
     LuaLong(usize),
 }
 
-#[inline(never)]
-fn lua_long_open(bytes: &[u8]) -> Option<(usize, usize)> {
-    if bytes.first() != Some(&b'[') {
+fn lua_long(bytes: &[u8], open: bool) -> Option<(usize, usize)> {
+    let ch = if open { b'[' } else { b']' };
+    if bytes.first() != Some(&ch) {
         return None;
     }
-    let mut eq = 0;
-    while bytes.get(1 + eq) == Some(&b'=') {
-        eq += 1;
-    }
-    (bytes.get(1 + eq) == Some(&b'[')).then_some((eq, eq + 2))
-}
-
-#[inline(never)]
-fn lua_long_close(rest: &str, eq: usize) -> Option<usize> {
-    let bytes = rest.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b']'
-            && bytes
-                .get(i + 1..i + 1 + eq)
-                .is_some_and(|s| s.iter().all(|&b| b == b'='))
-            && bytes.get(i + 1 + eq) == Some(&b']')
-        {
-            return Some(i + eq + 2);
-        }
-        i += 1;
-    }
-    None
+    let eq = bytes[1..].iter().take_while(|&&b| b == b'=').count();
+    (bytes.get(1 + eq) == Some(&ch)).then_some((eq, eq + 2))
 }
 
 #[inline(never)]
 fn lua_fn(code: &str, name: &str) -> Option<usize> {
     for (i, _) in code.match_indices("function") {
-        let before_ok = !code[..i].ends_with(|c: char| c == '_' || c.is_alphanumeric());
-        if !before_ok {
+        if code[..i].ends_with(|c: char| c == '_' || c.is_alphanumeric()) {
             continue;
         }
         let after = &code[i + 8..];
         let trimmed = after.trim_start();
-        if trimmed.len() == after.len() {
-            continue;
-        }
-        if let Some(rest) = trimmed.strip_prefix(name)
-            && rest.trim_start().starts_with('(')
+        if trimmed.len() < after.len()
+            && trimmed
+                .strip_prefix(name)
+                .is_some_and(|r| r.trim_start().starts_with('('))
         {
             return Some(i);
         }
     }
     let i = word(code, name)?;
-    let after = code[i + name.len()..].trim_start();
-    if let Some(rest) = after.strip_prefix('=') {
-        let rhs = rest.trim_start();
-        if rhs.starts_with("function")
-            && rhs[8..]
-                .trim_start()
-                .starts_with(|c: char| c == '(' || !c.is_alphanumeric() && c != '_')
-        {
-            return Some(i);
+    let rhs = code[i + name.len()..]
+        .trim_start()
+        .strip_prefix('=')?
+        .trim_start();
+    (rhs.starts_with("function")
+        && rhs[8..]
+            .trim_start()
+            .starts_with(|c: char| c == '(' || !c.is_alphanumeric() && c != '_'))
+    .then_some(i)
+}
+
+enum CallMatch {
+    None,
+    Modern,
+    Legacy((usize, usize), usize),
+}
+
+#[derive(Default)]
+struct PendingCall(Option<((usize, usize), usize, Arguments)>);
+
+impl PendingCall {
+    #[inline(never)]
+    fn step(
+        &mut self,
+        code: &str,
+        line_no: usize,
+        raw_line: &str,
+        specs: &[(&str, usize)],
+    ) -> CallMatch {
+        let mut rest = code;
+        if self.0.is_none() {
+            for &(name, arity) in specs {
+                if let Some((i, body)) = constructor(code, name) {
+                    let at = (line_no, raw_line[..i].chars().count() + 1);
+                    self.0 = Some((at, arity, Arguments::default()));
+                    rest = body;
+                    break;
+                }
+            }
+        }
+        let Some((origin, arity, mut args)) = self.0.take() else {
+            return CallMatch::None;
+        };
+        match args.consume(rest, b')') {
+            Some(count) if count == arity => CallMatch::Legacy(origin, arity),
+            Some(_) => CallMatch::Modern,
+            None => {
+                self.0 = Some((origin, arity, args));
+                CallMatch::None
+            }
         }
     }
-    None
 }
 
 /// Read source bytes as text without loading or invoking the script.
+#[inline(never)]
 pub fn scan<'a>(
     file: &'a str,
     bytes: &[u8],
@@ -141,10 +159,10 @@ pub fn scan<'a>(
     let mut figure = None;
     let mut handles_figure = false;
     let mut external = External::default();
-    let mut lua_table: Option<((usize, usize), Arguments)> = None;
+    let mut lua_table = PendingCall::default();
     let mut buf = BoundedBuf::new();
     let lua = matches!(kind, Script::LuaFilter | Script::LuaWriter);
-    let js = has_ext(file, "js\nmjs\ncjs");
+    let js = has_ext_in(file, "js\nmjs\ncjs");
     for (n, line) in text.lines().enumerate() {
         let code = mask(line, lua, js, kind, &mut block, &mut buf, fuel)?;
         let at = |pos: usize| (n + 1, line[..pos].chars().count() + 1);
@@ -167,36 +185,24 @@ pub fn scan<'a>(
                 if kind == Script::LuaWriter {
                     continue;
                 }
-                let mut rest = code;
-                if lua_table.is_none()
-                    && let Some((i, body)) = constructor(code, "Table")
+                if let CallMatch::Legacy(origin, _) =
+                    lua_table.step(code, n + 1, line, &[("Table", 5)])
                 {
-                    lua_table = Some((at(i), Arguments::default()));
-                    rest = body;
+                    report.add(M11, origin, "Table", None, fuel)?;
                 }
-                if let Some((origin, mut args)) = lua_table.take() {
-                    match args.consume(rest, b')') {
-                        Some(5) => report.add(M11, origin, "Table", None, fuel)?,
-                        Some(_) => {}
-                        None => lua_table = Some((origin, args)),
+                for (rule, why, pats) in [
+                    (M11, "Table", ".headers\n.rows"),
+                    (M13, "inline", pool_str(rules::LIST_LUA_INLINES)),
+                    (M19, "Null", "pandoc.Null("),
+                ] {
+                    if let Some(i) = find_any(code, pats) {
+                        report.add(rule, at(i), why, None, fuel)?;
                     }
                 }
-                if let Some(i) = code.find(".headers").or_else(|| code.find(".rows")) {
-                    report.add(M11, at(i), "Table", None, fuel)?;
-                }
-                if let Some(i) = find_any(
-                    code,
-                    "pandoc.DoubleQuoted(\npandoc.InlineMath(\nel.c[\nel[1]\ninline[1]",
-                ) {
-                    report.add(M13, at(i), "inline", None, fuel)?;
-                }
-                if let Some(i) = code.find("pandoc.Null(") {
-                    report.add(M19, at(i), "Null", None, fuel)?;
-                }
                 handles_figure |= word(code, "Figure").is_some();
-                if let Some(i) = word(code, "Image").filter(|_| {
-                    code.contains("content[1]") || code.contains("Para") || code.contains("fig:")
-                }) {
+                if let Some(i) = word(code, "Image")
+                    .filter(|_| find_any(code, "content[1]\nPara\nfig:").is_some())
+                {
                     figure = Some(at(i));
                 }
             }
@@ -236,7 +242,7 @@ struct External {
     table_lines: u8,
     header_lines: u8,
     api: bool,
-    pending: Option<((usize, usize), usize, Arguments)>,
+    pending: PendingCall,
 }
 
 impl External {
@@ -250,8 +256,8 @@ impl External {
         let at = |pos: usize| (line_no, raw_line[..pos].chars().count() + 1);
         let s = code.trim_start();
         if s.is_empty()
-            || "def \nclass \nfunction \nfn \nsub "
-                .split('\n')
+            || ["def ", "class ", "function ", "fn ", "sub "]
+                .iter()
                 .any(|p| s.starts_with(p))
         {
             self.table_lines = 0;
@@ -264,20 +270,15 @@ impl External {
         for name in ["pandocfilters", "panflute", "pandoc-citeproc"] {
             if let Some(i) = word(code, name) {
                 let prefix = code[..i].trim_end();
-                if prefix.ends_with(['\'', '"'])
-                    && find_any(
-                        prefix,
-                        "import\nfrom\nrequire\nrun(\ncall(\nPopen(\nexec\nsystem\nspawn\n[",
-                    )
-                    .is_none()
+                if !prefix.ends_with(['\'', '"'])
+                    || find_any(prefix, pool_str(rules::LIST_EXT_IMPORT)).is_some()
                 {
-                    continue;
+                    hit = Some((i, name));
+                    break;
                 }
-                hit = Some((i, name));
-                break;
             }
         }
-        self.api |= find_any(code, "pandoc-api-version\nPANDOC_API_VERSION\napi_version").is_some();
+        self.api |= find_any(code, pool_str(rules::LIST_API_KEYS)).is_some();
         if self.api
             && let Some(i) = version(code)
         {
@@ -297,31 +298,25 @@ impl External {
                 return Some((at(code.len() - s.len()), "legacy Header or Attr"));
             }
         }
-        let mut rest = code;
-        let mut matched_modern = false;
-        if self.pending.is_none() {
-            for (name, arity) in [("Table", 5), ("Header", 2), ("Attr", 2)] {
-                if let Some((i, body)) = constructor(code, name) {
-                    self.pending = Some((at(i), arity, Arguments::default()));
-                    rest = body;
-                    break;
-                }
-            }
-        }
-        if let Some((origin, arity, mut args)) = self.pending.take() {
-            match args.consume(rest, b')') {
-                Some(count) if count == arity => {
-                    let why = if arity == 5 {
+        let matched_modern = match self.pending.step(
+            code,
+            line_no,
+            raw_line,
+            &[("Table", 5), ("Header", 2), ("Attr", 2)],
+        ) {
+            CallMatch::Legacy(origin, arity) => {
+                return Some((
+                    origin,
+                    if arity == 5 {
                         "Table with five fields"
                     } else {
                         "legacy Header or Attr"
-                    };
-                    return Some((origin, why));
-                }
-                Some(_) => matched_modern = true,
-                None => self.pending = Some((origin, arity, args)),
+                    },
+                ));
             }
-        }
+            CallMatch::Modern => true,
+            CallMatch::None => false,
+        };
         if !matched_modern {
             if word(code, "Header").is_some() || word(code, "Attr").is_some() {
                 self.header_lines = 4;
@@ -354,21 +349,19 @@ impl Arguments {
     #[inline(never)]
     fn consume(&mut self, code: &str, end: u8) -> Option<usize> {
         for b in code.bytes() {
-            match b {
-                c if c == end && self.depth == 0 => {
-                    return Some(self.commas + usize::from(self.has_arg));
-                }
-                b'(' | b'[' | b'{' => {
-                    self.depth += 1;
-                    self.has_arg = true;
-                }
-                b')' | b']' | b'}' => self.depth = self.depth.saturating_sub(1),
-                b',' if self.depth == 0 => {
-                    self.commas += 1;
-                    self.has_arg = false;
-                }
-                _ if !b.is_ascii_whitespace() => self.has_arg = true,
-                _ => {}
+            if b == end && self.depth == 0 {
+                return Some(self.commas + usize::from(self.has_arg));
+            }
+            if matches!(b, b'(' | b'[' | b'{') {
+                self.depth += 1;
+                self.has_arg = true;
+            } else if matches!(b, b')' | b']' | b'}') {
+                self.depth = self.depth.saturating_sub(1);
+            } else if b == b',' && self.depth == 0 {
+                self.commas += 1;
+                self.has_arg = false;
+            } else if !b.is_ascii_whitespace() {
+                self.has_arg = true;
             }
         }
         None
@@ -377,9 +370,12 @@ impl Arguments {
 
 #[inline(never)]
 fn version(code: &str) -> Option<usize> {
+    let bytes = code.as_bytes();
     for (i, _) in code.match_indices("1.22") {
-        if !code[..i].ends_with(|c: char| c.is_ascii_digit())
-            && !code[i + 4..].starts_with(|c: char| c.is_ascii_digit())
+        if bytes
+            .get(i.wrapping_sub(1))
+            .is_none_or(|b| !b.is_ascii_digit())
+            && bytes.get(i + 4).is_none_or(|b| !b.is_ascii_digit())
         {
             return Some(i);
         }
@@ -415,7 +411,7 @@ fn mask<'a>(
     fuel: &mut Fuel,
 ) -> Result<&'a str> {
     while buf.pop().is_some() {}
-    buf.extend_from_slice(line.as_bytes(), fuel)?;
+    push_bytes(buf, line.as_bytes(), fuel)?;
     let bytes = line.as_bytes();
     let css = matches!(kind, Script::Stylesheet | Script::Template);
     let mut i = 0;
@@ -433,8 +429,13 @@ fn mask<'a>(
                     }
                 }
                 BlockEnd::LuaLong(eq) => {
-                    if let Some(consumed) = lua_long_close(rest, eq) {
-                        i += consumed;
+                    let close = (i..bytes.len()).find_map(|k| {
+                        lua_long(&bytes[k..], false)
+                            .filter(|&(n, _)| n == eq)
+                            .map(|(_, len)| k + len)
+                    });
+                    if let Some(next) = close {
+                        i = next;
                         *block = None;
                     } else {
                         i = bytes.len();
@@ -443,17 +444,17 @@ fn mask<'a>(
             }
         } else if lua
             && rest.starts_with("--")
-            && let Some((eq, len)) = lua_long_open(&bytes[i + 2..])
+            && let Some((eq, len)) = lua_long(&bytes[i + 2..], true)
         {
             *block = Some(BlockEnd::LuaLong(eq));
             i += 2 + len;
-        } else if lua && let Some((eq, len)) = lua_long_open(&bytes[i..]) {
+        } else if lua && let Some((eq, len)) = lua_long(&bytes[i..], true) {
             *block = Some(BlockEnd::LuaLong(eq));
             i += len;
         } else if (css || js) && rest.starts_with("/*") {
             *block = Some(BlockEnd::Literal("*/"));
             i += 2;
-        } else if rest.starts_with("<!--") && css {
+        } else if css && rest.starts_with("<!--") {
             *block = Some(BlockEnd::Literal("-->"));
             i += 4;
         } else if lua && rest.starts_with("--")
@@ -483,16 +484,12 @@ fn mask<'a>(
             }
             if i > start + 1 && bytes[i - 1] == quote {
                 let literal = &line[start + 1..i - 1];
-                if crate::doctor::in_list(
-                    "Table\nHeader\nAttr\nc\nFigure\nImage\npandoc-api-version\npandoc-citeproc\npandocfilters\npanflute",
-                    literal,
-                ) || literal.starts_with("1.22")
-                {
+                if in_pool_list(rules::LIST_MASK_LITERALS, literal) || literal.starts_with("1.22") {
                     continue;
                 }
             }
         } else {
-            i += rest.chars().next().map_or(1, char::len_utf8);
+            i += 1;
             continue;
         }
         buf[start..i].fill(b' ');

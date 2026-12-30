@@ -268,6 +268,7 @@ impl Doc {
     }
 
     /// Commit a batch only after every edit has succeeded against its predecessor.
+    #[inline(never)]
     pub(super) fn change(
         &mut self,
         changes: JsonValue<'_>,

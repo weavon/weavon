@@ -345,6 +345,7 @@ impl Lsp<'_> {
         context
     }
 
+    #[inline(never)]
     fn notify(&mut self, call: Call<'_>, notices: &mut Vec<String>) {
         if call.method == "workspace/didChangeWatchedFiles" {
             // The next refresh reads a file without a stamp again.

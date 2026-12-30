@@ -378,6 +378,7 @@ pub fn execute(
 }
 
 /// Applies operations with the host and deadline of the calling session.
+#[inline(never)]
 pub fn execute_with_context(
     bytes: &[u8],
     source: &str,
@@ -390,7 +391,7 @@ pub fn execute_with_context(
         if ops.len() == 1 {
             error
         } else {
-            app(format_args!("Operation {}: {error}", index + 1))
+            Error::App(crate::ast::join_text!("Operation ", index + 1, ": ", error).into())
         }
     };
     let mut choices = Vec::new();
@@ -406,16 +407,19 @@ pub fn execute_with_context(
         };
         if !all && found.len() > 1 {
             let expected_revision = Sha256Digest::of(bytes);
-            let id = Sha256Digest::of(format!("{expected_revision}/{i}/{intent}").as_bytes())
-                .to_string();
+            let rev = expected_revision.to_string();
+            let idx = i.to_string();
+            let id = Sha256Digest::of(
+                weavon_data::concat_slices(&[&rev, "/", &idx, "/", intent]).as_bytes(),
+            )
+            .to_string();
             let candidates: Vec<_> = found
                 .iter()
                 .map(|s| {
-                    let address = format!("b{}", s.block + 1);
-                    (
-                        Sha256Digest::of(format!("{id}/{address}").as_bytes()).to_string(),
-                        address,
-                    )
+                    let address = crate::ast::join_text!("b", s.block + 1);
+                    let key = Sha256Digest::of(weavon_data::concat3(&id, "/", &address).as_bytes())
+                        .to_string();
+                    (key, address)
                 })
                 .collect();
             if let Some(answer) = answers.get(&id) {
@@ -460,5 +464,5 @@ pub fn execute_with_context(
     edited
         .map(Box::new)
         .map(Decision::Complete)
-        .ok_or_else(|| app("No operations."))
+        .ok_or_else(|| Error::App("No operations.".into()))
 }

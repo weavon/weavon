@@ -543,30 +543,46 @@ impl McpServer {
     }
 
     #[inline(never)]
+    fn read_diff_paths<'a>(
+        &self,
+        paths: weavon::ast::json::JsonValue<'a>,
+        require_non_empty: bool,
+        cx: &mut Context,
+    ) -> Result<Vec<(&'a str, Vec<u8>)>, ToolError> {
+        let mut budget = cx.limits.max_input_size;
+        let mut out = Vec::new();
+        for entry in paths.items() {
+            let name = entry
+                .as_str()
+                .ok_or_else(|| ToolError::option(cold!("Give paths as strings.")))?;
+            let bytes = self.read_budgeted(name, &mut budget, cx)?;
+            if require_non_empty && bytes.is_empty() {
+                return Err(ToolError::new("E_INPUT", cold!("Empty input.")));
+            }
+            out.push((name, bytes));
+        }
+        if out.len() < 2 {
+            return Err(ToolError::option(cold!("Give at least two paths.")));
+        }
+        Ok(out)
+    }
+
+    #[inline(never)]
     pub(super) fn diff(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         if let Some(paths) = a.0.and_then(|args| args.lookup("paths")) {
             let op = a.str("op").unwrap_or("content");
-            if !matches!(op, "content" | "pages" | "matrix") {
-                return Err(ToolError::option(cold!("Choose content, pages or matrix.")));
-            }
-            let mut budget = cx.limits.max_input_size;
+            let inputs = match op {
+                "matrix" => self.read_diff_paths(paths, false, cx)?,
+                "content" | "pages" => self.read_diff_paths(paths, true, cx)?,
+                _ => return Err(ToolError::option(cold!("Choose content, pages or matrix."))),
+            };
             if op == "matrix" {
                 use weavon_align::matrix::{MatrixOptions, clause_matrix};
-                let mut docs = Vec::new();
-                for entry in paths.items() {
-                    let name = entry
-                        .as_str()
-                        .ok_or_else(|| ToolError::option(cold!("Give paths as strings.")))?;
-                    let bytes = self.read_budgeted(name, &mut budget, cx)?;
-                    docs.push((name, parse_bytes(Some(name), &bytes, a, cx)?));
+                let mut docs = Vec::with_capacity(inputs.len());
+                for (name, bytes) in &inputs {
+                    docs.push((*name, parse_bytes(Some(name), bytes, a, cx)?));
                 }
-                if docs.len() < 2 {
-                    return Err(ToolError::option(cold!("Give at least two paths.")));
-                }
-                let named = docs
-                    .iter()
-                    .map(|(path, doc)| (*path, doc.document()))
-                    .collect::<Vec<_>>();
+                let named: Vec<_> = docs.iter().map(|(p, d)| (*p, d.document())).collect();
                 let options = MatrixOptions {
                     limits: (&cx.limits).into(),
                 };
@@ -574,34 +590,19 @@ impl McpServer {
                     .map_err(|e| ToolError::option(e.to_string()))?;
                 return Ok(Out::Text(matrix.to_json(None)));
             }
-            let mut paths = paths.items();
-            let invalid = || ToolError::option(cold!("Give at least two paths."));
-            let first = paths.next().and_then(|p| p.as_str()).ok_or_else(invalid)?;
-            let bytes = self.read_budgeted(first, &mut budget, cx)?;
-            if bytes.is_empty() {
-                return Err(ToolError::new("E_INPUT", cold!("Empty input.")));
-            }
-            let first_pages = if op == "pages" {
-                Some(read_pdf_pages(&bytes, cx)?)
-            } else {
-                None
-            };
-            let old = if op == "pages" {
-                None
-            } else {
-                Some(parse_bytes(Some(first), &bytes, a, cx)?)
-            };
+            let (first_name, first_bytes) = &inputs[0];
+            let first_pages = (op == "pages")
+                .then(|| read_pdf_pages(first_bytes, cx))
+                .transpose()?;
+            let old = (op != "pages")
+                .then(|| parse_bytes(Some(first_name), first_bytes, a, cx))
+                .transpose()?;
             let mut out = String::new();
-            for item in paths {
-                let name = item.as_str().ok_or_else(invalid)?;
-                let other = self.read_budgeted(name, &mut budget, cx)?;
-                if other.is_empty() {
-                    return Err(ToolError::new("E_INPUT", cold!("Empty input.")));
-                }
+            for (name, other) in &inputs[1..] {
                 out.push_str(name);
                 out.push('\n');
                 if let Some(base_pages) = &first_pages {
-                    let other_pages = read_pdf_pages(&other, cx)?;
+                    let other_pages = read_pdf_pages(other, cx)?;
                     let delta = weavon_pages::page_diff::page_diff(
                         base_pages,
                         &other_pages,
@@ -614,7 +615,7 @@ impl McpServer {
                         }
                     }
                 } else if let Some(old) = &old {
-                    let new = parse_bytes(Some(name), &other, a, cx)?;
+                    let new = parse_bytes(Some(name), other, a, cx)?;
                     out.push_str(&render_criticmarkup_diff(&compare(
                         old.document(),
                         new.document(),
@@ -625,11 +626,7 @@ impl McpServer {
                     return Err(ToolError::limit(cold!("Diff exceeds the output limit.")));
                 }
             }
-            return if out.is_empty() {
-                Err(invalid())
-            } else {
-                Ok(Out::Text(out))
-            };
+            return Ok(Out::Text(out));
         }
         let from = a.str("from").unwrap_or("markdown");
         let read = |key: &str, cx: &mut Context| -> Result<Pandoc, ToolError> {

@@ -1,7 +1,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rewrite {
-    Rename(u8),
-    Replace(u8),
+    Rename(u8, u8),
+    Replace(u8, u8),
     Citeproc,
     HeadingShift,
     Embed,
@@ -44,6 +44,25 @@ pub(crate) enum Since {
     Pandoc(u8, u8, u8),
     Weavon,
 }
+
+pub(crate) const G_MATH: u8 = 0;
+pub(crate) const G_CITATIONS: u8 = 1;
+pub(crate) const G_CITE_FILTERS: u8 = 2;
+pub(crate) const G_STANDALONE: u8 = 3;
+pub(crate) const G_HIGHLIGHT: u8 = 4;
+pub(crate) const G_HEADINGS: u8 = 5;
+pub(crate) const G_DIVISION: u8 = 6;
+pub(crate) const G_SPLIT: u8 = 7;
+pub(crate) const G_SHIFT: u8 = 8;
+pub(crate) const G_ENGINE: u8 = 9;
+pub(crate) const G_REFERENCE: u8 = 10;
+
+pub(crate) const CHK_ANY: u8 = 0;
+pub(crate) const CHK_PDF_ENGINE: u8 = 1;
+pub(crate) const CHK_REFERENCE: u8 = 2;
+pub(crate) const CHK_HIGHLIGHT: u8 = 3;
+pub(crate) const CHK_SPLIT: u8 = 4;
+pub(crate) const CHK_MATH: u8 = 5;
 
 const NONE: u8 = u8::MAX;
 
@@ -153,7 +172,46 @@ const POOL: &str = concat!(
     "preserve-tabs\0",
     "incremental\0",
     "help\0",
+    "natbib\0",
+    "biblatex\0",
+    "embed-resources\0",
+    "markdown-headings\0",
+    "top-level-division\0",
+    "shift-heading-level-by\0",
+    "from\nto\nfilter\nlua-filter\nbibliography\ncsl\ndefaults\ncss\noutput\nmath-method\nlegacy-preset\ncompat\nfilter-api\npdf-engine\npdf-engine-opt\nlatex-engine\nlatex-engine-opt\ntop-level-division\nreference-doc\nreference-docx\nreference-odt\nepub-stylesheet\nepub-chapter-level\nsplit-level\nwrap\nbase-header-level\nshift-heading-level-by\nmarkdown-headings\nhighlight-style\nsyntax-highlighting\nresource-path\ntemplate\nmetadata\nmetadata-file\nvariable\ninclude-in-header\ninclude-before-body\ninclude-after-body\nprint-default-template\ntitle-prefix\ndata-dir\nextract-media\nnumber-offset\nrequest-header\ntoc-depth\ncolumns\nlog\nhighlighting\nid-prefix\nabbreviations\nsyntax-definition\0",
+    "input-files\ninput-file\nmetadata\nmetadata-files\nvariables\ntoc\ntable-of-contents\nstandalone\nembed-resources\nciteproc\nsection-divs\nascii\nstrip-comments\nfail-if-warnings\nsandbox\nverbosity\neol\ndpi\ntab-stop\nfile-scope\ntrack-changes\nreference-links\nreference-location\nlist-tables\nslide-level\ncite-method\nnatbib\nbiblatex\nipynb-output\0",
+    "filter\nbibliography\nresource-path\nlua-filter\ndefaults\nlatex-engine-opt\npdf-engine-opt\0",
+    "run\nscript\nbefore_script\nafter_script\ncommand\0",
+    "null\ntrue\nfalse\nyes\nno\non\noff\ny\nn\0",
+    "mods\nris\nmedline\nmed\nnbib\nisi\nenw\nendnote\ncopac\0",
+    "pdflatex\nlualatex\nxelatex\ntectonic\nlatexmk\0",
+    "if\nthen\nelse\nelif\nwhile\nuntil\ndo\n{\n!\nnohup\nrun:\nscript:\n-\0",
+    "env\ncommand\nexec\ntime\nnice\nsudo\nxargs\ntimeout\0",
+    "env:-u:-C:-S:--unset:--chdir:--split-string\nnice:-n:--adjustment\ntimeout:-k:-s:--kill-after:--signal\nsudo:-u:-g:-C:-D:-h:-p:-r:-t:-T:-U:--user:--group:--chdir\nxargs:-a:-d:-E:-I:-L:-l:-n:-P:-s:--arg-file:--delimiter:--eof:--replace:--max-lines:--max-args:--max-procs:--max-chars\0",
+    "sh\nbash\nzsh\ndash\nksh\neval\0",
+    "pandoc\npandoc.exe\n$(PANDOC)\n${PANDOC}\n$PANDOC\0",
+    "Table\nHeader\nAttr\nc\nFigure\nImage\npandoc-api-version\npandoc-citeproc\npandocfilters\npanflute\0",
+    "import\nfrom\nrequire\nrun(\ncall(\nPopen(\nexec\nsystem\nspawn\n[\0",
+    "pandoc.DoubleQuoted(\npandoc.InlineMath(\nel.c[\nel[1]\ninline[1]\0",
+    "pandoc-api-version\nPANDOC_API_VERSION\napi_version\0",
 );
+
+pub(crate) const LIST_TAKES_VALUE: u8 = 111;
+pub(crate) const LIST_DEFAULTS_KEYS: u8 = 112;
+pub(crate) const LIST_DEFAULTS_LISTS: u8 = 113;
+pub(crate) const LIST_YAML_SCRIPTS: u8 = 114;
+pub(crate) const LIST_YAML_KW: u8 = 115;
+pub(crate) const LIST_BIB_EXTS: u8 = 116;
+pub(crate) const LIST_PDF_ENGINES: u8 = 117;
+pub(crate) const LIST_SHELL_KW: u8 = 118;
+pub(crate) const LIST_SHELL_WRAPPERS: u8 = 119;
+pub(crate) const LIST_SHELL_WRAPPER_ARGS: u8 = 120;
+pub(crate) const LIST_SHELL_NAMES: u8 = 121;
+pub(crate) const LIST_PANDOC_NAMES: u8 = 122;
+pub(crate) const LIST_MASK_LITERALS: u8 = 123;
+pub(crate) const LIST_EXT_IMPORT: u8 = 124;
+pub(crate) const LIST_LUA_INLINES: u8 = 125;
+pub(crate) const LIST_API_KEYS: u8 = 126;
 
 const fn count_nul(bytes: &[u8]) -> usize {
     let mut i = 0;
@@ -185,7 +243,7 @@ const fn build_offsets<const N: usize>(bytes: &[u8]) -> [u16; N] {
 
 const POOL_OFFSETS: [u16; POOL_COUNT + 1] = build_offsets(POOL.as_bytes());
 
-const fn intern(target: &str) -> u8 {
+pub(crate) const fn intern(target: &str) -> u8 {
     let want = target.as_bytes();
     let pool = POOL.as_bytes();
     let mut idx = 0;
@@ -213,12 +271,27 @@ const fn intern(target: &str) -> u8 {
     NONE
 }
 
-#[inline(never)]
-pub(crate) fn pool_str(id: u8) -> &'static str {
+#[cfg(any(not(feature = "cold-tables"), test))]
+fn inline_pool_str(id: u8) -> &'static str {
     let i = usize::from(id);
     let start = usize::from(POOL_OFFSETS[i]);
     let end = usize::from(POOL_OFFSETS[i + 1]) - 1;
     &POOL[start..end]
+}
+
+#[inline(never)]
+pub(crate) fn pool_str(id: u8) -> &'static str {
+    #[cfg(feature = "cold-tables")]
+    {
+        weavon_data::cold::get(weavon_data::cold::MIGRATE_RULES)
+            .split('\x0c')
+            .nth(usize::from(id))
+            .unwrap_or_default()
+    }
+    #[cfg(not(feature = "cold-tables"))]
+    {
+        inline_pool_str(id)
+    }
 }
 
 /// One migration rule shared by inspection and conversion.
@@ -358,14 +431,14 @@ catalog! {
     M01, Before29, Fails, Switch, "Check the reader and writer before enabling +smart.", ["smart" => Review; "--smart/-S has been removed.  Use +smart or -smart extension instead.\nFor example: pandoc -f markdown+smart -t markdown-smart."];
     M02, Before29, Fails, Switch, "Check the resulting document before dropping --normalize.", ["normalize" => Review; "--normalize has been removed.  Normalization is now automatic."];
     M03, Before29, Fails, Switch, "Keep the engine and its options with --pdf-engine and --pdf-engine-opt.", [
-        "latex-engine" => Edit(Rename(intern("pdf-engine"))); "--latex-engine has been removed.  Use --pdf-engine instead.",
-        "latex-engine-opt" => Edit(Rename(intern("pdf-engine-opt"))); "--latex-engine-opt has been removed.  Use --pdf-engine-opt instead."];
+        "latex-engine" => Edit(Rename(intern("pdf-engine"), CHK_PDF_ENGINE)); "--latex-engine has been removed.  Use --pdf-engine instead.",
+        "latex-engine-opt" => Edit(Rename(intern("pdf-engine-opt"), CHK_ANY)); "--latex-engine-opt has been removed.  Use --pdf-engine-opt instead."];
     M04, Before29, Fails, Switch, "Choose +raw_html or +raw_tex for the input format.", ["parse-raw" => Review; "--parse-raw/-R has been removed. Use +raw_html or +raw_tex extension.\n"];
-    M05, Before29, Fails, Switch, "Use --top-level-division=chapter.", ["chapters" => Edit(Replace(intern("--top-level-division=chapter"))); "--chapters has been removed. Use --top-level-division=chapter instead."];
+    M05, Before29, Fails, Switch, "Use --top-level-division=chapter.", ["chapters" => Edit(Replace(intern("--top-level-division=chapter"), G_DIVISION)); "--chapters has been removed. Use --top-level-division=chapter instead."];
     M06, Before29, Fails, Switch, "Use --reference-doc, --css or the +old_dashes extension.", [
-        "reference-docx" => Edit(Rename(intern("reference-doc"))); "--reference-docx has been removed. Use --reference-doc instead.",
-        "reference-odt" => Edit(Rename(intern("reference-doc"))); "--reference-odt has been removed. Use --reference-doc instead.",
-        "epub-stylesheet" => Edit(Rename(intern("css"))); "--epub-stylesheet has been removed. Use --css instead.\n",
+        "reference-docx" => Edit(Rename(intern("reference-doc"), CHK_REFERENCE)); "--reference-docx has been removed. Use --reference-doc instead.",
+        "reference-odt" => Edit(Rename(intern("reference-doc"), CHK_REFERENCE)); "--reference-odt has been removed. Use --reference-doc instead.",
+        "epub-stylesheet" => Edit(Rename(intern("css"), CHK_ANY)); "--epub-stylesheet has been removed. Use --css instead.\n",
         "old-dashes" => Review; "--old-dashes has been removed.  Use +old_dashes extension instead."];
     M07, Pandoc(2,11,0), Fails, CiteprocFilter, "Check the filter path and order before using --citeproc.", ["filter" => Edit(Citeproc)];
     M08, Pandoc(2,11,0), OutputDiffers, CitationIntent, "Add --citeproc if this job should process citations.", ["bibliography" => Review];
@@ -377,19 +450,19 @@ catalog! {
     M14, Pandoc(2,17,0), OutputDiffers, HtmlWrap, "Check HTML line breaks with --wrap=none or --wrap=preserve.", ["to" => Review];
     M15, Pandoc(2,17,0), OutputDiffers, Lua, "Rename the Lua filter entry point Doc to Pandoc.", ["lua-filter" => Scan];
     M16, Pandoc(2,19,0), Deprecated, Switch, "Use --embed-resources and --standalone together.", ["self-contained" => Edit(Embed)];
-    M17, Pandoc(3,0,0), Fails, Switch, "Use --markdown-headings=atx.", ["atx-headers" => Edit(Replace(intern("--markdown-headings=atx")))];
+    M17, Pandoc(3,0,0), Fails, Switch, "Use --markdown-headings=atx.", ["atx-headers" => Edit(Replace(intern("--markdown-headings=atx"), G_HEADINGS))];
     M18, Pandoc(3,0,0), Fails, Switch, "Remove --strip-empty-paragraphs. This is the default.", ["strip-empty-paragraphs" => Edit(Remove)];
     M19, Pandoc(3,0,0), Fails, Lua, "Return an empty list in place of pandoc.Null().", ["lua-filter" => Scan];
     M20, Pandoc(3,0,0), OutputDiffers, FigureOrAlert, "Check Figure handlers and implicit_figures. For GFM before 3.1.10 check -f gfm-alerts.", ["lua-filter" => Scan,"from" => Review];
-    M21, Pandoc(3,0,0), Deprecated, Switch, "Use --split-level.", ["epub-chapter-level" => Edit(Rename(intern("split-level")))];
+    M21, Pandoc(3,0,0), Deprecated, Switch, "Use --split-level.", ["epub-chapter-level" => Edit(Rename(intern("split-level"), CHK_SPLIT))];
     M22, Pandoc(3,0,0), Deprecated, ClassicWriter, "Define Writer or call pandoc.write_classic inside it.", ["to" => Scan];
     M23, Pandoc(3,0,0), Review, VersionPipeline, "Read only the first line of --version.", ["version" => Review];
     M24, Pandoc(3,1,12), OutputDiffers, FirstHeading, "Check section numbers starting at level two. --number-offset cannot restore 0.1.", ["number-sections" => Review];
     M25, Pandoc(3,2,1), OutputDiffers, Selector, "Check tr:nth-child(odd), thead, figure and HTML4 div.float against rendered output.", ["css" => Review,"template" => Review];
-    M26, Pandoc(3,8,0), Deprecated, Switch, "Use --syntax-highlighting with none, a style or idiomatic.", ["no-highlight" => Edit(Replace(intern("--syntax-highlighting=none"))),"highlight-style" => Edit(Rename(intern("syntax-highlighting"))),"listings" => Edit(Replace(intern("--syntax-highlighting=idiomatic")))];
+    M26, Pandoc(3,8,0), Deprecated, Switch, "Use --syntax-highlighting with none, a style or idiomatic.", ["no-highlight" => Edit(Replace(intern("--syntax-highlighting=none"), G_HIGHLIGHT)),"highlight-style" => Edit(Rename(intern("syntax-highlighting"), CHK_HIGHLIGHT)),"listings" => Edit(Replace(intern("--syntax-highlighting=idiomatic"), G_HIGHLIGHT))];
     M27, Pandoc(3,11,0), OutputDiffers, HtmlMath, "Use --math-method=plain for legacy HTML formulas.", ["to" => PresetDefault(crate::preset::HtmlMathMethod::PlainMath)];
     M28, Pandoc(3,11,0), Deprecated, Switch, "Use --math-method and preserve the URL.", ["mathml" => Edit(Math),"mathjax" => Edit(Math),"katex" => Edit(Math),"webtex" => Edit(Math),"gladtex" => Edit(Math)];
-    M29, Pandoc(3,11,0), Review, DefaultsKey, "Use math-method in the defaults file.", ["html-math-method" => Edit(Rename(intern("math-method")))];
+    M29, Pandoc(3,11,0), Review, DefaultsKey, "Use math-method in the defaults file.", ["html-math-method" => Edit(Rename(intern("math-method"), CHK_MATH))];
     M30, Before29, Fails, Switch, "Review the output format, resource embedding and math method.", [HTML5 => Review,"offline" => Review,"asciimathml" => Review,"jsmath" => Review];
     M31, Pandoc(3,15,0), Fails, DuplicateJsonKey, "Keep each JSON defaults key only once.", ["defaults" => Review];
     M32, Weavon, Review, FilterApi, "Check the filter against API 1.24. Use --legacy-preset=2.19 for API 1.22.2.1.", ["filter" => Scan];
@@ -442,4 +515,13 @@ pub fn removed_option_hint(option: &str) -> Option<&'static str> {
         return None;
     };
     RULES.iter().find_map(|r| r.variant(key)?.removed())
+}
+
+#[cfg(all(test, feature = "cold-tables"))]
+#[test]
+fn cold_table_matches_inline_pool() {
+    assert_eq!(POOL_COUNT, usize::from(LIST_API_KEYS) + 1);
+    for id in 0..POOL_COUNT {
+        assert_eq!(pool_str(id as u8), inline_pool_str(id as u8), "slot {id}");
+    }
 }

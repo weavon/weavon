@@ -4,6 +4,7 @@ use super::*;
 const JSON_KIND: &str = "json";
 
 /// Inspect a YAML or JSON defaults file with physical source positions.
+#[inline(never)]
 pub fn defaults<'a>(
     file: &'a str,
     text: &str,
@@ -37,13 +38,13 @@ fn read_hex(bytes: &[u8], pos: &mut usize, count: usize) -> Result<u32> {
     *pos += count;
     let mut v = 0u32;
     for &b in slice {
-        let digit = match b {
+        let d = match b {
             b'0'..=b'9' => b - b'0',
             b'a'..=b'f' => b - b'a' + 10,
             b'A'..=b'F' => b - b'A' + 10,
             _ => return Err(Error::InvalidInput),
         };
-        v = (v << 4) | u32::from(digit);
+        v = (v << 4) | u32::from(d);
     }
     Ok(v)
 }
@@ -56,6 +57,7 @@ fn decode_double_quoted(
     out: &mut BoundedBuf,
     fuel: &mut Fuel,
 ) -> Result<()> {
+    const SIMPLE: &[u8] = b"\"\"\\\\//b\x08f\x0cn\nr\rt\t0\0a\x07v\x0be\x1b  \t\t";
     if bytes.get(*pos) != Some(&b'"') {
         return Err(Error::InvalidInput);
     }
@@ -68,56 +70,7 @@ fn decode_double_quoted(
         if !yaml && b < 0x20 {
             return Err(Error::InvalidInput);
         }
-        if b == b'\\' {
-            *pos += 1;
-            let esc = *bytes.get(*pos).ok_or(Error::InvalidInput)?;
-            *pos += 1;
-            let ch = match esc {
-                b'"' => '"',
-                b'\\' => '\\',
-                b'/' => '/',
-                b'b' => '\u{08}',
-                b'f' => '\u{0c}',
-                b'n' => '\n',
-                b'r' => '\r',
-                b't' => '\t',
-                b'u' => {
-                    let code = read_hex(bytes, pos, 4)?;
-                    if (0xD800..=0xDBFF).contains(&code) {
-                        if bytes.get(*pos..*pos + 2) != Some(b"\\u") {
-                            return Err(Error::InvalidInput);
-                        }
-                        *pos += 2;
-                        let low = read_hex(bytes, pos, 4)?;
-                        if !(0xDC00..=0xDFFF).contains(&low) {
-                            return Err(Error::InvalidInput);
-                        }
-                        let scalar = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
-                        char::from_u32(scalar).ok_or(Error::InvalidInput)?
-                    } else {
-                        char::from_u32(code).ok_or(Error::InvalidInput)?
-                    }
-                }
-                b'0' if yaml => '\0',
-                b'a' if yaml => '\u{07}',
-                b'v' if yaml => '\u{0b}',
-                b'e' if yaml => '\u{1b}',
-                b' ' if yaml => ' ',
-                b'\t' if yaml => '\t',
-                b'N' if yaml => '\u{85}',
-                b'_' if yaml => '\u{a0}',
-                b'L' if yaml => '\u{2028}',
-                b'P' if yaml => '\u{2029}',
-                b'x' if yaml => {
-                    char::from_u32(read_hex(bytes, pos, 2)?).ok_or(Error::InvalidInput)?
-                }
-                b'U' if yaml => {
-                    char::from_u32(read_hex(bytes, pos, 8)?).ok_or(Error::InvalidInput)?
-                }
-                _ => return Err(Error::InvalidInput),
-            };
-            out.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes(), fuel)?;
-        } else {
+        if b != b'\\' {
             let start = *pos;
             while bytes
                 .get(*pos)
@@ -125,8 +78,49 @@ fn decode_double_quoted(
             {
                 *pos += 1;
             }
-            out.extend_from_slice(&bytes[start..*pos], fuel)?;
+            push_bytes(out, &bytes[start..*pos], fuel)?;
+            continue;
         }
+        *pos += 1;
+        let esc = *bytes.get(*pos).ok_or(Error::InvalidInput)?;
+        *pos += 1;
+        let limit = if yaml { SIMPLE.len() } else { 16 };
+        if let Some(pair) = SIMPLE[..limit]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .find(|p| p[0] == esc)
+        {
+            push_bytes(out, &pair[1..2], fuel)?;
+            continue;
+        }
+        let code = match esc {
+            b'u' => {
+                let hi = read_hex(bytes, pos, 4)?;
+                if (0xD800..=0xDBFF).contains(&hi) {
+                    if bytes.get(*pos..*pos + 2) != Some(b"\\u") {
+                        return Err(Error::InvalidInput);
+                    }
+                    *pos += 2;
+                    let lo = read_hex(bytes, pos, 4)?;
+                    if !(0xDC00..=0xDFFF).contains(&lo) {
+                        return Err(Error::InvalidInput);
+                    }
+                    0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
+                } else {
+                    hi
+                }
+            }
+            b'N' if yaml => 0x85,
+            b'_' if yaml => 0xa0,
+            b'L' if yaml => 0x2028,
+            b'P' if yaml => 0x2029,
+            b'x' if yaml => read_hex(bytes, pos, 2)?,
+            b'U' if yaml => read_hex(bytes, pos, 8)?,
+            _ => return Err(Error::InvalidInput),
+        };
+        let ch = char::from_u32(code).ok_or(Error::InvalidInput)?;
+        push_bytes(out, ch.encode_utf8(&mut [0; 4]).as_bytes(), fuel)?;
     }
     Err(Error::InvalidInput)
 }
@@ -134,85 +128,75 @@ fn decode_double_quoted(
 #[inline(never)]
 fn decode_yaml_scalar<'t>(s: &'t str, fuel: &mut Fuel) -> Result<Option<Cow<'t, str>>> {
     let s = s.trim();
-    if let Some(first) = s
-        .as_bytes()
-        .first()
-        .copied()
-        .filter(|&b| b == b'\'' || b == b'"')
-    {
-        if s.len() < 2 || s.as_bytes().last() != Some(&first) {
-            return Ok(None);
-        }
-        let inner = &s[1..s.len() - 1];
-        if first == b'\'' {
-            if !inner.contains('\'') {
-                return Ok(Some(Cow::Borrowed(inner)));
-            }
-            let mut buf = BoundedBuf::new();
-            let bytes = inner.as_bytes();
-            let mut i = 0;
-            while i < bytes.len() {
-                if bytes[i] == b'\'' {
-                    if bytes.get(i + 1) != Some(&b'\'') {
-                        return Ok(None);
-                    }
-                    buf.extend_from_slice(b"'", fuel)?;
-                    i += 2;
-                } else {
-                    let start = i;
-                    while i < bytes.len() && bytes[i] != b'\'' {
-                        i += 1;
-                    }
-                    buf.extend_from_slice(&bytes[start..i], fuel)?;
-                }
-            }
-            return Ok(Some(Cow::Owned(
-                String::from_utf8(buf.into_vec()).map_err(|_| Error::InvalidInput)?,
-            )));
-        }
-        if !inner.contains(['\\', '"']) {
+    let Some(&first) = s.as_bytes().first().filter(|&&b| b == b'\'' || b == b'"') else {
+        return Ok(Some(Cow::Borrowed(s)));
+    };
+    if s.len() < 2 || s.as_bytes().last() != Some(&first) {
+        return Ok(None);
+    }
+    let inner = &s[1..s.len() - 1];
+    if first == b'\'' {
+        if !inner.contains('\'') {
             return Ok(Some(Cow::Borrowed(inner)));
         }
         let mut buf = BoundedBuf::new();
-        let mut pos = 0;
-        return match decode_double_quoted(s.as_bytes(), &mut pos, true, &mut buf, fuel) {
-            Ok(()) if pos == s.len() => Ok(Some(Cow::Owned(
-                String::from_utf8(buf.into_vec()).map_err(|_| Error::InvalidInput)?,
-            ))),
-            Ok(()) | Err(Error::InvalidInput) => Ok(None),
-            Err(err) => Err(err),
-        };
+        let bytes = inner.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'\'' {
+                if bytes.get(i + 1) != Some(&b'\'') {
+                    return Ok(None);
+                }
+                push_bytes(&mut buf, b"'", fuel)?;
+                i += 2;
+            } else {
+                let start = i;
+                while i < bytes.len() && bytes[i] != b'\'' {
+                    i += 1;
+                }
+                push_bytes(&mut buf, &bytes[start..i], fuel)?;
+            }
+        }
+        return Ok(Some(Cow::Owned(into_utf8(buf)?)));
     }
-    Ok(Some(Cow::Borrowed(s)))
+    if !inner.contains(['\\', '"']) {
+        return Ok(Some(Cow::Borrowed(inner)));
+    }
+    let mut buf = BoundedBuf::new();
+    let mut pos = 0;
+    match decode_double_quoted(s.as_bytes(), &mut pos, true, &mut buf, fuel) {
+        Ok(()) if pos == s.len() => Ok(Some(Cow::Owned(into_utf8(buf)?))),
+        Ok(()) | Err(Error::InvalidInput) => Ok(None),
+        Err(err) => Err(err),
+    }
 }
 
 #[inline(never)]
-fn delimiter(s: &str, delim: char) -> Option<usize> {
-    let mut quote = None;
+fn delimiter(s: &str, delim: u8) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut quote = 0u8;
     let mut escaped = false;
     let mut depth = 0usize;
-    for (i, c) in s.char_indices() {
+    for (i, &b) in bytes.iter().enumerate() {
         if escaped {
             escaped = false;
-            continue;
-        }
-        if let Some(q) = quote {
-            if c == q {
-                quote = None
-            } else if q == '"' && c == '\\' {
-                escaped = true
+        } else if quote != 0 {
+            if b == quote {
+                quote = 0;
+            } else if quote == b'"' && b == b'\\' {
+                escaped = true;
             }
-        } else if c == delim
+        } else if b == delim
             && depth == 0
-            && (c != '#' || i == 0 || s[..i].ends_with(char::is_whitespace))
+            && (b != b'#' || i == 0 || bytes[i - 1].is_ascii_whitespace())
         {
             return Some(i);
-        } else if matches!(c, '\'' | '"') {
-            quote = Some(c)
-        } else if matches!(c, '[' | '{') {
-            depth += 1
-        } else if matches!(c, ']' | '}') {
-            depth = depth.saturating_sub(1)
+        } else if matches!(b, b'\'' | b'"') {
+            quote = b;
+        } else if matches!(b, b'[' | b'{') {
+            depth += 1;
+        } else if matches!(b, b']' | b'}') {
+            depth = depth.saturating_sub(1);
         }
     }
     None
@@ -224,7 +208,7 @@ fn fields(s: &str) -> impl Iterator<Item = &str> {
         if rest.is_empty() {
             return None;
         }
-        let n = delimiter(rest, ',').unwrap_or(rest.len());
+        let n = delimiter(rest, b',').unwrap_or(rest.len());
         let part = &rest[..n];
         rest = rest.get(n + 1..).unwrap_or("");
         Some(part)
@@ -236,14 +220,8 @@ struct Cursor<'a> {
     line: usize,
     column: usize,
 }
+
 impl<'a> Cursor<'a> {
-    fn new(text: &'a str) -> Self {
-        Self {
-            remaining: text,
-            line: 1,
-            column: 1,
-        }
-    }
     #[inline(never)]
     fn advance(&mut self, part: &str) -> Result<(usize, usize)> {
         let n = (part.as_ptr() as usize)
@@ -256,9 +234,9 @@ impl<'a> Cursor<'a> {
         for c in prefix.chars() {
             if c == '\n' {
                 self.line += 1;
-                self.column = 1
+                self.column = 1;
             } else {
-                self.column += 1
+                self.column += 1;
             }
         }
         self.remaining = rest;
@@ -276,65 +254,21 @@ impl<'a> JsonScanner<'a> {
         self.bytes.get(self.pos).copied()
     }
 
-    fn eat(&mut self, want: u8) -> bool {
-        if self.peek() == Some(want) {
-            self.pos += 1;
-            true
-        } else {
-            false
-        }
-    }
-
-    fn expect(&mut self, want: u8) -> Result<()> {
-        if self.eat(want) {
-            Ok(())
-        } else {
-            Err(Error::InvalidInput)
-        }
-    }
-
     fn skip_ws(&mut self) {
-        while self
-            .peek()
-            .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-        {
+        while self.peek().is_some_and(|b| b" \t\r\n".contains(&b)) {
             self.pos += 1;
         }
     }
 
-    fn skip_digits(&mut self) -> bool {
+    fn digits(&mut self) -> bool {
         let start = self.pos;
-        while self.bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
+        while self.peek().is_some_and(|b| b.is_ascii_digit()) {
             self.pos += 1;
         }
         self.pos > start
     }
 
     #[inline(never)]
-    fn number(&mut self) -> Result<()> {
-        self.eat(b'-');
-        match self.peek() {
-            Some(b'0') => self.pos += 1,
-            Some(b'1'..=b'9') => {
-                self.skip_digits();
-            }
-            _ => return Err(Error::InvalidInput),
-        }
-        if self.eat(b'.') && !self.skip_digits() {
-            return Err(Error::InvalidInput);
-        }
-        if matches!(self.peek(), Some(b'e' | b'E')) {
-            self.pos += 1;
-            if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.pos += 1;
-            }
-            if !self.skip_digits() {
-                return Err(Error::InvalidInput);
-            }
-        }
-        Ok(())
-    }
-
     fn value(&mut self, fuel: &mut Fuel) -> Result<Option<usize>> {
         fuel.enter()?;
         let res = self.value_inner(fuel);
@@ -347,57 +281,50 @@ impl<'a> JsonScanner<'a> {
         fuel.step(1)?;
         self.skip_ws();
         match self.peek().ok_or(Error::InvalidInput)? {
-            b'{' => {
+            b'{' | b'[' => {
+                let obj = self.bytes[self.pos] == b'{';
+                let close = if obj { b'}' } else { b']' };
                 self.pos += 1;
                 self.skip_ws();
+                if self.peek() == Some(close) {
+                    self.pos += 1;
+                    return Ok(None);
+                }
                 let mut key_buf = BoundedBuf::new();
                 let mut keys: BoundedVec<(usize, usize)> = BoundedVec::new();
-                if self.eat(b'}') {
-                    return Ok(None);
-                }
                 loop {
-                    self.skip_ws();
-                    let key_at = self.pos;
-                    let start = key_buf.len();
-                    decode_double_quoted(self.bytes, &mut self.pos, false, &mut key_buf, fuel)?;
-                    let end = key_buf.len();
-                    fuel.step(keys.len() + 1)?;
-                    if keys
-                        .iter()
-                        .any(|&(s, e)| key_buf[s..e] == key_buf[start..end])
-                    {
-                        return Ok(Some(key_at));
+                    if obj {
+                        self.skip_ws();
+                        let key_at = self.pos;
+                        let start = key_buf.len();
+                        decode_double_quoted(self.bytes, &mut self.pos, false, &mut key_buf, fuel)?;
+                        let end = key_buf.len();
+                        fuel.step(keys.len() + 1)?;
+                        if keys
+                            .iter()
+                            .any(|&(s, e)| key_buf[s..e] == key_buf[start..end])
+                        {
+                            return Ok(Some(key_at));
+                        }
+                        keys.push((start, end), fuel)?;
+                        self.skip_ws();
+                        if self.peek() != Some(b':') {
+                            return Err(Error::InvalidInput);
+                        }
+                        self.pos += 1;
                     }
-                    keys.push((start, end), fuel)?;
-                    self.skip_ws();
-                    self.expect(b':')?;
                     if let Some(dup) = self.value(fuel)? {
                         return Ok(Some(dup));
                     }
                     self.skip_ws();
-                    if self.eat(b',') {
-                        continue;
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b) if b == close => {
+                            self.pos += 1;
+                            return Ok(None);
+                        }
+                        _ => return Err(Error::InvalidInput),
                     }
-                    self.expect(b'}')?;
-                    return Ok(None);
-                }
-            }
-            b'[' => {
-                self.pos += 1;
-                self.skip_ws();
-                if self.eat(b']') {
-                    return Ok(None);
-                }
-                loop {
-                    if let Some(dup) = self.value(fuel)? {
-                        return Ok(Some(dup));
-                    }
-                    self.skip_ws();
-                    if self.eat(b',') {
-                        continue;
-                    }
-                    self.expect(b']')?;
-                    return Ok(None);
                 }
             }
             b'"' => {
@@ -415,7 +342,31 @@ impl<'a> JsonScanner<'a> {
                 Err(Error::InvalidInput)
             }
             b'-' | b'0'..=b'9' => {
-                self.number()?;
+                if self.peek() == Some(b'-') {
+                    self.pos += 1;
+                }
+                match self.peek() {
+                    Some(b'0') => self.pos += 1,
+                    Some(b'1'..=b'9') => {
+                        self.digits();
+                    }
+                    _ => return Err(Error::InvalidInput),
+                }
+                if self.peek() == Some(b'.') {
+                    self.pos += 1;
+                    if !self.digits() {
+                        return Err(Error::InvalidInput);
+                    }
+                }
+                if matches!(self.peek(), Some(b'e' | b'E')) {
+                    self.pos += 1;
+                    if matches!(self.peek(), Some(b'+' | b'-')) {
+                        self.pos += 1;
+                    }
+                    if !self.digits() {
+                        return Err(Error::InvalidInput);
+                    }
+                }
                 Ok(None)
             }
             _ => Err(Error::InvalidInput),
@@ -429,8 +380,12 @@ fn check_json_duplicates(text: &str, fuel: &mut Fuel) -> Result<Option<(usize, u
         pos: 0,
     };
     if let Some(offset) = scanner.value(fuel)? {
-        let pos = Cursor::new(text).advance(&text[offset..])?;
-        return Ok(Some(pos));
+        let mut cursor = Cursor {
+            remaining: text,
+            line: 1,
+            column: 1,
+        };
+        return Ok(Some(cursor.advance(&text[offset..])?));
     }
     scanner.skip_ws();
     if scanner.pos != scanner.bytes.len() {
@@ -447,23 +402,17 @@ fn push_flow_filter<'a>(
     report: &mut Report<'_>,
     fuel: &mut Fuel,
 ) -> Result<()> {
-    let mut kind = None;
-    let mut path = None;
-    for field in fields(inner) {
-        let field = field.trim();
-        if field.is_empty() {
-            continue;
-        }
-        let Some(i) = delimiter(field, ':') else {
+    let (mut kind, mut path) = (None, None);
+    for field in fields(inner).map(str::trim).filter(|f| !f.is_empty()) {
+        let Some(i) = delimiter(field, b':') else {
             report.complete = false;
             return Ok(());
         };
-        let k = scalar_plain(&field[..i]);
         let Some(v) = decode_yaml_scalar(&field[i + 1..], fuel)? else {
             report.complete = false;
             return Ok(());
         };
-        match k {
+        match scalar_plain(&field[..i]) {
             "type" => kind = Some(v),
             "path" => path = Some(v),
             _ => {}
@@ -471,7 +420,8 @@ fn push_flow_filter<'a>(
     }
     match kind.as_deref() {
         Some("citeproc") => {
-            opts.push(
+            return push_opt(
+                opts,
                 Opt {
                     key: "citeproc",
                     value: Some(Cow::Borrowed("true")),
@@ -481,8 +431,7 @@ fn push_flow_filter<'a>(
                     bundled: false,
                 },
                 fuel,
-            )?;
-            return Ok(());
+            );
         }
         Some(JSON_KIND) | None | Some("lua") => {}
         Some(_) => {
@@ -500,7 +449,8 @@ fn push_flow_filter<'a>(
         if dynamic {
             report.complete = false;
         }
-        opts.push(
+        push_opt(
+            opts,
             Opt {
                 key,
                 value: Some(path),
@@ -518,10 +468,7 @@ fn push_flow_filter<'a>(
 fn is_pandoc_defaults_key(key: &str) -> bool {
     takes_value(key)
         || RULES.iter().any(|r| r.variant(key).is_some())
-        || in_list(
-            "input-files\ninput-file\nmetadata\nmetadata-files\nvariables\ntoc\ntable-of-contents\nstandalone\nembed-resources\nciteproc\nsection-divs\nascii\nstrip-comments\nfail-if-warnings\nsandbox\nverbosity\neol\ndpi\ntab-stop\nfile-scope\ntrack-changes\nreference-links\nreference-location\nlist-tables\nslide-level\ncite-method\nnatbib\nbiblatex\nipynb-output",
-            key,
-        )
+        || in_pool_list(rules::LIST_DEFAULTS_KEYS, key)
 }
 
 struct DefaultsState<'t, 'f, 'r> {
@@ -536,6 +483,7 @@ struct DefaultsState<'t, 'f, 'r> {
 }
 
 impl<'t> DefaultsState<'t, '_, '_> {
+    #[inline(never)]
     fn push_value(
         &mut self,
         key: &'t str,
@@ -565,7 +513,8 @@ impl<'t> DefaultsState<'t, '_, '_> {
         if key == "defaults" {
             self.has_pandoc_key = true;
         }
-        self.opts.push(
+        push_opt(
+            &mut self.opts,
             Opt {
                 key,
                 value: Some(literal),
@@ -575,13 +524,12 @@ impl<'t> DefaultsState<'t, '_, '_> {
                 bundled: false,
             },
             fuel,
-        )?;
-        Ok(())
+        )
     }
 
     #[inline(never)]
     fn line(&mut self, line: &'t str, fuel: &mut Fuel) -> Result<()> {
-        let raw = line[..delimiter(line, '#').unwrap_or(line.len())].trim();
+        let raw = line[..delimiter(line, b'#').unwrap_or(line.len())].trim();
         if raw.is_empty() || matches!(raw, "---" | "...") {
             return Ok(());
         }
@@ -589,15 +537,10 @@ impl<'t> DefaultsState<'t, '_, '_> {
         if dash.is_some() {
             self.item_key = None;
         }
-        let item = if let Some(rest) = dash {
-            Some(rest.trim())
-        } else if self.list == Some("filter")
-            && (raw.starts_with("path:") || raw.starts_with("type:"))
-        {
-            Some(raw)
-        } else {
-            None
-        };
+        let item = dash.map(str::trim).or_else(|| {
+            (self.list == Some("filter") && (raw.starts_with("path:") || raw.starts_with("type:")))
+                .then_some(raw)
+        });
         let (key, value) = if let Some(value) = item {
             let Some(base_key) = self.list else {
                 return Ok(());
@@ -607,7 +550,8 @@ impl<'t> DefaultsState<'t, '_, '_> {
                     match scalar_plain(rest) {
                         "citeproc" => {
                             let at = self.cursor.advance(value)?;
-                            self.opts.push(
+                            push_opt(
+                                &mut self.opts,
                                 Opt {
                                     key: "citeproc",
                                     value: Some(Cow::Borrowed("true")),
@@ -625,11 +569,10 @@ impl<'t> DefaultsState<'t, '_, '_> {
                     }
                     return Ok(());
                 }
-                if let Some(rest) = value.strip_prefix("path:") {
-                    (self.item_key.unwrap_or("filter"), rest.trim())
-                } else {
-                    (self.item_key.unwrap_or("filter"), value)
-                }
+                (
+                    self.item_key.unwrap_or("filter"),
+                    value.strip_prefix("path:").map_or(value, str::trim),
+                )
             } else {
                 (base_key, value)
             }
@@ -639,7 +582,7 @@ impl<'t> DefaultsState<'t, '_, '_> {
             }
             self.list = None;
             self.item_key = None;
-            let Some(i) = delimiter(raw, ':') else {
+            let Some(i) = delimiter(raw, b':') else {
                 self.report.complete = false;
                 return Ok(());
             };
@@ -648,12 +591,7 @@ impl<'t> DefaultsState<'t, '_, '_> {
             if (key != "defaults" || !value.is_empty()) && is_pandoc_defaults_key(key) {
                 self.has_pandoc_key = true;
             }
-            if value.is_empty()
-                && in_list(
-                    "filter\nbibliography\nresource-path\nlua-filter\ndefaults\nlatex-engine-opt\npdf-engine-opt",
-                    key,
-                )
-            {
+            if value.is_empty() && in_pool_list(rules::LIST_DEFAULTS_LISTS, key) {
                 self.list = Some(key);
                 return Ok(());
             }
@@ -673,13 +611,15 @@ impl<'t> DefaultsState<'t, '_, '_> {
     }
 }
 
+#[inline(never)]
 pub(crate) fn defaults_options<'t>(
     text: &'t str,
     report: &mut Report<'_>,
     fuel: &mut Fuel,
 ) -> Result<(BoundedVec<Opt<'t>>, bool)> {
-    let json = has_ext_in(report.file, JSON_KIND);
-    if json && let Some(duplicate) = check_json_duplicates(text, fuel)? {
+    if has_ext_in(report.file, JSON_KIND)
+        && let Some(duplicate) = check_json_duplicates(text, fuel)?
+    {
         report.add(M31, duplicate, "duplicate JSON key", None, fuel)?;
         return Ok((BoundedVec::new(), true));
     }
@@ -695,7 +635,11 @@ pub(crate) fn defaults_options<'t>(
         .unwrap_or(0);
     let mut state = DefaultsState {
         opts: BoundedVec::new(),
-        cursor: Cursor::new(text),
+        cursor: Cursor {
+            remaining: text,
+            line: 1,
+            column: 1,
+        },
         list: None,
         item_key: None,
         flow: flow.is_some(),
@@ -717,17 +661,21 @@ pub(crate) fn defaults_options<'t>(
 
 fn is_block_header(val: &str) -> Option<bool> {
     let first = val.as_bytes().first().copied()?;
-    if first != b'|' && first != b'>' {
-        return None;
-    }
-    let rest = val[1..].split('#').next().unwrap_or("").trim();
-    if rest.bytes().all(|b| matches!(b, b'-' | b'+' | b'1'..=b'9')) {
-        Some(first == b'>')
-    } else {
-        None
-    }
+    (first == b'|' || first == b'>')
+        .then(|| {
+            val[1..]
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .bytes()
+                .all(|b| matches!(b, b'-' | b'+' | b'1'..=b'9'))
+                .then_some(first == b'>')
+        })
+        .flatten()
 }
 
+#[inline(never)]
 fn scan_yaml_inline(
     line: &str,
     val: &str,
@@ -766,8 +714,7 @@ fn scan_yaml_scripts(
                  fuel: &mut Fuel|
      -> Result<()> {
         if let Some((_, start_line, _, buf)) = block.take() {
-            let script_text = String::from_utf8(buf.into_vec()).map_err(|_| Error::InvalidInput)?;
-            scan_shell(&script_text, start_line, 1, ctx, report, fuel)?;
+            scan_shell(&into_utf8(buf)?, start_line, 1, ctx, report, fuel)?;
         }
         Ok(())
     };
@@ -777,8 +724,8 @@ fn scan_yaml_scripts(
         let indent = line.len() - trimmed_start.len();
         if let Some((base_indent, _, folded, ref mut buf)) = block {
             if trimmed_start.is_empty() || indent > base_indent {
-                buf.extend_from_slice(line.as_bytes(), fuel)?;
-                buf.extend_from_slice(if folded { b" " } else { b"\n" }, fuel)?;
+                push_bytes(buf, line.as_bytes(), fuel)?;
+                push_bytes(buf, if folded { b" " } else { b"\n" }, fuel)?;
                 continue;
             }
             flush(&mut block, report, fuel)?;
@@ -789,16 +736,14 @@ fn scan_yaml_scripts(
         let body = trimmed_start
             .strip_prefix("- ")
             .map_or(trimmed_start, str::trim_start);
-        let script_val = delimiter(body, ':').and_then(|i| {
+        if let Some((key, after_colon)) = delimiter(body, b':').and_then(|i| {
             let key = scalar_plain(&body[..i]);
-            in_list("run\nscript\nbefore_script\nafter_script\ncommand", key)
-                .then_some((key, &body[i + 1..]))
-        });
-        if let Some((key, after_colon)) = script_val {
+            in_pool_list(rules::LIST_YAML_SCRIPTS, key).then_some((key, &body[i + 1..]))
+        }) {
             list_indent = None;
             let val = after_colon.trim();
             if val.is_empty() {
-                if in_list("script\nbefore_script\nafter_script", key) {
+                if key != "run" && key != "command" {
                     list_indent = Some(indent);
                 }
             } else if let Some(folded) = is_block_header(val) {
@@ -809,21 +754,22 @@ fn scan_yaml_scripts(
             continue;
         }
         if let Some(li) = list_indent {
-            if indent > li || (indent == li && trimmed_start.starts_with("- ")) {
-                if let Some(rest) = trimmed_start.strip_prefix("- ") {
-                    let val = rest.trim();
-                    if let Some(folded) = is_block_header(val) {
-                        block = Some((indent, line_no + 1, folded, BoundedBuf::new()));
-                    } else if !val.is_empty() {
-                        scan_yaml_inline(line, val, line_no, ctx, report, fuel)?;
-                    }
-                    continue;
+            if indent >= li
+                && let Some(item) = trimmed_start.strip_prefix("- ")
+            {
+                let val = item.trim();
+                if let Some(folded) = is_block_header(val) {
+                    block = Some((indent, line_no + 1, folded, BoundedBuf::new()));
+                } else {
+                    scan_yaml_inline(line, val, line_no, ctx, report, fuel)?;
                 }
-            } else {
+                continue;
+            }
+            if indent <= li {
                 list_indent = None;
             }
         }
-        let code = &trimmed_start[..delimiter(trimmed_start, '#').unwrap_or(trimmed_start.len())];
+        let code = &line[..delimiter(line, b'#').unwrap_or(line.len())];
         if has_pandoc_word(code) {
             report.complete = false;
         }

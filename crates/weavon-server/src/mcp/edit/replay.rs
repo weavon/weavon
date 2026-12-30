@@ -59,6 +59,15 @@ impl Replay {
     }
 }
 
+impl ReplayTable {
+    fn touch(&mut self, key: Sha256Digest) -> Option<Replay> {
+        let pos = self.entries.iter().position(|row| row.key == key)?;
+        let saved = self.entries.remove(pos);
+        self.entries.push(saved.clone());
+        Some(saved)
+    }
+}
+
 impl ReplayStore {
     fn lock(&self) -> std::sync::MutexGuard<'_, ReplayTable> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
@@ -108,28 +117,23 @@ impl McpServer {
         let existing = {
             let mut table = self.replays.lock();
             while table.in_flight.contains(&key) {
-                if let Some(at) = deadline {
+                table = if let Some(at) = deadline {
                     let Some(rem) = at.checked_duration_since(Instant::now()) else {
                         return fail("E_TIMEOUT", cold!("the deadline passed"));
                     };
-                    table = self
-                        .replays
+                    self.replays
                         .ready
                         .wait_timeout(table, rem)
                         .unwrap_or_else(|e| e.into_inner())
-                        .0;
+                        .0
                 } else {
-                    table = self
-                        .replays
+                    self.replays
                         .ready
                         .wait(table)
-                        .unwrap_or_else(|e| e.into_inner());
-                }
+                        .unwrap_or_else(|e| e.into_inner())
+                };
             }
-            if let Some(pos) = table.entries.iter().position(|row| row.key == key) {
-                let saved = table.entries.remove(pos);
-                let cloned = saved.clone();
-                table.entries.push(saved);
+            if let Some(cloned) = table.touch(key) {
                 Some(cloned)
             } else {
                 table.in_flight.push(key);

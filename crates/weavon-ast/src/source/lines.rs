@@ -80,25 +80,30 @@ fn replace_slice<T: Copy>(vec: &mut Vec<T>, range: Range<usize>, items: &[T]) {
     vec[range.start..range.start + new_len].copy_from_slice(items);
 }
 
+fn push_line_marks(bytes: &[u8], start: usize, end: usize, marks: &mut Vec<ColumnMark>) {
+    let line = bytes.get(start..end).unwrap_or_default();
+    if line.len() < MARK_BYTES {
+        return;
+    }
+    let (mut chars, mut utf16) = (0, 0);
+    for (index, part) in line.as_chunks::<MARK_BYTES>().0.iter().enumerate() {
+        chars += chars_in(part);
+        utf16 += utf16_in(part);
+        marks.push(ColumnMark {
+            offset: (start + (index + 1) * MARK_BYTES) as u32,
+            chars: chars as u32,
+            utf16: utf16 as u32,
+        });
+    }
+}
+
 fn marks(bytes: &[u8], starts: &[u32]) -> Vec<ColumnMark> {
-    let ends = starts.iter().skip(1).map(|&next| next as usize);
     let mut marks = Vec::new();
-    for (start, end) in starts
-        .iter()
-        .map(|&start| start as usize)
-        .zip(ends.chain([bytes.len()]))
-    {
-        let (mut chars, mut utf16) = (0, 0);
-        let line = bytes.get(start..end).unwrap_or_default();
-        for (index, part) in line.as_chunks::<MARK_BYTES>().0.iter().enumerate() {
-            chars += chars_in(part);
-            utf16 += utf16_in(part);
-            marks.push(ColumnMark {
-                offset: (start + (index + 1) * MARK_BYTES) as u32,
-                chars: chars as u32,
-                utf16: utf16 as u32,
-            });
-        }
+    for (idx, &start) in starts.iter().enumerate() {
+        let end = starts
+            .get(idx + 1)
+            .map_or(bytes.len(), |&next| next as usize);
+        push_line_marks(bytes, start as usize, end, &mut marks);
     }
     marks
 }
@@ -275,20 +280,7 @@ impl LineIndex {
                 .starts
                 .get(line_idx + 1)
                 .map_or(tail_end, |&next| next as usize);
-            let line = bytes.get(s..e).unwrap_or_default();
-            if line.len() < MARK_BYTES {
-                continue;
-            }
-            let (mut chars, mut utf16) = (0, 0);
-            for (index, part) in line.as_chunks::<MARK_BYTES>().0.iter().enumerate() {
-                chars += chars_in(part);
-                utf16 += utf16_in(part);
-                updated.push(ColumnMark {
-                    offset: (s + (index + 1) * MARK_BYTES) as u32,
-                    chars: chars as u32,
-                    utf16: utf16 as u32,
-                });
-            }
+            push_line_marks(bytes, s, e, &mut updated);
         }
         replace_slice(&mut self.marks, m_first..m_after, &updated);
     }

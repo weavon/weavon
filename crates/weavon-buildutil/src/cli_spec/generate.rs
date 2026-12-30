@@ -214,7 +214,7 @@ fn action_flags(r: &Row<'_>, topics: &mut BTreeMap<String, String>) -> String {
     flags
 }
 
-fn options(spec: &Registry<'_>, actions: &BTreeMap<&str, &Row<'_>>, code: &mut String) -> String {
+fn options(spec: &Registry<'_>, actions: &BTreeMap<&str, &Row<'_>>) -> (String, String, String) {
     let mut valued = String::new();
     let mut choices = String::new();
     let mut scoped_map: BTreeMap<(&str, &str), bool> = BTreeMap::new();
@@ -256,13 +256,9 @@ fn options(spec: &Registry<'_>, actions: &BTreeMap<&str, &Row<'_>>, code: &mut S
     }
     let mut scoped = String::new();
     for ((spelling, flag), takes_val) in scoped_map {
-        scoped += &format!("({spelling:?},{flag:?})=>Some({takes_val}),");
+        scoped += &format!("{spelling} {flag} {}\n", u8::from(takes_val));
     }
-    *code += &format!(
-        "fn scoped_arity(command:&str,flag:&str)->Option<bool>{{match (command,flag){{{scoped}_=>None}}}}"
-    );
-    *code += &format!("const VALUED:&str={valued:?};");
-    choices
+    (choices, valued, scoped)
 }
 
 pub(super) fn emit(spec: &Registry<'_>, out: &Path) -> io::Result<super::Topics> {
@@ -406,15 +402,21 @@ pub(super) fn emit(spec: &Registry<'_>, out: &Path) -> io::Result<super::Topics>
         "const WORDS:&str={:?}; const ROUTES:&[Route]=&[{routes}];",
         pool.0
     );
-    let choices = options(spec, &actions, &mut code);
-    topics.insert("choices".into(), choices);
-    topics.insert("old".into(), old);
-    topics.insert("tree".into(), tree);
-    topics.insert(
-        "paths".into(),
-        paths.iter().copied().collect::<Vec<_>>().join("\n"),
-    );
-    topics.insert("all".into(), groups);
+    let (choices, valued, scoped) = options(spec, &actions);
+    for (k, v) in [
+        ("choices", choices),
+        ("valued", valued),
+        ("scoped", scoped),
+        ("old", old),
+        ("tree", tree),
+        (
+            "paths",
+            paths.iter().copied().collect::<Vec<_>>().join("\n"),
+        ),
+        ("all", groups),
+    ] {
+        topics.insert(k.into(), v);
+    }
     let mut screen = String::new();
     for row in spec.rows("screen") {
         if (row.target.is_empty() || actions.contains_key(row.target))
@@ -423,35 +425,14 @@ pub(super) fn emit(spec: &Registry<'_>, out: &Path) -> io::Result<super::Topics>
             screen += &row.payload;
         }
     }
-    let dir = out.join("man");
-    if dir.exists() {
-        fs::remove_dir_all(&dir)?;
-    }
-    fs::create_dir_all(&dir)?;
-    manual(&dir, "", &screen)?;
-    let mut manuals = String::from("&[");
-    for path in &paths {
-        manuals += &format!(
-            "({path:?},include_str!(concat!(env!(\"OUT_DIR\"),\"/man/weavon-{}.1\"))),",
-            path.replace(' ', "-")
-        );
-        manual(&dir, path, &topics[*path])?;
-    }
-    manuals.push(']');
-    fs::write(out.join("manuals.rs"), manuals)?;
-    topics.insert("screen".into(), screen);
-    let mut bytes = String::new();
-    let mut fast = String::new();
+    topics.insert("screen".into(), screen.clone());
+    write_manuals(out, &screen, &paths, &topics)?;
+    let (mut bytes, mut fast) = (String::new(), String::new());
     for (name, value) in topics {
-        let pool = if name == "paths"
-            || name == "choices"
+        let is_fast = matches!(name.as_str(), "paths" | "choices" | "valued" | "scoped")
             || name.starts_with("flags ")
-            || name.starts_with("allowed ")
-        {
-            &mut fast
-        } else {
-            &mut bytes
-        };
+            || name.starts_with("allowed ");
+        let pool = if is_fast { &mut fast } else { &mut bytes };
         pool.push_str(&name);
         pool.push('\t');
         pool.push_str(&value);
@@ -462,6 +443,30 @@ pub(super) fn emit(spec: &Registry<'_>, out: &Path) -> io::Result<super::Topics>
         complete: fast,
         commands: bytes,
     })
+}
+
+fn write_manuals(
+    out: &Path,
+    screen: &str,
+    paths: &BTreeSet<&str>,
+    topics: &BTreeMap<String, String>,
+) -> io::Result<()> {
+    let dir = out.join("man");
+    if dir.exists() {
+        fs::remove_dir_all(&dir)?;
+    }
+    fs::create_dir_all(&dir)?;
+    manual(&dir, "", screen)?;
+    let mut manuals = String::from("&[");
+    for path in paths {
+        manuals += &format!(
+            "({path:?},include_str!(concat!(env!(\"OUT_DIR\"),\"/man/weavon-{}.1\"))),",
+            path.replace(' ', "-")
+        );
+        manual(&dir, path, &topics[*path])?;
+    }
+    manuals.push(']');
+    fs::write(out.join("manuals.rs"), manuals)
 }
 
 #[cfg(test)]

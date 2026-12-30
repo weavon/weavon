@@ -81,6 +81,12 @@ pub fn resolve<'a>(
     Defaults::default().resolve(args, defaults, fuel, &|_| false)
 }
 
+#[inline(never)]
+fn push_str(out: &mut BoundedVec<String>, s: &str, fuel: &mut Fuel) -> Result<()> {
+    out.push(join(&[s], fuel)?, fuel)?;
+    Ok(())
+}
+
 /// All guards for a job, including defaults files in application order.
 #[derive(Clone, Copy, Default)]
 pub struct Defaults(Guards);
@@ -106,6 +112,7 @@ impl Defaults {
     }
 
     /// Plan with all observed defaults and the host parser's option arities.
+    #[inline(never)]
     pub fn resolve<'a>(
         &mut self,
         args: &[&str],
@@ -156,7 +163,7 @@ impl Defaults {
             let mut report = Report::new(file, source, fuel)?;
             let (keys, _) = defaults_options(text, &mut report, fuel)?;
             for o in keys.iter() {
-                guards.observe(o)
+                guards.observe(o);
             }
             doctor::inspect_with(
                 &keys,
@@ -204,21 +211,21 @@ impl Defaults {
                 continue;
             }
             for s in &args[next..index] {
-                argv.push(join(&[s], fuel)?, fuel)?;
+                push_str(&mut argv, s, fuel)?;
             }
             next = index + o.width;
             if let Some((rule, s)) = edit {
                 if rule == Rewrite::Embed {
                     for token in s.split_ascii_whitespace() {
-                        argv.push(join(&[token], fuel)?, fuel)?;
+                        push_str(&mut argv, token, fuel)?;
                     }
                 } else if !s.is_empty() {
-                    argv.push(join(&[s], fuel)?, fuel)?;
+                    push_str(&mut argv, s, fuel)?;
                 }
             }
         }
         for s in &args[next..] {
-            argv.push(join(&[s], fuel)?, fuel)?;
+            push_str(&mut argv, s, fuel)?;
         }
         Ok(Some(Plan {
             preset,
@@ -226,7 +233,7 @@ impl Defaults {
             filter_api,
             pandoc_version: PANDOC_VERSION,
             math_default: match Id::M27.rule().variant("to").map(|v| v.action) {
-                Some(Disposition::PresetDefault(method)) if guards.math == 0 => Some(method),
+                Some(Disposition::PresetDefault(method)) if guards.math() == 0 => Some(method),
                 _ => None,
             },
             argv,

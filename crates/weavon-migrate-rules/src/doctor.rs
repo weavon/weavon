@@ -1,6 +1,11 @@
 use crate::{
     filter_scan::warns_citeproc,
-    rules::{self, Disposition, Id::*, Matcher, RULES, Rewrite},
+    rules::{
+        self, CHK_HIGHLIGHT, CHK_MATH, CHK_PDF_ENGINE, CHK_REFERENCE, CHK_SPLIT, Disposition,
+        G_CITATIONS, G_CITE_FILTERS, G_DIVISION, G_ENGINE, G_HEADINGS, G_HIGHLIGHT, G_MATH,
+        G_REFERENCE, G_SHIFT, G_SPLIT, G_STANDALONE, Id::*, Matcher, RULES, Rewrite, intern,
+        pool_str,
+    },
     *,
 };
 use alloc::borrow::Cow;
@@ -9,7 +14,6 @@ use weavon_base::BoundedVec;
 const HTML_WRITERS: [&str; 3] = ["html", "html4", rules::HTML5];
 const MARKDOWN_WRITER: &str = "markdown";
 const GFM_READER: &str = "gfm";
-const BIBLATEX_OPTION: &str = "biblatex";
 
 pub(crate) mod inputs;
 mod shell;
@@ -54,65 +58,18 @@ pub(crate) fn in_list(list: &str, needle: &str) -> bool {
 }
 
 #[inline(never)]
+pub(crate) fn in_pool_list(id: u8, needle: &str) -> bool {
+    in_list(pool_str(id), needle)
+}
+
+#[inline(never)]
 pub(crate) fn has_ext_in(file: &str, list: &str) -> bool {
     file.rsplit_once('.')
         .is_some_and(|(_, ext)| list.split('\n').any(|k| ext.eq_ignore_ascii_case(k)))
 }
 
 pub(crate) fn takes_value(key: &str) -> bool {
-    const KEYS: &str = "\
-from
-to
-filter
-lua-filter
-bibliography
-csl
-defaults
-css
-output
-math-method
-legacy-preset
-compat
-filter-api
-pdf-engine
-pdf-engine-opt
-latex-engine
-latex-engine-opt
-top-level-division
-reference-doc
-reference-docx
-reference-odt
-epub-stylesheet
-epub-chapter-level
-split-level
-wrap
-base-header-level
-shift-heading-level-by
-markdown-headings
-highlight-style
-syntax-highlighting
-resource-path
-template
-metadata
-metadata-file
-variable
-include-in-header
-include-before-body
-include-after-body
-print-default-template
-title-prefix
-data-dir
-extract-media
-number-offset
-request-header
-toc-depth
-columns
-log
-highlighting
-id-prefix
-abbreviations
-syntax-definition";
-    in_list(KEYS, key)
+    in_pool_list(rules::LIST_TAKES_VALUE, key)
 }
 
 pub(crate) fn key_alias(key: &str) -> &str {
@@ -129,29 +86,16 @@ pub(crate) fn parse<'a>(args: &'a [&str], fuel: &mut Fuel) -> Result<BoundedVec<
 }
 
 #[inline(never)]
-fn push_opt<'a>(
+pub(crate) fn push_opt<'a>(
     opts: &mut BoundedVec<Opt<'a>>,
-    key: &'a str,
-    value: Option<&'a str>,
-    at: (usize, usize),
-    width: usize,
-    bundled: bool,
+    opt: Opt<'a>,
     fuel: &mut Fuel,
 ) -> Result<()> {
-    opts.push(
-        Opt {
-            key,
-            value: value.map(Cow::Borrowed),
-            at,
-            width,
-            dynamic: false,
-            bundled,
-        },
-        fuel,
-    )?;
+    opts.push(opt, fuel)?;
     Ok(())
 }
 
+#[inline(never)]
 pub(crate) fn parse_with<'a>(
     args: &'a [&str],
     fuel: &mut Fuel,
@@ -173,6 +117,11 @@ pub(crate) fn parse_with<'a>(
         if raw == "--" {
             break;
         }
+        let take_next = |i: &mut usize| -> Option<&'a str> {
+            let next = args.get(*i).copied().filter(|&v| v != "--")?;
+            *i += 1;
+            Some(next)
+        };
         if let Some(body) = raw.strip_prefix("--") {
             let (key, mut value) = body
                 .split_once('=')
@@ -181,20 +130,19 @@ pub(crate) fn parse_with<'a>(
                 continue;
             }
             let key = key_alias(key);
-            if (takes_value(key) || required(raw))
-                && value.is_none()
-                && let Some(&next) = args.get(i).filter(|v| **v != "--")
-            {
-                value = Some(next);
-                i += 1;
+            if value.is_none() && (takes_value(key) || required(raw)) {
+                value = take_next(&mut i);
             }
             push_opt(
                 &mut opts,
-                key,
-                value,
-                (1, index + 1),
-                i - index,
-                false,
+                Opt {
+                    key,
+                    value: value.map(Cow::Borrowed),
+                    at: (1, index + 1),
+                    width: i - index,
+                    dynamic: false,
+                    bundled: false,
+                },
                 fuel,
             )?;
         } else if let Some(short) = raw.strip_prefix('-')
@@ -202,41 +150,36 @@ pub(crate) fn parse_with<'a>(
         {
             let clustered = short.chars().nth(1).is_some();
             for (pos, ch) in short.char_indices() {
+                let tail = &short[pos + ch.len_utf8()..];
                 if let Some(key) = rules::short(ch) {
-                    if takes_value(key) {
-                        let tail = &short[pos + ch.len_utf8()..];
-                        let mut value = (!tail.is_empty()).then_some(tail);
-                        if value.is_none()
-                            && let Some(&next) = args.get(i).filter(|v| **v != "--")
-                        {
-                            value = Some(next);
-                            i += 1;
-                        }
-                        push_opt(
-                            &mut opts,
+                    let valued = takes_value(key);
+                    let value = if valued {
+                        (!tail.is_empty())
+                            .then_some(tail)
+                            .or_else(|| take_next(&mut i))
+                    } else {
+                        None
+                    };
+                    push_opt(
+                        &mut opts,
+                        Opt {
                             key,
-                            value,
-                            (1, index + 1),
-                            i - index,
-                            pos > 0,
-                            fuel,
-                        )?;
+                            value: value.map(Cow::Borrowed),
+                            at: (1, index + 1),
+                            width: if valued { i - index } else { 1 },
+                            dynamic: false,
+                            bundled: if valued { pos > 0 } else { clustered },
+                        },
+                        fuel,
+                    )?;
+                    if valued {
                         break;
                     }
-                    push_opt(&mut opts, key, None, (1, index + 1), 1, clustered, fuel)?;
                 } else {
-                    let tail = &short[pos + ch.len_utf8()..];
-                    let mut single = [b'-', 0];
-                    let takes = ch.is_ascii() && {
-                        single[1] = ch as u8;
-                        core::str::from_utf8(&single).is_ok_and(required)
-                    };
-                    if (takes || (pos == 0 && required(raw)))
-                        && tail.is_empty()
-                        && i < args.len()
-                        && args[i] != "--"
-                    {
-                        i += 1;
+                    let single = [b'-', ch as u8];
+                    let takes = ch.is_ascii() && core::str::from_utf8(&single).is_ok_and(required);
+                    if tail.is_empty() && (takes || (pos == 0 && required(raw))) {
+                        let _ = take_next(&mut i);
                     }
                     break;
                 }
@@ -264,62 +207,70 @@ pub(crate) fn math(key: &str) -> bool {
         || M28.rule().variant(key).is_some()
 }
 
-fn is_false_bool(v: Option<&str>) -> bool {
-    v.is_some_and(|s| s.eq_ignore_ascii_case("false"))
-}
-
-fn is_true_bool(v: Option<&str>) -> bool {
-    v.is_some_and(|s| s.eq_ignore_ascii_case("true"))
+fn is_bool(v: Option<&str>, want: &str) -> bool {
+    v.is_some_and(|s| s.eq_ignore_ascii_case(want))
 }
 
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Guards {
-    pub math: usize,
-    pub citations: usize,
-    pub cite_filters: usize,
-    pub standalone: usize,
-    pub highlight: usize,
-    pub headings: usize,
-    pub division: usize,
-    pub split: usize,
-    pub shift: usize,
-    pub engine: usize,
-    pub reference: usize,
+    counts: [u32; 11],
     pub wrap: bool,
     pub unknown: bool,
 }
+
 impl Guards {
+    pub(crate) fn math(self) -> u32 {
+        self.counts[usize::from(G_MATH)]
+    }
+
+    pub(crate) fn get(self, slot: u8) -> u32 {
+        self.counts[usize::from(slot)]
+    }
+
     #[inline(never)]
     pub(crate) fn observe(&mut self, opt: &Opt<'_>) {
+        const CHK: u8 = 0x80;
+        const SLOTS: &[(u8, u8)] = &[
+            (intern("citeproc"), G_CITATIONS | CHK),
+            (intern("natbib"), G_CITATIONS),
+            (intern("biblatex"), G_CITATIONS),
+            (intern("self-contained"), G_STANDALONE),
+            (intern("standalone"), G_STANDALONE),
+            (intern("embed-resources"), G_STANDALONE),
+            (intern("markdown-headings"), G_HEADINGS),
+            (intern("atx-headers"), G_HEADINGS | CHK),
+            (intern("top-level-division"), G_DIVISION),
+            (intern("chapters"), G_DIVISION | CHK),
+            (intern("epub-chapter-level"), G_SPLIT),
+            (intern("split-level"), G_SPLIT),
+            (intern("base-header-level"), G_SHIFT),
+            (intern("shift-heading-level-by"), G_SHIFT),
+            (intern("latex-engine"), G_ENGINE),
+            (intern("pdf-engine"), G_ENGINE),
+            (intern("reference-docx"), G_REFERENCE),
+            (intern("reference-odt"), G_REFERENCE),
+            (intern("reference-doc"), G_REFERENCE),
+        ];
         let key = opt.key;
         let value = opt.value.as_deref();
         self.unknown |= opt.dynamic;
-        let disabled = is_false_bool(value);
+        let disabled = is_bool(value, "false");
         if math(key) && !(disabled && M28.rule().variant(key).is_some()) {
-            self.math += 1
+            self.counts[usize::from(G_MATH)] += 1;
         }
         if (M26.rule().variant(key).is_some() && !(disabled && key != "highlight-style"))
             || key == "syntax-highlighting"
         {
-            self.highlight += 1
+            self.counts[usize::from(G_HIGHLIGHT)] += 1;
         }
-        match key {
-            "citeproc" if !disabled => self.citations += 1,
-            "natbib" | BIBLATEX_OPTION => self.citations += 1,
-            "filter" if value.is_some_and(|v| warns_citeproc(v) || v == "citeproc") => {
-                self.cite_filters += 1
-            }
-            "self-contained" | "standalone" | "embed-resources" => self.standalone += 1,
-            "markdown-headings" => self.headings += 1,
-            "atx-headers" if !disabled => self.headings += 1,
-            "top-level-division" => self.division += 1,
-            "chapters" if !disabled => self.division += 1,
-            "epub-chapter-level" | "split-level" => self.split += 1,
-            "base-header-level" | "shift-heading-level-by" => self.shift += 1,
-            "latex-engine" | "pdf-engine" => self.engine += 1,
-            "reference-docx" | "reference-odt" | "reference-doc" => self.reference += 1,
-            "wrap" => self.wrap = true,
-            _ => {}
+        if key == "filter" && value.is_some_and(|v| warns_citeproc(v) || v == "citeproc") {
+            self.counts[usize::from(G_CITE_FILTERS)] += 1;
+        } else if key == "wrap" {
+            self.wrap = true;
+        } else if let Some(&(_, spec)) = SLOTS.iter().find(|&&(k, _)| pool_str(k) == key)
+            && !(spec & CHK != 0 && disabled)
+        {
+            self.counts[usize::from(spec & !CHK)] += 1;
         }
     }
 }
@@ -334,13 +285,9 @@ pub(crate) fn inspect(
 ) -> Result<()> {
     let mut g = Guards::default();
     for o in opts {
-        g.observe(o)
+        g.observe(o);
     }
     inspect_with(opts, ctx, target, piped, g, report, fuel)
-}
-
-fn has_lua_ext(path: &str) -> bool {
-    has_ext_in(path, "lua")
 }
 
 #[inline(never)]
@@ -355,29 +302,24 @@ fn track_reference(
         return Ok(());
     }
     use filter_scan::Script;
+    let is_lua = has_ext_in(val, "lua");
     let kind = match o.key {
         "filter" if !warns_citeproc(val) && val != "citeproc" => {
-            Some(if yaml && has_lua_ext(val) {
+            if yaml && is_lua {
                 Script::LuaFilter
             } else {
                 Script::External
-            })
+            }
         }
-        "lua-filter" => Some(Script::LuaFilter),
-        "to" if has_lua_ext(val) => Some(Script::LuaWriter),
-        "defaults" => Some(Script::Defaults),
-        "css" => Some(Script::Stylesheet),
-        "template" => Some(Script::Template),
-        _ => None,
-    };
-    let Some(kind) = kind else {
-        return Ok(());
+        "lua-filter" => Script::LuaFilter,
+        "to" if is_lua => Script::LuaWriter,
+        "defaults" => Script::Defaults,
+        "css" => Script::Stylesheet,
+        "template" => Script::Template,
+        _ => return Ok(()),
     };
     if !report::local(val) || val.contains(['$', '\x60']) {
-        if matches!(
-            kind,
-            Script::Defaults | Script::External | Script::LuaFilter | Script::LuaWriter
-        ) {
+        if !matches!(kind, Script::Stylesheet | Script::Template) {
             report.complete = false;
         }
     } else {
@@ -394,6 +336,7 @@ fn track_reference(
     Ok(())
 }
 
+#[inline(never)]
 pub(crate) fn inspect_with(
     opts: &[Opt<'_>],
     ctx: Context<'_>,
@@ -423,7 +366,7 @@ pub(crate) fn inspect_with(
                 Matcher::CitationIntent
                     if implicit
                         && !ctx.metadata_only
-                        && g.citations + g.cite_filters == 0
+                        && g.get(G_CITATIONS) + g.get(G_CITE_FILTERS) == 0
                         && !val.is_empty() =>
                 {
                     true
@@ -435,19 +378,14 @@ pub(crate) fn inspect_with(
                 {
                     false
                 }
-                Matcher::BibliographyFormat
-                    if has_ext_in(
-                        val,
-                        "mods\nris\nmedline\nmed\nnbib\nisi\nenw\nendnote\ncopac",
-                    ) =>
-                {
+                Matcher::BibliographyFormat if has_ext_in(val, pool_str(rules::LIST_BIB_EXTS)) => {
                     false
                 }
                 Matcher::MarkdownHeadings if o.key == "base-header-level" => false,
                 Matcher::MarkdownHeadings
                     if implicit
                         && Some(i) == last_to
-                        && g.headings == 0
+                        && g.get(G_HEADINGS) == 0
                         && format == Some(MARKDOWN_WRITER) =>
                 {
                     true
@@ -466,7 +404,7 @@ pub(crate) fn inspect_with(
                 Matcher::FirstHeading
                     if implicit
                         && ctx.first_heading == Some(2)
-                        && !is_false_bool(o.value.as_deref()) =>
+                        && !is_bool(o.value.as_deref(), "false") =>
                 {
                     true
                 }
@@ -474,7 +412,7 @@ pub(crate) fn inspect_with(
                     if implicit
                         && Some(i) == last_to
                         && html
-                        && g.math == 0
+                        && g.get(G_MATH) == 0
                         && ctx.has_formulas != Some(false) =>
                 {
                     true
@@ -497,48 +435,24 @@ pub(crate) fn inspect_with(
     Ok(())
 }
 
-fn needs_shell_quote(value: &str) -> bool {
-    value.bytes().any(|b| {
-        b.is_ascii_whitespace()
-            || matches!(
-                b,
-                b'"' | b'\''
-                    | b'\\'
-                    | b'*'
-                    | b'?'
-                    | b';'
-                    | b'&'
-                    | b'|'
-                    | b'<'
-                    | b'>'
-                    | b'('
-                    | b')'
-                    | b'['
-                    | b']'
-                    | b'{'
-                    | b'}'
-                    | b'#'
-                    | b'~'
-                    | b'!'
-            )
-    })
-}
-
 #[inline(never)]
 fn shell_quote(value: &str, fuel: &mut Fuel) -> Result<String> {
-    if !needs_shell_quote(value) {
+    if !value
+        .bytes()
+        .any(|b| b.is_ascii_whitespace() || b"\"'\\*?;|&<>()[]{}#~!".contains(&b))
+    {
         return join(&[value], fuel);
     }
     let mut buf = BoundedBuf::new();
-    buf.extend_from_slice(b"'", fuel)?;
+    push_bytes(&mut buf, b"'", fuel)?;
     for part in value.split('\'') {
         if buf.len() > 1 {
-            buf.extend_from_slice(b"'\\''", fuel)?;
+            push_bytes(&mut buf, b"'\\''", fuel)?;
         }
-        buf.extend_from_slice(part.as_bytes(), fuel)?;
+        push_bytes(&mut buf, part.as_bytes(), fuel)?;
     }
-    buf.extend_from_slice(b"'", fuel)?;
-    String::from_utf8(buf.into_vec()).map_err(|_| Error::InvalidInput)
+    push_bytes(&mut buf, b"'", fuel)?;
+    into_utf8(buf)
 }
 
 fn needs_yaml_quote(value: &str) -> bool {
@@ -546,72 +460,27 @@ fn needs_yaml_quote(value: &str) -> bool {
     let Some(&first) = bytes.first() else {
         return true;
     };
-    if value.starts_with(char::is_whitespace)
-        || value.ends_with(char::is_whitespace)
-        || matches!(
-            first,
-            b'-' | b'?'
-                | b':'
-                | b','
-                | b'['
-                | b']'
-                | b'{'
-                | b'}'
-                | b'#'
-                | b'&'
-                | b'*'
-                | b'!'
-                | b'|'
-                | b'>'
-                | b'\''
-                | b'"'
-                | b'%'
-                | b'@'
-                | b'`'
-                | b'~'
-                | b'+'
-        )
+    let last = bytes[bytes.len() - 1];
+    first.is_ascii_whitespace()
+        || last.is_ascii_whitespace()
+        || b"-?:,[]{}#&*!|>'\"%@`~+".contains(&first)
         || matches!(value, "=" | "<<" | "...")
         || (first == b'.'
             && (value.eq_ignore_ascii_case(".inf")
                 || value.eq_ignore_ascii_case(".nan")
                 || bytes.get(1).is_some_and(u8::is_ascii_digit)))
-        || "null\ntrue\nfalse\nyes\nno\non\noff\ny\nn"
+        || pool_str(rules::LIST_YAML_KW)
             .split('\n')
             .any(|kw| value.eq_ignore_ascii_case(kw))
         || (first.is_ascii_digit()
-            && (bytes.iter().all(|&b| {
-                b.is_ascii_digit()
-                    || matches!(
-                        b,
-                        b'_' | b'.' | b'+' | b'-' | b'e' | b'E' | b't' | b'T' | b'z' | b'Z'
-                    )
-            }) || (first == b'0'
-                && bytes
-                    .get(1)
-                    .is_some_and(|b| matches!(b, b'x' | b'X' | b'o' | b'O' | b'b' | b'B')))))
-    {
-        return true;
-    }
-    value.chars().any(|c| {
-        c < ' '
-            || c == '\x7f'
-            || matches!(
-                c,
-                '#' | ':'
-                    | '['
-                    | ']'
-                    | '{'
-                    | '}'
-                    | '\''
-                    | '"'
-                    | ','
-                    | '\\'
-                    | '\u{85}'
-                    | '\u{2028}'
-                    | '\u{2029}'
-            )
-    })
+            && (bytes
+                .iter()
+                .all(|b| b.is_ascii_digit() || b"_.+-eEtTzZ".contains(b))
+                || (first == b'0' && bytes.get(1).is_some_and(|b| b"xXoObB".contains(b)))))
+        || bytes
+            .iter()
+            .any(|&b| b < b' ' || b == 0x7f || b"#:[]{}'\",\\".contains(&b))
+        || value.contains(['\u{85}', '\u{2028}', '\u{2029}'])
 }
 
 #[inline(never)]
@@ -621,47 +490,44 @@ fn yaml_scalar(value: &str, fuel: &mut Fuel) -> Result<String> {
     }
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut buf = BoundedBuf::new();
-    buf.extend_from_slice(b"\"", fuel)?;
+    push_bytes(&mut buf, b"\"", fuel)?;
     for c in value.chars() {
-        match c {
-            '\\' => buf.extend_from_slice(b"\\\\", fuel)?,
-            '"' => buf.extend_from_slice(b"\\\"", fuel)?,
-            '\t' => buf.extend_from_slice(b"\\t", fuel)?,
-            '\n' => buf.extend_from_slice(b"\\n", fuel)?,
-            '\r' => buf.extend_from_slice(b"\\r", fuel)?,
-            '\u{85}' => buf.extend_from_slice(b"\\N", fuel)?,
-            '\u{2028}' => buf.extend_from_slice(b"\\L", fuel)?,
-            '\u{2029}' => buf.extend_from_slice(b"\\P", fuel)?,
+        let mut tmp = [0u8; 4];
+        let slice: &[u8] = match c {
+            '\\' => b"\\\\",
+            '"' => b"\\\"",
+            '\t' => b"\\t",
+            '\n' => b"\\n",
+            '\r' => b"\\r",
+            '\u{85}' => b"\\N",
+            '\u{2028}' => b"\\L",
+            '\u{2029}' => b"\\P",
             c if c < ' ' || c == '\x7f' => {
                 let v = c as usize;
-                buf.extend_from_slice(&[b'\\', b'x', HEX[v >> 4], HEX[v & 0xf]], fuel)?;
+                tmp = [b'\\', b'x', HEX[v >> 4], HEX[v & 0xf]];
+                &tmp
             }
-            _ => buf.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes(), fuel)?,
-        }
+            _ => c.encode_utf8(&mut tmp).as_bytes(),
+        };
+        push_bytes(&mut buf, slice, fuel)?;
     }
-    buf.extend_from_slice(b"\"", fuel)?;
-    String::from_utf8(buf.into_vec()).map_err(|_| Error::InvalidInput)
+    push_bytes(&mut buf, b"\"", fuel)?;
+    into_utf8(buf)
 }
 
 #[inline(never)]
 fn format_kv(key: &str, v: &str, target: Target, fuel: &mut Fuel) -> Result<String> {
     match target {
-        Target::Yaml => {
-            if matches!(key, "shift-heading-level-by" | "split-level") {
-                join(&[key, ": ", v], fuel)
-            } else {
-                let quoted = yaml_scalar(v, fuel)?;
-                join(&[key, ": ", &quoted], fuel)
-            }
+        Target::Yaml if matches!(key, "shift-heading-level-by" | "split-level") => {
+            join(&[key, ": ", v], fuel)
         }
-        Target::Shell => {
-            let quoted = shell_quote(v, fuel)?;
-            join(&["--", key, "=", &quoted], fuel)
-        }
+        Target::Yaml => join(&[key, ": ", &yaml_scalar(v, fuel)?], fuel),
+        Target::Shell => join(&["--", key, "=", &shell_quote(v, fuel)?], fuel),
         Target::Argv => join(&["--", key, "=", v], fuel),
     }
 }
 
+#[inline(never)]
 pub(crate) fn replacement(
     plan: Rewrite,
     o: &Opt<'_>,
@@ -682,18 +548,18 @@ pub(crate) fn replacement(
     {
         return Ok(None);
     }
-    let disabled = yaml && is_false_bool(val);
-    if disabled && matches!(plan, Replace(_) | Remove | Math) {
+    let disabled = yaml && is_bool(val, "false");
+    if disabled && matches!(plan, Replace(..) | Remove | Math) {
         return Ok(Some(String::new()));
     }
-    let enabled = val.is_none()
-        || (yaml && is_true_bool(val))
-        || (o.key == "self-contained" && is_true_bool(val));
-    let fix = match plan {
-        Citeproc if v == "pandoc-citeproc" && g.cite_filters == 1 && g.citations == 0 => {
+    let enabled = val.is_none() || ((yaml || o.key == "self-contained") && is_bool(val, "true"));
+    let out = match plan {
+        Citeproc
+            if v == "pandoc-citeproc" && g.get(G_CITE_FILTERS) == 1 && g.get(G_CITATIONS) == 0 =>
+        {
             join(&[if yaml { "citeproc" } else { "--citeproc" }], fuel)?
         }
-        Embed if enabled && g.standalone == 1 => join(
+        Embed if enabled && g.get(G_STANDALONE) == 1 => join(
             &[if yaml {
                 "embed-resources: true\nstandalone: true"
             } else {
@@ -702,69 +568,68 @@ pub(crate) fn replacement(
             fuel,
         )?,
         Remove if enabled => String::new(),
-        Replace(s) if enabled => {
-            if match o.key {
-                "chapters" => g.division > 1,
-                "atx-headers" => g.headings > 1,
-                _ => g.highlight > 1,
-            } {
-                return Ok(None);
+        Replace(text_id, slot) if enabled && g.get(slot) <= 1 => {
+            let text = pool_str(text_id);
+            if yaml && let Some((k, val)) = text.strip_prefix("--").and_then(|s| s.split_once('='))
+            {
+                format_kv(k, val, target, fuel)?
+            } else {
+                join(&[text], fuel)?
             }
-            join(&[rules::pool_str(s)], fuel)?
         }
-        HeadingShift if g.shift == 1 => {
+        HeadingShift if g.get(G_SHIFT) == 1 => {
             let Some(n) = v.parse::<usize>().ok().filter(|n| (1..=5).contains(n)) else {
                 return Ok(None);
             };
-            return Ok(Some(format_kv(
+            format_kv(
                 "shift-heading-level-by",
                 ["0", "1", "2", "3", "4"][n - 1],
                 target,
                 fuel,
-            )?));
+            )?
         }
-        Rename(key_id) => {
-            let key = rules::pool_str(key_id);
-            let valid = match key {
-                "pdf-engine" => {
-                    g.engine == 1 && in_list("pdflatex\nlualatex\nxelatex\ntectonic\nlatexmk", v)
+        Rename(key_id, chk) => {
+            let valid = match chk {
+                CHK_PDF_ENGINE => g.get(G_ENGINE) == 1 && in_pool_list(rules::LIST_PDF_ENGINES, v),
+                CHK_REFERENCE => g.get(G_REFERENCE) == 1,
+                CHK_HIGHLIGHT => g.get(G_HIGHLIGHT) == 1,
+                CHK_SPLIT => {
+                    g.get(G_SPLIT) == 1 && v.len() == 1 && matches!(v.as_bytes()[0], b'1'..=b'6')
                 }
-                "reference-doc" => g.reference == 1,
-                "syntax-highlighting" => g.highlight == 1,
-                "split-level" => {
-                    g.split == 1 && v.len() == 1 && matches!(v.as_bytes()[0], b'1'..=b'6')
-                }
-                "math-method" => g.math == 1 && !v.is_empty(),
+                CHK_MATH => g.get(G_MATH) == 1 && !v.is_empty(),
                 _ => true,
             };
             if !valid {
                 return Ok(None);
             }
-            return Ok(Some(format_kv(key, v, target, fuel)?));
+            format_kv(pool_str(key_id), v, target, fuel)?
         }
-        Math if g.math == 1
-            && !v.is_empty()
-            && !is_false_bool(val)
-            && matches!(o.key, "mathjax" | "katex" | "webtex")
-            && !is_true_bool(val) =>
-        {
-            if yaml {
-                let quoted = yaml_scalar(v, fuel)?;
-                return Ok(Some(join(
-                    &["math-method:\n  method: ", o.key, "\n  url: ", &quoted],
-                    fuel,
-                )?));
+        Math if g.get(G_MATH) == 1 => {
+            if !v.is_empty()
+                && !is_bool(val, "false")
+                && !is_bool(val, "true")
+                && matches!(o.key, "mathjax" | "katex" | "webtex")
+            {
+                if yaml {
+                    join(
+                        &[
+                            "math-method:\n  method: ",
+                            o.key,
+                            "\n  url: ",
+                            &yaml_scalar(v, fuel)?,
+                        ],
+                        fuel,
+                    )?
+                } else {
+                    format_kv("math-method", &join(&[o.key, ":", v], fuel)?, target, fuel)?
+                }
+            } else if enabled {
+                format_kv("math-method", o.key, target, fuel)?
+            } else {
+                return Ok(None);
             }
-            let combined = join(&[o.key, ":", v], fuel)?;
-            return Ok(Some(format_kv("math-method", &combined, target, fuel)?));
-        }
-        Math if g.math == 1 && enabled => {
-            return Ok(Some(format_kv("math-method", o.key, target, fuel)?));
         }
         _ => return Ok(None),
     };
-    if yaml && let Some((key, value)) = fix.strip_prefix("--").and_then(|s| s.split_once('=')) {
-        return Ok(Some(format_kv(key, value, target, fuel)?));
-    }
-    Ok(Some(fix))
+    Ok(Some(out))
 }

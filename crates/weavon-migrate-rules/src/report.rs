@@ -202,16 +202,15 @@ impl<'a> Report<'a> {
         let mut out = Output::new(fuel);
         for f in self.findings.iter() {
             out.raw(self.file)?;
-            out.raw(":")?;
-            out.num(f.line)?;
-            out.raw(":")?;
-            out.num(f.column)?;
+            out.kv_num(":", f.line)?;
+            out.kv_num(":", f.column)?;
             out.raw(" [")?;
             out.raw(f.rule.name())?;
-            out.raw("] ")?;
-            if f.conditional {
-                out.raw("Check the source patch. ")?;
-            }
+            out.raw(if f.conditional {
+                "] Check the source patch. "
+            } else {
+                "] "
+            })?;
             out.raw(
                 f.replacement
                     .as_deref()
@@ -224,44 +223,37 @@ impl<'a> Report<'a> {
             out.raw(self.file)?;
             out.raw(": incomplete scan\n")?;
         }
-        out.finish()
+        into_utf8(out.buf)
     }
     /// Serialize the report as versioned JSON.
     #[inline(never)]
     pub fn json(&self, fuel: &mut Fuel) -> Result<String> {
         let mut out = Output::new(fuel);
-        out.raw("{\"complete\":")?;
-        out.flag(self.complete)?;
-        out.raw(",\"file\":")?;
-        out.quote(self.file)?;
+        out.kv_flag("{\"complete\":", self.complete)?;
+        out.kv_str(",\"file\":", self.file)?;
         out.raw(",\"findings\":[")?;
         for (n, f) in self.findings.iter().enumerate() {
-            if n > 0 {
-                out.raw(",")?;
-            }
             let rule = f.rule.rule();
-            out.raw("{\"column\":")?;
-            out.num(f.column)?;
-            out.raw(",\"conditional\":")?;
-            out.flag(f.conditional)?;
-            out.raw(",\"effect\":\"")?;
-            out.raw(rule.effect.name())?;
-            out.raw("\",\"evidence\":")?;
-            out.quote(f.evidence)?;
-            out.raw(",\"hint\":")?;
-            out.quote(rule.hint())?;
-            out.raw(",\"line\":")?;
-            out.num(f.line)?;
-            out.raw(",\"replacement\":")?;
-            out.optional(f.replacement.as_deref())?;
-            out.raw(",\"rule\":\"")?;
-            out.raw(f.rule.name())?;
-            out.raw("\"}")?;
+            out.kv_num(
+                if n > 0 {
+                    ",{\"column\":"
+                } else {
+                    "{\"column\":"
+                },
+                f.column,
+            )?;
+            out.kv_flag(",\"conditional\":", f.conditional)?;
+            out.kv_str(",\"effect\":", rule.effect.name())?;
+            out.kv_str(",\"evidence\":", f.evidence)?;
+            out.kv_str(",\"hint\":", rule.hint())?;
+            out.kv_num(",\"line\":", f.line)?;
+            out.kv_opt(",\"replacement\":", f.replacement.as_deref())?;
+            out.kv_str(",\"rule\":", f.rule.name())?;
+            out.raw("}")?;
         }
-        out.raw("],\"from\":")?;
-        out.optional(self.source.pin)?;
+        out.kv_opt("],\"from\":", self.source.pin)?;
         out.raw(",\"schema\":\"weavon.migration\",\"version\":1}")?;
-        out.finish()
+        into_utf8(out.buf)
     }
 }
 
@@ -305,14 +297,17 @@ impl<'a> Output<'a> {
             fuel,
         }
     }
+    #[inline(never)]
     fn raw(&mut self, s: &str) -> Result<()> {
         self.fuel.step(s.len())?;
-        self.buf.extend_from_slice(s.as_bytes(), self.fuel)?;
-        Ok(())
+        push_bytes(&mut self.buf, s.as_bytes(), self.fuel)
     }
-    fn flag(&mut self, b: bool) -> Result<()> {
+    #[inline(never)]
+    fn kv_flag(&mut self, prefix: &str, b: bool) -> Result<()> {
+        self.raw(prefix)?;
         self.raw(if b { "true" } else { "false" })
     }
+    #[inline(never)]
     fn num(&mut self, mut n: usize) -> Result<()> {
         let mut digits = [0u8; 20];
         let mut i = digits.len();
@@ -327,36 +322,30 @@ impl<'a> Output<'a> {
         let s = core::str::from_utf8(&digits[i..]).map_err(|_| Error::InvalidInput)?;
         self.raw(s)
     }
-    fn optional(&mut self, s: Option<&str>) -> Result<()> {
+    #[inline(never)]
+    fn kv_num(&mut self, prefix: &str, n: usize) -> Result<()> {
+        self.raw(prefix)?;
+        self.num(n)
+    }
+    #[inline(never)]
+    fn kv_str(&mut self, prefix: &str, s: &str) -> Result<()> {
+        self.raw(prefix)?;
+        self.quote(s)
+    }
+    #[inline(never)]
+    fn kv_opt(&mut self, prefix: &str, s: Option<&str>) -> Result<()> {
+        self.raw(prefix)?;
         match s {
             Some(value) => self.quote(value),
             None => self.raw("null"),
         }
     }
+    #[inline(never)]
     fn quote(&mut self, s: &str) -> Result<()> {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
         self.raw("\"")?;
-        for c in s.chars() {
-            match c {
-                '\\' => self.raw("\\\\")?,
-                '"' => self.raw("\\\"")?,
-                '\n' => self.raw("\\n")?,
-                '\r' => self.raw("\\r")?,
-                '\t' => self.raw("\\t")?,
-                '\u{8}' => self.raw("\\b")?,
-                '\u{c}' => self.raw("\\f")?,
-                c if c < ' ' => {
-                    let v = c as usize;
-                    let esc = [b'\\', b'u', b'0', b'0', HEX[v >> 4], HEX[v & 0xf]];
-                    let text = core::str::from_utf8(&esc).map_err(|_| Error::InvalidInput)?;
-                    self.raw(text)?;
-                }
-                _ => self.raw(c.encode_utf8(&mut [0; 4]))?,
-            }
-        }
+        weavon_base::json::escape(s, weavon_base::json::Escapes::Required, |piece| {
+            self.raw(piece)
+        })?;
         self.raw("\"")
-    }
-    fn finish(self) -> Result<String> {
-        String::from_utf8(self.buf.into_vec()).map_err(|_| Error::InvalidInput)
     }
 }

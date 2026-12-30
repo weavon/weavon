@@ -56,6 +56,27 @@ impl Message {
     }
 }
 
+#[cfg(feature = "format-office")]
+#[cold]
+#[inline(never)]
+pub(crate) fn format_ops_msg(index: usize, args: &[&str]) -> String {
+    const BASE: usize =
+        FIELDS_PER_RULE * super::rules::ALL.len() + Message::UnreadData as usize + 1;
+    let template = field(BASE + index);
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    for &arg in args {
+        let Some((head, tail)) = rest.split_once("{}") else {
+            break;
+        };
+        out.push_str(head);
+        out.push_str(arg);
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
 fn field(index: usize) -> &'static str {
     static TEXT: OnceLock<String> = OnceLock::new();
     static TABLE: OnceLock<Vec<&str>> = OnceLock::new();
@@ -115,6 +136,20 @@ fn pattern(text: &'static str) -> Option<Pattern> {
 #[cfg(test)]
 mod tests {
     use super::{PATTERN_END, PATTERNS, STEP_END, patterns};
+
+    #[cfg(feature = "format-office")]
+    #[test]
+    fn edit_ops_messages_match_the_source_text() {
+        macro_rules! ops_messages {
+            ($($name:ident = $text:literal;)*) => {{
+                let expected = [$($text),*];
+                for (index, text) in expected.iter().enumerate() {
+                    assert_eq!(super::format_ops_msg(index, &[]), *text);
+                }
+            }};
+        }
+        include!("../../data/edit_ops_messages.rs");
+    }
 
     #[test]
     fn each_record_of_the_pattern_blob_parses_in_the_order_of_the_scan() {

@@ -10,8 +10,12 @@ homepage.workspace = true
 authors.workspace = true
 exclude = ["tests/"]
 
+[features]
+cold-tables = ["dep:weavon-data"]
+
 [dependencies]
 weavon-base = { workspace = true }
+weavon-data = { workspace = true, optional = true }
 
 [lints]
 workspace = true

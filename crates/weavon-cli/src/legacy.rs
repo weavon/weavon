@@ -194,29 +194,25 @@ impl Job {
                     }
                 } else {
                     let mut target_key: Option<String> = None;
-                    let mut all_ok = !items.is_empty();
-                    for item in items {
-                        let Some(raw) = item.scalar_text() else {
-                            all_ok = false;
-                            break;
-                        };
-                        let Some(fix) = self.rewrite(&name, raw)? else {
-                            all_ok = false;
-                            break;
-                        };
-                        let Some((k, _)) = fix.split_once(": ") else {
-                            all_ok = false;
-                            break;
-                        };
-                        if target_key.as_deref().is_some_and(|prev| prev != k) {
-                            all_ok = false;
-                            break;
-                        }
-                        if target_key.is_none() {
-                            target_key = Some(k.to_owned());
-                        }
-                    }
-                    if all_ok && let Some(k) = target_key {
+                    let ok = !items.is_empty()
+                        && items.iter().try_fold(true, |ok, item| -> Result<bool> {
+                            if !ok {
+                                return Ok(false);
+                            }
+                            let Some((k, _)) = item
+                                .scalar_text()
+                                .map(|raw| self.rewrite(&name, raw))
+                                .transpose()?
+                                .flatten()
+                                .and_then(|fix| {
+                                    fix.split_once(": ").map(|(k, _)| (k.to_owned(), ()))
+                                })
+                            else {
+                                return Ok(false);
+                            };
+                            Ok(*target_key.get_or_insert_with(|| k.clone()) == k)
+                        })?;
+                    if ok && let Some(k) = target_key {
                         set(&mut key, &k);
                     }
                 }

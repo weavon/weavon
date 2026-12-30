@@ -1,0 +1,36 @@
+ops_messages! {
+    InvalidJson = "The SPEC is not valid JSON: {}";
+    NoOp = "The SPEC has no operation.";
+    OpObject = "Each operation is a JSON object.";
+    TrackOnly = "Give author and date only with track-changes.";
+    GiveCommentTarget = "Give find, at or para-id.";
+    GiveAtOrParaId = "Give at or para-id.";
+    GiveAfterRow = "Give after-row.";
+    BadMissing = "missing is {}, not error, keep or empty.";
+    RowAfterLast = "The row is after the last row.";
+    CountZero = "count is 0.";
+    NoOperation = "{} files have no operation {}.";
+    BadChartType = "type is {}, not bar, hbar, line, area, pie or scatter.";
+    UnknownField = "The operation has no field {}. Its fields are {}.";
+    GiveOnce = "Give {} once.";
+    NotText = "{} is not text.";
+    GiveField = "Give {}.";
+    NotWholeNumber = "{} is not a whole number.";
+    CountsFromOne = "{} is 0, and it counts from 1.";
+    NotBool = "{} is not true or false.";
+    OneTarget = "Give one of at, para-id and part.";
+    NotBothAtPara = "Give at or para-id, not both.";
+    NotParaBlock = "{} is not a paragraph block such as b12.";
+    NotParaId = "{} is not a w14:paraId of hex digits.";
+    NotCellRange = "{} is not a cell or a range such as Data/B2 or Data/A1:C9.";
+    NotBothAtShape = "Give at, or slide and shape, not both.";
+    GiveAtOrShape = "Give at, or slide and shape.";
+    NotNumber = "value {} is not a number.";
+    WrongType = "The value is not of type {}.";
+    BadValueKind = "value is not text, a number, true, false or null.";
+    NotUtf8 = "{} is not UTF-8 text.";
+    FileInvalidJson = "{} is not valid JSON: {}";
+    UseSetPair = "Use --set NAME=VALUE.";
+    FillNotObject = "The fill data is not a JSON object.";
+    PathFillNotObject = "{} in the fill data is not a JSON object.";
+}

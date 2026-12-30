@@ -15,22 +15,47 @@ pub(super) enum Change {
     Ask(Out),
 }
 
-fn only(op: JsonValue<'_>, keys: &[&str]) -> Result<(), ToolError> {
+#[cold]
+#[inline(never)]
+fn opt_err<T>(message: &'static str) -> Result<T, ToolError> {
+    Err(ToolError::option(message))
+}
+
+#[inline(never)]
+fn only(op: JsonValue<'_>, keys: &str) -> Result<(), ToolError> {
     if !op.is_object()
         || op
             .entries()
-            .any(|(name, _)| name != "op" && !keys.contains(&name))
+            .any(|(name, _)| name != "op" && !keys.split(' ').any(|k| k == name))
     {
-        return Err(ToolError::option(cold!("Unknown operation field.")));
+        return opt_err(cold!("Unknown operation field."));
     }
     Ok(())
 }
 
+#[inline(never)]
 fn one<'a>(part: Option<&'a str>, other: Option<&'a str>) -> Result<Option<&'a str>, ToolError> {
     if part.is_some() && other.is_some() {
-        return Err(ToolError::option(cold!("Give the selection once.")));
+        return opt_err(cold!("Give the selection once."));
     }
     Ok(part.or(other))
+}
+
+#[inline(never)]
+fn optional_str<'t>(item: JsonValue<'t>, key: &str) -> Result<Option<&'t str>, ToolError> {
+    item.lookup(key)
+        .map(|_| Args(Some(item)).need(key))
+        .transpose()
+}
+
+#[inline(never)]
+fn one_field<'t>(item: JsonValue<'t>, name: &str, alias: &str) -> Result<&'t str, ToolError> {
+    let key = match (item.lookup(name).is_some(), item.lookup(alias).is_some()) {
+        (true, true) => return opt_err(cold!("Give each operation field once.")),
+        (false, true) => alias,
+        _ => name,
+    };
+    Args(Some(item)).need(key)
 }
 
 impl McpServer {
@@ -61,7 +86,7 @@ impl McpServer {
         }
         let choices = a.0.and_then(|v| v.lookup("choices"));
         if Args(Some(first)).str("op") == Some("convert") {
-            only(first, &["to", "from"])?;
+            only(first, "to from")?;
             if items.next().is_some()
                 || at.is_some()
                 || choices.is_some()
@@ -69,21 +94,17 @@ impl McpServer {
                 || a.str("output").is_none()
                 || a.str("analysis_id").is_some()
             {
-                return Err(ToolError::option(cold!(
-                    "Give one conversion and a separate output path."
-                )));
+                return opt_err(cold!("Give one conversion and a separate output path."));
             }
             let op = Args(Some(first));
             let to = op.need("to")?;
-            if first.lookup("from").is_some() {
-                op.need("from")?;
-            }
+            optional_str(first, "from")?;
             let mut options = self.options(op, to);
             options.from = Some(input_format(op, bytes, Some(path))?);
             let bytes = match self.convert_source(bytes, Some(path), to, options, cx)? {
                 Out::Blob { bytes, .. } => bytes,
                 Out::Text(text) => text.into_bytes(),
-                _ => return Err(ToolError::option(cold!("Expected a converted document."))),
+                _ => return opt_err(cold!("Expected a converted document.")),
             };
             return Ok(Change::Applied(Edited {
                 bytes,
@@ -95,35 +116,21 @@ impl McpServer {
             return office(a, ops, path, bytes, at, cx, format);
         }
         if choices.is_some() || is_docx(a, bytes, path) {
-            return Err(ToolError::option(cold!(
+            return opt_err(cold!(
                 "This edit needs an Office document and office-edit support."
-            )));
+            ));
         }
         let mut text_ops = Vec::new();
         for item in ops.items() {
-            only(
-                item,
-                &["old", "new", "find", "replace", "all", "replace_all", "at"],
-            )?;
-            let op = Args(Some(item));
-            if !matches!(op.need("op")?, "text" | "replace-text") {
-                return Err(ToolError::option(cold!("Use text to edit a text file.")));
+            only(item, "old new find replace all replace_all at")?;
+            if !matches!(Args(Some(item)).need("op")?, "text" | "replace-text") {
+                return opt_err(cold!("Use text to edit a text file."));
             }
-            let field = |name, alias| {
-                if item.lookup(alias).is_some() {
-                    if item.lookup(name).is_some() {
-                        return Err(ToolError::option(cold!("Give each operation field once.")));
-                    }
-                    op.need(alias)
-                } else {
-                    op.need(name)
-                }
-            };
-            let all = one(
+            let all_key = one(
                 item.lookup("all").map(|_| "all"),
                 item.lookup("replace_all").map(|_| "replace_all"),
             )?;
-            let all = all
+            let all = all_key
                 .map(|name| {
                     item.lookup(name)
                         .and_then(|v| v.as_bool())
@@ -131,15 +138,10 @@ impl McpServer {
                 })
                 .transpose()?
                 .unwrap_or(false);
-            let selected = if item.lookup("at").is_some() {
-                Some(op.need("at")?)
-            } else {
-                None
-            };
             text_ops.push(Text {
-                old: field("old", "find")?,
-                new: field("new", "replace")?,
-                at: one(at, selected)?,
+                old: one_field(item, "old", "find")?,
+                new: one_field(item, "new", "replace")?,
+                at: one(at, optional_str(item, "at")?)?,
                 all,
             });
         }
@@ -166,14 +168,7 @@ fn office(
         for item in ops.items() {
             let op = Args(Some(item));
             let name = op.need("op")?;
-            let select = one(
-                at,
-                if item.lookup("at").is_some() {
-                    Some(op.need("at")?)
-                } else {
-                    None
-                },
-            )?;
+            let select = one(at, optional_str(item, "at")?)?;
             let part = select
                 .map(|s| {
                     if matches!(format, edit::ops::Format::Docx) || s.contains('#') {

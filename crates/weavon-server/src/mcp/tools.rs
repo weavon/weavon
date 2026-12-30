@@ -502,6 +502,10 @@ impl Listed {
 }
 
 impl Tool {
+    pub(super) fn name(&self) -> &'static str {
+        self.name
+    }
+
     pub(super) fn writes(&self) -> bool {
         !matches!(self.effect, Effect::ReadOnly)
     }

@@ -461,6 +461,21 @@ impl McpServer {
         context
     }
 
+    #[inline(never)]
+    fn resolve_tool<'t>(
+        params: Option<JsonValue<'t>>,
+    ) -> Result<(&'static Tool, Option<JsonValue<'t>>), Fail> {
+        let name = params
+            .and_then(|p| p.lookup("name"))
+            .and_then(|n| n.as_str())
+            .ok_or((INVALID_PARAMS, "missing tool name".to_owned()))?;
+        let tool = tools::find(name)
+            .ok_or_else(|| (INVALID_PARAMS, weavon_data::concat2("unknown tool: ", name)))?;
+        let raw_args = params.and_then(|p| p.lookup("arguments"));
+        tool.validate(raw_args)?;
+        Ok((tool, raw_args))
+    }
+
     fn tools_call(
         &self,
         params: Option<JsonValue<'_>>,
@@ -468,14 +483,7 @@ impl McpServer {
         message_len: usize,
         version: ProtocolVersion,
     ) -> Result<String, Fail> {
-        let param = |key: &str| params.and_then(|params| params.lookup(key));
-        let name = param("name")
-            .and_then(|name| name.as_str())
-            .ok_or((INVALID_PARAMS, "missing tool name".to_owned()))?;
-        let tool = tools::find(name)
-            .ok_or_else(|| (INVALID_PARAMS, weavon_data::concat2("unknown tool: ", name)))?;
-        let raw_args = param("arguments");
-        tool.validate(raw_args)?;
+        let (tool, raw_args) = Self::resolve_tool(params)?;
         let mut run = || match &self.config.isolation {
             Isolation::InProcess => self.run_tool(tool, raw_args, deadline, version),
             Isolation::Children(program) => {
@@ -483,7 +491,7 @@ impl McpServer {
             }
         };
         let args = Args(raw_args);
-        if name == "edit"
+        if tool.name() == "edit"
             && !args.flag("dry_run")
             && let Some(key) = args.str("request_id")
         {
@@ -498,14 +506,7 @@ impl McpServer {
         deadline: Option<Instant>,
         version: ProtocolVersion,
     ) -> Result<String, Fail> {
-        let param = |key: &str| params.and_then(|params| params.lookup(key));
-        let name = param("name")
-            .and_then(|name| name.as_str())
-            .ok_or((INVALID_PARAMS, "missing tool name".to_owned()))?;
-        let tool = tools::find(name)
-            .ok_or_else(|| (INVALID_PARAMS, weavon_data::concat2("unknown tool: ", name)))?;
-        let raw_args = param("arguments");
-        tool.validate(raw_args)?;
+        let (tool, raw_args) = Self::resolve_tool(params)?;
         self.run_tool(tool, raw_args, deadline, version)
     }
 
