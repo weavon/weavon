@@ -245,9 +245,10 @@ const NEW_CASED_LETTERS: [(char, char); 5] = [
 ];
 
 fn known(c: char) -> bool {
-    !NEW_CASED_LETTERS
-        .iter()
-        .any(|(low, high)| (*low..=*high).contains(&c))
+    c.is_ascii()
+        || !NEW_CASED_LETTERS
+            .iter()
+            .any(|(low, high)| (*low..=*high).contains(&c))
 }
 
 fn is_alpha_num(c: char) -> bool {
