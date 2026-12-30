@@ -944,6 +944,20 @@ fn write_document(
     if mode.is_compat() && !settings.sandbox && is_epub(&to_spec.name) {
         check_epub_cover(&doc, writer_options, context)?;
     }
+    if matches!(writer, OutputWriter::Builtin(_))
+        && !standalone
+        && !settings.embed_resources
+        && !settings.eol.is_crlf()
+        && let Some(written) =
+            weavon::formats::write_html_chunks(&to_spec.name, &doc, writer_options, context)
+    {
+        report_template_messages(context);
+        let chunks = written?;
+        if process_exits {
+            std::mem::forget(doc);
+        }
+        return Ok(Converted::Chunks(chunks));
+    }
     let written = writer.write(&doc, writer_options, context);
     report_template_messages(context);
     let written = written?;

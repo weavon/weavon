@@ -3,6 +3,7 @@ use super::*;
 mod divs;
 mod flat;
 mod numbering;
+pub(super) mod parallel;
 
 pub(super) use divs::{DivPart, div_part, holds_a_section_div};
 pub(super) use numbering::{SectionCounters, SectionNumber};

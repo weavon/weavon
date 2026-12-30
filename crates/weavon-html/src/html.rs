@@ -61,7 +61,51 @@ pub(crate) fn write(
     write_with_slides(doc, options, context, version, None)
 }
 
+pub(crate) fn write_chunks(
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+    version: Version,
+) -> Result<Vec<String>> {
+    if let Some(chunks) =
+        sections::parallel::try_write_parallel_chunks(doc, options, context, version)?
+    {
+        return Ok(chunks);
+    }
+    let text = write_with_slides_serial(doc, options, context, version, None)?;
+    if text.is_empty() {
+        Ok(Vec::new())
+    } else {
+        Ok(vec![text.into_string()])
+    }
+}
+
 pub(crate) fn write_with_slides(
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+    version: Version,
+    format: Option<SlideFormat>,
+) -> Result<Text> {
+    if options.template.is_none()
+        && format.is_none()
+        && let Some(chunks) =
+            sections::parallel::try_write_parallel_chunks(doc, options, context, version)?
+    {
+        let total = chunks.iter().map(String::len).sum::<usize>() + chunks.len().saturating_sub(1);
+        let mut joined = String::with_capacity(total);
+        for (idx, chunk) in chunks.iter().enumerate() {
+            if idx > 0 {
+                joined.push('\n');
+            }
+            joined.push_str(chunk);
+        }
+        return Ok(joined.into());
+    }
+    write_with_slides_serial(doc, options, context, version, format)
+}
+
+fn write_with_slides_serial(
     doc: &Pandoc,
     options: &WriterOptions,
     context: &mut Context,
@@ -524,13 +568,39 @@ impl<'a> Html<'a> {
         context: &Context,
         min_level: i64,
     ) -> Html<'a> {
+        Self::new_with_limits(
+            options,
+            version,
+            context.limits.max_nesting_depth,
+            context.limits.max_table_cells,
+            usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX),
+            context.deadline(),
+            context.cancel_token().cloned(),
+            min_level,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "worker constructor receives sync limit and cancellation scalars without borrowing Context"
+    )]
+    pub(crate) fn new_with_limits(
+        options: &'a WriterOptions,
+        version: Version,
+        max_depth: usize,
+        max_table_cells: usize,
+        max_output_size: usize,
+        deadline: Option<Instant>,
+        cancel: Option<weavon_core::CancelToken>,
+        min_level: i64,
+    ) -> Html<'a> {
         Html {
             options,
             version,
-            max_depth: context.limits.max_nesting_depth,
-            max_table_cells: context.limits.max_table_cells,
-            deadline: context.deadline(),
-            cancel: context.cancel_token().cloned(),
+            max_depth,
+            max_table_cells,
+            deadline,
+            cancel,
             slides: None,
             slide_group_depth: 0,
             group_ends: None,
@@ -544,7 +614,7 @@ impl<'a> Html<'a> {
                 } else {
                     &options.number_offset
                 },
-                usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX),
+                max_output_size,
             ),
             flushed: 0,
             note_groups: 0,

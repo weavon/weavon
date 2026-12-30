@@ -71,9 +71,17 @@ impl Html<'_> {
     }
 
     pub(super) fn render_flat_sections(&mut self, blocks: &[Block], depth: usize) -> Result<()> {
+        self.render_flat_sections_with_open(blocks, depth, [0i64; 8], 0)
+    }
+
+    pub(super) fn render_flat_sections_with_open(
+        &mut self,
+        blocks: &[Block],
+        depth: usize,
+        mut open_levels: [i64; 8],
+        mut open_len: usize,
+    ) -> Result<()> {
         let base_depth = self.enter(depth)?;
-        let mut open_levels = [0i64; 8];
-        let mut open_len = 0usize;
         let fast_ok =
             !self.obfuscating && !self.plain_paragraphs && base_depth + 10 < self.max_depth;
         let has_stop = self.cancel.is_some() || self.deadline.is_some();

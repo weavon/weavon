@@ -83,8 +83,8 @@ use metadata::{
     metadata_options, read_metadata_files, reader_language, run_citeproc,
 };
 use output::{
-    OutputWriter, StagedMedia, create_parent_dirs, finalize_log_and_warnings, is_zip_path,
-    stream_json_output, write_chunked_html_dir, write_output,
+    OutputWriter, StagedMedia, chunks_to_bytes, create_parent_dirs, finalize_log_and_warnings,
+    is_zip_path, stream_json_output, write_chunked_html_dir, write_output, write_output_chunks,
 };
 use pdf_output::{
     apply_embedded_pdf_css, has_pdf_assembly_options, pdf_assembly_requires_embedded_err,
@@ -631,11 +631,16 @@ pub(crate) fn run_with(
                 *sources = std::mem::take(context.source_map_mut());
             }
             if let Some(slot) = output {
-                if let Converted::Bytes(bytes)
-                | Converted::Ansi(bytes)
-                | Converted::ChunkedHtml(bytes) = converted
-                {
-                    *slot = Some(bytes);
+                match converted {
+                    Converted::Bytes(bytes)
+                    | Converted::Ansi(bytes)
+                    | Converted::ChunkedHtml(bytes) => {
+                        *slot = Some(bytes);
+                    }
+                    Converted::Chunks(chunks) => {
+                        *slot = Some(chunks_to_bytes(&chunks));
+                    }
+                    Converted::Streamed | Converted::Targets { .. } => {}
                 }
                 return Ok(());
             }
@@ -651,6 +656,9 @@ pub(crate) fn run_with(
                     write_chunked_html_dir(dir, &bytes)
                 }
                 (None, Converted::Ansi(bytes)) => crate::write_exact_stdout(&bytes),
+                (path, Converted::Chunks(chunks)) => {
+                    write_output_chunks(settings.native.mode, path, &chunks)
+                }
                 (
                     path,
                     Converted::Bytes(bytes)
@@ -905,6 +913,7 @@ fn emit_loss_report(
 /// the output sink.
 enum Converted {
     Bytes(Vec<u8>),
+    Chunks(Vec<String>),
     Ansi(Vec<u8>),
     /// The ZIP archive of `chunkedhtml`. As in Pandoc, an output path
     /// without the `.zip` extension gets a folder with the files.
@@ -923,6 +932,7 @@ impl Converted {
             Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes) => {
                 bytes
             }
+            Converted::Chunks(chunks) => chunks_to_bytes(&chunks),
             Converted::Streamed | Converted::Targets { .. } => Vec::new(),
         }
     }

@@ -318,6 +318,23 @@ pub fn write_native(
     writer.write(doc, &options, context)
 }
 
+/// Renders a fragment HTML4 or HTML5 document into ordered chunks for vectored output.
+#[doc(hidden)]
+pub fn write_html_chunks(
+    format: &str,
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+) -> Option<Result<Vec<String>>> {
+    #[cfg(feature = "format-html")]
+    return weavon_html::render_html_chunks(format, doc, options, context);
+    #[cfg(not(feature = "format-html"))]
+    {
+        let _ = (format, doc, options, context);
+        None
+    }
+}
+
 /// Reads HTML and keeps only the main article (`--main-content`).
 ///
 /// The function forwards to the HTML reader of the `format-html` feature.
