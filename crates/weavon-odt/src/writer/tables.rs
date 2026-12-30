@@ -13,7 +13,7 @@ impl Renderer<'_> {
         self.charge_cells(table.col_specs.len())?;
         self.table_count += 1;
         let number = self.table_count;
-        let name = weavon_data::prefix_u64("Table", (number) as u64);
+        let name = weavon_data::prefix_u64("Table", number as u64);
         let total_width: f64 = table
             .col_specs
             .iter()
@@ -60,7 +60,7 @@ impl Renderer<'_> {
         ));
         let mut content = Vec::new();
         for (index, col) in table.col_specs.iter().enumerate() {
-            let column = weavon_data::concat3(&name, ".", &(column_name(index)));
+            let column = weavon_data::concat3(&name, ".", &column_name(index));
             let start = weavon_data::concat3(
                 "<style:style style:name=\"",
                 &column,

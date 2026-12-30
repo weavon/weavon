@@ -1,8 +1,7 @@
 use crate::CrateResult as Result;
-use weavon_ast::{MetaValue, Text};
+use weavon_ast::{MetaValue, Text, match_name};
 use weavon_core::Limits;
-use weavon_core::shared::is_haskell_alpha;
-use weavon_core::shared::stringify;
+use weavon_core::shared::{is_haskell_alpha, str_from, str_range, stringify, text_from};
 use weavon_latex_reader::FieldOptions;
 
 use crate::{Fields, parse_field, sorted, string};
@@ -18,7 +17,7 @@ pub(crate) fn split<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
             && separator.first() == Some(&byte)
             && text_bytes.get(index..index + separator.len()) == Some(separator)
         {
-            parts.push(weavon_core::shared::str_range(text, start, index).trim());
+            parts.push(str_range(text, start, index).trim());
             index += separator.len();
             start = index;
             continue;
@@ -32,7 +31,7 @@ pub(crate) fn split<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
         }
         index += 1;
     }
-    parts.push(weavon_core::shared::str_from(text, start).trim());
+    parts.push(str_from(text, start).trim());
     parts
 }
 
@@ -53,7 +52,7 @@ pub(crate) fn normalized(text: &str) -> String {
 
 fn plain(text: &str, limits: &Limits) -> Result<Option<Text>> {
     if text.split(' ').all(crate::is_plain_latex_word) {
-        return Ok(Some(weavon_core::shared::text_from(text)));
+        return Ok(Some(text_from(text)));
     }
     Ok(parse_field(text, FieldOptions::default(), limits)?.map(|parts| stringify(&parts)))
 }
@@ -91,7 +90,7 @@ fn bib_name(text: &str, use_prefix: bool, limits: &Limits) -> Result<Option<Fiel
             let Some((key, value)) = part.split_once('=') else {
                 continue;
             };
-            let key = weavon_ast::match_name! { key.trim(),
+            let key = match_name! { key.trim(),
                 "family" => "family",
                 "given" => "given",
                 "suffix" => "suffix",

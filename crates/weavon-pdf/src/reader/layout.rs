@@ -32,7 +32,7 @@ mod cuts;
 mod regions;
 mod running;
 
-use cuts::{find_horizontal_cut, find_spanning_band_split, find_vertical_cut};
+use cuts::{columns_at, find_horizontal_cut, find_spanning_band_split, find_vertical_cut};
 use regions::{active_ruled_tables, is_prose_column_split, line_in_ruled_table};
 pub(crate) use regions::{
     lines_of_refs, median_line_pitch, runs_bbox, segment_regions_with_layout,
@@ -40,7 +40,7 @@ pub(crate) use regions::{
 use running::is_mostly_rtl;
 #[cfg(test)]
 use running::normalize_running_text;
-pub(crate) use running::running_header_footer_runs;
+pub(crate) use running::{group_lines, running_header_footer_runs};
 
 /// The characters that start a bullet list item.
 const BULLETS: &[char] = &[

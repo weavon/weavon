@@ -14,14 +14,14 @@ use crate::CrateResult as Result;
 use weavon_archive::gather::{Gather as _, Put as _, one};
 use weavon_archive::xml::{XmlElement, XmlNode};
 use weavon_archive::zip::Archive;
-use weavon_ast::{Attr, Block, Caption, Inline, Meta, Pandoc};
+use weavon_ast::{Attr, Block, Caption, Inline, Meta, Pandoc, is_name};
 use weavon_core::shared::{IdentifierSet, auto_identifier};
 use weavon_core::{Context, ReaderOptions};
 
 use self::inlines::{
     apply_text_props, is_effectively_empty, normalize_inlines, strip_leading_caption_separator,
 };
-use crate::ns::{DRAW, OFFICE, TABLE, TEXT, is_el};
+use crate::ns::{DRAW, OFFICE, TABLE, TEXT, is_el, text_name};
 use crate::reader::Body;
 use crate::reader::styles::StyleTable;
 
@@ -457,19 +457,12 @@ impl<'a, 'b> Converter<'a, 'b> {
 
 /// Elements under `<office:text>` that Pandoc's ODT reader ignores completely.
 fn is_ignored_container(el: &XmlElement) -> bool {
-    is_el(el, TEXT, "sequence-decls")
-        || is_el(el, TEXT, "variable-decls")
-        || is_el(el, TEXT, "user-field-decls")
-        || is_el(el, TEXT, "tracked-changes")
-        || is_el(el, TEXT, "table-of-content")
-        || is_el(el, TEXT, "illustration-index")
-        || is_el(el, TEXT, "table-index")
-        || is_el(el, TEXT, "object-index")
-        || is_el(el, TEXT, "user-index")
-        || is_el(el, TEXT, "alphabetical-index")
-        || is_el(el, TEXT, "bibliography")
-        || is_el(el, OFFICE, "forms")
-        || is_el(el, OFFICE, "annotation")
+    let is_index_or_list = is_name! { text_name(el),
+        "sequence-decls" | "variable-decls" | "user-field-decls" | "tracked-changes"
+        | "table-of-content" | "illustration-index" | "table-index" | "object-index"
+        | "user-index" | "alphabetical-index" | "bibliography"
+    };
+    is_index_or_list || is_el(el, OFFICE, "forms") || is_el(el, OFFICE, "annotation")
 }
 
 /// Linear-time merging of `RawBlock`s:

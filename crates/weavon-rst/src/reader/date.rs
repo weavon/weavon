@@ -154,7 +154,7 @@ impl Flags {
         if value < 0 {
             out.push('-');
         }
-        let digits = crate::u64_str(value.unsigned_abs());
+        let digits = value.unsigned_abs().to_string();
         out.extend(std::iter::repeat_n(pad, width.saturating_sub(digits.len())));
         out.push_str(&digits);
     }
@@ -176,7 +176,7 @@ impl Flags {
 
     /// As in `formatTime`, the width cuts or pads the digits on the right.
     fn fraction(&self, out: &mut String, picoseconds: u64, point: bool) {
-        let all = crate::u64_str(picoseconds % 1_000_000_000_000 + 1_000_000_000_000);
+        let all = (picoseconds % 1_000_000_000_000 + 1_000_000_000_000).to_string();
         let digits = str_from(&all, 1).trim_end_matches('0');
         let (pad, width) = match self.modifier {
             Modifier::NoPad => (' ', self.width),

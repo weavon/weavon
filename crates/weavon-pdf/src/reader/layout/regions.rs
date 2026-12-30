@@ -1,6 +1,5 @@
 use super::*;
-use weavon_ast::slicing::CopyExt as _;
-use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::slicing::{CopyExt as _, SliceExt as _};
 
 /// Bounding box `[x0, y0, x1, y1]` of `runs`.
 pub(crate) fn runs_bbox(runs: &[&TextRun]) -> [f64; 4] {
@@ -314,193 +313,98 @@ pub(crate) fn segment_regions_with_layout<'r>(
     context: &Context,
 ) -> Result<Vec<Region<'r>>> {
     let table_boxes = ruled_table_bboxes(rules, body, context)?;
-    let mut out = Vec::new();
-    segment_rec(
-        runs,
+    let splitter = Splitter {
         rules,
         graphics,
-        &table_boxes,
+        table_boxes: &table_boxes,
         media_box,
         body,
         rtl,
-        0,
-        RegionKind::FullWidth,
         context,
-        &mut out,
-    )?;
+    };
+    let mut out = Vec::new();
+    splitter.split(runs, 0, RegionKind::FullWidth, &mut out)?;
     Ok(out)
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the recursion passes the page geometry and the output as separate arguments"
-)]
-pub(super) fn segment_rec<'r>(
-    runs: &[&'r TextRun],
-    rules: &[PageRule],
-    graphics: &[PageGraphic],
-    table_boxes: &[[f64; 4]],
+struct Splitter<'a> {
+    rules: &'a [PageRule],
+    graphics: &'a [PageGraphic],
+    table_boxes: &'a [[f64; 4]],
     media_box: [f64; 4],
     body: f64,
     rtl: bool,
-    depth: usize,
-    kind: RegionKind,
-    context: &Context,
-    out: &mut Vec<Region<'r>>,
-) -> Result<()> {
-    context.check_deadline()?;
-    if runs.is_empty() {
-        return Ok(());
-    }
-    if depth >= MAX_XY_CUT_DEPTH || runs.len() < 4 {
+    context: &'a Context,
+}
+
+impl Splitter<'_> {
+    fn split<'r>(
+        &self,
+        runs: &[&'r TextRun],
+        depth: usize,
+        kind: RegionKind,
+        out: &mut Vec<Region<'r>>,
+    ) -> Result<()> {
+        let (table_boxes, body) = (self.table_boxes, self.body);
+        self.context.check_deadline()?;
+        if runs.is_empty() {
+            return Ok(());
+        }
+        if depth >= MAX_XY_CUT_DEPTH || runs.len() < 4 {
+            out.push(Region {
+                runs: runs.to_vec(),
+                kind,
+            });
+            return Ok(());
+        }
+        let depth = depth + 1;
+        let lines = lines_of_refs(runs);
+
+        // 1. If full-width lines, ruled tables, or graphics sit above/between/below
+        //    a clean vertical gutter, split into horizontal bands first so titles,
+        //    abstracts, full-width ruled tables, and mid-page figures read in order.
+        if let Some(bands) = find_spanning_band_split(
+            runs,
+            &lines,
+            self.graphics,
+            table_boxes,
+            self.media_box,
+            body,
+        ) {
+            for band in bands {
+                self.split(&band, depth, RegionKind::FullWidth, out)?;
+            }
+            return Ok(());
+        }
+
+        // 2. Clean horizontal split separating a column zone from a single-column zone
+        //    or separating small-print footnotes at the bottom.
+        if let Some(cut_y) = find_horizontal_cut(runs, &lines, self.rules, table_boxes, body) {
+            let (top, bottom): (Vec<&TextRun>, Vec<_>) = runs.iter().partition(|r| r.y >= cut_y);
+            let is_small = |r: &&TextRun| r.font_size <= body * 0.90 && r.font_size > 0.0;
+            let bottom_kind = if bottom.iter().all(is_small) {
+                RegionKind::Footnote
+            } else {
+                kind
+            };
+            self.split(&top, depth, kind, out)?;
+            return self.split(&bottom, depth, bottom_kind, out);
+        }
+
+        // 3. Clean vertical prose-column cut (supports 2, 3, ... columns recursively).
+        if let Some(cut_x) = find_vertical_cut(runs, table_boxes, body) {
+            let (mut first, mut second) = columns_at(runs, cut_x);
+            if self.rtl {
+                std::mem::swap(&mut first, &mut second);
+            }
+            self.split(&first, depth, RegionKind::Column, out)?;
+            return self.split(&second, depth, RegionKind::Column, out);
+        }
+
         out.push(Region {
             runs: runs.to_vec(),
             kind,
         });
-        return Ok(());
+        Ok(())
     }
-
-    let lines = lines_of_refs(runs);
-
-    // 1. If full-width lines, ruled tables, or graphics sit above/between/below
-    //    a clean vertical gutter, split into horizontal bands first so titles,
-    //    abstracts, full-width ruled tables, and mid-page figures read in order.
-    if let Some(bands) =
-        find_spanning_band_split(runs, &lines, graphics, table_boxes, media_box, body)
-    {
-        for band in bands {
-            segment_rec(
-                &band,
-                rules,
-                graphics,
-                table_boxes,
-                media_box,
-                body,
-                rtl,
-                depth + 1,
-                RegionKind::FullWidth,
-                context,
-                out,
-            )?;
-        }
-        return Ok(());
-    }
-
-    // 2. Clean horizontal split separating a column zone from a single-column zone
-    //    or separating small-print footnotes at the bottom.
-    if let Some(cut_y) = find_horizontal_cut(runs, &lines, rules, table_boxes, body) {
-        let top: Vec<&TextRun> = runs.iter().copied().filter(|r| r.y >= cut_y).gather();
-        let bottom: Vec<&TextRun> = runs.iter().copied().filter(|r| r.y < cut_y).gather();
-        let bottom_kind = if bottom
-            .iter()
-            .all(|r| r.font_size <= body * 0.90 && r.font_size > 0.0)
-        {
-            RegionKind::Footnote
-        } else {
-            kind
-        };
-        segment_rec(
-            &top,
-            rules,
-            graphics,
-            table_boxes,
-            media_box,
-            body,
-            rtl,
-            depth + 1,
-            kind,
-            context,
-            out,
-        )?;
-        segment_rec(
-            &bottom,
-            rules,
-            graphics,
-            table_boxes,
-            media_box,
-            body,
-            rtl,
-            depth + 1,
-            bottom_kind,
-            context,
-            out,
-        )?;
-        return Ok(());
-    }
-
-    // 3. Clean vertical prose-column cut (supports 2, 3, ... columns recursively).
-    if let Some(cut_x) = find_vertical_cut(runs, table_boxes, body) {
-        let left: Vec<&TextRun> = runs
-            .iter()
-            .copied()
-            .filter(|r| (r.x + r.end_x) * 0.5 < cut_x)
-            .gather();
-        let right: Vec<&TextRun> = runs
-            .iter()
-            .copied()
-            .filter(|r| (r.x + r.end_x) * 0.5 >= cut_x)
-            .gather();
-        if rtl {
-            segment_rec(
-                &right,
-                rules,
-                graphics,
-                table_boxes,
-                media_box,
-                body,
-                rtl,
-                depth + 1,
-                RegionKind::Column,
-                context,
-                out,
-            )?;
-            segment_rec(
-                &left,
-                rules,
-                graphics,
-                table_boxes,
-                media_box,
-                body,
-                rtl,
-                depth + 1,
-                RegionKind::Column,
-                context,
-                out,
-            )?;
-        } else {
-            segment_rec(
-                &left,
-                rules,
-                graphics,
-                table_boxes,
-                media_box,
-                body,
-                rtl,
-                depth + 1,
-                RegionKind::Column,
-                context,
-                out,
-            )?;
-            segment_rec(
-                &right,
-                rules,
-                graphics,
-                table_boxes,
-                media_box,
-                body,
-                rtl,
-                depth + 1,
-                RegionKind::Column,
-                context,
-                out,
-            )?;
-        }
-        return Ok(());
-    }
-
-    out.push(Region {
-        runs: runs.to_vec(),
-        kind,
-    });
-    Ok(())
 }

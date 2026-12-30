@@ -95,7 +95,7 @@ pub(super) fn documents(
         let id = index + 1;
         let href = escape(&heading.href);
         {
-            weavon_data::push_wrap_u64(&mut nav, "<li id=\"toc-li-", (id) as u64, "\"><a href=\"");
+            weavon_data::push_wrap_u64(&mut nav, "<li id=\"toc-li-", id as u64, "\"><a href=\"");
             nav.push_str(&href);
             nav.push('"');
         }
@@ -152,10 +152,7 @@ fn without_links(inlines: &[weavon_ast::Inline]) -> Vec<weavon_ast::Inline> {
     use weavon_ast::Inline;
     let mut inlines = inlines.to_vec();
     weavon_ast::walk::walk_inlines_mut(&mut inlines, |inline| match inline {
-        Inline::Link(b) => {
-            let (_, text, _) = &mut **b;
-            *inline = Inline::span(Default::default(), std::mem::take(text))
-        }
+        Inline::Link(b) => *inline = Inline::span(Default::default(), std::mem::take(&mut b.1)),
         Inline::Note(_) => *inline = Inline::Str(Default::default()),
         _ => {}
     });

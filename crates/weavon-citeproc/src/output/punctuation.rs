@@ -29,13 +29,13 @@ pub fn fix_punct(parts: Vec<Vec<Inline>>) -> Vec<Vec<Inline>> {
                 Keep::First => {
                     clean_once(&mut y, &mut y_clean);
                     let mut changed = false;
-                    drop_start(&|c| c == y_start, &mut y, &mut true, &mut changed);
+                    drop_edge(&|c| c == y_start, &mut y, false, &mut true, &mut changed);
                     changed
                 }
                 Keep::Second => {
                     clean_once(&mut x, &mut x_clean);
                     let mut changed = false;
-                    drop_end(&|c| c == x_end, &mut x, &mut true, &mut changed);
+                    drop_edge(&|c| c == x_end, &mut x, true, &mut true, &mut changed);
                     changed
                 }
             };
@@ -128,8 +128,7 @@ impl<'a> Iterator for EdgeChars<'a> {
                     self.current = text.chars();
                 }
                 Inline::Code(b) => {
-                    let (_, text) = &**b;
-                    self.current = text.chars();
+                    self.current = b.1.chars();
                 }
                 Inline::RawInline(b) if b.0.0 == FormatId::Html && b.1.starts_with("<br") => {
                     self.current = " ".chars();

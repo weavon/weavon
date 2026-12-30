@@ -2,10 +2,9 @@
 
 use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::text_from;
+use weavon_core::shared::{text_from, xml_scan};
 
-use weavon_ast::Text;
-use weavon_core::shared::xml_scan;
+use weavon_ast::{Text, join_text};
 
 use super::{Entity, Parsed, Parser};
 use crate::xml::{ENTITY_BYTES, ExternalEntities, XmlError};
@@ -132,7 +131,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             if let Some((name, _)) = rest.split_once(';')
                 && let Some(Entity::External(_)) = self.parameter_entities.get(name)
             {
-                return Err(self.unknown_entity(span, &weavon_ast::join_text!("%", name)));
+                return Err(self.unknown_entity(span, &join_text!("%", name)));
             }
         }
         Ok(())

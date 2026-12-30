@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Block, Inline, Pandoc};
-use weavon_core::shared::{IdentifierSet, IntoText as _};
+use weavon_core::shared::{IdentifierSet, IntoText as _, str_from, text_from};
 use weavon_core::{Context, Error, Extension, ReaderOptions, SourcePos, Sources};
 
 type Options = Vec<(String, String)>;
@@ -67,9 +67,7 @@ impl<'a> Line<'a> {
         if bytes[first].is_ascii() && !bytes[first].is_ascii_whitespace() {
             return false;
         }
-        weavon_core::shared::str_from(self.text, first)
-            .trim()
-            .is_empty()
+        str_from(self.text, first).trim().is_empty()
     }
 }
 
@@ -235,10 +233,7 @@ fn attr(id: impl Into<weavon_ast::Text>, classes: &[&str]) -> weavon_ast::Attr {
 fn attr_inner(id: weavon_ast::Text, classes: &[&str]) -> weavon_ast::Attr {
     weavon_ast::Attr::new(
         id,
-        classes
-            .iter()
-            .map(|&c| weavon_core::shared::text_from(c))
-            .gather(),
+        classes.iter().map(|&c| text_from(c)).gather(),
         Vec::new(),
     )
 }
@@ -254,11 +249,9 @@ fn too_large() -> Error {
 impl Parser<'_> {
     fn check_depth(&self, depth: usize) -> Result<()> {
         if depth >= self.context.limits.max_nesting_depth.min(128) {
-            return Err(crate::BoxError::from(Error::Parse(
-                weavon_core::shared::text_from(
-                    "The reStructuredText document is nested too deeply.",
-                ),
-            )));
+            return Err(crate::BoxError::from(Error::Parse(text_from(
+                "The reStructuredText document is nested too deeply.",
+            ))));
         }
         Ok(())
     }
@@ -270,10 +263,7 @@ impl Parser<'_> {
     fn reference(&mut self, reference: Reference, _pos: &SourcePos) -> Inline {
         let index = self.references.len();
         self.references.put((Some(reference), self.end_pos.clone()));
-        Inline::span(
-            attr(crate::u64_str(index as u64), &["\0rst-reference"]),
-            Vec::new(),
-        )
+        Inline::span(attr(index.to_string(), &["\0rst-reference"]), Vec::new())
     }
 }
 
@@ -343,15 +333,16 @@ pub(super) fn read(
 
 fn include_loop(source: &str, pos: &SourcePos) -> Error {
     Error::Parse(
-        crate::concat_slices(&[
+        [
             "Include file loop at ",
             &weavon_ast::json::show_string(source),
             " (line ",
-            &crate::u64_str(u64::from(pos.line)),
+            &pos.line.to_string(),
             ", column ",
-            &crate::u64_str(u64::from(pos.column)),
+            &pos.column.to_string(),
             ")",
-        ])
+        ]
+        .concat()
         .into_text(),
     )
 }

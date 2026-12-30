@@ -9,10 +9,9 @@
 use crate::gather::{Gather as _, Put as _, one};
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use weavon_ast::SortCold as _;
 use weavon_ast::slicing::EditExt as _;
-
-use weavon_ast::Inline;
+use weavon_ast::{Inline, SortCold as _};
+use weavon_data::{concat2, concat3, prefix_i64_padded};
 
 use crate::abbreviations::Abbreviations;
 use crate::collate::Collator;
@@ -148,18 +147,12 @@ pub(crate) fn citeproc_until(
     for (citation, inlines) in citations_in.iter().zip(&citations) {
         if inlines.is_empty() {
             let ids: Vec<&str> = citation.items.iter().map(|i| i.id.as_str()).gather();
-            no_form.push(weavon_data::concat2(
-                "Citation with no printed form: ",
-                &ids.join(","),
-            ));
+            no_form.push(concat2("Citation with no printed form: ", &ids.join(",")));
         }
     }
     for (id, inlines) in &bibliography {
         if inlines.is_empty() {
-            no_form.push(weavon_data::concat2(
-                "Bibliography entry with no printed form: ",
-                id,
-            ));
+            no_form.push(concat2("Bibliography entry with no printed form: ", id));
         }
     }
     no_form.sort_cold();
@@ -376,8 +369,7 @@ fn reference_map(
                     && date.parts.is_empty()
                     && let Some(literal) = &date.literal
                     && let Some((start, end)) = literal.split_once('_')
-                    && let Some(range) =
-                        crate::reference::raw_date_edtf(&weavon_data::concat3(start, "/", end))
+                    && let Some(range) = crate::reference::raw_date_edtf(&concat3(start, "/", end))
                 {
                     *date = range;
                 }
@@ -476,8 +468,7 @@ impl<'a> Engine<'a> {
                 let elements = match self.style.macro_elements(name) {
                     Some(elements) => elements,
                     None => {
-                        self.warnings
-                            .push(weavon_data::concat2("undefined macro ", name));
+                        self.warnings.push(concat2("undefined macro ", name));
                         &[]
                     }
                 };
@@ -524,7 +515,7 @@ impl<'a> Engine<'a> {
                 let words = match value.as_deref() {
                     None => None,
                     Some(Val::Text(t)) => Some(sort::normalize_sort_key(t)),
-                    Some(Val::Num(n)) => Some(one(weavon_data::prefix_i64_padded("", *n, 9))),
+                    Some(Val::Num(n)) => Some(one(prefix_i64_padded("", *n, 9))),
                     Some(Val::Fancy(x)) => Some(sort::normalize_sort_key(&output::stringify(x))),
                     Some(Val::Names(names)) => {
                         let demote = self.style.options.demote_non_dropping_particle;
@@ -779,8 +770,8 @@ impl<'a> Engine<'a> {
     ) -> Result<(Vec<Output>, eval::Used), EvalError> {
         let Some(&n) = self.index.get(&item.id) else {
             self.warnings
-                .push(weavon_data::concat3("citation ", &item.id, " not found"));
-            let name = output::from_text(&weavon_data::concat2(&item.id, "?"));
+                .push(concat3("citation ", &item.id, " not found"));
+            let name = output::from_text(&concat2(&item.id, "?"));
             let bold = output::add_font_weight(crate::types::FontWeight::Bold, name);
             return Ok((vec![Output::Literal(bold)], eval::Used::default()));
         };
@@ -864,7 +855,7 @@ fn name_sort_order(
     let text = |x: &Option<String>| x.clone().unwrap_or_default();
     let join = |x: &Option<String>, y: &Option<String>| match (x, y) {
         (None, None) => String::new(),
-        _ => weavon_data::concat2(&text(x), &text(y)),
+        _ => concat2(&text(x), &text(y)),
     };
     if let Some(literal) = &name.literal {
         return vec![literal.clone()];

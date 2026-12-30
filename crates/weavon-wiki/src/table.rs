@@ -1,8 +1,11 @@
 use crate::CrateResult as Result;
 use crate::gather::{Put as _, one};
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Alignment, Block, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody};
-use weavon_core::shared::is_haskell_alphanum;
+use weavon_ast::{
+    Alignment, Block, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody, is_name,
+};
+use weavon_core::shared::{is_haskell_alphanum, str_from, str_range, str_to};
+use weavon_data::{parse_f64, parse_usize};
 
 use crate::reader::{Parser, append_paragraph, is_code_block_tag};
 use crate::scan::{Scan, attrs, char_len, line_end};
@@ -57,15 +60,9 @@ impl Parser<'_> {
                 .any(|cell| cell.content.iter().any(|block| !plain_cell_block(block)));
             rows.push((head, row));
         }
-        let width = percent_width(
-            attrs(weavon_core::shared::str_range(
-                scan.text,
-                opener_start + 2,
-                opener_end,
-            ))
-            .get("width"),
-        )
-        .unwrap_or(1.0);
+        let width =
+            percent_width(attrs(str_range(scan.text, opener_start + 2, opener_end)).get("width"))
+                .unwrap_or(1.0);
         self.finish_media_table(table, rows, multiline, width)
     }
 
@@ -175,7 +172,7 @@ impl Parser<'_> {
         while at < close {
             let rescan = at < region_end;
             let mut stop = row_line_end(scan, at, close, &mut region_end);
-            let line = weavon_core::shared::str_range(scan.text, at, stop);
+            let line = str_range(scan.text, at, stop);
             let trim = line.trim_start_matches([' ', '\t']);
             let first = stop - trim.len();
             let row_start = explicit_row && cells.is_empty();
@@ -199,8 +196,7 @@ impl Parser<'_> {
                 heading = false;
                 explicit_row = true;
                 let mut mark = first;
-                while let Some(offset) =
-                    weavon_core::shared::str_range(scan.text, mark, stop).find("<!--")
+                while let Some(offset) = str_range(scan.text, mark, stop).find("<!--")
                     && let Some(comment) = scan.comment_region(mark + offset, close)
                 {
                     mark = comment.end;
@@ -251,7 +247,7 @@ impl Parser<'_> {
     fn row_start_error(&self, text: &str, refusal: Refusal) -> crate::BoxError {
         let (offset, token) = match refusal {
             Refusal::Char(at) => {
-                let rest = weavon_core::shared::str_from(text, at);
+                let rest = str_from(text, at);
                 (at, rest.chars().next().unwrap_or('\n'))
             }
             Refusal::Argument(at) => (at + 3, '{'),
@@ -264,7 +260,7 @@ impl Parser<'_> {
     fn media_row(&mut self, scan: &Scan<'_>, sources: &[CellSource], depth: usize) -> Result<Row> {
         let mut cells = Vec::with_capacity(sources.len());
         for source in sources {
-            let text = weavon_core::shared::str_range(scan.text, source.start, source.first_end);
+            let text = str_range(scan.text, source.start, source.first_end);
             let (mut attr, start) = if let Some(prefix) = cell_attributes(text) {
                 (attrs(prefix), source.start + prefix.len() + 1)
             } else {
@@ -284,15 +280,11 @@ impl Parser<'_> {
                     .and_then(|area| area.checked_sub(1))
                     .ok_or_else(cell_error)?,
             )?;
-            attr.attributes.retain(|(key, _)| {
-                !weavon_ast::is_name!(key.as_str(), "align" | "rowspan" | "colspan")
-            });
+            attr.attributes
+                .retain(|(key, _)| !is_name!(key.as_str(), "align" | "rowspan" | "colspan"));
             let mut content = if source.rescan {
                 // The table split a region which hid markup from the document scan.
-                let cell = Scan::new(
-                    weavon_core::shared::str_range(scan.text, start, source.end),
-                    Wiki::Media,
-                );
+                let cell = Scan::new(str_range(scan.text, start, source.end), Wiki::Media);
                 self.media_cell_content(&cell, 0, source.first_end - start, cell.text.len(), depth)?
             } else {
                 self.media_cell_content(scan, start, source.first_end, source.end, depth)?
@@ -331,7 +323,7 @@ impl Parser<'_> {
         end: usize,
         depth: usize,
     ) -> Result<Vec<Block>> {
-        let line = weavon_core::shared::str_range(scan.text, start, first_end).trim_start();
+        let line = str_range(scan.text, start, first_end).trim_start();
         let first = first_end - line.len();
         let (stop, closed_block) = cell_content_end(scan, first, end);
         if stop == first && first == end {
@@ -422,10 +414,9 @@ impl Parser<'_> {
         let mut at = start;
         while at < end {
             let stop = line_end(scan.text, at).min(end);
-            let line = weavon_core::shared::str_range(scan.text, at, stop).trim();
-            let first = at
-                + (line.as_ptr() as usize
-                    - weavon_core::shared::str_range(scan.text, at, stop).as_ptr() as usize);
+            let line = str_range(scan.text, at, stop).trim();
+            let first =
+                at + (line.as_ptr() as usize - str_range(scan.text, at, stop).as_ptr() as usize);
             let Some(marker) = line
                 .chars()
                 .next()
@@ -440,15 +431,14 @@ impl Parser<'_> {
             let mut from = cursor;
             let mut all_headers = marker == '^' || jira_head || self.wiki == Wiki::Creole;
             while cursor < first + line.len() {
-                let tail = weavon_core::shared::str_range(scan.text, cursor, first + line.len());
+                let tail = str_range(scan.text, cursor, first + line.len());
                 if let Some(r) = scan.region(cursor, first + line.len()) {
                     cursor = r.end;
                 } else if tail.starts_with('|') || self.wiki == Wiki::Doku && tail.starts_with('^')
                 {
                     fields.push((from, cursor));
                     if self.wiki == Wiki::Creole {
-                        all_headers &= weavon_core::shared::str_range(scan.text, from, cursor)
-                            .starts_with('=');
+                        all_headers &= str_range(scan.text, from, cursor).starts_with('=');
                     }
                     let header = self.wiki == Wiki::Jira && tail.starts_with("||");
                     cursor += if header { 2 } else { 1 };
@@ -461,8 +451,7 @@ impl Parser<'_> {
                 }
             }
             if self.wiki == Wiki::Creole && from < first + line.len() {
-                all_headers &= weavon_core::shared::str_range(scan.text, from, first + line.len())
-                    .starts_with('=');
+                all_headers &= str_range(scan.text, from, first + line.len()).starts_with('=');
                 fields.push((from, first + line.len()));
             }
             if fields.is_empty() {
@@ -472,7 +461,7 @@ impl Parser<'_> {
             let mut cells = Vec::with_capacity(fields.len());
             for (from, to) in fields {
                 if rows.is_empty() {
-                    let text = weavon_core::shared::str_range(scan.text, from, to);
+                    let text = str_range(scan.text, from, to);
                     let align = if self.wiki == Wiki::Doku {
                         match (text.starts_with("  "), text.ends_with("  ")) {
                             (true, true) => Alignment::AlignCenter,
@@ -563,18 +552,9 @@ fn plain_cell_block(block: &Block) -> bool {
             | Inline::Subscript(items)
             | Inline::SmallCaps(items)
             | Inline::Quoted(_, items) => pending.extend(items),
-            Inline::Cite(b) => {
-                let (_, items) = &**b;
-                pending.extend(items)
-            }
-            Inline::Link(b) | Inline::Image(b) => {
-                let (_, items, _) = &**b;
-                pending.extend(items)
-            }
-            Inline::Span(b) => {
-                let (_, items) = &**b;
-                pending.extend(items)
-            }
+            Inline::Cite(b) => pending.extend(&b.1),
+            Inline::Link(b) | Inline::Image(b) => pending.extend(&b.1),
+            Inline::Span(b) => pending.extend(&b.1),
             _ => {}
         }
     }
@@ -597,12 +577,12 @@ fn after_cell_attribute(text: &str) -> Option<&str> {
     {
         return None;
     }
-    let value = weavon_core::shared::str_from(field, name_end)
+    let value = str_from(field, name_end)
         .trim_start()
         .strip_prefix('=')?
         .trim_start();
     let rest = if let Some(quote @ ('"' | '\'')) = value.chars().next() {
-        weavon_core::shared::str_from(value, 1).split_once(quote)?.1
+        str_from(value, 1).split_once(quote)?.1
     } else {
         value.at(value
             .find(|ch: char| ch == '|' || ch.is_whitespace())
@@ -615,7 +595,7 @@ fn cell_attributes(text: &str) -> Option<&str> {
     let mut rest = text;
     while let Some(next) = after_cell_attribute(rest) {
         if next.starts_with('|') {
-            return Some(weavon_core::shared::str_to(text, text.len() - next.len()));
+            return Some(str_to(text, text.len() - next.len()));
         }
         rest = next;
     }
@@ -623,7 +603,7 @@ fn cell_attributes(text: &str) -> Option<&str> {
 }
 
 fn percent_width(value: Option<&str>) -> Option<f64> {
-    weavon_data::parse_f64(value?.strip_suffix('%')?)
+    parse_f64(value?.strip_suffix('%')?)
         .filter(|width| width.is_finite() && *width >= 0.0)
         .map(|width| width / 100.0)
 }
@@ -663,7 +643,7 @@ fn media_row_start(
     cells: &mut Vec<CellSource>,
 ) -> (usize, Option<Refusal>) {
     let (mut at, mut stop) = (line.start, line.end);
-    let text = |from: usize, to: usize| weavon_core::shared::str_range(scan.text, from, to);
+    let text = |from: usize, to: usize| str_range(scan.text, from, to);
     while text(at, stop).starts_with("<!--") {
         let Some(comment) = scan.comment_region(at, close) else {
             return (stop, Some(Refusal::EndOfInput));
@@ -726,16 +706,15 @@ fn push_inline_cells(
     let mut cell_at = at;
     while at < stop {
         if at == cell_at
-            && let Some(prefix) =
-                cell_attributes(weavon_core::shared::str_range(scan.text, at, stop))
+            && let Some(prefix) = cell_attributes(str_range(scan.text, at, stop))
         {
             at += prefix.len() + 1;
-        } else if weavon_core::shared::str_from(scan.text, at).starts_with("{{")
+        } else if str_from(scan.text, at).starts_with("{{")
             && let Some(template) = scan.region(at, stop)
         {
             at = template.end;
-        } else if weavon_core::shared::str_range(scan.text, at, stop).starts_with("||")
-            || allow_bang && weavon_core::shared::str_range(scan.text, at, stop).starts_with("!!")
+        } else if str_range(scan.text, at, stop).starts_with("||")
+            || allow_bang && str_range(scan.text, at, stop).starts_with("!!")
         {
             cells.push(CellSource {
                 start: cell_at,
@@ -746,7 +725,7 @@ fn push_inline_cells(
             at += 2;
             cell_at = at;
         } else {
-            at += char_len(weavon_core::shared::str_range(scan.text, at, stop));
+            at += char_len(str_range(scan.text, at, stop));
         }
     }
     cells.push(CellSource {
@@ -789,7 +768,5 @@ fn span(value: Option<&str>) -> Result<usize> {
     else {
         return Ok(1);
     };
-    Ok(weavon_data::parse_usize(value)
-        .ok_or_else(cell_error)?
-        .max(1))
+    Ok(parse_usize(value).ok_or_else(cell_error)?.max(1))
 }

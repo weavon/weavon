@@ -29,12 +29,12 @@ mod text_ops;
 mod widgets;
 
 use bidi::normalize_rtl_runs;
+#[cfg(test)]
+use bidi::visual_rtl_to_logical_with_base;
 pub(crate) use bidi::{
     is_digit_char, is_rtl_lang, is_strong_ltr, is_strong_rtl, rtl_visual_groups,
     segment_is_rtl_base,
 };
-#[cfg(test)]
-use bidi::{visual_rtl_to_logical_with_actual, visual_rtl_to_logical_with_base};
 use function::{Function, Functions};
 use graphics::matrix_of;
 use items::{Geometry, PageGeometry, Paint, Painting, Place, Recorder, Segment};
@@ -712,15 +712,9 @@ impl Interpreter<'_, '_> {
             number(4),
             number(5),
         ) {
-            let p1 = transform(&self.state.ctm, x1, y1);
-            let p2 = transform(&self.state.ctm, x2, y2);
-            let p3 = transform(&self.state.ctm, x3, y3);
-            extend_bbox(&mut self.path.bbox, p1.0, p1.1);
-            extend_bbox(&mut self.path.bbox, p2.0, p2.1);
-            extend_bbox(&mut self.path.bbox, p3.0, p3.1);
-            self.path.cur = Some(p3);
-            self.path.has_curve = true;
-            self.record_segment(Segment::Cubic([p1, p2, p3]));
+            let points =
+                [(x1, y1), (x2, y2), (x3, y3)].map(|(x, y)| transform(&self.state.ctm, x, y));
+            self.curve_to(&points, Some(points));
         }
     }
 
@@ -731,21 +725,25 @@ impl Interpreter<'_, '_> {
         if let (Some(x1), Some(y1), Some(x2), Some(y2)) =
             (number(0), number(1), number(2), number(3))
         {
-            let p1 = transform(&self.state.ctm, x1, y1);
-            let p2 = transform(&self.state.ctm, x2, y2);
-            let current = self.path.cur;
-            extend_bbox(&mut self.path.bbox, p1.0, p1.1);
-            extend_bbox(&mut self.path.bbox, p2.0, p2.1);
-            self.path.cur = Some(p2);
-            self.path.has_curve = true;
+            let points = [(x1, y1), (x2, y2)].map(|(x, y)| transform(&self.state.ctm, x, y));
+            let [p1, p2] = points;
             let controls = if first_is_current {
-                current.map(|current| [current, p1, p2])
+                self.path.cur.map(|current| [current, p1, p2])
             } else {
                 Some([p1, p2, p2])
             };
-            if let Some(controls) = controls {
-                self.record_segment(Segment::Cubic(controls));
-            }
+            self.curve_to(&points, controls);
+        }
+    }
+
+    fn curve_to(&mut self, points: &[(f64, f64)], controls: Option<[(f64, f64); 3]>) {
+        for &(x, y) in points {
+            extend_bbox(&mut self.path.bbox, x, y);
+        }
+        self.path.cur = points.last().copied();
+        self.path.has_curve = true;
+        if let Some(controls) = controls {
+            self.record_segment(Segment::Cubic(controls));
         }
     }
 
@@ -1097,9 +1095,10 @@ mod tests {
         // already carry logical brackets and must not be double-mirrored.
         let actual_parens = ")نيسوق نيب صن(";
         assert_eq!(
-            visual_rtl_to_logical_with_actual(
+            visual_rtl_to_logical_with_base(
                 actual_parens,
-                &[0..1, actual_parens.len() - 1..actual_parens.len()]
+                &[0..1, actual_parens.len() - 1..actual_parens.len()],
+                false
             ),
             "(نص بين قوسين)"
         );

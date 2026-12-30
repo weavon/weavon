@@ -240,8 +240,7 @@ fn process_citations_inner(
         } = visit
             && let Some(new) = contents.next()
         {
-            let (_, content) = &mut **b;
-            *content = new;
+            b.1 = new;
         }
     });
     let after_punctuation = meta_flag(doc, "notes-after-punctuation").unwrap_or(is_note);
@@ -286,8 +285,7 @@ fn filter_cited_references(
     if let Some(value) = doc.meta.get("nocite") {
         walk::query_inlines(value, |inline| {
             if let Inline::Cite(b) = inline {
-                let (citations, _) = &**b;
-                nocite.put_all(citations.iter().map(|c| c.id.to_string()));
+                nocite.put_all(b.0.iter().map(|c| c.id.to_string()));
             }
         });
     }

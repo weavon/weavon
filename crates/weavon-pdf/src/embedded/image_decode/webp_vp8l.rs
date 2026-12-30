@@ -510,26 +510,16 @@ fn read_vp8l_transforms(
         }
         seen[kind] = true;
         match kind {
-            0 => {
-                let sbits = bits.read(3)? + 2;
-                let tw = width.div_ceil(1usize << sbits);
-                let th = height.div_ceil(1usize << sbits);
-                let data = decode_vp8l_stream(bits, tw, th, false, context, mem_left)?;
-                transforms.push(Vp8lTransform::Predictor {
-                    bits: sbits,
-                    w: tw,
-                    data,
-                });
-            }
-            1 => {
-                let sbits = bits.read(3)? + 2;
-                let tw = width.div_ceil(1usize << sbits);
-                let th = height.div_ceil(1usize << sbits);
-                let data = decode_vp8l_stream(bits, tw, th, false, context, mem_left)?;
-                transforms.push(Vp8lTransform::Color {
-                    bits: sbits,
-                    w: tw,
-                    data,
+            0 | 1 => {
+                let bits_per_block = bits.read(3)? + 2;
+                let w = width.div_ceil(1usize << bits_per_block);
+                let h = height.div_ceil(1usize << bits_per_block);
+                let data = decode_vp8l_stream(bits, w, h, false, context, mem_left)?;
+                let bits = bits_per_block;
+                transforms.push(if kind == 0 {
+                    Vp8lTransform::Predictor { bits, w, data }
+                } else {
+                    Vp8lTransform::Color { bits, w, data }
                 });
             }
             2 => transforms.push(Vp8lTransform::SubtractGreen),

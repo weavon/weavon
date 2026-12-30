@@ -5,9 +5,8 @@
 //! and `row_span` populated on Pandoc [`Cell`] values.
 
 use weavon_archive::gather::{Gather as _, Put as _, one};
-use weavon_ast::SortCold as _;
 use weavon_ast::{
-    Attr, Block, Caption, Cell, ColSpec, Row, Table, TableBody, TableFoot, TableHead,
+    Attr, Block, Caption, Cell, ColSpec, Row, SortCold as _, Table, TableBody, TableFoot, TableHead,
 };
 use weavon_core::Context;
 

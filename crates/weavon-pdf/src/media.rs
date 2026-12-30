@@ -214,25 +214,28 @@ impl Media<'_, '_> {
         };
         let name: Text = text_owned(weavon_ast::join_text!(sha1_hex(source.as_bytes()), ".png"));
         let path = join(&self.staging.root, &name);
-        match self.staged.iter().find(|(k, _)| *k == name).map(|(_, v)| v) {
-            Some(None) => return Ok(path),
-            Some(Some(_)) => return Err(staging_collision(&name)),
-            None if self.staging.host.file_exists(&path) => return Err(staging_collision(&name)),
-            None => {}
+        if self.is_staged(&name, &path)? {
+            return Ok(path);
         }
         self.staging.write(&name, &png)?;
         self.staged.push((name, None));
         Ok(path)
     }
 
+    /// Tells whether `name` is a file that this pass made, and fails for another file.
+    fn is_staged(&mut self, name: &str, path: &str) -> Result<bool> {
+        match self.staged.iter().find(|(staged, _)| staged == name) {
+            Some((_, None)) => Ok(true),
+            None if !self.staging.host.file_exists(path) => Ok(false),
+            _ => Err(staging_collision(name)),
+        }
+    }
+
     fn convert_svg(&mut self, source: Text, options: &mut PdfOptions<'_>) -> Result<Text> {
         let name: Text = text_owned(weavon_ast::join_text!(sha1_hex(source.as_bytes()), ".pdf"));
         let pdf = join(&self.staging.root, &name);
-        match self.staged.iter().find(|(k, _)| *k == name).map(|(_, v)| v) {
-            Some(None) => return Ok(pdf),
-            Some(Some(_)) => return Err(staging_collision(&name)),
-            None if self.staging.host.file_exists(&pdf) => return Err(staging_collision(&name)),
-            None => {}
+        if self.is_staged(&name, &pdf)? {
+            return Ok(pdf);
         }
 
         let dpi = text_owned(self.dpi.to_string());

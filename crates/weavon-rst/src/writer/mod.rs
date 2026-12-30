@@ -109,7 +109,7 @@ impl Writer<'_> {
             if out.wrote_since(start) {
                 out.blankline();
             }
-            out.parts(&[".. [", &crate::usize_str(index), "]"]);
+            out.parts(&[".. [", &index.to_string(), "]"]);
             let above = out.position();
             out.lead(Lead::Line);
             let nest = out.open_nest(3);

@@ -1,8 +1,10 @@
 use crate::CrateResult as Result;
 use crate::gather::one;
-use weavon_ast::{Attr, Block, Citation, CitationMode, Inline, Target};
-use weavon_core::shared::is_citation_alphanum;
-use weavon_core::shared::words_to_inlines as plain_words;
+use weavon_ast::{Attr, Block, Citation, CitationMode, Inline, Target, match_name};
+use weavon_core::shared::{
+    is_citation_alphanum, percent_encode, str_from, str_to, text_from,
+    words_to_inlines as plain_words,
+};
 
 use super::index::citation_key_char;
 use super::{Token, TokenItem, token, valid_label};
@@ -46,7 +48,7 @@ impl Parser<'_> {
             let mut expanded = String::with_capacity(size);
             expanded.push_str(before);
             if encode {
-                weavon_core::shared::percent_encode(tag, b"-._~", &mut expanded);
+                percent_encode(tag, b"-._~", &mut expanded);
             } else {
                 expanded.push_str(tag);
             }
@@ -66,16 +68,13 @@ impl Parser<'_> {
         {
             let content = match description {
                 Some(desc) => self.link_description(desc, depth)?,
-                None => one(Inline::Str(weavon_core::shared::text_from(raw))),
+                None => one(Inline::Str(text_from(raw))),
             };
             return Ok(Inline::span(
                 Attr::new(
                     "",
-                    one(weavon_core::shared::text_from("spurious-link")),
-                    one((
-                        weavon_core::shared::text_from("target"),
-                        weavon_core::shared::text_from(raw),
-                    )),
+                    one(text_from("spurious-link")),
+                    one((text_from("target"), text_from(raw))),
                 ),
                 one(Inline::Emph(content)),
             ));
@@ -101,7 +100,7 @@ impl Parser<'_> {
                 self.link_description(desc, depth)?
             }
         } else {
-            one(Inline::Str(weavon_core::shared::text_from(raw)))
+            one(Inline::Str(text_from(raw)))
         };
         Ok(Inline::link(Attr::default(), content, Target::new(url, "")))
     }
@@ -169,10 +168,7 @@ impl Parser<'_> {
         }
         Ok(token(
             close + 1,
-            Inline::Str(weavon_core::shared::text_from(weavon_core::shared::str_to(
-                tail,
-                close + 1 - pos,
-            ))),
+            Inline::Str(text_from(str_to(tail, close + 1 - pos))),
         ))
     }
 
@@ -181,8 +177,8 @@ impl Parser<'_> {
         let style_end = text
             .find(|c: char| !(c.is_ascii_alphanumeric() || c == '/'))
             .unwrap_or(text.len());
-        let style = weavon_core::shared::str_to(text, style_end);
-        let Some(body) = weavon_core::shared::str_from(text, style_end).strip_prefix(':') else {
+        let style = str_to(text, style_end);
+        let Some(body) = str_from(text, style_end).strip_prefix(':') else {
             return Ok(None);
         };
         let style = style
@@ -191,7 +187,7 @@ impl Parser<'_> {
             .split('/')
             .next()
             .unwrap_or_default();
-        let mode = weavon_ast::match_name! { style,
+        let mode = match_name! { style,
             "t" | "text" => CitationMode::AuthorInText,
             "na" | "noauthor" => CitationMode::SuppressAuthor,
             "" | "a" | "author" | "n" | "nocite" | "b" | "bare" | "c" | "caps" | "f" => {
@@ -240,7 +236,7 @@ impl Parser<'_> {
                 affix.push(Inline::Space);
             }
             citations.push(Citation {
-                id: weavon_core::shared::text_from(key),
+                id: text_from(key),
                 prefix,
                 suffix: affix,
                 mode,
@@ -264,9 +260,9 @@ pub(super) fn org_ref_citation(tail: &str, native: bool) -> Option<(usize, Inlin
     // The command is a short ASCII word, so the colon search stops early.
     let length = tail
         .find(|c: char| !(c.is_ascii_lowercase() || c == '*'))
-        .filter(|&length| weavon_core::shared::str_from(tail, length).starts_with(':'))?;
-    let command = weavon_core::shared::str_to(tail, length);
-    let mode = weavon_ast::match_name! { command,
+        .filter(|&length| str_from(tail, length).starts_with(':'))?;
+    let command = str_to(tail, length);
+    let mode = match_name! { command,
         "cite" | "citet" | "citet*" => CitationMode::AuthorInText,
         "citep" | "citep*" => CitationMode::NormalCitation,
         "citeyear" => CitationMode::SuppressAuthor,
@@ -275,18 +271,17 @@ pub(super) fn org_ref_citation(tail: &str, native: bool) -> Option<(usize, Inlin
     let mut citations = Vec::new();
     let mut end = command.len() + 1;
     loop {
-        let item = weavon_core::shared::str_from(tail, end);
+        let item = str_from(tail, end);
         let key = item.strip_prefix('&').unwrap_or(item);
         let run = key
             .find(|c: char| !(is_citation_alphanum(c, native) || "_-:./".contains(c)))
             .unwrap_or(key.len());
-        let id = weavon_core::shared::str_to(key, run)
-            .trim_end_matches(|c: char| !is_citation_alphanum(c, native));
+        let id = str_to(key, run).trim_end_matches(|c: char| !is_citation_alphanum(c, native));
         if id.is_empty() {
             break;
         }
         citations.push(Citation {
-            id: weavon_core::shared::text_from(id),
+            id: text_from(id),
             prefix: vec![],
             suffix: vec![],
             mode,
@@ -294,12 +289,12 @@ pub(super) fn org_ref_citation(tail: &str, native: bool) -> Option<(usize, Inlin
             hash: 0,
         });
         end += item.len() - key.len() + id.len();
-        if !weavon_core::shared::str_from(tail, end).starts_with(',') {
+        if !str_from(tail, end).starts_with(',') {
             break;
         }
-        let next = weavon_core::shared::str_from(tail, end + 1)
+        let next = str_from(tail, end + 1)
             .strip_prefix('&')
-            .unwrap_or(weavon_core::shared::str_from(tail, end + 1));
+            .unwrap_or(str_from(tail, end + 1));
         if !next.starts_with(|c: char| is_citation_alphanum(c, native) || "_-:./".contains(c)) {
             break;
         }
@@ -308,12 +303,7 @@ pub(super) fn org_ref_citation(tail: &str, native: bool) -> Option<(usize, Inlin
     (!citations.is_empty()).then(|| {
         (
             end,
-            Inline::cite(
-                citations,
-                one(Inline::Str(weavon_core::shared::text_from(
-                    weavon_core::shared::str_to(tail, end),
-                ))),
-            ),
+            Inline::cite(citations, one(Inline::Str(text_from(str_to(tail, end))))),
         )
     })
 }
@@ -367,13 +357,12 @@ pub(super) fn bare_uri(text: &str) -> Option<&str> {
             open_brackets += usize::from(c == '[');
         }
     }
-    let mut url =
-        weavon_core::shared::str_to(text, end).trim_end_matches(['.', ',', ';', ':', '?', '!']);
+    let mut url = str_to(text, end).trim_end_matches(['.', ',', ';', ':', '?', '!']);
     if url.ends_with(')') {
         let closing = url.bytes().filter(|&b| b == b')').count();
         let opening = url.bytes().filter(|&b| b == b'(').count();
         let trailing = url.len() - url.trim_end_matches(')').len();
-        url = weavon_core::shared::str_to(
+        url = str_to(
             url,
             url.len() - closing.saturating_sub(opening).min(trailing),
         );

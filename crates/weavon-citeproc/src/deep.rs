@@ -1,7 +1,6 @@
-//! Walks of pandoc trees with a heap stack: the depth check and the drop of
-//! a deep tree. The derived `Drop` and `Clone` of the AST recurse, so the
-//! crate checks the depth before it clones and takes deep trees apart
-//! before it drops them.
+//! The depth check of pandoc trees, with a heap stack. The derived `Drop` and
+//! `Clone` of the AST recurse, so the crate checks the depth before it clones,
+//! and drops deep trees with [`weavon_ast::drop_deep`].
 
 use crate::gather::{Gather as _, Put as _};
 use weavon_ast::{Block, Inline, MetaValue, Pandoc, Row};
@@ -84,18 +83,11 @@ fn push_children<'a>(node: Node<'a>, out: &mut Vec<Node<'a>>) {
             | Inline::Subscript(parts)
             | Inline::SmallCaps(parts)
             | Inline::Quoted(_, parts) => inlines(parts, out),
-            Inline::Link(b) | Inline::Image(b) => {
-                let (_, parts, _) = &**b;
-                inlines(parts, out)
-            }
-            Inline::Span(b) => {
-                let (_, parts) = &**b;
-                inlines(parts, out)
-            }
+            Inline::Link(b) | Inline::Image(b) => inlines(&b.1, out),
+            Inline::Span(b) => inlines(&b.1, out),
             Inline::Cite(b) => {
-                let (citations, parts) = &**b;
-                inlines(parts, out);
-                for citation in citations {
+                inlines(&b.1, out);
+                for citation in &b.0 {
                     inlines(&citation.prefix, out);
                     inlines(&citation.suffix, out);
                 }
@@ -114,21 +106,16 @@ fn push_children<'a>(node: Node<'a>, out: &mut Vec<Node<'a>>) {
                 inlines(parts, out);
             }
             Block::Header(b) => {
-                let (_, _, parts) = &**b;
-                inlines(parts, out);
+                inlines(&b.2, out);
             }
             Block::LineBlock(lines) => lines.iter().for_each(|line| inlines(line, out)),
             Block::BlockQuote(parts) => blocks(parts, out),
-            Block::Div(b) => {
-                let (_, parts) = &**b;
-                blocks(parts, out)
-            }
+            Block::Div(b) => blocks(&b.1, out),
             Block::BulletList(items) => {
                 items.iter().for_each(|item| blocks(item, out));
             }
             Block::OrderedList(b) => {
-                let (_, items) = &**b;
-                items.iter().for_each(|item| blocks(item, out));
+                b.1.iter().for_each(|item| blocks(item, out));
             }
             Block::DefinitionList(items) => {
                 for (term, definitions) in items {
@@ -161,128 +148,10 @@ fn push_children<'a>(node: Node<'a>, out: &mut Vec<Node<'a>>) {
     }
 }
 
-enum Owned {
-    Inline(Inline),
-    Block(Block),
-}
-
-/// Drops inlines of any depth: each node gives its children to a heap stack
-/// before it drops.
-pub(crate) fn drop_inlines(inlines: Vec<Inline>) {
-    let mut pending: Vec<Owned> = inlines.into_iter().map(Owned::Inline).collect();
-    while let Some(mut node) = pending.pop() {
-        take_children(&mut node, &mut pending);
-    }
-}
-
-fn take_children(node: &mut Owned, out: &mut Vec<Owned>) {
-    let inlines = |parts: &mut Vec<Inline>, out: &mut Vec<Owned>| {
-        out.extend(std::mem::take(parts).into_iter().map(Owned::Inline));
-    };
-    let blocks = |parts: &mut Vec<Block>, out: &mut Vec<Owned>| {
-        out.extend(std::mem::take(parts).into_iter().map(Owned::Block));
-    };
-    let rows = |rows: &mut Vec<Row>, out: &mut Vec<Owned>| {
-        for row in rows {
-            for cell in &mut row.cells {
-                out.extend(
-                    std::mem::take(&mut cell.content)
-                        .into_iter()
-                        .map(Owned::Block),
-                );
-            }
-        }
-    };
-    match node {
-        Owned::Inline(inline) => match inline {
-            Inline::Emph(parts)
-            | Inline::Underline(parts)
-            | Inline::Strong(parts)
-            | Inline::Strikeout(parts)
-            | Inline::Superscript(parts)
-            | Inline::Subscript(parts)
-            | Inline::SmallCaps(parts)
-            | Inline::Quoted(_, parts) => inlines(parts, out),
-            Inline::Link(b) | Inline::Image(b) => {
-                let (_, parts, _) = &mut **b;
-                inlines(parts, out)
-            }
-            Inline::Span(b) => {
-                let (_, parts) = &mut **b;
-                inlines(parts, out)
-            }
-            Inline::Cite(b) => {
-                let (citations, parts) = &mut **b;
-                inlines(parts, out);
-                for citation in citations {
-                    inlines(&mut citation.prefix, out);
-                    inlines(&mut citation.suffix, out);
-                }
-            }
-            Inline::Note(parts) => blocks(parts, out),
-            Inline::Str(_)
-            | Inline::Code(..)
-            | Inline::Space
-            | Inline::SoftBreak
-            | Inline::LineBreak
-            | Inline::Math(..)
-            | Inline::RawInline(..) => {}
-        },
-        Owned::Block(block) => match block {
-            Block::Plain(parts) | Block::Para(parts) => {
-                inlines(parts, out);
-            }
-            Block::Header(b) => {
-                let (_, _, parts) = &mut **b;
-                inlines(parts, out);
-            }
-            Block::LineBlock(lines) => lines.iter_mut().for_each(|line| inlines(line, out)),
-            Block::BlockQuote(parts) => blocks(parts, out),
-            Block::Div(b) => {
-                let (_, parts) = &mut **b;
-                blocks(parts, out)
-            }
-            Block::BulletList(items) => {
-                items.iter_mut().for_each(|item| blocks(item, out));
-            }
-            Block::OrderedList(b) => {
-                let (_, items) = &mut **b;
-                items.iter_mut().for_each(|item| blocks(item, out));
-            }
-            Block::DefinitionList(items) => {
-                for (term, definitions) in items {
-                    inlines(term, out);
-                    definitions.iter_mut().for_each(|d| blocks(d, out));
-                }
-            }
-            Block::Figure(b) => {
-                let (_, caption, parts) = &mut **b;
-                if let Some(short) = &mut caption.short {
-                    inlines(short, out);
-                }
-                blocks(&mut caption.long, out);
-                blocks(parts, out);
-            }
-            Block::Table(table) => {
-                if let Some(short) = &mut table.caption.short {
-                    inlines(short, out);
-                }
-                blocks(&mut table.caption.long, out);
-                rows(&mut table.head.rows, out);
-                for body in &mut table.bodies {
-                    rows(&mut body.head, out);
-                    rows(&mut body.body, out);
-                }
-                rows(&mut table.foot.rows, out);
-            }
-            Block::CodeBlock(..) | Block::RawBlock(..) | Block::HorizontalRule => {}
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use weavon_ast::drop_deep;
 
     fn nested(levels: usize, wrap: fn(Vec<Inline>) -> Inline) -> Vec<Inline> {
         let mut inlines = vec![Inline::Str("x".into())];
@@ -297,11 +166,11 @@ mod tests {
         let emph = nested(3, Inline::Emph);
         assert_eq!(check_inlines(&emph, 4), Ok(()));
         assert_eq!(check_inlines(&emph, 3), Err(TooDeep));
-        drop_inlines(emph);
+        drop_deep(emph);
         // A note and its paragraph are two levels.
         let note = nested(2, |parts| Inline::Note(vec![Block::Para(parts)]));
         assert_eq!(check_inlines(&note, 5), Ok(()));
         assert_eq!(check_inlines(&note, 4), Err(TooDeep));
-        drop_inlines(note);
+        drop_deep(note);
     }
 }

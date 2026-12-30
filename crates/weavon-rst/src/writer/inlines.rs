@@ -225,7 +225,7 @@ impl Writer<'_> {
                     depth,
                     table_level: self.table_level,
                 });
-                let number = crate::usize_str(self.notes.len());
+                let number = self.notes.len().to_string();
                 out.parts(&[" [", &number, "]_"]);
                 return Ok(());
             }
@@ -312,7 +312,7 @@ impl Writer<'_> {
         let named = known.is_none_or(|old| *old == image);
         if label.is_empty() || !named {
             self.image_number += 1;
-            let name = crate::concat_slices(&["image", &crate::usize_str(self.image_number)]);
+            let name = ["image", &self.image_number.to_string()].concat();
             image.label = one(Inline::Str(name.into()));
             let indices = self.image_labels.indices(&image.label);
             indices.push(self.images.len());

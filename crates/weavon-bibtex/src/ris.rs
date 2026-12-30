@@ -1,8 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use weavon_archive::gather::Gather as _;
+use weavon_core::shared::{str_from, str_to, text_from};
+use weavon_data::{concat2, concat3};
 
 use crate::CrateResult as Result;
-use weavon_ast::MetaValue;
+use weavon_ast::{MetaValue, match_name};
 use weavon_core::Context;
 
 use crate::{EndOfInput, Fields, Located, Locations, diagnostic, names, sorted, string, words};
@@ -18,7 +20,7 @@ pub(crate) fn read(
     let mut used = HashSet::new();
     let mut counters = HashMap::new();
     let mut offset = text.len() - text.trim_start_matches('\u{feff}').len();
-    let body = weavon_core::shared::str_from(text, offset);
+    let body = str_from(text, offset);
     if body.starts_with(char::is_whitespace) {
         let start = text.len() - body.trim_start().len();
         if start == text.len() {
@@ -90,8 +92,8 @@ fn tag_value<'a>(
             None => return Err(error(line.len(), None)),
         }
     }
-    let tag = weavon_core::shared::str_to(line, 2);
-    let rest = weavon_core::shared::str_from(line, 2);
+    let tag = str_to(line, 2);
+    let rest = str_from(line, 2);
     let spaces = rest.trim_start_matches([' ', '\t']);
     if rest.len() == spaces.len() {
         return Err(error(2, None));
@@ -104,7 +106,7 @@ fn tag_value<'a>(
 
 /// Returns the name of the field that takes the first value of `tag`.
 fn field_name(tag: &str) -> Option<&'static str> {
-    Some(weavon_ast::match_name! { tag,
+    Some(match_name! { tag,
         "TY" => "type",
         "ID" => "id",
         "PY" | "Y1" => "issued",
@@ -172,7 +174,7 @@ fn reference(
     if !used.insert(id.clone()) {
         let count = counters.entry(base.clone()).or_insert(0);
         loop {
-            id = weavon_data::concat2(&base, &suffix(*count));
+            id = concat2(&base, &suffix(*count));
             *count += 1;
             if used.insert(id.clone()) {
                 break;
@@ -190,28 +192,16 @@ fn reference(
     }
     for (key, values) in [("author", author_vals), ("editor", editors)] {
         if !values.is_empty() {
-            map.insert(
-                weavon_core::shared::text_from(key),
-                MetaValue::MetaList(values),
-            );
+            map.insert(text_from(key), MetaValue::MetaList(values));
         }
     }
     for (name, value) in first {
-        map.insert(
-            weavon_core::shared::text_from(name),
-            MetaValue::MetaInlines(words(value)),
-        );
+        map.insert(text_from(name), MetaValue::MetaInlines(words(value)));
     }
     if start.is_some() || end.is_some() {
         let start = start.unwrap_or("");
-        let pages = end.map_or_else(
-            || start.to_owned(),
-            |end| weavon_data::concat3(start, "-", end),
-        );
-        map.insert(
-            weavon_core::shared::text_from("page"),
-            MetaValue::MetaInlines(words(&pages)),
-        );
+        let pages = end.map_or_else(|| start.to_owned(), |end| concat3(start, "-", end));
+        map.insert(text_from("page"), MetaValue::MetaInlines(words(&pages)));
     }
     let keywords: Vec<_> = fields
         .iter()

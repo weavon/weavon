@@ -1,4 +1,5 @@
 use super::*;
+use crate::zip::excess_ratio;
 
 fn any_limits(max_ratio: Option<u64>) -> ArchiveLimits {
     ArchiveLimits {

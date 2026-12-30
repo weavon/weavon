@@ -146,10 +146,7 @@ fn reads_spine_metadata_links_and_cover() {
     );
     let mut urls = Vec::new();
     weavon_ast::walk::query_inlines(&doc.blocks, |inline| match inline {
-        Inline::Link(b) | Inline::Image(b) => {
-            let (_, _, target) = &**b;
-            urls.push(target.url.clone())
-        }
+        Inline::Link(b) | Inline::Image(b) => urls.push(b.2.url.clone()),
         _ => {}
     });
     assert_eq!(
@@ -279,8 +276,7 @@ fn leaves_images_outside_the_package_unloaded() {
     let mut urls = Vec::new();
     weavon_ast::walk::query_inlines(&doc.blocks, |inline| {
         if let Inline::Image(b) = inline {
-            let (_, _, target) = &**b;
-            urls.push(target.url.clone());
+            urls.push(b.2.url.clone());
         }
     });
     assert_eq!(urls, ["images/cover.png", "../top.png"]);

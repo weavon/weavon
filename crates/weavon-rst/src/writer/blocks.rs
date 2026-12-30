@@ -505,14 +505,14 @@ fn number_marker(
             roman
         }
         LowerRoman | UpperRoman => "?".to_owned(),
-        _ => crate::i64_str(number),
+        _ => number.to_string(),
     };
     if matches!(style, UpperAlpha | UpperRoman) {
         text.make_ascii_uppercase();
     }
     match delim {
-        ListNumberDelim::OneParen => crate::concat_slices(&[&text, ")"]),
-        ListNumberDelim::TwoParens => crate::concat_slices(&["(", &text, ")"]),
-        _ => crate::concat_slices(&[&text, "."]),
+        ListNumberDelim::OneParen => [&text, ")"].concat(),
+        ListNumberDelim::TwoParens => ["(", &text, ")"].concat(),
+        _ => [&text, "."].concat(),
     }
 }

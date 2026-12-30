@@ -1,4 +1,5 @@
 use super::*;
+use weavon_ast::{is_name, join_text};
 use weavon_typeset::tags::{Attributes, DOCUMENT, HeaderScope, Kid, StructTree};
 
 /// A link annotation in the PDF file.
@@ -57,7 +58,7 @@ pub(super) fn tree_objects(
     }
     // A kept table keeps its empty cells, so each row has the same columns.
     for (id, elem) in tree.elems.iter().enumerate() {
-        if weavon_ast::is_name!(elem.tag, "TR" | "TH" | "TD")
+        if is_name!(elem.tag, "TR" | "TH" | "TD")
             && kept.get(elem.parent).copied().unwrap_or(false)
             && let Some(slot) = kept.get_mut(id)
         {
@@ -91,7 +92,7 @@ pub(super) fn tree_objects(
         };
         let mut body = format!("<< /Type /StructElem /S /{} /P {parent} 0 R", elem.tag);
         if elem.tag == "Note" {
-            let note_id = weavon_ast::join_text!("note-", note_ids.len() + 1);
+            let note_id = join_text!("note-", note_ids.len() + 1);
             let _ = write!(body, " /ID ({note_id})");
             note_ids.put((note_id, elem_id));
         }
@@ -102,7 +103,7 @@ pub(super) fn tree_objects(
         for kid in &elem.kids {
             match *kid {
                 Kid::Elem(child) if kept.get(child).copied().unwrap_or(false) => {
-                    kids.push(weavon_ast::join_text!(id_at(&ids, child), " 0 R"));
+                    kids.push(join_text!(id_at(&ids, child), " 0 R"));
                 }
                 Kid::Elem(_) => {}
                 Kid::Mcid { page, mcid } if Some(page) == first_page => {
@@ -114,7 +115,7 @@ pub(super) fn tree_objects(
                 )),
                 Kid::Annot(index) => {
                     if let Some(Some(annot)) = annots.get(index) {
-                        kids.push(weavon_ast::join_text!(
+                        kids.push(join_text!(
                             "<< /Type /OBJR /Pg ",
                             id_at(page_ids, annot.page),
                             " 0 R /Obj ",
@@ -144,7 +145,7 @@ pub(super) fn tree_objects(
     for (page, mcids) in tree.parents.iter().enumerate() {
         let refs: Vec<String> = mcids
             .iter()
-            .map(|id| weavon_ast::join_text!(id_at(&ids, *id), " 0 R"))
+            .map(|id| join_text!(id_at(&ids, *id), " 0 R"))
             .collect();
         let _ = write!(nums, " {page} [{}]", refs.join(" "));
     }
@@ -155,19 +156,16 @@ pub(super) fn tree_objects(
             next_key = next_key.max(annot.key + 1);
         }
     }
-    objects.push((
-        parent_tree,
-        weavon_ast::join_text!("<< /Nums [", nums, " ] >>"),
-    ));
+    objects.push((parent_tree, join_text!("<< /Nums [", nums, " ] >>")));
     note_ids.sort_cold();
     let id_tree = if note_ids.is_empty() {
         String::new()
     } else {
         let names: Vec<String> = note_ids
             .iter()
-            .map(|(note_id, elem_id)| weavon_ast::join_text!("(", note_id, ") ", elem_id, " 0 R"))
+            .map(|(note_id, elem_id)| join_text!("(", note_id, ") ", elem_id, " 0 R"))
             .collect();
-        weavon_ast::join_text!(" /IDTree << /Names [", names.join(" "), "] >>")
+        join_text!(" /IDTree << /Names [", names.join(" "), "] >>")
     };
     objects.push((
             root,

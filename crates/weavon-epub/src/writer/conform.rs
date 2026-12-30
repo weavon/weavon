@@ -100,10 +100,7 @@ impl Conform {
         for (index, token) in tokens.tokens.iter().enumerate() {
             match &token.kind {
                 BorrowedTokenKind::Open(name, attributes) => {
-                    let empty = tokens.tokens.get(index + 1).is_some_and(|next| {
-                        next.bytes == token.bytes
-                            && matches!(next.kind, BorrowedTokenKind::Close(_))
-                    });
+                    let empty = is_empty_element(&tokens, index);
                     writer.start(
                         name,
                         tokens.attrs(*attributes),
@@ -176,6 +173,16 @@ impl Conform {
             ));
         }
         page.text.push_str(text.get(rest..).unwrap_or_default());
+    }
+}
+
+/// Tells whether the token at `index` is both the start and the end of an element.
+pub(super) fn is_empty_element(tokens: &BorrowedTokens<'_>, index: usize) -> bool {
+    match tokens.tokens.get(index..) {
+        Some([start, end, ..]) => {
+            start.bytes == end.bytes && matches!(end.kind, BorrowedTokenKind::Close(_))
+        }
+        _ => false,
     }
 }
 

@@ -108,6 +108,29 @@ impl ArchiveLimits {
             max_ratio: Some(1_000),
         }
     }
+
+    #[inline(never)]
+    fn check_entry(&self, name: &str, size: u64) -> Result<(), ArchiveError> {
+        if size > self.max_entry {
+            return Err(ArchiveError::EntryTooLarge {
+                name: name.into_text(),
+                limit: self.max_entry,
+            });
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn check_ratio(&self, name: &str, size: u64, compressed: u64) -> Result<(), ArchiveError> {
+        if let Some((ratio, limit)) = excess_ratio(self.max_ratio, size, compressed) {
+            return Err(ArchiveError::CompressionRatioExceeded {
+                name: name.into_text(),
+                ratio,
+                limit,
+            });
+        }
+        Ok(())
+    }
 }
 
 fn excess_ratio(max_ratio: Option<u64>, size: u64, compressed: u64) -> Option<(u64, u64)> {

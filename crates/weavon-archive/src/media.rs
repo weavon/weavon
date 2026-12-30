@@ -1,9 +1,8 @@
 //! Pure-Rust media helpers: SHA-1 hashing, zip-slip-safe path sanitization,
 //! MIME detection, image dimension sniffing, and Base64 encoding/decoding.
 
-use weavon_ast::Text;
-use weavon_ast::slicing::CopyExt as _;
-use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::slicing::{CopyExt as _, SliceExt as _};
+use weavon_ast::{Text, join_text};
 use weavon_core::shared::{IntoText, text_from};
 
 /// Computes the lowercase hexadecimal SHA-1 digest of `bytes` (FIPS 180-4).
@@ -132,7 +131,7 @@ pub fn hashed_media_path(path: &str, contents: &[u8]) -> Text {
 fn hash_with_extension(contents: &[u8], extension: Option<&str>) -> Text {
     let digest = sha1_hex(contents);
     match extension {
-        Some(ext) => weavon_ast::join_text!(digest, ".", ext).into_text(),
+        Some(ext) => join_text!(digest, ".", ext).into_text(),
         None => digest.into_text(),
     }
 }
@@ -622,7 +621,7 @@ mod tests {
     #[test]
     fn a_browser_ignores_the_letter_case_and_the_spaces_of_the_base64_mark() {
         for mark in [";base64", ";BASE64", "; base64 ", ";name=a;Base64"] {
-            let uri = weavon_ast::join_text!("data:image/gif", mark, ",YWJj");
+            let uri = join_text!("data:image/gif", mark, ",YWJj");
             assert_eq!(
                 decode_data_uri_as_browser(&uri, 4),
                 Some(("image/gif".into(), b"abc".to_vec())),

@@ -2,6 +2,7 @@ use crate::CrateResult as Result;
 use crate::gather::{Gather as _, Put as _, one};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableHead};
+use weavon_core::shared::str_from;
 
 use super::Parser;
 use super::directives::Affiliated;
@@ -78,6 +79,17 @@ impl Parser<'_> {
                 body.push(row);
             }
         }
+        self.make_table(affiliated, depth, col_specs, headers, body)
+    }
+
+    fn make_table(
+        &mut self,
+        affiliated: &Affiliated<'_>,
+        depth: usize,
+        col_specs: Vec<ColSpec>,
+        headers: Vec<Row>,
+        body: Vec<Row>,
+    ) -> Result<Block> {
         Ok(Block::Table(Box::new(Table {
             attr: affiliated.attr(),
             caption: self.caption(affiliated, depth)?,
@@ -162,20 +174,7 @@ impl Parser<'_> {
         });
         let headers = rows.by_ref().take(head).gather();
         let body = rows.collect();
-        Ok(Block::Table(Box::new(Table {
-            attr: affiliated.attr(),
-            caption: self.caption(affiliated, depth)?,
-            col_specs,
-            head: TableHead {
-                rows: headers,
-                ..TableHead::default()
-            },
-            bodies: one(TableBody {
-                body,
-                ..TableBody::default()
-            }),
-            ..Table::default()
-        })))
+        self.make_table(affiliated, depth, col_specs, headers, body)
     }
 
     /// Reads the cells of one grid table row. A column boundary without a bar
@@ -267,18 +266,9 @@ fn cookie(cell: &str) -> Option<(Alignment, Option<usize>)> {
     }
     let value = cell.strip_prefix('<')?.strip_suffix('>')?;
     let (align, tail) = match value.as_bytes().first() {
-        Some(b'l') => (
-            Alignment::AlignLeft,
-            weavon_core::shared::str_from(value, 1),
-        ),
-        Some(b'c') => (
-            Alignment::AlignCenter,
-            weavon_core::shared::str_from(value, 1),
-        ),
-        Some(b'r') => (
-            Alignment::AlignRight,
-            weavon_core::shared::str_from(value, 1),
-        ),
+        Some(b'l') => (Alignment::AlignLeft, str_from(value, 1)),
+        Some(b'c') => (Alignment::AlignCenter, str_from(value, 1)),
+        Some(b'r') => (Alignment::AlignRight, str_from(value, 1)),
         _ => (Alignment::AlignDefault, value),
     };
     if tail.is_empty() {

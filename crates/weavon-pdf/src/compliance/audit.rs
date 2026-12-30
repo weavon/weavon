@@ -576,23 +576,16 @@ fn append_normalized_audit_shadows(surface: &mut PdfAuditSurface) {
             shadows.push(normalized);
         }
     };
-    for (_, text) in &surface.page_texts {
-        inspect(text);
+    for texts in [&surface.page_texts, &surface.raw_stream_texts] {
+        texts.iter().for_each(|(_, text)| inspect(text));
     }
-    for (_, text) in &surface.raw_stream_texts {
-        inspect(text);
-    }
-    for (_, text) in &surface.actual_texts {
-        inspect(text);
-    }
-    for (_, text) in &surface.alt_texts {
-        inspect(text);
-    }
-    for (_, text) in &surface.info_entries {
-        inspect(text);
-    }
-    for (_, text) in &surface.link_uris {
-        inspect(text);
+    for texts in [
+        &surface.actual_texts,
+        &surface.alt_texts,
+        &surface.info_entries,
+        &surface.link_uris,
+    ] {
+        texts.iter().for_each(|(_, text)| inspect(text));
     }
     for text in &surface.hidden_texts {
         inspect(text);

@@ -48,7 +48,7 @@ struct Walk<'w, 'd> {
     defects: Vec<String>,
 }
 
-pub(super) fn check_graphics(doc: &mut Document<'_>, pages: &[Page]) -> Verdict {
+pub(super) fn check_graphics(doc: &mut Document<'_>, _: &Dict, pages: &[Page]) -> Verdict {
     let mut walk = Walk {
         doc,
         page: None,

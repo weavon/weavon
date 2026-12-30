@@ -1,7 +1,6 @@
 //! GIF87a / GIF89a decoder.
 
-use weavon_ast::slicing::CopyExt as _;
-use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::slicing::{CopyExt as _, SliceExt as _};
 use weavon_core::Context;
 
 use super::super::image::{ColorSpace, Failure, skip, skip_str};

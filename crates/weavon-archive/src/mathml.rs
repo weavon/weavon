@@ -5,6 +5,7 @@ mod symbols;
 
 use crate::gather::{Gather as _, Keep as _, Put as _, one};
 use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::{is_name, join_text, match_name};
 use weavon_core::Limits;
 
 use crate::xml::{self, XmlElement, XmlLimits, XmlNode, XmlOptions};
@@ -176,7 +177,7 @@ fn token_text(el: &XmlElement) -> String {
 
 /// `before` and then `body` in braces.
 fn braced(before: &str, body: &str) -> String {
-    weavon_ast::join_text!(before, "{", body, "}")
+    join_text!(before, "{", body, "}")
 }
 
 /// `body` as the argument of a style command. A body that has only one style
@@ -300,7 +301,7 @@ impl MmlCtx {
             out.push(Tok::Ident(styled(command, &content)));
             return;
         }
-        weavon_ast::match_name! { el.name.local.as_str(),
+        match_name! { el.name.local.as_str(),
             "semantics" => self.parse_semantics(el, depth, out),
             "annotation" | "annotation-xml" | "none" => {},
             "merror" | "maligngroup" | "malignmark" => out.push(Tok::Empty),
@@ -378,10 +379,7 @@ impl MmlCtx {
                     Some("italic") => "textit",
                     _ => "text",
                 };
-                Tok::Text(braced(
-                    &weavon_ast::join_text!("\\", command),
-                    &escape_tex_text(text),
-                ))
+                Tok::Text(braced(&join_text!("\\", command), &escape_tex_text(text)))
             }
         });
     }
@@ -423,7 +421,7 @@ impl MmlCtx {
             "mroot" => {
                 let body = self.render_argument(base, depth);
                 let degree = render_ungrouped(&self.parse_single(second, depth));
-                let root = weavon_ast::join_text!("\\sqrt[", degree, "]");
+                let root = join_text!("\\sqrt[", degree, "]");
                 Tok::Compound(braced(&root, &body))
             }
             name @ ("mover" | "munder") => {
@@ -522,7 +520,7 @@ impl MmlCtx {
             }
         }
         let [sub, sup] = lists.map(render_group);
-        let mut tex = braced(&weavon_ast::join_text!(base, "_"), &sub);
+        let mut tex = braced(&join_text!(base, "_"), &sub);
         if scripts.len() > 1 {
             tex.push_str(&superscript(sup));
         }
@@ -707,7 +705,7 @@ impl MmlCtx {
         let trimmed = text.as_str();
         let variant = el.attr_local("mathvariant");
         if is_known_func(trimmed) {
-            let function = weavon_ast::join_text!("\\", trimmed);
+            let function = join_text!("\\", trimmed);
             out.push(Tok::Func(if variant == Some("normal") {
                 braced("", &function)
             } else {
@@ -761,7 +759,7 @@ impl MmlCtx {
             });
             return;
         }
-        weavon_ast::match_name! { trimmed,
+        match_name! { trimmed,
             "+" | "-" | "\u{2212}" => {
                 let s = if trimmed == "\u{2212}" { "-" } else { trimmed };
                 out.push(Tok::Bin(s.to_owned()));
@@ -770,7 +768,7 @@ impl MmlCtx {
                 let tex = tex_delim(trimmed).to_owned();
                 if !is_stretchy {
                     out.push(Tok::Raw(tex));
-                } else if weavon_ast::is_name!(trimmed, "(" | "[" | "{" | "⟨" | "〈" | "⌊" | "⌈") {
+                } else if is_name!(trimmed, "(" | "[" | "{" | "⟨" | "〈" | "⌊" | "⌈") {
                     out.push(Tok::Open(tex));
                 } else {
                     out.push(Tok::Close(tex));
@@ -781,7 +779,7 @@ impl MmlCtx {
             },
             other => {
                 if is_known_func(other) {
-                    out.push(Tok::Func(weavon_ast::join_text!("\\", other)));
+                    out.push(Tok::Func(join_text!("\\", other)));
                 } else if other.chars().count() > 1 && other.chars().any(char::is_alphanumeric) {
                     let name = math_chars(other);
                     out.push(Tok::Func(braced("\\operatorname", &name)));
@@ -820,7 +818,7 @@ fn takes_limits(base: &[Tok]) -> bool {
 
 fn render_ungrouped(tokens: &[Tok]) -> String {
     match tokens {
-        [Tok::Bin(operator) | Tok::Rel(operator)] => weavon_ast::join_text!(" ", operator, " "),
+        [Tok::Bin(operator) | Tok::Rel(operator)] => join_text!(" ", operator, " "),
         [] | [_] => render_tokens(tokens),
         _ => braced("", &render_content(tokens)),
     }
@@ -828,7 +826,7 @@ fn render_ungrouped(tokens: &[Tok]) -> String {
 
 fn render_script_base(base: &[Tok]) -> String {
     match base {
-        [Tok::Bin(base) | Tok::Rel(base)] => weavon_ast::join_text!(" ", base),
+        [Tok::Bin(base) | Tok::Rel(base)] => join_text!(" ", base),
         [base] if !matches!(base, Tok::Compound(_)) => base.text().to_owned(),
         tokens => braced("", &render_content(tokens)),
     }

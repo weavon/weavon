@@ -1,6 +1,7 @@
 use super::*;
 use crate::gather::Put as _;
 use weavon_ast::SortCold as _;
+use weavon_core::shared::{text_from, text_owned};
 
 /// The facts of a citation in the document that the output step needs.
 #[derive(Clone, Copy)]
@@ -115,9 +116,8 @@ pub(super) fn visit_citations(doc: &mut Pandoc, f: Visitor) {
     for block in &mut doc.blocks {
         match block {
             Block::Div(b) => {
-                let (_, children) = &mut **b;
                 f(Visit::EnterDiv);
-                for child in children {
+                for child in &mut b.1 {
                     visit_top(child, f);
                 }
                 f(Visit::LeaveDiv);
@@ -164,8 +164,7 @@ fn visit_block(block: &mut Block, note_location: NoteLocation, f: Visitor) {
             visit_inlines(parts, note_location.without_start(), f);
         }
         Block::Header(b) => {
-            let (_, _, parts) = &mut **b;
-            visit_inlines(parts, note_location.without_start(), f);
+            visit_inlines(&mut b.2, note_location.without_start(), f);
         }
         Block::LineBlock(lines) => {
             for line in lines {
@@ -173,18 +172,14 @@ fn visit_block(block: &mut Block, note_location: NoteLocation, f: Visitor) {
             }
         }
         Block::BlockQuote(parts) => visit_blocks(parts, note_location, f),
-        Block::Div(b) => {
-            let (_, parts) = &mut **b;
-            visit_blocks(parts, note_location, f)
-        }
+        Block::Div(b) => visit_blocks(&mut b.1, note_location, f),
         Block::BulletList(items) => {
             for item in items {
                 visit_blocks(item, note_location, f);
             }
         }
         Block::OrderedList(b) => {
-            let (_, items) = &mut **b;
-            for item in items {
+            for item in &mut b.1 {
                 visit_blocks(item, note_location, f);
             }
         }
@@ -197,9 +192,8 @@ fn visit_block(block: &mut Block, note_location: NoteLocation, f: Visitor) {
             }
         }
         Block::Figure(b) => {
-            let (_, caption, parts) = &mut **b;
-            visit_caption(caption, note_location, f);
-            visit_blocks(parts, note_location, f);
+            visit_caption(&mut b.1, note_location, f);
+            visit_blocks(&mut b.2, note_location, f);
         }
         Block::Table(table) => {
             visit_caption(&mut table.caption, note_location, f);
@@ -235,29 +229,12 @@ fn visit_inlines(inlines: &mut [Inline], note_location: NoteLocation, f: Visitor
                     }
                 }
             }
-            Inline::Emph(parts)
-            | Inline::Underline(parts)
-            | Inline::Strong(parts)
-            | Inline::Strikeout(parts)
-            | Inline::Superscript(parts)
-            | Inline::Subscript(parts)
-            | Inline::SmallCaps(parts)
-            | Inline::Quoted(_, parts) => visit_inlines(parts, note_location.without_start(), f),
-            Inline::Link(b) | Inline::Image(b) => {
-                let (_, parts, _) = &mut **b;
-                visit_inlines(parts, note_location.without_start(), f)
+            Inline::Str(_) | Inline::Space => {}
+            inline => {
+                if let Some(parts) = crate::output::children_mut(inline) {
+                    visit_inlines(parts, note_location.without_start(), f);
+                }
             }
-            Inline::Span(b) => {
-                let (_, parts) = &mut **b;
-                visit_inlines(parts, note_location.without_start(), f)
-            }
-            Inline::Str(_)
-            | Inline::Code(..)
-            | Inline::Space
-            | Inline::SoftBreak
-            | Inline::LineBreak
-            | Inline::Math(..)
-            | Inline::RawInline(..) => {}
         }
     }
 }
@@ -276,13 +253,7 @@ fn to_citation(citations: &[PandocCitation], terms: &[(String, String)]) -> Cita
             && let Some(Inline::Str(text)) = suffix.first()
             && text.chars().next().is_some_and(char::is_alphanumeric)
         {
-            suffix.splice(
-                0..0,
-                [
-                    Inline::Str(weavon_core::shared::text_from(",")),
-                    Inline::Space,
-                ],
-            );
+            suffix.splice(0..0, [Inline::Str(text_from(",")), Inline::Space]);
         }
         let prefix = (!c.prefix.is_empty()).then(|| {
             let mut prefix = crate::csljson::Inlines(c.prefix.clone());
@@ -402,7 +373,7 @@ fn units_to_inlines(units: &[Unit<'_>]) -> Vec<Inline> {
                 if !text.is_empty() {
                     out.push(Inline::Str(std::mem::take(&mut text)));
                 }
-                out.push(Inline::Str(weavon_core::shared::text_owned(c.to_string())));
+                out.push(Inline::Str(text_owned(c.to_string())));
             }
             Unit::Char(c) => text.push(*c),
             Unit::Space => {

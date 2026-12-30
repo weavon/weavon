@@ -479,50 +479,29 @@ fn push_encrypted_checks(checks: &mut Checks, level: Option<ArchiveLevel>, run_u
 
 const LEVEL_B_CHECKS: [(&str, DocumentCheck); 3] = [
     ("pdfa.no_forbidden_actions", check_no_forbidden_actions),
-    ("pdfa.annotations", |doc, _, pages| {
-        check_annotations(doc, pages)
-    }),
-    ("pdfa.graphics", |doc, _, pages| check_graphics(doc, pages)),
+    ("pdfa.annotations", check_annotations),
+    ("pdfa.graphics", check_graphics),
 ];
 
 const LEVEL_A_CHECKS: [(&str, DocumentCheck); 4] = [
-    ("pdfa.mark_info", |doc, catalog, _| {
-        check_archive_mark_info(doc, catalog)
-    }),
-    ("pdfa.struct_tree_root", |doc, catalog, _| {
-        check_archive_structure(doc, catalog)
-    }),
-    ("pdfa.lang", |doc, catalog, _| {
-        check_archive_lang(doc, catalog)
-    }),
-    ("pdfa.marked_content", |doc, _, pages| {
-        check_archive_content(doc, pages)
-    }),
+    ("pdfa.mark_info", check_archive_mark_info),
+    ("pdfa.struct_tree_root", check_archive_structure),
+    ("pdfa.lang", check_archive_lang),
+    ("pdfa.marked_content", check_archive_content),
 ];
 
 const UA_CHECKS: [(&str, DocumentCheck); 8] = [
-    ("pdfua.struct_tree_root", |doc, catalog, _| {
-        check_struct_tree_root(doc, catalog)
-    }),
-    ("pdfua.heading_hierarchy", |doc, catalog, _| {
-        check_heading_hierarchy(doc, catalog)
-    }),
-    ("pdfua.table_regularity", |doc, catalog, _| {
-        check_table_regularity(doc, catalog)
-    }),
-    ("pdfua.contents_list", |doc, catalog, _| {
-        check_contents_lists(doc, catalog)
-    }),
+    ("pdfua.struct_tree_root", check_struct_tree_root),
+    ("pdfua.heading_hierarchy", check_heading_hierarchy),
+    ("pdfua.table_regularity", check_table_regularity),
+    ("pdfua.contents_list", check_contents_lists),
     ("pdfua.figure_alt", check_figure_alt),
-    ("pdfua.link_annotations", |doc, _, pages| {
-        check_tagged_annotations(doc, pages)
-    }),
-    ("pdfua.page_tabs", |doc, _, pages| {
-        check_page_tabs(doc, pages)
-    }),
-    ("pdfua.balanced_marked_content", |doc, _, pages| {
-        check_balanced_marked_content(doc, pages)
-    }),
+    ("pdfua.link_annotations", check_tagged_annotations),
+    ("pdfua.page_tabs", check_page_tabs),
+    (
+        "pdfua.balanced_marked_content",
+        check_balanced_marked_content,
+    ),
 ];
 
 fn run_pdfua_checks(

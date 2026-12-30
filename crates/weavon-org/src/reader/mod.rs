@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use crate::CrateResult as Result;
 use weavon_ast::{Meta, Pandoc};
-use weavon_core::shared::{IdentifierSet, auto_identifier};
+use weavon_core::shared::{IdentifierSet, auto_identifier, text_owned};
 use weavon_core::{Context, Extension, ReaderOptions, Sources};
 
 use crate::shared::STACK_LIMIT;
@@ -151,10 +151,9 @@ pub(super) fn read(
     // The properties come after the keywords, the last one first, so the first
     // property of a name gives the value.
     for (key, value) in parser.properties.into_iter().rev() {
-        parser.meta.insert(
-            key,
-            weavon_ast::MetaValue::MetaString(weavon_core::shared::text_owned(value)),
-        );
+        parser
+            .meta
+            .insert(key, weavon_ast::MetaValue::MetaString(text_owned(value)));
     }
     Ok(Pandoc {
         meta: parser.meta,

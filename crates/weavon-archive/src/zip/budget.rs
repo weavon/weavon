@@ -1,6 +1,4 @@
-use weavon_core::shared::IntoText;
-
-use super::{ArchiveError, ArchiveLimits, RATIO_CHECK_MIN_BYTES, excess_ratio};
+use super::{ArchiveError, ArchiveLimits, RATIO_CHECK_MIN_BYTES};
 
 /// The limits of one archive and the decompressed bytes that its reads used.
 /// A read asks [`Budget::check_declared`] before it reads, adds each byte
@@ -46,19 +44,8 @@ impl Budget {
         declared: u64,
         compressed: u64,
     ) -> Result<(), ArchiveError> {
-        if let Some((ratio, limit)) = excess_ratio(self.limits.max_ratio, declared, compressed) {
-            return Err(ArchiveError::CompressionRatioExceeded {
-                name: name.into_text(),
-                ratio,
-                limit,
-            });
-        }
-        if declared > self.limits.max_entry {
-            return Err(ArchiveError::EntryTooLarge {
-                name: name.into_text(),
-                limit: self.limits.max_entry,
-            });
-        }
+        self.limits.check_ratio(name, declared, compressed)?;
+        self.limits.check_entry(name, declared)?;
         if declared > self.remaining() {
             return Err(ArchiveError::TotalTooLarge {
                 limit: self.limits.max_total,
@@ -75,19 +62,8 @@ impl Budget {
         actual: u64,
         compressed: u64,
     ) -> Result<(), ArchiveError> {
-        if actual > self.limits.max_entry {
-            return Err(ArchiveError::EntryTooLarge {
-                name: name.into_text(),
-                limit: self.limits.max_entry,
-            });
-        }
-        if let Some((ratio, limit)) = excess_ratio(self.limits.max_ratio, actual, compressed) {
-            return Err(ArchiveError::CompressionRatioExceeded {
-                name: name.into_text(),
-                ratio,
-                limit,
-            });
-        }
+        self.limits.check_entry(name, actual)?;
+        self.limits.check_ratio(name, actual, compressed)?;
         if self.used > self.limits.max_total {
             return Err(ArchiveError::TotalTooLarge {
                 limit: self.limits.max_total,

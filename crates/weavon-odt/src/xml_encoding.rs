@@ -4,6 +4,7 @@ use weavon_archive::gather::Gather as _;
 
 use weavon_archive::xml::{self, XmlError};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
+use weavon_ast::match_name;
 use weavon_core::shared::xml_scan::{Attributes, Kind, Scanner};
 use weavon_core::{Context, DecodeTextError, Error, TextEncoding, decode_text};
 
@@ -13,10 +14,7 @@ pub(crate) fn decode_xml_bytes(bytes: &[u8]) -> Result<Cow<'_, str>, XmlError> {
     if bytes.starts_with(b"\xEF\xBB\xBF") {
         return xml::decode_utf8(bytes).map(Cow::Borrowed);
     }
-    if bytes.starts_with(b"\xFF\xFE")
-        || bytes.starts_with(b"\xFE\xFF")
-        || (bytes.len() >= 4 && (bytes[0] == 0 || bytes[1] == 0))
-    {
+    if is_utf16(bytes) {
         let bom_prefix = if bytes.starts_with(b"\xFF\xFE")
             || bytes.starts_with(b"\xFE\xFF")
             || bytes.starts_with(b"\x00\x00")
@@ -79,89 +77,53 @@ pub(crate) fn decode_xml_bytes(bytes: &[u8]) -> Result<Cow<'_, str>, XmlError> {
             }),
         };
     }
-    if bytes.starts_with(b"<?xml")
-        && let Ok(tok) = Scanner::new(bytes).read()
-        && tok.kind == Kind::Declaration
-        && let Ok(body) = std::str::from_utf8(&bytes[tok.body])
-    {
-        let mut attrs = Attributes::new(body, 3);
-        while let Ok(Some(attr)) = attrs.read() {
-            if attr.name == "encoding" {
-                let enc = attr.value.to_ascii_lowercase();
-                if matches!(
-                    enc.as_str(),
-                    "iso-8859-1"
-                        | "iso_8859-1"
-                        | "iso8859-1"
-                        | "iso88591"
-                        | "iso_8859-1:1987"
-                        | "iso-ir-100"
-                        | "latin1"
-                        | "latin-1"
-                        | "l1"
-                        | "ibm819"
-                        | "cp819"
-                        | "csisolatin1"
-                ) {
-                    if bytes.is_ascii() {
-                        return xml::decode_utf8(bytes).map(Cow::Borrowed);
-                    }
-                    let mut out = String::with_capacity(bytes.len() + bytes.len() / 8);
-                    for &b in bytes {
-                        out.push(char::from(b));
-                    }
-                    return Ok(Cow::Owned(out));
-                }
-                if matches!(
-                    enc.as_str(),
-                    "us-ascii"
-                        | "ascii"
-                        | "ansi_x3.4-1968"
-                        | "iso-ir-6"
-                        | "us"
-                        | "ibm367"
-                        | "cp367"
-                        | "csascii"
-                ) {
-                    if let Some(offset) = bytes.iter().position(|&b| b >= 0x80) {
-                        return Err(XmlError::NotUtf8 {
-                            byte: bytes[offset],
-                            offset,
-                        });
-                    }
-                    return xml::decode_utf8(bytes).map(Cow::Borrowed);
-                }
-                break;
+    match_name! { declared_encoding(bytes).as_deref().unwrap_or_default(),
+        "iso-8859-1" | "iso_8859-1" | "iso8859-1" | "iso88591" | "iso_8859-1:1987" | "iso-ir-100"
+        | "latin1" | "latin-1" | "l1" | "ibm819" | "cp819" | "csisolatin1" => {
+            if !bytes.is_ascii() {
+                return Ok(Cow::Owned(bytes.iter().map(|&byte| char::from(byte)).collect()));
             }
-        }
+        },
+        "us-ascii" | "ascii" | "ansi_x3.4-1968" | "iso-ir-6" | "us" | "ibm367" | "cp367"
+        | "csascii" => {
+            if let Some(offset) = bytes.iter().position(|&byte| byte >= 0x80) {
+                let byte = bytes[offset];
+                return Err(XmlError::NotUtf8 { byte, offset });
+            }
+        },
+        _ => {},
     }
     xml::decode_utf8(bytes).map(Cow::Borrowed)
 }
 
-fn part_needs_decoding(bytes: &[u8]) -> bool {
-    if bytes.starts_with(b"\xEF\xBB\xBF") {
-        return false;
-    }
-    if bytes.starts_with(b"\xFF\xFE")
+fn is_utf16(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\xFF\xFE")
         || bytes.starts_with(b"\xFE\xFF")
         || (bytes.len() >= 4 && (bytes[0] == 0 || bytes[1] == 0))
-    {
-        return true;
+}
+
+/// The value of `encoding` in the XML declaration, in lower case.
+fn declared_encoding(bytes: &[u8]) -> Option<String> {
+    if !bytes.starts_with(b"<?xml") {
+        return None;
     }
-    if bytes.starts_with(b"<?xml")
-        && let Ok(tok) = Scanner::new(bytes).read()
-        && tok.kind == Kind::Declaration
-        && let Ok(body) = std::str::from_utf8(&bytes[tok.body])
-    {
-        let mut attrs = Attributes::new(body, 3);
-        while let Ok(Some(attr)) = attrs.read() {
-            if attr.name == "encoding" {
-                return !attr.value.eq_ignore_ascii_case("utf-8")
-                    && !attr.value.eq_ignore_ascii_case("utf8");
-            }
+    let declaration = Scanner::new(bytes).read().ok()?;
+    if declaration.kind != Kind::Declaration {
+        return None;
+    }
+    let mut attrs = Attributes::new(std::str::from_utf8(&bytes[declaration.body]).ok()?, 3);
+    while let Some(attr) = attrs.read().ok()? {
+        if attr.name == "encoding" {
+            return Some(attr.value.to_ascii_lowercase());
         }
     }
-    false
+    None
+}
+
+fn part_needs_decoding(bytes: &[u8]) -> bool {
+    !bytes.starts_with(b"\xEF\xBB\xBF")
+        && (is_utf16(bytes)
+            || declared_encoding(bytes).is_some_and(|name| name != "utf-8" && name != "utf8"))
 }
 
 pub(crate) fn transcode_package(

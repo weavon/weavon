@@ -8,10 +8,11 @@ use std::cell::RefCell;
 use std::sync::OnceLock;
 
 use weavon_ast::slicing::CellExt as _;
-use weavon_ast::{Attr, Block, Pandoc, Text};
+use weavon_ast::{Attr, Block, Pandoc, Text, match_name};
 use weavon_core::shared::meta_context::meta_to_context;
 use weavon_core::{Context, LogMessage, WriterOptions};
-use weavon_layout::{literal, tape_to_doc};
+use weavon_data::{concat3, parse_f64, push_wrap_u64, push2};
+use weavon_layout::{Doc, literal, tape_to_doc};
 use weavon_templates::Val;
 
 use crate::CrateResult as Result;
@@ -56,14 +57,8 @@ pub(crate) fn write(
                 let mut writer = writer.write_ref();
                 match wiki {
                     Wiki::Jira => writer.jira(blocks, 0).map(literal),
-                    Wiki::Media => {
-                        let mut out = page::Page::recorder();
-                        (writer.media(&mut out, blocks, 0)).map(|()| tape_to_doc(&out.into_tape()))
-                    }
-                    Wiki::Doku | Wiki::Creole => {
-                        let mut out = String::new();
-                        writer.doku(blocks, 0, &mut out).map(|()| literal(out))
-                    }
+                    Wiki::Media => page_doc(&mut |out| writer.media(out, blocks, 0)),
+                    Wiki::Doku | Wiki::Creole => text_doc(&mut |out| writer.doku(blocks, 0, out)),
                 }
                 .map_err(Into::into)
             },
@@ -71,14 +66,9 @@ pub(crate) fn write(
                 let mut writer = writer.write_ref();
                 match wiki {
                     Wiki::Jira => writer.jira_inlines(inlines, 0).map(literal),
-                    Wiki::Media => {
-                        let mut out = page::Page::recorder();
-                        (writer.media_inlines(&mut out, inlines, 0))
-                            .map(|()| tape_to_doc(&out.into_tape()))
-                    }
+                    Wiki::Media => page_doc(&mut |out| writer.media_inlines(out, inlines, 0)),
                     Wiki::Doku | Wiki::Creole => {
-                        let mut out = String::new();
-                        (writer.doku_inlines(inlines, 0, &mut out)).map(|()| literal(out))
+                        text_doc(&mut |out| writer.doku_inlines(inlines, 0, out))
                     }
                 }
                 .map_err(Into::into)
@@ -114,6 +104,18 @@ pub(crate) fn write(
         .map_err(Into::into);
     }
     Ok(body.into())
+}
+
+fn page_doc(write: &mut dyn FnMut(&mut page::Page) -> Result<()>) -> Result<Doc> {
+    let mut out = page::Page::recorder();
+    write(&mut out)?;
+    Ok(tape_to_doc(&out.into_tape()))
+}
+
+fn text_doc(write: &mut dyn FnMut(&mut String) -> Result<()>) -> Result<Doc> {
+    let mut out = String::new();
+    write(&mut out)?;
+    Ok(literal(out))
 }
 
 struct Writer<'a> {
@@ -173,8 +175,8 @@ impl Writer<'_> {
         }
         body.push('\n');
         for (index, note) in self.notes.iter().enumerate() {
-            weavon_data::push_wrap_u64(&mut body, "\n\\[", (index + 1) as u64, "] ");
-            weavon_data::push2(&mut body, note, "\n");
+            push_wrap_u64(&mut body, "\n\\[", (index + 1) as u64, "] ");
+            push2(&mut body, note, "\n");
         }
         body
     }
@@ -188,9 +190,7 @@ impl Writer<'_> {
         };
         let width = pixels("width");
         match pixels("height") {
-            Some(height) => {
-                weavon_data::concat3(width.as_deref().unwrap_or(no_width), "x", &height)
-            }
+            Some(height) => concat3(width.as_deref().unwrap_or(no_width), "x", &height),
             None => width.unwrap_or_default(),
         }
     }
@@ -208,7 +208,7 @@ fn image_pixels(value: &str, dpi: i64) -> Option<String> {
     {
         return None;
     }
-    let factor = weavon_ast::match_name! { unit.trim_start(),
+    let factor = match_name! { unit.trim_start(),
         "" | "px" => {
             let integer = integer.trim_start_matches('0');
             return Some(if integer.is_empty() { "0" } else { integer }.into());
@@ -221,7 +221,7 @@ fn image_pixels(value: &str, dpi: i64) -> Option<String> {
         "em" => 96.0 / 16.5,
         _ => return None,
     };
-    let pixels = weavon_data::parse_f64(number)? / factor * dpi as f64;
+    let pixels = parse_f64(number)? / factor * dpi as f64;
     pixels.is_finite().then(|| format!("{}", pixels.floor()))
 }
 

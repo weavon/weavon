@@ -1,20 +1,14 @@
 use crate::gather::{Put as _, one};
 use std::cell::Cell;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::{is_citation_alphanum, is_haskell_alphanum};
+use weavon_core::shared::{is_citation_alphanum, is_haskell_alphanum, str_from, str_range, str_to};
 
+use super::super::blocks::lookup_pos;
 use weavon_ast::MathType;
 
 const PATTERNS: [&str; 11] = [
     ">>", ">", "@@", "\\)", "\\]", "$$", "$", "]", "[", "\n", "}",
 ];
-
-fn lookup_pos(entries: &[(usize, usize)], pos: usize) -> Option<usize> {
-    entries
-        .binary_search_by_key(&pos, |&(k, _)| k)
-        .ok()
-        .map(|i| entries[i].1)
-}
 
 pub(super) struct Index {
     markup: Vec<(usize, usize)>,
@@ -206,8 +200,8 @@ impl Index {
         {
             return None;
         }
-        let destination = weavon_core::shared::str_range(text, start, destination_end);
-        let rest = weavon_core::shared::str_from(text, destination_end + 1);
+        let destination = str_range(text, start, destination_end);
+        let rest = str_from(text, destination_end + 1);
         if rest.starts_with(']') {
             return Some((destination_end + 2, destination, None));
         }
@@ -216,13 +210,8 @@ impl Index {
         }
         let start = destination_end + 2;
         let end = self.next_match(start, "]")?;
-        (end > start && weavon_core::shared::str_from(text, end).starts_with("]]")).then(|| {
-            (
-                end + 2,
-                destination,
-                Some(weavon_core::shared::str_range(text, start, end)),
-            )
-        })
+        (end > start && str_from(text, end).starts_with("]]"))
+            .then(|| (end + 2, destination, Some(str_range(text, start, end))))
     }
 
     pub(super) fn next_match(&self, start: usize, pattern: &str) -> Option<usize> {
@@ -240,7 +229,7 @@ impl Index {
             return end;
         }
         let end = start
-            + weavon_core::shared::str_from(text, start)
+            + str_from(text, start)
                 .find(|c: char| !(is_haskell_alphanum(c) || "-_".contains(c)))
                 .unwrap_or(text.len() - start);
         self.word.set((start, end));
@@ -300,7 +289,7 @@ impl Index {
         if first == '{' || (first == '(' && setting == "t") {
             let end = self.group(start)?;
             let body = if first == '{' {
-                weavon_core::shared::str_range(text, start + 1, end)
+                str_range(text, start + 1, end)
             } else {
                 text.at(start..=end)
             };
@@ -313,16 +302,11 @@ impl Index {
             return Some((start + 1, "*"));
         }
         let offset = usize::from(matches!(first, '+' | '-'));
-        let signed = weavon_core::shared::str_from(tail, offset);
+        let signed = str_from(tail, offset);
         let len = signed
             .find(|c: char| !is_haskell_alphanum(c))
             .unwrap_or(signed.len());
-        (len > 0).then(|| {
-            (
-                start + offset + len,
-                weavon_core::shared::str_to(tail, offset + len),
-            )
-        })
+        (len > 0).then(|| (start + offset + len, str_to(tail, offset + len)))
     }
 
     pub(super) fn math<'a>(&self, text: &'a str, pos: usize) -> Option<(usize, &'a str, MathType)> {
@@ -331,23 +315,15 @@ impl Index {
             let end = self.find(pos + 2, "$$")?;
             return Some((
                 end + 2,
-                weavon_core::shared::str_range(text, pos + 2, end),
+                str_range(text, pos + 2, end),
                 MathType::DisplayMath,
             ));
         }
-        if weavon_core::shared::str_from(tail, 1)
-            .starts_with(|c: char| c.is_whitespace() || matches!(c, '.' | ','))
-        {
+        if str_from(tail, 1).starts_with(|c: char| c.is_whitespace() || matches!(c, '.' | ',')) {
             return None;
         }
         let end = lookup_pos(&self.math_close, pos)?;
-        (end > pos + 1).then(|| {
-            (
-                end + 1,
-                weavon_core::shared::str_range(text, pos + 1, end),
-                MathType::InlineMath,
-            )
-        })
+        (end > pos + 1).then(|| (end + 1, str_range(text, pos + 1, end), MathType::InlineMath))
     }
 }
 

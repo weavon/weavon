@@ -2,10 +2,10 @@
 //! and the inline clean-up.
 
 use weavon_archive::gather::{Gather as _, Put as _, exact, one};
-use weavon_ast::slicing::EditExt as _;
-use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::slicing::{EditExt as _, SliceExt as _};
 use weavon_ast::{Attr, Inline};
 use weavon_core::shared::IntoText;
+pub(crate) use weavon_core::shared::words_to_inlines as words;
 use weavon_cos::BaseEncoding;
 
 use super::content::TextRun;
@@ -32,31 +32,6 @@ pub(crate) fn text_string(bytes: &[u8]) -> String {
                 .unwrap_or(char::REPLACEMENT_CHARACTER)
         })
         .collect()
-}
-
-/// Splits text into `Str` and `Space` inlines.
-pub(crate) fn words(text: &str) -> Vec<Inline> {
-    let mut out = Vec::new();
-    let mut word = weavon_ast::Text::default();
-    for c in text.chars() {
-        if c.is_whitespace() {
-            if !word.is_empty() {
-                out.push(Inline::Str(std::mem::take(&mut word)));
-            }
-            if !matches!(out.last(), Some(Inline::Space) | None) {
-                out.push(Inline::Space);
-            }
-        } else {
-            word.push(c);
-        }
-    }
-    if !word.is_empty() {
-        out.push(Inline::Str(word));
-    }
-    if matches!(out.last(), Some(Inline::Space)) {
-        out.pop();
-    }
-    out
 }
 
 /// What goes between two runs.
@@ -320,10 +295,7 @@ pub(crate) fn plain(inlines: &[Inline]) -> String {
     for inline in inlines {
         match inline {
             Inline::Str(text) => out.push_str(text),
-            Inline::Code(b) => {
-                let (_, text) = &**b;
-                out.push_str(text)
-            }
+            Inline::Code(b) => out.push_str(&b.1),
             Inline::Space | Inline::SoftBreak | Inline::LineBreak => out.push(' '),
             Inline::Emph(inner)
             | Inline::Strong(inner)
@@ -333,14 +305,8 @@ pub(crate) fn plain(inlines: &[Inline]) -> String {
             | Inline::Subscript(inner)
             | Inline::SmallCaps(inner)
             | Inline::Quoted(_, inner) => out.push_str(&plain(inner)),
-            Inline::Span(b) => {
-                let (_, inner) = &**b;
-                out.push_str(&plain(inner))
-            }
-            Inline::Link(b) => {
-                let (_, inner, _) = &**b;
-                out.push_str(&plain(inner))
-            }
+            Inline::Span(b) => out.push_str(&plain(&b.1)),
+            Inline::Link(b) => out.push_str(&plain(&b.1)),
             _ => {}
         }
     }

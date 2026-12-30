@@ -1,3 +1,5 @@
+use weavon_ast::join_text;
+use weavon_core::shared::{text_from, text_owned};
 use weavon_core::{Error, FormatId, FormatSpec, Result, Text};
 
 macro_rules! engines {
@@ -141,7 +143,7 @@ impl PdfPlan {
 pub fn validate_pdf_engine(program: &str) -> Result<()> {
     Engine::from_program(program).map(|_| ()).ok_or_else(|| {
         Error::Option(
-            weavon_ast::join_text!(
+            join_text!(
                 "Argument of --pdf-engine must be one of\n\t",
                 PDF_ENGINES.join("\n\t"),
                 "\n"
@@ -179,8 +181,8 @@ pub fn resolve_pdf_plan(writer: Option<&str>, program: Option<&str>) -> Result<P
             (None, _) => family.default_program(),
         };
         return Ok(PdfPlan {
-            writer: weavon_core::shared::text_from(family.writer()),
-            program: weavon_core::shared::text_from(program),
+            writer: text_from(family.writer()),
+            program: text_from(program),
             engine,
         });
     };
@@ -190,26 +192,23 @@ pub fn resolve_pdf_plan(writer: Option<&str>, program: Option<&str>) -> Result<P
     let (program, engine) = match (program, explicit_engine) {
         (Some(program), Some(engine)) if family == Some(engine.family()) => (program, engine),
         (Some(program), _) => {
-            return Err(Error::App(weavon_core::shared::text_owned(say!(
+            return Err(Error::App(text_owned(say!(
                 "pdf-engine {} is not compatible with output format {}",
                 program,
                 base
             ))));
         }
         (None, _) if base == FormatId::Pdf => {
-            return Err(Error::App(weavon_core::shared::text_from("pdf writer")));
+            return Err(Error::App(text_from("pdf writer")));
         }
         (None, _) => family.map(Family::default_program).ok_or_else(|| {
-            Error::App(weavon_core::shared::text_owned(say!(
-                "cannot produce pdf output from {}",
-                base
-            )))
+            Error::App(text_owned(say!("cannot produce pdf output from {}", base)))
         })?,
     };
 
     Ok(PdfPlan {
-        writer: weavon_core::shared::text_from(writer),
-        program: weavon_core::shared::text_from(program),
+        writer: text_from(writer),
+        program: text_from(program),
         engine,
     })
 }

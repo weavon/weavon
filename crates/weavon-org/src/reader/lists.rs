@@ -1,9 +1,9 @@
 use crate::CrateResult as Result;
 use crate::gather::Put as _;
-use weavon_ast::slicing::EditExt as _;
-use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
+use weavon_ast::slicing::{EditExt as _, SliceExt as _};
+use weavon_ast::{Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, is_name};
 use weavon_core::Extension;
+use weavon_core::shared::{str_from, text_from};
 
 use super::Parser;
 use super::blocks::{Boundaries, block_mark, heading, silent_greater_block};
@@ -92,20 +92,11 @@ struct ItemLines<'a> {
 
 fn checkbox_item(blocks: &mut Vec<Block>, checkbox: &str) {
     if let Some(Block::Para(text) | Block::Plain(text)) = blocks.first_mut() {
-        text.splice(
-            0..0,
-            [
-                Inline::Str(weavon_core::shared::text_from(checkbox)),
-                Inline::Space,
-            ],
-        );
+        text.splice(0..0, [Inline::Str(text_from(checkbox)), Inline::Space]);
     } else {
         blocks.insert_at(
             0,
-            Block::Para(vec![
-                Inline::Str(weavon_core::shared::text_from(checkbox)),
-                Inline::Space,
-            ]),
+            Block::Para(vec![Inline::Str(text_from(checkbox)), Inline::Space]),
         );
     }
 }
@@ -156,7 +147,7 @@ impl Parser<'_> {
             if tasks
                 && !definitions
                 && let Some((mark, text)) = body.split_at_checked(3)
-                && weavon_ast::is_name!(mark, "[ ]" | "[X]" | "[-]")
+                && is_name!(mark, "[ ]" | "[X]" | "[-]")
             {
                 checkbox = Some(if mark == "[X]" { "☒" } else { "☐" });
                 body = text.trim_start();
@@ -293,7 +284,7 @@ impl Parser<'_> {
                 .iter()
                 .position(|&b| b != b' ' && b != b'\t')
                 .unwrap_or(bytes.len());
-            let text = weavon_core::shared::str_from(line, indent).trim_start();
+            let text = str_from(line, indent).trim_start();
             if text.trim_end().is_empty() {
                 blank += 1;
                 position += 1;
@@ -336,7 +327,7 @@ impl Parser<'_> {
                 // start of the item's lines. Their columns are kept aside.
                 for &line in rest.get(..count).unwrap_or_default() {
                     if indent > item.indent && !outdented(line) {
-                        child.push(weavon_core::shared::str_from(line, item.indent + 1));
+                        child.push(str_from(line, item.indent + 1));
                         continue;
                     }
                     let column = self.column(line);
@@ -356,7 +347,7 @@ impl Parser<'_> {
                 break;
             }
             keep_gap(&mut child, &mut blank, &mut pending_blank);
-            child.push(weavon_core::shared::str_from(line, item.indent + 1));
+            child.push(str_from(line, item.indent + 1));
             // A block belongs to the item when its first line does. Its other
             // lines keep their indentation.
             if let Some(end) = boundaries.block_end(offset + position) {

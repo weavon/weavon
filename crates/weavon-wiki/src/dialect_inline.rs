@@ -1,10 +1,12 @@
 use crate::gather::{Gather as _, Put as _, one};
-use weavon_core::shared::is_haskell_alphanum;
+use weavon_core::shared::{
+    is_haskell_alphanum, str_from, str_range, str_to, stringify, text_from, text_owned,
+};
+use weavon_data::concat2;
 mod tiki;
 
 use crate::CrateResult as Result;
-use weavon_ast::{Attr, Inline, MathType, QuoteType, Target};
-use weavon_core::shared::stringify;
+use weavon_ast::{Attr, Inline, MathType, QuoteType, Target, is_name};
 
 use crate::depth_error;
 use crate::dialect_reader::Dialect;
@@ -118,8 +120,8 @@ fn pairs(text: &str, dialect: Dialect, smart: bool) -> Vec<Pair> {
             markers.pop();
         }
         let in_marker = markers.last().is_some_and(|marker| marker.end > at);
-        let tail = weavon_core::shared::str_from(text, at);
-        let left = weavon_core::shared::str_to(text, at).chars().next_back();
+        let tail = str_from(text, at);
+        let left = str_to(text, at).chars().next_back();
         let within_word = left.is_some_and(is_haskell_alphanum);
         for (rule, state) in &mut states {
             let Rule(open, close, mark) = *rule;
@@ -154,8 +156,7 @@ fn pairs(text: &str, dialect: Dialect, smart: bool) -> Vec<Pair> {
                 && (stop > at + open.len() || matches!(mark, Mark::Literal))
                 && tail.starts_with(open)
                 && (open != close
-                    || !weavon_core::shared::str_from(tail, open.len())
-                        .starts_with(char::is_whitespace)
+                    || !str_from(tail, open.len()).starts_with(char::is_whitespace)
                     || matches!(mark, Mark::Math | Mark::Code))
                 && (!matches!(mark, Mark::Quote(_)) || !within_word)
                 && (allows_repeat || !repeated(text, at, open, close, ch, left))
@@ -203,26 +204,25 @@ pub(super) fn pipe_fields(text: &str, dialect: Dialect) -> Vec<&str> {
     let mut fields = Vec::new();
     let mut start = 0;
     let mut at = 0;
-    while let Some(ch) = weavon_core::shared::str_from(text, at).chars().next() {
+    while let Some(ch) = str_from(text, at).chars().next() {
         if let Some((rule, end)) = pairs_at(&mut pending, at).next() {
             at = end + rule.1.len();
         } else {
             if ch == '|' {
-                fields.push(weavon_core::shared::str_range(text, start, at));
+                fields.push(str_range(text, start, at));
                 start = at + 1;
             }
             at += ch.len_utf8();
         }
     }
-    fields.push(weavon_core::shared::str_from(text, start));
+    fields.push(str_from(text, start));
     fields
 }
 
 fn repeated(text: &str, at: usize, token: &str, other: &str, ch: char, left: Option<char>) -> bool {
     token == other
         && token.bytes().all(|b| b as char == ch)
-        && (left == Some(ch)
-            || weavon_core::shared::str_from(text, at + token.len()).starts_with(ch))
+        && (left == Some(ch) || str_from(text, at + token.len()).starts_with(ch))
 }
 
 struct InlineScan<'a> {
@@ -286,7 +286,7 @@ impl InlineScan<'_> {
         let mut items = Vec::new();
         while self.at < end {
             let at = self.at;
-            let tail = weavon_core::shared::str_range(text, at, end);
+            let tail = str_range(text, at, end);
             if let Some(ch) = tail.chars().next().filter(|ch| ch.is_whitespace()) {
                 flush(&mut items, &mut self.plain, dialect, smart);
                 self.at += ch.len_utf8();
@@ -341,13 +341,13 @@ impl InlineScan<'_> {
                                 && rule.0.starts_with('<')
                                 && matches!(rule.2, Mark::Emph | Mark::Strong | Mark::Underline);
                         fits && !(dialect == Dialect::TWiki
-                            && weavon_ast::is_name!(rule.0, "*" | "_" | "__")
+                            && is_name!(rule.0, "*" | "_" | "__")
                             && self.macros.crosses(at + rule.0.len(), *close_at, end))
                     })
             {
                 let Rule(open, close, mark) = *rule;
                 let start = at + open.len();
-                let content = weavon_core::shared::str_range(text, start, close_at);
+                let content = str_range(text, start, close_at);
                 // TWiki allows nested HTML style tags to share a closing tag.
                 let resume = (close_at + close.len()).min(end);
                 if let Some((wrapper, label)) = nested_mark(dialect, open, mark, content) {
@@ -396,7 +396,7 @@ impl InlineScan<'_> {
         let (text, at) = (self.text, self.at);
         if tail.starts_with("<nop>") || (self.plain.is_empty() && tail.starts_with('!')) {
             let marker = if tail.starts_with('<') { 5 } else { 1 };
-            let word = weavon_core::shared::str_from(tail, marker);
+            let word = str_from(tail, marker);
             if marker == 5
                 || url_start(word)
                 || self.words.get(text, at + marker, frame_end).is_some()
@@ -406,7 +406,7 @@ impl InlineScan<'_> {
                 let end = pairs_at(&mut self.pending, at).next().map_or_else(
                     || {
                         if at >= self.nonspace_end {
-                            self.nonspace_end = weavon_core::shared::str_from(text, at)
+                            self.nonspace_end = str_from(text, at)
                                 .find(char::is_whitespace)
                                 .map_or(text.len(), |offset| at + offset);
                         }
@@ -439,7 +439,7 @@ impl InlineScan<'_> {
         if tail.starts_with("TODO:") {
             items.put(Inline::span(
                 class("todo"),
-                one(Inline::Str(weavon_core::shared::text_from("TODO:"))),
+                one(Inline::Str(text_from("TODO:"))),
             ));
             self.at += 5;
             return true;
@@ -469,7 +469,7 @@ impl InlineScan<'_> {
                 .get(self.text, self.at, frame_end)
                 .map(|(word, email)| {
                     if email {
-                        (word, Attr::default(), weavon_data::concat2("mailto:", word))
+                        (word, Attr::default(), concat2("mailto:", word))
                     } else {
                         (word, class("wikilink"), word.to_owned())
                     }
@@ -480,12 +480,7 @@ impl InlineScan<'_> {
         let Some((word, attr, target)) = auto_link else {
             return false;
         };
-        items.put(link(
-            attr,
-            one(Inline::Str(weavon_core::shared::text_from(word))),
-            &target,
-            "",
-        ));
+        items.put(link(attr, one(Inline::Str(text_from(word))), &target, ""));
         self.at += word.len();
         true
     }
@@ -506,7 +501,7 @@ fn nested_mark<'a>(
             let target = parts.next().unwrap_or("");
             let label = parts.next();
             let implicit_label = label.is_none();
-            let label = label.unwrap_or(weavon_core::shared::str_from(content, content.len()));
+            let label = label.unwrap_or(str_from(content, content.len()));
             let attr = parts.next().map(vim_image_attrs).unwrap_or_default();
             Some((Wrapper::Image(attr, target, implicit_label), label))
         }
@@ -532,7 +527,7 @@ fn mark_atom(dialect: Dialect, open: &str, mark: Mark, content: &str) -> Option<
             } else {
                 (Attr::default(), content)
             };
-            let code = Inline::code(attr, weavon_core::shared::text_from(code));
+            let code = Inline::code(attr, text_from(code));
             Some(if open == "==" {
                 Inline::Strong(one(code))
             } else {
@@ -546,19 +541,11 @@ fn mark_atom(dialect: Dialect, open: &str, mark: Mark, content: &str) -> Option<
                 } else {
                     target.to_owned()
                 };
-                link(
-                    attr,
-                    one(Inline::Str(weavon_core::shared::text_from(target))),
-                    &url,
-                    "",
-                )
+                link(attr, one(Inline::Str(text_from(target))), &url, "")
             })
         }),
-        Mark::Math => Some(Inline::Math(
-            MathType::InlineMath,
-            weavon_core::shared::text_from(content),
-        )),
-        Mark::Literal => Some(Inline::Str(weavon_core::shared::text_from(content))),
+        Mark::Math => Some(Inline::Math(MathType::InlineMath, text_from(content))),
+        Mark::Literal => Some(Inline::Str(text_from(content))),
         Mark::Image if dialect == Dialect::Tiki => tiki::image(content),
         _ => None,
     }
@@ -674,9 +661,9 @@ fn link_parts<'a>(
 
 fn vim_target(text: &str) -> String {
     if let Some(rest) = text.strip_prefix("local:") {
-        weavon_data::concat2("file:", rest)
+        concat2("file:", rest)
     } else if let Some(rest) = text.strip_prefix("diary:") {
-        weavon_data::concat2("diary/", rest)
+        concat2("diary/", rest)
     } else {
         text.into()
     }
@@ -684,7 +671,7 @@ fn vim_target(text: &str) -> String {
 
 pub(super) fn class(value: &str) -> Attr {
     Attr {
-        classes: vec![weavon_core::shared::text_from(value)],
+        classes: vec![text_from(value)],
         ..Attr::default()
     }
 }
@@ -700,14 +687,11 @@ fn vim_image_attrs(text: &str) -> Attr {
         };
         match key {
             "class" if attr.classes.is_empty() && !value.is_empty() => {
-                attr.classes.push(weavon_core::shared::text_from(value));
+                attr.classes.push(text_from(value));
             }
-            "id" if attr.id.is_empty() => attr.id = weavon_core::shared::text_from(value),
+            "id" if attr.id.is_empty() => attr.id = text_from(value),
             "class" | "id" => {}
-            _ => attr.attributes.push((
-                weavon_core::shared::text_from(key),
-                weavon_core::shared::text_from(value),
-            )),
+            _ => attr.attributes.push((text_from(key), text_from(value))),
         }
     }
     attr
@@ -725,49 +709,41 @@ impl AutoWords {
     fn get<'a>(&mut self, text: &'a str, at: usize, limit: usize) -> Option<(&'a str, bool)> {
         let word_char =
             |ch: char| is_haskell_alphanum(ch) || matches!(ch, '_' | '@' | '.' | '+' | '-');
-        if !weavon_core::shared::str_range(text, at, limit).starts_with(word_char) {
+        if !str_range(text, at, limit).starts_with(word_char) {
             return None;
         }
         if at >= self.end {
             self.end = at
-                + weavon_core::shared::str_from(text, at)
+                + str_from(text, at)
                     .find(|ch| !word_char(ch))
                     .unwrap_or(text.len() - at);
         }
         let end = self.end.min(limit);
         if self.address.is_none_or(|address| address < at) {
-            self.address = Some(
-                weavon_core::shared::str_from(text, at)
-                    .find('@')
-                    .map_or(usize::MAX, |i| at + i),
-            );
+            self.address = Some(str_from(text, at).find('@').map_or(usize::MAX, |i| at + i));
         }
         if let Some(address) = self
             .address
             .filter(|&address| at < address && address < end)
         {
             if self.dot_end.is_none_or(|dot| dot <= address) {
-                self.dot_end = Some(
-                    weavon_core::shared::str_from(text, address + 1)
-                        .find('.')
-                        .map_or(usize::MAX, |i| {
-                            let dot = address + 1 + i;
-                            dot + weavon_core::shared::str_from(text, dot)
-                                .bytes()
-                                .take_while(|&b| b == b'.')
-                                .count()
-                        }),
-                );
+                self.dot_end = Some(str_from(text, address + 1).find('.').map_or(
+                    usize::MAX,
+                    |i| {
+                        let dot = address + 1 + i;
+                        dot + str_from(text, dot)
+                            .bytes()
+                            .take_while(|&b| b == b'.')
+                            .count()
+                    },
+                ));
             }
             if self.dot_end.is_some_and(|dot| dot < end) {
-                return Some((
-                    weavon_core::shared::str_range(text, at, end).trim_end_matches('.'),
-                    true,
-                ));
+                return Some((str_range(text, at, end).trim_end_matches('.'), true));
             }
         }
 
-        let word = weavon_core::shared::str_range(text, at, end);
+        let word = str_range(text, at, end);
         let mut chars = word.chars();
         if !chars.next().is_some_and(char::is_uppercase)
             || !chars
@@ -780,11 +756,8 @@ impl AutoWords {
         let mut uppercase = false;
         for (offset, ch) in word.char_indices().skip(1) {
             if !is_haskell_alphanum(ch) {
-                return (uppercase
-                    && weavon_core::shared::str_from(word, offset)
-                        .bytes()
-                        .all(|b| b == b'.'))
-                .then_some((weavon_core::shared::str_to(word, offset), false));
+                return (uppercase && str_from(word, offset).bytes().all(|b| b == b'.'))
+                    .then_some((str_to(word, offset), false));
             }
             uppercase |= ch.is_uppercase();
         }
@@ -796,7 +769,7 @@ fn url_word(text: &str) -> &str {
     let end = text
         .find(|ch: char| ch.is_whitespace() || "<>[]{}|".contains(ch))
         .unwrap_or(text.len());
-    weavon_core::shared::str_to(text, end).trim_end_matches(['.', ',', ';', ':', '!', '?', ')'])
+    str_to(text, end).trim_end_matches(['.', ',', ';', ':', '!', '?', ')'])
 }
 
 fn tag_inlines(text: &str, tag_at_end: bool) -> Option<(usize, Vec<Inline>)> {
@@ -819,21 +792,21 @@ fn tag_inlines(text: &str, tag_at_end: bool) -> Option<(usize, Vec<Inline>)> {
         }
         items.push(Inline::span(
             Attr {
-                id: weavon_core::shared::text_owned(weavon_data::concat2("-", tag)),
+                id: text_owned(concat2("-", tag)),
                 ..Attr::default()
             },
             one(Inline::Str(Default::default())),
         ));
         items.push(Inline::span(
             Attr {
-                id: weavon_core::shared::text_from(tag),
+                id: text_from(tag),
                 ..class("tag")
             },
-            one(Inline::Str(weavon_core::shared::text_from(tag))),
+            one(Inline::Str(text_from(tag))),
         ));
         at += part.len();
     }
-    let rest = weavon_core::shared::str_from(text, at);
+    let rest = str_from(text, at);
     (at > 1 && (rest.starts_with(char::is_whitespace) || rest.is_empty() && tag_at_end))
         .then_some((at, items))
 }
@@ -852,12 +825,12 @@ impl MacroIndex {
             ..Self::default()
         };
         for (at, _) in text.match_indices('%') {
-            let tail = weavon_core::shared::str_from(text, at);
+            let tail = str_from(text, at);
             let end = macro_name_end(tail);
             if end == 1 {
                 continue;
             }
-            let rest = weavon_core::shared::str_from(tail, end);
+            let rest = str_from(tail, end);
             if rest.starts_with('{') {
                 index.opens.push(at);
             } else if simple_macro_end(rest) {
@@ -891,26 +864,22 @@ impl MacroIndex {
     }
 
     fn parse(&self, text: &str, at: usize, limit: usize) -> Option<(usize, Inline)> {
-        let tail = weavon_core::shared::str_range(text, at, limit);
+        let tail = str_range(text, at, limit);
         let end = macro_name_end(tail);
         if end == 1 {
             return None;
         }
-        let rest = weavon_core::shared::str_from(tail, end);
-        let body = if rest.starts_with('%')
-            && simple_macro_end(weavon_core::shared::str_from(text, at + end))
-        {
+        let rest = str_from(tail, end);
+        let body = if rest.starts_with('%') && simple_macro_end(str_from(text, at + end)) {
             None
         } else {
             rest.strip_prefix('{')?;
             let close = self.next_close(at + end + 1)? - at;
             tail.get(close..close + 2)?;
-            Some((close, weavon_core::shared::str_range(tail, end + 1, close)))
+            Some((close, str_range(tail, end + 1, close)))
         };
         let mut attr = class("twiki-macro");
-        attr.classes.push(weavon_core::shared::text_from(
-            weavon_core::shared::str_range(tail, 1, end),
-        ));
+        attr.classes.push(text_from(str_range(tail, 1, end)));
         let (len, content) = match body {
             Some((close, body)) => (
                 close + 2,
@@ -930,7 +899,7 @@ fn simple_macro_end(rest: &str) -> bool {
 }
 
 fn macro_name_end(tail: &str) -> usize {
-    1 + weavon_core::shared::str_from(tail, 1)
+    1 + str_from(tail, 1)
         .bytes()
         .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == b'_')
         .count()
@@ -966,8 +935,8 @@ fn macro_args(mut body: &str, attr: &mut Attr) -> String {
             value.split_at(end)
         };
         attr.attributes.push((
-            weavon_core::shared::text_from(body.get(..end).unwrap_or_default()),
-            weavon_core::shared::text_from(value),
+            text_from(body.get(..end).unwrap_or_default()),
+            text_from(value),
         ));
         body = rest.trim_start();
     }
