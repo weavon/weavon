@@ -177,30 +177,26 @@ impl<'a> Lexer<'a> {
     /// Skips white space and the comment after it. Returns the bytes after
     /// the `%`, or `None` when no comment comes next.
     pub fn next_comment(&mut self) -> Option<&'a [u8]> {
-        while self.peek().is_some_and(is_whitespace) {
-            self.pos += 1;
-        }
+        self.take_while(usize::MAX, is_whitespace);
         if !self.eat(b'%') {
             return None;
         }
-        let start = self.pos;
-        while self
-            .peek()
-            .is_some_and(|byte| !matches!(byte, b'\r' | b'\n'))
-        {
-            self.pos += 1;
-        }
-        Some(self.since(start))
+        Some(self.take_while(usize::MAX, |byte| !matches!(byte, b'\r' | b'\n')))
     }
 
     /// Reads the bytes up to the next white space or delimiter. The result
     /// can be empty.
     pub fn word(&mut self) -> &'a [u8] {
-        let start = self.pos;
-        while self.peek().is_some_and(is_regular) {
-            self.pos += 1;
-        }
-        self.since(start)
+        self.take_while(usize::MAX, is_regular)
+    }
+
+    fn take_while(&mut self, max: usize, test: impl Fn(u8) -> bool) -> &'a [u8] {
+        let rest = self.data.get(self.pos..).unwrap_or_default();
+        let rest = rest.get(..max).unwrap_or(rest);
+        let len = rest.iter().position(|&byte| !test(byte));
+        let run = rest.get(..len.unwrap_or(rest.len())).unwrap_or_default();
+        self.pos += run.len();
+        run
     }
 
     /// Returns the next token, or `None` at the end of the data.
@@ -340,11 +336,10 @@ impl<'a> Lexer<'a> {
     }
 
     fn regular_run(&mut self, start: usize, max: usize) -> Result<&'a [u8]> {
-        while self.peek().is_some_and(is_regular) {
-            if self.pos - start == max {
-                return Err(malformed(start, "a token is too long"));
-            }
-            self.pos += 1;
+        let room = max - (self.pos - start);
+        self.take_while(room, is_regular);
+        if self.pos - start == max && self.peek().is_some_and(is_regular) {
+            return Err(malformed(start, "a token is too long"));
         }
         Ok(self.since(start))
     }
@@ -396,29 +391,53 @@ impl<'a> Lexer<'a> {
 
     fn name(&mut self) -> Result<Name> {
         let mut bytes = Vec::new();
-        while let Some(byte) = self.peek().filter(|&byte| is_regular(byte)) {
-            self.pos += 1;
+        loop {
+            self.push_while(&mut bytes, Limit::NameLen, |byte| {
+                byte != b'#' && is_regular(byte)
+            })?;
+            if !self.eat(b'#') {
+                return Ok(Name::new(bytes));
+            }
             let digit = |place: usize| self.data.get(self.pos + place).copied().and_then(hex_digit);
-            let value = match (byte, digit(0), digit(1)) {
-                (b'#', Some(high), Some(low)) => {
+            let value = match (digit(0), digit(1)) {
+                (Some(high), Some(low)) => {
                     self.pos += 2;
                     high << 4 | low
                 }
-                _ => byte,
+                _ => b'#',
             };
-            if bytes.len() == self.max_name_len {
-                return Err(Fault::limit(Limit::NameLen));
-            }
-            bytes.push(value);
+            self.push(&mut bytes, value, Limit::NameLen)?;
         }
-        Ok(Name::new(bytes))
     }
 
-    fn push(&self, bytes: &mut Vec<u8>, byte: u8) -> Result<()> {
-        if bytes.len() == self.max_string_len {
-            return Err(Fault::limit(Limit::StringLen));
+    fn room(&self, bytes: &[u8], limit: Limit) -> usize {
+        let max = match limit {
+            Limit::NameLen => self.max_name_len,
+            _ => self.max_string_len,
+        };
+        max - bytes.len()
+    }
+
+    fn push(&self, bytes: &mut Vec<u8>, byte: u8, limit: Limit) -> Result<()> {
+        if self.room(bytes, limit) == 0 {
+            return Err(Fault::limit(limit));
         }
         bytes.push(byte);
+        Ok(())
+    }
+
+    fn push_while(
+        &mut self,
+        bytes: &mut Vec<u8>,
+        limit: Limit,
+        test: impl Fn(u8) -> bool,
+    ) -> Result<()> {
+        let room = self.room(bytes, limit);
+        let run = self.take_while(room.saturating_add(1), test);
+        if run.len() > room {
+            return Err(Fault::limit(limit));
+        }
+        bytes.extend_from_slice(run);
         Ok(())
     }
 
@@ -426,7 +445,11 @@ impl<'a> Lexer<'a> {
         let mut bytes = Vec::new();
         let mut depth = 1usize;
         let mut reason = "a literal string has no closing parenthesis";
-        while let Some(byte) = self.bump() {
+        loop {
+            self.push_while(&mut bytes, Limit::StringLen, |byte| {
+                !matches!(byte, b'\\' | b'(' | b')' | b'\r')
+            })?;
+            let Some(byte) = self.bump() else { break };
             let value = match byte {
                 b'\\' if self.peek().is_none() => {
                     reason = "a literal string ends in a backslash";
@@ -453,7 +476,7 @@ impl<'a> Lexer<'a> {
                 }
                 _ => byte,
             };
-            self.push(&mut bytes, value)?;
+            self.push(&mut bytes, value, Limit::StringLen)?;
         }
         match self.open_string {
             OpenString::Refuse => return Err(malformed(start, reason)),
@@ -512,7 +535,7 @@ impl<'a> Lexer<'a> {
                 ));
             };
             match high.take() {
-                Some(first) => self.push(&mut bytes, first << 4 | digit)?,
+                Some(first) => self.push(&mut bytes, first << 4 | digit, Limit::StringLen)?,
                 None => high = Some(digit),
             }
         }
@@ -527,7 +550,7 @@ impl<'a> Lexer<'a> {
 
     fn end_hex(&self, mut bytes: Vec<u8>, high: Option<u8>) -> Result<PdfString> {
         if let Some(first) = high {
-            self.push(&mut bytes, first << 4)?;
+            self.push(&mut bytes, first << 4, Limit::StringLen)?;
         }
         Ok(PdfString::hex(bytes))
     }
