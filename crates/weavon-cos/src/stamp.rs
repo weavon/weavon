@@ -359,8 +359,8 @@ impl Drawing {
         if stamp.opacity < 1.0 {
             let mut state = Dict::new();
             state.insert_name("Type", "ExtGState");
-            state.insert("ca", number(stamp.opacity));
-            state.insert("CA", number(stamp.opacity));
+            state.set("ca", number(stamp.opacity));
+            state.set("CA", number(stamp.opacity));
             let name = edit.add_resource(overlay, "ExtGState", "GS", Object::Dict(state))?;
             out.extend(content::op_bytes(b"gs", &[Object::Name(name)]));
         }
@@ -433,10 +433,10 @@ fn image_stream(image: &StampImage) -> Result<Stream> {
             if *width == 0 || *height == 0 || expected != Some(pixels.len() as u64) {
                 return Err(Fault::invalid("the pixel data does not fit the image size"));
             }
-            dict.insert("Width", Object::Int(i64::from(*width)));
-            dict.insert("Height", Object::Int(i64::from(*height)));
+            dict.set("Width", Object::Int(i64::from(*width)));
+            dict.set("Height", Object::Int(i64::from(*height)));
             dict.insert_name("ColorSpace", space);
-            dict.insert("BitsPerComponent", Object::Int(8));
+            dict.set("BitsPerComponent", Object::Int(8));
             dict.insert_name("Filter", "FlateDecode");
             flate_encode(pixels)?
         }
@@ -449,14 +449,14 @@ fn image_stream(image: &StampImage) -> Result<Stream> {
                 3 => "DeviceRGB",
                 _ => "DeviceCMYK",
             };
-            dict.insert("Width", Object::Int(i64::from(frame.width)));
-            dict.insert("Height", Object::Int(i64::from(frame.height)));
+            dict.set("Width", Object::Int(i64::from(frame.width)));
+            dict.set("Height", Object::Int(i64::from(frame.height)));
             dict.insert_name("ColorSpace", space);
-            dict.insert("BitsPerComponent", Object::Int(8));
+            dict.set("BitsPerComponent", Object::Int(8));
             dict.insert_name("Filter", "DCTDecode");
             if frame.components == 4 && frame.adobe {
                 let decode = [1, 0, 1, 0, 1, 0, 1, 0].map(Object::Int).to_vec();
-                dict.insert("Decode", Object::Array(decode));
+                dict.set("Decode", Object::Array(decode));
             }
             data.clone()
         }

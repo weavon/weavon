@@ -180,7 +180,7 @@ fn assemble(
     }
     let mut catalog_dict = Dict::new();
     catalog_dict.insert_name("Type", "Catalog");
-    catalog_dict.insert("Pages", Object::Ref(pages_root));
+    catalog_dict.set("Pages", Object::Ref(pages_root));
     let lead = structure::Lead::First;
     structure::assemble(&mut copier, &sources, lead, &mut catalog_dict, limits)?;
     let outline = match outlines {
@@ -198,13 +198,13 @@ fn assemble(
     let form = acro_form(&mut copier, &sources)?;
     let layers = optional_content(&mut copier, &sources, limits)?;
     if let Some(outline) = outline {
-        catalog_dict.insert("Outlines", Object::Ref(outline));
+        catalog_dict.set("Outlines", Object::Ref(outline));
     }
     if let Some(form) = form {
-        catalog_dict.insert("AcroForm", form);
+        catalog_dict.set("AcroForm", form);
     }
     if let Some(layers) = layers {
-        catalog_dict.insert("OCProperties", layers);
+        catalog_dict.set("OCProperties", layers);
     }
     copier.put(catalog, &Object::Dict(catalog_dict))?;
     let mut version = Version { major: 1, minor: 0 };
@@ -234,14 +234,14 @@ fn write_pages<'a, 's>(
         dict.remove(b"Parent");
         copier.set_parent_key(source, page.r, &mut dict);
         let mut dict = copier.remap_dict(source, &dict)?;
-        dict.insert("Parent", Object::Ref(root));
+        dict.set("Parent", Object::Ref(root));
         copier.put(to, &Object::Dict(dict))?;
         kids.push(Object::Ref(to));
     }
     let mut dict = Dict::new();
     dict.insert_name("Type", "Pages");
-    dict.insert("Count", Object::Int(kids.len() as i64));
-    dict.insert("Kids", Object::Array(kids));
+    dict.set("Count", Object::Int(kids.len() as i64));
+    dict.set("Kids", Object::Array(kids));
     copier.put(root, &Object::Dict(dict))
 }
 

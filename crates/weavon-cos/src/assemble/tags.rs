@@ -92,9 +92,9 @@ pub fn merge_tags<'s>(
     }
 
     let mut dict = Dict::new();
-    dict.insert("Pages", Object::Ref(pages_root));
+    dict.set("Pages", Object::Ref(pages_root));
     if let Some(metadata) = sources.metadata {
-        dict.insert("Metadata", copier.add_metadata(main, metadata.to_vec())?);
+        dict.set("Metadata", copier.add_metadata(main, metadata.to_vec())?);
     }
     structure::assemble(
         &mut copier,

@@ -10,6 +10,7 @@ pub(crate) struct Matrix(pub(crate) [f64; 6]);
 impl Matrix {
     pub(crate) const IDENTITY: Matrix = Matrix([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
 
+    #[inline(never)]
     pub(crate) fn translate(x: f64, y: f64) -> Matrix {
         Matrix([1.0, 0.0, 0.0, 1.0, x, y])
     }
@@ -99,6 +100,7 @@ pub(crate) struct Bounds {
 }
 
 impl Bounds {
+    #[inline(never)]
     pub(crate) fn new(x0: f64, y0: f64, x1: f64, y1: f64) -> Bounds {
         Bounds {
             x0: x0.min(x1),
@@ -162,6 +164,7 @@ impl Bounds {
         })
     }
 
+    #[inline(never)]
     pub(crate) fn union(self, other: Bounds) -> Bounds {
         Bounds {
             x0: self.x0.min(other.x0),

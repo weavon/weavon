@@ -2,6 +2,7 @@ use crate::content::{self, Item};
 use crate::error::{Fault, Result, skip_damage};
 use crate::font::{Font, StandardFont};
 use crate::forms::{FieldTree, TerminalField};
+use crate::gather::Gather as _;
 use crate::geometry::{Bounds, Matrix, number};
 use crate::object::{Dict, Name, ObjRef, Object, PdfString};
 use crate::overlay::{Overlay, Stream};
@@ -334,7 +335,7 @@ pub(crate) fn text_appearance(
         out.extend_from_slice(b"ET\n");
         let mut fonts = Dict::new();
         fonts.insert(style.name, style.resource);
-        resources.insert("Font", Object::Dict(fonts));
+        resources.set("Font", Object::Dict(fonts));
     }
     out.extend_from_slice(b"Q\nEMC\n");
     let matrix = match turn {
@@ -353,11 +354,11 @@ pub(crate) fn form_dict(bbox: Bounds, matrix: Option<Matrix>, resources: Dict) -
     let mut dict = Dict::new();
     dict.insert_name("Type", "XObject");
     dict.insert_name("Subtype", "Form");
-    dict.insert("BBox", Object::Array(bbox.to_objects()));
+    dict.set("BBox", Object::Array(bbox.to_objects()));
     if let Some(matrix) = matrix {
-        dict.insert("Matrix", Object::Array(matrix.to_objects()));
+        dict.set("Matrix", Object::Array(matrix.to_objects()));
     }
-    dict.insert("Resources", Object::Dict(resources));
+    dict.set("Resources", Object::Dict(resources));
     dict
 }
 
@@ -411,7 +412,7 @@ fn color_op(characteristics: &Dict, key: &[u8], stroke: bool) -> Option<Vec<u8>>
                 .filter(|value| value.is_finite())
                 .map(number)
         })
-        .collect::<Option<_>>()?;
+        .gather_all()?;
     let operator: &[u8] = match (numbers.len(), stroke) {
         (1, false) => b"g",
         (1, true) => b"G",

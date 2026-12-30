@@ -140,7 +140,7 @@ fn find_with_skip(
             let mut folded_chars = Vec::with_capacity(base_chars.len());
             let mut folded_owners = Vec::with_capacity(base_owners.len());
             for (&c, &owner) in base_chars.iter().zip(&base_owners) {
-                push_case_folded(c, true, |fc| {
+                push_case_folded(c, true, &mut |fc| {
                     folded_chars.push(fc);
                     folded_owners.push(owner);
                     false

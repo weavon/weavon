@@ -179,7 +179,7 @@ pub fn verify_redaction(
         check.earlier_pages(&doc)?;
         check.bytes(source, &forms, doc.limits())?;
         let mut headers = Vec::new();
-        repair::headers_and_trailer(source, doc.limits(), |r, offset| {
+        repair::headers_and_trailer(source, doc.limits(), &mut |r, offset| {
             if headers.len() >= doc.limits().max_objects as usize {
                 return Err(Fault::limit(Limit::Objects));
             }

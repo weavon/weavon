@@ -15,6 +15,7 @@ pub(crate) struct Reader<'d> {
 }
 
 impl<'d> Reader<'d> {
+    #[inline(never)]
     pub(super) fn take(&mut self, len: usize) -> Option<&'d [u8]> {
         let end = self.at.checked_add(len)?;
         let taken = self.data.get(self.at..end)?;
@@ -142,9 +143,9 @@ pub(crate) fn with_codec(dict: &Dict, codec: &Codec) -> Dict {
             )
         })
         .unzip();
-    dict.insert("Filter", Object::Array(filters));
+    dict.set("Filter", Object::Array(filters));
     if parms.iter().any(|parms| *parms != Object::Null) {
-        dict.insert("DecodeParms", Object::Array(parms));
+        dict.set("DecodeParms", Object::Array(parms));
     }
     dict
 }

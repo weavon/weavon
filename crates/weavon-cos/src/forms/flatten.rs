@@ -78,7 +78,7 @@ pub(crate) fn flatten(
         if kept.is_empty() {
             edit.dict.remove(b"Annots");
         } else {
-            edit.dict.insert("Annots", Object::Array(kept));
+            edit.dict.set("Annots", Object::Array(kept));
         }
         edit.finish(overlay)?;
     }
@@ -164,7 +164,7 @@ fn drawing(
         if stream.dict.get(b"Resources").is_none()
             && let Some(resources) = resources
         {
-            stream.dict.insert("Resources", resources.clone());
+            stream.dict.set("Resources", resources.clone());
         }
         overlay.set(form, Node::Stream(stream));
     }
@@ -185,7 +185,7 @@ fn burn(
     let mut sequences = Vec::new();
     if let Some(mcid) = mcid {
         let mut properties = Dict::new();
-        properties.insert("MCID", Object::Int(mcid));
+        properties.set("MCID", Object::Int(mcid));
         sequences.push([Object::Name(Name::from("Form")), Object::Dict(properties)]);
     }
     if let Some(layer) = &drawing.layer {
@@ -239,17 +239,17 @@ pub(crate) fn prune_field_tree(
         return Ok(());
     }
     let mut form = overlay.dict(catalog.get(b"AcroForm"))?.unwrap_or_default();
-    form.insert("Fields", Object::Array(roots));
+    form.set("Fields", Object::Array(roots));
     form.remove(b"XFA");
     form.remove(b"NeedAppearances");
     if let Some(mut order) = overlay.array(form.get(b"CO"))? {
         order.keep(|item| item.as_reference().is_none_or(|r| !gone.contains(&r)));
-        form.insert("CO", Object::Array(order));
+        form.set("CO", Object::Array(order));
     }
     match tree.form_ref {
         Some(r) => overlay.set_object(r, Object::Dict(form)),
         None => {
-            catalog.insert("AcroForm", Object::Dict(form));
+            catalog.set("AcroForm", Object::Dict(form));
             overlay.set_object(root, Object::Dict(catalog));
         }
     }

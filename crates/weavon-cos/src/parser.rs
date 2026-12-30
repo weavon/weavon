@@ -577,6 +577,7 @@ pub struct Counted<'a> {
 
 impl<'a> Counted<'a> {
     /// Starts at byte `pos` with no tokens spent.
+    #[inline(never)]
     pub fn new(data: &'a [u8], pos: usize, max_depth: usize, max_tokens: usize) -> Self {
         Self {
             source: Lexer::new(data, pos, ParsePolicy::Repair),

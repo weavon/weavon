@@ -92,11 +92,11 @@ impl CosLimits {
         self.check()
     }
 
-    pub(crate) fn decode_after<T>(
+    pub(crate) fn decode_after(
         &self,
         used: u64,
-        decode: impl FnOnce(&CosLimits) -> Result<T>,
-    ) -> Result<T> {
+        decode: &dyn Fn(&CosLimits) -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
         let left = self.max_total_decoded_len.saturating_sub(used);
         if left >= self.max_decoded_len {
             return decode(self);

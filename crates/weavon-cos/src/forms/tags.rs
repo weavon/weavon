@@ -68,7 +68,7 @@ impl Tags {
             None => {
                 let key = self.next_key;
                 self.next_key = key.saturating_add(1);
-                page.dict.insert("StructParents", Object::Int(key));
+                page.dict.set("StructParents", Object::Int(key));
                 key
             }
         };
@@ -81,8 +81,8 @@ impl Tags {
         self.parents.insert(key, Object::Array(owners));
         let mut content = Dict::new();
         content.insert_name("Type", "MCR");
-        content.insert("Pg", Object::Ref(page.r));
-        content.insert("MCID", Object::Int(mcid));
+        content.set("Pg", Object::Ref(page.r));
+        content.set("MCID", Object::Int(mcid));
         replace_widget(overlay, element, widget, Some(Object::Dict(content)))?;
         describe(overlay, element, dict, field)?;
         Ok(mcid)
@@ -118,11 +118,11 @@ impl Tags {
             }
         }
         let mut numbers = Dict::new();
-        numbers.insert("Nums", Object::Array(pairs));
+        numbers.set("Nums", Object::Array(pairs));
         let numbers = overlay.add(Node::Object(Object::Dict(numbers)))?;
         update(overlay, self.root, |tree| {
-            tree.insert("ParentTree", Object::Ref(numbers));
-            tree.insert("ParentTreeNextKey", Object::Int(self.next_key));
+            tree.set("ParentTree", Object::Ref(numbers));
+            tree.set("ParentTreeNextKey", Object::Int(self.next_key));
         })
     }
 
@@ -145,7 +145,7 @@ impl Tags {
         let mut form = Dict::new();
         form.insert_name("Type", "StructElem");
         form.insert_name("S", "Form");
-        form.insert("P", Object::Ref(parent));
+        form.set("P", Object::Ref(parent));
         let form = overlay.add(Node::Object(Object::Dict(form)))?;
         let mut kids = kids_of(overlay, parent)?;
         kids.push(Object::Ref(form));
@@ -254,7 +254,7 @@ fn describe(
         let state = if is_on { "on" } else { "off" };
         attributes.insert_name("checked", state);
     }
-    attributes.insert("Desc", Object::String(name));
+    attributes.set("Desc", Object::String(name));
     let mut attributes = Object::Dict(attributes);
     let mut all = items_of(overlay, dict.get(b"A"))?;
     if !all.is_empty() {

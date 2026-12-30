@@ -121,6 +121,7 @@ pub(super) fn parts(data: &[u8]) -> Option<Vec<Part>> {
     Some(parts)
 }
 
+#[inline(never)]
 fn needed(text: Range<usize>) -> Part {
     Part {
         place: text.clone(),

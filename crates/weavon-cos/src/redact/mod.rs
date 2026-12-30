@@ -151,7 +151,7 @@ pub(crate) fn inline_image(
         return Ok(None);
     };
     let source = SliceSource(data);
-    let decoded = doc.decode_counted(None, |limits| {
+    let decoded = doc.decode_counted(None, &|limits| {
         stream::decode_data(&source, 0, data.len() as u64, &steps, limits)
     });
     Ok(readable(decoded)?.map(|data| (data, codec)))
@@ -159,6 +159,7 @@ pub(crate) fn inline_image(
 
 /// Gives `None` for an error of the data, and the error for a stop of the
 /// read or the document budget.
+#[inline(never)]
 pub(crate) fn readable<T>(result: Result<T>) -> Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
@@ -353,7 +354,7 @@ impl Run<'_> {
             _ => page.dict.clone(),
         };
         if let Some(inherited) = page.inherited(b"Resources") {
-            dict.insert("Resources", inherited.clone());
+            dict.set("Resources", inherited.clone());
         }
         let refuse = || {
             Fault::from(CosError::Page {
@@ -378,8 +379,8 @@ impl Run<'_> {
         if outcome.changed || stale || renamed || !regions.is_empty() {
             let r = overlay.add(Node::Stream(encoded(Dict::new(), &outcome.items)?))?;
             self.redactor.redacted.insert(r);
-            dict.insert("Contents", Object::Ref(r));
-            dict.insert("Resources", Object::Dict(outcome.resources));
+            dict.set("Contents", Object::Ref(r));
+            dict.set("Resources", Object::Dict(outcome.resources));
         }
         dict.remove(b"Thumb");
         let annots = overlay.array(dict.get(b"Annots"))?.unwrap_or_default();

@@ -168,6 +168,11 @@ impl Dict {
     }
 
     #[inline(never)]
+    pub(crate) fn set(&mut self, key: &str, value: Object) {
+        self.insert_inner(Name::from(key), value);
+    }
+
+    #[inline(never)]
     pub(crate) fn insert_name(&mut self, key: &str, name: &str) {
         self.insert_inner(Name::from(key), Object::Name(Name::from(name)));
     }
@@ -338,6 +343,7 @@ impl Object {
     }
 
     /// Returns an indirect reference.
+    #[inline(never)]
     pub fn as_reference(&self) -> Option<ObjRef> {
         match self {
             Object::Ref(r) => Some(*r),

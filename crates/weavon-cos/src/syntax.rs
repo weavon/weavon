@@ -134,6 +134,7 @@ pub struct Lexer<'a> {
 impl<'a> Lexer<'a> {
     /// Returns a lexer at `pos` that does not limit the length of a name or
     /// a string.
+    #[inline(never)]
     pub fn new(data: &'a [u8], pos: usize, policy: ParsePolicy) -> Self {
         Lexer {
             data,

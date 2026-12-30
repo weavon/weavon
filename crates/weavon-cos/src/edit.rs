@@ -255,11 +255,11 @@ pub fn reorder_pages(doc: &CosDoc<'_>, order: &PageRange, out: &mut dyn Write) -
         .ok_or_else(|| Fault::malformed(0, "the catalog has no /Pages reference"))?;
     let mut node = live_dict(doc, root)?
         .ok_or_else(|| Fault::malformed(0, "the /Pages root is not a dictionary"))?;
-    node.insert(
+    node.set(
         "Kids",
         Object::Array(order.iter().map(|&i| Object::Ref(all[i].r)).gather()),
     );
-    node.insert("Count", Object::Int(all.len() as i64));
+    node.set("Count", Object::Int(all.len() as i64));
     let mut writer = IncrementalWriter::new(doc)?;
     writer.set_object(root, Object::Dict(node));
     if let Some(tree) = catalog.get(b"StructTreeRoot") {
@@ -271,7 +271,7 @@ pub fn reorder_pages(doc: &CosDoc<'_>, order: &PageRange, out: &mut dyn Write) -
         .filter(|page| page.dict.get_ref(b"Parent") != Some(root))
     {
         let mut dict = page.materialized();
-        dict.insert("Parent", Object::Ref(root));
+        dict.set("Parent", Object::Ref(root));
         writer.set_object(page.r, Object::Dict(dict));
     }
     writer.write_to(out)

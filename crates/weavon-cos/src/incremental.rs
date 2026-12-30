@@ -318,17 +318,17 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
 
     fn trailer(&self, size: u32, id: [PdfString; 2]) -> Dict {
         let mut trailer = Dict::new();
-        trailer.insert("Size", Object::Int(i64::from(size)));
-        trailer.insert("Prev", Object::Int(self.prev as i64));
+        trailer.set("Size", Object::Int(i64::from(size)));
+        trailer.set("Prev", Object::Int(self.prev as i64));
         for key in ["Root", "Info"] {
             if let Some(value) = self.doc.trailer().get(key.as_bytes()) {
                 trailer.insert(key, value.clone());
             }
         }
         if let Some(info) = self.info {
-            trailer.insert("Info", Object::Ref(info));
+            trailer.set("Info", Object::Ref(info));
         }
-        trailer.insert("ID", Object::Array(id.map(Object::String).to_vec()));
+        trailer.set("ID", Object::Array(id.map(Object::String).to_vec()));
         trailer
     }
 
@@ -396,8 +396,8 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             .gather();
         let mut dict = self.trailer(size, id);
         dict.insert_name("Type", "XRef");
-        dict.insert("Index", Object::Array(index));
-        dict.insert(
+        dict.set("Index", Object::Array(index));
+        dict.set(
             "W",
             Object::Array(
                 widths
@@ -520,7 +520,7 @@ fn write_header(num: u32, generation: u16, out: &mut Vec<u8>) {
 
 fn write_stream(num: u32, generation: u16, dict: &Dict, data: &[u8], out: &mut Vec<u8>) {
     let mut dict = dict.clone();
-    dict.insert("Length", Object::Int(data.len() as i64));
+    dict.set("Length", Object::Int(data.len() as i64));
     write_header(num, generation, out);
     write_dict(&dict, out);
     out.extend_from_slice(b"\nstream\n");

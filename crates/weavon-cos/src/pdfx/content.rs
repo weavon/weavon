@@ -200,6 +200,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
         }
     }
 
+    #[inline(never)]
     fn report(&mut self, rule: PdfXRuleId, object: Option<ObjRef>, message: impl Into<String>) {
         self.report_inner(rule, object, message.into());
     }
@@ -761,7 +762,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
         };
         let mut long = dict.clone();
         if let Some(mask) = entry(b"IM", b"ImageMask") {
-            long.insert("ImageMask", mask.clone());
+            long.set("ImageMask", mask.clone());
         }
         self.image(&long, space, None, state, scope)
     }

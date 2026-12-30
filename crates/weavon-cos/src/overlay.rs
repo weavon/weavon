@@ -41,6 +41,7 @@ pub(crate) enum Data {
 }
 
 impl Stream {
+    #[inline(never)]
     pub(crate) fn owned(dict: Dict, data: Vec<u8>) -> Stream {
         Stream {
             dict,

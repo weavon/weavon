@@ -298,14 +298,14 @@ fn object_stream<'s>(chunk: &[(u32, &[u8])]) -> Result<Body<'s>> {
     let data = flate_encode(&head)?;
     let mut dict = Dict::new();
     dict.insert_name("Type", "ObjStm");
-    dict.insert("N", Object::Int(chunk.len() as i64));
-    dict.insert("First", Object::Int(first as i64));
+    dict.set("N", Object::Int(chunk.len() as i64));
+    dict.set("First", Object::Int(first as i64));
     Ok(stream_body(dict, data))
 }
 
 fn stream_body<'s>(mut dict: Dict, data: Vec<u8>) -> Body<'s> {
     dict.insert_name("Filter", "FlateDecode");
-    dict.insert("Length", Object::Int(data.len() as i64));
+    dict.set("Length", Object::Int(data.len() as i64));
     let mut bytes = Vec::new();
     write_dict(&dict, &mut bytes);
     Body::Stream {
@@ -336,7 +336,7 @@ fn xref_stream<'s>(
     }
     let mut dict = trailer_dict(trailer, size as usize, id);
     dict.insert_name("Type", "XRef");
-    dict.insert(
+    dict.set(
         "W",
         Object::Array(widths.iter().map(|&w| Object::Int(w as i64)).gather()),
     );
@@ -426,12 +426,12 @@ impl<'o, 'l> Sink<'o, 'l> {
 fn trailer_dict(trailer: &Trailer, size: usize, id: &PdfString) -> Dict {
     let first = trailer.first_id.as_ref().unwrap_or(id);
     let mut dict = Dict::new();
-    dict.insert("Size", Object::Int(size as i64));
-    dict.insert("Root", Object::Ref(trailer.root));
+    dict.set("Size", Object::Int(size as i64));
+    dict.set("Root", Object::Ref(trailer.root));
     if let Some(info) = trailer.info {
-        dict.insert("Info", Object::Ref(info));
+        dict.set("Info", Object::Ref(info));
     }
-    dict.insert(
+    dict.set(
         "ID",
         Object::Array(vec![
             Object::String(first.clone()),

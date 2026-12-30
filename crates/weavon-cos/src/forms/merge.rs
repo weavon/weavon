@@ -66,18 +66,18 @@ pub(crate) fn acro_form<'a, 's>(
     if fields.is_empty() {
         return Ok(None);
     }
-    form.insert("Fields", Object::Array(fields));
+    form.set("Fields", Object::Array(fields));
     if !order.is_empty() {
-        form.insert("CO", Object::Array(order));
+        form.set("CO", Object::Array(order));
     }
     if !resources.is_empty() {
-        form.insert("DR", Object::Dict(resources));
+        form.set("DR", Object::Dict(resources));
     }
     if need_appearances {
-        form.insert("NeedAppearances", Object::Bool(true));
+        form.set("NeedAppearances", Object::Bool(true));
     }
     if sig_flags != 0 {
-        form.insert("SigFlags", Object::Int(sig_flags));
+        form.set("SigFlags", Object::Int(sig_flags));
     }
     Ok(Some(Object::Dict(form)))
 }
@@ -147,7 +147,7 @@ fn rewrite_fields<'a, 's>(
                     fresh
                 }
             };
-            field.insert("T", Object::String(text_string(&new)));
+            field.set("T", Object::String(text_string(&new)));
             changed = true;
         }
         if changed {

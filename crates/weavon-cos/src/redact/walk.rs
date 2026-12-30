@@ -217,13 +217,22 @@ struct OpenMarked {
 
 fn numbers<const N: usize>(operands: &[Object]) -> Option<[f64; N]> {
     let mut out = [0.0; N];
-    if operands.len() < N {
-        return None;
-    }
-    for (slot, operand) in out.iter_mut().zip(&operands[operands.len() - N..]) {
-        *slot = operand.as_number().filter(|value| value.is_finite())?;
-    }
-    Some(out)
+    read_numbers(operands, &mut out).then_some(out)
+}
+
+/// Fills `out` from the last operands. Returns `false` when one of them is
+/// not a finite number.
+#[inline(never)]
+fn read_numbers(operands: &[Object], out: &mut [f64]) -> bool {
+    let first = operands.len().checked_sub(out.len());
+    let Some(last) = first.and_then(|first| operands.get(first..)) else {
+        return false;
+    };
+    out.iter_mut().zip(last).all(|(slot, operand)| {
+        let value = operand.as_number().filter(|value| value.is_finite());
+        *slot = value.unwrap_or_default();
+        value.is_some()
+    })
 }
 
 impl Walker<'_, '_, '_, '_> {

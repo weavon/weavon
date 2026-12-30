@@ -28,7 +28,7 @@ pub(crate) struct Scan {
 
 pub(crate) fn scan(src: &dyn ByteSource, limits: &CosLimits) -> Result<Scan> {
     let mut index = CosMap::new();
-    let trailer = headers_and_trailer(src, limits, |r, offset| {
+    let trailer = headers_and_trailer(src, limits, &mut |r, offset| {
         if index.len() >= limits.max_objects as usize && !index.contains_key(&r.num) {
             return Err(Fault::limit(Limit::Objects));
         }
@@ -47,7 +47,7 @@ pub(crate) fn scan(src: &dyn ByteSource, limits: &CosLimits) -> Result<Scan> {
 pub(crate) fn headers_and_trailer(
     src: &dyn ByteSource,
     limits: &CosLimits,
-    mut visit: impl FnMut(ObjRef, u64) -> Result<()>,
+    visit: &mut dyn FnMut(ObjRef, u64) -> Result<()>,
 ) -> Result<Option<Dict>> {
     let mut trailers = VecDeque::with_capacity(MAX_TRAILERS);
     let mut window: Vec<u8> = Vec::new();
@@ -148,6 +148,7 @@ fn back(bytes: &[u8], end: usize, test: fn(u8) -> bool) -> usize {
 /// of the space that ends at an offset. The caller checks the byte before the
 /// object number, the space before `obj` and the number of digits. An `at`
 /// past the end of `bytes` counts as the end.
+#[inline(never)]
 pub fn object_header(
     bytes: &[u8],
     at: usize,
@@ -237,7 +238,7 @@ pub(crate) fn trailer(scanned: Option<Dict>, findings: Findings, size: i64) -> R
         let catalog = findings
             .catalog
             .ok_or_else(|| Fault::malformed(0, "the repair scan found no catalog"))?;
-        trailer.insert("Root", Object::Ref(catalog));
+        trailer.set("Root", Object::Ref(catalog));
     }
     for key in [
         "Prev",
@@ -251,6 +252,6 @@ pub(crate) fn trailer(scanned: Option<Dict>, findings: Findings, size: i64) -> R
     ] {
         trailer.remove(key.as_bytes());
     }
-    trailer.insert("Size", Object::Int(size));
+    trailer.set("Size", Object::Int(size));
     Ok(trailer)
 }

@@ -43,6 +43,7 @@ pub(crate) struct Mark {
 }
 
 impl<'a> Cursor<'a> {
+    #[inline(never)]
     pub(crate) fn new(src: &'a dyn ByteSource, pos: u64, limits: &'a CosLimits) -> Self {
         Cursor {
             src,

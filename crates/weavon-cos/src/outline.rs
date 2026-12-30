@@ -62,10 +62,10 @@ impl<'a, 's> Outline<'a, 's> {
         let mut root = Dict::new();
         root.insert_name("Type", "Outlines");
         if let (Some(first), Some(last)) = (self.top.first(), self.top.last()) {
-            root.insert("First", Object::Ref(first.to));
-            root.insert("Last", Object::Ref(last.to));
+            root.set("First", Object::Ref(first.to));
+            root.set("Last", Object::Ref(last.to));
         }
-        root.insert("Count", Object::Int(visible));
+        root.set("Count", Object::Int(visible));
         copier.put(self.root, &Object::Dict(root))?;
         Ok(self.root)
     }
@@ -127,18 +127,18 @@ fn write_level<'a, 's>(
     for (at, item) in level.iter().enumerate() {
         let below = write_level(copier, &item.kids, item.to)?;
         let mut dict = copier.remap_dict(item.source, &item.dict)?;
-        dict.insert("Parent", Object::Ref(parent));
+        dict.set("Parent", Object::Ref(parent));
         if let Some(prev) = at.checked_sub(1).and_then(|prev| level.get(prev)) {
-            dict.insert("Prev", Object::Ref(prev.to));
+            dict.set("Prev", Object::Ref(prev.to));
         }
         if let Some(next) = level.get(at + 1) {
-            dict.insert("Next", Object::Ref(next.to));
+            dict.set("Next", Object::Ref(next.to));
         }
         if let (Some(first), Some(last)) = (item.kids.first(), item.kids.last()) {
-            dict.insert("First", Object::Ref(first.to));
-            dict.insert("Last", Object::Ref(last.to));
+            dict.set("First", Object::Ref(first.to));
+            dict.set("Last", Object::Ref(last.to));
             let count = if item.open { below } else { -below };
-            dict.insert("Count", Object::Int(count));
+            dict.set("Count", Object::Int(count));
         }
         copier.put(item.to, &Object::Dict(dict))?;
         let shown = if item.open { below } else { 0 };
