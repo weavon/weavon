@@ -30,17 +30,59 @@ impl PngHeader {
             .and_then(|row_bits| row_bits.checked_add(7))
             .map(|row_bits| row_bits / 8)
     }
+
+    /// The passes that have a pixel.
+    fn passes(&self) -> Vec<Pass> {
+        let steps: &[_] = if self.interlace == 0 {
+            &ONE_PASS
+        } else {
+            &ADAM7_PASSES
+        };
+        let mut passes = Vec::with_capacity(steps.len());
+        for steps in steps {
+            let [first, top, step, row_step] = steps.map(usize::from);
+            let width = (self.width as usize).saturating_sub(first).div_ceil(step);
+            let height = (self.height as usize)
+                .saturating_sub(top)
+                .div_ceil(row_step);
+            if width > 0 && height > 0 {
+                passes.push(Pass {
+                    first,
+                    top,
+                    step,
+                    row_step,
+                    width,
+                    height,
+                });
+            }
+        }
+        passes
+    }
 }
 
-pub(super) const ADAM7_PASSES: [(u8, u8, u8, u8); 7] = [
-    (0, 0, 8, 8),
-    (4, 0, 8, 8),
-    (0, 4, 4, 8),
-    (2, 0, 4, 4),
-    (0, 2, 2, 4),
-    (1, 0, 2, 2),
-    (0, 1, 1, 2),
+/// The column and the row of the first pixel of each pass, and the distance
+/// between two columns and between two rows.
+const ADAM7_PASSES: [[u8; 4]; 7] = [
+    [0, 0, 8, 8],
+    [4, 0, 8, 8],
+    [0, 4, 4, 8],
+    [2, 0, 4, 4],
+    [0, 2, 2, 4],
+    [1, 0, 2, 2],
+    [0, 1, 1, 2],
 ];
+
+/// The one pass of an image without interlace.
+const ONE_PASS: [[u8; 4]; 1] = [[0, 0, 1, 1]];
+
+struct Pass {
+    first: usize,
+    top: usize,
+    step: usize,
+    row_step: usize,
+    width: usize,
+    height: usize,
+}
 
 /// The buffer sizes of a PNG image, from its header.
 pub(super) struct PngLayout {
@@ -63,43 +105,21 @@ impl PngLayout {
         transparency: bool,
         budget: Budget,
     ) -> std::result::Result<Self, Failure> {
-        let width = header.width as usize;
-        let height = header.height as usize;
         let too_large = || {
             skip_str(say!(
                 "the decoded image needs more than {} bytes",
                 MAX_IMAGE_BYTES
             ))
         };
-        let raw_len = if header.interlace == 0 {
-            let stride = header.row_stride(width).ok_or_else(too_large)?;
-            stride
+        let mut raw_len = 0usize;
+        for pass in header.passes() {
+            let stride = header.row_stride(pass.width).ok_or_else(too_large)?;
+            raw_len = stride
                 .checked_add(1)
-                .and_then(|row| row.checked_mul(height))
-                .ok_or_else(too_large)?
-        } else {
-            let mut total = 0usize;
-            for &(x0, y0, xs, ys) in &ADAM7_PASSES {
-                let (x0, y0, xs, ys) = (
-                    usize::from(x0),
-                    usize::from(y0),
-                    usize::from(xs),
-                    usize::from(ys),
-                );
-                let pw = width.saturating_sub(x0).div_ceil(xs);
-                let ph = height.saturating_sub(y0).div_ceil(ys);
-                if pw == 0 || ph == 0 {
-                    continue;
-                }
-                let pstride = header.row_stride(pw).ok_or_else(too_large)?;
-                let pass_bytes = pstride
-                    .checked_add(1)
-                    .and_then(|row| row.checked_mul(ph))
-                    .ok_or_else(too_large)?;
-                total = total.checked_add(pass_bytes).ok_or_else(too_large)?;
-            }
-            total
-        };
+                .and_then(|row| row.checked_mul(pass.height))
+                .and_then(|len| raw_len.checked_add(len))
+                .ok_or_else(too_large)?;
+        }
         let out_channels = if matches!(header.color_type, 2 | 3 | 6) {
             3
         } else {
@@ -156,10 +176,7 @@ pub(super) fn png_chunk(
         .ok_or_else(|| skip_str(cold!("the PNG file has a truncated chunk").into()))
 }
 
-pub(super) fn read_png_scanline<R: Read>(
-    reader: &mut R,
-    buf: &mut [u8],
-) -> std::result::Result<(), Failure> {
+fn read_png_scanline(reader: &mut dyn Read, buf: &mut [u8]) -> std::result::Result<(), Failure> {
     let mut filled = 0usize;
     while filled < buf.len() {
         match reader.read(buf.at_mut(filled..)) {
@@ -234,13 +251,7 @@ pub(super) fn decode_png(
         color_len,
         alpha_len,
     };
-    let (color, alpha) = if header.interlace == 0 {
-        rows.sequential(&mut reader, context)?
-    } else if dw == width && dh == height {
-        rows.interlaced(&mut reader, context)?
-    } else {
-        rows.interlaced_scaled(&mut reader, context)?
-    };
+    let (color, alpha) = rows.decode(&mut reader, context)?;
 
     let mut extra = [0u8; 1];
     match reader.read(&mut extra) {
@@ -363,319 +374,173 @@ struct PngRows<'a> {
     alpha_len: usize,
 }
 
+type Planes = (Vec<u8>, Vec<u8>);
+
+/// The pixels of one row of a pass.
+#[derive(Default)]
+struct Row {
+    /// The row in the image.
+    y: usize,
+    /// The column of the first pixel in the image.
+    first: usize,
+    /// The distance between two pixels in the image.
+    step: usize,
+    color: Vec<u8>,
+    alpha: Vec<u8>,
+}
+
+impl Row {
+    fn clear(&mut self) {
+        self.color.clear();
+        self.alpha.clear();
+    }
+}
+
+/// The sums of the pixels that fall in each pixel of a smaller image.
+struct Sums {
+    color: Vec<u64>,
+    alpha: Vec<u64>,
+    count: Vec<u64>,
+    channels: usize,
+}
+
+impl Sums {
+    fn new(pixels: usize, channels: usize, has_alpha: bool) -> Self {
+        Sums {
+            color: vec![0; pixels * channels],
+            alpha: vec![0; if has_alpha { pixels } else { 0 }],
+            count: vec![0; pixels],
+            channels,
+        }
+    }
+
+    /// Takes the pixels of `row`. The first `dw` sums from `start` get the
+    /// `width` pixels of a full row.
+    fn add(&mut self, start: usize, row: &mut Row, width: usize, dw: usize) {
+        for (px, rgb) in row.color.chunks_exact(self.channels).enumerate() {
+            let d = start + (row.first + px * row.step) * dw / width;
+            let mut weight = 1;
+            if let Some(sum) = self.alpha.get_mut(d) {
+                weight = u64::from(row.alpha.copy_at(px));
+                *sum += weight;
+            }
+            let sums = self.color.at_mut(d * self.channels..);
+            for (sum, &value) in sums.iter_mut().zip(rgb) {
+                *sum += u64::from(value) * weight;
+            }
+            *self.count.at_mut(d) += 1;
+        }
+        row.clear();
+    }
+
+    /// Appends the mean of each pixel to `planes` and sets the sums to zero.
+    fn flush(&mut self, (color, alpha): &mut Planes) {
+        for (d, count) in self.count.iter_mut().enumerate() {
+            let count = std::mem::take(count).max(1);
+            let mut weight = count;
+            if let Some(sum) = self.alpha.get_mut(d) {
+                weight = std::mem::take(sum);
+                alpha.push(((weight + count / 2) / count) as u8);
+            }
+            let first = d * self.channels;
+            for sum in self.color.at_mut(first..first + self.channels) {
+                let sum = std::mem::take(sum) + weight / 2;
+                color.push(sum.checked_div(weight).unwrap_or(0) as u8);
+            }
+        }
+    }
+}
+
 impl PngRows<'_> {
-    fn sequential<R: Read>(
+    fn decode(
         &self,
-        reader: &mut R,
+        reader: &mut dyn Read,
         context: &Context,
-    ) -> std::result::Result<(Vec<u8>, Vec<u8>), Failure> {
-        let PngRows {
-            header,
-            palette,
-            transparency,
-            width,
-            height,
-            dw,
-            dh,
-            out_channels,
-            has_alpha,
-            filter_step,
-            color_len,
-            alpha_len,
-            ..
-        } = *self;
-        let stride = header.row_stride(width).unwrap_or(0);
-        let mut scanline = vec![0u8; stride + 1];
-        let mut prev_row = vec![0u8; stride];
-        let mut color = Vec::with_capacity(color_len);
-        let mut alpha = Vec::with_capacity(alpha_len);
-        if dw == width && dh == height {
-            for row in 0..height {
-                if row % 64 == 0 {
-                    context.check_deadline()?;
+    ) -> std::result::Result<Planes, Failure> {
+        let (width, height, dw, dh) = (self.width, self.height, self.dw, self.dh);
+        let channels = self.out_channels;
+        let is_interlaced = self.header.interlace != 0;
+        let mut row = Row::default();
+        let mut planes = Planes::default();
+        if dw != width || dh != height {
+            planes.0.reserve(self.color_len);
+            planes.1.reserve(self.alpha_len);
+            let rows = if is_interlaced { dh } else { 1 };
+            let mut sums = Sums::new(dw * rows, channels, self.has_alpha);
+            let (mut dy, mut end) = (0, 0);
+            self.each_row(reader, context, &mut row, &mut |row| {
+                if is_interlaced {
+                    return sums.add(row.y * dh / height * dw, row, width, dw);
                 }
-                read_png_scanline(reader, &mut scanline)?;
-                let filter = scanline.copy_at(0);
-                let current = scanline.at_mut(1..);
-                unfilter(
-                    filter,
-                    current,
-                    (row > 0).then_some(prev_row.as_slice()),
-                    filter_step,
-                )?;
-                convert_row(
-                    current,
-                    header,
-                    width,
-                    palette,
-                    transparency,
-                    &mut color,
-                    has_alpha.then_some(&mut alpha),
-                )?;
-                prev_row.copy_all(current);
-            }
+                if row.y == end {
+                    if dy > 0 {
+                        sums.flush(&mut planes);
+                    }
+                    dy += 1;
+                    end = (dy * height / dh).max(row.y + 1);
+                }
+                sums.add(0, row, width, dw);
+            })?;
+            sums.flush(&mut planes);
+        } else if is_interlaced {
+            planes = (vec![0; self.color_len], vec![255; self.alpha_len]);
+            self.each_row(reader, context, &mut row, &mut |row| {
+                for (px, rgb) in row.color.chunks_exact(channels).enumerate() {
+                    let dst = row.y * width + row.first + px * row.step;
+                    planes.0[dst * channels..dst * channels + channels].copy_all(rgb);
+                    if let Some(alpha) = planes.1.get_mut(dst) {
+                        *alpha = row.alpha.copy_at(px);
+                    }
+                }
+                row.clear();
+            })?;
         } else {
-            let mut row_color = Vec::with_capacity(width * out_channels);
-            let mut row_alpha = Vec::with_capacity(if has_alpha { width } else { 0 });
-            let mut acc_c = vec![0u64; dw * out_channels];
-            let mut acc_a = vec![0u64; if has_alpha { dw } else { 0 }];
-            let mut acc_n = vec![0u64; dw];
-            let mut sy = 0usize;
-            for dy in 0..dh {
-                let y1 = ((dy + 1) * height / dh).max(sy + 1).min(height);
-                acc_c.fill(0);
-                acc_a.fill(0);
-                acc_n.fill(0);
-                while sy < y1 {
-                    if sy.is_multiple_of(64) {
-                        context.check_deadline()?;
-                    }
-                    read_png_scanline(reader, &mut scanline)?;
-                    let filter = scanline.copy_at(0);
-                    let current = scanline.at_mut(1..);
-                    unfilter(
-                        filter,
-                        current,
-                        (sy > 0).then_some(prev_row.as_slice()),
-                        filter_step,
-                    )?;
-                    row_color.clear();
-                    row_alpha.clear();
-                    convert_row(
-                        current,
-                        header,
-                        width,
-                        palette,
-                        transparency,
-                        &mut row_color,
-                        has_alpha.then_some(&mut row_alpha),
-                    )?;
-                    prev_row.copy_all(current);
-                    for (sx, rgb) in row_color.chunks_exact(out_channels).enumerate().take(width) {
-                        let dx = sx * dw / width;
-                        let di = dx * out_channels;
-                        if has_alpha {
-                            let av = u64::from(row_alpha.copy_at(sx));
-                            *acc_a.at_mut(dx) += av;
-                            for (c, &v) in rgb.iter().enumerate() {
-                                *acc_c.at_mut(di + c) += u64::from(v) * av;
-                            }
-                        } else {
-                            for (c, &v) in rgb.iter().enumerate() {
-                                *acc_c.at_mut(di + c) += u64::from(v);
-                            }
-                        }
-                        *acc_n.at_mut(dx) += 1;
-                    }
-                    sy += 1;
-                }
-                for (dx, &count) in acc_n.iter().enumerate() {
-                    let n = count.max(1);
-                    let di = dx * out_channels;
-                    if has_alpha {
-                        let sum_a = acc_a.copy_at(dx);
-                        for c in 0..out_channels {
-                            color.push(
-                                (acc_c.copy_at(di + c) + sum_a / 2)
-                                    .checked_div(sum_a)
-                                    .unwrap_or(0) as u8,
-                            );
-                        }
-                        alpha.push(((sum_a + n / 2) / n) as u8);
-                    } else {
-                        for c in 0..out_channels {
-                            color.push(((acc_c.copy_at(di + c) + n / 2) / n) as u8);
-                        }
-                    }
-                }
-            }
+            row.color.reserve(self.color_len);
+            row.alpha.reserve(self.alpha_len);
+            self.each_row(reader, context, &mut row, &mut |_| {})?;
+            planes = (row.color, row.alpha);
         }
-        Ok((color, alpha))
+        Ok(planes)
     }
 
-    fn interlaced<R: Read>(
+    /// Appends the pixels of each row to `row`, then calls `visit`, which can
+    /// take them.
+    fn each_row(
         &self,
-        reader: &mut R,
+        reader: &mut dyn Read,
         context: &Context,
-    ) -> std::result::Result<(Vec<u8>, Vec<u8>), Failure> {
-        let PngRows {
-            header,
-            palette,
-            transparency,
-            width,
-            height,
-            out_channels,
-            has_alpha,
-            filter_step,
-            color_len,
-            alpha_len,
-            ..
-        } = *self;
-        let mut color = vec![0u8; color_len];
-        let mut alpha = vec![255u8; alpha_len];
-        let mut row_color = Vec::new();
-        let mut row_alpha = Vec::new();
-        for &(x0, y0, xs, ys) in &ADAM7_PASSES {
-            let (x0, y0, xs, ys) = (
-                usize::from(x0),
-                usize::from(y0),
-                usize::from(xs),
-                usize::from(ys),
-            );
-            let pw = width.saturating_sub(x0).div_ceil(xs);
-            let ph = height.saturating_sub(y0).div_ceil(ys);
-            if pw == 0 || ph == 0 {
-                continue;
-            }
-            let pstride = header.row_stride(pw).unwrap_or(0);
-            let mut scanline = vec![0u8; pstride + 1];
-            let mut prev_row = vec![0u8; pstride];
-            for py in 0..ph {
-                if py % 64 == 0 {
+        row: &mut Row,
+        visit: &mut dyn FnMut(&mut Row),
+    ) -> std::result::Result<(), Failure> {
+        for pass in self.header.passes() {
+            (row.first, row.step) = (pass.first, pass.step);
+            let stride = self.header.row_stride(pass.width).unwrap_or(0);
+            let mut scanline = vec![0u8; stride + 1];
+            let mut previous = vec![0u8; stride];
+            for y in 0..pass.height {
+                if y % 64 == 0 {
                     context.check_deadline()?;
                 }
                 read_png_scanline(reader, &mut scanline)?;
                 let filter = scanline.copy_at(0);
                 let current = scanline.at_mut(1..);
-                unfilter(
-                    filter,
-                    current,
-                    (py > 0).then_some(prev_row.as_slice()),
-                    filter_step,
-                )?;
-                row_color.clear();
-                row_alpha.clear();
+                let above = (y > 0).then_some(previous.as_slice());
+                unfilter(filter, current, above, self.filter_step)?;
                 convert_row(
                     current,
-                    header,
-                    pw,
-                    palette,
-                    transparency,
-                    &mut row_color,
-                    has_alpha.then_some(&mut row_alpha),
+                    self.header,
+                    pass.width,
+                    self.palette,
+                    self.transparency,
+                    &mut row.color,
+                    self.has_alpha.then_some(&mut row.alpha),
                 )?;
-                prev_row.copy_all(current);
-                let fy = y0 + py * ys;
-                for (px, rgb) in row_color.chunks_exact(out_channels).enumerate().take(pw) {
-                    let fx = x0 + px * xs;
-                    let dst = fy * width + fx;
-                    color[dst * out_channels..dst * out_channels + out_channels].copy_all(rgb);
-                    if has_alpha {
-                        *alpha.at_mut(dst) = row_alpha.copy_at(px);
-                    }
-                }
+                previous.copy_all(current);
+                row.y = pass.top + y * pass.row_step;
+                visit(row);
             }
         }
-        Ok((color, alpha))
-    }
-
-    fn interlaced_scaled<R: Read>(
-        &self,
-        reader: &mut R,
-        context: &Context,
-    ) -> std::result::Result<(Vec<u8>, Vec<u8>), Failure> {
-        let PngRows {
-            header,
-            palette,
-            transparency,
-            width,
-            height,
-            dw,
-            dh,
-            out_channels,
-            has_alpha,
-            filter_step,
-            color_len,
-            alpha_len,
-            ..
-        } = *self;
-        let mut acc_c = vec![0u64; dw * dh * out_channels];
-        let mut acc_a = vec![0u64; if has_alpha { dw * dh } else { 0 }];
-        let mut acc_n = vec![0u64; dw * dh];
-        let mut row_color = Vec::new();
-        let mut row_alpha = Vec::new();
-        for &(x0, y0, xs, ys) in &ADAM7_PASSES {
-            let (x0, y0, xs, ys) = (
-                usize::from(x0),
-                usize::from(y0),
-                usize::from(xs),
-                usize::from(ys),
-            );
-            let pw = width.saturating_sub(x0).div_ceil(xs);
-            let ph = height.saturating_sub(y0).div_ceil(ys);
-            if pw == 0 || ph == 0 {
-                continue;
-            }
-            let pstride = header.row_stride(pw).unwrap_or(0);
-            let mut scanline = vec![0u8; pstride + 1];
-            let mut prev_row = vec![0u8; pstride];
-            for py in 0..ph {
-                if py % 64 == 0 {
-                    context.check_deadline()?;
-                }
-                read_png_scanline(reader, &mut scanline)?;
-                let filter = scanline.copy_at(0);
-                let current = scanline.at_mut(1..);
-                unfilter(
-                    filter,
-                    current,
-                    (py > 0).then_some(prev_row.as_slice()),
-                    filter_step,
-                )?;
-                row_color.clear();
-                row_alpha.clear();
-                convert_row(
-                    current,
-                    header,
-                    pw,
-                    palette,
-                    transparency,
-                    &mut row_color,
-                    has_alpha.then_some(&mut row_alpha),
-                )?;
-                prev_row.copy_all(current);
-                let fy = y0 + py * ys;
-                let dy = fy * dh / height;
-                for (px, rgb) in row_color.chunks_exact(out_channels).enumerate().take(pw) {
-                    let fx = x0 + px * xs;
-                    let dx = fx * dw / width;
-                    let d = dy * dw + dx;
-                    if has_alpha {
-                        let av = u64::from(row_alpha.copy_at(px));
-                        *acc_a.at_mut(d) += av;
-                        for (c, &v) in rgb.iter().enumerate() {
-                            *acc_c.at_mut(d * out_channels + c) += u64::from(v) * av;
-                        }
-                    } else {
-                        for (c, &v) in rgb.iter().enumerate() {
-                            *acc_c.at_mut(d * out_channels + c) += u64::from(v);
-                        }
-                    }
-                    *acc_n.at_mut(d) += 1;
-                }
-            }
-        }
-        let mut color = Vec::with_capacity(color_len);
-        let mut alpha = Vec::with_capacity(alpha_len);
-        for (d, &count) in acc_n.iter().enumerate() {
-            let n = count.max(1);
-            if has_alpha {
-                let sum_a = acc_a.copy_at(d);
-                for c in 0..out_channels {
-                    color.push(
-                        (acc_c.copy_at(d * out_channels + c) + sum_a / 2)
-                            .checked_div(sum_a)
-                            .unwrap_or(0) as u8,
-                    );
-                }
-                alpha.push(((sum_a + n / 2) / n) as u8);
-            } else {
-                for c in 0..out_channels {
-                    color.push(((acc_c.copy_at(d * out_channels + c) + n / 2) / n) as u8);
-                }
-            }
-        }
-        Ok((color, alpha))
+        Ok(())
     }
 }
 

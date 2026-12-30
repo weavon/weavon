@@ -1,5 +1,4 @@
 use super::*;
-use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Context;
 use weavon_core::shared::IntoText;
 
@@ -33,10 +32,8 @@ pub(super) struct Builder<'r> {
     pub(super) used_pages: Vec<usize>,
     pub(super) cells_left: usize,
     pub(super) named_dests: &'r [(String, usize, Option<f64>)],
-    pub(super) heading_ids: Vec<(usize, String)>,
-    pub(super) heading_targets: Vec<(usize, f64, String)>,
-    pub(super) note_ids: Vec<(usize, String)>,
-    pub(super) note_targets: Vec<(usize, f64, String)>,
+    pub(super) headings: Anchors,
+    pub(super) notes: Anchors,
 }
 
 /// Converts a structure tree to blocks.
@@ -68,52 +65,33 @@ pub(crate) fn build(
     let mut explicit_dests: Vec<(usize, Option<f64>)> = Vec::new();
     let mut named_links: HashSet<String> = HashSet::new();
     collect_internal_targets(&tree.nodes, &mut explicit_dests, &mut named_links);
-    let mut heading_ids: Vec<(usize, String)> = Vec::new();
-    let mut heading_targets: Vec<(usize, f64, String)> = Vec::new();
-    let mut used_slugs: HashSet<String> = tree
-        .named_dests
-        .iter()
-        .map(|(name, _, _)| name.clone())
-        .collect();
-    let mut claimed_named: HashSet<String> = HashSet::new();
-    collect_heading_anchors(
-        &tree.nodes,
-        &runs,
-        &tree.named_dests,
-        &explicit_dests,
-        &named_links,
-        &mut used_slugs,
-        &mut claimed_named,
-        &mut heading_ids,
-        &mut heading_targets,
-    );
-    let mut note_ids: Vec<(usize, String)> = Vec::new();
-    let mut note_targets: Vec<(usize, f64, String)> = Vec::new();
-    let mut note_counter = 0usize;
-    collect_note_anchors(
-        &tree.nodes,
-        &runs,
-        &tree.named_dests,
-        &explicit_dests,
-        &named_links,
-        &mut used_slugs,
-        &mut claimed_named,
-        &mut note_counter,
-        &mut note_ids,
-        &mut note_targets,
-    );
-    weavon_ast::SortCold::sort_cold_by_key(heading_ids.as_mut_slice(), |&(k, _)| k);
-    weavon_ast::SortCold::sort_cold_by_key(note_ids.as_mut_slice(), |&(k, _)| k);
+    let mut search = AnchorSearch {
+        runs: &runs,
+        named_dests: &tree.named_dests,
+        explicit_dests: &explicit_dests,
+        named_links: &named_links,
+        used_slugs: tree
+            .named_dests
+            .iter()
+            .map(|(name, _, _)| name.clone())
+            .collect(),
+        claimed_named: HashSet::new(),
+        note_count: 0,
+    };
+    let [headings, notes] = [AnchorKind::Heading, AnchorKind::Note].map(|kind| {
+        let mut anchors = Anchors::default();
+        search.collect(kind, &tree.nodes, &mut anchors);
+        weavon_ast::SortCold::sort_cold_by_key(anchors.ids.as_mut_slice(), |&(k, _)| k);
+        anchors
+    });
     let mut builder = Builder {
         context,
         runs,
         used_pages: Vec::new(),
         cells_left: max_cells,
         named_dests: &tree.named_dests,
-        heading_ids,
-        heading_targets,
-        note_ids,
-        note_targets,
+        headings,
+        notes,
     };
     let mut blocks = Vec::new();
     let refs: Vec<&Node> = tree.nodes.iter().collect();
@@ -257,12 +235,9 @@ impl<'r> Builder<'r> {
             return if inlines.is_empty() {
                 Vec::new()
             } else {
-                let attr = match self
-                    .heading_ids
-                    .binary_search_by_key(&(std::ptr::from_ref(elem) as usize), |&(k, _)| k)
-                {
-                    Ok(i) => Attr::new(self.heading_ids.at(i).1.as_str(), Vec::new(), Vec::new()),
-                    Err(_) => Attr::default(),
+                let attr = match self.headings.id_of(elem) {
+                    Some(id) => Attr::new(id, Vec::new(), Vec::new()),
+                    None => Attr::default(),
                 };
                 vec![Block::header(level, attr, inlines)]
             };
@@ -291,11 +266,7 @@ impl<'r> Builder<'r> {
                 let blocks = self.blocks(&kids);
                 if blocks.is_empty() {
                     Vec::new()
-                } else if let Ok(i) = self
-                    .note_ids
-                    .binary_search_by_key(&(std::ptr::from_ref(elem) as usize), |&(k, _)| k)
-                {
-                    let id = self.note_ids[i].1.as_str();
+                } else if let Some(id) = self.notes.id_of(elem) {
                     vec![Block::div(
                         Attr::new(id, vec!["footnote".into_text()], Vec::new()),
                         blocks,
@@ -480,22 +451,12 @@ impl<'r> Builder<'r> {
                         (Some(_), None) => consider(&mut best, 12.0, 2, name),
                     }
                 }
-                for (p, ny, id) in &self.note_targets {
-                    if *p != *page {
-                        continue;
-                    }
-                    let d = y.map_or(0.0, |ty| (ty - ny).abs());
-                    if d <= 36.0 {
-                        consider(&mut best, d, 1, id);
-                    }
-                }
-                for (p, hy, id) in &self.heading_targets {
-                    if *p != *page {
-                        continue;
-                    }
-                    let d = y.map_or(0.0, |ty| (ty - hy).abs());
-                    if d <= 30.0 {
-                        consider(&mut best, d, 2, id);
+                for (anchors, reach, rank) in [(&self.notes, 36.0, 1), (&self.headings, 30.0, 2)] {
+                    for (p, at, id) in &anchors.places {
+                        let d = y.map_or(0.0, |ty| (ty - at).abs());
+                        if *p == *page && d <= reach {
+                            consider(&mut best, d, rank, id);
+                        }
                     }
                 }
                 if let Some((_, _, id)) = best {
