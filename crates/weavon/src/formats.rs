@@ -318,6 +318,43 @@ pub fn write_native(
     writer.write(doc, &options, context)
 }
 
+/// Reads Markdown sources while returning `Ok(None)` if nesting exceeds
+/// `max_shallow_depth` so callers on a normal stack can retry on a larger stack.
+#[doc(hidden)]
+pub fn read_markdown_shallow(
+    format: &str,
+    sources: &Sources,
+    options: &ReaderOptions,
+    context: &mut Context,
+    max_shallow_depth: usize,
+) -> Option<Result<Option<Pandoc>>> {
+    #[cfg(feature = "format-markdown")]
+    {
+        if matches!(
+            FormatId::from_name(format),
+            Some(
+                FormatId::Markdown
+                    | FormatId::MarkdownStrict
+                    | FormatId::MarkdownPhpextra
+                    | FormatId::MarkdownMmd
+            )
+        ) {
+            return Some(weavon_markdown::read_markdown_shallow(
+                sources,
+                options,
+                context,
+                max_shallow_depth,
+            ));
+        }
+        None
+    }
+    #[cfg(not(feature = "format-markdown"))]
+    {
+        let _ = (format, sources, options, context, max_shallow_depth);
+        None
+    }
+}
+
 /// Renders a fragment HTML4 or HTML5 document into ordered chunks for vectored output.
 #[doc(hidden)]
 pub fn write_html_chunks(

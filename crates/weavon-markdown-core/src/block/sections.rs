@@ -16,7 +16,7 @@ use super::definitions::part_base;
 use super::*;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use weavon_ast::SortCold as _;
 use weavon_core::Context;
@@ -137,9 +137,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+mod pool;
 mod shift;
 mod spans;
 
+use pool::{
+    AliveGuard, BusyGuard, PoolShutdown, PoolTask, ReadJob, ResolveBatch, ResolveChunk, WorkerPool,
+    run_read_loop, run_resolve_loop, run_shift_loop,
+};
 use shift::shift_cites_block;
 pub(super) use spans::Span;
 use spans::Spans;
@@ -226,223 +231,6 @@ enum Unread {
     /// The deadline or a cancel stopped the parser, or an error that can
     /// depend on other text.
     Failed,
-}
-
-struct ResolveChunk {
-    blocks: Vec<Block>,
-    cited: Vec<usize>,
-    part: Option<Part>,
-    shift: i64,
-}
-
-struct ResolveBatch {
-    shared: Arc<Definitions>,
-    expansions: Arc<Expansions>,
-    budgets: Budgets,
-    stop: AtomicBool,
-    next: AtomicUsize,
-    chunks: Vec<Mutex<ResolveChunk>>,
-}
-
-enum PoolTask {
-    Idle,
-    Resolve(Arc<ResolveBatch>),
-    Shift(Arc<ResolveBatch>),
-    Exit,
-}
-
-struct PoolState {
-    generation: u64,
-    task: PoolTask,
-    alive: usize,
-    busy: usize,
-}
-
-struct WorkerPool {
-    state: Mutex<PoolState>,
-    wake_workers: Condvar,
-    wake_main: Condvar,
-}
-
-impl WorkerPool {
-    fn new() -> Self {
-        WorkerPool {
-            state: Mutex::new(PoolState {
-                generation: 0,
-                task: PoolTask::Idle,
-                alive: 0,
-                busy: 0,
-            }),
-            wake_workers: Condvar::new(),
-            wake_main: Condvar::new(),
-        }
-    }
-
-    fn wait_busy_zero(&self) {
-        let mut st = lock(&self.state);
-        while st.busy > 0 {
-            st = self
-                .wake_main
-                .wait(st)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-
-    fn dispatch(&self, task: PoolTask) -> bool {
-        let mut st = lock(&self.state);
-        if st.alive == 0 {
-            return false;
-        }
-        st.busy = st.alive;
-        st.task = task;
-        st.generation = st.generation.wrapping_add(1);
-        self.wake_workers.notify_all();
-        true
-    }
-
-    fn clear_task(&self) {
-        lock(&self.state).task = PoolTask::Idle;
-    }
-
-    fn shutdown(&self) {
-        let mut st = lock(&self.state);
-        st.task = PoolTask::Exit;
-        st.generation = st.generation.wrapping_add(1);
-        self.wake_workers.notify_all();
-    }
-}
-
-struct PoolShutdown<'a>(&'a WorkerPool);
-
-impl Drop for PoolShutdown<'_> {
-    fn drop(&mut self) {
-        self.0.shutdown();
-    }
-}
-
-struct AliveGuard<'a>(&'a WorkerPool);
-
-impl Drop for AliveGuard<'_> {
-    fn drop(&mut self) {
-        let mut st = lock(&self.0.state);
-        st.alive = st.alive.saturating_sub(1);
-        if st.busy > st.alive {
-            st.busy = st.alive;
-        }
-        if st.busy == 0 {
-            self.0.wake_main.notify_one();
-        }
-    }
-}
-
-struct BusyGuard<'a>(&'a WorkerPool);
-
-impl Drop for BusyGuard<'_> {
-    fn drop(&mut self) {
-        let mut st = lock(&self.0.state);
-        st.busy = st.busy.saturating_sub(1);
-        if st.busy == 0 {
-            self.0.wake_main.notify_one();
-        }
-    }
-}
-
-struct ReadJob<'a, I> {
-    text: &'a str,
-    after: usize,
-    count: usize,
-    spans: Mutex<I>,
-    done: Mutex<Vec<Section>>,
-    missed: AtomicUsize,
-    stop: AtomicBool,
-}
-
-fn run_read_loop<I: Iterator<Item = Span>>(worker: &mut Parser, job: &ReadJob<'_, I>) {
-    loop {
-        let mut spans = lock(&job.spans);
-        let span = if job.stop.load(Relaxed) {
-            None
-        } else {
-            spans.next()
-        };
-        drop(spans);
-        let Some(span) = span else { break };
-        match worker.read_section(job.text, span, job.after) {
-            Ok(section) => {
-                job.stop.fetch_or(section.error.is_some(), Relaxed);
-                lock(&job.done).push(section);
-            }
-            Err(Unread::Unsure | Unread::Open) => {
-                let missed = job.missed.fetch_add(1, Relaxed);
-                if missed >= lock(&job.done).len() + job.count / 2 {
-                    job.stop.store(true, Relaxed);
-                }
-            }
-            Err(Unread::Failed) => job.stop.store(true, Relaxed),
-        }
-    }
-}
-
-fn run_resolve_loop(thread: &mut Parser, batch: &ResolveBatch) {
-    thread.shared = Some(Arc::clone(&batch.shared));
-    thread.expansions = Some(ThreadExpansions {
-        all: Arc::clone(&batch.expansions),
-        owed: 0,
-        placeholders: Vec::new(),
-    });
-    thread.depth = 1;
-    while !batch.stop.load(Relaxed) && !batch.expansions.spent.load(Relaxed) {
-        let idx = batch.next.fetch_add(1, Relaxed);
-        let Some(slot) = batch.chunks.get(idx) else {
-            break;
-        };
-        let mut chunk = lock(slot);
-        let ResolveChunk {
-            blocks,
-            cited,
-            part: chunk_part,
-            ..
-        } = &mut *chunk;
-        thread.start_part(batch.budgets);
-        cited.clear();
-        for (local_idx, block) in blocks.iter_mut().enumerate() {
-            if thread.can_read() {
-                thread.numbers_cites = false;
-                thread.resolve_block_in_place(block);
-                if thread.numbers_cites {
-                    cited.push(local_idx);
-                }
-            }
-        }
-        let part = thread.take_part(batch.budgets);
-        if part.doubtful || part.ordered_tex {
-            batch.stop.store(true, Relaxed);
-        }
-        *chunk_part = Some(part);
-    }
-    thread.shared = None;
-    thread.expansions = None;
-    thread.depth = 0;
-}
-
-fn run_shift_loop(batch: &ResolveBatch) {
-    loop {
-        let idx = batch.next.fetch_add(1, Relaxed);
-        let Some(slot) = batch.chunks.get(idx) else {
-            break;
-        };
-        let mut chunk = lock(slot);
-        let shift = chunk.shift;
-        if shift == 0 || chunk.cited.is_empty() {
-            continue;
-        }
-        let cited = std::mem::take(&mut chunk.cited);
-        for local_idx in cited {
-            if let Some(block) = chunk.blocks.get_mut(local_idx) {
-                shift_cites_block(block, shift);
-            }
-        }
-    }
 }
 
 pub(in crate::block) struct ActiveThreads<'a, 'r> {
@@ -771,6 +559,10 @@ impl Parser {
             return false;
         }
         self.deep = true;
+        if self.stop_on_deep {
+            self.fail(Error::Cancelled);
+            return true;
+        }
         self.leave_open()
     }
 

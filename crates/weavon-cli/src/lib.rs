@@ -41,6 +41,7 @@ mod selftest;
 #[cfg(feature = "server")]
 mod server;
 pub mod settings;
+mod shallow;
 mod staged;
 mod stderr;
 mod steps;
@@ -194,6 +195,19 @@ fn main_impl(mut args: Vec<String>, process: bool) -> i32 {
     if let Some(code) = server::try_run(&program, rest) {
         return code;
     }
+    if process && cfg!(unix) && shallow::can_run_on_main_thread(&program, rest) {
+        if let Err(error) = termination::install() {
+            let _ = stderr::text(&format!(
+                "weavon: cannot install the interrupt handler. {error}\n"
+            ));
+            return 62;
+        }
+        let code = shallow::run_shallow(|| run(&args));
+        if !shallow::take_large_stack_request() || termination::interrupted() {
+            return termination::finish_direct(code);
+        }
+        return on_conversion_thread_installed(true, move || run(&args));
+    }
     on_conversion_thread(process, move || run(&args))
 }
 
@@ -204,6 +218,13 @@ fn on_conversion_thread(process: bool, work: impl FnOnce() -> i32 + Send + 'stat
         ));
         return 62;
     }
+    on_conversion_thread_installed(process, work)
+}
+
+fn on_conversion_thread_installed(
+    process: bool,
+    work: impl FnOnce() -> i32 + Send + 'static,
+) -> i32 {
     let caller = std::thread::current();
     let worker = std::thread::Builder::new()
         .stack_size(CONVERSION_STACK_BYTES)
@@ -280,10 +301,11 @@ fn run(args: &[String]) -> i32 {
             Err(error) => return exit_code(Err(error.into()), None),
         };
     if !mode.is_native() {
-        return exit_code(
-            run_checked(program, mode, compat_explicit, &rest, JsonMode::Off),
-            None,
-        );
+        let result = run_checked(program, mode, compat_explicit, &rest, JsonMode::Off);
+        if shallow::large_stack_requested() {
+            return 0;
+        }
+        return exit_code(result, None);
     }
     let json = match JsonMode::take(&mut rest) {
         Ok(mode) => mode,
@@ -310,6 +332,9 @@ fn run(args: &[String]) -> i32 {
                 e
             }
         });
+    if shallow::large_stack_requested() {
+        return 0;
+    }
     if json.enabled() {
         result.unwrap_or_else(|e| report::exit(&e))
     } else {
