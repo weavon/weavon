@@ -417,7 +417,7 @@ fn hook_inline_suppress_cite(inl: &mut crate::inline::Inl<'_, '_>, out: &mut Vec
     crate::inline::ColdInl(inl).suppress_cite(out)
 }
 fn hook_inline_bare_uri(inl: &mut crate::inline::Inl<'_, '_>, out: &mut Vec<Inline>) -> bool {
-    crate::inline::ColdInl(inl).bare_uri(out)
+    crate::inline::ColdInl(inl).bare_link(out)
 }
 fn hook_inline_attrs_at(
     inl: &mut crate::inline::Inl<'_, '_>,

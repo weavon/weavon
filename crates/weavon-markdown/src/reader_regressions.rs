@@ -258,6 +258,80 @@ fn a_closing_tag_after_a_void_or_self_closing_tag_stays_in_the_paragraph() {
     }
 }
 
+/// Reads `input` with `autolink_bare_uris` and returns its one paragraph.
+fn bare_uri_paragraph(input: &str) -> Vec<Inline> {
+    let mut options = ReaderOptions::default();
+    options.extensions = default_extensions("markdown");
+    options.extensions.enable(Extension::AutolinkBareUris);
+    let mut doc = read_markdown(input, "", &options, &mut Context::pure()).unwrap();
+    let Some(Block::Para(inlines)) = doc.blocks.pop() else {
+        panic!("Expected a paragraph for {input:?}.");
+    };
+    assert!(doc.blocks.is_empty(), "{input}");
+    inlines
+}
+
+/// The Pandoc oracle gave each expected paragraph.
+#[test]
+fn a_bare_uri_in_a_link_label_is_text() {
+    let uri = "https://example.org/x";
+    let link =
+        |label: Vec<Inline>, url: &str| Inline::link(Attr::default(), label, Target::new(url, ""));
+    let text = |text: &str| Inline::Str(text.into());
+    for (input, expected) in [
+        (
+            "[https://example.org/x](https://example.org/x)",
+            link(vec![text(uri)], uri),
+        ),
+        (
+            "[me@example.org](mailto:me@example.org)",
+            link(vec![text("me@example.org")], "mailto:me@example.org"),
+        ),
+        (
+            "[*https://example.org/x*](y)",
+            link(vec![Inline::Emph(vec![text(uri)])], "y"),
+        ),
+        (
+            "[![https://example.org/x](z.png)](y)",
+            link(
+                vec![Inline::image(
+                    Attr::default(),
+                    vec![text(uri)],
+                    Target::new("z.png", ""),
+                )],
+                "y",
+            ),
+        ),
+    ] {
+        assert_eq!(bare_uri_paragraph(input), [expected], "{input}");
+    }
+}
+
+/// The Pandoc oracle gave each expected paragraph.
+#[test]
+fn a_bare_uri_before_a_closing_anchor_tag_is_text() {
+    let html = |tag: &str| Inline::raw_inline(Format::new("html"), tag.into());
+    for (uri, close) in [
+        ("https://example.org/x", "</a>"),
+        ("https://example.org/x", "</A >"),
+        ("me@example.org", "</a>"),
+    ] {
+        assert_eq!(
+            bare_uri_paragraph(&format!("<a href=\"y\">{uri}{close}")),
+            [html("<a href=\"y\">"), Inline::Str(uri.into()), html(close)],
+            "{uri}{close}"
+        );
+    }
+    for after in ["</abbr>", " y</a>", ".</a>"] {
+        let input = format!("https://example.org/x{after}");
+        let inlines = bare_uri_paragraph(&input);
+        assert!(
+            matches!(inlines.first(), Some(Inline::Link(_))),
+            "{input} gave {inlines:?}"
+        );
+    }
+}
+
 #[test]
 fn abbreviations_keep_nbsp_with_autolink_bare_uris() {
     let expected = [Block::Para(vec![
