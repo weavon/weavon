@@ -1929,3 +1929,11 @@ fn multiline_block_attributes_and_comments_match_pandoc_and_native() {
         [Block::BulletList(items)] if matches!(items[0].as_slice(), [Block::Div(d)] if d.0.classes == vec!["a", "b"])
     ));
 }
+
+#[test]
+fn writer_keeps_email_autolink_when_uri_class_is_also_present() {
+    let mut ctx = Context::pure();
+    let doc = read("Write to <a@b.c>{.uri}.\n", &mut ctx).unwrap();
+    let output = write(&doc, &mut ctx).unwrap();
+    assert_eq!(output, "Write to <a@b.c>{.uri}.\n");
+}

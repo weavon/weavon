@@ -693,19 +693,19 @@ impl<'a> Render<'a> {
         depth: usize,
     ) -> Result<()> {
         if !image {
-            let auto = if attr.has_class("uri") {
-                Some(("uri", target.url.as_str()))
-            } else if attr.has_class("email") {
-                target
-                    .url
-                    .strip_prefix("mailto:")
-                    .map(|addr| ("email", addr))
-            } else {
-                None
-            };
-            if let Some((class, address)) = auto
-                && stringify(nodes) == address
-            {
+            let text = (attr.has_class("uri") || attr.has_class("email")).then(|| stringify(nodes));
+            let matched = text.as_deref().and_then(|text| {
+                if attr.has_class("uri") && text == target.url.as_str() {
+                    Some(("uri", text))
+                } else if attr.has_class("email")
+                    && target.url.strip_prefix("mailto:") == Some(text)
+                {
+                    Some(("email", text))
+                } else {
+                    None
+                }
+            });
+            if let Some((class, address)) = matched {
                 self.out.text(&weavon_data::concat3("<", address, ">"));
                 let mut attr = attr.clone();
                 attr.classes.retain(|name| name != class);
