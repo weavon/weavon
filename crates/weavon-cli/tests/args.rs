@@ -134,3 +134,108 @@ fn conversion_uses_the_original_path_bytes() -> std::io::Result<()> {
     assert_eq!(fs::read(root.join("out-�.html"))?, b"untouched");
     fs::remove_dir_all(root)
 }
+
+#[test]
+fn deprecated_highlight_flags_warn_once_when_deep_document_escalates() {
+    let root = std::env::temp_dir().join(format!("weavon-deep-warn-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("create temp dir");
+    let deep = root.join("deep.md");
+    std::fs::write(&deep, format!("{} x\n", ">".repeat(200))).expect("write deep.md");
+
+    let cases: &[(&[&str], &str)] = &[
+        (
+            &["--no-highlight"],
+            "[WARNING] Deprecated: --no-highlight. Use --syntax-highlighting=none instead.",
+        ),
+        (
+            &["--highlight-style=tango"],
+            "[WARNING] Deprecated: --highlight-style. Use --syntax-highlighting instead.",
+        ),
+    ];
+
+    for compat in [None, Some("pandoc")] {
+        for (flags, expected) in cases {
+            let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_weavon"));
+            cmd.current_dir(&root)
+                .env_remove("WEAVON_COMPAT")
+                .env_remove("WEAVON_CONFIG");
+            if let Some(mode) = compat {
+                cmd.arg(format!("--compat={mode}"));
+            }
+            cmd.args(*flags).arg(&deep).args(["-t", "html"]);
+            let out = cmd.output().expect("weavon runs");
+            assert!(
+                out.status.success(),
+                "compat={compat:?} flags={flags:?} stderr={}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let count = stderr.lines().filter(|line| *line == *expected).count();
+            assert_eq!(
+                count, 1,
+                "expected warning once for compat={compat:?} flags={flags:?}, got stderr:\n{stderr}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn shallow_run_blocked_on_full_pipe_exits_on_signal() {
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    let root = std::env::temp_dir().join(format!("weavon-shallow-sig-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("create temp dir");
+    let mid = root.join("mid.md");
+    let mut text = String::new();
+    for i in 0..2500 {
+        text.push_str(&format!("## H {i}\n\nsome words {i}\n\n"));
+    }
+    std::fs::write(&mid, text).expect("write mid.md");
+
+    for sig in [
+        nix::sys::signal::Signal::SIGTERM,
+        nix::sys::signal::Signal::SIGINT,
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_weavon"))
+            .current_dir(&root)
+            .env_remove("WEAVON_COMPAT")
+            .env_remove("WEAVON_CONFIG")
+            .arg(&mid)
+            .args(["-t", "html"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn weavon");
+        let _hold_pipe_open = child.stdout.take();
+        std::thread::sleep(Duration::from_millis(300));
+        let pid = nix::unistd::Pid::from_raw(i32::try_from(child.id()).expect("pid fits i32"));
+        nix::sys::signal::kill(pid, sig).expect("send signal");
+
+        let mut exited = None;
+        for _ in 0..80 {
+            if let Some(status) = child.try_wait().expect("poll child") {
+                exited = Some(status);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if exited.is_none() {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("shallow run remained alive after {sig:?}");
+        }
+        let status = exited.expect("child exited");
+        assert!(
+            status.signal() == Some(sig as i32) || status.code() == Some(128 + sig as i32),
+            "unexpected exit status for {sig:?}: {status:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

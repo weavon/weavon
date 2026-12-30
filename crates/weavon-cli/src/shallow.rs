@@ -6,7 +6,7 @@ use weavon::{Context, Error, FormatId, ReaderOptions, Sources};
 use crate::Result;
 use crate::settings::Settings;
 
-pub(crate) const MAX_SHALLOW_DEPTH: usize = 128;
+pub(crate) const MAX_SHALLOW_DEPTH: usize = 32;
 
 thread_local! {
     static MAIN_THREAD_SHALLOW: Cell<bool> = const { Cell::new(false) };
@@ -144,17 +144,15 @@ const FLAGS: &[&str] = &[
     "--output",
     "--compat",
     "--syntax-highlighting",
-    "--highlight-style",
     "--wrap",
     "--columns",
     "--id-prefix",
     "--eol",
-    "--no-highlight",
     "--ascii",
     "--no-config",
 ];
 
-const VALUE_FLAG_COUNT: usize = 17;
+const VALUE_FLAG_COUNT: usize = 16;
 
 #[inline(never)]
 pub(crate) fn can_run_on_main_thread(program: &str, rest: &[String]) -> bool {

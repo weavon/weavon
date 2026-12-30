@@ -107,7 +107,11 @@ fn flush_iov(
                 ));
             }
             Ok(n) => std::io::IoSlice::advance_slices(&mut slices, n),
-            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {
+                if crate::termination::interrupted() {
+                    return Err(err);
+                }
+            }
             Err(err) => return Err(err),
         }
     }
@@ -152,15 +156,42 @@ fn write_chunks_vectored(
     flush_iov(writer, &mut iov[..count])
 }
 
+#[cfg(unix)]
+#[inline(never)]
+fn watch_stdout_if_blocking() -> Option<crate::termination::BlockingGuard> {
+    use std::os::unix::fs::FileTypeExt as _;
+    if !crate::shallow::in_shallow_main_thread() {
+        return None;
+    }
+    let may_block = std::io::stdout().is_terminal()
+        || match stdout_stream().and_then(|file| file.metadata()) {
+            Ok(meta) => {
+                let ft = meta.file_type();
+                ft.is_fifo() || ft.is_socket()
+            }
+            Err(_) => true,
+        };
+    may_block
+        .then(crate::termination::watch_shallow_blocking)
+        .flatten()
+}
+
+#[cfg(not(unix))]
+fn watch_stdout_if_blocking() -> Option<crate::termination::BlockingGuard> {
+    None
+}
+
 /// Writes line-separated HTML chunks to a file or to standard output using vectored I/O.
 pub(super) fn write_output_chunks(
     mode: weavon::CompatMode,
     output: Option<&str>,
     chunks: &[String],
 ) -> Result<()> {
+    crate::termination::check()?;
     if let Some(path) = output {
         return write_file(path, &|file| write_chunks_vectored(file, chunks));
     }
+    let _watch = watch_stdout_if_blocking();
     if mode.is_native() && std::io::stdout().is_terminal() {
         return crate::write_output(&chunks_to_bytes(chunks));
     }
@@ -181,15 +212,20 @@ pub(super) fn write_output(
     output: Option<&str>,
     bytes: &[u8],
 ) -> Result<()> {
+    crate::termination::check()?;
     match output {
         Some(path) => write_file(path, &|file| file.write_all(bytes)),
-        None if mode.is_native() => crate::write_output(bytes),
         None => {
-            crate::memory::check_peak();
-            let mut stdout = std::io::stdout().lock();
-            let written = stdout.write_all(bytes).and_then(|()| stdout.flush());
-            crate::memory::finish_staging();
-            stdout_result(mode, written, bytes.len())
+            let _watch = watch_stdout_if_blocking();
+            if mode.is_native() {
+                crate::write_output(bytes)
+            } else {
+                crate::memory::check_peak();
+                let mut stdout = std::io::stdout().lock();
+                let written = stdout.write_all(bytes).and_then(|()| stdout.flush());
+                crate::memory::finish_staging();
+                stdout_result(mode, written, bytes.len())
+            }
         }
     }
 }
@@ -209,8 +245,16 @@ fn write_file(path: &str, write: &FileWriter<'_>) -> Result<()> {
     let target = decode(path);
     crate::memory::child::record_output(&target);
     create_parent_dirs(path)?;
-    let failed = |error| write_error(path, "withFile", &error);
+    let failed = |error: std::io::Error| {
+        if crate::termination::was_interrupted(&error) {
+            Error::Cancelled.into()
+        } else {
+            write_error(path, "withFile", &error)
+        }
+    };
     if std::fs::symlink_metadata(&target).is_ok_and(|m| !m.is_file()) {
+        crate::termination::check()?;
+        let _watch = crate::termination::watch_shallow_blocking();
         if crate::memory::limited() {
             let (_stage, mut source) = spool(write).map_err(failed)?;
             let mut output = std::fs::File::create(target).map_err(failed)?;
