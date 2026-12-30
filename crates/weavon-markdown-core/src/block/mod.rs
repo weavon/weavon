@@ -565,7 +565,7 @@ impl Parser {
         false
     }
 
-    #[inline(always)]
+    #[inline]
     pub fn can_read(&mut self) -> bool {
         if self.read_error.is_some() {
             return false;

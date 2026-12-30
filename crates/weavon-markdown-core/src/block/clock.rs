@@ -18,7 +18,7 @@ pub struct Clock {
 impl Clock {
     /// Returns `false` after the deadline or a cancel. The first call reads
     /// the time, and after it each 256th call.
-    #[inline(always)]
+    #[inline]
     pub fn can_read(&self) -> bool {
         if self.stopped.get() {
             return false;

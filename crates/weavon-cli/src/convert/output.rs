@@ -82,53 +82,31 @@ fn create_dir_if_missing(dir: &str) -> Result<()> {
 pub(super) fn chunks_to_bytes(chunks: &[String]) -> Vec<u8> {
     let total = chunks.iter().map(String::len).sum::<usize>() + chunks.len().max(1);
     let mut out = Vec::with_capacity(total);
-    let _ = write_chunks_vectored(&mut out, chunks);
+    for (idx, chunk) in chunks.iter().enumerate() {
+        if idx > 0 {
+            out.push(b'\n');
+        }
+        out.extend_from_slice(chunk.as_bytes());
+    }
+    if !out.ends_with(b"\n") {
+        out.push(b'\n');
+    }
     out
 }
 
-fn write_all_vectored(writer: &mut dyn std::io::Write, parts: &[&[u8]]) -> std::io::Result<()> {
-    let mut idx = 0;
-    let mut offset = 0;
-    let mut iov = [std::io::IoSlice::new(&[]); 32];
-    while idx < parts.len() {
-        while idx < parts.len() && offset >= parts[idx].len() {
-            idx += 1;
-            offset = 0;
-        }
-        if idx >= parts.len() {
-            break;
-        }
-        let mut count = 0;
-        for part in &parts[idx..] {
-            let bytes = if count == 0 { &part[offset..] } else { *part };
-            if !bytes.is_empty() {
-                iov[count] = std::io::IoSlice::new(bytes);
-                count += 1;
-                if count == iov.len() {
-                    break;
-                }
-            }
-        }
-        match writer.write_vectored(&iov[..count]) {
+fn flush_iov(
+    writer: &mut dyn std::io::Write,
+    mut slices: &mut [std::io::IoSlice<'_>],
+) -> std::io::Result<()> {
+    while !slices.is_empty() {
+        match writer.write_vectored(slices) {
             Ok(0) => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::WriteZero,
                     "failed to write whole buffer",
                 ));
             }
-            Ok(mut written) => {
-                while idx < parts.len() && written > 0 {
-                    let rem = parts[idx].len() - offset;
-                    if written < rem {
-                        offset += written;
-                        written = 0;
-                    } else {
-                        written -= rem;
-                        idx += 1;
-                        offset = 0;
-                    }
-                }
-            }
+            Ok(n) => std::io::IoSlice::advance_slices(&mut slices, n),
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
             Err(err) => return Err(err),
         }
@@ -143,36 +121,35 @@ fn write_chunks_vectored(
     if chunks.is_empty() {
         return writer.write_all(b"\n");
     }
-    let mut parts = [b"" as &[u8]; 32];
+    let mut iov = [std::io::IoSlice::new(&[]); 32];
     let mut count = 0usize;
     for (idx, chunk) in chunks.iter().enumerate() {
         if idx > 0 {
-            if count == parts.len() {
-                write_all_vectored(writer, &parts[..count])?;
+            if count == iov.len() {
+                flush_iov(writer, &mut iov[..count])?;
                 count = 0;
             }
-            parts[count] = b"\n";
+            iov[count] = std::io::IoSlice::new(b"\n");
             count += 1;
         }
-        if count == parts.len() {
-            write_all_vectored(writer, &parts[..count])?;
-            count = 0;
+        if !chunk.is_empty() {
+            if count == iov.len() {
+                flush_iov(writer, &mut iov[..count])?;
+                count = 0;
+            }
+            iov[count] = std::io::IoSlice::new(chunk.as_bytes());
+            count += 1;
         }
-        parts[count] = chunk.as_bytes();
-        count += 1;
     }
     if chunks.last().is_none_or(|last| !last.ends_with('\n')) {
-        if count == parts.len() {
-            write_all_vectored(writer, &parts[..count])?;
+        if count == iov.len() {
+            flush_iov(writer, &mut iov[..count])?;
             count = 0;
         }
-        parts[count] = b"\n";
+        iov[count] = std::io::IoSlice::new(b"\n");
         count += 1;
     }
-    if count > 0 {
-        write_all_vectored(writer, &parts[..count])?;
-    }
-    Ok(())
+    flush_iov(writer, &mut iov[..count])
 }
 
 /// Writes line-separated HTML chunks to a file or to standard output using vectored I/O.

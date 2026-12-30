@@ -1,5 +1,6 @@
 use super::{
-    Budgets, Expansions, Part, Section, Span, ThreadExpansions, Unread, lock, shift_cites_block,
+    Budgets, Expansions, Part, Section, Span, Spans, ThreadExpansions, Unread, lock,
+    shift_cites_block,
 };
 use crate::block::Parser;
 use crate::block::definitions::Definitions;
@@ -57,6 +58,7 @@ impl WorkerPool {
         }
     }
 
+    #[inline(never)]
     pub(super) fn wait_busy_zero(&self) {
         let mut st = lock(&self.state);
         while st.busy > 0 {
@@ -67,6 +69,7 @@ impl WorkerPool {
         }
     }
 
+    #[inline(never)]
     pub(super) fn dispatch(&self, task: PoolTask) -> bool {
         let mut st = lock(&self.state);
         if st.alive == 0 {
@@ -79,10 +82,12 @@ impl WorkerPool {
         true
     }
 
+    #[inline(never)]
     pub(super) fn clear_task(&self) {
         lock(&self.state).task = PoolTask::Idle;
     }
 
+    #[inline(never)]
     pub(super) fn shutdown(&self) {
         let mut st = lock(&self.state);
         st.task = PoolTask::Exit;
@@ -94,6 +99,7 @@ impl WorkerPool {
 pub(super) struct PoolShutdown<'a>(pub(super) &'a WorkerPool);
 
 impl Drop for PoolShutdown<'_> {
+    #[inline(never)]
     fn drop(&mut self) {
         self.0.shutdown();
     }
@@ -102,6 +108,7 @@ impl Drop for PoolShutdown<'_> {
 pub(super) struct AliveGuard<'a>(pub(super) &'a WorkerPool);
 
 impl Drop for AliveGuard<'_> {
+    #[inline(never)]
     fn drop(&mut self) {
         let mut st = lock(&self.0.state);
         st.alive = st.alive.saturating_sub(1);
@@ -117,6 +124,7 @@ impl Drop for AliveGuard<'_> {
 pub(super) struct BusyGuard<'a>(pub(super) &'a WorkerPool);
 
 impl Drop for BusyGuard<'_> {
+    #[inline(never)]
     fn drop(&mut self) {
         let mut st = lock(&self.0.state);
         st.busy = st.busy.saturating_sub(1);
@@ -126,23 +134,24 @@ impl Drop for BusyGuard<'_> {
     }
 }
 
-pub(super) struct ReadJob<'a, I> {
+pub(super) struct ReadJob<'a> {
     pub(super) text: &'a str,
     pub(super) after: usize,
     pub(super) count: usize,
-    pub(super) spans: Mutex<I>,
+    pub(super) spans: Mutex<(Option<Span>, Spans<'a>)>,
     pub(super) done: Mutex<Vec<Section>>,
     pub(super) missed: AtomicUsize,
     pub(super) stop: AtomicBool,
 }
 
-pub(super) fn run_read_loop<I: Iterator<Item = Span>>(worker: &mut Parser, job: &ReadJob<'_, I>) {
+#[inline(never)]
+pub(super) fn run_read_loop(worker: &mut Parser, job: &ReadJob<'_>) {
     loop {
         let mut spans = lock(&job.spans);
         let span = if job.stop.load(Relaxed) {
             None
         } else {
-            spans.next()
+            spans.0.take().or_else(|| spans.1.next())
         };
         drop(spans);
         let Some(span) = span else { break };
@@ -162,6 +171,7 @@ pub(super) fn run_read_loop<I: Iterator<Item = Span>>(worker: &mut Parser, job: 
     }
 }
 
+#[inline(never)]
 pub(super) fn run_resolve_loop(thread: &mut Parser, batch: &ResolveBatch) {
     thread.shared = Some(Arc::clone(&batch.shared));
     thread.expansions = Some(ThreadExpansions {
@@ -204,6 +214,7 @@ pub(super) fn run_resolve_loop(thread: &mut Parser, batch: &ResolveBatch) {
     thread.depth = 0;
 }
 
+#[inline(never)]
 pub(super) fn run_shift_loop(batch: &ResolveBatch) {
     loop {
         let idx = batch.next.fetch_add(1, Relaxed);

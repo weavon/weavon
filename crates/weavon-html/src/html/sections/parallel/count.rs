@@ -5,7 +5,7 @@ use super::{COUNT_MAX_DEPTH, Html, SliceCounts};
 
 pub(super) fn count_slice_state(writer: &Html<'_>, blocks: &[Block]) -> SliceCounts {
     let mut counter = Counter {
-        writer,
+        writer: Some(writer),
         notes: 0,
         code_blocks: 0,
         taken_note_ids: Vec::new(),
@@ -22,8 +22,22 @@ pub(super) fn count_slice_state(writer: &Html<'_>, blocks: &[Block]) -> SliceCou
     }
 }
 
+pub(crate) fn collect_footnote_like_ids(blocks: &[Block]) -> Vec<Text> {
+    let mut counter = Counter {
+        writer: None,
+        notes: 0,
+        code_blocks: 0,
+        taken_note_ids: Vec::new(),
+        native: true,
+        in_note: false,
+        collect_counts: false,
+    };
+    let _ = counter.blocks(blocks, 0);
+    counter.taken_note_ids
+}
+
 struct Counter<'a> {
-    writer: &'a Html<'a>,
+    writer: Option<&'a Html<'a>>,
     notes: usize,
     code_blocks: usize,
     taken_note_ids: Vec<Text>,
@@ -70,14 +84,14 @@ impl Counter<'_> {
     }
 
     fn blocks(&mut self, blocks: &[Block], depth: usize) -> bool {
-        if depth >= COUNT_MAX_DEPTH {
-            return !self.collect_counts;
+        if self.collect_counts && depth >= COUNT_MAX_DEPTH {
+            return false;
         }
         let next = depth + 1;
         for block in blocks {
             let ok = match block {
                 Block::Para(xs) | Block::Plain(xs) => {
-                    if self.collect_counts && !self.writer.block_present(block) {
+                    if self.collect_counts && self.writer.is_some_and(|w| !w.block_present(block)) {
                         self.ids_only_inlines(xs, next);
                         true
                     } else {
@@ -156,8 +170,8 @@ impl Counter<'_> {
     }
 
     fn inlines(&mut self, inlines: &[Inline], depth: usize) -> bool {
-        if depth >= COUNT_MAX_DEPTH {
-            return !self.collect_counts;
+        if self.collect_counts && depth >= COUNT_MAX_DEPTH {
+            return false;
         }
         let next = depth + 1;
         for inline in inlines {

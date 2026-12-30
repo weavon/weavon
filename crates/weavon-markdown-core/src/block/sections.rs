@@ -242,6 +242,7 @@ pub(in crate::block) struct ActiveThreads<'a, 'r> {
 impl ActiveThreads<'_, '_> {
     /// Does the work of `Parser::resolve_document` for the blocks `top` of
     /// `blocks` using the worker pool kept alive from `Threads::read`.
+    #[inline(never)]
     pub(in crate::block) fn resolve(
         &mut self,
         parser: &mut Parser,
@@ -322,22 +323,10 @@ impl ActiveThreads<'_, '_> {
             }
         }
         if cited_blocks > 0 {
+            batch.next.store(0, Relaxed);
             if cited_blocks < 16_384 || cited_chunks <= 1 {
-                for slot in &batch.chunks {
-                    let mut chunk = lock(slot);
-                    let shift = chunk.shift;
-                    if shift == 0 || chunk.cited.is_empty() {
-                        continue;
-                    }
-                    let cited = std::mem::take(&mut chunk.cited);
-                    for local_idx in cited {
-                        if let Some(block) = chunk.blocks.get_mut(local_idx) {
-                            shift_cites_block(block, shift);
-                        }
-                    }
-                }
+                run_shift_loop(&batch);
             } else {
-                batch.next.store(0, Relaxed);
                 let dispatched = self.pool.dispatch(PoolTask::Shift(Arc::clone(&batch)));
                 run_shift_loop(&batch);
                 if dispatched {
@@ -418,6 +407,7 @@ impl<'r> Threads<'r> {
     }
 
     /// Returns `None` when one parser must read the whole text.
+    #[inline(never)]
     pub(super) fn read(&self, text: &str) -> Option<(Parser, Result<Pandoc>)> {
         let mut spans = Spans {
             text,
@@ -451,7 +441,7 @@ impl<'r> Threads<'r> {
             text,
             after: self.section_size / PART_AFTER,
             count: self.count,
-            spans: Mutex::new(std::iter::once(next).chain(spans)),
+            spans: Mutex::new((Some(next), spans)),
             done: Mutex::new(ready),
             missed: AtomicUsize::new(0),
             // The parser of the document stops at an error, so no section after it
@@ -525,6 +515,7 @@ impl<'r> Threads<'r> {
         Some(result)
     }
 
+    #[inline(never)]
     fn join(
         &self,
         mut parser: Parser,

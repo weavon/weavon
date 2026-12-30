@@ -13,6 +13,7 @@ use weavon_layout::{Sink, Stop, Tape};
 use super::*;
 
 mod count;
+pub(crate) use count::collect_footnote_like_ids;
 use count::count_slice_state;
 
 const PARALLEL_MIN_BLOCKS: usize = 96;
@@ -163,6 +164,7 @@ struct SliceResult {
     actual_code_blocks: usize,
 }
 
+#[inline(never)]
 fn block_weight(block: &Block) -> usize {
     match block {
         Block::Para(xs) | Block::Plain(xs) => xs.len() + 4,
@@ -316,6 +318,7 @@ pub(crate) fn try_write_parallel_chunks(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
 fn finish_slice_html(writer: &mut Html<'_>) -> Result<String> {
     let out = std::mem::replace(&mut writer.out, Sink::recorder());
     let text = out.finish();

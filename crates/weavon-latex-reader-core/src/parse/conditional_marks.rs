@@ -118,18 +118,51 @@ pub struct FiProfile {
     pub changes_read: usize,
 }
 
-#[inline]
+#[inline(never)]
 fn fold_roles(roles: &[Role]) -> Nesting {
     roles
         .iter()
         .fold(Nesting::EMPTY, |acc, &role| acc.then(Nesting::of(role)))
 }
 
-#[inline]
+#[inline(never)]
 fn block_nesting(roles: &[Role], block: usize) -> Nesting {
     let start = block * BLOCK;
     let end = (start + BLOCK).min(roles.len());
     fold_roles(&roles[start..end])
+}
+
+#[inline(never)]
+fn scan_first(
+    roles: &[Role],
+    from: usize,
+    end: usize,
+    sum: &mut i32,
+    limit: i32,
+    least: fn(Nesting) -> i32,
+) -> Option<usize> {
+    let slice = roles.get(from..end)?;
+    for (offset, &role) in slice.iter().enumerate() {
+        let n = Nesting::of(role);
+        if *sum + least(n) <= limit {
+            return Some(from + offset);
+        }
+        *sum += n.sum;
+    }
+    None
+}
+
+#[inline(never)]
+fn scan_last_open(roles: &[Role], start: usize, end: usize, sum: &mut i32) -> Option<usize> {
+    let slice = roles.get(start..end)?;
+    for (offset, &role) in slice.iter().enumerate().rev() {
+        let n = Nesting::of(role);
+        if *sum + n.most_at_end > 0 {
+            return Some(start + offset);
+        }
+        *sum += n.sum;
+    }
+    None
 }
 
 #[derive(Default)]
@@ -139,6 +172,7 @@ struct Tree {
 }
 
 impl Tree {
+    #[inline(never)]
     fn new(roles: &[Role], keep_going: &mut dyn FnMut() -> bool) -> Option<Tree> {
         if !keep_going() {
             return None;
@@ -190,6 +224,7 @@ impl Tree {
         }
     }
 
+    #[inline(never)]
     fn set(&mut self, words: &[usize], roles: &[Role]) {
         if self.leaves == 0 {
             return;
@@ -217,6 +252,7 @@ impl Tree {
         before.sum - before.least.min(0)
     }
 
+    #[inline(never)]
     fn between_blocks(&self, blocks: Range<usize>) -> Nesting {
         let (mut from, mut to) = (blocks.start + self.leaves, blocks.end + self.leaves);
         let (mut first, mut last) = (Nesting::EMPTY, Nesting::EMPTY);
@@ -235,6 +271,7 @@ impl Tree {
         first.then(last)
     }
 
+    #[inline(never)]
     fn between(&self, words: Range<usize>, roles: &[Role]) -> Nesting {
         let end = words.end.min(roles.len());
         if words.start >= end {
@@ -268,6 +305,7 @@ impl Tree {
 
     /// The first word from `from` on where `least` of the words since `from` is
     /// `limit` or less.
+    #[inline(never)]
     fn first(
         &self,
         from: usize,
@@ -282,12 +320,8 @@ impl Tree {
         let b = from / BLOCK;
         let b_start = if !from.is_multiple_of(BLOCK) {
             let block_end = ((b + 1) * BLOCK).min(roles.len());
-            for (offset, &role) in roles[from..block_end].iter().enumerate() {
-                let n = Nesting::of(role);
-                if sum + least(n) <= limit {
-                    return Some(from + offset);
-                }
-                sum += n.sum;
+            if let Some(found) = scan_first(roles, from, block_end, &mut sum, limit, least) {
+                return Some(found);
             }
             b + 1
         } else {
@@ -317,20 +351,13 @@ impl Tree {
                 node += 1;
             }
         }
-        let target_b = node - self.leaves;
-        let start = target_b * BLOCK;
+        let start = (node - self.leaves) * BLOCK;
         let end = (start + BLOCK).min(roles.len());
-        for (offset, &role) in roles.get(start..end)?.iter().enumerate() {
-            let n = Nesting::of(role);
-            if sum + least(n) <= limit {
-                return Some(start + offset);
-            }
-            sum += n.sum;
-        }
-        None
+        scan_first(roles, start, end, &mut sum, limit, least)
     }
 
     /// The last word before `to` that starts a conditional which is open there.
+    #[inline(never)]
     fn last_open(&self, to: usize, roles: &[Role]) -> Option<usize> {
         let to = to.min(roles.len());
         if to == 0 || self.leaves == 0 {
@@ -338,15 +365,10 @@ impl Tree {
         }
         let mut sum = 0i32;
         let b_end = to / BLOCK;
-        if !to.is_multiple_of(BLOCK) {
-            let block_start = b_end * BLOCK;
-            for index in (block_start..to).rev() {
-                let n = Nesting::of(roles[index]);
-                if sum + n.most_at_end > 0 {
-                    return Some(index);
-                }
-                sum += n.sum;
-            }
+        if !to.is_multiple_of(BLOCK)
+            && let Some(found) = scan_last_open(roles, b_end * BLOCK, to, &mut sum)
+        {
+            return Some(found);
         }
         if b_end == 0 {
             return None;
@@ -372,17 +394,9 @@ impl Tree {
                 node -= 1;
             }
         }
-        let target_b = node - self.leaves;
-        let start = target_b * BLOCK;
+        let start = (node - self.leaves) * BLOCK;
         let end = (start + BLOCK).min(roles.len());
-        for index in (start..end).rev() {
-            let n = Nesting::of(roles[index]);
-            if sum + n.most_at_end > 0 {
-                return Some(index);
-            }
-            sum += n.sum;
-        }
-        None
+        scan_last_open(roles, start, end, &mut sum)
     }
 }
 

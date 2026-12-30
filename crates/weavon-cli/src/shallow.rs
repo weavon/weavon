@@ -8,28 +8,6 @@ use crate::settings::Settings;
 
 pub(crate) const MAX_SHALLOW_DEPTH: usize = 128;
 
-const ALLOWED_VALUE_FLAGS: &[&str] = &[
-    "-f",
-    "-r",
-    "--from",
-    "--read",
-    "-t",
-    "-w",
-    "--to",
-    "--write",
-    "-o",
-    "--output",
-    "--compat",
-    "--syntax-highlighting",
-    "--highlight-style",
-    "--wrap",
-    "--columns",
-    "--id-prefix",
-    "--eol",
-];
-
-const ALLOWED_BOOL_FLAGS: &[&str] = &["--no-highlight", "--ascii", "--no-config"];
-
 thread_local! {
     static MAIN_THREAD_SHALLOW: Cell<bool> = const { Cell::new(false) };
     static LARGE_STACK_REQUESTED: Cell<bool> = const { Cell::new(false) };
@@ -140,16 +118,7 @@ pub(crate) fn read_text_or_fallback(
 }
 
 pub(crate) fn can_run_on_main_thread(program: &str, rest: &[String]) -> bool {
-    if rest.is_empty()
-        || weavon::ast::is_name!(
-            program,
-            "pandoc-server"
-                | "weavon-server"
-                | "pandoc-server.cgi"
-                | "weavon-server.cgi"
-                | "pandoc-lua"
-        )
-    {
+    if rest.is_empty() || program == "pandoc-lua" {
         return false;
     }
     let mut has_md_file = false;
@@ -170,21 +139,39 @@ pub(crate) fn can_run_on_main_thread(program: &str, rest: &[String]) -> bool {
                     Some((k, _)) => (k, true),
                     None => (arg.as_str(), false),
                 };
-                if ALLOWED_VALUE_FLAGS.contains(&flag) {
-                    expect_value = !has_eq;
-                    continue;
+                match flag {
+                    "-f"
+                    | "-r"
+                    | "--from"
+                    | "--read"
+                    | "-t"
+                    | "-w"
+                    | "--to"
+                    | "--write"
+                    | "-o"
+                    | "--output"
+                    | "--compat"
+                    | "--syntax-highlighting"
+                    | "--highlight-style"
+                    | "--wrap"
+                    | "--columns"
+                    | "--id-prefix"
+                    | "--eol" => {
+                        expect_value = !has_eq;
+                        continue;
+                    }
+                    "--no-highlight" | "--ascii" | "--no-config" if !has_eq => continue,
+                    _ => return false,
                 }
-                if !has_eq && ALLOWED_BOOL_FLAGS.contains(&flag) {
-                    continue;
-                }
-                return false;
             }
         }
         if arg == "-" || crate::convert::is_http_url(arg) || has_md_file {
             return false;
         }
-        let lower = arg.to_ascii_lowercase();
-        if lower.ends_with(".md") || lower.ends_with(".markdown") {
+        let bytes = arg.as_bytes();
+        let is_md = (bytes.len() > 3 && bytes[bytes.len() - 3..].eq_ignore_ascii_case(b".md"))
+            || (bytes.len() > 9 && bytes[bytes.len() - 9..].eq_ignore_ascii_case(b".markdown"));
+        if is_md {
             has_md_file = true;
         } else {
             return false;

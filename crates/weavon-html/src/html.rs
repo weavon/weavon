@@ -282,39 +282,7 @@ pub(crate) fn write_epub_chapter(
 /// `footnotes` and the identifiers that start with it. A heading with the
 /// text "Footnotes" has the identifier `footnotes`.
 fn footnote_like_ids(blocks: &[Block]) -> Vec<Text> {
-    struct Taken(Vec<Text>);
-    impl Taken {
-        fn take(&mut self, attr: &Attr) {
-            if attr.id.starts_with("footnotes") {
-                self.0.push(attr.id.clone());
-            }
-        }
-    }
-    impl weavon_ast::walk::Visitor for Taken {
-        fn block(&mut self, block: &Block) {
-            match block {
-                Block::CodeBlock(b) => self.take(&b.0),
-                Block::Header(b) => self.take(&b.1),
-                Block::Table(table) => self.take(&table.attr),
-                Block::Figure(b) => self.take(&b.0),
-                Block::Div(b) => self.take(&b.0),
-                _ => {}
-            }
-        }
-        fn inline(&mut self, inline: &Inline) {
-            match inline {
-                Inline::Code(b) => self.take(&b.0),
-                Inline::Link(b) | Inline::Image(b) => self.take(&b.0),
-                Inline::Span(b) => self.take(&b.0),
-                _ => {}
-            }
-        }
-    }
-    let mut taken = Taken(Vec::new());
-    for block in blocks {
-        weavon_ast::walk::query(block, &mut taken);
-    }
-    taken.0
+    sections::parallel::collect_footnote_like_ids(blocks)
 }
 
 fn render_fragment(

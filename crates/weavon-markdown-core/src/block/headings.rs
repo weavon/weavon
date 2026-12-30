@@ -211,6 +211,18 @@ impl Parser {
         (Cow::Borrowed(content), Attr::default(), None)
     }
 
+    fn unique_auto_id(&mut self, inlines: &[Inline]) -> Text {
+        let mut id_buf = std::mem::take(&mut self.id_buf);
+        let id = if ascii_auto_identifier_into(inlines, self.exts, &mut id_buf) {
+            self.idset.unique(&id_buf)
+        } else {
+            let base = auto_identifier(inlines, self.exts);
+            self.idset.unique(&base)
+        };
+        self.id_buf = id_buf;
+        id
+    }
+
     /// Gives a heading its identifier and restores its true level from its [`PendingHeader`].
     pub fn finish_header(&mut self, level: &mut i64, attr: &mut Attr, inlines: &[Inline]) {
         if *level >= 0 {
@@ -231,23 +243,13 @@ impl Parser {
                 attr.id = self.idset.unique(base);
             } else if self.ext(Extension::AutoIdentifiers) {
                 let has_bracket = pending.has_lbracket && pending.raw_text.as_str().contains('[');
-                let mut id_buf = std::mem::take(&mut self.id_buf);
                 if has_bracket {
                     let raw = pending.raw_text.as_str().to_string();
                     let first = self.first_pass_inlines(&raw);
-                    if ascii_auto_identifier_into(&first, self.exts, &mut id_buf) {
-                        attr.id = self.idset.unique(&id_buf);
-                    } else {
-                        let base = auto_identifier(&first, self.exts);
-                        attr.id = self.idset.unique(&base);
-                    }
-                } else if ascii_auto_identifier_into(inlines, self.exts, &mut id_buf) {
-                    attr.id = self.idset.unique(&id_buf);
+                    attr.id = self.unique_auto_id(&first);
                 } else {
-                    let base = auto_identifier(inlines, self.exts);
-                    attr.id = self.idset.unique(&base);
+                    attr.id = self.unique_auto_id(inlines);
                 }
-                self.id_buf = id_buf;
             }
         } else if !self.idset.register(&attr.id) {
             let pos = self.pos(line);
