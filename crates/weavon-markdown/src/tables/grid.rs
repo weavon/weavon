@@ -589,22 +589,30 @@ pub(super) fn span(end: usize, start: usize) -> i64 {
 /// Also returns the sorted row border lines and column border columns. These come from each `+` on a traced cell border, also where no cell starts or ends.
 /// Stops when the trace work runs out or the parser deadline or cancel token trips.
 fn grid_cells(grid: &Grid, work: &mut Work) -> Result<GridCells, Stop> {
-    let mut corners: BTreeSet<(usize, usize)> = BTreeSet::new();
-    let mut row_borders: BTreeSet<usize> = BTreeSet::from([0]);
-    let mut col_borders: BTreeSet<usize> = BTreeSet::from([0]);
+    let mut corners: Vec<(usize, usize)> = vec![(0, 0)];
+    let mut row_borders: Vec<usize> = vec![0];
+    let mut col_borders: Vec<usize> = vec![0];
     // For each display column, the line above which cells already cover the column.
     let mut done: Vec<usize> = vec![0; grid.marks.len() + 1];
     // The corners where a scan found no cell. A later cell can add the same corner again.
-    let mut failed: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut failed: Vec<(usize, usize)> = Vec::new();
     let mut cells = Vec::new();
-    corners.insert((0, 0));
-    while let Some((top, left)) = corners.pop_first() {
+    let push_corner = |corners: &mut Vec<(usize, usize)>, item: (usize, usize)| {
+        if let Err(pos) = corners.binary_search_by(|probe| item.cmp(probe)) {
+            corners.insert(pos, item);
+        }
+    };
+    while let Some((top, left)) = corners.pop() {
         work.trace(1)?;
-        if done.get(left).is_none_or(|covered| top < *covered) || failed.contains(&(top, left)) {
+        if done.get(left).is_none_or(|covered| top < *covered)
+            || failed.binary_search(&(top, left)).is_ok()
+        {
             continue;
         }
         let Some(trace) = grid.scan_cell(top, left, work)? else {
-            failed.insert((top, left));
+            if let Err(pos) = failed.binary_search(&(top, left)) {
+                failed.insert(pos, (top, left));
+            }
             continue;
         };
         row_borders.extend(trace.row_borders);
@@ -613,8 +621,8 @@ fn grid_cells(grid: &Grid, work: &mut Work) -> Result<GridCells, Stop> {
         for covered in done.iter_mut().take(trace.right).skip(left) {
             *covered = trace.bottom;
         }
-        corners.insert((top, trace.right));
-        corners.insert((trace.bottom, left));
+        push_corner(&mut corners, (top, trace.right));
+        push_corner(&mut corners, (trace.bottom, left));
         cells.push(GridCell {
             top,
             left,
@@ -623,11 +631,11 @@ fn grid_cells(grid: &Grid, work: &mut Work) -> Result<GridCells, Stop> {
         });
     }
     cells.sort_cold_by_key(|cell| (cell.top, cell.left));
-    Ok((
-        cells,
-        row_borders.into_iter().collect(),
-        col_borders.into_iter().collect(),
-    ))
+    row_borders.sort_cold();
+    row_borders.dedup();
+    col_borders.sort_cold();
+    col_borders.dedup();
+    Ok((cells, row_borders, col_borders))
 }
 
 /// Builds the column specifications of a grid table from the column borders and the alignment line.

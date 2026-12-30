@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use super::super::docx_parts::{is_wml_element, open_docx, read_xml_part};
 use crate::Result;
 use crate::lists::CollectVec as _;
@@ -9,7 +7,7 @@ use weavon::ast::{Block, Inline, MetaValue, Pandoc, SortCold as _, Text};
 use weavon::shared::{IntoText, stringify_meta};
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlNode};
 
-pub(super) type Parts = BTreeMap<String, (String, String)>;
+pub(super) type Parts = Vec<(String, String, String)>;
 
 fn unique_keys<'a>(keys: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     let mut keys = keys.collect_vec();
@@ -46,7 +44,12 @@ pub(super) fn docx_parts(bytes: &[u8], context: &Context) -> Result<Parts> {
             } else {
                 name
             };
-            parts.insert(key, (label, text));
+            if let Some(existing) = parts.iter_mut().find(|(k, _, _)| *k == key) {
+                existing.1 = label;
+                existing.2 = text;
+            } else {
+                parts.push((key, label, text));
+            }
         }
     }
     Ok(parts)
@@ -214,13 +217,18 @@ pub(super) fn append_changes(
         }
     }
     if let (Some(before), Some(after)) = (old_parts, new_parts) {
-        let keys = unique_keys(before.keys().chain(after.keys()).map(String::as_str));
+        let keys = unique_keys(
+            before
+                .iter()
+                .chain(after.iter())
+                .map(|(k, _, _)| k.as_str()),
+        );
         for key in keys {
-            let a = before.get(key);
-            let b = after.get(key);
-            let [left, right] = [a, b].map(|part| part.map(|(_, text)| text.as_str()));
+            let a = before.iter().find(|(k, _, _)| k == key);
+            let b = after.iter().find(|(k, _, _)| k == key);
+            let [left, right] = [a, b].map(|part| part.map(|(_, _, text)| text.as_str()));
             if left != right
-                && let Some((name, _)) = b.or(a)
+                && let Some((_, name, _)) = b.or(a)
             {
                 append(name.clone(), left, right);
             }

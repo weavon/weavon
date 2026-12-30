@@ -25,7 +25,6 @@ pub(crate) fn split_pipes<P: CellParser>(
 }
 
 use crate::block::{Ln, Parser, SPACE};
-use std::collections::BTreeSet;
 use weavon_ast::{Alignment, Attr, Block, Cell, ColSpec, ColWidth, Inline, Row};
 #[cfg(test)]
 use weavon_core::{Extension, Extensions};

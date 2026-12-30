@@ -110,10 +110,10 @@ impl<'a, 'e> Parser<'a, 'e> {
         let mut p = first;
         let (mut end, mut parts) = loop {
             crate::steps::add(1);
-            if let Some(chain) = &self.domain_chain
-                && let Some(&known) = chain.get(&p)
+            if let Some((map, vals)) = &self.domain_chain
+                && let Some(&slot) = map.get(&p)
             {
-                break known;
+                break vals[slot];
             }
             if self.byte(p) == b'.'
                 && let Some(next) = self.domain_part(p + 1)
@@ -124,11 +124,17 @@ impl<'a, 'e> Parser<'a, 'e> {
                 break (p, 0);
             }
         };
-        let chain = self.domain_chain.get_or_insert_with(FastHashMap::default);
-        chain.insert(p, (end, parts));
+        let (map, vals) = self
+            .domain_chain
+            .get_or_insert_with(|| (FastHashMap::default(), Vec::new()));
+        let slot = vals.len();
+        vals.push((end, parts));
+        map.insert(p, slot);
         while let Some(position) = path.pop() {
             parts += 1;
-            chain.insert(position, (end, parts));
+            let slot = vals.len();
+            vals.push((end, parts));
+            map.insert(position, slot);
         }
         if parts == 0 {
             end = first;
@@ -304,9 +310,10 @@ impl<'a, 'e> Parser<'a, 'e> {
         let Some((end, label)) = self.note_label_at(self.pos) else {
             return false;
         };
-        let Some(blocks) = self.env.notes.get(&label) else {
+        let Some(&slot) = self.env.notes.get(label.as_str()) else {
             return false;
         };
+        let blocks = &self.env.note_bodies[slot];
         self.pos = end;
         if self.env.current_note.is_some() {
             self.push_inline(Inline::Str(weavon_ast::Text::default()));

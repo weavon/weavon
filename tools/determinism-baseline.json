@@ -196,10 +196,6 @@
       4,
       "Each node holds an ordered list of labels."
     ],
-    "crates/weavon-latex-reader-core/src/scope.rs": [
-      1,
-      "Each scope value changes independently. Token pool positions stay internal."
-    ],
     "crates/weavon-markdown-core/src/inline/delimiters.rs": [
       1,
       "Delimiter processing updates each value independently."

@@ -4,8 +4,6 @@
 //! the kinds of the chart. Each table in it holds the series that share one
 //! column of categories.
 
-use std::collections::BTreeMap;
-
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Attr, Block, Caption, Cell, Inline, Row};
 use weavon_core::shared::{ascii_words_to_inlines, text_from, text_owned};
@@ -20,8 +18,24 @@ pub(crate) const CHART: &str = "http://schemas.openxmlformats.org/drawingml/2006
 /// The points of a chart cache by their index.
 #[derive(Default)]
 struct Points {
-    text: BTreeMap<usize, String>,
+    text: Vec<(usize, String)>,
     count: usize,
+}
+
+impl Points {
+    fn get(&self, index: usize) -> Option<&str> {
+        self.text
+            .binary_search_by_key(&index, |(k, _)| *k)
+            .ok()
+            .map(|pos| self.text[pos].1.as_str())
+    }
+
+    fn insert(&mut self, index: usize, value: String) {
+        match self.text.binary_search_by_key(&index, |(k, _)| *k) {
+            Ok(pos) => self.text[pos].1 = value,
+            Err(pos) => self.text.insert(pos, (index, value)),
+        }
+    }
 }
 
 struct Series {
@@ -58,8 +72,8 @@ pub(crate) fn chart_block(
             let values = points(series, ns, "val", "yVal");
             let rows = categories.count.max(values.count);
             charge(rows.saturating_add(1).saturating_mul(2))?;
-            let label = |row| match categories.text.get(&row) {
-                Some(text) => text.clone(),
+            let label = |row| match categories.get(row) {
+                Some(text) => text.to_owned(),
                 None => weavon_data::u64_str(row as u64 + 1),
             };
             all.push(Series {
@@ -70,7 +84,7 @@ pub(crate) fn chart_block(
             });
         }
     }
-    let has_value = |series: &Series| series.values.text.values().any(|text| !text.is_empty());
+    let has_value = |series: &Series| series.values.text.iter().any(|(_, text)| !text.is_empty());
     if !all.iter().any(has_value) {
         return Ok(None);
     }
@@ -99,7 +113,7 @@ fn series_table(series: &[Series], caption: &[Inline]) -> Block {
     let head = row("", &|series| cell(&series.name));
     let body = labels.iter().enumerate().map(|(index, label)| {
         row(label, &|series| {
-            cell(series.values.text.get(&index).map_or("", String::as_str))
+            cell(series.values.get(index).unwrap_or(""))
         })
     });
     let mut block = table(series.len() + 1, std::iter::once(head).chain(body));
@@ -141,7 +155,7 @@ fn cache(data: &XmlElement, ns: &str) -> Points {
     for point in level.children_ns(ns, "pt") {
         if let (Some(index), Some(value)) = (number(point, "idx"), point.child(ns, "v")) {
             found.count = found.count.max(index.saturating_add(1));
-            found.text.insert(index, value.text().to_string());
+            found.insert(index, value.text().to_string());
         }
     }
     let count = holder
@@ -165,7 +179,7 @@ fn series_name(series: &XmlElement, ns: &str) -> Option<String> {
 }
 
 fn joined(points: Points) -> Option<String> {
-    let parts: Vec<String> = points.text.into_values().gather();
+    let parts: Vec<String> = points.text.into_iter().map(|(_, v)| v).gather();
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
