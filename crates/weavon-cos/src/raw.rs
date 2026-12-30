@@ -1,5 +1,5 @@
 use crate::cursor::Cursor;
-use crate::error::{CosError, Result};
+use crate::error::{CosError, CosResult, Fault, Result};
 use crate::map::CosSet;
 use crate::parser::{Build, Parser, Value, check_object, parse_header};
 use crate::{
@@ -122,7 +122,7 @@ impl Build for RawObject {
 
     fn number(cur: &Cursor<'_>, _: Object) -> Result<Self> {
         let text = std::str::from_utf8(cur.token_bytes())
-            .map_err(|_| CosError::malformed(cur.token_start(), "invalid number"))?;
+            .map_err(|_| Fault::malformed(cur.token_start(), "invalid number"))?;
         Ok(Self::Number(RawNumber(text.into())))
     }
 }
@@ -135,7 +135,7 @@ impl CosDoc<'_> {
     /// # Errors
     ///
     /// The errors of [`CosDoc::get_object`] for the body or its object stream.
-    pub fn get_raw_object(&self, r: ObjRef) -> Result<RawObject> {
+    pub fn get_raw_object(&self, r: ObjRef) -> CosResult<RawObject> {
         let limits = self.limits();
         limits.check()?;
         if limits.max_ref_depth == 0 {
@@ -148,7 +148,7 @@ impl CosDoc<'_> {
             {
                 let mut cur = Cursor::new(self.source(), offset, limits);
                 check_object(parse_header(&mut cur)?, r, limits.policy, offset)?;
-                Parser::new(&mut cur).object(0)
+                Ok(Parser::new(&mut cur).object(0)?)
             }
             Some(XrefEntry::Compressed { .. }) if repair || r.generation == 0 => {
                 let bytes = self.compressed_bytes(r.num)?.ok_or(CosError::DamagedXref)?;
@@ -165,7 +165,7 @@ impl CosDoc<'_> {
     /// # Errors
     ///
     /// The errors of [`CosDoc::open`] for this cross-reference section.
-    pub fn raw_trailer(&self, revision: &Revision) -> Result<Option<RawDict>> {
+    pub fn raw_trailer(&self, revision: &Revision) -> CosResult<Option<RawDict>> {
         let Some(offset) = revision.xref.offset() else {
             return Ok(None);
         };
@@ -177,10 +177,7 @@ impl CosDoc<'_> {
         }
         match Parser::new(&mut cur).object(0)? {
             RawObject::Dict(dict) => Ok(Some(dict)),
-            _ => Err(CosError::malformed(
-                offset,
-                "the trailer is not a dictionary",
-            )),
+            _ => Err(Fault::malformed(offset, "the trailer is not a dictionary").into()),
         }
     }
 }

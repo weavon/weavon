@@ -1,5 +1,5 @@
 use crate::content::{self, Item};
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{Fault, Result, skip_damage};
 use crate::geometry::{Bounds, Matrix};
 use crate::limits::Limit;
 use crate::map::CosSet;
@@ -156,7 +156,7 @@ impl Redactor<'_> {
             return Ok(None);
         }
         if self.stack.len() >= overlay.limits().max_depth {
-            return Err(CosError::Limit(Limit::Depth));
+            return Err(Fault::limit(Limit::Depth));
         }
         let Some((_, stream)) = overlay.stream(Some(&Object::Ref(r)))? else {
             return Ok(None);

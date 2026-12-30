@@ -1,7 +1,7 @@
 use std::io::Write;
 
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result};
+use crate::error::{CosError, CosResult, Fault, Result};
 use crate::forms::appearance::{Fallback, Shown, check_appearances, text_appearance};
 use crate::forms::{FieldKind, FieldTree, TerminalField, choice_options, flatten, on_state};
 use crate::geometry::Bounds;
@@ -118,6 +118,15 @@ pub fn fill_form(
     values: &[(&str, FillValue)],
     options: &FillOptions,
     out: &mut dyn Write,
+) -> CosResult<()> {
+    Ok(fill(doc, values, options, out)?)
+}
+
+fn fill(
+    doc: &CosDoc<'_>,
+    values: &[(&str, FillValue)],
+    options: &FillOptions,
+    out: &mut dyn Write,
 ) -> Result<()> {
     let mut overlay = Overlay::new(doc);
     let tree = FieldTree::read(&overlay)?;
@@ -126,9 +135,11 @@ pub fn fill_form(
     let mut drawn = CosSet::new();
     for (name, value) in values {
         overlay.limits().check()?;
-        let refuse = |reason| CosError::Field {
-            name: (*name).to_owned(),
-            reason,
+        let refuse = |reason| {
+            Fault::from(CosError::Field {
+                name: (*name).to_owned(),
+                reason,
+            })
         };
         if !named.insert(*name) {
             return Err(refuse("the list names the field twice"));
@@ -156,9 +167,9 @@ pub fn fill_form(
             options.flatten,
             &mut fallback,
         )
-        .map_err(|error| match error {
+        .map_err(|error| match *error {
             CosError::Invalid(reason) => refuse(reason),
-            error => error,
+            _ => error,
         })?;
         drawn.insert(field.r);
     }
@@ -194,13 +205,13 @@ fn fill_field(
         (FieldKind::Text, FillValue::Text(text)) => {
             let max_len = field.inherited.get_int(b"MaxLen");
             if max_len.is_some_and(|max| text.chars().count() as i64 > max) {
-                return Err(CosError::Invalid(
+                return Err(Fault::invalid(
                     "the text is longer than the /MaxLen of the field",
                 ));
             }
             if field.is_password() {
                 if !flatten {
-                    return Err(CosError::Invalid(
+                    return Err(Fault::invalid(
                         "a password field takes a value only with a flatten",
                     ));
                 }
@@ -221,7 +232,7 @@ fn fill_field(
                     None => chosen = Some(state),
                     Some(prev) if *prev == state => {}
                     Some(_) => {
-                        return Err(CosError::Invalid(
+                        return Err(Fault::invalid(
                             "the buttons of the field have more than one on state",
                         ));
                     }
@@ -229,7 +240,7 @@ fn fill_field(
             }
             match chosen {
                 Some(state) => set_state(overlay, field, Some(state)),
-                None => Err(CosError::Invalid(
+                None => Err(Fault::invalid(
                     "the buttons of the field have more than one on state",
                 )),
             }
@@ -256,13 +267,13 @@ fn fill_field(
             select(overlay, tree, field, choices, fallback)
         }
         (FieldKind::Choice, FillValue::SelectMany(_)) => {
-            Err(CosError::Invalid("the list box takes one selection"))
+            Err(Fault::invalid("the list box takes one selection"))
         }
-        (FieldKind::Button, _) => Err(CosError::Invalid("a push button holds no value")),
-        (FieldKind::Signature, _) => Err(CosError::Invalid(
-            "fill_form does not sign a signature field",
-        )),
-        _ => Err(CosError::Invalid(
+        (FieldKind::Button, _) => Err(Fault::invalid("a push button holds no value")),
+        (FieldKind::Signature, _) => {
+            Err(Fault::invalid("fill_form does not sign a signature field"))
+        }
+        _ => Err(Fault::invalid(
             "the value does not fit the type of the field",
         )),
     }
@@ -275,7 +286,7 @@ fn set_state(
 ) -> Result<()> {
     let radio = field.kind == FieldKind::Radio;
     if radio && state.is_none() && field.flag(NO_TOGGLE_TO_OFF) {
-        return Err(CosError::Invalid("the radio group keeps one button on"));
+        return Err(Fault::invalid("the radio group keeps one button on"));
     }
     let mut buttons = Vec::with_capacity(field.widgets.len());
     for &widget in &field.widgets {
@@ -289,12 +300,10 @@ fn set_state(
     }
     let on = buttons.iter().filter(|(_, _, on)| *on).count();
     if state.is_some() && on == 0 {
-        return Err(CosError::Invalid(
-            "no button of the field has this on state",
-        ));
+        return Err(Fault::invalid("no button of the field has this on state"));
     }
     if radio && on > 1 && !field.flag(RADIOS_IN_UNISON) {
-        return Err(CosError::Invalid(
+        return Err(Fault::invalid(
             "more than one radio button has this on state, and they do not turn on in unison",
         ));
     }
@@ -350,9 +359,7 @@ fn select(
             }
             None if field.flag(COMBO) && field.flag(EDIT) => exports.push(choice.clone()),
             None => {
-                return Err(CosError::Invalid(
-                    "the choice is not an option of the field",
-                ));
+                return Err(Fault::invalid("the choice is not an option of the field"));
             }
         }
     }

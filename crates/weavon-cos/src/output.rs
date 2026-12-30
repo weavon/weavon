@@ -4,7 +4,7 @@ use std::sync::Arc;
 use weavon_core::byte_source::ByteSource;
 use weavon_core::shared::Sha256Hasher;
 
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::filters::flate_encode;
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, ObjRef, Object, PdfString};
@@ -180,7 +180,7 @@ fn plain(
         end = end.saturating_add(body.len(num));
     }
     if offsets.last().is_some_and(|&last| last > MAX_TABLE_OFFSET) {
-        return Err(CosError::Overflow(
+        return Err(Fault::overflow(
             "an object offset has more than the 10 digits of a cross-reference table",
         ));
     }
@@ -198,7 +198,7 @@ fn plain(
         .saturating_add(xref.len() as u64)
         .saturating_add(tail_len);
     if total > limits.max_output_len {
-        return Err(CosError::Limit(Limit::OutputLen));
+        return Err(Fault::limit(Limit::OutputLen));
     }
     let mut sink = Sink::new(out, limits);
     sink.emit(&header)?;
@@ -232,7 +232,7 @@ fn packed(
     let pack_count = objects.len().div_ceil(PACK);
     let xref_num = next.saturating_add(u32::try_from(pack_count).unwrap_or(u32::MAX));
     if xref_num >= limits.max_objects {
-        return Err(CosError::Limit(Limit::Objects));
+        return Err(Fault::limit(Limit::Objects));
     }
     let size = xref_num + 1;
     let mut packs = Vec::with_capacity(pack_count);
@@ -265,7 +265,7 @@ fn packed(
         .saturating_add(xref.len(xref_num))
         .saturating_add(startxref_len(end));
     if total > limits.max_output_len {
-        return Err(CosError::Limit(Limit::OutputLen));
+        return Err(Fault::limit(Limit::OutputLen));
     }
     let mut sink = Sink::new(out, limits);
     sink.emit(&header)?;

@@ -206,7 +206,7 @@ impl<'a, 's> Colors<'a, 's> {
     }
 
     fn bad_profile(&self, stream: &StreamRef) -> Result<Option<&'static str>> {
-        let Some(bytes) = skip_damage(self.doc.decode_stream(stream))? else {
+        let Some(bytes) = skip_damage(self.doc.stream_data(stream))? else {
             return Ok(Some("the ICC profile of a color space is damaged"));
         };
         let Some(header) = IccHeader::parse(&bytes) else {
@@ -288,7 +288,7 @@ impl Fingerprint<'_, '_> {
                         self.add(item, depth + 1)?;
                     }
                 }
-                skip_damage(self.doc.decode_stream(&stream))?.hash(&mut self.hasher);
+                skip_damage(self.doc.stream_data(&stream))?.hash(&mut self.hasher);
                 Ok(())
             }
             None => Ok(()),

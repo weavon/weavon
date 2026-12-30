@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use weavon_core::{CancelToken, Context};
 
-use crate::error::{CosError, Result};
+use crate::error::{CosError, Fault, Result};
 use crate::syntax::ParsePolicy;
 
 /// The limits that a read of untrusted PDF bytes keeps.
@@ -84,10 +84,10 @@ impl CosLimits {
         work.ops += ops;
         work.glyphs += glyphs;
         if work.ops > self.max_content_ops {
-            return Err(CosError::Limit(Limit::ContentOps));
+            return Err(Fault::limit(Limit::ContentOps));
         }
         if work.glyphs > self.max_form_glyphs {
-            return Err(CosError::Limit(Limit::FormGlyphs));
+            return Err(Fault::limit(Limit::FormGlyphs));
         }
         self.check()
     }
@@ -105,17 +105,17 @@ impl CosLimits {
             max_decoded_len: left,
             ..self.clone()
         };
-        decode(&limits).map_err(|error| match error {
-            CosError::Limit(Limit::DecodedLen) => CosError::Limit(Limit::TotalDecodedLen),
-            error => error,
+        decode(&limits).map_err(|error| match *error {
+            CosError::Limit(Limit::DecodedLen) => Fault::limit(Limit::TotalDecodedLen),
+            _ => error,
         })
     }
 
     pub(crate) fn check(&self) -> Result<()> {
         if self.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
-            return Err(CosError::Cancelled);
+            return Err(CosError::Cancelled.into());
         }
-        Context::check_deadline_at(self.deadline).map_err(|_| CosError::Timeout)
+        Context::check_deadline_at(self.deadline).map_err(|_| CosError::Timeout.into())
     }
 }
 

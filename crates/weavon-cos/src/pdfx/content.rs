@@ -234,7 +234,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
         };
         for item in &contents {
             let part = match follow(doc, Some(item))? {
-                Some((_, Indirect::Stream(part))) => skip_damage(doc.decode_stream(&part))?,
+                Some((_, Indirect::Stream(part))) => skip_damage(doc.stream_data(&part))?,
                 _ => None,
             };
             match part {
@@ -280,7 +280,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
 
     fn stream(&mut self, job: &Job) -> Result<()> {
         let doc = self.check.doc;
-        let Some(Indirect::Stream(stream)) = skip_damage(doc.get_object(job.object))? else {
+        let Some(Indirect::Stream(stream)) = skip_damage(doc.load_object(job.object))? else {
             return Ok(());
         };
         let resources = match dict_of(doc, &stream.dict, b"Resources")? {
@@ -295,7 +295,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
             return Ok(());
         }
         self.group(&stream.dict, Some(job.object), &resources.dict)?;
-        match skip_damage(doc.decode_stream(&stream))? {
+        match skip_damage(doc.stream_data(&stream))? {
             Some(data) => self.run(&data, Some(job.object), resources, job.state),
             None => {
                 let message = "a content stream is damaged";

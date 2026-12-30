@@ -7,7 +7,7 @@ use weavon_core::shared::xml_scan::{
     predefined_or_char_reference, split_name,
 };
 
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::map::CosMap;
 
@@ -56,8 +56,8 @@ impl Attribute {
     }
 }
 
-fn bad(reason: &'static str) -> CosError {
-    CosError::malformed(0, reason)
+fn bad(reason: &'static str) -> Fault {
+    Fault::malformed(0, reason)
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Result<Cow<'_, str>> {
@@ -143,7 +143,7 @@ pub(super) fn read(
     loop {
         entries += 1;
         if entries > limits.max_entries {
-            return Err(CosError::Limit(Limit::Entries));
+            return Err(Fault::limit(Limit::Entries));
         }
         limits.check()?;
         let start = scanner.position();
@@ -157,7 +157,7 @@ pub(super) fn read(
                     return Err(bad("the document has two root elements"));
                 }
                 if open.len() >= limits.max_depth {
-                    return Err(CosError::Limit(Limit::Depth));
+                    return Err(Fault::limit(Limit::Depth));
                 }
                 has_root = true;
                 let element = open_element(body, at, place.clone(), &mut namespaces, visit)?;

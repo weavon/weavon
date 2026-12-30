@@ -12,7 +12,7 @@ use super::claims::{PDFA_ID, PDFUA_ID};
 use super::follow;
 use super::xml::{Attribute, Event, Grammar, QName, RDF, XML, XMLNS, decode, read};
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosError, CosResult, Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect};
 use crate::redact::is_inline_element;
@@ -235,7 +235,11 @@ impl Xmp {
     ///
     /// [`CosError::Malformed`] when the packet is not well-formed XML with
     /// namespaces. The other errors are a limit or a stop of the read.
-    pub fn parse(packet: &str, limits: &CosLimits) -> Result<Self> {
+    pub fn parse(packet: &str, limits: &CosLimits) -> CosResult<Self> {
+        Ok(Self::read(packet, limits)?)
+    }
+
+    pub(crate) fn read(packet: &str, limits: &CosLimits) -> Result<Self> {
         let mut reader = Reader::default();
         let visit = &mut |event: Event<'_>| reader.event(event);
         read(packet, Grammar::Packet, limits, visit)?;
@@ -256,18 +260,20 @@ impl Xmp {
         let Indirect::Stream(stream) = found else {
             return Ok(Err("the value is not a stream"));
         };
-        let Some(bytes) = skip_damage(doc.decode_stream(&stream))? else {
+        let Some(bytes) = skip_damage(doc.stream_data(&stream))? else {
             return Ok(Err("the stream data is damaged"));
         };
-        match decode(&bytes).and_then(|packet| Xmp::parse(&packet, doc.limits())) {
+        match decode(&bytes).and_then(|packet| Xmp::read(&packet, doc.limits())) {
             Ok(xmp) => Ok(Ok(xmp)),
-            Err(CosError::Malformed { reason, .. }) => Ok(Err(reason)),
-            Err(error) => Err(error),
+            Err(error) => match *error {
+                CosError::Malformed { reason, .. } => Ok(Err(reason)),
+                _ => Err(error),
+            },
         }
     }
 
     pub(super) fn without(text: &str, namespaces: &[&str], limits: &CosLimits) -> Result<String> {
-        let xmp = Xmp::parse(text, limits)?;
+        let xmp = Xmp::read(text, limits)?;
         let cuts = xmp.properties.into_iter();
         let cuts = cuts.filter(|property| namespaces.contains(&&*property.name.namespace));
         let cuts = cuts.map(|cut| (cut.place, String::new())).collect();

@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::error::{CosError, Result};
+use crate::error::{CosResult, Fault, Result};
 use crate::limits::Limit;
 use crate::object::{Name, PdfString};
 use crate::serialize::MAX_NUMBER_LEN;
@@ -209,7 +209,11 @@ impl<'a> Lexer<'a> {
     /// [`CosError::Malformed`] for a string without an end, unless
     /// [`Lexer::open_string`] permits it. With [`ParsePolicy::Strict`], also
     /// for each other damaged token.
-    pub fn next_token(&mut self) -> Result<Option<Token<'a>>> {
+    pub fn next_token(&mut self) -> CosResult<Option<Token<'a>>> {
+        Ok(self.read_token()?)
+    }
+
+    pub(crate) fn read_token(&mut self) -> Result<Option<Token<'a>>> {
         self.skip_space();
         self.token()
     }
@@ -221,7 +225,7 @@ impl<'a> Lexer<'a> {
     /// # Errors
     ///
     /// The errors of [`Self::next_token`].
-    pub fn next_spanned(&mut self) -> Result<Option<(Range<usize>, Token<'a>)>> {
+    pub fn next_spanned(&mut self) -> CosResult<Option<(Range<usize>, Token<'a>)>> {
         self.skip_space();
         let start = self.pos;
         Ok(self.token()?.map(|token| (start..self.pos, token)))
@@ -402,7 +406,7 @@ impl<'a> Lexer<'a> {
                 _ => byte,
             };
             if bytes.len() == self.max_name_len {
-                return Err(CosError::Limit(Limit::NameLen));
+                return Err(Fault::limit(Limit::NameLen));
             }
             bytes.push(value);
         }
@@ -411,7 +415,7 @@ impl<'a> Lexer<'a> {
 
     fn push(&self, bytes: &mut Vec<u8>, byte: u8) -> Result<()> {
         if bytes.len() == self.max_string_len {
-            return Err(CosError::Limit(Limit::StringLen));
+            return Err(Fault::limit(Limit::StringLen));
         }
         bytes.push(byte);
         Ok(())
@@ -528,6 +532,6 @@ impl<'a> Lexer<'a> {
     }
 }
 
-fn malformed(at: usize, reason: &'static str) -> CosError {
-    CosError::malformed(at as u64, reason)
+fn malformed(at: usize, reason: &'static str) -> Fault {
+    Fault::malformed(at as u64, reason)
 }

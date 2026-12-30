@@ -37,7 +37,7 @@ fn joined(
 ) -> Result<Joined> {
     let Bare { text, removed } = markup::bare(packet, markup_divider, is_kept);
     let mut removed: Vec<String> = removed.into_iter().map(str::to_owned).collect();
-    let xmp = skip_damage(Xmp::parse(&text, limits))?;
+    let xmp = skip_damage(Xmp::read(&text, limits))?;
     let Some(xmp) = xmp.filter(|xmp| !xmp.inline_tags.is_empty()) else {
         return Ok(Joined {
             text,
@@ -70,10 +70,10 @@ pub(super) fn scrub(
     let Joined { text, removed, .. } = joined(&packet, "", &is_kept, limits)?;
     let is_marked = removed.iter().any(|markup| source_holds(patterns, markup));
     let in_texts = |xmp: &Xmp| xmp.texts.iter().any(|text| holds(patterns, &text.value));
-    let clean = match skip_damage(Xmp::parse(&text, limits))? {
+    let clean = match skip_damage(Xmp::read(&text, limits))? {
         Some(xmp) if !is_marked && !in_texts(&xmp) => return Ok(None),
         Some(xmp) => match scrub_properties(patterns, &text, &xmp) {
-            Some(clean) => skip_damage(Xmp::parse(&clean, limits))?
+            Some(clean) => skip_damage(Xmp::read(&clean, limits))?
                 .filter(|xmp| !in_texts(xmp))
                 .map(|_| clean),
             None => None,
@@ -91,7 +91,7 @@ pub(super) fn texts(data: &[u8], limits: &CosLimits) -> Result<Vec<String>> {
     let packet = Encoding::of_xml(data).decode(data);
     let divider = MARKUP_DIVIDER.encode_utf8(&mut [0; 4]).to_owned();
     let joined = joined(&packet, &divider, &|_| true, limits)?;
-    let Some(xmp) = skip_damage(Xmp::parse(&joined.text, limits))? else {
+    let Some(xmp) = skip_damage(Xmp::read(&joined.text, limits))? else {
         return Ok(plain::with_markup(&packet));
     };
     let mut texts: Vec<String> = xmp.texts.into_iter().map(|text| text.value).collect();
@@ -115,7 +115,7 @@ pub(super) fn count_matches(
         .iter()
         .map(|markup| pattern::count_in_xml(patterns, markup))
         .sum();
-    match skip_damage(Xmp::parse(&text, limits))? {
+    match skip_damage(Xmp::read(&text, limits))? {
         Some(xmp) => {
             for entry in &xmp.texts {
                 count += pattern::count_in_xml(patterns, &entry.value);

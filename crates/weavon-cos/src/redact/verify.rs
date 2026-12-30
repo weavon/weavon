@@ -10,7 +10,7 @@ use crate::content::{self, Item, Unused};
 use crate::cursor::read_range;
 use crate::doc::CosDoc;
 use crate::encoding::BaseEncoding;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosResult, Fault, Result, skip_damage};
 use crate::geometry::{Bounds, Matrix};
 use crate::limits::{CosLimits, FormWork, Limit};
 use crate::map::{CosMap, CosSet};
@@ -145,7 +145,7 @@ pub fn verify_redaction(
     source: &dyn ByteSource,
     targets: &[RedactTarget],
     limits: CosLimits,
-) -> Result<RedactionReport> {
+) -> CosResult<RedactionReport> {
     let mut compiled = Vec::new();
     let mut texts = Vec::new();
     let mut forms = Vec::new();
@@ -153,9 +153,9 @@ pub fn verify_redaction(
     for (index, target) in targets.iter().enumerate() {
         match target {
             RedactTarget::Text { text, .. } => {
-                compiled.push(Pattern::new(text, true).ok_or(CosError::Invalid(
-                    "a text target has no character other than whitespace",
-                ))?);
+                compiled.push(Pattern::new(text, true).ok_or_else(|| {
+                    Fault::invalid("a text target has no character other than whitespace")
+                })?);
                 forms.push(needles(text));
                 texts.push(index);
             }
@@ -180,7 +180,7 @@ pub fn verify_redaction(
         let mut headers = Vec::new();
         repair::headers_and_trailer(source, doc.limits(), |r, offset| {
             if headers.len() >= doc.limits().max_objects as usize {
-                return Err(CosError::Limit(Limit::Objects));
+                return Err(Fault::limit(Limit::Objects));
             }
             headers.push((r, offset));
             Ok(())
@@ -441,13 +441,13 @@ impl Check<'_> {
 
     fn pages(&mut self, doc: &CosDoc<'_>) -> Result<()> {
         let overlay = Overlay::new(doc);
-        let pages = doc.pages()?;
+        let pages = doc.page_list()?;
         if self
             .areas
             .keys()
             .any(|page| !(1..=pages.len()).contains(page))
         {
-            return Err(CosError::Invalid(
+            return Err(Fault::invalid(
                 "a region is on a page that the document does not have",
             ));
         }
@@ -473,7 +473,7 @@ impl Check<'_> {
             let mut since_before = Closure::new(old, &revised);
             self.fonts = Fonts::default();
             let mut pages = CosMap::new();
-            let Some(tree) = skip_damage(old.pages())? else {
+            let Some(tree) = skip_damage(old.page_list())? else {
                 // The first part of a linearized file has no catalog.
                 if skip_damage(old.catalog())?.is_some() {
                     self.unchecked.extend(old.root());
@@ -888,7 +888,7 @@ impl<'c, 's> Closure<'c, 's> {
         if depth >= self.doc.limits().max_ref_depth || self.number_changed(r.num) {
             return Ok(true);
         }
-        let Some(found) = skip_damage(self.doc.get_object(r))? else {
+        let Some(found) = skip_damage(self.doc.load_object(r))? else {
             return Ok(true);
         };
         let changed = match found {

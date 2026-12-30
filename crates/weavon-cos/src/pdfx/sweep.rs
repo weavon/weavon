@@ -30,7 +30,7 @@ pub(super) fn check(check: &mut Check<'_, '_>) -> Result<()> {
             continue;
         }
         let place = Place::object(Some(r));
-        match skip_damage(check.doc.get_object(r))? {
+        match skip_damage(check.doc.load_object(r))? {
             Some(Indirect::Object(object)) => value(check, &object, place, &mut next)?,
             Some(Indirect::Stream(found)) => {
                 stream(check, &found, place)?;

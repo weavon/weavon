@@ -1,5 +1,5 @@
 use crate::content::{self, Item};
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{Fault, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Node, Overlay, Stream};
@@ -120,7 +120,7 @@ fn add_content(overlay: &mut Overlay<'_, '_>, data: Vec<u8>) -> Result<ObjRef> {
 /// 7.8.2).
 pub(crate) fn join_content(data: &mut Vec<u8>, part: &[u8], limits: &CosLimits) -> Result<()> {
     if data.len() as u64 + part.len() as u64 + 1 > limits.max_decoded_len {
-        return Err(CosError::Limit(Limit::DecodedLen));
+        return Err(Fault::limit(Limit::DecodedLen));
     }
     data.extend_from_slice(part);
     data.push(b'\n');

@@ -3,7 +3,7 @@ use std::io::Write;
 use super::structure::{self, Lead};
 use super::{NewPage, write_pages};
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosResult, Fault, Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect, ObjRef, Object};
 use crate::output::{Layout, Trailer};
@@ -47,7 +47,7 @@ pub fn merge_tags<'s>(
     sources: &TagSources<'_, 's>,
     limits: &CosLimits,
     out: &mut dyn Write,
-) -> Result<()> {
+) -> CosResult<()> {
     let tree = pdf.page_tree(limits)?;
     let mut copier = Copier::new(limits, Unreadable::Error, Destinations::Rewrite);
     let catalog = copier.reserve()?;
@@ -70,7 +70,7 @@ pub fn merge_tags<'s>(
         .len()
         .checked_sub(count(&after))
         .filter(|&last| last >= count(&before))
-        .ok_or_else(|| CosError::malformed(0, "the PDF has fewer pages than its sources"))?;
+        .ok_or_else(|| Fault::malformed(0, "the PDF has fewer pages than its sources"))?;
     let mut order = Vec::with_capacity(before.len() + 1 + after.len());
     let mut at = 0;
     for (doc, tree) in sources.before.iter().zip(&before) {
@@ -221,8 +221,10 @@ fn read(doc: &CosDoc<'_>, value: Option<&Object>) -> Result<Option<Object>> {
     let Some(value) = value else {
         return Ok(None);
     };
-    Ok(skip_damage(doc.resolve(value))?.map(|found| match found {
-        Indirect::Object(object) => object,
-        Indirect::Stream(stream) => Object::Dict(stream.dict),
-    }))
+    Ok(
+        skip_damage(doc.resolve_value(value))?.map(|found| match found {
+            Indirect::Object(object) => object,
+            Indirect::Stream(stream) => Object::Dict(stream.dict),
+        }),
+    )
 }

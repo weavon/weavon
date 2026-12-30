@@ -3,7 +3,7 @@ use std::fmt;
 
 use weavon_core::shared::sha256;
 
-use crate::error::{CosError, Result};
+use crate::error::{Fault, Result};
 use crate::filters::flate_encode;
 use crate::font::{Font, StandardFont};
 use crate::geometry::number;
@@ -108,8 +108,8 @@ pub(crate) struct Lettering {
     pub(crate) descent: f64,
 }
 
-fn no_glyph() -> CosError {
-    CosError::Invalid("the font has no glyph for a character of the stamp text")
+fn no_glyph() -> Fault {
+    Fault::invalid("the font has no glyph for a character of the stamp text")
 }
 
 impl StampFont {
@@ -176,7 +176,7 @@ impl EmbeddedFont {
             .chain(&self.bbox)
             .chain(self.glyphs.values().map(|(_, width)| width));
         if self.program.is_empty() || !numbers.all(|value| value.is_finite()) {
-            return Err(CosError::Invalid(
+            return Err(Fault::invalid(
                 "the stamp font has no program or a number that is not finite",
             ));
         }

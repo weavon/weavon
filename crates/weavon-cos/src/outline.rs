@@ -1,6 +1,6 @@
 //! The outline of a merged file (ISO 32000-1, 12.3.3).
 
-use crate::error::{CosError, Result};
+use crate::error::{CosError, Fault, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::map::CosSet;
 use crate::object::{Dict, Indirect, ObjRef, Object};
@@ -33,7 +33,7 @@ impl<'a, 's> Outline<'a, 's> {
             let Some(old_root) = source.doc.catalog()?.get(b"Outlines").cloned() else {
                 continue;
             };
-            let Indirect::Object(Object::Dict(root)) = source.doc.resolve(&old_root)? else {
+            let Indirect::Object(Object::Dict(root)) = source.doc.resolve_value(&old_root)? else {
                 continue;
             };
             let mut read = Read {
@@ -81,20 +81,18 @@ struct Read<'c, 'a, 's> {
 impl<'a, 's> Read<'_, 'a, 's> {
     fn level(&mut self, first: Option<ObjRef>, depth: usize) -> Result<Vec<Item<'a, 's>>> {
         if depth >= self.limits.max_depth {
-            return Err(CosError::Limit(Limit::Depth));
+            return Err(Fault::limit(Limit::Depth));
         }
         let mut level = Vec::new();
         let mut next = first;
         while let Some(from) = next {
             self.limits.check()?;
             if !self.seen.insert(from) {
-                return Err(CosError::Cycle(from));
+                return Err(CosError::Cycle(from).into());
             }
-            let Indirect::Object(Object::Dict(mut dict)) = self.source.doc.get_object(from)? else {
-                return Err(CosError::malformed(
-                    0,
-                    "an outline item is not a dictionary",
-                ));
+            let Indirect::Object(Object::Dict(mut dict)) = self.source.doc.load_object(from)?
+            else {
+                return Err(Fault::malformed(0, "an outline item is not a dictionary"));
             };
             next = dict.get_ref(b"Next");
             let first_kid = dict.get_ref(b"First");

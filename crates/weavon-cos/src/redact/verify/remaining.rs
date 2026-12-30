@@ -3,7 +3,7 @@ use crate::map::CosSet;
 use super::Check;
 use crate::content::{Item, Unused};
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosResult, Fault, Result, skip_damage};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Data, Node, Overlay, Stream};
 use crate::redact::names::{Names, is_shown_text};
@@ -238,7 +238,7 @@ fn count_glyph_matches(patterns: &[Pattern], glyphs: &[walk::Glyph]) -> usize {
 ///
 /// [`CosError::Invalid`] for a text target with no character other than
 /// whitespace, and the errors of a read of the pages and of the limits.
-pub fn remaining_text(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> Result<RemainingText> {
+pub fn remaining_text(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> CosResult<RemainingText> {
     Ok(read(doc, targets, None)?.text)
 }
 
@@ -248,12 +248,12 @@ pub fn remaining_text(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> Result<Rema
 /// # Errors
 ///
 /// The errors of a read of the pages and of the limits.
-pub fn audit_text(doc: &CosDoc<'_>) -> Result<PdfAudit> {
-    read(doc, &[], Some(PdfAudit::default()))
+pub fn audit_text(doc: &CosDoc<'_>) -> CosResult<PdfAudit> {
+    Ok(read(doc, &[], Some(PdfAudit::default()))?)
 }
 
 #[doc(hidden)]
-pub fn count_text_matches(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> Result<usize> {
+pub fn count_text_matches(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> CosResult<usize> {
     let patterns = compile_text_patterns(targets)?;
     if patterns.is_empty() {
         return Ok(0);
@@ -300,9 +300,9 @@ fn compile_text_patterns(targets: &[RedactTarget]) -> Result<Vec<Pattern>> {
     let mut patterns = Vec::new();
     for target in targets {
         if let RedactTarget::Text { text, ignore_case } = target {
-            patterns.push(Pattern::new(text, *ignore_case).ok_or(CosError::Invalid(
-                "a text target has no character other than whitespace",
-            ))?);
+            patterns.push(Pattern::new(text, *ignore_case).ok_or_else(|| {
+                Fault::invalid("a text target has no character other than whitespace")
+            })?);
         }
     }
     Ok(patterns)

@@ -8,7 +8,7 @@ use flate2::write::ZlibEncoder;
 use weavon_core::byte_source::{ByteSource, SliceSource};
 
 use crate::cursor::RangeReader;
-use crate::error::{CosError, Result};
+use crate::error::{CosError, CosResult, Fault, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::object::Dict;
 use crate::syntax::{ParsePolicy, hex_digit, is_whitespace};
@@ -105,7 +105,7 @@ impl Filter {
         parms: &FilterParms,
         limits: &CosLimits,
         out: &mut Vec<u8>,
-    ) -> Result<()> {
+    ) -> CosResult<()> {
         self.decode_ending(data, parms, limits, out).map(drop)
     }
 
@@ -121,8 +121,9 @@ impl Filter {
         parms: &FilterParms,
         limits: &CosLimits,
         out: &mut Vec<u8>,
-    ) -> Result<DataEnd> {
-        self.decode_source(&SliceSource(data), 0, data.len() as u64, parms, limits, out)
+    ) -> CosResult<DataEnd> {
+        let data = &SliceSource(data);
+        Ok(self.decode_source(data, 0, data.0.len() as u64, parms, limits, out)?)
     }
 
     #[inline(never)]
@@ -140,7 +141,7 @@ impl Filter {
         if self == Filter::Flate
             && limits.policy == ParsePolicy::Repair
             && out.is_empty()
-            && matches!(result, Err(CosError::Malformed { .. }))
+            && result.as_ref().is_err_and(Fault::is_malformed)
         {
             let mut retry = Checked::new(RangeReader::new(src, offset, len), limits);
             let input: &mut dyn Read = &mut retry;
@@ -180,9 +181,9 @@ impl Filter {
         data: Vec<u8>,
         parms: &FilterParms,
         limits: &CosLimits,
-    ) -> Result<Vec<u8>> {
+    ) -> CosResult<Vec<u8>> {
         match self {
-            Filter::Flate | Filter::Lzw => predict(data, parms, limits),
+            Filter::Flate | Filter::Lzw => Ok(predict(data, parms, limits)?),
             _ => Ok(data),
         }
     }
@@ -246,7 +247,7 @@ fn pump(input: &mut dyn Read, limits: &CosLimits, out: &mut Vec<u8>) -> io::Resu
     };
     let result = steps.take(cap.saturating_add(1)).read_to_end(out);
     if out.len() as u64 > cap {
-        return Err(CosError::Limit(Limit::DecodedLen).into());
+        return Err(Fault::limit(Limit::DecodedLen).into());
     }
     result.map(drop)
 }
@@ -266,7 +267,7 @@ fn inflate(input: &mut dyn Read, limits: &CosLimits, out: &mut Vec<u8>) -> Resul
 /// [`CosLimits::cancel`] and [`CosLimits::deadline`]. With
 /// [`ParsePolicy::Strict`], it does not keep the output in memory, and the
 /// count of damaged data can differ from the output before the error.
-pub fn flate_len(data: &[u8], limits: &CosLimits) -> (u64, Result<DataEnd>) {
+pub fn flate_len(data: &[u8], limits: &CosLimits) -> (u64, CosResult<DataEnd>) {
     if limits.policy == ParsePolicy::Repair {
         // The count needs the reads of `pump`, on which the output depends.
         let parms = FilterParms::new(|_| None);
@@ -285,18 +286,18 @@ pub fn flate_len(data: &[u8], limits: &CosLimits) -> (u64, Result<DataEnd>) {
             break Err(stop);
         }
         match input.read(&mut buffer) {
-            Ok(0) if len > cap => break Err(CosError::Limit(Limit::DecodedLen)),
+            Ok(0) if len > cap => break Err(Fault::limit(Limit::DecodedLen)),
             Ok(0) => break Ok(DataEnd::Complete),
             Ok(count) => len += count as u64,
             Err(error) => break flate_end(error, len > 0, limits),
         }
     };
-    (len, end)
+    (len, end.map_err(CosError::from))
 }
 
 fn flate_end(error: io::Error, has_output: bool, limits: &CosLimits) -> Result<DataEnd> {
     match error.downcast::<CosError>() {
-        Ok(stop) => Err(stop),
+        Ok(stop) => Err(stop.into()),
         Err(error)
             if has_output
                 && (error.kind() == io::ErrorKind::UnexpectedEof
@@ -383,14 +384,14 @@ fn next_byte(input: &mut dyn BufRead) -> Result<Option<u8>> {
 
 fn push(out: &mut Vec<u8>, bytes: &[u8], limits: &CosLimits) -> Result<()> {
     if (out.len() + bytes.len()) as u64 > limits.max_decoded_len {
-        return Err(CosError::Limit(Limit::DecodedLen));
+        return Err(Fault::limit(Limit::DecodedLen));
     }
     out.extend_from_slice(bytes);
     Ok(())
 }
 
-fn malformed(reason: &'static str) -> CosError {
-    CosError::malformed(0, reason)
+fn malformed(reason: &'static str) -> Fault {
+    Fault::malformed(0, reason)
 }
 
 fn ascii_hex(input: &mut dyn BufRead, limits: &CosLimits, out: &mut Vec<u8>) -> Result<()> {

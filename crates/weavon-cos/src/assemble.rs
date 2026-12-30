@@ -6,7 +6,7 @@ pub use tags::{TagSources, merge_tags};
 use std::io::Write;
 
 use crate::doc::{CosDoc, resolve_readable};
-use crate::error::{CosError, Result};
+use crate::error::{CosResult, Fault, Result};
 use crate::forms::merge::acro_form;
 use crate::layers::optional_content;
 use crate::limits::CosLimits;
@@ -48,11 +48,11 @@ use crate::xref::Version;
 /// tree can cause [`CosError::Malformed`]. A repeated structure element
 /// causes [`CosError::Cycle`]. A tree or output that exceeds [`CosLimits`] causes
 /// [`CosError::Limit`] before any output. Source and output errors propagate.
-pub fn extract_pages(doc: &CosDoc<'_>, pages: &PageRange, out: &mut dyn Write) -> Result<()> {
+pub fn extract_pages(doc: &CosDoc<'_>, pages: &PageRange, out: &mut dyn Write) -> CosResult<()> {
     let tree = doc.page_tree(doc.limits())?;
     let picked = pages.resolve(tree.pages.len())?;
     let part = Part { doc, tree, picked };
-    assemble(&[part], doc.limits(), Outlines::Drop, out)
+    Ok(assemble(&[part], doc.limits(), Outlines::Drop, out)?)
 }
 
 /// Writes to `out` a new file with the pages of each file of `docs`, in
@@ -87,7 +87,7 @@ pub fn merge_documents(
     docs: &[&CosDoc<'_>],
     limits: &CosLimits,
     out: &mut dyn Write,
-) -> Result<()> {
+) -> CosResult<()> {
     let mut parts = Vec::with_capacity(docs.len());
     for &doc in docs {
         limits.check()?;
@@ -95,7 +95,7 @@ pub fn merge_documents(
         let picked = (0..tree.pages.len()).collect();
         parts.push(Part { doc, tree, picked });
     }
-    assemble(&parts, limits, Outlines::Merge, out)
+    Ok(assemble(&parts, limits, Outlines::Merge, out)?)
 }
 
 /// Writes to `out` a new file with the catalog of `doc`, its document
@@ -112,12 +112,12 @@ pub fn merge_documents(
 /// [`CosError::Limit`] when the new file passes
 /// [`CosLimits::max_objects`] or [`CosLimits::max_output_len`], and the
 /// errors of the source.
-pub fn repair_document(doc: &CosDoc<'_>, out: &mut dyn Write) -> Result<()> {
+pub fn repair_document(doc: &CosDoc<'_>, out: &mut dyn Write) -> CosResult<()> {
     let source = Source::plain(0, doc);
     let mut copier = Copier::new(doc.limits(), Unreadable::Null, Destinations::Keep);
     let root = doc
         .root()
-        .ok_or_else(|| CosError::malformed(0, "the trailer names no catalog dictionary"))?;
+        .ok_or_else(|| Fault::malformed(0, "the trailer names no catalog dictionary"))?;
     let root = copier.enqueue(source, root)?;
     let info = copier.copy_info(source, doc.trailer().get(b"Info"))?;
     let first_id = doc.id().map(|(first, _)| first.clone());
@@ -176,7 +176,7 @@ fn assemble(
         drop_omitted_annotations(&mut copier, source, part, limits)?;
     }
     if kids.is_empty() {
-        return Err(CosError::Pages(PageRangeError::Empty));
+        return Err(PageRangeError::Empty.into());
     }
     let mut catalog_dict = Dict::new();
     catalog_dict.insert_name("Type", "Catalog");

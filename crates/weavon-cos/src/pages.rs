@@ -2,7 +2,7 @@ use crate::map::CosSet;
 use std::sync::Arc;
 
 use crate::doc::CosDoc;
-use crate::error::{CosError, Result, skip_damage};
+use crate::error::{CosError, CosResult, Fault, Result, skip_damage};
 use crate::limits::{CosLimits, Limit};
 use crate::object::{Dict, Indirect, ObjRef, Object};
 
@@ -98,7 +98,11 @@ impl CosDoc<'_> {
     /// `/Page` or a `/Pages` dictionary, a node occurs two times, or the
     /// `/Count` of a node is not the number of pages under it (ISO
     /// 32000-1, 7.7.3.2).
-    pub fn pages(&self) -> Result<Vec<Page>> {
+    pub fn pages(&self) -> CosResult<Vec<Page>> {
+        Ok(self.page_list()?)
+    }
+
+    pub(crate) fn page_list(&self) -> Result<Vec<Page>> {
         Ok(self.page_tree(self.limits())?.pages)
     }
 
@@ -106,7 +110,7 @@ impl CosDoc<'_> {
         let root = self
             .catalog()?
             .get_ref(b"Pages")
-            .ok_or_else(|| CosError::malformed(0, "the catalog has no /Pages reference"))?;
+            .ok_or_else(|| Fault::malformed(0, "the catalog has no /Pages reference"))?;
         let mut walk = Walk {
             doc: self,
             walk_limits,
@@ -153,16 +157,16 @@ impl Walk<'_, '_> {
     fn pages_under(&mut self, r: ObjRef, parent: Option<usize>) -> Result<usize> {
         self.walk_limits.check()?;
         if self.path.contains(&r) {
-            return Err(CosError::Cycle(r));
+            return Err(CosError::Cycle(r).into());
         }
         if self.path.len() >= self.walk_limits.max_depth {
-            return Err(CosError::Limit(Limit::Depth));
+            return Err(Fault::limit(Limit::Depth));
         }
         if !self.seen.insert(r) {
-            return Err(CosError::malformed(0, "a page tree node occurs two times"));
+            return Err(Fault::malformed(0, "a page tree node occurs two times"));
         }
-        let Indirect::Object(Object::Dict(mut dict)) = self.doc.get_object(r)? else {
-            return Err(CosError::malformed(
+        let Indirect::Object(Object::Dict(mut dict)) = self.doc.load_object(r)? else {
+            return Err(Fault::malformed(
                 0,
                 "a /Kids item is not a reference to a dictionary",
             ));
@@ -173,13 +177,13 @@ impl Walk<'_, '_> {
         };
         if !is_node {
             if !dict.has_name(b"Type", b"Page") {
-                return Err(CosError::malformed(
+                return Err(Fault::malformed(
                     0,
                     "a /Kids item is not a /Page or a /Pages dictionary",
                 ));
             }
             let Some(parent) = parent else {
-                return Err(CosError::malformed(
+                return Err(Fault::malformed(
                     0,
                     "the /Pages entry of the catalog is a page and not a page tree node",
                 ));
@@ -206,15 +210,12 @@ impl Walk<'_, '_> {
         }
         let kids = match dict
             .get(b"Kids")
-            .map(|kids| self.doc.resolve(kids))
+            .map(|kids| self.doc.resolve_value(kids))
             .transpose()?
         {
             Some(Indirect::Object(Object::Array(kids))) => kids,
             _ => {
-                return Err(CosError::malformed(
-                    0,
-                    "a page tree node has no /Kids array",
-                ));
+                return Err(Fault::malformed(0, "a page tree node has no /Kids array"));
             }
         };
         let index = self.nodes.len();
@@ -227,7 +228,7 @@ impl Walk<'_, '_> {
         let mut count = 0usize;
         for kid in kids {
             let Object::Ref(kid) = kid else {
-                return Err(CosError::malformed(
+                return Err(Fault::malformed(
                     0,
                     "a /Kids item is not a reference to a dictionary",
                 ));
@@ -235,13 +236,16 @@ impl Walk<'_, '_> {
             count = count.saturating_add(self.pages_under(kid, Some(index))?);
         }
         self.path.pop();
-        let declared = match dict.get(b"Count").map(|count| self.doc.resolve(count)) {
+        let declared = match dict
+            .get(b"Count")
+            .map(|count| self.doc.resolve_value(count))
+        {
             Some(Ok(Indirect::Object(Object::Int(declared)))) => usize::try_from(declared).ok(),
             Some(Err(error)) => return Err(error),
             _ => None,
         };
         if declared != Some(count) {
-            return Err(CosError::malformed(
+            return Err(Fault::malformed(
                 0,
                 "the /Count of a page tree node is not the number of pages under it",
             ));
@@ -256,7 +260,7 @@ impl Walk<'_, '_> {
         Ok(match value {
             None | Some(Object::Null) => false,
             Some(value @ Object::Ref(_)) => !matches!(
-                skip_damage(self.doc.resolve(value))?,
+                skip_damage(self.doc.resolve_value(value))?,
                 Some(Indirect::Object(Object::Null))
             ),
             Some(_) => true,
