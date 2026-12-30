@@ -92,10 +92,11 @@ impl Fuel {
         items: &mut [T],
         key: impl Fn(&T) -> &str,
     ) -> Result<bool, BudgetError> {
-        if items.len() < 2 {
+        let len = items.len();
+        if len < 2 {
             return Ok(true);
         }
-        let rounds = items.len().ilog2() as usize + 1;
+        let rounds = len.ilog2() as usize + 1;
         for item in items.iter() {
             self.step(
                 key(item)
@@ -105,7 +106,34 @@ impl Fuel {
                     .ok_or(BudgetError::Overflow)?,
             )?;
         }
-        items.sort_unstable_by(|a, b| key(a).cmp(key(b)));
+        fn sift_down<T>(items: &mut [T], mut root: usize, end: usize, key: &impl Fn(&T) -> &str) {
+            loop {
+                let left = 2 * root + 1;
+                if left >= end {
+                    break;
+                }
+                let mut best = if key(&items[left]) > key(&items[root]) {
+                    left
+                } else {
+                    root
+                };
+                if left + 1 < end && key(&items[left + 1]) > key(&items[best]) {
+                    best = left + 1;
+                }
+                if best == root {
+                    break;
+                }
+                items.swap(root, best);
+                root = best;
+            }
+        }
+        for start in (0..len / 2).rev() {
+            sift_down(items, start, len, &key);
+        }
+        for end in (1..len).rev() {
+            items.swap(0, end);
+            sift_down(items, 0, end, &key);
+        }
         Ok(items.windows(2).all(|w| key(&w[0]) != key(&w[1])))
     }
 
@@ -123,6 +151,46 @@ impl Fuel {
     }
 }
 
+#[inline(never)]
+fn reserve_charge(
+    len: usize,
+    old: usize,
+    additional: usize,
+    width: usize,
+    fuel: &mut Fuel,
+) -> Result<bool, BudgetError> {
+    let needed = len.checked_add(additional).ok_or(BudgetError::Overflow)?;
+    if needed <= old {
+        return Ok(false);
+    }
+    let total = needed.checked_mul(width).ok_or(BudgetError::Overflow)?;
+    if total > isize::MAX as usize {
+        return Err(BudgetError::Overflow);
+    }
+    fuel.reserve(total - old * width)?;
+    Ok(true)
+}
+
+#[inline(never)]
+fn grow_additional(
+    len: usize,
+    cap: usize,
+    additional: usize,
+    width: usize,
+    bytes_left: usize,
+) -> Result<usize, BudgetError> {
+    let needed = len.checked_add(additional).ok_or(BudgetError::Overflow)?;
+    if needed <= cap {
+        return Ok(0);
+    }
+    let step = width.max(1);
+    let max = cap
+        .saturating_add(bytes_left / step)
+        .min(isize::MAX as usize / step);
+    let target = cap.saturating_mul(2).min(max).max(needed);
+    Ok(target - len)
+}
+
 /// Reserves space for `additional` items, and charges the capacity increase
 /// before the allocator sees the request.
 pub fn try_reserve_exact<T>(
@@ -130,16 +198,12 @@ pub fn try_reserve_exact<T>(
     additional: usize,
     fuel: &mut Fuel,
 ) -> Result<(), BudgetError> {
-    let needed = v
-        .len()
-        .checked_add(additional)
-        .ok_or(BudgetError::Overflow)?;
-    let old = v.capacity();
-    if needed <= old {
+    if !reserve_charge(v.len(), v.capacity(), additional, size_of::<T>(), fuel)? {
         return Ok(());
     }
-    let layout = core::alloc::Layout::array::<T>(needed).map_err(|_| BudgetError::Overflow)?;
-    fuel.reserve(layout.size() - old * size_of::<T>())?;
+    if core::alloc::Layout::array::<T>(v.len() + additional).is_err() {
+        return Err(BudgetError::Overflow);
+    }
     v.try_reserve_exact(additional)
         .map_err(|_| BudgetError::BytesExhausted)
 }
@@ -201,20 +265,17 @@ impl<T> BoundedVec<T> {
     }
 
     fn grow(&mut self, additional: usize, fuel: &mut Fuel) -> Result<(), BudgetError> {
-        let needed = self
-            .len()
-            .checked_add(additional)
-            .ok_or(BudgetError::Overflow)?;
-        let cap = self.capacity();
-        if needed <= cap {
+        let more = grow_additional(
+            self.len(),
+            self.capacity(),
+            additional,
+            size_of::<T>(),
+            fuel.bytes_left(),
+        )?;
+        if more == 0 {
             return Ok(());
         }
-        let width = size_of::<T>().max(1);
-        let max = cap
-            .saturating_add(fuel.bytes_left() / width)
-            .min(isize::MAX as usize / width);
-        let target = cap.saturating_mul(2).min(max).max(needed);
-        self.try_reserve_exact(target - self.len(), fuel)
+        self.try_reserve_exact(more, fuel)
     }
 
     /// Adds an item to the end.

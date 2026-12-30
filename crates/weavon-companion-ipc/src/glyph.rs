@@ -2,9 +2,9 @@
 
 use crate::{
     Digest32, Error, Fuel, Result,
-    protocol::{digest, field, number, object, text},
+    protocol::{check_texts, digest, field, number, object, push_hex, text},
 };
-use alloc::{format, string::String, vec::Vec};
+use alloc::{string::String, vec::Vec};
 use weavon_base::{
     hash::Sha256,
     json::{JsonKind, JsonRef, JsonValue},
@@ -43,6 +43,7 @@ fn require(ok: bool) -> Result<()> {
     ok.then_some(()).ok_or(Error::InvalidMessage)
 }
 
+#[inline(never)]
 fn array_len(value: JsonRef<'_>) -> Result<usize> {
     match value.kind() {
         JsonKind::Array(n) => Ok(n),
@@ -50,32 +51,35 @@ fn array_len(value: JsonRef<'_>) -> Result<usize> {
     }
 }
 
+#[inline(never)]
 fn item(value: JsonRef<'_>, index: usize) -> Result<JsonRef<'_>> {
     value.element(index).ok_or(Error::InvalidMessage)
 }
 
+const FORBIDDEN: [&str; 14] = [
+    "verdict",
+    "passed",
+    "valid",
+    "status",
+    "is_valid",
+    "checked",
+    "accepted",
+    "ok",
+    "pass",
+    "outcome",
+    "decision",
+    "verified",
+    "proof_status",
+    "checker_verdict",
+];
+
+#[inline(never)]
 pub(crate) fn reject_verdict(value: JsonRef<'_>) -> Result<()> {
     match value.kind() {
         JsonKind::Object(n) => {
             for i in 0..n {
                 let (key, child) = value.field(i).ok_or(Error::InvalidMessage)?;
-                require(!matches!(
-                    key,
-                    "verdict"
-                        | "passed"
-                        | "valid"
-                        | "status"
-                        | "is_valid"
-                        | "checked"
-                        | "accepted"
-                        | "ok"
-                        | "pass"
-                        | "outcome"
-                        | "decision"
-                        | "verified"
-                        | "proof_status"
-                        | "checker_verdict"
-                ))?;
+                require(!FORBIDDEN.contains(&key))?;
                 reject_verdict(child)?;
             }
         }
@@ -89,6 +93,17 @@ pub(crate) fn reject_verdict(value: JsonRef<'_>) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
+fn parse_occurrence_id(id: &str) -> Result<usize> {
+    let digits = id.strip_prefix('g').ok_or(Error::InvalidMessage)?;
+    if digits.len() > 1 && digits.starts_with('0') {
+        return Err(Error::InvalidMessage);
+    }
+    let n: u64 = digits.parse().map_err(|_| Error::InvalidMessage)?;
+    usize::try_from(n).map_err(|_| Error::InvalidMessage)
+}
+
+#[inline(never)]
 fn check_outlines(rows: JsonRef<'_>) -> Result<usize> {
     let count = array_len(rows)?;
     let mut last = None;
@@ -109,13 +124,14 @@ fn check_outlines(rows: JsonRef<'_>) -> Result<usize> {
                 let JsonKind::Number(value) = item(tuple, k)?.kind() else {
                     return Err(Error::InvalidMessage);
                 };
-                require(value.parse::<u16>().is_ok_and(|v| v <= 1000))?;
+                require(value.parse::<u64>().is_ok_and(|v| v <= 1000))?;
             }
         }
     }
     Ok(count)
 }
 
+#[inline(never)]
 fn population(
     artifact: JsonRef<'_>,
     inventory: JsonRef<'_>,
@@ -136,7 +152,7 @@ fn population(
         let row = item(occurrences, i)?;
         object(row, 2)?;
         let id = text(row, "occurrence_id")?;
-        require(id == format!("g{i}") && text(shown, "occurrence_id")? == id)?;
+        require(parse_occurrence_id(id)? == i && text(shown, "occurrence_id")? == id)?;
         if row.get("glyph").is_some() {
             let index = usize::try_from(number(row, "glyph")?).map_err(|_| Error::Overflow)?;
             *seen.get_mut(index).ok_or(Error::InvalidMessage)? = 1;
@@ -154,6 +170,7 @@ fn raw<'a>(body: &'a [u8], value: JsonRef<'_>) -> Result<&'a [u8]> {
         .ok_or(Error::InvalidMessage)
 }
 
+#[inline(never)]
 fn check_binding(
     cert: JsonRef<'_>,
     artifact: JsonRef<'_>,
@@ -161,10 +178,13 @@ fn check_binding(
 ) -> Result<()> {
     let binding = field(cert, "evidence")?;
     object(binding, 6)?;
-    require(
-        text(binding, "kind")? == "digest_binding"
-            && text(binding, "proof_profile")? == "pdf.glyph-v1"
-            && text(binding, "artifact_schema")? == "weavon.glyph_evidence",
+    check_texts(
+        binding,
+        &[
+            ("kind", "digest_binding"),
+            ("proof_profile", "pdf.glyph-v1"),
+            ("artifact_schema", "weavon.glyph_evidence"),
+        ],
     )?;
     let bound = field(binding, "bound_digests")?;
     let files = field(cert, "inputs")?;
@@ -179,11 +199,8 @@ fn check_binding(
         let pin = item(bound, i)?;
         object(pin, 2)?;
         let size = number(file, "byte_size")?;
-        require(
-            text(file, "role")? == role
-                && text(file, "artifact_id")? == role
-                && text(pin, "label")? == role,
-        )?;
+        check_texts(file, &[("role", role), ("artifact_id", role)])?;
+        check_texts(pin, &[("label", role)])?;
         if digest(pin, "digest_sha256")? != expected
             || digest(file, "digest_sha256")? != expected
             || length.is_some_and(|n| size != n as u64)
@@ -200,6 +217,7 @@ fn check_binding(
 
 /// Validate the single certificate and artifact in a result envelope. The
 /// session checks the envelope digest against the PDF and transcript together.
+#[inline(never)]
 pub fn verify(
     body: &[u8],
     pdf: &[u8],
@@ -217,12 +235,20 @@ pub fn verify(
     let inventory = field(bundle, "inventory")?;
     object(cert, 12)?;
     object(artifact, 8)?;
-    require(
-        text(cert, "schema")? == "weavon.certificate"
-            && text(cert, "schema_version")? == "1.1"
-            && text(cert, "claim")? == "glyph_mapping_evidence"
-            && text(artifact, "schema")? == "weavon.glyph_evidence"
-            && text(artifact, "schema_version")? == "1.0",
+    check_texts(
+        cert,
+        &[
+            ("schema", "weavon.certificate"),
+            ("schema_version", "1.1"),
+            ("claim", "glyph_mapping_evidence"),
+        ],
+    )?;
+    check_texts(
+        artifact,
+        &[
+            ("schema", "weavon.glyph_evidence"),
+            ("schema_version", "1.0"),
+        ],
     )?;
     for key in ["certificate_id", "producer", "checker_version"] {
         text(cert, key)?;
@@ -247,31 +273,45 @@ pub fn verify(
     let policy = field(cert, "policy")?;
     object(revision, 2)?;
     object(policy, 3)?;
-    const REVISION_ID: &str = "pdf";
-    let tree = format!(r#"{{"source_pdf":"{source}"}}"#);
+    let mut tree = String::with_capacity(82);
+    tree.push_str(r#"{"source_pdf":""#);
+    push_hex(&mut tree, source);
+    tree.push_str(r#""}"#);
+    check_texts(revision, &[("revision_id", "pdf")])?;
+    check_texts(
+        policy,
+        &[
+            ("policy_id", "pdf.glyph_policy_v1"),
+            ("policy_version", "1.0.0"),
+        ],
+    )?;
     require(
-        text(revision, "revision_id")? == REVISION_ID
-            && digest(revision, "source_tree_digest_sha256")? == Sha256::digest(tree.as_bytes())
-            && digest(policy, "policy_digest_sha256")? == pins.0
-            && text(policy, "policy_id")? == "pdf.glyph_policy_v1"
-            && text(policy, "policy_version")? == "1.0.0",
+        digest(revision, "source_tree_digest_sha256")? == Sha256::digest(tree.as_bytes())
+            && digest(policy, "policy_digest_sha256")? == pins.0,
     )?;
     let (supported, total) = population(artifact, inventory, fuel)?;
     let coverage = field(cert, "coverage")?;
     object(coverage, 6)?;
     let covered = number(coverage, "covered")?;
-    require(
-        text(coverage, "unit")? == "glyph"
-            && number(coverage, "total")? == total
-            && covered <= supported
-            && text(coverage, "population_source")? == "text_show_inventory"
-            && digest(coverage, "population_digest")? == population_hash
-            && text(coverage, "applicability")?
-                == if total == 0 {
+    check_texts(
+        coverage,
+        &[
+            ("unit", "glyph"),
+            ("population_source", "text_show_inventory"),
+            (
+                "applicability",
+                if total == 0 {
                     "feature_absent_in_input"
                 } else {
                     "applicable"
                 },
+            ),
+        ],
+    )?;
+    require(
+        number(coverage, "total")? == total
+            && covered <= supported
+            && digest(coverage, "population_digest")? == population_hash,
     )?;
     let rows = field(bundle, "findings")?;
     let mut findings = Vec::new();
@@ -280,10 +320,7 @@ pub fn verify(
         object(row, 2)?;
         let rule = text(row, "rule")?;
         let id = text(row, "occurrence_id")?;
-        let index = id
-            .strip_prefix('g')
-            .and_then(|n| n.parse::<usize>().ok())
-            .ok_or(Error::InvalidMessage)?;
+        let index = parse_occurrence_id(id)?;
         require(
             id == text(item(inventory, index)?, "occurrence_id")?
                 && !rule.chars().any(char::is_control),

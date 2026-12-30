@@ -5,10 +5,10 @@ pub(crate) mod pdf;
 pub(crate) use commands::{host, missing, pack_command};
 
 use crate::pack_loader::{self, ocr};
-use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+#[cfg(not(unix))]
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -124,6 +124,7 @@ impl InstalledHost {
 
     /// Import a named companion from a local directory containing the signed
     /// index and its pack. This is the caller's explicit install action.
+    #[inline(never)]
     pub fn install_from(&self, peer: Peer, from: &Path) -> std::result::Result<(), PackError> {
         let store = FsPackStore::new(&self.dir);
         let limits = PackLimits::default();
@@ -138,7 +139,9 @@ impl InstalledHost {
         let signature = read("index.json.sig", SIGNATURE_LEN as u64)?;
         let index = store.check_index(&self.roots, &bytes, &signature, &limits)?;
         let name = PackName::new(peer.name())?;
-        let mut download = weavon::open_regular_nofollow(&from.join(format!("{name}.wvpk")))?;
+        let mut download = weavon::open_regular_nofollow(
+            &from.join(weavon_data::concat2(name.as_str(), ".wvpk")),
+        )?;
         let mut staged = pack_loader::StagedInstall::new(&store);
         let mut accept = |pack: &VerifiedPack, source: &dyn ByteSource| {
             check_pack(peer, pack, source).map_err(|_| bad_pack())?;
@@ -172,14 +175,16 @@ impl InstalledHost {
         };
         let deadline = deadline(request)?;
         let mut fuel = budget(request.grant);
-        let mut distinct = BTreeMap::new();
+        let mut distinct: Vec<(Digest32, (&[u8], usize))> = Vec::new();
         fuel.reserve(std::mem::size_of_val(stages))?;
         let mut uses = Vec::new();
         for &(coded, cap) in stages {
             fuel.step(coded.len())?;
             let key = Digest32::from_bytes(*weavon::revision::Sha256Digest::of(coded).as_bytes());
-            let entry = distinct.entry(key).or_insert((coded, cap));
-            entry.1 = entry.1.min(cap);
+            match distinct.binary_search_by_key(&key, |&(k, _)| k) {
+                Ok(i) => distinct[i].1.1 = distinct[i].1.1.min(cap),
+                Err(i) => distinct.insert(i, (key, (coded, cap))),
+            }
             if transcript_bytes != 0 {
                 uses.push(BrotliStage {
                     coded,
@@ -353,7 +358,7 @@ impl InstalledHost {
                 }
                 command.env(
                     "WEAVON_PRESS_CONFIG",
-                    format!(r#"{{"invoice":{}}}"#, policy.descriptor),
+                    weavon_data::concat3(r#"{"invoice":"#, &policy.descriptor, "}"),
                 );
             }
         }
@@ -369,15 +374,11 @@ impl InstalledHost {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|_| Error::Io)?;
+        #[cfg(unix)]
+        let (status, outcome) = exchange_unix(&mut child, &mut session, request, deadline)?;
+        #[cfg(not(unix))]
         let (status, outcome) = thread::scope(|scope| {
-            exchange(scope, &mut child, &mut session, request, deadline).inspect_err(|_| {
-                #[cfg(unix)]
-                if let Ok(pid) = i32::try_from(child.id())
-                    && pid > 0
-                {
-                    use nix::sys::signal::{Signal, killpg};
-                    let _ = killpg(nix::unistd::Pid::from_raw(pid), Signal::SIGKILL);
-                }
+            exchange_threads(scope, &mut child, &mut session, request, deadline).inspect_err(|_| {
                 let _ = child.kill();
                 let _ = child.wait();
             })
@@ -465,6 +466,7 @@ fn stage_grant(mut grant: Grant, left: Duration, cap: usize, remaining: u64) -> 
     Ok(grant)
 }
 
+#[cfg(not(unix))]
 enum Event {
     Bytes(Vec<u8>),
     End,
@@ -473,6 +475,7 @@ enum Event {
     Failed(Error),
 }
 
+#[cfg(not(unix))]
 struct Pipes {
     events: Receiver<Event>,
     send: mpsc::SyncSender<Vec<u8>>,
@@ -481,6 +484,7 @@ struct Pipes {
     deadline: Instant,
 }
 
+#[cfg(not(unix))]
 impl Pipes {
     fn open<'scope>(
         scope: &'scope thread::Scope<'scope, '_>,
@@ -580,7 +584,241 @@ struct Reply {
     steps: u64,
 }
 
-fn exchange<'scope>(
+fn wait_child(child: &mut Child, deadline: Instant) -> Result<std::process::ExitStatus> {
+    loop {
+        let left = time_left(deadline)?;
+        if let Some(status) = child.try_wait().map_err(|_| Error::Io)? {
+            return Ok(status);
+        }
+        thread::sleep(left.min(Duration::from_millis(1)));
+    }
+}
+
+#[cfg(unix)]
+#[inline(never)]
+fn exchange_unix(
+    child: &mut Child,
+    session: &mut Session<'_>,
+    request: Request<'_>,
+    deadline: Instant,
+) -> Result<(std::process::ExitStatus, Result<Reply>)> {
+    use nix::errno::Errno;
+    use nix::fcntl::{FcntlArg, OFlag, fcntl};
+    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    use std::fs::File;
+    use std::os::fd::{AsFd, OwnedFd};
+
+    fn is_retry(e: &io::Error) -> bool {
+        matches!(
+            e.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+        )
+    }
+
+    fn read_nb(slot: &mut Option<File>, buf: &mut [u8]) -> Result<Option<usize>> {
+        let Some(file) = slot.as_mut() else {
+            return Ok(None);
+        };
+        match file.read(buf) {
+            Ok(0) => {
+                *slot = None;
+                Ok(None)
+            }
+            Ok(n) => Ok(Some(n)),
+            Err(e) if is_retry(&e) => Ok(None),
+            Err(_) => Err(Error::Io),
+        }
+    }
+
+    struct Io {
+        fds: [Option<File>; 3],
+        stderr_bytes: u64,
+        deadline: Instant,
+        peer_grant: u64,
+    }
+
+    impl Io {
+        #[inline(never)]
+        fn round(
+            &mut self,
+            session: &mut Session<'_>,
+            header: &[u8],
+            body: &[u8],
+            host_grant: u64,
+            fuel: &mut Fuel,
+            close_and_drain: bool,
+        ) -> Result<Frame<Vec<u8>>> {
+            let wire = encode_frame(header, body, host_grant, fuel)?;
+            session.accept(Sender::Host, &decode_frame(&wire, host_grant, fuel)?)?;
+            let mut decoder =
+                FrameDecoder::new(session.body_grant(Sender::Companion, self.peer_grant), fuel);
+            let mut out_pos = 0usize;
+            let mut buf = [0u8; 8192];
+            loop {
+                let done_write = out_pos == wire.len();
+                if done_write && close_and_drain {
+                    self.fds[0] = None;
+                }
+                if !close_and_drain {
+                    if done_write && decoder.is_complete() {
+                        return decoder.finish();
+                    }
+                    if self.fds[1].is_none() && !decoder.is_complete() {
+                        return Err(Error::Truncated);
+                    }
+                } else if self.fds.iter().all(Option::is_none) {
+                    return decoder.finish();
+                }
+
+                let left = time_left(self.deadline)?;
+                let timeout =
+                    PollTimeout::from(left.as_millis().clamp(1, u128::from(u16::MAX)) as u16);
+
+                let ready = {
+                    let mut p = Vec::with_capacity(3);
+                    let mut slots = [u8::MAX; 3];
+                    for (idx, flag) in [
+                        (0, PollFlags::POLLOUT),
+                        (1, PollFlags::POLLIN),
+                        (2, PollFlags::POLLIN),
+                    ] {
+                        if (idx != 0 || !done_write)
+                            && let Some(file) = self.fds[idx].as_ref()
+                        {
+                            slots[idx] = p.len() as u8;
+                            p.push(PollFd::new(file.as_fd(), flag));
+                        }
+                    }
+                    match poll(&mut p, timeout) {
+                        Ok(0) | Err(Errno::EINTR) => continue,
+                        Ok(_) => slots.map(|s| {
+                            s != u8::MAX
+                                && p[usize::from(s)].revents().is_some_and(|r| !r.is_empty())
+                        }),
+                        Err(_) => return Err(Error::Io),
+                    }
+                };
+
+                if ready[0]
+                    && let Some(w) = self.fds[0].as_mut()
+                {
+                    match w.write(&wire[out_pos..]) {
+                        Ok(0) => return Err(Error::Io),
+                        Ok(n) => out_pos += n,
+                        Err(e) if is_retry(&e) => {}
+                        Err(_) => return Err(Error::Io),
+                    }
+                }
+                if ready[1]
+                    && let Some(n) = read_nb(&mut self.fds[1], &mut buf)?
+                {
+                    if decoder.is_complete() {
+                        return Err(Error::TrailingData);
+                    }
+                    decoder.feed(&buf[..n])?;
+                }
+                if ready[2]
+                    && let Some(n) = read_nb(&mut self.fds[2], &mut buf)?
+                {
+                    self.stderr_bytes += n as u64;
+                    if self.stderr_bytes > MAX_STDERR {
+                        return Err(Error::StderrLimit);
+                    }
+                }
+            }
+        }
+    }
+
+    let raw = [
+        OwnedFd::from(child.stdin.take().ok_or(Error::Io)?),
+        OwnedFd::from(child.stdout.take().ok_or(Error::Io)?),
+        OwnedFd::from(child.stderr.take().ok_or(Error::Io)?),
+    ];
+    for fd in &raw {
+        let flags = fcntl(fd.as_fd(), FcntlArg::F_GETFL).map_err(|_| Error::Io)?;
+        fcntl(
+            fd.as_fd(),
+            FcntlArg::F_SETFL(OFlag::from_bits_truncate(flags) | OFlag::O_NONBLOCK),
+        )
+        .map_err(|_| Error::Io)?;
+    }
+    let (input, output) = request.meta.operation().limits();
+    let mut pipes = Io {
+        fds: raw.map(|fd| Some(File::from(fd))),
+        stderr_bytes: 0,
+        deadline,
+        peer_grant: output,
+    };
+    let mut fuel = Fuel::new(
+        (input + output) as usize + (1 << 20),
+        (input * 2 + output) as usize + (1 << 20),
+        16,
+    );
+    let result = (|| {
+        let ready = pipes.round(
+            session,
+            session.hello().as_bytes(),
+            &[],
+            0,
+            &mut fuel,
+            false,
+        )?;
+        session.accept(Sender::Companion, &ready)?;
+
+        let grant = session.body_grant(Sender::Host, input.min(request.grant.bytes));
+        let header = request.header()?;
+        let response = pipes.round(
+            session,
+            header.as_bytes(),
+            request.body,
+            grant,
+            &mut fuel,
+            true,
+        )?;
+        let outcome = match session.accept(Sender::Companion, &response)? {
+            Message::Done { steps_used, .. } => Ok(Reply {
+                bytes: response.body().to_vec(),
+                steps: steps_used,
+            }),
+            Message::Fail { code, .. } => Err(Error::PeerFailed(code)),
+            _ => return Err(Error::UnexpectedMessage),
+        };
+        Ok((wait_child(child, deadline)?, outcome))
+    })();
+    if result.is_err() {
+        pipes.fds[0] = None;
+        if let Ok(pid) = i32::try_from(child.id())
+            && pid > 0
+        {
+            use nix::sys::signal::{Signal, killpg};
+            let _ = killpg(nix::unistd::Pid::from_raw(pid), Signal::SIGKILL);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let mut buf = [0u8; 256];
+        while pipes.fds[1].is_some() || pipes.fds[2].is_some() {
+            let poll_res = {
+                let mut p = Vec::with_capacity(2);
+                for fd in pipes.fds[1..].iter().flatten() {
+                    p.push(PollFd::new(fd.as_fd(), PollFlags::POLLIN));
+                }
+                poll(&mut p, PollTimeout::from(100u16))
+            };
+            if matches!(poll_res, Err(e) if e != Errno::EINTR) {
+                break;
+            }
+            for slot in &mut pipes.fds[1..] {
+                if read_nb(slot, &mut buf).is_err() {
+                    *slot = None;
+                }
+            }
+        }
+    }
+    result
+}
+
+#[cfg(not(unix))]
+fn exchange_threads<'scope>(
     scope: &'scope thread::Scope<'scope, '_>,
     child: &mut Child,
     session: &mut Session<'_>,
@@ -618,13 +856,7 @@ fn exchange<'scope>(
         return Err(Error::TrailingData);
     }
     pipes.read(true)?;
-    let status = loop {
-        let left = time_left(deadline)?;
-        if let Some(status) = child.try_wait().map_err(|_| Error::Io)? {
-            break status;
-        }
-        thread::sleep(left.min(Duration::from_millis(1)));
-    };
+    let status = wait_child(child, deadline)?;
     Ok((status, outcome))
 }
 

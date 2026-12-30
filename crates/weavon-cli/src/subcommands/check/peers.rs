@@ -37,10 +37,10 @@ pub(super) fn checks(
     }
     let (evidence, json) = match stages.glyphs(bytes, pins) {
         Ok(result) => result,
-        Err(error) => {
+        Err(_) => {
             diagnostics.push(Diagnostic::error(
                 "E_GLYPH_EVIDENCE",
-                format!("Invalid glyph evidence ({error:?})."),
+                "The glyph evidence did not pass verification.",
             ));
             return Ok((Predicate::Incomplete.status(), None));
         }
@@ -49,7 +49,7 @@ pub(super) fn checks(
     for (rule, occurrence) in evidence.findings {
         diagnostics.push(Diagnostic::error(
             "E_GLYPH_MAPPING",
-            format!("{rule} at {occurrence}."),
+            weavon_data::concat4(&rule, " at ", &occurrence, "."),
         ));
     }
     details.push(Detail {

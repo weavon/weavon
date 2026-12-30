@@ -2,14 +2,15 @@ use super::{Digest32, Error, Grant, InstalledHost, JobMeta, Operation, Peer, Req
 use super::{Record, RecordLimits, records};
 use crate::lists::CollectVec as _;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use weavon::byte_source::ByteSource;
 use weavon::{Context, Diagnostic};
 use weavon_companion_ipc::glyph;
 use weavon_companion_ipc::protocol::FailCode;
-use weavon_cos::{CosDoc, CosError, CosLimits, Limit, ParsePolicy, StreamStageDecoder};
+use weavon_cos::{
+    CosDoc, CosError, CosLimits, Limit, ParsePolicy, StreamDecoderGuard, StreamStageDecoder,
+};
 
 pub(crate) fn has_pdf_header(bytes: &[u8]) -> bool {
     let head = &bytes[..bytes.len().min(1024)];
@@ -56,6 +57,8 @@ pub(crate) fn is_cos_pdf(bytes: &[u8]) -> bool {
 }
 
 fn looks_like_text_prefix(prefix: &[u8]) -> bool {
+    const PREFIXES: [&str; 5] = ["```", "~~~", "# ", "## ", "### "];
+    const HEADERS: [&str; 4] = ["from", "to", "subject", "date"];
     let trimmed = prefix.trim_ascii_start();
     if trimmed.is_empty() {
         return false;
@@ -69,26 +72,13 @@ fn looks_like_text_prefix(prefix: &[u8]) -> bool {
     {
         return false;
     }
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty()
-            || line.starts_with("```")
-            || line.starts_with("~~~")
-            || line.starts_with("# ")
-            || line.starts_with("## ")
-            || line.starts_with("### ")
+    text.lines().map(str::trim).any(|line| {
+        line.is_empty()
+            || PREFIXES.iter().any(|p| line.starts_with(p))
             || line.split_once(':').is_some_and(|(key, rest)| {
-                !rest.is_empty()
-                    && (key.eq_ignore_ascii_case("from")
-                        || key.eq_ignore_ascii_case("to")
-                        || key.eq_ignore_ascii_case("subject")
-                        || key.eq_ignore_ascii_case("date"))
+                !rest.is_empty() && HEADERS.iter().any(|h| key.eq_ignore_ascii_case(h))
             })
-        {
-            return true;
-        }
-    }
-    false
+    })
 }
 
 pub(crate) fn sniffs_as_pdf(name: &str, bytes: &[u8]) -> bool {
@@ -117,6 +107,15 @@ pub(crate) fn is_pdf_bytes(bytes: &[u8]) -> bool {
     has_pdf_header(bytes) || is_cos_pdf(bytes)
 }
 
+pub(crate) fn hex_str(digest: Digest32, buf: &mut [u8; 64]) -> &str {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for (i, &b) in digest.as_bytes().iter().enumerate() {
+        buf[2 * i] = HEX[(b >> 4) as usize];
+        buf[2 * i + 1] = HEX[(b & 0x0f) as usize];
+    }
+    std::str::from_utf8(buf).unwrap_or_default()
+}
+
 pub(crate) fn digest(bytes: &[u8]) -> Digest32 {
     Digest32::from_bytes(*weavon::revision::Sha256Digest::of(bytes).as_bytes())
 }
@@ -133,16 +132,22 @@ pub(crate) fn grant(op: Operation) -> Grant {
 
 pub(crate) struct Stages {
     host: Option<InstalledHost>,
-    decoded: RefCell<BTreeMap<Digest32, Vec<u8>>>,
-    invalid: RefCell<BTreeSet<Digest32>>,
+    decoded: RefCell<Vec<(Digest32, Vec<u8>)>>,
+    invalid: RefCell<Vec<Digest32>>,
     remaining: Cell<usize>,
     fuel: Cell<u64>,
     deadline: Instant,
     refused: Cell<bool>,
 }
 
+struct StagesGuard {
+    stages: Rc<Stages>,
+    _decoder: StreamDecoderGuard,
+}
+
 impl Stages {
-    pub(crate) fn scope<T>(sandbox: bool, run: impl FnOnce(&Self) -> T) -> T {
+    #[inline(never)]
+    fn enter(sandbox: bool) -> StagesGuard {
         let grant = grant(Operation::PdfBrotli);
         let stages = Rc::new(Self {
             host: if sandbox {
@@ -157,7 +162,16 @@ impl Stages {
             deadline: Instant::now() + Duration::from_millis(grant.ms),
             refused: Cell::new(false),
         });
-        weavon_cos::with_stream_decoder(stages.clone(), || run(&stages))
+        let decoder = weavon_cos::enter_stream_decoder(stages.clone());
+        StagesGuard {
+            stages,
+            _decoder: decoder,
+        }
+    }
+
+    pub(crate) fn scope<T>(sandbox: bool, run: impl FnOnce(&Self) -> T) -> T {
+        let guard = Self::enter(sandbox);
+        run(&guard.stages)
     }
 
     pub(crate) fn inspect(&self, source: &dyn ByteSource) -> Vec<String> {
@@ -184,31 +198,30 @@ impl Stages {
         issues
     }
 
-    pub(crate) fn require(&self, source: &dyn ByteSource) -> crate::Result<()> {
+    #[inline(never)]
+    fn check_stages(&self, source: &dyn ByteSource, fail_on_issues: bool) -> crate::Result<()> {
         let issues = self.inspect(source);
         if self.refused.get() {
             return Err(commands::missing(
                 Peer::Press,
-                &format!("{} ", issues.join(" ")),
+                &weavon_data::concat2(&issues.join(" "), " "),
             ));
         }
-        if !issues.is_empty() {
+        if fail_on_issues && !issues.is_empty() {
             return Err(crate::app_err(&issues.join(" ")));
         }
         Ok(())
     }
 
-    pub(crate) fn require_press(&self, source: &dyn ByteSource) -> crate::Result<()> {
-        let issues = self.inspect(source);
-        if self.refused.get() {
-            return Err(commands::missing(
-                Peer::Press,
-                &format!("{} ", issues.join(" ")),
-            ));
-        }
-        Ok(())
+    pub(crate) fn require(&self, source: &dyn ByteSource) -> crate::Result<()> {
+        self.check_stages(source, true)
     }
 
+    pub(crate) fn require_press(&self, source: &dyn ByteSource) -> crate::Result<()> {
+        self.check_stages(source, false)
+    }
+
+    #[inline(never)]
     pub(crate) fn require_pdf(&self, bytes: &[u8]) -> crate::Result<bool> {
         let pdf = is_pdf_bytes(bytes);
         if pdf {
@@ -217,26 +230,38 @@ impl Stages {
         Ok(pdf)
     }
 
+    #[inline(never)]
+    fn prepare_read(
+        &self,
+        strict: bool,
+        source: &dyn ByteSource,
+        context: &mut Context,
+    ) -> crate::Result<()> {
+        if strict {
+            self.require(source)?;
+        } else {
+            for issue in self.inspect(source) {
+                context.emit_diagnostic(Diagnostic::warning("W_PDF_STREAM_SKIPPED", issue));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn read<T>(
         settings: &crate::settings::Settings,
         source: &dyn ByteSource,
         context: &mut Context,
         read: impl FnOnce(&mut Context) -> weavon::Result<T>,
     ) -> crate::Result<T> {
-        Self::scope(settings.sandbox, |stages| {
-            if settings.native.strict {
-                stages.require(source)?;
-            } else {
-                for issue in stages.inspect(source) {
-                    context.emit_diagnostic(Diagnostic::warning("W_PDF_STREAM_SKIPPED", issue));
-                }
-            }
-            let result = read(context);
-            if settings.native.strict && stages.refused.get() {
-                return Err(commands::missing(Peer::Press, "/BrotliDecode. "));
-            }
-            Ok(result?)
-        })
+        let guard = Self::enter(settings.sandbox);
+        guard
+            .stages
+            .prepare_read(settings.native.strict, source, context)?;
+        let result = read(context);
+        if settings.native.strict && guard.stages.refused.get() {
+            return Err(commands::missing(Peer::Press, "/BrotliDecode. "));
+        }
+        Ok(result?)
     }
 
     pub(crate) fn proof_pins(&self) -> crate::Result<(Digest32, Digest32)> {
@@ -261,7 +286,7 @@ impl Stages {
         let decoded = self.decoded.borrow();
         let entries = decoded
             .iter()
-            .map(|(&key, bytes)| Record { key, bytes })
+            .map(|(key, bytes)| Record { key: *key, bytes })
             .collect_vec();
         let max = records::MAX_PDF_BODY.min(grant.bytes);
         let limits = RecordLimits {
@@ -311,13 +336,19 @@ impl Stages {
             return Err(Error::DecodedLimit);
         }
         let key = digest(coded);
-        if let Some(bytes) = self.decoded.borrow().get(&key) {
+        if let Ok(i) = self
+            .decoded
+            .borrow()
+            .binary_search_by_key(&key, |(k, _)| *k)
+        {
+            let decoded = self.decoded.borrow();
+            let bytes = &decoded[i].1;
             if bytes.len() as u64 > grant.max_out {
                 return Err(Error::DecodedLimit);
             }
             return Ok(bytes.clone());
         }
-        if self.invalid.borrow().contains(&key) {
+        if self.invalid.borrow().binary_search(&key).is_ok() {
             return Err(Error::PeerFailed(FailCode::Invalid));
         }
         let host = self.host.as_ref().ok_or(Error::UnverifiedPeer)?;
@@ -332,14 +363,20 @@ impl Stages {
             )
             .inspect_err(|error| {
                 if matches!(error, Error::PeerFailed(FailCode::Invalid)) {
-                    self.invalid.borrow_mut().insert(key);
+                    let mut invalid = self.invalid.borrow_mut();
+                    if let Err(i) = invalid.binary_search(&key) {
+                        invalid.insert(i, key);
+                    }
                 }
                 if matches!(error, Error::PeerFailed(_) | Error::GrantExceeded) {
                     self.fuel.set(fuel.saturating_sub(grant.steps));
                 }
             })?;
         self.fuel.set(fuel.saturating_sub(reply.steps));
-        self.decoded.borrow_mut().insert(key, reply.bytes.clone());
+        let mut decoded = self.decoded.borrow_mut();
+        if let Err(i) = decoded.binary_search_by_key(&key, |(k, _)| *k) {
+            decoded.insert(i, (key, reply.bytes.clone()));
+        }
         Ok(reply.bytes)
     }
 }

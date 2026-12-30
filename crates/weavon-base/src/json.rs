@@ -129,8 +129,8 @@ impl<'a> JsonRef<'a> {
 }
 
 enum Frame {
-    Array(BoundedVec<usize>),
-    Object(BoundedVec<(String, usize)>, String),
+    Array(usize, BoundedVec<usize>),
+    Object(usize, BoundedVec<(String, usize)>, String),
 }
 
 struct Parser<'a, 'f> {
@@ -270,7 +270,6 @@ impl Parser<'_, '_> {
     fn document(mut self, capture: bool) -> Result<JsonValue> {
         let length = self.rest.len();
         let mut spans = BoundedVec::new();
-        let mut starts = BoundedVec::new();
         let mut nodes = BoundedVec::new();
         let mut parents = BoundedVec::new();
         'next: loop {
@@ -292,13 +291,10 @@ impl Parser<'_, '_> {
                         Node::Object(BoundedVec::new())
                     } else {
                         let frame = if array {
-                            Frame::Array(BoundedVec::new())
+                            Frame::Array(start, BoundedVec::new())
                         } else {
-                            Frame::Object(BoundedVec::new(), self.key()?)
+                            Frame::Object(start, BoundedVec::new(), self.key()?)
                         };
-                        if capture {
-                            starts.push(start, self.fuel)?;
-                        }
                         parents.push(frame, self.fuel)?;
                         continue;
                     }
@@ -322,22 +318,23 @@ impl Parser<'_, '_> {
                             spans: spans.into_vec(),
                         });
                     }
-                    Some(Frame::Array(mut items)) => {
+                    Some(Frame::Array(open, mut items)) => {
                         items.push(id, self.fuel)?;
                         if self.consume(b",") {
-                            parents.push(Frame::Array(items), self.fuel)?;
+                            parents.push(Frame::Array(open, items), self.fuel)?;
                             continue 'next;
                         }
                         if !self.consume(b"]") {
                             return Err(Syntax);
                         }
+                        start = open;
                         Node::Array(items)
                     }
-                    Some(Frame::Object(mut fields, key)) => {
+                    Some(Frame::Object(open, mut fields, key)) => {
                         fields.push((key, id), self.fuel)?;
                         if self.consume(b",") {
                             let key = self.key()?;
-                            parents.push(Frame::Object(fields, key), self.fuel)?;
+                            parents.push(Frame::Object(open, fields, key), self.fuel)?;
                             continue 'next;
                         }
                         if !self.consume(b"}") {
@@ -346,12 +343,10 @@ impl Parser<'_, '_> {
                         if !self.fuel.sort_unique(&mut fields, |field| &field.0)? {
                             return Err(DuplicateKey);
                         }
+                        start = open;
                         Node::Object(fields)
                     }
                 };
-                if capture {
-                    start = starts.pop().ok_or(Syntax)?;
-                }
             }
         }
     }

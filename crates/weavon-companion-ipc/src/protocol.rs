@@ -4,7 +4,7 @@ use crate::{
     Error, Frame, Result,
     records::{InvoiceMeta, MAX_XML, check_name},
 };
-use alloc::{format, string::String};
+use alloc::string::String;
 use weavon_base::{
     hash::{Digest32, Sha256},
     json::{JsonKind, JsonRef},
@@ -218,6 +218,7 @@ pub struct Session<'a> {
     state: State,
 }
 
+#[inline(never)]
 pub(crate) fn object(value: JsonRef<'_>, fields: usize) -> Result<()> {
     if value.kind() == JsonKind::Object(fields) {
         Ok(())
@@ -226,10 +227,12 @@ pub(crate) fn object(value: JsonRef<'_>, fields: usize) -> Result<()> {
     }
 }
 
+#[inline(never)]
 pub(crate) fn field<'a>(value: JsonRef<'a>, name: &str) -> Result<JsonRef<'a>> {
     value.get(name).ok_or(Error::InvalidMessage)
 }
 
+#[inline(never)]
 pub(crate) fn text<'a>(value: JsonRef<'a>, name: &str) -> Result<&'a str> {
     match field(value, name)?.kind() {
         JsonKind::String(s) if !s.is_empty() => Ok(s),
@@ -237,6 +240,7 @@ pub(crate) fn text<'a>(value: JsonRef<'a>, name: &str) -> Result<&'a str> {
     }
 }
 
+#[inline(never)]
 pub(crate) fn number(value: JsonRef<'_>, name: &str) -> Result<u64> {
     match field(value, name)?.kind() {
         JsonKind::Number(s) => s.parse().map_err(|_| Error::InvalidMessage),
@@ -244,8 +248,45 @@ pub(crate) fn number(value: JsonRef<'_>, name: &str) -> Result<u64> {
     }
 }
 
+#[inline(never)]
 pub(crate) fn digest(value: JsonRef<'_>, name: &str) -> Result<Digest32> {
     Digest32::from_hex(text(value, name)?).map_err(|_| Error::InvalidMessage)
+}
+
+#[inline(never)]
+pub(crate) fn check_texts(value: JsonRef<'_>, pairs: &[(&str, &str)]) -> Result<()> {
+    for &(name, expected) in pairs {
+        if text(value, name)? != expected {
+            return Err(Error::InvalidMessage);
+        }
+    }
+    Ok(())
+}
+
+#[inline(never)]
+pub(crate) fn push_hex(out: &mut String, digest: Digest32) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut buf = [0u8; 64];
+    for (i, &b) in digest.as_bytes().iter().enumerate() {
+        buf[2 * i] = HEX[(b >> 4) as usize];
+        buf[2 * i + 1] = HEX[(b & 0x0f) as usize];
+    }
+    out.push_str(core::str::from_utf8(&buf).unwrap_or_default());
+}
+
+#[inline(never)]
+pub(crate) fn push_u64(out: &mut String, mut value: u64) {
+    let mut buf = [0u8; 20];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    out.push_str(core::str::from_utf8(&buf[i..]).unwrap_or_default());
 }
 
 fn check_id(header: JsonRef<'_>, expected: u32) -> Result<()> {
@@ -285,21 +326,24 @@ pub(crate) fn calendar_date(date: &str) -> bool {
     year != 0 && (1..=days).contains(&pair(g, h))
 }
 
+#[inline(never)]
+fn positive(header: JsonRef<'_>, name: &str) -> Result<u64> {
+    let value = number(header, name)?;
+    if value == 0 {
+        Err(Error::InvalidGrant)
+    } else {
+        Ok(value)
+    }
+}
+
+#[inline(never)]
 fn parse_job(header: JsonRef<'_>, op: Operation, body: u64) -> Result<(Grant, JobMeta<'_>)> {
-    let positive = |name| {
-        let value = number(header, name)?;
-        if value == 0 {
-            Err(Error::InvalidGrant)
-        } else {
-            Ok(value)
-        }
-    };
     let grant = Grant {
-        max_out: positive("max_out")?,
-        bytes: positive("bytes")?,
-        steps: positive("steps")?,
-        depth: u16::try_from(positive("depth")?).map_err(|_| Error::InvalidGrant)?,
-        ms: positive("ms")?,
+        max_out: positive(header, "max_out")?,
+        bytes: positive(header, "bytes")?,
+        steps: positive(header, "steps")?,
+        depth: u16::try_from(positive(header, "depth")?).map_err(|_| Error::InvalidGrant)?,
+        ms: positive(header, "ms")?,
     };
     if number(header, "schema")? != op.schema() {
         return Err(Error::VersionMismatch);
@@ -430,18 +474,22 @@ impl<'a> Session<'a> {
 
     /// Offer only operations from the signed descriptor.
     pub fn hello(&self) -> String {
-        use core::fmt::Write as _;
-        let mut ops = String::new();
-        for op in self.ops {
-            if !ops.is_empty() {
-                ops.push(',');
+        let mut out = String::from(r#"{"t":"hello","protocol":""#);
+        out.push_str(PROTOCOL);
+        out.push_str(r#"","core":""#);
+        out.push_str(self.core);
+        out.push_str(r#"","ops":{"#);
+        for (i, op) in self.ops.iter().enumerate() {
+            if i != 0 {
+                out.push(',');
             }
-            let _ = write!(ops, r#""{}":{}"#, op.name(), op.schema());
+            out.push('"');
+            out.push_str(op.name());
+            out.push_str(r#"":"#);
+            push_u64(&mut out, op.schema());
         }
-        format!(
-            r#"{{"t":"hello","protocol":"{PROTOCOL}","core":"{}","ops":{{{ops}}}}}"#,
-            self.core
-        )
+        out.push_str("}}");
+        out
     }
 
     /// Apply this limit before decoding a frame from this sender.
@@ -460,9 +508,18 @@ impl<'a> Session<'a> {
         sender: Sender,
         frame: &'f Frame<B>,
     ) -> Result<Message<'f>> {
+        self.accept_inner(sender, frame.json(), frame.body())
+    }
+
+    #[inline(never)]
+    fn accept_inner<'f>(
+        &mut self,
+        sender: Sender,
+        header: JsonRef<'f>,
+        raw_body: &'f [u8],
+    ) -> Result<Message<'f>> {
         let state = core::mem::replace(&mut self.state, State::Rejected);
-        let header = frame.json();
-        let body = frame.body().len() as u64;
+        let body = raw_body.len() as u64;
         let kind = text(header, "t")?;
         let (next, message) = match (kind, sender, state) {
             ("hello", Sender::Host, State::Hello) => {
@@ -498,7 +555,7 @@ impl<'a> Session<'a> {
                     .ok_or(Error::UnsupportedOperation)?;
                 let (grant, meta) = parse_job(header, op, body)?;
                 (
-                    State::Running(id, grant, op, Sha256::digest(frame.body())),
+                    State::Running(id, grant, op, Sha256::digest(raw_body)),
                     Message::Job { id, grant, meta },
                 )
             }
@@ -510,7 +567,7 @@ impl<'a> Session<'a> {
                 if body > grant.max_out || bytes_used > grant.bytes || steps_used > grant.steps {
                     return Err(Error::GrantExceeded);
                 }
-                op.check_result(frame.body(), input, grant)?;
+                op.check_result(raw_body, input, grant)?;
                 let next = id.checked_add(1).map_or(State::Finished, State::Idle);
                 (
                     next,

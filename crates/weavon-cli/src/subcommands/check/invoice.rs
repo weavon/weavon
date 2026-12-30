@@ -1,7 +1,7 @@
 use super::{Arg, Args, Detail, FailOn, Report, Result, publish, refusal, render_with_details};
 use crate::companion::{
     self,
-    pdf::{Stages, digest, grant},
+    pdf::{Stages, digest, grant, hex_str},
 };
 use std::path::{Path, PathBuf};
 use weavon::{
@@ -36,9 +36,10 @@ const INVOICE_XMP_NAMESPACES: [&str; 5] = [
 ];
 
 fn closure_path(sha: Digest32) -> PathBuf {
+    let mut hex = [0u8; 64];
     crate::pack_loader::packs_dir()
         .join("destinations")
-        .join(sha.to_string())
+        .join(hex_str(sha, &mut hex))
 }
 
 fn read_closure(path: &Path, descriptor: InvoiceDescriptor<'_>) -> Option<Vec<u8>> {
@@ -136,64 +137,82 @@ fn embedded(bytes: &[u8], profile: &str) -> Option<Invoice> {
     let Indirect::Object(Object::Array(files)) = doc.resolve(catalog.get(b"AF")?).ok()? else {
         return None;
     };
-    let resolve_holder = |object: &Object| -> Option<(Option<weavon_cos::ObjRef>, Indirect)> {
-        let Object::Ref(mut current) = *object else {
-            return Some((None, Indirect::Object(object.clone())));
-        };
-        let mut seen = Vec::new();
-        loop {
-            if seen.contains(&current) || seen.len() == max_ref_depth {
-                return None;
+    let mut found: Option<(Option<weavon_cos::ObjRef>, weavon_cos::Dict)> = None;
+    for file in files {
+        let (holder, indirect) = match file {
+            Object::Ref(mut current) => {
+                let mut seen = Vec::new();
+                loop {
+                    if seen.contains(&current) || seen.len() == max_ref_depth {
+                        return None;
+                    }
+                    seen.push(current);
+                    match doc.get_object(current).ok()? {
+                        Indirect::Object(Object::Ref(next)) => current = next,
+                        obj => break (Some(current), obj),
+                    }
+                }
             }
-            seen.push(current);
-            match doc.get_object(current).ok()? {
-                Indirect::Object(Object::Ref(next)) => current = next,
-                found => return Some((Some(current), found)),
+            _ => (None, Indirect::Object(file)),
+        };
+        let Indirect::Object(Object::Dict(spec)) = indirect else {
+            continue;
+        };
+        let mut is_invoice = false;
+        for key in [b"UF".as_slice(), b"F"] {
+            if let Some(Indirect::Object(Object::String(name))) =
+                spec.get(key).and_then(|v| doc.resolve(v).ok())
+                && INVOICE_FILES.contains(&name.to_text().as_str())
+            {
+                is_invoice = true;
+                break;
             }
         }
-    };
-    let mut specs = files.iter().filter_map(|file| {
-        let (holder, Indirect::Object(Object::Dict(spec))) = resolve_holder(file)? else {
-            return None;
-        };
-        let is_invoice = [b"UF".as_slice(), b"F"].into_iter().any(|key| {
-            spec.get(key)
-                .and_then(|value| doc.resolve(value).ok())
-                .and_then(|obj| match obj {
-                    Indirect::Object(Object::String(text)) => Some(text.to_text()),
-                    _ => None,
-                })
-                .is_some_and(|name| INVOICE_FILES.contains(&name.as_str()))
-        });
-        is_invoice.then_some((holder, spec))
-    });
-    let (holder, spec) = specs.next()?;
-    if specs.any(|(other_holder, other_spec)| other_holder != holder || other_spec != spec) {
-        return None;
+        if !is_invoice {
+            continue;
+        }
+        if let Some((prev_holder, prev_spec)) = &found {
+            if *prev_holder != holder || *prev_spec != spec {
+                return None;
+            }
+        } else {
+            found = Some((holder, spec));
+        }
     }
+    let (_, spec) = found?;
     let Indirect::Object(Object::Dict(ef)) = doc.resolve(spec.get(b"EF")?).ok()? else {
         return None;
     };
-    let stream = |object| {
-        let Indirect::Stream(stream) = doc.resolve(object).ok()? else {
+    let decode = |obj: &Object| {
+        let Indirect::Stream(stream) = doc.resolve(obj).ok()? else {
             return None;
         };
         doc.decode_stream(&stream).ok()
     };
-    let xml = stream(ef.get(b"UF").or_else(|| ef.get(b"F"))?)?;
-    let packet = stream(catalog.get(b"Metadata")?)?;
+    let xml = decode(ef.get(b"UF").or_else(|| ef.get(b"F"))?)?;
+    let packet = decode(catalog.get(b"Metadata")?)?;
     let xmp = Xmp::parse(std::str::from_utf8(&packet).ok()?, &CosLimits::default()).ok()?;
-    let mut levels = INVOICE_XMP_NAMESPACES
-        .into_iter()
-        .filter_map(|uri| xmp.get(uri, "ConformanceLevel"));
-    let profile_mismatch = levels.next() != Some(profile) || levels.next().is_some();
+    let mut matched: Option<&str> = None;
+    for uri in INVOICE_XMP_NAMESPACES {
+        if let Some(level) = xmp.get(uri, "ConformanceLevel") {
+            if matched.is_some() {
+                return Some(Invoice {
+                    xml,
+                    xmp: Some(digest(&packet)),
+                    profile_mismatch: true,
+                });
+            }
+            matched = Some(level);
+        }
+    }
     Some(Invoice {
         xml,
         xmp: Some(digest(&packet)),
-        profile_mismatch,
+        profile_mismatch: matched != Some(profile),
     })
 }
 
+#[inline(never)]
 fn text<'a>(value: JsonValue<'a>, field: &str) -> Option<&'a str> {
     value.lookup(field)?.as_str()
 }
@@ -230,9 +249,11 @@ fn findings(
             return None;
         }
     }
+    let mut xml_buf = [0u8; 64];
+    let xml_hex = hex_str(xml, &mut xml_buf);
     if text(report, "policy")? != "applicable"
-        || text(report, "xml_sha256")? != xml.to_string()
-        || text(report, "outer_sha256")? != xml.to_string()
+        || text(report, "xml_sha256")? != xml_hex
+        || text(report, "outer_sha256")? != xml_hex
         || !report.lookup("xmp_sha256")?.is_null()
     {
         return None;
@@ -283,7 +304,7 @@ fn findings(
             diagnostics.push(Diagnostic::new(
                 rule,
                 level,
-                format!("{rule} at {location}."),
+                weavon_data::concat4(rule, " at ", location, "."),
             ));
         }
     }
@@ -344,15 +365,11 @@ pub(super) fn check(arguments: &[String], structured: bool) -> Result<i32> {
         }
     }
     let path = Path::new(source.ok_or_else(|| opt_err!("Give an invoice file."))?);
-    let refuse = || {
-        let (status, text) = refusal(
-            &companion::missing(Peer::Press, "invoice.xml. "),
-            Vec::new(),
-            SourceMap::new(),
-            format,
-        )?;
+    let refuse_with = |error: &weavon::Error| {
+        let (status, text) = refusal(error, Vec::new(), SourceMap::new(), format)?;
         publish(format, status, &text)
     };
+    let refuse = || refuse_with(&companion::missing(Peer::Press, "invoice.xml. "));
     if sandbox {
         return refuse();
     }
@@ -395,8 +412,7 @@ pub(super) fn check(arguments: &[String], structured: bool) -> Result<i32> {
                     "E_COMPANION_MISSING" | "E_PACK_ROOT_MISSING"
                 ) =>
             {
-                let (status, text) = refusal(&error, Vec::new(), SourceMap::new(), format)?;
-                return publish(format, status, &text);
+                return refuse_with(&error);
             }
             _ => return fail(false),
         }
@@ -441,21 +457,23 @@ pub(super) fn check(arguments: &[String], structured: bool) -> Result<i32> {
     }
     let mut json = JsonWriter::new();
     json.object(|out| {
-        out.field_str("outer_sha256", &outer.to_string())
-            .field_str("xml_sha256", &xml.to_string())
-            .field_str(
-                "descriptor_sha256",
-                &digest(policy.descriptor.as_bytes()).to_string(),
-            )
-            .field_str("closure_sha256", &descriptor.closure_sha256.to_string());
+        let mut hex = [0u8; 64];
+        for (key, value) in [
+            ("outer_sha256", outer),
+            ("xml_sha256", xml),
+            ("descriptor_sha256", digest(policy.descriptor.as_bytes())),
+            ("closure_sha256", descriptor.closure_sha256),
+        ] {
+            out.field_str(key, hex_str(value, &mut hex));
+        }
         if let Some(value) = invoice.xmp {
-            out.field_str("xmp_sha256", &value.to_string());
+            out.field_str("xmp_sha256", hex_str(value, &mut hex));
         }
     });
     let detail = Detail {
         name: "invoice",
         json: json.into_string(),
-        text: format!("Checked {}.\n", descriptor.scenario),
+        text: weavon_data::concat3("Checked ", descriptor.scenario, ".\n"),
     };
     let text = render_with_details(
         &[detail],

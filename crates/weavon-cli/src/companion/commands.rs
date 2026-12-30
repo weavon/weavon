@@ -9,14 +9,22 @@ pub(crate) fn host(peer: Peer) -> Result<InstalledHost> {
     Ok(InstalledHost::new(pack_loader::packs_dir(), roots))
 }
 
+#[inline(never)]
 pub(crate) fn missing(peer: Peer, context: &str) -> BoxError {
     let reason = missing_companion(peer, pack_loader::trusted_roots().is_ok());
     let advice = reason.guidance.or(reason.fix).unwrap_or_default();
-    let message = format!(
-        "{}: {context}A verified {} companion is required. {advice}",
+    let mut message = String::with_capacity(96);
+    for part in [
         reason.code,
-        peer.name()
-    );
+        ": ",
+        context,
+        "A verified ",
+        peer.name(),
+        " companion is required. ",
+        advice,
+    ] {
+        message.push_str(part);
+    }
     weavon::error::missing_companion(&message, reason.fix.and_then(|s| s.strip_prefix("Fix: ")))
         .into()
 }
@@ -29,10 +37,9 @@ fn peer(name: &str) -> Result<Peer> {
     }
 }
 
-const PACK_USAGE: &str = "Usage: weavon pack install press|proof [--from DIR]\n       weavon pack import DIR\n       weavon pack list\n       weavon pack verify press|proof\n       weavon doctor pack\n\nOptions:\n      --from DIR   Install a signed companion pack from DIR.\n  -h, --help       Show this text.\n";
-
+#[inline(never)]
 pub(crate) fn pack_command(args: &[String], doctor: bool, json: crate::JsonMode) -> Result<i32> {
-    let usage = PACK_USAGE;
+    let usage = crate::subcommands::topic("pack");
     if matches!(args, [arg] if arg == "--help" || arg == "-h") {
         if json == crate::JsonMode::Output {
             return crate::help::json(Some("pack"));
@@ -95,12 +102,13 @@ pub(crate) fn pack_command(args: &[String], doctor: bool, json: crate::JsonMode)
                     for (peer, checked) in &verified {
                         w.item(|w| {
                             w.object(|w| {
+                                let mut hex = [0u8; 64];
                                 w.field_str("name", peer.name())
                                     .field_str("version", &checked.version)
                                     .field_u64("generation", checked.generation)
                                     .field_str(
                                         "executable_sha256",
-                                        &checked.executable_sha256.to_string(),
+                                        super::pdf::hex_str(checked.executable_sha256, &mut hex),
                                     );
                             });
                         });
@@ -118,13 +126,15 @@ pub(crate) fn pack_command(args: &[String], doctor: bool, json: crate::JsonMode)
         output.push_str("The pack root is configured.\n");
     }
     for (peer, checked) in verified {
-        output.push_str(&format!(
-            "{} {} generation {} {}\n",
-            peer.name(),
-            checked.version,
-            checked.generation,
-            checked.executable_sha256
-        ));
+        let mut hex = [0u8; 64];
+        output.push_str(peer.name());
+        output.push(' ');
+        output.push_str(&checked.version);
+        output.push_str(" generation ");
+        let _ = std::fmt::Write::write_fmt(&mut output, format_args!("{}", checked.generation));
+        output.push(' ');
+        output.push_str(super::pdf::hex_str(checked.executable_sha256, &mut hex));
+        output.push('\n');
     }
     crate::write_stdout(output.as_bytes())?;
     Ok(0)

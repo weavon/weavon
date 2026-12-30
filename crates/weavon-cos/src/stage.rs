@@ -13,16 +13,26 @@ thread_local! {
     static DECODER: RefCell<Option<Rc<dyn StreamStageDecoder>>> = const { RefCell::new(None) };
 }
 
+/// Restores the previous stream decoder on drop.
+pub struct StreamDecoderGuard(Option<Rc<dyn StreamStageDecoder>>);
+
+impl Drop for StreamDecoderGuard {
+    #[inline(never)]
+    fn drop(&mut self) {
+        DECODER.replace(self.0.take());
+    }
+}
+
+/// Installs a stream decoder for this thread until the returned guard drops.
+#[inline(never)]
+pub fn enter_stream_decoder(decoder: Rc<dyn StreamStageDecoder>) -> StreamDecoderGuard {
+    StreamDecoderGuard(DECODER.replace(Some(decoder)))
+}
+
 /// Use a decoder for synchronous PDF operations on this thread. Nested calls
 /// restore their caller's decoder even when the operation unwinds.
 pub fn with_stream_decoder<T>(decoder: Rc<dyn StreamStageDecoder>, run: impl FnOnce() -> T) -> T {
-    struct Restore(Option<Rc<dyn StreamStageDecoder>>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            DECODER.replace(self.0.take());
-        }
-    }
-    let _restore = Restore(DECODER.replace(Some(decoder)));
+    let _restore = enter_stream_decoder(decoder);
     run()
 }
 
