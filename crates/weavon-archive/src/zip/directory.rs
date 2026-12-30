@@ -61,6 +61,7 @@ impl EndRecord {
     /// Reads the end record at `eocd` and its ZIP64 record. Returns `None`
     /// when the ZIP64 record is damaged or describes a different directory
     /// than the end record.
+    #[inline(never)]
     pub(super) fn read(bytes: &[u8], eocd: usize) -> Option<Self> {
         let mut fields = Fields::at(bytes, eocd + 4)?;
         let short16 = [fields.u16()?, fields.u16()?, fields.u16()?, fields.u16()?];
@@ -179,6 +180,7 @@ pub(super) fn parse_directory<'a>(bytes: &'a [u8], record: &EndRecord) -> Option
     Some(Directory { entries, start })
 }
 
+#[inline(never)]
 pub(super) fn parse_central_entry<'a>(fields: &mut Fields<'a>, prefix: u64) -> Option<Entry<'a>> {
     let header = fields.rest;
     if fields.u32()? != CENTRAL_SIG {
@@ -276,6 +278,7 @@ pub(super) fn missing_directory(bytes: &[u8], saw_eocd: bool) -> ArchiveOpenErro
 /// Sets each entry end to the next local header start or to the directory
 /// start. Entries that share a local header get no data, so overlapping
 /// entries cannot reuse compressed bytes.
+#[inline(never)]
 pub(super) fn set_entry_ends(entries: &mut [Entry<'_>], directory_start: u64) {
     let mut order: Vec<usize> = (0..entries.len()).collect();
     order.sort_cold_by_key(|&idx| entries.at(idx).header_start);

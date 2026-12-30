@@ -80,6 +80,7 @@ impl Writer<'_> {
         result
     }
 
+    #[inline(never)]
     fn any_table(&mut self, out: &mut Page, table: &Table, depth: usize) -> Result<()> {
         let limit = self.max_depth();
         if !nests_within(&table.caption.long, limit) {
@@ -296,6 +297,7 @@ impl Layout {
         }
     }
 
+    #[inline(never)]
     fn list(self) -> Doc {
         vcat(self.rows.into_iter().map(|row| {
             let mut cells = Vec::new();

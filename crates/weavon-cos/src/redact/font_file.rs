@@ -41,6 +41,7 @@ pub(crate) fn searchable(program: &[u8]) -> &[u8] {
 /// glyph. Returns `None` when `program` is not a font file, or when the
 /// `name` table is absent, too short, or shares bytes with another part of
 /// the file.
+#[inline(never)]
 pub(crate) fn without_names(program: &[u8]) -> Option<Vec<u8>> {
     let tables = tables(program)?;
     let find = |tag: &[u8; 4]| tables.iter().find(|table| table.tag == *tag);

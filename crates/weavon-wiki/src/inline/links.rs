@@ -14,6 +14,7 @@ use crate::reader::Parser;
 use crate::scan::{Region, Scan};
 
 impl Parser<'_> {
+    #[inline(never)]
     pub(super) fn reference(
         &mut self,
         scan: &Scan<'_>,
@@ -63,6 +64,7 @@ impl Parser<'_> {
         Ok(Some((end, Some(Inline::Note(content)))))
     }
 
+    #[inline(never)]
     pub(super) fn doku_link(&mut self, scan: &Scan<'_>, r: Region, depth: usize) -> Result<Parsed> {
         let fields = scan.split(r.body, r.close, "|");
         let name = str_range(scan.text, r.body, fields.at(0).1).trim();
@@ -82,6 +84,7 @@ impl Parser<'_> {
         Ok(Some((r.end, Some(link(Attr::default(), label, &url, "")))))
     }
 
+    #[inline(never)]
     pub(super) fn media_link(
         &mut self,
         scan: &Scan<'_>,
@@ -245,6 +248,7 @@ impl Parser<'_> {
         Ok(Some((r.end, Some(link(attr, content, &target, "")))))
     }
 
+    #[inline(never)]
     pub(super) fn doku_image(
         &mut self,
         scan: &Scan<'_>,

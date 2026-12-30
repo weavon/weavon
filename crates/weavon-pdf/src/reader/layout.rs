@@ -261,6 +261,7 @@ fn marker(text: &str) -> Option<Marker> {
 }
 
 /// Removes the list marker from the start of inlines.
+#[inline(never)]
 fn strip_marker(inlines: &mut Vec<Inline>) {
     let Some(Inline::Str(first)) = inlines.first_mut() else {
         return;

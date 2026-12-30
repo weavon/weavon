@@ -4,6 +4,7 @@ use super::*;
 
 /// Reads the frame header of a JPEG file. The pixels stay compressed, and
 /// the caller puts the file bytes in [`Image::data`].
+#[inline(never)]
 pub(super) fn parse_jpeg(bytes: &[u8]) -> std::result::Result<Image, Failure> {
     let truncated = || cold!("the JPEG file is truncated");
     let mut pos = 2;

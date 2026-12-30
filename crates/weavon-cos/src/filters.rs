@@ -151,6 +151,7 @@ impl Filter {
         result
     }
 
+    #[inline(never)]
     fn read(
         self,
         input: &mut dyn Read,

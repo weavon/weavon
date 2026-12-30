@@ -91,6 +91,7 @@ impl Style {
 /// in WinAnsiEncoding, else the font of `fallback`. In a file that needs
 /// embedded fonts, the font of `fallback` comes before a font whose glyphs
 /// are not all in the file.
+#[inline(never)]
 fn style(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
@@ -186,6 +187,7 @@ fn has_whole_program(overlay: &Overlay<'_, '_>, dict: &Dict) -> Result<bool> {
             .any(|key| descriptor.get(key).is_some()))
 }
 
+#[inline(never)]
 pub(crate) fn text_appearance(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
@@ -364,6 +366,7 @@ pub(crate) fn form_dict(bbox: Bounds, matrix: Option<Matrix>, resources: Dict) -
 
 /// Returns the on appearance and the off appearance of a check box. The
 /// check mark is a line, so it needs no font.
+#[inline(never)]
 pub(crate) fn check_appearances(rect: Bounds) -> (Stream, Stream) {
     let size = rect.height().min(rect.width()) * 0.6;
     let left = (rect.width() - size) / 2.0;
@@ -425,6 +428,7 @@ fn color_op(characteristics: &Dict, key: &[u8], stroke: bool) -> Option<Vec<u8>>
     Some(content::op_bytes(operator, &numbers))
 }
 
+#[inline(never)]
 fn wrap(style: &Style, text: &str, size: f64, width: f64) -> Vec<Vec<u8>> {
     let fits = |bytes: &[u8]| style.font.text_width(bytes) * size / 1000.0 <= width;
     let mut lines = Vec::new();

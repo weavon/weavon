@@ -26,6 +26,7 @@ impl IccColorSpace {
 }
 
 /// Validates an uncompressed ICC profile header (ISO 15076-1 / ICC.1) and optional `/N` entry.
+#[inline(never)]
 pub(super) fn validate_icc_profile(
     decoded: &[u8],
     stream_dict: &Dict,
@@ -172,6 +173,7 @@ pub(super) fn scan_content_device_color(
     }
 }
 
+#[inline(never)]
 pub(super) fn scan_device_color_spaces(doc: &mut Document<'_>, pages: &[Page]) -> DeviceColorUsage {
     let mut usage = DeviceColorUsage::default();
     let mut visited_xobjs: HashSet<u32> = HashSet::new();
@@ -256,6 +258,7 @@ pub(super) fn scan_device_color_spaces(doc: &mut Document<'_>, pages: &[Page]) -
     usage
 }
 
+#[inline(never)]
 pub(super) fn check_output_intents(
     doc: &mut Document<'_>,
     catalog: &Dict,

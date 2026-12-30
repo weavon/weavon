@@ -23,6 +23,7 @@ pub(super) fn has_permitted_standard_encoding(doc: &mut Document<'_>, fdict: &Di
     }
 }
 
+#[inline(never)]
 pub(super) fn is_valid_tounicode_stream(
     doc: &mut Document<'_>,
     fdict: &Dict,
@@ -51,6 +52,7 @@ pub(super) fn is_valid_tounicode_stream(
 
 /// Returns the resources of each normal appearance on the pages. The
 /// `/N` entry is one form, or one form for each state (ISO 32000-1, 12.5.5).
+#[inline(never)]
 fn appearance_resources(doc: &mut Document<'_>, pages: &[Page]) -> Vec<Rc<Dict>> {
     let mut found = Vec::new();
     for page in pages {
@@ -82,6 +84,7 @@ fn appearance_resources(doc: &mut Document<'_>, pages: &[Page]) -> Vec<Rc<Dict>>
     found
 }
 
+#[inline(never)]
 pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> [Verdict; 2] {
     let mut visited_resources: HashSet<u32> = HashSet::new();
     let mut visited_fonts: HashSet<u32> = HashSet::new();

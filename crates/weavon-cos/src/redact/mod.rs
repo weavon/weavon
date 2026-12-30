@@ -340,6 +340,7 @@ struct Run<'r> {
 }
 
 impl Run<'_> {
+    #[inline(never)]
     fn page(
         &mut self,
         overlay: &mut Overlay<'_, '_>,
@@ -429,6 +430,7 @@ impl Run<'_> {
         Ok(covered || orphan)
     }
 
+    #[inline(never)]
     fn redact_appearances(&mut self, overlay: &mut Overlay<'_, '_>, dict: &Dict) -> Result<()> {
         if self.patterns.is_empty() && !self.options.image_metadata {
             return Ok(());
@@ -514,6 +516,7 @@ impl Run<'_> {
         edit.finish(overlay)
     }
 
+    #[inline(never)]
     fn sweep(&mut self, overlay: &mut Overlay<'_, '_>) -> Result<()> {
         if self.options.strip_metadata {
             overlay.set_info(None);
@@ -563,6 +566,7 @@ impl Run<'_> {
 
     /// Renames the keys of the `/Dests` dictionary of the catalog (ISO
     /// 32000-1, 12.3.2.3).
+    #[inline(never)]
     fn rename_destinations(&mut self, overlay: &mut Overlay<'_, '_>) -> Result<()> {
         let root = overlay.root()?;
         let catalog = overlay.dict_at(root)?;
@@ -575,6 +579,7 @@ impl Run<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn redact_undrawn_content(&mut self, overlay: &mut Overlay<'_, '_>) -> Result<()> {
         let reachable = overlay.reachable()?;
         let glyphs = Uses::read(overlay, &reachable)?.glyphs;
@@ -639,6 +644,7 @@ impl Run<'_> {
         Ok(Some(Stream::owned(dict, flate_encode(&clean)?)))
     }
 
+    #[inline(never)]
     fn scrub_stream(
         &mut self,
         overlay: &Overlay<'_, '_>,
@@ -700,6 +706,7 @@ impl Run<'_> {
         Ok(Some(Stream::owned(dict, clean)))
     }
 
+    #[inline(never)]
     fn stripped_packet(&self, overlay: &Overlay<'_, '_>, r: ObjRef) -> Result<Stream> {
         let catalog = overlay.dict_at(overlay.root()?)?;
         let main = overlay.stream(catalog.get(b"Metadata"))?;

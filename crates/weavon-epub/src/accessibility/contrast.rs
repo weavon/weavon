@@ -287,6 +287,7 @@ struct LowContrast {
 }
 
 impl LowContrast {
+    #[inline(never)]
     fn of(style: Style) -> Option<Self> {
         let is_visible = style.pixels.is_none_or(|pixels| pixels > 0.0);
         let ground = style

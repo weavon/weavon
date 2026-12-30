@@ -161,6 +161,7 @@ struct OpenLabel<'a> {
 }
 
 impl<'a> Labels<'a> {
+    #[inline(never)]
     fn of(html: &'a XmlElement) -> Self {
         let named: HashSet<&str> = descendants_last_first(html)
             .flat_map(|element| {
@@ -204,6 +205,7 @@ impl<'a> Labels<'a> {
 
     /// An `aria-label` or an `alt` replaces the content of its element. The
     /// child elements then go to `separate`, because a label can name them.
+    #[inline(never)]
     fn open(
         &mut self,
         element: &'a XmlElement,

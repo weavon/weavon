@@ -187,6 +187,7 @@ pub fn unshared_claims(doc: &CosDoc<'_>, other: &CosDoc<'_>) -> CosResult<Standa
 }
 
 /// A PDF/UA claim needs a PDF that is `tagged` as a whole.
+#[inline(never)]
 pub(crate) fn shared_packet<'d, 's: 'd>(
     doc: &CosDoc<'s>,
     others: impl Iterator<Item = &'d CosDoc<'s>>,

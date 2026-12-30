@@ -291,6 +291,7 @@ pub fn reorder_pages(doc: &CosDoc<'_>, order: &PageRange, out: &mut dyn Write) -
 ///
 /// The errors of [`IncrementalWriter::new`], [`CosDoc::get_object`] and
 /// [`IncrementalWriter::write_to`].
+#[inline(never)]
 pub fn set_info(
     doc: &CosDoc<'_>,
     entries: &[(InfoKey, Option<&str>)],
@@ -341,6 +342,7 @@ fn live_dict(doc: &CosDoc<'_>, r: ObjRef) -> Result<Option<Dict>> {
         .cloned())
 }
 
+#[inline(never)]
 fn update_pages(
     doc: &CosDoc<'_>,
     pages: &PageRange,

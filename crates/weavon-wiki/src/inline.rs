@@ -35,6 +35,7 @@ impl Parser<'_> {
         self.inline_range(scan, start, end, depth, &delimiters)
     }
 
+    #[inline(never)]
     pub(crate) fn preformatted_line(
         &mut self,
         scan: &Scan<'_>,

@@ -16,6 +16,7 @@ pub(super) struct Type3 {
 }
 
 impl Font {
+    #[inline(never)]
     pub(super) fn read(check: &Check<'_, '_>, value: Option<&Object>) -> Result<Font> {
         let doc = check.doc;
         let Some((object, Indirect::Object(Object::Dict(font)))) = follow(doc, value)? else {

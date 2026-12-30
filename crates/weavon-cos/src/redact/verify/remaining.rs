@@ -80,6 +80,7 @@ impl Reader<'_> {
         }
     }
 
+    #[inline(never)]
     pub(super) fn content(&mut self, items: &[Item], unused: &Unused, data: &[u8]) -> Option<()> {
         for item in items {
             match item {
@@ -254,6 +255,7 @@ pub fn audit_text(doc: &CosDoc<'_>) -> CosResult<PdfAudit> {
 }
 
 #[doc(hidden)]
+#[inline(never)]
 pub fn count_text_matches(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> CosResult<usize> {
     let patterns = compile_text_patterns(targets)?;
     if patterns.is_empty() {
@@ -369,6 +371,7 @@ fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> 
 }
 
 impl Check<'_> {
+    #[inline(never)]
     fn undrawn_stream(
         &mut self,
         overlay: &Overlay<'_, '_>,

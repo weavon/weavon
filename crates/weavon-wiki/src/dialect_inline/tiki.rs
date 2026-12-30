@@ -90,6 +90,7 @@ fn attributes(mut text: &str) -> Option<Vec<(Text, Text)>> {
     (!attributes.is_empty()).then_some(attributes)
 }
 
+#[inline(never)]
 pub(super) fn image(content: &str) -> Option<Inline> {
     let attributes = attributes(content)?;
     let get = |name: &str| {

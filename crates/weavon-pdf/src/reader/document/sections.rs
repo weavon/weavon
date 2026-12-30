@@ -221,6 +221,7 @@ impl<'a> Document<'a> {
 
     /// Scans the whole file for `n g obj` and `trailer`, for files with
     /// broken cross-reference data. Each scan reads each byte one time.
+    #[inline(never)]
     pub(super) fn reconstruct(&mut self) -> Result<()> {
         self.entries.clear();
         self.cache.clear();

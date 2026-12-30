@@ -10,6 +10,7 @@ use super::{
     chapters::Heading, escape_package as escape, fill, metadata::Metadata, resources::clean,
 };
 
+#[inline(never)]
 pub(super) fn documents(
     headings: &[Heading],
     metadata: &Metadata,

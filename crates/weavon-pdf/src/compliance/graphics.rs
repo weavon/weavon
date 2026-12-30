@@ -330,6 +330,7 @@ impl Walk<'_, '_> {
         }
     }
 
+    #[inline(never)]
     fn inline_image<'a>(
         &mut self,
         parser: &mut Counted<'a>,

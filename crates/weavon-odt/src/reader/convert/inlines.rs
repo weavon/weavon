@@ -376,6 +376,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         Ok(())
     }
 
+    #[inline(never)]
     fn read_external_math_object(&mut self, href: &str) -> Result<FrameFormula> {
         let label = self.body.label();
         let Source::Package(archive) = &mut self.source else {

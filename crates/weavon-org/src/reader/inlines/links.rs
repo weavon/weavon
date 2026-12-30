@@ -112,6 +112,7 @@ impl Parser<'_> {
         self.inlines(&desc.replace('\n', " "), depth + 1)
     }
 
+    #[inline(never)]
     pub(super) fn footnote(
         &mut self,
         inside: &str,
@@ -172,6 +173,7 @@ impl Parser<'_> {
         ))
     }
 
+    #[inline(never)]
     pub(super) fn citation(&mut self, raw: &str, depth: usize) -> Result<Option<Inline>> {
         let text = raw.get(5..raw.len() - 1).unwrap_or_default();
         let style_end = text
@@ -256,6 +258,7 @@ impl Parser<'_> {
 }
 
 /// Reads an org-ref citation link such as `cite:&key1,key2`.
+#[inline(never)]
 pub(super) fn org_ref_citation(tail: &str, native: bool) -> Option<(usize, Inline)> {
     // The command is a short ASCII word, so the colon search stops early.
     let length = tail
@@ -328,6 +331,7 @@ pub(super) fn standard_uri(text: &str) -> bool {
     weavon_data::cold::contains_line(weavon_data::cold::ORG_SCHEMES, &scheme.to_ascii_lowercase())
 }
 
+#[inline(never)]
 pub(super) fn bare_uri(text: &str) -> Option<&str> {
     if !standard_uri(text)
         || text.split_once(':').is_some_and(|(scheme, path)| {

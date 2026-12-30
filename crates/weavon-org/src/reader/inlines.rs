@@ -474,6 +474,7 @@ impl Parser<'_> {
         }
     }
 
+    #[inline(never)]
     fn expand(&mut self, expression: &str, depth: usize) -> Result<Option<Vec<Inline>>> {
         let (name, args) = expression
             .split_once('(')
@@ -586,6 +587,7 @@ fn raw_inline<'a>(text: &'a str, index: &Index, pos: usize) -> Option<(usize, &'
 
 /// Reads an inline source block `src_LANG[HEADERS]{BODY}`. A block that
 /// exports no code gives nothing.
+#[inline(never)]
 fn inline_source(text: &str, index: &Index, pos: usize) -> Option<(usize, TokenItem)> {
     let start = pos + "src_".len();
     let lang_end = index.word_end(text, start);

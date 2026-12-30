@@ -17,6 +17,7 @@ use crate::{
     words,
 };
 
+#[inline(never)]
 pub(crate) fn read(
     text: &str,
     limits: &Limits,
@@ -270,6 +271,7 @@ fn convert(
     Ok(sorted(map))
 }
 
+#[inline(never)]
 fn name_fields(record: &Record<'_>, map: &mut Fields) -> Result<()> {
     let use_prefix = record.option("useprefix", "true")
         || record
@@ -296,6 +298,7 @@ fn name_fields(record: &Record<'_>, map: &mut Fields) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 fn plain_fields(record: &Record<'_>, map: &mut Fields) -> Result<()> {
     for &(key, field) in &[
         ("abstract", "abstract"),
@@ -328,6 +331,7 @@ fn plain_fields(record: &Record<'_>, map: &mut Fields) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 fn series_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()> {
     if let Some(value) = record.get("series") {
         let localized = bibstring(value);
@@ -356,6 +360,7 @@ fn series_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()
     Ok(())
 }
 
+#[inline(never)]
 fn publication_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()> {
     let genre = record
         .get("type")
@@ -442,6 +447,7 @@ fn publication_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Resu
     Ok(())
 }
 
+#[inline(never)]
 fn identifier_fields(record: &Record<'_>, map: &mut Fields, kind: &str) {
     if record.get("url").is_none()
         && (!record.option("url", "false") || kind == "webpage")
@@ -466,6 +472,7 @@ fn identifier_fields(record: &Record<'_>, map: &mut Fields, kind: &str) {
     }
 }
 
+#[inline(never)]
 fn date_fields(record: &Record<'_>, map: &mut Fields) {
     if let Some(date) = date_field(record, "date").or_else(|| year_month_day(record)) {
         string(map, "issued", &date);
@@ -496,6 +503,7 @@ fn date_fields(record: &Record<'_>, map: &mut Fields) {
     }
 }
 
+#[inline(never)]
 fn titles(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()> {
     let mut title = record.compound(["title", "subtitle", "titleaddon"], true)?;
     let main = record.compound(["maintitle", "mainsubtitle", "maintitleaddon"], true)?;

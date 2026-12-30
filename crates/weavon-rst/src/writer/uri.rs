@@ -9,6 +9,7 @@ pub(super) fn bare_link<'a>(label: &'a [Inline], url: &str) -> Option<&'a str> {
 }
 
 /// The host is a name, never an IP literal.
+#[inline(never)]
 fn is_uri(url: &str) -> bool {
     let Some((scheme, rest)) = url.split_once(':') else {
         return false;

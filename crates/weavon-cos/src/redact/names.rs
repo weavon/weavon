@@ -30,6 +30,7 @@ pub(crate) struct Names<'p> {
 }
 
 impl<'p> Names<'p> {
+    #[inline(never)]
     pub(crate) fn new(patterns: &'p [Pattern], limits: &'p CosLimits) -> Self {
         Names {
             patterns,

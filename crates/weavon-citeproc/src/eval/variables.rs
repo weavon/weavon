@@ -5,6 +5,7 @@ use weavon_core::shared::{str_from, str_range};
 use weavon_data::{concat2, i64_str, parse_i64, prefix_i64_padded};
 
 impl<'a> Eval<'a, '_> {
+    #[inline(never)]
     pub(super) fn variable(
         &mut self,
         form: VariableForm,

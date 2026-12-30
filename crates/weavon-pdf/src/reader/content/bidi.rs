@@ -538,6 +538,7 @@ pub(super) fn rebuild_with_swapped_ws(raw: &str, core: &str) -> String {
 /// Reorders visual-order RTL text runs extracted from PDF content streams back
 /// into logical Unicode order (both within each run and across adjacent runs
 /// on the same baseline with the same marked-content context).
+#[inline(never)]
 pub(super) fn normalize_rtl_runs(
     runs: &mut [TextRun],
     actual_ranges: &[Vec<std::ops::Range<usize>>],
@@ -647,6 +648,7 @@ fn reorder_runs(runs: &mut [TextRun], order: &[usize]) {
     }
 }
 
+#[inline(never)]
 fn normalize_rtl_base_segment(seg: &mut [TextRun], seg_actual: Option<&[ActualRanges]>) {
     if let [run] = seg {
         run.text = visual_rtl_to_logical_with_base(&run.text, ranges_of(seg_actual, 0), true);
@@ -692,6 +694,7 @@ fn normalize_rtl_base_segment(seg: &mut [TextRun], seg_actual: Option<&[ActualRa
 /// whose separating space sits on the leading edge of the RTL
 /// run, and digit/neutral runs bridged between RTL runs) and
 /// convert individual RTL runs in place.
+#[inline(never)]
 fn normalize_ltr_base_segment(seg: &mut [TextRun], seg_actual: Option<&[ActualRanges]>) {
     let mut idx = 0usize;
     let mut prev_end = 0usize;

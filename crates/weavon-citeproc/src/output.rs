@@ -345,6 +345,7 @@ fn join(mut parts: Vec<Vec<Inline>>) -> Vec<Inline> {
 }
 
 /// `addFormatting`.
+#[inline(never)]
 pub fn add_formatting(
     locale: &Locale,
     formatting: &Formatting,

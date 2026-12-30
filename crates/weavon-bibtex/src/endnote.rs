@@ -10,6 +10,7 @@ use weavon_data::{concat2, parse_i64, prefix_i64, prefix_i64_padded, push_u64_pa
 
 use crate::{Fields, document, joined, names, sorted, string};
 
+#[inline(never)]
 pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
     // Check the root after parsing all top-level nodes. This also detects text
     // before or after the root with the same error as a second root.
@@ -68,6 +69,7 @@ pub(super) fn read(sources: &Sources, _: &ReaderOptions, context: &mut Context) 
     Ok(document(references, false, context))
 }
 
+#[inline(never)]
 fn records(input: &str) -> Vec<Range<usize>> {
     let mut scanner = Scanner::new(input.as_bytes());
     let mut records = Vec::new();
@@ -172,6 +174,7 @@ fn text(element: &XmlElement) -> Cow<'_, str> {
     Cow::Owned(value)
 }
 
+#[inline(never)]
 fn reference(record: &XmlElement) -> MetaValue {
     let mut fields = Fields::new();
     let id = descendant(record, "key").or_else(|| descendant(record, "rec-number"));

@@ -162,6 +162,7 @@ impl Parser<'_> {
         Ok(items)
     }
 
+    #[inline(never)]
     pub(super) fn lists(
         &mut self,
         scan: &Scan<'_>,

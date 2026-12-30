@@ -194,6 +194,7 @@ impl Renderer<'_> {
         Ok(escaped)
     }
 
+    #[inline(never)]
     pub(super) fn quote(&self, body: &str, after: usize) -> Result<String> {
         let x = self.dialect == Dialect::XWiki;
         let content = if x {
@@ -225,6 +226,7 @@ impl Renderer<'_> {
         Ok(text)
     }
 
+    #[inline(never)]
     pub(super) fn image(&self, attr: &Attr, label: String, target: &str, title: &str) -> String {
         if self.dialect == Dialect::XWiki {
             let mut options = Vec::new();

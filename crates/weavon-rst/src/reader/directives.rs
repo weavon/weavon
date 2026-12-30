@@ -196,6 +196,7 @@ fn image(arg: &str, fields: &Options, alt: Vec<Inline>, figure: bool) -> Inline 
     }
 }
 
+#[inline(never)]
 fn image_size(text: &str, scale: Option<f64>) -> Option<String> {
     let integer_len = text.bytes().take_while(u8::is_ascii_digit).count();
     if integer_len == 0 {
@@ -261,6 +262,7 @@ struct DirectiveHead {
     content_start: usize,
 }
 
+#[inline(never)]
 fn directive_head(arg: &str, body: &[Line<'_>], code: bool) -> DirectiveHead {
     let mut arg = arg.trim().to_owned();
     let mut fields = Vec::new();
@@ -308,6 +310,7 @@ fn directive_head(arg: &str, body: &[Line<'_>], code: bool) -> DirectiveHead {
     }
 }
 
+#[inline(never)]
 fn math(arg: &str, fields: &Options, body: &[Line<'_>]) -> Block {
     let margin = margin(body);
     let argument = arg.lines().map(str::trim).gather().join("\n");
@@ -459,6 +462,7 @@ impl Parser<'_> {
         }
     }
 
+    #[inline(never)]
     fn target_definition(
         &mut self,
         name: &str,
@@ -492,6 +496,7 @@ impl Parser<'_> {
         TargetEnd::Block
     }
 
+    #[inline(never)]
     fn note_definition<'a>(
         &mut self,
         label: &str,
@@ -514,6 +519,7 @@ impl Parser<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn include_directive(
         &mut self,
         d: &Directive<'_>,
@@ -553,6 +559,7 @@ impl Parser<'_> {
         }
     }
 
+    #[inline(never)]
     fn directive(&mut self, d: &Directive<'_>, depth: usize) -> Result<Vec<Block>> {
         self.check_depth(depth)?;
         let Directive {
@@ -631,6 +638,7 @@ impl Parser<'_> {
         Ok(one(single))
     }
 
+    #[inline(never)]
     fn image_directive(&mut self, d: &Directive<'_>, depth: usize) -> Result<Block> {
         let Directive {
             line,
@@ -685,6 +693,7 @@ impl Parser<'_> {
         })
     }
 
+    #[inline(never)]
     fn generic_directive(&mut self, d: &Directive<'_>, depth: usize) -> Result<Block> {
         let Directive {
             line,
@@ -727,6 +736,7 @@ impl Parser<'_> {
         Ok(Block::div(attr, content))
     }
 
+    #[inline(never)]
     fn include(
         &mut self,
         arg: &str,

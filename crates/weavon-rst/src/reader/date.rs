@@ -34,6 +34,7 @@ impl Time {
 /// Reads an integer as the Haskell function `read` does. The number can have
 /// parentheses and white space around it, a `-` sign, and a `0x` or `0o`
 /// prefix.
+#[inline(never)]
 fn read_integer(text: &str) -> Option<i64> {
     let mut text = text.trim();
     while let Some(inner) = text
@@ -110,6 +111,7 @@ const NO_FLAGS: Flags = Flags {
 };
 
 impl Flags {
+    #[inline(never)]
     fn parse(text: &str) -> Option<(Flags, char, &str)> {
         let mut rest = text;
         let modifier = match take_if(&mut rest, |ch| matches!(ch, '-' | '_' | '0' | '^' | '#')) {

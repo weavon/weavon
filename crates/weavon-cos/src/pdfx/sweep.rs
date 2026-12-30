@@ -19,6 +19,7 @@ const ACTIONS_THAT_CHANGE_A_PAGE: &str = "\
     Movie Hide ResetForm ImportData SetOCGState Rendition GoTo3DView \
     RichMediaExecute";
 
+#[inline(never)]
 pub(super) fn check(check: &mut Check<'_, '_>) -> Result<()> {
     let mut seen = CosSet::new();
     let trailer = check.doc.trailer();
@@ -106,6 +107,7 @@ fn action(check: &mut Check<'_, '_>, name: &[u8], place: Place) {
     }
 }
 
+#[inline(never)]
 fn stream(check: &mut Check<'_, '_>, stream: &StreamRef, place: Place) -> Result<()> {
     let doc = check.doc;
     let dict = &stream.dict;

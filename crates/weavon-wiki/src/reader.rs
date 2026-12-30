@@ -307,6 +307,7 @@ impl Parser<'_> {
         })
     }
 
+    #[inline(never)]
     fn header(
         &mut self,
         scan: &Scan<'_>,
@@ -648,6 +649,7 @@ impl Parser<'_> {
         Ok(None)
     }
 
+    #[inline(never)]
     fn indented(
         &mut self,
         scan: &Scan<'_>,
@@ -708,6 +710,7 @@ impl Parser<'_> {
         ))
     }
 
+    #[inline(never)]
     fn doku_quote(
         &mut self,
         scan: &Scan<'_>,
@@ -756,6 +759,7 @@ impl Parser<'_> {
 
     /// Nests the quote lines by level. Lines of one level join with line
     /// breaks, and a code block drops the text lines before it, as in Pandoc.
+    #[inline(never)]
     fn quote_levels(&self, lines: Vec<(usize, QuoteLine)>, depth: usize) -> Result<Block> {
         let mut open: Vec<QuoteLevel> = Vec::new();
         for (level, line) in lines {

@@ -179,6 +179,7 @@ impl Writer<'_> {
         }
     }
 
+    #[inline(never)]
     fn doku_list(&mut self, list: List<'_>, depth: usize, out: &mut String) -> Result<bool> {
         self.depth(depth)?;
         // A list has one indent less in a cell of a table that is not in a list.
@@ -298,6 +299,7 @@ impl Writer<'_> {
         div.is_some_and(|blocks| self.body_wraps(unwrap_div(blocks), depth + 1)) | wraps
     }
 
+    #[inline(never)]
     fn doku_table(&mut self, table: &Table, depth: usize, out: &mut String) -> Result<()> {
         self.depth(depth)?;
         let caption =
@@ -456,6 +458,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn doku_link(
         &mut self,
         items: &[Inline],
@@ -479,6 +482,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn doku_image(
         &mut self,
         attr: &Attr,

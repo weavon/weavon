@@ -177,6 +177,7 @@ pub(super) struct Walker<'c, 'a, 's> {
 }
 
 impl<'c, 'a, 's> Walker<'c, 'a, 's> {
+    #[inline(never)]
     pub(super) fn new(check: &'c mut Check<'a, 's>) -> Self {
         let colors = Colors::new(check.doc, check.profile);
         Walker {
@@ -218,6 +219,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
         }
     }
 
+    #[inline(never)]
     pub(super) fn page(&mut self, dict: &Dict, resources: Option<&Object>) -> Result<()> {
         let doc = self.check.doc;
         let resources = match follow(doc, resources)? {
@@ -280,6 +282,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
         Ok(())
     }
 
+    #[inline(never)]
     fn stream(&mut self, job: &Job) -> Result<()> {
         let doc = self.check.doc;
         let Some(Indirect::Stream(stream)) = skip_damage(doc.load_object(job.object))? else {
@@ -722,6 +725,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
         Ok(())
     }
 
+    #[inline(never)]
     fn xobject(&mut self, name: &Name, state: State, scope: &mut Scope) -> Result<()> {
         let value = self.resource(scope, b"XObject", name)?;
         let Some((Some(object), Indirect::Stream(found))) = follow(self.check.doc, value.as_ref())?

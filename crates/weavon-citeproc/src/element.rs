@@ -219,6 +219,7 @@ pub(crate) fn date(node: &XmlElement) -> Element {
     }
 }
 
+#[inline(never)]
 fn date_part(node: &XmlElement) -> DatePart {
     let name = weavon_ast::match_name! { node.attr("name").unwrap_or_default(),
         "day" => DatePartName::Day,

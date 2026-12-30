@@ -70,6 +70,7 @@ impl Parser {
         })
     }
 
+    #[inline(never)]
     pub(super) fn list(
         &mut self,
         source: &mut Lines<'_>,
@@ -343,6 +344,7 @@ fn append_item(item: &mut Vec<Block>, items: Vec<Inline>, dialect: Dialect) {
     }
 }
 
+#[inline(never)]
 fn todo(text: &str) -> (Option<Inline>, &str) {
     for (marker, class_name) in [
         ("[ ]", "done0"),

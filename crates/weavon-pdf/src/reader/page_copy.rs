@@ -168,6 +168,7 @@ fn copy_page(
     Ok(file.out)
 }
 
+#[inline(never)]
 pub(super) fn check_streams(
     document: &mut Document<'_>,
     page: &Page,

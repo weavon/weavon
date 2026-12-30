@@ -196,6 +196,7 @@ impl Media<'_, '_> {
 
     /// Rasterizes an SVG image to PNG in pure Rust (native mode), at the
     /// requested resolution. A failure keeps the SVG path and reports it.
+    #[inline(never)]
     fn rasterize_svg(&mut self, svg: &[u8], source: Text) -> Result<Text> {
         let scale = (self.dpi.max(1) as f64 / 96.0).clamp(0.25, 16.0);
         let limits = weavon_vector::SvgLimits {
@@ -231,6 +232,7 @@ impl Media<'_, '_> {
         }
     }
 
+    #[inline(never)]
     fn convert_svg(&mut self, source: Text, options: &mut PdfOptions<'_>) -> Result<Text> {
         let name: Text = text_owned(weavon_ast::join_text!(sha1_hex(source.as_bytes()), ".pdf"));
         let pdf = join(&self.staging.root, &name);
@@ -280,6 +282,7 @@ impl Media<'_, '_> {
     }
 }
 
+#[inline(never)]
 fn stage_item(
     staging: &mut Staging<'_>,
     staged: &mut Vec<(Text, Option<Text>)>,

@@ -10,6 +10,7 @@ use super::sheets::use_first_row_as_header;
 use crate::ns::{DRAW, PRESENTATION, TABLE, is_el};
 
 impl Converter<'_, '_> {
+    #[inline(never)]
     pub(super) fn convert_presentation(&mut self, presentation: &XmlElement) -> Result<Vec<Block>> {
         let pages: Vec<&XmlElement> = presentation.children_ns(DRAW, "page").gather();
         for (index, page) in pages.iter().enumerate() {
@@ -27,6 +28,7 @@ impl Converter<'_, '_> {
         Ok(blocks)
     }
 
+    #[inline(never)]
     fn convert_slide(
         &mut self,
         index: usize,

@@ -42,6 +42,7 @@ impl<T> Pruned<T> {
     }
 }
 
+#[inline(never)]
 pub(crate) fn redact_structure(overlay: &mut Overlay<'_, '_>, removed: &Removed) -> Result<u64> {
     let root = overlay.root()?;
     let catalog = overlay.dict_at(root)?;

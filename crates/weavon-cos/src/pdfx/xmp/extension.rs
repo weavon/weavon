@@ -62,6 +62,7 @@ fn description<'v>(
 /// Reads the value of `pdfaExtension:schemas`. Returns `None` when a
 /// description does not have the fields of ISO 19005-2, Tables 5 to 9. The key
 /// of a schema is its namespace.
+#[inline(never)]
 pub(super) fn read(value: &Value) -> Option<Structures> {
     let Value::Array(b'B', items) = value else {
         return None;
@@ -75,6 +76,7 @@ pub(super) fn read(value: &Value) -> Option<Structures> {
     Some(schemas)
 }
 
+#[inline(never)]
 fn schema(value: &Value) -> Option<Structure> {
     let texts = "namespaceURI schema prefix";
     let found = description(value, SCHEMA, texts, "property", "valueType")?;

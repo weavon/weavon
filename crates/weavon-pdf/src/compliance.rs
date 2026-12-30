@@ -452,6 +452,7 @@ fn check_document(
     }
 }
 
+#[inline(never)]
 fn push_encrypted_checks(checks: &mut Checks, level: Option<ArchiveLevel>, run_ua1: bool) {
     if let Some(level) = level {
         let level_a = LEVEL_A_CHECKS.iter().map(|(id, _)| *id);
@@ -504,6 +505,7 @@ const UA_CHECKS: [(&str, DocumentCheck); 8] = [
     ),
 ];
 
+#[inline(never)]
 fn run_pdfua_checks(
     checks: &mut Checks,
     doc: &mut Document<'_>,
@@ -592,6 +594,7 @@ fn check_header_and_binary_comment(bytes: &[u8]) -> Verdict {
     )
 }
 
+#[inline(never)]
 fn check_trailer_id(doc: &mut Document<'_>) -> Verdict {
     let Some(id_obj) = doc.trailer.get("ID").cloned() else {
         return (false, say!("Trailer is missing required /ID array."));

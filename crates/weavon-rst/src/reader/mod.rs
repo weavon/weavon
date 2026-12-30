@@ -267,6 +267,7 @@ impl Parser<'_> {
     }
 }
 
+#[inline(never)]
 pub(super) fn read(
     sources: &Sources,
     options: &ReaderOptions,

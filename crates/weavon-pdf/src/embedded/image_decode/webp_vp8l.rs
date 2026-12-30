@@ -271,6 +271,7 @@ enum Vp8lTransform {
     },
 }
 
+#[inline(never)]
 pub(super) fn decode_vp8l(
     bytes: &[u8],
     context: &Context,

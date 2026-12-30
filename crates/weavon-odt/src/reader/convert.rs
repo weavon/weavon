@@ -192,6 +192,7 @@ impl<'a, 'b> Converter<'a, 'b> {
 
     /// Iterative pre-pass assigning Pandoc's sequential `"anchor"`, `"anchor-1"`, ...
     /// identifiers to all `<text:bookmark>` and `<text:bookmark-start>` elements.
+    #[inline(never)]
     fn collect_bookmarks(&mut self, root: &XmlElement) -> Result<()> {
         let mut stack: Vec<(&XmlElement, usize)> = one((root, 0));
         while let Some((el, depth)) = stack.pop() {

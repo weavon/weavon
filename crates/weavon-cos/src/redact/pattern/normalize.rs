@@ -187,6 +187,7 @@ pub(super) fn push_folded(text: &str, ignore_case: bool, out: &mut Vec<char>) {
     }
 }
 
+#[inline(never)]
 pub(crate) fn canonical_shadow(text: &str) -> Vec<String> {
     let chars: Vec<(char, usize)> = text.chars().map(|c| (c, 0)).gather();
     let mut out = Vec::new();
@@ -280,6 +281,7 @@ fn push_window(window: &mut VecDeque<char>, pattern: &Pattern, c: char) -> bool 
 }
 
 impl<'p> CharMatcher<'p> {
+    #[inline(never)]
     fn new(pattern: &'p Pattern) -> Self {
         Self {
             pattern,

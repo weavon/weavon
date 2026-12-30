@@ -91,6 +91,7 @@ impl<'a> BoolDec<'a> {
     }
 }
 
+#[inline(never)]
 pub(super) fn decode_vp8_lossy(
     bytes: &[u8],
     context: &Context,
@@ -232,6 +233,7 @@ struct Vp8FrameHeader {
     skip_prob: u8,
 }
 
+#[inline(never)]
 fn read_vp8_frame_header(hdr: &mut BoolDec<'_>) -> Vp8FrameHeader {
     let _color_space = hdr.read_flag();
     let _clamping = hdr.read_flag();
@@ -373,6 +375,7 @@ struct Vp8Left {
 }
 
 impl Vp8Frame {
+    #[inline(never)]
     fn read_macroblock(
         &mut self,
         hdr: &mut BoolDec<'_>,
@@ -454,6 +457,7 @@ impl Vp8Frame {
         }
     }
 
+    #[inline(never)]
     fn reconstruct(
         &mut self,
         part: &mut BoolDec<'_>,
@@ -666,6 +670,7 @@ fn vp8_decode_block(
     has_nz
 }
 
+#[inline(never)]
 fn vp8_iwht4x4(b: &mut [i16; 16]) {
     let mut tmp = [0i32; 16];
     for c in 0..4 {
@@ -836,6 +841,7 @@ const VP8_DIRECTIONS: [[i8; 16]; 8] = [
     [-3, 3, -2, 2, -2, 2, -1, 1, -1, 1, 0, 0, 0, 0, 0, 0],
 ];
 
+#[inline(never)]
 fn vp8_predict_4x4(
     plane: &mut [u8],
     stride: usize,

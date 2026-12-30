@@ -328,6 +328,7 @@ fn used_names(overlay: &Overlay<'_, '_>, contents: Option<&Object>) -> Result<Us
     Ok(Used::Names(used))
 }
 
+#[inline(never)]
 fn equal_objects(overlay: &Overlay<'_, '_>, reachable: &[ObjRef]) -> Result<Vec<(ObjRef, ObjRef)>> {
     let root = overlay.root()?;
     let info = match overlay.info() {
@@ -368,6 +369,7 @@ fn equal_objects(overlay: &Overlay<'_, '_>, reachable: &[ObjRef]) -> Result<Vec<
     Ok(redirects)
 }
 
+#[inline(never)]
 fn split_by_children(
     overlay: &Overlay<'_, '_>,
     nodes: &[(ObjRef, u32, Vec<ObjRef>)],
@@ -413,6 +415,7 @@ fn digest_of_ref(r: ObjRef) -> [u8; 32] {
     hasher.finish()
 }
 
+#[inline(never)]
 fn masked_digest(
     overlay: &Overlay<'_, '_>,
     node: &Node,

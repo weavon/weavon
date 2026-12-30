@@ -192,6 +192,7 @@ pub(super) fn assemble<'a, 's>(
 }
 
 impl Tree {
+    #[inline(never)]
     fn part<'a, 's>(
         &mut self,
         copier: &Copier<'a, 's>,
@@ -225,6 +226,7 @@ impl Tree {
         })
     }
 
+    #[inline(never)]
     fn append<'a, 's>(
         &mut self,
         copier: &mut Copier<'a, 's>,
@@ -363,6 +365,7 @@ impl Tree {
         Ok(())
     }
 
+    #[inline(never)]
     fn write(self, copier: &mut Copier<'_, '_>, root: ObjRef, limits: &CosLimits) -> Result<()> {
         let mut dict = Dict::new();
         dict.insert_name("Type", "StructTreeRoot");
@@ -419,6 +422,7 @@ impl Tree {
         Ok(())
     }
 
+    #[inline(never)]
     fn add_namespaces<'a, 's>(
         &mut self,
         copier: &mut Copier<'a, 's>,
@@ -465,6 +469,7 @@ impl Tree {
         Ok(())
     }
 
+    #[inline(never)]
     fn bind(
         &mut self,
         key: usize,
@@ -504,6 +509,7 @@ impl Tree {
         Ok(())
     }
 
+    #[inline(never)]
     fn read<'a, 's>(
         &mut self,
         copier: &Copier<'a, 's>,

@@ -654,6 +654,7 @@ impl Interpreter<'_, '_> {
 
     /// The marked content id and the actual text of the property list of a
     /// `BDC` operator: an inline dictionary or a named resource.
+    #[inline(never)]
     fn marked_properties(
         &mut self,
         operands: &[Object],
@@ -747,6 +748,7 @@ impl Interpreter<'_, '_> {
         }
     }
 
+    #[inline(never)]
     fn path_rect(&mut self, operands: &[Object]) {
         let number = |index: usize| operands.get(index).and_then(Object::as_f64);
         if let (Some(x), Some(y), Some(w), Some(h)) = (number(0), number(1), number(2), number(3)) {
@@ -815,6 +817,7 @@ impl Interpreter<'_, '_> {
         }
     }
 
+    #[inline(never)]
     fn finish_marked(&mut self, frame: Marked) {
         if self.stopped || frame.actual_emitted {
             return;

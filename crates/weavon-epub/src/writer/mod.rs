@@ -291,6 +291,7 @@ fn merge(fields: &mut TemplateContext, more: &TemplateContext) {
 
 /// Returns the template fields of each page, and the fields that Pandoc
 /// writes only on the title page and the cover page.
+#[inline(never)]
 fn page_fields(
     meta: &Meta,
     language: &str,
@@ -326,6 +327,7 @@ fn page_fields(
     Ok((base, document_fields))
 }
 
+#[inline(never)]
 fn render_cover(
     pages: &Pages<'_>,
     mut fields: TemplateContext,
@@ -352,6 +354,7 @@ fn render_cover(
     Ok(page)
 }
 
+#[inline(never)]
 fn render_title_page(
     pages: &Pages<'_>,
     mut fields: TemplateContext,
@@ -377,6 +380,7 @@ fn render_title_page(
     Ok((page, has_title))
 }
 
+#[inline(never)]
 fn render_chapters(
     pages: &Pages<'_>,
     chapters: Vec<Chapter>,
@@ -442,6 +446,7 @@ fn render_chapters(
     Ok(rendered)
 }
 
+#[inline(never)]
 fn nav_page(
     pages: &Pages<'_>,
     nav_body: &str,
@@ -501,6 +506,7 @@ struct Files<'a> {
 }
 
 impl Files<'_> {
+    #[inline(never)]
     fn package_document(
         &self,
         metadata: &Metadata,
@@ -552,6 +558,7 @@ impl Files<'_> {
         opf.finish(direction, self.cover_page.is_some())
     }
 
+    #[inline(never)]
     fn write_package(
         self,
         context: &Context,
@@ -611,6 +618,7 @@ impl Files<'_> {
     }
 }
 
+#[inline(never)]
 fn default_template(version: EpubVersion, depth: usize) -> Result<Template> {
     let format = if version == EpubVersion::Epub3 {
         "epub3"
@@ -848,6 +856,7 @@ impl<'a> PackageDocument<'a> {
         );
     }
 
+    #[inline(never)]
     fn finish(self, direction: Option<&str>, cover: bool) -> String {
         let version = if self.modern { "3.0" } else { "2.0" };
         let prefix = if self.modern {

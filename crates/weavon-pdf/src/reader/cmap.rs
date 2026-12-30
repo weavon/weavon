@@ -127,6 +127,7 @@ impl CMap {
             .map(|i| self.map[i].1.as_str())
     }
 
+    #[inline(never)]
     fn finish(&mut self) {
         weavon_ast::SortCold::sort_cold_by_key(self.map.as_mut_slice(), |&(k, _)| k);
         self.map.dedup_by(|later, earlier| {

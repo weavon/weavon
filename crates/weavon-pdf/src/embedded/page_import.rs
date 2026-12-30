@@ -442,6 +442,7 @@ fn open_page_tree<'a>(
 /// decoded cross-reference and object streams, each content part (also a
 /// part without a filter, each time that `/Contents` names it) with its
 /// separator, and the copied resource streams.
+#[inline(never)]
 pub(super) fn import_first_page(
     data: &[u8],
     max_objects: usize,
@@ -490,6 +491,7 @@ pub(super) fn import_first_page(
 ///
 /// Enforces `max_pages`, `max_objects`, `max_bytes`, page-tree nesting depth,
 /// node count, and cycle detection. Rejects encrypted or malformed PDFs.
+#[inline(never)]
 pub(super) fn import_all_pages(
     data: &[u8],
     max_pages: usize,

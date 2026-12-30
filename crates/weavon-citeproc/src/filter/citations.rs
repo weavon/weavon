@@ -240,6 +240,7 @@ fn visit_inlines(inlines: &mut [Inline], note_location: NoteLocation, f: Visitor
 }
 
 /// The citation of one `Cite`.
+#[inline(never)]
 fn to_citation(citations: &[PandocCitation], terms: &[(String, String)]) -> Citation {
     let mut items = Vec::new();
     for c in citations {
@@ -479,6 +480,7 @@ pub fn biblatex_page_label(suffix: &[Inline], lang: Option<&str>) -> Option<Page
 
 /// The locator of a suffix and the rest of the suffix (Pandoc's heuristic,
 /// from the manual and from a probe matrix).
+#[inline(never)]
 pub(super) fn parse_locator(
     terms: &[(String, String)],
     suffix: &[Inline],

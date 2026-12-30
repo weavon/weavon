@@ -565,6 +565,7 @@ pub fn extract_pdf_audit_surface(bytes: &[u8]) -> Result<PdfAuditSurface> {
     Ok(surface)
 }
 
+#[inline(never)]
 fn append_normalized_audit_shadows(surface: &mut PdfAuditSurface) {
     let mut seen: HashSet<String> = surface.hidden_texts.iter().cloned().collect();
     let mut shadows = Vec::new();

@@ -189,6 +189,7 @@ pub fn parse_style(context: &mut Context, text: &str) -> Result<Style, Error> {
     })
 }
 
+#[inline(never)]
 fn read_parent(context: &mut Context, href: &str) -> Result<String, Error> {
     // The oracle first looks for the file name of the link, appending `.csl`
     // when it has no extension.
@@ -374,6 +375,7 @@ pub fn style_locale(
     Ok(style_and_locator_locales(context, style, requested)?.0)
 }
 
+#[inline(never)]
 pub(crate) fn style_and_locator_locales(
     context: &mut Context,
     style: &Style,
@@ -586,6 +588,7 @@ pub(crate) mod bibliography {
         }
     }
 
+    #[inline(never)]
     fn read_bibliography(
         context: &mut Context,
         file: &str,
@@ -660,6 +663,7 @@ pub(crate) mod bibliography {
     /// Stores the value of a date variable as literal text when the value is
     /// no date. The oracle prints `year = {in press}` of a `.bib` file, but not
     /// the same value in the `references` metadata.
+    #[inline(never)]
     fn literal_dates(item: &mut MetaValue) {
         let MetaValue::MetaMap(map) = item else {
             return;
@@ -744,6 +748,7 @@ pub(crate) mod bibliography {
     }
 
     /// A reference with the markup of its values as inlines.
+    #[inline(never)]
     pub(crate) fn to_inlines(
         reference: Reference<Vec<Markup>>,
         locale: &Locale,

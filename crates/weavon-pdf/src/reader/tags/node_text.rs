@@ -156,6 +156,7 @@ pub(super) fn first_run<'r>(pieces: &[Piece<'r>]) -> Option<&'r TextRun> {
 
 /// Joins the runs of a code block into lines. A larger baseline gap
 /// between two lines gives empty lines.
+#[inline(never)]
 pub(super) fn code_text(runs: &[&TextRun]) -> String {
     let mut lines: Vec<(f64, f64, String)> = Vec::new();
     let mut previous: Option<&TextRun> = None;
@@ -200,6 +201,7 @@ pub(super) fn code_text(runs: &[&TextRun]) -> String {
 }
 
 /// Removes a bullet character at the start of the first paragraph.
+#[inline(never)]
 pub(super) fn strip_marker(body: &mut [Block]) {
     let Some(Block::Para(inlines) | Block::Plain(inlines)) = body.first_mut() else {
         return;
@@ -253,6 +255,7 @@ pub(crate) fn tighten(bodies: &mut [Vec<Block>]) {
 
 /// Returns ordered list attributes when each label is a number, a letter
 /// or a roman number with a delimiter.
+#[inline(never)]
 pub(crate) fn ordered_attributes(labels: &[&str]) -> Option<ListAttributes> {
     let first = labels.first()?;
     let delim = if first.starts_with('(') && first.ends_with(')') {

@@ -33,6 +33,7 @@ type States = Vec<DisambiguationData>;
 
 /// `disambiguateCitations`: calls `finish` with the output of each citation
 /// after disambiguation.
+#[inline(never)]
 pub(crate) fn disambiguate_citations(
     engine: &mut Engine,
     bib_sort_keys: &SortKeys,
@@ -211,6 +212,7 @@ fn group_ambiguities(rendered: &[Rendered]) -> Vec<Group> {
 
 /// The names map of a global given-name rule: the hints of the names
 /// whose short forms are equal.
+#[inline(never)]
 fn global_names_map(
     rendered: &[Rendered],
     rule: GivenNameDisambiguationRule,
@@ -282,6 +284,7 @@ struct Disambiguation<'e, 'a, 'k> {
 
 impl Disambiguation<'_, '_, '_> {
     /// `analyzeAmbiguities`.
+    #[inline(never)]
     fn analyze(&mut self, ambiguities: Vec<Group>) -> Result<(), EvalError> {
         let strategy = self.engine.style.options.disambiguation;
         let mut ambiguities = ambiguities;
@@ -368,6 +371,7 @@ impl Disambiguation<'_, '_, '_> {
     /// `tryAddNames`. The key of an item stands for its first `n` names in
     /// the form of the rule: each step extends the key of the step before
     /// by one name, so a step costs one name for each item.
+    #[inline(never)]
     fn try_add_names(
         &mut self,
         rule: Option<GivenNameDisambiguationRule>,
@@ -492,6 +496,7 @@ impl Disambiguation<'_, '_, '_> {
 
     /// `addYearSuffixes`: the items of each set of companion groups in the
     /// order of the bibliography, the groups in the order of upstream's set.
+    #[inline(never)]
     fn add_year_suffixes(&mut self, groups: &[Group]) {
         let mut membership: Vec<(&Rc<DisambData>, Vec<usize>)> = Vec::new();
         for (n, group) in groups.iter().enumerate() {
@@ -574,6 +579,7 @@ fn name_in_form(
 /// `isDisambiguated` for each item: an item is disambiguated when each
 /// other item with the same key (the same first names in the form of the
 /// rule) is equal to it.
+#[inline(never)]
 fn disambiguated(items: &[(&DisambData, usize)]) -> Vec<bool> {
     let max_key = items.iter().map(|&(_, k)| k).max().unwrap_or(0);
     let mut state: Vec<Option<(usize, bool)>> = vec![None; max_key + 1];
@@ -597,6 +603,7 @@ fn disambiguated(items: &[(&DisambData, usize)]) -> Vec<bool> {
 
 /// `subsequentAuthorSubstitutes`: an entry whose names match the names of
 /// the entry before it shows the substitute text in their place.
+#[inline(never)]
 pub(crate) fn subsequent_author_substitutes(
     text: &str,
     rule: SubsequentAuthorSubstituteRule,

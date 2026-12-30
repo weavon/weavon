@@ -221,6 +221,7 @@ pub fn verify_redaction(
     })
 }
 
+#[inline(never)]
 fn needles(text: &str) -> Vec<Vec<u8>> {
     let mut forms = CosSet::new();
     for case in [text.to_owned(), text.to_lowercase(), text.to_uppercase()] {
@@ -287,6 +288,7 @@ impl Check<'_> {
         self.leaks.insert(RedactionLeak { target, place })
     }
 
+    #[inline(never)]
     fn bytes(
         &mut self,
         source: &dyn ByteSource,
@@ -339,6 +341,7 @@ impl Check<'_> {
         }
     }
 
+    #[inline(never)]
     fn stream(
         &mut self,
         doc: &CosDoc<'_>,
@@ -424,6 +427,7 @@ impl Check<'_> {
         }
     }
 
+    #[inline(never)]
     fn reachable(&mut self, doc: &CosDoc<'_>) -> Result<&CosSet<ObjRef>> {
         if self.reachable.is_none() {
             let overlay = Overlay::new(doc);
@@ -600,6 +604,7 @@ impl Check<'_> {
 
     /// The content and the own resources of a form, read one time for each
     /// page.
+    #[inline(never)]
     fn form(&mut self, overlay: &Overlay<'_, '_>, r: ObjRef) -> Result<Option<Form>> {
         if let Some(form) = self.forms.get(&r) {
             return Ok(form.clone());
@@ -780,6 +785,7 @@ impl Check<'_> {
         })
     }
 
+    #[inline(never)]
     fn inline_images(&mut self, items: &[Item], owners: &[ObjRef], doc: &CosDoc<'_>) -> Result<()> {
         let Some(&r) = owners.first() else {
             return Ok(());
@@ -809,6 +815,7 @@ impl Check<'_> {
 
     /// Reads the operands that show no text. The check of the bytes finds
     /// each other text of the content.
+    #[inline(never)]
     fn operands(&mut self, items: &[Item], unused: &Unused, data: &[u8], owners: &[ObjRef]) {
         if let Some(reader) = &mut self.reader {
             if reader.content(items, unused, data).is_none() {

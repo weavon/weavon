@@ -104,6 +104,7 @@ pub(super) fn texts(data: &[u8], limits: &CosLimits) -> Result<Vec<String>> {
     Ok(texts)
 }
 
+#[inline(never)]
 pub(super) fn count_matches(
     patterns: &[Pattern],
     data: &[u8],

@@ -332,6 +332,7 @@ impl Writer<'_> {
         })
     }
 
+    #[inline(never)]
     fn media_table(&mut self, out: &mut Page, table: &Table, depth: usize) -> Result<()> {
         self.depth(depth)?;
         let width = table.col_specs.len();
@@ -371,6 +372,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn media_row(
         &mut self,
         out: &mut Page,
@@ -553,6 +555,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn media_link(
         &mut self,
         out: &mut Page,

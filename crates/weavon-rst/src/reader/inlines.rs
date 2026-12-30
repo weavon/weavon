@@ -747,6 +747,7 @@ impl Parser<'_> {
         Inline::span(attr(id, &[]), label)
     }
 
+    #[inline(never)]
     fn phrase_link(&mut self, value: &str, anonymous: bool, pos: &SourcePos) -> Inline {
         if let Some((label, url)) = value.strip_suffix('>').and_then(|s| s.rsplit_once('<')) {
             let url = url.trim();

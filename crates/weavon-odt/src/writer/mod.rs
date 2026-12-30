@@ -246,6 +246,7 @@ fn render(
 /// Pandoc's default template writes a `text:table-of-content` that ODF 1.3
 /// does not permit. Native mode adds the name and the body that the schema
 /// requires. The caller can give the default template as a template option.
+#[inline(never)]
 fn template(options: &WriterOptions, context: &Context) -> Result<Template> {
     let source = weavon_data::default_template("opendocument");
     let native = context.compat_mode().is_native();
@@ -736,6 +737,7 @@ impl Renderer<'_> {
         name
     }
 
+    #[inline(never)]
     fn definitions(
         &mut self,
         items: &[(Vec<weavon_ast::Inline>, Vec<Vec<Block>>)],
@@ -777,6 +779,7 @@ impl Renderer<'_> {
         Ok(vcat(out))
     }
 
+    #[inline(never)]
     fn code_block(&mut self, attr: &Attr, code: &str) -> Doc {
         let tab_stop = self.options.tab_stop.clamp(1, 1024) as usize;
         let highlighter = self
@@ -817,6 +820,7 @@ impl Renderer<'_> {
     }
 }
 
+#[inline(never)]
 fn highlight_registry(options: &WriterOptions) -> Result<Option<weavon_highlight::Registry>> {
     if options.syntax_definitions.is_empty() || options.highlight_style.is_none() {
         return Ok(None);
