@@ -232,8 +232,10 @@ pub(super) fn write_diagnostic(
         );
         out.push_str(",\"schema_version\":1,\"address\":");
         optional(out, record.address);
-        out.push_str(",\"fix\":");
-        optional(out, record.fix);
+        if record.code != "E_PACK_ROOT_MISSING" {
+            out.push_str(",\"fix\":");
+            optional(out, record.fix);
+        }
     }
     out.push_str(",\"location\":");
     location(out, range.as_ref());
