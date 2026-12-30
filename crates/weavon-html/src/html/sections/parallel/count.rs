@@ -1,397 +1,222 @@
-use weavon_ast::{Attr, Block, Inline, Table};
+use weavon_ast::{Attr, Block, Inline, Row};
 use weavon_core::Text;
 
 use super::{COUNT_MAX_DEPTH, Html, SliceCounts};
 
 pub(super) fn count_slice_state(writer: &Html<'_>, blocks: &[Block]) -> SliceCounts {
-    let mut notes = 0usize;
-    let mut code_blocks = 0usize;
-    let mut taken_note_ids = Vec::new();
-    let ok = count_blocks(
+    let mut counter = Counter {
         writer,
-        blocks,
-        false,
-        0,
-        &mut notes,
-        &mut code_blocks,
-        writer.native.then_some(&mut taken_note_ids),
-    );
+        notes: 0,
+        code_blocks: 0,
+        taken_note_ids: Vec::new(),
+        native: writer.native,
+        in_note: false,
+        collect_counts: true,
+    };
+    let ok = counter.blocks(blocks, 0);
     SliceCounts {
-        notes,
-        code_blocks,
-        taken_note_ids,
+        notes: counter.notes,
+        code_blocks: counter.code_blocks,
+        taken_note_ids: counter.taken_note_ids,
         ok,
     }
 }
 
-fn take_footnote_id(attr: &Attr, taken: &mut Option<&mut Vec<Text>>) {
-    if let Some(ids) = taken.as_deref_mut()
-        && attr.id.starts_with("footnotes")
-    {
-        ids.push(attr.id.clone());
-    }
-}
-
-fn collect_footnote_ids_inlines(inlines: &[Inline], ids: &mut Vec<Text>) {
-    struct Taken<'a>(&'a mut Vec<Text>);
-    impl weavon_ast::walk::Visitor for Taken<'_> {
-        fn block(&mut self, block: &Block) {
-            let attr = match block {
-                Block::CodeBlock(b) => &b.0,
-                Block::Header(b) => &b.1,
-                Block::Table(table) => &table.attr,
-                Block::Figure(b) => &b.0,
-                Block::Div(b) => &b.0,
-                _ => return,
-            };
-            if attr.id.starts_with("footnotes") {
-                self.0.push(attr.id.clone());
-            }
-        }
-        fn inline(&mut self, inline: &Inline) {
-            let attr = match inline {
-                Inline::Code(b) => &b.0,
-                Inline::Link(b) | Inline::Image(b) => &b.0,
-                Inline::Span(b) => &b.0,
-                _ => return,
-            };
-            if attr.id.starts_with("footnotes") {
-                self.0.push(attr.id.clone());
-            }
-        }
-    }
-    let mut visitor = Taken(ids);
-    for inline in inlines {
-        weavon_ast::walk::query(inline, &mut visitor);
-    }
-}
-
-fn count_table(
-    writer: &Html<'_>,
-    table: &Table,
+struct Counter<'a> {
+    writer: &'a Html<'a>,
+    notes: usize,
+    code_blocks: usize,
+    taken_note_ids: Vec<Text>,
+    native: bool,
     in_note: bool,
-    depth: usize,
-    notes: &mut usize,
-    code_blocks: &mut usize,
-    mut taken: Option<&mut Vec<Text>>,
-) -> bool {
-    take_footnote_id(&table.attr, &mut taken);
-    if let (Some(short), Some(ids)) = (table.caption.short.as_deref(), taken.as_deref_mut()) {
-        collect_footnote_ids_inlines(short, ids);
+    collect_counts: bool,
+}
+
+impl Counter<'_> {
+    fn take_id(&mut self, attr: &Attr) {
+        if self.native && attr.id.starts_with("footnotes") {
+            self.taken_note_ids.push(attr.id.clone());
+        }
     }
-    if !count_blocks(
-        writer,
-        &table.caption.long,
-        in_note,
-        depth + 1,
-        notes,
-        code_blocks,
-        taken.as_deref_mut(),
-    ) {
-        return false;
+
+    fn ids_only_inlines(&mut self, inlines: &[Inline], depth: usize) {
+        if !self.native || inlines.is_empty() {
+            return;
+        }
+        let prev = self.collect_counts;
+        self.collect_counts = false;
+        let _ = self.inlines(inlines, depth);
+        self.collect_counts = prev;
     }
-    let all_rows = table
-        .head
-        .rows
-        .iter()
-        .chain(
-            table
-                .bodies
-                .iter()
-                .flat_map(|body| body.head.iter().chain(&body.body)),
-        )
-        .chain(&table.foot.rows);
-    for row in all_rows {
-        for cell in &row.cells {
-            if !count_blocks(
-                writer,
-                &cell.content,
-                in_note,
-                depth + 1,
-                notes,
-                code_blocks,
-                taken.as_deref_mut(),
-            ) {
+
+    fn rows(&mut self, rows: &[Row], depth: usize) -> bool {
+        for row in rows {
+            for cell in &row.cells {
+                if !self.blocks(&cell.content, depth) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn block_lists(&mut self, lists: &[Vec<Block>], depth: usize) -> bool {
+        for item in lists {
+            if !self.blocks(item, depth) {
                 return false;
             }
         }
+        true
     }
-    true
-}
 
-fn count_blocks(
-    writer: &Html<'_>,
-    blocks: &[Block],
-    in_note: bool,
-    depth: usize,
-    notes: &mut usize,
-    code_blocks: &mut usize,
-    mut taken: Option<&mut Vec<Text>>,
-) -> bool {
-    if depth >= COUNT_MAX_DEPTH {
-        return false;
-    }
-    for block in blocks {
+    fn blocks(&mut self, blocks: &[Block], depth: usize) -> bool {
+        if depth >= COUNT_MAX_DEPTH {
+            return !self.collect_counts;
+        }
         let next = depth + 1;
-        let ok = match block {
-            Block::Para(xs) | Block::Plain(xs) => {
-                if writer.block_present(block) {
-                    count_inlines(
-                        writer,
-                        xs,
-                        in_note,
-                        next,
-                        notes,
-                        code_blocks,
-                        taken.as_deref_mut(),
-                    )
-                } else {
-                    if let Some(ids) = taken.as_deref_mut() {
-                        collect_footnote_ids_inlines(xs, ids);
+        for block in blocks {
+            let ok = match block {
+                Block::Para(xs) | Block::Plain(xs) => {
+                    if self.collect_counts && !self.writer.block_present(block) {
+                        self.ids_only_inlines(xs, next);
+                        true
+                    } else {
+                        self.inlines(xs, next)
+                    }
+                }
+                Block::Header(b) => {
+                    self.take_id(&b.1);
+                    self.inlines(&b.2, next)
+                }
+                Block::LineBlock(lines) => {
+                    let mut ok = true;
+                    for line in lines {
+                        if !self.inlines(line, next) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    ok
+                }
+                Block::CodeBlock(b) => {
+                    self.take_id(&b.0);
+                    if self.collect_counts && b.0.id.is_empty() {
+                        self.code_blocks += 1;
                     }
                     true
                 }
-            }
-            Block::Header(b) => {
-                take_footnote_id(&b.1, &mut taken);
-                count_inlines(
-                    writer,
-                    &b.2,
-                    in_note,
-                    next,
-                    notes,
-                    code_blocks,
-                    taken.as_deref_mut(),
-                )
-            }
-            Block::LineBlock(lines) => lines.iter().all(|line| {
-                count_inlines(
-                    writer,
-                    line,
-                    in_note,
-                    next,
-                    notes,
-                    code_blocks,
-                    taken.as_deref_mut(),
-                )
-            }),
-            Block::CodeBlock(b) => {
-                take_footnote_id(&b.0, &mut taken);
-                *code_blocks += usize::from(b.0.id.is_empty());
-                true
-            }
-            Block::RawBlock(_) | Block::HorizontalRule => true,
-            Block::BlockQuote(bs) => count_blocks(
-                writer,
-                bs,
-                in_note,
-                next,
-                notes,
-                code_blocks,
-                taken.as_deref_mut(),
-            ),
-            Block::Div(b) => {
-                take_footnote_id(&b.0, &mut taken);
-                count_blocks(
-                    writer,
-                    &b.1,
-                    in_note,
-                    next,
-                    notes,
-                    code_blocks,
-                    taken.as_deref_mut(),
-                )
-            }
-            Block::BulletList(items) => items.iter().all(|item| {
-                count_blocks(
-                    writer,
-                    item,
-                    in_note,
-                    next,
-                    notes,
-                    code_blocks,
-                    taken.as_deref_mut(),
-                )
-            }),
-            Block::OrderedList(b) => b.1.iter().all(|item| {
-                count_blocks(
-                    writer,
-                    item,
-                    in_note,
-                    next,
-                    notes,
-                    code_blocks,
-                    taken.as_deref_mut(),
-                )
-            }),
-            Block::DefinitionList(items) => items.iter().all(|(term, defs)| {
-                count_inlines(
-                    writer,
-                    term,
-                    in_note,
-                    next,
-                    notes,
-                    code_blocks,
-                    taken.as_deref_mut(),
-                ) && defs.iter().all(|def| {
-                    count_blocks(
-                        writer,
-                        def,
-                        in_note,
-                        next,
-                        notes,
-                        code_blocks,
-                        taken.as_deref_mut(),
-                    )
-                })
-            }),
-            Block::Figure(b) => {
-                take_footnote_id(&b.0, &mut taken);
-                if let (Some(short), Some(ids)) = (b.1.short.as_deref(), taken.as_deref_mut()) {
-                    collect_footnote_ids_inlines(short, ids);
+                Block::RawBlock(_) | Block::HorizontalRule => true,
+                Block::BlockQuote(bs) => self.blocks(bs, next),
+                Block::Div(b) => {
+                    self.take_id(&b.0);
+                    self.blocks(&b.1, next)
                 }
-                count_blocks(
-                    writer,
-                    &b.2,
-                    in_note,
-                    next,
-                    notes,
-                    code_blocks,
-                    taken.as_deref_mut(),
-                ) && count_blocks(
-                    writer,
-                    &b.1.long,
-                    in_note,
-                    next,
-                    notes,
-                    code_blocks,
-                    taken.as_deref_mut(),
-                )
-            }
-            Block::Table(table) => count_table(
-                writer,
-                table,
-                in_note,
-                depth,
-                notes,
-                code_blocks,
-                taken.as_deref_mut(),
-            ),
-        };
-        if !ok {
-            return false;
-        }
-    }
-    true
-}
-
-fn count_inlines(
-    writer: &Html<'_>,
-    inlines: &[Inline],
-    in_note: bool,
-    depth: usize,
-    notes: &mut usize,
-    code_blocks: &mut usize,
-    mut taken: Option<&mut Vec<Text>>,
-) -> bool {
-    if depth >= COUNT_MAX_DEPTH {
-        return false;
-    }
-    for inline in inlines {
-        let next = depth + 1;
-        let ok = match inline {
-            Inline::Note(bs) => {
-                if !in_note {
-                    *notes += 1;
-                }
-                count_blocks(
-                    writer,
-                    bs,
-                    true,
-                    next,
-                    notes,
-                    code_blocks,
-                    taken.as_deref_mut(),
-                )
-            }
-            Inline::Emph(xs)
-            | Inline::Underline(xs)
-            | Inline::Strong(xs)
-            | Inline::Strikeout(xs)
-            | Inline::Superscript(xs)
-            | Inline::Subscript(xs)
-            | Inline::SmallCaps(xs)
-            | Inline::Quoted(_, xs) => count_inlines(
-                writer,
-                xs,
-                in_note,
-                next,
-                notes,
-                code_blocks,
-                taken.as_deref_mut(),
-            ),
-            Inline::Span(b) => {
-                take_footnote_id(&b.0, &mut taken);
-                count_inlines(
-                    writer,
-                    &b.1,
-                    in_note,
-                    next,
-                    notes,
-                    code_blocks,
-                    taken.as_deref_mut(),
-                )
-            }
-            Inline::Cite(b) => {
-                if let Some(ids) = taken.as_deref_mut() {
-                    for citation in &b.0 {
-                        collect_footnote_ids_inlines(&citation.prefix, ids);
-                        collect_footnote_ids_inlines(&citation.suffix, ids);
+                Block::BulletList(items) => self.block_lists(items, next),
+                Block::OrderedList(b) => self.block_lists(&b.1, next),
+                Block::DefinitionList(items) => {
+                    let mut ok = true;
+                    for (term, defs) in items {
+                        if !self.inlines(term, next) || !self.block_lists(defs, next) {
+                            ok = false;
+                            break;
+                        }
                     }
+                    ok
                 }
-                count_inlines(
-                    writer,
-                    &b.1,
-                    in_note,
-                    next,
-                    notes,
-                    code_blocks,
-                    taken.as_deref_mut(),
-                )
-            }
-            Inline::Link(b) => {
-                take_footnote_id(&b.0, &mut taken);
-                count_inlines(
-                    writer,
-                    &b.1,
-                    in_note,
-                    next,
-                    notes,
-                    code_blocks,
-                    taken.as_deref_mut(),
-                )
-            }
-            Inline::Image(b) => {
-                take_footnote_id(&b.0, &mut taken);
-                if let Some(ids) = taken.as_deref_mut() {
-                    collect_footnote_ids_inlines(&b.1, ids);
+                Block::Figure(b) => {
+                    self.take_id(&b.0);
+                    if let Some(short) = b.1.short.as_deref() {
+                        self.ids_only_inlines(short, next);
+                    }
+                    self.blocks(&b.2, next) && self.blocks(&b.1.long, next)
                 }
-                true
+                Block::Table(table) => {
+                    self.take_id(&table.attr);
+                    if let Some(short) = table.caption.short.as_deref() {
+                        self.ids_only_inlines(short, next);
+                    }
+                    let mut ok =
+                        self.blocks(&table.caption.long, next) && self.rows(&table.head.rows, next);
+                    if ok {
+                        for body in &table.bodies {
+                            if !self.rows(&body.head, next) || !self.rows(&body.body, next) {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    ok && self.rows(&table.foot.rows, next)
+                }
+            };
+            if !ok {
+                return false;
             }
-            Inline::Code(b) => {
-                take_footnote_id(&b.0, &mut taken);
-                true
-            }
-            Inline::Str(_)
-            | Inline::Space
-            | Inline::SoftBreak
-            | Inline::LineBreak
-            | Inline::Math(..)
-            | Inline::RawInline(..) => true,
-        };
-        if !ok {
-            return false;
         }
+        true
     }
-    true
+
+    fn inlines(&mut self, inlines: &[Inline], depth: usize) -> bool {
+        if depth >= COUNT_MAX_DEPTH {
+            return !self.collect_counts;
+        }
+        let next = depth + 1;
+        for inline in inlines {
+            let ok = match inline {
+                Inline::Note(bs) => {
+                    if self.collect_counts && !self.in_note {
+                        self.notes += 1;
+                    }
+                    let prev = self.in_note;
+                    self.in_note = true;
+                    let ok = self.blocks(bs, next);
+                    self.in_note = prev;
+                    ok
+                }
+                Inline::Emph(xs)
+                | Inline::Underline(xs)
+                | Inline::Strong(xs)
+                | Inline::Strikeout(xs)
+                | Inline::Superscript(xs)
+                | Inline::Subscript(xs)
+                | Inline::SmallCaps(xs)
+                | Inline::Quoted(_, xs) => self.inlines(xs, next),
+                Inline::Span(b) => {
+                    self.take_id(&b.0);
+                    self.inlines(&b.1, next)
+                }
+                Inline::Cite(b) => {
+                    if self.native {
+                        for citation in &b.0 {
+                            self.ids_only_inlines(&citation.prefix, next);
+                            self.ids_only_inlines(&citation.suffix, next);
+                        }
+                    }
+                    self.inlines(&b.1, next)
+                }
+                Inline::Link(b) => {
+                    self.take_id(&b.0);
+                    self.inlines(&b.1, next)
+                }
+                Inline::Image(b) => {
+                    self.take_id(&b.0);
+                    self.ids_only_inlines(&b.1, next);
+                    true
+                }
+                Inline::Code(b) => {
+                    self.take_id(&b.0);
+                    true
+                }
+                Inline::Str(_)
+                | Inline::Space
+                | Inline::SoftBreak
+                | Inline::LineBreak
+                | Inline::Math(..)
+                | Inline::RawInline(..) => true,
+            };
+            if !ok {
+                return false;
+            }
+        }
+        true
+    }
 }

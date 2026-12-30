@@ -202,11 +202,11 @@ fn main_impl(mut args: Vec<String>, process: bool) -> i32 {
             ));
             return 62;
         }
-        let code = shallow::run_shallow(|| run(&args));
+        let code = shallow::run_shallow(&args);
         if !shallow::take_large_stack_request() || termination::interrupted() {
             return termination::finish_direct(code);
         }
-        return on_conversion_thread_installed(true, move || run(&args));
+        return on_conversion_thread_installed(true, Box::new(move || run(&args)));
     }
     on_conversion_thread(process, move || run(&args))
 }
@@ -218,13 +218,10 @@ fn on_conversion_thread(process: bool, work: impl FnOnce() -> i32 + Send + 'stat
         ));
         return 62;
     }
-    on_conversion_thread_installed(process, work)
+    on_conversion_thread_installed(process, Box::new(work))
 }
 
-fn on_conversion_thread_installed(
-    process: bool,
-    work: impl FnOnce() -> i32 + Send + 'static,
-) -> i32 {
+fn on_conversion_thread_installed(process: bool, work: Box<dyn FnOnce() -> i32 + Send>) -> i32 {
     let caller = std::thread::current();
     let worker = std::thread::Builder::new()
         .stack_size(CONVERSION_STACK_BYTES)

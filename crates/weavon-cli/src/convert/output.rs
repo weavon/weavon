@@ -80,24 +80,13 @@ fn create_dir_if_missing(dir: &str) -> Result<()> {
 
 /// Joins line-separated HTML chunks with a final newline into a single byte vector.
 pub(super) fn chunks_to_bytes(chunks: &[String]) -> Vec<u8> {
-    if chunks.is_empty() {
-        return vec![b'\n'];
-    }
-    let total = chunks.iter().map(String::len).sum::<usize>() + chunks.len();
+    let total = chunks.iter().map(String::len).sum::<usize>() + chunks.len().max(1);
     let mut out = Vec::with_capacity(total);
-    for (idx, chunk) in chunks.iter().enumerate() {
-        if idx > 0 {
-            out.push(b'\n');
-        }
-        out.extend_from_slice(chunk.as_bytes());
-    }
-    if !out.ends_with(b"\n") {
-        out.push(b'\n');
-    }
+    let _ = write_chunks_vectored(&mut out, chunks);
     out
 }
 
-fn write_all_vectored(writer: &mut impl std::io::Write, parts: &[&[u8]]) -> std::io::Result<()> {
+fn write_all_vectored(writer: &mut dyn std::io::Write, parts: &[&[u8]]) -> std::io::Result<()> {
     let mut idx = 0;
     let mut offset = 0;
     let mut iov = [std::io::IoSlice::new(&[]); 32];
@@ -148,23 +137,42 @@ fn write_all_vectored(writer: &mut impl std::io::Write, parts: &[&[u8]]) -> std:
 }
 
 fn write_chunks_vectored(
-    writer: &mut impl std::io::Write,
+    writer: &mut dyn std::io::Write,
     chunks: &[String],
 ) -> std::io::Result<()> {
     if chunks.is_empty() {
         return writer.write_all(b"\n");
     }
-    let mut parts: Vec<&[u8]> = Vec::with_capacity(chunks.len() * 2);
+    let mut parts = [b"" as &[u8]; 32];
+    let mut count = 0usize;
     for (idx, chunk) in chunks.iter().enumerate() {
         if idx > 0 {
-            parts.push(b"\n");
+            if count == parts.len() {
+                write_all_vectored(writer, &parts[..count])?;
+                count = 0;
+            }
+            parts[count] = b"\n";
+            count += 1;
         }
-        parts.push(chunk.as_bytes());
+        if count == parts.len() {
+            write_all_vectored(writer, &parts[..count])?;
+            count = 0;
+        }
+        parts[count] = chunk.as_bytes();
+        count += 1;
     }
     if chunks.last().is_none_or(|last| !last.ends_with('\n')) {
-        parts.push(b"\n");
+        if count == parts.len() {
+            write_all_vectored(writer, &parts[..count])?;
+            count = 0;
+        }
+        parts[count] = b"\n";
+        count += 1;
     }
-    write_all_vectored(writer, &parts)
+    if count > 0 {
+        write_all_vectored(writer, &parts[..count])?;
+    }
+    Ok(())
 }
 
 /// Writes line-separated HTML chunks to a file or to standard output using vectored I/O.

@@ -65,20 +65,7 @@ impl FastIdentifierSet {
                 let len = write_usize_ascii(&mut buf[prefix_len..], next) + prefix_len;
                 next += 1;
                 let candidate = std::str::from_utf8(&buf[..len]).unwrap_or("");
-                if len <= 24 {
-                    if let std::collections::hash_map::Entry::Vacant(slot) =
-                        self.used.entry(text_from(candidate))
-                    {
-                        let text = slot.key().clone();
-                        slot.insert(1);
-                        if next != initial_next + 1
-                            && let Some(counter) = self.used.get_mut(base)
-                        {
-                            *counter = next;
-                        }
-                        return text;
-                    }
-                } else if !self.used.contains_key(candidate) {
+                if !self.used.contains_key(candidate) {
                     if next != initial_next + 1
                         && let Some(counter) = self.used.get_mut(base)
                     {

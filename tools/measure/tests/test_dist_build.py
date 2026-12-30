@@ -361,6 +361,17 @@ class PublishedBuild(unittest.TestCase):
                 self.assertNotIn(flag, " ".join(dist_build.rustflags(target)))
                 self.assertNotIn(flag, " ".join(dist_build.cargo_command(target, without="short-tails")))
 
+    def test_apple_silicon_builds_layout_and_highlighting_for_size(self) -> None:
+        _, targets = build_step(".github/workflows/release.yml")
+        for target in targets:
+            with self.subTest(target=target):
+                standard = dist_build.cargo_command(target)
+                without = dist_build.cargo_command(target, without="small-layout-highlight")
+                for crate in ("weavon-layout-core", "weavon-highlight-core"):
+                    level = f'--config=profile.dist.package.{crate}.opt-level="z"'
+                    self.assertEqual(level in standard, target == "aarch64-apple-darwin")
+                    self.assertNotIn(level, without)
+
     def test_inline_cost_applies_only_to_the_final_link(self) -> None:
         _, targets = build_step(".github/workflows/release.yml")
         for target in targets:

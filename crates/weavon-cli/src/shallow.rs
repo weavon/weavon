@@ -8,6 +8,28 @@ use crate::settings::Settings;
 
 pub(crate) const MAX_SHALLOW_DEPTH: usize = 128;
 
+const ALLOWED_VALUE_FLAGS: &[&str] = &[
+    "-f",
+    "-r",
+    "--from",
+    "--read",
+    "-t",
+    "-w",
+    "--to",
+    "--write",
+    "-o",
+    "--output",
+    "--compat",
+    "--syntax-highlighting",
+    "--highlight-style",
+    "--wrap",
+    "--columns",
+    "--id-prefix",
+    "--eol",
+];
+
+const ALLOWED_BOOL_FLAGS: &[&str] = &["--no-highlight", "--ascii", "--no-config"];
+
 thread_local! {
     static MAIN_THREAD_SHALLOW: Cell<bool> = const { Cell::new(false) };
     static LARGE_STACK_REQUESTED: Cell<bool> = const { Cell::new(false) };
@@ -37,11 +59,11 @@ impl Drop for ShallowMainGuard {
     }
 }
 
-pub(crate) fn run_shallow(work: impl FnOnce() -> i32) -> i32 {
+pub(crate) fn run_shallow(args: &[String]) -> i32 {
     LARGE_STACK_REQUESTED.set(false);
     MAIN_THREAD_SHALLOW.set(true);
     let _guard = ShallowMainGuard;
-    work()
+    crate::run(args)
 }
 
 pub(crate) fn check_formats(
@@ -88,7 +110,7 @@ pub(crate) fn read_text_or_fallback(
     sources: Sources,
     options: &ReaderOptions,
     context: &mut Context,
-    fallback: impl FnOnce(&Sources, &mut Context) -> Result<Pandoc>,
+    fallback: &mut dyn FnMut(&Sources, &mut Context) -> Result<Pandoc>,
 ) -> Result<Pandoc> {
     let fill_source_map = context.compat_mode().is_native() && context.source_map().is_empty();
     let result = if builtin
@@ -118,7 +140,16 @@ pub(crate) fn read_text_or_fallback(
 }
 
 pub(crate) fn can_run_on_main_thread(program: &str, rest: &[String]) -> bool {
-    if !matches!(program, "weavon" | "pandoc") || rest.is_empty() {
+    if rest.is_empty()
+        || weavon::ast::is_name!(
+            program,
+            "pandoc-server"
+                | "weavon-server"
+                | "pandoc-server.cgi"
+                | "weavon-server.cgi"
+                | "pandoc-lua"
+        )
+    {
         return false;
     }
     let mut has_md_file = false;
@@ -134,109 +165,30 @@ pub(crate) fn can_run_on_main_thread(program: &str, rest: &[String]) -> bool {
                 after_sep = true;
                 continue;
             }
-            if arg == "-" {
-                return false;
-            }
             if arg.starts_with('-') {
-                let flag = arg.split_once('=').map_or(arg.as_str(), |(k, _)| k);
-                if matches!(
-                    flag,
-                    "-F" | "--filter"
-                        | "-L"
-                        | "--lua-filter"
-                        | "--pdf-engine"
-                        | "--watch"
-                        | "--output-dir"
-                        | "--extract-media"
-                        | "--embed-resources"
-                        | "--self-contained"
-                        | "-s"
-                        | "--standalone"
-                        | "-d"
-                        | "--defaults"
-                        | "--template"
-                        | "--sandbox"
-                        | "--max-memory"
-                        | "--config"
-                        | "--profile"
-                        | "--json"
-                        | "--print-config"
-                        | "--diagnostics"
-                ) {
-                    return false;
+                let (flag, has_eq) = match arg.split_once('=') {
+                    Some((k, _)) => (k, true),
+                    None => (arg.as_str(), false),
+                };
+                if ALLOWED_VALUE_FLAGS.contains(&flag) {
+                    expect_value = !has_eq;
+                    continue;
                 }
-                if !arg.contains('=')
-                    && matches!(
-                        flag,
-                        "-f" | "-r"
-                            | "--from"
-                            | "--read"
-                            | "-t"
-                            | "-w"
-                            | "--to"
-                            | "--write"
-                            | "-o"
-                            | "--output"
-                            | "--compat"
-                            | "--syntax-highlighting"
-                            | "--highlight-style"
-                            | "--wrap"
-                            | "--columns"
-                            | "--id-prefix"
-                            | "--data-dir"
-                            | "--abbreviations"
-                            | "--eol"
-                            | "--log"
-                            | "--tab-stop"
-                            | "--shift-heading-level-by"
-                    )
-                {
-                    expect_value = true;
+                if !has_eq && ALLOWED_BOOL_FLAGS.contains(&flag) {
+                    continue;
                 }
-                continue;
-            }
-            if matches!(
-                arg.as_str(),
-                "server"
-                    | "watch"
-                    | "build"
-                    | "check"
-                    | "merge"
-                    | "lua"
-                    | "mcp"
-                    | "companion"
-                    | "index"
-                    | "grep"
-                    | "find"
-                    | "read"
-                    | "extract"
-                    | "redact"
-                    | "diff"
-                    | "lint"
-                    | "fmt"
-                    | "audit"
-                    | "chunk"
-                    | "inspect"
-                    | "verify"
-                    | "help"
-                    | "version"
-                    | "licenses"
-                    | "licences"
-                    | "selftest"
-                    | "convert"
-            ) {
                 return false;
             }
         }
-        if arg == "-" || crate::convert::is_http_url(arg) {
+        if arg == "-" || crate::convert::is_http_url(arg) || has_md_file {
             return false;
         }
         let lower = arg.to_ascii_lowercase();
-        if !has_md_file && (lower.ends_with(".md") || lower.ends_with(".markdown")) {
+        if lower.ends_with(".md") || lower.ends_with(".markdown") {
             has_md_file = true;
         } else {
             return false;
         }
     }
-    has_md_file
+    has_md_file && !expect_value
 }

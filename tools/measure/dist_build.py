@@ -120,6 +120,7 @@ SIZE_STEPS = (
     SizeStep("loop-setup", "aarch64-apple-darwin", (*LOOP_SETUP, "-Cllvm-args=-disable-lsr")),
     SizeStep("loop-setup", "x86_64-unknown-linux-gnu", LOOP_SETUP),
     SizeStep("lto-inline-hints", "aarch64-apple-darwin", LTO_INLINE_HINTS, lto_only=True),
+    SizeStep("small-layout-highlight", "aarch64-apple-darwin"),
     SizeStep("lto-inline-cost", "x86_64-unknown-linux-gnu", LTO_INLINE_COST, lto_only=True),
     SizeStep("short-tails", "aarch64-apple-darwin", SHORT_TAILS, lto_only=True),
     SizeStep("short-tails", "x86_64-unknown-linux-gnu", SHORT_TAILS, lto_only=True),
@@ -281,6 +282,8 @@ def std_args(target: str = "", without: str | None = None) -> list[str]:
     steps = {step.name for step in steps_for(target) if step.name != without}
     flags = MIR_FLAGS if "share-generics" in steps else HOT_FLAGS
     opt = dict.fromkeys(STD_LEVELS, "z") if "small-std" in steps else STD_LEVELS
+    if "small-layout-highlight" in steps:
+        opt = {**opt, "weavon-highlight-core": "z", "weavon-layout-core": "z"}
     levels = [f"--config=profile.dist.package.{crate}.opt-level={json.dumps(level)}" for crate, level in opt.items()]
     hot = [f"--config=profile.dist.package.{crate}.rustflags={json.dumps(flags)}" for crate in HOT_CRATES]
     return [*BUILD_STD, *levels, "-Zprofile-rustflags", *hot]

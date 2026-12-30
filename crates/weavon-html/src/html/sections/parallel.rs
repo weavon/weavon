@@ -23,7 +23,7 @@ const COUNT_MAX_DEPTH: usize = 128;
 const STACK: usize = if cfg!(debug_assertions) {
     8 << 20
 } else {
-    2 << 20
+    1 << 20
 };
 
 #[derive(Clone)]
@@ -212,7 +212,6 @@ fn plan_slices(
 ) -> Option<(Vec<SlicePlan>, bool)> {
     let flat_eligible = probe.html5() && probe.options.identifier_prefix.is_empty();
     let mut all_flat = flat_eligible;
-    let mut weights = Vec::with_capacity(blocks.len());
     let mut total_weight = 0usize;
     for block in blocks {
         if let Block::Header(b) = block
@@ -226,9 +225,7 @@ fn plan_slices(
         if all_flat && !is_flat_block(block) {
             all_flat = false;
         }
-        let w = block_weight(block);
-        total_weight = total_weight.saturating_add(w);
-        weights.push(w);
+        total_weight = total_weight.saturating_add(block_weight(block));
     }
     if total_weight < PARALLEL_MIN_WEIGHT || (!all_flat && probe.max_depth < 64) {
         return None;
@@ -286,7 +283,7 @@ fn plan_slices(
                 open_len = 0;
             }
         }
-        let w = weights[idx];
+        let w = block_weight(block);
         cur_weight = cur_weight.saturating_add(w);
         acc_weight = acc_weight.saturating_add(w);
     }
@@ -319,6 +316,20 @@ pub(crate) fn try_write_parallel_chunks(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn finish_slice_html(writer: &mut Html<'_>) -> Result<String> {
+    let out = std::mem::replace(&mut writer.out, Sink::recorder());
+    let text = out.finish();
+    writer.check_deadline()?;
+    let Some(mut html) = text else {
+        return Err(Error::App("The HTML output exceeds the output limit.".into_text()).into());
+    };
+    if writer.options.prefer_ascii {
+        html = ascii_references(&html);
+    }
+    Ok(html)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn render_slice(
     worker: &mut Html<'_>,
     slice: &[Block],
@@ -338,15 +349,7 @@ fn render_slice(
     } else {
         worker.section_blocks(slice, 0)?;
     }
-    let out = std::mem::replace(&mut worker.out, Sink::recorder());
-    let text = out.finish();
-    worker.check_deadline()?;
-    let Some(mut html) = text else {
-        return Err(Error::App("The HTML output exceeds the output limit.".into_text()).into());
-    };
-    if worker.options.prefer_ascii {
-        html = ascii_references(&html);
-    }
+    let html = finish_slice_html(worker)?;
     let actual_notes = worker.notes.len();
     let actual_code_blocks = worker.code_blocks - start_code;
     Ok(SliceResult {
@@ -369,23 +372,27 @@ struct CollectedSlices {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn collect_slice_results(
-    results: Vec<Mutex<Option<Result<SliceResult>>>>,
-    counts: Vec<Mutex<SliceCounts>>,
+    results: Vec<Option<Result<SliceResult>>>,
+    counts: Vec<SliceCounts>,
 ) -> Result<Option<CollectedSlices>> {
-    let mut chunks = Vec::with_capacity(results.len() + 1);
+    let mut outcomes = Vec::with_capacity(results.len());
+    for slot in results {
+        match slot {
+            Some(Ok(res)) => outcomes.push(res),
+            Some(Err(err)) => return Err(err),
+            None => {}
+        }
+    }
+    if outcomes.len() != counts.len() {
+        return Ok(None);
+    }
+    let mut chunks = Vec::with_capacity(outcomes.len() + 1);
     let mut notes = Vec::new();
     let mut warnings = Vec::new();
     let mut taken_note_ids = Vec::new();
     let mut total_bytes = 0usize;
 
-    for (slot, count_slot) in results.into_iter().zip(counts) {
-        let Some(outcome) = slot.into_inner().unwrap_or_else(PoisonError::into_inner) else {
-            return Ok(None);
-        };
-        let slice_res = outcome?;
-        let expected = count_slot
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
+    for (slice_res, expected) in outcomes.into_iter().zip(counts) {
         if slice_res.actual_notes != expected.notes
             || slice_res.actual_code_blocks != expected.code_blocks
         {
@@ -432,30 +439,14 @@ fn append_parallel_end_notes(
     end_writer.notes = std::mem::take(&mut collected.notes);
     end_writer.out = Sink::with_stop(width, limit, context.layout_stop());
     end_writer.end_notes(ReferenceLocation::EndOfDocument, &[])?;
-    let end_out = std::mem::replace(&mut end_writer.out, Sink::recorder());
-    let end_text = end_out.finish();
-    context.check_deadline()?;
-    let Some(mut end_html) = end_text else {
-        return Err(Error::App("The HTML output exceeds the output limit.".into_text()).into());
-    };
-    if options.prefer_ascii {
-        end_html = ascii_references(&end_html);
+    let mut end_html = finish_slice_html(&mut end_writer)?;
+    if end_html.starts_with('\n') {
+        end_html.remove(0);
     }
-    let end_body = if !collected.chunks.is_empty() {
-        if let Some(stripped) = end_html.strip_prefix('\n') {
-            collected.total_bytes = collected.total_bytes.saturating_add(1 + stripped.len());
-            stripped.to_owned()
-        } else {
-            collected.total_bytes = collected.total_bytes.saturating_add(1 + end_html.len());
-            end_html
-        }
-    } else {
-        let trimmed = end_html.strip_prefix('\n').unwrap_or(&end_html);
-        collected.total_bytes = collected.total_bytes.saturating_add(trimmed.len());
-        trimmed.to_owned()
-    };
-    if !end_body.is_empty() {
-        collected.chunks.push(end_body);
+    if !end_html.is_empty() {
+        let sep = usize::from(!collected.chunks.is_empty());
+        collected.total_bytes = collected.total_bytes.saturating_add(sep + end_html.len());
+        collected.chunks.push(end_html);
     }
     collected.warnings.extend(end_writer.warnings.take());
     Ok(())
@@ -515,11 +506,12 @@ pub(crate) fn try_write_parallel_chunks(
     };
     let limits = WorkerLimits::from_context(context);
 
-    let counts: Vec<Mutex<SliceCounts>> = (0..worker_total)
-        .map(|_| Mutex::new(SliceCounts::default()))
-        .collect();
-    let results: Vec<Mutex<Option<Result<SliceResult>>>> =
-        (0..worker_total).map(|_| Mutex::new(None)).collect();
+    let counts = Mutex::new(
+        (0..worker_total)
+            .map(|_| SliceCounts::default())
+            .collect::<Vec<_>>(),
+    );
+    let mut results: Vec<Option<Result<SliceResult>>> = (0..worker_total).map(|_| None).collect();
     let abort = AtomicBool::new(false);
     let fallback_serial = AtomicBool::new(false);
     let gate_state = Mutex::new((0usize, None::<usize>));
@@ -536,7 +528,7 @@ pub(crate) fn try_write_parallel_chunks(
         }
     };
 
-    let run_worker = |idx: usize| {
+    let run_worker = |idx: usize, out_slot: &mut Option<Result<SliceResult>>| {
         let plan = plans[idx];
         let slice = &blocks[plan.start..plan.end];
         let mut worker = Html::new_with_limits(options, version, limits.clone(), 1);
@@ -546,24 +538,27 @@ pub(crate) fn try_write_parallel_chunks(
         if !local_counts.ok {
             fallback_serial.store(true, Relaxed);
         }
-        *counts[idx].lock().unwrap_or_else(PoisonError::into_inner) = local_counts;
+        counts.lock().unwrap_or_else(PoisonError::into_inner)[idx] = local_counts;
 
         wait_phase();
 
         if fallback_serial.load(Relaxed) || abort.load(Relaxed) {
             return;
         }
-        let mut start_notes = 0usize;
-        let mut start_code = 0usize;
-        let mut total_notes = 0usize;
-        for (k, slot) in counts.iter().enumerate() {
-            let c = slot.lock().unwrap_or_else(PoisonError::into_inner);
-            if k < idx {
-                start_notes += c.notes;
-                start_code += c.code_blocks;
+        let (start_notes, start_code, total_notes) = {
+            let guard = counts.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut sn = 0usize;
+            let mut sc = 0usize;
+            let mut tn = 0usize;
+            for (k, c) in guard.iter().enumerate() {
+                if k < idx {
+                    sn += c.notes;
+                    sc += c.code_blocks;
+                }
+                tn += c.notes;
             }
-            total_notes += c.notes;
-        }
+            (sn, sc, tn)
+        };
         if last_is_raw_or_div && total_notes > 0 {
             fallback_serial.store(true, Relaxed);
             return;
@@ -581,15 +576,21 @@ pub(crate) fn try_write_parallel_chunks(
         if outcome.is_err() {
             abort.store(true, Relaxed);
         }
-        *results[idx].lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
+        *out_slot = Some(outcome);
     };
 
     let spawn_failed = AtomicBool::new(false);
     std::thread::scope(|scope| {
+        let (first_res, rest_res) = results.split_at_mut(1);
         let mut spawned = 0usize;
-        for idx in 1..worker_total {
+        for (offset, res_slot) in rest_res.iter_mut().enumerate() {
+            let idx = offset + 1;
+            let work = &run_worker;
             let builder = std::thread::Builder::new().stack_size(STACK);
-            if builder.spawn_scoped(scope, move || run_worker(idx)).is_ok() {
+            if builder
+                .spawn_scoped(scope, move || work(idx, res_slot))
+                .is_ok()
+            {
                 spawned += 1;
             } else {
                 spawn_failed.store(true, Relaxed);
@@ -605,7 +606,7 @@ pub(crate) fn try_write_parallel_chunks(
             }
         }
         if spawned + 1 == worker_total {
-            run_worker(0);
+            run_worker(0, &mut first_res[0]);
         } else {
             wait_phase();
         }
@@ -618,6 +619,7 @@ pub(crate) fn try_write_parallel_chunks(
     }
     context.check_deadline()?;
 
+    let counts = counts.into_inner().unwrap_or_else(PoisonError::into_inner);
     let Some(mut collected) = collect_slice_results(results, counts)? else {
         return Ok(None);
     };
