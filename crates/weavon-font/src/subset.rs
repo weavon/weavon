@@ -630,8 +630,8 @@ pub fn to_unicode_cmap(entries: &[(u16, String)]) -> Vec<u8> {
     cmap_with_codes(entries, 4)
 }
 
-/// Writes a PDF `/ToUnicode` CMap for a font with codes of one byte. Each
-/// entry of `texts` is the text of the code at its index.
+/// Writes a PDF `/ToUnicode` CMap for a font with single-byte codes (`0x00..=0xFF`).
+/// Each entry of `texts` is the text of the code at its index; entries past `0xFF` are ignored.
 pub fn to_unicode_cmap_of_bytes(texts: impl IntoIterator<Item = String>) -> Vec<u8> {
     let entries: Vec<(u16, String)> = (0..=0xFF).zip(texts).collect();
     cmap_with_codes(&entries, 2)

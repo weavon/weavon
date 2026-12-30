@@ -1,7 +1,7 @@
 //! The generic form of a Haskell value, and the conversion from the document tree.
 //!
-//! The writer turns the tree into a [`Value`] and prints it. The reader parses
-//! text into a [`Value`] and decodes it (see `decode.rs`).
+//! The writer turns the tree into a [`Value`] and prints it. The reader decodes
+//! tokens directly into the document tree (see `decode.rs`).
 
 use weavon_ast::json::{show_double, show_string};
 use weavon_ast::slicing::EditExt as _;
