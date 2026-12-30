@@ -63,7 +63,19 @@ fn wrapper_takes_arg(cmd: &str, arg: &str) -> bool {
 
 const DECL_BUILTINS: [&str; 5] = ["export", "local", "readonly", "declare", "typeset"];
 
-fn mentions_pandoc_var(text: &str, pandoc_vars: &[String]) -> bool {
+pub(super) struct PandocVar {
+    name: String,
+    exec: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeredocPipe {
+    Watching,
+    Shell,
+    Data,
+}
+
+fn mentions_pandoc_var(text: &str, pandoc_vars: &[PandocVar], exec_only: bool) -> bool {
     if pandoc_vars.is_empty() || !text.contains('$') {
         return false;
     }
@@ -81,13 +93,73 @@ fn mentions_pandoc_var(text: &str, pandoc_vars: &[String]) -> bool {
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
             .next()
             .unwrap_or("");
-        !name.is_empty() && pandoc_vars.iter().any(|v| v == name)
+        !name.is_empty()
+            && pandoc_vars
+                .iter()
+                .any(|v| (!exec_only || v.exec) && v.name == name)
     })
+}
+
+fn param_default_is_pandoc(rhs: &str) -> bool {
+    let mut rest = rhs;
+    while let Some(i) = rest.find("${") {
+        let after = &rest[i + 2..];
+        let Some(end) = after.find('}') else {
+            break;
+        };
+        let expr = &after[..end];
+        if let Some(op) = expr.find(['-', '=', '+']) {
+            let default = expr[op + 1..].trim();
+            if default
+                .split_whitespace()
+                .next()
+                .is_some_and(is_pandoc_name)
+            {
+                return true;
+            }
+        }
+        rest = &after[end + 1..];
+    }
+    false
+}
+
+fn subst_resolves_pandoc(rhs: &str) -> bool {
+    let inner = rhs
+        .strip_prefix("$(")
+        .and_then(|s| s.strip_suffix(')'))
+        .or_else(|| {
+            rhs.strip_prefix('\x60')
+                .and_then(|s| s.strip_suffix('\x60'))
+        });
+    inner.is_some_and(|s| {
+        let first = s.split_whitespace().next().unwrap_or("");
+        matches!(
+            cmd_base(first),
+            "command" | "which" | "type" | "realpath" | "readlink" | "whereis"
+        ) && has_pandoc_word(s)
+    })
+}
+
+fn is_pandoc_exec_rhs(rhs: &str, pandoc_vars: &[PandocVar]) -> bool {
+    let rhs = rhs.trim();
+    if let Some(first) = rhs.split_whitespace().next() {
+        let base = cmd_base(first);
+        if is_pandoc_name(first)
+            || ((in_pool_list(rules::LIST_SHELL_WRAPPERS, base)
+                || in_pool_list(rules::LIST_SHELL_NAMES, base))
+                && has_pandoc_word(rhs))
+        {
+            return true;
+        }
+    }
+    param_default_is_pandoc(rhs)
+        || subst_resolves_pandoc(rhs)
+        || mentions_pandoc_var(rhs, pandoc_vars, true)
 }
 
 fn record_assignment(
     word: &str,
-    pandoc_vars: &mut BoundedVec<String>,
+    pandoc_vars: &mut BoundedVec<PandocVar>,
     fuel: &mut Fuel,
 ) -> Result<()> {
     let Some((lhs, rhs)) = word.split_once('=') else {
@@ -100,11 +172,21 @@ fn record_assignment(
     {
         return Ok(());
     }
-    let tracks_pandoc = has_pandoc_word(rhs) || mentions_pandoc_var(rhs, pandoc_vars);
-    let existing = pandoc_vars.iter().position(|v| v == name);
+    let exec = is_pandoc_exec_rhs(rhs, pandoc_vars);
+    let tracks_pandoc =
+        exec || has_pandoc_word(rhs) || mentions_pandoc_var(rhs, pandoc_vars, false);
+    let existing = pandoc_vars.iter().position(|v| v.name == name);
     if tracks_pandoc {
-        if existing.is_none() {
-            pandoc_vars.push(join(&[name], fuel)?, fuel)?;
+        if let Some(pos) = existing {
+            pandoc_vars[pos].exec = exec;
+        } else {
+            pandoc_vars.push(
+                PandocVar {
+                    name: join(&[name], fuel)?,
+                    exec,
+                },
+                fuel,
+            )?;
         }
     } else if let Some(pos) = existing {
         let last = pandoc_vars.len() - 1;
@@ -130,7 +212,7 @@ pub(super) fn command(
 fn command_with_vars(
     words: &[Word],
     piped: bool,
-    pandoc_vars: &mut BoundedVec<String>,
+    pandoc_vars: &mut BoundedVec<PandocVar>,
     mut ctx: Context<'_>,
     report: &mut Report<'_>,
     fuel: &mut Fuel,
@@ -192,13 +274,15 @@ fn command_with_vars(
         return Ok(());
     }
     if !is_pandoc_name(&cmd.text) && name != "weavon" {
-        if words.iter().any(|w| is_pandoc_name(&w.text))
-            || mentions_pandoc_var(&cmd.text, pandoc_vars)
+        if words
+            .iter()
+            .any(|w| is_pandoc_name(&w.text) || mentions_pandoc_var(&w.text, pandoc_vars, true))
+            || mentions_pandoc_var(&cmd.text, pandoc_vars, false)
             || (cmd.dynamic && has_pandoc_word(&cmd.text))
             || ((saw_env || in_pool_list(rules::LIST_SHELL_NAMES, name))
-                && words
-                    .iter()
-                    .any(|w| has_pandoc_word(&w.text) || mentions_pandoc_var(&w.text, pandoc_vars)))
+                && words.iter().any(|w| {
+                    has_pandoc_word(&w.text) || mentions_pandoc_var(&w.text, pandoc_vars, false)
+                }))
         {
             report.complete = false;
         }
@@ -302,25 +386,25 @@ impl ShellWord {
     #[inline(never)]
     fn try_subst(
         &mut self,
-        line: &str,
-        byte_idx: usize,
+        rest: &str,
         at: (usize, usize),
+        pandoc_vars: &[PandocVar],
         ctx: Context<'_>,
         report: &mut Report<'_>,
         fuel: &mut Fuel,
     ) -> Result<Option<(usize, usize)>> {
-        let bytes = line.as_bytes();
-        let (prefix_len, backtick) = match bytes.get(byte_idx) {
-            Some(b'$') if bytes.get(byte_idx + 1) == Some(&b'(') => (2, false),
+        let bytes = rest.as_bytes();
+        let (prefix_len, backtick) = match bytes.first() {
+            Some(b'$') if bytes.get(1) == Some(&b'(') => (2, false),
             Some(b'\x60') => (1, true),
             _ => return Ok(None),
         };
-        let Some(end) = find_close(&line[byte_idx + prefix_len..], backtick) else {
+        let Some(end) = find_close(&rest[prefix_len..], backtick) else {
             report.complete = false;
             self.dynamic = true;
             return Ok(None);
         };
-        let inner = &line[byte_idx + prefix_len..byte_idx + prefix_len + end];
+        let inner = &rest[prefix_len..prefix_len + end];
         let make_var = !backtick
             && !inner.is_empty()
             && inner
@@ -328,11 +412,29 @@ impl ShellWord {
                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
         if !make_var {
             self.dynamic = true;
-            scan_shell(inner, at.0, at.1 + prefix_len, ctx, report, fuel)?;
+            let mut sub_vars = BoundedVec::new();
+            for var in pandoc_vars {
+                sub_vars.push(
+                    PandocVar {
+                        name: join(&[&var.name], fuel)?,
+                        exec: var.exec,
+                    },
+                    fuel,
+                )?;
+            }
+            scan_shell_with_vars(
+                inner,
+                at.0,
+                at.1 + prefix_len,
+                &mut sub_vars,
+                ctx,
+                report,
+                fuel,
+            )?;
         } else if inner != "PANDOC" {
             self.dynamic = true;
         }
-        let consumed = &line[byte_idx..byte_idx + prefix_len + 1 + end];
+        let consumed = &rest[..prefix_len + 1 + end];
         self.push(at, consumed.as_bytes(), fuel)?;
         Ok(Some((consumed.len(), consumed.chars().count())))
     }
@@ -346,8 +448,21 @@ pub(super) fn scan_shell(
     report: &mut Report<'_>,
     fuel: &mut Fuel,
 ) -> Result<()> {
+    let mut vars = BoundedVec::new();
+    scan_shell_with_vars(text, base_line, base_col, &mut vars, ctx, report, fuel)
+}
+
+pub(super) fn scan_shell_with_vars(
+    text: &str,
+    base_line: usize,
+    base_col: usize,
+    pandoc_vars: &mut BoundedVec<PandocVar>,
+    ctx: Context<'_>,
+    report: &mut Report<'_>,
+    fuel: &mut Fuel,
+) -> Result<()> {
     fuel.enter()?;
-    let res = scan_shell_inner(text, base_line, base_col, ctx, report, fuel);
+    let res = scan_shell_inner(text, base_line, base_col, pandoc_vars, ctx, report, fuel);
     fuel.leave()?;
     res
 }
@@ -357,6 +472,7 @@ fn scan_shell_inner(
     text: &str,
     base_line: usize,
     base_col: usize,
+    pandoc_vars: &mut BoundedVec<PandocVar>,
     ctx: Context<'_>,
     report: &mut Report<'_>,
     fuel: &mut Fuel,
@@ -371,14 +487,13 @@ fn scan_shell_inner(
     let mut heredoc: Option<(&str, bool)> = None;
     let mut escaped = false;
     let mut program = None;
-    let mut pandoc_vars: BoundedVec<String> = BoundedVec::new();
     for (n, line) in text.lines().enumerate() {
         let line_no = base_line + n;
         if let Some((end, shell_heredoc)) = heredoc {
             if line.trim() == end {
                 heredoc = None;
             } else if shell_heredoc
-                && (has_pandoc_word(line) || mentions_pandoc_var(line, &pandoc_vars))
+                && (has_pandoc_word(line) || mentions_pandoc_var(line, pandoc_vars, false))
             {
                 report.complete = false;
             }
@@ -392,7 +507,7 @@ fn scan_shell_inner(
             program = Some(scalar_plain(value.split('#').next().unwrap_or("")));
             continue;
         }
-        let mut pending_heredoc: Option<(&str, Option<bool>)> = None;
+        let mut pending_heredoc: Option<(&str, HeredocPipe)> = None;
         let mut i = 0usize;
         let mut col = if n == 0 { base_col } else { 1 };
         let bytes = line.as_bytes();
@@ -412,7 +527,8 @@ fn scan_shell_inner(
                 word.push(at, &bytes[i..i + 1], fuel)?;
             } else if !at_eol
                 && quote != b'\''
-                && let Some((db, dc)) = word.try_subst(line, i, at, ctx, report, fuel)?
+                && let Some((db, dc)) =
+                    word.try_subst(&line[i..], at, pandoc_vars, ctx, report, fuel)?
             {
                 i += db;
                 col += dc;
@@ -437,8 +553,9 @@ fn scan_shell_inner(
                 let skip = if bytes.get(i + 2) == Some(&b'<') {
                     3
                 } else {
-                    pending_heredoc = pending_heredoc
-                        .or_else(|| heredoc_delim(&line[i + 2..]).map(|d| (d, None)));
+                    pending_heredoc = pending_heredoc.or_else(|| {
+                        heredoc_delim(&line[i + 2..]).map(|d| (d, HeredocPipe::Watching))
+                    });
                     2
                 };
                 i += skip;
@@ -447,17 +564,21 @@ fn scan_shell_inner(
             } else if !redir_amp && b" \t\r\n;|&()".contains(&b) {
                 word.flush(&mut words, fuel)?;
                 if b"\n;|&()".contains(&b) {
-                    if let Some((_, ref mut is_shell)) = pending_heredoc
-                        && is_shell.is_none()
+                    if let Some((_, ref mut state)) = pending_heredoc
+                        && *state == HeredocPipe::Watching
+                        && !words.is_empty()
                     {
-                        *is_shell = Some(
-                            words
-                                .iter()
-                                .any(|w| in_pool_list(rules::LIST_SHELL_NAMES, cmd_base(&w.text))),
-                        );
+                        if words
+                            .iter()
+                            .any(|w| in_pool_list(rules::LIST_SHELL_NAMES, cmd_base(&w.text)))
+                        {
+                            *state = HeredocPipe::Shell;
+                        } else if b != b'|' || bytes.get(i + 1) == Some(&b'|') {
+                            *state = HeredocPipe::Data;
+                        }
                     }
-                    if at_eol && let Some((delim, is_shell)) = pending_heredoc.take() {
-                        heredoc = Some((delim, is_shell.unwrap_or(false)));
+                    if at_eol && let Some((delim, state)) = pending_heredoc.take() {
+                        heredoc = Some((delim, state == HeredocPipe::Shell));
                     }
                     if let Some(program) = program
                         && let Some(first) = words.first_mut()
@@ -468,7 +589,7 @@ fn scan_shell_inner(
                     {
                         first.text = join(&[program], fuel)?;
                     }
-                    command_with_vars(&words, b == b'|', &mut pandoc_vars, ctx, report, fuel)?;
+                    command_with_vars(&words, b == b'|', pandoc_vars, ctx, report, fuel)?;
                     while words.pop().is_some() {}
                 }
             } else if matches!(b, b'\'' | b'"') {

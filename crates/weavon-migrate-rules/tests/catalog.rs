@@ -882,3 +882,131 @@ fn defaults_column_zero_lists_variables_command_lists_and_shell_edge_cases() -> 
     assert!(subst.findings.iter().any(|hit| hit.rule == M01));
     Ok(())
 }
+
+#[test]
+fn defaults_variable_paths_in_inert_keys_stay_clean() -> Result<()> {
+    let f = &mut fuel();
+    let ctx = Context::default();
+    for clean in [
+        "to: html\noutput-file: ${.}/x.html\n",
+        "to: html\nlog-file: ${.}/build.log\n",
+        "to: epub\nepub-cover-image: ${.}/x.png\n",
+        "to: html\nidentifier-prefix: ${.}x\n",
+        "to: html\ncitation-abbreviations: ${.}/abbr.json\n",
+        "to: html\ndefault-image-extension: ${.}png\n",
+        "to: html\nchunk-template: ${.}/%s.html\n",
+    ] {
+        let r = defaults("defaults.yaml", clean, ctx, f)?;
+        assert_eq!(r.exit_code(), 0, "{clean}: {r:?}");
+        assert!(r.complete && r.findings.is_empty(), "{clean}: {r:?}");
+    }
+    let dynamic_epub_css = defaults("defaults.yaml", "epub-stylesheet: ${.}/s.css\n", ctx, f)?;
+    assert_eq!(dynamic_epub_css.exit_code(), 2, "{dynamic_epub_css:?}");
+    assert!(!dynamic_epub_css.complete);
+    Ok(())
+}
+
+#[test]
+fn heredoc_piped_to_shell_marks_scan_incomplete() -> Result<()> {
+    let f = &mut fuel();
+    let ctx = Context::default();
+    for hidden in [
+        "cat <<EOF | bash\npandoc --smart a.md\nEOF\n",
+        "cat <<EOF | sudo bash\npandoc --smart a.md\nEOF\n",
+        "cat <<EOF | bash -s\npandoc --smart a.md\nEOF\n",
+        "cat <<EOF | tee x | bash\npandoc --smart a.md\nEOF\n",
+        "cat <<EOF | ssh host bash\npandoc --smart a.md\nEOF\n",
+        "cat <<EOF | docker run -i x bash\npandoc --smart a.md\nEOF\n",
+    ] {
+        let r = script("build.sh", hidden, ctx, f)?;
+        assert_eq!(r.exit_code(), 2, "{hidden}: {r:?}");
+        assert!(!r.complete, "{hidden}: {r:?}");
+    }
+    let gha = defaults(
+        "ci.yml",
+        "steps:\n  - run: |\n      cat <<EOF | bash\n      pandoc --smart a.md\n      EOF\n",
+        ctx,
+        f,
+    )?;
+    assert_eq!(gha.exit_code(), 2, "{gha:?}");
+    assert!(!gha.complete);
+    for benign in [
+        "cat <<EOF | grep x\npandoc --smart a.md\nEOF\n",
+        "cat <<EOF || bash y.sh\npandoc --smart a.md\nEOF\n",
+    ] {
+        let r = script("build.sh", benign, ctx, f)?;
+        assert_eq!(r.exit_code(), 0, "{benign}: {r:?}");
+        assert!(r.complete && r.findings.is_empty(), "{benign}: {r:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn declared_pandoc_path_reaches_subst_exec_and_yaml_lists() -> Result<()> {
+    let f = &mut fuel();
+    let ctx = Context::default();
+    for hidden_script in [
+        "export P=/usr/bin/pandoc\nout=$($P --smart a.md)\n",
+        "declare P=/usr/bin/pandoc\nout=$($P --smart a.md)\n",
+        "readonly P=/usr/bin/pandoc\nfind . -exec $P --smart {} \\;\n",
+        "f() {\n  local P=/usr/bin/pandoc\n  find . -exec $P --smart {} \\;\n}\n",
+        "export P=pandoc\nout=$($P --smart a.md)\n",
+        "export P=pandoc\nfind . -exec $P --smart {} \\;\n",
+        "P=\"$HOME/bin/pandoc\"\nout=$($P --smart a.md)\n",
+    ] {
+        let r = script("build.sh", hidden_script, ctx, f)?;
+        assert_eq!(r.exit_code(), 2, "{hidden_script}: {r:?}");
+        assert!(!r.complete, "{hidden_script}: {r:?}");
+    }
+    for benign_script in [
+        "export QUARTO_PANDOC=$PREFIX/bin/pandoc\n",
+        "export DOCS_DIR=/var/www/pandoc/out\nout=$(echo \"$DOCS_DIR\")\n",
+    ] {
+        let r = script("build.sh", benign_script, ctx, f)?;
+        assert_eq!(r.exit_code(), 0, "{benign_script}: {r:?}");
+        assert!(
+            r.complete && r.findings.is_empty(),
+            "{benign_script}: {r:?}"
+        );
+    }
+    for hidden_yaml in [
+        "build:\n  script:\n    - export PANDOC_BIN=/usr/bin/pandoc\n    - $PANDOC_BIN --smart a.md\n",
+        "build:\n  script:\n    - export PANDOC_BIN=pandoc\n    - $PANDOC_BIN --smart a.md\n",
+        "build:\n  before_script:\n    - export PANDOC_BIN=/usr/bin/pandoc\n  script:\n    - $PANDOC_BIN --smart a.md\n",
+    ] {
+        let r = defaults("ci.yml", hidden_yaml, ctx, f)?;
+        assert_eq!(r.exit_code(), 2, "{hidden_yaml}: {r:?}");
+        assert!(!r.complete, "{hidden_yaml}: {r:?}");
+    }
+    let benign_yaml = defaults(
+        "ci.yml",
+        "build:\n  script:\n    - export DOCS_DIR=/var/www/pandoc/out\n    - echo \"$DOCS_DIR\"\n",
+        ctx,
+        f,
+    )?;
+    assert_eq!(benign_yaml.exit_code(), 0, "{benign_yaml:?}");
+    assert!(benign_yaml.complete && benign_yaml.findings.is_empty());
+    Ok(())
+}
+
+#[test]
+fn multiline_flow_list_with_comment_detects_findings() -> Result<()> {
+    let f = &mut fuel();
+    let ctx = Context::default();
+    for flow in [
+        "build:\n  script: [ # build\n    \"pandoc --smart a.md\"\n  ]\n",
+        "build:\n  script: [\"echo a\", # one\n    \"pandoc --smart a.md\"\n  ]\n",
+        "build:\n  script: [ # comment with ]\n    \"pandoc --smart a.md\"\n  ]\n",
+        "d:\n  command: [ # tool\n    \"pandoc\", \"--smart\", \"a.md\"\n  ]\n",
+        "d:\n  command: [\"pandoc\", # tool\n    \"--smart\", \"a.md\"]\n",
+    ] {
+        let r = defaults("ci.yml", flow, ctx, f)?;
+        assert_eq!(r.exit_code(), 1, "{flow}: {r:?}");
+        assert!(r.complete, "{flow}: {r:?}");
+        assert!(
+            r.findings.iter().any(|hit| hit.rule == M01),
+            "{flow}: {r:?}"
+        );
+    }
+    Ok(())
+}

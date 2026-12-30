@@ -190,7 +190,7 @@ pub(super) fn delimiter(s: &str, delim: u8) -> Option<usize> {
                 escaped = true;
             }
         } else if b == delim
-            && depth == 0
+            && (b == b'#' || depth == 0)
             && (b != b'#' || i == 0 || bytes[i - 1].is_ascii_whitespace())
         {
             return Some(i);
@@ -468,6 +468,29 @@ fn push_flow_filter<'a>(
     Ok(())
 }
 
+const INERT_KEYS: [&str; 11] = [
+    "output-file",
+    "log-file",
+    "identifier-prefix",
+    "syntax-definitions",
+    "request-headers",
+    "pdf-engine-opts",
+    "citation-abbreviations",
+    "default-image-extension",
+    "email-obfuscation",
+    "html-q-tags",
+    "chunk-template",
+];
+
+fn is_inert_defaults_key(key: &str) -> bool {
+    INERT_KEYS.contains(&key)
+        || (key.starts_with("epub-")
+            && !takes_value(key)
+            && !RULES
+                .iter()
+                .any(|r| r.matcher != Matcher::VersionPipeline && r.variant(key).is_some()))
+}
+
 pub(super) fn is_pandoc_defaults_key(key: &str) -> bool {
     takes_value(key)
         || key.starts_with("epub-")
@@ -599,6 +622,9 @@ impl<'t> DefaultsState<'t, '_, '_> {
             }
             if key != "defaults" || !value.is_empty() {
                 self.has_pandoc_key = true;
+            }
+            if is_inert_defaults_key(key) {
+                return Ok(());
             }
             if value.is_empty() && in_pool_list(rules::LIST_DEFAULTS_LISTS, key) {
                 self.list = Some(key);

@@ -1,7 +1,7 @@
 use super::inputs::{
     Cursor, decode_yaml_scalar, delimiter, fields, is_pandoc_defaults_key, scalar_plain,
 };
-use super::shell::{self, Word, has_pandoc_word, scan_shell};
+use super::shell::{self, PandocVar, Word, has_pandoc_word, scan_shell_with_vars};
 use super::*;
 
 fn strip_comment(s: &str) -> &str {
@@ -35,18 +35,19 @@ fn scan_yaml_scalar_cmd(
     code: &str,
     line_no: usize,
     col: usize,
+    vars: &mut BoundedVec<PandocVar>,
     ctx: Context<'_>,
     report: &mut Report<'_>,
     fuel: &mut Fuel,
 ) -> Result<()> {
     if code.starts_with(['\'', '"']) {
         if let Some(decoded) = decode_yaml_scalar(code, fuel)? {
-            scan_shell(&decoded, line_no, col, ctx, report, fuel)?;
+            scan_shell_with_vars(&decoded, line_no, col, vars, ctx, report, fuel)?;
         } else {
             report.complete = false;
         }
     } else {
-        scan_shell(code, line_no, col, ctx, report, fuel)?;
+        scan_shell_with_vars(code, line_no, col, vars, ctx, report, fuel)?;
     }
     Ok(())
 }
@@ -91,52 +92,6 @@ fn scan_yaml_argv(
     shell::command(&words, false, ctx, report, fuel)
 }
 
-#[inline(never)]
-fn scan_yaml_inline(
-    line: &str,
-    val: &str,
-    line_no: usize,
-    argv: bool,
-    ctx: Context<'_>,
-    report: &mut Report<'_>,
-    fuel: &mut Fuel,
-) -> Result<()> {
-    let code = strip_comment(val);
-    if code.is_empty() {
-        return Ok(());
-    }
-    let mut cursor = Cursor {
-        remaining: val,
-        line: line_no,
-        column: col_of(line, val),
-    };
-    if let Some(inner) = code.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        if !argv {
-            for entry in fields(inner).map(str::trim).filter(|s| !s.is_empty()) {
-                let (_, col) = cursor.advance(entry)?;
-                if let Some(nested) = entry.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-                    let mut nested_cursor = Cursor {
-                        remaining: entry,
-                        line: line_no,
-                        column: col,
-                    };
-                    scan_yaml_argv(nested, None, line_no, &mut nested_cursor, ctx, report, fuel)?;
-                } else {
-                    scan_yaml_scalar_cmd(entry, line_no, col, ctx, report, fuel)?;
-                }
-            }
-            return Ok(());
-        }
-        return scan_yaml_argv(inner, None, line_no, &mut cursor, ctx, report, fuel);
-    }
-    let (_, col) = cursor.advance(code)?;
-    if code.starts_with(['\'', '"']) {
-        scan_yaml_scalar_cmd(code, line_no, col, ctx, report, fuel)
-    } else {
-        scan_shell(val, line_no, col, ctx, report, fuel)
-    }
-}
-
 fn is_mapping_key_line(code: &str) -> bool {
     delimiter(code, b':').is_some_and(|i| {
         code.as_bytes()
@@ -174,14 +129,92 @@ struct ScriptState<'c> {
     ctx: Context<'c>,
     block: Option<(usize, usize, bool, BoundedBuf)>,
     flow_cmd: Option<(usize, usize, bool, BoundedBuf)>,
+    vars: BoundedVec<PandocVar>,
+    vars_indent: Option<usize>,
 }
 
 impl<'c> ScriptState<'c> {
+    fn clear_vars(&mut self) {
+        while self.vars.pop().is_some() {}
+        self.vars_indent = None;
+    }
+
     fn flush_block(&mut self, report: &mut Report<'_>, fuel: &mut Fuel) -> Result<()> {
         if let Some((_, start_line, _, buf)) = self.block.take() {
-            scan_shell(&into_utf8(buf)?, start_line, 1, self.ctx, report, fuel)?;
+            scan_shell_with_vars(
+                &into_utf8(buf)?,
+                start_line,
+                1,
+                &mut self.vars,
+                self.ctx,
+                report,
+                fuel,
+            )?;
         }
         Ok(())
+    }
+
+    #[inline(never)]
+    fn scan_inline(
+        &mut self,
+        line: &str,
+        val: &str,
+        line_no: usize,
+        argv: bool,
+        report: &mut Report<'_>,
+        fuel: &mut Fuel,
+    ) -> Result<()> {
+        let code = strip_comment(val);
+        if code.is_empty() {
+            return Ok(());
+        }
+        let mut cursor = Cursor {
+            remaining: val,
+            line: line_no,
+            column: col_of(line, val),
+        };
+        if let Some(inner) = code.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            if !argv {
+                for entry in fields(inner).map(str::trim).filter(|s| !s.is_empty()) {
+                    let (_, col) = cursor.advance(entry)?;
+                    if let Some(nested) = entry.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
+                    {
+                        let mut nested_cursor = Cursor {
+                            remaining: entry,
+                            line: line_no,
+                            column: col,
+                        };
+                        scan_yaml_argv(
+                            nested,
+                            None,
+                            line_no,
+                            &mut nested_cursor,
+                            self.ctx,
+                            report,
+                            fuel,
+                        )?;
+                    } else {
+                        scan_yaml_scalar_cmd(
+                            entry,
+                            line_no,
+                            col,
+                            &mut self.vars,
+                            self.ctx,
+                            report,
+                            fuel,
+                        )?;
+                    }
+                }
+                return Ok(());
+            }
+            return scan_yaml_argv(inner, None, line_no, &mut cursor, self.ctx, report, fuel);
+        }
+        let (_, col) = cursor.advance(code)?;
+        if code.starts_with(['\'', '"']) {
+            scan_yaml_scalar_cmd(code, line_no, col, &mut self.vars, self.ctx, report, fuel)
+        } else {
+            scan_shell_with_vars(val, line_no, col, &mut self.vars, self.ctx, report, fuel)
+        }
     }
 
     fn dispatch_value(
@@ -202,7 +235,7 @@ impl<'c> ScriptState<'c> {
             push_bytes(&mut buf, code.as_bytes(), fuel)?;
             self.flow_cmd = Some((line_no, key_indent, argv, buf));
         } else {
-            scan_yaml_inline(line, val, line_no, argv, self.ctx, report, fuel)?;
+            self.scan_inline(line, val, line_no, argv, report, fuel)?;
         }
         Ok(())
     }
@@ -230,6 +263,8 @@ pub(super) fn scan_yaml_scripts(
         ctx,
         block: None,
         flow_cmd: None,
+        vars: BoundedVec::new(),
+        vars_indent: None,
     };
     for (idx, line) in text.lines().enumerate() {
         let line_no = idx + 1;
@@ -246,7 +281,7 @@ pub(super) fn scan_yaml_scripts(
                     if argv && has_pandoc_word(&joined) {
                         k8s_pandoc_indent = Some(key_indent);
                     }
-                    scan_yaml_inline(&joined, &joined, start_line, argv, ctx, report, fuel)?;
+                    state.scan_inline(&joined, &joined, start_line, argv, report, fuel)?;
                 }
             }
             continue;
@@ -261,6 +296,12 @@ pub(super) fn scan_yaml_scripts(
         }
         if trimmed_start.is_empty() || trimmed_start.starts_with('#') {
             continue;
+        }
+        if let Some(vi) = state.vars_indent
+            && (indent < vi
+                || (list_indent.is_none() && indent == vi && trimmed_start.starts_with("- ")))
+        {
+            state.clear_vars();
         }
         if let Some(ki) = k8s_pandoc_indent
             && (indent < ki || (indent == ki && trimmed_start.starts_with("- ")))
@@ -321,6 +362,10 @@ pub(super) fn scan_yaml_scripts(
             in_pool_list(rules::LIST_YAML_SCRIPTS, key).then_some((key, &body[i + 1..]))
         }) {
             list_indent = None;
+            if state.vars_indent != Some(indent) || trimmed_start.starts_with("- ") {
+                state.clear_vars();
+                state.vars_indent = Some(indent);
+            }
             let val = after_colon.trim();
             if key == "command" && has_pandoc_word(strip_comment(val)) {
                 k8s_pandoc_indent = Some(key_indent);

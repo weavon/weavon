@@ -954,6 +954,42 @@ fn migrate_workflow_yaml_shell_wrappers_and_legacy_quoted_string_values() {
             0,
             true,
         ),
+        (
+            "defaults_var_paths.yaml",
+            "to: html\noutput-file: ${.}/x.html\nlog-file: ${.}/build.log\nepub-cover-image: ${.}/x.png\n",
+            0,
+            true,
+        ),
+        (
+            "cat_pipe_bash.sh",
+            "cat <<EOF | bash\npandoc --smart a.md\nEOF\n",
+            2,
+            false,
+        ),
+        (
+            "export_subst.sh",
+            "export P=/usr/bin/pandoc\nout=$($P --smart a.md)\n",
+            2,
+            false,
+        ),
+        (
+            "export_find.sh",
+            "export P=/usr/bin/pandoc\nfind . -exec $P --smart {} \\;\n",
+            2,
+            false,
+        ),
+        (
+            "gitlab_export_next.yml",
+            "build:\n  script:\n    - export PANDOC_BIN=/usr/bin/pandoc\n    - $PANDOC_BIN --smart a.md\n",
+            2,
+            false,
+        ),
+        (
+            "flow_comment.yml",
+            "build:\n  script: [ # build\n    \"pandoc --smart a.md\"\n  ]\n",
+            1,
+            true,
+        ),
     ] {
         std::fs::write(work.0.join(name), body).unwrap();
         let out = work.run(&["doctor", "--migrate", "--json", name]);
