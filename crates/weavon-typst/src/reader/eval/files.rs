@@ -21,6 +21,13 @@ pub(in crate::reader) struct File<'a> {
     next: OnceCell<Box<File<'a>>>,
 }
 
+fn push_part(path: &mut String, part: &str) {
+    if !path.is_empty() {
+        path.push('/');
+    }
+    path.push_str(part);
+}
+
 impl<'a> Evaluator<'a, '_> {
     /// Evaluates a file. The result has the content and the names of the file.
     pub(super) fn file(
@@ -51,8 +58,12 @@ impl<'a> Evaluator<'a, '_> {
         let kind = if include { "include" } else { "read" };
         let outside =
             weavon_data::concat3("The Typst ", kind, " path is outside the permitted scope.");
-        let parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
-        let mut relative = parts.collect::<Vec<_>>().join("/");
+        let mut relative = String::new();
+        for part in path.split('/') {
+            if !matches!(part, "" | ".") {
+                push_part(&mut relative, part);
+            }
+        }
         if path.ends_with('/') {
             relative.push('/');
         }
@@ -115,13 +126,12 @@ impl<'a> Evaluator<'a, '_> {
         let root = host.canonical_path(if folder.is_empty() { "." } else { &folder });
         let inside = |real: &str| {
             let rest = Path::new(real).strip_prefix(root.as_ref().ok()?.as_str());
-            let parts = rest.ok()?.iter().map(|part| part.to_string_lossy());
+            let mut inner = String::new();
+            for part in rest.ok()? {
+                push_part(&mut inner, &part.to_string_lossy());
+            }
             let end = if path.ends_with('/') { "/" } else { "" };
-            Some(weavon_data::concat3(
-                &folder,
-                &parts.collect::<Vec<_>>().join("/"),
-                end,
-            ))
+            Some(weavon_data::concat3(&folder, &inner, end))
         };
         let message = match host.canonical_path(path) {
             Ok(real) => match inside(&real) {

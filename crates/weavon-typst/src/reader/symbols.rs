@@ -122,12 +122,15 @@ impl Table {
             ));
         }
         let characters = std::str::from_utf8(bytes.get(pos..)?).ok()?;
-        let characters = characters.lines().map(Into::into).collect();
-        Some(Self {
+        let mut table = Self {
             text,
             rows,
-            characters,
-        })
+            characters: Vec::new(),
+        };
+        for line in characters.lines() {
+            table.characters.push(line.into());
+        }
+        Some(table)
     }
 
     fn text(&self, (start, end): Span) -> &str {
@@ -159,20 +162,20 @@ impl Table {
         if variants.is_empty() {
             return None;
         }
-        let default_mods: Vec<&str> = self
-            .exact(&base)
-            .and_then(|base_sym| {
-                variants
-                    .iter()
-                    .filter(|&&(_, sym)| self.text(sym) == base_sym)
-                    .filter_map(|&(row_name, _)| {
-                        self.text(row_name)
-                            .strip_prefix(prefix.as_str())
-                            .map(|suffix| suffix.split('.').collect::<Vec<_>>())
-                    })
-                    .min_by_key(Vec::len)
-            })
-            .unwrap_or_default();
+        // The modifiers of the first variant with the fewest that has the
+        // symbol of the name alone.
+        let base_symbol = self.exact(&base);
+        let mut default_modifiers = "";
+        let mut fewest = usize::MAX;
+        for &(row_name, sym) in variants {
+            if let Some(suffix) = self.text(row_name).strip_prefix(prefix.as_str())
+                && Some(self.text(sym)) == base_symbol
+                && suffix.split('.').count() < fewest
+            {
+                fewest = suffix.split('.').count();
+                default_modifiers = suffix;
+            }
+        }
 
         let mut best: Option<((usize, usize), &str)> = None;
         for &(row_name, sym) in variants {
@@ -189,7 +192,7 @@ impl Table {
             let mut extra_non_default = 0usize;
             for m in suffix.split('.') {
                 total += 1;
-                if !requested.contains(&m) && !default_mods.contains(&m) {
+                if !requested.contains(&m) && !default_modifiers.split('.').any(|d| d == m) {
                     extra_non_default += 1;
                 }
             }

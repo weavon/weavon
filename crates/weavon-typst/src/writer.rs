@@ -373,7 +373,7 @@ impl Renderer<'_> {
                 out.text("\n]");
             }
             Block::DefinitionList(items) => {
-                let loose = !tight(items.iter().flat_map(|(_, d)| d));
+                let loose = !items.iter().all(|(_, definitions)| tight(definitions));
                 for (index, (term, definitions)) in items.iter().enumerate() {
                     if index > 0 {
                         item_break(out, loose);
@@ -688,13 +688,13 @@ impl Renderer<'_> {
             .strip_prefix("#set text(")
             .and_then(|s| s.strip_suffix(");"))
             .unwrap_or("");
-        let args = params
-            .iter()
-            .map(String::as_str)
-            .chain([text_params])
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let mut args = String::new();
+        for part in params.iter().map(String::as_str).chain([text_params]) {
+            if !args.is_empty() && !part.is_empty() {
+                args.push_str(", ");
+            }
+            args.push_str(part);
+        }
         let mark = attr.has_class("mark");
         let inner = if attr.id.is_empty() && !mark && args.is_empty() {
             Start::through(start)
@@ -787,14 +787,16 @@ fn fragment_has_line(block: &Block) -> bool {
 
 /// Pandoc writes a list without blank lines when each item is empty or
 /// starts with text or with such a list.
-fn tight<'a>(items: impl IntoIterator<Item = &'a Vec<Block>>) -> bool {
-    let mut pending: Vec<&Vec<Block>> = items.into_iter().collect();
-    while let Some(item) = pending.pop() {
-        match item.first() {
-            None | Some(Block::Plain(_)) => {}
-            Some(Block::BulletList(items)) => pending.extend(items),
-            Some(Block::OrderedList(b)) => pending.extend(&b.1),
-            Some(_) => return false,
+fn tight(items: &[Vec<Block>]) -> bool {
+    let mut pending = vec![items];
+    while let Some(items) = pending.pop() {
+        for item in items {
+            match item.first() {
+                None | Some(Block::Plain(_)) => {}
+                Some(Block::BulletList(items)) => pending.push(items),
+                Some(Block::OrderedList(b)) => pending.push(&b.1),
+                Some(_) => return false,
+            }
         }
     }
     true

@@ -112,7 +112,11 @@ impl<'a> Evaluator<'a, '_> {
                 let count = items.len().max(1).saturating_mul(n);
                 self.work(count / 16, pos)?;
                 self.spend(count.saturating_mul(32), pos)?;
-                Value::array((0..n).flat_map(|_| items.iter().cloned()).collect())
+                let mut repeated = Vec::with_capacity(items.len() * n);
+                for _ in 0..n {
+                    repeated.extend_from_slice(&items);
+                }
+                Value::array(repeated)
             }
             (op, a, b @ (Value::Array(_) | Value::Text(_)))
                 if op == "in" || op.starts_with("not") =>
@@ -301,7 +305,11 @@ impl<'a> Evaluator<'a, '_> {
             },
             "clusters" | "codepoints" => {
                 self.spend(text.len().saturating_mul(32), pos)?;
-                Value::array(text.chars().map(|c| Value::Text(c.to_string().into())).collect())
+                let mut parts = Vec::new();
+                for c in text.chars() {
+                    parts.push(Value::Text(c.to_string().into()));
+                }
+                Value::array(parts)
             },
             "len" => Value::Number(text.chars().count() as f64, ""),
             "contains" => Value::Bool(text.contains(&part)),
@@ -316,13 +324,23 @@ impl<'a> Evaluator<'a, '_> {
             "display" => Value::Text(text.into()),
             "trim" => Value::Text(text.trim().into()),
             "split" => {
-                let parts: Vec<_> = if part.is_empty() {
-                    text.split_whitespace().collect()
+                let mut parts = Vec::new();
+                let mut rest = text;
+                while let Some((found, after)) = if part.is_empty() {
+                    rest = rest.trim_start();
+                    rest.split_once(char::is_whitespace)
                 } else {
-                    text.split(&part).collect()
-                };
-                self.spend(parts.len().saturating_mul(32), pos)?;
-                Value::array(parts.into_iter().map(|s| Value::Text(s.into())).collect())
+                    rest.split_once(&part)
+                } {
+                    self.spend(32, pos)?;
+                    parts.push(Value::Text(found.into()));
+                    rest = after;
+                }
+                if !part.is_empty() || !rest.is_empty() {
+                    self.spend(32, pos)?;
+                    parts.push(Value::Text(rest.into()));
+                }
+                Value::array(parts)
             },
             _ => return self.unknown("Method ", key, pos),
         })
@@ -557,15 +575,14 @@ impl<'a> Evaluator<'a, '_> {
                 let n = first.number().unwrap_or(0.).max(0.) as usize;
                 self.spend(n.saturating_mul(16), pos)?;
                 const WORDS: &str = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.";
-                Value::Text(
-                    WORDS
-                        .split_whitespace()
-                        .cycle()
-                        .take(n)
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                        .into(),
-                )
+                let mut out = String::new();
+                for word in WORDS.split(' ').cycle().take(n) {
+                    if !out.is_empty() {
+                        out.push(' ');
+                    }
+                    out.push_str(word);
+                }
+                Value::Text(out.into())
             },
             _ => {
                 if name
@@ -659,19 +676,17 @@ fn space_characters(em: f64) -> String {
         part -= 9.;
     }
     // The largest width of each character, in eighteenths of an em.
-    for (width, space) in [
-        (0., ""),
-        (2., "\u{200a}"),
-        (3., "\u{2006}"),
-        (4., "\u{a0}"),
-        (5., "\u{2005}"),
-        (7., "\u{2004}"),
-        (9., "\u{2000}"),
-    ] {
-        if part <= width + 1e-9 {
-            text.push_str(space);
-            break;
-        }
+    const WIDTHS: [(u8, char); 6] = [
+        (2, '\u{200a}'),
+        (3, '\u{2006}'),
+        (4, '\u{a0}'),
+        (5, '\u{2005}'),
+        (7, '\u{2004}'),
+        (9, '\u{2000}'),
+    ];
+    if part > 1e-9 {
+        let fits = |&&(width, _): &&(u8, char)| part <= f64::from(width) + 1e-9;
+        text.extend(WIDTHS.iter().find(fits).map(|&(_, space)| space));
     }
     text.push_str(&"\u{2001}".repeat(em as usize));
     text

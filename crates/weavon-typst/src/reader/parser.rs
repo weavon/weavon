@@ -749,31 +749,23 @@ impl<'a> Parser<'a> {
     }
 
     fn operator(&mut self) -> Option<(&'a str, u8)> {
-        if matches!(self.byte(), Some(b',' | b')' | b']' | b'}' | b'\n')) {
-            return None;
-        }
-        for (op, precedence) in [
-            ("==", 4),
-            ("!=", 4),
-            ("<=", 4),
-            (">=", 4),
-            ("+=", 1),
-            ("-=", 1),
-            ("*=", 1),
-            ("/=", 1),
-            ("=", 1),
-            ("<", 4),
-            (">", 4),
-            ("+", 5),
-            ("-", 5),
-            ("*", 6),
-            ("/", 6),
-        ] {
-            if self.take(op) {
-                return Some((op, precedence));
-            }
-        }
         let start = self.pos;
+        let assigns = self.source.as_bytes().get(start + 1) == Some(&b'=');
+        let (len, precedence) = match (self.byte(), assigns) {
+            (Some(b',' | b')' | b']' | b'}' | b'\n'), _) => return None,
+            (Some(b'=' | b'!' | b'<' | b'>'), true) => (2, 4),
+            (Some(b'+' | b'-' | b'*' | b'/'), true) => (2, 1),
+            (Some(b'='), _) => (1, 1),
+            (Some(b'<' | b'>'), _) => (1, 4),
+            (Some(b'+' | b'-'), _) => (1, 5),
+            (Some(b'*' | b'/'), _) => (1, 6),
+            _ => (0, 0),
+        };
+        if len > 0 {
+            self.pos += len;
+            let op = weavon_core::shared::str_range(self.source, start, self.pos);
+            return Some((op, precedence));
+        }
         for (word, binding) in [("or", 2), ("and", 3), ("in", 4), ("not", 4)] {
             if self.keyword(word) {
                 if word == "not" {
