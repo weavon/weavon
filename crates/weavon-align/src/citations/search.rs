@@ -117,7 +117,10 @@ pub(super) fn similar(
             *votes.entry(diagonal + 1).or_default() += weight;
         }
     }
-    let mut windows: Vec<(u64, u32)> = votes.into_iter().collect();
+    let mut windows: Vec<(u64, u32)> = Vec::new();
+    for (&diagonal, &votes) in &votes {
+        windows.push((diagonal, votes));
+    }
     windows.sort_cold_by_key(|&(diagonal, votes)| (Reverse(votes), diagonal));
     windows.truncate(most);
     let slack = quote.len() / 3 + 8;

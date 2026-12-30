@@ -461,16 +461,16 @@ fn flatten_sections(
                             "</span>",
                         )),
                     );
-                    inlines.splice(..0, [number, Inline::Space]);
+                    inlines.insert_at(0, Inline::Space);
+                    inlines.insert_at(0, number);
                 }
             }
             output.push(first);
             work.extend(iter.rev());
         } else {
-            output.push(Block::div(
-                section,
-                std::iter::once(first).chain(iter).collect(),
-            ));
+            let mut blocks = vec![first];
+            blocks.extend(iter);
+            output.push(Block::div(section, blocks));
         }
     }
 }

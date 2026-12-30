@@ -302,7 +302,7 @@ struct Renderer<'a> {
     /// Each note's body, whether it has no text at all, and whether it ends
     /// with a line break.
     notes: Vec<(Doc, bool, bool)>,
-    highlighter: Option<(Cow<'static, Registry>, Style)>,
+    highlighter: Option<(Cow<'static, Registry>, Box<Style>)>,
     padding: usize,
     table_limit_exceeded: bool,
     /// Pandoc leaves out raw `ansi` content.
@@ -531,7 +531,7 @@ impl Renderer<'_> {
                 let registry = super::highlight::registry(self.options, &mut report);
                 let style = super::highlight::theme(self.options).unwrap_or_else(|error| {
                     report(error);
-                    Style::default()
+                    Box::default()
                 });
                 (registry, style)
             });

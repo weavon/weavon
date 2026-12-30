@@ -61,8 +61,9 @@ pub(super) fn write(
         .get("dir")
         .map(stringify_meta)
         .map(|dir| direction(&dir));
-    let commands = if options.template.is_some() && render.read_ref().highlighting {
-        highlighting_commands(&super::highlight::theme(options)?)
+    let commands = if render.read_ref().highlighting {
+        let style = super::highlight::theme(options)?;
+        highlighting_commands(&style)
     } else {
         String::new()
     };

@@ -39,16 +39,20 @@ pub(super) fn code(
     registry.highlight_classes(&attr.classes, code, depth)
 }
 
-pub(super) fn theme(options: &WriterOptions) -> Result<Style> {
+pub(super) fn theme(options: &WriterOptions) -> Result<Box<Style>> {
     if let Some(file) = &options.highlight_theme {
         let text = std::str::from_utf8(&file.bytes).map_err(|error| {
             Error::App(weavon_highlight::utf8_message(&file.bytes, &error).into())
         })?;
-        (Style::from_json(text).map_err(|e| Error::App(e.into()))).map_err(Into::into)
+        match Style::from_json(text) {
+            Ok(style) => Ok(Box::new(style)),
+            Err(error) => Err(Error::App(error.into()).into()),
+        }
     } else {
         let name = options.highlight_style.as_deref().unwrap_or("pygments");
-        (Style::builtin(name)
-            .ok_or_else(|| crate::app_err_fmt(format_args!("Unknown highlight style {name}."))))
-        .map_err(Into::into)
+        match Style::builtin(name) {
+            Some(style) => Ok(Box::new(style)),
+            None => Err(crate::app_err_fmt(format_args!("Unknown highlight style {name}.")).into()),
+        }
     }
 }

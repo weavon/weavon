@@ -282,12 +282,10 @@ fn pick_side(equal: &dyn Fn(Side, Side) -> bool) -> Option<Side> {
 }
 
 fn pick<T: PartialEq>(base: T, ours: T, theirs: T) -> Option<T> {
-    if ours == theirs || theirs == base {
-        Some(ours)
-    } else if ours == base {
-        Some(theirs)
-    } else {
-        None
+    let parts = Three { base, ours, theirs };
+    match pick_side(&|a, b| parts.of(a) == parts.of(b))? {
+        Side::Theirs => Some(parts.theirs),
+        _ => Some(parts.ours),
     }
 }
 

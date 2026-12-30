@@ -232,20 +232,20 @@ impl Parser<'_> {
         Err(ParseFailure::new(self.pos, message.into()))
     }
 
-    #[cold]
-    #[inline(never)]
     fn fail_expect<T>(&self, found: &str, expect: Expect) -> Parsed<T> {
-        Err(ParseFailure::new(
-            self.pos,
-            format!("{found}\n  {}", expecting(expect)),
-        ))
+        Err(self.failure(Some(found), expect))
     }
 
     /// The failure that names the character at the cursor.
+    fn fail_at_cursor<T>(&self, expect: Expect) -> Parsed<T> {
+        Err(self.failure(None, expect))
+    }
+
     #[cold]
     #[inline(never)]
-    fn fail_at_cursor<T>(&self, expect: Expect) -> Parsed<T> {
-        self.fail_expect(&self.found(), expect)
+    fn failure(&self, found: Option<&str>, expect: Expect) -> ParseFailure {
+        let found = found.map_or_else(|| self.found(), str::to_owned);
+        ParseFailure::new(self.pos, format!("{found}\n  {}", expecting(expect)))
     }
 
     /// The `unexpected` line for the character at the cursor.
@@ -257,10 +257,17 @@ impl Parser<'_> {
     }
 
     fn unexpected<T>(&self) -> Parsed<T> {
-        match self.peek() {
-            None => self.fail("unexpected eof"),
-            Some(c) => self.fail(weavon_ast::join_text!("unexpected '", c, "'")),
-        }
+        Err(self.unexpected_failure())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn unexpected_failure(&self) -> ParseFailure {
+        let message = match self.peek() {
+            None => "unexpected eof".to_owned(),
+            Some(c) => weavon_ast::join_text!("unexpected '", c, "'"),
+        };
+        ParseFailure::new(self.pos, message)
     }
 
     fn text(&self, start: usize) -> Text {
