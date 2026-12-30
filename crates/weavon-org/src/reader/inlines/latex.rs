@@ -1,7 +1,8 @@
 use crate::gather::one;
-use weavon_ast::{Attr, Format, Inline, MathType};
-use weavon_core::shared::IntoText as _;
-use weavon_core::shared::is_haskell_alpha;
+use weavon_ast::{Attr, Format, Inline, MathType, is_name, match_name};
+use weavon_core::shared::{
+    IntoText as _, is_haskell_alpha, str_from, str_range, str_to, text_from,
+};
 
 use super::index::Index;
 use super::{Token, TokenItem, entities, token};
@@ -20,10 +21,7 @@ impl Parser<'_> {
             }
         }
         if let Some((end, body, kind)) = latex_math(text, index, pos) {
-            return token(
-                end,
-                Inline::Math(kind, weavon_core::shared::text_from(body)),
-            );
+            return token(end, Inline::Math(kind, text_from(body)));
         }
         let command = tail.strip_prefix('\\')?;
         let name_len = command.bytes().take_while(u8::is_ascii_alphabetic).count();
@@ -50,7 +48,7 @@ impl Parser<'_> {
             } else {
                 entity
             };
-            return token(close, Inline::Str(weavon_core::shared::text_from(content)));
+            return token(close, Inline::Str(text_from(content)));
         }
         let arg = command.starts_with('{').then(|| index.group(end)).flatten();
         let close = arg.map_or(end, |end| end + 1) + if digit_boundary { digits } else { 0 };
@@ -59,11 +57,11 @@ impl Parser<'_> {
             return Some((close, TokenItem::Skip));
         }
         if self.setting("tex", "t") == "verbatim" {
-            return token(close, Inline::Str(weavon_core::shared::text_from(raw)));
+            return token(close, Inline::Str(text_from(raw)));
         }
         let argument = arg.and_then(|last| text.get(end + 1..last));
         if entities::latex_function(name) {
-            let mut atoms = one(Inline::Str(weavon_core::shared::text_from(name)));
+            let mut atoms = one(Inline::Str(text_from(name)));
             let suffix = latex_argument(&mut atoms, "\u{2006}", argument, digit_boundary);
             return Some((
                 if digit_boundary { end } else { close },
@@ -73,8 +71,8 @@ impl Parser<'_> {
         if let Some(value) = entities::latex_relation(name) {
             if digit_boundary || argument.is_some() {
                 let mut atoms = vec![
-                    Inline::Str(weavon_core::shared::text_from("\u{2004}")),
-                    Inline::Str(weavon_core::shared::text_from(value)),
+                    Inline::Str(text_from("\u{2004}")),
+                    Inline::Str(text_from(value)),
                 ];
                 let suffix = latex_argument(&mut atoms, "\u{2004}", argument, digit_boundary);
                 return Some((
@@ -82,7 +80,7 @@ impl Parser<'_> {
                     TokenItem::Latex(atoms, suffix),
                 ));
             }
-            return token(close, Inline::Str(weavon_core::shared::text_from(value)));
+            return token(close, Inline::Str(text_from(value)));
         }
         if digit_boundary {
             if name == "therefore" {
@@ -90,15 +88,15 @@ impl Parser<'_> {
                     end,
                     TokenItem::Latex(
                         vec![
-                            Inline::Str(weavon_core::shared::text_from("∴")),
-                            Inline::Str(weavon_core::shared::text_from("\u{2006}")),
+                            Inline::Str(text_from("∴")),
+                            Inline::Str(text_from("\u{2006}")),
                         ],
                         "",
                     ),
                 ));
             }
             if let Some((value, emphatic)) = entities::latex_digit_entity(name) {
-                let value = Inline::Str(weavon_core::shared::text_from(value));
+                let value = Inline::Str(text_from(value));
                 let item = if emphatic {
                     Inline::Emph(one(value))
                 } else {
@@ -106,42 +104,35 @@ impl Parser<'_> {
                 };
                 return Some((end, TokenItem::Latex(vec![item], "")));
             }
-            if weavon_ast::is_name!(name, "dots" | "ldots" | "cdots")
+            if is_name!(name, "dots" | "ldots" | "cdots")
                 && let Some(value) = entities::get(name)
             {
-                return token(end, Inline::Str(weavon_core::shared::text_from(value)));
+                return token(end, Inline::Str(text_from(value)));
             }
             let number = Inline::Str(command.get(..digits)?.into_text());
-            let item = weavon_ast::match_name! { name,
+            let item = match_name! { name,
                 "textbf" => Inline::Strong(one(number)),
                 "textit" => Inline::Emph(one(number)),
                 "texttt" => Inline::code(
                     Attr::default(),
-                    weavon_core::shared::text_from(weavon_core::shared::str_to(command, digits)),
+                    text_from(str_to(command, digits)),
                 ),
                 "textrm" => number,
-                _ => Inline::raw_inline(Format::new("latex"), weavon_core::shared::text_from(raw)),
+                _ => Inline::raw_inline(Format::new("latex"), text_from(raw)),
             };
             return token(close, item);
         }
         let literal = arg
-            .map(|last| weavon_core::shared::str_range(text, end + 1, last))
+            .map(|last| str_range(text, end + 1, last))
             .filter(|body| !body.contains(['\\', '{', '}']));
         let item = match (name, literal) {
-            ("textbf", Some(body)) => {
-                Inline::Strong(one(Inline::Str(weavon_core::shared::text_from(body))))
+            ("textbf", Some(body)) => Inline::Strong(one(Inline::Str(text_from(body)))),
+            ("textit", Some(body)) => Inline::Emph(one(Inline::Str(text_from(body)))),
+            ("texttt", Some(body)) => Inline::code(Attr::default(), text_from(body)),
+            ("LaTeX" | "TeX", Some("")) => {
+                Inline::raw_inline(Format::new("latex"), text_from(str_range(text, pos, end)))
             }
-            ("textit", Some(body)) => {
-                Inline::Emph(one(Inline::Str(weavon_core::shared::text_from(body))))
-            }
-            ("texttt", Some(body)) => {
-                Inline::code(Attr::default(), weavon_core::shared::text_from(body))
-            }
-            ("LaTeX" | "TeX", Some("")) => Inline::raw_inline(
-                Format::new("latex"),
-                weavon_core::shared::text_from(weavon_core::shared::str_range(text, pos, end)),
-            ),
-            _ => Inline::raw_inline(Format::new("latex"), weavon_core::shared::text_from(raw)),
+            _ => Inline::raw_inline(Format::new("latex"), text_from(raw)),
         };
         token(close, item)
     }
@@ -151,7 +142,7 @@ impl Parser<'_> {
     /// Reads a LaTeX math environment `\\begin{NAME}...\\end{NAME}` as raw LaTeX.
     /// Other environment commands are plain text.
     fn math_environment(&self, text: &str, index: &Index, pos: usize) -> Token {
-        let name = weavon_core::shared::str_from(text, pos)
+        let name = str_from(text, pos)
             .strip_prefix("\\begin{")
             .and_then(blocks::latex_name)
             .filter(|name| blocks::math_environment(name))?;
@@ -161,10 +152,7 @@ impl Parser<'_> {
         }
         token(
             end,
-            Inline::raw_inline(
-                Format::new("latex"),
-                weavon_core::shared::text_from(weavon_core::shared::str_range(text, pos, end)),
-            ),
+            Inline::raw_inline(Format::new("latex"), text_from(str_range(text, pos, end))),
         )
     }
 }
@@ -176,11 +164,11 @@ fn latex_argument(
     digit_boundary: bool,
 ) -> &'static str {
     if digit_boundary {
-        atoms.push(Inline::Str(weavon_core::shared::text_from(space)));
+        atoms.push(Inline::Str(text_from(space)));
         ""
     } else if let Some(argument) = argument.filter(|argument| !argument.is_empty()) {
-        atoms.push(Inline::Str(weavon_core::shared::text_from(space)));
-        atoms.push(Inline::Str(weavon_core::shared::text_from(argument)));
+        atoms.push(Inline::Str(text_from(space)));
+        atoms.push(Inline::Str(text_from(argument)));
         ""
     } else {
         space
@@ -198,9 +186,5 @@ pub(super) fn latex_math<'a>(
         _ => return None,
     };
     let end = index.find(pos + 2, close)?;
-    Some((
-        end + 2,
-        weavon_core::shared::str_range(text, pos + 2, end),
-        kind,
-    ))
+    Some((end + 2, str_range(text, pos + 2, end), kind))
 }

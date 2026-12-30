@@ -42,21 +42,20 @@ pub(super) fn find_vertical_cut(
         {
             continue;
         }
-        let left: Vec<&TextRun> = runs
-            .iter()
-            .copied()
-            .filter(|r| (r.x + r.end_x) * 0.5 < cut_x)
-            .gather();
-        let right: Vec<&TextRun> = runs
-            .iter()
-            .copied()
-            .filter(|r| (r.x + r.end_x) * 0.5 >= cut_x)
-            .gather();
+        let (left, right) = columns_at(runs, cut_x);
         if is_prose_column_split(&left, &right, body) {
             return Some(cut_x);
         }
     }
     None
+}
+
+/// The runs with their middle before `cut_x`, and the other runs.
+pub(super) fn columns_at<'r>(
+    runs: &[&'r TextRun],
+    cut_x: f64,
+) -> (Vec<&'r TextRun>, Vec<&'r TextRun>) {
+    runs.iter().partition(|r| (r.x + r.end_x) * 0.5 < cut_x)
 }
 
 /// Detects a primary vertical gutter that covers `>= 35%` of the region height
@@ -122,6 +121,13 @@ pub(super) fn find_spanning_band_split<'r>(
     let full_h = (media_box[3] - media_box[1]).abs().max(page_h);
     let active_tables = active_ruled_tables(runs, table_boxes);
 
+    let crosses = |g: &PageGraphic, cut_x: f64| {
+        let [x0, y0, x1, y1] = g.bbox;
+        let half = min_gutter * 0.5;
+        !(x1 - x0 >= 0.90 * full_w && y1 - y0 >= 0.90 * full_h)
+            && x0 < cut_x - half
+            && x1 > cut_x + half
+    };
     let mut best_cut: Option<(f64, usize)> = None;
     for (_, cut_x) in ranked {
         // Check how many lines have NO run crossing `cut_x` (with half-gutter margin)
@@ -152,15 +158,9 @@ pub(super) fn find_spanning_band_split<'r>(
                 clear_y_max = clear_y_max.max(line.y + line.size);
             }
         }
-        let spanning_graphic = graphics.iter().any(|g| {
-            let gw = g.bbox[2] - g.bbox[0];
-            let gh = g.bbox[3] - g.bbox[1];
-            !(gw >= 0.90 * full_w && gh >= 0.90 * full_h)
-                && g.bbox[0] < cut_x - half
-                && g.bbox[2] > cut_x + half
-                && g.bbox[1] > bbox[1]
-                && g.bbox[3] < bbox[3]
-        });
+        let spanning_graphic = graphics
+            .iter()
+            .any(|g| crosses(g, cut_x) && g.bbox[1] > bbox[1] && g.bbox[3] < bbox[3]);
         if (spanning_lines == 0 && !spanning_graphic) || clear_lines < 4 {
             continue;
         }
@@ -180,13 +180,7 @@ pub(super) fn find_spanning_band_split<'r>(
     // Collect Y intervals of full-width non-background graphics crossing `cut_x`.
     let graphic_barriers: Vec<(f64, f64)> = graphics
         .iter()
-        .filter(|g| {
-            let gw = g.bbox[2] - g.bbox[0];
-            let gh = g.bbox[3] - g.bbox[1];
-            !(gw >= 0.90 * full_w && gh >= 0.90 * full_h)
-                && g.bbox[0] < cut_x - half
-                && g.bbox[2] > cut_x + half
-        })
+        .filter(|g| crosses(g, cut_x))
         .map(|g| (g.bbox[1], g.bbox[3]))
         .gather();
 

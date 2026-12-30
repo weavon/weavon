@@ -56,7 +56,7 @@ impl Writer<'_> {
         if options.number_sections {
             fields.insert("number-sections", Val::Bool(true));
         }
-        fields.insert("toc-depth", Val::text(crate::i64_str(options.toc_depth)));
+        fields.insert("toc-depth", Val::text(options.toc_depth.to_string()));
         let Some(template) = &options.template else {
             return Ok(String::new());
         };

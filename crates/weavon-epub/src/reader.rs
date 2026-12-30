@@ -30,7 +30,7 @@ impl BinaryReader for EpubReader {
         options: &ReaderOptions,
         context: &mut Context,
     ) -> weavon_core::Result<Pandoc> {
-        (read(bytes, options, context)).map_err(Into::into)
+        read(bytes, options, context).map_err(Into::into)
     }
 }
 
@@ -245,7 +245,7 @@ fn read(bytes: &[u8], options: &ReaderOptions, context: &mut Context) -> Result<
         remaining = remaining.checked_sub(used).ok_or_else(|| {
             Error::Parse(weavon_core::shared::text_owned(weavon_data::wrap_u64(
                 "the tables need more than ",
-                (table_limit) as u64,
+                table_limit as u64,
                 " cells that the input does not write",
             )))
         })?;

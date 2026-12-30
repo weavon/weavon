@@ -1,12 +1,17 @@
 use super::structure::{RoleMap, incomplete, walk_struct_tree};
 use super::*;
 use weavon_archive::gather::one;
+use weavon_ast::join_text;
 
 pub(super) const MAX_STEPS: usize = 20_000_000;
 
 /// Checks that the rows of each table span the same number of columns, and
 /// that no cell spans rows after the last one.
-pub(super) fn check_table_regularity(doc: &mut Document<'_>, catalog: &Dict) -> Verdict {
+pub(super) fn check_table_regularity(
+    doc: &mut Document<'_>,
+    catalog: &Dict,
+    _: &[Page],
+) -> Verdict {
     const AUDIT: &str = "table regularity";
     let mut tables = 0usize;
     let mut issues: Vec<String> = Vec::new();
@@ -21,10 +26,7 @@ pub(super) fn check_table_regularity(doc: &mut Document<'_>, catalog: &Dict) -> 
             }
             tables += 1;
             if let Some(issue) = irregularity(doc, root, role_map, table, &mut budget) {
-                list(
-                    &mut issues,
-                    weavon_ast::join_text!("table ", tables, " ", issue),
-                );
+                list(&mut issues, join_text!("table ", tables, " ", issue));
             }
         },
     );

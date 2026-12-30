@@ -1,4 +1,5 @@
 use weavon_ast::{Attr, Block, Format, Inline, Pandoc, Target};
+use weavon_core::shared::stringify;
 use weavon_core::{Context, Reader, ReaderOptions, Sources, WriterOptions, default_extensions};
 use weavon_templates::{Template, Val};
 
@@ -24,8 +25,7 @@ fn mediawiki_keeps_unique_heading_ids_before_replacing_hyphens() {
         .iter()
         .filter_map(|block| {
             if let Block::Header(b) = block {
-                let (_, attr, _) = &**b;
-                Some(attr.id.as_str())
+                Some(b.1.id.as_str())
             } else {
                 None
             }
@@ -716,10 +716,9 @@ fn jira_code_macros_end_at_the_first_literal_closer() {
     else {
         panic!("expected two code blocks");
     };
-    let (code_attr, code) = &**code_block;
     let (literal_attr, literal) = &**literal_block;
-    assert!(code_attr.has_class("python"));
-    assert_eq!(code, "{code:java}\n{color:red}[x]{color}\n");
+    assert!(code_block.0.has_class("python"));
+    assert_eq!(&code_block.1, "{code:java}\n{color:red}[x]{color}\n");
     assert!(literal_attr.is_empty());
     assert_eq!(literal, "{noformat:x}\n");
 }
@@ -1209,9 +1208,7 @@ fn body_cells(doc: &Pandoc) -> Vec<Vec<String>> {
         panic!("expected a table, found {:?}", doc.blocks);
     };
     let text = |block: &Block| match block {
-        Block::Plain(items) | Block::Para(items) => {
-            weavon_core::shared::stringify(items).to_string()
-        }
+        Block::Plain(items) | Block::Para(items) => stringify(items).to_string(),
         Block::RawBlock(raw) => raw.1.to_string(),
         other => format!("{other:?}"),
     };
@@ -1315,11 +1312,7 @@ fn mediawiki_comment_in_a_cell_does_not_hide_the_end_of_the_table() {
             let [_, Block::Para(rest)] = doc.blocks.as_slice() else {
                 panic!("expected one paragraph after the table for {text:?}");
             };
-            assert_eq!(
-                weavon_core::shared::stringify(rest),
-                "b --> | y |} after",
-                "{text:?}"
-            );
+            assert_eq!(stringify(rest), "b --> | y |} after", "{text:?}");
         }
     }
 }

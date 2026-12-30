@@ -1,7 +1,9 @@
 use crate::CrateResult as Result;
 use crate::gather::Put as _;
 use weavon_ast::{CitationMode, Inline, MathType, QuoteType, Target};
+use weavon_core::shared::{text_from, text_owned};
 use weavon_core::{Extension, LogMessage, WrapOption};
+use weavon_data::{concat2, concat3, concat5, wrap_u64};
 
 use super::Render;
 use crate::shared::{raw_format, scheme};
@@ -87,12 +89,9 @@ impl Render<'_> {
                     && (self.options.native_features
                         || b.0.classes.is_empty() && b.0.attributes.is_empty()) =>
             {
-                self.out.text(&weavon_data::concat3("<<", &b.0.id, ">>"));
+                self.out.text(&concat3("<<", &b.0.id, ">>"));
             }
-            Inline::Span(b) => {
-                let (_, body) = &**b;
-                self.inlines(body, depth + 1)?
-            }
+            Inline::Span(b) => self.inlines(&b.1, depth + 1)?,
             Inline::Code(b) => {
                 let (_, s) = &**b;
                 let marker = if s.contains('=') && !s.contains('~') {
@@ -100,7 +99,7 @@ impl Render<'_> {
                 } else {
                     "="
                 };
-                self.out.text(&weavon_data::concat3(marker, s, marker));
+                self.out.text(&concat3(marker, s, marker));
             }
             Inline::Quoted(kind, body) => {
                 let smart = self.enabled(Extension::Smart) || self.enabled(Extension::SmartQuotes);
@@ -117,7 +116,7 @@ impl Render<'_> {
                     MathType::InlineMath => ("\\(", "\\)"),
                     MathType::DisplayMath => ("\\[", "\\]"),
                 };
-                self.out.text(&weavon_data::concat3(start, body, end));
+                self.out.text(&concat3(start, body, end));
             }
             Inline::RawInline(b) if raw_format(&b.0) => self.out.text(&b.1),
             Inline::RawInline(_) => {
@@ -130,19 +129,14 @@ impl Render<'_> {
                             .min(crate::shared::STACK_LIMIT),
                     )));
             }
-            Inline::Link(b) => {
-                let (_, body, target) = &**b;
-                self.link(body, target, depth)?
-            }
+            Inline::Link(b) => self.link(&b.1, &b.2, depth)?,
             Inline::Image(b) => {
-                let (_, _, target) = &**b;
-                self.out
-                    .text(&weavon_data::concat3("[[", &url(target), "]]"));
+                self.out.text(&concat3("[[", &url(&b.2), "]]"));
             }
             Inline::Note(blocks) => {
                 self.notes.put((blocks.clone(), depth + 1));
                 let number = self.notes.len() as u64;
-                self.out.text(&weavon_data::wrap_u64("[fn:", number, "]"));
+                self.out.text(&wrap_u64("[fn:", number, "]"));
             }
             Inline::Cite(b) if self.enabled(Extension::Citations) && !b.0.is_empty() => {
                 let (citations, _) = &**b;
@@ -151,7 +145,7 @@ impl Render<'_> {
                     [citation] if citation.mode == CitationMode::SuppressAuthor => "/na",
                     _ => "",
                 };
-                self.out.text(&weavon_data::concat3("[cite", style, ":"));
+                self.out.text(&concat3("[cite", style, ":"));
                 for (index, citation) in citations.iter().enumerate() {
                     if index > 0 {
                         self.out.text(";");
@@ -161,14 +155,13 @@ impl Render<'_> {
                         self.inlines(&citation.prefix, depth + 1)?;
                         self.space();
                     }
-                    self.out.text(&weavon_data::concat2("@", &citation.id));
+                    self.out.text(&concat2("@", &citation.id));
                     self.citation_suffix(&citation.suffix, depth)?;
                 }
                 self.out.text("]");
             }
             Inline::Cite(b) => {
-                let (_, body) = &**b;
-                self.inlines(body, depth + 1)?;
+                self.inlines(&b.1, depth + 1)?;
             }
         }
         Ok(())
@@ -178,18 +171,7 @@ impl Render<'_> {
     /// loses its leading comma, and a comma separates it from the key unless it
     /// starts with a locator such as `p. 12`.
     fn citation_suffix(&mut self, suffix: &[Inline], depth: usize) -> Result<()> {
-        if matches!(suffix.first(), Some(Inline::Space | Inline::SoftBreak)) {
-            let start = suffix
-                .iter()
-                .position(|inline| !matches!(inline, Inline::Space | Inline::SoftBreak))
-                .unwrap_or(suffix.len());
-            if start == suffix.len() {
-                return Ok(());
-            }
-            let suffix = locator_space(suffix.get(start..).unwrap_or_default());
-            self.space();
-            return self.inlines(&suffix, depth + 1);
-        }
+        let starts_with_space = matches!(suffix.first(), Some(Inline::Space | Inline::SoftBreak));
         let mut suffix = suffix.to_vec();
         if let Some(Inline::Str(first)) = suffix.first_mut()
             && let Some(rest) = first.strip_prefix(',')
@@ -197,7 +179,7 @@ impl Render<'_> {
             if rest.is_empty() {
                 suffix.remove(0);
             } else {
-                *first = weavon_core::shared::text_from(rest);
+                *first = text_from(rest);
             }
         }
         let start = suffix
@@ -208,6 +190,10 @@ impl Render<'_> {
             return Ok(());
         }
         let suffix = locator_space(suffix.get(start..).unwrap_or_default());
+        if starts_with_space {
+            self.space();
+            return self.inlines(&suffix, depth + 1);
+        }
         // The layout drops a breakable space after text of zero width, and the
         // locator check must read that text without the space.
         let nowrap = std::mem::replace(&mut self.nowrap, false);
@@ -242,8 +228,7 @@ impl Render<'_> {
         self.fixed_spaces = fixed_spaces;
         self.nowrap = nowrap;
         if text == target.url && !text.contains(char::is_whitespace) {
-            self.out
-                .text(&weavon_data::concat3("[[", &destination, "]]"));
+            self.out.text(&concat3("[[", &destination, "]]"));
             return Ok(());
         }
         let trailing_bracket = text.ends_with(']');
@@ -263,13 +248,8 @@ impl Render<'_> {
         } else {
             "]]"
         };
-        self.out.text(&weavon_data::concat5(
-            "[[",
-            &destination,
-            "][",
-            &escaped,
-            end,
-        ));
+        self.out
+            .text(&concat5("[[", &destination, "][", &escaped, end));
         Ok(())
     }
 }
@@ -286,7 +266,7 @@ fn url(target: &Target) -> String {
     } else {
         "file:"
     };
-    weavon_data::concat2(prefix, &(url.replace('[', "\\[").replace(']', "\\]")))
+    concat2(prefix, &url.replace('[', "\\[").replace(']', "\\]"))
 }
 
 /// Returns `true` when text starts with a locator: a word with a digit, or a
@@ -300,7 +280,7 @@ fn locator_space(suffix: &[Inline]) -> Vec<Inline> {
         && !label.is_empty()
         && locator(first)
     {
-        *first = weavon_core::shared::text_owned(weavon_data::concat3(label, " ", rest));
+        *first = text_owned(concat3(label, " ", rest));
     }
     suffix
 }

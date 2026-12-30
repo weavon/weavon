@@ -4,13 +4,15 @@ use weavon_archive::mathml::mathml_to_tex;
 use weavon_archive::media::{base64_decode, image_size_and_mime, is_safe_media_path};
 use weavon_archive::xml::{self, XmlBudget, XmlElement, XmlNode, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveError};
-use weavon_ast::{Attr, Citation, CitationMode, Inline, MathType, Target};
-use weavon_core::shared::IntoText as _;
-use weavon_core::shared::{auto_identifier, percent_decode, text_owned};
+use weavon_ast::{Attr, Citation, CitationMode, Inline, MathType, Target, is_name, match_name};
+use weavon_core::shared::{
+    IntoText as _, auto_identifier, percent_decode, str_from, str_to, text_from, text_owned,
+};
 use weavon_core::{CompatMode, Extensions, MediaItem};
+use weavon_data::{concat2, concat4, usize_str};
 
 use super::{Converter, Source};
-use crate::ns::{DRAW, MATH, OFFICE, SVG, TEXT, XLINK, is_el};
+use crate::ns::{DRAW, MATH, OFFICE, SVG, TEXT, XLINK, is_el, text_name};
 use crate::reader::Body;
 use crate::reader::styles::{TextProps, VerticalPos};
 
@@ -136,7 +138,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 .filter(|_| self.context.compat_mode().is_native())
                 .and_then(|name| self.styles.latin_language(name))
                 .filter(|_| has_only_latin_text(el))
-                .map(weavon_core::shared::text_from);
+                .map(text_from);
             if has_any_text_prop(props) || custom_style.is_some() || language.is_some() {
                 let inner = self.convert_inlines(el, depth + 1)?;
                 let styled = if has_any_text_prop(props) {
@@ -198,7 +200,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             let href = el.attr(XLINK, "href").unwrap_or("");
             let url = self.hyperlink_url(href);
             let title = weavon_ast::Text::new(el.attr(OFFICE, "title").unwrap_or(""));
-            let inner = normalize_inlines(self.convert_inlines_raw(el, depth + 1)?);
+            let inner = self.convert_inlines(el, depth + 1)?;
             if !inner.is_empty() || is_el(el, TEXT, "a") {
                 out.push(Inline::link(Attr::default(), inner, Target { url, title }));
             }
@@ -213,19 +215,17 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
         } else if is_el(el, TEXT, "bookmark-end") || is_el(el, TEXT, "reference-mark-end") {
             // End markers emit nothing.
-        } else if is_el(el, TEXT, "bookmark-ref") {
-            let inner = normalize_inlines(self.convert_inlines_raw(el, depth + 1)?);
-            if let Some(ref_name) = el.attr(TEXT, "ref-name")
-                && let Some(id) = self.bookmark_ids.get(ref_name)
-            {
-                out.push(Inline::link(
-                    Attr::default(),
-                    inner,
-                    Target {
-                        url: weavon_core::shared::text_owned(weavon_data::concat2("#", id)),
-                        title: weavon_ast::Text::default(),
-                    },
-                ));
+        } else if is_el(el, TEXT, "bookmark-ref") || is_el(el, TEXT, "reference-ref") {
+            let inner = self.convert_inlines(el, depth + 1)?;
+            let mut target = el.attr(TEXT, "ref-name");
+            if is_el(el, TEXT, "bookmark-ref") {
+                target = target
+                    .and_then(|name| self.bookmark_ids.get(name))
+                    .map(|id| id.as_str());
+            }
+            if let Some(id) = target {
+                let target = Target::new(concat2("#", id), "");
+                out.push(Inline::link(Attr::default(), inner, target));
             } else {
                 out.extend(inner);
             }
@@ -236,20 +236,6 @@ impl<'a, 'b> Converter<'a, 'b> {
                     Vec::new(),
                 ));
             }
-        } else if is_el(el, TEXT, "reference-ref") {
-            let inner = normalize_inlines(self.convert_inlines_raw(el, depth + 1)?);
-            if let Some(ref_name) = el.attr(TEXT, "ref-name") {
-                out.push(Inline::link(
-                    Attr::default(),
-                    inner,
-                    Target {
-                        url: weavon_core::shared::text_owned(weavon_data::concat2("#", ref_name)),
-                        title: weavon_ast::Text::default(),
-                    },
-                ));
-            } else {
-                out.extend(inner);
-            }
         } else if is_el(el, TEXT, "note") {
             if let Some(body) = el.child(TEXT, "note-body") {
                 let blocks = self.convert_blocks(body, depth + 1)?;
@@ -257,7 +243,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
         } else if is_el(el, TEXT, "bibliography-mark") {
             let id = weavon_ast::Text::new(el.attr(TEXT, "identifier").unwrap_or(""));
-            let inner = normalize_inlines(self.convert_inlines_raw(el, depth + 1)?);
+            let inner = self.convert_inlines(el, depth + 1)?;
             let citation = Citation {
                 id,
                 prefix: Vec::new(),
@@ -270,33 +256,11 @@ impl<'a, 'b> Converter<'a, 'b> {
         } else if is_el(el, DRAW, "frame") {
             self.convert_frame(el, depth + 1, out)?;
         } else if is_el(el, OFFICE, "annotation")
-            || is_el(el, TEXT, "change-start")
-            || is_el(el, TEXT, "change-end")
-            || is_el(el, TEXT, "change")
+            || is_name!(text_name(el), "change-start" | "change-end" | "change")
+            || el.name.ns.as_deref() == Some(DRAW)
+            || (is_field(el) && is_hidden(el))
         {
-        } else if is_el(el, TEXT, "sequence")
-            || is_el(el, TEXT, "chapter")
-            || is_el(el, TEXT, "variable-set")
-            || is_el(el, TEXT, "variable-get")
-            || is_el(el, TEXT, "user-field-get")
-            || is_el(el, TEXT, "expression")
-            || is_el(el, TEXT, "page-number")
-            || is_el(el, TEXT, "page-count")
-            || is_el(el, TEXT, "date")
-            || is_el(el, TEXT, "time")
-            || is_el(el, TEXT, "title")
-            || is_el(el, TEXT, "author-name")
-            || is_el(el, TEXT, "sequence-ref")
-        {
-            if el
-                .attr(TEXT, "display")
-                .is_some_and(|v| v.eq_ignore_ascii_case("none"))
-            {
-                return Ok(());
-            }
-            self.convert_inline_children(el, depth + 1, out)?;
-        } else if el.name.ns.as_deref() == Some(DRAW) {
-            // Shapes have no inline representation.
+            // Comments, change marks, shapes and hidden fields have no inline representation.
         } else {
             self.convert_inline_children(el, depth + 1, out)?;
         }
@@ -315,7 +279,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 name = name.trim_start_matches('$').trim_matches('\'');
             }
             if let Some(id) = self.bookmark_ids.get(name) {
-                return text_owned(weavon_data::concat2("#", id));
+                return text_owned(concat2("#", id));
             }
         }
         weavon_ast::Text::new(href)
@@ -376,10 +340,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             match formula {
                 FrameFormula::Formula(tex) => {
                     self.charge_repeated_bytes(tex.len())?;
-                    out.push(Inline::Math(
-                        MathType::DisplayMath,
-                        weavon_core::shared::text_owned(tex),
-                    ));
+                    out.push(Inline::Math(MathType::DisplayMath, text_owned(tex)));
                     return Ok(());
                 }
                 FrameFormula::Omit => return Ok(()),
@@ -427,7 +388,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         if !is_safe_media_path(clean) {
             return Ok(FrameFormula::Fallback);
         }
-        let entry_path = weavon_data::concat2(clean, "/content.xml");
+        let entry_path = concat2(clean, "/content.xml");
         let bytes = match archive.read(&entry_path) {
             Ok(Some(b)) => b,
             Ok(None) => return Ok(FrameFormula::Fallback),
@@ -477,16 +438,10 @@ impl<'a, 'b> Converter<'a, 'b> {
     ) -> Result<Option<(Attr, Target)>> {
         let mut kvs = Vec::new();
         if let Some(w) = frame.attr(SVG, "width") {
-            kvs.push((
-                weavon_core::shared::text_from("width"),
-                weavon_core::shared::text_from(w),
-            ));
+            kvs.push((text_from("width"), text_from(w)));
         }
         if let Some(h) = frame.attr(SVG, "height") {
-            kvs.push((
-                weavon_core::shared::text_from("height"),
-                weavon_core::shared::text_from(h),
-            ));
+            kvs.push((text_from("height"), text_from(h)));
         }
         let title = frame
             .child(SVG, "title")
@@ -510,23 +465,23 @@ impl<'a, 'b> Converter<'a, 'b> {
                 .unwrap_or("application/octet-stream");
             let ext = ext_for_mime(mime);
             self.fodt_image_count += 1;
-            let path = weavon_data::concat4(
+            let path = concat4(
                 "Pictures/image",
-                &weavon_data::usize_str(self.fodt_image_count),
+                &usize_str(self.fodt_image_count),
                 ".",
                 ext,
             );
             self.context.media.insert(
                 path.clone(),
                 MediaItem {
-                    mime_type: weavon_core::shared::text_from(mime),
+                    mime_type: text_from(mime),
                     contents: bytes,
                 },
             );
             return Ok(Some((
                 Attr::new(String::new(), Vec::new(), kvs),
                 Target {
-                    url: weavon_core::shared::text_owned(path),
+                    url: text_owned(path),
                     title,
                 },
             )));
@@ -543,7 +498,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             return Ok(Some((
                 Attr::new(String::new(), Vec::new(), kvs),
                 Target {
-                    url: weavon_core::shared::text_from(stripped),
+                    url: text_from(stripped),
                     title,
                 },
             )));
@@ -569,7 +524,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 self.context.media.insert(
                     key,
                     MediaItem {
-                        mime_type: weavon_core::shared::text_from(mime),
+                        mime_type: text_from(mime),
                         contents: bytes,
                     },
                 );
@@ -583,7 +538,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         Ok(Some((
             Attr::new(String::new(), Vec::new(), kvs),
             Target {
-                url: weavon_core::shared::text_from(url),
+                url: text_from(url),
                 title,
             },
         )))
@@ -666,11 +621,11 @@ fn push_prose_text(text: &str, out: &mut Vec<Inline>) {
     let mut rest = text;
     while !rest.is_empty() {
         let end = rest.find([' ', '\t', '\r', '\n']).unwrap_or(rest.len());
-        let word = weavon_core::shared::str_to(rest, end);
+        let word = str_to(rest, end);
         if !word.is_empty() {
             out.push(Inline::Str(word.into()));
         }
-        let mut after = weavon_core::shared::str_from(rest, end).chars();
+        let mut after = str_from(rest, end).chars();
         match (after.next(), out.last_mut()) {
             (None, _) | (Some('\n'), Some(Inline::LineBreak | Inline::SoftBreak)) => {}
             (Some('\n'), Some(space @ Inline::Space)) => *space = Inline::SoftBreak,
@@ -720,10 +675,7 @@ pub(super) fn is_effectively_empty(inlines: &[Inline]) -> bool {
         | Inline::Strikeout(v)
         | Inline::Superscript(v)
         | Inline::Subscript(v) => is_effectively_empty(v),
-        Inline::Span(b) => {
-            let (_, v) = &**b;
-            is_effectively_empty(v)
-        }
+        Inline::Span(b) => is_effectively_empty(&b.1),
         _ => false,
     })
 }
@@ -739,7 +691,7 @@ pub(super) fn strip_leading_caption_separator(inlines: Vec<Inline>) -> Vec<Inlin
         } else if trimmed.len() != s.len() {
             let owned = trimmed.to_owned();
             iter.next();
-            let mut rest = one(Inline::Str(weavon_core::shared::text_owned(owned)));
+            let mut rest = one(Inline::Str(text_owned(owned)));
             rest.extend(iter);
             return rest;
         }
@@ -809,40 +761,31 @@ fn space_count(el: &XmlElement) -> usize {
 }
 
 fn is_code_skipped_element(el: &XmlElement) -> bool {
-    is_el(el, TEXT, "soft-page-break")
-        || is_el(el, TEXT, "bookmark")
-        || is_el(el, TEXT, "bookmark-start")
-        || is_el(el, TEXT, "bookmark-end")
-        || is_el(el, TEXT, "reference-mark")
-        || is_el(el, TEXT, "reference-mark-start")
-        || is_el(el, TEXT, "reference-mark-end")
-        || is_el(el, TEXT, "note")
-        || is_el(el, TEXT, "ruby-text")
+    let is_mark = is_name! { text_name(el),
+        "soft-page-break" | "bookmark" | "bookmark-start" | "bookmark-end" | "reference-mark"
+        | "reference-mark-start" | "reference-mark-end" | "note" | "ruby-text"
+        | "change-start" | "change-end" | "change"
+    };
+    is_mark
         || is_el(el, OFFICE, "annotation")
-        || is_el(el, TEXT, "change-start")
-        || is_el(el, TEXT, "change-end")
-        || is_el(el, TEXT, "change")
         || el.name.ns.as_deref() == Some(DRAW)
-        || (el
-            .attr(TEXT, "display")
-            .is_some_and(|v| v.eq_ignore_ascii_case("none"))
-            && (is_el(el, TEXT, "sequence")
-                || is_el(el, TEXT, "chapter")
-                || is_el(el, TEXT, "variable-set")
-                || is_el(el, TEXT, "variable-get")
-                || is_el(el, TEXT, "user-field-get")
-                || is_el(el, TEXT, "expression")
-                || is_el(el, TEXT, "page-number")
-                || is_el(el, TEXT, "page-count")
-                || is_el(el, TEXT, "date")
-                || is_el(el, TEXT, "time")
-                || is_el(el, TEXT, "title")
-                || is_el(el, TEXT, "author-name")
-                || is_el(el, TEXT, "sequence-ref")))
+        || (is_field(el) && is_hidden(el))
+}
+
+fn is_field(el: &XmlElement) -> bool {
+    is_name! { text_name(el),
+        "sequence" | "chapter" | "variable-set" | "variable-get" | "user-field-get" | "expression"
+        | "page-number" | "page-count" | "date" | "time" | "title" | "author-name" | "sequence-ref"
+    }
+}
+
+fn is_hidden(el: &XmlElement) -> bool {
+    el.attr(TEXT, "display")
+        .is_some_and(|v| v.eq_ignore_ascii_case("none"))
 }
 
 fn ext_for_mime(mime: &str) -> &'static str {
-    weavon_ast::match_name! { mime,
+    match_name! { mime,
         "image/jpeg" | "image/jpg" => "jpg",
         "image/png" => "png",
         "image/gif" => "gif",

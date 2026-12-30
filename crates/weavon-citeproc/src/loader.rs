@@ -3,8 +3,13 @@
 use crate::gather::Gather as _;
 use std::sync::OnceLock;
 
+use weavon_ast::join_text;
 use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::{percent_decode, text_from, text_owned};
 use weavon_core::{Context, Error};
+use weavon_data::{
+    concat_slices, concat2, concat3, concat4, prefix_i64_padded, push_hex, u64_str, wrap_i64,
+};
 
 mod compact_locators;
 
@@ -24,13 +29,13 @@ pub const DEFAULT_STYLE_FILE: &str = "default.csl";
 
 /// The path of the locale file of a code such as `en-US`.
 pub fn locale_path(data_dir: &str, code: &str) -> String {
-    weavon_data::concat_slices(&[data_dir, "/", LOCALES_FOLDER, "/locales-", code, ".xml"])
+    concat_slices(&[data_dir, "/", LOCALES_FOLDER, "/locales-", code, ".xml"])
 }
 
 /// The first file with this path in the data directories.
 fn data_file(context: &mut Context, path: &str) -> Option<String> {
     let dirs = context.state.all_data_dirs();
-    let paths: Vec<String> = dirs.map(|dir| weavon_data::concat2(dir, path)).gather();
+    let paths: Vec<String> = dirs.map(|dir| concat2(dir, path)).gather();
     let host = context.host();
     paths.into_iter().find(|path| host.file_exists(path))
 }
@@ -48,25 +53,27 @@ pub(crate) fn read_limited(
 
 /// The error of a file larger than the limit `max_resource_size`.
 pub(crate) fn too_large(path: &str, limit: u64) -> Error {
-    Error::App(weavon_core::shared::text_owned(weavon_data::concat4(
+    Error::App(text_owned(concat4(
         path,
         ": the file is larger than ",
-        &weavon_data::u64_str(limit),
+        &u64_str(limit),
         " bytes (a Weavon limit)",
     )))
 }
 
 /// Reads a file through the context, with the limit `max_resource_size`.
-fn read_text(context: &mut Context, path: &str) -> Result<String, Error> {
+fn read_text(
+    context: &mut Context,
+    path: &str,
+    io_error: fn(&str, std::io::Error) -> Error,
+) -> Result<String, Error> {
     let limit = context.limits.max_resource_size;
     match read_limited(context, path, limit) {
         Ok(bytes) => decode(context, path, bytes),
         Err(error) if error.kind() == std::io::ErrorKind::FileTooLarge => {
             Err(too_large(path, limit))
         }
-        Err(error) => Err(Error::Io(weavon_core::shared::text_owned(
-            weavon_ast::join_text!(path, ": ", error),
-        ))),
+        Err(error) => Err(io_error(path, error)),
     }
 }
 
@@ -87,7 +94,7 @@ fn decode(context: &Context, path: &str, bytes: Vec<u8>) -> Result<String, Error
             _ => valid,
         };
         Error::Utf8Decoding {
-            source: weavon_core::shared::text_owned(weavon_data::concat3("'", path, "'")),
+            source: text_owned(concat3("'", path, "'")),
             offset: u64::try_from(offset).unwrap_or(u64::MAX),
             byte: bytes.get(offset).copied().unwrap_or(0),
         }
@@ -99,17 +106,13 @@ fn decode(context: &Context, path: &str, bytes: Vec<u8>) -> Result<String, Error
 /// `ResourceNotFound` (the oracle searches the resource path); an absolute
 /// path gives the I/O error with the text of the Haskell runtime.
 fn read_style_file(context: &mut Context, path: &str) -> Result<String, Error> {
-    let limit = context.limits.max_resource_size;
-    match read_limited(context, path, limit) {
-        Ok(bytes) => decode(context, path, bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::FileTooLarge => {
-            Err(too_large(path, limit))
+    read_text(context, path, |path, error| {
+        if path.starts_with('/') || std::path::Path::new(path).is_absolute() {
+            weavon_core::error::io_error(path, "withBinaryFile", &error)
+        } else {
+            Error::ResourceNotFound(text_from(path))
         }
-        Err(_) if !path.starts_with('/') && !std::path::Path::new(path).is_absolute() => Err(
-            Error::ResourceNotFound(weavon_core::shared::text_from(path)),
-        ),
-        Err(error) => Err(weavon_core::error::io_error(path, "withBinaryFile", &error)),
-    }
+    })
 }
 
 /// The path of a `file:` URL as the oracle reads it (oracle matrix in
@@ -130,7 +133,7 @@ fn file_url_path(url: &str) -> Option<String> {
         } else {
             for byte in c.encode_utf8(&mut [0; 4]).bytes() {
                 escaped.push('%');
-                weavon_data::push_hex(&mut escaped, u64::from(byte), 2, true);
+                push_hex(&mut escaped, u64::from(byte), 2, true);
             }
         }
     }
@@ -153,27 +156,6 @@ fn file_url_path(url: &str) -> Option<String> {
         None => reference,
     };
     Some(path.to_owned())
-}
-
-/// Haskell `unEscapeString`: each `%` with two hex digits gives its byte.
-fn unescape(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while let Some(&byte) = bytes.get(i) {
-        let hex = |at: usize| bytes.get(at).and_then(|b| char::from(*b).to_digit(16));
-        match (byte, hex(i + 1), hex(i + 2)) {
-            (b'%', Some(high), Some(low)) => {
-                out.push(u8::try_from(high * 16 + low).unwrap_or(b'%'));
-                i += 3;
-            }
-            _ => {
-                out.push(byte);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Parses a style. A dependent style gets its independent parent through
@@ -200,7 +182,7 @@ pub fn parse_style(context: &mut Context, text: &str) -> Result<Style, Error> {
                     "CiteprocParseError: Invalid CSL style data."
                 }
             };
-            Error::Citeproc(weavon_core::shared::text_from(message))
+            Error::Citeproc(text_from(message))
         } else {
             Error::from(error)
         }
@@ -210,12 +192,12 @@ pub fn parse_style(context: &mut Context, text: &str) -> Result<Style, Error> {
 fn read_parent(context: &mut Context, href: &str) -> Result<String, Error> {
     // The oracle first looks for the file name of the link, appending `.csl`
     // when it has no extension.
-    let name = unescape(href.rsplit('/').next().unwrap_or(href));
+    let name = percent_decode(href.rsplit('/').next().unwrap_or(href));
     if !name.is_empty() {
         let name = if name.contains('.') {
             name
         } else {
-            weavon_data::concat2(&name, ".csl")
+            concat2(&name, ".csl")
         };
         if context.host().file_exists(&name) {
             return read_style_file(context, &name);
@@ -227,7 +209,7 @@ fn read_parent(context: &mut Context, href: &str) -> Result<String, Error> {
     match file_url_path(href) {
         Some(path) => read_style_file(context, &path),
         // A plain path loses its percent escapes, including in the error text.
-        None => read_style_file(context, &unescape(href)),
+        None => read_style_file(context, &percent_decode(href)),
     }
 }
 
@@ -243,7 +225,7 @@ pub fn style_file_name(value: &str) -> String {
     if value.contains('.') {
         value.to_owned()
     } else {
-        weavon_data::concat2(value, ".csl")
+        concat2(value, ".csl")
     }
 }
 
@@ -260,7 +242,7 @@ pub fn read_style(context: &mut Context, path: &str) -> Result<Style, Error> {
 
 /// Reads `DATADIR/default.csl` across data directories or the built-in style if absent.
 pub fn read_default_style(context: &mut Context) -> Result<Style, Error> {
-    match data_file(context, &weavon_data::concat2("/", DEFAULT_STYLE_FILE)) {
+    match data_file(context, &concat2("/", DEFAULT_STYLE_FILE)) {
         Some(path) => read_style(context, &path),
         None => parse_style(context, weavon_data::csl::default_style()),
     }
@@ -289,14 +271,14 @@ pub(crate) fn builtin_locale(code: &str) -> Option<&'static Locale> {
                 }
             } else if code == "ja-JP" {
                 for month in 1..=12 {
-                    let name = weavon_data::prefix_i64_padded("month-", month, 2);
+                    let name = prefix_i64_padded("month-", month, 2);
                     if let Err(index) = locale.terms.binary_search_by(|(key, _)| key.cmp(&name)) {
                         let long = Term::named(&name);
                         let short = Term {
                             form: TermForm::Short,
                             ..long.clone()
                         };
-                        let label = weavon_data::wrap_i64("", month, "月");
+                        let label = wrap_i64("", month, "月");
                         let forms = vec![(long, label.clone()), (short, label)];
                         locale.terms.insert_at(index, (name, forms));
                     }
@@ -320,7 +302,9 @@ fn read_locale_file(context: &mut Context, code: &str) -> Result<FoundLocale, Er
     let Some(path) = data_file(context, &locale_path("", code)) else {
         return Ok(None);
     };
-    let text = read_text(context, &path)?;
+    let text = read_text(context, &path, |path, error| {
+        Error::Io(text_owned(join_text!(path, ": ", error)))
+    })?;
     Ok(Some(parse_locale(&text, context.limits.max_nesting_depth)))
 }
 
@@ -455,11 +439,11 @@ pub(crate) fn style_and_locator_locales(
 }
 
 pub(crate) mod bibliography {
-    use weavon_ast::{Inline, MetaValue, Pandoc};
+    use weavon_ast::{Inline, MetaValue, Pandoc, match_name};
     use weavon_core::shared::stringify_meta;
     use weavon_core::{Context, Error, LogMessage, Result};
 
-    use super::style_file_name;
+    use super::{concat2, concat3, concat4, style_file_name, text_from, text_owned, u64_str};
     use crate::abbreviations::Abbreviations;
     use crate::error::CoreResult;
     use crate::filter::{BibFormat, Hooks};
@@ -525,8 +509,8 @@ pub(crate) mod bibliography {
         if let Some(found) = find(context, &name) {
             return Ok(found);
         }
-        super::data_file(context, &weavon_data::concat2("/csl/", &name))
-            .ok_or_else(|| Error::ResourceNotFound(weavon_core::shared::text_owned(name)).into())
+        super::data_file(context, &concat2("/csl/", &name))
+            .ok_or_else(|| Error::ResourceNotFound(text_owned(name)).into())
     }
 
     pub(crate) fn bibliography_files(doc: &Pandoc) -> Vec<String> {
@@ -554,17 +538,17 @@ pub(crate) mod bibliography {
             path.to_owned()
         } else {
             (hooks.find_resource)(context, path)
-                .ok_or_else(|| Error::ResourceNotFound(weavon_core::shared::text_from(path)))?
+                .ok_or_else(|| Error::ResourceNotFound(text_from(path)))?
         };
         let bytes = match crate::loader::read_limited(context, &found, *budget) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::FileTooLarge => {
                 let limit = context.limits.max_resource_size;
                 return Err(if *budget < limit {
-                    Error::App(weavon_core::shared::text_owned(weavon_data::concat4(
+                    Error::App(text_owned(concat4(
                         path,
                         ": the bibliography files are larger than ",
-                        &weavon_data::u64_str(limit),
+                        &u64_str(limit),
                         " bytes in all (a Weavon limit)",
                     )))
                 } else {
@@ -576,18 +560,18 @@ pub(crate) mod bibliography {
                 return Err(weavon_core::error::io_error(path, "withBinaryFile", &error).into());
             }
             Err(_) => {
-                return Err(Error::ResourceNotFound(weavon_core::shared::text_from(path)).into());
+                return Err(Error::ResourceNotFound(text_from(path)).into());
             }
         };
         *budget = budget.saturating_sub(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         context.report(LogMessage::LoadedResource(
-            weavon_core::shared::text_from(path),
-            weavon_core::shared::text_from(&found),
+            text_from(path),
+            text_from(&found),
         ));
         String::from_utf8(bytes).map_err(|error| {
             let at = error.utf8_error().valid_up_to();
             Error::Utf8Decoding {
-                source: weavon_core::shared::text_owned(weavon_data::concat3("'", path, "'")),
+                source: text_owned(concat3("'", path, "'")),
                 offset: u64::try_from(at).unwrap_or(u64::MAX),
                 byte: error.as_bytes().get(at).copied().unwrap_or(0),
             }
@@ -597,8 +581,8 @@ pub(crate) mod bibliography {
 
     fn redacted_bibliography_error(file: &str) -> Error {
         Error::Bibliography {
-            file: weavon_core::shared::text_owned(weavon_data::concat3("'", file, "'")),
-            message: weavon_core::shared::text_from("Invalid bibliography data."),
+            file: text_owned(concat3("'", file, "'")),
+            message: text_from("Invalid bibliography data."),
         }
     }
 
@@ -619,9 +603,7 @@ pub(crate) mod bibliography {
                     |error| match error {
                         Error::Parse(_) if sandbox => redacted_bibliography_error(file),
                         Error::Parse(message) => Error::Bibliography {
-                            file: weavon_core::shared::text_owned(weavon_data::concat3(
-                                "'", file, "'",
-                            )),
+                            file: text_owned(concat3("'", file, "'")),
                             message,
                         },
                         other => other,
@@ -695,7 +677,7 @@ pub(crate) mod bibliography {
 
     /// Returns the error for a bibliography format that has no reader.
     pub fn unsupported_bibliography(file: &str) -> Error {
-        Error::App(weavon_core::shared::text_owned(weavon_data::concat3(
+        Error::App(text_owned(concat3(
             "Weavon does not support the bibliography format of ",
             file,
             " yet (BibTeX, BibLaTeX and RIS).",
@@ -717,7 +699,7 @@ pub(crate) mod bibliography {
             .and_then(|name| name.rsplit_once('.'))
             .map(|(_, extension)| extension.to_ascii_lowercase())
             .unwrap_or_default();
-        weavon_ast::match_name! { extension.as_str(),
+        match_name! { extension.as_str(),
             "json" => Some(Format::Json),
             "yaml" | "yml" => Some(Format::Yaml),
             "bib" | "biblatex" => Some(Format::Bib(BibFormat::BibLaTeX)),
@@ -728,7 +710,7 @@ pub(crate) mod bibliography {
     }
 
     pub(crate) fn unknown_format(file: &str) -> Error {
-        Error::App(weavon_core::shared::text_owned(weavon_data::concat2(
+        Error::App(text_owned(concat2(
             "Could not determine bibliography format for ",
             file,
         )))
@@ -748,14 +730,12 @@ pub(crate) mod bibliography {
             } else {
                 &message
             };
-            crate::error::BoxCoreErr::from(Error::Citeproc(weavon_core::shared::text_owned(
-                weavon_data::concat4(
-                    "CiteprocParseError: Could not parse abbreviations file ",
-                    file,
-                    "\n",
-                    detail,
-                ),
-            )))
+            crate::error::BoxCoreErr::from(Error::Citeproc(text_owned(concat4(
+                "CiteprocParseError: Could not parse abbreviations file ",
+                file,
+                "\n",
+                detail,
+            ))))
         };
         let tape = weavon_ast::json::parse_value(&text, context.limits.max_nesting_depth)
             .map_err(|e| error(e.to_string()))?;
@@ -774,9 +754,7 @@ pub(crate) mod bibliography {
             let value = match value {
                 Val::Fancy(markup) => Val::Fancy(
                     output::markup_to_inlines(locale, &markup, depth).map_err(|_| {
-                        Error::App(weavon_core::shared::text_from(
-                            "the references are nested too deeply",
-                        ))
+                        Error::App(text_from("the references are nested too deeply"))
                     })?,
                 ),
                 Val::Text(t) => Val::Text(t),

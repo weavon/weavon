@@ -43,10 +43,10 @@ mod tags;
 pub(crate) mod text;
 
 use std::collections::HashMap;
-use weavon_archive::gather::{Gather as _, Put as _, one};
-use weavon_ast::slicing::SliceExt as _;
+use weavon_archive::gather::Gather as _;
+use weavon_core::shared::{stringify_blocks, text_from};
 
-use weavon_ast::{Block, Meta, MetaValue, Pandoc};
+use weavon_ast::{Block, Meta, MetaValue, Pandoc, is_name};
 use weavon_core::{Context, Diagnostic, ReaderOptions, Result, byte_source::ByteSource};
 
 use budget::Budget;
@@ -251,7 +251,7 @@ fn read_input(
         let Some(page) = *page else {
             continue;
         };
-        let plain = weavon_core::shared::stringify_blocks(std::slice::from_ref(block));
+        let plain = stringify_blocks(std::slice::from_ref(block));
         let trimmed = plain.trim();
         if trimmed.is_empty() {
             continue;
@@ -367,9 +367,7 @@ fn is_bare_page_number_text(trimmed: &str) -> bool {
         });
         if !stripped.is_empty() && stripped.chars().all(|c| c.is_ascii_digit()) {
             saw_digit = true;
-        } else if stripped.is_empty()
-            || weavon_ast::is_name!(lower.as_str(), "page" | "p." | "pp." | "of")
-        {
+        } else if stripped.is_empty() || is_name!(lower.as_str(), "page" | "p." | "pp." | "of") {
             continue;
         } else {
             return false;
@@ -393,30 +391,14 @@ fn only_margin_page_numbers(runs: &[&content::TextRun], media_box: [f64; 4]) -> 
     if runs.is_empty() || !runs.iter().all(|run| in_margin_band(run, media_box)) {
         return false;
     }
-    let mut sorted: Vec<&content::TextRun> = runs.to_vec();
-    weavon_ast::SortCold::sort_cold_by(sorted.as_mut_slice(), |a, b| {
-        b.y.total_cmp(&a.y).then(a.x.total_cmp(&b.x))
-    });
-
-    let mut lines: Vec<(f64, f64, Vec<&content::TextRun>)> = Vec::new();
-    for run in sorted {
-        if let Some(last) = lines.last_mut()
-            && (last.0 - run.y).abs() <= 0.4 * last.1.max(run.font_size).max(0.1)
-        {
-            last.1 = last.1.max(run.font_size);
-            last.2.push(run);
-            continue;
-        }
-        lines.put((run.y, run.font_size, one(run)));
-    }
-
-    lines.into_iter().all(|(_, _, mut line)| {
-        weavon_ast::SortCold::sort_cold_by(line.as_mut_slice(), |a, b| a.x.total_cmp(&b.x));
+    let runs = runs.iter().copied().enumerate().gather();
+    layout::group_lines(runs).iter().all(|(_, _, line)| {
         let mut assembled = String::new();
         let mut spaced = String::new();
-        for (idx, run) in line.iter().enumerate() {
-            if idx > 0 {
-                if text::separator(line.copy_at(idx - 1), run) == text::Separator::Space {
+        let mut before = None;
+        for &(_, run) in line {
+            if let Some(before) = before.replace(run) {
+                if text::separator(before, run) == text::Separator::Space {
                     assembled.push(' ');
                 }
                 spaced.push(' ');
@@ -501,10 +483,7 @@ fn remove_title_block(meta: &Meta, blocks: &mut Vec<Block>, first_page_tagged: b
     };
     let block_text = |block: &Block| match block {
         Block::Para(inlines) | Block::Plain(inlines) => Some(text::plain(inlines)),
-        Block::Header(b) => {
-            let (_, _, inlines) = &**b;
-            Some(text::plain(inlines))
-        }
+        Block::Header(b) => Some(text::plain(&b.2)),
         _ => None,
     };
     let Some(title) = meta.0.get("title").map(plain) else {
@@ -577,41 +556,23 @@ fn metadata(document: &mut Document<'_>) -> Result<Meta> {
     let Some(info) = document.info()? else {
         return Ok(meta);
     };
+    let words = |text: &str| MetaValue::MetaInlines(text::words(text));
+    let list = |text: &str, separators: &[char]| {
+        let names = text.split(separators).map(str::trim);
+        MetaValue::MetaList(names.filter(|name| !name.is_empty()).map(words).gather())
+    };
     if let Some(title) = field(document, &info, "Title")? {
-        meta.0.insert(
-            weavon_core::shared::text_from("title"),
-            MetaValue::MetaInlines(text::words(&title)),
-        );
+        meta.0.insert(text_from("title"), words(&title));
     }
     if let Some(author) = field(document, &info, "Author")? {
-        let authors: Vec<MetaValue> = author
-            .split(';')
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(|name| MetaValue::MetaInlines(text::words(name)))
-            .gather();
-        meta.0.insert(
-            weavon_core::shared::text_from("author"),
-            MetaValue::MetaList(authors),
-        );
+        meta.0.insert(text_from("author"), list(&author, &[';']));
     }
     if let Some(subject) = field(document, &info, "Subject")? {
-        meta.0.insert(
-            weavon_core::shared::text_from("subject"),
-            MetaValue::MetaInlines(text::words(&subject)),
-        );
+        meta.0.insert(text_from("subject"), words(&subject));
     }
     if let Some(keywords) = field(document, &info, "Keywords")? {
-        let keywords: Vec<MetaValue> = keywords
-            .split([',', ';'])
-            .map(str::trim)
-            .filter(|keyword| !keyword.is_empty())
-            .map(|keyword| MetaValue::MetaInlines(text::words(keyword)))
-            .gather();
-        meta.0.insert(
-            weavon_core::shared::text_from("keywords"),
-            MetaValue::MetaList(keywords),
-        );
+        meta.0
+            .insert(text_from("keywords"), list(&keywords, &[',', ';']));
     }
     Ok(meta)
 }

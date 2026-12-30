@@ -1,6 +1,29 @@
 use super::*;
 use weavon_archive::gather::{Put as _, one};
 
+/// The position, the font size and the runs of a line, from left to right.
+type RunLine<'r> = (f64, f64, Vec<(usize, &'r TextRun)>);
+
+/// Groups runs into lines from the top of the page to the bottom.
+pub(crate) fn group_lines<'r>(mut runs: Vec<(usize, &'r TextRun)>) -> Vec<RunLine<'r>> {
+    runs.sort_cold_by(|a, b| b.1.y.total_cmp(&a.1.y).then(a.1.x.total_cmp(&b.1.x)));
+    let mut lines: Vec<RunLine<'r>> = Vec::new();
+    for (index, run) in runs {
+        if let Some((y, size, line)) = lines.last_mut()
+            && (*y - run.y).abs() <= 0.4 * size.max(run.font_size).max(0.1)
+        {
+            *size = size.max(run.font_size);
+            line.push((index, run));
+        } else {
+            lines.put((run.y, run.font_size, one((index, run))));
+        }
+    }
+    for (_, _, line) in &mut lines {
+        line.sort_cold_by(|a, b| a.1.x.total_cmp(&b.1.x));
+    }
+    lines
+}
+
 /// Identifies text run indices on each page that belong to repeated running
 /// headers or footers across documents with 3 or more pages.
 pub(crate) fn running_header_footer_runs(
@@ -27,26 +50,11 @@ pub(crate) fn running_header_footer_runs(
         let y_min = box_y0.min(box_y1);
         let height = (box_y1 - box_y0).abs().max(1.0);
 
-        let mut indexed: Vec<(usize, &TextRun)> = content
-            .runs
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| !r.is_artifact && !r.text.trim().is_empty())
-            .gather();
-        indexed.sort_cold_by(|a, b| b.1.y.total_cmp(&a.1.y).then(a.1.x.total_cmp(&b.1.x)));
-
-        type LineGroup<'r> = (f64, f64, Vec<(usize, &'r TextRun)>);
-        let mut line_groups: Vec<LineGroup<'_>> = Vec::new();
-        for (run_idx, run) in indexed {
-            if let Some(last) = line_groups.last_mut()
-                && (last.0 - run.y).abs() <= 0.4 * last.1.max(run.font_size).max(0.1)
-            {
-                last.1 = last.1.max(run.font_size);
-                last.2.push((run_idx, run));
-                continue;
-            }
-            line_groups.put((run.y, run.font_size, one((run_idx, run))));
-        }
+        let runs = content.runs.iter().enumerate();
+        let line_groups = group_lines(
+            runs.filter(|(_, r)| !r.is_artifact && !r.text.trim().is_empty())
+                .gather(),
+        );
 
         let top_cut = y_min + height * 0.88;
         let outer_top_cut = y_min + height * 0.93;
@@ -54,7 +62,7 @@ pub(crate) fn running_header_footer_runs(
         let outer_bot_cut = y_min + height * 0.07;
         let line_ys: Vec<f64> = line_groups.iter().map(|(y, _, _)| *y).collect();
         let line_count = line_ys.len();
-        for (line_idx, (y, size, mut group)) in line_groups.into_iter().enumerate() {
+        for (line_idx, (y, size, group)) in line_groups.into_iter().enumerate() {
             // Never strip heading-sized lines or first-page titles.
             if size > body * 1.15 || (page_idx == 0 && size > body * 1.10) {
                 continue;
@@ -66,7 +74,6 @@ pub(crate) fn running_header_footer_runs(
             } else {
                 continue;
             };
-            group.sort_cold_by(|a, b| a.1.x.total_cmp(&b.1.x));
             let text: String = group
                 .iter()
                 .map(|(_, r)| r.text.as_str())

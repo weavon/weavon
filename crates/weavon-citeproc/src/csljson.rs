@@ -14,12 +14,13 @@ use std::sync::Arc;
 
 use weavon_ast::{
     Attr, Block, Citation, CitationMode, Inline, MathType, Meta, MetaValue, OrderedMap, Pandoc,
-    QuoteType, Text,
+    QuoteType, Text, match_name,
 };
 use weavon_core::shared::{stringify_meta, text_from, text_owned};
 use weavon_core::{
     Context, Error, FormatId, Reader, ReaderOptions, Result, Sources, Writer, WriterOptions,
 };
+use weavon_data::{concat2, concat3, prefix_i64, prefix_i64_padded, push_u64_padded};
 
 use crate::haskell;
 use crate::json::{self, DecodeError, Json};
@@ -221,7 +222,7 @@ fn date_parts_to_text(parts: &DateParts) -> String {
         [year, rest @ ..] => {
             let mut out = year_to_text(*year);
             for part in rest.iter().take(2) {
-                out.push_str(&weavon_data::concat2("-", &haskell_pad2(*part)));
+                out.push_str(&concat2("-", &haskell_pad2(*part)));
             }
             out
         }
@@ -230,12 +231,12 @@ fn date_parts_to_text(parts: &DateParts) -> String {
 
 fn year_to_text(year: i64) -> String {
     if year > 9999 {
-        weavon_data::prefix_i64("y", year)
+        prefix_i64("y", year)
     } else if year < -10000 {
-        weavon_data::prefix_i64("y", year + 1)
+        prefix_i64("y", year + 1)
     } else if year < -1 {
         let mut out = String::from("-");
-        weavon_data::push_u64_padded(&mut out, (-(year + 1)) as u64, 4);
+        push_u64_padded(&mut out, (-(year + 1)) as u64, 4);
         out
     } else {
         haskell_pad(year, 4)
@@ -244,7 +245,7 @@ fn year_to_text(year: i64) -> String {
 
 /// `printf "%0Nd"`: the sign counts in the width.
 fn haskell_pad(value: i64, width: usize) -> String {
-    weavon_data::prefix_i64_padded("", value, width)
+    prefix_i64_padded("", value, width)
 }
 
 fn haskell_pad2(value: i64) -> String {
@@ -303,7 +304,7 @@ impl Inlines {
                 .unwrap_or(rest.len());
             let (piece, after) = rest.split_at(end);
             self.push(if !space {
-                Inline::Str(weavon_core::shared::text_from(piece))
+                Inline::Str(text_from(piece))
             } else if piece.contains(['\n', '\r']) {
                 Inline::SoftBreak
             } else {
@@ -333,11 +334,7 @@ fn markup_to_inlines(markup: &[Markup]) -> Vec<Inline> {
                 let inner = markup_to_inlines(parts);
                 let span = |class: &str, inner| {
                     Inline::span(
-                        weavon_ast::Attr::new(
-                            "",
-                            one(weavon_core::shared::text_from(class)),
-                            Vec::new(),
-                        ),
+                        weavon_ast::Attr::new("", one(text_from(class)), Vec::new()),
                         inner,
                     )
                 };
@@ -356,13 +353,7 @@ fn markup_to_inlines(markup: &[Markup]) -> Vec<Inline> {
                 }
             }
             Markup::Div(class, parts) => out.push(Inline::span(
-                weavon_ast::Attr::new(
-                    "",
-                    one(weavon_core::shared::text_owned(weavon_data::concat2(
-                        "csl-", class,
-                    ))),
-                    Vec::new(),
-                ),
+                weavon_ast::Attr::new("", one(text_owned(concat2("csl-", class))), Vec::new()),
                 markup_to_inlines(parts),
             )),
             Markup::Link(url, parts) => out.push(Inline::link(
@@ -397,23 +388,21 @@ fn write(doc: &Pandoc, _: &WriterOptions, context: &mut Context) -> Result<Text>
     // (row I-CLI-52).
     let mut text = reference::write_pretty(&JsonOut::Array(out));
     text.push('\n');
-    Ok(weavon_core::shared::text_owned(text))
+    Ok(text_owned(text))
 }
 
 /// The key of a variable in the output: lower case, except the variables
 /// that CSL writes in capitals.
 fn output_key(key: &str) -> String {
     let lower = key.to_lowercase();
-    weavon_ast::match_name! { lower.as_str(),
+    match_name! { lower.as_str(),
         "doi" | "isbn" | "issn" | "pmcid" | "pmid" | "url" => lower.to_uppercase(),
         _ => lower,
     }
 }
 
 fn too_deep() -> Error {
-    Error::App(weavon_core::shared::text_from(
-        "the references are nested too deeply",
-    ))
+    Error::App(text_from("the references are nested too deeply"))
 }
 
 /// A reference from its metadata map, or `None` when the map has no `id`
@@ -492,7 +481,7 @@ enum WriterKind {
 /// variables here than `variableType`: the names of CSL 1.0.1 and each date
 /// except `available-date`.
 fn writer_kind(key: &str) -> WriterKind {
-    weavon_ast::match_name! { key,
+    match_name! { key,
         "author" | "collection-editor" | "composer" | "container-author" | "director"
         | "editor" | "editorial-director" | "illustrator" | "interviewer" | "original-author"
         | "recipient" | "reviewed-author" | "translator" => WriterKind::Names,
@@ -669,7 +658,7 @@ fn push_inlines(out: &mut Vec<Markup>, inlines: &[Inline], depth: usize) -> Resu
                     MathType::InlineMath => "$",
                     MathType::DisplayMath => "$$",
                 };
-                out.push(text(weavon_data::concat3(mark, math, mark)));
+                out.push(text(concat3(mark, math, mark)));
                 continue;
             }
             Inline::RawInline(..) | Inline::Note(_) => continue,

@@ -174,7 +174,7 @@ const ANNOTATION_TYPES: &str = "Text Link FreeText Line Square Circle Polygon Po
 
 /// Checks the types, the flags and the appearances of the annotations (ISO
 /// 19005-2, 6.3.1 to 6.3.3).
-pub(super) fn check_annotations(doc: &mut Document<'_>, pages: &[Page]) -> Verdict {
+pub(super) fn check_annotations(doc: &mut Document<'_>, _: &Dict, pages: &[Page]) -> Verdict {
     check_each_annotation(doc, pages, |doc, annot, subtype| {
         if !ANNOTATION_TYPES.split(' ').any(|known| known == subtype) {
             return cold!("has a type that PDF/A-2 does not permit");
@@ -279,7 +279,11 @@ pub(super) fn check_mark_info(doc: &mut Document<'_>, catalog: &Dict) -> Verdict
 
 /// Checks the mark of a tagged file (ISO 19005-2, 6.7.2.2). The rule permits
 /// `/Suspects`.
-pub(super) fn check_archive_mark_info(doc: &mut Document<'_>, catalog: &Dict) -> Verdict {
+pub(super) fn check_archive_mark_info(
+    doc: &mut Document<'_>,
+    catalog: &Dict,
+    _: &[Page],
+) -> Verdict {
     let mark_info = doc.entry_dict(catalog, "MarkInfo").unwrap_or_default();
     if doc.is_true(&mark_info, "Marked") {
         (true, "Catalog has /MarkInfo << /Marked true >>.".to_owned())
@@ -338,7 +342,7 @@ pub(super) fn check_catalog_lang(doc: &mut Document<'_>, catalog: &Dict) -> Verd
 }
 
 /// Checks the optional default language of the file (ISO 19005-2, 6.7.4).
-pub(super) fn check_archive_lang(doc: &mut Document<'_>, catalog: &Dict) -> Verdict {
+pub(super) fn check_archive_lang(doc: &mut Document<'_>, catalog: &Dict, _: &[Page]) -> Verdict {
     if Rulebook::PdfA2a.has_wrong_language(doc, catalog) {
         (false, say!("Catalog /Lang is not a language tag."))
     } else {
@@ -351,7 +355,11 @@ pub(super) fn check_archive_lang(doc: &mut Document<'_>, catalog: &Dict) -> Verd
 
 /// Checks that each visible annotation has a structure tag (ISO 14289-1,
 /// 7.18), and that each link has a description.
-pub(super) fn check_tagged_annotations(doc: &mut Document<'_>, pages: &[Page]) -> Verdict {
+pub(super) fn check_tagged_annotations(
+    doc: &mut Document<'_>,
+    _: &Dict,
+    pages: &[Page],
+) -> Verdict {
     check_each_annotation(doc, pages, |doc, annot, subtype| {
         let is_hidden = doc.entry(annot, "F").as_i64().unwrap_or(0) & HIDDEN != 0;
         if is_hidden || subtype == "PrinterMark" {
@@ -366,7 +374,7 @@ pub(super) fn check_tagged_annotations(doc: &mut Document<'_>, pages: &[Page]) -
     })
 }
 
-pub(super) fn check_page_tabs(doc: &mut Document<'_>, pages: &[Page]) -> Verdict {
+pub(super) fn check_page_tabs(doc: &mut Document<'_>, _: &Dict, pages: &[Page]) -> Verdict {
     let mut annotated_pages = 0usize;
     let mut bad_pages: Vec<String> = Vec::new();
     for (page_idx, page) in pages.iter().enumerate() {

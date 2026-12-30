@@ -576,10 +576,7 @@ fn image_scale_formats_percent_and_drops_invalid_dimensions() {
     ).expect("scaled images");
     let sizes = |block: &Block| match block {
         Block::Para(inlines) => match inlines.as_slice() {
-            [Inline::Image(b)] => {
-                let (attr, _, _) = &**b;
-                attr.attributes.clone()
-            }
+            [Inline::Image(b)] => b.0.attributes.clone(),
             _ => unreachable!("image"),
         },
         _ => unreachable!("paragraph"),
@@ -1042,9 +1039,8 @@ fn sphinx_citation_roles() {
     let [Block::Para(nodes), Block::Div(b)] = doc.blocks.as_slice() else {
         panic!("Expected a paragraph and bibliography");
     };
-    let (attr, bibliography) = &**b;
-    assert_eq!(attr.id, "refs");
-    assert!(bibliography.is_empty());
+    assert_eq!(b.0.id, "refs");
+    assert!(b.1.is_empty());
     let Inline::Cite(b) = &nodes[0] else {
         panic!("Expected a citation");
     };

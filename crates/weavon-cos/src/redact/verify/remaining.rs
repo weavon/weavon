@@ -259,34 +259,7 @@ pub fn count_text_matches(doc: &CosDoc<'_>, targets: &[RedactTarget]) -> CosResu
     if patterns.is_empty() {
         return Ok(0);
     }
-    let overlay = Overlay::new(doc);
-    let mut names = Names::new(&patterns, doc.limits());
-    let reachable = names.read(&overlay)?;
-    let uses = Uses::read(&overlay, &reachable)?;
-    let mut check = Check {
-        reader: Some(Reader {
-            names,
-            name_texts: CosSet::new(),
-            counted_names: CosSet::new(),
-            texts: Vec::new(),
-            match_count: Some(0),
-            holds_target: false,
-            binary_files: Vec::new(),
-            audit: None,
-        }),
-        ..Check::default()
-    };
-    check.pages(doc)?;
-    for r in reachable {
-        overlay.limits().check()?;
-        match overlay.get(r)? {
-            Node::Object(object) => check.object(r, &object),
-            Node::Stream(stream) => check.undrawn_stream(&overlay, r, &stream, &uses)?,
-        }
-    }
-    if let Some(info) = overlay.info() {
-        check.object(ObjRef::new(0, 0), info);
-    }
+    let check = check_document(doc, &patterns, Some(0), None)?;
     let Some(reader) = check.reader else {
         return Ok(0);
     };
@@ -309,21 +282,27 @@ fn compile_text_patterns(targets: &[RedactTarget]) -> Result<Vec<Pattern>> {
     Ok(patterns)
 }
 
-fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> Result<PdfAudit> {
-    let patterns = compile_text_patterns(targets)?;
+/// Reads the pages, then each other object. A count of the matches looks for no leaks.
+fn check_document<'p>(
+    doc: &'p CosDoc<'_>,
+    patterns: &'p [Pattern],
+    match_count: Option<usize>,
+    audit: Option<PdfAudit>,
+) -> Result<Check<'p>> {
     let overlay = Overlay::new(doc);
-    let mut names = Names::new(&patterns, doc.limits());
+    let mut names = Names::new(patterns, doc.limits());
     let reachable = names.read(&overlay)?;
     let uses = Uses::read(&overlay, &reachable)?;
+    let leak_patterns = if match_count.is_some() { &[] } else { patterns };
     let mut check = Check {
-        patterns: &patterns,
-        texts: (0..patterns.len()).collect(),
+        patterns: leak_patterns,
+        texts: (0..leak_patterns.len()).collect(),
         reader: Some(Reader {
             names,
             name_texts: CosSet::new(),
             counted_names: CosSet::new(),
             texts: Vec::new(),
-            match_count: None,
+            match_count,
             holds_target: false,
             binary_files: Vec::new(),
             audit,
@@ -341,6 +320,12 @@ fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> 
     if let Some(info) = overlay.info() {
         check.object(ObjRef::new(0, 0), info);
     }
+    Ok(check)
+}
+
+fn read(doc: &CosDoc<'_>, targets: &[RedactTarget], audit: Option<PdfAudit>) -> Result<PdfAudit> {
+    let patterns = compile_text_patterns(targets)?;
+    let check = check_document(doc, &patterns, None, audit)?;
     let Some(mut reader) = check.reader else {
         return Ok(PdfAudit::default());
     };

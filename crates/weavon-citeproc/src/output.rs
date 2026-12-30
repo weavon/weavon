@@ -11,6 +11,7 @@
 use crate::gather::{Keep as _, one};
 use std::borrow::Cow;
 
+use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline, QuoteType, Target};
 
 use crate::case_transform::add_text_case;
@@ -294,7 +295,7 @@ fn take_parts(output: &mut Output, pending: &mut Vec<Output>) {
                 .iter()
                 .any(|inline| children(inline).is_some() || matches!(inline, Inline::Note(_)))
             {
-                crate::deep::drop_inlines(std::mem::take(inlines));
+                weavon_ast::drop_deep(std::mem::take(inlines));
             }
         }
         Output::Null => {}
@@ -585,7 +586,7 @@ pub fn add_hyperlink(url: &str, inlines: Vec<Inline>) -> Vec<Inline> {
     ))
 }
 
-fn children(inline: &Inline) -> Option<&Vec<Inline>> {
+pub(crate) fn children(inline: &Inline) -> Option<&Vec<Inline>> {
     match inline {
         Inline::Emph(parts)
         | Inline::Underline(parts)
@@ -611,7 +612,7 @@ fn children(inline: &Inline) -> Option<&Vec<Inline>> {
     }
 }
 
-fn children_mut(inline: &mut Inline) -> Option<&mut Vec<Inline>> {
+pub(crate) fn children_mut(inline: &mut Inline) -> Option<&mut Vec<Inline>> {
     match inline {
         Inline::Emph(parts)
         | Inline::Underline(parts)
@@ -621,18 +622,9 @@ fn children_mut(inline: &mut Inline) -> Option<&mut Vec<Inline>> {
         | Inline::Subscript(parts)
         | Inline::SmallCaps(parts)
         | Inline::Quoted(_, parts) => Some(parts),
-        Inline::Cite(b) => {
-            let (_, parts) = &mut **b;
-            Some(parts)
-        }
-        Inline::Link(b) | Inline::Image(b) => {
-            let (_, parts, _) = &mut **b;
-            Some(parts)
-        }
-        Inline::Span(b) => {
-            let (_, parts) = &mut **b;
-            Some(parts)
-        }
+        Inline::Cite(b) => Some(&mut b.1),
+        Inline::Link(b) | Inline::Image(b) => Some(&mut b.1),
+        Inline::Span(b) => Some(&mut b.1),
         _ => None,
     }
 }
@@ -659,115 +651,83 @@ fn map_text(inlines: &mut [Inline], f: &dyn Fn(&str) -> String) {
 /// order of the leaves, then each empty `Str`.
 fn drop_text_while(f: &dyn Fn(char) -> bool, mut inlines: Vec<Inline>) -> Vec<Inline> {
     remove_empty_strs(&mut inlines);
-    drop_start(f, &mut inlines, &mut true, &mut false);
+    drop_edge(f, &mut inlines, false, &mut true, &mut false);
     inlines
-}
-
-/// The leaves at the start lose the characters that match, in place. A
-/// `Str` that becomes empty goes. `changed` tells whether an inline changed.
-fn drop_start(
-    f: &dyn Fn(char) -> bool,
-    inlines: &mut Vec<Inline>,
-    at_start: &mut bool,
-    changed: &mut bool,
-) {
-    let mut emptied = false;
-    for inline in inlines.iter_mut() {
-        crate::eval::step();
-        if !*at_start {
-            break;
-        }
-        if let Some(parts) = children_mut(inline) {
-            drop_start(f, parts, at_start, changed);
-            continue;
-        }
-        match inline {
-            Inline::Str(text) => {
-                let cut = text.len() - text.trim_start_matches(f).len();
-                if cut > 0 {
-                    text.drain(..cut);
-                    *changed = true;
-                }
-                if text.is_empty() {
-                    emptied = true;
-                } else {
-                    *at_start = false;
-                }
-            }
-            Inline::Space | Inline::SoftBreak => {
-                if f(' ') {
-                    *inline = Inline::Str(weavon_ast::Text::default());
-                    emptied = true;
-                    *changed = true;
-                } else {
-                    *at_start = false;
-                    if *inline == Inline::SoftBreak {
-                        *inline = Inline::Space;
-                        *changed = true;
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    if emptied {
-        inlines.keep(|inline| !matches!(inline, Inline::Str(text) if text.is_empty()));
-    }
 }
 
 /// `dropTextWhileEnd`: drops the trailing characters that match, from the
 /// last leaf back, then each empty `Str`.
 fn drop_text_while_end(f: &dyn Fn(char) -> bool, mut inlines: Vec<Inline>) -> Vec<Inline> {
     remove_empty_strs(&mut inlines);
-    drop_end(f, &mut inlines, &mut true, &mut false);
+    drop_edge(f, &mut inlines, true, &mut true, &mut false);
     inlines
 }
 
-/// The leaves at the end lose the characters that match, in place. A `Str`
-/// that becomes empty goes. `changed` tells whether an inline changed.
-fn drop_end(
+/// The leaves at the start, or at the end with `from_end`, lose the
+/// characters that match, in place. A `Str` that becomes empty goes.
+/// `changed` tells whether an inline changed.
+fn drop_edge(
     f: &dyn Fn(char) -> bool,
     inlines: &mut Vec<Inline>,
-    at_end: &mut bool,
+    from_end: bool,
+    at_edge: &mut bool,
     changed: &mut bool,
 ) {
     let mut emptied = false;
-    for inline in inlines.iter_mut().rev() {
+    for step in 0..inlines.len() {
         crate::eval::step();
-        if !*at_end {
+        if !*at_edge {
             break;
         }
+        let index = if from_end {
+            inlines.len() - 1 - step
+        } else {
+            step
+        };
+        let inline = inlines.at_mut(index);
         match inline {
             Inline::Str(text) => {
-                let keep = text.trim_end_matches(f).len();
-                if keep < text.len() {
-                    text.truncate(keep);
+                let kept = if from_end {
+                    text.trim_end_matches(f).len()
+                } else {
+                    text.trim_start_matches(f).len()
+                };
+                if kept < text.len() {
+                    if from_end {
+                        text.truncate(kept);
+                    } else {
+                        text.drain(..text.len() - kept);
+                    }
                     *changed = true;
                 }
                 if text.is_empty() {
                     emptied = true;
                 } else {
-                    *at_end = false;
+                    *at_edge = false;
                 }
             }
-            Inline::Space | Inline::SoftBreak => {
-                if f(' ') {
-                    *inline = Inline::Str(weavon_ast::Text::default());
-                    emptied = true;
+            Inline::Space | Inline::SoftBreak if f(' ') => {
+                *inline = Inline::Str(weavon_ast::Text::default());
+                emptied = true;
+                *changed = true;
+            }
+            Inline::Space => *at_edge = false,
+            Inline::SoftBreak => {
+                *at_edge = false;
+                if !from_end {
+                    *inline = Inline::Space;
                     *changed = true;
-                } else {
-                    *at_end = false;
                 }
             }
             other => {
                 if let Some(parts) = children_mut(other) {
-                    drop_end(f, parts, at_end, changed);
+                    drop_edge(f, parts, from_end, at_edge, changed);
                 }
             }
         }
     }
     if emptied {
-        inlines.retain(|inline| !matches!(inline, Inline::Str(text) if text.is_empty()));
+        inlines.keep(|inline| !matches!(inline, Inline::Str(text) if text.is_empty()));
     }
 }
 

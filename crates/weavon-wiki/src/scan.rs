@@ -1,7 +1,7 @@
 use crate::gather::{Gather as _, Put as _, one};
 use weavon_ast::slicing::SliceExt as _;
-use weavon_ast::{Attr, SortCold};
-use weavon_core::shared::is_haskell_alphanum;
+use weavon_ast::{Attr, SortCold, is_name, match_name};
+use weavon_core::shared::{is_haskell_alphanum, str_from, str_range, str_to, text_from};
 
 use crate::Wiki;
 use crate::reader::is_code_block_tag;
@@ -268,10 +268,8 @@ impl<'a> Scan<'a> {
     }
 
     pub(crate) fn skip(&self, at: usize, end: usize) -> usize {
-        self.region(at, end).map_or_else(
-            || at + char_len(weavon_core::shared::str_from(self.text, at)),
-            |r| r.end,
-        )
+        self.region(at, end)
+            .map_or_else(|| at + char_len(str_from(self.text, at)), |r| r.end)
     }
 
     pub(crate) fn split(&self, start: usize, end: usize, separator: &str) -> Vec<(usize, usize)> {
@@ -286,12 +284,12 @@ impl<'a> Scan<'a> {
             }
             if let Some(region) = self.region(at, end) {
                 at = region.end;
-            } else if weavon_core::shared::str_range(self.text, at, end).starts_with(separator) {
+            } else if str_range(self.text, at, end).starts_with(separator) {
                 fields.push((first, at));
                 at += separator.len();
                 first = at;
             } else {
-                at += char_len(weavon_core::shared::str_range(self.text, at, end));
+                at += char_len(str_range(self.text, at, end));
             }
         }
         fields.push((first, end));
@@ -339,11 +337,11 @@ impl<'a> Scan<'a> {
             if at >= text.len() {
                 break;
             }
-            let tail = weavon_core::shared::str_from(text, at);
+            let tail = str_from(text, at);
             let advance = if let Some(literal) = scan.literal {
                 self.literal_step(&mut scan, literal, at, tail)
             } else if wiki == Wiki::Creole && tail.starts_with('~') && tail.len() > 1 {
-                1 + char_len(weavon_core::shared::str_from(tail, 1))
+                1 + char_len(str_from(tail, 1))
             } else if wiki == Wiki::Creole
                 && let Some(body) = tail.strip_prefix("<<<")
                 && scan
@@ -355,7 +353,7 @@ impl<'a> Scan<'a> {
                 close + 6
             } else if wiki == Wiki::Jira
                 && tail.starts_with('\\')
-                && weavon_core::shared::str_from(tail, 1).starts_with(['[', ']'])
+                && str_from(tail, 1).starts_with(['[', ']'])
             {
                 2
             } else if matches!(wiki, Wiki::Media | Wiki::Doku)
@@ -439,21 +437,16 @@ impl<'a> Scan<'a> {
     fn comment(&mut self, scan: &mut PairScan<'a>, at: usize, tail: &str) -> usize {
         let text = self.text;
         let wiki = scan.wiki;
-        let close = at
-            + 4
-            + weavon_core::shared::str_from(tail, 4)
-                .find("-->")
-                .unwrap_or_default();
+        let close = at + 4 + str_from(tail, 4).find("-->").unwrap_or_default();
         self.pair(at, at + 4, close, close + 3);
         if wiki == Wiki::Media && !scan.braces.is_empty() {
             let mut cursor = at + 4;
             while !scan.braces.is_empty()
-                && let Some(offset) =
-                    weavon_core::shared::str_range(text, cursor, close).find(['{', '}'])
+                && let Some(offset) = str_range(text, cursor, close).find(['{', '}'])
             {
                 cursor += offset;
                 let mark = text.as_bytes().get(cursor).copied().unwrap_or(0);
-                let run = weavon_core::shared::str_range(text, cursor, close)
+                let run = str_range(text, cursor, close)
                     .bytes()
                     .take_while(|&b| b == mark)
                     .count();
@@ -523,7 +516,7 @@ impl<'a> Scan<'a> {
             && run == 3
             && scan.last_creole_code_end.is_some_and(|end| end >= at + 3)
         {
-            if let Some(close) = weavon_core::shared::str_from(tail, 3).find("}}}") {
+            if let Some(close) = str_from(tail, 3).find("}}}") {
                 self.pair(at, at + 3, at + 3 + close, at + 6 + close);
                 return 6 + close;
             }
@@ -534,7 +527,7 @@ impl<'a> Scan<'a> {
             && tail.as_bytes().get(end + 1) == Some(&b'}')
         {
             let end = at + end + 2;
-            let spec = weavon_core::shared::str_range(text, at + 1, end - 1);
+            let spec = str_range(text, at + 1, end - 1);
             let (name, args) = spec.split_once(':').unwrap_or((spec, ""));
             let closing = match name {
                 "code" => scan.last_code.map(|at| ("{code}", at)),
@@ -543,14 +536,14 @@ impl<'a> Scan<'a> {
             };
             if let Some((mark, last)) = closing
                 && last >= end
-                && let Some(offset) = weavon_core::shared::str_from(text, end).find(mark)
+                && let Some(offset) = str_from(text, end).find(mark)
             {
                 let close = end + offset;
                 let after = close + mark.len();
                 self.pair(at, end, close, after);
                 return after - at;
             }
-            let macro_slot = weavon_ast::match_name! { name,
+            let macro_slot = match_name! { name,
                 "quote" => Some(0),
                 "panel" => Some(1),
                 "color" => Some(2),
@@ -608,9 +601,7 @@ impl<'a> Scan<'a> {
             if let Some(start) = definition
                 && !definition_line.contains(&start)
             {
-                let line_start = weavon_core::shared::str_to(self.text, start)
-                    .rfind('\n')
-                    .map_or(0, |at| at + 1);
+                let line_start = str_to(self.text, start).rfind('\n').map_or(0, |at| at + 1);
                 let line_end = line_end(self.text, start);
                 definition_line = line_start..line_end;
             }
@@ -635,12 +626,12 @@ impl<'a> Scan<'a> {
 
     fn ref_definition_start(&self, body: usize, close: usize) -> Option<usize> {
         let mut at = body;
-        while weavon_core::shared::str_range(self.text, at, close).starts_with("{{")
+        while str_range(self.text, at, close).starts_with("{{")
             && let Some(template) = self.region(at, close)
         {
             at = template.end;
         }
-        weavon_core::shared::str_range(self.text, at, close)
+        str_range(self.text, at, close)
             .starts_with(':')
             .then_some(at)
     }
@@ -656,7 +647,7 @@ impl<'a> Scan<'a> {
             let name_start = at + offset + width;
             if wiki != Wiki::Media
                 || width == 3
-                || weavon_core::shared::str_from(self.text, name_start).starts_with(|ch: char| {
+                || str_from(self.text, name_start).starts_with(|ch: char| {
                     is_haskell_alphanum(ch) || matches!(ch, '_' | ':' | '#')
                 })
             {
@@ -684,8 +675,7 @@ impl<'a> Scan<'a> {
         let mut line = 0;
         while line < self.text.len() {
             let next = line_end(self.text, line);
-            let trimmed = weavon_core::shared::str_range(self.text, line, next)
-                .trim_start_matches([' ', '\t']);
+            let trimmed = str_range(self.text, line, next).trim_start_matches([' ', '\t']);
             let at = next - trimmed.len();
             if trimmed.starts_with("{|") {
                 opens.push(at);
@@ -707,9 +697,7 @@ impl<'a> Scan<'a> {
                     break;
                 }
                 hides_marks = hides_marks
-                    && (row_line
-                        || !weavon_core::shared::str_range(self.text, from, at)
-                            .contains(['|', '!']));
+                    && (row_line || !str_range(self.text, from, at).contains(['|', '!']));
                 let after = if hides_marks
                     && let Some(comment) = self.comment_region(at, self.text.len())
                 {
@@ -717,7 +705,7 @@ impl<'a> Scan<'a> {
                 } else if !opens.is_empty() {
                     self.table_skip(at, self.text.len())
                 } else if let Some(tag) = self.tags.get(&at)
-                    && weavon_ast::is_name!(
+                    && is_name!(
                         tag.name.to_ascii_lowercase().as_str(),
                         "div" | "references" | "blockquote" | "ul" | "ol" | "li"
                     )
@@ -737,23 +725,23 @@ impl<'a> Scan<'a> {
     }
 
     pub(crate) fn comment_region(&self, at: usize, end: usize) -> Option<Region> {
-        weavon_core::shared::str_from(self.text, at)
+        str_from(self.text, at)
             .starts_with("<!--")
             .then(|| self.region(at, end))?
     }
 
     pub(crate) fn table_skip(&self, at: usize, end: usize) -> usize {
         // A template can contain table markers in its arguments.
-        if weavon_core::shared::str_from(self.text, at).starts_with("{{") {
+        if str_from(self.text, at).starts_with("{{") {
             self.skip(at, end)
         } else {
-            at + char_len(weavon_core::shared::str_from(self.text, at))
+            at + char_len(str_from(self.text, at))
         }
     }
 }
 
 fn is_literal_tag(name: &str, wiki: Wiki) -> bool {
-    weavon_ast::is_name!(
+    is_name!(
         name,
         "nowiki" | "source" | "syntaxhighlight" | "pre" | "haskell" | "file" | "html" | "latex"
     ) || wiki == Wiki::Doku && matches!(name, "code" | "php")
@@ -779,13 +767,9 @@ fn last_literal_ends(text: &str) -> Vec<(String, usize)> {
 }
 
 pub(crate) fn tag_at(text: &str, at: usize) -> Option<Tag<'_>> {
-    let tail = weavon_core::shared::str_from(text, at + 1);
+    let tail = str_from(text, at + 1);
     let close = tail.starts_with('/');
-    let body = if close {
-        weavon_core::shared::str_from(tail, 1)
-    } else {
-        tail
-    };
+    let body = if close { str_from(tail, 1) } else { tail };
     let name_end = body.bytes().take_while(u8::is_ascii_alphanumeric).count();
     if name_end == 0
         || !body
@@ -812,7 +796,7 @@ pub(crate) fn tag_at(text: &str, at: usize) -> Option<Tag<'_>> {
             if matches!(ch, '\'' | '"') {
                 quote = Some(ch);
             } else if ch == '>' {
-                let attrs = weavon_core::shared::str_to(rest, index).trim();
+                let attrs = str_to(rest, index).trim();
                 let end = at + 2 + usize::from(close) + name_end + index;
                 return Some(Tag {
                     name: body.get(..name_end).unwrap_or_default(),
@@ -834,33 +818,32 @@ pub(crate) fn attrs(mut text: &str) -> Attr {
         let end = text
             .find(|c: char| c.is_whitespace() || c == '=')
             .unwrap_or(text.len());
-        let key = weavon_core::shared::str_to(text, end);
-        text = weavon_core::shared::str_from(text, end).trim_start();
+        let key = str_to(text, end);
+        text = str_from(text, end).trim_start();
         let mut value = "";
         if let Some(after) = text.strip_prefix('=') {
             text = after.trim_start();
             if text.starts_with(['"', '\'']) {
                 let delimiter = text.as_bytes().first().copied().unwrap_or(0) as char;
-                text = weavon_core::shared::str_from(text, 1);
+                text = str_from(text, 1);
                 let end = text.find(delimiter).unwrap_or(text.len());
-                value = weavon_core::shared::str_to(text, end);
+                value = str_to(text, end);
                 text = text.get(end + 1..).unwrap_or("");
             } else {
                 let end = text.find(char::is_whitespace).unwrap_or(text.len());
-                value = weavon_core::shared::str_to(text, end);
-                text = weavon_core::shared::str_from(text, end);
+                value = str_to(text, end);
+                text = str_from(text, end);
             }
         }
         if key.is_empty() {
             continue;
         }
         match key.to_ascii_lowercase().as_str() {
-            "id" => attr.id = weavon_core::shared::text_from(value),
+            "id" => attr.id = text_from(value),
             "class" => attr.classes = value.split_whitespace().map(weavon_ast::Text::new).gather(),
-            _ => attr.attributes.push((
-                key.to_ascii_lowercase().into(),
-                weavon_core::shared::text_from(value),
-            )),
+            _ => attr
+                .attributes
+                .push((key.to_ascii_lowercase().into(), text_from(value))),
         }
     }
     attr
@@ -883,9 +866,9 @@ fn last_mark(text: &str, mark: &str) -> Option<usize> {
     let last = mark.chars().next_back()?;
     let mut end = text.len();
     loop {
-        let head = weavon_core::shared::str_to(text, end);
+        let head = str_to(text, end);
         end = head.rfind(last)?;
-        let start = weavon_core::shared::str_to(text, end + last.len_utf8()).strip_suffix(mark);
+        let start = str_to(text, end + last.len_utf8()).strip_suffix(mark);
         if let Some(before) = start {
             return Some(before.len());
         }
@@ -898,7 +881,7 @@ pub(crate) fn char_len(text: &str) -> usize {
 
 pub(crate) fn line_end(text: &str, start: usize) -> usize {
     start
-        + weavon_core::shared::str_from(text, start)
+        + str_from(text, start)
             .find('\n')
             .unwrap_or(text.len() - start)
 }

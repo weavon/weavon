@@ -687,20 +687,21 @@ impl Walker<'_, '_, '_, '_> {
     }
 }
 
+fn separator(before: &Glyph, glyph: &Glyph) -> Option<char> {
+    let height = before.height.max(glyph.height).max(1.0);
+    let gap = glyph.origin.0 - before.bounds.x1;
+    if !is_same_line(before, glyph) || gap.abs() > height {
+        Some('\n')
+    } else {
+        (gap > 0.18 * height).then_some(' ')
+    }
+}
+
 pub(crate) fn joined(glyphs: &[Glyph]) -> String {
     let mut text = String::new();
     let mut before: Option<&Glyph> = None;
     for glyph in glyphs {
-        if let Some(before) = before {
-            let height = before.height.max(glyph.height).max(1.0);
-            let gap = glyph.origin.0 - before.bounds.x1;
-            let is_new_line = (glyph.origin.1 - before.origin.1).abs() > 0.35 * height;
-            if is_new_line || gap.abs() > height {
-                text.push('\n');
-            } else if gap > 0.18 * height {
-                text.push(' ');
-            }
-        }
+        text.extend(before.and_then(|before| separator(before, glyph)));
         text.push_str(&glyph.text);
         before = Some(glyph);
     }
@@ -831,16 +832,7 @@ pub(crate) fn extracted_text(
             }
             None => glyph.text.as_str(),
         };
-        if let Some(prev) = before {
-            let height = prev.height.max(glyph.height).max(1.0);
-            let gap = glyph.origin.0 - prev.bounds.x1;
-            let is_new_line = (glyph.origin.1 - prev.origin.1).abs() > 0.35 * height;
-            if is_new_line || gap.abs() > height {
-                out.push('\n');
-            } else if gap > 0.18 * height {
-                out.push(' ');
-            }
-        }
+        out.extend(before.and_then(|before| separator(before, glyph)));
         out.push_str(text);
         before = Some(glyph);
     }

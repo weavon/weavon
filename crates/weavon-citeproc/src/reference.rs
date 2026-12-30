@@ -222,7 +222,7 @@ fn add_field(
                     other => return Err(DecodeError::mismatch("String or Number", other).into()),
                 }),
                 VariableType::Date => Some(Val::Date(read_date(value)?)),
-                VariableType::Name => Some(Val::Names(read_names(value)?)),
+                VariableType::Name => Some(Val::Names(read_each(value, read_name)?)),
                 VariableType::Unknown => match value {
                     Json::String(text) => Some(Val::Fancy(markup::parse(text, max_depth)?)),
                     Json::Number(_) => Some(Val::Text(read_string(value)?)),
@@ -403,11 +403,14 @@ fn consolidate_names<'a>(text: &str, fields: Vec<(&'a str, NoteRange)>) -> Vec<N
     out
 }
 
-fn read_names(value: &Json) -> Result<Vec<Name>, DecodeError> {
+fn read_each<T>(
+    value: &Json,
+    read: fn(&Json) -> Result<T, DecodeError>,
+) -> Result<Vec<T>, DecodeError> {
     let items = json::array(value)?;
     let mut out = Vec::with_capacity(items.len());
     for (index, item) in items.iter().enumerate() {
-        out.push(read_name(item).map_err(|error| error.at_index(index))?);
+        out.push(read(item).map_err(|error| error.at_index(index))?);
     }
     Ok(out)
 }
@@ -527,14 +530,11 @@ fn extract_suffix(mut name: Name) -> Name {
     if before.is_empty() {
         return name;
     }
-    if let Some(rest) = after.strip_prefix(",!") {
-        name.given = Some(before.to_owned());
-        name.suffix = Some(haskell::strip(rest).to_owned());
-        name.comma_suffix = true;
-    } else {
-        name.given = Some(before.to_owned());
-        name.suffix = Some(haskell::strip(after.get(1..).unwrap_or("")).to_owned());
-    }
+    let forced = after.strip_prefix(",!");
+    let suffix = forced.or(after.get(1..)).unwrap_or("");
+    name.given = Some(before.to_owned());
+    name.suffix = Some(haskell::strip(suffix).to_owned());
+    name.comma_suffix |= forced.is_some();
     name
 }
 
@@ -610,7 +610,9 @@ fn read_date(value: &Json) -> Result<Date, DecodeError> {
     }
     let parts = match json::optional(object, "date-parts") {
         None => Vec::new(),
-        Some(value) => read_dates(value).map_err(|error| error.at_key("date-parts"))?,
+        Some(value) => {
+            read_each(value, read_date_parts).map_err(|error| error.at_key("date-parts"))?
+        }
     };
     let circa = json::get(object, "circa")
         .and_then(|value| as_bool(value).ok())
@@ -629,14 +631,6 @@ fn read_date(value: &Json) -> Result<Date, DecodeError> {
         season,
         literal,
     })
-}
-
-fn read_dates(value: &Json) -> Result<Vec<DateParts>, DecodeError> {
-    let mut out = Vec::new();
-    for (index, item) in json::array(value)?.iter().enumerate() {
-        out.push(read_date_parts(item).map_err(|error| error.at_index(index))?);
-    }
-    Ok(out)
 }
 
 fn read_date_parts(value: &Json) -> Result<DateParts, DecodeError> {

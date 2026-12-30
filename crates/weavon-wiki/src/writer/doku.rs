@@ -116,12 +116,11 @@ impl Writer<'_> {
                 out.push_str(end);
             }
             Block::Header(b) => {
-                let (level, _, items) = &**b;
-                let count = usize::try_from(7i64.saturating_sub(*level).max(0));
+                let count = usize::try_from(7i64.saturating_sub(b.0).max(0));
                 let count = count.unwrap_or(usize::MAX);
                 self.output_size(count.saturating_mul(2))?;
                 let marks = "=".repeat(count);
-                let text = escape(&stringify(items));
+                let text = escape(&stringify(&b.2));
                 weavon_data::push_slices(out, &[&marks, " ", &text, " ", &marks, "\n"]);
             }
             Block::HorizontalRule => out.push_str("\n----\n"),

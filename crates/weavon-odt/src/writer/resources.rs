@@ -1,6 +1,9 @@
 use std::borrow::Cow;
 use std::path::Path;
 use weavon_archive::gather::one;
+use weavon_data::{
+    concat_slices, concat2, concat3, concat4, concat5, parse_f64, prefix_u64, usize_str, wrap_u64,
+};
 
 use crate::CrateResult as Result;
 use weavon_archive::image::{ImageType, image_size, image_type};
@@ -11,7 +14,9 @@ use weavon_archive::mime;
 use weavon_archive::xml::{self, XmlLimits, XmlOptions};
 use weavon_ast::json::show_double;
 use weavon_ast::{Attr, Inline, MathType, Target};
-use weavon_core::shared::{Dimension, Unit, png_dpi_from_ppm, show_fixed, stringify};
+use weavon_core::shared::{
+    Dimension, Unit, png_dpi_from_ppm, show_fixed, stringify, text_from, text_owned,
+};
 use weavon_core::{Context, LogMessage};
 use weavon_layout::{Doc, text};
 
@@ -25,24 +30,20 @@ impl Renderer<'_> {
         let style = if is_inline { "fr1" } else { "fr2" };
         let anchor = if is_inline { "as-char" } else { "paragraph" };
         let object = if self.format == Format::Fodt {
-            weavon_data::concat3("<draw:object>", &math, "</draw:object>")
+            concat3("<draw:object>", &math, "</draw:object>")
         } else {
             let mut index = self.resources.next_index;
             let path = loop {
-                let path = weavon_data::prefix_u64("Formula-", (index) as u64);
-                if !self
-                    .resources
-                    .contains(&weavon_data::concat2(&path, "/content.xml"))
-                    && !self
-                        .resources
-                        .contains(&weavon_data::concat2(&path, "/settings.xml"))
+                let path = prefix_u64("Formula-", index as u64);
+                if !self.resources.contains(&concat2(&path, "/content.xml"))
+                    && !self.resources.contains(&concat2(&path, "/settings.xml"))
                 {
                     break path;
                 }
                 index += 1;
             };
-            let content = weavon_data::concat3("<?xml version='1.0' ?>\n", &math, "\n");
-            let settings = weavon_data::concat_slices(&[
+            let content = concat3("<?xml version='1.0' ?>\n", &math, "\n");
+            let settings = concat_slices(&[
                 XML,
                 "<office:document-settings xmlns:office=\"",
                 OFFICE,
@@ -62,23 +63,23 @@ impl Renderer<'_> {
                 2,
             )?;
             self.resources.add(
-                weavon_data::concat2(&path, "/content.xml"),
+                concat2(&path, "/content.xml"),
                 "application/xml",
                 content.into_bytes(),
             );
             self.resources.add(
-                weavon_data::concat2(&path, "/settings.xml"),
+                concat2(&path, "/settings.xml"),
                 "application/xml",
                 settings.into_bytes(),
             );
             self.resources.next_index = index + 2;
-            weavon_data::concat3(
+            concat3(
                 "<draw:object xlink:href=\"",
                 &path,
                 "/\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\" />",
             )
         };
-        Ok(text(weavon_data::concat_slices(&[
+        Ok(text(concat_slices(&[
             "<draw:frame draw:style-name=\"",
             style,
             "\" text:anchor-type=\"",
@@ -110,7 +111,7 @@ impl Renderer<'_> {
             return Cow::Borrowed(url);
         }
         let (authority, rest) = url.split_at(prefix);
-        Cow::Owned(weavon_data::concat3(authority, "../", rest))
+        Cow::Owned(concat3(authority, "../", rest))
     }
 
     pub(super) fn image(
@@ -188,7 +189,7 @@ impl Renderer<'_> {
                         };
                         self.context.report(LogMessage::CouldNotDetermineImageSize(
                             target.url.clone(),
-                            weavon_core::shared::text_owned(reason),
+                            text_owned(reason),
                         ));
                         width = width.filter(|raw| Dimension::parse_finite(raw).is_some());
                         height = height.filter(|raw| Dimension::parse_finite(raw).is_some());
@@ -198,7 +199,7 @@ impl Renderer<'_> {
                     if !self.options.link_images && self.format == Format::Fodt {
                         let encoded_size = bytes.len().saturating_add(2) / 3 * 4;
                         self.resources.charge(self.context, encoded_size, 0)?;
-                        embedded = Some(weavon_data::concat5(
+                        embedded = Some(concat5(
                             "<draw:image draw:mime-type=\"",
                             &escaped(&mime),
                             "\"><office:binary-data>",
@@ -215,12 +216,7 @@ impl Renderer<'_> {
                         loop {
                             let index = self.resources.next_index;
                             self.resources.next_index += 1;
-                            reference = weavon_data::concat4(
-                                "Pictures/",
-                                &weavon_data::usize_str(index),
-                                ".",
-                                extension,
-                            );
+                            reference = concat4("Pictures/", &usize_str(index), ".", extension);
                             if !self.resources.contains(&reference) {
                                 break;
                             }
@@ -253,22 +249,18 @@ impl Renderer<'_> {
             }
         }
         let mut image = embedded.unwrap_or_else(|| {
-            weavon_data::concat3(
+            concat3(
                 "<draw:image xlink:href=\"",
-                &(escaped(&reference)),
+                &escaped(&reference),
                 "\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\" />",
             )
         });
         let description = stringify(alt);
         if self.context.compat_mode().is_native() && crate::has_visible_text(&description) {
             let description = escaped(&description);
-            image.push_str(&weavon_data::concat3(
-                "<svg:desc>",
-                &description,
-                "</svg:desc>",
-            ));
+            image.push_str(&concat3("<svg:desc>", &description, "</svg:desc>"));
         }
-        let mut attrs = weavon_data::wrap_u64(
+        let mut attrs = wrap_u64(
             "draw:name=\"img",
             (self.image_count) as u64,
             "\" text:anchor-type=\"as-char\"",
@@ -283,7 +275,7 @@ impl Renderer<'_> {
         if let Some(height) = height {
             attrs.push_str(&attribute("svg:height", &height));
         }
-        Ok(text(weavon_data::concat5(
+        Ok(text(concat5(
             "<draw:frame ",
             &attrs,
             ">",
@@ -309,7 +301,7 @@ impl Length {
     /// inches.
     fn parse(text: &str, dpi: f64) -> Option<Length> {
         let length = match Dimension::parse_finite(text)? {
-            Dimension::Pixel(digits) => Length::Inches(weavon_data::parse_f64(&digits)? / dpi),
+            Dimension::Pixel(digits) => Length::Inches(parse_f64(&digits)? / dpi),
             Dimension::Length(value, unit) => match unit {
                 Unit::Centimeter => Length::Inches(value * 0.393_700_787_4),
                 Unit::Millimeter => Length::Inches(value * 0.039_370_078_74),
@@ -402,9 +394,9 @@ fn frame_size(
     let width = width.and_then(|text| Length::parse(text, dpi));
     let height = height.and_then(|text| Length::parse(text, dpi));
     let ratio = natural.0 / natural.1;
-    let points = |value: f64| Some(weavon_data::concat2(&(show_double(value)), "pt"));
-    let given = |inches: f64| Some(weavon_data::concat2(&(show_fixed(inches)), "in"));
-    let derived = |inches: f64| Some(weavon_data::concat2(&(show_double(inches)), "in"));
+    let points = |value: f64| Some(concat2(&show_double(value), "pt"));
+    let given = |inches: f64| Some(concat2(&show_fixed(inches), "in"));
+    let derived = |inches: f64| Some(concat2(&show_double(inches), "in"));
     // A length that the aspect ratio gives must stay a finite number:
     // Pandoc writes `Infinity` for an overflow, which is not a valid
     // length. Such an image keeps its natural size.
@@ -418,18 +410,12 @@ fn frame_size(
         (Some(Length::Percent(percent)), None) => (
             points(natural.0),
             points(natural.1),
-            Some((
-                weavon_data::concat2(&(show_double(percent)), "%"),
-                "scale".into(),
-            )),
+            Some((concat2(&show_double(percent), "%"), "scale".into())),
         ),
         (None, Some(Length::Percent(percent))) => (
             points(natural.0),
             points(natural.1),
-            Some((
-                "scale".into(),
-                weavon_data::concat2(&(show_double(percent)), "%"),
-            )),
+            Some(("scale".into(), concat2(&show_double(percent), "%"))),
         ),
         (Some(Length::Inches(w)), Some(Length::Inches(h))) => (given(w), given(h), None),
         (Some(w), _) => {
@@ -643,11 +629,9 @@ fn fetch(context: &mut Context, url: &str) -> FetchOutcome {
     }
     if url.starts_with("data:") {
         return match decode_data_uri(url, max) {
-            Some((mime, bytes)) => FetchOutcome::Found(
-                bytes,
-                Some(weavon_core::shared::text_from(&mime)),
-                url.to_owned(),
-            ),
+            Some((mime, bytes)) => {
+                FetchOutcome::Found(bytes, Some(text_from(&mime)), url.to_owned())
+            }
             None => FetchOutcome::NotFound(url.to_owned()),
         };
     }

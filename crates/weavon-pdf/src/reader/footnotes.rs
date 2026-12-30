@@ -2,8 +2,7 @@
 //! caption pairing (`Block::Figure` and `Table.caption`) for untagged PDF pages.
 
 use weavon_archive::gather::{Gather as _, Keep as _, Put as _, one};
-use weavon_ast::SortCold as _;
-use weavon_ast::{Attr, Block, Caption, Inline, Target};
+use weavon_ast::{Attr, Block, Caption, Inline, SortCold as _, Target, is_name};
 use weavon_core::shared::{str_from, str_to, text_from};
 
 use super::content::{PageGraphic, PageRule, TextRun};
@@ -53,7 +52,7 @@ pub(crate) fn normalize_marker(raw: &str) -> Option<String> {
     if inner.is_empty() {
         return None;
     }
-    if weavon_ast::is_name!(inner, "*" | "**" | "†" | "‡" | "§" | "¶" | "∗") {
+    if is_name!(inner, "*" | "**" | "†" | "‡" | "§" | "¶" | "∗") {
         let normalized = if inner == "∗" { "*" } else { inner };
         return Some(normalized.to_owned());
     }
@@ -576,39 +575,20 @@ fn rewrite_inlines(inlines: &mut Vec<Inline>, footnotes: &[FootnoteEntry], used:
                     out.push(Inline::Str(text));
                 }
             }
-            Inline::Emph(mut inner) => {
-                rewrite_inlines(&mut inner, footnotes, used);
-                out.push(Inline::Emph(inner));
+            mut other => {
+                match &mut other {
+                    Inline::Emph(inner)
+                    | Inline::Strong(inner)
+                    | Inline::Underline(inner)
+                    | Inline::Strikeout(inner)
+                    | Inline::SmallCaps(inner)
+                    | Inline::Quoted(_, inner) => rewrite_inlines(inner, footnotes, used),
+                    Inline::Span(b) => rewrite_inlines(&mut b.1, footnotes, used),
+                    Inline::Link(b) => rewrite_inlines(&mut b.1, footnotes, used),
+                    _ => {}
+                }
+                out.push(other);
             }
-            Inline::Strong(mut inner) => {
-                rewrite_inlines(&mut inner, footnotes, used);
-                out.push(Inline::Strong(inner));
-            }
-            Inline::Underline(mut inner) => {
-                rewrite_inlines(&mut inner, footnotes, used);
-                out.push(Inline::Underline(inner));
-            }
-            Inline::Strikeout(mut inner) => {
-                rewrite_inlines(&mut inner, footnotes, used);
-                out.push(Inline::Strikeout(inner));
-            }
-            Inline::SmallCaps(mut inner) => {
-                rewrite_inlines(&mut inner, footnotes, used);
-                out.push(Inline::SmallCaps(inner));
-            }
-            Inline::Quoted(quote, mut inner) => {
-                rewrite_inlines(&mut inner, footnotes, used);
-                out.push(Inline::Quoted(quote, inner));
-            }
-            Inline::Span(mut b) => {
-                rewrite_inlines(&mut b.1, footnotes, used);
-                out.push(Inline::Span(b));
-            }
-            Inline::Link(mut b) => {
-                rewrite_inlines(&mut b.1, footnotes, used);
-                out.push(Inline::Link(b));
-            }
-            other => out.push(other),
         }
     }
     *inlines = out;

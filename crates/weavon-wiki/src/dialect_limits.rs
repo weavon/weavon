@@ -428,7 +428,7 @@ fn wiki_writers_escape_literal_markup() {
             .collect();
         assert_eq!(
             write(format, &doc, &mut Context::pure()).unwrap(),
-            weavon_data::concat2(&(tokens.join(" ")), "\n")
+            weavon_data::concat2(&tokens.join(" "), "\n")
         );
     }
 }

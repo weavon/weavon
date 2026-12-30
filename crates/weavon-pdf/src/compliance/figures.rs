@@ -1,5 +1,6 @@
 use super::*;
 use weavon_archive::gather::Gather as _;
+use weavon_ast::join_text;
 
 #[derive(Clone, Copy)]
 pub(super) struct McFrame {
@@ -131,12 +132,7 @@ pub(super) fn scan_stream_untagged_images(
                         match subtype.as_name() {
                             Some("Image") => {
                                 if !in_artifact && !in_figure {
-                                    let image = weavon_ast::join_text!(
-                                        "page ",
-                                        page_idx + 1,
-                                        " image /",
-                                        name
-                                    );
+                                    let image = join_text!("page ", page_idx + 1, " image /", name);
                                     list(&mut state.untagged, image);
                                 }
                             }

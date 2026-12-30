@@ -7,8 +7,11 @@ use weavon_archive::media::{
     OCTET_STREAM, decode_data_uri, extension_for_mime, image_size_and_mime, mime_from_extension,
 };
 use weavon_archive::mime;
+use weavon_ast::is_name;
 use weavon_core::error::io_error;
+use weavon_core::shared::{is_data_uri, text_from, text_owned};
 use weavon_core::{CompatMode, Context, Error, LogMessage};
+use weavon_data::{concat2, concat3, concat4, prefix_u64, usize_str};
 use weavon_templates::Val;
 
 use crate::path;
@@ -25,7 +28,7 @@ impl Resource {
     /// another file for it then.
     pub(super) fn needs_fallback(&self) -> bool {
         let mime = self.mime.split(';').next().unwrap_or_default().trim();
-        !weavon_ast::is_name!(
+        !is_name!(
             mime,
             "image/png" | "image/jpeg" | "image/gif" | "image/svg+xml" | "image/webp" | "text/css"
         ) && !["audio/", "video/", "font/"]
@@ -59,7 +62,7 @@ impl Resources {
     pub(super) fn embed(&mut self, source: &str, context: &mut Context) -> Result<String> {
         let url = self.package(source, context)?;
         Ok(if url.is_empty() {
-            weavon_data::concat2("../", source)
+            concat2("../", source)
         } else {
             url
         })
@@ -82,7 +85,7 @@ impl Resources {
             Ok(fetched) => {
                 self.add_media(source, fetched)?;
                 if let Some(file) = self.media.last() {
-                    url = weavon_data::concat2("../", &file.href);
+                    url = concat2("../", &file.href);
                 }
             }
             Err(error) => context.report(match *error.0 {
@@ -114,12 +117,12 @@ impl Resources {
         let n = self.media.len();
         let (id, href) = match extension {
             Some(ext) => (
-                weavon_data::concat4("file", &weavon_data::usize_str(n), "_", ext),
-                weavon_data::concat4("media/file", &weavon_data::usize_str(n), ".", ext),
+                concat4("file", &usize_str(n), "_", ext),
+                concat4("media/file", &usize_str(n), ".", ext),
             ),
             None => (
-                weavon_data::prefix_u64("file", (n) as u64),
-                weavon_data::prefix_u64("media/file", (n) as u64),
+                prefix_u64("file", n as u64),
+                prefix_u64("media/file", n as u64),
             ),
         };
         // Pandoc names only the types of images, audio, and video.
@@ -164,7 +167,7 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Fetched> {
     }
     let mut mime_path: Option<String> = None;
     let (contents, mime) = if source.starts_with("data:")
-        || context.compat_mode().is_native() && weavon_core::shared::is_data_uri(source)
+        || context.compat_mode().is_native() && is_data_uri(source)
     {
         let (mime, contents) = decode_data_uri(source, limit).ok_or_else(|| missing(source))?;
         (contents, Some(mime))
@@ -183,7 +186,7 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Fetched> {
             } else {
                 "http"
             };
-            weavon_data::concat3(scheme, ":", source)
+            concat3(scheme, ":", source)
         } else {
             source.into()
         };
@@ -205,10 +208,8 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Fetched> {
             }
             weavon_core::LocalResource::InvalidScheme => {
                 return Err(crate::BoxError::from(Error::Http {
-                    url: weavon_core::shared::text_from(source),
-                    message: weavon_core::shared::text_owned(weavon_core::invalid_scheme_message(
-                        source,
-                    )),
+                    url: text_from(source),
+                    message: text_owned(weavon_core::invalid_scheme_message(source)),
                 }));
             }
         };
@@ -241,18 +242,16 @@ pub(super) fn fetch(source: &str, context: &mut Context) -> Result<Fetched> {
 
 #[cold]
 fn missing(source: &str) -> crate::BoxError {
-    Error::ResourceNotFound(weavon_core::shared::text_from(source)).into()
+    Error::ResourceNotFound(text_from(source)).into()
 }
 
 fn check_size(source: &str, size: usize, limit: u64) -> Result<()> {
     if size as u64 > limit {
-        return Err(crate::BoxError::from(Error::App(
-            weavon_core::shared::text_owned(weavon_data::concat3(
-                "The resource '",
-                source,
-                "' exceeds the size limit.",
-            )),
-        )));
+        return Err(crate::BoxError::from(Error::App(text_owned(concat3(
+            "The resource '",
+            source,
+            "' exceeds the size limit.",
+        )))));
     }
     Ok(())
 }
@@ -331,9 +330,9 @@ pub(super) fn styles(
             }
         };
         resources.charge(bytes.len())?;
-        let id = weavon_data::prefix_u64("stylesheet", (index + 1) as u64);
+        let id = prefix_u64("stylesheet", (index + 1) as u64);
         out.push(Resource {
-            href: weavon_data::concat3("styles/", &id, ".css"),
+            href: concat3("styles/", &id, ".css"),
             id,
             mime: "text/css".into(),
             bytes,
@@ -389,9 +388,9 @@ pub(super) fn font(source: &str, context: &mut Context) -> Result<Resource> {
     Ok(Resource {
         id,
         href: if native {
-            weavon_data::concat2("fonts/", &font_file(name))
+            concat2("fonts/", &font_file(name))
         } else {
-            weavon_data::concat2("fonts/", name)
+            concat2("fonts/", name)
         },
         mime: mime.into(),
         bytes: item.contents,

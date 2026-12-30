@@ -88,15 +88,12 @@ impl Writer<'_> {
                 lines: false,
             },
             Block::RawBlock(_) => return Ok(()),
-            Block::Header(b) => {
-                let (level, attr, items) = &**b;
-                JiraBlock::Fixed(weavon_data::concat4(
-                    &weavon_data::wrap_i64("h", *level, ". {anchor:"),
-                    &attr.id,
-                    "}",
-                    &self.jira_inlines(items, depth)?,
-                ))
-            }
+            Block::Header(b) => JiraBlock::Fixed(weavon_data::concat4(
+                &weavon_data::wrap_i64("h", b.0, ". {anchor:"),
+                &b.1.id,
+                "}",
+                &self.jira_inlines(&b.2, depth)?,
+            )),
             Block::HorizontalRule => JiraBlock::Fixed("----".into()),
             Block::CodeBlock(b) => {
                 let (attr, code) = &**b;

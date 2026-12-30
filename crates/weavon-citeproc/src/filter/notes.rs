@@ -3,13 +3,14 @@ use super::{
     *,
 };
 use weavon_ast::slicing::EditExt as _;
+use weavon_core::shared::{text_from, text_owned};
+use weavon_data::concat2;
 
 /// The `csl-quoted` class goes; the quotes are in the text already.
 pub(super) fn clean_quotes(mut inlines: Vec<Inline>) -> Vec<Inline> {
     walk::walk_inlines_mut(&mut inlines, |inline| {
         if let Inline::Span(b) = inline {
-            let (attr, _) = &mut **b;
-            attr.classes.retain(|c| c != "csl-quoted");
+            b.0.classes.retain(|c| c != "csl-quoted");
         }
     });
     inlines
@@ -43,7 +44,7 @@ pub(super) fn note_citation(
             out.push(Inline::Note(vec![Block::Para(content)]));
         } else if place.author_in_text && !content.is_empty() {
             if !out.is_empty() {
-                out.push(Inline::Str(weavon_core::shared::text_from(",")));
+                out.push(Inline::Str(text_from(",")));
                 out.push(Inline::Space);
             }
             out.extend(content);
@@ -60,8 +61,8 @@ pub(super) fn note_citation(
     }
     let mut out = remove_final_period(out);
     if !place.author_in_text {
-        out.insert(0, Inline::Str(weavon_core::shared::text_from("(")));
-        out.push(Inline::Str(weavon_core::shared::text_from(")")));
+        out.insert(0, Inline::Str(text_from("(")));
+        out.push(Inline::Str(text_from(")")));
     }
     Ok(out)
 }
@@ -90,7 +91,7 @@ fn remove_final_period(mut inlines: Vec<Inline>) -> Vec<Inline> {
                 && let Some(stripped) = without.strip_suffix('.')
             {
                 let quote = text.get(without.len()..).unwrap_or("");
-                *text = weavon_core::shared::text_owned(weavon_data::concat2(stripped, quote));
+                *text = text_owned(concat2(stripped, quote));
             }
             // An empty text stays (oracle: `Str ""` before the closing
             // parenthesis of a citation in a note).
@@ -231,7 +232,7 @@ impl walk::VisitorMut for MoveNotes {
                                 Some(Inline::Space | Inline::SoftBreak | Inline::LineBreak)
                             );
                         if content.len() == 1 && !follows_moved_note && !follows_space {
-                            let mut punctuation = weavon_core::shared::text_from(punctuation);
+                            let mut punctuation = text_from(punctuation);
                             // Two notes with no text or space between them can share
                             // the punctuation before the first note.
                             if rest.is_empty()
@@ -250,10 +251,7 @@ impl walk::VisitorMut for MoveNotes {
                                 _ => out.push(Inline::Str(punctuation)),
                             }
                         } else if let Some(note) = content.last_mut() {
-                            let note = std::mem::replace(
-                                note,
-                                Inline::Str(weavon_core::shared::text_from(punctuation)),
-                            );
+                            let note = std::mem::replace(note, Inline::Str(text_from(punctuation)));
                             content.push(note);
                         }
                         out.push(Inline::cite(citations, content));
@@ -265,7 +263,7 @@ impl walk::VisitorMut for MoveNotes {
                                 out.push(Inline::Space);
                             }
                         } else {
-                            out.push(Inline::Str(weavon_core::shared::text_from(rest)));
+                            out.push(Inline::Str(text_from(rest)));
                         }
                     }
                 }

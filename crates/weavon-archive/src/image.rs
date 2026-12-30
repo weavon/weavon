@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::fmt;
 use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::{join_text, match_name};
 
 use weavon_core::shared::png_dpi_from_ppm;
 use weavon_core::shared::xml_scan::{self, AttributeNames, Attributes, Kind, Scanner};
@@ -106,13 +107,7 @@ pub fn image_size(bytes: &[u8], svg_dpi: u32) -> Result<ImageSize, ImageError> {
             "WebP",
         ),
     };
-    size.ok_or_else(|| {
-        ImageError(weavon_ast::join_text!(
-            "could not determine ",
-            name,
-            " size"
-        ))
-    })
+    size.ok_or_else(|| ImageError(join_text!("could not determine ", name, " size")))
 }
 
 impl ImageSize {
@@ -250,7 +245,7 @@ fn svg_size(bytes: &[u8], dpi: u32) -> Option<ImageSize> {
         if names.insert(&attr).is_some() {
             return None;
         }
-        weavon_ast::match_name! { attr.name,
+        match_name! { attr.name,
             "width" | "height" => {
                 let value = svg_attribute_value(attr.value)?;
                 let px = svg_length(&value, dpi);

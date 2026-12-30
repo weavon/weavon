@@ -696,7 +696,7 @@ pub(crate) fn initialize_name(
         match chars.next() {
             Some('-') => match chars.next() {
                 Some(c) if is_upper(c) && use_hyphen => {
-                    weavon_data::concat2("-", &(to_upper(turkish, c.encode_utf8(&mut [0; 4]))))
+                    weavon_data::concat2("-", &to_upper(turkish, c.encode_utf8(&mut [0; 4])))
                 }
                 Some(c) if is_upper(c) => to_upper(turkish, c.encode_utf8(&mut [0; 4])),
                 _ => String::new(),
@@ -712,8 +712,8 @@ pub(crate) fn initialize_name(
                             && tail.as_str().chars().all(is_lower) =>
                     {
                         weavon_data::concat2(
-                            (c).encode_utf8(&mut [0; 4]),
-                            &(to_lower(turkish, d.encode_utf8(&mut [0; 4]))),
+                            c.encode_utf8(&mut [0; 4]),
+                            &to_lower(turkish, d.encode_utf8(&mut [0; 4])),
                         )
                     }
                     _ => c.to_string(),

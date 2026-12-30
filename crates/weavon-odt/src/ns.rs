@@ -38,3 +38,12 @@ pub(crate) const XML: &str = "http://www.w3.org/XML/1998/namespace";
 pub(crate) fn is_el(el: &XmlElement, ns: &str, local: &str) -> bool {
     el.name.local == local && el.name.ns.as_deref() == Some(ns)
 }
+
+/// The local name of an element of the text namespace, or an empty text.
+pub(crate) fn text_name(el: &XmlElement) -> &str {
+    if el.name.ns.as_deref() == Some(TEXT) {
+        &el.name.local
+    } else {
+        ""
+    }
+}

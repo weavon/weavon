@@ -1,8 +1,7 @@
 //! VP8 lossy WebP decoder (RFC 6386 intra keyframe).
 
 use weavon_archive::gather::Put as _;
-use weavon_ast::slicing::CopyExt as _;
-use weavon_ast::slicing::SliceExt as _;
+use weavon_ast::slicing::{CopyExt as _, SliceExt as _};
 use weavon_core::Context;
 
 use super::super::image::{Failure, skip, skip_str};

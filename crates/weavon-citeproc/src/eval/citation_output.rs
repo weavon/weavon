@@ -1,5 +1,6 @@
 use super::*;
 use crate::gather::one;
+use weavon_data::{concat2, prefix_i64_padded};
 
 /// Evaluates one citation with the citation layout of `style`: the
 /// pipeline of [`crate::citeproc::evaluate`] for a document with this one
@@ -222,10 +223,7 @@ pub(crate) fn move_suffix_inside_display(
         },
         Output::Formatted(f, ys) if f.display.is_some() => {
             let mut f = f.clone();
-            f.suffix = Some(weavon_data::concat2(
-                f.suffix.as_deref().unwrap_or(""),
-                suffix,
-            ));
+            f.suffix = Some(concat2(f.suffix.as_deref().unwrap_or(""), suffix));
             Some(Output::Formatted(f, ys.clone()))
         }
         Output::Formatted(f, ys) => move_suffix_inside_display(ys, suffix, depth)?
@@ -376,7 +374,7 @@ pub(crate) fn citation_label(reference: &Reference<Vec<Inline>>) -> String {
     };
     let date_part = match reference.variables.get(&reference::Variable::new("issued")) {
         Some(Val::Date(date)) => match date.parts.first().and_then(|p| p.0.first()) {
-            Some(year) => weavon_data::prefix_i64_padded("", year.rem_euclid(100), 2),
+            Some(year) => prefix_i64_padded("", year.rem_euclid(100), 2),
             None => String::new(),
         },
         _ => String::new(),

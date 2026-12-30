@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write as _};
+use weavon_ast::join_text;
 use weavon_ast::slicing::SliceExt as _;
 
 use flate2::Compression;
@@ -385,7 +386,7 @@ impl ImageStore {
                 let limit = if self.failed_sources >= MAX_FAILED_SOURCES {
                     say!("{} image sources that fail", MAX_FAILED_SOURCES)
                 } else {
-                    weavon_ast::join_text!(MAX_IMAGES, " images")
+                    join_text!(MAX_IMAGES, " images")
                 };
                 context.emit_diagnostic(Diagnostic::warning(
                     "W_PDF_IMAGE_FALLBACK",
@@ -596,12 +597,7 @@ impl Graphics for ImageStore {
         let resource_path = context.state.resource_path.clone();
         let limit = context.limits.max_resource_size;
         let (bytes, mime) = fetch_resource(context, url.trim(), &resource_path, &[], limit).ok()?;
-        Some(weavon_ast::join_text!(
-            "data:",
-            mime,
-            ";base64,",
-            base64_encode(&bytes)
-        ))
+        Some(join_text!("data:", mime, ";base64,", base64_encode(&bytes)))
     }
 
     fn fragment(
@@ -774,7 +770,7 @@ fn warn_fallback(context: &mut Context, url: &str, alt: &str, reason: &str, help
     )
     .with_help(help);
     if !alt.is_empty() {
-        let label = weavon_ast::join_text!("[", alt, "]");
+        let label = join_text!("[", alt, "]");
         let length = label.len() as u32;
         let file = context.source_map_mut().add_file(url, label);
         diagnostic.primary = Some(weavon_core::ByteSpan::new(file, 0, length));
@@ -790,11 +786,11 @@ fn short_url(url: &str) -> String {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:"))
     {
         let header = url.split([',', ';']).next().unwrap_or("data:");
-        return weavon_ast::join_text!("<", header, " URI>");
+        return join_text!("<", header, " URI>");
     }
     if url.chars().count() > 120 {
         let start: String = url.chars().take(117).collect();
-        return weavon_ast::join_text!(start, "...");
+        return join_text!(start, "...");
     }
     url.to_owned()
 }

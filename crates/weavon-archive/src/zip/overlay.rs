@@ -112,7 +112,7 @@ impl<'a> ArchiveOverlay<'a> {
     }
 
     fn replace_part(&mut self, name: String, bytes: Vec<u8>) -> Result<(), ArchiveError> {
-        self.check_size(&name, &bytes)?;
+        self.limits.check_entry(&name, bytes.len() as u64)?;
         match self.slot(&name) {
             Some(Slot::Source(idx)) => {
                 if let Some((_, change)) = self.entries.get_mut(idx) {
@@ -145,7 +145,7 @@ impl<'a> ArchiveOverlay<'a> {
 
     fn add_part(&mut self, name: String, bytes: Vec<u8>) -> Result<(), ArchiveError> {
         check_safe_relative_path(&name)?;
-        self.check_size(&name, &bytes)?;
+        self.limits.check_entry(&name, bytes.len() as u64)?;
         if self.slot(&name).is_some() {
             return Err(part_error(&name, "the package already has a part"));
         }
@@ -173,16 +173,6 @@ impl<'a> ArchiveOverlay<'a> {
                 self.added.remove(pos);
             }
             None => return Err(part_error(name, "the package has no part")),
-        }
-        Ok(())
-    }
-
-    fn check_size(&self, name: &str, bytes: &[u8]) -> Result<(), ArchiveError> {
-        if bytes.len() as u64 > self.limits.max_entry {
-            return Err(ArchiveError::EntryTooLarge {
-                name: name.into(),
-                limit: self.limits.max_entry,
-            });
         }
         Ok(())
     }

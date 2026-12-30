@@ -7,6 +7,7 @@
 
 use crate::gather::one;
 use weavon_ast::{Attr, Inline};
+use weavon_core::shared::{str_from, str_range, text_from};
 
 use crate::haskell;
 use crate::lang::Lang;
@@ -40,11 +41,7 @@ pub fn add_text_case(
     let transform = match case {
         TextCase::PreserveCase => {
             return Ok(one(Inline::span(
-                Attr::new(
-                    "",
-                    one(weavon_core::shared::text_from("nocase")),
-                    Vec::new(),
-                ),
+                Attr::new("", one(text_from("nocase")), Vec::new()),
                 inlines,
             )));
         }
@@ -56,7 +53,7 @@ pub fn add_text_case(
         TextCase::TitleCase => title_case,
     };
     if let Err(error) = crate::deep::check_inlines(&inlines, max_depth) {
-        crate::deep::drop_inlines(inlines);
+        weavon_ast::drop_deep(inlines);
         return Err(error);
     }
     let mut walk = Walk {
@@ -190,35 +187,12 @@ fn str_text(inline: &Inline) -> String {
     let mut out = String::new();
     let mut pending = one(inline);
     while let Some(inline) = pending.pop() {
-        let parts = match inline {
-            Inline::Str(text) => {
-                out.push_str(text);
-                continue;
-            }
-            Inline::Emph(parts)
-            | Inline::Underline(parts)
-            | Inline::Strong(parts)
-            | Inline::Strikeout(parts)
-            | Inline::Superscript(parts)
-            | Inline::Subscript(parts)
-            | Inline::SmallCaps(parts)
-            | Inline::Quoted(_, parts) => parts,
-            Inline::Cite(b) => {
-                let (_, parts) = &**b;
-                parts
-            }
-            Inline::Link(b) | Inline::Image(b) => {
-                let (_, parts, _) = &**b;
-                parts
-            }
-            Inline::Span(b) => {
-                let (_, parts) = &**b;
-                parts
-            }
-            // `query` also reaches the text of a note; CSL output has no notes.
-            _ => continue,
-        };
-        pending.extend(parts.iter().rev());
+        // `query` also reaches the text of a note; CSL output has no notes.
+        if let Inline::Str(text) = inline {
+            out.push_str(text);
+        } else if let Some(parts) = crate::output::children(inline) {
+            pending.extend(parts.iter().rev());
+        }
     }
     out
 }
@@ -241,7 +215,7 @@ fn split_up(text: &str) -> Vec<&str> {
         match first {
             Some(f) if same(f, c) => {}
             Some(_) => {
-                runs.push(weavon_core::shared::str_range(text, start, at));
+                runs.push(str_range(text, start, at));
                 start = at;
                 first = Some(c);
             }
@@ -249,7 +223,7 @@ fn split_up(text: &str) -> Vec<&str> {
         }
     }
     if start < text.len() {
-        runs.push(weavon_core::shared::str_from(text, start));
+        runs.push(str_from(text, start));
     }
     runs
 }

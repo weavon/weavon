@@ -1,13 +1,15 @@
 use crate::CrateResult as Result;
 use weavon_archive::gather::{Put as _, one};
-use weavon_ast::{Inline, MetaValue, Text};
+use weavon_ast::{Inline, MetaValue, Text, is_name, match_name};
 use weavon_citeproc::case_transform::add_text_case;
 use weavon_citeproc::csljson::reference_to_meta;
 use weavon_citeproc::reference::{Date, DateParts, Reference, Val, Variable, raw_date_edtf};
 use weavon_citeproc::types::TextCase;
-use weavon_core::shared::PushCold as _;
-use weavon_core::shared::is_haskell_alphanum;
+use weavon_core::shared::{
+    PushCold as _, is_haskell_alphanum, str_from, str_range, text_from, text_owned,
+};
 use weavon_core::{Context, Limits};
+use weavon_data::{concat2, concat3, parse_i64, parse_u64, u64_str};
 use weavon_latex_reader::FieldOptions;
 
 use crate::{
@@ -105,7 +107,7 @@ impl<'a> Record<'a> {
                             .and_then(|arg| arg.trim_start().strip_prefix('{'))
                             .and_then(|arg| arg.strip_suffix('}'))
                 {
-                    *item = Inline::Str(weavon_core::shared::text_from(bibstring(key)));
+                    *item = Inline::Str(text_from(bibstring(key)));
                 }
             });
         }
@@ -152,7 +154,7 @@ impl<'a> Record<'a> {
                     && b.1.iter().any(|item| matches!(item, Inline::Str(text)
                         if text.split(|c: char| !is_haskell_alphanum(c)).any(|word| word.starts_with(char::is_lowercase))))
                 {
-                    b.0.classes.push(weavon_core::shared::text_from("nocase"));
+                    b.0.classes.push(text_from("nocase"));
                 }
             });
             protect_spans(&mut parts, true);
@@ -195,7 +197,7 @@ impl<'a> Record<'a> {
         for value in values {
             let text = if localize { bibstring(value) } else { value };
             let next = if text != value {
-                one(Inline::Str(weavon_core::shared::text_from(text)))
+                one(Inline::Str(text_from(text)))
             } else {
                 let Some(parts) = self.parsed_field(text)? else {
                     return Ok(Vec::new());
@@ -207,10 +209,7 @@ impl<'a> Record<'a> {
                     join(&mut out, next, ";");
                     continue;
                 }
-                out.extend([
-                    Inline::Str(weavon_core::shared::text_from(";")),
-                    Inline::Space,
-                ]);
+                out.extend([Inline::Str(text_from(";")), Inline::Space]);
             }
             out.extend(next);
         }
@@ -290,7 +289,7 @@ fn name_fields(record: &Record<'_>, map: &mut Fields) -> Result<()> {
                 field
             };
             if let Some(name) = names::bib(value, use_prefix, record.limits)? {
-                map.insert(weavon_core::shared::text_from(target), name);
+                map.insert(text_from(target), name);
             }
         }
     }
@@ -333,9 +332,9 @@ fn series_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()
     if let Some(value) = record.get("series") {
         let localized = bibstring(value);
         let parts = if localized != value {
-            one(Inline::Str(weavon_core::shared::text_from(localized)))
+            one(Inline::Str(text_from(localized)))
         } else if kind == "article-journal"
-            && let Some(number) = weavon_data::parse_u64(value)
+            && let Some(number) = parse_u64(value)
         {
             let suffix = match (number % 100, number % 10) {
                 (11..=13, _) => "th",
@@ -345,12 +344,9 @@ fn series_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()
                 _ => "th",
             };
             vec![
-                Inline::Str(weavon_core::shared::text_owned(weavon_data::concat2(
-                    &weavon_data::u64_str(number),
-                    suffix,
-                ))),
+                Inline::Str(text_owned(concat2(&u64_str(number), suffix))),
                 Inline::Space,
-                Inline::Str(weavon_core::shared::text_from("series")),
+                Inline::Str(text_from("series")),
             ]
         } else {
             record.title(value, true)?
@@ -363,7 +359,7 @@ fn series_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()
 fn publication_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()> {
     let genre = record
         .get("type")
-        .or(weavon_ast::match_name! { record.entry.kind.as_str(),
+        .or(match_name! { record.entry.kind.as_str(),
             "phdthesis" => Some("phdthesis"),
             "mastersthesis" => Some("mathesis"),
             _ => None,
@@ -372,17 +368,16 @@ fn publication_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Resu
         string(map, "genre", bibstring(genre));
     }
     if let Some(volume) = record.get("volume") {
-        let volume = record.get("part").map_or_else(
-            || volume.to_owned(),
-            |part| weavon_data::concat3(volume, ".", part),
-        );
+        let volume = record
+            .get("part")
+            .map_or_else(|| volume.to_owned(), |part| concat3(volume, ".", part));
         insert(map, "volume", record.field(&volume, false)?);
     }
     if let Some(pages) = record.get("pages") {
         let mut parts = record.field(pages, false)?;
         weavon_ast::walk::walk_inlines_mut(&mut parts, |item| {
             if let Inline::Str(text) = item {
-                *text = weavon_core::shared::text_owned(text.replace('–', "-"));
+                *text = text_owned(text.replace('–', "-"));
             }
         });
         insert(map, "page", parts);
@@ -392,7 +387,7 @@ fn publication_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Resu
         match kind {
             "article-journal" => issue = record.field(number, false)?,
             _ => {
-                let part = !weavon_ast::is_name!(kind, "report" | "patent" | "legislation")
+                let part = !is_name!(kind, "report" | "patent" | "legislation")
                     && record.get("series").is_some();
                 let target = if part { "collection-number" } else { "number" };
                 insert(map, target, record.field(number, false)?);
@@ -453,14 +448,14 @@ fn identifier_fields(record: &Record<'_>, map: &mut Fields, kind: &str) {
         && let Some(id) = record.get("eprint")
         && let Some(provider) = record.first(&["eprinttype", "archiveprefix"])
     {
-        let base = weavon_ast::match_name! { provider.to_ascii_lowercase().as_str(),
+        let base = match_name! { provider.to_ascii_lowercase().as_str(),
             "arxiv" => Some("https://arxiv.org/abs/"),
             "googlebooks" => Some("https://books.google.com?id="),
             "jstor" => Some("https://www.jstor.org/stable/"),
             _ => None,
         };
         if let Some(base) = base {
-            string(map, "url", &weavon_data::concat2(base, id));
+            string(map, "url", &concat2(base, id));
         }
     }
     for &key in &["doi", "isbn", "issn", "url", "pmid", "pmcid"] {
@@ -477,11 +472,7 @@ fn date_fields(record: &Record<'_>, map: &mut Fields) {
     } else if let Some(year) = record.raw("year") {
         string(map, "issued", year);
         if year == "forthcoming" {
-            insert(
-                map,
-                "status",
-                one(Inline::Str(weavon_core::shared::text_from(year))),
-            );
+            insert(map, "status", one(Inline::Str(text_from(year))));
         }
     }
     for &(key, target) in &[
@@ -501,13 +492,7 @@ fn date_fields(record: &Record<'_>, map: &mut Fields) {
         string(map, "original-date", &date);
     }
     if let Some(value) = record.get("pubstate") {
-        insert(
-            map,
-            "status",
-            one(Inline::Str(weavon_core::shared::text_from(bibstring(
-                value,
-            )))),
-        );
+        insert(map, "status", one(Inline::Str(text_from(bibstring(value)))));
     }
 }
 
@@ -523,7 +508,7 @@ fn titles(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()> {
     } else {
         record.compound(["journal", "journalsubtitle", "journaltitleaddon"], false)?
     };
-    if weavon_ast::is_name!(record.entry.kind.as_str(), "periodical" | "suppperiodical") {
+    if is_name!(record.entry.kind.as_str(), "periodical" | "suppperiodical") {
         container = record.compound(["title", "subtitle", "titleaddon"], false)?;
         title = record.compound(["issuetitle", "issuesubtitle", "issuetitleaddon"], true)?;
     }
@@ -567,7 +552,7 @@ fn before_colon(title: &[Inline]) -> Vec<Inline> {
             && let Some((left, _)) = s.split_once(':')
         {
             if !left.is_empty() {
-                prefix.push(Inline::Str(weavon_core::shared::text_from(left)));
+                prefix.push(Inline::Str(text_from(left)));
             }
             return prefix;
         }
@@ -579,8 +564,7 @@ fn before_colon(title: &[Inline]) -> Vec<Inline> {
 fn clear_nocase(parts: &mut Vec<Inline>) {
     weavon_ast::walk::walk_inlines_mut(parts, |item| {
         if let Inline::Span(b) = item {
-            let (attr, _) = &mut **b;
-            attr.classes.retain(|class| class != "nocase");
+            b.0.classes.retain(|class| class != "nocase");
         }
     });
 }
@@ -591,9 +575,8 @@ fn protect_spans(parts: &mut [Inline], protect: bool) {
             Inline::Span(b) => {
                 let (attr, _) = &mut **b;
                 if protect && !attr.classes.iter().any(|c| c == "nocase") {
-                    attr.classes
-                        .push(weavon_core::shared::text_from("bibtex-protected"));
-                    attr.classes.push(weavon_core::shared::text_from("nocase"));
+                    attr.classes.push(text_from("bibtex-protected"));
+                    attr.classes.push(text_from("nocase"));
                 } else if !protect && attr.classes.iter().any(|c| c == "bibtex-protected") {
                     attr.classes.pop();
                     attr.classes.pop();
@@ -604,10 +587,7 @@ fn protect_spans(parts: &mut [Inline], protect: bool) {
             | Inline::Underline(parts)
             | Inline::Strikeout(parts)
             | Inline::Quoted(_, parts) => protect_spans(parts, protect),
-            Inline::Link(b) | Inline::Image(b) => {
-                let (_, parts, _) = &mut **b;
-                protect_spans(parts, protect)
-            }
+            Inline::Link(b) | Inline::Image(b) => protect_spans(&mut b.1, protect),
             _ => {}
         }
     }
@@ -615,10 +595,7 @@ fn protect_spans(parts: &mut [Inline], protect: bool) {
 
 fn insert(map: &mut Fields, key: &str, value: Vec<Inline>) {
     if !value.is_empty() {
-        map.insert(
-            weavon_core::shared::text_from(key),
-            MetaValue::MetaInlines(value),
-        );
+        map.insert(text_from(key), MetaValue::MetaInlines(value));
     }
 }
 
@@ -629,7 +606,7 @@ fn join(out: &mut Vec<Inline>, next: Vec<Inline>, separator: &str) {
     if !out.is_empty() {
         match out.last_mut() {
             Some(Inline::Str(text)) => text.push_str_cold(separator),
-            _ => out.push(Inline::Str(weavon_core::shared::text_from(separator))),
+            _ => out.push(Inline::Str(text_from(separator))),
         }
         out.push(Inline::Space);
     }
@@ -667,10 +644,10 @@ pub(crate) const MONTHS: [&str; 12] = [
 
 fn year_month_day(record: &Record<'_>) -> Option<Text> {
     let year = record.get("year")?;
-    if let Some(number) = weavon_data::parse_i64(year) {
+    if let Some(number) = parse_i64(year) {
         let mut parts = vec![number];
         if let Some(month) = record.get("month").and_then(|month| {
-            weavon_data::parse_i64(month).or_else(|| {
+            parse_i64(month).or_else(|| {
                 MONTHS
                     .iter()
                     .zip(1..)
@@ -678,7 +655,7 @@ fn year_month_day(record: &Record<'_>) -> Option<Text> {
             })
         }) {
             parts.push(month);
-            if let Some(day) = record.get("day").and_then(weavon_data::parse_i64) {
+            if let Some(day) = record.get("day").and_then(parse_i64) {
                 parts.push(day);
             }
         }
@@ -714,8 +691,8 @@ fn protect_quotes(text: &str) -> String {
     let mut quoted = Vec::new();
     let mut depth = 0usize;
     let mut offset = 0;
-    while let Some(c) = weavon_core::shared::str_from(text, offset).chars().next() {
-        let rest = weavon_core::shared::str_from(text, offset);
+    while let Some(c) = str_from(text, offset).chars().next() {
+        let rest = str_from(text, offset);
         if rest.starts_with("\\mkbibquote{") {
             out.push_str("{\\enquote{");
             quoted.put(depth);
@@ -726,8 +703,8 @@ fn protect_quotes(text: &str) -> String {
         out.push(c);
         offset += c.len_utf8();
         match c {
-            '\\' if weavon_core::shared::str_from(text, offset).starts_with(['{', '}', '\\']) => {
-                out.push_str(weavon_core::shared::str_range(text, offset, offset + 1));
+            '\\' if str_from(text, offset).starts_with(['{', '}', '\\']) => {
+                out.push_str(str_range(text, offset, offset + 1));
                 offset += 1;
             }
             '{' => depth += 1,

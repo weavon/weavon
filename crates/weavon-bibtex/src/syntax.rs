@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 use weavon_archive::gather::{Put as _, one};
-use weavon_ast::{SortCold as _, slicing::SliceExt as _};
+use weavon_ast::{SortCold as _, is_name, match_name, slicing::SliceExt as _};
+use weavon_core::shared::{str_from, str_range, text_from};
 
 use crate::CrateResult as Result;
 use weavon_core::{Context, Error, Limits};
@@ -126,7 +127,7 @@ pub(crate) fn parse(
 
 impl<'a> Parser<'a> {
     fn rest(&self) -> &'a str {
-        weavon_core::shared::str_from(self.text, self.offset)
+        str_from(self.text, self.offset)
     }
 
     fn peek(&self) -> Option<char> {
@@ -196,11 +197,7 @@ impl<'a> Parser<'a> {
         if self.offset == start {
             return Err(self.error(None));
         }
-        Ok(weavon_core::shared::str_range(
-            self.text,
-            start,
-            self.offset,
-        ))
+        Ok(str_range(self.text, start, self.offset))
     }
 
     fn identifier(&mut self) -> Result<&str> {
@@ -246,10 +243,7 @@ impl<'a> Parser<'a> {
             let key = self.identifier()?.to_lowercase();
             self.space();
             self.require('=')?;
-            let value = self.value(weavon_ast::is_name!(
-                key.as_str(),
-                "url" | "doi" | "file" | "eprint"
-            ))?;
+            let value = self.value(is_name!(key.as_str(), "url" | "doi" | "file" | "eprint"))?;
             fields.insert(key, value);
             if self.eat('}') {
                 break;
@@ -418,8 +412,8 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
                     }
                     current.parents.next();
                     for (key, value) in fields {
-                        if weavon_ast::is_name!(key.as_str(), "crossref" | "xref" | "xdata")
-                            || latex && weavon_ast::is_name!(key.as_str(), "options" | "ids")
+                        if is_name!(key.as_str(), "crossref" | "xref" | "xdata")
+                            || latex && is_name!(key.as_str(), "options" | "ids")
                         {
                             continue;
                         }
@@ -434,7 +428,7 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
                             && crossref
                             && key == "author"
                             && matches!(entries[parent].kind.as_str(), "book" | "mvbook")
-                            && weavon_ast::is_name!(
+                            && is_name!(
                                 entries[current.index].kind.as_str(),
                                 "book" | "inbook" | "bookinbook" | "suppbook"
                             )
@@ -455,11 +449,9 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
                     }
                 } else {
                     if active.copy_at(parent) {
-                        return Err(crate::BoxError::from(Error::App(
-                            weavon_core::shared::text_from(
-                                "the bibliography has an inheritance cycle",
-                            ),
-                        )));
+                        return Err(crate::BoxError::from(Error::App(text_from(
+                            "the bibliography has an inheritance cycle",
+                        ))));
                     }
                     *active.at_mut(parent) = true;
                     if path.len() >= max_depth {
@@ -488,7 +480,7 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
 }
 
 fn inherited_key<'a>(child: &str, parent: &str, key: &'a str) -> &'a str {
-    if weavon_ast::is_name!(
+    if is_name!(
         child,
         "inbook"
             | "incollection"
@@ -497,19 +489,19 @@ fn inherited_key<'a>(child: &str, parent: &str, key: &'a str) -> &'a str {
             | "bookinbook"
             | "suppbook"
             | "suppcollection"
-    ) && weavon_ast::is_name!(parent, "book" | "collection" | "reference" | "proceedings")
+    ) && is_name!(parent, "book" | "collection" | "reference" | "proceedings")
     {
-        weavon_ast::match_name! { key,
+        match_name! { key,
             "title" => "booktitle",
             "subtitle" => "booksubtitle",
             "titleaddon" => "booktitleaddon",
             _ => key,
         }
-    } else if weavon_ast::is_name!(
+    } else if is_name!(
         parent,
         "mvbook" | "mvcollection" | "mvproceedings" | "mvreference"
     ) {
-        weavon_ast::match_name! { key,
+        match_name! { key,
             "title" => "maintitle",
             "subtitle" => "mainsubtitle",
             "titleaddon" => "maintitleaddon",

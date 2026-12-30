@@ -2,10 +2,9 @@ use crate::gather::{Gather as _, Put as _};
 use std::str::Split;
 
 use crate::CrateResult as Result;
-use weavon_ast::SortCold as _;
 use weavon_ast::slicing::{EditExt as _, SliceExt as _};
-use weavon_ast::{ColSpec, ColWidth, Row, Table};
-use weavon_core::shared::blocks_to_inlines;
+use weavon_ast::{ColSpec, ColWidth, Row, SortCold as _, Table};
+use weavon_core::shared::{blocks_to_inlines, text_from};
 use weavon_core::{Context, Error, WrapOption};
 use weavon_layout::{Doc, Tape, chomp, cr, hang, literal, real_length, tape_to_doc, vcat};
 
@@ -186,11 +185,9 @@ impl Writer<'_> {
         let sections = sections(table);
         let count = sections.iter().map(|rows| rows.len()).sum::<usize>();
         if columns.max(1).saturating_mul(count.max(1)) > self.context.limits.max_table_cells {
-            return Err(crate::BoxError::from(Error::Parse(
-                weavon_core::shared::text_from(
-                    "The reStructuredText document exceeds the table cell limit.",
-                ),
-            )));
+            return Err(crate::BoxError::from(Error::Parse(text_from(
+                "The reStructuredText document exceeds the table cell limit.",
+            ))));
         }
         self.full_output_budget()
             .take_lines(count - table.head.rows.len(), 0)?;
