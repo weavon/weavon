@@ -798,7 +798,13 @@ fn review_pull_refuses_escapes_and_hard_breaks_and_escapes_reviewer_markup() {
     .unwrap();
     esc.send();
     esc.rewrite("Use &lt;b&gt;", "Try &lt;b&gt;");
-    esc.refuses("changed.docx");
+    esc.ok(&["review", "pull", "changed.docx", "-o", "esc.md"]);
+    let esc_ast: serde_json::Value =
+        serde_json::from_slice(&esc.ok(&["esc.md", "-t", "json"])).unwrap();
+    assert_eq!(
+        ast_para_plain(&esc_ast, 0).as_deref(),
+        Some("Try <b> # tags *now*.")
+    );
 
     let br = Work::new("review-src-hardbreak");
     fs::write(br.0.join("a.md"), "Line one\\\nline two.\n\nKeep second.\n").unwrap();
@@ -960,4 +966,560 @@ fn check_truth_covers_nested_cell_and_footnote_tables_with_valid_candidates() {
     .unwrap();
     let nested_cell = work.run(&["check", "truth", "nested_cell.html"]);
     assert_eq!(nested_cell.status.code(), Some(1));
+}
+
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn ast_para_plain(ast: &serde_json::Value, idx: usize) -> Option<String> {
+    let block = ast["blocks"].get(idx)?;
+    if block["t"] != "Para" {
+        return None;
+    }
+    let mut out = String::new();
+    for inline in block["c"].as_array()? {
+        match inline["t"].as_str()? {
+            "Str" => out.push_str(inline["c"].as_str()?),
+            "Space" | "SoftBreak" => out.push(' '),
+            "LineBreak" => out.push('\n'),
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+#[test]
+fn review_pull_preserves_markdown_meaning_plain_sentences_and_nbsp() {
+    let tricky = [
+        r"Save it in C:\Users\bob\new for review.",
+        "Costs are $5$ each.",
+        "Water is H~2~O.",
+        "Raise x^2^ here.",
+        "Ask @jane for the file.",
+        "Use a | b here.",
+        "---",
+        ": def",
+        "-@smith",
+        "[@a; @b]",
+        "(@ex) y",
+        "12345678901. x",
+    ];
+    for (idx, typed) in tricky.iter().enumerate() {
+        let work = Work::new(&format!("review-tricky-{idx}"));
+        fs::write(work.0.join("a.md"), "Alpha one.\n\nBravo two.\n").unwrap();
+        work.send();
+        let xml_typed = xml_escape(typed);
+        work.rewrite("Bravo two.", &xml_typed);
+        let rep = work.run(&["review", "pull", "changed.docx", "-o", "rep.md"]);
+        assert_eq!(
+            rep.status.code(),
+            Some(0),
+            "replace {typed:?}: {}",
+            String::from_utf8_lossy(&rep.stderr)
+        );
+        let rep_ast: serde_json::Value =
+            serde_json::from_slice(&work.ok(&["rep.md", "-t", "json"])).unwrap();
+        assert_eq!(
+            ast_para_plain(&rep_ast, 1).as_deref(),
+            Some(*typed),
+            "replace meaning changed for {typed:?}: {rep_ast}"
+        );
+
+        let sent = fs::read(work.0.join("return.docx")).unwrap();
+        let inserted = rewrite_docx_parts(
+            &sent,
+            |part, data| {
+                if part != "word/document.xml" {
+                    return data;
+                }
+                let xml = String::from_utf8(data).unwrap();
+                xml.replacen(
+                    "</w:body>",
+                    &format!("<w:p><w:r><w:t>{xml_typed}</w:t></w:r></w:p></w:body>"),
+                    1,
+                )
+                .into_bytes()
+            },
+            &[],
+        );
+        fs::write(work.0.join("ins.docx"), &inserted).unwrap();
+        let ins = work.run(&["review", "pull", "ins.docx", "-o", "ins.md"]);
+        assert_eq!(
+            ins.status.code(),
+            Some(0),
+            "insert {typed:?}: {}",
+            String::from_utf8_lossy(&ins.stderr)
+        );
+        let ins_ast: serde_json::Value =
+            serde_json::from_slice(&work.ok(&["ins.md", "-t", "json"])).unwrap();
+        assert_eq!(
+            ast_para_plain(&ins_ast, 2).as_deref(),
+            Some(*typed),
+            "insert meaning changed for {typed:?}: {ins_ast}"
+        );
+    }
+
+    let plain_cases = [
+        ("It's due here.", "It's due now."),
+        ("We don't pay here.", "We don't pay now."),
+        ("Pay $5 here.", "Pay $5 now."),
+        ("Wait... here.", "Wait... now."),
+        ("Use A -- B here.", "Use A -- B now."),
+        ("Use my_var here.", "Use my_var now."),
+        ("Check a < b here.", "Check a < b now."),
+        ("See [1] here.", "See [1] now."),
+        ("Keep * here.", "Keep * now."),
+        ("Order #4 here.", "Order #4 now."),
+        ("Keep ` here.", "Keep ` now."),
+    ];
+    for (idx, (source_line, edited_line)) in plain_cases.iter().enumerate() {
+        let work = Work::new(&format!("review-plain-{idx}"));
+        fs::write(
+            work.0.join("a.md"),
+            format!("{source_line}\n\nKeep tail.\n"),
+        )
+        .unwrap();
+        work.send();
+        work.rewrite("here.", "now.");
+        let out = work.run(&["review", "pull", "changed.docx", "-o", "out.md"]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "plain sentence refused for {source_line:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let expected_ast: serde_json::Value = {
+            fs::write(work.0.join("exp.md"), format!("{edited_line}\n")).unwrap();
+            serde_json::from_slice(&work.ok(&["exp.md", "-t", "json"])).unwrap()
+        };
+        let actual_ast: serde_json::Value =
+            serde_json::from_slice(&work.ok(&["out.md", "-t", "json"])).unwrap();
+        assert_eq!(
+            actual_ast["blocks"][0], expected_ast["blocks"][0],
+            "plain sentence mismatch for {source_line:?}"
+        );
+    }
+
+    let nbsp = Work::new("review-nbsp");
+    fs::write(nbsp.0.join("a.md"), "Distance is 50 km.\n\nKeep tail.\n").unwrap();
+    nbsp.send();
+    nbsp.rewrite("50 km.", "100\u{00A0}km.");
+    let pulled = String::from_utf8(nbsp.ok(&["review", "pull", "changed.docx"])).unwrap();
+    assert!(
+        pulled.contains("100\u{00A0}km.") || pulled.contains("100\\ km."),
+        "expected preserved no-break space in {pulled:?}"
+    );
+    fs::write(nbsp.0.join("pulled.md"), &pulled).unwrap();
+    let nbsp_ast: serde_json::Value =
+        serde_json::from_slice(&nbsp.ok(&["pulled.md", "-t", "json"])).unwrap();
+    assert_eq!(
+        ast_para_plain(&nbsp_ast, 0).as_deref(),
+        Some("Distance is 100\u{00A0}km.")
+    );
+}
+
+#[test]
+fn review_pull_exits_2_on_edited_title_author_footnote_or_code_block() {
+    let src = concat!(
+        "---\n",
+        "title: Original Title\n",
+        "author: Jane Doe\n",
+        "---\n\n",
+        "Intro with note.[^1]\n\n",
+        "```rust\n",
+        "let amount = 100;\n",
+        "```\n\n",
+        "Tail paragraph.\n\n",
+        "[^1]: Footnote amount is 100.\n",
+    );
+    let base = Work::new("review-unreconciled-base");
+    fs::write(base.0.join("a.md"), src).unwrap();
+    base.send();
+    assert_eq!(
+        base.ok(&["review", "pull", "return.docx"]),
+        src.as_bytes(),
+        "unmodified doc with metadata, footnote, and code block should pull cleanly"
+    );
+    base.rewrite("Tail paragraph.", "Tail updated.");
+    assert_eq!(
+        base.ok(&["review", "pull", "changed.docx"]),
+        src.replace("Tail paragraph.", "Tail updated.").as_bytes(),
+        "editing an unrelated paragraph should pull cleanly"
+    );
+
+    let sent = fs::read(base.0.join("return.docx")).unwrap();
+    for (part_name, xml_part, from, to, label) in [
+        (
+            "title",
+            "word/document.xml",
+            "Original Title",
+            "Revised Title",
+            "title",
+        ),
+        (
+            "author",
+            "word/document.xml",
+            "Jane Doe",
+            "John Smith",
+            "author",
+        ),
+        (
+            "footnote",
+            "word/footnotes.xml",
+            "Footnote amount is 100.",
+            "Footnote amount is 200.",
+            "footnote",
+        ),
+        ("code", "word/document.xml", ">100<", ">200<", "code block"),
+    ] {
+        let edited = rewrite_docx_parts(
+            &sent,
+            |part, data| {
+                if part != xml_part {
+                    return data;
+                }
+                let xml = String::from_utf8(data).unwrap();
+                assert!(xml.contains(from), "{part_name}: missing {from} in {xml}");
+                xml.replacen(from, to, 1).into_bytes()
+            },
+            &[],
+        );
+        let edited_name = format!("edited-{part_name}.docx");
+        let out_name = format!("out-{part_name}.md");
+        fs::write(base.0.join(&edited_name), &edited).unwrap();
+        let res = base.run(&["review", "pull", &edited_name, "-o", &out_name]);
+        let stderr = String::from_utf8_lossy(&res.stderr).to_ascii_lowercase();
+        assert_eq!(
+            res.status.code(),
+            Some(2),
+            "{part_name}: expected rc 2, got {:?}, stderr={stderr}",
+            res.status.code()
+        );
+        assert!(
+            stderr.contains(label),
+            "{part_name}: expected stderr to name {label:?}, got {stderr:?}"
+        );
+        assert!(!base.0.join(&out_name).exists());
+    }
+}
+
+fn build_pdf_objs(objs: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offs = Vec::with_capacity(objs.len());
+    for obj in objs {
+        offs.push(out.len());
+        out.extend_from_slice(obj);
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for off in offs {
+        out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objs.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+fn pdf_with_image_objects(
+    content_stream: &[u8],
+    img_dict_extra: &str,
+    img_bytes: &[u8],
+    extra_objs: &[Vec<u8>],
+) -> Vec<u8> {
+    let content_obj = [
+        format!("4 0 obj\n<< /Length {} >>\nstream\n", content_stream.len()).into_bytes(),
+        content_stream.to_vec(),
+        b"\nendstream\nendobj\n".to_vec(),
+    ]
+    .concat();
+    let img_obj = [
+        format!(
+            "5 0 obj\n<< /Type /XObject /Subtype /Image {img_dict_extra} /Length {} >>\nstream\n",
+            img_bytes.len()
+        )
+        .into_bytes(),
+        img_bytes.to_vec(),
+        b"\nendstream\nendobj\n".to_vec(),
+    ]
+    .concat();
+    let mut objs = vec![
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_vec(),
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_vec(),
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n".to_vec(),
+        content_obj,
+        img_obj,
+    ];
+    objs.extend_from_slice(extra_objs);
+    build_pdf_objs(&objs)
+}
+
+fn smask_obj(num: u32, extra: &str, data: &[u8]) -> Vec<u8> {
+    [
+        format!(
+            "{num} 0 obj\n<< /Type /XObject /Subtype /Image {extra} /Length {} >>\nstream\n",
+            data.len()
+        )
+        .into_bytes(),
+        data.to_vec(),
+        b"\nendstream\nendobj\n".to_vec(),
+    ]
+    .concat()
+}
+
+#[test]
+fn diff_pages_and_matrix_detect_masks_decode_matte_and_image_mask_fill() {
+    let work = Work::new("diff-image-masks");
+    let draw = b"q 100 0 0 100 50 50 cm /Im1 Do Q";
+    let rgb = [200u8, 30, 40];
+    let cmyk = [20u8, 180, 160, 10];
+    let rgb_base = "/Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8";
+    let cmyk_base = "/Width 1 /Height 1 /ColorSpace /DeviceCMYK /BitsPerComponent 8";
+
+    let pairs: [(&str, Vec<u8>, Vec<u8>); 9] = [
+        (
+            "mismatched-smask-opaque-vs-clear",
+            pdf_with_image_objects(
+                draw,
+                &format!("{rgb_base} /SMask 6 0 R"),
+                &rgb,
+                &[smask_obj(
+                    6,
+                    "/Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8",
+                    &[255, 255, 255, 255],
+                )],
+            ),
+            pdf_with_image_objects(
+                draw,
+                &format!("{rgb_base} /SMask 6 0 R"),
+                &rgb,
+                &[smask_obj(
+                    6,
+                    "/Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8",
+                    &[0, 0, 0, 0],
+                )],
+            ),
+        ),
+        (
+            "mismatched-smask-vs-none",
+            pdf_with_image_objects(
+                draw,
+                &format!("{rgb_base} /SMask 6 0 R"),
+                &rgb,
+                &[smask_obj(
+                    6,
+                    "/Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8",
+                    &[0, 0, 0, 0],
+                )],
+            ),
+            pdf_with_image_objects(draw, rgb_base, &rgb, &[]),
+        ),
+        (
+            "one-bit-smask",
+            pdf_with_image_objects(
+                draw,
+                &format!("{rgb_base} /SMask 6 0 R"),
+                &rgb,
+                &[smask_obj(
+                    6,
+                    "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1",
+                    &[0x80],
+                )],
+            ),
+            pdf_with_image_objects(
+                draw,
+                &format!("{rgb_base} /SMask 6 0 R"),
+                &rgb,
+                &[smask_obj(
+                    6,
+                    "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 1",
+                    &[0x00],
+                )],
+            ),
+        ),
+        (
+            "mask-stream",
+            pdf_with_image_objects(
+                draw,
+                &format!("{rgb_base} /Mask 6 0 R"),
+                &rgb,
+                &[smask_obj(
+                    6,
+                    "/Width 1 /Height 1 /ImageMask true /BitsPerComponent 1",
+                    &[0x00],
+                )],
+            ),
+            pdf_with_image_objects(
+                draw,
+                &format!("{rgb_base} /Mask 6 0 R"),
+                &rgb,
+                &[smask_obj(
+                    6,
+                    "/Width 1 /Height 1 /ImageMask true /BitsPerComponent 1",
+                    &[0x80],
+                )],
+            ),
+        ),
+        (
+            "mask-color-key",
+            pdf_with_image_objects(
+                draw,
+                &format!("{rgb_base} /Mask [200 200 30 30 40 40]"),
+                &rgb,
+                &[],
+            ),
+            pdf_with_image_objects(draw, &format!("{rgb_base} /Mask [0 0 0 0 0 0]"), &rgb, &[]),
+        ),
+        (
+            "decode-rgb",
+            pdf_with_image_objects(draw, rgb_base, &rgb, &[]),
+            pdf_with_image_objects(
+                draw,
+                &format!("{rgb_base} /Decode [1 0 1 0 1 0]"),
+                &rgb,
+                &[],
+            ),
+        ),
+        (
+            "decode-cmyk",
+            pdf_with_image_objects(draw, cmyk_base, &cmyk, &[]),
+            pdf_with_image_objects(
+                draw,
+                &format!("{cmyk_base} /Decode [1 0 1 0 1 0 1 0]"),
+                &cmyk,
+                &[],
+            ),
+        ),
+        (
+            "smask-matte",
+            pdf_with_image_objects(
+                draw,
+                &format!("{rgb_base} /SMask 6 0 R"),
+                &rgb,
+                &[smask_obj(
+                    6,
+                    "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Matte [0 0 0]",
+                    &[128],
+                )],
+            ),
+            pdf_with_image_objects(
+                draw,
+                &format!("{rgb_base} /SMask 6 0 R"),
+                &rgb,
+                &[smask_obj(
+                    6,
+                    "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Matte [1 1 1]",
+                    &[128],
+                )],
+            ),
+        ),
+        (
+            "image-mask-fill-color",
+            pdf_with_image_objects(
+                b"q 1 0 0 rg 100 0 0 100 50 50 cm /Im1 Do Q",
+                "/Width 1 /Height 1 /ImageMask true /BitsPerComponent 1",
+                &[0x00],
+                &[],
+            ),
+            pdf_with_image_objects(
+                b"q 0 0 1 rg 100 0 0 100 50 50 cm /Im1 Do Q",
+                "/Width 1 /Height 1 /ImageMask true /BitsPerComponent 1",
+                &[0x00],
+                &[],
+            ),
+        ),
+    ];
+
+    for (name, a_bytes, b_bytes) in pairs {
+        let a_file = format!("{name}-a.pdf");
+        let b_file = format!("{name}-b.pdf");
+        fs::write(work.0.join(&a_file), a_bytes).unwrap();
+        fs::write(work.0.join(&b_file), b_bytes).unwrap();
+        for cmd in [
+            &["diff", "pages", &a_file, &b_file, "--exit-code"][..],
+            &["diff", "matrix", &a_file, &b_file, "--exit-code"][..],
+        ] {
+            let out = work.run(cmd);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(
+                out.status.code(),
+                Some(1),
+                "{name} {cmd:?}: expected diff rc 1, got {:?}, stdout={stdout}",
+                out.status.code()
+            );
+            assert!(!stdout.contains("are the same as"), "{name}: {stdout}");
+        }
+    }
+
+    let broken_smask = pdf_with_image_objects(
+        draw,
+        &format!("{rgb_base} /SMask 6 0 R"),
+        &rgb,
+        &[smask_obj(
+            6,
+            "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode",
+            &[0xff, 0x00, 0x01, 0x02],
+        )],
+    );
+    let intact_smask = pdf_with_image_objects(
+        draw,
+        &format!("{rgb_base} /SMask 6 0 R"),
+        &rgb,
+        &[smask_obj(
+            6,
+            "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode",
+            &[0x78, 0x9c, 0xfb, 0x0f, 0x00, 0x01, 0x00, 0x01, 0x00],
+        )],
+    );
+    let raw_smask = pdf_with_image_objects(
+        draw,
+        &format!("{rgb_base} /SMask 6 0 R"),
+        &rgb,
+        &[smask_obj(
+            6,
+            "/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8",
+            &[255],
+        )],
+    );
+    fs::write(work.0.join("broken-smask.pdf"), broken_smask).unwrap();
+    fs::write(work.0.join("flate-smask.pdf"), intact_smask).unwrap();
+    fs::write(work.0.join("raw-smask.pdf"), raw_smask).unwrap();
+    let flate_vs_raw = work.run(&[
+        "diff",
+        "pages",
+        "flate-smask.pdf",
+        "raw-smask.pdf",
+        "--exit-code",
+    ]);
+    assert_eq!(
+        flate_vs_raw.status.code(),
+        Some(0),
+        "flate vs raw mask: {}",
+        String::from_utf8_lossy(&flate_vs_raw.stdout)
+    );
+    let broken_json: serde_json::Value = serde_json::from_slice(&work.ok(&[
+        "diff",
+        "pages",
+        "broken-smask.pdf",
+        "raw-smask.pdf",
+        "--json",
+    ]))
+    .unwrap();
+    assert_eq!(
+        broken_json["pages"][0]["complete"],
+        serde_json::Value::Bool(false),
+        "unreadable smask should mark comparison incomplete: {broken_json}"
+    );
+
+    let help_send = String::from_utf8(work.ok(&["review", "send", "--help"])).unwrap();
+    assert!(help_send.contains("-o"), "review send --help: {help_send}");
+    let help_pull = String::from_utf8(work.ok(&["review", "pull", "--help"])).unwrap();
+    assert!(help_pull.contains("-o"), "review pull --help: {help_pull}");
 }

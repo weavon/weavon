@@ -57,10 +57,10 @@ action	149	pdf	changing	pdf optimize	pdf optimize	pdf-edit	1	FILE	--output --exp
 action	150	pdf	changing	pdf sign	pdf sign	pdf-edit	1	FILE --key KEY	--output --expect-sha256 --in-place --key --cert --field --reason --allow-p256	write	local	weavon.pdf.sign	E_LOCAL_ONLY	Inspect and edit PDF files	-	-	-
 action	151	pdf	changing	pdf print	-	reserved	1	FILE	-	write	local	weavon.pdf.print	E_LOCAL_ONLY	Pdf print	-	-	-
 action	152	pdf	changing	pdf redact	pdf redact	pdf-edit	1	FILE	--output --expect-sha256 --term --rect	write	document	weavon.pdf.redact	edit	Inspect and edit PDF files	-	-	-
-action	153	review	changing	review send	review send	-	1	FILE	-o --output	write	document	weavon.review.send	edit	Send a Word copy for review	-	-	-
-action	154	review	changing	review pull	review pull	-	1	FILE	-o --output	write	document	weavon.review.pull	edit	Apply unambiguous changes from a returned Word copy	-	-	-
-action	155	review	changing	review list	review list	-	1	FILE	-o --output	read	document	weavon.review.list	inspect	Show the embedded review record of a Word copy	-	-	-
-action	156	review	changing	review remove	review remove	-	1	FILE	-o --output	write	document	weavon.review.remove	edit	Remove the embedded review record from a Word copy	-	-	-
+action	153	review	changing	review send	review send	-	1	FILE [-o FILE]	-o --output	write	document	weavon.review.send	edit	Send a Word copy for review	-	-	-
+action	154	review	changing	review pull	review pull	-	1	FILE [-o FILE]	-o --output	write	document	weavon.review.pull	edit	Apply unambiguous changes from a returned Word copy	-	-	-
+action	155	review	changing	review list	review list	-	1	FILE [-o FILE]	-o --output	read	document	weavon.review.list	inspect	Show the embedded review record of a Word copy	-	-	-
+action	156	review	changing	review remove	review remove	-	1	FILE [-o FILE]	-o --output	write	document	weavon.review.remove	edit	Remove the embedded review record from a Word copy	-	-	-
 action	157	-	changing	merge	merge	-	1	TEMPLATE	-	write	document	weavon.merge	edit	Generate documents in parallel from a template and dataset	-	-	-
 action	158	-	changing	current	-	reserved	1	FILE	-	read	document	weavon.current	inspect	Current	-	-	-
 action	159	-	checking	check	check	-	0	[FILE]	-	read	document	weavon.check	check	Check lint rules, conversion loss, fonts and PDF compliance	-	-	-

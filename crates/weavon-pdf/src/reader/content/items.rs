@@ -50,6 +50,7 @@ pub(super) struct Geometry {
     bytes_left: usize,
     clip_pending: bool,
     pub(super) items: Vec<PageItem>,
+    pub(super) image_fills: Vec<(usize, Option<(Color, f32)>)>,
     pub(super) preflight: bool,
     pub(super) substitutes: Vec<usize>,
     artifact_start: Option<usize>,
@@ -59,6 +60,7 @@ pub(super) struct Geometry {
 #[derive(Default)]
 pub(crate) struct PageGeometry {
     pub(crate) items: Vec<PageItem>,
+    pub(crate) image_fills: Vec<(usize, Option<(Color, f32)>)>,
     pub(crate) substitutes: Vec<usize>,
     pub(crate) artifacts: Vec<MarkedContentSpan>,
 }
@@ -71,6 +73,7 @@ impl Geometry {
             bytes_left: MAX_PAGE_ITEM_BYTES.min(max_output),
             clip_pending: false,
             items: Vec::new(),
+            image_fills: Vec::new(),
             preflight: false,
             substitutes: Vec::new(),
             artifact_start: None,
@@ -98,6 +101,7 @@ impl Geometry {
         self.end_artifact();
         PageGeometry {
             items: self.items,
+            image_fills: self.image_fills,
             substitutes: self.substitutes,
             artifacts: self.artifacts,
         }
@@ -812,7 +816,16 @@ impl Interpreter<'_, '_> {
         }
         let mut image = PageImage::new(key, width, height, bbox, transform);
         image.mcid = mcid_of(self.mcid());
+        let fill = (!matches!(self.state.paint.fill.space, ColorSpace::Other))
+            .then_some((self.state.paint.fill.color, self.state.paint.fill_alpha));
+        let item_index = self
+            .geometry
+            .as_ref()
+            .map_or(0, |geometry| geometry.items.len());
         self.push_item(PageItem::Image(image));
+        if let Some(geometry) = &mut self.geometry {
+            geometry.image_fills.push((item_index, fill));
+        }
     }
 
     fn start_glyphs(&self, font: &Font) -> Option<ShownGlyphs> {

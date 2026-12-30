@@ -120,6 +120,7 @@ pub struct PdfPages<'a> {
     context: &'a Context,
     summary: DocumentSummaryBuilder,
     diagnostics: Vec<Diagnostic>,
+    last_image_fills: Vec<(usize, Option<(weavon_pages::Color, f32)>)>,
     cmap_warned: bool,
     done: bool,
 }
@@ -140,6 +141,7 @@ impl<'a> PdfPages<'a> {
             context,
             summary: DocumentSummaryBuilder::default(),
             diagnostics: Vec::new(),
+            last_image_fills: Vec::new(),
             cmap_warned: false,
             done: false,
         })
@@ -351,6 +353,7 @@ impl<'a> PdfPages<'a> {
         let mut out = Page::new(number, boxes);
         out.items = geometry.items;
         out.marked_content = geometry.artifacts;
+        self.last_image_fills = geometry.image_fills;
         Ok((out, geometry.substitutes))
     }
 }

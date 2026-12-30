@@ -629,7 +629,11 @@ fn raster_image(
     if image.width == 0 || image.height == 0 {
         return Ok(None);
     }
-    let Some(&digest) = image_digests.get(&image.key) else {
+    let place_key = format!("{}@{page}:{index}", image.key);
+    let Some(&digest) = image_digests
+        .get(&place_key)
+        .or_else(|| image_digests.get(&image.key))
+    else {
         return Ok(None);
     };
     let r = image.bbox;

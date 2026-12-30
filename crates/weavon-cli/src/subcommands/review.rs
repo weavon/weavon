@@ -6,8 +6,8 @@ use super::document::{
 };
 use crate::{BoxError, Result};
 use rm::{BlockKind, ReadBackBlock, Sha256Digest};
-use weavon::ast::{Attr, Block, Inline, Pandoc};
-use weavon::shared::stringify_blocks;
+use weavon::ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc};
+use weavon::shared::{stringify, stringify_blocks};
 use weavon::{CompatMode, Reader, ReaderOptions, TrackChanges, WrapOption, Writer, WriterOptions};
 use weavon_review_manifest as rm;
 
@@ -236,20 +236,39 @@ fn render_markdown(block: Block, wrap: WrapOption) -> Result<String> {
         ..Pandoc::default()
     };
     let mut opts = WriterOptions::default();
+    opts.extensions = weavon::default_extensions("markdown");
+    opts.native_features = true;
     opts.wrap_text = wrap;
     let out = writer.write(&doc, &opts, &mut native_context())?;
     Ok(out.trim_end_matches('\n').to_owned())
 }
 
+fn read_markdown_doc(text: &str) -> Result<Pandoc> {
+    let Some(Reader::Text(reader)) =
+        weavon::formats::reader_with_mode("markdown", CompatMode::Native)
+    else {
+        return Err(failed("No Markdown reader."));
+    };
+    let mut opts = ReaderOptions::default();
+    opts.extensions = weavon::default_extensions("markdown");
+    opts.native_features = true;
+    let sources = weavon::Sources(vec![weavon::Source {
+        name: "".into(),
+        text: text.into(),
+    }]);
+    Ok(reader.read(&sources, &opts, &mut native_context())?)
+}
+
 fn text_to_inlines(text: &str) -> Vec<Inline> {
     let mut out = Vec::new();
     for (line_idx, line) in text.split('\n').enumerate() {
+        let line = line.strip_suffix('\r').unwrap_or(line);
         if line_idx > 0 {
             out.push(Inline::LineBreak);
         }
         let mut word = String::new();
         for ch in line.chars() {
-            if ch.is_whitespace() {
+            if matches!(ch, ' ' | '\t') {
                 if !word.is_empty() {
                     out.push(Inline::Str(std::mem::take(&mut word).into()));
                 }
@@ -269,25 +288,220 @@ fn text_to_inlines(text: &str) -> Vec<Inline> {
     out
 }
 
-fn block_matches_writer(ast_block: &Block, raw_lf: &str) -> Result<bool> {
-    match ast_block {
-        Block::Para(_) | Block::Plain(_) => {
-            Ok(render_markdown(ast_block.clone(), WrapOption::WrapPreserve)? == raw_lf)
+fn coalesce_inlines(inlines: &[Inline]) -> Vec<Inline> {
+    let mut out: Vec<Inline> = Vec::with_capacity(inlines.len());
+    for inline in inlines {
+        match inline {
+            Inline::Str(s) => {
+                if let Some(Inline::Str(prev)) = out.last_mut() {
+                    let mut combined = prev.to_string();
+                    combined.push_str(s);
+                    *prev = combined.into();
+                } else {
+                    out.push(Inline::Str(s.clone()));
+                }
+            }
+            Inline::SoftBreak => out.push(Inline::Space),
+            other => out.push(other.clone()),
         }
-        Block::Header(h) => {
-            let Some(prefix) = atx_prefix(raw_lf) else {
-                return Ok(false);
-            };
-            let rest = &raw_lf[prefix.len()..];
-            let rendered = render_markdown(
-                Block::Header(Box::new((h.0, Attr::default(), h.2.clone()))),
-                WrapOption::WrapPreserve,
-            )?;
-            let expected_prefix = format!("{} ", "#".repeat(usize::try_from(h.0).unwrap_or(1)));
-            Ok(rendered.strip_prefix(&expected_prefix) == Some(rest))
-        }
-        _ => Ok(false),
     }
+    out
+}
+
+fn block_ast_matches(actual: &Block, expected: &Block) -> bool {
+    match (actual, expected) {
+        (Block::Para(a), Block::Para(e)) | (Block::Plain(a), Block::Plain(e)) => {
+            coalesce_inlines(a) == coalesce_inlines(e)
+        }
+        (Block::Header(a), Block::Header(e)) => {
+            a.0 == e.0 && coalesce_inlines(&a.2) == coalesce_inlines(&e.2)
+        }
+        _ => false,
+    }
+}
+
+fn rendered_matches_intended(rendered: &str, intended: &Block) -> Result<bool> {
+    let standalone = read_markdown_doc(rendered)?;
+    if standalone.blocks.len() != 1 || !block_ast_matches(&standalone.blocks[0], intended) {
+        return Ok(false);
+    }
+    let after = read_markdown_doc(&format!("Anchor.\n\n{rendered}\n"))?;
+    if after.blocks.len() != 2 || !block_ast_matches(&after.blocks[1], intended) {
+        return Ok(false);
+    }
+    let before = read_markdown_doc(&format!("{rendered}\n\nAnchor.\n"))?;
+    if before.blocks.len() != 2 || !block_ast_matches(&before.blocks[0], intended) {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn escape_markdown_triggers(rendered: &str) -> String {
+    let mut lines = Vec::new();
+    for line in rendered.split('\n') {
+        let mut out = String::with_capacity(line.len() + 8);
+        let bytes = line.as_bytes();
+        let lead = bytes
+            .iter()
+            .take_while(|b| matches!(b, b' ' | b'\t'))
+            .count();
+        out.push_str(&line[..lead]);
+        let rest = &line[lead..];
+        let mut start_idx = 0;
+        if let Some(first) = rest.as_bytes().first() {
+            if matches!(first, b':' | b'(') {
+                out.push('\\');
+                out.push(*first as char);
+                start_idx = 1;
+            } else if first.is_ascii_digit() {
+                let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+                if let Some(&delim @ (b'.' | b')')) = rest.as_bytes().get(digits) {
+                    out.push_str(&rest[..digits]);
+                    out.push('\\');
+                    out.push(delim as char);
+                    start_idx = digits + 1;
+                }
+            }
+        }
+        let mut escaped = false;
+        for ch in rest[start_idx..].chars() {
+            if escaped {
+                out.push(ch);
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' {
+                out.push(ch);
+                escaped = true;
+            } else if ch == '@' {
+                out.push_str("\\@");
+            } else {
+                out.push(ch);
+            }
+        }
+        lines.push(out);
+    }
+    lines.join("\n")
+}
+
+fn render_checked_markdown(intended: &Block, header_prefix: Option<&str>) -> Result<String> {
+    let rendered = render_markdown(intended.clone(), WrapOption::WrapNone)?;
+    let candidate = if let (Some(prefix), Block::Header(h)) = (header_prefix, intended) {
+        let expected_prefix = format!("{} ", "#".repeat(usize::try_from(h.0).unwrap_or(1)));
+        let body = rendered.strip_prefix(&expected_prefix).unwrap_or(&rendered);
+        format!("{prefix}{body}")
+    } else {
+        rendered
+    };
+    if rendered_matches_intended(&candidate, intended)? {
+        return Ok(candidate);
+    }
+    let escaped = if let Some(prefix) = header_prefix {
+        let body = candidate.strip_prefix(prefix).unwrap_or(&candidate);
+        format!("{prefix}{}", escape_markdown_triggers(body))
+    } else {
+        escape_markdown_triggers(&candidate)
+    };
+    if rendered_matches_intended(&escaped, intended)? {
+        return Ok(escaped);
+    }
+    Err(failed(
+        "The edited text cannot be represented safely in Markdown.",
+    ))
+}
+
+fn flatten_meta_value(value: &MetaValue, out: &mut Vec<String>) {
+    match value {
+        MetaValue::MetaList(items) => {
+            for item in items {
+                flatten_meta_value(item, out);
+            }
+        }
+        MetaValue::MetaInlines(inlines) => {
+            let text = stringify(inlines).trim().to_owned();
+            if !text.is_empty() {
+                out.push(text);
+            }
+        }
+        MetaValue::MetaBlocks(blocks) => {
+            let text = stringify_blocks(blocks).trim().to_owned();
+            if !text.is_empty() {
+                out.push(text);
+            }
+        }
+        MetaValue::MetaString(s) => {
+            let text = s.trim().to_owned();
+            if !text.is_empty() {
+                out.push(text);
+            }
+        }
+        MetaValue::MetaBool(b) => out.push(b.to_string()),
+        MetaValue::MetaMap(_) => {}
+    }
+}
+
+fn meta_field_texts(meta: &Meta, key: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(value) = meta.0.get(key) {
+        flatten_meta_value(value, &mut out);
+    }
+    out
+}
+
+fn full_blocks_text(blocks: &[Block]) -> String {
+    let mut parts = Vec::new();
+    for block in blocks {
+        match block {
+            Block::CodeBlock(code) => {
+                parts.push(normalize_lf(&code.1).trim_end_matches('\n').to_owned());
+            }
+            _ => {
+                let text = stringify_blocks(std::slice::from_ref(block))
+                    .trim()
+                    .to_owned();
+                if !text.is_empty() {
+                    parts.push(text);
+                }
+            }
+        }
+    }
+    parts.join("\n")
+}
+
+fn collect_footnotes(doc: &Pandoc) -> Vec<String> {
+    let mut out = Vec::new();
+    weavon::ast::walk::query_inlines(doc, |inline| {
+        if let Inline::Note(blocks) = inline {
+            out.push(full_blocks_text(blocks));
+        }
+    });
+    out
+}
+
+fn collect_code_blocks(doc: &Pandoc) -> Vec<String> {
+    let mut out = Vec::new();
+    weavon::ast::walk::query_blocks(doc, |block| {
+        if let Block::CodeBlock(code) = block {
+            out.push(normalize_lf(&code.1).trim_end_matches('\n').to_owned());
+        }
+    });
+    out
+}
+
+fn detect_unhandled_review_changes(original: &Pandoc, returned: &Pandoc) -> Option<&'static str> {
+    if meta_field_texts(&original.meta, "title") != meta_field_texts(&returned.meta, "title") {
+        return Some("Title changed in the returned Word copy and requires manual review.");
+    }
+    if meta_field_texts(&original.meta, "author") != meta_field_texts(&returned.meta, "author") {
+        return Some("Author changed in the returned Word copy and requires manual review.");
+    }
+    if collect_footnotes(original) != collect_footnotes(returned) {
+        return Some("Footnote changed in the returned Word copy and requires manual review.");
+    }
+    if collect_code_blocks(original) != collect_code_blocks(returned) {
+        return Some("Code block changed in the returned Word copy and requires manual review.");
+    }
+    None
 }
 
 fn pull(docx: &[u8], output: Option<&str>) -> Result<i32> {
@@ -388,6 +602,10 @@ fn pull(docx: &[u8], output: Option<&str>) -> Result<i32> {
         super::document::note("unverified_binding");
         return Ok(2);
     }
+    if let Some(reason) = detect_unhandled_review_changes(&original, &annotations.doc) {
+        super::document::note(reason);
+        return Ok(2);
+    }
     let Some(edits) = changes.unattended_edits() else {
         for block in changes.outcomes() {
             match &block.outcome {
@@ -418,7 +636,7 @@ fn pull(docx: &[u8], output: Option<&str>) -> Result<i32> {
         let map = source_map
             .as_ref()
             .ok_or_else(|| failed("Missing source map."))?;
-        splice(&bytes, map, &original.blocks, &ranges, edits)?
+        splice(&bytes, source, map, &original.blocks, &ranges, edits)?
     };
     super::document::write_regular_output(output, &edited, "-o takes")?;
     Ok(0)
@@ -464,8 +682,27 @@ fn expand_delete_range(bytes: &[u8], range: std::ops::Range<usize>) -> std::ops:
     range
 }
 
+fn unchanged_block_matches(actual: &Block, original: &Block) -> bool {
+    if actual == original {
+        return true;
+    }
+    if let (Block::Header(a), Block::Header(o)) = (actual, original) {
+        return a.0 == o.0
+            && a.1.classes == o.1.classes
+            && a.1.attributes == o.1.attributes
+            && a.2 == o.2;
+    }
+    false
+}
+
+enum ExpectedBlock<'a> {
+    Original(&'a Block),
+    Edited(Block),
+}
+
 fn splice(
     bytes: &[u8],
+    source_name: &str,
     source_map: &SourceMap,
     ast_blocks: &[Block],
     ranges: &[Option<std::ops::Range<usize>>],
@@ -483,6 +720,11 @@ fn splice(
         Ok(range)
     };
     let mut replacements = Vec::with_capacity(edits.len());
+    let mut slot_state: Vec<Option<ExpectedBlock<'_>>> = ast_blocks
+        .iter()
+        .map(|block| Some(ExpectedBlock::Original(block)))
+        .collect();
+    let mut inserts: Vec<(usize, usize, Block)> = Vec::new();
     for edit in edits {
         match &edit.op {
             rm::EditOp::ReplaceBlock { target, content } => {
@@ -497,18 +739,11 @@ fn splice(
                 }
                 let raw = &text[range.clone()];
                 let raw_lf = normalize_lf(raw);
-                if !block_matches_writer(ast_block, &raw_lf)? {
-                    return Err(failed(
-                        "The source has markup that cannot be replaced safely.",
-                    ));
-                }
-                let value = match ast_block {
+                let (intended, value) = match ast_block {
                     Block::Para(_) | Block::Plain(_) => {
-                        let rendered = render_markdown(
-                            Block::Para(text_to_inlines(&content.text)),
-                            WrapOption::WrapNone,
-                        )?;
-                        source_map.with_eol(&rendered)
+                        let intended = Block::Para(text_to_inlines(&content.text));
+                        let rendered = render_checked_markdown(&intended, None)?;
+                        (intended, source_map.with_eol(&rendered))
                     }
                     Block::Header(h) => {
                         if content.text.contains('\n') || content.text.contains('\r') {
@@ -521,18 +756,13 @@ fn splice(
                                 "The source has markup that cannot be replaced safely.",
                             ));
                         };
-                        let rendered = render_markdown(
-                            Block::Header(Box::new((
-                                h.0,
-                                Attr::default(),
-                                text_to_inlines(&content.text),
-                            ))),
-                            WrapOption::WrapNone,
-                        )?;
-                        let expected_prefix =
-                            format!("{} ", "#".repeat(usize::try_from(h.0).unwrap_or(1)));
-                        let body = rendered.strip_prefix(&expected_prefix).unwrap_or(&rendered);
-                        format!("{prefix}{body}")
+                        let intended = Block::Header(Box::new((
+                            h.0,
+                            Attr::default(),
+                            text_to_inlines(&content.text),
+                        )));
+                        let rendered = render_checked_markdown(&intended, Some(prefix))?;
+                        (intended, rendered)
                     }
                     _ => {
                         return Err(failed(
@@ -540,28 +770,37 @@ fn splice(
                         ));
                     }
                 };
+                if let Some(slot) = slot_state.get_mut(target.index) {
+                    *slot = Some(ExpectedBlock::Edited(intended));
+                }
                 replacements.push((range, 0, value));
             }
             rm::EditOp::DeleteBlock { target } => {
                 let range = range_of(target.index)?;
+                if let Some(slot) = slot_state.get_mut(target.index) {
+                    *slot = None;
+                }
                 replacements.push((expand_delete_range(bytes, range), 0, String::new()));
             }
             rm::EditOp::InsertBlock { position, content } => {
-                let rendered = source_map.with_eol(&render_markdown(
-                    Block::Para(text_to_inlines(&content.text)),
-                    WrapOption::WrapNone,
-                )?);
+                let intended = Block::Para(text_to_inlines(&content.text));
+                let rendered = source_map.with_eol(&render_checked_markdown(&intended, None)?);
                 let sep = format!("{}{}", source_map.eol, source_map.eol);
-                let (at, added) = match &position.after {
-                    Some(b) => (range_of(b.index)?.end, format!("{sep}{rendered}")),
+                let (slot_pos, at, added) = match &position.after {
+                    Some(b) => (
+                        b.index + 1,
+                        range_of(b.index)?.end,
+                        format!("{sep}{rendered}"),
+                    ),
                     None => {
                         let start = ranges
                             .first()
                             .and_then(Option::as_ref)
                             .map_or(0, |r| r.start);
-                        (start, format!("{rendered}{sep}"))
+                        (0, start, format!("{rendered}{sep}"))
                     }
                 };
+                inserts.push((slot_pos, position.sequence, intended));
                 replacements.push((at..at, position.sequence, added));
             }
         }
@@ -585,6 +824,48 @@ fn splice(
         start = range.end.max(start);
     }
     out.extend_from_slice(&bytes[start..]);
+
+    weavon::ast::SortCold::sort_cold_by_key(inserts.as_mut_slice(), |(pos, seq, _)| (*pos, *seq));
+    let mut expected_blocks: Vec<ExpectedBlock<'_>> =
+        Vec::with_capacity(slot_state.len() + inserts.len());
+    let mut insert_idx = 0;
+    for (slot_idx, slot) in slot_state.into_iter().enumerate() {
+        while insert_idx < inserts.len() && inserts[insert_idx].0 == slot_idx {
+            expected_blocks.push(ExpectedBlock::Edited(inserts[insert_idx].2.clone()));
+            insert_idx += 1;
+        }
+        if let Some(entry) = slot {
+            expected_blocks.push(entry);
+        }
+    }
+    while insert_idx < inserts.len() {
+        expected_blocks.push(ExpectedBlock::Edited(inserts[insert_idx].2.clone()));
+        insert_idx += 1;
+    }
+
+    let reread_map = SourceMap::from_raw(&out)?;
+    let mut cx = native_context();
+    let reread = load_bytes(
+        reread_map.normalized.as_bytes(),
+        source_name,
+        &LoadOptions::default(),
+        &mut cx,
+    )?
+    .doc;
+    if reread.blocks.len() != expected_blocks.len()
+        || !reread
+            .blocks
+            .iter()
+            .zip(&expected_blocks)
+            .all(|(actual, expected)| match expected {
+                ExpectedBlock::Original(orig) => unchanged_block_matches(actual, orig),
+                ExpectedBlock::Edited(block) => block_ast_matches(actual, block),
+            })
+    {
+        return Err(failed(
+            "The edited text cannot be represented safely in Markdown.",
+        ));
+    }
     Ok(out)
 }
 

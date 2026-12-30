@@ -258,6 +258,7 @@ fn read_comments_part(archive: &mut Archive<'_>) -> Result<BTreeMap<String, rm::
 }
 
 pub(super) struct AnnotatedDocx {
+    pub(super) doc: weavon::ast::Pandoc,
     pub(super) blocks: Vec<rm::ReadBackBlock>,
     pub(super) has_revisions: bool,
     pub(super) orphan_comments: Vec<rm::Comment>,
@@ -290,6 +291,7 @@ pub(super) fn read_annotated(bytes: &[u8], track_changes: TrackChanges) -> Resul
         .map(|(_, comment)| comment)
         .collect();
     Ok(AnnotatedDocx {
+        doc: reviewed.doc,
         blocks,
         has_revisions: reviewed.has_revisions,
         orphan_comments,

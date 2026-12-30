@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use weavon_core::Result;
 use weavon_core::shared::Sha256Hasher;
-use weavon_pages::{Page, PageImage, PageItem};
+use weavon_pages::{Color, Page, PageImage, PageItem};
 use weavon_vector::Rgba8;
 
 use super::super::parser::{Object, Stream};
@@ -39,7 +39,7 @@ impl PdfPages<'_> {
         image: &PageImage,
         max_bytes: usize,
     ) -> Result<Option<[u8; 32]>> {
-        Ok(self.digest(image, max_bytes)?)
+        Ok(self.digest(image, None, max_bytes)?)
     }
 
     /// Collects all pages along with content digests for each readable image.
@@ -56,14 +56,36 @@ impl PdfPages<'_> {
     ) -> Result<(Vec<Page>, ImageDigests)> {
         let mut pages = Vec::new();
         let mut digests = BTreeMap::new();
+        let mut first_place: BTreeMap<String, String> = BTreeMap::new();
+        let mut multi_keys: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         while let Some(page) = self.next() {
             let page = page?;
-            for item in &page.items {
-                if let PageItem::Image(image) = item
-                    && !digests.contains_key(&image.key)
-                    && let Ok(Some(digest)) = self.image_digest(image, max_image_bytes)
-                {
-                    digests.insert(image.key.clone(), digest);
+            let fills = std::mem::take(&mut self.last_image_fills);
+            for (item_index, item) in page.items.iter().enumerate() {
+                if let PageItem::Image(image) = item {
+                    let fill = fills
+                        .iter()
+                        .find(|(idx, _)| *idx == item_index)
+                        .map(|(_, fill)| *fill);
+                    let Ok(Some(digest)) = self.digest(image, fill, max_image_bytes) else {
+                        continue;
+                    };
+                    let place_key = format!("{}@{}:{item_index}", image.key, page.number.get());
+                    if multi_keys.contains(&image.key) {
+                        digests.insert(place_key, digest);
+                    } else if let Some(&existing) = digests.get(&image.key) {
+                        if existing != digest {
+                            if let Some(prev_place) = first_place.remove(&image.key) {
+                                digests.insert(prev_place, existing);
+                            }
+                            digests.remove(&image.key);
+                            multi_keys.insert(image.key.clone());
+                            digests.insert(place_key, digest);
+                        }
+                    } else {
+                        digests.insert(image.key.clone(), digest);
+                        first_place.insert(image.key.clone(), place_key);
+                    }
                 }
             }
             pages.push(page);
@@ -71,15 +93,12 @@ impl PdfPages<'_> {
         Ok((pages, digests))
     }
 
-    fn digest(&mut self, image: &PageImage, max_bytes: usize) -> PdfResult<Option<[u8; 32]>> {
-        if let Ok(Some(rgba)) = self.pixels(image, max_bytes) {
-            let mut hasher = Sha256Hasher::new();
-            hasher.update(b"rgba\0");
-            hasher.update(&rgba.width.to_le_bytes());
-            hasher.update(&rgba.height.to_le_bytes());
-            hasher.update(&rgba.data);
-            return Ok(Some(hasher.finish()));
-        }
+    fn digest(
+        &mut self,
+        image: &PageImage,
+        fill: Option<Option<(Color, f32)>>,
+        max_bytes: usize,
+    ) -> PdfResult<Option<[u8; 32]>> {
         let Some(id) = image
             .key
             .split_once(' ')
@@ -91,30 +110,77 @@ impl PdfPages<'_> {
             return Ok(None);
         };
         let mut hasher = Sha256Hasher::new();
-        hasher.update(b"xobj\0");
-        hasher.update(&image.width.to_le_bytes());
-        hasher.update(&image.height.to_le_bytes());
-        if !self.hash_stream_bytes(&stream, max_bytes, &mut hasher)? {
-            return Ok(None);
-        }
-        for key in [
-            "ColorSpace",
-            "BitsPerComponent",
-            "Decode",
-            "ImageMask",
-            "Mask",
-            "SMask",
-            "Intent",
-        ] {
-            hasher.update(key.as_bytes());
-            hasher.update(b"=");
-            let value = self.document.lookup(&stream.dict, key)?;
-            if !self.hash_object(&value, 8, max_bytes, &mut hasher)? {
+        if let Ok(Some(rgba)) = self.pixels(image, max_bytes) {
+            hasher.update(b"rgba\0");
+            hasher.update(&rgba.width.to_le_bytes());
+            hasher.update(&rgba.height.to_le_bytes());
+            hasher.update(&rgba.data);
+        } else {
+            hasher.update(b"xobj\0");
+            hasher.update(&image.width.to_le_bytes());
+            hasher.update(&image.height.to_le_bytes());
+            if !self.hash_stream_bytes(&stream, max_bytes, &mut hasher)? {
                 return Ok(None);
             }
+            for key in ["ColorSpace", "BitsPerComponent", "Intent", "SMaskInData"] {
+                if !self.hash_dict_entry(&stream.dict, key, 8, max_bytes, &mut hasher)? {
+                    return Ok(None);
+                }
+            }
+        }
+        for key in ["Decode", "ImageMask", "Mask", "SMask", "Matte"] {
+            if !self.hash_dict_entry(&stream.dict, key, 8, max_bytes, &mut hasher)? {
+                return Ok(None);
+            }
+        }
+        if matches!(
+            self.document.lookup(&stream.dict, "ImageMask")?,
+            Object::Bool(true)
+        ) {
+            let Some(Some((color, alpha))) = fill else {
+                return Ok(None);
+            };
+            hasher.update(b"fill=");
+            hash_color(color, alpha, &mut hasher);
             hasher.update(b";");
         }
         Ok(Some(hasher.finish()))
+    }
+
+    fn hash_dict_entry(
+        &mut self,
+        dict: &super::super::parser::Dict,
+        key: &str,
+        depth: u8,
+        max_bytes: usize,
+        hasher: &mut Sha256Hasher,
+    ) -> PdfResult<bool> {
+        hasher.update(key.as_bytes());
+        hasher.update(b"=");
+        if let Some(Object::Ref(id, _)) = dict.get(key)
+            && matches!(self.document.get(*id)?, Object::Null)
+        {
+            return Ok(false);
+        }
+        let value = self.document.lookup(dict, key)?;
+        if !self.hash_object(&value, depth, max_bytes, hasher)? {
+            return Ok(false);
+        }
+        hasher.update(b";");
+        Ok(true)
+    }
+
+    fn has_unsupported_codec(&mut self, dict: &super::super::parser::Dict) -> PdfResult<bool> {
+        let filter = self.document.lookup(dict, "Filter")?;
+        let is_codec = |obj: &Object| {
+            obj.as_name()
+                .is_some_and(|name| weavon_cos::Filter::from_name(name.as_bytes()).is_none())
+        };
+        Ok(match &filter {
+            Object::Name(_) => is_codec(&filter),
+            Object::Array(items) => items.iter().any(is_codec),
+            _ => false,
+        })
     }
 
     fn hash_stream_bytes(
@@ -123,13 +189,17 @@ impl PdfPages<'_> {
         max_bytes: usize,
         hasher: &mut Sha256Hasher,
     ) -> PdfResult<bool> {
-        if let Ok(Ok(decoded)) = self.document.decode_stream(stream)
-            && decoded.len() <= max_bytes
-        {
+        if let Ok(Ok(decoded)) = self.document.decode_stream(stream) {
+            if decoded.len() > max_bytes {
+                return Ok(false);
+            }
             hasher.update(b"dec\0");
             hasher.update(&(decoded.len() as u64).to_le_bytes());
             hasher.update(&decoded);
             return Ok(true);
+        }
+        if !self.has_unsupported_codec(&stream.dict)? {
+            return Ok(false);
         }
         if let Some(encoded) = self.document.encoded_stream_bytes(stream)?
             && encoded.len() <= max_bytes
@@ -209,6 +279,23 @@ impl PdfPages<'_> {
                 hasher.update(b"M");
                 if !self.hash_stream_bytes(stream, max_bytes, hasher)? {
                     return Ok(false);
+                }
+                for key in [
+                    "Width",
+                    "Height",
+                    "BitsPerComponent",
+                    "ColorSpace",
+                    "Decode",
+                    "Matte",
+                    "ImageMask",
+                    "Interpolate",
+                    "Intent",
+                    "N",
+                    "Alternate",
+                ] {
+                    if !self.hash_dict_entry(&stream.dict, key, depth - 1, max_bytes, hasher)? {
+                        return Ok(false);
+                    }
                 }
             }
         }
@@ -293,4 +380,15 @@ impl PdfPages<'_> {
             data,
         }))
     }
+}
+
+fn hash_color(color: Color, alpha: f32, hasher: &mut Sha256Hasher) {
+    match color {
+        Color::Transparent => hasher.update(&[0]),
+        Color::Gray { level } => hasher.update(&[1, level]),
+        Color::Rgba { r, g, b, a } => hasher.update(&[2, r, g, b, a]),
+        Color::Cmyk { c, m, y, k } => hasher.update(&[3, c, m, y, k]),
+        _ => hasher.update(&[255]),
+    }
+    hasher.update(&alpha.to_bits().to_le_bytes());
 }

@@ -134,7 +134,7 @@ fn html_attr_value<'a>(attrs: &'a str, wanted: &str) -> Option<&'a str> {
                 Some(&attrs[val_start..i])
             }
         } else {
-            None
+            Some("")
         };
         if !key.is_empty() && key.eq_ignore_ascii_case(wanted) {
             return value;
@@ -186,6 +186,76 @@ struct HtmlAccessCounts {
     img_missing_alt: usize,
 }
 
+fn is_blank_title_char(ch: char) -> bool {
+    ch.is_whitespace()
+        || matches!(
+            ch,
+            '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' | '\u{00AD}'
+        )
+}
+
+fn is_blank_html_entity(entity: &str) -> bool {
+    if let Some(hex) = entity
+        .strip_prefix("#x")
+        .or_else(|| entity.strip_prefix("#X"))
+    {
+        return u32::from_str_radix(hex, 16)
+            .ok()
+            .and_then(char::from_u32)
+            .is_some_and(is_blank_title_char);
+    }
+    if let Some(dec) = entity.strip_prefix('#') {
+        return dec
+            .parse::<u32>()
+            .ok()
+            .and_then(char::from_u32)
+            .is_some_and(is_blank_title_char);
+    }
+    matches!(
+        entity.to_ascii_lowercase().as_str(),
+        "nbsp"
+            | "ensp"
+            | "emsp"
+            | "thinsp"
+            | "hairsp"
+            | "numsp"
+            | "puncsp"
+            | "tab"
+            | "newline"
+            | "zerowidthspace"
+            | "mediumspace"
+            | "thickspace"
+            | "verythinspace"
+            | "negativethinspace"
+            | "negativeverythinspace"
+            | "negativemediumspace"
+            | "negativethickspace"
+            | "nonbreakingspace"
+            | "shy"
+    )
+}
+
+fn title_has_visible_text(raw: &str) -> bool {
+    let mut rest = raw;
+    while let Some(ch) = rest.chars().next() {
+        if ch == '&'
+            && let Some(semi) = rest[1..].find(';').filter(|&len| (1..=32).contains(&len))
+        {
+            let entity = &rest[1..1 + semi];
+            if !is_blank_html_entity(entity) {
+                return true;
+            }
+            rest = &rest[2 + semi..];
+            continue;
+        }
+        if !is_blank_title_char(ch) {
+            return true;
+        }
+        rest = &rest[ch.len_utf8()..];
+    }
+    false
+}
+
 fn check_html_access(bytes: &[u8]) -> Check {
     let Ok(text) = std::str::from_utf8(bytes) else {
         let mut w = JsonWriter::new();
@@ -217,6 +287,12 @@ fn check_html_access(bytes: &[u8]) -> Check {
     let mut rest = text;
     while let Some(lt) = rest.find('<') {
         rest = &rest[lt + 1..];
+        let Some(&first) = rest.as_bytes().first() else {
+            break;
+        };
+        if !(first.is_ascii_alphabetic() || matches!(first, b'/' | b'!' | b'?')) {
+            continue;
+        }
         if rest.starts_with("!--") {
             let Some(end) = rest.find("-->") else {
                 break;
@@ -295,7 +371,7 @@ fn check_html_access(bytes: &[u8]) -> Check {
                 let Some((close, after)) = find_closing_tag(rest, "title") else {
                     break;
                 };
-                if in_head && svg_depth == 0 && !rest[..close].trim().is_empty() {
+                if in_head && svg_depth == 0 && title_has_visible_text(&rest[..close]) {
                     counts.has_nonempty_title = true;
                 }
                 rest = &rest[after..];
@@ -482,5 +558,47 @@ mod tests {
         html.push_str("</svg></body></html>");
         let check = check_access("chart.html", html.as_bytes()).expect("html access");
         assert_eq!(check.status, 0, "{}", check.json);
+    }
+
+    #[test]
+    fn html_access_ignores_non_tag_less_than_and_handles_boolean_alt_and_blank_title() {
+        for missing_alt in [
+            r#"<!DOCTYPE html><html lang="en"><head><title>T</title></head><body><p>5 < 6 "inch</p><img src="a"></body></html>"#,
+            r#"<!DOCTYPE html><html lang="en"><head><title>T</title></head><body><p>a < b, don't</p><img src="a"></body></html>"#,
+        ] {
+            let check = check_access("page.html", missing_alt.as_bytes()).expect("html access");
+            assert_eq!(
+                check.status, 1,
+                "expected missing alt failure on {missing_alt}: {}",
+                check.json
+            );
+            assert!(
+                check.json.contains(r#""id":"html.img_alt","passed":false"#),
+                "{}",
+                check.json
+            );
+        }
+
+        let bool_alt = r#"<!DOCTYPE html><html lang="en"><head><title>T</title></head><body><img src="a.png" alt></body></html>"#;
+        let check = check_access("page.html", bool_alt.as_bytes()).expect("html access");
+        assert_eq!(check.status, 0, "boolean alt should pass: {}", check.json);
+
+        for blank_title in [
+            r#"<!DOCTYPE html><html lang="en"><head><title>&nbsp;</title></head><body></body></html>"#,
+            r#"<!DOCTYPE html><html lang="en"><head><title> &#160; &#xA0; </title></head><body></body></html>"#,
+            r#"<!DOCTYPE html><html lang="en"><head><title>&#x200B;</title></head><body></body></html>"#,
+        ] {
+            let check = check_access("page.html", blank_title.as_bytes()).expect("html access");
+            assert_eq!(
+                check.status, 1,
+                "expected blank title failure on {blank_title}: {}",
+                check.json
+            );
+            assert!(
+                check.json.contains(r#""id":"html.title","passed":false"#),
+                "{}",
+                check.json
+            );
+        }
     }
 }
