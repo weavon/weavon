@@ -96,14 +96,20 @@ pub(super) struct ToolError {
 }
 
 impl ToolError {
-    pub(super) fn new(code: &'static str, message: impl Into<String>) -> Self {
+    #[cold]
+    #[inline(never)]
+    fn build(code: &'static str, message: &str) -> Self {
         ToolError {
             code,
-            message: message.into(),
+            message: message.to_owned(),
             address: None,
             nearest: None,
             untrusted: false,
         }
+    }
+
+    pub(super) fn new(code: &'static str, message: impl AsRef<str>) -> Self {
+        Self::build(code, message.as_ref())
     }
 
     pub(super) fn untrusted(mut self) -> Self {
@@ -111,12 +117,12 @@ impl ToolError {
         self
     }
 
-    pub(super) fn option(message: impl Into<String>) -> Self {
-        Self::new("E_OPTION", message)
+    pub(super) fn option(message: impl AsRef<str>) -> Self {
+        Self::build("E_OPTION", message.as_ref())
     }
 
-    pub(super) fn limit(message: impl Into<String>) -> Self {
-        Self::new("E_LIMIT", message)
+    pub(super) fn limit(message: impl AsRef<str>) -> Self {
+        Self::build("E_LIMIT", message.as_ref())
     }
 }
 
@@ -294,6 +300,7 @@ const TOOLS: &[Listed] = &[
                 text("address"),
                 boolean("replace_all"),
                 boolean("dry_run"),
+                text("request_id"),
             ],
             schema: "weavon.mcp.edit",
             effect: Effect::Destructive,
@@ -409,10 +416,21 @@ fn help(_: &McpServer, a: Args<'_>, _: &mut Context) -> Result<Out, ToolError> {
         )));
     };
     let listed = TOOLS.iter().find(|t| t.tool.name == name).ok_or_else(|| {
-        ToolError::new(
-            "E_LOCAL_ONLY",
-            "Use help without op to list the available actions.",
+        if cold!(
+            "pdf\nwatch\nserve\nserver\npreview\nsetup\ndoctor\npack\nbench\nindex\nredact\nsign\nverify\nstudio\nmcp\nlsp"
         )
+        .lines()
+        .any(|s| s == name)
+        {
+            ToolError::new(
+                "E_LOCAL_ONLY",
+                cold!("Run this command locally in the CLI. Use help without op to list MCP actions."),
+            )
+        } else {
+            ToolError::option(cold!(
+                "Unknown action. Call help without op to list available actions."
+            ))
+        }
     })?;
     let spec = listed.json(ProtocolVersion::V2024_11_05);
     let (output, example) = schema::help(name);
@@ -535,12 +553,7 @@ impl Tool {
 
     pub(super) fn validate(&self, raw_args: Option<JsonValue<'_>>) -> Result<(), Fail> {
         let params = self.fields(Args(raw_args));
-        let missing = |key: &str| {
-            (
-                INVALID_PARAMS,
-                weavon_data::concat3("missing required argument `", key, "`"),
-            )
-        };
+        let missing = |key: &str| (INVALID_PARAMS, say!("missing required argument `{}`", key));
         let mut required = params.iter().filter(|param| param.required);
         let Some(args) = raw_args else {
             return required
@@ -550,31 +563,28 @@ impl Tool {
         if !args.is_object() {
             return Err((
                 INVALID_PARAMS,
-                "tool `arguments` must be a JSON object".to_owned(),
+                cold!("tool `arguments` must be a JSON object").to_owned(),
             ));
         }
         for (key, value) in args.entries() {
             let Some(param) = params.iter().find(|param| param.name == key) else {
                 let suggestion = did_you_mean(key, params.iter().map(|param| param.name))
-                    .map(|near| weavon_data::concat3("; did you mean `", near, "`?"))
+                    .map(|near| say!("; did you mean `{}`?", near))
                     .unwrap_or_default();
                 return Err((
                     INVALID_PARAMS,
-                    weavon_data::concat4("unknown argument `", key, "`", &suggestion),
+                    say!("unknown argument `{}`{}", key, &suggestion),
                 ));
             };
             if !param.kind.accepts(value) {
                 let rule = match param.kind {
-                    Kind::Integer => "an integer of 0 or more",
-                    Kind::Boolean => "a boolean",
-                    Kind::Array => "an array",
-                    Kind::Object => "an object",
-                    Kind::Text | Kind::Document(_) => "a string",
+                    Kind::Integer => cold!("an integer of 0 or more"),
+                    Kind::Boolean => cold!("a boolean"),
+                    Kind::Array => cold!("an array"),
+                    Kind::Object => cold!("an object"),
+                    Kind::Text | Kind::Document(_) => cold!("a string"),
                 };
-                return Err((
-                    INVALID_PARAMS,
-                    weavon_data::concat4("argument `", key, "` must be ", rule),
-                ));
+                return Err((INVALID_PARAMS, say!("argument `{}` must be {}", key, rule)));
             }
         }
         match required.find(|param| args.lookup(param.name).is_none()) {

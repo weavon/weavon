@@ -30,12 +30,13 @@ pub(super) fn is_docx(a: Args<'_>, bytes: &[u8], path: &str) -> bool {
 type Addressed<'a> = (Vec<u8>, Option<String>, Option<&'a str>);
 
 impl McpServer {
+    #[inline(never)]
     fn addressed<'a>(&self, a: Args<'a>, cx: &mut Context) -> Result<Addressed<'a>, ToolError> {
         let raw = a.str("path");
         let path_part = raw.filter(|path| path.contains('#') && locate(path).is_ok());
         let at = a.str("at").or_else(|| a.str("address"));
         if path_part.is_some() && at.is_some() {
-            return Err(ToolError::option("Give the selection once."));
+            return Err(ToolError::option(cold!("Give the selection once.")));
         }
         let address = path_part.or(at.map(|a| a.strip_prefix('#').unwrap_or(a)));
         let locator = address
@@ -51,24 +52,73 @@ impl McpServer {
         Ok((bytes, name, address))
     }
 
+    #[inline(never)]
     pub(super) fn inspect(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
+        let op = a.str("op").unwrap_or("inspect");
+        if !matches!(op, "inspect" | "parts" | "outline" | "tree" | "meta") {
+            return Err(ToolError::option(cold!(
+                "Choose parts, outline, tree or meta."
+            )));
+        }
         let (bytes, name, address) = self.addressed(a, cx)?;
         let parsed = parse_bytes(name.as_deref(), &bytes, a, cx)?;
         let inspected = parsed
             .inspect_part(cx.source_map(), address, cx)
             .map_err(|e| refusal(&parsed, e))?;
-        match a.str("op").unwrap_or("inspect") {
-            "inspect" | "parts" | "outline" | "tree" | "meta" => Ok(Out::object(&inspected)),
-            _ => Err(ToolError::option("Choose parts, outline, tree or meta.")),
+        if op == "inspect" {
+            return Ok(Out::object(&inspected));
         }
+        if op == "tree" {
+            let mut w = weavon::ast::json::JsonWriter::new();
+            w.object(|w| {
+                w.field_str("format", parsed.format())
+                    .field_usize("blocks", parsed.document().blocks.len())
+                    .field_raw(
+                        "revision",
+                        &document_tools::revision_json(parsed.revision()),
+                    )
+                    .field("tree", |w| {
+                        w.array(|w| {
+                            for block in &parsed.document().blocks {
+                                w.item(|w| write_block_tree(block, w));
+                            }
+                        });
+                    });
+            });
+            return Ok(Out::object(&w.into_string()));
+        }
+        let keep = match op {
+            "parts" => "parts",
+            "outline" => "outline",
+            "meta" => "metadata",
+            _ => unreachable!(),
+        };
+        let Ok(tape) = crate::rpc::parse(inspected.as_bytes()) else {
+            return Ok(Out::object(&inspected));
+        };
+        let mut w = weavon::ast::json::JsonWriter::new();
+        w.object(|w| {
+            for (key, value) in tape.root().entries() {
+                if matches!(key, "format" | "blocks" | "revision") || key == keep {
+                    w.field(key, |w| {
+                        w.value(value);
+                    });
+                }
+            }
+        });
+        Ok(Out::object(&w.into_string()))
     }
 
+    #[inline(never)]
     fn page_image(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let (bytes, name, address) = self.addressed(a, cx)?;
         let source = name.as_deref().unwrap_or(document_tools::UNNAMED_SOURCE);
         let part = super::edit::selected_part(source, address.unwrap_or("p1"))?;
         let weavon_core::locator::Part::Page { page } = part else {
-            return Err(ToolError::new("E_ADDRESS", "Select a PDF page such as p1."));
+            return Err(ToolError::new(
+                "E_ADDRESS",
+                cold!("Select a PDF page such as p1."),
+            ));
         };
         let image = weavon_pdf::raster::png(&bytes, page.get(), weavon::pdf_tools::DPI, cx)?;
         let revision = document_tools::revision(source, &bytes);
@@ -78,6 +128,7 @@ impl McpServer {
         })
     }
 
+    #[inline(never)]
     pub(super) fn read_part(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         if a.str("as") == Some("image") {
             return self.page_image(a, cx);
@@ -95,18 +146,26 @@ impl McpServer {
                 .map_err(|e| refusal(&parsed, e))?;
                 Ok(Out::object(&result))
             }
-            _ => Err(ToolError::option("Choose text, markdown or image.")),
+            _ => Err(ToolError::option(cold!("Choose text, markdown or image."))),
         }
     }
 
+    #[inline(never)]
     pub(super) fn check(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let path = a.str("path");
         if matches!(a.str("op"), Some("evidence" | "verify")) {
             let (bytes, _) = self.source_at(path, a, cx)?;
             let key = weavon::evidence::verify_bytes(&bytes).ok_or_else(|| {
-                ToolError::new("E_INPUT", "The evidence bundle is invalid or has changed.")
+                ToolError::new(
+                    "E_INPUT",
+                    cold!("The evidence bundle is invalid or has changed."),
+                )
             })?;
-            return Ok(Out::Members(format!(r#""signer":"{key}","findings":[]"#)));
+            return Ok(Out::Members(weavon_data::concat3(
+                r#""signer":""#,
+                &key.to_string(),
+                r#"","findings":[]"#,
+            )));
         }
         if a.str("op") == Some("preflight") {
             return self.page_image(a, cx);
@@ -114,14 +173,23 @@ impl McpServer {
         let op = a.str("op").or_else(|| a.str("checks")).unwrap_or("all");
         let (lint, injection) = match op {
             "audit" if a.str("for").is_some() => (false, false),
-            "audit" => return Err(ToolError::option("Give the destination format in 'for'.")),
+            "audit" => {
+                return Err(ToolError::option(cold!(
+                    "Give the destination format in 'for'."
+                )));
+            }
             "lint" => (true, false),
             "injection" => (false, true),
             "all" | "check" => (true, true),
+            _ if a.str("op").is_some() => {
+                return Err(ToolError::option(cold!(
+                    "Choose all, lint, injection, audit, preflight or evidence for op."
+                )));
+            }
             _ => {
-                return Err(ToolError::option(
-                    "Give `lint`, `injection` or `all` for `checks`.",
-                ));
+                return Err(ToolError::option(cold!(
+                    "Give `lint`, `injection` or `all` for `checks`."
+                )));
             }
         };
         if let Some(target) = a.str("for")
@@ -202,6 +270,56 @@ impl McpServer {
         }
         Ok(result)
     }
+}
+
+fn write_blocks(blocks: &[weavon::ast::Block], w: &mut weavon::ast::json::JsonWriter) {
+    for block in blocks {
+        w.item(|w| write_block_tree(block, w));
+    }
+}
+
+#[inline(never)]
+fn write_block_tree(block: &weavon::ast::Block, w: &mut weavon::ast::json::JsonWriter) {
+    use weavon::ast::Block;
+    let has_children = match block {
+        Block::BlockQuote(b) => !b.is_empty(),
+        Block::Div(b) => !b.1.is_empty(),
+        Block::BulletList(items) => items.iter().any(|b| !b.is_empty()),
+        Block::OrderedList(b) => b.1.iter().any(|i| !i.is_empty()),
+        Block::DefinitionList(items) => items.iter().any(|(_, d)| d.iter().any(|b| !b.is_empty())),
+        Block::Figure(b) => !b.2.is_empty(),
+        _ => false,
+    };
+    w.object(|w| {
+        w.field_str("type", weavon_core::shared::block_kind_name(block));
+        if has_children {
+            w.field("children", |w| {
+                w.array(|w| match block {
+                    Block::BlockQuote(b) => write_blocks(b, w),
+                    Block::Div(b) => write_blocks(&b.1, w),
+                    Block::BulletList(items) => {
+                        for item in items {
+                            write_blocks(item, w);
+                        }
+                    }
+                    Block::OrderedList(b) => {
+                        for item in &b.1 {
+                            write_blocks(item, w);
+                        }
+                    }
+                    Block::DefinitionList(items) => {
+                        for (_, defs) in items {
+                            for def in defs {
+                                write_blocks(def, w);
+                            }
+                        }
+                    }
+                    Block::Figure(b) => write_blocks(&b.2, w),
+                    _ => {}
+                });
+            });
+        }
+    });
 }
 
 fn refusal(parsed: &AddressedDocument, error: ExtractError) -> ToolError {

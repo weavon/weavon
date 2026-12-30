@@ -286,6 +286,7 @@ fn structured_content_matches_the_output_schema_of_its_tool() {
         ("find", json!({"path": ".", "query": "hello"})),
         ("find", json!({"path": "a.md", "query": "hello"})),
         ("inspect", json!({"path": "a.md"})),
+        ("inspect", json!({"path": "a.md", "op": "tree"})),
         ("inspect", json!({"input": ""})),
         ("read", json!({"path": "a.md"})),
         (
@@ -1142,4 +1143,223 @@ fn check_reports_losses_for_the_requested_destination_without_writing() {
     );
     assert_eq!(check("unavailable")["result"]["isError"], true);
     assert_eq!(w.read("a.md"), "**Bold**\n");
+}
+
+#[test]
+fn multi_op_scoped_text_edits_resolve_against_original_document_and_reject_overlaps() {
+    let work = Workspace::new("multi-op-text");
+    let original = "# Title\n\nAlpha line.\n\nBeta line.\n";
+    work.write("note.md", original);
+    let rev = work.one(LATEST, call("inspect", json!({"path": "note.md"})))["result"]
+        ["structuredContent"]["revision"]
+        .clone();
+
+    let shifted = work.one(
+        LATEST,
+        call(
+            "edit",
+            json!({
+                "path": "note.md",
+                "output": "shifted.md",
+                "expect_sha256": rev["source_sha256"],
+                "analysis_id": rev["analysis_id"],
+                "ops": [
+                    {"op": "text", "at": "b2", "old": "Alpha line.", "new": "Alpha line.\n\nBeta line."},
+                    {"op": "text", "at": "b3", "old": "Beta line.", "new": "GAMMA"}
+                ]
+            }),
+        ),
+    );
+    assert_eq!(shifted["result"]["isError"], false, "{shifted}");
+    assert_eq!(
+        work.read("shifted.md"),
+        "# Title\n\nAlpha line.\n\nBeta line.\n\nGAMMA\n"
+    );
+
+    let mixed = work.one(
+        LATEST,
+        call(
+            "edit",
+            json!({
+                "path": "note.md",
+                "output": "mixed.md",
+                "expect_sha256": rev["source_sha256"],
+                "analysis_id": rev["analysis_id"],
+                "ops": [
+                    {"op": "text", "old": "Title", "new": "T"},
+                    {"op": "text", "at": "b2", "old": "Alpha", "new": "A"}
+                ]
+            }),
+        ),
+    );
+    assert_eq!(mixed["result"]["isError"], false, "{mixed}");
+    assert_eq!(work.read("mixed.md"), "# T\n\nA line.\n\nBeta line.\n");
+
+    let overlap = work.one(
+        LATEST,
+        call(
+            "edit",
+            json!({
+                "path": "note.md",
+                "output": "overlap.md",
+                "expect_sha256": rev["source_sha256"],
+                "analysis_id": rev["analysis_id"],
+                "ops": [
+                    {"op": "text", "at": "b2", "old": "Alpha line.", "new": "One"},
+                    {"op": "text", "at": "b2", "old": "Alpha", "new": "Two"}
+                ]
+            }),
+        ),
+    );
+    assert_eq!(overlap["result"]["isError"], true, "{overlap}");
+    assert_eq!(
+        overlap["result"]["structuredContent"]["diagnostics"][0]["code"],
+        "E_CONFLICT"
+    );
+    assert!(!work.root.join("overlap.md").exists());
+}
+
+#[test]
+fn replay_edit_handles_grown_output_validation_and_resource_links() {
+    let work = Workspace::new("replay-grown");
+    let big = format!("{}MARKER\n", "a".repeat(700_000));
+    work.write("big.md", &big);
+    let sha = weavon_core::revision::Sha256Digest::of(big.as_bytes()).to_string();
+    let replacement = "Y".repeat(550_000);
+    let req = call(
+        "edit",
+        json!({
+            "path": "big.md",
+            "output": "grown.md",
+            "expect_sha256": sha,
+            "request_id": "grow-1",
+            "ops": [{"op": "text", "old": "MARKER", "new": replacement}]
+        }),
+    );
+    let invalid = call(
+        "edit",
+        json!({
+            "request_id": "",
+            "bogus_param": 123,
+            "path": "big.md",
+            "ops": []
+        }),
+    );
+    let bad_dry_run = call(
+        "edit",
+        json!({
+            "request_id": "dry-1",
+            "dry_run": "yes",
+            "path": "big.md",
+            "ops": []
+        }),
+    );
+    let replies = work.session(LATEST, &[req.clone(), req, invalid, bad_dry_run]);
+    assert_eq!(replies[0]["result"]["isError"], false, "{}", replies[0]);
+    assert_eq!(replies[1]["result"]["isError"], false, "{}", replies[1]);
+    assert_eq!(
+        replies[1]["result"]["structuredContent"]["status"],
+        "unchanged"
+    );
+    assert_eq!(
+        links(&replies[0]["result"]),
+        [("grown.md", "weavon://doc/grown.md")]
+    );
+    assert_eq!(
+        links(&replies[1]["result"]),
+        [("grown.md", "weavon://doc/grown.md")]
+    );
+    assert_eq!(replies[2]["error"]["code"], -32602, "{}", replies[2]);
+    assert_eq!(replies[3]["error"]["code"], -32602, "{}", replies[3]);
+}
+
+#[test]
+fn inspect_ops_diff_budget_find_words_and_error_messages_behave_accurately() {
+    let work = Workspace::new("mcp-polish");
+    work.write(
+        "a.md",
+        "---\ntitle: T\n---\n\n# Heading\n\nAlpha line.\n\nBeta line.\n",
+    );
+    let parts = work.one(
+        LATEST,
+        call("inspect", json!({"path": "a.md", "op": "parts"})),
+    )["result"]["structuredContent"]
+        .clone();
+    let outline = work.one(
+        LATEST,
+        call("inspect", json!({"path": "a.md", "op": "outline"})),
+    )["result"]["structuredContent"]
+        .clone();
+    let meta = work.one(
+        LATEST,
+        call("inspect", json!({"path": "a.md", "op": "meta"})),
+    )["result"]["structuredContent"]
+        .clone();
+    let tree = work.one(
+        LATEST,
+        call("inspect", json!({"path": "a.md", "op": "tree"})),
+    )["result"]["structuredContent"]
+        .clone();
+    assert!(parts.get("parts").is_some() && parts.get("outline").is_none());
+    assert!(outline.get("outline").is_some() && outline.get("parts").is_none());
+    assert!(meta.get("metadata").is_some() && meta.get("parts").is_none());
+    assert!(tree.get("tree").is_some() && tree.get("parts").is_none());
+
+    let found = work.one(
+        LATEST,
+        call(
+            "find",
+            json!({"path": "a.md", "query": "Alpha Beta", "literal": false}),
+        ),
+    );
+    assert_eq!(found["result"]["isError"], false, "{found}");
+    assert!(
+        !found["result"]["structuredContent"]["matches"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "{found}"
+    );
+
+    let bad_help = work.one(LATEST, call("help", json!({"op": "not_a_real_tool"})));
+    assert_eq!(
+        bad_help["result"]["structuredContent"]["diagnostics"][0]["code"],
+        "E_OPTION"
+    );
+    let local_help = work.one(LATEST, call("help", json!({"op": "pdf"})));
+    assert_eq!(
+        local_help["result"]["structuredContent"]["diagnostics"][0]["code"],
+        "E_LOCAL_ONLY"
+    );
+
+    let bad_check = work.one(
+        LATEST,
+        call("check", json!({"path": "a.md", "op": "bogus"})),
+    );
+    let msg = bad_check["result"]["structuredContent"]["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap();
+    assert!(
+        msg.contains("audit") && msg.contains("preflight") && msg.contains("evidence"),
+        "{msg}"
+    );
+
+    let chunk = "x".repeat(450_000);
+    work.write("d1.md", &chunk);
+    work.write("d2.md", &chunk);
+    work.write("d3.md", &chunk);
+    for op in ["content", "matrix"] {
+        let diff = work.one(
+            LATEST,
+            call(
+                "diff",
+                json!({"paths": ["d1.md", "d2.md", "d3.md"], "op": op}),
+            ),
+        );
+        assert_eq!(diff["result"]["isError"], true, "{op}: {diff}");
+        assert_eq!(
+            diff["result"]["structuredContent"]["diagnostics"][0]["code"], "E_LIMIT",
+            "{op}: {diff}"
+        );
+    }
 }

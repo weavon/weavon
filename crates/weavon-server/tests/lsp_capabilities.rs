@@ -1200,3 +1200,49 @@ fn lsp_completion_replaces_only_the_anchor_or_note_prefix() {
         assert_eq!(edit["range"]["end"], at);
     }
 }
+
+#[test]
+fn lsp_null_range_and_cross_surrogate_utf16_edits_succeed() {
+    let send = |c: &mut Client, version, changes: Value| {
+        c.notify(
+            "textDocument/didChange",
+            json!({"textDocument":{"uri":URI,"version":version},"contentChanges":changes}),
+        );
+        document(c, "textDocument/documentSymbol", URI)[0]["name"].clone()
+    };
+    let mut utf16 = client();
+    utf16.open(URI, "markdown", "# 😀漢字 OK\n");
+    assert_eq!(
+        send(
+            &mut utf16,
+            5,
+            json!([{"range": null, "text": "# REPLACED\n"}])
+        ),
+        "REPLACED"
+    );
+    assert_eq!(
+        send(&mut utf16, 6, json!([{"range": null, "text": "# 😀😁\n"}])),
+        "😀😁"
+    );
+    assert_eq!(
+        send(
+            &mut utf16,
+            7,
+            json!([{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":5}},"text":""}])
+        ),
+        "😁"
+    );
+    let mut utf8 = Client::start(
+        None,
+        json!({"general": {"positionEncodings": ["utf-8", "utf-16"]}}),
+    );
+    utf8.open(URI, "markdown", "# 😀漢字 OK\n");
+    assert_eq!(
+        send(
+            &mut utf8,
+            5,
+            json!([{"range": null, "text": "# REPLACED\n"}])
+        ),
+        "REPLACED"
+    );
+}

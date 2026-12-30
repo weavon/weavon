@@ -518,7 +518,7 @@ impl Lsp<'_> {
             .collect();
         let version = doc
             .version
-            .map_or_else(String::new, |v| format!(",\"version\":{v}"));
+            .map_or_else(String::new, |v| weavon_ast::join_text!(",\"version\":", v));
         let params = weavon_data::concat_slices(&[
             "{\"uri\":",
             &json_str(uri),

@@ -34,7 +34,8 @@ pub fn archive(
     seal[..32].copy_from_slice(key.as_bytes());
     seal[32..].copy_from_slice(&signature.to_bytes());
     let mut zip = ArchiveWriter::new();
-    zip.write_stored(&format!("source/{name}"), source).ok()?;
+    zip.write_stored(&weavon_data::concat2("source/", name), source)
+        .ok()?;
     zip.write_stored("record.json", record).ok()?;
     zip.write_stored("signature.txt", base64_encode(&seal).as_bytes())
         .ok()?;

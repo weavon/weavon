@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
 IMAGE = f"ghcr.io/weavon/weavon:v{VERSION}"
-TOOLS = ["find", "inspect", "read", "edit", "check", "convert"]
+TOOLS = ["find", "inspect", "read", "check", "diff", "convert", "edit", "help"]
 SERVER = json.loads((HERE / "server.json").read_text())
 META = SERVER["_meta"]["io.modelcontextprotocol.registry/publisher-provided"]
 CATALOG = json.loads((HERE / "docker-catalog.yaml").read_text())
@@ -67,7 +67,7 @@ class ManifestTests(unittest.TestCase):
     def test_tool_lists_match_server_and_site(self):
         source = (ROOT / "crates/weavon-server/src/mcp/tools.rs").read_text()
         listed = source.split("const TOOLS:", 1)[1].split("const UNLISTED:", 1)[0]
-        self.assertEqual(re.findall(r'name: "(\w+)"', listed), TOOLS)
+        self.assertEqual(re.findall(r'tool:\s*Tool\s*\{\s*name:\s*"(\w+)"', listed), TOOLS)
         self.assertEqual(META["tools"], TOOLS)
         self.assertEqual([name for name, _ in EXAMPLES], TOOLS)
         site = (ROOT / "site/weavon-mcp.html").read_text().split('<section id="tools"', 1)[1].split("</section>", 1)[0]
@@ -107,11 +107,14 @@ class ManifestTests(unittest.TestCase):
             messages.append(json.dumps(request))
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "notes.md").write_text("# Contract\n\nJune rent\n", encoding="utf-8")
+            Path(tmp, "other.md").write_text("# Contract\n\nJuly rent\n", encoding="utf-8")
             result = subprocess.run([binary, *CATALOG["command"], "--root", tmp], check=True,
                                     input="\n".join(messages) + "\n", capture_output=True, text=True, timeout=60)
         replies = {reply["id"]: reply["result"] for reply in map(json.loads, result.stdout.splitlines())}
         self.assertEqual([tool["name"] for tool in replies[2]["tools"]], TOOLS)
+        by_tool = {}
         for index, (name, _) in enumerate(EXAMPLES, 3):
             self.assertFalse(replies[index].get("isError"), (name, replies[index]))
-        self.assertIn("June rent", str(replies[5]))
-        self.assertIn("old_sha256", str(replies[6]))
+            by_tool[name] = replies[index]
+        self.assertIn("June rent", str(by_tool["read"]))
+        self.assertIn("old_sha256", str(by_tool["edit"]))

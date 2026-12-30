@@ -21,19 +21,20 @@ fn only(op: JsonValue<'_>, keys: &[&str]) -> Result<(), ToolError> {
             .entries()
             .any(|(name, _)| name != "op" && !keys.contains(&name))
     {
-        return Err(ToolError::option("Unknown operation field."));
+        return Err(ToolError::option(cold!("Unknown operation field.")));
     }
     Ok(())
 }
 
 fn one<'a>(part: Option<&'a str>, other: Option<&'a str>) -> Result<Option<&'a str>, ToolError> {
     if part.is_some() && other.is_some() {
-        return Err(ToolError::option("Give the selection once."));
+        return Err(ToolError::option(cold!("Give the selection once.")));
     }
     Ok(part.or(other))
 }
 
 impl McpServer {
+    #[inline(never)]
     pub(super) fn operations(
         &self,
         a: Args<'_>,
@@ -49,14 +50,14 @@ impl McpServer {
                 at: one(at, a.str("address"))?,
                 all: a.flag("replace_all"),
             };
-            return replace(path, bytes, text, a, cx).map(Change::Applied);
+            return replace(path, bytes, &[text], a, cx).map(Change::Applied);
         };
         let mut items = ops.items();
         let first = items
             .next()
-            .ok_or_else(|| ToolError::option("Give at least one operation."))?;
+            .ok_or_else(|| ToolError::option(cold!("Give at least one operation.")))?;
         if ops.items().take(257).count() > 256 {
-            return Err(ToolError::limit("Give at most 256 operations."));
+            return Err(ToolError::limit(cold!("Give at most 256 operations.")));
         }
         let choices = a.0.and_then(|v| v.lookup("choices"));
         if Args(Some(first)).str("op") == Some("convert") {
@@ -68,9 +69,9 @@ impl McpServer {
                 || a.str("output").is_none()
                 || a.str("analysis_id").is_some()
             {
-                return Err(ToolError::option(
-                    "Give one conversion and a separate output path.",
-                ));
+                return Err(ToolError::option(cold!(
+                    "Give one conversion and a separate output path."
+                )));
             }
             let op = Args(Some(first));
             let to = op.need("to")?;
@@ -82,7 +83,7 @@ impl McpServer {
             let bytes = match self.convert_source(bytes, Some(path), to, options, cx)? {
                 Out::Blob { bytes, .. } => bytes,
                 Out::Text(text) => text.into_bytes(),
-                _ => return Err(ToolError::option("Expected a converted document.")),
+                _ => return Err(ToolError::option(cold!("Expected a converted document."))),
             };
             return Ok(Change::Applied(Edited {
                 bytes,
@@ -94,11 +95,11 @@ impl McpServer {
             return office(a, ops, path, bytes, at, cx, format);
         }
         if choices.is_some() || is_docx(a, bytes, path) {
-            return Err(ToolError::option(
-                "This edit needs an Office document and office-edit support.",
-            ));
+            return Err(ToolError::option(cold!(
+                "This edit needs an Office document and office-edit support."
+            )));
         }
-        let mut result: Option<Edited> = None;
+        let mut text_ops = Vec::new();
         for item in ops.items() {
             only(
                 item,
@@ -106,12 +107,12 @@ impl McpServer {
             )?;
             let op = Args(Some(item));
             if !matches!(op.need("op")?, "text" | "replace-text") {
-                return Err(ToolError::option("Use text to edit a text file."));
+                return Err(ToolError::option(cold!("Use text to edit a text file.")));
             }
             let field = |name, alias| {
                 if item.lookup(alias).is_some() {
                     if item.lookup(name).is_some() {
-                        return Err(ToolError::option("Give each operation field once."));
+                        return Err(ToolError::option(cold!("Give each operation field once.")));
                     }
                     op.need(alias)
                 } else {
@@ -126,7 +127,7 @@ impl McpServer {
                 .map(|name| {
                     item.lookup(name)
                         .and_then(|v| v.as_bool())
-                        .ok_or_else(|| ToolError::option("all must be a boolean."))
+                        .ok_or_else(|| ToolError::option(cold!("all must be a boolean.")))
                 })
                 .transpose()?
                 .unwrap_or(false);
@@ -135,31 +136,19 @@ impl McpServer {
             } else {
                 None
             };
-            let text = Text {
+            text_ops.push(Text {
                 old: field("old", "find")?,
                 new: field("new", "replace")?,
                 at: one(at, selected)?,
                 all,
-            };
-            let input = result.as_ref().map_or(bytes, |last| last.bytes.as_slice());
-            let mut next = replace(path, input, text, a, cx)?;
-            if let Some(mut previous) = result {
-                previous.changes_json.push(',');
-                previous.changes_json.push_str(&next.changes_json);
-                if !super::fits(previous.changes_json.len(), cx) {
-                    return Err(super::over_limit("list of changes", cx));
-                }
-                next.changes_json = previous.changes_json;
-            }
-            result = Some(next);
+            });
         }
-        result
-            .map(Change::Applied)
-            .ok_or_else(|| ToolError::option("Missing operation."))
+        replace(path, bytes, &text_ops, a, cx).map(Change::Applied)
     }
 }
 
 #[cfg(feature = "office-edit")]
+#[inline(never)]
 fn office(
     a: Args<'_>,
     ops: JsonValue<'_>,
@@ -224,12 +213,12 @@ fn office(
     {
         return Err(ToolError::new(
             "E_ADDRESS_STALE",
-            "Inspect the current document.",
+            cold!("Inspect the current document."),
         ));
     }
     let timestamp = weavon::shared::archive_timestamp(cx);
     let (operations, identity) = edit::ops::parse(&spec.into_string(), format, timestamp, |_| {
-        Err("Give inline fill data.".into())
+        Err(cold!("Give inline fill data.").to_owned())
     })
     .map_err(ToolError::option)?;
     let mut answers = std::collections::BTreeMap::new();
@@ -237,15 +226,19 @@ fn office(
         for (key, v) in choices.entries() {
             let id = v
                 .as_str()
-                .ok_or_else(|| ToolError::option("Give candidate IDs as strings."))?;
+                .ok_or_else(|| ToolError::option(cold!("Give candidate IDs as strings.")))?;
             answers.insert(key.to_owned(), id.to_owned());
         }
     }
-    let intent = format!(
-        "{path}\0{}\0{}\0{identity}",
+    let intent = weavon_data::concat_slices(&[
+        path,
+        "\0",
         a.str("output").unwrap_or_default(),
-        a.flag("in_place")
-    );
+        "\0",
+        if a.flag("in_place") { "true" } else { "false" },
+        "\0",
+        &identity,
+    ]);
     match edit::execute_with_context(bytes, path, &operations, &answers, &intent, cx)? {
         Decision::Questions(asks) => {
             let mut w = JsonWriter::new();

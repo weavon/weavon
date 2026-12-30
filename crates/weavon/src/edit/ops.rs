@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
-use std::fmt;
 use std::num::NonZeroU32;
 
+use crate::ast::join_text;
 use crate::ast::json::{DEFAULT_MAX_DEPTH, JsonKind, JsonValue, parse_value};
 use crate::formats::format_from_extension;
 use crate::locator::{BlockNo, PageNo, Part, RowNo, parse_locator};
 use crate::{FormatId, Limits};
+use weavon_data::{concat_slices, concat2, concat3, concat4};
 use weavon_docx::edit::{Attribution, DocxInsert, MissingKeyPolicy, TemplateValue};
 use weavon_office::charts::{ChartKind, ChartSpec};
 use weavon_office::edit::{CellTarget, CellValue, PptxEdit, TextTarget, XlsxEdit};
@@ -35,15 +36,19 @@ impl Format {
             _ => None,
         }
     }
-}
 
-impl fmt::Display for Format {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+    const fn as_str(self) -> &'static str {
+        match self {
             Format::Docx => "DOCX",
             Format::Xlsx => "XLSX",
             Format::Pptx => "PPTX",
-        })
+        }
+    }
+}
+
+impl std::fmt::Display for Format {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -58,7 +63,7 @@ pub fn parse(
     read: ReadData,
 ) -> Found<(Vec<Op>, String)> {
     let tape = parse_value(spec, DEFAULT_MAX_DEPTH)
-        .map_err(|error| format!("The SPEC is not valid JSON: {error}"))?;
+        .map_err(|error| concat2("The SPEC is not valid JSON: ", &error.to_string()))?;
     let root = tape.root();
     let items: Vec<JsonValue<'_>> = match root.kind() {
         JsonKind::Array => root.items().collect(),
@@ -77,19 +82,14 @@ pub fn parse(
         }
     });
     let mut identity = identity.into_string();
-    let ops: Vec<Op> = items
-        .into_iter()
-        .enumerate()
-        .map(|(at, item)| {
-            op(format, &Fields(item, timestamp, read), &mut identity).map_err(|error| {
-                if numbered {
-                    format!("Operation {}: {error}", at + 1)
-                } else {
-                    error
-                }
-            })
-        })
-        .collect::<Found<Vec<_>>>()?;
+    let mut ops = Vec::with_capacity(items.len());
+    for (at, item) in items.into_iter().enumerate() {
+        match op(format, &Fields(item, timestamp, read), &mut identity) {
+            Ok(parsed) => ops.push(parsed),
+            Err(error) if numbered => return Err(join_text!("Operation ", at + 1, ": ", error)),
+            Err(error) => return Err(error),
+        }
+    }
     Ok((ops, identity))
 }
 
@@ -101,17 +101,7 @@ fn op(format: Format, f: &Fields<'_>, identity: &mut String) -> Found<Op> {
     let name = f.need("op")?;
     Ok(match (format, name) {
         (Format::Docx, "replace-text" | "text") => {
-            f.only(&[
-                "find",
-                "replace",
-                "all",
-                "at",
-                "para-id",
-                "part",
-                "track-changes",
-                "author",
-                "date",
-            ])?;
+            f.only("find replace all at para-id part track-changes author date")?;
             let track = if f.flag("track-changes")? {
                 Some(f.attribution()?)
             } else if f.one("author")?.is_some() || f.one("date")?.is_some() {
@@ -128,7 +118,7 @@ fn op(format: Format, f: &Fields<'_>, identity: &mut String) -> Found<Op> {
             }
         }
         (Format::Docx, "comment") => {
-            f.only(&["text", "author", "date", "find", "at", "para-id"])?;
+            f.only("text author date find at para-id")?;
             let on = match (f.text("find")?, f.paragraph()?) {
                 (Some(find), paragraph) => CommentOn::Text {
                     target: paragraph.map_or(DocxTarget::Body, DocxTarget::Paragraph),
@@ -144,14 +134,14 @@ fn op(format: Format, f: &Fields<'_>, identity: &mut String) -> Found<Op> {
             }
         }
         (Format::Docx, "insert-paragraph") => {
-            f.only(&["text", "at", "para-id"])?;
+            f.only("text at para-id")?;
             Op::DocxParagraph {
                 after: f.paragraph()?.ok_or("Give at or para-id.")?,
                 text: f.owned("text")?,
             }
         }
         (Format::Docx, "insert-table-row") => {
-            f.only(&["table", "after-row", "cell"])?;
+            f.only("table after-row cell")?;
             Op::DocxRow(DocxInsert::TableRow {
                 table: f.positive("table")?,
                 after_row: f.number("after-row")?.ok_or("Give after-row.")?,
@@ -159,13 +149,13 @@ fn op(format: Format, f: &Fields<'_>, identity: &mut String) -> Found<Op> {
             })
         }
         (Format::Docx, "fill") => {
-            f.only(&["data", "missing", "set"])?;
+            f.only("data missing set")?;
             let missing = match f.text("missing")? {
                 None | Some("error") => MissingKeyPolicy::Error,
                 Some("keep") => MissingKeyPolicy::Keep,
                 Some("empty") => MissingKeyPolicy::Empty,
                 Some(other) => {
-                    return Err(format!("missing is {other}, not error, keep or empty."));
+                    return Err(concat3("missing is ", other, ", not error, keep or empty."));
                 }
             };
             Op::DocxFill {
@@ -174,14 +164,14 @@ fn op(format: Format, f: &Fields<'_>, identity: &mut String) -> Found<Op> {
             }
         }
         (Format::Xlsx, "set-cell" | "cell") => {
-            f.only(&["at", "value", "type"])?;
+            f.only("at value type")?;
             Op::Xlsx(XlsxEdit::SetCells {
                 target: f.cells()?,
                 values: vec![vec![f.cell_value()?]],
             })
         }
         (Format::Xlsx, "replace-text") => {
-            f.only(&["at", "find", "replace", "all"])?;
+            f.only("at find replace all")?;
             Op::Xlsx(XlsxEdit::ReplaceText {
                 target: f.cells()?,
                 find: f.owned("find")?,
@@ -190,7 +180,7 @@ fn op(format: Format, f: &Fields<'_>, identity: &mut String) -> Found<Op> {
             })
         }
         (Format::Xlsx, "insert-row" | "delete-row") => {
-            f.only(&["sheet", "row", "count"])?;
+            f.only("sheet row count")?;
             let sheet = f.owned("sheet")?;
             let at =
                 RowNo::new(f.positive("row")?.get()).ok_or("The row is after the last row.")?;
@@ -203,7 +193,7 @@ fn op(format: Format, f: &Fields<'_>, identity: &mut String) -> Found<Op> {
             })
         }
         (Format::Xlsx, "chart") => {
-            f.only(&["at", "type", "title"])?;
+            f.only("at type title")?;
             let mut spec = ChartSpec::new(chart_kind(f.need("type")?)?);
             spec.title = f.text("title")?.map(str::to_owned);
             Op::XlsxChart {
@@ -212,16 +202,7 @@ fn op(format: Format, f: &Fields<'_>, identity: &mut String) -> Found<Op> {
             }
         }
         (Format::Pptx, "replace-text" | "text") => {
-            f.only(&[
-                "find",
-                "replace",
-                "all",
-                "at",
-                "slide",
-                "shape",
-                "paragraph",
-                "notes",
-            ])?;
+            f.only("find replace all at slide shape paragraph notes")?;
             Op::Pptx(PptxEdit::ReplaceText {
                 target: f.text_target()?,
                 find: f.owned("find")?,
@@ -230,7 +211,7 @@ fn op(format: Format, f: &Fields<'_>, identity: &mut String) -> Found<Op> {
             })
         }
         (Format::Pptx, "insert-slide") => {
-            f.only(&["slide", "title", "body"])?;
+            f.only("slide title body")?;
             Op::Pptx(PptxEdit::InsertSlide {
                 to: f.slide()?,
                 title: f.owned("title")?,
@@ -238,14 +219,21 @@ fn op(format: Format, f: &Fields<'_>, identity: &mut String) -> Found<Op> {
             })
         }
         (Format::Pptx, "chart") => {
-            f.only(&["slide", "spec"])?;
+            f.only("slide spec")?;
             Op::PptxChart {
                 slide: f.slide()?,
                 spec: ChartSpec::parse_block(f.need("spec")?, &Limits::default())
                     .map_err(|error| error.to_string())?,
             }
         }
-        _ => return Err(format!("{format} files have no operation {name}.")),
+        _ => {
+            return Err(concat4(
+                format.as_str(),
+                " files have no operation ",
+                name,
+                ".",
+            ));
+        }
     })
 }
 
@@ -258,59 +246,71 @@ fn chart_kind(name: &str) -> Found<ChartKind> {
         "pie" => ChartKind::Pie,
         "scatter" => ChartKind::Scatter,
         _ => {
-            return Err(format!(
-                "type is {name}, not bar, hbar, line, area, pie or scatter."
+            return Err(concat3(
+                "type is ",
+                name,
+                ", not bar, hbar, line, area, pie or scatter.",
             ));
         }
     })
 }
 
+#[inline(never)]
 fn locator_part(text: &str) -> Found<Part> {
     parse_locator("-", Some(text))
         .and_then(|(_, part)| part.ok_or(crate::locator::LocatorError::EmptyPart))
-        .map_err(|error| format!("{text}: {error}"))
+        .map_err(|error| concat3(text, ": ", &error.to_string()))
 }
 
 struct Fields<'t>(JsonValue<'t>, i64, ReadData);
 
 impl<'t> Fields<'t> {
-    fn only(&self, keys: &[&str]) -> Found<()> {
+    #[inline(never)]
+    fn only(&self, keys: &str) -> Found<()> {
         match self
             .0
             .entries()
-            .find(|(key, _)| *key != "op" && !keys.contains(key))
+            .find(|(key, _)| *key != "op" && !keys.split(' ').any(|k| k == *key))
         {
             None => Ok(()),
-            Some((key, _)) => Err(format!(
-                "The operation has no field {key}. Its fields are {}.",
-                keys.join(", ")
-            )),
+            Some((key, _)) => Err(concat_slices(&[
+                "The operation has no field ",
+                key,
+                ". Its fields are ",
+                &keys.replace(' ', ", "),
+                ".",
+            ])),
         }
     }
 
+    #[inline(never)]
     fn one(&self, key: &str) -> Found<Option<JsonValue<'t>>> {
         let mut found = self.0.entries().filter(|(name, _)| *name == key);
         let first = found.next().map(|(_, value)| value);
         match found.next() {
             None => Ok(first),
-            Some(_) => Err(format!("Give {key} once.")),
+            Some(_) => Err(concat3("Give ", key, " once.")),
         }
     }
 
+    #[inline(never)]
     fn text(&self, key: &str) -> Found<Option<&'t str>> {
         self.one(key)?
-            .map(|value| value.as_str().ok_or_else(|| format!("{key} is not text.")))
+            .map(|value| value.as_str().ok_or_else(|| concat2(key, " is not text.")))
             .transpose()
     }
 
+    #[inline(never)]
     fn need(&self, key: &str) -> Found<&'t str> {
-        self.text(key)?.ok_or_else(|| format!("Give {key}."))
+        self.text(key)?.ok_or_else(|| concat3("Give ", key, "."))
     }
 
+    #[inline(never)]
     fn owned(&self, key: &str) -> Found<String> {
         self.need(key).map(str::to_owned)
     }
 
+    #[inline(never)]
     fn number(&self, key: &str) -> Found<Option<u32>> {
         let Some(value) = self.one(key)? else {
             return Ok(None);
@@ -319,42 +319,52 @@ impl<'t> Fields<'t> {
             JsonKind::Number(raw) | JsonKind::String(raw) => raw.parse().map(Some).ok(),
             _ => None,
         }
-        .ok_or_else(|| format!("{key} is not a whole number."))
+        .ok_or_else(|| concat2(key, " is not a whole number."))
     }
 
+    #[inline(never)]
     fn positive(&self, key: &str) -> Found<NonZeroU32> {
-        let number = self.number(key)?.ok_or_else(|| format!("Give {key}."))?;
-        NonZeroU32::new(number).ok_or_else(|| format!("{key} is 0, and it counts from 1."))
+        let number = self
+            .number(key)?
+            .ok_or_else(|| concat3("Give ", key, "."))?;
+        NonZeroU32::new(number).ok_or_else(|| concat2(key, " is 0, and it counts from 1."))
     }
 
+    #[inline(never)]
     fn flag(&self, key: &str) -> Found<bool> {
         match self.one(key)?.map(|value| value.kind()) {
             None => Ok(false),
             Some(JsonKind::Bool(flag)) => Ok(flag),
-            Some(_) => Err(format!("{key} is not true or false.")),
+            Some(_) => Err(concat2(key, " is not true or false.")),
         }
     }
 
+    #[inline(never)]
     fn texts(&self, key: &str) -> Found<Vec<String>> {
         let mut texts = Vec::new();
         for (_, value) in self.0.entries().filter(|(name, _)| *name == key) {
-            let items: Vec<JsonValue<'t>> = match value.kind() {
-                JsonKind::Array => value.items().collect(),
-                _ => vec![value],
-            };
-            for item in items {
-                let text = item.as_str().ok_or_else(|| format!("{key} is not text."))?;
+            if matches!(value.kind(), JsonKind::Array) {
+                for item in value.items() {
+                    let text = item.as_str().ok_or_else(|| concat2(key, " is not text."))?;
+                    texts.push(text.to_owned());
+                }
+            } else {
+                let text = value
+                    .as_str()
+                    .ok_or_else(|| concat2(key, " is not text."))?;
                 texts.push(text.to_owned());
             }
         }
         Ok(texts)
     }
 
+    #[inline(never)]
     fn slide(&self) -> Found<PageNo> {
         let number = self.number("slide")?.ok_or("Give slide.")?;
-        PageNo::new(number).ok_or("slide is 0, and it counts from 1.".into())
+        PageNo::new(number).ok_or_else(|| "slide is 0, and it counts from 1.".into())
     }
 
+    #[inline(never)]
     fn docx_target(&self) -> Found<DocxTarget> {
         Ok(match (self.paragraph()?, self.text("part")?) {
             (Some(_), Some(_)) => return Err("Give one of at, para-id and part.".into()),
@@ -364,6 +374,7 @@ impl<'t> Fields<'t> {
         })
     }
 
+    #[inline(never)]
     fn attribution(&self) -> Found<Attribution> {
         let author = self.need("author")?;
         match self.text("date")? {
@@ -373,46 +384,51 @@ impl<'t> Fields<'t> {
         .map_err(|error| error.to_string())
     }
 
+    #[inline(never)]
     fn paragraph(&self) -> Found<Option<Paragraph>> {
         match (self.text("at")?, self.text("para-id")?) {
             (Some(_), Some(_)) => Err("Give at or para-id, not both.".into()),
             (Some(at), None) => match locator_part(at)? {
                 Part::DocBlock { block } => Ok(NonZeroU32::new(block.get()).map(Paragraph::Block)),
                 part @ Part::Heading { .. } => Ok(Some(Paragraph::Section(part))),
-                _ => Err(format!("{at} is not a paragraph block such as b12.")),
+                _ => Err(concat2(at, " is not a paragraph block such as b12.")),
             },
             (None, Some(id)) => u32::from_str_radix(id, 16)
                 .map(|id| Some(Paragraph::ParaId(id)))
-                .map_err(|_| format!("{id} is not a w14:paraId of hex digits.")),
+                .map_err(|_| concat2(id, " is not a w14:paraId of hex digits.")),
             (None, None) => Ok(None),
         }
     }
 
+    #[inline(never)]
     fn cells(&self) -> Found<CellTarget> {
         let at = self.need("at")?;
         let range = match at.rsplit_once('/') {
             Some((sheet, cells)) => {
                 let sheet = sheet.replace('#', "%23");
                 if cells.contains(':') {
-                    format!("{sheet}/{cells}")
+                    concat3(&sheet, "/", cells)
                 } else {
-                    format!("{sheet}/{cells}:{cells}")
+                    concat_slices(&[&sheet, "/", cells, ":", cells])
                 }
             }
             None => at.to_owned(),
         };
         match locator_part(&range)? {
             part @ Part::Range { .. } => Ok(CellTarget::Part(part)),
-            _ => Err(format!(
-                "{at} is not a cell or a range such as Data/B2 or Data/A1:C9."
+            _ => Err(concat2(
+                at,
+                " is not a cell or a range such as Data/B2 or Data/A1:C9.",
             )),
         }
     }
 
+    #[inline(never)]
     fn text_target(&self) -> Found<TextTarget> {
-        let shape_given = ["slide", "shape", "paragraph", "notes"]
-            .iter()
-            .any(|key| self.0.entries().any(|(name, _)| name == *key));
+        let shape_given = self
+            .0
+            .entries()
+            .any(|(name, _)| matches!(name, "slide" | "shape" | "paragraph" | "notes"));
         match self.text("at")? {
             Some(_) if shape_given => Err("Give at, or slide and shape, not both.".into()),
             Some(at) => locator_part(at).map(TextTarget::Part),
@@ -432,6 +448,7 @@ impl<'t> Fields<'t> {
         }
     }
 
+    #[inline(never)]
     fn cell_value(&self) -> Found<CellValue> {
         let value = self.one("value")?.map(|value| value.kind());
         Ok(match (self.text("type")?, value) {
@@ -442,19 +459,20 @@ impl<'t> Fields<'t> {
             (Some("number") | None, Some(JsonKind::Number(text)))
             | (Some("number"), Some(JsonKind::String(text))) => CellValue::Number(
                 text.parse()
-                    .map_err(|_| format!("value {text} is not a number."))?,
+                    .map_err(|_| concat3("value ", text, " is not a number."))?,
             ),
             (Some("bool") | None, Some(JsonKind::Bool(flag))) => CellValue::Bool(flag),
             (Some("bool"), Some(JsonKind::String("true"))) => CellValue::Bool(true),
             (Some("bool"), Some(JsonKind::String("false"))) => CellValue::Bool(false),
             (Some("formula"), Some(JsonKind::String(text))) => CellValue::Formula(text.to_owned()),
-            (Some(kind), _) => return Err(format!("The value is not of type {kind}.")),
+            (Some(kind), _) => return Err(concat3("The value is not of type ", kind, ".")),
             (None, Some(_)) => {
                 return Err("value is not text, a number, true, false or null.".into());
             }
         })
     }
 
+    #[inline(never)]
     fn fill_data(&self, identity: &mut String) -> Found<BTreeMap<String, TemplateValue>> {
         let data = self.one("data")?;
         let mut map = match data {
@@ -462,9 +480,10 @@ impl<'t> Fields<'t> {
                 JsonKind::String(path) => {
                     let bytes = (self.2)(path)?;
                     let text = std::str::from_utf8(&bytes)
-                        .map_err(|_| format!("{path} is not UTF-8 text."))?;
-                    let tape = parse_value(text, DEFAULT_MAX_DEPTH)
-                        .map_err(|error| format!("{path} is not valid JSON: {error}"))?;
+                        .map_err(|_| concat2(path, " is not UTF-8 text."))?;
+                    let tape = parse_value(text, DEFAULT_MAX_DEPTH).map_err(|error| {
+                        concat3(path, " is not valid JSON: ", &error.to_string())
+                    })?;
                     let mut json = crate::ast::json::JsonWriter::new();
                     json.aeson_value(tape.root());
                     identity.push_str(&crate::shared::sha256_hex(json.into_string().as_bytes()));
@@ -490,40 +509,40 @@ impl<'t> Fields<'t> {
 
 /// Reads a JSON object of the fill data. `at` names the object in an error,
 /// for example `tags[0]`, and is empty for the whole data.
+#[inline(never)]
 fn template_map(value: JsonValue<'_>, at: &str) -> Found<BTreeMap<String, TemplateValue>> {
     if !matches!(value.kind(), JsonKind::Object) {
         return Err(if at.is_empty() {
             "The fill data is not a JSON object.".into()
         } else {
-            format!("{at} in the fill data is not a JSON object.")
+            concat2(at, " in the fill data is not a JSON object.")
         });
     }
     let mut map = BTreeMap::new();
     for (key, value) in value.entries() {
-        let at = if at.is_empty() {
+        let next = if at.is_empty() {
             key.to_owned()
         } else {
-            format!("{at}.{key}")
+            concat3(at, ".", key)
         };
-        map.insert(key.to_owned(), template_value(value, &at)?);
+        map.insert(key.to_owned(), template_value(value, &next)?);
     }
     Ok(map)
 }
 
+#[inline(never)]
 fn template_value(value: JsonValue<'_>, at: &str) -> Found<TemplateValue> {
     Ok(match value.kind() {
         JsonKind::Null => TemplateValue::Null,
         JsonKind::Bool(flag) => TemplateValue::Bool(flag),
         JsonKind::Number(text) | JsonKind::String(text) => TemplateValue::Text(text.to_owned()),
         JsonKind::Array => {
-            let item = |(index, item)| template_map(item, &format!("{at}[{index}]"));
-            TemplateValue::List(
-                value
-                    .items()
-                    .enumerate()
-                    .map(item)
-                    .collect::<Found<Vec<_>>>()?,
-            )
+            let mut list = Vec::new();
+            for (index, item) in value.items().enumerate() {
+                let path = join_text!(at, "[", index, "]");
+                list.push(template_map(item, &path)?);
+            }
+            TemplateValue::List(list)
         }
         JsonKind::Object => TemplateValue::Map(template_map(value, at)?),
     })

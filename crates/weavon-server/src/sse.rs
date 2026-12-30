@@ -353,6 +353,11 @@ impl ServeHandle {
         self.addr
     }
 
+    /// Returns `true` when the listener thread has stopped.
+    pub fn is_finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
     /// Stops the server and waits for its accept thread.
     pub fn shutdown(self) {}
 

@@ -127,7 +127,18 @@ impl McpServer {
     }
 
     pub(super) fn read_file(&self, path: &str, cx: &mut Context) -> Result<Vec<u8>, ToolError> {
-        retry(cx, |cx, busy| self.try_read_file(path, cx, busy))
+        self.read_file_limit(path, cx.limits.max_input_size, cx)
+    }
+
+    pub(super) fn read_file_limit(
+        &self,
+        path: &str,
+        limit: u64,
+        cx: &mut Context,
+    ) -> Result<Vec<u8>, ToolError> {
+        retry(cx, |cx, busy| {
+            self.try_read_file_limit(path, limit, cx, busy)
+        })
     }
 
     pub(super) fn try_read_file(
@@ -136,8 +147,17 @@ impl McpServer {
         cx: &mut Context,
         busy: &mut Busy,
     ) -> Result<Vec<u8>, ToolError> {
+        self.try_read_file_limit(path, cx.limits.max_input_size, cx, busy)
+    }
+
+    fn try_read_file_limit(
+        &self,
+        path: &str,
+        limit: u64,
+        cx: &mut Context,
+        busy: &mut Busy,
+    ) -> Result<Vec<u8>, ToolError> {
         let full = self.full_path(path)?;
-        let limit = cx.limits.max_input_size;
         let max_input = usize::try_from(limit).unwrap_or(usize::MAX);
         let read = cx.host().read_file_limited(&full, max_input);
         read.map_err(|error| {
@@ -498,29 +518,50 @@ fn math_method(name: &str) -> Result<HtmlMathMethod, ToolError> {
     })
 }
 
+#[inline(never)]
+fn read_pdf_pages(bytes: &[u8], cx: &mut Context) -> Result<Vec<weavon_pages::Page>, ToolError> {
+    let mut pages = Vec::new();
+    for page in weavon_pdf::extract_pdf_pages(bytes, cx)? {
+        pages.push(page?);
+    }
+    Ok(pages)
+}
+
 impl McpServer {
+    #[inline(never)]
+    fn read_budgeted(
+        &self,
+        name: &str,
+        budget: &mut u64,
+        cx: &mut Context,
+    ) -> Result<Vec<u8>, ToolError> {
+        let bytes = self.read_file(name, cx)?;
+        *budget = budget
+            .checked_sub(bytes.len() as u64)
+            .ok_or_else(|| ToolError::limit(cold!("Diff inputs exceed the input limit.")))?;
+        Ok(bytes)
+    }
+
+    #[inline(never)]
     pub(super) fn diff(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         if let Some(paths) = a.0.and_then(|args| args.lookup("paths")) {
             let op = a.str("op").unwrap_or("content");
             if !matches!(op, "content" | "pages" | "matrix") {
-                return Err(ToolError::option("Choose content, pages or matrix."));
+                return Err(ToolError::option(cold!("Choose content, pages or matrix.")));
             }
+            let mut budget = cx.limits.max_input_size;
             if op == "matrix" {
                 use weavon_align::matrix::{MatrixOptions, clause_matrix};
                 let mut docs = Vec::new();
-                let mut budget = cx.limits.max_input_size;
                 for entry in paths.items() {
                     let name = entry
                         .as_str()
-                        .ok_or_else(|| ToolError::option("Give paths as strings."))?;
-                    let bytes = self.read_file(name, cx)?;
-                    budget = budget
-                        .checked_sub(bytes.len() as u64)
-                        .ok_or_else(|| ToolError::limit("Matrix inputs exceed the input limit."))?;
+                        .ok_or_else(|| ToolError::option(cold!("Give paths as strings.")))?;
+                    let bytes = self.read_budgeted(name, &mut budget, cx)?;
                     docs.push((name, parse_bytes(Some(name), &bytes, a, cx)?));
                 }
                 if docs.len() < 2 {
-                    return Err(ToolError::option("Give at least two paths."));
+                    return Err(ToolError::option(cold!("Give at least two paths.")));
                 }
                 let named = docs
                     .iter()
@@ -534,31 +575,36 @@ impl McpServer {
                 return Ok(Out::Text(matrix.to_json(None)));
             }
             let mut paths = paths.items();
-            let invalid = || ToolError::option("Give at least two paths.");
+            let invalid = || ToolError::option(cold!("Give at least two paths."));
             let first = paths.next().and_then(|p| p.as_str()).ok_or_else(invalid)?;
-            let bytes = self.read_file(first, cx)?;
+            let bytes = self.read_budgeted(first, &mut budget, cx)?;
             if bytes.is_empty() {
-                return Err(ToolError::new("E_INPUT", "Empty input."));
+                return Err(ToolError::new("E_INPUT", cold!("Empty input.")));
             }
-            let old = parse_bytes(Some(first), &bytes, a, cx)?;
+            let first_pages = if op == "pages" {
+                Some(read_pdf_pages(&bytes, cx)?)
+            } else {
+                None
+            };
+            let old = if op == "pages" {
+                None
+            } else {
+                Some(parse_bytes(Some(first), &bytes, a, cx)?)
+            };
             let mut out = String::new();
             for item in paths {
                 let name = item.as_str().ok_or_else(invalid)?;
-                let other = self.read_file(name, cx)?;
+                let other = self.read_budgeted(name, &mut budget, cx)?;
                 if other.is_empty() {
-                    return Err(ToolError::new("E_INPUT", "Empty input."));
+                    return Err(ToolError::new("E_INPUT", cold!("Empty input.")));
                 }
-                let new = parse_bytes(Some(name), &other, a, cx)?;
                 out.push_str(name);
                 out.push('\n');
-                if op == "pages" {
-                    let pages = |bytes: &[u8]| {
-                        weavon_pdf::extract_pdf_pages(bytes, cx)?
-                            .collect::<weavon::Result<Vec<_>>>()
-                    };
+                if let Some(base_pages) = &first_pages {
+                    let other_pages = read_pdf_pages(&other, cx)?;
                     let delta = weavon_pages::page_diff::page_diff(
-                        &pages(&bytes)?,
-                        &pages(&other)?,
+                        base_pages,
+                        &other_pages,
                         &Default::default(),
                     )
                     .map_err(|e| ToolError::option(e.to_string()))?;
@@ -567,7 +613,8 @@ impl McpServer {
                             out.push_str(&weavon_ast::join_text!("p", i + 1, "\n"));
                         }
                     }
-                } else {
+                } else if let Some(old) = &old {
+                    let new = parse_bytes(Some(name), &other, a, cx)?;
                     out.push_str(&render_criticmarkup_diff(&compare(
                         old.document(),
                         new.document(),
@@ -575,7 +622,7 @@ impl McpServer {
                     )?));
                 }
                 if out.len() as u64 > cx.limits.max_output_size {
-                    return Err(ToolError::limit("Diff exceeds the output limit."));
+                    return Err(ToolError::limit(cold!("Diff exceeds the output limit.")));
                 }
             }
             return if out.is_empty() {

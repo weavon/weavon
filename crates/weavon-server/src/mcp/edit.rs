@@ -19,7 +19,7 @@ use super::tools::{Out, ToolError};
 use super::{Args, McpServer, is_binary_format, too_large};
 use weavon::document_tools::{Selected, analysis_id, locate};
 mod replay;
-pub(super) use replay::Replay;
+pub(super) use replay::ReplayStore;
 mod operations;
 use crate::rpc::quote as q;
 
@@ -85,9 +85,9 @@ impl McpServer {
         };
         let ops = a.0.and_then(|v| v.lookup("ops"));
         if ops.is_some() && !dry_run && expected.is_none() {
-            return Err(ToolError::option(
-                "Give expect_sha256 from inspect before editing.",
-            ));
+            return Err(ToolError::option(cold!(
+                "Give expect_sha256 from inspect before editing."
+            )));
         }
         let destination = match (a.flag("in_place"), a.str("output"), expected) {
             (true, Some(_), _) => {
@@ -144,7 +144,7 @@ impl McpServer {
                 if self.read_file(path, cx)? != bytes {
                     return Err(ToolError::new(
                         "E_CONFLICT",
-                        "The source changed during the edit.",
+                        cold!("The source changed during the edit."),
                     ));
                 }
                 if target
@@ -262,6 +262,7 @@ struct Receipt<'a> {
 }
 
 impl Receipt<'_> {
+    #[inline(never)]
     fn result(&self, changes: &str, unchanged: bool) -> Out {
         let undo = (self.in_place && !self.dry_run).then(|| undo_name(self.path, &self.old));
         Out::Members(say!(
@@ -380,7 +381,7 @@ pub(super) fn selected_part(
     if address.contains('#') && Path::new(locator.path()) != Path::new(path) {
         return Err(ToolError::new(
             "E_ADDRESS",
-            "The address names another file.",
+            cold!("The address names another file."),
         ));
     }
     Ok(locator.part().clone())
@@ -390,23 +391,27 @@ pub(super) fn selected_part(
 fn replace(
     path: &str,
     bytes: &[u8],
-    op: operations::Text<'_>,
+    ops: &[operations::Text<'_>],
     a: Args<'_>,
     cx: &mut Context,
 ) -> Result<Edited, ToolError> {
-    let operations::Text { old, new, at, all } = op;
-    if old.is_empty() {
-        return Err(ToolError::option(cold!("argument `old` must not be empty")));
-    }
     if is_docx(a, bytes, path) {
         #[cfg(feature = "office-edit")]
         {
-            if at.is_some() && a.str("address").is_none() {
-                return Err(ToolError::option(
-                    "Select a DOCX part with an operation in ops.",
-                ));
+            let [op] = ops else {
+                return Err(ToolError::option(cold!(
+                    "Select a DOCX part with an operation in ops."
+                )));
+            };
+            if op.old.is_empty() {
+                return Err(ToolError::option(cold!("argument `old` must not be empty")));
             }
-            return docx::replace(path, bytes, old, new, a, cx);
+            if op.at.is_some() && a.str("address").is_none() {
+                return Err(ToolError::option(cold!(
+                    "Select a DOCX part with an operation in ops."
+                )));
+            }
+            return docx::replace(path, bytes, op.old, op.new, a, cx);
         }
         #[cfg(not(feature = "office-edit"))]
         return Err(ToolError::option(cold!(
@@ -417,13 +422,13 @@ fn replace(
         return Err(ToolError::option(not_editable()));
     }
     let text = std::str::from_utf8(bytes).map_err(|_| ToolError::option(not_editable()))?;
-    let parsed = parse_bytes(Some(path), bytes, a, cx);
-    let (parsed, range) = if let Some(address) = at {
+    let any_scoped = ops.iter().any(|op| op.at.is_some());
+    let parsed = if any_scoped {
         if a.str("expect_sha256").is_none() {
             return Err(ToolError::option(cold!("`address` needs `expect_sha256`")));
         }
         let analysis = a.need("analysis_id")?;
-        let doc = parsed?;
+        let doc = parse_bytes(Some(path), bytes, a, cx)?;
         if analysis_id(doc.revision()) != analysis {
             return Err(ToolError::new(
                 "E_ADDRESS_STALE",
@@ -431,66 +436,100 @@ fn replace(
             )
             .untrusted());
         }
-        let part = selected_part(path, address)?;
-        let missing =
-            || ToolError::new("E_ADDRESS", "This selection has no editable source range.");
-        let range = match doc.selection(&part, cx)? {
-            Selected::Blocks(blocks) if !blocks.is_empty() => {
-                doc.block_range(blocks.start).ok_or_else(missing)?.start
-                    ..doc.block_range(blocks.end - 1).ok_or_else(missing)?.end
-            }
-            Selected::Spans(spans) => {
-                let start = spans.first().ok_or_else(missing)?.bytes.start;
-                let end = spans.last().ok_or_else(missing)?.bytes.end;
-                if spans.windows(2).any(|pair| {
-                    doc.text()
-                        .and_then(|t| t.get(pair[0].bytes.end..pair[1].bytes.start))
-                        .is_none_or(|v| !v.trim().is_empty())
-                }) {
-                    return Err(missing());
-                }
-                start..end
-            }
-            _ => return Err(missing()),
-        };
-        (Some(doc), raw_range(text, range))
+        Some(doc)
     } else {
         if a.str("analysis_id").is_some() {
             return Err(ToolError::option(cold!("`analysis_id` needs `address`")));
         }
-        (parsed.ok(), 0..text.len())
+        parse_bytes(Some(path), bytes, a, cx).ok()
     };
-    let scope = at.unwrap_or(path);
-    let selection = text
-        .get(range.clone())
-        .ok_or_else(|| ToolError::option(cold!("The source range is invalid.")))?;
-    let replaced = match selection.matches(old).count() {
-        0 => return Err(no_match(scope)),
-        count if count > 1 && !all => return Err(ambiguous(scope, count)),
-        count => count,
-    };
-    let size = new
-        .len()
-        .checked_mul(replaced)
-        .and_then(|added| (text.len() - old.len() * replaced).checked_add(added))
-        .filter(|&size| fits(size, cx))
-        .ok_or_else(|| over_limit("edited file", cx))?;
+    let mut spans = Vec::new();
+    for op in ops {
+        if op.old.is_empty() {
+            return Err(ToolError::option(cold!("argument `old` must not be empty")));
+        }
+        let range = if let Some(address) = op.at {
+            let missing = || {
+                ToolError::new(
+                    "E_ADDRESS",
+                    cold!("This selection has no editable source range."),
+                )
+            };
+            let doc = parsed.as_ref().ok_or_else(missing)?;
+            let part = selected_part(path, address)?;
+            let range = match doc.selection(&part, cx)? {
+                Selected::Blocks(blocks) if !blocks.is_empty() => {
+                    doc.block_range(blocks.start).ok_or_else(missing)?.start
+                        ..doc.block_range(blocks.end - 1).ok_or_else(missing)?.end
+                }
+                Selected::Spans(selected_spans) => {
+                    let start = selected_spans.first().ok_or_else(missing)?.bytes.start;
+                    let end = selected_spans.last().ok_or_else(missing)?.bytes.end;
+                    if selected_spans.windows(2).any(|pair| {
+                        doc.text()
+                            .and_then(|t| t.get(pair[0].bytes.end..pair[1].bytes.start))
+                            .is_none_or(|v| !v.trim().is_empty())
+                    }) {
+                        return Err(missing());
+                    }
+                    start..end
+                }
+                _ => return Err(missing()),
+            };
+            raw_range(text, range)
+        } else {
+            0..text.len()
+        };
+        let scope = op.at.unwrap_or(path);
+        let selection = text
+            .get(range.clone())
+            .ok_or_else(|| ToolError::option(cold!("The source range is invalid.")))?;
+        let before = spans.len();
+        for (number, (offset, _)) in selection.match_indices(op.old).enumerate() {
+            if number % ITEMS_PER_DEADLINE_CHECK == 0 {
+                cx.check_deadline()?;
+            }
+            let start = offset + range.start;
+            spans.push((start, start + op.old.len(), op.new));
+        }
+        let replaced = spans.len() - before;
+        if replaced == 0 {
+            return Err(no_match(scope));
+        }
+        if replaced > 1 && !op.all {
+            return Err(ambiguous(scope, replaced));
+        }
+    }
+    spans.sort_cold_by_key(|&(start, end, _)| (start, end));
+    if spans.windows(2).any(|pair| pair[1].0 < pair[0].1) {
+        return Err(ToolError::new(
+            "E_CONFLICT",
+            cold!("Operations modify overlapping text."),
+        ));
+    }
+    let mut size = text.len();
+    for &(start, end, new) in &spans {
+        size = size
+            .checked_sub(end - start)
+            .and_then(|n| n.checked_add(new.len()))
+            .filter(|&size| fits(size, cx))
+            .ok_or_else(|| over_limit("edited file", cx))?;
+    }
     let mut edited = String::with_capacity(size);
     let mut changes = String::new();
     let mut cursor = DecodeCursor::new(text);
     let mut copied = 0;
-    for (number, (offset, _)) in selection.match_indices(old).enumerate() {
-        let offset = offset + range.start;
+    for (number, (start, end, new)) in spans.into_iter().enumerate() {
         if number % ITEMS_PER_DEADLINE_CHECK == 0 {
             cx.check_deadline()?;
         }
-        edited.push_str(text.at(copied..offset));
+        edited.push_str(text.at(copied..start));
         edited.push_str(new);
-        copied = offset + old.len();
+        copied = end;
         let Place {
             line,
             decoded_offset,
-        } = cursor.advance(offset);
+        } = cursor.advance(start);
         let address = parsed.as_ref().and_then(|p| {
             p.block_at(decoded_offset)
                 .and_then(|index| p.address(index))
@@ -735,6 +774,7 @@ fn writable(source: Permissions) -> Permissions {
     }
 }
 
+#[inline(never)]
 fn raw_range(text: &str, range: std::ops::Range<usize>) -> std::ops::Range<usize> {
     let bom = if text.starts_with('\u{feff}') { 3 } else { 0 };
     let mut raw = range.start + bom..range.end + bom;

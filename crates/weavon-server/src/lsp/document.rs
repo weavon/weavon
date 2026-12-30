@@ -261,14 +261,21 @@ impl Doc {
 
     /// Commit a batch only after every edit has succeeded against its predecessor.
     pub(super) fn change(&mut self, changes: JsonValue<'_>, utf8: bool) -> Option<()> {
+        const MAX_CONTENT_CHANGES: usize = 8_192;
+        const MAX_DOC_BYTES: usize = 16 << 20;
         if !changes.is_array() || changes.items().next().is_none() {
             return None;
         }
         let mut text = self.text.clone();
-        let mut index = None;
+        let mut index = self.index.clone();
+        let mut applied = 0usize;
         for change in changes.items() {
+            applied += 1;
+            if applied > MAX_CONTENT_CHANGES {
+                return None;
+            }
             let replacement = change.lookup("text")?.as_str()?;
-            if let Some(range) = change.lookup("range") {
+            if let Some(range) = change.lookup("range").filter(|r| !r.is_null()) {
                 let position = |end| {
                     let pos = range.lookup(end)?;
                     let get = |key| usize::try_from(pos.lookup(key)?.as_u64()?).ok();
@@ -280,7 +287,7 @@ impl Doc {
                 }
                 let lines = Lines {
                     text: &text,
-                    index: index.as_ref().unwrap_or(&self.index),
+                    index: &index,
                     unit: if utf8 {
                         ColumnUnit::Utf8
                     } else {
@@ -296,34 +303,53 @@ impl Doc {
                 let (start, left) = place(first)?;
                 let (end, right) = place(last)?;
                 if left || right {
-                    // The index rounds up. Retain each unmatched half as U+FFFD.
-                    if start == end && left && right && replacement.is_empty() {
-                        continue;
+                    let edit_start = if left { start.checked_sub(4)? } else { start };
+                    let prefix = if left {
+                        text.get(edit_start..start)?.encode_utf16().next()
+                    } else {
+                        None
+                    };
+                    let suffix = if right {
+                        text.get(end.checked_sub(4)?..end)?.encode_utf16().nth(1)
+                    } else {
+                        None
+                    };
+                    let units: Vec<u16> = prefix
+                        .into_iter()
+                        .chain(replacement.encode_utf16())
+                        .chain(suffix)
+                        .collect();
+                    let insert = String::from_utf16_lossy(&units);
+                    let next_len = text
+                        .len()
+                        .checked_sub(end - edit_start)?
+                        .checked_add(insert.len())?;
+                    if next_len > MAX_DOC_BYTES {
+                        return None;
                     }
-                    let mut insert = String::new();
-                    if left {
-                        insert.push('\u{fffd}');
-                    }
-                    insert.push_str(replacement);
-                    if right {
-                        insert.push('\u{fffd}');
-                    }
-                    text.replace_range(
-                        if left { start.checked_sub(4)? } else { start }..end,
-                        &insert,
-                    );
+                    text.replace_range(edit_start..end, &insert);
+                    index.apply_edit(&text, edit_start, end, insert.len(), true);
                 } else {
+                    let next_len = text
+                        .len()
+                        .checked_sub(end - start)?
+                        .checked_add(replacement.len())?;
+                    if next_len > MAX_DOC_BYTES {
+                        return None;
+                    }
                     text.replace_range(start..end, replacement);
+                    index.apply_edit(&text, start, end, replacement.len(), true);
                 }
             } else {
+                if replacement.len() > MAX_DOC_BYTES {
+                    return None;
+                }
                 replacement.clone_into(&mut text);
+                index = text_index(&text);
             }
-            index = Some(text_index(&text));
         }
-        if let Some(index) = index {
-            self.index = index;
-            self.text = text;
-        }
+        self.index = index;
+        self.text = text;
         Some(())
     }
 
@@ -558,5 +584,54 @@ mod tests {
                 assert_eq!(doc.index, LineIndex::new(&model), "{changes}");
             }
         }
+    }
+
+    #[test]
+    fn lsp_change_handles_null_range_cross_surrogate_bounds_and_incremental_index() {
+        let mut doc = Doc::new("untitled:s", "# 😀😁\n".to_owned(), None);
+        let null_sync = r##"[{"range":null,"text":"# 😀😁\n"}]"##;
+        doc.change(
+            crate::rpc::parse(null_sync.as_bytes()).unwrap().root(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(doc.text, "# 😀😁\n");
+        let split = r#"[{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":5}},"text":""}]"#;
+        doc.change(crate::rpc::parse(split.as_bytes()).unwrap().root(), false)
+            .unwrap();
+        assert_eq!(doc.text, "# 😁\n");
+        assert_eq!(doc.index, LineIndex::new(&doc.text));
+
+        let line = format!("{}\n", "a".repeat(1023));
+        let mut big = Doc::new("untitled:big", line.repeat(1024), None);
+        let mut batch = String::from("[");
+        for i in 0..4000 {
+            if i > 0 {
+                batch.push(',');
+            }
+            let row = i % 1024;
+            batch.push_str(&format!(
+                r#"{{"range":{{"start":{{"line":{row},"character":0}},"end":{{"line":{row},"character":1}}}},"text":"b"}}"#
+            ));
+        }
+        batch.push(']');
+        big.change(crate::rpc::parse(batch.as_bytes()).unwrap().root(), false)
+            .unwrap();
+        assert_eq!(big.index, LineIndex::new(&big.text));
+
+        let too_many = format!(
+            "[{}]",
+            vec![r#"{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"text":""}"#; 8193]
+                .join(",")
+        );
+        let before = doc.text.clone();
+        assert!(
+            doc.change(
+                crate::rpc::parse(too_many.as_bytes()).unwrap().root(),
+                false
+            )
+            .is_none()
+        );
+        assert_eq!(doc.text, before);
     }
 }

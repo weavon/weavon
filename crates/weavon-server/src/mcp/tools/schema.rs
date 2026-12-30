@@ -8,7 +8,7 @@ pub(super) fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "inspect" => (
             cold!(
-                r#"{"type":"object","properties":{"format":{"type":"string"},"blocks":{"type":"integer"},"metadata":{"type":"array"},"outline":{"type":"array"},"parts":{"type":"array"},"revision":{"type":"object"},"untrusted":{"type":"boolean"}}}"#
+                r#"{"type":"object","properties":{"format":{"type":"string"},"blocks":{"type":"integer"},"metadata":{"type":"array"},"outline":{"type":"array"},"parts":{"type":"array"},"tree":{"type":"array"},"revision":{"type":"object"},"untrusted":{"type":"boolean"}}}"#
             ),
             cold!(r#"{"path":"a.md"}"#),
         ),

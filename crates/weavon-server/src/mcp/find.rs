@@ -80,6 +80,7 @@ fn part_texts(
         .collect())
 }
 
+#[inline(never)]
 fn excerpt(text: &str, found: Range<usize>) -> &str {
     let half = MAX_MATCH_TEXT.saturating_sub(found.len()) / 2;
     let start = found
@@ -93,6 +94,7 @@ fn excerpt(text: &str, found: Range<usize>) -> &str {
     text.get(start..end).unwrap_or_default().trim()
 }
 
+#[inline(never)]
 fn match_at(text: &str, needle: &str, case_sensitive: bool) -> Option<Range<usize>> {
     if case_sensitive {
         return text.find(needle).map(|at| at..at + needle.len());
@@ -112,6 +114,7 @@ fn match_at(text: &str, needle: &str, case_sensitive: bool) -> Option<Range<usiz
     Some(original(found)..original(found + needle.len()))
 }
 
+#[inline(never)]
 fn match_json(path: &str, line: Option<usize>, text: &str, address: Option<String>) -> String {
     let line = line.map_or_else(String::new, |line| {
         weavon_ast::join_text!(r#","line":"#, line)
@@ -140,6 +143,7 @@ struct Found {
 impl Found {
     /// Adds a match. Returns `false`, and adds nothing, when the matches are
     /// at the limit.
+    #[inline(never)]
     fn push(
         &mut self,
         path: &str,
@@ -158,6 +162,7 @@ impl Found {
 
     /// Records a file that the call could not search. The result keeps at
     /// most `limit` of their paths.
+    #[inline(never)]
     fn skip(&mut self, path: &str) {
         if self.skipped.len() < self.limit {
             self.skipped.push(q(path));
@@ -177,46 +182,195 @@ fn search_path(path: &str) -> Result<&str, ToolError> {
     })
 }
 
+struct Query<'a> {
+    needle: &'a str,
+    tokens: Vec<&'a str>,
+    literal: bool,
+    case_sensitive: bool,
+}
+
+fn is_word_sep(c: char) -> bool {
+    !c.is_alphanumeric() && c != '_'
+}
+
+fn has_word(text: &str, word: &str) -> bool {
+    text.split(is_word_sep).any(|s| s == word)
+}
+
+impl Query<'_> {
+    fn fold<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        if self.case_sensitive {
+            std::borrow::Cow::Borrowed(text)
+        } else {
+            std::borrow::Cow::Owned(text.to_lowercase())
+        }
+    }
+
+    #[inline(never)]
+    fn matches(&self, text: &str) -> bool {
+        let value = self.fold(text);
+        if self.literal {
+            value.contains(self.needle)
+        } else {
+            self.tokens.iter().all(|word| has_word(&value, word))
+        }
+    }
+
+    #[inline(never)]
+    fn has_any_token(&self, text: &str) -> bool {
+        let value = self.fold(text);
+        self.tokens.iter().any(|word| has_word(&value, word))
+    }
+
+    #[inline(never)]
+    fn all_tokens_across(&self, texts: &[(String, Option<String>)]) -> bool {
+        self.tokens
+            .iter()
+            .all(|word| texts.iter().any(|(t, _)| has_word(&self.fold(t), word)))
+    }
+}
+
+#[inline(never)]
+fn search_parts(
+    file: &str,
+    texts: Vec<(String, Option<String>)>,
+    query: &Query<'_>,
+    found: &mut Found,
+    cx: &Context,
+) -> Result<bool, ToolError> {
+    let before = found.matches.len();
+    for (index, (text, address)) in texts.iter().enumerate() {
+        if index % ITEMS_PER_DEADLINE_CHECK == 0 {
+            cx.check_deadline()?;
+        }
+        if query.matches(text) && !found.push(file, None, text, address.clone()) {
+            return Ok(false);
+        }
+    }
+    if !query.literal
+        && found.matches.len() == before
+        && query.all_tokens_across(&texts)
+        && let Some((text, address)) = texts.into_iter().find(|(t, _)| query.has_any_token(t))
+        && !found.push(file, None, &text, address)
+    {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+#[inline(never)]
+fn scan_lines(
+    file: &str,
+    text: &str,
+    parsed: Option<&AddressedDocument>,
+    query: &Query<'_>,
+    any_token: bool,
+    found: &mut Found,
+    cx: &Context,
+) -> Result<bool, ToolError> {
+    let mut offset = 0;
+    for (number, line) in text.split_inclusive('\n').enumerate() {
+        if number % ITEMS_PER_DEADLINE_CHECK == 0 {
+            cx.check_deadline()?;
+        }
+        let start = offset;
+        offset += line.len();
+        let hit = if any_token {
+            query.has_any_token(line)
+        } else {
+            query.matches(line)
+        };
+        if !hit {
+            continue;
+        }
+        let address = parsed.and_then(|p| p.block_at(start).and_then(|index| p.address(index)));
+        if !found.push(file, Some(number + 1), line, address) {
+            return Ok(false);
+        }
+        if any_token {
+            break;
+        }
+    }
+    Ok(true)
+}
+
+#[inline(never)]
+fn search_lines(
+    file: &str,
+    bytes: &[u8],
+    a: Args<'_>,
+    query: &Query<'_>,
+    found: &mut Found,
+    cx: &mut Context,
+    single: bool,
+) -> Result<bool, ToolError> {
+    let raw = match std::str::from_utf8(bytes) {
+        Ok(raw) if !raw.contains('\0') => raw,
+        _ if single => {
+            return Err(ToolError::new(
+                "E_FORMAT",
+                cold!("Unsupported binary input."),
+            ));
+        }
+        _ => {
+            found.skip(file);
+            return Ok(true);
+        }
+    };
+    if !query.matches(raw) {
+        return Ok(true);
+    }
+    let parsed = parse_bytes(Some(file), bytes, a, cx).ok();
+    let text = parsed
+        .as_ref()
+        .and_then(AddressedDocument::text)
+        .unwrap_or(raw);
+    let before = found.matches.len();
+    if !scan_lines(file, text, parsed.as_ref(), query, false, found, cx)? {
+        return Ok(false);
+    }
+    if !query.literal && found.matches.len() == before {
+        return scan_lines(file, text, parsed.as_ref(), query, true, found, cx);
+    }
+    Ok(true)
+}
+
 impl McpServer {
+    #[inline(never)]
     pub(super) fn find(&self, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
         let limit = a.num("limit").unwrap_or(DEFAULT_MATCHES);
         if limit == 0 {
-            return Err(ToolError::option("limit must be positive"));
+            return Err(ToolError::option(cold!("limit must be positive")));
         }
-        let query = a.need("query")?;
-        if query.is_empty() {
+        let raw_query = a.need("query")?;
+        if raw_query.is_empty() {
             return Err(ToolError::option(cold!(
                 "argument `query` must not be empty"
             )));
         }
         let path = search_path(a.need("path")?)?;
         let case_sensitive = a.flag("case_sensitive");
-        let fold = |text: &str| {
-            if case_sensitive {
-                text.to_owned()
-            } else {
-                text.to_lowercase()
-            }
+        let needle = if case_sensitive {
+            raw_query.to_owned()
+        } else {
+            raw_query.to_lowercase()
         };
-        let needle = fold(query);
         let literal =
             a.0.and_then(|v| v.lookup("literal"))
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
-        let words = |c: char| !c.is_alphanumeric() && c != '_';
-        let tokens: Vec<_> = needle.split(words).filter(|s| !s.is_empty()).collect();
+        let tokens: Vec<_> = needle
+            .split(is_word_sep)
+            .filter(|s| !s.is_empty())
+            .collect();
         if !literal && tokens.is_empty() {
-            return Err(ToolError::option("Give at least one word."));
+            return Err(ToolError::option(cold!("Give at least one word.")));
         }
-        let matches = |text: &str| {
-            let value = fold(text);
-            if literal {
-                value.contains(&needle)
-            } else {
-                tokens
-                    .iter()
-                    .all(|word| value.split(words).any(|s| s == *word))
-            }
+        let query = Query {
+            needle: &needle,
+            tokens,
+            literal,
+            case_sensitive,
         };
         let max_input = cx.limits.max_input_size;
         let single = match cx.host().path_kind(&self.full_path(path)?, false) {
@@ -235,7 +389,7 @@ impl McpServer {
             needle: if literal {
                 needle.clone()
             } else {
-                tokens.first().copied().unwrap_or_default().to_owned()
+                query.tokens.first().copied().unwrap_or_default().to_owned()
             },
             case_sensitive,
             matches: Vec::new(),
@@ -246,7 +400,7 @@ impl McpServer {
         let mut pending = vec![path.to_owned()];
         let mut revision = String::new();
         let mut retries_left = RETRIES;
-        'files: while let Some(file) = pending.pop() {
+        while let Some(file) = pending.pop() {
             cx.check_deadline()?;
             if file.ends_with(".undo") {
                 continue;
@@ -295,14 +449,17 @@ impl McpServer {
                 Ok(Search::Nothing) if !single => continue,
                 Err(error) if single => return Err(error.into()),
                 Ok(Search::Nothing) => {
-                    return Err(ToolError::new("E_FORMAT", "Unsupported binary input."));
+                    return Err(ToolError::new(
+                        "E_FORMAT",
+                        cold!("Unsupported binary input."),
+                    ));
                 }
                 Err(_) => {
                     found.skip(&file);
                     continue;
                 }
             };
-            if let Some(format) = format {
+            let keep_going = if let Some(format) = format {
                 let texts = match part_texts(&file, format, &bytes, cx) {
                     Ok(texts) => texts,
                     Err(error) if single => return Err(error.into()),
@@ -312,48 +469,12 @@ impl McpServer {
                         continue;
                     }
                 };
-                for (index, (text, address)) in texts.into_iter().enumerate() {
-                    if index % ITEMS_PER_DEADLINE_CHECK == 0 {
-                        cx.check_deadline()?;
-                    }
-                    if matches(&text) && !found.push(&file, None, &text, address) {
-                        break 'files;
-                    }
-                }
-                continue;
-            }
-            let raw = match std::str::from_utf8(&bytes) {
-                Ok(raw) if !raw.contains('\0') => raw,
-                _ if single => return Err(ToolError::new("E_FORMAT", "Unsupported binary input.")),
-                _ => {
-                    found.skip(&file);
-                    continue;
-                }
+                search_parts(&file, texts, &query, &mut found, cx)?
+            } else {
+                search_lines(&file, &bytes, a, &query, &mut found, cx, single)?
             };
-            if !matches(raw) {
-                continue;
-            }
-            let parsed = parse_bytes(Some(&file), &bytes, a, cx).ok();
-            let text = parsed
-                .as_ref()
-                .and_then(AddressedDocument::text)
-                .unwrap_or(raw);
-            let mut offset = 0;
-            for (number, line) in text.split_inclusive('\n').enumerate() {
-                if number % ITEMS_PER_DEADLINE_CHECK == 0 {
-                    cx.check_deadline()?;
-                }
-                let start = offset;
-                offset += line.len();
-                if !matches(line) {
-                    continue;
-                }
-                let address = parsed
-                    .as_ref()
-                    .and_then(|p| p.block_at(start).and_then(|index| p.address(index)));
-                if !found.push(&file, Some(number + 1), line, address) {
-                    break 'files;
-                }
+            if !keep_going {
+                break;
             }
         }
         let skipped = if found.skipped.is_empty() {

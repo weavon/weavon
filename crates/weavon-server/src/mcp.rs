@@ -182,7 +182,7 @@ pub struct McpServer {
     pinned_root: Option<PinnedRoot>,
     children: AtomicUsize,
     allow_in_place: bool,
-    replays: std::sync::Mutex<Vec<edit::Replay>>,
+    replays: edit::ReplayStore,
     scan: InjectionScan,
     companion: Option<std::sync::Arc<dyn weavon_companion_ipc::CompanionHost>>,
 }
@@ -305,7 +305,7 @@ impl McpServer {
             pinned_root,
             children: AtomicUsize::new(0),
             allow_in_place: false,
-            replays: std::sync::Mutex::default(),
+            replays: edit::ReplayStore::default(),
             scan,
             companion: None,
         }
@@ -468,22 +468,28 @@ impl McpServer {
         message_len: usize,
         version: ProtocolVersion,
     ) -> Result<String, Fail> {
-        let run = || match &self.config.isolation {
-            Isolation::InProcess => self.call_tool(params, deadline, version),
+        let param = |key: &str| params.and_then(|params| params.lookup(key));
+        let name = param("name")
+            .and_then(|name| name.as_str())
+            .ok_or((INVALID_PARAMS, "missing tool name".to_owned()))?;
+        let tool = tools::find(name)
+            .ok_or_else(|| (INVALID_PARAMS, weavon_data::concat2("unknown tool: ", name)))?;
+        let raw_args = param("arguments");
+        tool.validate(raw_args)?;
+        let mut run = || match &self.config.isolation {
+            Isolation::InProcess => self.run_tool(tool, raw_args, deadline, version),
             Isolation::Children(program) => {
                 self.call_in_child(program, params, deadline, message_len, version)
             }
         };
-        let Some(request) =
-            params.filter(|p| p.lookup("name").and_then(|name| name.as_str()) == Some("edit"))
-        else {
-            return run();
-        };
-        let args = Args(request.lookup("arguments"));
-        let Some(key) = args.str("request_id").filter(|_| !args.flag("dry_run")) else {
-            return run();
-        };
-        self.replay_edit(key, args, version, deadline, run)
+        let args = Args(raw_args);
+        if name == "edit"
+            && !args.flag("dry_run")
+            && let Some(key) = args.str("request_id")
+        {
+            return self.replay_edit(key, args, version, deadline, &mut run);
+        }
+        run()
     }
 
     fn call_tool(
@@ -500,6 +506,16 @@ impl McpServer {
             .ok_or_else(|| (INVALID_PARAMS, weavon_data::concat2("unknown tool: ", name)))?;
         let raw_args = param("arguments");
         tool.validate(raw_args)?;
+        self.run_tool(tool, raw_args, deadline, version)
+    }
+
+    fn run_tool(
+        &self,
+        tool: &tools::Tool,
+        raw_args: Option<JsonValue<'_>>,
+        deadline: Option<Instant>,
+        version: ProtocolVersion,
+    ) -> Result<String, Fail> {
         let mut cx = self.context(deadline, tool);
         let result = tool.call(self, Args(raw_args), &mut cx, version);
         if result.len() > self.config.max_response() {
