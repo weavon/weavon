@@ -470,7 +470,7 @@ pub struct ChosenTokens<'p, 'a, 'c> {
     without_end: usize,
     /// True when `count` stopped the search for the end of a branch.
     is_cut: bool,
-    macro_opens_by_word: HashMap<&'p str, Option<bool>>,
+    macro_opens_by_word: HashMap<Text, usize>,
 }
 
 impl<'p, 'a, 'c> ChosenTokens<'p, 'a, 'c> {
@@ -519,8 +519,22 @@ impl<'p, 'a, 'c> ChosenTokens<'p, 'a, 'c> {
         if !parser.macros_open || tok.frozen {
             return None;
         }
-        let opens = self.macro_opens_by_word.entry(parser.tok_word(tok)?);
-        *opens.or_insert_with(|| parser.macro_opens(tok))
+        let word = parser.tok_word(tok)?;
+        if let Some(&encoded) = self.macro_opens_by_word.get(word) {
+            return match encoded {
+                1 => Some(false),
+                2 => Some(true),
+                _ => None,
+            };
+        }
+        let opens = parser.macro_opens(tok);
+        let encoded = match opens {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        };
+        self.macro_opens_by_word.insert(Text::from(word), encoded);
+        opens
     }
 
     fn read(&mut self) -> Option<&'p Tok> {

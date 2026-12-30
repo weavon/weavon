@@ -37,6 +37,7 @@ impl Drop for ShallowMainGuard {
     }
 }
 
+#[inline(never)]
 pub(crate) fn run_or_escalate(args: Vec<String>) -> i32 {
     if !crate::termination::install_or_report() {
         return 62;
@@ -45,7 +46,7 @@ pub(crate) fn run_or_escalate(args: Vec<String>) -> i32 {
     if !take_large_stack_request() || crate::termination::interrupted() {
         return crate::termination::finish_direct(code);
     }
-    crate::on_conversion_thread_installed(true, Box::new(move || crate::run(&args)))
+    crate::run_on_conversion_thread_installed(true, args)
 }
 
 fn run_shallow(args: &[String]) -> i32 {
@@ -55,6 +56,7 @@ fn run_shallow(args: &[String]) -> i32 {
     crate::run(args)
 }
 
+#[inline(never)]
 pub(crate) fn check_formats(
     from_name: &str,
     to_name: &str,
@@ -93,6 +95,7 @@ pub(crate) fn check_formats(
     Ok(())
 }
 
+#[inline(never)]
 pub(crate) fn read_text_or_fallback(
     builtin: bool,
     format: &str,
@@ -128,7 +131,7 @@ pub(crate) fn read_text_or_fallback(
     result
 }
 
-const VALUE_FLAGS: &[&str] = &[
+const FLAGS: &[&str] = &[
     "-f",
     "-r",
     "--from",
@@ -146,10 +149,14 @@ const VALUE_FLAGS: &[&str] = &[
     "--columns",
     "--id-prefix",
     "--eol",
+    "--no-highlight",
+    "--ascii",
+    "--no-config",
 ];
 
-const BOOL_FLAGS: &[&str] = &["--no-highlight", "--ascii", "--no-config"];
+const VALUE_FLAG_COUNT: usize = 17;
 
+#[inline(never)]
 pub(crate) fn can_run_on_main_thread(program: &str, rest: &[String]) -> bool {
     if rest.is_empty() || program == "pandoc-lua" {
         return false;
@@ -172,14 +179,14 @@ pub(crate) fn can_run_on_main_thread(program: &str, rest: &[String]) -> bool {
                     Some((k, _)) => (k, true),
                     None => (arg.as_str(), false),
                 };
-                if VALUE_FLAGS.contains(&flag) {
-                    expect_value = !has_eq;
-                    continue;
+                match FLAGS.iter().position(|&known| known == flag) {
+                    Some(idx) if idx < VALUE_FLAG_COUNT => {
+                        expect_value = !has_eq;
+                        continue;
+                    }
+                    Some(_) if !has_eq => continue,
+                    _ => return false,
                 }
-                if !has_eq && BOOL_FLAGS.contains(&flag) {
-                    continue;
-                }
-                return false;
             }
         }
         if arg == "-" || crate::convert::is_http_url(arg) || has_md_file {

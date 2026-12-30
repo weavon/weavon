@@ -6,6 +6,7 @@ use super::DEADLINE_STEPS;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::ops::Range;
+use weavon_ast::Text;
 
 /// Roles folded into one leaf of the segment tree.
 const BLOCK: usize = 32;
@@ -424,7 +425,8 @@ pub struct ConditionalMarks {
     words: Vec<CondMark>,
     roles: Vec<Role>,
     tree: Tree,
-    uses: HashMap<Box<str>, Uses>,
+    uses: HashMap<Text, usize>,
+    use_entries: Vec<Uses>,
     pub changes_read: usize,
     pub has_all_words: bool,
     pub depends_on_open: bool,
@@ -451,10 +453,16 @@ impl ConditionalMarks {
         starts: bool,
         newif_before: Option<usize>,
     ) {
-        if !self.uses.contains_key(word) {
-            self.uses.insert(word.into(), Uses::default());
-        }
-        if let Some(uses) = self.uses.get_mut(word) {
+        let entry_idx = match self.uses.get(word).copied() {
+            Some(idx) => idx,
+            None => {
+                let idx = self.use_entries.len();
+                self.use_entries.push(Uses::default());
+                self.uses.insert(Text::from(word), idx);
+                idx
+            }
+        };
+        if let Some(uses) = self.use_entries.get_mut(entry_idx) {
             uses.starts = starts;
             uses.places.push(Use {
                 word: self.words.len() as u32,
@@ -485,6 +493,7 @@ impl ConditionalMarks {
     pub fn count_changes(&self, word: &str, starts: bool) -> usize {
         self.uses
             .get(word)
+            .and_then(|&idx| self.use_entries.get(idx))
             .filter(|uses| uses.starts != starts)
             .map_or(0, |uses| uses.places.len())
     }
@@ -493,7 +502,8 @@ impl ConditionalMarks {
     /// token that the change affects, `usize::MAX` for the rest of the input,
     /// or `None` when no use changes.
     pub fn set_word(&mut self, word: &str, starts: bool, position: usize) -> Option<usize> {
-        let uses = self.uses.get_mut(word)?;
+        let &entry_idx = self.uses.get(word)?;
+        let uses = self.use_entries.get_mut(entry_idx)?;
         uses.starts = starts;
         let mut changed = Vec::with_capacity(uses.places.len());
         for &Use { word, newif_before } in &uses.places {

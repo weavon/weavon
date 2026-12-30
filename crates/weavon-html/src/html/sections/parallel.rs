@@ -58,6 +58,7 @@ impl WorkerLimits {
 }
 
 impl<'a> Html<'a> {
+    #[inline(never)]
     pub(crate) fn new_with_limits(
         options: &'a WriterOptions,
         version: Version,
@@ -175,12 +176,11 @@ fn block_weight(block: &Block) -> usize {
         Block::BlockQuote(bs) => bs.len() * 12 + 8,
         Block::Div(b) => b.1.len() * 12 + 8,
         Block::Table(t) => {
-            t.bodies
-                .iter()
-                .map(|b| b.body.len())
-                .sum::<usize>()
-                .saturating_mul(24)
-                + 32
+            let mut rows = 0usize;
+            for body in &t.bodies {
+                rows = rows.saturating_add(body.body.len());
+            }
+            rows.saturating_mul(24) + 32
         }
         Block::Figure(b) => b.2.len() * 16 + 16,
         Block::RawBlock(b) => b.1.len() / 32 + 4,
@@ -189,7 +189,7 @@ fn block_weight(block: &Block) -> usize {
     }
 }
 
-fn is_flat_block(block: &Block) -> bool {
+pub(super) fn is_flat_block(block: &Block) -> bool {
     match block {
         Block::Header(b) => {
             heading_tag(b.0).is_some() && b.1.classes.is_empty() && b.1.attributes.is_empty()
@@ -206,6 +206,7 @@ fn is_safe_cut_predecessor(writer: &Html<'_>, block: &Block) -> bool {
     !matches!(block, Block::RawBlock(_) | Block::Div(_)) && writer.block_present(block)
 }
 
+#[inline(never)]
 fn plan_slices(
     probe: &Html<'_>,
     blocks: &[Block],
@@ -317,13 +318,20 @@ pub(crate) fn try_write_parallel_chunks(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[cold]
+#[inline(never)]
+fn output_limit_err() -> weavon_core::error::BoxError {
+    Error::App("The HTML output exceeds the output limit.".into_text()).into()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 #[inline(never)]
 fn finish_slice_html(writer: &mut Html<'_>) -> Result<String> {
     let out = std::mem::replace(&mut writer.out, Sink::recorder());
     let text = out.finish();
     writer.check_deadline()?;
     let Some(mut html) = text else {
-        return Err(Error::App("The HTML output exceeds the output limit.".into_text()).into());
+        return Err(output_limit_err());
     };
     if writer.options.prefer_ascii {
         html = ascii_references(&html);
@@ -332,6 +340,7 @@ fn finish_slice_html(writer: &mut Html<'_>) -> Result<String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
 fn render_slice(
     worker: &mut Html<'_>,
     slice: &[Block],
@@ -373,7 +382,10 @@ fn finish_parallel_chunks(
     width: Option<usize>,
 ) -> Result<Option<Vec<String>>> {
     let limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
-    let total_notes = counts.iter().map(|c| c.notes).sum();
+    let mut total_notes = 0usize;
+    for c in &counts {
+        total_notes += c.notes;
+    }
     let mut chunks = Vec::with_capacity(results.len() + 1);
     let mut notes = Vec::with_capacity(total_notes);
     let mut warnings = Vec::new();
@@ -431,7 +443,7 @@ fn finish_parallel_chunks(
         warnings.extend(end_writer.warnings.take());
     }
     if total_bytes > limit {
-        return Err(Error::App("The HTML output exceeds the output limit.".into_text()).into());
+        return Err(output_limit_err());
     }
     while let Some(last) = chunks.last_mut() {
         let trimmed = last.trim_end_matches('\n').len();
@@ -449,6 +461,134 @@ fn finish_parallel_chunks(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+struct GateState {
+    counts: Vec<SliceCounts>,
+    arrived: usize,
+    total: Option<usize>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct PhaseGate {
+    state: Mutex<GateState>,
+    cv: Condvar,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PhaseGate {
+    #[inline(never)]
+    fn arrive_or_abort(&self, total: usize) {
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.total = Some(total);
+        st.arrived += 1;
+        if st.arrived >= total {
+            self.cv.notify_all();
+        }
+        while st.arrived < total {
+            st = self.cv.wait(st).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    #[inline(never)]
+    fn set_total(&self, total: usize) {
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.total = Some(total);
+        if st.arrived >= total {
+            self.cv.notify_all();
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct ParallelJob<'a> {
+    blocks: &'a [Block],
+    options: &'a WriterOptions,
+    version: Version,
+    width: Option<usize>,
+    limits: WorkerLimits,
+    plans: Vec<SlicePlan>,
+    last_is_raw_or_div: bool,
+    abort: AtomicBool,
+    fallback_serial: AtomicBool,
+    gate: PhaseGate,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ParallelJob<'_> {
+    #[inline(never)]
+    fn run_worker(&self, idx: usize, out_slot: &mut Option<Result<SliceResult>>) {
+        let plan = self.plans[idx];
+        let slice = &self.blocks[plan.start..plan.end];
+        let mut worker = Html::new_with_limits(self.options, self.version, self.limits.clone(), 1);
+        worker.note_source = self.blocks;
+
+        let local_counts = count_slice_state(&worker, slice);
+        if !local_counts.ok {
+            self.fallback_serial.store(true, Relaxed);
+        }
+
+        let skip_wait = idx == 0 && !self.last_is_raw_or_div;
+        let (start_notes, start_code) = {
+            let mut st = self
+                .gate
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            st.counts[idx] = local_counts;
+            st.arrived += 1;
+            if st.total.is_some_and(|total| st.arrived >= total) {
+                self.gate.cv.notify_all();
+            }
+            if !skip_wait {
+                while st.total.is_none_or(|total| st.arrived < total) {
+                    st = self
+                        .gate
+                        .cv
+                        .wait(st)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+            }
+            if self.fallback_serial.load(Relaxed) || self.abort.load(Relaxed) {
+                return;
+            }
+            if skip_wait {
+                (0, 0)
+            } else {
+                let mut sn = 0usize;
+                let mut sc = 0usize;
+                let mut tn = 0usize;
+                for (k, c) in st.counts.iter().enumerate() {
+                    if k < idx {
+                        sn += c.notes;
+                        sc += c.code_blocks;
+                    }
+                    tn += c.notes;
+                }
+                if self.last_is_raw_or_div && tn > 0 {
+                    self.fallback_serial.store(true, Relaxed);
+                    return;
+                }
+                (sn, sc)
+            }
+        };
+
+        let outcome = render_slice(
+            &mut worker,
+            slice,
+            plan,
+            self.width,
+            &self.limits,
+            start_notes,
+            start_code,
+        );
+        if outcome.is_err() {
+            self.abort.store(true, Relaxed);
+        }
+        *out_slot = Some(outcome);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
 pub(crate) fn try_write_parallel_chunks(
     doc: &Pandoc,
     options: &WriterOptions,
@@ -481,9 +621,13 @@ pub(crate) fn try_write_parallel_chunks(
     else {
         return Ok(None);
     };
-    let slots: Vec<ThreadSlot> = (0..plans.len() - 1)
-        .map_while(|_| ThreadSlot::take(cores - 1))
-        .collect();
+    let mut slots = Vec::with_capacity(plans.len() - 1);
+    while slots.len() + 1 < plans.len() {
+        let Some(slot) = ThreadSlot::take(cores - 1) else {
+            break;
+        };
+        slots.push(slot);
+    }
     if slots.is_empty() {
         return Ok(None);
     }
@@ -500,84 +644,30 @@ pub(crate) fn try_write_parallel_chunks(
         WrapOption::WrapAuto => usize::try_from(options.columns).ok(),
         WrapOption::WrapNone | WrapOption::WrapPreserve => None,
     };
-    let limits = WorkerLimits::from_context(context);
-
-    let counts = Mutex::new(
-        (0..worker_total)
-            .map(|_| SliceCounts::default())
-            .collect::<Vec<_>>(),
-    );
-    let mut results: Vec<Option<Result<SliceResult>>> = (0..worker_total).map(|_| None).collect();
-    let abort = AtomicBool::new(false);
-    let fallback_serial = AtomicBool::new(false);
-    let gate_state = Mutex::new((0usize, None::<usize>));
-    let gate_cv = Condvar::new();
-
-    let wait_phase = |wait: bool| {
-        let mut st = gate_state.lock().unwrap_or_else(PoisonError::into_inner);
-        st.0 += 1;
-        if st.1.is_some_and(|total| st.0 >= total) {
-            gate_cv.notify_all();
-        }
-        if wait {
-            while st.1.is_none_or(|total| st.0 < total) {
-                st = gate_cv.wait(st).unwrap_or_else(PoisonError::into_inner);
-            }
-        }
-    };
-
-    let run_worker = |idx: usize, out_slot: &mut Option<Result<SliceResult>>| {
-        let plan = plans[idx];
-        let slice = &blocks[plan.start..plan.end];
-        let mut worker = Html::new_with_limits(options, version, limits.clone(), 1);
-        worker.note_source = blocks;
-
-        let local_counts = count_slice_state(&worker, slice);
-        if !local_counts.ok {
-            fallback_serial.store(true, Relaxed);
-        }
-        counts.lock().unwrap_or_else(PoisonError::into_inner)[idx] = local_counts;
-
-        let skip_wait = idx == 0 && !last_is_raw_or_div;
-        wait_phase(!skip_wait);
-
-        if fallback_serial.load(Relaxed) || abort.load(Relaxed) {
-            return;
-        }
-        let (start_notes, start_code) = if skip_wait {
-            (0, 0)
-        } else {
-            let guard = counts.lock().unwrap_or_else(PoisonError::into_inner);
-            let mut sn = 0usize;
-            let mut sc = 0usize;
-            let mut tn = 0usize;
-            for (k, c) in guard.iter().enumerate() {
-                if k < idx {
-                    sn += c.notes;
-                    sc += c.code_blocks;
-                }
-                tn += c.notes;
-            }
-            if last_is_raw_or_div && tn > 0 {
-                fallback_serial.store(true, Relaxed);
-                return;
-            }
-            (sn, sc)
-        };
-
-        let outcome = render_slice(
-            &mut worker,
-            slice,
-            plan,
-            width,
-            &limits,
-            start_notes,
-            start_code,
-        );
-        if outcome.is_err() {
-            abort.store(true, Relaxed);
-        }
-        *out_slot = Some(outcome);
+    let mut counts = Vec::with_capacity(worker_total);
+    let mut results = Vec::with_capacity(worker_total);
+    for _ in 0..worker_total {
+        counts.push(SliceCounts::default());
+        results.push(None);
+    }
+    let job = ParallelJob {
+        blocks,
+        options,
+        version,
+        width,
+        limits: WorkerLimits::from_context(context),
+        plans,
+        last_is_raw_or_div,
+        abort: AtomicBool::new(false),
+        fallback_serial: AtomicBool::new(false),
+        gate: PhaseGate {
+            state: Mutex::new(GateState {
+                counts,
+                arrived: 0,
+                total: None,
+            }),
+            cv: Condvar::new(),
+        },
     };
 
     let spawn_failed = AtomicBool::new(false);
@@ -586,41 +676,40 @@ pub(crate) fn try_write_parallel_chunks(
         let mut spawned = 0usize;
         for (offset, res_slot) in rest_res.iter_mut().enumerate() {
             let idx = offset + 1;
-            let work = &run_worker;
+            let job = &job;
             let builder = std::thread::Builder::new().stack_size(STACK);
             if builder
-                .spawn_scoped(scope, move || work(idx, res_slot))
+                .spawn_scoped(scope, move || job.run_worker(idx, res_slot))
                 .is_ok()
             {
                 spawned += 1;
             } else {
                 spawn_failed.store(true, Relaxed);
-                fallback_serial.store(true, Relaxed);
+                job.fallback_serial.store(true, Relaxed);
                 break;
             }
         }
-        {
-            let mut st = gate_state.lock().unwrap_or_else(PoisonError::into_inner);
-            st.1 = Some(spawned + 1);
-            if st.0 > spawned {
-                gate_cv.notify_all();
-            }
-        }
         if spawned + 1 == worker_total {
-            run_worker(0, &mut first_res[0]);
+            job.gate.set_total(worker_total);
+            job.run_worker(0, &mut first_res[0]);
         } else {
-            wait_phase(true);
+            job.gate.arrive_or_abort(spawned + 1);
         }
     });
     drop(slots);
 
-    if spawn_failed.load(Relaxed) || fallback_serial.load(Relaxed) {
+    if spawn_failed.load(Relaxed) || job.fallback_serial.load(Relaxed) {
         context.check_deadline()?;
         return Ok(None);
     }
     context.check_deadline()?;
 
-    let counts = counts.into_inner().unwrap_or_else(PoisonError::into_inner);
+    let counts = job
+        .gate
+        .state
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .counts;
     finish_parallel_chunks(results, counts, blocks, options, context, version, width)
 }
 

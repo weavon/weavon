@@ -20,18 +20,7 @@ impl Html<'_> {
             {
                 return false;
             }
-            match block {
-                Block::Header(b) => {
-                    heading_tag(b.0).is_some()
-                        && b.1.classes.is_empty()
-                        && b.1.attributes.is_empty()
-                }
-                Block::Para(xs) | Block::Plain(xs) => xs
-                    .first()
-                    .is_some_and(|x| matches!(x, Inline::Str(s) if !s.is_empty())),
-                Block::Div(_) | Block::RawBlock(_) => false,
-                _ => true,
-            }
+            parallel::is_flat_block(block)
         })
     }
 
