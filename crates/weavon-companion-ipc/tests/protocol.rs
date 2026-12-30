@@ -578,3 +578,88 @@ fn each_schema_binds_the_peer_grant_and_result() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn glyph_verify_rejects_malformed_occurrence_ids() -> Result<()> {
+    use weavon_companion_ipc::glyph;
+
+    let pdf = b"%PDF-1.7\n";
+    let policy = b"policy";
+    let refs = b"references";
+    let pins = (Sha256::digest(policy), Sha256::digest(refs));
+    let outline = Sha256::digest(b"outline");
+
+    let build = |id0: &str, id1: &str, finding_id: Option<&str>| {
+        let inventory = format!(
+            r#"[{{"occurrence_id":"{id0}","code":"41","text":"A"}},{{"occurrence_id":"{id1}","code":"42","text":"B"}}]"#
+        );
+        let source_pdf = Sha256::digest(pdf);
+        let inv_hash = Sha256::digest(inventory.as_bytes());
+        let evidence = format!(
+            r#"{{"schema":"weavon.glyph_evidence","schema_version":"1.0","source_pdf":"{source_pdf}","text_show_inventory":"{inv_hash}","references":"{}","normalization":"{}","glyphs":[{{"outline_sha256":"{outline}","distances":[[0,1,2,3]]}}],"occurrences":[{{"occurrence_id":"{id0}","glyph":0}},{{"occurrence_id":"{id1}","unavailable":"type3_font"}}]}}"#,
+            pins.1, pins.0
+        );
+        let ev_hash = Sha256::digest(evidence.as_bytes());
+        let tree_hash = Sha256::digest(format!(r#"{{"source_pdf":"{source_pdf}"}}"#).as_bytes());
+        let findings = match finding_id {
+            Some(fid) => {
+                format!(r#"[{{"rule":"GLYPH-MAPPING-MISMATCH","occurrence_id":"{fid}"}}]"#)
+            }
+            None => String::from("[]"),
+        };
+        let inputs = format!(
+            r#"[{{"artifact_id":"source_pdf","role":"source_pdf","byte_size":{},"digest_sha256":"{source_pdf}"}},{{"artifact_id":"text_show_inventory","role":"text_show_inventory","byte_size":{},"digest_sha256":"{inv_hash}"}},{{"artifact_id":"references","role":"references","byte_size":{},"digest_sha256":"{}"}},{{"artifact_id":"normalization","role":"normalization","byte_size":{},"digest_sha256":"{}"}}]"#,
+            pdf.len(),
+            inventory.len(),
+            refs.len(),
+            pins.1,
+            policy.len(),
+            pins.0
+        );
+        let output = format!(
+            r#"{{"artifact_id":"glyph_evidence","role":"glyph_evidence","byte_size":{},"digest_sha256":"{ev_hash}"}}"#,
+            evidence.len()
+        );
+        let bound = format!(
+            r#"[{{"label":"source_pdf","digest_sha256":"{source_pdf}"}},{{"label":"text_show_inventory","digest_sha256":"{inv_hash}"}},{{"label":"references","digest_sha256":"{}"}},{{"label":"normalization","digest_sha256":"{}"}},{{"label":"glyph_evidence","digest_sha256":"{ev_hash}"}}]"#,
+            pins.1, pins.0
+        );
+        format!(
+            r#"{{"glyphs":[{{"certificate":{{"schema":"weavon.certificate","schema_version":"1.1","certificate_id":"cert_test","claim":"glyph_mapping_evidence","producer":"fixture","checker_version":"1.0.0","inputs":{inputs},"output":{output},"evidence":{{"kind":"digest_binding","proof_profile":"pdf.glyph-v1","artifact_schema":"weavon.glyph_evidence","artifact_bytes":{},"artifact_digest_sha256":"{ev_hash}","bound_digests":{bound}}},"policy":{{"policy_id":"pdf.glyph_policy_v1","policy_version":"1.0.0","policy_digest_sha256":"{}"}},"revision":{{"revision_id":"pdf","source_tree_digest_sha256":"{tree_hash}"}},"coverage":{{"unit":"glyph","total":2,"covered":1,"applicability":"applicable","population_source":"text_show_inventory","population_digest":"{inv_hash}"}}}},"evidence":{evidence},"findings":{findings},"inventory":{inventory}}}]}}"#,
+            evidence.len(),
+            pins.0
+        )
+    };
+
+    let check = |body: &str| {
+        let mut fuel = Fuel::new(1 << 20, 1 << 20, 32);
+        glyph::verify(body.as_bytes(), pdf, pins, &mut fuel)
+    };
+
+    let ok = check(&build("g0", "g1", Some("g0")))?;
+    assert_eq!(ok.covered, 1);
+    assert_eq!(ok.total, 2);
+    assert_eq!(
+        ok.findings,
+        vec![("GLYPH-MAPPING-MISMATCH".into(), "g0".into())]
+    );
+
+    for bad in ["g+0", "g+1", "g+01", "g-1", "g", "g1a", "g01"] {
+        assert_eq!(
+            check(&build(bad, "g1", None)).err(),
+            Some(Error::InvalidMessage),
+            "inventory slot 0 accepted {bad}"
+        );
+        assert_eq!(
+            check(&build("g0", bad, None)).err(),
+            Some(Error::InvalidMessage),
+            "inventory slot 1 accepted {bad}"
+        );
+        assert_eq!(
+            check(&build("g0", "g1", Some(bad))).err(),
+            Some(Error::InvalidMessage),
+            "finding accepted {bad}"
+        );
+    }
+    Ok(())
+}

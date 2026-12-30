@@ -138,18 +138,19 @@ fn embedded(bytes: &[u8], profile: &str) -> Option<Invoice> {
         return None;
     };
     let mut found: Option<(Option<weavon_cos::ObjRef>, weavon_cos::Dict)> = None;
-    for file in files {
+    'files: for file in files {
         let (holder, indirect) = match file {
             Object::Ref(mut current) => {
                 let mut seen = Vec::new();
                 loop {
                     if seen.contains(&current) || seen.len() == max_ref_depth {
-                        return None;
+                        continue 'files;
                     }
                     seen.push(current);
-                    match doc.get_object(current).ok()? {
-                        Indirect::Object(Object::Ref(next)) => current = next,
-                        obj => break (Some(current), obj),
+                    match doc.get_object(current) {
+                        Ok(Indirect::Object(Object::Ref(next))) => current = next,
+                        Ok(obj) => break (Some(current), obj),
+                        Err(_) => continue 'files,
                     }
                 }
             }

@@ -489,6 +489,37 @@ fn deadline_includes_eof_and_wait_for_exit() {
 }
 
 #[test]
+fn detached_descendant_holding_pipes_stops_at_drain_cap() {
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
+
+    let (work, host) = fixture(
+        "detached-pipes",
+        READY,
+        &format!(
+            "/usr/bin/perl -MPOSIX=setsid -e 'pipe my $r, my $w; my $pid = fork; die unless defined $pid; if ($pid) {{ close $w; scalar <$r>; exit 0 }} close $r; setsid(); open my $f, \">\", \"../detached.pid\" or die; print $f $$; close $f; close $w; sleep 8'\n{}",
+            output(DONE, b"ok")
+        ),
+    );
+    let mut job = request();
+    job.grant.ms = 500;
+    let start = std::time::Instant::now();
+    let result = host.call(job);
+    let elapsed = start.elapsed();
+    let pid_text = fs::read_to_string(work.packs().join("detached.pid")).unwrap();
+    let pid: i32 = pid_text.trim().parse().unwrap();
+    assert!(pid > 0);
+    let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
+    assert_eq!(result, Err(Error::Deadline));
+    if std::env::var_os("WEAVON_TIMING").is_some() {
+        assert!(
+            elapsed < std::time::Duration::from_secs(4),
+            "detached drain took {elapsed:?}"
+        );
+    }
+}
+
+#[test]
 fn only_a_signed_current_executable_for_this_host_runs() {
     let work = Work::new("policy");
     let host = host(&work);

@@ -96,7 +96,10 @@ pub(crate) fn reject_verdict(value: JsonRef<'_>) -> Result<()> {
 #[inline(never)]
 fn parse_occurrence_id(id: &str) -> Result<usize> {
     let digits = id.strip_prefix('g').ok_or(Error::InvalidMessage)?;
-    if digits.len() > 1 && digits.starts_with('0') {
+    if digits.is_empty()
+        || !digits.bytes().all(|b| b.is_ascii_digit())
+        || (digits.len() > 1 && digits.starts_with('0'))
+    {
         return Err(Error::InvalidMessage);
     }
     let n: u64 = digits.parse().map_err(|_| Error::InvalidMessage)?;

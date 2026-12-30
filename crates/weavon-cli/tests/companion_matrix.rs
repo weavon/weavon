@@ -1660,6 +1660,84 @@ fn embedded_invoice_deduplicates_repeated_af_reference() {
 }
 
 #[test]
+fn embedded_invoice_skips_damaged_af_entries_and_still_rejects_missing_invoice() {
+    let (spec, suffix) = invoice_spec("Factur-X-1.10", "BASIC", "2027-01-04", false);
+    let f = invoice_install(spec, &suffix, "normal");
+    let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:fx="urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#"><fx:ConformanceLevel>BASIC</fx:ConformanceLevel></rdf:Description></rdf:RDF></x:xmpmeta>"#;
+
+    let build = |af: &str, extra: &[&[u8]]| {
+        let mut objects = vec![
+            format!("<< /Type /Catalog /Pages 2 0 R /Metadata 4 0 R /AF [{af}] >>").into_bytes(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>".to_vec(),
+            stream("/Type /Metadata /Subtype /XML", packet.as_bytes(), false),
+            b"<< /Type /Filespec /F (factur-x.xml) /UF (factur-x.xml) /AFRelationship /Data /EF << /F 6 0 R /UF 6 0 R >> >>"
+                .to_vec(),
+            stream("/Type /EmbeddedFile", b"<Invoice/>", false),
+        ];
+        objects.extend(extra.iter().map(|bytes| bytes.to_vec()));
+        document(&objects)
+    };
+
+    let damaged_cases: [(&str, &[&[u8]]); 4] = [
+        ("self-ref", &[b"7 0 R"]),
+        ("cycle", &[b"8 0 R", b"7 0 R"]),
+        ("truncated-dict", &[b"<< /Type /Filespec /F (a"]),
+        ("bad-token", &[b"BADNUM"]),
+    ];
+
+    for (label, extra) in damaged_cases {
+        for af in ["5 0 R 7 0 R", "7 0 R 5 0 R"] {
+            let pdf_bytes = build(af, extra);
+            f.write("damaged_af.pdf", &pdf_bytes);
+            let out = f.cli(
+                &[
+                    "check",
+                    "invoice",
+                    "damaged_af.pdf",
+                    "--closure",
+                    "closure.bin",
+                    "--format",
+                    "json",
+                ],
+                0,
+            );
+            let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(
+                value["invoice"]["xml_sha256"],
+                hash(b"<Invoice/>"),
+                "{label} ({af})"
+            );
+            assert_eq!(
+                value["invoice"]["outer_sha256"],
+                hash(&pdf_bytes),
+                "{label} ({af})"
+            );
+        }
+
+        let missing_invoice = build("7 0 R", extra);
+        f.write("only_damaged_af.pdf", &missing_invoice);
+        let out = f.cli(
+            &[
+                "check",
+                "invoice",
+                "only_damaged_af.pdf",
+                "--closure",
+                "closure.bin",
+                "--format",
+                "json",
+            ],
+            2,
+        );
+        assert!(
+            stdout(&out).contains("E_FOR_UPSTREAM_MISMATCH"),
+            "{label}: {}",
+            stdout(&out)
+        );
+    }
+}
+
+#[test]
 fn json_help_covers_pack_and_doctor_pack() {
     let f = Install::new(&[]);
     for args in [

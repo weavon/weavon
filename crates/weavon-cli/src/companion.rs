@@ -595,6 +595,133 @@ fn wait_child(child: &mut Child, deadline: Instant) -> Result<std::process::Exit
 }
 
 #[cfg(unix)]
+fn is_retry(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+    )
+}
+
+#[cfg(unix)]
+fn read_nb(slot: &mut Option<std::fs::File>, buf: &mut [u8]) -> Result<Option<usize>> {
+    let Some(file) = slot.as_mut() else {
+        return Ok(None);
+    };
+    match file.read(buf) {
+        Ok(0) => {
+            *slot = None;
+            Ok(None)
+        }
+        Ok(n) => Ok(Some(n)),
+        Err(e) if is_retry(&e) => Ok(None),
+        Err(_) => Err(Error::Io),
+    }
+}
+
+#[cfg(unix)]
+struct Io {
+    fds: [Option<std::fs::File>; 3],
+    stderr_bytes: u64,
+    deadline: Instant,
+    peer_grant: u64,
+}
+
+#[cfg(unix)]
+impl Io {
+    #[inline(never)]
+    fn round(
+        &mut self,
+        session: &mut Session<'_>,
+        header: &[u8],
+        body: &[u8],
+        host_grant: u64,
+        fuel: &mut Fuel,
+        close_and_drain: bool,
+    ) -> Result<Frame<Vec<u8>>> {
+        use nix::errno::Errno;
+        use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+        use std::os::fd::AsFd;
+
+        let wire = encode_frame(header, body, host_grant, fuel)?;
+        session.accept(Sender::Host, &decode_frame(&wire, host_grant, fuel)?)?;
+        let mut decoder =
+            FrameDecoder::new(session.body_grant(Sender::Companion, self.peer_grant), fuel);
+        let mut out_pos = 0usize;
+        let mut buf = [0u8; 8192];
+        loop {
+            let done_write = out_pos == wire.len();
+            if done_write && close_and_drain {
+                self.fds[0] = None;
+            }
+            if !close_and_drain {
+                if done_write && decoder.is_complete() {
+                    return decoder.finish();
+                }
+                if self.fds[1].is_none() && !decoder.is_complete() {
+                    return Err(Error::Truncated);
+                }
+            } else if self.fds.iter().all(Option::is_none) {
+                return decoder.finish();
+            }
+
+            let left = time_left(self.deadline)?;
+            let timeout = PollTimeout::from(left.as_millis().clamp(1, u128::from(u16::MAX)) as u16);
+
+            let ready = {
+                let mut p = Vec::with_capacity(3);
+                let mut slots = [u8::MAX; 3];
+                for (idx, flag) in [
+                    (0, PollFlags::POLLOUT),
+                    (1, PollFlags::POLLIN),
+                    (2, PollFlags::POLLIN),
+                ] {
+                    if (idx != 0 || !done_write)
+                        && let Some(file) = self.fds[idx].as_ref()
+                    {
+                        slots[idx] = p.len() as u8;
+                        p.push(PollFd::new(file.as_fd(), flag));
+                    }
+                }
+                match poll(&mut p, timeout) {
+                    Ok(0) | Err(Errno::EINTR) => continue,
+                    Ok(_) => slots.map(|s| {
+                        s != u8::MAX && p[usize::from(s)].revents().is_some_and(|r| !r.is_empty())
+                    }),
+                    Err(_) => return Err(Error::Io),
+                }
+            };
+
+            if ready[0]
+                && let Some(w) = self.fds[0].as_mut()
+            {
+                match w.write(&wire[out_pos..]) {
+                    Ok(0) => return Err(Error::Io),
+                    Ok(n) => out_pos += n,
+                    Err(e) if is_retry(&e) => {}
+                    Err(_) => return Err(Error::Io),
+                }
+            }
+            if ready[1]
+                && let Some(n) = read_nb(&mut self.fds[1], &mut buf)?
+            {
+                if decoder.is_complete() {
+                    return Err(Error::TrailingData);
+                }
+                decoder.feed(&buf[..n])?;
+            }
+            if ready[2]
+                && let Some(n) = read_nb(&mut self.fds[2], &mut buf)?
+            {
+                self.stderr_bytes += n as u64;
+                if self.stderr_bytes > MAX_STDERR {
+                    return Err(Error::StderrLimit);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
 #[inline(never)]
 fn exchange_unix(
     child: &mut Child,
@@ -607,127 +734,6 @@ fn exchange_unix(
     use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
     use std::fs::File;
     use std::os::fd::{AsFd, OwnedFd};
-
-    fn is_retry(e: &io::Error) -> bool {
-        matches!(
-            e.kind(),
-            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-        )
-    }
-
-    fn read_nb(slot: &mut Option<File>, buf: &mut [u8]) -> Result<Option<usize>> {
-        let Some(file) = slot.as_mut() else {
-            return Ok(None);
-        };
-        match file.read(buf) {
-            Ok(0) => {
-                *slot = None;
-                Ok(None)
-            }
-            Ok(n) => Ok(Some(n)),
-            Err(e) if is_retry(&e) => Ok(None),
-            Err(_) => Err(Error::Io),
-        }
-    }
-
-    struct Io {
-        fds: [Option<File>; 3],
-        stderr_bytes: u64,
-        deadline: Instant,
-        peer_grant: u64,
-    }
-
-    impl Io {
-        #[inline(never)]
-        fn round(
-            &mut self,
-            session: &mut Session<'_>,
-            header: &[u8],
-            body: &[u8],
-            host_grant: u64,
-            fuel: &mut Fuel,
-            close_and_drain: bool,
-        ) -> Result<Frame<Vec<u8>>> {
-            let wire = encode_frame(header, body, host_grant, fuel)?;
-            session.accept(Sender::Host, &decode_frame(&wire, host_grant, fuel)?)?;
-            let mut decoder =
-                FrameDecoder::new(session.body_grant(Sender::Companion, self.peer_grant), fuel);
-            let mut out_pos = 0usize;
-            let mut buf = [0u8; 8192];
-            loop {
-                let done_write = out_pos == wire.len();
-                if done_write && close_and_drain {
-                    self.fds[0] = None;
-                }
-                if !close_and_drain {
-                    if done_write && decoder.is_complete() {
-                        return decoder.finish();
-                    }
-                    if self.fds[1].is_none() && !decoder.is_complete() {
-                        return Err(Error::Truncated);
-                    }
-                } else if self.fds.iter().all(Option::is_none) {
-                    return decoder.finish();
-                }
-
-                let left = time_left(self.deadline)?;
-                let timeout =
-                    PollTimeout::from(left.as_millis().clamp(1, u128::from(u16::MAX)) as u16);
-
-                let ready = {
-                    let mut p = Vec::with_capacity(3);
-                    let mut slots = [u8::MAX; 3];
-                    for (idx, flag) in [
-                        (0, PollFlags::POLLOUT),
-                        (1, PollFlags::POLLIN),
-                        (2, PollFlags::POLLIN),
-                    ] {
-                        if (idx != 0 || !done_write)
-                            && let Some(file) = self.fds[idx].as_ref()
-                        {
-                            slots[idx] = p.len() as u8;
-                            p.push(PollFd::new(file.as_fd(), flag));
-                        }
-                    }
-                    match poll(&mut p, timeout) {
-                        Ok(0) | Err(Errno::EINTR) => continue,
-                        Ok(_) => slots.map(|s| {
-                            s != u8::MAX
-                                && p[usize::from(s)].revents().is_some_and(|r| !r.is_empty())
-                        }),
-                        Err(_) => return Err(Error::Io),
-                    }
-                };
-
-                if ready[0]
-                    && let Some(w) = self.fds[0].as_mut()
-                {
-                    match w.write(&wire[out_pos..]) {
-                        Ok(0) => return Err(Error::Io),
-                        Ok(n) => out_pos += n,
-                        Err(e) if is_retry(&e) => {}
-                        Err(_) => return Err(Error::Io),
-                    }
-                }
-                if ready[1]
-                    && let Some(n) = read_nb(&mut self.fds[1], &mut buf)?
-                {
-                    if decoder.is_complete() {
-                        return Err(Error::TrailingData);
-                    }
-                    decoder.feed(&buf[..n])?;
-                }
-                if ready[2]
-                    && let Some(n) = read_nb(&mut self.fds[2], &mut buf)?
-                {
-                    self.stderr_bytes += n as u64;
-                    if self.stderr_bytes > MAX_STDERR {
-                        return Err(Error::StderrLimit);
-                    }
-                }
-            }
-        }
-    }
 
     let raw = [
         OwnedFd::from(child.stdin.take().ok_or(Error::Io)?),
@@ -796,13 +802,21 @@ fn exchange_unix(
         let _ = child.kill();
         let _ = child.wait();
         let mut buf = [0u8; 256];
+        let drain_until = Instant::now() + Duration::from_secs(1);
         while pipes.fds[1].is_some() || pipes.fds[2].is_some() {
+            let Some(left) = drain_until
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+            else {
+                break;
+            };
+            let timeout = PollTimeout::from(left.as_millis().clamp(1, 100) as u16);
             let poll_res = {
                 let mut p = Vec::with_capacity(2);
                 for fd in pipes.fds[1..].iter().flatten() {
                     p.push(PollFd::new(fd.as_fd(), PollFlags::POLLIN));
                 }
-                poll(&mut p, PollTimeout::from(100u16))
+                poll(&mut p, timeout)
             };
             if matches!(poll_res, Err(e) if e != Errno::EINTR) {
                 break;
