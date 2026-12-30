@@ -205,37 +205,14 @@ fn main_impl(mut args: Vec<String>, process: bool) -> i32 {
 }
 
 pub(crate) fn run_on_conversion_thread_installed(process: bool, args: Vec<String>) -> i32 {
-    on_conversion_thread_installed(process, Box::new(move || run(&args)))
+    termination::run_on_thread(process, Box::new(move || run(&args)))
 }
 
 fn on_conversion_thread(process: bool, work: impl FnOnce() -> i32 + Send + 'static) -> i32 {
     if process && !termination::install_or_report() {
         return 62;
     }
-    on_conversion_thread_installed(process, Box::new(work))
-}
-
-fn on_conversion_thread_installed(process: bool, work: Box<dyn FnOnce() -> i32 + Send>) -> i32 {
-    let caller = std::thread::current();
-    let worker = std::thread::Builder::new()
-        .stack_size(CONVERSION_STACK_BYTES)
-        .spawn(move || {
-            let code = work();
-            if process {
-                termination::complete(caller);
-            }
-            code
-        });
-    match worker {
-        Ok(handle) if process => termination::join(handle),
-        Ok(handle) => handle.join().unwrap_or(62),
-        Err(error) => {
-            let _ = stderr::text(&format!(
-                "weavon: cannot start the conversion thread. {error}\n"
-            ));
-            62
-        }
-    }
+    termination::run_on_thread(process, Box::new(work))
 }
 
 fn is_main_thread_info_request(program: &str, rest: &[String]) -> bool {
@@ -987,6 +964,7 @@ fn stdout_result(written: std::io::Result<()>) -> Result<()> {
     match written {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        Err(error) if termination::was_interrupted(&error) => Err(weavon::Error::Cancelled.into()),
         #[cfg(unix)]
         Err(error) if error.raw_os_error() == Some(nix::errno::Errno::EBADF as i32) => Ok(()),
         Err(error) => Err(crate::io_err(&weavon::ast::join_text!("<stdout>: ", error))),
