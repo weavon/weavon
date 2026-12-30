@@ -407,8 +407,7 @@ impl Lsp<'_> {
                 }
                 match doc.change(changes, utf8) {
                     Ok(()) => doc.version = version,
-                    Err(document::ChangeError::Invalid) => return,
-                    Err(document::ChangeError::Desynced) => {
+                    Err(document::ChangeError::Invalid | document::ChangeError::Desynced) => {
                         doc.desynced = true;
                         doc.version = version;
                         doc.diagnostics.clear();

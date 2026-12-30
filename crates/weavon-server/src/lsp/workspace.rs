@@ -608,7 +608,12 @@ impl Lsp<'_> {
                 && (mark.kind != Kind::Heading || doc.format() == Some(FormatId::Markdown))
         };
         let note = target.space == Space::Note;
-        let partial = self.partial.as_deref().filter(|_| !note);
+        let desynced = self
+            .docs
+            .iter()
+            .any(|doc| doc.desynced)
+            .then_some("a document in the workspace is out of sync");
+        let partial = self.partial.as_deref().or(desynced).filter(|_| !note);
         if mark.name.is_empty() || !found.iter().any(is_source) {
             return fail(partial.unwrap_or("no source defines this identifier"));
         }

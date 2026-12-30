@@ -1163,23 +1163,32 @@ fn lsp_versions_guard_full_sync_and_atomic_batches() {
     for v in [3, 2] {
         assert_eq!(send(&mut c, v, json!([{"text":"# Stale"}])), "😀bar");
     }
-    for (start, end) in [(1, 0), (4, 4)] {
-        assert_eq!(
-            send(
-                &mut c,
-                4,
-                json!([{"text":"# Partial\n"},{"range":{"start":{"line":start,"character":0},"end":{"line":end,"character":0}},"text":"foo"}])
-            ),
-            "😀bar"
-        );
-    }
     assert_eq!(
         send(
             &mut c,
             4,
             json!([{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":3}},"text":"x"}])
         ),
-        "�x�bar"
+        "\u{fffd}x\u{fffd}bar"
+    );
+    c.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": URI, "version": 5},
+            "contentChanges": [
+                {"text": "# Partial\n"},
+                {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 0, "character": 0}}, "text": "foo"}
+            ]
+        }),
+    );
+    let err = c.response(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    assert_eq!(err["error"]["code"], -32803, "{err}");
+    assert_eq!(
+        send(&mut c, 6, json!([{"text":"# Recovered\n"}])),
+        "Recovered"
     );
 }
 
@@ -1363,4 +1372,133 @@ fn lsp_over_limit_batch_marks_doc_desynced_until_full_sync_or_reopen() {
     c.open(URI, "markdown", "# Reopened\n\nbody  \n");
     let edits = document(&mut c, "textDocument/formatting", URI);
     assert_eq!(edits[0]["newText"], "# Reopened\n\nbody\n");
+}
+
+#[test]
+fn lsp_past_eof_replacement_and_invalid_edit_desync_protection() {
+    let mut c = client();
+    c.open(URI, "markdown", "Old line one  \nOld line two");
+    c.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": URI, "version": 2},
+            "contentChanges": [{
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 2, "character": 0}},
+                "text": "# New\n\nNew body  \n"
+            }]
+        }),
+    );
+    let edits = document(&mut c, "textDocument/formatting", URI);
+    assert_eq!(edits[0]["newText"], "# New\n\nNew body\n");
+
+    c.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": URI, "version": 3},
+            "contentChanges": [{
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+                "text": "z"
+            }]
+        }),
+    );
+    let edits = document(&mut c, "textDocument/formatting", URI);
+    assert_eq!(edits[0]["newText"], "z# New\n\nNew body\n");
+
+    let mut version = 4;
+    for bad_change in [
+        json!([{"range": {"start": {"line": 1, "character": 0}, "end": {"line": 0, "character": 0}}, "text": "x"}]),
+        json!([{"range": {"start": {"line": -1, "character": 0}, "end": {"line": 0, "character": 0}}, "text": "x"}]),
+        json!([{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}}]),
+    ] {
+        c.notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": URI, "version": version}, "contentChanges": bad_change}),
+        );
+        version += 1;
+        c.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": {"uri": URI, "version": version},
+                "contentChanges": [{
+                    "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+                    "text": "ignored"
+                }]
+            }),
+        );
+        version += 1;
+        let fmt = c.response(
+            "textDocument/formatting",
+            json!({"textDocument": {"uri": URI}}),
+        );
+        assert_eq!(fmt["error"]["code"], -32803, "{bad_change}: {fmt}");
+        c.notify(
+            "textDocument/didChange",
+            json!({"textDocument": {"uri": URI, "version": version}, "contentChanges": [{"text": "# Clean\n\nBody  \n"}]}),
+        );
+        version += 1;
+        let ok = document(&mut c, "textDocument/formatting", URI);
+        assert_eq!(ok[0]["newText"], "# Clean\n\nBody\n");
+    }
+
+    let mut utf8 = Client::start(
+        None,
+        json!({"general": {"positionEncodings": ["utf-8", "utf-16"]}}),
+    );
+    utf8.open(URI, "markdown", "# 😀\n");
+    utf8.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": URI, "version": 2},
+            "contentChanges": [{
+                "range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 3}},
+                "text": "x"
+            }]
+        }),
+    );
+    let err = utf8.response(
+        "textDocument/formatting",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    assert_eq!(err["error"]["code"], -32803, "{err}");
+}
+
+#[test]
+fn lsp_rename_refuses_cross_file_edits_when_another_document_is_desynced() {
+    let folder = Folder::new("lsp-rename-desynced");
+    let a_text = "# Intro {#old}\n\nSee [^n].\n\n[^n]: Note.\n";
+    let b_text = format!("See [link](a.md#old)\n{}\n", "a".repeat(9 << 20));
+    let ua = folder.write("a.md", a_text);
+    let ub = folder.write("b.md", &b_text);
+    let mut c = Client::start(Some(&folder.0), json!({}));
+    c.open(&ua, "markdown", a_text);
+    c.open(&ub, "markdown", &b_text);
+    c.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": ub, "version": 2},
+            "contentChanges": [{
+                "range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 0}},
+                "text": "b".repeat(8 << 20)
+            }]
+        }),
+    );
+    let denied = c.rename(&ua, &position(a_text, "old}"), "new");
+    assert_eq!(denied["error"]["code"], -32803, "{denied}");
+
+    let local_note = c.rename(&ua, &position(a_text, "n]."), "note1");
+    assert!(
+        local_note["result"]["changes"][&ua].is_array(),
+        "{local_note}"
+    );
+
+    c.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": ub, "version": 3},
+            "contentChanges": [{"range": null, "text": "See [link](a.md#old)\n"}]
+        }),
+    );
+    let allowed = c.rename(&ua, &position(a_text, "old}"), "new");
+    assert!(allowed["result"]["changes"][&ua].is_array(), "{allowed}");
+    assert!(allowed["result"]["changes"][&ub].is_array(), "{allowed}");
 }

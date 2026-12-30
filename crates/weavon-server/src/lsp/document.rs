@@ -279,7 +279,11 @@ impl Doc {
             return Err(ChangeError::Invalid);
         }
         let Some(first_change) = changes.items().next() else {
-            return Err(ChangeError::Invalid);
+            return if self.desynced {
+                Err(ChangeError::Desynced)
+            } else {
+                Ok(())
+            };
         };
         let first_full = first_change.lookup("range").is_none_or(|r| r.is_null());
         if self.desynced && !first_full {
@@ -324,8 +328,8 @@ impl Doc {
                 let place = |(line, col)| {
                     let offset = lines.offset(line, col);
                     let (actual, units) = lines.position(offset);
-                    let split = units > col;
-                    (actual == line && !(split && utf8)).then_some((offset, split))
+                    let split = actual == line && units > col;
+                    (!(split && utf8)).then_some((offset, split))
                 };
                 let (start, left) = place(first).ok_or(ChangeError::Invalid)?;
                 let (end, right) = place(last).ok_or(ChangeError::Invalid)?;
@@ -689,5 +693,34 @@ mod tests {
             .unwrap();
         assert!(!huge.desynced);
         assert_eq!(huge.text, "# ok\n");
+
+        let mut eof = Doc::new(
+            "untitled:eof",
+            "Old line one  \nOld line two".to_owned(),
+            None,
+        );
+        let past_eof = r##"[{"range":{"start":{"line":0,"character":0},"end":{"line":2,"character":0}},"text":"# New\n\nNew body  \n"}]"##;
+        eof.change(
+            crate::rpc::parse(past_eof.as_bytes()).unwrap().root(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(eof.text, "# New\n\nNew body  \n");
+        assert_eq!(eof.index, LineIndex::new(&eof.text));
+
+        let reversed = r#"[{"range":{"start":{"line":1,"character":0},"end":{"line":0,"character":0}},"text":"x"}]"#;
+        assert!(matches!(
+            eof.change(
+                crate::rpc::parse(reversed.as_bytes()).unwrap().root(),
+                false
+            ),
+            Err(ChangeError::Invalid)
+        ));
+        let mut utf8_doc = Doc::new("untitled:u8", "# 😀\n".to_owned(), None);
+        let bad_utf8 = r#"[{"range":{"start":{"line":0,"character":3},"end":{"line":0,"character":3}},"text":"x"}]"#;
+        assert!(matches!(
+            utf8_doc.change(crate::rpc::parse(bad_utf8.as_bytes()).unwrap().root(), true),
+            Err(ChangeError::Invalid)
+        ));
     }
 }
