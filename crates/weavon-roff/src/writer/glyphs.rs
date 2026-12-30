@@ -75,6 +75,23 @@ static TABLES: LazyLock<String> = LazyLock::new(|| {
         .unwrap_or_default()
 });
 
+/// Returns the character that [`escape_glyph`] writes with `name`.
+pub(crate) fn glyph_from_name(name: &str) -> Option<char> {
+    let (short, long) = TABLES.split_once('\n')?;
+    if name.len() == 2 {
+        let mut entries = short.char_indices().step_by(3);
+        return entries.find_map(|(pos, glyph)| {
+            let entry = short.at(pos + glyph.len_utf8()..);
+            entry.starts_with(name).then_some(glyph)
+        });
+    }
+    long.split(' ').find_map(|entry| {
+        let mut chars = entry.chars();
+        let glyph = chars.next()?;
+        (chars.as_str() == name).then_some(glyph)
+    })
+}
+
 /// Writes the groff escape of a character outside ASCII.
 pub(super) fn escape_glyph(ch: char, out: &mut String) {
     let (short, long) = TABLES.split_once('\n').unwrap_or(("", ""));

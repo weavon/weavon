@@ -212,25 +212,29 @@ pub(crate) fn name(input: &str) -> (&str, &str) {
     input.split_at(end)
 }
 
+/// Returns the character of a groff character name, or U+FFFD for a name that
+/// Pandoc does not know.
 fn glyph(name: &str) -> char {
-    if let Some(hex) = name.strip_prefix('u')
-        && let Some(ch) = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
-    {
-        return ch;
-    }
+    /// The common names and the names that the writer does not use.
     const TABLE: &str = concat!(
-        "em\0—\0en\0–\0hy\0-\0mi\0−\0bu\0·\0lq\0“\0rq\0”\0oq\0‘\0cq\0’\0aq\0'\0at\0@\0dq\0\"\0rs\0",
-        "\\\0ti\0~\0ha\0^\0co\0©\0rg\0®\0tm\0™\0de\0°\0pl\0+\0+-\0±\0mu\0×\0di\0÷\0lt\0<\0gt\0>\0",
-        "le\0≤\0ge\0≥\0ne\0≠\0la\0⟨\0ra\0⟩\0ul\0_\0ba\0|\0ua\0↑\0da\0↓\0->\0→\0<-\0←\0el\0…\0Fo\0",
-        "«\0Fc\0»\0sc\0§\0sq\0□\014\0¼\012\0½\034\0¾\0Eu\0€\0Po\0£\0ct\0¢",
+        "em — en – hy ‐ lq “ rq ” oq ‘ cq ’ aq ' bu · dq \" rs \\ at @ lB [ rB ] ha ^ ",
+        "ti ~ ga ` +- ± -h ℏ 3d ∴ Do $ a^ ^ a~ ~ ba | braceex ⎪ braceleftex ⎪ bv ⎪ ",
+        "di ÷ eq = eu € is ∫ lC { mu × no ¬ or | pl + rC } ru _ sh # sl / sr √ ul _ ",
+        "~~ ≈",
     );
-    let mut parts = TABLE.split('\0');
-    while let (Some(k), Some(v)) = (parts.next(), parts.next()) {
-        if k == name {
-            return v.chars().next().unwrap_or('\u{fffd}');
+    let mut parts = TABLE.split(' ');
+    while let (Some(known), Some(glyph)) = (parts.next(), parts.next()) {
+        if known == name {
+            return glyph.chars().next().unwrap_or('\u{fffd}');
         }
     }
-    '\u{fffd}'
+    // A code has four digits or more, so `ua` is a name.
+    name.strip_prefix('u')
+        .filter(|hex| hex.len() >= 4 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+        .and_then(char::from_u32)
+        .or_else(|| crate::writer::glyphs::glyph_from_name(name))
+        .unwrap_or('\u{fffd}')
 }
 
 pub(crate) fn words(text: &str) -> Vec<Inline> {
@@ -301,6 +305,14 @@ pub(crate) fn escape(rest: &str, man: bool) -> (&str, Action<'_>) {
     match ch {
         '(' | '[' => {
             let (symbol, tail) = name(rest);
+            (tail, Char(glyph(symbol)))
+        }
+        'C' => {
+            let mut chars = tail.chars();
+            let (symbol, tail) = chars
+                .next()
+                .and_then(|delimiter| chars.as_str().split_once(delimiter))
+                .unwrap_or(("", ""));
             (tail, Char(glyph(symbol)))
         }
         '*' if !man => (tail, Skip),
