@@ -30,7 +30,7 @@ mod anchors;
 mod builder;
 mod node_text;
 
-use anchors::{collect_heading_anchors, collect_internal_targets, collect_note_anchors};
+use anchors::{AnchorKind, AnchorSearch, Anchors, collect_internal_targets};
 pub(crate) use builder::build;
 use builder::{Piece, Wrap, heading_level, image};
 use node_text::{code_text, collect_runs, is_definition_term, render, strip_marker};
