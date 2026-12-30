@@ -396,7 +396,7 @@ fn prepare(
     let mut tree = Tree::new(format);
     match format {
         Format::Docx | Format::Xlsx | Format::Pptx => {
-            opc::build(source, &mut tree, &mut inventory, fuel, codec)?
+            opc::build(source, &mut tree, &mut inventory, trials, fuel, codec)?
         }
         Format::Pdf => pdf::build(source, &mut tree, &mut inventory, fuel, codec)?,
         _ => text::build(source, &mut tree, &mut inventory, fuel)?,
@@ -471,10 +471,10 @@ fn finish(
     let mut audit = privacy::Audit::new(&inventory, verifier);
     match format {
         Format::Docx | Format::Xlsx | Format::Pptx => {
-            opc::verify(&reopened_case, format, &mut audit, fuel, codec)?
+            opc::verify(&reopened_case, format, &mut audit, trials, fuel, codec)?
         }
         Format::Pdf => pdf::verify(&reopened_case, &mut audit, fuel, codec)?,
-        _ => text::verify(&reopened_case, format, &mut audit, fuel)?,
+        _ => text::verify(&reopened_case, format, &mut audit, trials, fuel)?,
     }
     audit.finish(fuel)?;
     for _ in 0..3 {

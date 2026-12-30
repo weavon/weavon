@@ -785,3 +785,368 @@ fn latex_parameters_and_macro_loops_preserve_fault_without_leaking_digits_or_nam
         );
     }
 }
+
+fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for &(name, data) in entries {
+        let offset = u32::try_from(out.len()).unwrap();
+        let crc = support::crc32(data);
+        let len = u32::try_from(data.len()).unwrap();
+        let nlen = u16::try_from(name.len()).unwrap();
+        out.extend_from_slice(b"PK\x03\x04\x14\x00\x00\x08\x00\x00\x00\x00\x21\x00");
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&nlen.to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+
+        central.extend_from_slice(b"PK\x01\x02\x2d\x00\x14\x00\x00\x08\x00\x00\x00\x00\x21\x00");
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&len.to_le_bytes());
+        central.extend_from_slice(&nlen.to_le_bytes());
+        central.extend_from_slice(&[0; 12]);
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let cd_offset = u32::try_from(out.len()).unwrap();
+    let cd_len = u32::try_from(central.len()).unwrap();
+    let count = u16::try_from(entries.len()).unwrap();
+    out.extend_from_slice(&central);
+    out.extend_from_slice(b"PK\x05\x06\x00\x00\x00\x00");
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_len.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&[0, 0]);
+    out
+}
+
+fn docx_with(extra: &[(&str, &[u8])], extra_types: &str, extra_rels: &str) -> Vec<u8> {
+    const O: &str = "http://schemas.openxmlformats.org/";
+    let ct = format!(
+        r#"<Types xmlns="{O}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>{extra_types}</Types>"#
+    );
+    let rels = format!(
+        r#"<Relationships xmlns="{O}package/2006/relationships"><Relationship Id="r0" Type="{O}officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>{extra_rels}</Relationships>"#
+    );
+    let doc = format!(
+        r#"<w:document xmlns:w="{O}wordprocessingml/2006/main"><w:body><w:p/></w:body></w:document>"#
+    );
+    let mut parts: Vec<(&str, &[u8])> = vec![
+        ("[Content_Types].xml", ct.as_bytes()),
+        ("_rels/.rels", rels.as_bytes()),
+        ("word/document.xml", doc.as_bytes()),
+    ];
+    parts.extend_from_slice(extra);
+    stored_zip(&parts)
+}
+
+#[test]
+fn opc_many_attributes_charges_sort_fuel_and_respects_deadline() {
+    use std::fmt::Write;
+    let mut xml = String::from("<a");
+    for i in 0..40_000usize {
+        let _ = write!(xml, " a{i:x}=\"\"");
+    }
+    xml.push_str("/>");
+    let docx = docx_with(&[("customXml/item1.xml", xml.as_bytes())], "", "");
+
+    let mut f = Fuel::new(512 << 20, 1 << 30, 96);
+    let start_steps = f.steps_left();
+    let bundle = shrink(
+        LocalCli,
+        Docx,
+        || Ok(docx.as_slice()),
+        MAX_TRIALS,
+        &mut f,
+        &mut BaseCodec::default(),
+        &mut judge(|_, _| Reproduced(PIN)),
+        &mut Scan::default(),
+    )
+    .unwrap();
+    let used = start_steps - f.steps_left();
+    assert!(
+        used >= 40_000 * 16,
+        "expected O(n log n) attribute sort fuel >= 640000, got {used}"
+    );
+    assert!(!bundle.bytes().is_empty());
+
+    let mut tight = Fuel::new(512 << 20, 1_500_000, 96);
+    refused(
+        shrink(
+            LocalCli,
+            Docx,
+            || Ok(docx.as_slice()),
+            MAX_TRIALS,
+            &mut tight,
+            &mut BaseCodec::default(),
+            &mut judge(|_, _| Reproduced(PIN)),
+            &mut Scan::default(),
+        ),
+        Limit,
+        "E_REPORT_LIMIT",
+    );
+
+    struct ExpireInParse {
+        checks: usize,
+        runs: usize,
+    }
+    impl FaultOracle for ExpireInParse {
+        fn run(&mut self, _: &[u8]) -> FaultPredicate {
+            self.runs += 1;
+            Reproduced(PIN)
+        }
+        fn expired(&mut self) -> bool {
+            self.checks += 1;
+            self.runs >= 3 && self.checks >= 12
+        }
+    }
+    let mut exp = ExpireInParse { checks: 0, runs: 0 };
+    refused(
+        shrink(
+            LocalCli,
+            Docx,
+            || Ok(docx.as_slice()),
+            MAX_TRIALS,
+            &mut Fuel::new(512 << 20, 1 << 30, 96),
+            &mut BaseCodec::default(),
+            &mut exp,
+            &mut Scan::default(),
+        ),
+        Limit,
+        "E_REPORT_LIMIT",
+    );
+    assert_eq!(exp.runs, 3);
+
+    let dup_xml = format!("{} a0=\"\"/>", &xml[..xml.len() - 2]);
+    let dup_docx = docx_with(&[("customXml/item1.xml", dup_xml.as_bytes())], "", "");
+    refused(
+        shrink(
+            LocalCli,
+            Docx,
+            || Ok(dup_docx.as_slice()),
+            MAX_TRIALS,
+            &mut Fuel::new(512 << 20, 1 << 30, 96),
+            &mut BaseCodec::default(),
+            &mut judge(|_, _| Reproduced(PIN)),
+            &mut Scan::default(),
+        ),
+        Unsafe,
+        "E_REPORT_UNSAFE",
+    );
+}
+
+#[test]
+fn opc_many_members_rels_and_overrides_charge_sort_fuel() {
+    use std::fmt::Write;
+    let names: Vec<String> = (0..32_000usize)
+        .map(|i| format!("customXml/i{:06}.xml", 32_000 - i))
+        .collect();
+    let extra: Vec<(&str, &[u8])> = names
+        .iter()
+        .map(|n| (n.as_str(), b"<a/>".as_slice()))
+        .collect();
+    let members_docx = docx_with(&extra, "", "");
+
+    let mut f = Fuel::new(512 << 20, 1 << 30, 96);
+    let start_steps = f.steps_left();
+    shrink(
+        LocalCli,
+        Docx,
+        || Ok(members_docx.as_slice()),
+        MAX_TRIALS,
+        &mut f,
+        &mut BaseCodec::default(),
+        &mut judge(|_, _| Reproduced(PIN)),
+        &mut Scan::default(),
+    )
+    .unwrap();
+    let used = start_steps - f.steps_left();
+    assert!(
+        used >= 32_000 * 15,
+        "expected O(n log n) member sort fuel >= 480000, got {used}"
+    );
+
+    let mut overrides = String::new();
+    let mut rels = String::new();
+    for i in 1..=20_000usize {
+        let _ = write!(
+            overrides,
+            r#"<Override PartName="/customXml/p{i:06}.xml" ContentType="application/xml"/>"#
+        );
+        let _ = write!(
+            rels,
+            r#"<Relationship Id="r{i:06}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="customXml/p{i:06}.xml"/>"#
+        );
+    }
+    let meta_docx = docx_with(&[], &overrides, &rels);
+    let mut f2 = Fuel::new(512 << 20, 1 << 30, 96);
+    let start_steps2 = f2.steps_left();
+    shrink(
+        LocalCli,
+        Docx,
+        || Ok(meta_docx.as_slice()),
+        MAX_TRIALS,
+        &mut f2,
+        &mut BaseCodec::default(),
+        &mut judge(|_, _| Reproduced(PIN)),
+        &mut Scan::default(),
+    )
+    .unwrap();
+    let used2 = start_steps2 - f2.steps_left();
+    assert!(
+        used2 >= 20_000 * 15 * 2,
+        "expected O(n log n) override and rel sort fuel >= 600000, got {used2}"
+    );
+
+    let dup_override = docx_with(
+        &[],
+        r#"<Override PartName="/customXml/a.xml" ContentType="application/xml"/><Override PartName="/CUSTOMXML/A.XML" ContentType="application/xml"/>"#,
+        "",
+    );
+    refused(
+        shrink(
+            LocalCli,
+            Docx,
+            || Ok(dup_override.as_slice()),
+            MAX_TRIALS,
+            &mut Fuel::new(512 << 20, 1 << 30, 96),
+            &mut BaseCodec::default(),
+            &mut judge(|_, _| Reproduced(PIN)),
+            &mut Scan::default(),
+        ),
+        Unsafe,
+        "E_REPORT_UNSAFE",
+    );
+
+    let dup_rel = docx_with(
+        &[],
+        "",
+        r#"<Relationship Id="r0" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="customXml/a.xml"/>"#,
+    );
+    refused(
+        shrink(
+            LocalCli,
+            Docx,
+            || Ok(dup_rel.as_slice()),
+            MAX_TRIALS,
+            &mut Fuel::new(512 << 20, 1 << 30, 96),
+            &mut BaseCodec::default(),
+            &mut judge(|_, _| Reproduced(PIN)),
+            &mut Scan::default(),
+        ),
+        Unsafe,
+        "E_REPORT_UNSAFE",
+    );
+}
+
+#[test]
+fn opc_accepts_nesting_96_trash_part_ns_char_refs_and_rejects_malformed_xml() {
+    let depth_96 = format!("{}{}", "<a>".repeat(96), "</a>".repeat(96));
+    let docx_96 = docx_with(&[("customXml/item1.xml", depth_96.as_bytes())], "", "");
+    shrink(
+        LocalCli,
+        Docx,
+        || Ok(docx_96.as_slice()),
+        MAX_TRIALS,
+        &mut Fuel::new(512 << 20, usize::MAX, 96),
+        &mut BaseCodec::default(),
+        &mut judge(|_, _| Reproduced(PIN)),
+        &mut Scan::default(),
+    )
+    .unwrap();
+
+    let depth_97 = format!("{}{}", "<a>".repeat(97), "</a>".repeat(97));
+    let docx_97 = docx_with(&[("customXml/item1.xml", depth_97.as_bytes())], "", "");
+    refused(
+        shrink(
+            LocalCli,
+            Docx,
+            || Ok(docx_97.as_slice()),
+            MAX_TRIALS,
+            &mut Fuel::new(512 << 20, usize::MAX, 96),
+            &mut BaseCodec::default(),
+            &mut judge(|_, _| Reproduced(PIN)),
+            &mut Scan::default(),
+        ),
+        Limit,
+        "E_REPORT_LIMIT",
+    );
+
+    let trash_ok = docx_with(&[("[trash]/0000.dat", b"x")], "", "");
+    let bundle = shrink(
+        LocalCli,
+        Docx,
+        || Ok(trash_ok.as_slice()),
+        MAX_TRIALS,
+        &mut Fuel::new(512 << 20, usize::MAX, 96),
+        &mut BaseCodec::default(),
+        &mut judge(|_, _| Reproduced(PIN)),
+        &mut Scan::default(),
+    )
+    .unwrap();
+    let case_zip = read_zip(&read_zip(bundle.bytes()).unwrap()[0].1).unwrap();
+    assert!(!case_zip.iter().any(|(n, _)| n.contains("[trash]")));
+
+    let trash_bad = docx_with(&[("[trash]/bad.dat", b"x")], "", "");
+    refused(
+        shrink(
+            LocalCli,
+            Docx,
+            || Ok(trash_bad.as_slice()),
+            MAX_TRIALS,
+            &mut Fuel::new(512 << 20, usize::MAX, 96),
+            &mut BaseCodec::default(),
+            &mut judge(|_, _| Reproduced(PIN)),
+            &mut Scan::default(),
+        ),
+        Unsafe,
+        "E_REPORT_UNSAFE",
+    );
+
+    for valid in [
+        r#"<a xmlns:p="&#117;" p:x="1"/>"#,
+        r#"<a xmlns="&#117;"/>"#,
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><a/>"#,
+    ] {
+        let docx = docx_with(&[("customXml/item1.xml", valid.as_bytes())], "", "");
+        shrink(
+            LocalCli,
+            Docx,
+            || Ok(docx.as_slice()),
+            MAX_TRIALS,
+            &mut Fuel::new(512 << 20, usize::MAX, 96),
+            &mut BaseCodec::default(),
+            &mut judge(|_, _| Reproduced(PIN)),
+            &mut Scan::default(),
+        )
+        .unwrap();
+    }
+
+    for malformed in [
+        "<\u{00b7}a/>",
+        "<a\u{00d7}/>",
+        "<?xml?><a/>",
+        r#"<a xmlns:p="&#117;" xmlns:q="u" p:x="1" q:x="2"/>"#,
+    ] {
+        let docx = docx_with(&[("customXml/item1.xml", malformed.as_bytes())], "", "");
+        refused(
+            shrink(
+                LocalCli,
+                Docx,
+                || Ok(docx.as_slice()),
+                MAX_TRIALS,
+                &mut Fuel::new(512 << 20, usize::MAX, 96),
+                &mut BaseCodec::default(),
+                &mut judge(|_, _| Reproduced(PIN)),
+                &mut Scan::default(),
+            ),
+            Unsafe,
+            "E_REPORT_UNSAFE",
+        );
+    }
+}

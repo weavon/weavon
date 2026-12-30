@@ -28,6 +28,55 @@ fn shared_header(method: u16, crc: u32, packed: u32, raw: u32, name_len: u16) ->
     h
 }
 
+pub(crate) fn sort_by<T>(slice: &mut [T], mut cmp: impl FnMut(&T, &T) -> Ordering) {
+    let len = slice.len();
+    if len < 2 {
+        return;
+    }
+    let mut sift = |slice: &mut [T], mut root: usize, end: usize| {
+        while let Some(left) = root.checked_mul(2).and_then(|v| v.checked_add(1)) {
+            if left >= end {
+                break;
+            }
+            let right = left + 1;
+            let child = if right < end && cmp(&slice[left], &slice[right]) == Ordering::Less {
+                right
+            } else {
+                left
+            };
+            if cmp(&slice[root], &slice[child]) != Ordering::Less {
+                break;
+            }
+            slice.swap(root, child);
+            root = child;
+        }
+    };
+    for start in (0..len / 2).rev() {
+        sift(slice, start, len);
+    }
+    for end in (1..len).rev() {
+        slice.swap(0, end);
+        sift(slice, 0, end);
+    }
+}
+
+pub(crate) fn sort_charged<T>(
+    items: &mut [T],
+    fuel: &mut Fuel,
+    mut key_len: impl FnMut(&T) -> usize,
+    cmp: impl FnMut(&T, &T) -> Ordering,
+) -> Result<()> {
+    if items.len() < 2 {
+        return Ok(());
+    }
+    let rounds = items.len().ilog2() as usize + 1;
+    for item in items.iter() {
+        fuel.step(key_len(item).max(1).checked_mul(rounds).ok_or(Limit)?)?;
+    }
+    sort_by(items, cmp);
+    Ok(())
+}
+
 #[inline(never)]
 pub(crate) fn write_entries(
     entries: &mut [(&str, &[u8])],
@@ -35,13 +84,12 @@ pub(crate) fn write_entries(
     codec: &mut dyn Codec,
 ) -> Result<Vec<u8>> {
     let count = u16::try_from(entries.len()).map_err(|_| Limit)?;
-    for i in 1..entries.len() {
-        let mut j = i;
-        while j > 0 && cmp_ascii_icase(entries[j - 1].0, entries[j].0) == Ordering::Greater {
-            entries.swap(j - 1, j);
-            j -= 1;
-        }
-    }
+    sort_charged(
+        entries,
+        fuel,
+        |&(name, _)| name.len(),
+        |a, b| cmp_ascii_icase(a.0, b.0),
+    )?;
     for pair in entries.windows(2) {
         if cmp_ascii_icase(pair[0].0, pair[1].0) == Ordering::Equal {
             return Err(Unsafe);

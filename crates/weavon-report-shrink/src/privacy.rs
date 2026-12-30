@@ -63,35 +63,6 @@ fn fingerprint(s: &[u8]) -> [u8; 32] {
     hash.finalize().into_bytes()
 }
 
-fn sort_fixed<const N: usize>(slice: &mut [[u8; N]]) {
-    fn sift<const N: usize>(slice: &mut [[u8; N]], mut root: usize, end: usize) {
-        while let Some(left) = root.checked_mul(2).and_then(|v| v.checked_add(1)) {
-            if left >= end {
-                break;
-            }
-            let right = left + 1;
-            let child = if right < end && slice[left] < slice[right] {
-                right
-            } else {
-                left
-            };
-            if slice[root] >= slice[child] {
-                break;
-            }
-            slice.swap(root, child);
-            root = child;
-        }
-    }
-    let len = slice.len();
-    for start in (0..len / 2).rev() {
-        sift(slice, start, len);
-    }
-    for end in (1..len).rev() {
-        slice.swap(0, end);
-        sift(slice, 0, end);
-    }
-}
-
 impl Inventory {
     pub(crate) fn new(source: &[u8], format: Format, f: &mut Fuel) -> Result<Self> {
         f.step(source.len())?;
@@ -188,8 +159,8 @@ impl Inventory {
     pub(crate) fn seal(&mut self, f: &mut Fuel) -> Result<()> {
         let n = self.words.len().saturating_add(self.markers.len());
         f.step(n.saturating_mul(32))?;
-        sort_fixed(&mut self.words);
-        sort_fixed(&mut self.markers);
+        crate::archive::sort_by(&mut self.words, Ord::cmp);
+        crate::archive::sort_by(&mut self.markers, Ord::cmp);
         Ok(())
     }
 

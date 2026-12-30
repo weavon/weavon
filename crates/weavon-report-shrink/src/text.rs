@@ -1,5 +1,5 @@
 use crate::{
-    Format, Inventory, Result, Tree, Unsafe,
+    Format, Inventory, Result, Tree, Trials, Unsafe,
     privacy::Audit,
     tree::{Output, Piece::*},
     xml::{self, Event},
@@ -877,11 +877,12 @@ pub(crate) fn xml_text(
     bytes: &[u8],
     format: Format,
     audit: &mut Audit<'_>,
+    trials: &mut Option<&mut Trials<'_>>,
     f: &mut Fuel,
 ) -> Result<()> {
     let text = core::str::from_utf8(bytes).map_err(|_| Unsafe)?;
-    let mut is_formula = [false; 65];
-    let mut children = [0u8; 65];
+    let mut is_formula = [false; xml::MAX_DEPTH + 1];
+    let mut children = [0u8; xml::MAX_DEPTH + 1];
     let mut depth = 0usize;
     let mut pending: Option<(usize, String)> = None;
     let flush_pending = |pending: &mut Option<(usize, String)>,
@@ -896,7 +897,7 @@ pub(crate) fn xml_text(
         }
         Ok(())
     };
-    xml::walk(text, false, f, &mut |ev, f| {
+    xml::walk(text, false, trials, f, &mut |ev, f| {
         match ev {
             Event::Start { ns, local, attrs } => {
                 if depth > 0 {
@@ -905,7 +906,9 @@ pub(crate) fn xml_text(
                 }
                 for a in attrs {
                     if format != Format::Html
-                        && crate::opc::syntax::attribute(format, ns, local, a.ns, a.local, &a.value)
+                        && crate::opc::syntax::attribute(
+                            format, ns, local, &a.ns, a.local, &a.value,
+                        )
                     {
                         audit.syntax(&a.value)?;
                     } else {
@@ -938,7 +941,7 @@ pub(crate) fn xml_text(
                     children[depth - 1] = children[depth - 1].saturating_add(1);
                     flush_pending(&mut pending, depth - 1, audit, f)?;
                 }
-                audit.text(v, f)?;
+                audit.text(&v, f)?;
             }
             Event::End => {
                 depth -= 1;
@@ -959,6 +962,7 @@ pub(crate) fn verify(
     bytes: &[u8],
     format: Format,
     audit: &mut Audit<'_>,
+    trials: &mut Trials<'_>,
     f: &mut Fuel,
 ) -> Result<()> {
     let s = core::str::from_utf8(bytes).map_err(|_| Unsafe)?;
@@ -969,7 +973,7 @@ pub(crate) fn verify(
             out.push(s);
             out.push("</root>");
             let wrapped = out.finish()?;
-            xml_text(&wrapped, format, audit, f)?;
+            xml_text(&wrapped, format, audit, &mut Some(trials), f)?;
         }
         Format::Json | Format::Markdown | Format::Latex | Format::Csv => {
             let mut check = Tree::new(format);

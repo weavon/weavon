@@ -1,5 +1,7 @@
 use crate::{
-    Codec, Format, Inventory, Result, Tree, Unsafe, open_zip,
+    Codec, Format, Inventory, Result, Tree, Trials, Unsafe,
+    archive::{cmp_ascii_icase, sort_charged},
+    open_zip,
     privacy::Audit,
     text::xml_text,
     tree::{
@@ -243,11 +245,17 @@ fn req_attr<'a>(attrs: &'a [Attr<'a>], name: &str) -> Result<&'a str> {
         .ok_or(Unsafe)
 }
 
+fn is_trash_part(name: &str) -> bool {
+    name.strip_prefix("[trash]/")
+        .and_then(|n| n.strip_suffix(".dat"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn find_attr<'a>(attrs: &'a [Attr<'a>], name: &str) -> Option<&'a str> {
-    attrs
-        .iter()
-        .find(|a| a.ns.is_empty() && a.local == name)
-        .map(|a| a.value.as_ref())
+    let idx = attrs
+        .binary_search_by(|a| (a.ns.as_ref(), a.local).cmp(&("", name)))
+        .ok()?;
+    Some(attrs[idx].value.as_ref())
 }
 
 struct ContentTypes {
@@ -256,12 +264,12 @@ struct ContentTypes {
 }
 
 impl ContentTypes {
-    fn parse(bytes: &[u8], f: &mut Fuel) -> Result<Self> {
+    fn parse(bytes: &[u8], trials: &mut Option<&mut Trials<'_>>, f: &mut Fuel) -> Result<Self> {
         let text = xml::decode_text(bytes, f)?;
         let mut defaults: BoundedVec<(String, String)> = BoundedVec::new();
         let mut overrides: BoundedVec<(String, String)> = BoundedVec::new();
         let mut depth = 0usize;
-        xml::walk(&text, true, f, &mut |ev, f| {
+        xml::walk(&text, true, trials, f, &mut |ev, f| {
             match ev {
                 Event::Start { ns, local, attrs } => {
                     if depth == 0 {
@@ -272,9 +280,6 @@ impl ContentTypes {
                         let ct = req_attr(attrs, "ContentType")?;
                         if local == "Default" {
                             let ext = req_attr(attrs, "Extension")?;
-                            if defaults.iter().any(|(e, _)| e.eq_ignore_ascii_case(ext)) {
-                                return Err(Unsafe);
-                            }
                             f.reserve(ext.len() + ct.len())?;
                             defaults.push((String::from(ext), String::from(ct)), f)?;
                         } else if local == "Override" {
@@ -282,9 +287,6 @@ impl ContentTypes {
                                 .strip_prefix('/')
                                 .filter(|s| !s.is_empty())
                                 .ok_or(Unsafe)?;
-                            if overrides.iter().any(|(p, _)| p.eq_ignore_ascii_case(part)) {
-                                return Err(Unsafe);
-                            }
                             f.reserve(part.len() + ct.len())?;
                             overrides.push((String::from(part), String::from(ct)), f)?;
                         } else {
@@ -303,6 +305,33 @@ impl ContentTypes {
             }
             Ok(())
         })?;
+        sort_charged(
+            &mut defaults,
+            f,
+            |(e, _)| e.len(),
+            |a, b| cmp_ascii_icase(&a.0, &b.0),
+        )?;
+        if defaults
+            .windows(2)
+            .any(|w| cmp_ascii_icase(&w[0].0, &w[1].0) == core::cmp::Ordering::Equal)
+        {
+            return Err(Unsafe);
+        }
+        sort_charged(
+            &mut overrides,
+            f,
+            |(p, _)| p.len(),
+            |a, b| cmp_ascii_icase(&a.0, &b.0),
+        )?;
+        if overrides
+            .windows(2)
+            .any(|w| cmp_ascii_icase(&w[0].0, &w[1].0) == core::cmp::Ordering::Equal)
+        {
+            return Err(Unsafe);
+        }
+        if let Some(t) = trials.as_deref_mut() {
+            t.check()?;
+        }
         Ok(Self {
             defaults,
             overrides,
@@ -310,19 +339,19 @@ impl ContentTypes {
     }
 
     fn content_type(&self, name: &str) -> Option<&str> {
-        if let Some((_, ct)) = self
+        if let Ok(idx) = self
             .overrides
-            .iter()
-            .find(|(p, _)| p.eq_ignore_ascii_case(name))
+            .binary_search_by(|(p, _)| cmp_ascii_icase(p, name))
         {
-            return Some(ct);
+            return Some(self.overrides[idx].1.as_str());
         }
         let leaf = name.rsplit('/').next().unwrap_or(name);
         let (_, ext) = leaf.rsplit_once('.')?;
-        self.defaults
-            .iter()
-            .find(|(e, _)| e.eq_ignore_ascii_case(ext))
-            .map(|(_, ct)| ct.as_str())
+        let idx = self
+            .defaults
+            .binary_search_by(|(e, _)| cmp_ascii_icase(e, ext))
+            .ok()?;
+        Some(self.defaults[idx].1.as_str())
     }
 }
 
@@ -330,10 +359,11 @@ fn check_rels(
     name: &str,
     data: &[u8],
     has_entry: &dyn Fn(&str) -> bool,
-    verify_mode: bool,
     inv: Option<&mut Inventory>,
+    trials: &mut Option<&mut Trials<'_>>,
     f: &mut Fuel,
 ) -> Result<()> {
+    let verify_mode = inv.is_none();
     let source = rels_source(name)?;
     if let Some(src) = source.as_deref()
         && !has_entry(src)
@@ -344,7 +374,7 @@ fn check_rels(
     let mut ids: BoundedVec<String> = BoundedVec::new();
     let mut depth = 0usize;
     let mut inv = inv;
-    xml::walk(&text, !verify_mode, f, &mut |ev, f| {
+    xml::walk(&text, !verify_mode, trials, f, &mut |ev, f| {
         match ev {
             Event::Start { ns, local, attrs } => {
                 if depth == 0 {
@@ -361,9 +391,6 @@ fn check_rels(
                         Some(m) if m.eq_ignore_ascii_case("External") => true,
                         Some(_) => return Err(Unsafe),
                     };
-                    if ids.iter().any(|x| x == id) {
-                        return Err(Unsafe);
-                    }
                     f.reserve(id.len())?;
                     ids.push(String::from(id), f)?;
                     if let Some(inv) = inv.as_deref_mut() {
@@ -394,7 +421,15 @@ fn check_rels(
             _ => {}
         }
         Ok(())
-    })
+    })?;
+    sort_charged(&mut ids, f, String::len, Ord::cmp)?;
+    if ids.windows(2).any(|w| w[0] == w[1]) {
+        return Err(Unsafe);
+    }
+    if let Some(t) = trials.as_deref_mut() {
+        t.check()?;
+    }
+    Ok(())
 }
 
 fn read_member_capped(
@@ -415,9 +450,11 @@ pub(crate) fn build(
     source: &[u8],
     t: &mut Tree,
     inv: &mut Inventory,
+    trials: &mut Trials<'_>,
     f: &mut Fuel,
     codec: &mut dyn Codec,
 ) -> Result<()> {
+    trials.check()?;
     let (capped, cap_bytes, steps) = inv.decode_cap(f)?;
     let (index_res, rem_fuel) = {
         let mut session = Session::new(capped, &mut *codec);
@@ -426,6 +463,7 @@ pub(crate) fn build(
     };
     inv.decode_commit(f, rem_fuel, cap_bytes, steps)?;
     let index = index_res?;
+    trials.check()?;
 
     let ct_member = index
         .member("[Content_Types].xml")
@@ -433,34 +471,39 @@ pub(crate) fn build(
         .ok_or(Unsafe)?;
     let ct_bytes = read_member_capped(ct_member, inv, f, codec)?;
     inv.decoded(&ct_bytes, f)?;
-    let types = ContentTypes::parse(&ct_bytes, f)?;
+    let mut deadline = Some(trials);
+    let types = ContentTypes::parse(&ct_bytes, &mut deadline, f)?;
 
     let (main, _, _) = main_part(t.format)?;
     let mut found_main = false;
     let has_entry = |n: &str| {
-        index
-            .member(n)
-            .is_some_and(|m| !m.is_directory() && m.name() != "[Content_Types].xml")
+        index.member(n).is_some_and(|m| {
+            !m.is_directory() && m.name() != "[Content_Types].xml" && !is_trash_part(m.name())
+        })
     };
 
     let mut members: BoundedVec<weavon_opc_kernel::zip::Member<'_>> = BoundedVec::new();
     for m in index.members() {
         members.push(m, f)?;
     }
-    for i in 1..members.len() {
-        let mut j = i;
-        while j > 0
-            && crate::archive::cmp_ascii_icase(members[j - 1].name(), members[j].name())
-                == core::cmp::Ordering::Greater
-        {
-            members.swap(j - 1, j);
-            j -= 1;
-        }
+    sort_charged(
+        &mut members,
+        f,
+        |m| m.name().len(),
+        |a, b| cmp_ascii_icase(a.name(), b.name()),
+    )?;
+    if let Some(t) = deadline.as_deref_mut() {
+        t.check()?;
     }
 
-    for &member in members.iter() {
+    for (idx, &member) in members.iter().enumerate() {
+        if idx & 63 == 0
+            && let Some(t) = deadline.as_deref_mut()
+        {
+            t.check()?;
+        }
         let path = member.name();
-        if path == "[Content_Types].xml" || member.is_directory() {
+        if path == "[Content_Types].xml" || member.is_directory() || is_trash_part(path) {
             continue;
         }
         let ct = types.content_type(path).ok_or(Unsafe)?;
@@ -471,7 +514,7 @@ pub(crate) fn build(
         let data = read_member_capped(member, inv, f, codec)?;
         inv.decoded(&data, f)?;
         if rels_part {
-            check_rels(path, &data, &has_entry, false, Some(inv), f)?;
+            check_rels(path, &data, &has_entry, Some(inv), &mut deadline, f)?;
             continue;
         }
         if !has_ext(path, b".xml") {
@@ -489,6 +532,7 @@ pub(crate) fn build(
             is_main,
             plain_xml,
             &mut found_main,
+            &mut deadline,
             f,
         )?;
     }
@@ -561,14 +605,15 @@ fn build_xml_part(
     is_main: bool,
     plain_xml: bool,
     found_main: &mut bool,
+    trials: &mut Option<&mut Trials<'_>>,
     f: &mut Fuel,
 ) -> Result<()> {
-    let mut stack = [EMPTY_FRAME; 65];
+    let mut stack = [EMPTY_FRAME; xml::MAX_DEPTH + 1];
     let mut depth = 0usize;
     let mut skipped_depth = 0usize;
     let mut root_part: Option<usize> = None;
 
-    xml::walk(text, true, f, &mut |ev, f| {
+    xml::walk(text, true, trials, f, &mut |ev, f| {
         match ev {
             Event::Start { ns, local, attrs } => {
                 for a in attrs {
@@ -689,7 +734,7 @@ fn build_xml_part(
             }
             Event::Cdata(value) => {
                 handle_text(
-                    value,
+                    value.as_ref(),
                     false,
                     selected,
                     skipped_depth,
@@ -701,7 +746,7 @@ fn build_xml_part(
             }
             Event::Comment(value) => {
                 handle_text(
-                    value,
+                    value.as_ref(),
                     true,
                     selected,
                     skipped_depth,
@@ -817,11 +862,13 @@ pub(crate) fn verify(
     bytes: &[u8],
     format: Format,
     audit: &mut Audit<'_>,
+    trials: &mut Trials<'_>,
     f: &mut Fuel,
     codec: &mut dyn Codec,
 ) -> Result<()> {
     let taken = core::mem::replace(f, Fuel::new(0, 0, 0));
     let mut session = Session::new(taken, codec);
+    let mut deadline = Some(trials);
     let res = (|| -> Result<()> {
         let index = open_zip(bytes, &mut session)?;
         let (main, rels, _) = main_part(format)?;
@@ -833,13 +880,16 @@ pub(crate) fn verify(
             .filter(|m| m.name() == "[Content_Types].xml")
             .ok_or(Unsafe)?;
         let ct_bytes = ct_member.read(&mut session)?;
-        let _types = ContentTypes::parse(&ct_bytes, &mut session.fuel)?;
+        let _types = ContentTypes::parse(&ct_bytes, &mut deadline, &mut session.fuel)?;
         let has_entry = |n: &str| {
             index
                 .member(n)
                 .is_some_and(|m| !m.is_directory() && m.name() != "[Content_Types].xml")
         };
         for entry in index.members() {
+            if let Some(t) = deadline.as_deref_mut() {
+                t.check()?;
+            }
             let n = entry.name();
             if !matches!(n, "[Content_Types].xml" | "_rels/.rels")
                 && n != main
@@ -853,9 +903,9 @@ pub(crate) fn verify(
             }
             let data = entry.read(&mut session)?;
             if is_rels(n) {
-                check_rels(n, &data, &has_entry, true, None, &mut session.fuel)?;
+                check_rels(n, &data, &has_entry, None, &mut deadline, &mut session.fuel)?;
             }
-            xml_text(&data, format, audit, &mut session.fuel)?;
+            xml_text(&data, format, audit, &mut deadline, &mut session.fuel)?;
         }
         Ok(())
     })();
@@ -912,7 +962,7 @@ mod tests {
             let mut scan = Scan::default();
             let mut audit = Audit::new(&inventory, &mut scan);
             assert_eq!(
-                xml_text(xml.as_bytes(), Format::Xlsx, &mut audit, &mut f),
+                xml_text(xml.as_bytes(), Format::Xlsx, &mut audit, &mut None, &mut f),
                 Err(Unsafe),
                 "{fragment}"
             );
@@ -942,7 +992,7 @@ mod tests {
         for formula in formulas {
             let xml =
                 alloc::format!(r#"<c xmlns="{X}" t="inlineStr"><f>{formula}</f><v>w</v></c>"#);
-            xml_text(xml.as_bytes(), Format::Xlsx, &mut audit, &mut f)?;
+            xml_text(xml.as_bytes(), Format::Xlsx, &mut audit, &mut None, &mut f)?;
         }
         audit.finish(&mut f)?;
         for value in formulas.into_iter().chain([X, "inlineStr"]) {
