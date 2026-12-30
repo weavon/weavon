@@ -54,7 +54,7 @@ use document::Document;
 use parser::{Dict, Object};
 
 pub use page_copy::{copy_pdf_page, copy_pdf_page_source};
-pub use pages::{PdfPages, extract_pdf_pages, stream_pdf_pages};
+pub use pages::{ImageDigests, PdfPages, extract_pdf_pages, stream_pdf_pages};
 
 /// The diagnostic code of a page that has images and no extractable
 /// text: the `ScannedPageNeedsOcr` warning.

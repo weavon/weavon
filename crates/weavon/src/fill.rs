@@ -45,7 +45,7 @@ pub fn template_map(
         return Err(if at.is_empty() {
             ("The fill data is not a JSON object.").into()
         } else {
-            format!("{} in the fill data is not a JSON object.", at)
+            format!("{at} in the fill data is not a JSON object.")
         });
     }
     let mut map = BTreeMap::new();
@@ -94,7 +94,7 @@ fn template_value(value: JsonValue<'_>, at: &str) -> Result<TemplateValue, Strin
 pub fn pdf_settings(file: &str, bytes: &[u8]) -> Result<Vec<Setting>, String> {
     let refuse = |reason: &str| format!("{file} {reason}");
     let text = std::str::from_utf8(bytes).map_err(|_| refuse("is not UTF-8 text."))?;
-    let tape = parse_value(text, 4).map_err(|e| refuse(&format!("is not valid JSON. {}", e)))?;
+    let tape = parse_value(text, 4).map_err(|e| refuse(&format!("is not valid JSON. {e}")))?;
     let root = tape.root();
     if !matches!(root.kind(), JsonKind::Object) {
         return Err(refuse(
@@ -115,7 +115,7 @@ pub fn pdf_settings(file: &str, bytes: &[u8]) -> Result<Vec<Setting>, String> {
                     .map(|item| item.as_str().map(str::to_owned))
                     .collect::<Option<_>>()
                     .ok_or_else(|| {
-                        refuse(&format!("gives field {} a list that is not text.", name))
+                        refuse(&format!("gives field {name} a list that is not text."))
                     })?;
                 for item in &items {
                     validate_value(name, item)?;
@@ -124,8 +124,7 @@ pub fn pdf_settings(file: &str, bytes: &[u8]) -> Result<Vec<Setting>, String> {
             }
             _ => {
                 return Err(refuse(&format!(
-                    "gives field {} a value that is not text, a number, true, false or a list.",
-                    name
+                    "gives field {name} a value that is not text, a number, true, false or a list."
                 )));
             }
         };
@@ -183,7 +182,8 @@ pub fn stage_pdf(
     use weavon_cos::{CosDoc, CosLimits};
     let fail = |message: String| crate::Error::App(message.into());
     let source = SliceSource(bytes);
-    let doc = CosDoc::open(&source, CosLimits::default()).map_err(|e| fail(e.to_string()))?;
+    let doc = CosDoc::open(&source, CosLimits::default())
+        .map_err(|e| fail(format!("Cannot open {path} because {e}.")))?;
     let (mut values, receipt) = match answers {
         Some(text) => resolve_pdf_answers(path, bytes, &doc, text).map_err(fail)?,
         None => (Vec::new(), None),

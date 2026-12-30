@@ -65,7 +65,7 @@ pub use embedded::{
 };
 pub use plan::{PDF_ENGINES, PdfPlan, resolve_pdf_plan, validate_pdf_engine};
 pub use reader::{
-    PAGE_TRUNCATED_DIAGNOSTIC_CODE, PdfPageFallback, PdfPageInfo, PdfPages,
+    ImageDigests, PAGE_TRUNCATED_DIAGNOSTIC_CODE, PdfPageFallback, PdfPageInfo, PdfPages,
     SCANNED_PAGE_DIAGNOSTIC_CODE, STREAM_SKIPPED_DIAGNOSTIC_CODE, STRUCTURE_TREE_DIAGNOSTIC_CODE,
     copy_pdf_page, copy_pdf_page_source, extract_pdf_pages, read_pdf, read_pdf_source,
     read_pdf_with_fallback, stream_pdf_pages,

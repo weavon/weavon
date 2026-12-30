@@ -47,6 +47,41 @@ use weavon_core::{BinaryReader, Context, FormatId, Reader, ReaderOptions, Writer
 
 type Result<T> = std::result::Result<T, weavon_core::error::BoxError>;
 
+/// Paragraph and collaboration metadata aligned 1-to-1 with a parsed DOCX's blocks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BlockReviewMeta {
+    /// First `w14:paraId` among the XML elements that formed this block.
+    pub para_id: Option<u32>,
+    /// Revision identifiers (`w:id` of `<w:ins>` and `<w:del>`) inside this block.
+    pub revision_ids: Vec<u32>,
+    /// Comment identifiers (`w:id` of `<w:commentRangeStart>` and `<w:commentReference>`).
+    pub comment_ids: Vec<String>,
+}
+
+/// A parsed DOCX document paired with per-block review annotations.
+#[derive(Debug, Clone)]
+pub struct ReviewDocx {
+    /// The parsed document tree.
+    pub doc: Pandoc,
+    /// Review metadata aligned 1-to-1 with `doc.blocks`.
+    pub blocks: Vec<BlockReviewMeta>,
+    /// Whether any tracked insertion or deletion exists anywhere in the body.
+    pub has_revisions: bool,
+}
+
+/// Reads a DOCX archive and returns its blocks with exact per-block review metadata.
+///
+/// # Errors
+///
+/// Returns the same parse or limit errors as the DOCX reader.
+pub fn read_for_review(
+    bytes: &[u8],
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> weavon_core::Result<ReviewDocx> {
+    convert::read_for_review(bytes, options, context)
+}
+
 /// Returns the DOCX reader when `format == "docx"`.
 pub fn reader(format: &str) -> Option<Reader> {
     match FormatId::from_name(format) {

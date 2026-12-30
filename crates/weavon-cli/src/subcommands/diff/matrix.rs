@@ -53,7 +53,7 @@ pub(super) fn run(request: Request<'_>) -> Result<(bool, bool)> {
     let mut budget = weavon::comparison::Budget::default();
     let mut documents = Vec::with_capacity(inputs.len());
     let mut dates = Vec::with_capacity(inputs.len());
-    let mut pdfs: Vec<(&str, Vec<Page>)> = Vec::new();
+    let mut pdfs: Vec<(&str, Vec<Page>, weavon_pdf::ImageDigests)> = Vec::new();
     let mut duplicates = Vec::new();
     let mut changes = Vec::new();
     for &input in &inputs {
@@ -74,8 +74,9 @@ pub(super) fn run(request: Request<'_>) -> Result<(bool, bool)> {
                     duplicates.push(pdfs.len() - 1);
                 }
             } else {
-                let pages = weavon_pdf::extract_pdf_pages(&bytes, &context)?.try_collect_vec()?;
-                pdfs.push((input, pages));
+                let (pages, image_digests) = weavon_pdf::extract_pdf_pages(&bytes, &context)?
+                    .collect_with_image_digests(16 << 20)?;
+                pdfs.push((input, pages, image_digests));
             }
         } else if request.pages {
             return Err(opt_err!("diff pages takes PDF inputs."));
@@ -89,10 +90,10 @@ pub(super) fn run(request: Request<'_>) -> Result<(bool, bool)> {
     page_options.max_comparisons /=
         ((count * count.saturating_sub(1)) / 2 + duplicates.len()).max(1);
     for (i, j) in pairs {
-        let (old, a) = &pdfs[i];
-        let (new, b) = &pdfs[j];
+        let (old, a, a_images) = &pdfs[i];
+        let (new, b, b_images) = &pdfs[j];
         let diff = page_diff(a, b, &page_options).map_err(failed)?;
-        let coverage = budget.compare(a, b);
+        let coverage = budget.compare_with_images(a, a_images, b, b_images);
         changes.push(PageChanges {
             old,
             new,
@@ -189,14 +190,42 @@ fn failed(error: impl std::fmt::Display) -> BoxError {
 #[inline(never)]
 fn page_blocks(change: &PageChanges<'_>) -> Vec<Block> {
     let (old, new) = (change.old, change.new);
-    if change.diff.is_unchanged() {
-        let text = say!("The pages of {} are the same as the pages of {}.", new, old);
+    let coverage_changed = change.coverage.unmatched > 0
+        || change.coverage.moved > 0
+        || change.coverage.visibility > 0;
+    let complete = change.diff.complete && change.coverage.complete;
+    if change.diff.is_unchanged() && !coverage_changed {
+        let text = if complete {
+            say!("The pages of {} are the same as the pages of {}.", new, old)
+        } else {
+            say!(
+                "The pages of {} and {} could not be compared completely.",
+                new,
+                old
+            )
+        };
         return vec![Block::Para(words_to_inlines(&text))];
     }
     let changed = change.diff.pages.iter().filter(|page| !page.is_unchanged());
-    let items = changed
+    let mut items: Vec<Vec<Block>> = changed
         .map(|page| vec![Block::Plain(words_to_inlines(&page_text(page)))])
         .collect_vec();
+    if coverage_changed && items.is_empty() {
+        let mut details = Vec::new();
+        if change.coverage.unmatched > 0 {
+            details.push(format!("{} unmatched", change.coverage.unmatched));
+        }
+        if change.coverage.moved > 0 {
+            details.push(format!("{} moved", change.coverage.moved));
+        }
+        if change.coverage.visibility > 0 {
+            details.push(format!("{} visibility", change.coverage.visibility));
+        }
+        items.push(vec![Block::Plain(words_to_inlines(&format!(
+            "Visual content differs: {}",
+            details.join(", ")
+        )))]);
+    }
     let text = say!("The pages of {} differ from the pages of {}:", new, old);
     vec![
         Block::Para(words_to_inlines(&text)),

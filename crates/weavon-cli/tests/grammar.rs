@@ -1299,10 +1299,7 @@ fn minor_hints_reserved_help_folder_fix_and_docx_fill_set() -> Result {
         assert!(!err.contains("Did you mean '--format'?"), "{err}");
     }
 
-    for args in [
-        &["help", "fix", "print"][..],
-        &["help", "pack"][..],
-    ] {
+    for args in [&["help", "fix", "print"][..], &["help", "pack"][..]] {
         let out = dir.run(args)?;
         let err = String::from_utf8(out.stderr)?;
         assert_eq!(out.status.code(), Some(6), "{args:?}: {err}");

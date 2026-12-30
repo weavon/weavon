@@ -160,32 +160,47 @@ fn reprint(quantity: &truth::Quantity, value: truth::Fixed) -> Option<String> {
     let point = if fraction.is_empty() { "" } else { "." };
     let prefix = &raw[..first];
     let suffix = &raw[last..];
-    let was_parens = prefix.trim_start().starts_with('(') && suffix.trim_end().ends_with(')');
-    if was_parens {
-        let inner_prefix = prefix.trim_start().strip_prefix('(').unwrap_or(prefix);
-        let inner_suffix = suffix.trim_end().strip_suffix(')').unwrap_or(suffix);
-        return Some(if negative {
-            format!("({inner_prefix}{grouped}{point}{fraction}{inner_suffix})")
-        } else {
-            format!("{inner_prefix}{grouped}{point}{fraction}{inner_suffix}")
-        });
-    }
-    let had_minus = prefix.contains('-') || prefix.contains('\u{2212}');
-    Some(if negative {
-        if had_minus {
+    let candidate = if prefix.contains('(') && suffix.contains(')') {
+        if negative {
             format!("{prefix}{grouped}{point}{fraction}{suffix}")
         } else {
-            format!("-{prefix}{grouped}{point}{fraction}{suffix}")
+            let clean_prefix = prefix.replacen('(', "", 1);
+            let clean_suffix = suffix.replacen(')', "", 1);
+            format!("{clean_prefix}{grouped}{point}{fraction}{clean_suffix}")
         }
-    } else if had_minus {
-        let clean_prefix: String = prefix
-            .chars()
-            .filter(|&c| c != '-' && c != '\u{2212}')
-            .collect();
-        format!("{clean_prefix}{grouped}{point}{fraction}{suffix}")
+    } else if prefix.contains(['-', '\u{2212}', '\u{2013}']) {
+        if negative {
+            format!("{prefix}{grouped}{point}{fraction}{suffix}")
+        } else {
+            let clean_prefix: String = prefix
+                .chars()
+                .filter(|&c| !matches!(c, '-' | '\u{2212}' | '\u{2013}'))
+                .collect();
+            format!("{clean_prefix}{grouped}{point}{fraction}{suffix}")
+        }
+    } else if suffix.contains(['-', '\u{2212}']) {
+        if negative {
+            format!("{prefix}{grouped}{point}{fraction}{suffix}")
+        } else {
+            let clean_suffix: String = suffix
+                .chars()
+                .filter(|&c| !matches!(c, '-' | '\u{2212}'))
+                .collect();
+            format!("{prefix}{grouped}{point}{fraction}{clean_suffix}")
+        }
+    } else if prefix.contains('+') {
+        if negative {
+            let clean_prefix = prefix.replacen('+', "", 1);
+            format!("-{clean_prefix}{grouped}{point}{fraction}{suffix}")
+        } else {
+            format!("{prefix}{grouped}{point}{fraction}{suffix}")
+        }
+    } else if negative {
+        format!("-{prefix}{grouped}{point}{fraction}{suffix}")
     } else {
         format!("{prefix}{grouped}{point}{fraction}{suffix}")
-    })
+    };
+    truth::parses_to(raw, &candidate, quantity.rounding.header_scale, value).then_some(candidate)
 }
 
 fn unit(unit: &truth::Unit) -> Result<Unit, String> {

@@ -110,55 +110,44 @@ pub fn cells(doc: &Pandoc, source: &str, json: &mut JsonWriter) {
     });
 }
 
-fn collect_truth(
-    blocks: &[Block],
-    block_no: &mut u32,
-    input: &mut truth::Document,
-) -> Result<(), String> {
-    for block in blocks {
-        *block_no += 1;
-        let place = truth::Place::block(1, *block_no).map_err(|e| e.to_string())?;
+fn collect_truth(doc: &Pandoc, input: &mut truth::Document) -> Result<(), String> {
+    let mut block_no = 0u32;
+    let mut skip_passages_until = 0u32;
+    let mut error = None;
+    walk::query_blocks(&doc.blocks, |block| {
+        if error.is_some() {
+            return;
+        }
+        block_no = block_no.saturating_add(1);
+        let place = match truth::Place::document_block(block_no) {
+            Ok(place) => place,
+            Err(e) => {
+                error = Some(e.to_string());
+                return;
+            }
+        };
         match block {
             Block::Table(table) => {
                 input.tables.push(observations(place, table));
-                walk::query_blocks(&table.caption.long, |_| *block_no += 1);
-                for row in rows(table) {
-                    for cell in &row.cells {
-                        walk::query_blocks(&cell.content, |_| *block_no += 1);
-                    }
+                if block_no > skip_passages_until {
+                    let mut inner = 0u32;
+                    walk::query_blocks(table.as_ref(), |_| inner = inner.saturating_add(1));
+                    skip_passages_until = block_no.saturating_add(inner);
                 }
             }
-            Block::Plain(text) | Block::Para(text) => input.passages.push(truth::Passage {
-                place,
-                text: stringify(text).into_string(),
-            }),
-            Block::BlockQuote(inner) => collect_truth(inner, block_no, input)?,
-            Block::Div(div) => collect_truth(&div.1, block_no, input)?,
-            Block::BulletList(items) => {
-                for item in items {
-                    collect_truth(item, block_no, input)?;
-                }
-            }
-            Block::OrderedList(list) => {
-                for item in &list.1 {
-                    collect_truth(item, block_no, input)?;
-                }
-            }
-            Block::DefinitionList(items) => {
-                for (_, defs) in items {
-                    for def in defs {
-                        collect_truth(def, block_no, input)?;
-                    }
-                }
-            }
-            Block::Figure(fig) => {
-                collect_truth(&fig.1.long, block_no, input)?;
-                collect_truth(&fig.2, block_no, input)?;
+            Block::Plain(text) | Block::Para(text) if block_no > skip_passages_until => {
+                input.passages.push(truth::Passage {
+                    place,
+                    text: stringify(text).into_string(),
+                });
             }
             _ => {}
         }
+    });
+    match error {
+        Some(err) => Err(err),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Checks the same graph that the extraction command returns.
@@ -174,8 +163,7 @@ pub fn check(doc: &Pandoc, revision: &Revision) -> Result<Report, String> {
         tables: Vec::new(),
         passages: Vec::new(),
     };
-    let mut block_no = 0u32;
-    collect_truth(&doc.blocks, &mut block_no, &mut input)?;
+    collect_truth(doc, &mut input)?;
     let graph = truth::check(&input).map_err(|e| e.to_string())?;
     let status = if graph
         .quantities()

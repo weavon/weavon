@@ -138,3 +138,32 @@ pub(super) fn check_pdf(converted: &Converted) -> Result<()> {
     }
     Ok(())
 }
+
+pub(super) fn is_epub(format: &str) -> bool {
+    matches!(
+        FormatId::from_name(format),
+        Some(FormatId::Epub | FormatId::Epub2 | FormatId::Epub3)
+    )
+}
+
+pub(super) fn check_epub_cover(
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+) -> Result<()> {
+    let variable = match options.variables.get("epub-cover-image") {
+        Some(weavon_templates::Val::Simple(text)) => Some(text.render(None)),
+        _ => None,
+    };
+    let metadata = || {
+        let value = doc.meta.get("cover-image")?;
+        Some(weavon::shared::stringify_meta(value).into_string())
+    };
+    if let Some(path) = variable.or_else(|| metadata().filter(|path| !path.is_empty())) {
+        context
+            .host()
+            .read_file(&path)
+            .map_err(|error| io_error(&path, "openBinaryFile", &error))?;
+    }
+    Ok(())
+}

@@ -83,6 +83,7 @@ pub struct Place(PlaceKind);
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PlaceKind {
     Block { page: u32, block: u32 },
+    DocumentBlock { block: u32 },
     Sheet { name: String, row: u32, column: u32 },
 }
 
@@ -100,6 +101,18 @@ impl Place {
             return Err(InputError::Position);
         }
         Ok(Self(PlaceKind::Block { page, block }))
+    }
+
+    /// A block in an unpaged document, starting at 1.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InputError::Position`] when `block` is zero.
+    pub fn document_block(block: u32) -> Result<Self, InputError> {
+        if block == 0 {
+            return Err(InputError::Position);
+        }
+        Ok(Self(PlaceKind::DocumentBlock { block }))
     }
 
     /// A workbook sheet. `row` and `column` are the position of the label of
@@ -128,6 +141,7 @@ impl Place {
     pub(crate) fn locator(&self, source_id: &str, cell: Option<(usize, usize)>) -> String {
         match &self.0 {
             PlaceKind::Block { page, block } => format!("{source_id}#p{page}/b{block}"),
+            PlaceKind::DocumentBlock { block } => format!("{source_id}#b{block}"),
             PlaceKind::Sheet { name, row, column } => {
                 let (down, right) = cell.unwrap_or_default();
                 let letters = column_letters(*column as usize + right);
@@ -142,7 +156,7 @@ impl Place {
 
     fn holds(&self, rows: usize, columns: usize) -> bool {
         match &self.0 {
-            PlaceKind::Block { .. } => true,
+            PlaceKind::Block { .. } | PlaceKind::DocumentBlock { .. } => true,
             PlaceKind::Sheet { row, column, .. } => {
                 *row as usize + rows <= EXCEL_ROWS as usize + 1
                     && *column as usize + columns <= EXCEL_COLUMNS as usize + 1

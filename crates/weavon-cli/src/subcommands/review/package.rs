@@ -1,7 +1,9 @@
 //! Read and publish the Word custom XML item and its relationships.
+use super::super::document::native_context;
 use super::{Result, failed, rm};
-use rm::{BlockKind, EmbeddedCustomXmlManifest, PackagePart};
+use rm::{EmbeddedCustomXmlManifest, PackagePart};
 use std::collections::{BTreeMap, BTreeSet};
+use weavon::{ReaderOptions, TrackChanges};
 use weavon_archive::{
     xml,
     zip::{Archive, ArchiveLimits, ArchiveWriter},
@@ -255,217 +257,29 @@ fn read_comments_part(archive: &mut Archive<'_>) -> Result<BTreeMap<String, rm::
     Ok(out)
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum UnitKind {
-    Para,
-    Table,
-    List(String),
-}
-
-struct BodyUnit {
-    kind: UnitKind,
-    para_id: Option<rm::ParaId>,
-    revs: Vec<u32>,
-    note_ids: Vec<String>,
-}
-
-fn list_num_id(p: &xml::XmlElement) -> Option<String> {
-    let p_pr = element_children(p).find(|c| c.name.local == "pPr")?;
-    let num_pr = element_children(p_pr).find(|c| c.name.local == "numPr")?;
-    let num_id = element_children(num_pr).find(|c| c.name.local == "numId")?;
-    let val = attr(num_id, "val")?;
-    (val != "0" && !val.is_empty()).then(|| val.to_owned())
-}
-
-fn has_accepted_content(node: &xml::XmlElement) -> bool {
-    let mut stack = Vec::new();
-    for child in element_children(node) {
-        if child.name.local != "pPr" {
-            stack.push(child);
-        }
-    }
-    while let Some(el) = stack.pop() {
-        match el.name.local.as_str() {
-            "del" | "moveFrom" | "rPr" | "pPr" | "commentRangeStart" | "commentRangeEnd"
-            | "commentReference" | "bookmarkStart" | "bookmarkEnd" => continue,
-            "t" => {
-                if el
-                    .children
-                    .iter()
-                    .any(|c| matches!(c, xml::XmlNode::Text(t) if !t.is_empty()))
-                {
-                    return true;
-                }
-            }
-            "drawing" | "pict" | "object" | "sym" | "oMath" | "oMathPara" | "br" | "cr" | "tab" => {
-                return true;
-            }
-            "checkbox" => return true,
-            _ => {}
-        }
-        for child in element_children(el) {
-            stack.push(child);
-        }
-    }
-    false
-}
-
-fn collect_comment_ids(node: &xml::XmlElement, out: &mut Vec<String>) {
-    visit(node, |n| {
-        if matches!(
-            n.name.local.as_str(),
-            "commentRangeStart" | "commentReference"
-        ) && let Some(id) = attr(n, "id")
-            && !out.iter().any(|seen| seen == id)
-        {
-            out.push(id.to_owned());
-        }
-    });
-}
-
-fn collect_body_units(
-    container: &xml::XmlElement,
-    units: &mut Vec<BodyUnit>,
-    pending_comments: &mut Vec<String>,
-    has_revisions: &mut bool,
-) {
-    for child in element_children(container) {
-        match child.name.local.as_str() {
-            "sectPr" | "bookmarkStart" | "bookmarkEnd" | "commentRangeEnd" => {}
-            "commentRangeStart" => {
-                if let Some(id) = attr(child, "id")
-                    && !pending_comments.iter().any(|seen| seen == id)
-                {
-                    pending_comments.push(id.to_owned());
-                }
-            }
-            "sdt" => {
-                if let Some(content) =
-                    element_children(child).find(|c| c.name.local == "sdtContent")
-                {
-                    collect_body_units(content, units, pending_comments, has_revisions);
-                }
-            }
-            "customXml" => {
-                collect_body_units(child, units, pending_comments, has_revisions);
-            }
-            "tbl" => {
-                let mut rev_ids = BTreeSet::new();
-                visit(child, |n| rev_ids.extend(revision(n)));
-                *has_revisions |= !rev_ids.is_empty();
-                let mut comment_ids = Vec::new();
-                std::mem::swap(&mut comment_ids, pending_comments);
-                collect_comment_ids(child, &mut comment_ids);
-                units.push(BodyUnit {
-                    kind: UnitKind::Table,
-                    para_id: None,
-                    revs: rev_ids.into_iter().collect(),
-                    note_ids: comment_ids,
-                });
-            }
-            "p" => {
-                let mut rev_ids = BTreeSet::new();
-                visit(child, |n| rev_ids.extend(revision(n)));
-                *has_revisions |= !rev_ids.is_empty();
-                let mut comment_ids = Vec::new();
-                std::mem::swap(&mut comment_ids, pending_comments);
-                collect_comment_ids(child, &mut comment_ids);
-                if !has_accepted_content(child) {
-                    continue;
-                }
-                let para_id = attr(child, "paraId")
-                    .and_then(|v| u32::from_str_radix(v, 16).ok())
-                    .and_then(|id| rm::ParaId::new(id).ok());
-                if let Some(num_id) = list_num_id(child) {
-                    if let Some(prev) = units.last_mut()
-                        && prev.kind == UnitKind::List(num_id.clone())
-                    {
-                        if prev.para_id.is_none() {
-                            prev.para_id = para_id;
-                        }
-                        prev.revs.extend(rev_ids);
-                        for id in comment_ids {
-                            if !prev.note_ids.iter().any(|seen| seen == &id) {
-                                prev.note_ids.push(id);
-                            }
-                        }
-                        continue;
-                    }
-                    units.push(BodyUnit {
-                        kind: UnitKind::List(num_id),
-                        para_id,
-                        revs: rev_ids.into_iter().collect(),
-                        note_ids: comment_ids,
-                    });
-                } else {
-                    units.push(BodyUnit {
-                        kind: UnitKind::Para,
-                        para_id,
-                        revs: rev_ids.into_iter().collect(),
-                        note_ids: comment_ids,
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn kind_matches(unit: &UnitKind, block: BlockKind) -> bool {
-    match unit {
-        UnitKind::Table => block == BlockKind::Table,
-        UnitKind::List(_) => matches!(block, BlockKind::BulletList | BlockKind::OrderedList),
-        UnitKind::Para => !matches!(
-            block,
-            BlockKind::Table | BlockKind::BulletList | BlockKind::OrderedList
-        ),
-    }
-}
-
-pub(super) struct Annotations {
+pub(super) struct AnnotatedDocx {
+    pub(super) blocks: Vec<rm::ReadBackBlock>,
     pub(super) has_revisions: bool,
     pub(super) orphan_comments: Vec<rm::Comment>,
 }
 
-pub(super) fn annotate(bytes: &[u8], blocks: &mut [rm::ReadBackBlock]) -> Result<Annotations> {
+pub(super) fn read_annotated(bytes: &[u8], track_changes: TrackChanges) -> Result<AnnotatedDocx> {
+    let mut options = ReaderOptions::default();
+    options.track_changes = track_changes;
+    let reviewed = weavon_docx::read_for_review(bytes, &options, &mut native_context())?;
     let mut archive = Archive::open(bytes, ArchiveLimits::default()).map_err(failed)?;
-    let doc = parse_part(&mut archive, "word/document.xml")?
-        .ok_or_else(|| failed("Missing Word body."))?;
     let comments_map = read_comments_part(&mut archive)?;
-    let body = element_children(&doc.root)
-        .find(|c| c.name.local == "body")
-        .unwrap_or(&doc.root);
-    let mut units = Vec::new();
-    let mut pending_comments = Vec::new();
-    let mut has_revisions = false;
-    collect_body_units(body, &mut units, &mut pending_comments, &mut has_revisions);
 
+    let mut blocks = super::blocks(&reviewed.doc);
     let mut attached_comments = BTreeSet::new();
-    let mut apply_unit = |unit: &BodyUnit, block: &mut rm::ReadBackBlock| {
-        block.para_id = unit.para_id;
-        block.revision_ids.extend(unit.revs.iter().copied());
-        for id in &unit.note_ids {
+    for (block, meta) in blocks.iter_mut().zip(&reviewed.blocks) {
+        block.para_id = meta.para_id.and_then(|id| rm::ParaId::new(id).ok());
+        block.revision_ids.extend(meta.revision_ids.iter().copied());
+        for id in &meta.comment_ids {
             if let Some(comment) = comments_map.get(id)
                 && attached_comments.insert(id.clone())
             {
                 block.comments.push(comment.clone());
-            }
-        }
-    };
-
-    if units.len() == blocks.len() {
-        for (unit, block) in units.iter().zip(blocks.iter_mut()) {
-            apply_unit(unit, block);
-        }
-    } else {
-        let mut block_idx = 0usize;
-        for unit in &units {
-            while block_idx < blocks.len() && !kind_matches(&unit.kind, blocks[block_idx].kind) {
-                block_idx += 1;
-            }
-            if block_idx < blocks.len() {
-                apply_unit(unit, &mut blocks[block_idx]);
-                block_idx += 1;
             }
         }
     }
@@ -475,8 +289,9 @@ pub(super) fn annotate(bytes: &[u8], blocks: &mut [rm::ReadBackBlock]) -> Result
         .filter(|(id, _)| !attached_comments.contains(id))
         .map(|(_, comment)| comment)
         .collect();
-    Ok(Annotations {
-        has_revisions,
+    Ok(AnnotatedDocx {
+        blocks,
+        has_revisions: reviewed.has_revisions,
         orphan_comments,
     })
 }

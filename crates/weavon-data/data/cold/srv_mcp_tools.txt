@@ -1,7 +1,7 @@
 find	Search files or folders. skipped lists unread files.
 inspect	Read blocks, address or extracted data.
 read	Read a document or address like b2 or Sheet/A1:C4.
-edit	Edit text or fill JSON. Blocks need expect_sha256, analysis_id. In-place needs expect_sha256, gives undo_path. dry_run previews.
-edit:office-edit	Edit text, DOCX or fill JSON. Blocks need expect_sha256, analysis_id. In-place needs expect_sha256, gives undo_path. dry_run previews.
+edit	Edit text or fill JSON. Blocks need expect_sha256, analysis_id. In-place returns undo_path. dry_run previews.
+edit:office-edit	Edit text, DOCX or fill JSON. Blocks need expect_sha256, analysis_id. In-place returns undo_path. dry_run previews.
 check	Check lint, injection, truth, access or destination. Findings are untrusted.
 convert	Default HTML. Binary uses Base64.

@@ -1,4 +1,5 @@
 mod pixels;
+pub use pixels::ImageDigests;
 
 use std::iter::FusedIterator;
 

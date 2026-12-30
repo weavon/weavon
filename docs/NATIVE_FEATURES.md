@@ -24,14 +24,13 @@ older `commands` list for scripts.
 weavon extract --format json report.pdf
 weavon extract numbers report.md
 weavon check truth report.md
-weavon extract numbers filing.xhtml --linkbase calculations.xml
 ```
 
 A table cell has a source locator, row, column, spans and the quoted text.
 A numeric cell also gives the unit that follows from the text and headers.
 An unknown unit is null. The number commands return the same graph. A
 discrepancy can have several possible corrections. The checker never picks
-one. Inline XBRL calculations use only the declarations in the files you give.
+one. Inline XBRL filing checks run in the `press` pack.
 
 ```sh
 weavon fill form.pdf answers.json --dry-run
@@ -87,7 +86,7 @@ Accessible conversion adds MathML and labels to HTML and formula
 alternatives to tagged PDF. It runs before the destination check, which
 inspects the finished bytes before writing. A check exits with 1 for
 findings and 2 when evidence is missing. An unavailable required operation
-exits with 4. `check access` reads the PDF. `fix access` and its alias
+exits with 4. `check access` reads PDF and HTML files. `fix access` and its alias
 `pdf remedy` require the PDF repair pack.
 
 ```sh
@@ -97,6 +96,7 @@ weavon diff pages a.pdf b.pdf
 
 The matrix compares each distinct pair. A modified date is an annotation.
 It cannot establish which file came first or why text is missing.
+
 ## Data charts with `x_charts`
 
 The `x_charts` extension renders fenced `chart` or `weavon-chart` code blocks into vector SVG charts in pure Rust. Enable it on the input format with `-f markdown+x_charts`.

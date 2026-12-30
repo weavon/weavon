@@ -65,7 +65,7 @@ pub use graph::{
     CellRef, Discrepancy, DisplayRounding, Finding, FindingKind, NumberGraph, Origin, Quantity,
     Relation, RelationKind, RelationStatus, Severity, Silence, Verdict,
 };
-pub use number::SignConvention;
+pub use number::{SignConvention, parses_to};
 pub use table::{Document, HeaderCell, InputError, Note, Passage, Place, Revision, Row, Table};
 pub use unit::{Currency, Unit};
 pub use verify::Abstention;

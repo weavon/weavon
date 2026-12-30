@@ -2,7 +2,14 @@ use super::*;
 use weavon::numbers;
 
 pub(in crate::subcommands) fn run(args: &[String], check: bool) -> Result<i32> {
-    let mut parser = Args::new(if check { "check truth" } else { "extract numbers" }, args);
+    let mut parser = Args::new(
+        if check {
+            "check truth"
+        } else {
+            "extract numbers"
+        },
+        args,
+    );
     let (mut input, mut linkbase, mut output) = (None, None, None);
     let mut options = LoadOptions::default();
     while let Some(arg) = parser.next_arg() {
@@ -13,8 +20,7 @@ pub(in crate::subcommands) fn run(args: &[String], check: bool) -> Result<i32> {
                 "--from" | "-f" => options.from = Some(parser.text()?),
                 "--output" | "-o" => output = Some(parser.text()?),
                 "--linkbase" => linkbase = Some(parser.text()?),
-                "--format"
-                    if FormatId::from_name(parser.text()?) == Some(FormatId::Json) => {}
+                "--format" if FormatId::from_name(parser.text()?) == Some(FormatId::Json) => {}
                 _ => return Err(parser.unknown()),
             },
         }

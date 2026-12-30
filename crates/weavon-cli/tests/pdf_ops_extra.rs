@@ -1284,8 +1284,8 @@ fn preview_answers(work: &Work, data: &str) {
 }
 
 #[test]
-fn m2_m3_fill_routing_signature_rejection_and_tooltip_attestation() {
-    let work = Work::new("m2-m3-fill");
+fn fill_routing_signature_rejection_and_tooltip_attestation() {
+    let work = Work::new("fill-routing-sig-tu");
     let form = form_pdf(false);
     work.write("form.pdf", &form);
     work.write("answers.json", br#"{"name":"Ada"}"#);

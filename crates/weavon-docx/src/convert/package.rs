@@ -49,6 +49,49 @@ pub(crate) fn read_docx(
     )
 }
 
+/// Reads a DOCX binary archive and collects per-block review annotations aligned
+/// with the returned document blocks.
+pub(crate) fn read_for_review(
+    bytes: &[u8],
+    options: &ReaderOptions,
+    context: &mut Context,
+) -> weavon_core::Result<crate::ReviewDocx> {
+    if bytes.len() as u64 > context.limits.max_input_size {
+        return Err(Error::Parse(
+            weavon_ast::join_text!(
+                "DOCX input size ",
+                bytes.len(),
+                " exceeds limit of ",
+                context.limits.max_input_size,
+                " bytes"
+            )
+            .into_text(),
+        ));
+    }
+    let mode = context.compat_mode();
+    let limits = ArchiveLimits::from_limits(&context.limits);
+    let zip = Archive::open_in_mode(bytes, limits, mode).map_err(|err| {
+        err.native_refusal("DOCX", mode)
+            .unwrap_or_else(|| map_open_error(err))
+    })?;
+    if mode.is_native() {
+        check_names(zip.entry_names())?;
+    }
+    let mut collector = ReviewMetaCollector::default();
+    let (doc, blocks) = read_parts_inner(
+        PartSource::Zip(Box::new(zip)),
+        None,
+        options,
+        context,
+        Some(&mut collector),
+    )?;
+    Ok(crate::ReviewDocx {
+        doc,
+        blocks,
+        has_revisions: collector.has_revisions,
+    })
+}
+
 pub(crate) fn read_source(
     input: &dyn weavon_core::byte_source::ByteSource,
     options: &ReaderOptions,
@@ -360,4 +403,49 @@ impl DocParts {
     pub(super) fn notes_or_comments_have_tables(&self) -> bool {
         self.footnotes.has_tables() || self.endnotes.has_tables() || self.comments.has_tables()
     }
+}
+
+pub(super) struct ItemReviewMeta {
+    pub(super) para_id: Option<u32>,
+    pub(super) revs: Vec<u32>,
+    pub(super) comment_ids: Vec<String>,
+}
+
+#[derive(Default)]
+pub(super) struct ReviewMetaCollector {
+    pub(super) items: Vec<ItemReviewMeta>,
+    pub(super) pending_comments: Vec<String>,
+    pub(super) has_revisions: bool,
+}
+
+pub(super) fn collect_review_blocks(
+    collector: &ReviewMetaCollector,
+    origins: &[Option<std::ops::Range<usize>>],
+    meta_blocks: usize,
+    block_count: usize,
+) -> Vec<crate::BlockReviewMeta> {
+    let top = origins.get(meta_blocks..).unwrap_or_default();
+    let mut review_blocks = Vec::with_capacity(block_count);
+    for block_idx in 0..block_count {
+        let mut meta = crate::BlockReviewMeta::default();
+        if let Some(range) = top.get(block_idx).and_then(Option::as_ref) {
+            for item in collector.items.get(range.clone()).unwrap_or_default() {
+                if meta.para_id.is_none() {
+                    meta.para_id = item.para_id;
+                }
+                for &rev in &item.revs {
+                    if !meta.revision_ids.contains(&rev) {
+                        meta.revision_ids.push(rev);
+                    }
+                }
+                for id in &item.comment_ids {
+                    if !meta.comment_ids.iter().any(|seen| seen == id) {
+                        meta.comment_ids.push(id.clone());
+                    }
+                }
+            }
+        }
+        review_blocks.push(meta);
+    }
+    review_blocks
 }

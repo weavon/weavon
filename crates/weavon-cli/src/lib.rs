@@ -669,7 +669,9 @@ fn run_checked(
                 "review" => return subcommands::review::run(arguments),
                 "fix" => {
                     return match arguments.split_first() {
-                        Some((action, args)) if action == "access" => subcommands::fill::remedy(args),
+                        Some((action, args)) if action == "access" => {
+                            subcommands::fill::remedy(args)
+                        }
                         _ => Err(opt_err!("Use fix access FILE.pdf.")),
                     };
                 }

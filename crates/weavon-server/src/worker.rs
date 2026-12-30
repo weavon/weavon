@@ -96,7 +96,24 @@ pub fn serve_child_with_scan(
 
 type NewJob<'a> = dyn FnMut(&[u8]) -> io::Result<Box<dyn Job>> + 'a;
 
+fn watch_parent_exit() -> io::Result<()> {
+    crate::spawn_boxed(
+        Some("weavon-worker-parent".into()),
+        Some(64 << 10),
+        Box::new(|| {
+            let mut stdin = io::stdin();
+            let mut byte = [0_u8; 1];
+            if stdin.read(&mut byte).ok() == Some(1) {
+                while stdin.read(&mut byte).ok().is_some_and(|n| n > 0) {}
+                process::exit(1);
+            }
+        }),
+    )?;
+    Ok(())
+}
+
 fn serve(new_job: &mut NewJob<'_>, guard: &dyn Guard) -> io::Result<()> {
+    watch_parent_exit()?;
     let channel = connect()?;
     let mut input = BufReader::new(channel.try_clone()?);
     let mut output = BufWriter::new(channel);
@@ -255,6 +272,7 @@ type TailTask = (JoinHandle<()>, Arc<Mutex<Vec<u8>>>);
 
 pub(crate) struct Child {
     process: process::Child,
+    parent_pipe: Option<process::ChildStdin>,
     channel: Option<BufWriter<TcpStream>>,
     replies: Option<Receiver<io::Result<Option<Vec<u8>>>>>,
     tail: Option<TailTask>,
@@ -275,13 +293,18 @@ impl Child {
         let mut process = Command::new(program)
             .args([WORKER_ARGUMENT, kind, &limit.bytes().to_string()])
             .env(CHANNEL_VARIABLE, weavon_ast::join_text!(port, " ", key))
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()?;
+        let mut parent_pipe = process.stdin.take();
+        if let Some(pipe) = parent_pipe.as_mut() {
+            let _ = pipe.write_all(b"w");
+        }
         let stderr = process.stderr.take();
         let mut child = Self {
             process,
+            parent_pipe,
             channel: None,
             replies: None,
             tail: None,
@@ -404,6 +427,7 @@ impl Child {
         while matches!(self.process.try_wait(), Ok(None)) && Instant::now() < until {
             thread::sleep(EXIT_POLL);
         }
+        drop(self.parent_pipe.take());
         let _ = self.process.kill();
         let status = self.process.wait();
         let stderr = self
@@ -750,6 +774,7 @@ mod tests {
         let id = process.id().to_string();
         drop(Child {
             process,
+            parent_pipe: None,
             channel: None,
             replies: None,
             tail: None,
@@ -853,5 +878,45 @@ mod tests {
         assert!(read_frame(&mut stream.as_slice(), 6).is_err());
         stream.truncate(stream.len() - 1);
         assert!(read_frame(&mut stream.as_slice(), u64::MAX).is_err());
+    }
+
+    const BLOCKED_CHILD: &str = "a_blocked_child_exits_when_parent_disconnects";
+
+    struct BlockedJob;
+
+    impl Job for BlockedJob {
+        fn run(&mut self, _payload: &[u8]) -> Reply {
+            loop {
+                thread::sleep(Duration::from_secs(60));
+            }
+        }
+    }
+
+    #[test]
+    fn a_blocked_child_exits_when_parent_disconnects() {
+        if std::env::args().any(|argument| argument == WORKER_ARGUMENT) {
+            let served = serve(&mut |_| Ok(Box::new(BlockedJob)), &Unwatched);
+            process::exit(i32::from(served.is_err()));
+        }
+    }
+
+    #[test]
+    fn a_busy_child_exits_when_its_parent_pipe_closes() {
+        let program = std::env::current_exe().unwrap();
+        let limit = MemoryLimit::from_bytes(1 << 30);
+        let mut child = Child::start(&program, limit, BLOCKED_CHILD, b"", u64::MAX).unwrap();
+        let number = 1_u64.to_le_bytes();
+        child.write(&[&number, b"hang"]).unwrap();
+        drop(child.parent_pipe.take());
+        let mut exited = false;
+        for _ in 0..200 {
+            if let Some(status) = child.process.try_wait().unwrap() {
+                assert!(!status.success());
+                exited = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(exited, "busy worker stayed alive after parent pipe closed");
     }
 }

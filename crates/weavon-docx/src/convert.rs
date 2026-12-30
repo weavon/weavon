@@ -44,10 +44,10 @@ use self::formatting::{
     flatten_code_inlines, push_run_text, push_text_tokens, trim_para_edges_in_place,
 };
 use self::package::{
-    DocParts, PartSource, has_revisions, main_part_path, map_read_error, map_xml_error,
-    optional_part, record_shadow,
+    DocParts, ItemReviewMeta, PartSource, ReviewMetaCollector, collect_review_blocks,
+    has_revisions, main_part_path, map_read_error, map_xml_error, optional_part, record_shadow,
 };
-pub(crate) use self::package::{read_docx, read_source};
+pub(crate) use self::package::{read_docx, read_for_review, read_source};
 use self::parts::{
     CommentsPart, NoteKind, NotesPart, PartRels, PartScope, choose_alternate_content, is_vml_rule,
     load_comments_part, load_notes_part, load_optional_part, load_optional_part_bytes,
@@ -82,11 +82,21 @@ fn relationship_base(main_part: &str, native: bool) -> String {
 }
 
 fn read_parts(
-    mut archive: PartSource<'_>,
+    archive: PartSource<'_>,
     source: Option<(&Arc<weavon_core::SourcePackage>, &[u8])>,
     options: &ReaderOptions,
     context: &mut Context,
 ) -> weavon_core::Result<Pandoc> {
+    read_parts_inner(archive, source, options, context, None).map(|(doc, _)| doc)
+}
+
+fn read_parts_inner(
+    mut archive: PartSource<'_>,
+    source: Option<(&Arc<weavon_core::SourcePackage>, &[u8])>,
+    options: &ReaderOptions,
+    context: &mut Context,
+    mut review_meta: Option<&mut ReviewMetaCollector>,
+) -> weavon_core::Result<(Pandoc, Vec<crate::BlockReviewMeta>)> {
     let mode = context.compat_mode();
     let xml_budget = XmlBudget::for_document(context);
 
@@ -122,7 +132,7 @@ fn read_parts(
             context.conversion_limits().max_xml_memory,
         )
     });
-    let collect = replay || scene.is_some();
+    let collect = replay || scene.is_some() || review_meta.is_some();
     let mut conv = Converter::new(
         &mut archive,
         shadow,
@@ -147,6 +157,7 @@ fn read_parts(
         list_counters: ListCounters::default(),
         raw_xml: replay.then(Vec::new),
         scene,
+        review_meta: review_meta.as_deref_mut(),
         doc_rels: &doc_rels,
         rels_part: &rels_part,
     };
@@ -242,6 +253,12 @@ fn read_parts(
         nest_comment_ends(&mut doc, max_depth.saturating_sub(facts.max_inline_depth));
     }
 
+    let review_blocks = match (review_meta, provenance.as_deref()) {
+        (Some(collector), Some(origins)) => {
+            collect_review_blocks(collector, origins, meta_blocks, doc.blocks.len())
+        }
+        _ => Vec::new(),
+    };
     if let (Some(scene), Some(origins)) = (scene, provenance.as_deref()) {
         let top = origins.get(meta_blocks..).unwrap_or_default();
         context.set_scene(scene.finish(&doc, top).map(Arc::new));
@@ -258,7 +275,7 @@ fn read_parts(
             bytes,
         )));
     }
-    Ok(doc)
+    Ok((doc, review_blocks))
 }
 
 fn extract_page_width_from_sect(sect: ElemRef<'_>, ns: &DocxNs) -> f64 {

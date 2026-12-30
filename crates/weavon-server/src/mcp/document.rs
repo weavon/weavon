@@ -781,7 +781,7 @@ mod tests {
 
     #[test]
     fn mcp_diff_matrix_order_access_html_and_inspect_schema() {
-        let root = temp_root("mcp-pr15-16");
+        let root = temp_root("mcp-access-matrix-schema");
         std::fs::write(
             root.join("ok.html"),
             "<!DOCTYPE html><html lang=\"en\"><head><title>Eq</title></head><body><math aria-label=\"x\"><mi>x</mi></math></body></html>",

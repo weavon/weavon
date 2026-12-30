@@ -248,8 +248,8 @@ fn rewrite_docx_parts(
 }
 
 #[test]
-fn b1_tracked_deletion_with_comment_on_other_or_deleted_paragraph_refuses() {
-    let work = Work::new("b1-comment-del");
+fn tracked_deletion_with_comment_on_other_or_deleted_paragraph_refuses() {
+    let work = Work::new("review-comment-del");
     work.send();
     let sent = fs::read(work.0.join("return.docx")).unwrap();
     let comments_xml = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="0" w:author="Counsel"><w:p><w:r><w:t>Verify clause two.</w:t></w:r></w:p></w:comment></w:comments>"#;
@@ -333,8 +333,8 @@ fn b1_tracked_deletion_with_comment_on_other_or_deleted_paragraph_refuses() {
 }
 
 #[test]
-fn b1_lists_and_tables_preserve_para_id_and_pull_edits() {
-    let work = Work::new("b1-lists-tables");
+fn lists_and_tables_preserve_para_id_and_pull_edits() {
+    let work = Work::new("review-lists-tables");
     let md = "- Item one\n- Item two\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nTail clause.\n";
     fs::write(work.0.join("a.md"), md).unwrap();
     work.send();
@@ -347,8 +347,8 @@ fn b1_lists_and_tables_preserve_para_id_and_pull_edits() {
 }
 
 #[test]
-fn b2_ambiguous_omml_equations_fall_back_to_latex_for_accessible_html_and_pdf() {
-    let work = Work::new("b2-dup-omml");
+fn ambiguous_omml_equations_fall_back_to_latex_for_accessible_html_and_pdf() {
+    let work = Work::new("access-dup-omml");
     fs::write(work.0.join("m.md"), "First $x$ and second $x$.\n").unwrap();
     work.ok(&["m.md", "-o", "base.docx"]);
     let base = fs::read(work.0.join("base.docx")).unwrap();
@@ -387,8 +387,8 @@ fn b2_ambiguous_omml_equations_fall_back_to_latex_for_accessible_html_and_pdf() 
 }
 
 #[test]
-fn b3_markdown_splicing_deletes_heading_cleanly_and_handles_inline_markup_and_wraps() {
-    let work = Work::new("b3-heading-del");
+fn markdown_splicing_deletes_heading_cleanly_and_handles_inline_markup_and_wraps() {
+    let work = Work::new("review-heading-del");
     let src = "# First Heading\n\nBody paragraph.\n";
     fs::write(work.0.join("a.md"), src).unwrap();
     work.send();
@@ -411,7 +411,7 @@ fn b3_markdown_splicing_deletes_heading_cleanly_and_handles_inline_markup_and_wr
     let pulled = String::from_utf8(work.ok(&["review", "pull", "del.docx"])).unwrap();
     assert_eq!(pulled, "Body paragraph.\n");
 
-    let work2 = Work::new("b3-markup-wrap");
+    let work2 = Work::new("review-markup-wrap");
     let src2 = "Keep **bold** and [link](https://example.org).\n\nSecond paragraph\nwrapped across lines.\n";
     fs::write(work2.0.join("a.md"), src2).unwrap();
     work2.send();
@@ -428,8 +428,8 @@ fn b3_markdown_splicing_deletes_heading_cleanly_and_handles_inline_markup_and_wr
 }
 
 #[test]
-fn d3_preexisting_review_relationship_id_allocates_free_id() {
-    let work = Work::new("d3-free-rid");
+fn preexisting_review_relationship_id_allocates_free_id() {
+    let work = Work::new("review-free-rid");
     work.ok(&["a.md", "-o", "base.docx"]);
     let base = fs::read(work.0.join("base.docx")).unwrap();
     let with_rid = rewrite_docx_parts(
@@ -459,8 +459,8 @@ fn d3_preexisting_review_relationship_id_allocates_free_id() {
 }
 
 #[test]
-fn m1_m5_m6_m7_and_b4_truth_access_destination_and_ixbrl_routing() {
-    let work = Work::new("m1-m7-b4");
+fn truth_access_destination_and_ixbrl_routing() {
+    let work = Work::new("truth-access-dest");
     fs::write(
         work.0.join("nested.md"),
         "::: {.box}\n| Item | USD |\n|---|---:|\n| North | 10 |\n| South | 20 |\n| Total | 35 |\n:::\n",
@@ -506,6 +506,19 @@ fn m1_m5_m6_m7_and_b4_truth_access_destination_and_ixbrl_routing() {
     .unwrap();
     let bad_html = work.run(&["check", "access", "bad.html"]);
     assert_eq!(bad_html.status.code(), Some(1));
+    fs::write(
+        work.0.join("slash.html"),
+        "<!DOCTYPE html><html lang=\"en\"><head><title>T</title></head><body><img src=\"a.png\" / alt=\"x\"></body></html>",
+    )
+    .unwrap();
+    work.ok(&["check", "access", "slash.html"]);
+    fs::write(
+        work.0.join("svg-title.html"),
+        "<!DOCTYPE html><html lang=\"en\"><head><title></title></head><body><svg><title>Chart</title></svg></body></html>",
+    )
+    .unwrap();
+    let svg_title = work.run(&["check", "access", "svg-title.html"]);
+    assert_eq!(svg_title.status.code(), Some(1));
     fs::write(work.0.join("plain.txt"), "hello").unwrap();
     let bad_txt = work.run(&["check", "access", "plain.txt"]);
     assert_eq!(bad_txt.status.code(), Some(6));
@@ -522,4 +535,429 @@ fn m1_m5_m6_m7_and_b4_truth_access_destination_and_ixbrl_routing() {
         ix_err.contains("press") && ix_err.contains("ixbrl.check"),
         "{ix_err}"
     );
+}
+
+fn minimal_image_pdf(rgb: [u8; 3]) -> Vec<u8> {
+    let img_obj = [
+        b"5 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 3 >>\nstream\n"
+            .as_slice(),
+        &rgb,
+        b"\nendstream\nendobj\n",
+    ]
+    .concat();
+    let objs: [&[u8]; 5] = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n",
+        b"4 0 obj\n<< /Length 27 >>\nstream\nq 100 0 0 100 50 50 cm /Im1 Do Q\nendstream\nendobj\n",
+        &img_obj,
+    ];
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offs = Vec::with_capacity(objs.len());
+    for obj in objs {
+        offs.push(out.len());
+        out.extend_from_slice(obj);
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for off in offs {
+        out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objs.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+#[test]
+fn review_pull_preserves_crlf_bom_yaml_and_cr_line_endings() {
+    let long_crlf: Vec<u8> = (1..=43)
+        .flat_map(|i| format!("Paragraph {i} text.\r\n\r\n").into_bytes())
+        .collect();
+    let long_crlf_expected: Vec<u8> = (1..=43)
+        .flat_map(|i| {
+            if i == 2 {
+                "Paragraph 2 edited.\r\n\r\n".as_bytes().to_vec()
+            } else {
+                format!("Paragraph {i} text.\r\n\r\n").into_bytes()
+            }
+        })
+        .collect();
+    type EolCase<'a> = (&'a str, &'a [u8], &'a str, &'a str, &'a [u8]);
+    let cases: [EolCase<'_>; 8] = [
+        (
+            "lf",
+            b"Alpha one.\n\nBravo two.\n\nCharlie three.\n",
+            "Bravo two.",
+            "Bravo 2.",
+            b"Alpha one.\n\nBravo 2.\n\nCharlie three.\n",
+        ),
+        (
+            "crlf",
+            b"Alpha one.\r\n\r\nBravo two.\r\n\r\nCharlie three.\r\n",
+            "Bravo two.",
+            "Bravo 2.",
+            b"Alpha one.\r\n\r\nBravo 2.\r\n\r\nCharlie three.\r\n",
+        ),
+        (
+            "mixed",
+            b"Alpha one.\r\n\r\nBravo two.\n\nCharlie three.\n",
+            "Bravo two.",
+            "Bravo 2.",
+            b"Alpha one.\r\n\r\nBravo 2.\n\nCharlie three.\n",
+        ),
+        (
+            "many-crlf",
+            &long_crlf,
+            "Paragraph 2 text.",
+            "Paragraph 2 edited.",
+            &long_crlf_expected,
+        ),
+        (
+            "bom",
+            b"\xef\xbb\xbfAlpha one.\n\nBravo two.\n\nCharlie three.\n",
+            "Bravo two.",
+            "Bravo 2.",
+            b"\xef\xbb\xbfAlpha one.\n\nBravo 2.\n\nCharlie three.\n",
+        ),
+        (
+            "bom-crlf",
+            b"\xef\xbb\xbfAlpha one.\r\n\r\nBravo two.\r\n\r\nCharlie three.\r\n",
+            "Bravo two.",
+            "Bravo 2.",
+            b"\xef\xbb\xbfAlpha one.\r\n\r\nBravo 2.\r\n\r\nCharlie three.\r\n",
+        ),
+        (
+            "yaml-crlf",
+            b"---\r\ntitle: Doc\r\n---\r\n\r\nAlpha one.\r\n\r\nBravo two.\r\n\r\nCharlie three.\r\n",
+            "Bravo two.",
+            "Bravo 2.",
+            b"---\r\ntitle: Doc\r\n---\r\n\r\nAlpha one.\r\n\r\nBravo 2.\r\n\r\nCharlie three.\r\n",
+        ),
+        (
+            "cr-only",
+            b"Alpha one.\r\rBravo two.\r\rCharlie three.\r",
+            "Bravo two.",
+            "Bravo 2.",
+            b"Alpha one.\r\rBravo 2.\r\rCharlie three.\r",
+        ),
+    ];
+    for (name, src, from, to, expected) in cases {
+        let work = Work::new(&format!("eol-{name}"));
+        fs::write(work.0.join("a.md"), src).unwrap();
+        work.send();
+        work.rewrite(from, to);
+        let pulled = work.ok(&["review", "pull", "changed.docx"]);
+        assert_eq!(pulled, expected, "line-ending case {name}");
+    }
+}
+
+#[test]
+fn review_pull_anchors_comments_with_metadata_and_holds_on_legal_comment() {
+    let comments_xml = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="0" w:author="Legal"><w:p><w:r><w:t>Do not sign before legal approves.</w:t></w:r></w:p></w:comment></w:comments>"#;
+    let cases = [
+        (
+            "no-title",
+            "Alpha one.\n\nBravo two.\n",
+            "Alpha one.",
+            "#b1",
+        ),
+        (
+            "yaml-title",
+            "---\ntitle: Contract\n---\n\nAlpha one.\n\nBravo two.\n",
+            "Alpha one.",
+            "#b1",
+        ),
+        (
+            "quote-two",
+            "> Quote one.\n>\n> Quote two.\n\nAfter quote.\n",
+            "Quote one.",
+            "#b1",
+        ),
+        (
+            "deflist",
+            "Term\n: Definition body.\n\nAfter def.\n",
+            "After def.",
+            "#b2",
+        ),
+        (
+            "title-author-date",
+            "---\ntitle: Contract\nauthor: Jane\ndate: 2026-12-30\n---\n\nAlpha one.\n\nBravo two.\n",
+            "Alpha one.",
+            "#b1",
+        ),
+        (
+            "table-caption",
+            "Table: Cap\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nAfter table.\n",
+            "After table.",
+            "#b2",
+        ),
+        (
+            "nested-list",
+            "- Outer\n  - Inner\n\nAfter list.\n",
+            "After list.",
+            "#b2",
+        ),
+        (
+            "loose-list",
+            "- Item one.\n\n  Item one b.\n\n- Item two.\n\nAfter loose.\n",
+            "After loose.",
+            "#b2",
+        ),
+    ];
+    for (name, md, target, expected_loc) in cases {
+        let work = Work::new(&format!("anchor-{name}"));
+        fs::write(work.0.join("a.md"), md).unwrap();
+        work.send();
+        let sent = fs::read(work.0.join("return.docx")).unwrap();
+        let commented = rewrite_docx_parts(
+            &sent,
+            |part, data| {
+                if part != "word/document.xml" {
+                    return data;
+                }
+                let xml = String::from_utf8(data).unwrap();
+                let needle = if xml.contains(&format!("<w:t>{target}</w:t>")) {
+                    format!("<w:t>{target}</w:t>")
+                } else {
+                    format!(r#"<w:t xml:space="preserve">{target}</w:t>"#)
+                };
+                assert!(xml.contains(&needle), "missing {target} in {xml}");
+                let replacement = format!(
+                    r#"<w:commentRangeStart w:id="0"/>{needle}<w:commentRangeEnd w:id="0"/><w:commentReference w:id="0"/>"#
+                );
+                xml.replacen(&needle, &replacement, 1).into_bytes()
+            },
+            &[("word/comments.xml", comments_xml)],
+        );
+        fs::write(work.0.join("commented.docx"), &commented).unwrap();
+        let out = work.run(&["review", "pull", "commented.docx", "-o", "out.md"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{name}: {stderr}");
+        assert!(stderr.contains(expected_loc), "{name}: {stderr}");
+        assert!(!work.0.join("out.md").exists());
+    }
+
+    let hold = Work::new("yaml-legal-hold");
+    fs::write(
+        hold.0.join("a.md"),
+        "---\ntitle: Contract\n---\n\nAlpha one.\n\nBravo two.\n",
+    )
+    .unwrap();
+    hold.send();
+    let sent = fs::read(hold.0.join("return.docx")).unwrap();
+    let edited = rewrite_docx_parts(
+        &sent,
+        |part, data| {
+            if part != "word/document.xml" {
+                return data;
+            }
+            let xml = String::from_utf8(data).unwrap();
+            let p1 = r#"<w:r><w:t xml:space="preserve">Alpha one.</w:t></w:r>"#;
+            let p1_new = concat!(
+                r#"<w:commentRangeStart w:id="0"/>"#,
+                r#"<w:del w:id="1" w:author="Legal"><w:r><w:delText>Alpha one.</w:delText></w:r></w:del>"#,
+                r#"<w:ins w:id="2" w:author="Legal"><w:r><w:t>Alpha one.</w:t></w:r></w:ins>"#,
+                r#"<w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>"#,
+            );
+            let p2 = r#"<w:r><w:t xml:space="preserve">Bravo two.</w:t></w:r>"#;
+            let p2_new = concat!(
+                r#"<w:del w:id="3" w:author="Legal"><w:r><w:delText>Bravo two.</w:delText></w:r></w:del>"#,
+                r#"<w:ins w:id="4" w:author="Legal"><w:r><w:t>Bravo 2.</w:t></w:r></w:ins>"#,
+            );
+            assert!(xml.contains(p1) && xml.contains(p2), "{xml}");
+            xml.replacen(p1, p1_new, 1)
+                .replacen(p2, p2_new, 1)
+                .into_bytes()
+        },
+        &[("word/comments.xml", comments_xml)],
+    );
+    fs::write(hold.0.join("hold.docx"), &edited).unwrap();
+    let res = hold.run(&["review", "pull", "hold.docx", "-o", "out.md"]);
+    let stderr = String::from_utf8_lossy(&res.stderr);
+    assert_eq!(res.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("#b1"), "{stderr}");
+    assert!(
+        stderr.contains("Do not sign before legal approves."),
+        "{stderr}"
+    );
+    assert!(!hold.0.join("out.md").exists());
+}
+
+#[test]
+fn review_pull_refuses_escapes_and_hard_breaks_and_escapes_reviewer_markup() {
+    let esc = Work::new("review-src-escapes");
+    fs::write(
+        esc.0.join("a.md"),
+        "Use \\<b\\> \\# tags \\*now\\*.\n\nKeep second.\n",
+    )
+    .unwrap();
+    esc.send();
+    esc.rewrite("Use &lt;b&gt;", "Try &lt;b&gt;");
+    esc.refuses("changed.docx");
+
+    let br = Work::new("review-src-hardbreak");
+    fs::write(br.0.join("a.md"), "Line one\\\nline two.\n\nKeep second.\n").unwrap();
+    br.send();
+    br.rewrite("line two.", "line 2.");
+    br.refuses("changed.docx");
+
+    for (name, typed) in [
+        ("heading", "# 1 priority is safety"),
+        ("ordered-list", "1. Pay on time"),
+        ("raw-html", "<script>alert(1)</script>"),
+        ("emphasis", "*args and **kwargs"),
+    ] {
+        let work = Work::new(&format!("review-esc-{name}"));
+        fs::write(work.0.join("a.md"), "Alpha one.\n\nBravo two.\n").unwrap();
+        work.send();
+        let xml_typed = typed
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        work.rewrite("Bravo two.", &xml_typed);
+        work.ok(&["review", "pull", "changed.docx", "-o", "rep.md"]);
+        let ast: serde_json::Value =
+            serde_json::from_slice(&work.ok(&["rep.md", "-t", "json"])).unwrap();
+        assert_eq!(ast["blocks"][1]["t"], "Para", "{name}: {ast}");
+        assert!(
+            !ast["blocks"][1]["c"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| matches!(i["t"].as_str(), Some("RawInline" | "Emph" | "Strong"))),
+            "{name}: {ast}"
+        );
+        let plain = String::from_utf8(work.ok(&["rep.md", "-t", "plain"])).unwrap();
+        assert!(plain.contains(typed), "{name}: {plain}");
+
+        let sent = fs::read(work.0.join("return.docx")).unwrap();
+        let inserted = rewrite_docx_parts(
+            &sent,
+            |part, data| {
+                if part != "word/document.xml" {
+                    return data;
+                }
+                let xml = String::from_utf8(data).unwrap();
+                xml.replacen(
+                    "</w:body>",
+                    &format!("<w:p><w:r><w:t>{xml_typed}</w:t></w:r></w:p></w:body>"),
+                    1,
+                )
+                .into_bytes()
+            },
+            &[],
+        );
+        fs::write(work.0.join("ins.docx"), &inserted).unwrap();
+        work.ok(&["review", "pull", "ins.docx", "-o", "ins.md"]);
+        let ins_ast: serde_json::Value =
+            serde_json::from_slice(&work.ok(&["ins.md", "-t", "json"])).unwrap();
+        assert_eq!(
+            ins_ast["blocks"][2]["t"], "Para",
+            "{name} insert: {ins_ast}"
+        );
+        let ins_plain = String::from_utf8(work.ok(&["ins.md", "-t", "plain"])).unwrap();
+        assert!(ins_plain.contains(typed), "{name} insert: {ins_plain}");
+    }
+}
+
+#[test]
+fn diff_matrix_and_pages_detect_changed_pdf_image_pixels() {
+    let work = Work::new("diff-image-pixels");
+    fs::write(work.0.join("r.pdf"), minimal_image_pdf([0xff, 0x00, 0x00])).unwrap();
+    fs::write(work.0.join("r2.pdf"), minimal_image_pdf([0xff, 0x00, 0x00])).unwrap();
+    fs::write(work.0.join("b.pdf"), minimal_image_pdf([0x00, 0x00, 0xff])).unwrap();
+
+    for cmd in [
+        &["diff", "matrix", "r.pdf", "b.pdf", "--exit-code"][..],
+        &["diff", "pages", "r.pdf", "b.pdf", "--exit-code"][..],
+    ] {
+        let out = work.run(cmd);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{cmd:?}: {stdout}");
+        assert!(!stdout.contains("are the same as"), "{cmd:?}: {stdout}");
+        assert!(stdout.contains("differ from"), "{cmd:?}: {stdout}");
+    }
+    let same = work.run(&["diff", "pages", "r.pdf", "r2.pdf", "--exit-code"]);
+    assert_eq!(same.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&same.stdout).contains("are the same as"));
+}
+
+#[test]
+fn check_truth_covers_nested_cell_and_footnote_tables_with_valid_candidates() {
+    let work = Work::new("truth-nested-and-signs");
+
+    for (name, md, expected_substr) in [
+        (
+            "dollar-parens",
+            "| Item | USD |\n|---|---:|\n| A | 50 |\n| B | -20 |\n| Total | $(10) |\n",
+            "$30",
+        ),
+        (
+            "dollar-parens-neg",
+            "| Item | USD |\n|---|---:|\n| A | $10 |\n| B | $(20) |\n| Total | $(5) |\n",
+            "$(10)",
+        ),
+        (
+            "en-dash",
+            "| Item | USD |\n|---|---:|\n| A | 50 |\n| B | -20 |\n| Total | \u{2013}10 |\n",
+            "30",
+        ),
+        (
+            "trailing-minus",
+            "| Item | USD |\n|---|---:|\n| A | 50 |\n| B | -20 |\n| Total | 10- |\n",
+            "30",
+        ),
+    ] {
+        let file = format!("{name}.md");
+        fs::write(work.0.join(&file), md).unwrap();
+        let out = work.run(&["check", "truth", &file]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{name}: {stderr}");
+        assert!(
+            !stderr.contains("-$(") && !stderr.contains("-\u{2013}") && !stderr.contains("--"),
+            "{name}: {stderr}"
+        );
+        assert!(stderr.contains(expected_substr), "{name}: {stderr}");
+    }
+
+    fs::write(
+        work.0.join("fn.md"),
+        "See footnote.[^1]\n\n[^1]:\n    | Item | USD |\n    |---|---:|\n    | North | 10 |\n    | South | 20 |\n    | Total | 35 |\n\n| Item | USD |\n|---|---:|\n| East | 5 |\n| West | 6 |\n| Total | 11 |\n",
+    )
+    .unwrap();
+    let fn_truth = work.run(&["check", "truth", "fn.md"]);
+    assert_eq!(fn_truth.status.code(), Some(1));
+    let graph: serde_json::Value = serde_json::from_slice(&fn_truth.stdout).unwrap();
+    let extracted: serde_json::Value =
+        serde_json::from_slice(&work.ok(&["extract", "--format", "json", "fn.md"])).unwrap();
+    let mut truth_locs: Vec<_> = graph["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| q["selection"]["locator"].as_str().unwrap().to_owned())
+        .collect();
+    truth_locs.sort();
+    truth_locs.dedup();
+    let mut cell_locs: Vec<_> = extracted["cells"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["locator"].as_str().unwrap().to_owned())
+        .collect();
+    cell_locs.sort();
+    cell_locs.dedup();
+    assert_eq!(truth_locs, cell_locs);
+
+    fs::write(
+        work.0.join("nested_cell.html"),
+        "<table><tr><td><table><thead><tr><th>Item</th><th>USD</th></tr></thead><tbody><tr><td>North</td><td>10</td></tr><tr><td>South</td><td>20</td></tr><tr><td>Total</td><td>35</td></tr></tbody></table></td></tr></table>",
+    )
+    .unwrap();
+    let nested_cell = work.run(&["check", "truth", "nested_cell.html"]);
+    assert_eq!(nested_cell.status.code(), Some(1));
 }

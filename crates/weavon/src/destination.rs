@@ -3,9 +3,6 @@ mod wiring;
 
 use weavon_ast::json::JsonWriter;
 use weavon_for::{DestinationPack, DocumentFacts, PackBacking, Status, builtin_pack, evaluate};
-#[cfg(any(feature = "format-html", feature = "format-office"))]
-use weavon_for_inspect::{ExtractedFactSet, FileKind, Limits, inspect_docx_parts, inspect_pdf};
-#[cfg(not(any(feature = "format-html", feature = "format-office")))]
 use weavon_for_inspect::{ExtractedFactSet, Limits, inspect_document};
 
 /// A policy in the compiled destination registry.
@@ -51,43 +48,6 @@ impl Destination {
     }
 }
 
-#[cfg(any(feature = "format-html", feature = "format-office"))]
-fn inspect_staged(bytes: &[u8]) -> Option<ExtractedFactSet> {
-    let limits = Limits::default();
-    if bytes.starts_with(b"PK") {
-        let mut archive = weavon_archive::zip::Archive::open(
-            bytes,
-            weavon_archive::zip::ArchiveLimits::default(),
-        )
-        .ok()?;
-        let names: Vec<String> = archive
-            .entry_names()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        let mut parts = Vec::with_capacity(names.len());
-        for (idx, name) in names.into_iter().enumerate() {
-            let data = archive.read_index(idx).ok()?;
-            parts.push((name, data));
-        }
-        let mut facts = inspect_docx_parts(
-            parts.iter().map(|(n, d)| (n.as_str(), d.as_slice())),
-            limits,
-        )
-        .ok()?;
-        facts.byte_len = Some(bytes.len() as u64);
-        return Some(ExtractedFactSet::from_docx(&facts, FileKind::Document));
-    }
-    let head = bytes.get(..bytes.len().min(1024)).unwrap_or(bytes);
-    if head.windows(5).any(|w| w == b"%PDF-") {
-        return inspect_pdf(bytes, limits)
-            .ok()
-            .map(|facts| ExtractedFactSet::from_pdf(&facts, FileKind::Document));
-    }
-    None
-}
-
-#[cfg(not(any(feature = "format-html", feature = "format-office")))]
 fn inspect_staged(bytes: &[u8]) -> Option<ExtractedFactSet> {
     inspect_document(bytes, Limits::default()).ok()
 }
@@ -129,9 +89,13 @@ fn html_attr_value<'a>(attrs: &'a str, wanted: &str) -> Option<&'a str> {
     let bytes = attrs.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
             i += 1;
         }
+        if i >= bytes.len() {
+            break;
+        }
+        let iter_start = i;
         let key_start = i;
         while i < bytes.len()
             && !bytes[i].is_ascii_whitespace()
@@ -172,11 +136,54 @@ fn html_attr_value<'a>(attrs: &'a str, wanted: &str) -> Option<&'a str> {
         } else {
             None
         };
-        if key.eq_ignore_ascii_case(wanted) {
+        if !key.is_empty() && key.eq_ignore_ascii_case(wanted) {
             return value;
+        }
+        if i == iter_start {
+            i += 1;
         }
     }
     None
+}
+
+fn find_closing_tag(haystack: &str, tag: &str) -> Option<(usize, usize)> {
+    let bytes = haystack.as_bytes();
+    let tag_bytes = tag.as_bytes();
+    let mut i = 0;
+    while i + 2 + tag_bytes.len() <= bytes.len() {
+        let rel = haystack[i..].find("</")?;
+        let pos = i + rel;
+        let name_start = pos + 2;
+        let name_end = name_start + tag_bytes.len();
+        if name_end <= bytes.len()
+            && bytes[name_start..name_end].eq_ignore_ascii_case(tag_bytes)
+            && bytes
+                .get(name_end)
+                .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/')
+        {
+            let mut end = name_end;
+            while end < bytes.len() && bytes[end] != b'>' {
+                end += 1;
+            }
+            let after = if end < bytes.len() { end + 1 } else { end };
+            return Some((pos, after));
+        }
+        i = name_start;
+    }
+    None
+}
+
+#[derive(Default)]
+struct HtmlAccessCounts {
+    has_html_tag: bool,
+    html_has_lang: bool,
+    has_head_tag: bool,
+    has_nonempty_title: bool,
+    math_total: usize,
+    math_missing_label: usize,
+    math_open: isize,
+    img_total: usize,
+    img_missing_alt: usize,
 }
 
 fn check_html_access(bytes: &[u8]) -> Check {
@@ -203,15 +210,9 @@ fn check_html_access(bytes: &[u8]) -> Check {
         };
     };
 
-    let mut has_html_tag = false;
-    let mut html_has_lang = false;
-    let mut has_head_tag = false;
-    let mut has_nonempty_title = false;
-    let mut math_total = 0usize;
-    let mut math_missing_label = 0usize;
-    let mut math_open = 0isize;
-    let mut img_total = 0usize;
-    let mut img_missing_alt = 0usize;
+    let mut counts = HtmlAccessCounts::default();
+    let mut in_head = false;
+    let mut svg_depth = 0usize;
 
     let mut rest = text;
     while let Some(lt) = rest.find('<') {
@@ -247,60 +248,100 @@ fn check_html_access(bytes: &[u8]) -> Check {
         if let Some(closing) = tag.strip_prefix('/') {
             let name = closing.split_whitespace().next().unwrap_or_default();
             if name.eq_ignore_ascii_case("math") {
-                math_open -= 1;
+                counts.math_open -= 1;
+            } else if name.eq_ignore_ascii_case("head") {
+                in_head = false;
+            } else if name.eq_ignore_ascii_case("svg") {
+                svg_depth = svg_depth.saturating_sub(1);
             }
             continue;
         }
         let self_closing = tag.ends_with('/');
         let body = tag.strip_suffix('/').unwrap_or(tag);
         let name_end = body
-            .find(|c: char| c.is_ascii_whitespace())
+            .find(|c: char| c.is_ascii_whitespace() || c == '/')
             .unwrap_or(body.len());
         let name = &body[..name_end];
         let attrs = &body[name_end..];
         if name.eq_ignore_ascii_case(crate::FormatId::Html.as_str()) {
-            has_html_tag = true;
-            html_has_lang |= html_attr_value(attrs, "lang").is_some_and(|v| !v.trim().is_empty());
+            counts.has_html_tag = true;
+            counts.html_has_lang |=
+                html_attr_value(attrs, "lang").is_some_and(|v| !v.trim().is_empty());
         } else if name.eq_ignore_ascii_case("head") {
-            has_head_tag = true;
+            counts.has_head_tag = true;
+            if !self_closing {
+                in_head = true;
+            }
+        } else if name.eq_ignore_ascii_case("body") {
+            in_head = false;
+        } else if name.eq_ignore_ascii_case("svg") {
+            if !self_closing {
+                svg_depth += 1;
+            }
+        } else if name.eq_ignore_ascii_case("script") || name.eq_ignore_ascii_case("style") {
+            if !self_closing {
+                let raw_tag = if name.eq_ignore_ascii_case("script") {
+                    "script"
+                } else {
+                    "style"
+                };
+                let Some((_, after)) = find_closing_tag(rest, raw_tag) else {
+                    break;
+                };
+                rest = &rest[after..];
+            }
         } else if name.eq_ignore_ascii_case("title") {
-            if let Some(close) = rest.to_ascii_lowercase().find("</title>")
-                && !rest[..close].trim().is_empty()
-            {
-                has_nonempty_title = true;
+            if !self_closing {
+                let Some((close, after)) = find_closing_tag(rest, "title") else {
+                    break;
+                };
+                if in_head && svg_depth == 0 && !rest[..close].trim().is_empty() {
+                    counts.has_nonempty_title = true;
+                }
+                rest = &rest[after..];
             }
         } else if name.eq_ignore_ascii_case("math") {
-            math_total += 1;
+            counts.math_total += 1;
             if !self_closing {
-                math_open += 1;
+                counts.math_open += 1;
             }
             if html_attr_value(attrs, "aria-label").is_none_or(|v| v.trim().is_empty()) {
-                math_missing_label += 1;
+                counts.math_missing_label += 1;
             }
         } else if name.eq_ignore_ascii_case("img") {
-            img_total += 1;
+            counts.img_total += 1;
             if html_attr_value(attrs, "alt").is_none() {
-                img_missing_alt += 1;
+                counts.img_missing_alt += 1;
             }
         }
     }
 
-    let math_ok = math_missing_label == 0 && math_open == 0;
-    let img_ok = img_missing_alt == 0;
-    let lang_ok = !has_html_tag || html_has_lang;
-    let title_ok = !has_head_tag || has_nonempty_title;
+    format_html_access_report(&counts)
+}
+
+fn format_html_access_report(counts: &HtmlAccessCounts) -> Check {
+    let math_ok = counts.math_missing_label == 0 && counts.math_open == 0;
+    let img_ok = counts.img_missing_alt == 0;
+    let lang_ok = !counts.has_html_tag || counts.html_has_lang;
+    let title_ok = !counts.has_head_tag || counts.has_nonempty_title;
     let passed = math_ok && img_ok && lang_ok && title_ok;
 
     let checks: [(&str, bool, String); 4] = [
         (
             "html.math_label",
             math_ok,
-            if math_total == 0 {
+            if counts.math_total == 0 {
                 "No MathML equations present.".to_owned()
             } else if math_ok {
-                format!("All {math_total} MathML equations carry non-empty aria-label text.")
-            } else if math_missing_label > 0 {
-                format!("{math_missing_label} of {math_total} MathML equations lack aria-label.")
+                format!(
+                    "All {} MathML equations carry non-empty aria-label text.",
+                    counts.math_total
+                )
+            } else if counts.math_missing_label > 0 {
+                format!(
+                    "{} of {} MathML equations lack aria-label.",
+                    counts.math_missing_label, counts.math_total
+                )
             } else {
                 "Unbalanced <math> element.".to_owned()
             },
@@ -308,18 +349,21 @@ fn check_html_access(bytes: &[u8]) -> Check {
         (
             "html.img_alt",
             img_ok,
-            if img_total == 0 {
+            if counts.img_total == 0 {
                 "No images present.".to_owned()
             } else if img_ok {
-                format!("All {img_total} images carry an alt attribute.")
+                format!("All {} images carry an alt attribute.", counts.img_total)
             } else {
-                format!("{img_missing_alt} of {img_total} images lack an alt attribute.")
+                format!(
+                    "{} of {} images lack an alt attribute.",
+                    counts.img_missing_alt, counts.img_total
+                )
             },
         ),
         (
             "html.lang",
             lang_ok,
-            if !has_html_tag {
+            if !counts.has_html_tag {
                 "HTML fragment has no root <html> element.".to_owned()
             } else if lang_ok {
                 "Document root declares a non-empty lang attribute.".to_owned()
@@ -330,7 +374,7 @@ fn check_html_access(bytes: &[u8]) -> Check {
         (
             "html.title",
             title_ok,
-            if !has_head_tag {
+            if !counts.has_head_tag {
                 "HTML fragment has no <head> element.".to_owned()
             } else if title_ok {
                 "Document head contains a non-empty <title>.".to_owned()
@@ -385,4 +429,58 @@ pub fn check_access(name: &str, bytes: &[u8]) -> Result<Check, String> {
         return Ok(check_html_access(bytes));
     }
     Err("check access supports PDF and HTML files.".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn html_access_handles_slashes_in_every_attribute_position() {
+        for html in [
+            r#"<!DOCTYPE html><html lang="en"><head><title>T</title></head><body><img src="a.png" / alt="x"></body></html>"#,
+            r#"<!DOCTYPE html><html lang="en"><head><title>T</title></head><body><img / src="a.png" alt="x"></body></html>"#,
+            r#"<!DOCTYPE html><html lang="en"><head><title>T</title></head><body><img src="a.png"/alt="x"></body></html>"#,
+            r#"<!DOCTYPE html><html lang="en"><head><title>T</title></head><body><img src="a.png" alt="x"/></body></html>"#,
+            r#"<!DOCTYPE html><html lang="en"><head><title>T</title></head><body><img src="a.png" alt=/x></body></html>"#,
+            r#"<!DOCTYPE html><html lang="en"><head><title>T</title></head><body><img = "bad" src="a.png" alt="x"></body></html>"#,
+        ] {
+            let check = check_access("page.html", html.as_bytes()).expect("html access");
+            assert_eq!(check.status, 0, "failed on {html}: {}", check.json);
+        }
+    }
+
+    #[test]
+    fn html_access_rejects_empty_head_title_even_with_svg_or_script_title() {
+        for html in [
+            r#"<!DOCTYPE html><html lang="en"><head><title></title></head><body><svg><title>Chart</title></svg></body></html>"#,
+            r#"<!DOCTYPE html><html lang="en"><head><title>   </title><svg><title>Chart</title></svg></head><body></body></html>"#,
+            r#"<!DOCTYPE html><html lang="en"><head><script>var t = "<title>Fake</title>";</script><title></title></head><body></body></html>"#,
+        ] {
+            let check = check_access("page.html", html.as_bytes()).expect("html access");
+            assert_eq!(
+                check.status, 1,
+                "expected failure on {html}: {}",
+                check.json
+            );
+            assert!(
+                check.json.contains(r#""id":"html.title","passed":false"#),
+                "{}",
+                check.json
+            );
+        }
+    }
+
+    #[test]
+    fn html_access_scans_many_svg_titles_linearly() {
+        let mut html = String::from(
+            r#"<!DOCTYPE html><html lang="en"><head><title>Chart</title></head><body><svg>"#,
+        );
+        for _ in 0..2_000 {
+            html.push_str("<g><title>item</title><rect/></g>");
+        }
+        html.push_str("</svg></body></html>");
+        let check = check_access("chart.html", html.as_bytes()).expect("html access");
+        assert_eq!(check.status, 0, "{}", check.json);
+    }
 }

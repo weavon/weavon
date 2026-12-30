@@ -146,6 +146,27 @@ pub(crate) fn detect_style<'a>(
     }
 }
 
+/// Returns `true` when `candidate` parses under the same decimal style as
+/// `original` and its scaled value equals `expected`.
+#[must_use]
+pub fn parses_to(original: &str, candidate: &str, header_scale: i32, expected: Fixed) -> bool {
+    let style = if parse_cell(original, NumberStyle::Point).number().is_some() {
+        NumberStyle::Point
+    } else if parse_cell(original, NumberStyle::Comma).number().is_some() {
+        NumberStyle::Comma
+    } else {
+        return false;
+    };
+    let Some(printed) = parse_cell(candidate, style).number() else {
+        return false;
+    };
+    let scaled = match printed.own_scale {
+        Some(_) => Some(printed.value),
+        None => printed.value.scaled(header_scale),
+    };
+    scaled == Some(expected)
+}
+
 /// Reads one cell. A cell with two numbers is [`CellValue::Opaque`].
 pub(crate) fn parse_cell(text: &str, style: NumberStyle) -> CellValue {
     let text = text.trim().trim_end_matches(is_note_sign).trim_end();

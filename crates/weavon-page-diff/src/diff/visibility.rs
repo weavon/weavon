@@ -349,11 +349,10 @@ pub(super) fn detect_occlusion_hazards(
         }
     }
 
-    if monotonic
-        && !has_unmatched_in_occluder
-        && !has_unmatched_ref_occluder
-        && !(has_unmatched_in_text && has_any_in_occluder)
-    {
+    let has_occluder_hazard = has_unmatched_in_occluder
+        || has_unmatched_ref_occluder
+        || (has_unmatched_in_text && has_any_in_occluder);
+    if monotonic && !has_occluder_hazard {
         return Ok(demote_in);
     }
 

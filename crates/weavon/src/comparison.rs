@@ -1,4 +1,5 @@
 //! Read-only comparison of internal dates and the geometry of extracted PDF text.
+use std::collections::BTreeMap;
 use weavon_base::Fuel;
 use weavon_page_diff as visual;
 use weavon_pages::{Page, PageImage, PageItem, PathOp, Point, VectorPath};
@@ -446,15 +447,35 @@ impl Budget {
     }
 
     /// Checks geometry for every text run, vector path, image, and invisible run,
-    /// including pages present on only one side.
+    /// including pages present on only one side. Images without supplied content
+    /// digests mark the comparison incomplete.
     pub fn compare(&mut self, a: &[Page], b: &[Page]) -> Coverage {
+        let empty = BTreeMap::new();
+        self.compare_with_images(a, &empty, b, &empty)
+    }
+
+    /// Checks geometry and raster image content for every text run, vector path,
+    /// image, and invisible run, including pages present on only one side.
+    pub fn compare_with_images(
+        &mut self,
+        a: &[Page],
+        a_images: &BTreeMap<String, [u8; 32]>,
+        b: &[Page],
+        b_images: &BTreeMap<String, [u8; 32]>,
+    ) -> Coverage {
         let mut coverage = Coverage {
             complete: true,
             ..Coverage::default()
         };
         for index in 0..a.len().max(b.len()) {
             if self
-                .page(a.get(index), b.get(index), &mut coverage)
+                .page(
+                    a.get(index),
+                    a_images,
+                    b.get(index),
+                    b_images,
+                    &mut coverage,
+                )
                 .is_err()
             {
                 coverage.complete = false;
@@ -467,11 +488,13 @@ impl Budget {
     fn page(
         &mut self,
         a: Option<&Page>,
+        a_images: &BTreeMap<String, [u8; 32]>,
         b: Option<&Page>,
+        b_images: &BTreeMap<String, [u8; 32]>,
         counts: &mut Coverage,
     ) -> visual::Result<()> {
-        let (left, left_hidden) = atoms(a, &mut self.0, counts)?;
-        let (right, right_hidden) = atoms(b, &mut self.0, counts)?;
+        let (left, left_hidden) = atoms(a, a_images, &mut self.0, counts)?;
+        let (right, right_hidden) = atoms(b, b_images, &mut self.0, counts)?;
         let matched = visual::diff_page_atoms(
             &left,
             &right,
@@ -514,6 +537,7 @@ pub struct Coverage {
 
 fn atoms(
     page: Option<&Page>,
+    image_digests: &BTreeMap<String, [u8; 32]>,
     fuel: &mut Fuel,
     counts: &mut Coverage,
 ) -> visual::Result<(Vec<visual::PageAtom>, Vec<String>)> {
@@ -539,7 +563,8 @@ fn atoms(
             PageItem::Image(image) => {
                 fuel.reserve(size_of::<PageAtom>() + image.key.len() + 64)?;
                 fuel.step(1)?;
-                if let Some(atom) = raster_image(image, page.number.get().into(), i)? {
+                if let Some(atom) = raster_image(image, image_digests, page.number.get().into(), i)?
+                {
                     atoms.push(atom);
                 } else {
                     counts.complete = false;
@@ -597,12 +622,16 @@ fn atoms(
 
 fn raster_image(
     image: &PageImage,
+    image_digests: &BTreeMap<String, [u8; 32]>,
     page: u64,
     index: usize,
 ) -> visual::Result<Option<visual::PageAtom>> {
     if image.width == 0 || image.height == 0 {
         return Ok(None);
     }
+    let Some(&digest) = image_digests.get(&image.key) else {
+        return Ok(None);
+    };
     let r = image.bbox;
     let width_pt = f64::from(r.width());
     if !width_pt.is_finite() || width_pt <= 0.0 {
@@ -612,10 +641,6 @@ fn raster_image(
     if !effective_dpi.is_finite() || effective_dpi <= 0.0 {
         return Ok(None);
     }
-    let mut signature = weavon_base::hash::Sha256::new();
-    signature.update(image.key.as_bytes());
-    signature.update(&image.width.to_le_bytes());
-    signature.update(&image.height.to_le_bytes());
     Ok(Some(visual::PageAtom::RasterImage {
         atom_id: source_id(page, index, image.node_id, image.mcid)?,
         paint_order: index as u64,
@@ -626,7 +651,7 @@ fn raster_image(
         )?),
         pixel_width: u64::from(image.width),
         pixel_height: u64::from(image.height),
-        pixel_digest_sha256: visual::Sha256Hex::from_bytes(*signature.finalize().as_bytes()),
+        pixel_digest_sha256: visual::Sha256Hex::from_bytes(digest),
         color_space: visual::RasterColorSpace::DeviceRGB,
         effective_dpi,
     }))
@@ -713,4 +738,60 @@ fn vector(path: &VectorPath, page: u64, index: usize) -> visual::Result<Option<v
             _ => Space::DeviceRGB,
         },
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use weavon_pages::{PageBoxes, PageNumber, Rect, Transform2D};
+
+    fn page_with_image(key: &str) -> Page {
+        let mut page = Page::new(
+            PageNumber::new(1).expect("page 1"),
+            PageBoxes::new(Rect::new(0.0, 0.0, 200.0, 200.0).expect("media")),
+        );
+        page.items.push(PageItem::Image(PageImage::new(
+            key,
+            1,
+            1,
+            Rect::new(50.0, 50.0, 150.0, 150.0).expect("bbox"),
+            Transform2D::IDENTITY,
+        )));
+        page
+    }
+
+    #[test]
+    fn raster_image_comparison_detects_changed_pixel_digests_and_marks_missing_digests_incomplete()
+    {
+        let left = [page_with_image("5 0 R")];
+        let right = [page_with_image("5 0 R")];
+        let red = BTreeMap::from([("5 0 R".to_owned(), [0xAA; 32])]);
+        let blue = BTreeMap::from([("5 0 R".to_owned(), [0xBB; 32])]);
+
+        let mut budget = Budget::default();
+        let diff = budget.compare_with_images(&left, &red, &right, &blue);
+        assert!(diff.complete);
+        assert_eq!(diff.unmatched, 2);
+
+        let same = budget.compare_with_images(&left, &red, &right, &red);
+        assert!(same.complete);
+        assert_eq!(same.unmatched, 0);
+
+        let missing = budget.compare(&left, &right);
+        assert!(!missing.complete);
+    }
+
+    #[test]
+    fn parse_utc_handles_pdf_and_iso_dates_and_rejects_unzoned() {
+        assert_eq!(
+            parse_utc("D:20261230120000Z"),
+            Some(("2026-12-30T12:00:00Z".to_owned(), false))
+        );
+        assert_eq!(
+            parse_utc("2026-12-30T07:00:00-05:00"),
+            Some(("2026-12-30T12:00:00Z".to_owned(), false))
+        );
+        let (_, uncertain) = parse_utc("2026-12-30").expect("coarse date");
+        assert!(uncertain);
+    }
 }

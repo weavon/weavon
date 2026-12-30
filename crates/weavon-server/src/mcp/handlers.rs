@@ -507,9 +507,9 @@ pub(super) fn diff(server: &McpServer, a: Args<'_>, cx: &mut Context) -> Result<
                 (value, server.read_file(value, cx)?)
             };
             let modified = budget.modified(source_name, &bytes);
-            let pages =
-                weavon_pdf::extract_pdf_pages(&bytes, cx)?.collect::<weavon::Result<Vec<_>>>()?;
-            Ok((source_name.to_owned(), pages, modified))
+            let (pages, image_digests) =
+                weavon_pdf::extract_pdf_pages(&bytes, cx)?.collect_with_image_digests(16 << 20)?;
+            Ok((source_name.to_owned(), pages, image_digests, modified))
         };
         let left = load("old", raw_old)?;
         let right = load("new", raw_new)?;
@@ -518,7 +518,7 @@ pub(super) fn diff(server: &McpServer, a: Args<'_>, cx: &mut Context) -> Result<
         } else {
             (left, right)
         };
-        let coverage = budget.compare(&first.1, &second.1);
+        let coverage = budget.compare_with_images(&first.1, &first.2, &second.1, &second.2);
         let mut json = weavon_ast::json::JsonWriter::new();
         json.object(|w| {
             w.field_bool("complete", coverage.complete)
@@ -530,7 +530,7 @@ pub(super) fn diff(server: &McpServer, a: Args<'_>, cx: &mut Context) -> Result<
                 .field_u64("visibility", coverage.visibility);
             w.field("versions", |w| {
                 w.array(|w| {
-                    for (source, _, date) in [first, second] {
+                    for (source, _, _, date) in [first, second] {
                         w.item(|w| {
                             w.object(|w| {
                                 w.field_str("source", &source);
