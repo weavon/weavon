@@ -112,8 +112,8 @@ fn pairs(text: &str, dialect: Dialect, smart: bool) -> Vec<Pair> {
     };
     let mut pairs = Vec::new();
     for (at, ch) in text.char_indices().rev() {
-        // No rule starts with one of these.
-        if ch.is_ascii_alphanumeric() || ch == ' ' {
+        let starts_rule = !ch.is_ascii_alphanumeric() && ch != ' ';
+        if !starts_rule {
             continue;
         }
         while markers.last().is_some_and(|marker| marker.start >= at) {
