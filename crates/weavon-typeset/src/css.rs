@@ -104,7 +104,7 @@ impl Size {
     }
 }
 
-/// A `row-gap` or `column-gap` length. The `rem` unit follows the font size of
+/// A box gap or margin length. The `rem` unit follows the font size of
 /// the page, and the other relative units follow the font size of the box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Gap {
@@ -633,11 +633,11 @@ fn declarations_with(body: &str, notes: &mut Notes) -> (Vec<(String, String)>, b
 }
 
 /// Parses the top and bottom sizes of a `margin` shorthand.
-fn margin_ends(value: &str) -> (Option<Size>, Option<Size>) {
+fn margin_ends<T: Copy>(value: &str, parse: impl Fn(&str) -> Option<T>) -> (Option<T>, Option<T>) {
     let parts: Vec<&str> = value.split_whitespace().collect();
-    let top = parts.first().copied().and_then(size);
+    let top = parts.first().copied().and_then(&parse);
     let bottom = match parts.len() {
-        3 | 4 => parts.get(2).copied().and_then(size),
+        3 | 4 => parts.get(2).copied().and_then(&parse),
         _ => top,
     };
     (top, bottom)
@@ -705,7 +705,7 @@ fn apply(
                 assign(notes, label, name, value, &mut rule.line_height, line_height(value));
             },
             "margin" => {
-                let (top, bottom) = margin_ends(value);
+                let (top, bottom) = margin_ends(value, size);
                 assign(notes, label, name, value, &mut rule.margin_top, top);
                 assign(notes, label, name, value, &mut rule.margin_bottom, bottom);
             },

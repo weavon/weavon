@@ -982,11 +982,11 @@ fn parses_and_matches_standard_selectors_for_elements() {
     assert_eq!(missing_b.font_size, None);
 
     let first = chain_rule(&sheet, vec![test_el("p", test_attr("", &[]), 1, 2)]);
-    assert_eq!(first.margin_top, Some(Size::Points(1.0)));
+    assert_eq!(first.margin_top, Some(Gap::Box(Size::Points(1.0))));
     assert_eq!(first.margin_bottom, None);
     let last = chain_rule(&sheet, vec![test_el("p", test_attr("", &[]), 2, 2)]);
     assert_eq!(last.margin_top, None);
-    assert_eq!(last.margin_bottom, Some(Size::Points(2.0)));
+    assert_eq!(last.margin_bottom, Some(Gap::Box(Size::Points(2.0))));
     let even = chain_rule(&sheet, vec![test_el("p", test_attr("", &[]), 2, 3)]);
     assert_eq!(even.color, parse_color("#0000ff"));
     let odd = chain_rule(&sheet, vec![test_el("p", test_attr("", &[]), 3, 3)]);
@@ -1042,8 +1042,8 @@ fn selector_specificity_and_source_order_follow_the_cascade() {
     let rule = chain_rule(&sheet, nodes);
     assert_eq!(rule.color, parse_color("#ff0000"));
     assert_eq!(rule.font_size, Some(Size::Points(16.0)));
-    assert_eq!(rule.margin_top, Some(Size::Points(0.0)));
-    assert_eq!(rule.margin_bottom, Some(Size::Points(0.0)));
+    assert_eq!(rule.margin_top, Some(Gap::Box(Size::Points(0.0))));
+    assert_eq!(rule.margin_bottom, Some(Gap::Box(Size::Points(0.0))));
 
     let ordered = parse_sheet("p { color: #0000ff; } p { color: #ff0000; }");
     let rule = chain_rule(&ordered, vec![test_el("p", test_attr("", &[]), 1, 1)]);
@@ -1119,7 +1119,7 @@ fn media_queries_expand_print_and_skip_screen_rules() {
     assert_eq!(rule.color, parse_color("#ff0000"));
     assert_eq!(rule.display, None);
     assert_eq!(rule.font_size, None);
-    assert_eq!(rule.margin_top, Some(Size::Points(2.0)));
+    assert_eq!(rule.margin_top, Some(Gap::Box(Size::Points(2.0))));
     assert_eq!(sheet.para.color, parse_color("#ff0000"));
     assert_eq!(sheet.para.display, None);
 }

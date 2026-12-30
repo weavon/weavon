@@ -154,12 +154,12 @@ pub(super) fn parse_box_declarations_with(
                 }
             },
             "margin" => {
-                let (top, bottom) = margin_ends(value);
+                let (top, bottom) = margin_ends(value, Gap::parse);
                 assign(notes, label, name, value, &mut out.margin_top, top);
                 assign(notes, label, name, value, &mut out.margin_bottom, bottom);
             },
-            "margin-top" => assign(notes, label, name, value, &mut out.margin_top, size(value)),
-            "margin-bottom" => assign(notes, label, name, value, &mut out.margin_bottom, size(value)),
+            "margin-top" => assign(notes, label, name, value, &mut out.margin_top, Gap::parse(value)),
+            "margin-bottom" => assign(notes, label, name, value, &mut out.margin_bottom, Gap::parse(value)),
             "font-size" => assign(notes, label, name, value, &mut out.font_size, size(value)),
             "line-height" => assign(notes, label, name, value, &mut out.line_height, line_height(value)),
             "text-align" => assign(notes, label, name, value, &mut out.text_align, Align::parse(value)),

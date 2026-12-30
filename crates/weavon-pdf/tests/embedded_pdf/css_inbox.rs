@@ -982,3 +982,111 @@ fn wrapper_paragraph_matches_plain_para_em_margins_and_p_box_rules() {
         "class box rule lost frame or padding: boxed_x={boxed_x}"
     );
 }
+
+#[test]
+fn wrapper_paragraph_resolves_rem_margins_from_body_and_em_from_own_size() {
+    let measure_gaps = |css: &str, middle: Block| {
+        let pdf = render_css(css, vec![para("First"), middle, para("Last")]);
+        let stream = &content_streams(&pdf)[0];
+        let (_, y1) = text_xy(stream, "First").expect("First");
+        let (_, y2) = text_xy(stream, "Middle").expect("Middle");
+        let (_, y3) = text_xy(stream, "Last").expect("Last");
+        (y1 - y2, y2 - y3)
+    };
+    let wrapped = |id: &str, classes: &[&str], style: Option<&str>| {
+        let mut attrs = vec![("wrapper".into(), "1".into())];
+        if let Some(inline) = style {
+            attrs.push(("style".into(), inline.into()));
+        }
+        Block::div(
+            Attr::new(id, classes.iter().map(|c| (*c).into()).collect(), attrs),
+            vec![para("Middle")],
+        )
+    };
+    let real_div = |classes: &[&str]| {
+        Block::div(
+            Attr::new("", classes.iter().map(|c| (*c).into()).collect(), vec![]),
+            vec![para("Middle")],
+        )
+    };
+
+    let (ref_11_top, ref_16_5_bot) = measure_gaps(
+        ".tag { font-size: 18pt; margin-top: 11pt; margin-bottom: 16.5pt; }",
+        wrapped("", &["tag"], None),
+    );
+    let (ref_18_top, _) = measure_gaps(
+        ".tag { font-size: 18pt; margin-top: 18pt; }",
+        wrapped("", &["tag"], None),
+    );
+
+    let (div_rem_top, div_rem_bot) = measure_gaps(
+        ".tag { font-size: 18pt; margin-top: 1rem; margin-bottom: 1.5rem; }",
+        real_div(&["tag"]),
+    );
+    let (class_rem_top, class_rem_bot) = measure_gaps(
+        ".tag { font-size: 18pt; margin-top: 1rem; margin-bottom: 1.5rem; }",
+        wrapped("", &["tag"], None),
+    );
+    assert!(
+        (class_rem_top - ref_11_top).abs() < 0.1 && (class_rem_top - div_rem_top).abs() < 0.1,
+        "class rem margin-top should match 11pt and Div: got={class_rem_top} ref_11pt={ref_11_top} div={div_rem_top}"
+    );
+    assert!(
+        (class_rem_bot - ref_16_5_bot).abs() < 0.1 && (class_rem_bot - div_rem_bot).abs() < 0.1,
+        "class rem margin-bottom should match 16.5pt and Div: got={class_rem_bot} ref_16_5pt={ref_16_5_bot} div={div_rem_bot}"
+    );
+
+    let (short_rem_top, short_rem_bot) = measure_gaps(
+        ".tag { font-size: 18pt; margin: 1rem 0 1.5rem; }",
+        wrapped("", &["tag"], None),
+    );
+    assert!(
+        (short_rem_top - ref_11_top).abs() < 0.1 && (short_rem_bot - ref_16_5_bot).abs() < 0.1,
+        "margin shorthand rem should match 11pt/16.5pt: top={short_rem_top} bot={short_rem_bot} ref=({ref_11_top}, {ref_16_5_bot})"
+    );
+
+    let (id_rem_top, id_rem_bot) = measure_gaps(
+        "#t { font-size: 18pt; margin-top: 1rem; margin-bottom: 1.5rem; }",
+        wrapped("t", &[], None),
+    );
+    assert!(
+        (id_rem_top - ref_11_top).abs() < 0.1 && (id_rem_bot - ref_16_5_bot).abs() < 0.1,
+        "id rem margins should match 11pt/16.5pt: top={id_rem_top} bot={id_rem_bot} ref=({ref_11_top}, {ref_16_5_bot})"
+    );
+
+    let (inline_rem_top, inline_rem_bot) = measure_gaps(
+        "",
+        wrapped(
+            "",
+            &[],
+            Some("font-size: 18pt; margin-top: 1rem; margin-bottom: 1.5rem;"),
+        ),
+    );
+    assert!(
+        (inline_rem_top - ref_11_top).abs() < 0.1 && (inline_rem_bot - ref_16_5_bot).abs() < 0.1,
+        "inline style rem margins should match 11pt/16.5pt: top={inline_rem_top} bot={inline_rem_bot} ref=({ref_11_top}, {ref_16_5_bot})"
+    );
+
+    let (class_em_top, _) = measure_gaps(
+        ".tag { font-size: 18pt; margin-top: 1em; }",
+        wrapped("", &["tag"], None),
+    );
+    assert!(
+        (class_em_top - ref_18_top).abs() < 0.1,
+        "class em margin-top should match 18pt own font size: got={class_em_top} ref_18pt={ref_18_top}"
+    );
+
+    let (p_plain_rem_top, _) =
+        measure_gaps("p { font-size: 18pt; margin-top: 1rem; }", para("Middle"));
+    let (p_wrapped_rem_top, _) = measure_gaps(
+        "p { font-size: 18pt; margin-top: 1rem; }",
+        wrapped("", &["tag"], None),
+    );
+    let (p_ref_11_top, _) =
+        measure_gaps("p { font-size: 18pt; margin-top: 11pt; }", para("Middle"));
+    assert!(
+        (p_plain_rem_top - p_ref_11_top).abs() < 0.1
+            && (p_wrapped_rem_top - p_plain_rem_top).abs() < 0.1,
+        "p rem margin-top should match 11pt on plain and wrapped paragraphs: plain={p_plain_rem_top} wrapped={p_wrapped_rem_top} ref_11pt={p_ref_11_top}"
+    );
+}

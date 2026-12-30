@@ -403,10 +403,10 @@ impl<'d> Layout<'d, '_> {
             heading.line_height = height.clamp(0.5, 3.0);
         }
         if let Some(top) = rule.margin_top {
-            heading.before = top.resolve(heading.size);
+            heading.before = top.resolve(heading.size, heading.size);
         }
         if let Some(bottom) = rule.margin_bottom {
-            heading.after = bottom.resolve(heading.size);
+            heading.after = bottom.resolve(heading.size, heading.size);
         }
         if let Some(color) = rule.color {
             heading.color = color;

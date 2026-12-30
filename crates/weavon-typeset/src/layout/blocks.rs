@@ -53,14 +53,26 @@ impl<'d> Layout<'d, '_> {
 
     pub(super) fn paragraph_margin_top(&self, rule: Option<&BoxRule>, size: f64) -> Option<f64> {
         rule.and_then(|rule| rule.margin_top)
-            .or(self.s.sheet.para.margin_top)
-            .map(|margin| margin.resolve(size))
+            .map(|margin| margin.resolve(size, self.s.font_size))
+            .or_else(|| {
+                self.s
+                    .sheet
+                    .para
+                    .margin_top
+                    .map(|margin| margin.resolve(size))
+            })
     }
 
     pub(super) fn paragraph_margin_bottom(&self, rule: Option<&BoxRule>, size: f64) -> Option<f64> {
         rule.and_then(|rule| rule.margin_bottom)
-            .or(self.s.sheet.para.margin_bottom)
-            .map(|margin| margin.resolve(size))
+            .map(|margin| margin.resolve(size, self.s.font_size))
+            .or_else(|| {
+                self.s
+                    .sheet
+                    .para
+                    .margin_bottom
+                    .map(|margin| margin.resolve(size))
+            })
     }
 
     pub(super) fn refresh_content_box(&mut self) -> (f64, f64) {

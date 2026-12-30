@@ -112,8 +112,10 @@ fn div_style_resolved(
         pad_right: rule.pad_right,
         pad_bottom: rule.pad_bottom,
         pad_left: rule.pad_left,
-        margin_top: rule.margin_top.map(|sz| sz.resolve(margin_base)),
-        margin_bottom: rule.margin_bottom.map(|sz| sz.resolve(margin_base)),
+        margin_top: rule.margin_top.map(|sz| sz.resolve(margin_base, body_size)),
+        margin_bottom: rule
+            .margin_bottom
+            .map(|sz| sz.resolve(margin_base, body_size)),
         text: DivTextStyle::of(&rule),
         display: rule.display,
         flex_direction: rule.flex_direction.unwrap_or_default(),
