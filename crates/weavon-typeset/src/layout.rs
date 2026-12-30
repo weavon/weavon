@@ -45,11 +45,11 @@ use super::cjk::tategaki::UprightGraphics;
 use super::cjk::{self, EmphasisPosition, EmphasisStyle, TextAutospace, TextSpacingTrim};
 use super::cold_tables::{self, message};
 use super::css::{
-    self, AlignItems, BoxRule, BreakAfter, BreakBefore, BreakInside, ContentItem, Display,
-    ElementChain, ElementData, FlexBasis, FlexDirection, FlexWrap, FontFamily, JustifyContent,
-    LeaderKind, LinkPseudoPos, MarginBoxPos, MarginBoxRule, MarginVAlign, Overflow, PageGroup,
-    PageRule, PageRules, Sheet, Size, StringPiece, StringPolicy, StringSet, TextOverflow,
-    VerticalAlign,
+    self, AlignContent, AlignItems, BoxRule, BreakAfter, BreakBefore, BreakInside, ContentItem,
+    Display, ElementChain, ElementData, FlexBasis, FlexDirection, FlexWrap, FontFamily,
+    JustifyContent, LeaderKind, LinkPseudoPos, MarginBoxPos, MarginBoxRule, MarginVAlign, Overflow,
+    PageGroup, PageRule, PageRules, Sheet, Size, StringPiece, StringPolicy, StringSet,
+    TextOverflow, VerticalAlign,
 };
 use super::display::{Canvas, DisplayList, DrawOp};
 use super::font::{FamilyId, Font, Fonts, Rgb};
@@ -371,12 +371,17 @@ struct DivStyle {
     flex_direction: FlexDirection,
     flex_wrap: FlexWrap,
     columns: usize,
+    column_width: Option<f64>,
+    column_span: bool,
     balance: bool,
     column_rule: Option<(Rgb, f64)>,
     column_gap: Option<f64>,
     row_gap: Option<f64>,
     justify_content: JustifyContent,
     align_items: AlignItems,
+    align_self: Option<AlignItems>,
+    align_content: AlignContent,
+    order: i32,
     flex_grow: f64,
     flex_shrink: f64,
     flex_basis: Option<FlexBasis>,
@@ -610,8 +615,11 @@ struct CellFlow {
     header: Option<HeaderScope>,
     fill: Option<Rgb>,
     edges: Edges,
+    /// CSS padding of the cell at top, right, bottom, left; `None` keeps the
+    /// table default.
+    pad: [Option<f64>; 4],
     /// The [`SourceCell::valign`](super::source::SourceCell::valign) of a
-    /// Word cell, else 0.
+    /// Word cell or the CSS `vertical-align`, else 0.
     valign: f64,
     pieces: Vec<Piece>,
     paras: Vec<table::WordPara>,
@@ -659,6 +667,7 @@ struct CellLayout {
     align: Align,
     fill: Option<Rgb>,
     edges: Edges,
+    pad: Pad,
     valign: f64,
     lines: Vec<Line>,
     boxes: Vec<table::LineBox>,

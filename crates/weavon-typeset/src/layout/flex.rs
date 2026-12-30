@@ -25,15 +25,30 @@ impl<'d> Layout<'d, '_> {
         let wrap = style.flex_wrap;
         let justify = style.justify_content;
         let align = style.align_items;
+        let align_content = style.align_content;
 
-        let result = self.tagged("Div", |layout| match direction {
-            FlexDirection::Column => {
-                let visible: Vec<&Block> = children
+        let result = self.tagged("Div", |layout| {
+            if direction.is_column() {
+                let mut visible: Vec<usize> = children
                     .iter()
-                    .filter(|child| !layout.is_hidden_block(child))
+                    .enumerate()
+                    .filter(|(_, child)| !layout.is_hidden_block(child))
+                    .map(|(idx, _)| idx)
                     .collect();
-                for (idx, child) in visible.iter().enumerate() {
+                visible.sort_by_key(|&idx| {
+                    let order = children
+                        .get(idx)
+                        .map_or(0, |child| layout.flex_item_style(child).order);
+                    (order, idx)
+                });
+                if direction.is_reverse() {
+                    visible.reverse();
+                }
+                for (idx, &child_idx) in visible.iter().enumerate() {
                     layout.ctx.check_deadline()?;
+                    let Some(child) = children.get(child_idx) else {
+                        continue;
+                    };
                     if idx > 0 {
                         layout.pending_gap = 0.0;
                         if row_gap > 0.0 {
@@ -41,12 +56,13 @@ impl<'d> Layout<'d, '_> {
                         }
                     }
                     let child_style = layout.flex_item_style(child);
+                    let item_align = child_style.align_self.unwrap_or(align);
                     let item_w = child_style
                         .width
                         .and_then(|b| b.resolve(cw))
                         .or_else(|| child_style.flex_basis.and_then(|b| b.resolve(cw)))
                         .map_or(cw, |bw| bw.clamp(MIN_COLUMN_WIDTH.min(cw), cw));
-                    let item_x = match align {
+                    let item_x = match item_align {
                         AlignItems::Center => cx + (cw - item_w) * 0.5,
                         AlignItems::FlexEnd => cx + (cw - item_w),
                         AlignItems::Stretch | AlignItems::FlexStart => cx,
@@ -67,9 +83,9 @@ impl<'d> Layout<'d, '_> {
                     }
                 }
                 Ok(())
-            }
-            FlexDirection::Row => {
+            } else {
                 let rows = layout.partition_flex_rows(children, cw, col_gap, wrap, depth + 1)?;
+                let reverse = direction.is_reverse();
                 for (row_idx, row_indices) in rows.iter().enumerate() {
                     layout.ctx.check_deadline()?;
                     if row_idx > 0 {
@@ -83,6 +99,8 @@ impl<'d> Layout<'d, '_> {
                         col_gap,
                         justify,
                         align,
+                        align_content,
+                        reverse,
                         depth + 1,
                     )?;
                 }
@@ -172,10 +190,16 @@ impl<'d> Layout<'d, '_> {
         if children.is_empty() {
             return Ok(Vec::new());
         }
+        let mut visible: Vec<usize> = (0..children.len())
+            .filter(|&idx| !self.is_hidden_block(children.at(idx)))
+            .collect();
+        visible.sort_by_key(|&idx| {
+            let order = children
+                .get(idx)
+                .map_or(0, |child| self.flex_item_style(child).order);
+            (order, idx)
+        });
         if wrap == FlexWrap::Nowrap {
-            let visible: Vec<usize> = (0..children.len())
-                .filter(|&idx| !self.is_hidden_block(children.at(idx)))
-                .collect();
             return Ok(if visible.is_empty() {
                 Vec::new()
             } else {
@@ -185,11 +209,11 @@ impl<'d> Layout<'d, '_> {
         let mut rows: Vec<Vec<usize>> = Vec::new();
         let mut current: Vec<usize> = Vec::new();
         let mut used_w = 0.0f64;
-        for (idx, child) in children.iter().enumerate() {
+        for idx in visible {
             self.ctx.check_deadline()?;
-            if self.is_hidden_block(child) {
+            let Some(child) = children.get(idx) else {
                 continue;
-            }
+            };
             let style = self.flex_item_style(child);
             let explicit_basis = style
                 .flex_basis
@@ -238,6 +262,7 @@ impl<'d> Layout<'d, '_> {
         cw: f64,
         col_gap: f64,
         justify: JustifyContent,
+        reverse: bool,
         depth: usize,
     ) -> Result<Vec<(f64, f64)>> {
         let k = row_indices.len();
@@ -359,6 +384,11 @@ impl<'d> Layout<'d, '_> {
             boxes.push((cursor_x, w));
             cursor_x += w + step_gap;
         }
+        if reverse {
+            for (x, w) in &mut boxes {
+                *x = 2.0 * cx + cw - *x - *w;
+            }
+        }
         Ok(boxes)
     }
 
@@ -378,20 +408,34 @@ impl<'d> Layout<'d, '_> {
         col_gap: f64,
         justify: JustifyContent,
         align: AlignItems,
+        _align_content: AlignContent,
+        reverse: bool,
         depth: usize,
     ) -> Result<()> {
-        let boxes =
-            self.resolve_flex_row_boxes(children, row_indices, cx, cw, col_gap, justify, depth)?;
+        let boxes = self.resolve_flex_row_boxes(
+            children,
+            row_indices,
+            cx,
+            cw,
+            col_gap,
+            justify,
+            reverse,
+            depth,
+        )?;
         if boxes.is_empty() {
             return Ok(());
         }
 
         // Measure full row height to keep the row intact (`break-inside: avoid`).
         let mut row_h = self.body_lh();
-        for (&idx, &(_, item_w)) in row_indices.iter().zip(&boxes) {
+        let mut item_heights = vec![0.0f64; row_indices.len()];
+        for (slot, (&idx, &(_, item_w))) in row_indices.iter().zip(&boxes).enumerate() {
             self.ctx.check_deadline()?;
             if let Some(child) = children.get(idx) {
                 let h = self.measure_block_height(child, item_w, depth)?;
+                if let Some(slot_h) = item_heights.get_mut(slot) {
+                    *slot_h = h;
+                }
                 row_h = row_h.max(h);
             }
         }
@@ -400,7 +444,6 @@ impl<'d> Layout<'d, '_> {
         let (start_pos, outer_frames, prev_frame_z, prev_outer_pad) = self.detach_outer_frames();
         let mut furthest = start_pos;
 
-        let stretch = align == AlignItems::Stretch;
         let mut deferred_frames: Vec<(Frame, f64)> = Vec::new();
 
         for (slot, (&idx, &(item_x, item_w))) in row_indices.iter().zip(&boxes).enumerate() {
@@ -413,6 +456,18 @@ impl<'d> Layout<'d, '_> {
             };
             if self.is_hidden_block(child) {
                 continue;
+            }
+            let item_style = self.flex_item_style(child);
+            let item_align = item_style.align_self.unwrap_or(align);
+            let stretch = item_align == AlignItems::Stretch;
+            let item_h = item_heights.get(slot).copied().unwrap_or(0.0);
+            let offset = match item_align {
+                AlignItems::Center => (row_h - item_h).max(0.0) * 0.5,
+                AlignItems::FlexEnd => (row_h - item_h).max(0.0),
+                AlignItems::Stretch | AlignItems::FlexStart => 0.0,
+            };
+            if offset > 0.0 {
+                self.y -= offset;
             }
             if stretch
                 && depth <= self.max_depth

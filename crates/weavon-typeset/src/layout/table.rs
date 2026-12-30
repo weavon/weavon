@@ -19,6 +19,8 @@ pub(super) struct TableGeometry<'a> {
     /// Each paragraph of a cell keeps its own line height, as in Word. Else
     /// the lines of the cells of a row share their baselines.
     pub(super) word: bool,
+    pub(super) table_edges: [Option<Edge>; 4],
+    pub(super) collapsed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -76,6 +78,71 @@ pub(super) struct WordPara {
     line: LineBox,
 }
 
+impl CellFlow {
+    pub(super) fn resolved_pad(&self, default: Pad) -> Pad {
+        Pad {
+            top: self.pad[0].unwrap_or(default.top),
+            end: self.pad[1].unwrap_or(default.end),
+            bottom: self.pad[2].unwrap_or(default.bottom),
+            start: self.pad[3].unwrap_or(default.start),
+        }
+    }
+}
+
+fn css_valign(align: Option<VerticalAlign>) -> Option<f64> {
+    match align? {
+        VerticalAlign::Top | VerticalAlign::TextTop | VerticalAlign::Baseline => Some(0.0),
+        VerticalAlign::Middle => Some(0.5),
+        VerticalAlign::Bottom | VerticalAlign::TextBottom => Some(1.0),
+        VerticalAlign::Length(_) | VerticalAlign::Em(_) | VerticalAlign::LineHeight(_) => None,
+    }
+}
+
+fn css_edges(rule: &BoxRule, default_color: Rgb) -> Edges {
+    if !rule.has_border() {
+        return None;
+    }
+    let sides = rule.resolved_borders(default_color);
+    Some(sides.map(|side| {
+        side.map(|(color, width)| Edge {
+            width,
+            color,
+            space: 0.0,
+        })
+    }))
+}
+
+fn cell_fill(
+    cell: &BoxRule,
+    row: &BoxRule,
+    table: Option<Rgb>,
+    header: Option<HeaderScope>,
+) -> Option<Rgb> {
+    let cell_fill = cell.fill;
+    let row_fill = row.fill;
+    if let Some(Some(color)) = cell_fill {
+        Some(color)
+    } else if let Some(Some(color)) = row_fill {
+        Some(color)
+    } else if let Some(color) = table {
+        Some(color)
+    } else if cell_fill.is_some() || row_fill.is_some() {
+        None
+    } else {
+        header.map(|_| TABLE_HEAD)
+    }
+}
+
+fn css_table_edges(rule: &BoxRule, default_color: Rgb) -> [Option<Edge>; 4] {
+    rule.resolved_borders(default_color).map(|side| {
+        side.map(|(color, width)| Edge {
+            width,
+            color,
+            space: 0.0,
+        })
+    })
+}
+
 impl CellLayout {
     fn line_box(&self, k: usize, size: f64, lh: f64) -> LineBox {
         let plain = LineBox::plain(size, lh, self.align);
@@ -95,6 +162,13 @@ impl<'d> Layout<'d, '_> {
         }
         let sections = collect_table_sections(table);
         let est_cols = estimate_table_columns(table, &sections);
+        let table_rule = self.resolve_element_box_rule("table", &table.attr);
+        let table_default_color = table_rule.color.unwrap_or(self.s.color);
+        let w = table_rule
+            .width
+            .and_then(|basis| basis.resolve(w))
+            .filter(|width| width.is_finite() && *width > 0.0)
+            .unwrap_or(w);
         let caption_below =
             est_cols != 0 && self.s.table_caption_position == CaptionPosition::CaptionBelow;
         if !caption_below && !table.caption.long.is_empty() {
@@ -105,7 +179,8 @@ impl<'d> Layout<'d, '_> {
             return Ok(());
         }
         let word = self.word_table(table);
-        let base_size = self.s.font_size * 0.9;
+        let inherited = self.inherited_font_size(self.s.font_size);
+        let base_size = self.table_base_size(&table_rule, inherited);
         let base_pad = 4.0;
 
         // For tables up to 24 columns, probe cell metrics side-effect-free so
@@ -115,7 +190,7 @@ impl<'d> Layout<'d, '_> {
             Some(word) => (word.size, word.pad.x() / 2.0),
             None if est_cols > 1 && est_cols <= 24 => {
                 let probe =
-                    self.build_table_flows(table, &sections, base_size, base_pad, depth, true)?;
+                    self.build_table_flows(table, &sections, base_size, base_pad, w, depth, true)?;
                 select_table_density(probe.columns, &probe.minimum, w, base_size, base_pad)
             }
             None => (base_size, base_pad),
@@ -130,7 +205,7 @@ impl<'d> Layout<'d, '_> {
             natural,
             minimum,
             spanned_metrics,
-        } = self.build_table_flows(table, &sections, size, eff_pad, depth, false)?;
+        } = self.build_table_flows(table, &sections, size, eff_pad, w, depth, false)?;
 
         let minimum_total: f64 = minimum.iter().map(|m| m + 2.0 * eff_pad).sum();
         let too_narrow = columns > 1 && (w / columns as f64) < (size * 2.5);
@@ -225,8 +300,11 @@ impl<'d> Layout<'d, '_> {
                 .map(|(index, cells)| TableRow {
                     cells,
                     rule: source.map_or_else(RowRule::default, |source| source.row(index)),
+                    first: index == 0,
+                    last: index + 1 == flows.len(),
                 })
                 .collect();
+            let table_borders = css_table_edges(&table_rule, table_default_color);
             let geometry = TableGeometry {
                 lefts: &lefts,
                 widths: &widths,
@@ -234,6 +312,8 @@ impl<'d> Layout<'d, '_> {
                 lh,
                 pad,
                 word: word.is_some(),
+                table_edges: table_borders,
+                collapsed: table_rule.border_collapse == Some(true),
             };
             let height = |rows: &[TableRow]| -> f64 {
                 rows.iter().map(|row| self.row_height(row, &geometry)).sum()
@@ -269,6 +349,17 @@ impl<'d> Layout<'d, '_> {
             self.gap(gap);
         }
         Ok(())
+    }
+
+    pub(super) fn table_base_size(&self, rule: &BoxRule, inherited: f64) -> f64 {
+        if let Some(size) = rule.font_size {
+            return size.resolve(inherited).clamp(4.0, 96.0);
+        }
+        if self.s.sheet.body.font_size.is_some() || (inherited - self.s.font_size).abs() > 0.01 {
+            inherited.clamp(4.0, 96.0)
+        } else {
+            self.s.font_size * 0.9
+        }
     }
 
     pub(super) fn word_table(&self, table: &Table) -> Option<WordTable> {
@@ -330,12 +421,14 @@ impl<'d> Layout<'d, '_> {
                 let clipped_end = cell_end.min(band.end);
                 let local_col = clipped_start - band.start;
                 let local_span = clipped_end - clipped_start;
+                let cell_pad = cell.resolved_pad(pad);
                 let width: f64 = widths
                     .get(local_col..local_col + local_span)
                     .unwrap_or(&[])
                     .iter()
                     .sum();
-                let (cell_lines, boxes) = self.wrap_cell(cell, (width - pad.x()).max(1.0), size)?;
+                let (cell_lines, boxes) =
+                    self.wrap_cell(cell, (width - cell_pad.x()).max(1.0), size)?;
                 cell_layouts.push(CellLayout {
                     col: local_col,
                     span: local_span,
@@ -343,6 +436,7 @@ impl<'d> Layout<'d, '_> {
                     align: cell.align,
                     fill: cell.fill,
                     edges: cell.edges,
+                    pad: cell_pad,
                     valign: cell.valign,
                     lines: cell_lines,
                     boxes,
@@ -377,12 +471,17 @@ impl<'d> Layout<'d, '_> {
         Ok(layouts)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "table flow builder takes table style, geometry and build mode"
+    )]
     pub(super) fn build_table_flows(
         &mut self,
         table: &'d Table,
         sections: &[Vec<(&'d Row, RowHeads)>],
         size: f64,
         pad: f64,
+        table_w: f64,
         depth: usize,
         measure: bool,
     ) -> Result<BuiltTableFlows> {
@@ -392,7 +491,13 @@ impl<'d> Layout<'d, '_> {
         let mut natural = vec![0.0f64; columns];
         let mut minimum = vec![0.0f64; columns];
         let mut spanned_metrics: Vec<(usize, usize, f64, f64)> = Vec::new();
-        let base_style = self.style(size);
+        let table_rule = self.resolve_element_box_rule("table", &table.attr);
+        let table_fill = table_rule.fill.flatten();
+        let mut base_style = self.style(size);
+        let mut table_text = DivTextStyle::of(&table_rule);
+        table_text.font_size = None;
+        self.apply_text_classes(&table.attr, &mut base_style);
+        self.apply_text_style(&table_text, &mut base_style);
         let settings = self.s;
         let source = settings.source.table(table);
         let mut tree_row = 0;
@@ -482,34 +587,35 @@ impl<'d> Layout<'d, '_> {
                     self.apply_text_style(&row_text, &mut cell_style);
                     self.apply_text_classes(&cell.attr, &mut cell_style);
                     self.apply_text_style(&DivTextStyle::of(&cell_rule), &mut cell_style);
-                    // A background of the cell or its row replaces the header
-                    // tint, and a transparent cell shows its row.
-                    let fill = match (cell_rule.fill, row_rule.fill) {
-                        (None, None) => header.map(|_| TABLE_HEAD),
-                        (cell_fill, row_fill) => cell_fill.flatten().or(row_fill.flatten()),
-                    };
+                    let cell_pad = cell_rule.pad;
                     let word = source.map(|source| source.cell(tree_row - 1, index));
+                    let fill = cell_fill(&cell_rule, &row_rule, table_fill, header);
                     let fill = word.map_or(fill, |cell| cell.fill);
-                    let edges = word.map(|cell| cell.edges);
-                    let valign = word.map_or(0.0, |cell| cell.valign);
+                    let word_valign = word.map_or(0.0, |cell| cell.valign);
+                    let valign = css_valign(cell_rule.vertical_align).unwrap_or(word_valign);
+                    let edges = css_edges(&cell_rule, cell_style.color)
+                        .or_else(|| css_edges(&row_rule, cell_style.color))
+                        .or_else(|| word.map(|cell| cell.edges));
                     let plain = word.map(|_| LineBox::plain(size, self.body_lh(), align));
                     let (pieces, mut paras) =
                         self.cell_flow(&cell.content, &cell_style, plain, depth, measure)?;
                     if let (Some(word), Some(last)) = (word, paras.last_mut()) {
                         last.line.after += word.tail;
                     }
-                    let measure_cfg = self.table_cell_break_config(f64::INFINITY, size, align);
-                    let (cell_nat, cell_min) =
-                        knuth_plass::measure_cell_bounds(&pieces, measure_cfg, &mut self.ts)?;
+                    let (nat_metric, min_metric, width_req) =
+                        self.cell_metric(&pieces, size, align, &cell_rule, pad, table_w)?;
                     if col_span == 1 {
                         if let Some(slot) = natural.get_mut(col) {
-                            *slot = slot.max(cell_nat);
+                            let wanted = width_req.map_or(0.0, |req| req.max(nat_metric));
+                            *slot = slot.max(nat_metric).max(wanted);
                         }
                         if let Some(slot) = minimum.get_mut(col) {
-                            *slot = slot.max(cell_min);
+                            let wanted =
+                                width_req.map_or(0.0, |req| req.min(nat_metric).max(min_metric));
+                            *slot = slot.max(min_metric).max(wanted);
                         }
                     } else {
-                        spanned_metrics.push((col, col_span, cell_nat, cell_min));
+                        spanned_metrics.push((col, col_span, nat_metric, min_metric));
                     }
                     if row_span > 1 {
                         new_spans.push(SpannedGap {
@@ -528,6 +634,7 @@ impl<'d> Layout<'d, '_> {
                         header,
                         fill,
                         edges,
+                        pad: cell_pad,
                         valign,
                         pieces,
                         paras,
@@ -556,6 +663,30 @@ impl<'d> Layout<'d, '_> {
             minimum,
             spanned_metrics,
         })
+    }
+
+    fn cell_metric(
+        &mut self,
+        pieces: &[Piece],
+        size: f64,
+        align: Align,
+        rule: &BoxRule,
+        pad: f64,
+        table_w: f64,
+    ) -> Result<(f64, f64, Option<f64>)> {
+        let config = self.table_cell_break_config(f64::INFINITY, size, align);
+        let (cell_nat, cell_min) = knuth_plass::measure_cell_bounds(pieces, config, &mut self.ts)?;
+        let pad_x = rule.pad[1].unwrap_or(pad) + rule.pad[3].unwrap_or(pad);
+        let extra = pad_x - 2.0 * pad;
+        let width = rule
+            .width
+            .and_then(|basis| basis.resolve(table_w))
+            .map(|width| (width - 2.0 * pad).max(0.0));
+        Ok((
+            (cell_nat + extra).max(0.0),
+            (cell_min + extra).max(0.0),
+            width,
+        ))
     }
 
     fn cell_flow(

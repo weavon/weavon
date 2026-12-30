@@ -357,13 +357,28 @@ impl<'d> Layout<'d, '_> {
             let col_gap = style.column_gap.unwrap_or(0.0).clamp(0.0, cw * 0.5);
             let row_gap = style.row_gap.unwrap_or(0.0).clamp(0.0, 144.0);
             match style.flex_direction {
-                FlexDirection::Column => {
+                FlexDirection::Column | FlexDirection::ColumnReverse => {
+                    let mut visible: Vec<usize> = children
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, child)| !self.is_hidden_block(child))
+                        .map(|(idx, _)| idx)
+                        .collect();
+                    visible.sort_by_key(|&idx| {
+                        let order = children
+                            .get(idx)
+                            .map_or(0, |child| self.flex_item_style(child).order);
+                        (order, idx)
+                    });
+                    if style.flex_direction.is_reverse() {
+                        visible.reverse();
+                    }
                     let mut ch = 0.0f64;
                     let mut visible_idx = 0usize;
-                    for child in children {
-                        if self.is_hidden_block(child) {
+                    for child_idx in visible {
+                        let Some(child) = children.get(child_idx) else {
                             continue;
-                        }
+                        };
                         if visible_idx > 0 {
                             ch += row_gap;
                         }
@@ -378,7 +393,7 @@ impl<'d> Layout<'d, '_> {
                     }
                     ch
                 }
-                FlexDirection::Row => {
+                FlexDirection::Row | FlexDirection::RowReverse => {
                     let rows = self.partition_flex_rows(
                         children,
                         cw,
@@ -386,6 +401,7 @@ impl<'d> Layout<'d, '_> {
                         style.flex_wrap,
                         depth + 1,
                     )?;
+                    let reverse = style.flex_direction.is_reverse();
                     let mut ch = 0.0f64;
                     for (r_idx, row_indices) in rows.iter().enumerate() {
                         if r_idx > 0 {
@@ -398,6 +414,7 @@ impl<'d> Layout<'d, '_> {
                             cw,
                             col_gap,
                             style.justify_content,
+                            reverse,
                             depth + 1,
                         )?;
                         let mut rh = 0.0f64;
@@ -508,16 +525,24 @@ impl<'d> Layout<'d, '_> {
         first_row_extra_pad: Option<f64>,
         depth: usize,
     ) -> Result<f64> {
+        let table_rule = self.resolve_element_box_rule("table", &table.attr);
+        let w = table_rule
+            .width
+            .and_then(|basis| basis.resolve(w))
+            .filter(|width| width.is_finite() && *width > 0.0)
+            .unwrap_or(w);
+        let inherited = self.inherited_font_size(self.s.font_size);
         let word = self.word_table(table);
-        let (base_size, base_pad) = word.map_or((self.s.font_size * 0.9, 4.0), |word| {
-            (word.size, word.pad.x() / 2.0)
-        });
+        let (base_size, base_pad) = word.map_or_else(
+            || (self.table_base_size(&table_rule, inherited), 4.0),
+            |word| (word.size, word.pad.x() / 2.0),
+        );
         let sections = collect_table_sections(table);
         if sections.is_empty() {
             return Ok(0.0);
         }
         let mut built =
-            self.build_table_flows(table, &sections, base_size, base_pad, depth, true)?;
+            self.build_table_flows(table, &sections, base_size, base_pad, w, depth, true)?;
         if built.columns == 0 || built.flows.is_empty() {
             return Ok(0.0);
         }
@@ -526,28 +551,30 @@ impl<'d> Layout<'d, '_> {
             None => select_table_density(built.columns, &built.minimum, w, base_size, base_pad),
         };
         if (eff_size - base_size).abs() > 0.05 {
-            built = self.build_table_flows(table, &sections, eff_size, eff_pad, depth, true)?;
+            built = self.build_table_flows(table, &sections, eff_size, eff_pad, w, depth, true)?;
         }
         let table_lh = word.map_or(eff_size * 1.35, |word| word.lh);
-        let pads = word.map_or(2.0 * eff_pad, |word| word.pad.y());
+        let default_pad = word.map_or(Pad::even(eff_pad, eff_pad), |word| word.pad);
+        let pads = default_pad.y();
         let widths = self.table_widths(table, &built.natural, &built.minimum, w, 2.0 * eff_pad);
         let row_height = |layout: &mut Self, cells: &[CellFlow]| -> Result<f64> {
-            let mut tallest = table_lh;
+            let mut tallest = table_lh + pads;
             for cell in cells {
                 let cw: f64 = widths
                     .get(cell.col..cell.col + cell.col_span)
                     .unwrap_or(&[])
                     .iter()
                     .sum();
-                let w = (cw - 2.0 * eff_pad).max(1.0);
-                tallest = tallest.max(layout.cell_height(cell, w, eff_size, table_lh)?);
+                let pad = cell.resolved_pad(default_pad);
+                let w = (cw - pad.x()).max(1.0);
+                tallest = tallest.max(pad.y() + layout.cell_height(cell, w, eff_size, table_lh)?);
             }
             Ok(tallest)
         };
         if let Some(extra_pad) = first_row_extra_pad {
             let height = match built.flows.first() {
                 Some((cells, _)) => row_height(self, cells)?,
-                None => table_lh,
+                None => table_lh + pads,
             };
             let page_lines = ((self.top()
                 - self.bottom()
@@ -555,15 +582,15 @@ impl<'d> Layout<'d, '_> {
                 - pads)
                 / table_lh)
                 .floor();
-            return Ok(if height <= page_lines * table_lh {
-                height + pads
+            return Ok(if height <= page_lines * table_lh + pads {
+                height
             } else {
                 table_lh + pads
             });
         }
         let mut total = 0.0f64;
         for (cells, _) in &built.flows {
-            total += row_height(self, cells)? + pads;
+            total += row_height(self, cells)?;
         }
         Ok(total)
     }

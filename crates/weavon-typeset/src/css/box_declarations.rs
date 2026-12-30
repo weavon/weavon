@@ -68,7 +68,9 @@ pub(super) fn parse_box_declarations_with(
         }
         let ok = if let Some(ok) = apply_four_sides(name, value, "padding", &mut out.pad) {
             ok
-        } else if name == "border" || (name.starts_with("border-") && name != "border-radius") {
+        } else if name == "border"
+            || (name.starts_with("border-") && name != "border-radius" && name != "border-collapse")
+        {
             apply_border_property(name, value, &lower, &mut out.borders, notes, label);
             true
         } else {
@@ -80,6 +82,9 @@ pub(super) fn parse_box_declarations_with(
                     | CssProp::FlexFlow
                     | CssProp::JustifyContent
                     | CssProp::AlignItems
+                    | CssProp::AlignSelf
+                    | CssProp::AlignContent
+                    | CssProp::Order
                     | CssProp::Flex
                     | CssProp::FlexGrow
                     | CssProp::FlexShrink
@@ -88,7 +93,13 @@ pub(super) fn parse_box_declarations_with(
                 Some(CssProp::Direction) => set(&mut out.direction, parse_direction(value)),
                 Some(CssProp::Page) => set(&mut out.page, parse_page_name(value)),
                 Some(CssProp::Columns) => {
-                    set(&mut out.columns, column_count(value)) && !column_ignored(value)
+                    set_columns(value, &mut out.columns, &mut out.column_width)
+                }
+                Some(CssProp::ColumnCount) => set(&mut out.columns, parse_column_count(value)),
+                Some(CssProp::ColumnWidth) => set(&mut out.column_width, parse_column_width(value)),
+                Some(CssProp::ColumnSpan) => set(&mut out.column_span, parse_column_span(value)),
+                Some(CssProp::BorderCollapse) => {
+                    set(&mut out.border_collapse, parse_border_collapse(value))
                 }
                 Some(CssProp::ColumnFill) => set(&mut out.balance, column_fill(value)),
                 Some(CssProp::ColumnRule) => set(&mut out.column_rule, border_edge(value)),
@@ -157,7 +168,9 @@ fn apply_flex_property(prop: CssProp, value: &str, lower: &str, out: &mut BoxRul
             &mut out.flex_direction,
             match lower {
                 "row" => Some(FlexDirection::Row),
+                "row-reverse" => Some(FlexDirection::RowReverse),
                 "column" => Some(FlexDirection::Column),
+                "column-reverse" => Some(FlexDirection::ColumnReverse),
                 _ => None,
             },
         ),
@@ -174,7 +187,9 @@ fn apply_flex_property(prop: CssProp, value: &str, lower: &str, out: &mut BoxRul
             for tok in lower.split_whitespace() {
                 match tok {
                     "row" => out.flex_direction = Some(FlexDirection::Row),
+                    "row-reverse" => out.flex_direction = Some(FlexDirection::RowReverse),
                     "column" => out.flex_direction = Some(FlexDirection::Column),
+                    "column-reverse" => out.flex_direction = Some(FlexDirection::ColumnReverse),
                     "wrap" => out.flex_wrap = Some(FlexWrap::Wrap),
                     "nowrap" => out.flex_wrap = Some(FlexWrap::Nowrap),
                     _ => ok = false,
@@ -201,21 +216,10 @@ fn apply_flex_property(prop: CssProp, value: &str, lower: &str, out: &mut BoxRul
                     .and_then(|i| ALL.get(i).copied()),
             )
         }
-        CssProp::AlignItems => {
-            const ALL: [AlignItems; 6] = [
-                AlignItems::Stretch,
-                AlignItems::FlexStart,
-                AlignItems::FlexStart,
-                AlignItems::FlexEnd,
-                AlignItems::FlexEnd,
-                AlignItems::Center,
-            ];
-            set(
-                &mut out.align_items,
-                crate::cold_tables::word_index(crate::cold_tables::CSS_FLEX_ALIGN, lower)
-                    .and_then(|i| ALL.get(i).copied()),
-            )
-        }
+        CssProp::AlignItems => set(&mut out.align_items, flex_align_item(lower)),
+        CssProp::AlignSelf => set(&mut out.align_self, parse_align_self(lower)),
+        CssProp::AlignContent => set(&mut out.align_content, parse_align_content(lower)),
+        CssProp::Order => set(&mut out.order, parse_order(value)),
         CssProp::Flex => apply_flex_shorthand(value, out),
         CssProp::FlexGrow => set(&mut out.flex_grow, flex_factor(lower)),
         CssProp::FlexShrink => set(&mut out.flex_shrink, flex_factor(lower)),

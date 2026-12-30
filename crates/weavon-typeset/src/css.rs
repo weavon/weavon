@@ -23,6 +23,7 @@ use super::page_size::{PageSize, parse_points};
 mod box_declarations;
 mod box_rule;
 mod color;
+mod container;
 mod families;
 mod inline_style;
 mod media;
@@ -55,6 +56,10 @@ pub(crate) use box_rule::{
 };
 pub(crate) use color::parse_color;
 use color::{parse_background_color, parse_background_shorthand};
+use container::{
+    flex_align_item, parse_align_content, parse_align_self, parse_border_collapse,
+    parse_column_count, parse_column_span, parse_column_width, parse_order, set_columns,
+};
 pub use families::family_names;
 pub(crate) use inline_style::{FamilyName, FontFamily, GenericFamily, inline_style};
 use inline_style::{apply_emphasis_shorthand, apply_emphasis_style, line_height, size};
@@ -183,7 +188,19 @@ pub(crate) enum Display {
 pub(crate) enum FlexDirection {
     #[default]
     Row,
+    RowReverse,
     Column,
+    ColumnReverse,
+}
+
+impl FlexDirection {
+    pub(crate) fn is_reverse(self) -> bool {
+        matches!(self, Self::RowReverse | Self::ColumnReverse)
+    }
+
+    pub(crate) fn is_column(self) -> bool {
+        matches!(self, Self::Column | Self::ColumnReverse)
+    }
 }
 
 /// CSS `flex-wrap`.
@@ -214,6 +231,19 @@ pub(crate) enum AlignItems {
     FlexStart,
     FlexEnd,
     Center,
+}
+
+/// CSS `align-content`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum AlignContent {
+    #[default]
+    Stretch,
+    FlexStart,
+    FlexEnd,
+    Center,
+    SpaceBetween,
+    SpaceAround,
+    SpaceEvenly,
 }
 
 /// CSS `flex-basis` or `width` specification.
@@ -682,23 +712,6 @@ fn is_slanted(style: &str) -> Option<bool> {
     }
 }
 
-fn column_count(value: &str) -> Option<usize> {
-    value
-        .split_whitespace()
-        .find_map(|part| part.parse::<usize>().ok())
-        .filter(|count| *count > 0)
-        .map(|count| count.min(MAX_COLUMNS))
-}
-
-fn column_ignored(value: &str) -> bool {
-    let mut parts = value.split_whitespace();
-    let valid = parts
-        .next()
-        .and_then(|part| part.parse::<usize>().ok())
-        .is_some_and(|count| count > 0);
-    !valid || parts.next().is_some()
-}
-
 fn column_fill(value: &str) -> Option<bool> {
     weavon_ast::match_name! { value.to_ascii_lowercase().as_str(),
         "balance" => Some(true),
@@ -730,6 +743,7 @@ pub(super) enum CssProp {
     Direction,
     Page,
     Columns,
+    ColumnCount,
     ColumnFill,
     ColumnRule,
     ColumnGap,
@@ -768,10 +782,16 @@ pub(super) enum CssProp {
     WhiteSpace,
     Overflow,
     TextOverflow,
+    ColumnWidth,
+    ColumnSpan,
+    BorderCollapse,
+    Order,
+    AlignSelf,
+    AlignContent,
 }
 
 impl CssProp {
-    const ALL: [Self; 70] = [
+    const ALL: [Self; 76] = [
         Self::FontSize,
         Self::LineHeight,
         Self::Margin,
@@ -792,7 +812,7 @@ impl CssProp {
         Self::Direction,
         Self::Page,
         Self::Columns,
-        Self::Columns,
+        Self::ColumnCount,
         Self::ColumnFill,
         Self::ColumnRule,
         Self::ColumnGap,
@@ -842,6 +862,12 @@ impl CssProp {
         Self::WhiteSpace,
         Self::Overflow,
         Self::TextOverflow,
+        Self::ColumnWidth,
+        Self::ColumnSpan,
+        Self::BorderCollapse,
+        Self::Order,
+        Self::AlignSelf,
+        Self::AlignContent,
     ];
 
     pub(super) fn parse(name: &str) -> Option<Self> {
@@ -873,9 +899,14 @@ fn apply(
             Some(CssProp::MarginBottom) => set(&mut rule.margin_bottom, size(value)),
             Some(CssProp::Color) => set(&mut rule.color, parse_color(value)),
             Some(CssProp::FontFamily) => set(&mut rule.family, FontFamily::parse(value)),
-            Some(CssProp::Columns) => {
-                set(&mut rule.columns, column_count(value)) && !column_ignored(value)
-            }
+            Some(CssProp::Columns) => set_columns(value, &mut rule.columns, &mut rule.column_width),
+            Some(CssProp::ColumnCount) => set(&mut rule.columns, parse_column_count(value)),
+            Some(CssProp::ColumnWidth) => set(&mut rule.column_width, parse_column_width(value)),
+            Some(CssProp::ColumnSpan) => parse_column_span(value).is_some(),
+            Some(CssProp::AlignSelf) => parse_align_self(value).is_some(),
+            Some(CssProp::AlignContent) => parse_align_content(value).is_some(),
+            Some(CssProp::BorderCollapse) => parse_border_collapse(value).is_some(),
+            Some(CssProp::Order) => parse_order(value).is_some(),
             Some(CssProp::ColumnGap) => set(&mut rule.column_gap, Gap::parse(value)),
             Some(CssProp::Gap) => set(&mut rule.column_gap, Gap::parse_pair(value).map(|[_, c]| c)),
             Some(CssProp::ColumnFill) => set(&mut rule.balance, column_fill(value)),

@@ -9,6 +9,9 @@
 use super::css_paged_media::{find_text_xy, media_boxes};
 use super::*;
 
+#[path = "css_probes/container.rs"]
+mod container;
+
 /// One rendered probe, decoded for observation.
 struct Rendered {
     /// Decoded text of the whole file.
@@ -855,7 +858,7 @@ fn margin_box_custom_counter(rendered: &Rendered) -> String {
 // ── probes ─────────────────────────────────────────────────────────
 
 fn probes() -> Vec<Probe> {
-    vec![
+    let mut probes = vec![
         Probe {
             id: "a5-page-size",
             css: "@page { size: A5; }",
@@ -1223,7 +1226,9 @@ fn probes() -> Vec<Probe> {
             observe: margin_box_custom_counter,
             expected: "custom",
         },
-    ]
+    ];
+    probes.extend(container::probes());
+    probes
 }
 
 #[test]

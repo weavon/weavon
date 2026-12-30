@@ -7,6 +7,8 @@ use weavon_ast::slicing::SliceExt as _;
 pub(in crate::layout) struct TableRow {
     pub(super) cells: RowLayout,
     pub(super) rule: RowRule,
+    pub(super) first: bool,
+    pub(super) last: bool,
 }
 
 /// The rows that draw again on each page of a table.
@@ -26,17 +28,11 @@ impl Repeat<'_> {
     };
 }
 
-enum LineTops {
-    Shared(Vec<f64>),
-    Cells(Vec<Vec<f64>>),
-}
+struct LineTops(Vec<Vec<f64>>);
 
 impl LineTops {
     fn of(&self, cell: usize) -> &[f64] {
-        match self {
-            Self::Shared(tops) => tops,
-            Self::Cells(cells) => cells.get(cell).map_or(&[], Vec::as_slice),
-        }
+        self.0.get(cell).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -62,7 +58,13 @@ impl Layout<'_, '_> {
         let mut start = vec![0; row.cells.cells.len()];
         let fits_page = is_whole(row, &self.part(row, geometry, &start, page));
         let fits_page = fits_page && row.rule.least <= page;
-        let line = geometry.lh + geometry.pad.y();
+        let line = geometry.lh
+            + row
+                .cells
+                .cells
+                .iter()
+                .map(|cell| cell.pad.y())
+                .fold(geometry.pad.y(), f64::max);
         let kept = if fits_page && !row.rule.splits {
             self.row_height(row, geometry).max(row.rule.least)
         } else {
@@ -119,14 +121,19 @@ impl Layout<'_, '_> {
         if row.rule.exact {
             return cells.map(|(cell, &from)| from..cell.lines.len()).collect();
         }
-        let room = room - geometry.pad.y();
         if !geometry.word {
-            let count = (room / geometry.lh).floor().max(0.0) as usize;
-            let end = |cell: &CellLayout, from: usize| (from + count).min(cell.lines.len());
-            return cells.map(|(cell, &from)| from..end(cell, from)).collect();
+            return cells
+                .map(|(cell, &from)| {
+                    let room = (room - cell.pad.y()).max(0.0);
+                    let count = (room / geometry.lh).floor().max(0.0) as usize;
+                    let end = (from + count).min(cell.lines.len());
+                    from..end
+                })
+                .collect();
         }
         cells
             .map(|(cell, &from)| {
+                let room = (room - cell.pad.y()).max(0.0);
                 let mut used = 0.0;
                 let lines = (from..cell.lines.len()).take_while(|&k| {
                     let (above, below) = self.line_space(cell, k, geometry);
@@ -237,11 +244,22 @@ impl Layout<'_, '_> {
             widths,
             size,
             lh,
-            pad,
             ..
         } = *geometry;
         let top = self.y;
         let (cell_tops, height) = self.segment_metrics(row, geometry, part);
+        let table_border = if geometry.table_edges.iter().any(Option::is_some) {
+            let table_x = lefts.first().copied().unwrap_or(0.0);
+            let table_w: f64 = widths.iter().sum();
+            let first_part = part.iter().all(|part| part.start == 0);
+            Some((
+                [self.shift_x(table_x), top - height, table_w, height],
+                row.first && first_part,
+                row.last && is_whole(row, part),
+            ))
+        } else {
+            None
+        };
         let place = |layout: &Self, col: usize, span: usize| {
             let x = lefts.get(col).copied().unwrap_or(0.0);
             let w: f64 = widths.get(col..col + span).unwrap_or(&[]).iter().sum();
@@ -249,6 +267,14 @@ impl Layout<'_, '_> {
         };
         let mut grid = DisplayList::new(self.canvas);
         let mut fills = DisplayList::new(self.canvas);
+        let stroke_table = |grid: &mut DisplayList| {
+            if let Some((rect, top_edge, bottom_edge)) = table_border {
+                stroke_edges(grid, &geometry.table_edges, rect, top_edge, bottom_edge);
+            }
+        };
+        if geometry.collapsed {
+            stroke_table(&mut grid);
+        }
         for (index, cell) in row.cells.cells.iter().enumerate() {
             let tops = cell_tops.of(index);
             let (cell_x, cell_w, rect) = place(self, cell.col, cell.span);
@@ -260,8 +286,8 @@ impl Layout<'_, '_> {
             let lines = lines_of(cell, part.get(index));
             let used = (lines.len().checked_sub(1))
                 .and_then(|last| Some((tops.get(last)?, cell.line_box(from + last, size, lh))))
-                .map_or(pad.top, |(offset, line)| offset + line.lh + line.after);
-            let free = height - pad.bottom - used;
+                .map_or(cell.pad.top, |(offset, line)| offset + line.lh + line.after);
+            let free = height - cell.pad.bottom - used;
             let clip = row.rule.exact && free < -0.01;
             if clip {
                 self.clip(Some(rect));
@@ -274,12 +300,14 @@ impl Layout<'_, '_> {
             for (offset, line) in lines.iter().enumerate() {
                 let line_top = tops
                     .get(offset)
-                    .map_or(top - pad.top - offset as f64 * lh, |offset| top - offset);
+                    .map_or(top - cell.pad.top - offset as f64 * lh, |offset| {
+                        top - offset
+                    });
                 let line_box = cell.line_box(from + offset, size, lh);
                 self.draw_line(
                     line,
-                    cell_x + pad.start + line_box.start,
-                    cell_w - pad.x() - line_box.start - line_box.end,
+                    cell_x + cell.pad.start + line_box.start,
+                    cell_w - cell.pad.x() - line_box.start - line_box.end,
                     line_top - drop,
                     line_box.lh,
                     line_box.size,
@@ -317,6 +345,9 @@ impl Layout<'_, '_> {
                 None => stroke_cell_edges(&mut grid, GRID, x, y, w, h, false, gap.rows_left == 1),
             }
         }
+        if geometry.table_edges.iter().any(Option::is_some) && !geometry.collapsed {
+            stroke_table(&mut grid);
+        }
         if !fills.is_empty() {
             let z = self.frame_z + self.frames.len() + 1;
             self.bg(z).append(fills);
@@ -342,13 +373,13 @@ impl Layout<'_, '_> {
         geometry: &TableGeometry<'_>,
         part: &Part,
     ) -> (LineTops, f64) {
-        let TableGeometry { size, lh, pad, .. } = *geometry;
+        let TableGeometry { size, lh, .. } = *geometry;
         let cells = || row.cells.cells.iter().zip(part);
         if geometry.word {
-            let mut height = pad.y();
+            let mut height: f64 = 0.0;
             let tops = cells()
                 .map(|(cell, part)| {
-                    let mut cursor = pad.top;
+                    let mut cursor = cell.pad.top;
                     let tops = part.clone().map(|k| {
                         let (above, below) = self.line_space(cell, k, geometry);
                         let top = cursor + above;
@@ -356,7 +387,7 @@ impl Layout<'_, '_> {
                         top
                     });
                     let tops = tops.collect();
-                    height = height.max(cursor + pad.bottom);
+                    height = height.max(cursor + cell.pad.bottom);
                     tops
                 })
                 .collect();
@@ -366,7 +397,7 @@ impl Layout<'_, '_> {
             } else if first && is_whole(row, part) {
                 height = height.max(row.rule.least);
             }
-            return (LineTops::Cells(tops), height);
+            return (LineTops(tops), height);
         }
         let line_count = part.iter().map(Range::len).max().unwrap_or(0).max(1);
         let mut line_above = vec![0.0f64; line_count];
@@ -383,14 +414,25 @@ impl Layout<'_, '_> {
             }
         }
         let mut line_offsets = Vec::with_capacity(line_count);
-        let mut cursor = pad.top;
+        let mut cursor = 0.0;
         for (above, below) in line_above.iter().zip(&line_below) {
             cursor += above;
             line_offsets.push(cursor);
             cursor += lh + below;
         }
-        let height = (cursor + pad.bottom).max(line_count as f64 * lh + pad.y());
-        (LineTops::Shared(line_offsets), height)
+        let mut height: f64 = 0.0;
+        let tops = cells()
+            .map(|(cell, _)| {
+                height = height
+                    .max(cell.pad.top + cursor + cell.pad.bottom)
+                    .max(line_count as f64 * lh + cell.pad.y());
+                line_offsets
+                    .iter()
+                    .map(|offset| offset + cell.pad.top)
+                    .collect()
+            })
+            .collect();
+        (LineTops(tops), height)
     }
 
     fn repeated_rows(&mut self, rows: &[TableRow], geometry: &TableGeometry<'_>) -> Result<()> {

@@ -29,8 +29,29 @@ pub(super) struct ColumnState {
     keep_bottom: f64,
 }
 
+fn column_count(spec: Option<usize>, width: Option<f64>, gap: f64, full: f64) -> usize {
+    let gap = gap.max(0.0);
+    let fit = width.filter(|w| *w > 0.0 && w.is_finite()).map(|w| {
+        let stride = w + gap;
+        let count = if stride > 0.0 {
+            ((full + gap) / stride).floor().max(0.0) as usize
+        } else {
+            MAX_COLUMNS
+        };
+        count.max(1)
+    });
+    let count = match (spec, fit) {
+        (Some(spec), Some(fit)) => spec.min(fit),
+        (Some(spec), None) => spec,
+        (None, Some(fit)) => fit,
+        (None, None) => 1,
+    };
+    count.clamp(1, MAX_COLUMNS)
+}
+
 pub(super) struct ColumnFlow {
-    count: usize,
+    count: Option<usize>,
+    width: Option<f64>,
     gap: f64,
     rule: Option<(Rgb, f64)>,
     pub(super) state: ColumnState,
@@ -39,9 +60,10 @@ pub(super) struct ColumnFlow {
 }
 
 impl ColumnFlow {
-    fn new(count: usize, gap: f64, rule: Option<(Rgb, f64)>) -> Self {
+    fn new(count: Option<usize>, width: Option<f64>, gap: f64, rule: Option<(Rgb, f64)>) -> Self {
         Self {
             count,
+            width,
             gap,
             rule,
             state: ColumnState {
@@ -54,7 +76,9 @@ impl ColumnFlow {
     }
 
     fn geometry(&self, full: f64) -> (usize, f64, f64) {
-        let count = self.count.min((full / MIN_COLUMN_WIDTH) as usize).max(1);
+        let count = column_count(self.count, self.width, self.gap, full)
+            .min((full / MIN_COLUMN_WIDTH) as usize)
+            .max(1);
         let n = count as f64;
         let gap = self
             .gap
@@ -97,7 +121,18 @@ impl<'d> Layout<'d, '_> {
             .column_rule
             .and_then(|edge| edge.resolved(self.s.color));
         let balance = body.balance == Some(true);
-        self.columns = Some(ColumnFlow::new(self.s.columns, gap, rule));
+        let column_width = body.column_width.and_then(|width| {
+            let resolved = width.resolve(self.s.font_size);
+            (resolved > 0.0 && resolved.is_finite()).then_some(resolved)
+        });
+        let count = if let Some(count) = body.columns {
+            Some(count)
+        } else if self.s.columns > 1 {
+            Some(self.s.columns)
+        } else {
+            None
+        };
+        self.columns = Some(ColumnFlow::new(count, column_width, gap, rule));
         self.col_top = self.y;
         self.page_top = self.y;
         if balance {
@@ -111,7 +146,7 @@ impl<'d> Layout<'d, '_> {
     }
 
     pub(super) fn can_flow_columns(&self, style: &DivStyle, w: f64) -> bool {
-        style.columns > 1
+        (style.columns > 1 || style.column_width.is_some())
             && !style.has_box()
             && self.columns.is_none()
             && self.frames.is_empty()
@@ -122,7 +157,8 @@ impl<'d> Layout<'d, '_> {
 
     fn section_flow(&self, style: &DivStyle) -> ColumnFlow {
         let gap = style.column_gap.unwrap_or(self.s.font_size * 2.0);
-        ColumnFlow::new(style.columns, gap, style.column_rule)
+        let count = (style.columns > 0).then_some(style.columns);
+        ColumnFlow::new(count, style.column_width, gap, style.column_rule)
     }
 
     #[inline(never)]
@@ -193,13 +229,94 @@ impl<'d> Layout<'d, '_> {
         w: f64,
         depth: usize,
     ) -> Result<()> {
+        let mut start = 0usize;
+        for (index, block) in children.iter().enumerate() {
+            if self.is_hidden_block(block) || !self.block_column_span(block) {
+                continue;
+            }
+            if start < index {
+                self.flow_column_segment(style, &children[start..index], x, w, depth)?;
+            }
+            self.blocks(std::slice::from_ref(block), x, w, depth)?;
+            start = index + 1;
+        }
+        if start < children.len() {
+            self.flow_column_segment(style, &children[start..], x, w, depth)?;
+        }
+        Ok(())
+    }
+
+    fn flow_column_segment(
+        &mut self,
+        style: &DivStyle,
+        blocks: &'d [Block],
+        x: f64,
+        w: f64,
+        depth: usize,
+    ) -> Result<()> {
         self.flow_columns_with(
             style,
             x,
             w,
-            &mut |layout, width| layout.measure_blocks_height(children, width, depth),
-            &mut |layout, col_x, width| layout.blocks(children, col_x, width, depth),
+            &mut |layout, width| layout.measure_blocks_height(blocks, width, depth),
+            &mut |layout, col_x, width| layout.blocks(blocks, col_x, width, depth),
         )
+    }
+
+    pub(super) fn block_column_span(&self, block: &Block) -> bool {
+        if let Some((attr, inner, _)) = unwrap_wrapper_para(block) {
+            return self.paragraph_box_rule_for(inner, Some(attr)).column_span == Some(true);
+        }
+        match block {
+            Block::Div(b) => self.resolve_div_style(&b.0).column_span,
+            Block::Para(_) | Block::Plain(_) => {
+                self.paragraph_box_rule(block).column_span == Some(true)
+            }
+            Block::Header(b) => {
+                let (_, tag) = heading_tag(b.0);
+                self.resolve_element_box_rule(tag, &b.1).column_span == Some(true)
+            }
+            Block::CodeBlock(b) => {
+                self.resolve_element_box_rule("pre", &b.0).column_span == Some(true)
+            }
+            Block::Table(table) => {
+                self.resolve_element_box_rule("table", &table.attr)
+                    .column_span
+                    == Some(true)
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn flow_body_column_blocks(&mut self, blocks: &'d [Block]) -> Result<()> {
+        let mut start = 0usize;
+        for (index, block) in blocks.iter().enumerate() {
+            if self.is_hidden_block(block) || !self.block_column_span(block) {
+                continue;
+            }
+            if start < index {
+                self.body_column_segment(&blocks[start..index])?;
+            }
+            let (x, w) = self.content_box();
+            self.x_ref_left = x;
+            self.w_ref = w;
+            self.blocks(std::slice::from_ref(block), x, w, 0)?;
+            start = index + 1;
+        }
+        if start < blocks.len() {
+            self.body_column_segment(&blocks[start..])?;
+        }
+        Ok(())
+    }
+
+    fn body_column_segment(&mut self, blocks: &'d [Block]) -> Result<()> {
+        self.start_body_columns(blocks)?;
+        let (x, w) = self.content_box();
+        self.x_ref_left = x;
+        self.w_ref = w;
+        let result = self.blocks(blocks, x, w, 0);
+        self.finish_columns();
+        result
     }
 
     pub(super) fn keep_in_column(&mut self, height: f64) {

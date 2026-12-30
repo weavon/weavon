@@ -800,6 +800,61 @@ fn an_invalid_column_count_keeps_the_earlier_count() {
     }
     let sheet = parse_sheet("body { columns: 2 100pt }");
     assert_eq!(sheet.body.columns, Some(2));
+    assert_eq!(sheet.body.column_width, Some(Size::Points(100.0)));
+}
+
+#[test]
+fn column_width_columns_shorthand_and_span_follow_the_cascade() {
+    let attr = Attr::new("", vec!["index".into()], vec![]);
+    let width = |css: &str| {
+        parse_sheet(css)
+            .resolve_box("div", &attr, &[])
+            .column_width
+            .map(|width| width.resolve(11.0))
+            .filter(|width| *width > 0.0)
+    };
+    assert_eq!(width(".index { column-width: 100pt }"), Some(100.0));
+    assert_eq!(width(".index { columns: 100pt 2 }"), Some(100.0));
+    assert_eq!(width(".index { columns: 2 100pt }"), Some(100.0));
+    assert_eq!(width(".index { columns: 2 }"), None);
+    assert_eq!(width(".index { column-width: auto }"), None);
+    assert_eq!(width(".index { column-width: 10% }"), None);
+    assert_eq!(
+        width(".index { columns: 100pt; column-count: 3 }"),
+        Some(100.0)
+    );
+    assert_eq!(width(".index { columns: 100pt; columns: 3 }"), None);
+    let sheet = parse_sheet(
+        ".index { columns: 3 80pt; column-span: all; border-collapse: collapse; \
+         flex-direction: row-reverse; order: -2; align-self: flex-end; \
+         align-content: space-between }",
+    );
+    let style = sheet.resolve_box("div", &attr, &[]);
+    assert_eq!(style.columns, Some(3));
+    assert_eq!(style.column_width, Some(Size::Points(80.0)));
+    assert_eq!(style.column_span, Some(true));
+    assert_eq!(style.border_collapse, Some(true));
+    assert_eq!(style.flex_direction, Some(FlexDirection::RowReverse));
+    assert_eq!(style.order, Some(-2));
+    assert_eq!(style.align_self, Some(Some(AlignItems::FlexEnd)));
+    assert_eq!(style.align_content, Some(AlignContent::SpaceBetween));
+}
+
+#[test]
+fn invalid_column_width_span_and_align_values_are_ignored() {
+    let attr = Attr::new("", vec!["index".into()], vec![]);
+    let sheet = parse_sheet(
+        ".index { columns: 2 100pt; column-width: -1pt; column-span: middle; \
+         border-collapse: maybe; order: 1.5; align-self: sideways; align-content: nowhere }",
+    );
+    let style = sheet.resolve_box("div", &attr, &[]);
+    assert_eq!(style.columns, Some(2));
+    assert_eq!(style.column_width, Some(Size::Points(100.0)));
+    assert_eq!(style.column_span, None);
+    assert_eq!(style.border_collapse, None);
+    assert_eq!(style.order, None);
+    assert_eq!(style.align_self, None);
+    assert_eq!(style.align_content, None);
 }
 
 #[test]
@@ -841,7 +896,6 @@ fn parse_sheet_reports_ignored_css_once() {
             "the rule 'article:hover { color: red }'",
             "the value 'var(--x)' of 'color' in 'body { color: var(--x) }'",
             "the property 'position' in 'body { position: absolute }'",
-            "the value '2 100pt' of 'columns' in 'body { columns: 2 100pt }'",
             "the rule 'p::first-line { color: red }'",
             "the property 'bleed' in '@page { bleed: 3mm }'",
             "the value 'bogus' of 'margin-top' in '@page { margin-top: bogus }'",

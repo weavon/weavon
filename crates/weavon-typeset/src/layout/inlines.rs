@@ -131,7 +131,18 @@ impl<'d, 'c> Layout<'d, 'c> {
         if self.s.list_of_tables {
             self.lot_block(doc)?;
         }
-        if self.s.columns > 1 {
+        let body_columns = self.s.columns > 1 || self.s.sheet.body.column_width.is_some();
+        if body_columns
+            && doc
+                .blocks
+                .iter()
+                .any(|block| !self.is_hidden_block(block) && self.block_column_span(block))
+        {
+            self.flow_body_column_blocks(&doc.blocks)?;
+            self.finish_notes()?;
+            return Ok(());
+        }
+        if body_columns {
             self.start_body_columns(&doc.blocks)?;
         }
         let (x, w) = self.content_box();

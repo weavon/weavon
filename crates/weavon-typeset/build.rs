@@ -265,7 +265,7 @@ const COLD_TEXTS: &[(&str, &str)] = &[
     ),
     (
         "CSS_PROPS",
-        "font-size line-height margin margin-top margin-bottom color font-family font-weight font-style text-align background background-color width height min-width vertical-align border-radius direction page columns column-count column-fill column-rule column-gap row-gap gap grid-gap display flex-direction flex-wrap flex-flow justify-content align-items flex flex-grow flex-shrink flex-basis text-decoration text-decoration-line break-before page-break-before break-inside page-break-inside break-after page-break-after float string-set hyphens -webkit-hyphens hanging-punctuation text-autospace text-spacing-trim line-break word-break writing-mode text-indent text-emphasis -webkit-text-emphasis text-emphasis-style -webkit-text-emphasis-style text-emphasis-color -webkit-text-emphasis-color text-emphasis-position -webkit-text-emphasis-position microtype -weavon-microtype content white-space overflow text-overflow",
+        "font-size line-height margin margin-top margin-bottom color font-family font-weight font-style text-align background background-color width height min-width vertical-align border-radius direction page columns column-count column-fill column-rule column-gap row-gap gap grid-gap display flex-direction flex-wrap flex-flow justify-content align-items flex flex-grow flex-shrink flex-basis text-decoration text-decoration-line break-before page-break-before break-inside page-break-inside break-after page-break-after float string-set hyphens -webkit-hyphens hanging-punctuation text-autospace text-spacing-trim line-break word-break writing-mode text-indent text-emphasis -webkit-text-emphasis text-emphasis-style -webkit-text-emphasis-style text-emphasis-color -webkit-text-emphasis-color text-emphasis-position -webkit-text-emphasis-position microtype -weavon-microtype content white-space overflow text-overflow column-width column-span border-collapse order align-self align-content",
     ),
     (
         "CSS_MARGIN_VALIGN",
@@ -297,6 +297,10 @@ const COLD_TEXTS: &[(&str, &str)] = &[
     (
         "CSS_FLEX_ALIGN",
         "stretch flex-start start flex-end end center",
+    ),
+    (
+        "CSS_ALIGN_CONTENT",
+        "stretch flex-start start flex-end end center space-between space-around space-evenly",
     ),
     (
         "CSS_GENERIC_FAMILY",

@@ -214,7 +214,7 @@ fn ignored_css_warns_once_per_rule_or_property() {
     let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut context).unwrap();
     check_structure(&pdf);
     let diagnostics = context.diagnostics();
-    assert_eq!(diagnostics.len(), 5, "{:?}", codes(&context));
+    assert_eq!(diagnostics.len(), 4, "{:?}", codes(&context));
     assert!(diagnostics.iter().all(|d| d.code == "W_PDF_CSS_IGNORED"));
     assert!(
         diagnostics
@@ -225,7 +225,6 @@ fn ignored_css_warns_once_per_rule_or_property() {
     let messages: Vec<&str> = diagnostics.iter().map(|d| d.message.as_str()).collect();
     assert!(messages.iter().any(|m| m.contains("var(--ink)")));
     assert!(messages.iter().any(|m| m.contains("'position'")));
-    assert!(messages.iter().any(|m| m.contains("2 100pt")));
     assert!(messages.iter().any(|m| m.contains("p::first-line")));
     assert!(messages.iter().any(|m| m.contains("'bleed'")));
 }
@@ -244,7 +243,7 @@ fn strict_mode_treats_ignored_css_as_errors() {
     let result = write_embedded_pdf_from_writer_options(&document, &writer_options, &mut context);
     let error = result.expect_err("strict mode fails");
     let diagnostics = context.diagnostics();
-    assert_eq!(diagnostics.len(), 5, "{:?}", codes(&context));
+    assert_eq!(diagnostics.len(), 4, "{:?}", codes(&context));
     assert!(
         diagnostics
             .iter()

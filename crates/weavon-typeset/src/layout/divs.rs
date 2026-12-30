@@ -120,7 +120,14 @@ fn div_style_resolved(
         display: rule.display,
         flex_direction: rule.flex_direction.unwrap_or_default(),
         flex_wrap: rule.flex_wrap.unwrap_or_default(),
-        columns: rule.columns.unwrap_or(1),
+        columns: rule.columns.unwrap_or(0),
+        column_width: rule
+            .column_width
+            .and_then(|size| match size.resolve(own_size) {
+                width if width > 0.0 => Some(width),
+                _ => None,
+            }),
+        column_span: rule.column_span == Some(true),
         balance: rule.balance.unwrap_or(true),
         column_rule: rule
             .column_rule
@@ -129,6 +136,9 @@ fn div_style_resolved(
         row_gap: gap(rule.row_gap),
         justify_content: rule.justify_content.unwrap_or_default(),
         align_items: rule.align_items.unwrap_or_default(),
+        align_self: rule.align_self.flatten(),
+        align_content: rule.align_content.unwrap_or_default(),
+        order: rule.order.unwrap_or(0),
         flex_grow: rule.flex_grow.unwrap_or(0.0),
         flex_shrink: rule.flex_shrink.unwrap_or(1.0),
         flex_basis: rule.flex_basis,
