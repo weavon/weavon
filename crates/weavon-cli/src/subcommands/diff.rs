@@ -249,7 +249,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
 /// for different bytes becomes the hash name.
 pub(super) struct MediaNames {
     hashed: bool,
-    by_digest: HashMap<String, Text>,
+    by_digest: HashMap<String, String>,
     pub(super) bag: MediaBag,
 }
 
@@ -265,7 +265,7 @@ impl MediaNames {
     fn name(&mut self, url: &str, item: &weavon::MediaItem) -> Text {
         let digest = sha1_hex(&item.contents);
         if let Some(name) = self.by_digest.get(&digest) {
-            return name.clone();
+            return name.as_str().into_text();
         }
         let name: Text = if self.hashed || self.bag.get(url).is_some() {
             hashed_media_path(url, &item.contents)
@@ -273,7 +273,7 @@ impl MediaNames {
             url.into_text()
         };
         self.bag.insert(name.clone(), item.clone());
-        self.by_digest.insert(digest, name.clone());
+        self.by_digest.insert(digest, name.to_string());
         name
     }
 }

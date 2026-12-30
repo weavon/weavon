@@ -799,32 +799,45 @@ pub(super) fn convert(
         settings.pdf_engine = Some(weavon_pdf::EMBEDDED_ENGINE.to_owned());
     }
     let wants_loss = settings.native.loss_report.is_some();
-    let thread = std::thread::Builder::new()
-        .stack_size(crate::CONVERSION_STACK_BYTES)
-        .spawn(move || -> Result<Conversion> {
-            let mut sources = SourceMap::new();
-            let mut output = None;
-            let mut diagnostics = Vec::new();
-            let mut loss = None;
-            let hooks = RunHooks {
-                preloaded,
-                output: Some(&mut output),
-                diagnostics: Some((&mut diagnostics, &mut sources)),
-                loss_report: wants_loss.then_some(&mut loss),
-                ..RunHooks::default()
-            };
-            crate::convert::run_with(settings, vec![input], hooks)?;
-            Ok(Conversion {
-                sources,
-                diagnostics,
-                output,
-                loss: wants_loss.then(|| loss.unwrap_or_default()),
-            })
-        })
+    let mut outcome = None;
+    let joined = std::thread::scope(|scope| -> Result<bool> {
+        let handle = crate::runtime_helpers::spawn_scoped(
+            scope,
+            Some(crate::CONVERSION_STACK_BYTES),
+            Box::new(|| {
+                outcome = Some((|| -> Result<Conversion> {
+                    let mut sources = SourceMap::new();
+                    let mut output = None;
+                    let mut diagnostics = Vec::new();
+                    let mut loss = None;
+                    let hooks = RunHooks {
+                        preloaded,
+                        output: Some(&mut output),
+                        diagnostics: Some((&mut diagnostics, &mut sources)),
+                        loss_report: wants_loss.then_some(&mut loss),
+                        ..RunHooks::default()
+                    };
+                    crate::convert::run_with(settings, vec![input], hooks)?;
+                    Ok(Conversion {
+                        sources,
+                        diagnostics,
+                        output,
+                        loss: wants_loss.then(|| loss.unwrap_or_default()),
+                    })
+                })());
+            }),
+        )
         .map_err(|error| {
             Error::ShouldNeverHappen(say!("The check thread: {}", display: error).into_text())
         })?;
-    thread.join().unwrap_or_else(|_| {
+        Ok(handle.join().is_ok())
+    })?;
+    if !joined {
+        return Err(
+            Error::ShouldNeverHappen(cold!("The check thread stopped.").into_text()).into(),
+        );
+    }
+    outcome.unwrap_or_else(|| {
         Err(Error::ShouldNeverHappen(cold!("The check thread stopped.").into_text()).into())
     })
 }
