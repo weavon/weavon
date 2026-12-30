@@ -38,6 +38,8 @@ mod office_shadow;
 mod options;
 pub mod os_path;
 pub mod pack;
+#[doc(hidden)]
+pub mod parallel;
 pub mod revision;
 pub mod search_path;
 pub mod shared;

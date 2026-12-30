@@ -6,7 +6,7 @@ impl Parser {
         &mut self,
         blocks: &mut Vec<Block>,
         top_resolve: &[usize],
-        threads: Option<&Threads<'_>>,
+        threads: Option<&mut ActiveThreads<'_, '_>>,
     ) {
         if !threads.is_some_and(|threads| threads.resolve(self, blocks, top_resolve)) {
             self.resolve_in_order(blocks, top_resolve);

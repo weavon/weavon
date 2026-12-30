@@ -16,21 +16,22 @@ use super::definitions::part_base;
 use super::*;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use weavon_ast::SortCold as _;
 use weavon_core::Context;
+use weavon_core::parallel::ThreadSlot as Slot;
 
 /// Makes a parser with the options and limits of the caller.
 pub type Fork<'r> = dyn Fn() -> Parser + Sync + 'r;
 
 /// The fewest bytes of a text that more than one thread reads.
-const LEAST_TEXT: usize = 256 << 10;
+const LEAST_TEXT: usize = 96 << 10;
 const MOST_THREADS: usize = 8;
 /// The fewest bytes for each thread.
-const THREAD_TEXT: usize = 64 << 10;
+const THREAD_TEXT: usize = 48 << 10;
 /// The bounds of the usual number of bytes of a section.
-const SECTION_SIZE: std::ops::RangeInclusive<usize> = 32 << 10..=256 << 10;
+const SECTION_SIZE: std::ops::RangeInclusive<usize> = 24 << 10..=256 << 10;
 /// A thread also gets the text after its section, up to the size of a section
 /// divided by this number.
 const PART_AFTER: usize = 32;
@@ -41,7 +42,11 @@ const START_TIME: Duration = Duration::from_millis(2);
 /// A thread leaves text at this depth or deeper to the caller. This is the
 /// default of `Limits::max_nesting_depth`.
 pub(super) const THREAD_DEPTH: usize = 128;
-const STACK: usize = 8 << 20;
+const STACK: usize = if cfg!(debug_assertions) {
+    8 << 20
+} else {
+    2 << 20
+};
 /// A thread counts its expansions for all threads in steps of this many bytes,
 /// because a shared counter is slow. The texts of the tests are short.
 const COUNT_STEP: u64 = if cfg!(any(test, feature = "test-hooks")) {
@@ -111,27 +116,6 @@ fn thread_depth() -> usize {
     return FORCED_DEPTH.get();
     #[cfg(not(any(test, feature = "test-hooks")))]
     THREAD_DEPTH
-}
-
-/// The number of threads that all readers of the process run now, without
-/// their callers.
-static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-
-/// The right to run one more thread.
-struct Slot;
-
-impl Slot {
-    fn take(most: usize) -> Option<Slot> {
-        let active = ACTIVE.fetch_add(1, Relaxed);
-        let slot = Slot;
-        (active < most).then_some(slot)
-    }
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        ACTIVE.fetch_sub(1, Relaxed);
-    }
 }
 
 /// Returns the number of threads for a text of `len` bytes on `cores` cores,
@@ -244,6 +228,348 @@ enum Unread {
     Failed,
 }
 
+struct ResolveChunk {
+    blocks: Vec<Block>,
+    cited: Vec<usize>,
+    part: Option<Part>,
+    shift: i64,
+}
+
+struct ResolveBatch {
+    shared: Arc<Definitions>,
+    expansions: Arc<Expansions>,
+    budgets: Budgets,
+    stop: AtomicBool,
+    next: AtomicUsize,
+    chunks: Vec<Mutex<ResolveChunk>>,
+}
+
+enum PoolTask {
+    Idle,
+    Resolve(Arc<ResolveBatch>),
+    Shift(Arc<ResolveBatch>),
+    Exit,
+}
+
+struct PoolState {
+    generation: u64,
+    task: PoolTask,
+    alive: usize,
+    busy: usize,
+}
+
+struct WorkerPool {
+    state: Mutex<PoolState>,
+    wake_workers: Condvar,
+    wake_main: Condvar,
+}
+
+impl WorkerPool {
+    fn new() -> Self {
+        WorkerPool {
+            state: Mutex::new(PoolState {
+                generation: 0,
+                task: PoolTask::Idle,
+                alive: 0,
+                busy: 0,
+            }),
+            wake_workers: Condvar::new(),
+            wake_main: Condvar::new(),
+        }
+    }
+
+    fn wait_busy_zero(&self) {
+        let mut st = lock(&self.state);
+        while st.busy > 0 {
+            st = self
+                .wake_main
+                .wait(st)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn dispatch(&self, task: PoolTask) -> bool {
+        let mut st = lock(&self.state);
+        if st.alive == 0 {
+            return false;
+        }
+        st.busy = st.alive;
+        st.task = task;
+        st.generation = st.generation.wrapping_add(1);
+        self.wake_workers.notify_all();
+        true
+    }
+
+    fn clear_task(&self) {
+        lock(&self.state).task = PoolTask::Idle;
+    }
+
+    fn shutdown(&self) {
+        let mut st = lock(&self.state);
+        st.task = PoolTask::Exit;
+        st.generation = st.generation.wrapping_add(1);
+        self.wake_workers.notify_all();
+    }
+}
+
+struct PoolShutdown<'a>(&'a WorkerPool);
+
+impl Drop for PoolShutdown<'_> {
+    fn drop(&mut self) {
+        self.0.shutdown();
+    }
+}
+
+struct AliveGuard<'a>(&'a WorkerPool);
+
+impl Drop for AliveGuard<'_> {
+    fn drop(&mut self) {
+        let mut st = lock(&self.0.state);
+        st.alive = st.alive.saturating_sub(1);
+        if st.busy > st.alive {
+            st.busy = st.alive;
+        }
+        if st.busy == 0 {
+            self.0.wake_main.notify_one();
+        }
+    }
+}
+
+struct BusyGuard<'a>(&'a WorkerPool);
+
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        let mut st = lock(&self.0.state);
+        st.busy = st.busy.saturating_sub(1);
+        if st.busy == 0 {
+            self.0.wake_main.notify_one();
+        }
+    }
+}
+
+struct ReadJob<'a, I> {
+    text: &'a str,
+    after: usize,
+    count: usize,
+    spans: Mutex<I>,
+    done: Mutex<Vec<Section>>,
+    missed: AtomicUsize,
+    stop: AtomicBool,
+}
+
+fn run_read_loop<I: Iterator<Item = Span>>(worker: &mut Parser, job: &ReadJob<'_, I>) {
+    loop {
+        let mut spans = lock(&job.spans);
+        let span = if job.stop.load(Relaxed) {
+            None
+        } else {
+            spans.next()
+        };
+        drop(spans);
+        let Some(span) = span else { break };
+        match worker.read_section(job.text, span, job.after) {
+            Ok(section) => {
+                job.stop.fetch_or(section.error.is_some(), Relaxed);
+                lock(&job.done).push(section);
+            }
+            Err(Unread::Unsure | Unread::Open) => {
+                let missed = job.missed.fetch_add(1, Relaxed);
+                if missed >= lock(&job.done).len() + job.count / 2 {
+                    job.stop.store(true, Relaxed);
+                }
+            }
+            Err(Unread::Failed) => job.stop.store(true, Relaxed),
+        }
+    }
+}
+
+fn run_resolve_loop(thread: &mut Parser, batch: &ResolveBatch) {
+    thread.shared = Some(Arc::clone(&batch.shared));
+    thread.expansions = Some(ThreadExpansions {
+        all: Arc::clone(&batch.expansions),
+        owed: 0,
+        placeholders: Vec::new(),
+    });
+    thread.depth = 1;
+    while !batch.stop.load(Relaxed) && !batch.expansions.spent.load(Relaxed) {
+        let idx = batch.next.fetch_add(1, Relaxed);
+        let Some(slot) = batch.chunks.get(idx) else {
+            break;
+        };
+        let mut chunk = lock(slot);
+        let ResolveChunk {
+            blocks,
+            cited,
+            part: chunk_part,
+            ..
+        } = &mut *chunk;
+        thread.start_part(batch.budgets);
+        cited.clear();
+        for (local_idx, block) in blocks.iter_mut().enumerate() {
+            if thread.can_read() {
+                thread.numbers_cites = false;
+                thread.resolve_block_in_place(block);
+                if thread.numbers_cites {
+                    cited.push(local_idx);
+                }
+            }
+        }
+        let part = thread.take_part(batch.budgets);
+        if part.doubtful || part.ordered_tex {
+            batch.stop.store(true, Relaxed);
+        }
+        *chunk_part = Some(part);
+    }
+    thread.shared = None;
+    thread.expansions = None;
+    thread.depth = 0;
+}
+
+fn run_shift_loop(batch: &ResolveBatch) {
+    loop {
+        let idx = batch.next.fetch_add(1, Relaxed);
+        let Some(slot) = batch.chunks.get(idx) else {
+            break;
+        };
+        let mut chunk = lock(slot);
+        let shift = chunk.shift;
+        if shift == 0 || chunk.cited.is_empty() {
+            continue;
+        }
+        let cited = std::mem::take(&mut chunk.cited);
+        for local_idx in cited {
+            if let Some(block) = chunk.blocks.get_mut(local_idx) {
+                shift_cites_block(block, shift);
+            }
+        }
+    }
+}
+
+pub(in crate::block) struct ActiveThreads<'a, 'r> {
+    threads: &'a Threads<'r>,
+    pool: &'a WorkerPool,
+    caller: Parser,
+}
+
+impl ActiveThreads<'_, '_> {
+    /// Does the work of `Parser::resolve_document` for the blocks `top` of
+    /// `blocks` using the worker pool kept alive from `Threads::read`.
+    pub(in crate::block) fn resolve(
+        &mut self,
+        parser: &mut Parser,
+        blocks: &mut [Block],
+        top: &[usize],
+    ) -> bool {
+        if parser.deep || !parser.inlines_have_no_order() {
+            return false;
+        }
+        if top.is_empty() || (forced().is_none() && top.len() < 16) {
+            return false;
+        }
+        let size = top.len().div_ceil(self.threads.count * 8).max(1);
+        let mut chunks = Vec::with_capacity(top.len().div_ceil(size));
+        for chunk_indices in top.chunks(size) {
+            let mut chunk_blocks = Vec::with_capacity(chunk_indices.len());
+            for &idx in chunk_indices {
+                if let Some(slot) = blocks.get_mut(idx) {
+                    chunk_blocks.push(std::mem::replace(slot, Block::HorizontalRule));
+                }
+            }
+            chunks.push(Mutex::new(ResolveChunk {
+                blocks: chunk_blocks,
+                cited: Vec::new(),
+                part: None,
+                shift: 0,
+            }));
+        }
+        let share = chunks.len().max(1) as u64;
+        let mut budgets = parser.budgets().map(|left| left / share);
+        budgets[3] = parser.expansion_left;
+        let shared = Arc::new(std::mem::take(&mut parser.defs));
+        let expansions = Arc::new(Expansions {
+            limit: parser.expansion_left,
+            used: AtomicU64::new(0),
+            spent: AtomicBool::new(false),
+        });
+        let batch = Arc::new(ResolveBatch {
+            shared: Arc::clone(&shared),
+            expansions: Arc::clone(&expansions),
+            budgets,
+            stop: AtomicBool::new(false),
+            next: AtomicUsize::new(0),
+            chunks,
+        });
+        let dispatched = self.pool.dispatch(PoolTask::Resolve(Arc::clone(&batch)));
+        run_resolve_loop(&mut self.caller, &batch);
+        if dispatched {
+            self.pool.wait_busy_zero();
+            self.pool.clear_task();
+        }
+        if batch.stop.load(Relaxed) {
+            parser.doubtful = true;
+            return true;
+        }
+        if expansions.spent.load(Relaxed) {
+            parser.shared = Some(shared);
+            let parts: Vec<Part> = batch
+                .chunks
+                .iter()
+                .filter_map(|slot| lock(slot).part.take())
+                .collect();
+            parser.reach_limit(parts.into_iter());
+            return true;
+        }
+        count(Count::Parts, batch.chunks.len());
+        let mut cited_blocks = 0usize;
+        let mut cited_chunks = 0usize;
+        for slot in &batch.chunks {
+            let mut chunk = lock(slot);
+            if parser.note_number != 0 && !chunk.cited.is_empty() {
+                chunk.shift = parser.note_number;
+                cited_blocks += chunk.cited.len();
+                cited_chunks += 1;
+            }
+            if let Some(part) = chunk.part.take() {
+                parser.absorb(part, 0);
+            }
+        }
+        if cited_blocks > 0 {
+            if cited_blocks < 16_384 || cited_chunks <= 1 {
+                for slot in &batch.chunks {
+                    let mut chunk = lock(slot);
+                    let shift = chunk.shift;
+                    if shift == 0 || chunk.cited.is_empty() {
+                        continue;
+                    }
+                    let cited = std::mem::take(&mut chunk.cited);
+                    for local_idx in cited {
+                        if let Some(block) = chunk.blocks.get_mut(local_idx) {
+                            shift_cites_block(block, shift);
+                        }
+                    }
+                }
+            } else {
+                batch.next.store(0, Relaxed);
+                let dispatched = self.pool.dispatch(PoolTask::Shift(Arc::clone(&batch)));
+                run_shift_loop(&batch);
+                if dispatched {
+                    self.pool.wait_busy_zero();
+                    self.pool.clear_task();
+                }
+            }
+        }
+        for (chunk_indices, slot) in top.chunks(size).zip(&batch.chunks) {
+            let mut chunk = lock(slot);
+            for (&idx, block) in chunk_indices.iter().zip(chunk.blocks.drain(..)) {
+                if let Some(dst) = blocks.get_mut(idx) {
+                    *dst = block;
+                }
+            }
+        }
+        true
+    }
+}
+
 pub(super) struct Threads<'r> {
     count: usize,
     section_size: usize,
@@ -290,6 +616,7 @@ impl<'r> Threads<'r> {
     /// Runs `job` on the caller and on one thread for each slot. The job must
     /// take its work from a shared queue, because the system can refuse to
     /// start a thread.
+    #[cfg(test)]
     fn run(slots: &[Slot], job: &(dyn Fn() + Sync)) {
         std::thread::scope(|scope| {
             for _ in slots {
@@ -321,7 +648,7 @@ impl<'r> Threads<'r> {
         let mut lead_parser = self.parser();
         let ready = match lead_parser.read_section(text, lead, LEAD_SIZE / PART_AFTER) {
             Ok(section) if section.error.is_some() => {
-                return self.join(lead_parser, text, vec![section]);
+                return self.join(lead_parser, text, vec![section], None);
             }
             Ok(section) => vec![section],
             Err(Unread::Unsure) => Vec::new(),
@@ -332,41 +659,80 @@ impl<'r> Threads<'r> {
         let rest = text.len() - next.end;
         let slots = self.slots(1 + rest.div_ceil(self.section_size))?;
         count(Count::Tried, 1);
-        let after = self.section_size / PART_AFTER;
-        let spans = Mutex::new(std::iter::once(next).chain(spans));
-        let done = Mutex::new(ready);
-        let missed = AtomicUsize::new(0);
-        // The parser of the document stops at an error, so no section after it
-        // counts. When most sections do not count, more threads waste work.
-        let stop = AtomicBool::new(false);
-        Self::run(&slots, &|| {
-            let mut worker = self.parser();
-            loop {
-                let mut spans = lock(&spans);
-                let span = if stop.load(Relaxed) {
-                    None
-                } else {
-                    spans.next()
-                };
-                drop(spans);
-                let Some(span) = span else { break };
-                match worker.read_section(text, span, after) {
-                    Ok(section) => {
-                        stop.fetch_or(section.error.is_some(), Relaxed);
-                        lock(&done).push(section);
-                    }
-                    Err(Unread::Unsure | Unread::Open) => {
-                        let missed = missed.fetch_add(1, Relaxed);
-                        if missed >= lock(&done).len() + self.count / 2 {
-                            stop.store(true, Relaxed);
+        let job = ReadJob {
+            text,
+            after: self.section_size / PART_AFTER,
+            count: self.count,
+            spans: Mutex::new(std::iter::once(next).chain(spans)),
+            done: Mutex::new(ready),
+            missed: AtomicUsize::new(0),
+            // The parser of the document stops at an error, so no section after it
+            // counts. When most sections do not count, more threads waste work.
+            stop: AtomicBool::new(false),
+        };
+        let pool = WorkerPool::new();
+        let result = std::thread::scope(|scope| {
+            for _ in &slots {
+                {
+                    let mut st = lock(&pool.state);
+                    st.alive += 1;
+                    st.busy += 1;
+                }
+                let thread = std::thread::Builder::new().stack_size(STACK);
+                if thread
+                    .spawn_scoped(scope, || {
+                        let _alive = AliveGuard(&pool);
+                        let mut worker = self.parser();
+                        {
+                            let _busy = BusyGuard(&pool);
+                            run_read_loop(&mut worker, &job);
                         }
-                    }
-                    Err(Unread::Failed) => stop.store(true, Relaxed),
+                        let mut seen = 0u64;
+                        loop {
+                            let task = {
+                                let mut st = lock(&pool.state);
+                                while st.generation == seen {
+                                    st = pool
+                                        .wake_workers
+                                        .wait(st)
+                                        .unwrap_or_else(PoisonError::into_inner);
+                                }
+                                seen = st.generation;
+                                match &st.task {
+                                    PoolTask::Idle => continue,
+                                    PoolTask::Resolve(b) => PoolTask::Resolve(Arc::clone(b)),
+                                    PoolTask::Shift(b) => PoolTask::Shift(Arc::clone(b)),
+                                    PoolTask::Exit => break,
+                                }
+                            };
+                            let _busy = BusyGuard(&pool);
+                            match task {
+                                PoolTask::Resolve(batch) => run_resolve_loop(&mut worker, &batch),
+                                PoolTask::Shift(batch) => run_shift_loop(&batch),
+                                PoolTask::Idle | PoolTask::Exit => {}
+                            }
+                        }
+                    })
+                    .is_err()
+                {
+                    let mut st = lock(&pool.state);
+                    st.alive -= 1;
+                    st.busy -= 1;
+                    break;
                 }
             }
-        });
-        let ready = done.into_inner().unwrap_or_else(PoisonError::into_inner);
-        let result = self.join(lead_parser, text, ready)?;
+            let _shutdown = PoolShutdown(&pool);
+            let mut caller = self.parser();
+            run_read_loop(&mut caller, &job);
+            pool.wait_busy_zero();
+            let ready = std::mem::take(&mut *lock(&job.done));
+            let mut active = ActiveThreads {
+                threads: self,
+                pool: &pool,
+                caller,
+            };
+            self.join(lead_parser, text, ready, Some(&mut active))
+        })?;
         count(Count::Read, 1);
         Some(result)
     }
@@ -376,110 +742,12 @@ impl<'r> Threads<'r> {
         mut parser: Parser,
         text: &str,
         ready: Vec<Section>,
+        active: Option<&mut ActiveThreads<'_, '_>>,
     ) -> Option<(Parser, Result<Pandoc>)> {
         parser.ready = ready;
-        let doc = parser.join_sections(text, self);
+        let doc = parser.join_sections(text, active);
         let stopped = matches!(doc, Err(Error::Cancelled | Error::Timeout));
         (stopped || !parser.doubtful).then_some((parser, doc))
-    }
-
-    /// Does the work of `Parser::resolve_document` for the blocks `top` of
-    /// `blocks`. Returns `false` when the caller must do it.
-    pub(super) fn resolve(&self, parser: &mut Parser, blocks: &mut [Block], top: &[usize]) -> bool {
-        if parser.deep || !parser.inlines_have_no_order() {
-            return false;
-        }
-        let size = top.len().div_ceil(self.count * 8).max(1);
-        let Some(mut slots) = self.slots(top.len().div_ceil(size)) else {
-            return false;
-        };
-        let shared = Arc::new(std::mem::take(&mut parser.defs));
-        let mut top = top.iter().peekable();
-        let mut top: Vec<&mut Block> = (0..)
-            .zip(blocks)
-            .filter_map(|(k, block)| top.next_if_eq(&&k).map(|_| block))
-            .collect();
-        let jobs = top.chunks_mut(size);
-        let share = jobs.len().max(1) as u64;
-        let mut budgets = parser.budgets().map(|left| left / share);
-        budgets[3] = parser.expansion_left;
-        let expansions = Arc::new(Expansions {
-            limit: parser.expansion_left,
-            used: AtomicU64::new(0),
-            spent: AtomicBool::new(false),
-        });
-        let mut parts: Vec<_> = (0..jobs.len()).map(|_| None).collect();
-        let jobs = Mutex::new(jobs.zip(&mut parts));
-        let stop = AtomicBool::new(false);
-        Self::run(&slots, &|| {
-            let mut thread = self.parser();
-            thread.shared = Some(Arc::clone(&shared));
-            thread.expansions = Some(ThreadExpansions {
-                all: Arc::clone(&expansions),
-                owed: 0,
-                placeholders: Vec::new(),
-            });
-            thread.depth = 1;
-            while !stop.load(Relaxed) && !expansions.spent.load(Relaxed) {
-                let job = lock(&jobs).next();
-                let Some((blocks, out)) = job else { break };
-                thread.start_part(budgets);
-                let mut cited = Vec::new();
-                for block in blocks {
-                    if thread.can_read() {
-                        thread.numbers_cites = false;
-                        thread.resolve_block_in_place(block);
-                        if thread.numbers_cites {
-                            cited.push(block);
-                        }
-                    }
-                }
-                let part = thread.take_part(budgets);
-                if part.doubtful || part.ordered_tex {
-                    stop.store(true, Relaxed);
-                }
-                *out = Some((cited, part));
-            }
-        });
-        if stop.into_inner() {
-            parser.doubtful = true;
-            return true;
-        }
-        if expansions.spent.load(Relaxed) {
-            parser.shared = Some(shared);
-            parser.reach_limit(parts.into_iter().flatten().map(|(_, part)| part));
-            return true;
-        }
-        count(Count::Parts, parts.len());
-        // The note numbers of a part count from zero.
-        let mut cited = Vec::new();
-        for (blocks, part) in parts.into_iter().flatten() {
-            if parser.note_number != 0 && !blocks.is_empty() {
-                cited.push((blocks, parser.note_number));
-            }
-            parser.absorb(part, 0);
-        }
-        let cited_blocks: usize = cited.iter().map(|(blocks, _)| blocks.len()).sum();
-        if cited_blocks < 16_384 || cited.len() <= 1 {
-            for (blocks, shift) in cited {
-                for block in blocks {
-                    shift_cites_block(block, shift);
-                }
-            }
-        } else {
-            slots.truncate(cited.len().saturating_sub(1));
-            let jobs = Mutex::new(cited.into_iter());
-            Self::run(&slots, &|| {
-                loop {
-                    let job = lock(&jobs).next();
-                    let Some((blocks, shift)) = job else { break };
-                    for block in blocks {
-                        shift_cites_block(block, shift);
-                    }
-                }
-            });
-        }
-        true
     }
 }
 
@@ -812,7 +1080,11 @@ impl Parser {
     }
 
     /// Reads `text` with the sections of `ready`, which are in any order.
-    fn join_sections(&mut self, text: &str, threads: &Threads<'_>) -> Result<Pandoc> {
+    fn join_sections(
+        &mut self,
+        text: &str,
+        threads: Option<&mut ActiveThreads<'_, '_>>,
+    ) -> Result<Pandoc> {
         self.check_now()?;
         self.start_document(text.len());
         self.ready
@@ -842,7 +1114,7 @@ impl Parser {
             self.top_blocks = blocks;
             blocks = self.read_lines(text.get(at..).unwrap_or_default(), line, true)?;
         }
-        self.finish_document(blocks, Some(threads))
+        self.finish_document(blocks, threads)
     }
 
     /// Takes the section that starts on line `line`, when a thread read it,
@@ -915,7 +1187,7 @@ mod tests {
         drop(first);
         assert_eq!(threads(5).slots(100).map(|slots| slots.len()), Some(3));
         drop(second);
-        assert_eq!(ACTIVE.load(Relaxed), 0);
+        assert_eq!(Slot::active(), 0);
     }
 
     #[test]
@@ -932,7 +1204,7 @@ mod tests {
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
             assert_eq!(result.is_err(), panics);
-            assert_eq!(ACTIVE.load(Relaxed), 0);
+            assert_eq!(Slot::active(), 0);
         }
     }
 }
