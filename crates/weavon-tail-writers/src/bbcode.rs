@@ -121,11 +121,10 @@ pub(super) fn write(
         let body = renderer.bound(body);
         renderer.checked(())?;
         let renderer = RefCell::new(renderer);
-        super::render_template_unwrapped(
+        let scope = super::template_scope(
             doc,
             options,
-            context,
-            body,
+            context.limits.max_nesting_depth,
             &mut |blocks| {
                 let mut renderer = renderer.write_ref();
                 let doc = renderer.blocks(blocks);
@@ -136,8 +135,9 @@ pub(super) fn write(
                 let doc = renderer.inlines(inlines);
                 renderer.checked(doc)
             },
-            [],
-        )?
+            Vec::new(),
+        )?;
+        super::render_template(options, context, body, scope, None)?
     };
     check_output(output.len(), text_limit)?;
     Ok(output)

@@ -6,6 +6,7 @@ use weavon_ast::slicing::CellExt as _;
 
 use crate::CrateResult as Result;
 use crate::escapes::Escapes;
+use crate::stack;
 use weavon_ast::{
     Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType, MetaValue,
     Pandoc, QuoteType, Table,
@@ -14,7 +15,6 @@ use weavon_core::shared::{sections::make_sections, stringify_meta};
 use weavon_core::{Context, Extension, FormatId, TopLevelDivision, WrapOption, WriterOptions};
 use weavon_layout::{
     Doc, Parts, blankline, chomp, cr, flush, hcat, literal, nest, nowrap, pattern, space, text,
-    vcat, vsep,
 };
 use weavon_templates::Val;
 
@@ -66,7 +66,7 @@ pub(super) fn write(
     } else {
         String::new()
     };
-    let fields = [
+    let fields = vec![
         ("highlighting-commands", Val::text(commands)),
         ("context-lang", Val::text(language.unwrap_or_default())),
         ("context-dir", Val::text(dir.unwrap_or_default())),
@@ -91,11 +91,10 @@ pub(super) fn write(
             Val::Bool(options.extensions.contains(Extension::Tagging)),
         ),
     ];
-    Ok(super::render_template_with(
+    let mut scope = super::template_scope(
         doc,
         options,
-        context,
-        body,
+        depth,
         &mut |blocks| {
             let body = chomp(render.write_ref().blocks(blocks));
             render
@@ -110,23 +109,26 @@ pub(super) fn write(
                 .check_layout(&body, context.limits.max_input_size)?;
             Ok(body)
         },
-        |scope| {
-            super::set_template_defaults(scope, fields);
-            if options.variables.get("papersize").is_none()
-                && matches!(doc.meta.get("papersize"), Some(MetaValue::MetaBlocks(_)))
-            {
-                return;
-            }
-            let limit = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
-            if let Some(Val::Simple(value)) = scope.get("papersize")
-                && let Some(label) = value.render_limited(limit)
-                && let Some(number) = label.strip_prefix('a')
-                && !number.is_empty()
-                && number.bytes().all(|byte| byte.is_ascii_digit())
-            {
-                scope.insert("papersize", Val::text(weavon_data::concat2("A", number)));
-            }
-        },
+        fields,
+    )?;
+    let limit = usize::try_from(context.limits.max_input_size).unwrap_or(usize::MAX);
+    if let Some(scope) = &mut scope
+        && (options.variables.get("papersize").is_some()
+            || !matches!(doc.meta.get("papersize"), Some(MetaValue::MetaBlocks(_))))
+        && let Some(Val::Simple(value)) = scope.get("papersize")
+        && let Some(label) = value.render_limited(limit)
+        && let Some(number) = label.strip_prefix('a')
+        && !number.is_empty()
+        && number.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        scope.insert("papersize", Val::text(weavon_data::concat2("A", number)));
+    }
+    Ok(super::render_template(
+        options,
+        context,
+        body,
+        scope,
+        super::columns(options),
     )?)
 }
 
@@ -190,8 +192,11 @@ impl Renderer<'_> {
                 }
             }
             Block::LineBlock(lines) => {
-                let lines = vcat(lines.iter().map(|line| self.inlines(line)));
-                pattern("\\startlines\n{}\n\\stoplines\n\n", [lines])
+                let mut body = Doc::default();
+                for line in lines {
+                    stack(&mut body, self.inlines(line), cr);
+                }
+                pattern("\\startlines\n{}\n\\stoplines\n\n", [body])
             }
             Block::Header(b) => {
                 let (level, attr, items) = &**b;
@@ -236,14 +241,21 @@ impl Renderer<'_> {
                 self.list(Some(attrs), items)
             }
             Block::BulletList(items) => self.list(None, items),
-            Block::DefinitionList(items) => hcat(items.iter().map(|(term, defs)| {
-                let term = self.inlines(term);
-                let defs = vsep(defs.iter().map(|def| chomp(self.blocks(def))));
-                pattern(
-                    "\\startdescription{{}}\n{}\n\\stopdescription\n\n",
-                    [term, nest(2, defs)],
-                )
-            })),
+            Block::DefinitionList(items) => {
+                let mut out = Doc::default();
+                for (term, definitions) in items {
+                    let term = self.inlines(term);
+                    let mut body = Doc::default();
+                    for definition in definitions {
+                        stack(&mut body, chomp(self.blocks(definition)), blankline);
+                    }
+                    out += pattern(
+                        "\\startdescription{{}}\n{}\n\\stopdescription\n\n",
+                        [term, nest(2, body)],
+                    );
+                }
+                out
+            }
             Block::Figure(b) => {
                 let (attr, caption, blocks) = &**b;
                 let title = self.caption_content(&caption.long);
@@ -277,10 +289,9 @@ impl Renderer<'_> {
         if !attr.classes.is_empty()
             && self.options.highlight_method != weavon_core::HighlightMethod::None
         {
-            let registry = self.registry.get_or_insert_with(|| {
-                super::highlight::registry(self.options)
-                    .unwrap_or_else(|_| Cow::Borrowed(weavon_highlight::Registry::embedded()))
-            });
+            let registry = self
+                .registry
+                .get_or_insert_with(|| super::highlight::registry(self.options, &mut |_| {}));
             if let Some(Ok(result)) =
                 super::highlight::code(registry, attr, code, self.options, self.depth)
             {
@@ -452,11 +463,10 @@ impl Renderer<'_> {
             }
         });
         self.list_depth += usize::from(attrs.is_some());
-        let body = hcat(
-            items
-                .iter()
-                .map(|item| pattern("\\item\n{}\n", [nest(2, chomp(self.blocks(item)))])),
-        );
+        let mut body = Doc::default();
+        for item in items {
+            body += pattern("\\item\n{}\n", [nest(2, chomp(self.blocks(item)))]);
+        }
         self.list_depth -= usize::from(attrs.is_some());
         pattern(
             "{}\n{}\\stop{}\n\n",
@@ -465,11 +475,14 @@ impl Renderer<'_> {
     }
 
     fn inlines(&mut self, items: &[Inline]) -> Doc {
-        hcat(
-            items
-                .iter()
-                .map_while(|item| (!self.text_limit_exceeded).then(|| self.inline(item))),
-        )
+        let mut out = Doc::default();
+        for item in items {
+            if self.text_limit_exceeded {
+                break;
+            }
+            out += self.inline(item);
+        }
+        out
     }
 
     fn inline(&mut self, item: &Inline) -> Doc {

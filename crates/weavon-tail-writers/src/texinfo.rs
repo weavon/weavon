@@ -4,10 +4,11 @@ use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
 use crate::escapes::Escapes;
+use crate::stack;
 use weavon_ast::{Block, Inline, ListNumberStyle, MathType, MetaValue, Pandoc, QuoteType, Table};
 use weavon_core::shared::sections::make_sections;
 use weavon_core::{Context, FormatId, WrapOption, WriterOptions};
-use weavon_layout::{Doc, blankline, chomp, cr, hcat, inside, literal, pattern, space, text, vcat};
+use weavon_layout::{Doc, blankline, chomp, cr, hcat, inside, literal, pattern, space, text};
 use weavon_templates::Val;
 
 pub(super) fn write(
@@ -177,11 +178,10 @@ pub(super) fn write(
     super::check_layout(&body, context.limits.max_input_size)?;
     let strikeout = render.strikeout;
     let render = RefCell::new(render);
-    (super::render_template(
+    let scope = super::template_scope(
         doc,
         options,
-        context,
-        body,
+        context.limits.max_nesting_depth,
         &mut |blocks| {
             let body = chomp(render.write_ref().blocks(blocks));
             render.read_ref().check_output()?;
@@ -194,13 +194,14 @@ pub(super) fn write(
             super::check_layout(&body, context.limits.max_input_size)?;
             Ok(body)
         },
-        [
+        vec![
             ("toc", Val::Bool(options.table_of_contents)),
             ("strikeout", Val::Bool(strikeout)),
             ("titlepage", Val::Bool(doc.meta.get("title").is_some())),
         ],
-    ))
-    .map_err(Into::into)
+    )?;
+    super::render_template(options, context, body, scope, super::columns(options))
+        .map_err(Into::into)
 }
 
 struct Node<'a> {
@@ -344,28 +345,28 @@ impl Renderer<'_> {
     }
 
     fn example<'a>(&mut self, items: impl Iterator<Item = &'a Inline>) -> Doc {
-        let lines = items.filter_map(|inline| match inline {
-            Inline::Code(b) if !b.1.is_empty() => Some(literal(self.escape(&b.1))),
-            _ => None,
-        });
-        pattern("@example\n{}\n@end example", [vcat(lines)])
+        let mut lines = Doc::default();
+        for inline in items {
+            if let Inline::Code(b) = inline {
+                stack(&mut lines, literal(self.escape(&b.1)), cr);
+            }
+        }
+        pattern("@example\n{}\n@end example", [lines])
     }
 
     fn document_blocks(&mut self, blocks: &[Block]) -> (Doc, bool) {
         let mut final_line = false;
-        let body = hcat(
-            blocks
-                .iter()
-                .filter(|block| section(block).is_none())
-                .map(|block| {
-                    let (body, line) = self.block(block);
-                    if !body.is_empty() {
-                        final_line = line;
-                    }
-                    body
-                }),
-        );
-        (body, final_line)
+        let mut out = Doc::default();
+        for block in blocks {
+            if section(block).is_none() {
+                let (body, line) = self.block(block);
+                if !body.is_empty() {
+                    final_line = line;
+                }
+                out += body;
+            }
+        }
+        (out, final_line)
     }
 
     fn blocks(&mut self, blocks: &[Block]) -> Doc {
@@ -400,14 +401,15 @@ impl Renderer<'_> {
                 self.example(lines.iter().flatten()) + cr()
             }
             Block::LineBlock(lines) => {
-                vcat(lines.iter().enumerate().map(|(index, line)| {
-                    let line = self.inlines(line);
-                    if index + 1 == lines.len() {
-                        line
-                    } else {
-                        line + text("@*")
+                let mut body = Doc::default();
+                for (index, line) in lines.iter().enumerate() {
+                    let mut line = self.inlines(line);
+                    if index + 1 != lines.len() {
+                        line += text("@*");
                     }
-                })) + cr()
+                    stack(&mut body, line, cr);
+                }
+                body + cr()
             }
             Block::Header(b) => {
                 let (level, _, items) = &**b;
@@ -505,10 +507,11 @@ impl Renderer<'_> {
     }
 
     fn list(&mut self, open: &str, close: &str, items: &[Vec<Block>]) -> Doc {
-        let items = items
-            .iter()
-            .map(|item| pattern("@item\n{}", [self.blocks(item)]));
-        pattern("{}\n{}{}\n\n", [text(open), hcat(items), text(close)])
+        let mut body = Doc::default();
+        for item in items {
+            body += pattern("@item\n{}", [self.blocks(item)]);
+        }
+        pattern("{}\n{}{}\n\n", [text(open), body, text(close)])
     }
 
     fn caption_blocks(&mut self, blocks: &[Block]) -> Doc {
@@ -568,11 +571,16 @@ impl Renderer<'_> {
         }
         out += cr();
         for (head, cells) in rows {
-            let mut cells = cells.into_iter().filter(|cell| !cell.is_empty());
-            let first = cells.next().map_or_else(Doc::default, |cell| cell + cr());
+            let mut body = Doc::default();
+            for cell in cells {
+                if body.is_empty() {
+                    stack(&mut body, cell, cr);
+                } else if !cell.is_empty() {
+                    stack(&mut body, text(" @tab ") + cell, cr);
+                }
+            }
             let name = text(if head { "@headitem " } else { "@item " });
-            let rest = vcat(cells.map(|cell| text(" @tab ") + cell));
-            out += pattern("{}\n{}{}\n", [name, first, rest]);
+            out += pattern("{}\n{}\n", [name, body]);
         }
         let final_line = caption.is_empty();
         let out = if final_line {
@@ -607,7 +615,11 @@ impl Renderer<'_> {
     }
 
     fn inlines(&mut self, items: &[Inline]) -> Doc {
-        hcat(items.iter().map(|item| self.inline(item)))
+        let mut out = Doc::default();
+        for item in items {
+            out += self.inline(item);
+        }
+        out
     }
 
     fn inline(&mut self, inline: &Inline) -> Doc {

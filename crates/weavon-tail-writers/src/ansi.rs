@@ -7,7 +7,7 @@ use std::fmt::Write;
 use weavon_ast::slicing::CellExt as _;
 use weavon_ast::slicing::SliceExt as _;
 
-use crate::CrateResult as Result;
+use crate::{CrateResult as Result, stack};
 use weavon_ast::{
     Alignment, Block, ColWidth, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, MathType,
     Pandoc, QuoteType, Table,
@@ -18,8 +18,8 @@ use weavon_core::{Context, FormatId, HighlightMethod, LogMessage, WrapOption, Wr
 use weavon_core::{terminal_line, terminal_text};
 use weavon_highlight::{Registry, Style, TokenStyle};
 use weavon_layout::{
-    Color, Doc, bg, blankline, bold, cblock, chomp, cr, fg, hang, hcat, hsep, italic, lblock, link,
-    literal, nest, nowrap, prefixed, rblock, space, strikeout, text, underlined, vcat, vfill, vsep,
+    Color, Doc, bg, blankline, bold, cblock, chomp, cr, fg, hang, hcat, italic, lblock, link,
+    literal, nest, nowrap, prefixed, rblock, space, strikeout, text, underlined, vfill,
 };
 use weavon_templates::Val;
 
@@ -68,18 +68,14 @@ pub(super) fn write(
     let notes_break = render.notes.last().is_some_and(|note| note.2);
     if has_notes {
         body += blankline() + render.separator() + blankline();
-        let items = std::mem::take(&mut render.notes)
-            .into_iter()
-            .enumerate()
-            .map(|(index, (note, bare, _))| {
-                let end = if bare { "." } else { ". " };
-                hang(
-                    5,
-                    text(weavon_data::wrap_u64("  ", (index + 1) as u64, end)),
-                    note,
-                )
-            });
-        body += vsep(items);
+        let notes = std::mem::take(&mut render.notes);
+        let mut items = Doc::default();
+        for (index, (note, bare, _)) in notes.into_iter().enumerate() {
+            let end = if bare { "." } else { ". " };
+            let number = weavon_data::wrap_u64("  ", (index + 1) as u64, end);
+            stack(&mut items, hang(5, text(number), note), blankline);
+        }
+        body += items;
     }
     let output = if let Some(template) = &options.template {
         let field = |name| {
@@ -89,14 +85,25 @@ pub(super) fn write(
                 .cloned()
                 .unwrap_or_default()
         };
-        let title = vcat([bold(field("title")), field("subtitle")]);
+        let mut title = bold(field("title"));
+        stack(&mut title, field("subtitle"), cr);
         let authors = match scope.get("author") {
-            Some(Val::List(items)) => vcat(items.iter().filter_map(as_doc).cloned()),
+            Some(Val::List(items)) => {
+                let mut authors = Doc::default();
+                for item in items {
+                    if let Some(item) = as_doc(item) {
+                        stack(&mut authors, item.clone(), cr);
+                    }
+                }
+                authors
+            }
             _ => field("author"),
         };
-        let titleblock = vsep([title, authors, italic(field("date"))]);
+        let mut titleblock = title;
+        stack(&mut titleblock, authors, blankline);
+        stack(&mut titleblock, italic(field("date")), blankline);
         if !titleblock.is_empty() {
-            let titleblock = vsep([titleblock, separator()]);
+            stack(&mut titleblock, separator(), blankline);
             let titleblock = if options.wrap_text == WrapOption::WrapAuto {
                 cblock(render.width, titleblock)
             } else {
@@ -316,7 +323,11 @@ impl Renderer<'_> {
     }
 
     fn blocks(&mut self, blocks: &[Block]) -> Doc {
-        hcat(blocks.iter().map(|block| self.block(block)))
+        let mut out = Doc::default();
+        for block in blocks {
+            out += self.block(block);
+        }
+        out
     }
 
     /// Writes `blocks` without their trailing blank lines. A last quote or
@@ -339,13 +350,12 @@ impl Renderer<'_> {
             Block::Plain(items) => self.inlines(items) + blankline(),
             Block::Para(items) => self.inlines(items) + blankline(),
             Block::LineBlock(lines) => {
-                chomp(hcat(lines.iter().map(|line| {
-                    if line.is_empty() {
-                        blankline()
-                    } else {
-                        self.inlines(line) + cr()
-                    }
-                }))) + blankline()
+                let mut out = Doc::default();
+                for line in lines {
+                    out += self.inlines(line);
+                    out += if line.is_empty() { blankline() } else { cr() };
+                }
+                chomp(out) + blankline()
             }
             Block::Header(b) => {
                 let (level, attr, items) = &**b;
@@ -381,15 +391,23 @@ impl Renderer<'_> {
                 self.list(Some(attrs), items)
             }
             Block::DefinitionList(items) => {
-                let terms: Vec<_> = items
-                    .iter()
-                    .map(|(term, _)| bold(self.inlines(term)))
-                    .collect();
-                let width = terms.iter().map(Doc::offset).max().unwrap_or(0);
-                hcat(terms.into_iter().zip(items).map(|(term, (_, defs))| {
-                    let defs = vsep(defs.iter().map(|def| chomp(self.blocks(def))));
-                    hang(width + 1, rblock(width, term) + space(), defs) + blankline()
-                }))
+                let mut terms = Vec::with_capacity(items.len());
+                let mut width = 0;
+                for (term, _) in items {
+                    let term = bold(self.inlines(term));
+                    width = width.max(term.offset());
+                    terms.push(term);
+                }
+                let mut out = Doc::default();
+                for (term, (_, definitions)) in terms.into_iter().zip(items) {
+                    let mut body = Doc::default();
+                    for definition in definitions {
+                        stack(&mut body, chomp(self.blocks(definition)), blankline);
+                    }
+                    out += hang(width + 1, rblock(width, term) + space(), body);
+                    out += blankline();
+                }
+                out
             }
             Block::Div(b) => {
                 let (_, blocks) = &**b;
@@ -510,10 +528,7 @@ impl Renderer<'_> {
                     self.context
                         .report(LogMessage::CouldNotHighlight(error.to_string().into()));
                 };
-                let registry = super::highlight::registry(self.options).unwrap_or_else(|error| {
-                    report(error);
-                    Cow::Borrowed(Registry::embedded())
-                });
+                let registry = super::highlight::registry(self.options, &mut report);
                 let style = super::highlight::theme(self.options).unwrap_or_else(|error| {
                     report(error);
                     Style::default()
@@ -549,26 +564,25 @@ impl Renderer<'_> {
     }
 
     fn list(&mut self, attrs: Option<&ListAttributes>, items: &[Vec<Block>]) -> Doc {
-        let markers: Vec<_> = (0..items.len())
-            .map(|index| {
-                let Some(attrs) = attrs else {
-                    return "•".to_owned();
-                };
+        let mut markers = Vec::with_capacity(items.len());
+        let mut width = 0;
+        for index in 0..items.len() {
+            let marker = if let Some(attrs) = attrs {
                 let number = format_number(attrs.style, attrs.start, index);
-                match attrs.delim {
-                    ListNumberDelim::OneParen => weavon_data::concat2(&number, ")"),
-                    ListNumberDelim::TwoParens => weavon_data::concat3("(", &number, ")"),
-                    _ => weavon_data::concat2(&number, "."),
-                }
-            })
-            .collect();
-        let width = markers
-            .iter()
-            .map(|m| weavon_layout::real_length(m))
-            .max()
-            .unwrap_or(0);
-        let indent = width + 1;
-        hcat(items.iter().zip(markers).map(|(item, marker)| {
+                let (open, close) = match attrs.delim {
+                    ListNumberDelim::OneParen => ("", ")"),
+                    ListNumberDelim::TwoParens => ("(", ")"),
+                    _ => ("", "."),
+                };
+                weavon_data::concat3(open, &number, close)
+            } else {
+                "•".to_owned()
+            };
+            width = width.max(weavon_layout::real_length(&marker));
+            markers.push(marker);
+        }
+        let mut out = Doc::default();
+        for (item, marker) in items.iter().zip(markers) {
             let marker = rblock(width, text(marker));
             // Empty paragraphs at the start of an item leave no trace.
             let start = item
@@ -591,8 +605,10 @@ impl Renderer<'_> {
             } else {
                 literal(" ")
             };
-            hang(indent, marker + gap, body) + blankline()
-        }))
+            out += hang(width + 1, marker + gap, body);
+            out += blankline();
+        }
+        out
     }
 
     fn table(&mut self, table: &Table) -> Doc {
@@ -617,7 +633,10 @@ impl Renderer<'_> {
         {
             return Doc::default();
         }
-        let rule = hsep(widths.iter().map(|&width| text("─".repeat(width))));
+        let mut rule = Doc::default();
+        for &width in &widths {
+            stack(&mut rule, text("─".repeat(width)), space);
+        }
         let mut out = Vec::new();
         let head = &table.head.rows;
         if !head.is_empty() {
@@ -724,7 +743,11 @@ impl Renderer<'_> {
     }
 
     fn span(&mut self, items: &[Inline], style: &mut RawStyle) -> Doc {
-        hcat(items.iter().map(|item| self.inline(item, style)))
+        let mut out = Doc::default();
+        for item in items {
+            out += self.inline(item, style);
+        }
+        out
     }
 
     fn inline(&mut self, item: &Inline, style: &mut RawStyle) -> Doc {

@@ -5,16 +5,25 @@ use weavon_ast::Attr;
 use weavon_core::{Error, HighlightMethod, WriterOptions};
 use weavon_highlight::{HighlightedCode, Registry, Style};
 
-pub(super) fn registry(options: &WriterOptions) -> Result<Cow<'static, Registry>> {
-    let mut registry = Cow::Borrowed(Registry::embedded());
-    if !options.syntax_definitions.is_empty() {
-        let files = options.syntax_definitions.iter();
-        registry
-            .to_mut()
-            .add_definitions(files.map(|file| (file.path.as_str(), &*file.bytes)))
-            .map_err(|e| Error::App(e.into()))?;
+/// Loads the syntax definitions. When one is wrong, `report` gets the error
+/// and the result has only the definitions of the program.
+pub(super) fn registry(
+    options: &WriterOptions,
+    report: &mut dyn FnMut(crate::BoxError),
+) -> Cow<'static, Registry> {
+    let embedded = Cow::Borrowed(Registry::embedded());
+    if options.syntax_definitions.is_empty() {
+        return embedded;
     }
-    Ok(registry)
+    let mut registry = Registry::embedded().clone();
+    let files = options.syntax_definitions.iter();
+    match registry.add_definitions(files.map(|file| (file.path.as_str(), &*file.bytes))) {
+        Ok(()) => Cow::Owned(registry),
+        Err(error) => {
+            report(Error::App(error.into()).into());
+            embedded
+        }
+    }
 }
 
 pub(super) fn code(

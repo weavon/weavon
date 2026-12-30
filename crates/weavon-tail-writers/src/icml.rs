@@ -7,7 +7,7 @@ use weavon_ast::{
     Alignment, Attr, Block, Inline, ListAttributes, ListNumberStyle, Pandoc, QuoteType,
     SortCold as _, Table,
 };
-use weavon_core::shared::{meta_context::meta_to_context, sections::make_sections};
+use weavon_core::shared::sections::make_sections;
 use weavon_core::{Context, FormatId, LogMessage, WriterOptions};
 use weavon_layout::literal;
 use weavon_templates::Val;
@@ -73,13 +73,13 @@ pub(super) fn write(
     state.blocks(&sections, "");
     let body = std::mem::take(&mut state.out);
     let body = state.checked(body)?;
-    let Some(template) = options.template.as_ref() else {
+    if options.template.is_none() {
         return Ok(body);
-    };
+    }
     let paragraphs = std::mem::take(&mut state.paragraphs);
     let characters = std::mem::take(&mut state.characters);
     let objects = std::mem::take(&mut state.objects);
-    let fields = [
+    let fields = vec![
         (
             "parStyles",
             Val::text(state.declare(&paragraphs, paragraph_style)),
@@ -96,9 +96,9 @@ pub(super) fn write(
     ];
     state.checked(String::new())?;
     let state = RefCell::new(state);
-    let mut scope = meta_to_context(
-        &doc.meta,
-        &options.variables,
+    let scope = super::template_scope(
+        doc,
+        options,
         depth,
         &mut |blocks| {
             let mut state = state.write_ref();
@@ -110,14 +110,11 @@ pub(super) fn write(
             let text = state.inline_fragment(inlines);
             state.checked(text).map(literal).map_err(Into::into)
         },
+        fields,
     )?;
-    super::set_template_defaults(&mut scope, fields);
-    scope.insert("body", Val::from(literal(body)));
-    let state = state.into_inner();
-    (state
-        .context
-        .render_template_owned(template, scope, super::columns(options)))
-    .map_err(Into::into)
+    let context = &*state.into_inner().context;
+    let width = super::columns(options);
+    super::render_template(options, context, literal(body), scope, width).map_err(Into::into)
 }
 
 fn heading_style(level: i64, attr: &Attr) -> String {

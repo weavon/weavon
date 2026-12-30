@@ -159,73 +159,54 @@ fn check_layout(doc: &Doc, limit: u64) -> Result<()> {
     check_output(doc.estimated_size(), limit)
 }
 
-fn render_template(
-    doc: &Pandoc,
-    options: &WriterOptions,
-    context: &Context,
-    body: Doc,
-    blocks: &mut dyn FnMut(&[Block]) -> Result<Doc>,
-    inlines: &mut dyn FnMut(&[Inline]) -> Result<Doc>,
-    fields: impl IntoIterator<Item = (&'static str, Val)>,
-) -> Result<String> {
-    render_template_with(doc, options, context, body, blocks, inlines, |scope| {
-        set_template_defaults(scope, fields);
-    })
+/// Adds `doc` to `out` after a separator. An empty document adds nothing.
+fn stack(out: &mut Doc, doc: Doc, separator: fn() -> Doc) {
+    if !doc.is_empty() {
+        if !out.is_empty() {
+            *out += separator();
+        }
+        *out += doc;
+    }
 }
 
-fn set_template_defaults(
-    scope: &mut weavon_templates::Context,
-    fields: impl IntoIterator<Item = (&'static str, Val)>,
-) {
+/// Makes the template variables of the metadata, with `fields` as defaults.
+/// Without a template the result is `None`.
+fn template_scope(
+    doc: &Pandoc,
+    options: &WriterOptions,
+    depth: usize,
+    blocks: &mut dyn FnMut(&[Block]) -> Result<Doc>,
+    inlines: &mut dyn FnMut(&[Inline]) -> Result<Doc>,
+    fields: Vec<(&'static str, Val)>,
+) -> Result<Option<weavon_templates::Context>> {
+    if options.template.is_none() {
+        return Ok(None);
+    }
+    let mut scope = meta_to_context(&doc.meta, &options.variables, depth, blocks, inlines)?;
     for (name, value) in fields {
         if scope.get(name).is_none() {
             scope.insert(name, value);
         }
     }
+    Ok(Some(scope))
 }
 
-fn render_template_unwrapped(
-    doc: &Pandoc,
+fn render_template(
     options: &WriterOptions,
     context: &Context,
     body: Doc,
-    blocks: &mut dyn FnMut(&[Block]) -> Result<Doc>,
-    inlines: &mut dyn FnMut(&[Inline]) -> Result<Doc>,
-    fields: impl IntoIterator<Item = (&'static str, Val)>,
+    scope: Option<weavon_templates::Context>,
+    width: Option<usize>,
 ) -> Result<String> {
-    render_template_width(
-        doc,
-        options,
-        context,
-        body,
-        blocks,
-        inlines,
-        None,
-        |scope| {
-            set_template_defaults(scope, fields);
-        },
-    )
-}
-
-fn render_template_with(
-    doc: &Pandoc,
-    options: &WriterOptions,
-    context: &Context,
-    body: Doc,
-    blocks: &mut dyn FnMut(&[Block]) -> Result<Doc>,
-    inlines: &mut dyn FnMut(&[Inline]) -> Result<Doc>,
-    set_fields: impl FnOnce(&mut weavon_templates::Context),
-) -> Result<String> {
-    render_template_width(
-        doc,
-        options,
-        context,
-        body,
-        blocks,
-        inlines,
-        columns(options),
-        set_fields,
-    )
+    if let (Some(template), Some(mut scope)) = (&options.template, scope) {
+        scope.insert("body", Val::from(body));
+        context.render_template_owned(template, scope, width)
+    } else if width.is_none() {
+        let limit = usize::try_from(output_limit(context)).unwrap_or(usize::MAX);
+        body.render_limited(limit).ok_or_else(output_limit_error)
+    } else {
+        Ok(body.render(width))
+    }
 }
 
 fn fragment_stream(context: &Context, width: Option<usize>) -> Stream {
@@ -237,40 +218,6 @@ fn fragment_stream(context: &Context, width: Option<usize>) -> Stream {
 
 fn finish_fragment(stream: Stream) -> Result<String> {
     stream.finish_limited().ok_or_else(output_limit_error)
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "each tail writer gives its own block and inline callbacks, line width and template fields"
-)]
-fn render_template_width(
-    doc: &Pandoc,
-    options: &WriterOptions,
-    context: &Context,
-    body: Doc,
-    blocks: &mut dyn FnMut(&[Block]) -> Result<Doc>,
-    inlines: &mut dyn FnMut(&[Inline]) -> Result<Doc>,
-    width: Option<usize>,
-    set_fields: impl FnOnce(&mut weavon_templates::Context),
-) -> Result<String> {
-    let limit = usize::try_from(output_limit(context)).unwrap_or(usize::MAX);
-    let Some(template) = &options.template else {
-        return if width.is_none() {
-            body.render_limited(limit).ok_or_else(output_limit_error)
-        } else {
-            Ok(body.render(width))
-        };
-    };
-    let mut scope = meta_to_context(
-        &doc.meta,
-        &options.variables,
-        context.limits.max_nesting_depth,
-        blocks,
-        inlines,
-    )?;
-    set_fields(&mut scope);
-    scope.insert("body", Val::from(body));
-    context.render_template_owned(template, scope, width)
 }
 
 fn default_template(format: &str, depth: usize) -> Result<Template> {
