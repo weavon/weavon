@@ -46,8 +46,8 @@ impl Delimiters {
         let mut in_quote = quote.is_some();
         let mut at = start;
         while at < end {
-            // No region and no mark starts with a space.
-            if scan.text.as_bytes().get(at) == Some(&b' ') {
+            let starts_markup = scan.text.as_bytes().get(at) != Some(&b' ');
+            if !starts_markup {
                 at += 1;
                 continue;
             }
