@@ -111,9 +111,11 @@ class LedgerTests(unittest.TestCase):
 
     def test_stretch_is_strict_and_advisory_for_linux_and_windows_only(self):
         for target in CAPS:
-            self.measure(8_999_998, 8_999_998, target, "default")
-            self.measure(8_999_998, 8_999_999, target)
-        rows = self.rows()
+            self.measure(8_999_999, 8_999_999, target, "default")
+            self.measure(8_999_999, 9_000_000, target)
+        report = json.loads(self.run_gate())
+        self.assertEqual(report["stretch_goal_exclusive"], 9_000_000)
+        rows = {(r["target"], r["features"]): r for r in report["rows"]}
         for target in CAPS:
             apple = "apple" in target
             self.assertEqual(rows[target, "default"]["stretch_cut_bytes"], None if apple else 0)
@@ -162,7 +164,8 @@ class LedgerTests(unittest.TestCase):
         text = self.run_gate(1, markdown=True)
         self.assertEqual(text, self.run_gate(1, markdown=True))
         self.assertIn("345577", text)
-        self.assertIn("5745578", text)
+        self.assertIn("5745577", text)
+        self.assertIn(f"below {9_000_000} bytes.", text)
         self.assertIn("FAIL", text)
         self.assertEqual(text.count(GNU), 2)
         self.assertIn("PASS", text)

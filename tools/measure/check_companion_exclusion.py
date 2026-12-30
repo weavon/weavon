@@ -1,7 +1,7 @@
 """Check the root workspace and account for the companion changes without building.
 
-    check_companion_exclusion.py --ledger ledger.json [--tree default.tree next.tree]
-        [--map default.map next.map] [--symbols default.nm next.nm]
+    check_companion_exclusion.py --ledger ledger.json --tree default.tree next.tree
+        --map default.map next.map --symbols default.nm next.nm
 
 The ledger has a "bytes" total for the pool of credited bytes and an ordered
 "ranges" list. Partition [0, bytes) without gaps. Each range has integer
@@ -12,7 +12,8 @@ and "sections". Give absent sections zero bytes on the side without them.
 
 If a section grows, name it in the feature's "explanations" object and give
 the reason. Neither the file nor the section sum may grow in a W23 range.
-Supply paired text dumps for each target to check linked code and assets.
+Supply paired --tree, --map and --symbols text dumps for each target to check
+linked code and assets.
 """
 
 import argparse
@@ -25,11 +26,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FEATURES = ("default", "next")
+FORBIDDEN_CRATE = re.compile(
+    r"^(?:(?:lib|rust[-_])?brotli(?:[-_]?(?:decompressor|dec|enc|common|sys|ffi|2|c))?|cbrotli)$",
+    re.IGNORECASE,
+)
 FORBIDDEN = re.compile(
-    r"(?:^|[/\\\s(])companions[/\\]"
+    r"(?:^|[/\\\s(\"'=:,\[{])companions[/\\]"
     r"|weavon[-_](?:brotli|press|proof|einvoice[-_]eval)"
+    r"|(?:^|[\s/\\(\"'=:,\[{])(?:lib)?brotli(?:[-_]?(?:decompressor|dec|enc|common|sys|ffi|2|c))?"
+    r"(?:\s+v\d|::|\.(?:a|rlib|o|obj|lib|so|dylib|dll)|[-_][0-9a-f]{8,}\b)"
+    r"|brotli[-_]?(?:decompressor|dec|enc|common|sys|ffi)"
+    r"|(?:^|[\s(\"'=:,\[{])__?ZN6brotli\d"
+    r"|kBrotli|Brotli(?:Decompress|Decoder|Encoder|Compress|GetDictionary|Transform)"
     r"|brotli.{0,48}dict"
     r"|glyph[-_ ]?optics|glyph[-_ ]?(?:reference|ref)[-_ ]?(?:table|bank)"
+    r"|(?:xrechnung|factur[-_]?x|zugferd|en[-_]?16931|kosit|cen[-_]?en16931|cii[-_]?d(?:16b|25a1))"
+    r"[-_./\\ a-z0-9]{0,40}(?:schematron|rules|xsd|xslt?|closure(?:[-_]?bin)?|validator)"
+    r"|schematron[-_ ]?(?:rules|validator|closure|assets|bundle)"
     r"|(?:browser[-_ ]?)?editor[-_. /\\]*(?:bg[-_.])?wasm"
     r"|weavon(?:[-_]wasm)?(?:[-_]bg)?\.wasm"
     r"|web[/\\]\S*\.wasm",
@@ -119,7 +132,11 @@ def check_workspace(root: Path) -> None:
         raise ValueError("Cargo.toml must exclude the companions directory")
 
     def check_edge(where: str, name: str, path: str | None) -> None:
-        if FORBIDDEN.search(name) or (path and (root / path.replace("\\", "/")).resolve().is_relative_to(companions)):
+        if (
+            FORBIDDEN.search(name)
+            or FORBIDDEN_CRATE.match(name)
+            or (path and (root / path.replace("\\", "/")).resolve().is_relative_to(companions))
+        ):
             raise ValueError(f"{where} includes {name} {path or ''}".rstrip())
 
     for field in ("members", "default-members"):
@@ -129,21 +146,59 @@ def check_workspace(root: Path) -> None:
         for name, dep in deps.items():
             spec = dep if isinstance(dep, dict) else {}
             check_edge("Cargo.toml", spec.get("package", name), spec.get("path"))
+            git_url = spec.get("git")
+            if isinstance(git_url, str):
+                check_edge("Cargo.toml", git_url, None)
+
+    lockfile = root / "Cargo.lock"
+    if lockfile.is_file():
+        lock = tomllib.loads(lockfile.read_text(encoding="utf-8"))
+        for package in lock.get("package", []):
+            name = package["name"]
+            check_edge("Cargo.lock", name, None)
+            source = package.get("source")
+            if isinstance(source, str):
+                check_edge(f"Cargo.lock {name}", source, None)
+            for dep in package.get("dependencies", []):
+                check_edge(f"Cargo.lock {name}", dep.split()[0], None)
 
     for feature in FEATURES:
-        command = ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked", "--offline"]
+        command = ["cargo", "metadata", "--format-version", "1", "--locked", "--offline"]
         if feature == "next":
             command.extend(["--features", "weavon-cli/next"])
         proc = subprocess.run(command, cwd=root, capture_output=True, text=True)
         if proc.returncode:
             raise ValueError(f"{feature} cargo metadata failed. {proc.stderr.strip()}")
-        packages = json.loads(proc.stdout)["packages"]
+        data = json.loads(proc.stdout)
+        packages = data.get("packages")
+        resolve = data.get("resolve")
+        nodes = resolve.get("nodes") if isinstance(resolve, dict) else None
         if not isinstance(packages, list) or not packages:
             raise ValueError(f"no workspace packages for {feature}")
+        if not isinstance(nodes, list) or not nodes:
+            raise ValueError(f"no resolved dependency graph for {feature}")
+        by_id = {}
         for package in packages:
+            by_id[package["id"]] = package
             check_edge(feature, package["name"], package["manifest_path"])
             for dep in package["dependencies"]:
                 check_edge(f"{feature} {package['name']}", dep["name"], dep.get("path"))
+        def check_id(where: str, pkg_id: str) -> None:
+            pkg = by_id.get(pkg_id)
+            if pkg:
+                check_edge(where, pkg["name"], pkg["manifest_path"])
+            else:
+                check_edge(where, pkg_id, None)
+
+        for node in nodes:
+            node_id = node["id"]
+            check_id(f"{feature} resolve", node_id)
+            for dep_id in node.get("dependencies", []):
+                check_id(f"{feature} resolve {node_id}", dep_id)
+            for dep in node.get("deps", []):
+                check_edge(f"{feature} resolve {node_id}", dep["name"], None)
+                if dep.get("pkg"):
+                    check_id(f"{feature} resolve {node_id}", dep["pkg"])
 
 
 def check_dump(path: Path, feature: str) -> None:
@@ -165,13 +220,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--ledger", type=Path, required=True)
-    for option in ("--tree", "--map", "--symbols"):
-        parser.add_argument(option, type=Path, nargs=2, metavar=("DEFAULT", "NEXT"), action="append", dest="dumps")
+    for option, dest in (("--tree", "trees"), ("--map", "maps"), ("--symbols", "symbols")):
+        parser.add_argument(option, type=Path, nargs=2, metavar=("DEFAULT", "NEXT"), action="append", dest=dest)
     args = parser.parse_args(argv)
     try:
+        missing = [
+            flag
+            for flag, pairs in (("--tree", args.trees), ("--map", args.maps), ("--symbols", args.symbols))
+            if not pairs
+        ]
+        if missing:
+            raise ValueError(f"missing required dump pairs {', '.join(missing)}")
+        dumps = [*args.trees, *args.maps, *args.symbols]
         check_workspace(args.root.resolve())
         totals = check_ledger(json.loads(args.ledger.read_text(encoding="utf-8"), object_pairs_hook=unique_keys))
-        for pair in args.dumps or []:
+        for pair in dumps:
             for feature, path in zip(FEATURES, pair):
                 check_dump(path, feature)
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -179,7 +242,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     for feature, (files, sections) in totals.items():
         print(f"PASS {feature} workspace and W23 ledger, file {files:+} B, sections {sections:+} B")
-    print(f"Checked {len(args.dumps or [])} pairs of text dumps")
+    print(f"Checked {len(dumps)} pairs of text dumps")
     return 0
 
 

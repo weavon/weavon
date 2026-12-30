@@ -31,7 +31,7 @@ CAPS = {
     "x86_64-unknown-linux-musl": 15_399_999,
     "x86_64-pc-windows-msvc": 15_999_999,
 }
-STRETCH_GOAL = 8_999_999
+STRETCH_GOAL = 9_000_000
 
 
 @dataclass(frozen=True)

@@ -102,26 +102,48 @@ class ExclusionTests(unittest.TestCase):
         self.ledger = self.root / "ledger.json"
         self.ledger.write_text(json.dumps(ledger()))
         self.package = {
+            "id": f"path+file://{self.root}/crates/core#core@0.1.0",
             "name": "core", "manifest_path": str(self.root / "crates/core/Cargo.toml"),
             "dependencies": [{"name": "weavon-companion-ipc", "path": str(self.root / "crates/ipc")}],
         }
+        self.tree = self.root / "clean.tree"
+        self.map = self.root / "clean.map"
+        self.symbols = self.root / "clean.nm"
+        self.tree.write_text("weavon-cli v1\n└── weavon-companion-ipc v1\n")
+        self.map.write_text("00001000 T weavon_cos::stage::decode_brotli\n")
+        self.symbols.write_text(
+            "00001000 T weavon_cli::companion::pdf::Stages::brotli\n"
+            "00001010 T weavon_cos::pdfx::facturx::check_facturx\n"
+            "00001020 T weavon_companion_ipc::protocol::JobMeta::PdfBrotli\n"
+        )
 
-    def run_gate(self, *args, next_metadata=None, code=0):
+    def default_dumps(self):
+        return [
+            "--tree", self.tree, self.tree,
+            "--map", self.map, self.map,
+            "--symbols", self.symbols, self.symbols,
+        ]
+
+    def run_gate(self, *args, next_metadata=None, code=0, with_dumps=True):
         calls = []
 
         def cargo(command, **kwargs):
             calls.append(command)
-            metadata = {"packages": [self.package]}
+            metadata = {
+                "packages": [self.package],
+                "resolve": {"nodes": [{"id": self.package["id"], "dependencies": [], "deps": []}]},
+            }
             if "--features" in command and next_metadata is not None:
                 metadata = next_metadata
             return subprocess.CompletedProcess(command, code, json.dumps(metadata), "metadata failed")
 
+        extra = list(args) if args or not with_dumps else self.default_dumps()
         with (
             patch.object(subprocess, "run", cargo),
             redirect_stderr(io.StringIO()) as err,
             redirect_stdout(io.StringIO()) as out,
         ):
-            status = gate.main(["--root", str(self.root), "--ledger", str(self.ledger), *map(str, args)])
+            status = gate.main(["--root", str(self.root), "--ledger", str(self.ledger), *map(str, extra)])
         self.output = out.getvalue() + err.getvalue()
         self.commands = calls
         return status
@@ -149,7 +171,7 @@ class ExclusionTests(unittest.TestCase):
         self.assertNotIn("--features", self.commands[0])
         self.assertIn("weavon-cli/next", self.commands[1])
         for command in self.commands:
-            self.assertIn("--no-deps", command)
+            self.assertNotIn("--no-deps", command)
             self.assertIn("--format-version", command)
         self.assertIn("default", self.output)
         self.assertIn("next", self.output)
@@ -171,8 +193,12 @@ class ExclusionTests(unittest.TestCase):
             dep = {"name": "foreign", "rename": "alias", "kind": kind, "optional": True,
                    "path": str(self.root / "companions/foreign"), "target": "cfg(windows)"}
             package = dict(self.package, dependencies=[dep])
+            meta = {
+                "packages": [package],
+                "resolve": {"nodes": [{"id": package["id"], "dependencies": [], "deps": []}]},
+            }
             with self.subTest(kind=kind):
-                self.assertNotEqual(self.run_gate(next_metadata={"packages": [package]}), 0)
+                self.assertNotEqual(self.run_gate(next_metadata=meta), 0)
                 self.assertIn("next", self.output)
                 self.assertIn("foreign", self.output)
         self.package["manifest_path"] = str(self.root / "companions/foreign/Cargo.toml")
@@ -197,9 +223,20 @@ class ExclusionTests(unittest.TestCase):
     def test_cargo_failure_or_invalid_metadata_cannot_pass(self):
         self.assertNotEqual(self.run_gate(code=1), 0)
         self.assertIn("metadata failed", self.output)
-        for data in ({}, {"packages": []}, {"packages": [{}]}):
+        for data in ({}, {"packages": []}, {"packages": [{}]}, {"packages": [self.package], "resolve": None}):
             with self.subTest(data=data):
                 self.assertNotEqual(self.run_gate(next_metadata=data), 0)
+
+    def test_requires_paired_tree_map_and_symbols_dumps(self):
+        self.assertNotEqual(self.run_gate(with_dumps=False), 0)
+        for omitted in ("--tree", "--map", "--symbols"):
+            args = []
+            for option, path in (("--tree", self.tree), ("--map", self.map), ("--symbols", self.symbols)):
+                if option != omitted:
+                    args.extend([option, path, path])
+            with self.subTest(omitted=omitted):
+                self.assertNotEqual(self.run_gate(*args), 0)
+                self.assertIn(omitted, self.output)
 
     def test_rejects_leaked_symbols_assets_and_tree_paths_in_either_build(self):
         clean, dirty = self.root / "clean", self.root / "dirty"
@@ -211,20 +248,100 @@ class ExclusionTests(unittest.TestCase):
             "brotli::dictionary", "libbrotli_common.a(dictionary.o)", "glyph_reference_table", "weavon_glyph_optics",
             "browser_editor_wasm_payload", "web/editor_bg.wasm", "weavon_wasm_bg.wasm",
             r"C:\src\companions\unlisted\lib.obj", "companions/other/src/lib.rs",
+            "brotli v" + "7.0.0", "brotli2 v" + "0.3.3", "brotli-decompressor v" + "4.0.1", "libbrotlidec.a",
+            "brotli_decompressor::decode::BrotliDecompressStream",
+            "brotli::enc::BrotliCompress",
+            "__ZN6brotli3enc8compressE",
+            "_XRECHNUNG_SCHEMATRON_RULES", "_FACTURX_CII_D25A1_XSD", "_CEN_EN16931_CLOSURE_BIN",
+            "Factur-X_1.07.2_EXTENDED.xsd",
+            'path="companions/press/src/lib.rs"', "path='companions/other/src/lib.rs'",
+            "src=companions/other/lib.rs",
         ):
             dirty.write_text(f"symbols\n00001010 T {leak}\n")
             for option, files in (("--map", (dirty, clean)), ("--symbols", (clean, dirty)), ("--tree", (dirty, clean))):
+                args = []
+                for flag, default_file in (("--tree", self.tree), ("--map", self.map), ("--symbols", self.symbols)):
+                    pair = files if flag == option else (default_file, default_file)
+                    args.extend([flag, *pair])
                 with self.subTest(leak=leak, option=option):
-                    self.assertNotEqual(self.run_gate(option, *files), 0)
+                    self.assertNotEqual(self.run_gate(*args), 0)
                     self.assertIn("dirty:2", self.output)
+
+    def test_rejects_forbidden_entries_in_cargo_lock(self):
+        (self.root / "Cargo.lock").write_text('version = 4\n[[package]]\nname = "brotli"\nversion = "7.0.0"\n')
+        self.assertNotEqual(self.run_gate(), 0)
+        self.assertIn("Cargo.lock", self.output)
 
     def test_empty_or_missing_dump_fails(self):
         path = self.root / "dump"
-        self.assertNotEqual(self.run_gate("--map", path, path), 0)
+        base = ["--tree", self.tree, self.tree, "--symbols", self.symbols, self.symbols]
+        self.assertNotEqual(self.run_gate(*base, "--map", path, path), 0)
         path.write_text("  \n")
-        self.assertNotEqual(self.run_gate("--map", path, path), 0)
+        self.assertNotEqual(self.run_gate(*base, "--map", path, path), 0)
         path.write_bytes(b"\x00\x00")
-        self.assertNotEqual(self.run_gate("--map", path, path), 0)
+        self.assertNotEqual(self.run_gate(*base, "--map", path, path), 0)
+
+    def test_real_cargo_metadata_catches_transitive_and_direct_leaks(self):
+        def build_workspace(name: str, cli_deps: str, cli_next: str = "", bridge_deps: str = ""):
+            ws = self.root / name
+            (ws / "crates/weavon-cli/src").mkdir(parents=True)
+            (ws / "vendor/bridge/src").mkdir(parents=True)
+            (ws / "vendor/brotli/src").mkdir(parents=True)
+            (ws / "companions/press/src").mkdir(parents=True)
+            (ws / "companions/secret/src").mkdir(parents=True)
+            (ws / "Cargo.toml").write_text(
+                '[workspace]\nresolver = "2"\nmembers = ["crates/weavon-cli"]\n'
+                'exclude = ["companions", "vendor/bridge", "vendor/brotli"]\n'
+            )
+            (ws / "crates/weavon-cli/Cargo.toml").write_text(
+                f'[package]\nname = "weavon-cli"\nversion = "0.1.0"\nedition = "2021"\n'
+                f'[features]\nnext = [{cli_next}]\n'
+                f'[dependencies]\n{cli_deps}\n'
+            )
+            (ws / "crates/weavon-cli/src/lib.rs").write_text("")
+            (ws / "vendor/bridge/Cargo.toml").write_text(
+                '[workspace]\n[package]\nname = "bridge"\nversion = "0.1.0"\nedition = "2021"\n'
+                f'[dependencies]\n{bridge_deps}\n'
+            )
+            (ws / "vendor/bridge/src/lib.rs").write_text("")
+            (ws / "vendor/brotli/Cargo.toml").write_text(
+                '[workspace]\n[package]\nname = "brotli"\nversion = "7.0.0"\nedition = "2021"\n'
+            )
+            (ws / "vendor/brotli/src/lib.rs").write_text("")
+            (ws / "companions/press/Cargo.toml").write_text(
+                '[workspace]\n[package]\nname = "weavon-press"\nversion = "0.1.0"\nedition = "2021"\n'
+            )
+            (ws / "companions/press/src/lib.rs").write_text("")
+            (ws / "companions/secret/Cargo.toml").write_text(
+                '[workspace]\n[package]\nname = "harmless-helper"\nversion = "0.1.0"\nedition = "2021"\n'
+            )
+            (ws / "companions/secret/src/lib.rs").write_text("")
+            subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=ws, check=True, capture_output=True)
+            return ws
+
+        def run_real(ws: Path) -> tuple[int, str]:
+            with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                status = gate.main(["--root", str(ws), "--ledger", str(self.ledger), *map(str, self.default_dumps())])
+            return status, out.getvalue() + err.getvalue()
+
+        status, output = run_real(build_workspace("real-clean", 'bridge = { path = "../../vendor/bridge" }'))
+        self.assertEqual(status, 0, output)
+
+        for label, cli_deps, cli_next, bridge_deps, expected in (
+            ("real-transitive", 'bridge = { path = "../../vendor/bridge" }', "",
+             'weavon-press = { path = "../../companions/press" }', ("weavon-press",)),
+            ("real-path-only-transitive", 'bridge = { path = "../../vendor/bridge" }', "",
+             'harmless-helper = { path = "../../companions/secret" }', ("harmless-helper",)),
+            ("real-next-only", 'bridge = { path = "../../vendor/bridge", optional = true }', '"dep:bridge"',
+             'harmless-helper = { path = "../../companions/secret" }', ("next", "harmless-helper")),
+            ("real-brotli", 'brotli = { path = "../../vendor/brotli" }', "", "", ("brotli",)),
+        ):
+            with self.subTest(case=label):
+                ws = build_workspace(label, cli_deps, cli_next=cli_next, bridge_deps=bridge_deps)
+                status, output = run_real(ws)
+                self.assertNotEqual(status, 0, output)
+                for needle in expected:
+                    self.assertIn(needle, output)
 
     def test_duplicate_or_invalid_json_fails(self):
         for text in ("{", "null", self.ledger.read_text().replace('".text": 60', '".text": 0, ".text": 60')):
