@@ -1,5 +1,9 @@
 //! Writes a laid-out document as a DOCX file. It can apply the styles of a reference file.
 //!
+//! This crate sits in the workspace as the DOCX emission layer for upcoming
+//! PDF-to-DOCX decompilation, reference style transfer (`--like`), and
+//! scene-level DOCX output.
+//!
 //! - [`SceneDoc`] is the document: styles, sections, lists, blocks. It has no
 //!   measured boxes.
 //! - [`route`] selects the writer. In the mode for Pandoc there is no way to a

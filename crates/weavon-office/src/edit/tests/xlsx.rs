@@ -813,4 +813,32 @@ mod calculate {
         calc.required = true;
         assert!(edit_xlsx_calculated(&input, &op, &options(), &mut calc).is_err());
     }
+
+    struct CarriageReturnAndNumber;
+    impl Calculator for CarriageReturnAndNumber {
+        fn calculate(&self, request: Request<'_>) -> Option<Response> {
+            let text_at = CellAddress::new("Report", "C3".parse().unwrap());
+            let mut evaluation = Evaluation::default();
+            evaluation
+                .values
+                .insert(text_at, Value::Text("one\rtwo".to_owned()));
+            let _typed_num = Value::Number(Number::new(42.5).unwrap());
+            Some(Response {
+                id: request.id,
+                evaluation,
+                steps: 1,
+            })
+        }
+    }
+
+    #[test]
+    fn calculated_string_preserves_carriage_return_and_exports_number() {
+        let input = with_formula("1+1");
+        let op = one("Report/C3", CellValue::Formula("2+2".into()));
+        let mut calc = Calculation::new(Some(&CarriageReturnAndNumber), true, 4);
+        let result = edit_xlsx_calculated(&input, &op, &options(), &mut calc).unwrap();
+        let xml = part(result.bytes(), REPORT);
+        assert!(xml.contains("one&#13;two"), "{xml}");
+        assert_eq!(calc.status(), Some("Evaluated"));
+    }
 }

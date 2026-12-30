@@ -12,7 +12,7 @@ use super::{
 use crate::edit::{markup, tree::Vocab};
 pub use model::{CellAddress, CellContent, CellPos, FormulaState};
 pub use weavon_xlsx_adapter::{
-    BudgetExhausted, CellValue as Value, Evaluation, Refusal, UnevaluatedCause, Workbook,
+    BudgetExhausted, CellValue as Value, Evaluation, Number, Refusal, UnevaluatedCause, Workbook,
 };
 
 /// The service operation in the press companion.
@@ -159,6 +159,7 @@ fn encode_xstring(text: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
+            '\r' => out.push_str("&#13;"),
             '_' if is_xstring_escape(text.get(at..).unwrap_or_default()) => {
                 out.push_str("_x005F_");
             }

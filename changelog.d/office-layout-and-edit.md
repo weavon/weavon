@@ -1,0 +1,12 @@
+### Added
+
+- Word font metrics, paragraph pagination, and layout rules crates (`weavon-office-metrics`, `weavon-office-pagination`, `weavon-office-layout-rules`) for native Word-to-PDF layout and keep rules.
+- PowerPoint theme, placeholder, table, and DrawingML geometry scene resolution (`weavon-pptx-scene`) with bounded guide evaluation.
+- Spreadsheet formula dependency tracking and host calculation hooks (`weavon-xlsx-adapter`), plus `--recalculate` on `weavon edit` and `Number` re-exported from `weavon::edit::calculation`.
+- Revision-bound document selection and patch commands `weavon edit checkout` and `weavon edit commit` (`weavon-agent-edit`).
+- DOCX scene reconstruction behind `-V docx-reconstruct=true`, preserving hyperlinks, tab formatting, run borders and shading, themed RGB links, four-slot font sets, section columns, page numbering formats, vertical alignment, and offset table rows.
+
+### Fixed
+
+- Preserve carriage returns in cached XLSX formula string results during recalculation.
+- Strip paragraph mark revision tags from the generated run properties when filling an empty tracked Word paragraph.
