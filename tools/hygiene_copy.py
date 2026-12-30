@@ -27,7 +27,32 @@ FLAG = re.compile(r"(?<!\S)(--[a-z][a-z0-9-]*|-[a-zA-Z])(?=[\s=]|$)")
 EXAMPLE = re.compile(r"(?:^\s*(?:\$ )?|`|<code(?:\s[^>]*)?>)weavon\s+([^`<>|;\n]+)")
 SITE_OPTION = re.compile(r"(?:<code(?:\s[^>]*)?>|`)(--[a-z][a-z0-9-]*)(?=\s|=|`|</code>)")
 HELP = "crates/weavon-cli/cold_texts.txt"
+REGISTRY = "crates/weavon-buildutil/src/cli_spec.tsv"
 CONTRACT = "crates/weavon-cli/tests/contract_v04/contract.txt"
+BUILTIN_HELP_TOPICS = frozenset({
+    "agent", "all", "--all", "exit-codes", "licenses", "licences", "version", "selftest", "help", "-h", "--help",
+})
+INTERNAL_HELP_TOPICS = frozenset({"native-options", "pdfinfo", "noedit", "noindex"})
+
+
+def registry_rows(root: Path) -> list[list[str]]:
+    path = root / REGISTRY
+    if not path.is_file():
+        return []
+    return [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()[1:] if line]
+
+
+def help_topics(root: Path) -> set[str]:
+    topics = set(BUILTIN_HELP_TOPICS)
+    rows = registry_rows(root)
+    if rows:
+        topics.add("old")
+    for row in rows:
+        if len(row) < 5 or not row[4]:
+            continue
+        if row[0] == "group" or (row[0] == "topic" and row[4] not in INTERNAL_HELP_TOPICS):
+            topics.add(row[4])
+    return topics
 
 
 def command_options(root: Path) -> dict[str, set[str]]:
@@ -45,6 +70,14 @@ def command_options(root: Path) -> dict[str, set[str]]:
             commands.setdefault(name, set()).add(flag)
         else:
             commands.setdefault(name, set())
+    for row in registry_rows(root):
+        if len(row) < 10 or not row[4]:
+            continue
+        kind, words, feature, flags = row[0], row[4], row[6], row[9]
+        if kind == "legacy" or (kind == "action" and feature != "reserved" and " " not in words):
+            slot = commands.setdefault(words, set())
+            if flags != "-":
+                slot.update(flags.split())
     for help_text in (root / HELP).read_text(encoding="utf-8").split("\f"):
         usage = re.search(r"^Usage:\s+weavon ([a-z-]+)\b", help_text, re.M)
         if usage and usage[1] in commands:
@@ -60,13 +93,12 @@ def command_options(root: Path) -> dict[str, set[str]]:
     return commands
 
 
-def command_errors(example: str, commands: dict[str, set[str]]) -> list[str]:
+def command_errors(example: str, commands: dict[str, set[str]], topics: set[str] | None = None) -> list[str]:
     words = example.split()
     name = words[0] if words else "convert"
     if name == "help":
-        if len(words) == 1 or words[1] in {
-            "agent", "all", "--all", "exit-codes", "licenses", "licences", "version", "selftest", "help", "-h", "--help",
-        }:
+        valid_topics = BUILTIN_HELP_TOPICS if topics is None else topics
+        if len(words) == 1 or words[1] in valid_topics:
             return []
         name = words[1]
     if name == "verify":
@@ -122,11 +154,12 @@ def check_public_copy(root: Path, tracked: list[str]) -> list[str]:
     commands = command_options(root)
     if "convert" not in commands:
         return [f"{CONTRACT}:1: missing CLI command list"]
+    topics = help_topics(root)
     known_flags = set.union(*commands.values()) | {"--features"}
     facts = ((RELEASE, version, "Weavon"), (ORACLE, oracle, "Pandoc"), (CRATES, count, "workspace crates"))
     findings = []
     for rel in tracked:
-        if not (public_page(rel) or rel in {"site/feed.xml", HELP}) or not (root / rel).is_file():
+        if not (public_page(rel) or rel in {"site/feed.xml", HELP, REGISTRY}) or not (root / rel).is_file():
             continue
         text = (root / rel).read_text(encoding="utf-8")
         for number, line in copy_lines(text, rel):
@@ -145,10 +178,10 @@ def check_public_copy(root: Path, tracked: list[str]) -> list[str]:
                         actual = next(value for value in match.groups() if value)
                         if actual != expected:
                             findings.append(prefix + f"stale {label} {actual}, expected {expected}")
-            if rel in {HELP, "docs/adr/0001-commands.md"} or "proposed `weavon help" in line:
+            if rel in {HELP, REGISTRY, "docs/adr/0001-commands.md"} or "proposed `weavon help" in line:
                 continue
             for example in EXAMPLE.findall(html.unescape(line)):
-                findings.extend(prefix + error for error in command_errors(example, commands))
+                findings.extend(prefix + error for error in command_errors(example, commands, topics))
             if rel.startswith("site/"):
                 for flag in SITE_OPTION.findall(line):
                     if flag not in known_flags:

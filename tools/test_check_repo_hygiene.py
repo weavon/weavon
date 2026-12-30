@@ -516,6 +516,30 @@ class RepoHygieneTests(unittest.TestCase):
             f"{hygiene.hygiene_copy.CONTRACT}:1: missing CLI command list",
         ])
 
+    def test_registry_flags_help_topics_and_wording_are_checked(self) -> None:
+        root = make_clean_repo(self.tmp)
+        make_command_contract(root)
+        write(
+            root,
+            hygiene.hygiene_copy.REGISTRY,
+            "kind\tid\tparent\tgroup\twords\ttarget\tfeature\tmin_args\toperands\tflags\t"
+            "effect\tpolicy\tjson_schema\tmcp\tsummary\tusage\texample\tpayload\n"
+            "group\t1\t-\t-\treading\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\n"
+            "legacy\t302\t-\t-\tbuild\tBuild\t-\t-\t[INPUTS...]\t--output -o\t-\t-\t-\t-\t"
+            "Build docs\t\"Usage: weavon build -o FILE\"\t-\t-\n"
+            "topic\t502\t-\t-\tvault\t-\t-\t-\t-\t-\t-\t-\t-\t-\t-\t\"Use Weavon 0.2.0\"\t-\t-\n",
+        )
+        write(
+            root,
+            "docs/GUIDE.md",
+            "`weavon build a.md -o b.pdf` `weavon help reading` `weavon help old` "
+            "`weavon help vault` `weavon help missing`\n",
+        )
+        self.assertEqual(hygiene.run_checks(root, only=["public-copy"])["public-copy"], [
+            f"{hygiene.hygiene_copy.REGISTRY}:4: stale Weavon 0.2.0, expected 0.3.0",
+            "docs/GUIDE.md:1: unknown help topic 'weavon help missing'",
+        ])
+
     def test_history_marker_permits_marked_line_and_flags_unmarked_line(self) -> None:
         root = make_clean_repo(self.tmp)
         (root / "docs/GUIDE.md").write_text(
