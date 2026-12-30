@@ -280,12 +280,10 @@ pub(super) fn finish_document(
     if stream_json {
         context.set_translations(None);
     } else {
-        load_translations(
-            document_language(doc).as_deref(),
-            Phase::Writer,
-            data_dir,
-            context,
-        );
+        let doc_lang = document_language(doc);
+        if doc_lang.is_some() || !weavon::has_explicit_translations(context) {
+            load_translations(doc_lang.as_deref(), Phase::Writer, data_dir, context);
+        }
     }
     // Pandoc shifts the headings after the filters.
     shift_headings(doc, settings.shift_heading_level_by);

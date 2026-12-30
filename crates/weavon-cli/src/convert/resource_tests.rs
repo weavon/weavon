@@ -277,6 +277,69 @@ fn boolean_lang_is_text() {
 }
 
 #[test]
+fn latex_setdefaultlanguage_survives_to_writer_unless_overridden_by_lang_metadata() {
+    let run = |files: &[(&str, &str)], compat: CompatMode, lang_override: Option<&str>| {
+        let mut host = PureHost::default();
+        for (name, text) in files {
+            host.files.insert((*name).into(), text.as_bytes().to_vec());
+        }
+        let mut context = Context::new(Box::new(host));
+        context.set_compat_mode(compat);
+        let mut settings = Settings {
+            from: Some("latex".to_owned()),
+            to: Some("html".to_owned()),
+            template: Some("tpl.html".to_owned()),
+            ..Settings::default()
+        };
+        if let Some(lang) = lang_override {
+            settings
+                .metadata
+                .push(("lang".to_owned(), MetaValue::MetaString(lang.into())));
+        }
+        let converted = convert(
+            &settings,
+            &["doc.tex".to_owned()],
+            "/u",
+            &mut context,
+            Captures::default(),
+            None,
+            false,
+            false,
+        )
+        .unwrap();
+        String::from_utf8(converted.into_bytes()).unwrap()
+    };
+
+    let files_with_user_en = [
+        ("doc.tex", r"\setdefaultlanguage{german}\figurename."),
+        ("tpl.html", "$abstract-title$ $body$"),
+        ("/u/translations/en.yaml", "Abstract: CustomEnAbstract\n"),
+    ];
+    let files_default = [
+        ("doc.tex", r"\setdefaultlanguage{german}\figurename."),
+        ("tpl.html", "$abstract-title$ $body$"),
+    ];
+
+    for compat in [CompatMode::Pandoc, CompatMode::Native] {
+        assert_eq!(
+            run(&files_with_user_en, compat, None),
+            "Zusammenfassung <p>Abbildung.</p>",
+            "compat={compat:?}"
+        );
+        assert_eq!(
+            run(&files_with_user_en, compat, Some("en")),
+            "CustomEnAbstract <p>Abbildung.</p>",
+            "override user en compat={compat:?}"
+        );
+        assert_eq!(
+            run(&files_default, compat, Some("en")),
+            "Abstract <p>Abbildung.</p>",
+            "override default en compat={compat:?}"
+        );
+    }
+}
+
+#[test]
 fn the_sandbox_read_skips_a_folder() {
     let folder = out_path("named-folder");
     std::fs::create_dir_all(&folder).unwrap();

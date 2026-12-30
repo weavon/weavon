@@ -28,6 +28,7 @@ pub struct LangTagLookup {
 /// script fall back to `zh-Hant` for `TW`, `HK`, and `MO` regions and
 /// `zh-Hans` otherwise. Returns `None` when `tag` does not begin with a valid
 /// BCP 47 language subtag.
+#[inline(never)]
 pub fn lang_candidates(tag: &str, native_zh_fallback: bool) -> Option<LangTagLookup> {
     let text = tag.split(char::is_whitespace).next().unwrap_or("");
     let tokens: Vec<&str> = text.split(['-', '_']).collect();
@@ -45,10 +46,7 @@ pub fn lang_candidates(tag: &str, native_zh_fallback: bool) -> Option<LangTagLoo
         let mut language = primary.to_ascii_lowercase();
         for _ in 0..3 {
             match take(&mut index, is_alpha_3) {
-                Some(ext) => {
-                    language.push('-');
-                    language.push_str(&ext.to_ascii_lowercase());
-                }
+                Some(ext) => push_lower(&mut language, ext),
                 None => break,
             }
         }
@@ -62,30 +60,23 @@ pub fn lang_candidates(tag: &str, native_zh_fallback: bool) -> Option<LangTagLoo
 
     let mut full = base.clone();
     if let Some(script) = &script {
-        full.push('-');
-        full.push_str(script);
+        push_raw(&mut full, script);
     }
     if let Some(region) = &region {
-        full.push('-');
-        full.push_str(region);
+        push_raw(&mut full, region);
     }
     while let Some(variant) = take(&mut index, is_variant) {
-        full.push('-');
-        full.push_str(&variant.to_ascii_lowercase());
+        push_lower(&mut full, variant);
     }
     while let Some(singleton) = take(&mut index, is_singleton) {
-        full.push('-');
-        full.push_str(&singleton.to_ascii_lowercase());
+        push_lower(&mut full, singleton);
         while let Some(attribute) = take(&mut index, is_alnum_3_8) {
-            full.push('-');
-            full.push_str(&attribute.to_ascii_lowercase());
+            push_lower(&mut full, attribute);
         }
         while let Some(key) = take(&mut index, is_alpha_2) {
-            full.push('-');
-            full.push_str(key);
+            push_raw(&mut full, key);
             while let Some(value) = take(&mut index, is_alnum_3_8) {
-                full.push('-');
-                full.push_str(value);
+                push_raw(&mut full, value);
             }
         }
     }
@@ -171,13 +162,29 @@ fn is_alnum_3_8(token: &str) -> bool {
     (3..=8).contains(&token.len()) && is_alnums(token)
 }
 
+fn push_raw(dst: &mut String, token: &str) {
+    dst.push('-');
+    dst.push_str(token);
+}
+
+fn push_lower(dst: &mut String, token: &str) {
+    dst.push('-');
+    for byte in token.bytes() {
+        dst.push(byte.to_ascii_lowercase() as char);
+    }
+}
+
 fn title_case(token: &str) -> String {
-    let lower = token.to_ascii_lowercase();
-    let mut chars = lower.chars();
-    chars
-        .next()
-        .map(|first| crate::concat2(&first.to_ascii_uppercase().to_string(), chars.as_str()))
-        .unwrap_or_default()
+    let mut out = String::with_capacity(token.len());
+    for (index, byte) in token.bytes().enumerate() {
+        let ch = if index == 0 {
+            byte.to_ascii_uppercase()
+        } else {
+            byte.to_ascii_lowercase()
+        };
+        out.push(ch as char);
+    }
+    out
 }
 
 /// Returns the label table for an exact BCP 47 tag. ASCII case does not matter.

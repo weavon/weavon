@@ -1181,3 +1181,70 @@ fn standalone_typst_localizes_abstract_title_from_lang_and_honors_override() {
     assert!(typst.contains("abstract-title: [Sommaire]"), "{typst}");
     assert!(!typst.contains("abstract-title: [Résumé]"), "{typst}");
 }
+
+#[cfg(feature = "latex")]
+#[test]
+fn latex_reader_language_survives_to_writer_unless_overridden_by_metadata() {
+    for compat in ["pandoc-3.15", "native"] {
+        let output = convert(json!({
+            "input": r"\setdefaultlanguage{german}\figurename.",
+            "from": "latex",
+            "to": "html",
+            "compat": compat,
+            "template": "$abstract-title$ $body$",
+        }));
+        assert_eq!(
+            text(&output),
+            "Zusammenfassung <p>Abbildung.</p>",
+            "compat={compat}"
+        );
+
+        let overridden = convert(json!({
+            "input": r"\setdefaultlanguage{german}\figurename.",
+            "from": "latex",
+            "to": "html",
+            "compat": compat,
+            "metadata": { "lang": "en" },
+            "template": "$abstract-title$ $body$",
+        }));
+        assert_eq!(
+            text(&overridden),
+            "Abstract <p>Abbildung.</p>",
+            "override compat={compat}"
+        );
+    }
+
+    for (lang, expected) in [
+        ("fr-CA", "Résumé"),
+        ("de", "Zusammenfassung"),
+        ("sr-Latn-RS", "Sažetak"),
+    ] {
+        let output = convert(json!({
+            "input": "Body.\n",
+            "from": "markdown",
+            "to": "html",
+            "compat": "pandoc-3.15",
+            "metadata": { "lang": lang },
+            "template": "$abstract-title$",
+        }));
+        assert_eq!(text(&output), expected, "lang={lang}");
+    }
+
+    let first = convert(json!({
+        "input": r"\setdefaultlanguage{german}\figurename.",
+        "from": "latex",
+        "to": "html",
+        "compat": "pandoc-3.15",
+        "template": "$abstract-title$ $body$",
+    }));
+    assert_eq!(text(&first), "Zusammenfassung <p>Abbildung.</p>");
+
+    let second = convert(json!({
+        "input": "Body.\n",
+        "from": "markdown",
+        "to": "html",
+        "compat": "pandoc-3.15",
+        "template": "$abstract-title$ $body$",
+    }));
+    assert_eq!(text(&second), "Abstract <p>Body.</p>");
+}

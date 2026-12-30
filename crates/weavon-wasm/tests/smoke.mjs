@@ -706,12 +706,22 @@ await check("convert localizes abstract-title from document lang", () => {
     ["fr-CA", "Résumé"],
     ["de", "Zusammenfassung"],
     ["es", "Resumen"],
+    ["sr-Latn-RS", "Sažetak"],
   ]) {
     const md = `---\ntitle: Doc\nlang: ${lang}\nabstract: Body.\n---\n\nText.\n`;
     for (const compat of [pandocCompat, "native"]) {
       const html = weavon.convert({ input: md, from: "markdown", to: "html", standalone: true, compat });
       assert.ok(html.includes(`<div class="abstract-title">${expected}</div>`), `${lang} ${compat}: ${html}`);
     }
+    const viaMeta = weavon.convert({
+      input: "Body.\n",
+      from: "markdown",
+      to: "html",
+      compat: pandocCompat,
+      metadata: { lang },
+      template: "$abstract-title$",
+    });
+    assert.equal(viaMeta, expected, `metadata lang=${lang}: ${viaMeta}`);
   }
   const explicit = weavon.convert({
     input: "---\ntitle: Doc\nlang: fr\nabstract-title: Sommaire\nabstract: Body.\n---\n\nText.\n",
@@ -721,6 +731,47 @@ await check("convert localizes abstract-title from document lang", () => {
     compat: pandocCompat,
   });
   assert.ok(explicit.includes('<div class="abstract-title">Sommaire</div>'), explicit);
+
+  const reset = weavon.convert({
+    input: "Body.\n",
+    from: "markdown",
+    to: "html",
+    compat: pandocCompat,
+    template: "$abstract-title$",
+  });
+  assert.equal(reset, "Abstract", `reset after lang: ${reset}`);
+
+  if (weavon.formats().input.includes("latex")) {
+    for (const compat of [pandocCompat, "native"]) {
+      const german = weavon.convert({
+        input: String.raw`\setdefaultlanguage{german}\figurename.`,
+        from: "latex",
+        to: "html",
+        compat,
+        template: "$abstract-title$ $body$",
+      });
+      assert.equal(german, "Zusammenfassung <p>Abbildung.</p>", `latex ${compat}: ${german}`);
+
+      const overridden = weavon.convert({
+        input: String.raw`\setdefaultlanguage{german}\figurename.`,
+        from: "latex",
+        to: "html",
+        compat,
+        metadata: { lang: "en" },
+        template: "$abstract-title$ $body$",
+      });
+      assert.equal(overridden, "Abstract <p>Abbildung.</p>", `latex override ${compat}: ${overridden}`);
+    }
+
+    const afterLatex = weavon.convert({
+      input: "Body.\n",
+      from: "markdown",
+      to: "html",
+      compat: pandocCompat,
+      template: "$abstract-title$ $body$",
+    });
+    assert.equal(afterLatex, "Abstract <p>Body.</p>", `after latex: ${afterLatex}`);
+  }
 });
 
 for (const [name, run] of playgroundChecks(createWeavon, wasmBytes, weavon)) {

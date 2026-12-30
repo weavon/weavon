@@ -41,6 +41,7 @@ enum KeptDoc {
     Document {
         doc: Pandoc,
         media: weavon::MediaBag,
+        reader_translations: Option<std::collections::BTreeMap<weavon::Text, weavon::Text>>,
     },
     Joined(join::JoinedRead),
 }
@@ -53,7 +54,10 @@ struct KeptRead {
 }
 
 pub(super) enum ReusedRead {
-    Document(Pandoc),
+    Document(
+        Pandoc,
+        Option<std::collections::BTreeMap<weavon::Text, weavon::Text>>,
+    ),
     Joined(join::JoinedRead),
 }
 
@@ -102,9 +106,13 @@ impl SharedRead {
         context.append_log(kept.log);
         self.replayed = Some(start..context.log().len());
         match kept.content {
-            KeptDoc::Document { doc, media } => {
+            KeptDoc::Document {
+                doc,
+                media,
+                reader_translations,
+            } => {
                 context.media = media;
-                Some(ReusedRead::Document(doc))
+                Some(ReusedRead::Document(doc, reader_translations))
             }
             KeptDoc::Joined(joined) => Some(ReusedRead::Joined(joined)),
         }
@@ -121,11 +129,15 @@ impl SharedRead {
             && self.kept.is_none()
             && !self.last
         {
+            let reader_translations = weavon::has_explicit_translations(context)
+                .then(|| context.state.translations.clone())
+                .flatten();
             self.kept = Some(KeptRead {
                 key,
                 content: KeptDoc::Document {
                     doc: doc.clone(),
                     media: context.media.clone(),
+                    reader_translations,
                 },
                 log: context.log().at(read_start..).to_vec(),
             });
@@ -260,7 +272,12 @@ pub(super) fn load_document(
         );
         context.release_messages();
         let doc = match reused {
-            ReusedRead::Document(doc) => doc,
+            ReusedRead::Document(doc, reader_translations) => {
+                if let Some(table) = reader_translations {
+                    context.set_translations(Some(table));
+                }
+                doc
+            }
             ReusedRead::Joined(joined) => finish_joined_read(
                 job,
                 format,

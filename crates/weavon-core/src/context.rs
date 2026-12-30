@@ -24,7 +24,10 @@ mod template;
 mod tests;
 mod translations;
 
-pub use translations::{metadata_language, set_language, set_language_from_meta};
+use translations::TranslationOrigin;
+pub use translations::{
+    has_explicit_translations, metadata_language, set_language, set_language_from_meta,
+};
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -324,6 +327,7 @@ struct ContextPrivate {
     missing_translation: Option<(Text, Text)>,
     /// The loader of [`Context::set_lazy_translations`], until the first term lookup.
     pending_translations: Option<TranslationLoader>,
+    translation_origin: TranslationOrigin,
     compat: CompatMode,
     source_map: SourceMap,
     span_table: SpanTable,
@@ -443,120 +447,6 @@ impl Context {
         Ok(())
     }
 
-    /// Returns the translated label. Uses English when no table is set.
-    /// Reports a warning each time a configured table has no entry for the label.
-    /// Returns empty text for a missing entry.
-    pub fn term(&mut self, term: Term) -> Text {
-        self.load_pending_translations();
-        self.report_missing_translation();
-        let key = term.key();
-        let Some(translations) = &self.state.translations else {
-            return crate::shared::text_from(
-                weavon_data::terms::term_table("en")
-                    .and_then(|table| table.iter().find(|(name, _)| *name == key))
-                    .map_or(key, |(_, value)| value),
-            );
-        };
-        if let Some(value) = translations.get(key) {
-            return value.clone();
-        }
-        self.report(LogMessage::NoTranslation(crate::shared::text_from(key)));
-        Text::default()
-    }
-
-    /// Sets the table for a new translation phase. Uses English if the table is absent.
-    ///
-    /// The call replaces a loader of [`Context::set_lazy_translations`].
-    pub fn set_translations(&mut self, translations: Option<BTreeMap<Text, Text>>) {
-        self.inner.pending_translations = None;
-        self.state.translations = translations;
-        self.inner.missing_translation = None;
-    }
-
-    /// Starts a new translation phase whose table `loader` sets on the first
-    /// term lookup. A conversion that looks up no term does not load the table.
-    ///
-    /// Until the load, the phase uses English, as after `set_translations(None)`.
-    /// [`Context::set_translations`] and [`Context::set_translation_missing`]
-    /// replace the loader.
-    ///
-    /// ```
-    /// use weavon_core::{Context, Term};
-    ///
-    /// let mut context = Context::pure();
-    /// context.set_lazy_translations(Box::new(|context: &mut Context| {
-    ///     context.set_translations(Some([("Figure".into(), "Abbildung".into())].into()));
-    /// }));
-    /// assert!(context.state.translations.is_none());
-    /// assert_eq!(context.term(Term::Figure), "Abbildung");
-    /// ```
-    pub fn set_lazy_translations(&mut self, loader: TranslationLoader) {
-        self.set_translations(None);
-        self.inner.pending_translations = Some(loader);
-    }
-
-    /// Runs the loader of [`Context::set_lazy_translations`] now, if it did not
-    /// run yet. Call it before a direct read of `state.translations`.
-    pub fn load_pending_translations(&mut self) {
-        if let Some(loader) = self.inner.pending_translations.take() {
-            loader(self);
-        }
-    }
-
-    /// Returns the translation table of the current phase, after the loader
-    /// of [`Context::set_lazy_translations`] ran. `None` means English. Use
-    /// it in place of a direct read of `state.translations`, which is still
-    /// `None` while the loader waits.
-    ///
-    /// ```
-    /// use weavon_core::Context;
-    ///
-    /// let mut context = Context::pure();
-    /// context.set_lazy_translations(Box::new(|context: &mut Context| {
-    ///     context.set_translations(Some([("Figure".into(), "Abbildung".into())].into()));
-    /// }));
-    /// let table = context.translations_loaded();
-    /// assert_eq!(table.and_then(|t| t.get("Figure")).map(|v| v.as_str()), Some("Abbildung"));
-    /// ```
-    pub fn translations_loaded(&mut self) -> Option<&BTreeMap<Text, Text>> {
-        self.load_pending_translations();
-        self.state.translations.as_ref()
-    }
-
-    /// Returns `true` while a loader of [`Context::set_lazy_translations`] waits
-    /// for the first term lookup.
-    pub fn has_pending_translations(&self) -> bool {
-        self.inner.pending_translations.is_some()
-    }
-
-    /// Records a missing table for a new translation phase.
-    /// The first term lookup reports the locale and path.
-    ///
-    /// The call replaces a loader of [`Context::set_lazy_translations`].
-    pub fn set_translation_missing(&mut self, locale: Text, path: Text) {
-        self.inner.pending_translations = None;
-        self.state.translations = Some(BTreeMap::new());
-        self.inner.missing_translation = Some((locale, path));
-        for hold in &mut self.inner.held {
-            hold.reported_missing_translation = false;
-        }
-    }
-
-    fn report_missing_translation(&mut self) {
-        let missing = if let Some(hold) = self.inner.held.last_mut() {
-            if hold.reported_missing_translation {
-                return;
-            }
-            hold.reported_missing_translation = true;
-            self.inner.missing_translation.clone()
-        } else {
-            self.inner.missing_translation.take()
-        };
-        if let Some((locale, path)) = missing {
-            self.report(LogMessage::CouldNotLoadTranslations(locale, path));
-        }
-    }
-
     /// Makes a context that uses `host` for system access.
     #[inline(never)]
     pub fn new(host: Box<dyn Host>) -> Self {
@@ -574,6 +464,7 @@ impl Context {
                 record_info: true,
                 missing_translation: None,
                 pending_translations: None,
+                translation_origin: TranslationOrigin::Metadata,
                 compat: CompatMode::default(),
                 source_map: SourceMap::new(),
                 span_table: SpanTable::new(),

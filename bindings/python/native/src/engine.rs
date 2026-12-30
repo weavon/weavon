@@ -129,6 +129,7 @@ pub fn parse_document(
     check_input_size("input", input)?;
     let mode = opts.compat;
     context.set_compat_mode(mode);
+    weavon_core::set_language(context, None);
     context.report_progress(&ProgressEvent::new(Stage::Read));
     context.check_deadline()?;
 

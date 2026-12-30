@@ -329,31 +329,27 @@ pub(super) fn load_translations(
     context: &mut Context,
 ) {
     let text = lang.filter(|lang| !lang.is_empty()).unwrap_or("en");
-    if phase == Phase::Reader && text != "en" {
-        let Some(lookup) =
-            weavon_data::terms::lang_candidates(text, context.compat_mode().is_native())
-        else {
+    let pre_parsed = if phase == Phase::Reader && text != "en" {
+        let lookup = weavon_data::terms::lang_candidates(text, context.compat_mode().is_native());
+        if lookup.is_none() {
             context.report(LogMessage::InvalidLang(text.into_text()));
-            context.set_translations(Some(BTreeMap::new()));
-            return;
-        };
-        let data_dir = data_dir.to_owned();
-        context.set_lazy_translations(Box::new(move |context| {
-            load_translation_table(&lookup, &data_dir, context);
-        }));
-        return;
-    }
+        }
+        Some(lookup)
+    } else {
+        None
+    };
     let text = text_from(text);
     let data_dir = data_dir.to_owned();
-    context.set_lazy_translations(Box::new(
-        move |context| match weavon_data::terms::lang_candidates(
-            &text,
-            context.compat_mode().is_native(),
-        ) {
+    context.set_lazy_translations(Box::new(move |context| {
+        let lookup = match pre_parsed {
+            Some(lookup) => lookup,
+            None => weavon_data::terms::lang_candidates(&text, context.compat_mode().is_native()),
+        };
+        match lookup {
             Some(lookup) => load_translation_table(&lookup, &data_dir, context),
             None => context.set_translations(Some(BTreeMap::new())),
-        },
-    ));
+        }
+    }));
 }
 
 /// Sets the translation table of `lookup` now: the first file of the user
