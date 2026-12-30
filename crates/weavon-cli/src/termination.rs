@@ -110,9 +110,6 @@ fn watch_shallow_loop() {
 
 #[inline(never)]
 pub(crate) fn watch_shallow_blocking() -> Option<BlockingGuard> {
-    if !crate::shallow::in_shallow_main_thread() {
-        return None;
-    }
     #[cfg(unix)]
     {
         SHALLOW_DONE.store(false, Ordering::Release);
