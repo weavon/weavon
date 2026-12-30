@@ -401,18 +401,12 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
     }
 
     /// Checks that a subsequent required `{...}` group argument follows.
-    pub(super) fn require_group_arg(&self, spaces_only: bool, allow_gap: bool) -> R<()> {
+    pub(super) fn require_group_arg(&self) -> R<()> {
         if self.in_preamble {
             return Ok(());
         }
         let mut tokens = self.ahead();
-        if allow_gap {
-            let blank = |tok: &&Tok| {
-                matches!(tok.tag(), KindTag::Space)
-                    || (!spaces_only && matches!(tok.tag(), KindTag::Newline | KindTag::Comment))
-            };
-            while tokens.next_if(blank).is_some() {}
-        }
+        skip_option_gap(&mut tokens, 1);
         let Some(tok) = tokens.next() else {
             if let Some((call, origin, with_note)) = &self.expansion_call {
                 return Err(self.macro_not_found(call, *origin, false, *with_note));
@@ -422,7 +416,7 @@ impl<'p, 'a, 'c> ColdRef<'p, 'a, 'c> {
         if tok.tag() == KindTag::Open || self.expands(tok) {
             return Ok(());
         }
-        if tok.tag() == KindTag::Par && allow_gap && !spaces_only {
+        if tok.tag() == KindTag::Par {
             if !self.tok_text(tok).contains("\n\n") && tokens.next().is_none() {
                 return self.ends_inside("unexpected ()");
             }

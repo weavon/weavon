@@ -406,7 +406,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     fn parbox_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         self.start_command_options()?;
         self.closed_argument()?;
-        self.as_ref().require_group_arg(false, true)?;
+        self.as_ref().require_group_arg()?;
         self.argument_blocks_into(blocks)?;
         Ok(true)
     }
@@ -530,20 +530,24 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     fn addtocounter_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
-        self.start_record();
         self.bump();
         self.skip_word_spaces();
         self.star();
-        self.closed_argument()?;
-        let check = self.as_ref().require_group_arg(true, false);
-        if let Err(err) = check {
-            let _ = self.stop_record();
-            return Err(err);
-        }
-        self.closed_argument()?;
-        let raw = self.stop_record();
+        self.skip_word_spaces();
+        self.start_record();
+        let result = self.closed_argument().and_then(|_| {
+            if !self.native_features {
+                self.as_ref().require_group_arg()?;
+            }
+            self.closed_argument()
+        });
+        let rest = self.stop_record();
+        result?;
         if self.raw_tex() && !self.in_preamble {
-            push_raw_latex(blocks, raw);
+            push_raw_latex(
+                blocks,
+                weavon_ast::join_text!("\\addtocounter", rest).into_text(),
+            );
         }
         Ok(true)
     }

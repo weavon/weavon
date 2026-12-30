@@ -32,9 +32,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         weavon_ast::join_text!("#", self.tokens_text_checked(&label)?)
                     } else {
                         let url = self.argument_text()?;
-                        self.as_ref().require_group_arg(true, true)?;
+                        self.as_ref().require_group_arg()?;
                         self.closed_argument()?;
-                        self.as_ref().require_group_arg(true, true)?;
+                        self.as_ref().require_group_arg()?;
                         self.closed_argument()?;
                         self.require_text_argument()?;
                         url.into_string()
@@ -374,17 +374,20 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     }
 
     pub(super) fn citetext(&mut self, source: &str, out: &mut Inlines) -> R<()> {
-        self.as_ref().require_group_arg(false, true)?;
+        self.as_ref().require_group_arg()?;
+        self.skip_word_spaces();
+        self.start_record();
         self.skip_spaces();
         let Some(&open) = self.peek_raw() else {
+            let _ = self.stop_record();
             return self.ends_inside("unexpected ()");
         };
-        self.start_record();
         self.bump();
         if self.peek_kind()? == Some(Kind::Close)
-            && let Some(close) = self.peek_raw()
+            && let Some(&close) = self.peek_raw()
         {
-            return Err(self.error_at(close, "unexpected }"));
+            let _ = self.stop_record();
+            return Err(self.error_at(&close, "unexpected }"));
         }
         let mut citations: Vec<Citation> = Vec::new();
         let mut nesting = 0usize;

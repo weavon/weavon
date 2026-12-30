@@ -232,7 +232,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
 
     fn box_length(&mut self) -> R<()> {
         if !self.native_features {
-            self.as_ref().require_group_arg(false, true)?;
+            self.as_ref().require_group_arg()?;
         }
         self.closed_argument()?;
         Ok(())

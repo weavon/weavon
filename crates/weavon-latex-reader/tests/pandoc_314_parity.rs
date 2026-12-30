@@ -97,7 +97,7 @@ mod tests {
         assert_err(
             "latex",
             "\\hyperref{a}{b}\n",
-            "Error at (line 1, column 16):\nunexpected \n\n\\hyperref{a}{b}\n               ^\n",
+            "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
         );
         assert_err(
             "latex",
@@ -124,15 +124,11 @@ mod tests {
             "\\texorpdfstring{a}\n",
             "Error at (line 2, column 2):\nunexpected end of input\n\n ^\n",
         );
-        assert_err(
-            "latex",
-            "\\addtocounter{c} {1}\n",
-            "Error at (line 1, column 17):\nunexpected  \n\\addtocounter{c} {1}\n                ^\n",
-        );
+        assert_ok("latex", "\\addtocounter{c} {1}\n", "[]\n");
         assert_err(
             "latex",
             "\\addtocounter{c}\n",
-            "Error at (line 1, column 17):\nunexpected \n\n\\addtocounter{c}\n                ^\n",
+            "Error at (line 2, column 2):\nunexpected ()\n\n ^\n",
         );
         assert_err(
             "latex",

@@ -253,4 +253,12 @@ mod tests {
             assert_native(input, "[ Para [ Str \"ab\" ] ]\n");
         }
     }
+
+    #[test]
+    fn counter_commands_with_spaces_in_newenvironment_parse_in_native_mode() {
+        assert_native(
+            "\\documentclass{article}\n\\newenvironment{b}{\\setcounter {figure} {0}}{\\addtocounter {figure} {1}}\n\\begin{document}\nBefore.\n\\begin{b}\nText.\n\\end{b}\nAfter.\n\\end{document}\n",
+            "[ Para [ Str \"Before.\" ]\n, Para\n    [ Span ( \"\" , [] , [] ) [ Str \"0\" ]\n    , SoftBreak\n    , Str \"Text.\"\n    ]\n, Para [ Str \"After.\" ]\n]\n",
+        );
+    }
 }
