@@ -1793,6 +1793,11 @@ def check_dist_conformance(ctx: GateContext) -> Result:
 def build_base_binary(ctx: GateContext, head: Path, folder: Path, target: str | None) -> tuple[Path, int | None] | Result:
     saved = folder / "head"
     shutil.copy2(head, saved)
+    host = dist_build.host_triple()
+    depfile = repo_paths.cargo_target_dir(root=ctx.root) / host / "dist" / "weavon.d" if host else None
+    saved_depfile = folder / "head.d" if depfile is not None and depfile.is_file() else None
+    if saved_depfile is not None:
+        shutil.copy2(depfile, saved_depfile)
     tree = folder / "base-tree"
     code, out = run_cmd(["git", "worktree", "add", "--detach", str(tree), ctx.base], ctx, capture=True)
     if code != 0:
@@ -1811,6 +1816,9 @@ def build_base_binary(ctx: GateContext, head: Path, folder: Path, target: str | 
     finally:
         run_cmd(["git", "worktree", "remove", "--force", str(tree)], ctx)
         shutil.copy2(saved, head)
+        if saved_depfile is not None and depfile is not None:
+            depfile.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(saved_depfile, depfile)
 
 
 def check_binary_size(ctx: GateContext) -> Result:

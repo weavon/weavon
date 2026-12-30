@@ -367,11 +367,17 @@ def import_faults(program: bytes) -> list[str]:
 
 def stage_man(dist: Path) -> None:
     """Copy the manuals from the build script that supplied this executable."""
-    deps = (dist / "weavon.d").read_text(encoding="utf-8").splitlines()[0].replace("\\", "/")
+    origin = dist
+    if not (origin / "weavon.d").is_file():
+        host = host_triple()
+        candidate = dist.parent / host / dist.name if host else None
+        if candidate is not None and (candidate / "weavon.d").is_file():
+            origin = candidate
+    deps = (origin / "weavon.d").read_text(encoding="utf-8").splitlines()[0].replace("\\", "/")
     outputs = set(re.findall(r"/build/(weavon-cli-[a-f0-9]+)/out/commands\.rs(?: |$)", deps))
     if len(outputs) != 1:
         raise OSError("expected one CLI registry in weavon.d")
-    source = dist / "build" / outputs.pop() / "out" / "man"
+    source = origin / "build" / outputs.pop() / "out" / "man"
     if not (source / "weavon.1").is_file():
         raise OSError("missing weavon.1")
     target = dist / "man"

@@ -2623,6 +2623,48 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         self.assertPasses(result)
         self.assertEqual([argv[-2:] for _, argv in builds], [["--features", "next"], ["--bin", "weavon"]])
 
+    def test_base_build_preserves_host_depfile_on_cache_miss(self) -> None:
+        real_run = gate.run_cmd
+        host = "aarch64-apple-darwin"
+
+        def run(argv, ctx, *, cwd=None, env=None, capture=False):
+            if argv[0] == "bash" and Path(argv[1]).name == "sign_arm64.sh":
+                argv = argv[3:]
+            if argv[1:] == ["selftest"]:
+                return 0, ""
+            if argv[:2] != ["cargo", "build"]:
+                return real_run(argv, ctx, cwd=cwd, env=env, capture=capture)
+            triple = argv[argv.index("--target") + 1] if "--target" in argv else ""
+            out_dir = Path(env["CARGO_TARGET_DIR"]) / triple / "dist"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            size = int((Path(cwd) / "size.txt").read_text())
+            (out_dir / "weavon").write_bytes(b"\0" * size)
+            tag = "head00" if Path(cwd) == ctx.root else "base00"
+            (out_dir / "weavon.d").write_text(f"weavon: /build/weavon-cli-{tag}/out/commands.rs\n", encoding="utf-8")
+            return 0, ""
+
+        with tempfile.TemporaryDirectory(prefix="weavon-depfile-repo-") as tmp:
+            root = Path(tmp) / "repo"
+            target_dir = Path(tmp) / "target"
+            root.mkdir()
+            git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+            subprocess.run([*git, "init", "-q"], cwd=root, check=True)
+            self._size_repo(root, 1_000_000, True)
+            subprocess.run([*git, "add", "-A"], cwd=root, check=True)
+            subprocess.run([*git, "commit", "-q", "-m", "base"], cwd=root, check=True)
+            self._size_repo(root, 1_000_100, True)
+            subprocess.run([*git, "commit", "-q", "-am", "head"], cwd=root, check=True)
+            ctx = gate.GateContext(root=root, profile="dist", base="HEAD^1", features="default")
+            env_patch = {"CARGO_TARGET_DIR": str(target_dir)}
+            with mock.patch.dict(gate.os.environ, env_patch), \
+                    mock.patch.object(gate, "run_cmd", side_effect=run), \
+                    mock.patch.object(gate.dist_build, "host_triple", return_value=host):
+                gate.os.environ.pop("WEAVON_DIST_BASE", None)
+                self.assertEqual(gate.build_dist(ctx, root, "default"), 0)
+                self.assertPasses(gate.check_binary_size(ctx))
+            depfile = target_dir / host / "dist" / "weavon.d"
+            self.assertIn("weavon-cli-head00", depfile.read_text(encoding="utf-8"))
+
     def test_the_feature_set_reaches_the_dist_build_and_the_msrv_check(self) -> None:
         calls: list[list[str]] = []
 

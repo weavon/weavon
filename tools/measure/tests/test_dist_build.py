@@ -487,6 +487,45 @@ class ManualStaging(unittest.TestCase):
                 pages = {p.name: p.read_text() for p in (dist / "man").iterdir()}
                 self.assertEqual(pages, {"weavon.1": "help", f"weavon-{name}.1": name})
 
+    def test_pages_stage_into_host_dist_when_depfile_lives_under_target_triple(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_dir = Path(tmp) / "target"
+            dist = target_dir / "dist"
+            dist.mkdir(parents=True)
+            host = "x86_64-unknown-linux-gnu"
+            origin = target_dir / host / "dist"
+            with mock.patch.object(dist_build, "host_triple", return_value=host):
+                for suffix, name in (("abc", "read"), ("def", "edit")):
+                    out = origin / "build" / f"weavon-cli-{suffix}" / "out"
+                    (out / "man").mkdir(parents=True)
+                    (out / "man/weavon.1").write_text("help")
+                    (out / f"man/weavon-{name}.1").write_text(name)
+                    (origin / "weavon.d").write_text(f"weavon: {out}/commands.rs other\n")
+                    dist_build.stage_man(dist)
+                    pages = {p.name: p.read_text() for p in (dist / "man").iterdir()}
+                    self.assertEqual(pages, {"weavon.1": "help", f"weavon-{name}.1": name})
+
+    def test_target_triple_dist_reads_local_depfile_directly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target_dir = Path(tmp) / "target"
+            dist = target_dir / "aarch64-unknown-linux-gnu" / "dist"
+            out = dist / "build" / "weavon-cli-abc" / "out"
+            (out / "man").mkdir(parents=True)
+            (out / "man/weavon.1").write_text("arm64-help")
+            (dist / "weavon.d").write_text(f"weavon: {out}/commands.rs other\n")
+            with mock.patch.object(dist_build, "host_triple", return_value="x86_64-unknown-linux-gnu"):
+                dist_build.stage_man(dist)
+            self.assertEqual((dist / "man/weavon.1").read_text(), "arm64-help")
+
+    def test_missing_depfile_in_both_locations_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp) / "target" / "dist"
+            dist.mkdir(parents=True)
+            for host in ("x86_64-unknown-linux-gnu", None):
+                with self.subTest(host=host), mock.patch.object(dist_build, "host_triple", return_value=host):
+                    with self.assertRaises(FileNotFoundError):
+                        dist_build.stage_man(dist)
+
 
 class Arm64LinuxPages(unittest.TestCase):
     TARGETS = ("aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl")
