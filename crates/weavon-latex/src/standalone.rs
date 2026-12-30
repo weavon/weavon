@@ -242,30 +242,7 @@ impl LatexWriter<'_> {
         if let Some(value) = fields.0.get_mut("pdfstandard") {
             *value = pdf_standard(value, &mut self.warnings);
         }
-        let fixed = match context.source_date_epoch() {
-            Some(seconds) => Some(weavon_data::i64_str(seconds)),
-            None => context
-                .host()
-                .environment_variable("SOURCE_DATE_EPOCH")
-                .map(|epoch| {
-                    epoch_seconds(&epoch).unwrap_or_else(|| {
-                        weavon_data::i64_str(context.host().current_time().unix_seconds)
-                    })
-                }),
-        };
-        if let Some(seconds) = fixed {
-            let hash = weavon_core::shared::md5_parts(&[
-                seconds.as_bytes(),
-                b"s",
-                body.render(None).as_bytes(),
-            ]);
-            let mut digest = String::with_capacity(32);
-            for byte in hash {
-                weavon_data::push_hex(&mut digest, u64::from(byte), 2, false);
-            }
-            let id = weavon_data::concat5("<", &digest, "> <", &digest, ">");
-            set_text(fields, "pdf-trailer-id", &id);
-        }
+        set_pdf_trailer_id(fields, body, context);
         let mut zero_width_non_joiner = false;
         body.for_each_event(|event| {
             if let TapeEvent::Text(text, _) = event {
@@ -432,6 +409,33 @@ impl LatexWriter<'_> {
             );
         }
         Ok(())
+    }
+}
+
+fn set_pdf_trailer_id(fields: &mut TemplateContext, body: &Tape, context: &mut Context) {
+    let fixed = match context.source_date_epoch() {
+        Some(seconds) => Some(weavon_data::i64_str(seconds)),
+        None => context
+            .host()
+            .environment_variable("SOURCE_DATE_EPOCH")
+            .map(|epoch| {
+                epoch_seconds(&epoch).unwrap_or_else(|| {
+                    weavon_data::i64_str(context.host().current_time().unix_seconds)
+                })
+            }),
+    };
+    if let Some(seconds) = fixed {
+        let hash = weavon_core::shared::md5_parts(&[
+            seconds.as_bytes(),
+            b"s",
+            body.render(None).as_bytes(),
+        ]);
+        let mut digest = String::with_capacity(32);
+        for byte in hash {
+            weavon_data::push_hex(&mut digest, u64::from(byte), 2, false);
+        }
+        let id = weavon_data::concat5("<", &digest, "> <", &digest, ">");
+        set_text(fields, "pdf-trailer-id", &id);
     }
 }
 

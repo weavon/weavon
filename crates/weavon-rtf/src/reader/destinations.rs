@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use crate::CrateResult as Result;
 use weavon_archive::media::sha1_hex;
 use weavon_ast::slicing::SliceExt as _;
@@ -6,7 +8,7 @@ use weavon_core::MediaItem;
 use weavon_core::shared::IntoText as _;
 
 use super::{
-    Level, Output, Paragraph, Parser, State, Style, Table, destination, format_enabled, format_flag,
+    Level, Output, Paragraph, Parser, State, Style, destination, format_enabled, format_flag,
 };
 use crate::lexer::{CodePage, Token, Word};
 
@@ -585,4 +587,61 @@ fn number(tokens: &[Token<'_>], start: usize, end: usize, name: Word) -> Option<
         Token::Word(word, value) if word == name => value,
         _ => None,
     })
+}
+
+pub(super) struct Table<V> {
+    index: HashMap<u64, usize>,
+    values: Vec<V>,
+}
+
+impl<V> Default for Table<V> {
+    fn default() -> Self {
+        Self {
+            index: HashMap::new(),
+            values: Vec::new(),
+        }
+    }
+}
+
+#[inline(never)]
+fn lookup_id(index: &HashMap<u64, usize>, id: i64) -> Option<usize> {
+    index.get(&id.cast_unsigned()).copied()
+}
+
+#[inline(never)]
+fn set_id(index: &mut HashMap<u64, usize>, id: i64, slot: usize) {
+    index.insert(id.cast_unsigned(), slot);
+}
+
+#[inline(never)]
+fn remove_id(index: &mut HashMap<u64, usize>, id: i64) {
+    index.remove(&id.cast_unsigned());
+}
+
+impl<V> Table<V> {
+    pub(super) fn set(&mut self, id: i64, value: V) {
+        set_id(&mut self.index, id, self.values.len());
+        self.values.push(value);
+    }
+
+    pub(super) fn get(&self, id: i64) -> Option<&V> {
+        self.values.get(lookup_id(&self.index, id)?)
+    }
+
+    pub(super) fn remove(&mut self, id: i64) {
+        remove_id(&mut self.index, id);
+    }
+
+    pub(super) fn entry_or_default(&mut self, id: i64) -> &mut V
+    where
+        V: Default,
+    {
+        if let Some(slot) = lookup_id(&self.index, id) {
+            return &mut self.values[slot];
+        }
+        let slot = self.values.len();
+        set_id(&mut self.index, id, slot);
+        self.values.push(V::default());
+        &mut self.values[slot]
+    }
 }

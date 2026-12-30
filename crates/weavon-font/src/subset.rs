@@ -239,18 +239,18 @@ impl SubsetFont {
 
 #[inline(never)]
 pub(crate) fn push_u64(out: &mut String, mut value: u64) {
-    let mut buf = [0u8; 20];
-    let mut pos = buf.len();
+    let mut digits = [0u8; 20];
+    let mut len = 0;
     loop {
-        pos -= 1;
-        buf[pos] = b'0' + (value % 10) as u8;
+        digits[len] = b'0' + (value % 10) as u8;
+        len += 1;
         value /= 10;
         if value == 0 {
             break;
         }
     }
-    if let Ok(s) = std::str::from_utf8(&buf[pos..]) {
-        out.push_str(s);
+    for &byte in digits[..len].iter().rev() {
+        out.push(char::from(byte));
     }
 }
 

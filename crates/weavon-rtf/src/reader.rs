@@ -3,7 +3,7 @@ use weavon_core::shared::PushCold as _;
 
 mod destinations;
 
-use std::collections::HashMap;
+use destinations::Table;
 
 use crate::CrateResult as Result;
 use weavon_ast::slicing::SliceExt as _;
@@ -388,63 +388,6 @@ struct Definitions {
     overrides: Table<(i64, Option<i64>)>,
     /// The levels of the numbering groups that come before a paragraph.
     legacy: Table<Vec<(usize, Level)>>,
-}
-
-struct Table<V> {
-    index: HashMap<u64, usize>,
-    values: Vec<V>,
-}
-
-impl<V> Default for Table<V> {
-    fn default() -> Self {
-        Self {
-            index: HashMap::new(),
-            values: Vec::new(),
-        }
-    }
-}
-
-#[inline(never)]
-fn lookup_id(index: &HashMap<u64, usize>, id: i64) -> Option<usize> {
-    index.get(&id.cast_unsigned()).copied()
-}
-
-#[inline(never)]
-fn set_id(index: &mut HashMap<u64, usize>, id: i64, slot: usize) {
-    index.insert(id.cast_unsigned(), slot);
-}
-
-#[inline(never)]
-fn remove_id(index: &mut HashMap<u64, usize>, id: i64) {
-    index.remove(&id.cast_unsigned());
-}
-
-impl<V> Table<V> {
-    fn set(&mut self, id: i64, value: V) {
-        set_id(&mut self.index, id, self.values.len());
-        self.values.push(value);
-    }
-
-    fn get(&self, id: i64) -> Option<&V> {
-        self.values.get(lookup_id(&self.index, id)?)
-    }
-
-    fn remove(&mut self, id: i64) {
-        remove_id(&mut self.index, id);
-    }
-
-    fn entry_or_default(&mut self, id: i64) -> &mut V
-    where
-        V: Default,
-    {
-        if let Some(slot) = lookup_id(&self.index, id) {
-            return &mut self.values[slot];
-        }
-        let slot = self.values.len();
-        set_id(&mut self.index, id, slot);
-        self.values.push(V::default());
-        &mut self.values[slot]
-    }
 }
 
 impl Definitions {

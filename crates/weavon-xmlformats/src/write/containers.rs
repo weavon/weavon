@@ -397,3 +397,81 @@ pub(super) fn number_marker(attr: ListAttributes, number: i64) -> String {
         _ => weavon_data::concat2(&label, "."),
     }
 }
+
+impl Write<'_> {
+    pub(super) fn caption(&mut self, blocks: &[Block]) -> Result<()> {
+        let start = self.out.mark();
+        for block in blocks {
+            let first = !self.out.wrote_since(start);
+            if !first {
+                self.out.begin();
+            }
+            match block {
+                Block::Plain(content) | Block::Para(content) => self.inlines(content)?,
+                other => self.block(other, 0)?,
+            }
+            if !first {
+                let part = self.out.end();
+                if !part.is_empty() {
+                    self.out.space();
+                }
+                self.out.append(&part);
+                self.out.recycle(part);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_tight(items: &[Vec<Block>]) -> bool {
+    for item in items {
+        let tight = match item.as_slice() {
+            [] | [Block::Plain(_), ..] => true,
+            [Block::BulletList(nested)] => is_tight(nested),
+            [Block::OrderedList(nested)] => is_tight(&nested.1),
+            _ => false,
+        };
+        if !tight {
+            return false;
+        }
+    }
+    true
+}
+
+pub(super) fn may_have_hard_break(inline: &Inline) -> bool {
+    match inline {
+        Inline::LineBreak | Inline::Math(..) | Inline::Image(_) => true,
+        Inline::Emph(items)
+        | Inline::Underline(items)
+        | Inline::Strong(items)
+        | Inline::Strikeout(items)
+        | Inline::Superscript(items)
+        | Inline::Subscript(items)
+        | Inline::SmallCaps(items)
+        | Inline::Quoted(_, items) => items.iter().any(may_have_hard_break),
+        Inline::Cite(b) => b.1.iter().any(may_have_hard_break),
+        Inline::Link(b) => b.1.iter().any(may_have_hard_break),
+        Inline::Span(b) => b.1.iter().any(may_have_hard_break),
+        _ => false,
+    }
+}
+
+pub(super) fn is_order_independent(inlines: &[Inline]) -> bool {
+    let mut movable = true;
+    for inline in inlines {
+        weavon_ast::walk::query_inlines(inline, |inline| {
+            movable &= !matches!(
+                inline,
+                Inline::Note(_) | Inline::Image(_) | Inline::Math(..)
+            );
+        });
+    }
+    movable
+}
+
+pub(super) fn meta_items(value: &MetaValue) -> std::slice::Iter<'_, MetaValue> {
+    match value {
+        MetaValue::MetaList(items) => items.iter(),
+        other => from_ref(other).iter(),
+    }
+}

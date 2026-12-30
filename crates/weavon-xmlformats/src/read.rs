@@ -238,7 +238,11 @@ fn fb2_xml_error(error: XmlError, input: &str) -> crate::BoxError {
             if detail == "character data outside root element" =>
         {
             let prefix: String = input.chars().take(start.offset).collect();
-            if prefix.contains("</") || prefix.contains("/>") {
+            if prefix
+                .as_bytes()
+                .windows(2)
+                .any(|w| w == b"</" || w == b"/>")
+            {
                 Some("unexpected content after the root XML element")
             } else {
                 Some("XML document has no root element")

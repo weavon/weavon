@@ -289,19 +289,23 @@ fn is_regional_indicator(c: char) -> bool {
 /// property `Emoji_Presentation` decides for a character of the Basic
 /// Multilingual Plane, and each pictograph above it is a picture.
 pub fn prefers_picture(cluster: &str) -> bool {
-    if cluster.contains(['\u{FE0E}', '\u{FE0F}']) {
-        return cluster.contains('\u{FE0F}');
+    let mut text_vs = false;
+    let mut pic = false;
+    for c in cluster.chars() {
+        if c == '\u{FE0F}' {
+            return true;
+        }
+        text_vs |= c == '\u{FE0E}';
+        pic |= properties::flags(c) & flags::PICTURE != 0;
     }
-    cluster
-        .chars()
-        .any(|c| properties::flags(c) & flags::PICTURE != 0)
+    !text_vs && pic
 }
 
 /// Returns [`prefers_picture`] for a cluster that can be a picture. The result
 /// is `None` for other text, for example a letter, because each font has only
 /// one form of it.
 pub fn picture_form(cluster: &str) -> Option<bool> {
-    let has_forms = cluster.contains(|c| {
+    let has_forms = cluster.chars().any(|c| {
         matches!(c, '\u{FE0E}' | '\u{FE0F}') || is_extended_pictographic(c) || is_sequence_part(c)
     });
     has_forms.then(|| prefers_picture(cluster))

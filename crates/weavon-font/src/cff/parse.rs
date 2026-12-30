@@ -205,7 +205,7 @@ pub(super) fn encode_real(out: &mut Vec<u8>, v: f64) {
     };
     let decimals = usize::try_from(DIGITS - 1 - magnitude).unwrap_or(0);
     let mut text = format!("{v:.decimals$}");
-    if text.contains('.') {
+    if text.as_bytes().contains(&b'.') {
         text = text.trim_end_matches('0').trim_end_matches('.').to_owned();
     }
     let mut nibbles: Vec<u8> = text

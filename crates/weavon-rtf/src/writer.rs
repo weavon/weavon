@@ -18,7 +18,7 @@ use weavon_core::{Context, LogMessage, WriterOptions};
 use weavon_layout::Doc;
 use weavon_templates::Val;
 
-use self::lists::{HANGING, add_spacing, bullet};
+use self::lists::{add_spacing, bullet, has_hanging};
 
 #[derive(Clone, Copy)]
 struct Paragraph<'a> {
@@ -151,11 +151,7 @@ impl Renderer<'_> {
     fn paragraph_start(&self, out: &mut String, p: Paragraph<'_>, plain: bool) {
         self.paragraph_prefix(out, p, plain);
         out.push_str(p.lead);
-        out.push_str(if p.lead.contains(HANGING) {
-            " "
-        } else {
-            "\\fi0 "
-        });
+        out.push_str(if has_hanging(p.lead) { " " } else { "\\fi0 " });
     }
 
     fn paragraph_prefix(&self, out: &mut String, p: Paragraph<'_>, plain: bool) {

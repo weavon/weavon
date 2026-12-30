@@ -42,6 +42,7 @@ mod jats;
 mod languages;
 mod tables;
 
+use containers::{is_order_independent, may_have_hard_break, meta_items};
 use jats::{Fields, reference_index};
 
 use std::{cell::RefCell, slice::from_ref};
@@ -316,7 +317,12 @@ const BODY_INDENT: &str = "  ";
 /// it can lay out any other body directly.
 fn without_body_indent(template: &Template, depth: usize) -> Option<Template> {
     let (before, after) = template.source().split_once("\n  $body$\n")?;
-    let refers = |part: &str| part.contains("body") || part.contains("()") || part.contains('^');
+    let refers = |part: &str| {
+        let bytes = part.as_bytes();
+        bytes.contains(&b'^')
+            || bytes.windows(4).any(|w| w == b"body")
+            || bytes.windows(2).any(|w| w == b"()")
+    };
     if refers(before) || refers(after) {
         return None;
     }
@@ -345,15 +351,6 @@ fn outline_block((index, block): (usize, &Block)) -> Block {
         Format::new(SOURCE_MARK),
         weavon_data::usize_str(index).into(),
     )
-}
-
-fn is_tight(items: &[Vec<Block>]) -> bool {
-    items.iter().all(|item| match item.as_slice() {
-        [] | [Block::Plain(_), ..] => true,
-        [Block::BulletList(items)] => is_tight(items),
-        [Block::OrderedList(b)] => is_tight(&b.1),
-        _ => false,
-    })
 }
 
 /// The `isLetter` function of GHC.
@@ -978,66 +975,5 @@ impl<'a> Write<'a> {
         }
         self.hard_break = saved;
         Ok(())
-    }
-
-    fn caption(&mut self, blocks: &[Block]) -> Result<()> {
-        let start = self.out.mark();
-        for block in blocks {
-            let first = !self.out.wrote_since(start);
-            if !first {
-                self.out.begin();
-            }
-            match block {
-                Block::Plain(content) | Block::Para(content) => self.inlines(content)?,
-                other => self.block(other, 0)?,
-            }
-            if !first {
-                let part = self.out.end();
-                if !part.is_empty() {
-                    self.out.space();
-                }
-                self.out.append(&part);
-                self.out.recycle(part);
-            }
-        }
-        Ok(())
-    }
-}
-
-fn may_have_hard_break(inline: &Inline) -> bool {
-    match inline {
-        Inline::LineBreak | Inline::Math(..) | Inline::Image(_) => true,
-        Inline::Emph(items)
-        | Inline::Underline(items)
-        | Inline::Strong(items)
-        | Inline::Strikeout(items)
-        | Inline::Superscript(items)
-        | Inline::Subscript(items)
-        | Inline::SmallCaps(items)
-        | Inline::Quoted(_, items) => items.iter().any(may_have_hard_break),
-        Inline::Cite(b) => b.1.iter().any(may_have_hard_break),
-        Inline::Link(b) => b.1.iter().any(may_have_hard_break),
-        Inline::Span(b) => b.1.iter().any(may_have_hard_break),
-        _ => false,
-    }
-}
-
-fn is_order_independent(inlines: &[Inline]) -> bool {
-    let mut movable = true;
-    for inline in inlines {
-        weavon_ast::walk::query_inlines(inline, |inline| {
-            movable &= !matches!(
-                inline,
-                Inline::Note(_) | Inline::Image(_) | Inline::Math(..)
-            );
-        });
-    }
-    movable
-}
-
-fn meta_items(value: &MetaValue) -> std::slice::Iter<'_, MetaValue> {
-    match value {
-        MetaValue::MetaList(items) => items.iter(),
-        other => from_ref(other).iter(),
     }
 }

@@ -178,41 +178,20 @@ impl LatexWriter<'_> {
                     | ListNumberStyle::Example
                     | ListNumberStyle::Decimal => "\\arabic",
                 };
-                match delim {
-                    ListNumberDelim::OneParen => {
-                        self.out.ascii_parts(&[
-                            "\\def\\label",
-                            &counter,
-                            "{",
-                            number,
-                            "{",
-                            &counter,
-                            "})}",
-                        ]);
-                    }
-                    ListNumberDelim::TwoParens => {
-                        self.out.ascii_parts(&[
-                            "\\def\\label",
-                            &counter,
-                            "{(",
-                            number,
-                            "{",
-                            &counter,
-                            "})}",
-                        ]);
-                    }
-                    ListNumberDelim::Period | ListNumberDelim::DefaultDelim => {
-                        self.out.ascii_parts(&[
-                            "\\def\\label",
-                            &counter,
-                            "{",
-                            number,
-                            "{",
-                            &counter,
-                            "}.}",
-                        ]);
-                    }
-                }
+                let (open, close) = match delim {
+                    ListNumberDelim::OneParen => ("{", "})}"),
+                    ListNumberDelim::TwoParens => ("{(", "})}"),
+                    ListNumberDelim::Period | ListNumberDelim::DefaultDelim => ("{", "}.}"),
+                };
+                self.out.ascii_parts(&[
+                    "\\def\\label",
+                    &counter,
+                    open,
+                    number,
+                    "{",
+                    &counter,
+                    close,
+                ]);
             }
         }
         if attributes.start != 1 && level <= 4 {

@@ -5,6 +5,12 @@ use super::{Paragraph, Renderer};
 
 pub(super) const HANGING: &str = "\\fi-360";
 
+pub(super) fn has_hanging(text: &str) -> bool {
+    text.as_bytes()
+        .windows(HANGING.len())
+        .any(|window| window == HANGING.as_bytes())
+}
+
 impl Renderer<'_> {
     pub(super) fn list(
         &mut self,
@@ -46,7 +52,7 @@ impl Renderer<'_> {
             // lists around it.
             let pending = |out: &str| if out.len() > start { "" } else { outer };
             let mut hanging = pending(out).to_owned();
-            if !hanging.contains(HANGING) {
+            if !has_hanging(&hanging) {
                 hanging.push_str(HANGING);
             }
             if let Some((first, others)) = item.split_first() {
