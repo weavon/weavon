@@ -662,50 +662,32 @@ impl<'a> Cx<'a> {
         self.object("Block", value)
     }
 
-    /// Calls the metamethod `name` of a value, which converts the value to
-    /// an object.
-    fn metamethod(&self, name: &str, value: &Value) -> Peek<Value> {
-        let field = match value {
-            Value::Table(table) => match table.metatable() {
-                Some(metatable) => push::raw_get_value(&metatable, name)?,
-                None => Value::Nil,
-            },
-            _ => Value::Nil,
+    /// Converts a table with its metamethod `name`. The result is `None` when
+    /// the table has no such function, or when the function fails.
+    fn metamethod(&self, name: &str, value: &Value) -> Peek<Option<Value>> {
+        let Value::Table(table) = value else {
+            return Ok(None);
         };
-        match field {
-            Value::Nil => Err(PeekError::failure(weavon_ast::join_text!(
-                "object has no ",
-                name,
-                " metamethod"
-            ))),
-            Value::Function(function) => {
-                let result = push::call(&function, vec![value.clone()]);
-                crate::runtime::check_stopped(self.lua)?;
-                self.check_budget()?;
-                result.map_err(|error| {
-                    PeekError::failure(weavon_ast::join_text!(
-                        "failure in ",
-                        name,
-                        ": ",
-                        error.text()
-                    ))
-                })
-            }
-            _ => Err(PeekError::failure(weavon_ast::join_text!(
-                name,
-                " metafield does not contain a function"
-            ))),
-        }
+        let Some(metatable) = table.metatable() else {
+            return Ok(None);
+        };
+        let Value::Function(function) = push::raw_get_value(&metatable, name)? else {
+            return Ok(None);
+        };
+        let result = push::call(&function, vec![value.clone()]);
+        runtime::check_stopped(self.lua)?;
+        self.check_budget()?;
+        Ok(result.ok())
     }
 
-    fn sinline_metamethod(&self, value: &Value) -> Peek<Node> {
-        let result = self.metamethod("__toinline", value)?;
-        self.sinline(&result)
+    fn sinline_metamethod(&self, value: &Value) -> Option<Peek<Node>> {
+        let result = self.metamethod("__toinline", value).transpose()?;
+        Some(result.and_then(|result| self.sinline(&result)))
     }
 
-    fn sblock_metamethod(&self, value: &Value) -> Peek<Node> {
-        let result = self.metamethod("__toblock", value)?;
-        self.sblock(&result)
+    fn sblock_metamethod(&self, value: &Value) -> Option<Peek<Node>> {
+        let result = self.metamethod("__toblock", value).transpose()?;
+        Some(result.and_then(|result| self.sblock(&result)))
     }
 
     /// Reads a value that can stand for one shared inline.
@@ -715,8 +697,13 @@ impl<'a> Cx<'a> {
                 self.charge(1, 0)?;
                 self.str(self.lua_text(text)?)
             }
-            Value::Table(_) => or_else(self.sinline_metamethod(value), || self.sinline(value)),
-            Value::UserData(_) => or_else(self.sinline(value), || self.sinline_metamethod(value)),
+            Value::Table(_) => match self.sinline_metamethod(value) {
+                Some(inline) => or_else(inline, || self.sinline(value)),
+                None => self.sinline(value),
+            },
+            Value::UserData(_) => or_else(self.sinline(value), || {
+                Err(PeekError::failure("object has no __toinline metamethod"))
+            }),
             _ => Err(mismatch(self.lua, "Inline-ish", value)),
         };
         retrieving("Inline", read())
@@ -727,9 +714,11 @@ impl<'a> Cx<'a> {
         let _scope = self.begin_conversion();
         let items = match value {
             Value::String(text) => self.text_to_sinlines(&self.lua_text(text)?)?,
-            Value::Table(_) => or_else(self.sinline_metamethod(value).map(|x| vec![x]), || {
-                self.list(value, Cx::sinline_fuzzy)
-            })?,
+            Value::Table(_) => match self.sinline_metamethod(value) {
+                Some(Ok(inline)) => vec![inline],
+                Some(Err(error)) if !error.is_failure() => return Err(error),
+                _ => self.list(value, Cx::sinline_fuzzy)?,
+            },
             Value::UserData(_) => self.sinline_fuzzy(value).map(|x| vec![x])?,
             _ => {
                 return Err(mismatch(
@@ -760,7 +749,10 @@ impl<'a> Cx<'a> {
         };
         let result = match value {
             Value::UserData(_) => or_else(self.sblock(value), plain),
-            Value::Table(_) => or_else(self.sblock_metamethod(value), plain),
+            Value::Table(_) => match self.sblock_metamethod(value) {
+                Some(block) => or_else(block, plain),
+                None => plain(),
+            },
             _ => plain(),
         };
         or_else(result, || {
@@ -772,12 +764,11 @@ impl<'a> Cx<'a> {
     pub(crate) fn sblocks_fuzzy(&self, value: &Value) -> Peek<Vec<Node>> {
         let _scope = self.begin_conversion();
         let one = || self.sblock_fuzzy(value).map(|x| vec![x]);
-        let result = if value.is_table() {
-            let result = self.sblock_metamethod(value).map(|x| vec![x]);
-            let result = or_else(result, || self.list(value, Cx::sblock_fuzzy));
-            or_else(result, one)
-        } else {
-            one()
+        let result = match self.sblock_metamethod(value) {
+            Some(Ok(block)) => Ok(vec![block]),
+            Some(Err(error)) if !error.is_failure() => Err(error),
+            _ if value.is_table() => or_else(self.list(value, Cx::sblock_fuzzy), one),
+            _ => one(),
         };
         let items = or_else(result, || {
             Err(mismatch(

@@ -192,9 +192,9 @@ pub(crate) fn reset_runtime_state(lua: &Lua) -> Peek<()> {
     set_version_globals(lua)
 }
 
-pub(crate) fn name_argument(arguments: &[Value], index: usize) -> Peek<String> {
+pub(crate) fn name_argument(arguments: &[Value], index: usize) -> Peek<Text> {
     match arguments.get(index) {
-        Some(Value::String(name)) => Ok((name.text()).into_string()),
+        Some(Value::String(name)) => Ok(name.text()),
         _ => Err(PeekError::throw("internal error: no name".to_string())),
     }
 }

@@ -81,17 +81,92 @@ kinds! {
     Version ""
 }
 
-const STARTS: [u16; KINDS.len() + 1] = {
-    let mut starts = [0; KINDS.len() + 1];
-    let (mut at, mut line) = (0, 0);
+/// The start and the length of a text in [`TABLE`].
+#[derive(Clone, Copy)]
+struct Place(u16, u8);
+
+impl Place {
+    fn text(self) -> &'static str {
+        let start = usize::from(self.0);
+        TABLE
+            .get(start..start + usize::from(self.1))
+            .unwrap_or_default()
+    }
+
+    fn is(self, name: &str) -> bool {
+        usize::from(self.1) == name.len() && self.text() == name
+    }
+}
+
+/// The places of one field. The default is 0 for a required parameter, and
+/// else the number of the default plus 1.
+#[derive(Clone, Copy)]
+struct Packed {
+    name: Place,
+    parameter: Place,
+    letter: u8,
+    default: u8,
+}
+
+/// The name and the first field of each type, and all fields.
+struct Layout {
+    kinds: [(Place, u8); KINDS.len() + 1],
+    fields: [Packed; FIELD_COUNT],
+}
+
+const FIELD_COUNT: usize = {
+    let (mut at, mut count) = (0, 0);
     while at < TABLE.len() {
-        if TABLE.as_bytes()[at] == b'\n' {
-            line += 1;
-            starts[line] = at as u16 + 1;
-        }
+        count += (TABLE.as_bytes()[at] == b':') as usize;
         at += 1;
     }
-    starts
+    count
+};
+
+/// The table as places, so that a call of a constructor reads no text.
+static LAYOUT: Layout = {
+    let text = TABLE.as_bytes();
+    let none = Place(0, 0);
+    let mut kinds = [(none, 0); KINDS.len() + 1];
+    let mut fields = [Packed {
+        name: none,
+        parameter: none,
+        letter: 0,
+        default: 0,
+    }; FIELD_COUNT];
+    let (mut at, mut start, mut kind, mut field) = (0, 0, 0, 0);
+    while at < text.len() {
+        let word = Place(start as u16, (at - start) as u8);
+        match text[at] {
+            b'/' => fields[field].name = word,
+            b':' => {
+                if fields[field].name.1 == 0 {
+                    fields[field].name = word;
+                }
+                fields[field].parameter = word;
+                fields[field].letter = text[at + 1];
+                fields[field].default = match (text[at + 2], text[at + 3]) {
+                    (b'?', b'1') => 2,
+                    (b'?', _) => 1,
+                    _ => 0,
+                };
+                field += 1;
+            }
+            b' ' if kinds[kind].0.1 == 0 => kinds[kind].0 = word,
+            b' ' => {}
+            b'\n' => {
+                kind += 1;
+                kinds[kind].1 = field as u8;
+            }
+            _ => {
+                at += 1;
+                continue;
+            }
+        }
+        at += 1;
+        start = at;
+    }
+    Layout { kinds, fields }
 };
 
 /// One field of a type, as [`TABLE`] describes it.
@@ -105,29 +180,29 @@ pub(crate) struct Spec {
     pub(crate) default: Option<i64>,
 }
 
+impl Packed {
+    fn spec(self) -> Spec {
+        Spec {
+            name: self.name.text(),
+            parameter: self.parameter.text(),
+            letter: self.letter,
+            default: self.default.checked_sub(1).map(i64::from),
+        }
+    }
+}
+
 impl Kind {
     pub(crate) fn from_name(name: &str) -> Option<Self> {
-        // Each call of a constructor comes here, so this does not split the lines.
-        let is_named = |start: &u16| {
-            let line = TABLE.get(usize::from(*start)..).unwrap_or_default();
-            (line.strip_prefix(name)).is_some_and(|rest| rest.starts_with(' '))
-        };
-        let at = STARTS.iter().position(is_named)?;
+        let at = LAYOUT.kinds.iter().position(|(place, _)| place.is(name))?;
         KINDS.get(at).copied()
-    }
-
-    fn line(self) -> (&'static str, &'static str) {
-        let at = self as usize;
-        let bound = |at: usize| STARTS.get(at).map_or(0, |start| usize::from(*start));
-        TABLE
-            .get(bound(at)..bound(at + 1).saturating_sub(1))
-            .and_then(|line| line.split_once(' '))
-            .unwrap_or_default()
     }
 
     /// The name of the constructor, which is the `tag` of an element.
     pub(crate) fn name(self) -> &'static str {
-        self.line().0
+        LAYOUT
+            .kinds
+            .get(self as usize)
+            .map_or("", |(place, _)| place.text())
     }
 
     /// The type name that `pandoc.utils.type` and the error messages show.
@@ -153,24 +228,20 @@ impl Kind {
         self <= Kind::Str
     }
 
+    fn packed(self) -> &'static [Packed] {
+        let first = |at| LAYOUT.kinds.get(at).map_or(0, |(_, at)| usize::from(*at));
+        let fields = first(self as usize)..first(self as usize + 1);
+        LAYOUT.fields.get(fields).unwrap_or_default()
+    }
+
     pub(crate) fn fields(self) -> impl Iterator<Item = Spec> {
-        self.line().1.split_terminator(' ').map(|field| {
-            let (names, types) = field.split_once(':').unwrap_or_default();
-            let (name, parameter) = names.split_once('/').unwrap_or((names, names));
-            let default = types.contains('?').then(|| i64::from(types.ends_with('1')));
-            Spec {
-                name,
-                parameter,
-                letter: types.bytes().next().unwrap_or_default(),
-                default,
-            }
-        })
+        self.packed().iter().map(|field| field.spec())
     }
 
     pub(crate) fn position(self, name: &str) -> Option<(usize, Spec)> {
-        self.fields()
-            .enumerate()
-            .find(|(_, spec)| spec.name == name)
+        let fields = self.packed();
+        let at = fields.iter().position(|field| field.name.is(name))?;
+        fields.get(at).map(|field| (at, field.spec()))
     }
 
     /// The field `name` of another element: of a block for a block, and of an
