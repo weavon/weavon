@@ -477,10 +477,14 @@ fn needs_yaml_quote(value: &str) -> bool {
                 .iter()
                 .all(|b| b.is_ascii_digit() || b"_.+-eEtTzZ".contains(b))
                 || (first == b'0' && bytes.get(1).is_some_and(|b| b"xXoObB".contains(b)))))
-        || bytes
-            .iter()
-            .any(|&b| b < b' ' || b == 0x7f || b"#:[]{}'\",\\".contains(&b))
-        || value.contains(['\u{85}', '\u{2028}', '\u{2029}'])
+        || bytes.iter().any(|&b| b"#:[]{}'\",\\".contains(&b))
+        || value.chars().any(|c| {
+            c.is_control()
+                || matches!(
+                    c,
+                    '\u{2028}' | '\u{2029}' | '\u{feff}' | '\u{fffe}' | '\u{ffff}'
+                )
+        })
 }
 
 #[inline(never)]
@@ -492,7 +496,7 @@ fn yaml_scalar(value: &str, fuel: &mut Fuel) -> Result<String> {
     let mut buf = BoundedBuf::new();
     push_bytes(&mut buf, b"\"", fuel)?;
     for c in value.chars() {
-        let mut tmp = [0u8; 4];
+        let mut tmp = [0u8; 6];
         let slice: &[u8] = match c {
             '\\' => b"\\\\",
             '"' => b"\\\"",
@@ -502,12 +506,24 @@ fn yaml_scalar(value: &str, fuel: &mut Fuel) -> Result<String> {
             '\u{85}' => b"\\N",
             '\u{2028}' => b"\\L",
             '\u{2029}' => b"\\P",
-            c if c < ' ' || c == '\x7f' => {
+            c if c.is_control() => {
                 let v = c as usize;
-                tmp = [b'\\', b'x', HEX[v >> 4], HEX[v & 0xf]];
+                tmp[..4].copy_from_slice(&[b'\\', b'x', HEX[v >> 4], HEX[v & 0xf]]);
+                &tmp[..4]
+            }
+            '\u{feff}' | '\u{fffe}' | '\u{ffff}' => {
+                let v = c as usize;
+                tmp = [
+                    b'\\',
+                    b'u',
+                    HEX[(v >> 12) & 0xf],
+                    HEX[(v >> 8) & 0xf],
+                    HEX[(v >> 4) & 0xf],
+                    HEX[v & 0xf],
+                ];
                 &tmp
             }
-            _ => c.encode_utf8(&mut tmp).as_bytes(),
+            _ => c.encode_utf8(&mut tmp[..4]).as_bytes(),
         };
         push_bytes(&mut buf, slice, fuel)?;
     }

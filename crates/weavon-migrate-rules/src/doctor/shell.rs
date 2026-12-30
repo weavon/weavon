@@ -21,10 +21,10 @@ pub(super) fn has_pandoc_word(text: &str) -> bool {
     })
 }
 
-struct Word {
-    text: String,
-    at: (usize, usize),
-    dynamic: bool,
+pub(super) struct Word {
+    pub(super) text: String,
+    pub(super) at: (usize, usize),
+    pub(super) dynamic: bool,
 }
 
 fn redirect_skip(word: &str) -> usize {
@@ -60,7 +60,7 @@ fn wrapper_takes_arg(cmd: &str, arg: &str) -> bool {
 }
 
 #[inline(never)]
-fn command(
+pub(super) fn command(
     words: &[Word],
     piped: bool,
     mut ctx: Context<'_>,
@@ -101,7 +101,10 @@ fn command(
         }
     }
     let Some(cmd) = words.get(i) else {
-        if saw_env && words.iter().any(|w| has_pandoc_word(&w.text)) {
+        if words
+            .iter()
+            .any(|w| (saw_env || !w.dynamic) && has_pandoc_word(&w.text))
+        {
             report.complete = false;
         }
         return Ok(());
@@ -280,14 +283,16 @@ fn scan_shell_inner(
         dynamic: false,
     };
     let mut quote = 0u8;
-    let mut heredoc: Option<&str> = None;
+    let mut heredoc: Option<(&str, bool)> = None;
     let mut escaped = false;
     let mut program = None;
     for (n, line) in text.lines().enumerate() {
         let line_no = base_line + n;
-        if let Some(end) = heredoc {
+        if let Some((end, shell_heredoc)) = heredoc {
             if line.trim() == end {
                 heredoc = None;
+            } else if shell_heredoc && has_pandoc_word(line) {
+                report.complete = false;
             }
             continue;
         }
@@ -354,7 +359,10 @@ fn scan_shell_inner(
                 word.flush(&mut words, fuel)?;
                 if b"\n;|&()".contains(&b) {
                     if at_eol && let Some(delim) = pending_heredoc.take() {
-                        heredoc = Some(delim);
+                        let shell_heredoc = words
+                            .iter()
+                            .any(|w| in_pool_list(rules::LIST_SHELL_NAMES, cmd_base(&w.text)));
+                        heredoc = Some((delim, shell_heredoc));
                     }
                     if let Some(program) = program
                         && let Some(first) = words.first_mut()

@@ -1,4 +1,4 @@
-use super::shell::{has_pandoc_word, scan_shell};
+use super::shell::{self, Word, has_pandoc_word, scan_shell};
 use super::*;
 
 const JSON_KIND: &str = "json";
@@ -14,10 +14,13 @@ pub fn defaults<'a>(
     check_size(text.len(), fuel)?;
     let mut report = Report::new(file, ctx.source, fuel)?;
     let (opts, has_pandoc_key) = defaults_options(text, &mut report, fuel)?;
-    if !has_ext_in(file, JSON_KIND) && !has_pandoc_key {
-        let mut alt = Report::new(file, ctx.source, fuel)?;
-        scan_yaml_scripts(text, ctx, &mut alt, fuel)?;
-        return alt.finish(fuel);
+    if !has_ext_in(file, JSON_KIND) {
+        if !has_pandoc_key {
+            let mut alt = Report::new(file, ctx.source, fuel)?;
+            scan_yaml_scripts(text, ctx, &mut alt, fuel)?;
+            return alt.finish(fuel);
+        }
+        scan_yaml_scripts(text, ctx, &mut report, fuel)?;
     }
     inspect(&opts, ctx, Target::Yaml, false, &mut report, fuel)?;
     report.finish(fuel)
@@ -467,7 +470,9 @@ fn push_flow_filter<'a>(
 
 fn is_pandoc_defaults_key(key: &str) -> bool {
     takes_value(key)
-        || RULES.iter().any(|r| r.variant(key).is_some())
+        || RULES
+            .iter()
+            .any(|r| r.matcher != Matcher::VersionPipeline && r.variant(key).is_some())
         || in_pool_list(rules::LIST_DEFAULTS_KEYS, key)
 }
 
@@ -588,7 +593,10 @@ impl<'t> DefaultsState<'t, '_, '_> {
             };
             let key = key_alias(scalar_plain(&raw[..i]));
             let value = raw[i + 1..].trim();
-            if (key != "defaults" || !value.is_empty()) && is_pandoc_defaults_key(key) {
+            if !is_pandoc_defaults_key(key) {
+                return Ok(());
+            }
+            if key != "defaults" || !value.is_empty() {
                 self.has_pandoc_key = true;
             }
             if value.is_empty() && in_pool_list(rules::LIST_DEFAULTS_LISTS, key) {
@@ -684,12 +692,36 @@ fn scan_yaml_inline(
     report: &mut Report<'_>,
     fuel: &mut Fuel,
 ) -> Result<()> {
-    let col = line[..val.as_ptr() as usize - line.as_ptr() as usize]
+    let code = val[..delimiter(val, b'#').unwrap_or(val.len())].trim();
+    if let Some(inner) = code.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let mut words = BoundedVec::new();
+        for entry in fields(inner).map(str::trim).filter(|s| !s.is_empty()) {
+            let Some(decoded) = decode_yaml_scalar(entry, fuel)? else {
+                report.complete = false;
+                return Ok(());
+            };
+            let col = line[..entry.as_ptr() as usize - line.as_ptr() as usize]
+                .chars()
+                .count()
+                + 1;
+            let dynamic = decoded.contains(['$', '\x60']);
+            words.push(
+                Word {
+                    text: join(&[&decoded], fuel)?,
+                    at: (line_no, col),
+                    dynamic,
+                },
+                fuel,
+            )?;
+        }
+        return shell::command(&words, false, ctx, report, fuel);
+    }
+    let col = line[..code.as_ptr() as usize - line.as_ptr() as usize]
         .chars()
         .count()
         + 1;
-    if val.starts_with(['\'', '"']) {
-        if let Some(decoded) = decode_yaml_scalar(val, fuel)? {
+    if code.starts_with(['\'', '"']) {
+        if let Some(decoded) = decode_yaml_scalar(code, fuel)? {
             scan_shell(&decoded, line_no, col, ctx, report, fuel)?;
         } else {
             report.complete = false;
@@ -707,6 +739,14 @@ fn scan_yaml_scripts(
     report: &mut Report<'_>,
     fuel: &mut Fuel,
 ) -> Result<()> {
+    let base_indent = text
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .map(|l| l.len() - l.trim_start().len())
+        .min()
+        .unwrap_or(0);
+    let mut top_pandoc = false;
+    let mut top_metadata = false;
     let mut block: Option<(usize, usize, bool, BoundedBuf)> = None;
     let mut list_indent: Option<usize> = None;
     let flush = |block: &mut Option<(usize, usize, bool, BoundedBuf)>,
@@ -731,6 +771,27 @@ fn scan_yaml_scripts(
             flush(&mut block, report, fuel)?;
         }
         if trimmed_start.is_empty() || trimmed_start.starts_with('#') {
+            continue;
+        }
+        if indent == base_indent {
+            let raw =
+                &trimmed_start[..delimiter(trimmed_start, b'#').unwrap_or(trimmed_start.len())];
+            if trimmed_start.starts_with("- ") {
+                top_pandoc = false;
+                top_metadata = false;
+            } else if let Some(i) = delimiter(raw, b':') {
+                let k = key_alias(scalar_plain(&raw[..i]));
+                let v = raw[i + 1..].trim();
+                top_metadata = k == "metadata";
+                top_pandoc = is_pandoc_defaults_key(k)
+                    && k != "variables"
+                    && (k != "defaults" || !v.is_empty());
+            } else {
+                top_pandoc = false;
+                top_metadata = false;
+            }
+        }
+        if top_metadata {
             continue;
         }
         let body = trimmed_start
@@ -769,9 +830,11 @@ fn scan_yaml_scripts(
                 list_indent = None;
             }
         }
-        let code = &line[..delimiter(line, b'#').unwrap_or(line.len())];
-        if has_pandoc_word(code) {
-            report.complete = false;
+        if !top_pandoc {
+            let code = &line[..delimiter(line, b'#').unwrap_or(line.len())];
+            if has_pandoc_word(code) {
+                report.complete = false;
+            }
         }
     }
     flush(&mut block, report, fuel)

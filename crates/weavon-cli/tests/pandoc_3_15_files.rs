@@ -873,4 +873,61 @@ fn migrate_workflow_yaml_shell_wrappers_and_legacy_quoted_string_values() {
             "{raw} -> {repl}"
         );
     }
+
+    for (name, body) in [
+        (
+            "circleci.yml",
+            "version: 2.1\njobs:\n  build:\n    steps:\n      - run: pandoc --smart a.md\n",
+        ),
+        (
+            "compose.yml",
+            "version: \"3\"\nservices:\n  docs:\n    command: pandoc --smart a.md\n",
+        ),
+        (
+            "compose_arr.yml",
+            "version: \"3\"\nservices:\n  docs:\n    command: [\"pandoc\", \"--smart\", \"a.md\"]\n",
+        ),
+        (
+            "gitlab.yml",
+            "variables:\n  FOO: bar\nbuild:\n  script:\n    - pandoc --smart a.md\n",
+        ),
+        (
+            "azure.yml",
+            "variables:\n  FOO: bar\nsteps:\n  - script: pandoc --smart a.md\n",
+        ),
+        (
+            "taskfile.yml",
+            "version: '3'\ntasks:\n  build:\n    cmds:\n      - pandoc --smart a.md\n",
+        ),
+    ] {
+        std::fs::write(work.0.join(name), body).unwrap();
+        let out = work.run(&["doctor", "--migrate", "--json", name]);
+        assert_eq!(out.0, Some(1), "{name}: {out:?}");
+        assert!(out.1.contains("\"rule\":\"M01\""), "{name}: {out:?}");
+        assert!(out.1.contains("\"complete\":true"), "{name}: {out:?}");
+    }
+
+    std::fs::write(
+        work.0.join("ctrl.yaml"),
+        "reference-docx: \"a\\x9fb.docx\"\n",
+    )
+    .unwrap();
+    let ctrl = work.run(&["doctor", "--migrate", "--json", "ctrl.yaml"]);
+    assert_eq!(ctrl.0, Some(1), "{ctrl:?}");
+    let parsed: serde_json::Value = serde_json::from_str(&ctrl.1).unwrap();
+    let repl = parsed["reports"][0]["findings"][0]["replacement"]
+        .as_str()
+        .unwrap();
+    assert_eq!(repl, "reference-doc: \"a\\x9fb.docx\"");
+    assert!(!repl.chars().any(char::is_control));
+    let reparsed =
+        weavon_yaml::parse_single(&format!("{repl}\n"), weavon_yaml::Limits::default()).unwrap();
+    assert_eq!(
+        reparsed
+            .get("reference-doc")
+            .unwrap()
+            .scalar_text()
+            .unwrap(),
+        "a\u{9f}b.docx"
+    );
 }

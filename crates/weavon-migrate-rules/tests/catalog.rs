@@ -676,5 +676,101 @@ fn yaml_scalar_quoting_and_escape_decoding_preserve_exact_values() -> Result<()>
         split.findings[0].replacement.as_deref(),
         Some("split-level: 2")
     );
+
+    for (raw_yaml, expected_escaped) in [
+        ("\"a\\x9fb.docx\"", "\"a\\x9fb.docx\""),
+        ("\"a\\x80b.docx\"", "\"a\\x80b.docx\""),
+        ("\"a\\x85b.docx\"", "\"a\\Nb.docx\""),
+        ("\"a\\x01b.docx\"", "\"a\\x01b.docx\""),
+        ("\"a\\x7fb.docx\"", "\"a\\x7fb.docx\""),
+        ("\"a\\u2028b.docx\"", "\"a\\Lb.docx\""),
+        ("\"a\\ufeffb.docx\"", "\"a\\ufeffb.docx\""),
+        ("\"a\\uffffb.docx\"", "\"a\\uffffb.docx\""),
+    ] {
+        let yaml_in = format!("reference-docx: {raw_yaml}\n");
+        let r = defaults("d.yaml", &yaml_in, ctx, f)?;
+        assert_eq!(r.findings.len(), 1, "{raw_yaml}: {r:?}");
+        let repl = r.findings[0]
+            .replacement
+            .as_deref()
+            .unwrap_or_else(|| panic!("missing replacement for {raw_yaml}"));
+        assert_eq!(
+            repl,
+            format!("reference-doc: {expected_escaped}"),
+            "{raw_yaml}"
+        );
+        assert!(
+            !repl.chars().any(char::is_control),
+            "raw control char leaked for {raw_yaml}: {repl:?}"
+        );
+        let re_in = format!("reference-docx: {}\n", &repl["reference-doc: ".len()..]);
+        let r2 = defaults("d.yaml", &re_in, ctx, f)?;
+        assert_eq!(
+            r2.findings[0].replacement.as_deref(),
+            Some(repl),
+            "{raw_yaml}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn ci_compose_yaml_and_shell_indirection_never_report_false_clean() -> Result<()> {
+    let f = &mut fuel();
+    let ctx = Context::default();
+
+    for ci in [
+        "version: 2.1\njobs:\n  build:\n    steps:\n      - run: pandoc --smart a.md\n",
+        "version: 2.1\njobs:\n  build:\n    steps:\n      - run:\n          name: Docs\n          command: pandoc --smart a.md\n",
+        "version: \"3\"\nservices:\n  docs:\n    command: pandoc --smart a.md\n",
+        "version: \"3\"\nservices:\n  docs:\n    command: [\"pandoc\", \"--smart\", \"a.md\"]\n",
+        "variables:\n  FOO: bar\nbuild:\n  script:\n    - pandoc --smart a.md\n",
+        "variables:\n  FOO: bar\n.base: &base\n  script:\n    - pandoc --smart a.md\n",
+        "variables:\n  FOO: bar\nsteps:\n  - script: pandoc --smart a.md\n",
+        "version: '3'\ntasks:\n  build:\n    cmds:\n      - pandoc --smart a.md\n",
+    ] {
+        let r = defaults("ci.yml", ci, ctx, f)?;
+        assert_eq!(r.exit_code(), 1, "{ci}: {r:?}");
+        assert!(r.complete, "{ci}: {r:?}");
+        assert!(r.findings.iter().any(|hit| hit.rule == M01), "{ci}: {r:?}");
+    }
+
+    let unrecognized_with_vars = defaults(
+        "gitlab.yml",
+        "variables:\n  FOO: bar\nbuild:\n  custom_step: pandoc --smart a.md\n",
+        ctx,
+        f,
+    )?;
+    assert_eq!(
+        unrecognized_with_vars.exit_code(),
+        2,
+        "{unrecognized_with_vars:?}"
+    );
+    assert!(!unrecognized_with_vars.complete);
+
+    let genuine_defaults = defaults(
+        "defaults.yaml",
+        "from: markdown\nto: pdf\ntemplate: templates/pandoc/paper.tex\nmetadata:\n  title: Using pandoc\n  run: \"don't fail\"\n",
+        ctx,
+        f,
+    )?;
+    assert_eq!(genuine_defaults.exit_code(), 0, "{genuine_defaults:?}");
+    assert!(genuine_defaults.complete);
+
+    for indirect in [
+        "docker run --rm pandoc/core:3.1 --smart a.md\n",
+        "docker run pandoc/latex --smart a.md\n",
+        "P=pandoc\n$P --smart a.md\n",
+        "alias p=pandoc\np --smart a.md\n",
+        "bash <<EOF\npandoc --smart a.md\nEOF\n",
+    ] {
+        let r = script("build.sh", indirect, ctx, f)?;
+        assert_eq!(r.exit_code(), 2, "{indirect}: {r:?}");
+        assert!(!r.complete, "{indirect}: {r:?}");
+    }
+
+    let clean_heredoc = script("build.sh", "sh <<'EOF'\necho hi\nEOF\n", ctx, f)?;
+    assert_eq!(clean_heredoc.exit_code(), 0, "{clean_heredoc:?}");
+    assert!(clean_heredoc.complete);
     Ok(())
 }

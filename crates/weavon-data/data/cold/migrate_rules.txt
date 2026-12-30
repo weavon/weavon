@@ -89,7 +89,9 @@ pdf-engine-optrun
 script
 before_script
 after_script
-commandnull
+command
+commands
+cmdsnull
 true
 false
 yes
@@ -137,7 +139,10 @@ bash
 zsh
 dash
 ksh
-evalpandoc
+eval
+docker
+podman
+aliaspandoc
 pandoc.exe
 $(PANDOC)
 ${PANDOC}
