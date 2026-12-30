@@ -26,7 +26,7 @@ mod sectors;
 
 pub use error::{CfbError, CfbFault};
 
-use directory::{Children, Directory};
+use directory::{ChildIndex, Directory, child_key};
 use header::{HEADER_LEN, Header, MINI_STREAM_CUTOFF};
 use sectors::{Chain, Geometry, Layout, MiniStream, Piece, Pieces};
 
@@ -142,7 +142,7 @@ pub struct CfbArchive<'a> {
     first_mini_fat: u32,
     fat: Vec<u32>,
     entries: Vec<CfbEntry>,
-    children: Children,
+    child_index: ChildIndex,
     mini: OnceLock<MiniStream>,
     used: AtomicU64,
 }
@@ -189,7 +189,7 @@ impl<'a> CfbArchive<'a> {
                 .collect::<Result<_, _>>()?,
             version: header.version,
         };
-        let (entries, children) = directory::walk(&directory, &limits)?;
+        let (entries, child_index) = directory::walk(&directory, &limits)?;
         Ok(CfbArchive {
             limits,
             version: header.version,
@@ -197,7 +197,7 @@ impl<'a> CfbArchive<'a> {
             first_mini_fat: header.first_mini_fat,
             fat,
             entries,
-            children,
+            child_index,
             mini: OnceLock::new(),
             used: AtomicU64::new(0),
             source,
@@ -223,7 +223,7 @@ impl<'a> CfbArchive<'a> {
     pub fn entry(&self, path: &str) -> Option<&CfbEntry> {
         let mut at = 0;
         for name in path.split('/').filter(|name| !name.is_empty()) {
-            at = *self.children.get(&(at, upper_name(name)))?;
+            at = *self.child_index.get(&child_key(at, name))?;
         }
         self.entries.get(at)
     }

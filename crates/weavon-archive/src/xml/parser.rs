@@ -1,6 +1,6 @@
 //! The streaming XML parser that builds the DOM.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use weavon_ast::slicing::EditExt as _;
@@ -98,9 +98,8 @@ struct Parser<'a, 'pi> {
     interned: Vec<Arc<str>>,
     entities: BTreeMap<Text, Text>,
     external_system_ids: BTreeMap<Text, Text>,
-    /// The parameter entities under [`ExternalEntities::Refuse`]: the system
-    /// identifier of an external one, `None` for an internal one.
-    parameter_entities: BTreeMap<Text, Option<Text>>,
+    external_parameter_entities: BTreeMap<Text, Text>,
+    internal_parameter_entities: HashSet<Text>,
     entity_bytes: usize,
     dom: DomCharge,
     expanding: Vec<Text>,
@@ -135,7 +134,8 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             interned: Vec::new(),
             entities: BTreeMap::new(),
             external_system_ids: BTreeMap::new(),
-            parameter_entities: BTreeMap::new(),
+            external_parameter_entities: BTreeMap::new(),
+            internal_parameter_entities: HashSet::new(),
             entity_bytes: 0,
             dom: DomCharge::new(budget),
             expanding: Vec::new(),
@@ -233,7 +233,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             return error.into();
         };
         let system_id = match name.strip_prefix('%') {
-            Some(parameter) => self.parameter_entities.get(parameter).cloned().flatten(),
+            Some(parameter) => self.external_parameter_entities.get(parameter).cloned(),
             None => self.external_system_ids.get(&*name).cloned(),
         };
         match system_id {

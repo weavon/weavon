@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use weavon_core::byte_source::ByteSource;
 
@@ -30,12 +30,19 @@ enum Task {
     Emit { raw: Raw, parent: usize },
 }
 
-pub(super) type Children = BTreeMap<(usize, String), usize>;
+pub(super) type ChildIndex = HashMap<String, usize>;
+
+pub(super) fn child_key(parent: usize, name: &str) -> String {
+    let mut key = parent.to_string();
+    key.push('\0');
+    key.push_str(&upper_name(name));
+    key
+}
 
 pub(super) fn walk(
     directory: &Directory<'_>,
     limits: &CfbLimits,
-) -> Result<(Vec<CfbEntry>, Children), CfbError> {
+) -> Result<(Vec<CfbEntry>, ChildIndex), CfbError> {
     let mut seen = HashSet::new();
     let mut parse = |id: u32| {
         if !seen.insert(id) {
@@ -61,7 +68,7 @@ pub(super) fn walk(
     }
     let mut entries = vec![root.entry];
     let mut depths = vec![0];
-    let mut children = Children::new();
+    let mut children = ChildIndex::new();
     while let Some(task) = stack.pop() {
         match task {
             Task::SiblingTree { id, parent } => {
@@ -92,7 +99,7 @@ pub(super) fn walk(
                     });
                 }
                 if children
-                    .insert((parent, upper_name(&entry.name)), entries.len())
+                    .insert(child_key(parent, &entry.name), entries.len())
                     .is_some()
                 {
                     return Err(CfbFault::DuplicateName { id }.into());

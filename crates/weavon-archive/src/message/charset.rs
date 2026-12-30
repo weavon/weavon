@@ -6,25 +6,6 @@ enum Charset {
     Windows1252,
 }
 
-const LABELS: [(&str, Charset); 16] = [
-    ("utf-8", Charset::Utf8),
-    ("utf8", Charset::Utf8),
-    ("us-ascii", Charset::Utf8),
-    ("ascii", Charset::Utf8),
-    ("ansi_x3.4-1968", Charset::Utf8),
-    ("iso-8859-1", Charset::Latin1),
-    ("iso8859-1", Charset::Latin1),
-    ("iso_8859-1", Charset::Latin1),
-    ("latin1", Charset::Latin1),
-    ("latin-1", Charset::Latin1),
-    ("l1", Charset::Latin1),
-    ("cp819", Charset::Latin1),
-    ("windows-1252", Charset::Windows1252),
-    ("cp1252", Charset::Windows1252),
-    ("x-cp1252", Charset::Windows1252),
-    ("windows1252", Charset::Windows1252),
-];
-
 /// The characters of the bytes from 0x80 to 0x9F in Windows-1252, from the
 /// Unicode mapping table `CP1252.TXT`. Each byte that the table leaves
 /// undefined becomes U+FFFD.
@@ -37,10 +18,24 @@ const WINDOWS_1252_HIGH: [char; 32] = [
 
 fn lookup(label: &str) -> Option<Charset> {
     let label = label.trim();
-    LABELS
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(label))
-        .map(|&(_, charset)| charset)
+    if "utf-8 utf8 us-ascii ascii ansi_x3.4-1968"
+        .split(' ')
+        .any(|name| name.eq_ignore_ascii_case(label))
+    {
+        Some(Charset::Utf8)
+    } else if "iso-8859-1 iso8859-1 iso_8859-1 latin1 latin-1 l1 cp819"
+        .split(' ')
+        .any(|name| name.eq_ignore_ascii_case(label))
+    {
+        Some(Charset::Latin1)
+    } else if "windows-1252 cp1252 x-cp1252 windows1252"
+        .split(' ')
+        .any(|name| name.eq_ignore_ascii_case(label))
+    {
+        Some(Charset::Windows1252)
+    } else {
+        None
+    }
 }
 
 pub(super) fn is_known(label: &str) -> bool {

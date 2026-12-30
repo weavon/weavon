@@ -36,10 +36,10 @@ pub(super) fn resolve_fences(tokens: Vec<Tok>) -> Vec<Tok> {
             },
             Tok::Script(script) => match row.pop() {
                 Some(bar @ Tok::Bar(_)) => {
-                    row.extend([bar, Tok::Compound(format!("{{}}{script}"))]);
+                    row.extend([bar, Tok::Compound(weavon_ast::join_text!("{}", script))]);
                 }
                 Some(close) => row.push(Tok::Fence(close.text().to_owned() + &script)),
-                None => row.push(Tok::Compound(format!("{{}}{script}"))),
+                None => row.push(Tok::Compound(weavon_ast::join_text!("{}", script))),
             },
             token => row.push(token),
         }
@@ -79,7 +79,7 @@ fn close_row(row: &mut Vec<Tok>, close: Tok) {
 
 pub(super) fn fence(left: &str, right: &str, content: Vec<Tok>) -> String {
     if content.is_empty() {
-        return format!("{{{}}}", plain_fence(left, right, content));
+        return weavon_ast::join_text!("{", plain_fence(left, right, content), "}");
     }
     if let [Tok::Raw(tex)] = content.as_slice()
         && let Some(rows) = tex.strip_prefix("\\begin{matrix}")
@@ -91,7 +91,16 @@ pub(super) fn fence(left: &str, right: &str, content: Vec<Tok>) -> String {
             _ => None,
         }
     {
-        return format!("\\begin{{{environment}}}{rows}\\end{{{environment}}}");
+        return [
+            "\\begin{",
+            environment,
+            "}",
+            rows,
+            "\\end{",
+            environment,
+            "}",
+        ]
+        .concat();
     }
     let is_simple = |delimiter| matches!(delimiter, "(" | ")" | "\\lbrack" | "\\rbrack" | "|");
     let is_tall = |token: &Tok| {
@@ -121,7 +130,7 @@ pub(super) fn stretched_fence(left: &str, right: &str, mut content: Vec<Tok>) ->
     let tex = render_tokens(&content);
     let tex = tex.strip_prefix(' ').unwrap_or(&tex);
     let space = if tex.is_empty() { "" } else { " " };
-    format!("\\left{left} {tex}{space}\\right{right}")
+    ["\\left", left, " ", tex, space, "\\right", right].concat()
 }
 
 pub(super) fn plain_fence(left: &str, right: &str, mut content: Vec<Tok>) -> String {

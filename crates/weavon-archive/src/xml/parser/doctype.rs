@@ -105,11 +105,15 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             };
             Some(system_id)
         };
-        if self.parameter_entities.contains_key(name) {
+        if self.external_parameter_entities.contains_key(name)
+            || self.internal_parameter_entities.contains(name)
+        {
             return Ok(());
         }
-        let declared =
-            self.entities.len() + self.external_system_ids.len() + self.parameter_entities.len();
+        let declared = self.entities.len()
+            + self.external_system_ids.len()
+            + self.external_parameter_entities.len()
+            + self.internal_parameter_entities.len();
         if declared >= self.limits.max_entities {
             return Err(XmlError::EntityBudget.into());
         }
@@ -117,8 +121,15 @@ impl<'a, 'pi> Parser<'a, 'pi> {
             1,
             ENTITY_BYTES + name.len().saturating_add(system_id.map_or(0, str::len)),
         )?;
-        self.parameter_entities
-            .insert(text_from(name), system_id.map(Text::from));
+        match system_id {
+            Some(system_id) => {
+                self.external_parameter_entities
+                    .insert(text_from(name), Text::from(system_id));
+            }
+            None => {
+                self.internal_parameter_entities.insert(text_from(name));
+            }
+        }
         Ok(())
     }
 
@@ -129,7 +140,7 @@ impl<'a, 'pi> Parser<'a, 'pi> {
     fn check_parameter_references(&self, text: &str, span: &Range<usize>) -> Parsed<()> {
         for rest in text.split('%').skip(1) {
             if let Some((name, _)) = rest.split_once(';')
-                && let Some(Some(_)) = self.parameter_entities.get(name)
+                && self.external_parameter_entities.contains_key(name)
             {
                 return Err(self.unknown_entity(span, &weavon_ast::join_text!("%", name)));
             }
