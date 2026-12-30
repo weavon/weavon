@@ -627,7 +627,11 @@ fn has_line_break_outside_notes(inlines: &[Inline]) -> bool {
         | Inline::Subscript(xs)
         | Inline::SmallCaps(xs)
         | Inline::Quoted(_, xs) => has_line_break_outside_notes(xs),
-        Inline::Cite(b) => has_line_break_outside_notes(&b.1),
+        Inline::Cite(b) => {
+            b.0.iter().any(|c| {
+                has_line_break_outside_notes(&c.prefix) || has_line_break_outside_notes(&c.suffix)
+            }) || has_line_break_outside_notes(&b.1)
+        }
         Inline::Link(b) | Inline::Image(b) => has_line_break_outside_notes(&b.1),
         Inline::Span(b) => has_line_break_outside_notes(&b.1),
         _ => false,

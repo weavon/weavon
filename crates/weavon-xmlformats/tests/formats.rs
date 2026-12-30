@@ -1901,3 +1901,39 @@ fn a_raw_block_of_an_unknown_format_shows_no_other_block() {
         );
     }
 }
+
+#[test]
+fn docbook_uses_literallayout_for_line_break_in_image_citation_affixes() {
+    for (prefix, suffix) in [
+        (vec![Inline::Str("a".into()), Inline::LineBreak], vec![]),
+        (vec![], vec![Inline::Str("a".into()), Inline::LineBreak]),
+    ] {
+        let cite = Inline::Cite(Box::new((
+            vec![Citation {
+                id: "k".into(),
+                prefix,
+                suffix,
+                mode: CitationMode::NormalCitation,
+                note_num: 1,
+                hash: 0,
+            }],
+            vec![Inline::Str("t".into())],
+        )));
+        let doc = Pandoc {
+            blocks: vec![Block::Para(vec![Inline::Image(Box::new((
+                Attr::default(),
+                vec![cite],
+                Target {
+                    url: "i.png".into(),
+                    title: Default::default(),
+                },
+            )))])],
+            ..Default::default()
+        };
+        let out = write("docbook5", &doc, &mut Context::pure()).unwrap();
+        assert!(
+            out.starts_with("<literallayout><inlinemediaobject>"),
+            "expected literallayout, got: {out}"
+        );
+    }
+}
