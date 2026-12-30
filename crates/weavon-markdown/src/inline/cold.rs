@@ -258,7 +258,36 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
         false
     }
 
-    pub(crate) fn bare_uri(&mut self, out: &mut Vec<Inline>) -> bool {
+    /// Reads a bare URI or e-mail address, except in the text of a link.
+    pub(crate) fn bare_link(&mut self, out: &mut Vec<Inline>) -> bool {
+        if self.in_link {
+            return false;
+        }
+        let (start, mark) = (self.i, out.len());
+        if !self.bare_uri(out) {
+            return false;
+        }
+        // `</a>` ends the text of a raw HTML link.
+        if self.starts_closing_anchor() {
+            self.i = start;
+            out.truncate(mark);
+            return false;
+        }
+        true
+    }
+
+    /// Whether the text after any white space starts with an `</a>` tag.
+    fn starts_closing_anchor(&self) -> bool {
+        let rest = self.s.slice(self.i..self.s.hi).unwrap_or("").trim_start();
+        let Some((tag, after)) = rest.split_at_checked(3) else {
+            return false;
+        };
+        tag.eq_ignore_ascii_case("</a")
+            && !is_alnum(after.chars().next())
+            && (self.p.cold.html_tag_len)(rest).is_some()
+    }
+
+    fn bare_uri(&mut self, out: &mut Vec<Inline>) -> bool {
         if !self.ext(Extension::AutolinkBareUris) || is_alnum(self.prev()) {
             return false;
         }
