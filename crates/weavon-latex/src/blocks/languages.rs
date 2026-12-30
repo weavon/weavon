@@ -36,7 +36,7 @@ pub(crate) fn has_number_lines(attr: &Attr) -> bool {
 /// Returns `true` when the highlighter knows the language name.
 pub(crate) fn is_known_language(name: &str) -> bool {
     !name.eq_ignore_ascii_case("alert")
-        && weavon_data::cold::get(weavon_data::cold::CLI_INFO_HIGHLIGHT_LANGUAGES)
+        && weavon_data::cold::get(weavon_data::cold::PROGRAM_INFO_HIGHLIGHT_LANGUAGES)
             .lines()
             .any(|known| known.eq_ignore_ascii_case(name))
 }
@@ -48,7 +48,7 @@ mod tests {
     #[test]
     fn the_language_tables_match_their_fingerprints() {
         let mut fp: u64 = 0xcbf2_9ce4_8422_2325;
-        for name in weavon_data::cold::get(weavon_data::cold::CLI_INFO_HIGHLIGHT_LANGUAGES)
+        for name in weavon_data::cold::get(weavon_data::cold::PROGRAM_INFO_HIGHLIGHT_LANGUAGES)
             .lines()
             .filter(|name| *name != "alert")
         {
