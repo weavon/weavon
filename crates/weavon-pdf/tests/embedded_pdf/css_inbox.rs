@@ -1090,3 +1090,49 @@ fn wrapper_paragraph_resolves_rem_margins_from_body_and_em_from_own_size() {
         "p rem margin-top should match 11pt on plain and wrapped paragraphs: plain={p_plain_rem_top} wrapped={p_wrapped_rem_top} ref_11pt={p_ref_11_top}"
     );
 }
+
+#[test]
+fn heading_resolves_rem_margins_from_body_and_em_from_own_size() {
+    let measure_gaps = |css: &str| {
+        let pdf = render_css(
+            css,
+            vec![para("First"), header(2, "sec", "Heading"), para("Last")],
+        );
+        let stream = &content_streams(&pdf)[0];
+        let (_, y1) = text_xy(stream, "First").expect("First");
+        let (_, y2) = text_xy(stream, "Heading").expect("Heading");
+        let (_, y3) = text_xy(stream, "Last").expect("Last");
+        (y1 - y2, y2 - y3)
+    };
+
+    let (ref_11_top, ref_16_5_bot) =
+        measure_gaps("h2 { font-size: 18pt; margin-top: 11pt; margin-bottom: 16.5pt; }");
+    let (ref_18_top, ref_27_bot) =
+        measure_gaps("h2 { font-size: 18pt; margin-top: 18pt; margin-bottom: 27pt; }");
+
+    let (rem_top, rem_bot) =
+        measure_gaps("h2 { font-size: 18pt; margin-top: 1rem; margin-bottom: 1.5rem; }");
+    assert!(
+        (rem_top - ref_11_top).abs() < 0.1,
+        "h2 rem margin-top should resolve against 11pt body size: got={rem_top} ref_11pt={ref_11_top}"
+    );
+    assert!(
+        (rem_bot - ref_16_5_bot).abs() < 0.1,
+        "h2 rem margin-bottom should resolve against 11pt body size: got={rem_bot} ref_16_5pt={ref_16_5_bot}"
+    );
+
+    let (em_top, em_bot) =
+        measure_gaps("h2 { font-size: 18pt; margin-top: 1em; margin-bottom: 1.5em; }");
+    assert!(
+        (em_top - ref_18_top).abs() < 0.1,
+        "h2 em margin-top should resolve against 18pt heading size: got={em_top} ref_18pt={ref_18_top}"
+    );
+    assert!(
+        (em_bot - ref_27_bot).abs() < 0.1,
+        "h2 em margin-bottom should resolve against 18pt heading size: got={em_bot} ref_27pt={ref_27_bot}"
+    );
+    assert!(
+        ((em_top - rem_top) - 7.0).abs() < 0.1 && ((em_bot - rem_bot) - 10.5).abs() < 0.1,
+        "em and rem gaps should differ by 7pt top and 10.5pt bottom: em=({em_top}, {em_bot}) rem=({rem_top}, {rem_bot})"
+    );
+}
