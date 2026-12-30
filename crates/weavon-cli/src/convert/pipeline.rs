@@ -83,39 +83,7 @@ struct WriterSetup {
     citeproc_enabled: bool,
 }
 
-/// The inputs that name an open descriptor of a regular file, with the read
-/// position of each one.
-///
-/// On macOS, an open of `/dev/stdin` or `/dev/fd/N` shares the read position of
-/// the descriptor. A second read of the input then starts at the end of the
-/// first one, so the pipeline restores the position between two reads.
-struct DescriptorInputs(Vec<(File, u64)>);
-
-impl DescriptorInputs {
-    fn new(inputs: &[String]) -> Self {
-        let position = |path: &String| {
-            let mut file = File::open(path).ok()?;
-            let position = file.stream_position().ok()?;
-            Some((file, position))
-        };
-        Self(
-            inputs
-                .iter()
-                .filter(|path| *path == "/dev/stdin" || path.starts_with("/dev/fd/"))
-                .filter(|path| weavon::os_path::decode(path).is_file())
-                .filter_map(position)
-                .collect_vec(),
-        )
-    }
-
-    fn restore(&mut self) -> Result<()> {
-        for (file, position) in &mut self.0 {
-            file.seek(SeekFrom::Start(*position))
-                .map_err(|error| io_err!("{}", display: error))?;
-        }
-        Ok(())
-    }
-}
+use read::DescriptorInputs;
 
 /// Returns `true` for a pipe, a socket or a terminal. The program can read its
 /// bytes one time only.

@@ -6,6 +6,7 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![warn(missing_docs)]
 
+use std::collections::HashSet;
 use std::fmt;
 use weavon_base::hash::{Digest32, Sha256};
 
@@ -108,9 +109,8 @@ pub fn checkout<R: Resolver>(
     field(&mut hash, source.as_bytes());
     field(&mut hash, &revision);
     field(&mut hash, selection.as_bytes());
-    let mut seen: Vec<&str> = Vec::with_capacity(spans.len());
+    let mut seen: HashSet<&str> = HashSet::with_capacity(spans.len());
     let mut length = 0usize;
-    let mut sorted = true;
     for span in &spans {
         if !span.anchor.starts_with('#')
             || span.anchor.contains(char::is_whitespace)
@@ -118,15 +118,9 @@ pub fn checkout<R: Resolver>(
         {
             return Err(R::refuse(Refusal::Malformed));
         }
-        let anchor = span.anchor.as_str();
-        if let Some(&prev) = seen.last() {
-            match prev.cmp(anchor) {
-                std::cmp::Ordering::Equal => return Err(R::refuse(Refusal::Ambiguous)),
-                std::cmp::Ordering::Greater => sorted = false,
-                std::cmp::Ordering::Less => {}
-            }
+        if !seen.insert(span.anchor.as_str()) {
+            return Err(R::refuse(Refusal::Ambiguous));
         }
-        seen.push(anchor);
         field(&mut hash, span.anchor.as_bytes());
         field(&mut hash, span.text.as_bytes());
         length = length
@@ -135,12 +129,6 @@ pub fn checkout<R: Resolver>(
             .saturating_add(span.text.matches('\n').count());
         if length > limit {
             return Err(R::refuse(Refusal::Limit));
-        }
-    }
-    if !sorted {
-        seen.sort_unstable();
-        if seen.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(R::refuse(Refusal::Ambiguous));
         }
     }
     let header = format!(

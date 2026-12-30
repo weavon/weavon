@@ -3,6 +3,40 @@
 
 use super::*;
 
+/// The inputs that name an open descriptor of a regular file, with the read
+/// position of each one.
+///
+/// On macOS, an open of `/dev/stdin` or `/dev/fd/N` shares the read position of
+/// the descriptor. A second read of the input then starts at the end of the
+/// first one, so the pipeline restores the position between two reads.
+pub(super) struct DescriptorInputs(Vec<(File, u64)>);
+
+impl DescriptorInputs {
+    pub(super) fn new(inputs: &[String]) -> Self {
+        let position = |path: &String| {
+            let mut file = File::open(path).ok()?;
+            let position = file.stream_position().ok()?;
+            Some((file, position))
+        };
+        Self(
+            inputs
+                .iter()
+                .filter(|path| *path == "/dev/stdin" || path.starts_with("/dev/fd/"))
+                .filter(|path| weavon::os_path::decode(path).is_file())
+                .filter_map(position)
+                .collect_vec(),
+        )
+    }
+
+    pub(super) fn restore(&mut self) -> Result<()> {
+        for (file, position) in &mut self.0 {
+            file.seek(SeekFrom::Start(*position))
+                .map_err(|error| io_err!("{}", display: error))?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub(super) struct ReadKey {
     options: ReaderOptions,

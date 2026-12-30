@@ -1,26 +1,28 @@
 use weavon_core::shared::IntoText;
+mod decor;
 mod drawing;
 mod list;
 mod props;
 mod settings;
+use decor::{break_run, hyperlink_target, positional_tab, shown_children};
 use settings::{compatibility_mode, doc_settings, field_kind};
 mod table;
 mod table_style;
 
 use weavon_scene::tree::{PandocCell, Slot, TreePath, table_rows};
 use weavon_scene::{
-    Attach, BreakKind, DocSettings, Drawing, DrawingContent, DrawingId, DrawingPlacement, Family,
-    FieldKind, FontFace, HeaderSet, Length, LevelDef, LinkTarget, ListDef, ListId, ListInstance,
-    ListLevel, ListMark, ListRef, NonEmpty, ParaId, ParaPiece, Paragraph, PtabAlign, PtabBase, Run,
-    RunFormat, RunFormatId, RunKind, SceneBuilder, SceneDoc, SceneError, Section, SectionKind,
-    StoryId, TableId, TextBoxFormat, TrackChanges as SourceChanges,
+    Attach, DocSettings, Drawing, DrawingContent, DrawingId, DrawingPlacement, Family, FieldKind,
+    FontFace, HeaderSet, Length, LevelDef, ListDef, ListId, ListInstance, ListLevel, ListMark,
+    ListRef, NonEmpty, ParaId, ParaPiece, Paragraph, Run, RunFormat, RunFormatId, RunKind,
+    SceneBuilder, SceneDoc, SceneError, Section, SectionKind, StoryId, TableId, TextBoxFormat,
+    TrackChanges as SourceChanges,
 };
 
 use self::drawing::{Frame, group_parts, picture, picture_rids};
 use self::list::Lists;
 
 use self::props::{
-    HeaderKind, ParaProps, RunProps, SectionProps, StyleTable, ThemeFonts, on, tab_leader, twips,
+    HeaderKind, ParaProps, RunProps, SectionProps, StyleTable, ThemeFonts, on, twips,
 };
 use super::parts::{RelsIndex, find_txbx_content};
 use super::tables::collect_table_children;
@@ -968,82 +970,6 @@ fn leaf_paths(block: &Block, path: TreePath, out: &mut Vec<TreePath>, depth: usi
         if let Ok(item) = u32::try_from(item) {
             children(blocks, Slot::Item { item }, out);
         }
-    }
-}
-
-/// The WordprocessingML children of `parent`. An `mc:AlternateContent` gives
-/// the children of its first `mc:Choice` that has such an element. If there is
-/// none, it gives the children of its `mc:Fallback`.
-#[inline(never)]
-fn shown_children<'a>(ns: &DocxNs, parent: ElemRef<'a>) -> Vec<ElemRef<'a>> {
-    let mut out = Vec::new();
-    for child in parent.elements() {
-        if ns.is_mc(child, "AlternateContent") {
-            let branch = |name| {
-                child
-                    .elements()
-                    .find(|&c| ns.is_mc(c, name) && c.elements().any(|inner| ns.in_w(inner)))
-            };
-            if let Some(shown) = branch("Choice").or_else(|| branch("Fallback")) {
-                for inner in shown.elements() {
-                    if ns.in_w(inner) {
-                        out.push(inner);
-                    }
-                }
-                continue;
-            }
-        }
-        if ns.in_w(child) {
-            out.push(child);
-        }
-    }
-    out
-}
-
-fn positional_tab(ns: &DocxNs, ptab: ElemRef<'_>) -> RunKind {
-    let w = |name: &str| ptab.attr_w(ns.w_uri, name);
-    RunKind::PositionalTab {
-        align: match w("alignment") {
-            Some("center") => PtabAlign::Center,
-            Some("right") => PtabAlign::Right,
-            _ => PtabAlign::Left,
-        },
-        relative_to: match w("relativeTo") {
-            Some("indent") => PtabBase::Indent,
-            _ => PtabBase::Margin,
-        },
-        leader: tab_leader(w("leader")),
-    }
-}
-
-fn hyperlink_target(ns: &DocxNs, el: ElemRef<'_>, rels: &RelsIndex) -> Option<LinkTarget> {
-    let rid = el
-        .attr_ns_id(ns.r_uri, "id")
-        .or_else(|| el.attr_local("id"));
-    let anchor = el.attr_w(ns.w_uri, "anchor").filter(|a| !a.is_empty());
-    if let Some(target) = rid
-        .and_then(|id| rels.get(id))
-        .map(|rel| rel.target)
-        .filter(|target| !target.is_empty())
-    {
-        let url = match anchor {
-            Some(anchor) => format!("{target}#{anchor}").into_text(),
-            None => target.into_text(),
-        };
-        return Some(LinkTarget::External { url });
-    }
-    anchor.map(|name| LinkTarget::Bookmark {
-        name: name.into_text(),
-    })
-}
-
-fn break_run(ns: &DocxNs, el: ElemRef<'_>) -> RunKind {
-    RunKind::Break {
-        kind: match el.attr_w(ns.w_uri, "type") {
-            Some("page") => BreakKind::Page,
-            Some("column") => BreakKind::Column,
-            _ => BreakKind::Line,
-        },
     }
 }
 
