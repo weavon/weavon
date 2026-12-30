@@ -288,11 +288,20 @@ impl Parser {
     ) -> Vec<Inline> {
         let len = slice.hi - slice.lo;
         let cap = ((len * 2) / 5 + 4).max(4);
+        let mut scratch = self.inline_buffers.pop().unwrap_or_default();
+        scratch.reserve(cap);
         let mut inl = Inl::new(self, slice, ix, in_link, depth);
         inl.window = kind;
-        let (out, needs_join, maybe_abbrev) = inl.seq_into_tracked(Vec::with_capacity(cap));
+        let (out, needs_join, maybe_abbrev) = inl.seq_into_tracked(scratch);
         inl.recycle_buffers();
-        self.finish_inlines(out, kind, needs_join, maybe_abbrev)
+        let mut out = self.finish_inlines(out, kind, needs_join, maybe_abbrev);
+        if out.len() == out.capacity() || out.capacity() > 4096 {
+            return out;
+        }
+        let mut exact = Vec::with_capacity(out.len());
+        exact.append(&mut out);
+        self.inline_buffers.push(out);
+        exact
     }
 
     pub(super) fn finish_inlines(
