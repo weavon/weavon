@@ -1040,7 +1040,7 @@ class InstallPs1Test(unittest.TestCase):
         subprocess.run([*pwsh, "-Version", TAG, "-InstallDir", str(bin_dir), "-ReleaseBaseUrl", release.url,
                         "-NoModifyPath"], env=pwsh_env(temp), check=True)
         version = subprocess.run([str(bin_dir / "weavon.exe"), "--version"], capture_output=True, text=True,
-                                 check=True)
+                                 encoding="utf-8", check=True)
         self.assertTrue(version.stdout.startswith("weavon "), version.stdout)
         subprocess.run([*pwsh, "-InstallDir", str(bin_dir), "-Uninstall"], env=pwsh_env(temp), check=True)
         self.assertFalse((bin_dir / "weavon.exe").exists(), "-Uninstall must remove weavon.exe")
@@ -1069,11 +1069,13 @@ class InstallPs1PandocTest(unittest.TestCase):
         env.pop("PROCESSOR_ARCHITEW6432", None)
         env.pop("WEAVON_AS_PANDOC", None)
         env.update(TEST_INSTALLER=str(INSTALL_PS1), TEST_INSTALL_DIR=str(self.bin), TEST_WORK=str(self.temp))
-        command = (f"try {{ & {{ {shims} & $env:TEST_INSTALLER -Version {TAG} -InstallDir $env:TEST_INSTALL_DIR "
+        command = ("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); "
+                   "$OutputEncoding = [Text.UTF8Encoding]::new($false); "
+                   f"try {{ & {{ {shims} & $env:TEST_INSTALLER -Version {TAG} -InstallDir $env:TEST_INSTALL_DIR "
                    f"-ReleaseBaseUrl '{self.server.url}' {path_option} {' '.join(args)} }} }} "
                    "catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }")
         return subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", command],
-                              env=env, capture_output=True, text=True, check=False, timeout=120)
+                              env=env, capture_output=True, text=True, encoding="utf-8", check=False, timeout=120)
 
     def assert_linked(self):
         self.assertTrue(os.path.samefile(self.pandoc, self.weavon))
@@ -1358,7 +1360,7 @@ class ReleaseNamesTest(unittest.TestCase):
                           for base, location, _ in cases)
         with tempfile.TemporaryDirectory(prefix="weavon-ps1-") as home:
             result = subprocess.run([pwsh, "-NoProfile", "-Command", function[0] + calls], env=pwsh_env(home),
-                                    capture_output=True, text=True, check=False, timeout=120)
+                                    capture_output=True, text=True, encoding="utf-8", check=False, timeout=120)
         self.assertEqual(result.stdout.split(), [expected for _, _, expected in cases], result.stderr)
 
     def test_install_ps1_parses(self):
@@ -1368,7 +1370,7 @@ class ReleaseNamesTest(unittest.TestCase):
                   "if ($errors) { $errors | ForEach-Object { $_.ToString() }; exit 1 }")
         with tempfile.TemporaryDirectory(prefix="weavon-ps1-") as home:
             result = subprocess.run([pwsh, "-NoProfile", "-Command", script], env=pwsh_env(home),
-                                    capture_output=True, text=True, check=False)
+                                    capture_output=True, text=True, encoding="utf-8", check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_binstall_metadata_matches_the_release(self):
@@ -1424,7 +1426,7 @@ class ReadmeArchiveCheckTest(unittest.TestCase):
             command = [*command[:-1], command[-1].replace(WINDOWS_ARCHIVE, self.archive.name)]
             # PowerShell 7 puts its own modules first in PSModulePath, and Windows PowerShell cannot load them.
             env = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
-        result = subprocess.run(command, cwd=self.folder, capture_output=True, text=True, env=env)
+        result = subprocess.run(command, cwd=self.folder, capture_output=True, text=True, encoding="utf-8", env=env)
         if system == "Windows":
             self.assertEqual((result.returncode, result.stderr), (0, ""))
             self.assertEqual(result.stdout.strip(), str(matches))
