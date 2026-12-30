@@ -62,8 +62,9 @@ pub const MAX_INPUT_BYTES: usize = 16 << 20;
 /// The default byte limit for a JSON request, including base64 and framing.
 pub const MAX_REQUEST_BYTES: usize = MAX_INPUT_BYTES * 2;
 pub(crate) const INPUT_CEILING: usize = 64 << 20;
-/// The largest output in bytes (32 MiB).
+/// The default byte limit for a WebAssembly output (32 MiB).
 pub const MAX_OUTPUT_BYTES: usize = 32 << 20;
+pub(crate) const OUTPUT_CEILING: usize = 64 << 20;
 /// The maximum nesting depth accepted by WebAssembly calls (matching the C ABI).
 pub const MAX_NESTING_DEPTH: usize = 512;
 /// The largest number of media files in one request.
@@ -401,8 +402,7 @@ fn run_operation(operation: Operation, request: &[u8], mut session: Session) -> 
     {
         return error.into();
     }
-    let max_bytes = session.max_output_bytes();
-    let max_base64_json_bytes = max_bytes.saturating_mul(2);
+    let default_max_bytes = session.max_output_bytes();
     let session = &mut session;
     let result = match operation {
         Operation::Version => return version(),
@@ -414,7 +414,10 @@ fn run_operation(operation: Operation, request: &[u8], mut session: Session) -> 
         Operation::ConvertWithLog => {
             let result =
                 parse(request).and_then(|request| convert_with_log_request(request, session));
-            return finish(result, max_base64_json_bytes);
+            let envelope_limit = default_max_bytes
+                .max(session.max_output_bytes())
+                .saturating_mul(2);
+            return finish(result, envelope_limit);
         }
         Operation::Diff => parse(request).and_then(|request| document::diff(request, session)),
         Operation::Chunk => parse(request).and_then(|request| document::chunk(request, session)),
@@ -428,10 +431,10 @@ fn run_operation(operation: Operation, request: &[u8], mut session: Session) -> 
         Operation::Check => parse(request).and_then(|request| document::check(request, session)),
         Operation::Edit => {
             let result = parse(request).and_then(|request| edit::edit(request, session));
-            return finish(result, max_base64_json_bytes);
+            return finish(result, default_max_bytes.saturating_mul(2));
         }
     };
-    finish(result, max_bytes)
+    finish(result, session.max_output_bytes())
 }
 
 // ---------------------------------------------------------------------------
@@ -566,6 +569,7 @@ pub fn edit(request: &[u8]) -> WasmOutput {
 #[serde(deny_unknown_fields)]
 struct ConvertRequest {
     max_input_bytes: Option<usize>,
+    max_output_bytes: Option<usize>,
     input: Option<String>,
     input_base64: Option<String>,
     from: Option<String>,
@@ -704,7 +708,11 @@ impl ConvertedOutput {
 /// this call. The default is 16 MiB and the largest value is 64 MiB. The
 /// JSON limit is 32 MiB or twice the input limit, whichever is larger.
 /// Larger inputs also allow four times their limit for uncompressed archive
-/// contents. The final output limit does not change.
+/// contents. `max_output_bytes` sets the output limit for this call. The
+/// default is 32 MiB and the largest value is 64 MiB. For
+/// [`convert_with_log`], the serialized JSON response allows twice the
+/// larger of the default output limit and `max_output_bytes` to cover
+/// base64 encoding and log framing.
 ///
 /// These fields run more steps:
 ///
@@ -737,8 +745,8 @@ fn convert_with_log_request(
     request: ConvertRequest,
     session: &mut Session,
 ) -> Result<Vec<u8>, Failure> {
-    let max_bytes = session.max_output_bytes();
     let (output, context) = convert_request(request, session)?;
+    let max_bytes = session.max_output_bytes();
     if output.byte_len() > max_bytes {
         return Err(Failure::Convert(format!(
             "the output is larger than the limit of {max_bytes} bytes."

@@ -24,6 +24,7 @@ export const MAX_INPUT_BYTES = 16 * 1024 * 1024;
 /** The default JSON request limit in bytes (32 MiB). */
 export const MAX_REQUEST_BYTES = MAX_INPUT_BYTES * 2;
 const INPUT_CEILING = 64 * 1024 * 1024;
+const OUTPUT_CEILING = 64 * 1024 * 1024;
 
 /** An error of the module. `code` is one of the `ResultCode` values. */
 export class WeavonError extends Error {
@@ -74,6 +75,7 @@ const FIELD_NAMES = Object.freeze(
   Object.assign(Object.create(null), {
     inputBase64: "input_base64",
     maxInputBytes: "max_input_bytes",
+    maxOutputBytes: "max_output_bytes",
     compatMode: "compat_mode",
     htmlMathMethod: "html_math_method",
     sourceDateEpoch: "source_date_epoch",
@@ -528,6 +530,12 @@ function prepareCall(options, documents, maxBytes) {
       throw invalid(`maxInputBytes must be a whole number from 1 to ${INPUT_CEILING}.`);
     }
     maxBytes = Math.max(maxBytes, 2 * limit);
+  }
+  const outputLimit = fields.max_output_bytes;
+  if (outputLimit !== undefined) {
+    if (!Number.isInteger(outputLimit) || outputLimit < 1 || outputLimit > OUTPUT_CEILING) {
+      throw invalid(`maxOutputBytes must be a whole number from 1 to ${OUTPUT_CEILING}.`);
+    }
   }
   const parts = encodeParts(given, maxBytes, fields.media);
   if (limit !== undefined) {

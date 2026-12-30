@@ -242,9 +242,31 @@ impl Session {
         }
     }
 
+    fn output_budget(&self, current: u64, requested: usize) -> u64 {
+        let requested = requested as u64;
+        if self.wasm && current == MAX_OUTPUT_BYTES as u64 {
+            requested
+        } else {
+            current.min(requested)
+        }
+    }
+
+    pub(crate) fn set_output_budget(&mut self, bytes: usize) {
+        self.limits.limits.max_output_size =
+            self.output_budget(self.limits.limits.max_output_size, bytes);
+        self.limits.limits.max_embedded_size =
+            self.output_budget(self.limits.limits.max_embedded_size, bytes);
+        let limits = &mut self.limits.limits;
+        if self.wasm && limits.max_archive_size >= WASM_ARCHIVE_BYTES {
+            limits.max_archive_size = limits
+                .max_archive_size
+                .max(limits.max_output_size.saturating_mul(2));
+        }
+    }
+
     pub(crate) fn archive_part_limit(&self) -> u64 {
         let limits = &self.limits.limits;
-        if self.wasm && limits.max_output_size == MAX_OUTPUT_BYTES as u64 {
+        if self.wasm && limits.max_output_size >= MAX_OUTPUT_BYTES as u64 {
             limits
                 .max_output_size
                 .max(limits.max_input_size.saturating_mul(2))

@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
@@ -555,6 +556,88 @@ test("maxInputBytes applies to one conversion and counts files and UTF-8 bytes",
   assert.equal(await client.convertAsync({ ...options, media: { a: bytes }, maxInputBytes: 64 << 20 }), "<p>é</p>\n");
 });
 
+test("maxOutputBytes applies to one conversion and scales convertWithLog responses", async () => {
+  const client = await createWeavon(readFileSync(wasmPath));
+  const small = { input: "*hi*", to: "html" };
+  const html = "<p><em>hi</em></p>\n";
+  assert.equal(client.convert({ ...small, maxOutputBytes: html.length }), html);
+  assert.equal(client.convertWithLog({ ...small, maxOutputBytes: html.length }).output, html);
+  assert.equal(
+    new TextDecoder().decode(client.convertBytesWithLog({ ...small, maxOutputBytes: html.length }).output),
+    html,
+  );
+  for (const method of ["convert", "convertBytes", "convertWithLog", "convertBytesWithLog"]) {
+    assert.throws(() => client[method]({ ...small, maxOutputBytes: html.length - 1 }), {
+      code: ResultCode.CONVERT,
+    });
+  }
+  for (const maxOutputBytes of [0, -1, 1.5, NaN, Infinity, null, "64", (64 << 20) + 1]) {
+    assert.throws(() => client.convert({ ...small, maxOutputBytes }), {
+      code: ResultCode.INVALID_ARG,
+      message: /maxOutputBytes/,
+    });
+  }
+  const large = { input: "x".repeat(33 << 20), from: "markdown", to: "plain", maxInputBytes: 64 << 20 };
+  for (const method of ["convertBytes", "convertBytesWithLog"]) {
+    assert.throws(() => client[method](large), { code: ResultCode.CONVERT });
+  }
+  const bytes = client.convertBytes({ ...large, maxOutputBytes: 64 << 20 });
+  assert.equal(bytes.byteLength, (33 << 20) + 1);
+  const withLog = await client.convertBytesWithLogAsync({ ...large, maxOutputBytes: 64 << 20 });
+  assert.equal(withLog.output.byteLength, (33 << 20) + 1);
+  assert.deepEqual(withLog.log, []);
+  assert.throws(() => client.convertBytes(large), { code: ResultCode.CONVERT });
+  assert.equal(client.convert(small), html);
+});
+
+function makeLargePng(payloadBytes) {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[n] = c >>> 0;
+  }
+  const chunk = (type, data) => {
+    const typeBytes = Buffer.from(type, "ascii");
+    const out = Buffer.allocUnsafe(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    typeBytes.copy(out, 4);
+    data.copy(out, 8);
+    let c = 0xffffffff;
+    for (const byte of typeBytes) {
+      c = table[(c ^ byte) & 0xff] ^ (c >>> 8);
+    }
+    for (const byte of data) {
+      c = table[(c ^ byte) & 0xff] ^ (c >>> 8);
+    }
+    out.writeUInt32BE((c ^ 0xffffffff) >>> 0, 8 + data.length);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(8, 0);
+  ihdr.writeUInt32BE(256, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  const payload = Buffer.allocUnsafe(payloadBytes);
+  let state = 0x12345678;
+  for (let i = 0; i < payloadBytes; i += 4) {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    payload.writeUInt32LE(state >>> 0, i);
+  }
+  const idat = deflateSync(Buffer.alloc(256 * (1 + 8 * 4)));
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("prIv", payload),
+    chunk("IDAT", idat),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
 const wasmOffice = backend() === "wasm" && weavon.version().features.includes("office");
 test("the published WASM package converts large Markdown and media to DOCX", { skip: !wasmOffice }, () => {
   const options = { from: "markdown", to: "docx" };
@@ -575,4 +658,27 @@ test("the published WASM package converts large Markdown and media to DOCX", { s
     () => convert("Hello", { ...options, media: media(17 << 20) }),
     /other files are larger than the limit of 16777216 bytes/,
   );
+
+  const imageRequest = {
+    input: "![img](image.png)\n",
+    from: "gfm+tex_math_dollars",
+    to: "docx",
+    compat: "pandoc",
+    standalone: true,
+    media: { "image.png": makeLargePng(33 << 20) },
+    maxInputBytes: 64 << 20,
+  };
+  for (const method of ["convertBytes", "convertBytesWithLog"]) {
+    assert.throws(() => weavon[method](imageRequest), {
+      code: ResultCode.CONVERT,
+      message: /limit of 33554432 bytes/,
+    });
+  }
+  const docxBytes = weavon.convertBytes({ ...imageRequest, maxOutputBytes: 64 << 20 });
+  docx(docxBytes);
+  assert.ok(docxBytes.byteLength > 33 << 20);
+  const docxWithLog = weavon.convertBytesWithLog({ ...imageRequest, maxOutputBytes: 64 << 20 });
+  docx(docxWithLog.output);
+  assert.equal(docxWithLog.output.byteLength, docxBytes.byteLength);
+  assert.equal(weavon.convert({ input: "*ok*", to: "html" }), "<p><em>ok</em></p>\n");
 });

@@ -269,3 +269,76 @@ fn a_large_base64_request_needs_room_for_the_json_and_the_decoded_file() {
     let large = weavon_wasm::api::convert(request(r#","max_input_bytes":33554432"#).as_bytes());
     assert_eq!(text(&large), "<p>a</p>\n");
 }
+
+#[test]
+fn output_budget_bounds_conversions_and_respects_host_limits() {
+    let request = |limit| {
+        json!({
+            "input": "*hi*",
+            "to": "html",
+            "max_output_bytes": limit,
+        })
+    };
+    let expected = "<p><em>hi</em></p>\n";
+    for operation in [Operation::Convert, Operation::ConvertWithLog] {
+        let ok = run(
+            operation,
+            request(expected.len()).to_string().as_bytes(),
+            Session::wasm(),
+        );
+        assert!(ok.is_ok(), "{}", ok.message());
+        if operation == Operation::Convert {
+            assert_eq!(text(&ok), expected);
+        } else {
+            let body: Value = serde_json::from_slice(&ok.data).unwrap();
+            assert_eq!(body["output"], expected);
+        }
+        let too_small = run(
+            operation,
+            request(expected.len() - 1).to_string().as_bytes(),
+            Session::wasm(),
+        );
+        assert_eq!(too_small.code, CODE_CONVERT);
+    }
+    for limit in [0, (64 << 20) + 1] {
+        let error = convert(&request(limit), Session::wasm());
+        assert_eq!(error.code, CODE_INVALID_ARG);
+        assert!(
+            error.message().contains("max_output_bytes"),
+            "{}",
+            error.message()
+        );
+    }
+    let mut host = Session::library(100);
+    host.limits.limits.max_output_size = (expected.len() - 1) as u64;
+    assert_eq!(convert(&request(64), host).code, CODE_CONVERT);
+}
+
+#[test]
+fn larger_outputs_need_an_explicit_output_budget() {
+    let body = "x".repeat(33 << 20);
+    let expected_len = body.len() + 1;
+    let default_req = br#"{"from":"markdown","to":"plain","max_input_bytes":67108864}"#;
+    let raised_req = br#"{"from":"markdown","to":"plain","max_input_bytes":67108864,"max_output_bytes":67108864}"#;
+    for operation in [Operation::Convert, Operation::ConvertWithLog] {
+        let run_with = |request: &[u8]| {
+            let mut session = Session::wasm();
+            session
+                .parts
+                .insert("input".into(), body.as_bytes().to_vec());
+            run(operation, request, session)
+        };
+        let default = run_with(default_req);
+        assert_eq!(default.code, CODE_CONVERT);
+        let raised = run_with(raised_req);
+        assert!(raised.is_ok(), "{}", raised.message());
+        if operation == Operation::Convert {
+            assert_eq!(raised.data.len(), expected_len);
+        } else {
+            let payload: Value = serde_json::from_slice(&raised.data).unwrap();
+            assert_eq!(payload["output"].as_str().unwrap().len(), expected_len);
+        }
+    }
+    let small = convert(&json!({ "input": "*ok*", "to": "html" }), Session::wasm());
+    assert_eq!(text(&small), "<p><em>ok</em></p>\n");
+}

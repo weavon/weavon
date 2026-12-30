@@ -57,6 +57,15 @@ impl Conversion {
             }
             session.set_input_budget(bytes);
         }
+        if let Some(bytes) = request.max_output_bytes {
+            if !(1..=super::OUTPUT_CEILING).contains(&bytes) {
+                return Err(invalid(format!(
+                    "max_output_bytes must be between 1 and {} bytes.",
+                    super::OUTPUT_CEILING
+                )));
+            }
+            session.set_output_budget(bytes);
+        }
         let options = parse_request_options(&request)?;
         let mode = options.mode;
         let mut metadata = convert_metadata_map(&request.metadata)?;

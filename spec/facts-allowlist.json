@@ -284,19 +284,19 @@
     },
     {
       "path": "bindings/node/README.md",
-      "text": "WebAssembly allows 16 MiB by default for the document and all its files together (`MAX_INPUT_BYTES`). Set `maxInputBytes` on a conversion to allow up to 64 MiB. The next call uses the default again.",
-      "class": "not-a-fact",
-      "reason": "WebAssembly conversion limits and their boundary tests"
-    },
-    {
-      "path": "bindings/node/README.md",
-      "text": "WebAssembly still limits output to 32 MiB and nesting to 512 levels. The module has no file or network access unless you supply callbacks. The Node-API addon keeps the limits of the C ABI unless you set a smaller input limit.",
+      "text": "WebAssembly allows 16 MiB by default for the document and all its files together (`MAX_INPUT_BYTES`), and 32 MiB by default for the output. Set `maxInputBytes` or `maxOutputBytes` on a conversion to allow up to 64 MiB. The next call uses the defaults again.",
       "class": "not-a-fact",
       "reason": "WebAssembly conversion limits and their boundary tests"
     },
     {
       "path": "bindings/node/core.d.ts",
       "text": "/** Combined document and file budget in bytes for this call. WebAssembly defaults to 16 MiB and accepts up to 64 MiB. */",
+      "class": "not-a-fact",
+      "reason": "WebAssembly conversion limits and their boundary tests"
+    },
+    {
+      "path": "bindings/node/core.d.ts",
+      "text": "/** Output budget in bytes for this call. WebAssembly defaults to 32 MiB and accepts up to 64 MiB. */",
       "class": "not-a-fact",
       "reason": "WebAssembly conversion limits and their boundary tests"
     },
@@ -2918,6 +2918,12 @@
     },
     {
       "path": "crates/weavon-wasm/js/weavon.d.ts",
+      "text": "/** Output budget in bytes for this call. WebAssembly defaults to 32 MiB and accepts up to 64 MiB. */",
+      "class": "not-a-fact",
+      "reason": "WebAssembly conversion limits and their boundary tests"
+    },
+    {
+      "path": "crates/weavon-wasm/js/weavon.d.ts",
       "text": "/** The default JSON request limit in bytes (32 MiB). */",
       "class": "not-a-fact",
       "reason": "WebAssembly conversion limits and their boundary tests"
@@ -2954,7 +2960,7 @@
     },
     {
       "path": "crates/weavon-wasm/src/api.rs",
-      "text": "/// The largest output in bytes (32 MiB).",
+      "text": "/// The default byte limit for a WebAssembly output (32 MiB).",
       "class": "not-a-fact",
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
@@ -3260,13 +3266,19 @@
     },
     {
       "path": "docs/ARCHITECTURE.md",
-      "text": "A conversion can set `maxInputBytes` to allow up to 64 MiB.",
+      "text": "sandboxed host, and limits the document and files to 16 MiB and the",
       "class": "not-a-fact",
       "reason": "WebAssembly conversion limits and their boundary tests"
     },
     {
       "path": "docs/ARCHITECTURE.md",
-      "text": "sandboxed host, and limits the document and files to 16 MiB by default.",
+      "text": "output to 32 MiB by default. A conversion can set `maxInputBytes` or",
+      "class": "not-a-fact",
+      "reason": "WebAssembly conversion limits and their boundary tests"
+    },
+    {
+      "path": "docs/ARCHITECTURE.md",
+      "text": "`maxOutputBytes` to allow up to 64 MiB.",
       "class": "not-a-fact",
       "reason": "WebAssembly conversion limits and their boundary tests"
     },
@@ -6493,6 +6505,12 @@
       "reason": "WebAssembly conversion limits and their boundary tests"
     },
     {
+      "path": "bindings/node/tests/test_node.mjs",
+      "text": "message: /limit of 33554432 bytes/,",
+      "class": "not-a-fact",
+      "reason": "WebAssembly conversion limits and their boundary tests"
+    },
+    {
       "path": "crates/weavon-cli/tests/pandoc_3_15_files.rs",
       "text": "/// <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> keeps up to 8191 bytes in a buffer and does not report a",
       "class": "not-a-fact",
@@ -6507,6 +6525,12 @@
     {
       "path": "CHANGELOG.md",
       "text": "- Set `maxInputBytes` on a WebAssembly conversion to allow up to 64 MiB for the document and its files. The default stays at 16 MiB (#662).",
+      "class": "not-a-fact",
+      "reason": "WebAssembly conversion limits and their boundary tests"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "text": "- Set `maxOutputBytes` on a WebAssembly conversion to allow up to 64 MiB of output. The default stays at 32 MiB (#681).",
       "class": "not-a-fact",
       "reason": "WebAssembly conversion limits and their boundary tests"
     }

@@ -89,7 +89,7 @@ The callbacks of an async function can return a promise. The callbacks of a sync
 
 ## Limits
 
-WebAssembly allows 16 MiB by default for the document and all its files together (`MAX_INPUT_BYTES`). Set `maxInputBytes` on a conversion to allow up to 64 MiB. The next call uses the default again.
+WebAssembly allows 16 MiB by default for the document and all its files together (`MAX_INPUT_BYTES`), and 32 MiB by default for the output. Set `maxInputBytes` or `maxOutputBytes` on a conversion to allow up to 64 MiB. The next call uses the defaults again.
 
 ```js
 const docx = convert(markdown, {
@@ -97,6 +97,7 @@ const docx = convert(markdown, {
   to: "docx",
   media: { "diagram.png": imageBytes },
   maxInputBytes: 64 * 1024 * 1024,
+  maxOutputBytes: 64 * 1024 * 1024,
 });
 ```
 
@@ -104,9 +105,9 @@ Weavon counts UTF-8 bytes for text and decoded bytes for base64. The JSON reques
 
 `transform` checks the source and its files before it runs your filter. The generated JSON can be larger than the source, so the render step uses the larger of `maxInputBytes` and the default limit.
 
-For larger inputs, WebAssembly allows up to four times the input limit for uncompressed archive contents, including the XML inside DOCX files.
+For larger inputs, WebAssembly allows up to four times the input limit for uncompressed archive contents, including the XML inside DOCX files. For `convertWithLog` and `convertBytesWithLog`, the JSON response limit scales with `maxOutputBytes` to leave room for base64 encoding and log entries.
 
-WebAssembly still limits output to 32 MiB and nesting to 512 levels. The module has no file or network access unless you supply callbacks. The Node-API addon keeps the limits of the C ABI unless you set a smaller input limit.
+WebAssembly limits nesting to 512 levels. The module has no file or network access unless you supply callbacks. The Node-API addon keeps the limits of the C ABI unless you set a smaller input or output limit.
 
 ## Compare, chunk and check
 

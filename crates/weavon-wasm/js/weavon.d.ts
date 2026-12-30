@@ -272,6 +272,8 @@ export interface ConvertWithLogResult<TOutput = string | Uint8Array> {
 export interface ConvertOptions extends HostOptions {
   /** Combined document and file budget in bytes for this call. WebAssembly defaults to 16 MiB and accepts up to 64 MiB. */
   maxInputBytes?: number;
+  /** Output budget in bytes for this call. WebAssembly defaults to 32 MiB and accepts up to 64 MiB. */
+  maxOutputBytes?: number;
   /**
    * The document: text, or bytes for a binary format such as PDF (or DOCX/EPUB
    * in a build with the `office` or `epub` feature).
