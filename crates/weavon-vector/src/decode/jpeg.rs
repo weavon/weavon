@@ -22,10 +22,16 @@ struct CodeLength {
     offset: i32,
 }
 
-#[derive(Default)]
 struct Huffman {
     lengths: [CodeLength; 16],
     symbols: Vec<u8>,
+}
+
+impl Huffman {
+    const EMPTY: Self = Self {
+        lengths: [CodeLength { end: 0, offset: 0 }; 16],
+        symbols: Vec::new(),
+    };
 }
 
 struct Component {
@@ -47,7 +53,6 @@ struct Frame {
     components: Vec<Component>,
 }
 
-#[derive(Default)]
 struct Tables {
     quantization: [Option<[u16; 64]>; 4],
     huffman: [Huffman; 8],
@@ -109,7 +114,12 @@ pub(super) fn decode(bytes: &[u8], request: &Request<'_>) -> Option<JpegSamples>
     if !bytes.starts_with(&[0xFF, 0xD8]) {
         return None;
     }
-    let mut tables = Tables::default();
+    let mut tables = Tables {
+        quantization: [None; 4],
+        huffman: [Huffman::EMPTY; 8],
+        restart_interval: 0,
+        adobe_transform: None,
+    };
     let mut frame: Option<Frame> = None;
     let mut scans = 0;
     let mut pos = 2;

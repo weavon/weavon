@@ -1,4 +1,5 @@
 use std::f64::consts::TAU;
+use std::ops::Range;
 
 use super::plan::work_area;
 use super::{FlattenBudget, Rgba8};
@@ -185,11 +186,13 @@ impl Buffer {
 
     fn part(&self, area: Bounds) -> Self {
         let mut part = Self::clear(area, self.linear);
-        copy_shared(
-            (&self.pixels, self.area),
-            (&mut part.pixels, area),
-            |pixel| *pixel,
-        );
+        shared_rows(self.area, area, &mut |source, target| {
+            if let Some(source) = self.pixels.get(source)
+                && let Some(target) = part.pixels.get_mut(target)
+            {
+                target.copy_from_slice(source);
+            }
+        });
         part
     }
 
@@ -243,24 +246,22 @@ fn size([x0, y0, x1, y1]: Bounds) -> (usize, usize) {
     ((x1 - x0) as usize, (y1 - y0) as usize)
 }
 
-fn copy_shared<S, T>(
-    (source, from): (&[S], Bounds),
-    (target, to): (&mut [T], Bounds),
-    convert: impl Fn(&S) -> T,
-) {
+/// Calls `copy` for each row that two areas share, with the places of its
+/// pixels in the first and in the second area.
+fn shared_rows(from: Bounds, to: Bounds, copy: &mut dyn FnMut(Range<usize>, Range<usize>)) {
     let Some(shared) = intersect(from, to) else {
         return;
     };
-    let start = |area: Bounds| size([area[0], area[1], shared[0], shared[1]]);
-    let ((from_x, from_y), (to_x, to_y)) = (start(from), start(to));
+    let start = |area: Bounds| {
+        let (x, y) = size([area[0], area[1], shared[0], shared[1]]);
+        y * size(area).0 + x
+    };
+    let (mut source, mut target) = (start(from), start(to));
     let (width, height) = size(shared);
-    let sources = source.chunks_exact(size(from).0.max(1)).skip(from_y);
-    let targets = target.chunks_exact_mut(size(to).0.max(1)).skip(to_y);
-    for (source, target) in sources.zip(targets).take(height) {
-        let source = source.iter().skip(from_x).take(width);
-        for (pixel, source) in target.iter_mut().skip(to_x).zip(source) {
-            *pixel = convert(source);
-        }
+    for _ in 0..height {
+        copy(source..source + width, target..target + width);
+        source += size(from).0;
+        target += size(to).0;
     }
 }
 
@@ -275,15 +276,15 @@ fn from_source(
     let mut buffer = Buffer::clear(area, linear && alpha_only);
     if let Some(source_area) = source_area {
         let (pixels, _) = source.data.as_chunks::<4>();
-        copy_shared(
-            (pixels, source_area),
-            (&mut buffer.pixels, area),
-            |&[r, g, b, a]| {
+        shared_rows(source_area, area, &mut |source, target| {
+            let source = pixels.get(source).unwrap_or_default();
+            let target = buffer.pixels.get_mut(target).unwrap_or_default();
+            for (pixel, &[r, g, b, a]) in target.iter_mut().zip(source) {
                 let color = if alpha_only { [0; 3] } else { [r, g, b] };
                 let [r, g, b] = color.map(|v| f32::from(v) / 255.0);
-                premultiplied([r, g, b, f32::from(a) / 255.0])
-            },
-        );
+                *pixel = premultiplied([r, g, b, f32::from(a) / 255.0]);
+            }
+        });
     }
     buffer.set_linear(linear);
     buffer

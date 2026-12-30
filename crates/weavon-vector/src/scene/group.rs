@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::{ClipPath, Color, Item, Transform};
 use crate::stroke_font::fallback_text_advance;
-use crate::svg_path::{path_bounds, transform_seg};
+use crate::svg_path::path_bounds;
 
 pub(crate) type Bounds = [f64; 4];
 
@@ -270,7 +270,10 @@ fn clip_bounds(clip: &ClipPath, xform: Transform) -> Option<Bounds> {
 
 fn segs_bounds(segs: &[super::PathSeg], xform: Transform) -> Option<Bounds> {
     segs.iter().fold(None, |bounds, seg| {
-        union(bounds, path_bounds(&[transform_seg(*seg, xform)]))
+        union(
+            bounds,
+            path_bounds(&[seg.map(&mut |x, y| xform.apply(x, y))]),
+        )
     })
 }
 

@@ -683,6 +683,31 @@ pub enum PathSeg {
     Close,
 }
 
+impl PathSeg {
+    /// Changes each point of the segment.
+    pub(crate) fn map(self, point: &mut dyn FnMut(f64, f64) -> (f64, f64)) -> Self {
+        match self {
+            Self::MoveTo(x, y) => {
+                let (x, y) = point(x, y);
+                Self::MoveTo(x, y)
+            }
+            Self::LineTo(x, y) => {
+                let (x, y) = point(x, y);
+                Self::LineTo(x, y)
+            }
+            Self::QuadTo(x1, y1, x, y) => {
+                let ((x1, y1), (x, y)) = (point(x1, y1), point(x, y));
+                Self::QuadTo(x1, y1, x, y)
+            }
+            Self::CubicTo(x1, y1, x2, y2, x, y) => {
+                let ((x1, y1), (x2, y2), (x, y)) = (point(x1, y1), point(x2, y2), point(x, y));
+                Self::CubicTo(x1, y1, x2, y2, x, y)
+            }
+            Self::Close => Self::Close,
+        }
+    }
+}
+
 /// Winding rule for path fills and clip masks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FillRule {

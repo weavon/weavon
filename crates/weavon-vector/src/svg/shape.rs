@@ -15,17 +15,14 @@ pub(super) fn path_endpoint_tangent(segs: &[PathSeg], at_start: bool) -> Option<
     let mut start = (0.0, 0.0);
     for &seg in segs {
         match seg {
-            PathSeg::MoveTo(x, y) => {
-                start = (x, y);
-                points.push((x, y));
-            }
-            PathSeg::LineTo(x, y) => points.push((x, y)),
-            PathSeg::QuadTo(x1, y1, x, y) => points.extend([(x1, y1), (x, y)]),
-            PathSeg::CubicTo(x1, y1, x2, y2, x, y) => {
-                points.extend([(x1, y1), (x2, y2), (x, y)]);
-            }
+            PathSeg::MoveTo(x, y) => start = (x, y),
             PathSeg::Close => points.push(start),
+            _ => {}
         }
+        seg.map(&mut |x, y| {
+            points.push((x, y));
+            (x, y)
+        });
     }
     if !at_start {
         points.reverse();

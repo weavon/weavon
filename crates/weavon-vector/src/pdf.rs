@@ -11,12 +11,12 @@ use crate::VectorError;
 
 use crate::raster::GlyphOutliner;
 use crate::scene::{
-    ClipPath, Color, Fill, FillRule, GradientStop, GradientUnits, Item, LineCap, LineJoin,
-    LinearGradient, Paint, PathSeg, RadialGradient, Scene, SpreadMethod, Stroke, TextChunk,
-    TextItem, Transform, sample_gradient_stops,
+    ClipPath, Color, Fill, FillRule, GradientStop, Item, LineCap, LineJoin, LinearGradient, Paint,
+    PathSeg, RadialGradient, Scene, SpreadMethod, Stroke, TextChunk, TextItem, Transform,
+    sample_gradient_stops,
 };
 use crate::stroke_font::{fallback_run_paths, fallback_text_advance, fallback_text_paths};
-use crate::svg_path::{ellipse_path, obb_transform, path_bounds, transform_seg};
+use crate::svg_path::{ellipse_path, obb_transform, path_bounds};
 
 mod effects;
 mod resources;
@@ -340,11 +340,8 @@ fn emit_fill_only(
             out.push_str(fill_op(fill.rule));
         }
         paint if shading::emit_fill(out, segs, fill.rule, paint, eff_opacity) => {}
-        Paint::LinearGradient(grad) => {
-            emit_linear_gradient_fill(out, segs, fill.rule, grad, eff_opacity);
-        }
-        Paint::RadialGradient(grad) => {
-            emit_radial_gradient_fill(out, segs, fill.rule, grad, eff_opacity);
+        paint @ (Paint::LinearGradient(_) | Paint::RadialGradient(_)) => {
+            emit_gradient_fill(out, segs, fill.rule, paint, eff_opacity);
         }
         Paint::Pattern(pattern) => {
             let Some(number) = out.pattern(pattern, ctm, segs) else {
@@ -422,25 +419,6 @@ fn emit_clip(out: &mut Content<'_, '_>, clip: &ClipPath) {
     }
 }
 
-/// Clips to `segs` inside a new `q` block for a gradient fill. Returns the
-/// bounds of `segs` and the transform from gradient space to user space.
-fn begin_gradient(
-    out: &mut Content<'_, '_>,
-    segs: &[PathSeg],
-    rule: FillRule,
-    units: GradientUnits,
-    transform: Transform,
-) -> Option<([f64; 4], Transform)> {
-    let bounds = path_bounds(segs)?;
-    out.push_str("q\n");
-    write_path_ops(out, segs);
-    out.push_str(clip_op(rule));
-    Some((
-        bounds,
-        obb_transform(units, Some(bounds)).multiply(transform),
-    ))
-}
-
 /// The colors of a gradient fill, and the fill alpha that the stream has now.
 struct GradientInk<'g> {
     stops: &'g [GradientStop],
@@ -462,32 +440,65 @@ impl GradientInk<'_> {
     }
 }
 
-/// Approximates a linear gradient fill using clipped perpendicular color bands.
-fn emit_linear_gradient_fill(
+/// Approximates a gradient fill in the clip of `segs`: a linear gradient as
+/// bands across its axis, and a radial gradient as concentric ellipses.
+fn emit_gradient_fill(
     out: &mut Content<'_, '_>,
     segs: &[PathSeg],
     rule: FillRule,
-    grad: &LinearGradient,
+    paint: &Paint,
     opacity: f64,
 ) {
-    if grad.stops.is_empty() {
-        return;
-    }
-    let Some((bounds, g_xform)) = begin_gradient(out, segs, rule, grad.units, grad.transform)
-    else {
+    let (stops, spread, units, transform) = match paint {
+        Paint::LinearGradient(grad) => (&grad.stops, grad.spread, grad.units, grad.transform),
+        Paint::RadialGradient(grad) => (&grad.stops, grad.spread, grad.units, grad.transform),
+        Paint::Solid(_) | Paint::Pattern(_) => return,
+    };
+    let Some(bounds) = path_bounds(segs).filter(|_| !stops.is_empty()) else {
         return;
     };
+    out.push_str("q\n");
+    write_path_ops(out, segs);
+    out.push_str(clip_op(rule));
+    let g_xform = obb_transform(units, Some(bounds)).multiply(transform);
     let mut ink = GradientInk {
-        stops: &grad.stops,
-        spread: grad.spread,
+        stops,
+        spread,
         opacity,
         alpha: 10_000,
     };
-    if emit_gradient_bands(out, grad, bounds, g_xform, &mut ink).is_none() {
+    if let Paint::RadialGradient(grad) = paint {
+        // Base fill with outermost stop color.
+        ink.select(out, 1.0);
+        write_bounds_fill(out, bounds);
+        if grad.r > 1e-9 && is_valid_pdf_cm(g_xform) {
+            write_cm(out, g_xform);
+            emit_gradient_rings(out, grad, &mut ink);
+        }
+    } else if let Paint::LinearGradient(grad) = paint
+        && emit_gradient_bands(out, grad, bounds, g_xform, &mut ink).is_none()
+    {
         ink.select(out, 0.0);
         write_bounds_fill(out, bounds);
     }
     out.push_str("Q\n");
+}
+
+fn emit_gradient_rings(
+    out: &mut Content<'_, '_>,
+    grad: &RadialGradient,
+    ink: &mut GradientInk<'_>,
+) {
+    const RINGS: usize = 24;
+    for i in (0..RINGS).rev() {
+        let t = (i as f64 + 0.5) / (RINGS as f64);
+        let r = grad.r * ((i + 1) as f64 / RINGS as f64);
+        let cx = grad.fx + (grad.cx - grad.fx) * t;
+        let cy = grad.fy + (grad.cy - grad.fy) * t;
+        ink.select(out, t);
+        write_path_ops(out, &ellipse_path(cx, cy, r, r));
+        out.push_str("f\n");
+    }
 }
 
 /// Returns `None` and draws nothing when the gradient has no usable axis.
@@ -564,47 +575,6 @@ fn emit_gradient_bands(
         }
     }
     Some(())
-}
-
-/// Approximates a radial gradient fill using clipped concentric ellipses.
-fn emit_radial_gradient_fill(
-    out: &mut Content<'_, '_>,
-    segs: &[PathSeg],
-    rule: FillRule,
-    grad: &RadialGradient,
-    opacity: f64,
-) {
-    if grad.stops.is_empty() {
-        return;
-    }
-    let Some((bounds, g_xform)) = begin_gradient(out, segs, rule, grad.units, grad.transform)
-    else {
-        return;
-    };
-    let mut ink = GradientInk {
-        stops: &grad.stops,
-        spread: grad.spread,
-        opacity,
-        alpha: 10_000,
-    };
-    // Base fill with outermost stop color.
-    ink.select(out, 1.0);
-    write_bounds_fill(out, bounds);
-
-    if grad.r > 1e-9 && is_valid_pdf_cm(g_xform) {
-        write_cm(out, g_xform);
-        const RINGS: usize = 24;
-        for i in (0..RINGS).rev() {
-            let t = (i as f64 + 0.5) / (RINGS as f64);
-            let r = grad.r * ((i + 1) as f64 / RINGS as f64);
-            let cx = grad.fx + (grad.cx - grad.fx) * t;
-            let cy = grad.fy + (grad.cy - grad.fy) * t;
-            ink.select(out, t);
-            write_path_ops(out, &ellipse_path(cx, cy, r, r));
-            out.push_str("f\n");
-        }
-    }
-    out.push_str("Q\n");
 }
 
 fn emit_text_item(out: &mut Content<'_, '_>, item: &TextItem, base: Transform) {
@@ -758,7 +728,7 @@ fn write_transformed_path(out: &mut Content<'_, '_>, segs: &[PathSeg], transform
         let seg = if transform.is_identity() {
             *seg
         } else {
-            transform_seg(*seg, transform)
+            seg.map(&mut |x, y| transform.apply(x, y))
         };
         match seg {
             PathSeg::MoveTo(x, y) => {

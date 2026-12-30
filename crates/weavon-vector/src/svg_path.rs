@@ -550,20 +550,11 @@ pub(crate) fn path_bounds(segs: &[PathSeg]) -> Option<[f64; 4]> {
             max_y = max_y.max(y);
         }
     };
-    for &seg in segs {
-        match seg {
-            PathSeg::MoveTo(x, y) | PathSeg::LineTo(x, y) => include(x, y),
-            PathSeg::QuadTo(x1, y1, x, y) => {
-                include(x1, y1);
-                include(x, y);
-            }
-            PathSeg::CubicTo(x1, y1, x2, y2, x, y) => {
-                include(x1, y1);
-                include(x2, y2);
-                include(x, y);
-            }
-            PathSeg::Close => {}
-        }
+    for seg in segs {
+        seg.map(&mut |x, y| {
+            include(x, y);
+            (x, y)
+        });
     }
     if min_x.is_finite() && min_y.is_finite() {
         Some([min_x, min_y, max_x, max_y])
@@ -579,30 +570,5 @@ pub(crate) fn obb_transform(units: GradientUnits, bounds: Option<[f64; 4]>) -> T
             Transform([x1 - x0, 0.0, 0.0, y1 - y0, x0, y0])
         }
         _ => Transform::identity(),
-    }
-}
-
-pub(crate) fn transform_seg(seg: PathSeg, xform: Transform) -> PathSeg {
-    match seg {
-        PathSeg::MoveTo(x, y) => {
-            let (x, y) = xform.apply(x, y);
-            PathSeg::MoveTo(x, y)
-        }
-        PathSeg::LineTo(x, y) => {
-            let (x, y) = xform.apply(x, y);
-            PathSeg::LineTo(x, y)
-        }
-        PathSeg::QuadTo(x1, y1, x, y) => {
-            let (x1, y1) = xform.apply(x1, y1);
-            let (x, y) = xform.apply(x, y);
-            PathSeg::QuadTo(x1, y1, x, y)
-        }
-        PathSeg::CubicTo(x1, y1, x2, y2, x, y) => {
-            let (x1, y1) = xform.apply(x1, y1);
-            let (x2, y2) = xform.apply(x2, y2);
-            let (x, y) = xform.apply(x, y);
-            PathSeg::CubicTo(x1, y1, x2, y2, x, y)
-        }
-        PathSeg::Close => PathSeg::Close,
     }
 }

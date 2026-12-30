@@ -4,7 +4,7 @@ use crate::scene::{
     ClipPath, Color, Fill, FillRule, GradientStop, GradientUnits, LinearGradient, Paint, PathSeg,
     Pattern, RadialGradient, SpreadMethod, Stroke, Transform,
 };
-use crate::svg_path::{obb_transform, parse_transform, transform_seg};
+use crate::svg_path::{obb_transform, parse_transform};
 use crate::{VecResult, limit_err};
 
 use super::css::Prop;
@@ -367,7 +367,7 @@ impl<'a> SvgParser<'a> {
             if !segs.is_empty() {
                 if !xform.is_identity() {
                     for seg in &mut segs {
-                        *seg = transform_seg(*seg, xform);
+                        *seg = seg.map(&mut |x, y| xform.apply(x, y));
                     }
                 }
                 out.push((segs, clip_rule));
