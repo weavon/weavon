@@ -8,6 +8,7 @@
 //! [`Context::set_track_source_spans`](crate::Context::set_track_source_spans).
 
 use std::fmt;
+use std::sync::OnceLock;
 use weavon_ast::slicing::SliceExt as _;
 
 pub use weavon_ast::source::{
@@ -65,38 +66,51 @@ pub struct IncludeOrigin {
     pub included_from: ByteSpan,
 }
 
-#[derive(Clone)]
 struct SourceFile {
     name: String,
     content: String,
+    lines: OnceLock<LineIndex>,
     line_offset: u32,
     origin: Option<IncludeOrigin>,
+}
+
+impl Clone for SourceFile {
+    fn clone(&self) -> Self {
+        SourceFile {
+            name: self.name.clone(),
+            content: self.content.clone(),
+            lines: OnceLock::new(),
+            line_offset: self.line_offset,
+            origin: self.origin.clone(),
+        }
+    }
 }
 
 impl SourceFile {
     fn new(name: String, content: String, origin: Option<IncludeOrigin>) -> Self {
         SourceFile {
             name,
-            line_offset: 0,
             content,
+            lines: OnceLock::new(),
+            line_offset: 0,
             origin,
         }
     }
 
-    fn line_col(&self, offset: u32) -> Option<LineCol> {
-        let lines = LineIndex::new(&self.content);
-        self.line_col_with(&lines, offset)
+    #[inline(never)]
+    fn line_index(&self) -> &LineIndex {
+        self.lines.get_or_init(|| LineIndex::new(&self.content))
     }
 
-    fn line_col_with(&self, lines: &LineIndex, offset: u32) -> Option<LineCol> {
-        let mut position = lines.line_col(&self.content, offset)?;
+    fn line_col(&self, offset: u32) -> Option<LineCol> {
+        let mut position = self.line_index().line_col(&self.content, offset)?;
         position.line = position.line.checked_add(self.line_offset)?;
         Some(position)
     }
 
     fn line_text(&self, line: u32) -> Option<&str> {
         let index = usize::try_from(line.checked_sub(self.line_offset)?.checked_sub(1)?).ok()?;
-        let range = LineIndex::new(&self.content).line_range(&self.content, index)?;
+        let range = self.line_index().line_range(&self.content, index)?;
         self.content.get(range)
     }
 }
@@ -294,11 +308,10 @@ impl SourceMap {
             return None;
         }
         let file = self.file(span.file)?;
-        let lines = LineIndex::new(&file.content);
         Some(SourceRange {
             file_name: file.name.clone(),
-            start: file.line_col_with(&lines, span.start)?,
-            end: file.line_col_with(&lines, span.end)?,
+            start: file.line_col(span.start)?,
+            end: file.line_col(span.end)?,
             byte_span: span,
         })
     }
@@ -435,6 +448,30 @@ mod tests {
         );
         assert_eq!(map.lookup_range(ByteSpan::new(file, 3, 2)), None);
         assert_eq!(map.lookup_range(ByteSpan::new(file, 0, 99)), None);
+    }
+
+    #[test]
+    fn line_index_is_built_lazily_and_reused_across_lookups() {
+        let mut map = SourceMap::new();
+        let text = "line text\n".repeat(4000);
+        let file = map.add_file("big.md", text);
+        let stored = map.file(file).expect("file exists");
+        assert!(stored.lines.get().is_none());
+
+        assert_eq!(map.lookup_line_col(file, 0), Some(lc(1, 1)));
+        let first_ptr: *const LineIndex = stored.lines.get().expect("index initialized");
+
+        assert_eq!(map.line_text(file, 2000), Some("line text"));
+        let second_ptr: *const LineIndex = stored.lines.get().expect("index cached");
+        assert_eq!(first_ptr, second_ptr);
+
+        let range = map
+            .lookup_range(ByteSpan::new(file, 10, 19))
+            .expect("valid range");
+        assert_eq!(range.start, lc(2, 1));
+        assert_eq!(range.end, lc(2, 10));
+        let third_ptr: *const LineIndex = stored.lines.get().expect("index still cached");
+        assert_eq!(first_ptr, third_ptr);
     }
 
     #[test]
