@@ -6,9 +6,12 @@ use weavon_scene::{
     Align, Baseline, Border, Color, ColorRef, Column, ColumnLayout, Columns, Direction, Indent,
     LangSet, Length, LineFraction, LineHundredths, LineSpacing, NonEmpty, Orientation,
     OutlineLevel, PageMargins, PageNumbering, PageSetup, PageSize, ParaFormat, PositiveLength,
-    RunFormat, SectionStart, Shading, SignedLength, Space, Strike, TabAlign, TabLeader, TabStop,
-    TabStops, ThemeColor, Underline, UnderlineStyle, VerticalAlign, WordSection,
+    RunFormat, SectionStart, Shading, SignedLength, Space, Strike, TabAlign, TabStop, TabStops,
+    Underline, VerticalAlign, WordSection,
 };
+
+pub(super) use super::decor::color_attr;
+use super::decor::{highlight_color, tab_leader, underline};
 
 use super::table::{self, BOTTOM, END, INSIDE_H, START, Sides, TOP};
 use super::table_style::TableStyle;
@@ -901,104 +904,6 @@ fn tab_stop(ns: &DocxNs, tab: ElemRef<'_>) -> Option<TabStop> {
     Some(stop)
 }
 
-pub(super) fn tab_leader(value: Option<&str>) -> TabLeader {
-    weavon_ast::match_name! { value.unwrap_or_default(),
-        "dot" => TabLeader::Dot,
-        "hyphen" => TabLeader::Hyphen,
-        "underscore" => TabLeader::Underscore,
-        "heavy" => TabLeader::Heavy,
-        "middleDot" => TabLeader::MiddleDot,
-        _ => TabLeader::None,
-    }
-}
-
-pub(super) fn color_attr(
-    ns: &DocxNs,
-    el: ElemRef<'_>,
-    val_attr: &str,
-    theme_attr: &str,
-    tint_attr: &str,
-    shade_attr: &str,
-) -> Option<ColorRef> {
-    let val = el.attr_w(ns.w_uri, val_attr).and_then(color);
-    let theme = el.attr_w(ns.w_uri, theme_attr).and_then(theme_color);
-    let byte = |name| {
-        el.attr_w(ns.w_uri, name)
-            .and_then(|v| u8::from_str_radix(v.trim(), 16).ok())
-            .unwrap_or(u8::MAX)
-    };
-    match (val, theme) {
-        (Some(ColorRef::Rgb { color }), Some(theme)) => Some(ColorRef::ThemedRgb {
-            color,
-            theme,
-            tint: byte(tint_attr),
-            shade: byte(shade_attr),
-        }),
-        (Some(c), _) => Some(c),
-        (None, Some(theme)) => Some(ColorRef::Theme {
-            theme,
-            tint: byte(tint_attr),
-            shade: byte(shade_attr),
-        }),
-        (None, None) => None,
-    }
-}
-
-pub(super) fn color(value: &str) -> Option<ColorRef> {
-    let value = value.trim();
-    if value.eq_ignore_ascii_case("auto") {
-        return Some(ColorRef::Auto);
-    }
-    let rgb = u32::from_str_radix(value, 16)
-        .ok()
-        .filter(|_| value.len() == 6)?;
-    let [_, r, g, b] = rgb.to_be_bytes();
-    Some(ColorRef::Rgb {
-        color: Color::rgb(r, g, b),
-    })
-}
-
-fn theme_color(value: &str) -> Option<ThemeColor> {
-    Some(weavon_ast::match_name! { value.trim(),
-        "dark1" | "text1" => ThemeColor::Dark1,
-        "light1" | "background1" => ThemeColor::Light1,
-        "dark2" | "text2" => ThemeColor::Dark2,
-        "light2" | "background2" => ThemeColor::Light2,
-        "accent1" => ThemeColor::Accent1,
-        "accent2" => ThemeColor::Accent2,
-        "accent3" => ThemeColor::Accent3,
-        "accent4" => ThemeColor::Accent4,
-        "accent5" => ThemeColor::Accent5,
-        "accent6" => ThemeColor::Accent6,
-        "hyperlink" => ThemeColor::Hyperlink,
-        "followedHyperlink" => ThemeColor::FollowedHyperlink,
-        _ => return None,
-    })
-}
-
-fn highlight_color(value: &str) -> Option<Option<Color>> {
-    Some(Some(weavon_ast::match_name! { value.trim(),
-        "none" => return Some(None),
-        "black" => Color::rgb(0, 0, 0),
-        "blue" => Color::rgb(0, 0, 255),
-        "cyan" => Color::rgb(0, 255, 255),
-        "darkBlue" => Color::rgb(0, 0, 128),
-        "darkCyan" => Color::rgb(0, 128, 128),
-        "darkGray" => Color::rgb(128, 128, 128),
-        "darkGreen" => Color::rgb(0, 128, 0),
-        "darkMagenta" => Color::rgb(128, 0, 128),
-        "darkRed" => Color::rgb(128, 0, 0),
-        "darkYellow" => Color::rgb(128, 128, 0),
-        "green" => Color::rgb(0, 255, 0),
-        "lightGray" => Color::rgb(192, 192, 192),
-        "magenta" => Color::rgb(255, 0, 255),
-        "red" => Color::rgb(255, 0, 0),
-        "white" => Color::rgb(255, 255, 255),
-        "yellow" => Color::rgb(255, 255, 0),
-        _ => return None,
-    }))
-}
-
 /// The font of a theme attribute, else of a name attribute of `w:rFonts`.
 /// A theme attribute takes the place of the name (ECMA-376 17.3.2.26).
 fn font_ref(theme: Option<&str>, name: Option<&str>) -> Option<FontRef> {
@@ -1014,24 +919,6 @@ fn font_ref(theme: Option<&str>, name: Option<&str>) -> Option<FontRef> {
             (!name.is_empty()).then(|| FontRef::Name(name.to_owned()))
         }
     }
-}
-
-fn underline(value: &str) -> Option<Underline> {
-    let style = match value {
-        "none" => return None,
-        "words" => UnderlineStyle::Words,
-        "double" => UnderlineStyle::Double,
-        "thick" => UnderlineStyle::Thick,
-        "dotted" | "dottedHeavy" => UnderlineStyle::Dotted,
-        "wave" | "wavyHeavy" | "wavyDouble" => UnderlineStyle::Wave,
-        v if v.starts_with("dash") || v.starts_with("dotDash") || v.starts_with("dotDotDash") => {
-            UnderlineStyle::Dash
-        }
-        _ => UnderlineStyle::Single,
-    };
-    let mut line = Underline::default();
-    line.style = style;
-    Some(line)
 }
 
 #[cfg(test)]

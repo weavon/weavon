@@ -1,7 +1,8 @@
 use weavon_archive::zip::ArchiveWriter;
 use weavon_core::CompatMode;
 use weavon_scene::{
-    Align, Color, ColorRef, Content, Indent, Orientation, RunKind, SectionKind, SignedLength, Space,
+    Align, BreakKind, Color, ColorRef, Content, Indent, LinkTarget, Orientation, RunKind,
+    SectionKind, SignedLength, Space,
 };
 
 use super::*;

@@ -343,25 +343,30 @@ pub(crate) fn policy(args: &mut Vec<String>) -> Result<Policy> {
     })
 }
 
+fn check_json_stdout_output(root: &str, args: &[String]) -> Result<()> {
+    let mut words = args.iter();
+    while let Some(arg) = words.next() {
+        if arg == "--" {
+            break;
+        }
+        let value = takes_value(root, arg).then(|| words.next()).flatten();
+        if matches!(arg.as_str(), "--output=-" | "-o-")
+            || matches!(arg.as_str(), "-o" | "--output") && value.is_some_and(|v| v == "-")
+        {
+            return Err(opt_err!(
+                "Use a file for --output when --json writes to standard output."
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn normalize(args: &mut Vec<String>, json: JsonMode, policy: Policy) -> Result<()> {
     let Some((root, rest)) = args.split_first() else {
         return Ok(());
     };
     if json == JsonMode::Output {
-        let mut words = args.iter();
-        while let Some(arg) = words.next() {
-            if arg == "--" {
-                break;
-            }
-            let value = takes_value(root, arg).then(|| words.next()).flatten();
-            if matches!(arg.as_str(), "--output=-" | "-o-")
-                || matches!(arg.as_str(), "-o" | "--output") && value.is_some_and(|v| v == "-")
-            {
-                return Err(opt_err!(
-                    "Use a file for --output when --json writes to standard output."
-                ));
-            }
-        }
+        check_json_stdout_output(root, args)?;
     }
     if root == "help" {
         if matches!(rest, [flag] if matches!(flag.as_str(), "-h" | "--help")) && !json.enabled() {
