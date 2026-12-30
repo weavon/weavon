@@ -48,3 +48,25 @@ pub use fuel::{
     try_reserve_exact,
 };
 pub use png::png_dpi_from_ppm;
+
+/// Returns the `idx`-th NUL-terminated entry in `table`, or `""` if out of range.
+#[must_use]
+pub const fn nth_nul_str(table: &'static str, mut idx: usize) -> &'static str {
+    let bytes = table.as_bytes();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0 {
+            if idx == 0 {
+                let Ok(s) = core::str::from_utf8(bytes.split_at(i).0.split_at(start).1) else {
+                    unreachable!()
+                };
+                return s;
+            }
+            idx -= 1;
+            start = i + 1;
+        }
+        i += 1;
+    }
+    ""
+}

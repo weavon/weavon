@@ -15,6 +15,7 @@ weavon-base = { workspace = true }
 weavon-data = { workspace = true }
 
 [build-dependencies]
+weavon-base = { workspace = true }
 weavon-buildutil = { workspace = true }
 
 [lints]

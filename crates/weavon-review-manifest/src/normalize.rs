@@ -5,26 +5,6 @@ use std::borrow::Cow;
 use crate::crypto::Sha256Digest;
 use weavon_core::shared::nfc;
 
-pub(crate) const fn nth_nul_str(table: &'static str, mut idx: usize) -> &'static str {
-    let bytes = table.as_bytes();
-    let mut start = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == 0 {
-            if idx == 0 {
-                let Ok(s) = std::str::from_utf8(bytes.split_at(i).0.split_at(start).1) else {
-                    unreachable!()
-                };
-                return s;
-            }
-            idx -= 1;
-            start = i + 1;
-        }
-        i += 1;
-    }
-    ""
-}
-
 macro_rules! names {
     ($(#[$doc:meta])* $name:ident, $expected:literal, {
         $($(#[$variant_doc:meta])* $variant:ident => $text:literal,)+
@@ -43,7 +23,7 @@ macro_rules! names {
 
             /// Returns the name in the schema.
             pub const fn as_str(self) -> &'static str {
-                $crate::normalize::nth_nul_str(Self::WIRE_NAMES, self as usize)
+                weavon_base::nth_nul_str(Self::WIRE_NAMES, self as usize)
             }
         }
 

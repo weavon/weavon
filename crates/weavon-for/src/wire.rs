@@ -1,23 +1,3 @@
-pub(crate) const fn nth_nul_str(table: &'static str, mut idx: usize) -> &'static str {
-    let bytes = table.as_bytes();
-    let mut start = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == 0 {
-            if idx == 0 {
-                let Ok(s) = std::str::from_utf8(bytes.split_at(i).0.split_at(start).1) else {
-                    unreachable!()
-                };
-                return s;
-            }
-            idx -= 1;
-            start = i + 1;
-        }
-        i += 1;
-    }
-    ""
-}
-
 macro_rules! wire_enum {
     ($(#[$meta:meta])* $name:ident { $($(#[$variant_meta:meta])* $variant:ident => $wire:literal,)+ }) => {
         $(#[$meta])*
@@ -35,7 +15,7 @@ macro_rules! wire_enum {
             /// The name in packs and in reports.
             #[must_use]
             pub const fn as_str(self) -> &'static str {
-                $crate::wire::nth_nul_str(Self::WIRE_NAMES, self as usize)
+                weavon_base::nth_nul_str(Self::WIRE_NAMES, self as usize)
             }
 
             /// The value that has this name in packs and in reports.
