@@ -37,7 +37,18 @@ impl Drop for ShallowMainGuard {
     }
 }
 
-pub(crate) fn run_shallow(args: &[String]) -> i32 {
+pub(crate) fn run_or_escalate(args: Vec<String>) -> i32 {
+    if !crate::termination::install_or_report() {
+        return 62;
+    }
+    let code = run_shallow(&args);
+    if !take_large_stack_request() || crate::termination::interrupted() {
+        return crate::termination::finish_direct(code);
+    }
+    crate::on_conversion_thread_installed(true, Box::new(move || crate::run(&args)))
+}
+
+fn run_shallow(args: &[String]) -> i32 {
     LARGE_STACK_REQUESTED.set(false);
     MAIN_THREAD_SHALLOW.set(true);
     let _guard = ShallowMainGuard;

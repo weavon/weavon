@@ -162,7 +162,7 @@ pub(super) fn write_output_chunks(
         return write_file(path, &|file| write_chunks_vectored(file, chunks));
     }
     if mode.is_native() && std::io::stdout().is_terminal() {
-        return Ok(crate::write_stdout(&chunks_to_bytes(chunks))?);
+        return crate::write_output(&chunks_to_bytes(chunks));
     }
     crate::memory::check_peak();
     let total_len: usize = chunks.iter().map(String::len).sum::<usize>() + chunks.len().max(1);
@@ -634,21 +634,20 @@ pub(super) fn try_write_stream_json(
 
 pub(super) fn try_write_html_chunks(
     writer: &OutputWriter,
-    to_name: &str,
+    format: &pipeline::FormatPlan<'_>,
     doc: &Pandoc,
     writer_options: &WriterOptions,
-    standalone: bool,
     settings: &Settings,
     context: &mut Context,
 ) -> Option<Result<Vec<String>>> {
     if !matches!(writer, OutputWriter::Builtin(_))
-        || standalone
+        || format.standalone
         || settings.embed_resources
         || settings.eol.is_crlf()
     {
         return None;
     }
-    weavon::formats::write_html_chunks(to_name, doc, writer_options, context)
+    weavon::formats::write_html_chunks(&format.to_spec.name, doc, writer_options, context)
         .map(|written| written.map_err(Into::into))
 }
 
