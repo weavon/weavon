@@ -1,7 +1,8 @@
 //! Checks that the OPML reader finds outlines and metadata at any place.
 
+use serde_json::json;
 use weavon_ast::{Attr, Block, Inline, MetaValue, Pandoc};
-use weavon_core::{Context, Error, Reader, ReaderOptions, Result, Sources};
+use weavon_core::{Context, Error, Extension, Reader, ReaderOptions, Result, Sources};
 
 fn read_in(input: &str, context: &mut Context) -> Result<Pandoc> {
     let Some(Reader::Text(reader)) = weavon_light::reader("opml") else {
@@ -159,25 +160,85 @@ fn outlines_outside_a_body_obey_the_limits() {
     );
 }
 
-// Each case has a label and the inlines of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
-#[test]
-fn labels_are_read_as_html() -> std::result::Result<(), Box<dyn std::error::Error>> {
+fn read_label(
+    label: &str,
+    options: &ReaderOptions,
+) -> std::result::Result<serde_json::Value, Box<dyn std::error::Error>> {
     let Some(Reader::Text(reader)) = weavon_light::reader("opml") else {
         return Err("Missing OPML reader.".into());
     };
+    let mut text = String::new();
+    for ch in label.chars() {
+        text.push_str(&format!("&#{};", u32::from(ch)));
+    }
+    let input = Sources::from_text(format!("<outline text=\"{text}\"/>"));
+    let doc = reader.read(&input, options, &mut Context::pure())?;
+    let doc: serde_json::Value = serde_json::from_str(&weavon_ast::json::to_json(&doc))?;
+    Ok(doc["blocks"][0]["c"][2].clone())
+}
+
+// Each case has a label and the inlines of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
+#[test]
+fn labels_are_read_as_html() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let mut options = ReaderOptions::default();
     options.extensions = weavon_core::default_extensions("opml");
     let cases: Vec<(String, serde_json::Value)> =
         serde_json::from_str(include_str!("fixtures/opml-labels.json"))?;
     for (label, expected) in cases {
-        let mut text = String::new();
-        for ch in label.chars() {
-            text.push_str(&format!("&#{};", u32::from(ch)));
-        }
-        let input = Sources::from_text(format!("<outline text=\"{text}\"/>"));
-        let doc = reader.read(&input, &options, &mut Context::pure())?;
-        let doc: serde_json::Value = serde_json::from_str(&weavon_ast::json::to_json(&doc))?;
-        assert_eq!(doc["blocks"][0]["c"][2], expected, "{label:?}");
+        assert_eq!(read_label(&label, &options)?, expected, "{label:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn unclosed_labels_end_at_the_last_character_of_the_attribute()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let mut with_raw_html = ReaderOptions::default();
+    with_raw_html.extensions = weavon_core::default_extensions("opml");
+    let mut without_raw_html = with_raw_html.clone();
+    without_raw_html.extensions.disable(Extension::RawHtml);
+    let cases = [
+        (&with_raw_html, "a</", json!([{"t": "Str", "c": "a</"}])),
+        (
+            &with_raw_html,
+            "<em>a</",
+            json!([{"t": "Emph", "c": [{"t": "Str", "c": "a</"}]}]),
+        ),
+        (&without_raw_html, "a</", json!([{"t": "Str", "c": "a</"}])),
+        (
+            &with_raw_html,
+            "<span class=\"x\">hello ",
+            json!([{"t": "Span", "c": [["", ["x"], []], [{"t": "Str", "c": "hello"}, {"t": "Space"}]]}]),
+        ),
+        (
+            &with_raw_html,
+            "<span>a ",
+            json!([{"t": "Span", "c": [["", [], []], [{"t": "Str", "c": "a"}, {"t": "Space"}]]}]),
+        ),
+        (
+            &with_raw_html,
+            "a <!-- unclosed",
+            json!([{"t": "Str", "c": "a"}, {"t": "Space"}, {"t": "RawInline", "c": ["html", "<!-- unclosed-->"]}]),
+        ),
+        (
+            &with_raw_html,
+            "a<!",
+            json!([{"t": "Str", "c": "a"}, {"t": "RawInline", "c": ["html", "<!---->"]}]),
+        ),
+        (&with_raw_html, "<pre>a", json!([{"t": "Str", "c": "a"}])),
+        (
+            &with_raw_html,
+            "<pre>a\n",
+            json!([{"t": "Str", "c": "a"}, {"t": "LineBreak"}]),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (options, label, expected) in cases {
+        let actual = read_label(label, options)?;
+        if actual != expected {
+            failures.push(format!("{label:?}: expected {expected}, got {actual}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }
