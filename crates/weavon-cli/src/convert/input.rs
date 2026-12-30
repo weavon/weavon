@@ -954,7 +954,7 @@ impl InputReader {
                     combined
                 } else {
                     let builtin = matches!(reader, ReaderSource::Builtin(_));
-                    let read = |s: &Sources, c: &mut Context| {
+                    let mut read = |s: &Sources, c: &mut Context| {
                         reader.read_text_dedup_deprecated(format, s, reader_options, c)
                     };
                     crate::shallow::read_text_or_fallback(
@@ -963,7 +963,7 @@ impl InputReader {
                         sources,
                         reader_options,
                         context,
-                        read,
+                        &mut read,
                     )?
                 }
             }

@@ -137,24 +137,34 @@ impl SourceMap {
         SourceMap::default()
     }
 
+    fn push_concat_source(&mut self, offset: &mut u64, index: usize, name: String, text: String) {
+        if index > 0 {
+            *offset += 1;
+        }
+        let len = text.len() as u64;
+        let ends_nl = text.ends_with('\n');
+        let file = self.add_file(name, text);
+        if let (Ok(start), Ok(len)) = (u32::try_from(*offset), u32::try_from(len)) {
+            self.segments.push(ConcatSegment { start, file, len });
+        }
+        *offset += len;
+        if len > 0 && !ends_nl {
+            *offset += 1;
+        }
+    }
+
     /// Makes a map with one file for each source, and records where each
     /// source starts in the text of [`Sources::concat`].
     pub fn from_sources(sources: &Sources) -> Self {
         let mut map = SourceMap::new();
         let mut offset: u64 = 0;
         for (index, source) in sources.0.iter().enumerate() {
-            if index > 0 {
-                offset += 1;
-            }
-            let file = map.add_file(source.name.as_str(), source.text.as_str());
-            let len = source.text.len() as u64;
-            if let (Ok(start), Ok(len)) = (u32::try_from(offset), u32::try_from(len)) {
-                map.segments.push(ConcatSegment { start, file, len });
-            }
-            offset += len;
-            if !source.text.is_empty() && !source.text.ends_with('\n') {
-                offset += 1;
-            }
+            map.push_concat_source(
+                &mut offset,
+                index,
+                source.name.as_str().to_owned(),
+                source.text.as_str().to_owned(),
+            );
         }
         map
     }
@@ -165,19 +175,12 @@ impl SourceMap {
         let mut map = SourceMap::new();
         let mut offset: u64 = 0;
         for (index, source) in sources.0.into_iter().enumerate() {
-            if index > 0 {
-                offset += 1;
-            }
-            let len = source.text.len() as u64;
-            let ends_nl = source.text.ends_with('\n');
-            let file = map.add_file(source.name.into_string(), source.text.into_string());
-            if let (Ok(start), Ok(len)) = (u32::try_from(offset), u32::try_from(len)) {
-                map.segments.push(ConcatSegment { start, file, len });
-            }
-            offset += len;
-            if len > 0 && !ends_nl {
-                offset += 1;
-            }
+            map.push_concat_source(
+                &mut offset,
+                index,
+                source.name.into_string(),
+                source.text.into_string(),
+            );
         }
         map
     }

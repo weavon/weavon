@@ -259,7 +259,7 @@ impl Engine {
         false
     }
 
-    #[inline(always)]
+    #[inline]
     pub(super) fn stopped_for(&mut self, bytes: usize) -> bool {
         if self.exceeded {
             return true;
