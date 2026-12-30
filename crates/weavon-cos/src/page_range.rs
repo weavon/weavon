@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::str::FromStr;
@@ -180,6 +181,6 @@ impl PageRange {
         Ok(indexes
             .into_iter()
             .filter_map(|index| Some((index + 1, items.get(index)?)))
-            .collect())
+            .gather())
     }
 }

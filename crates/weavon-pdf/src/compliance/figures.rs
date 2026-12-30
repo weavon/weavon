@@ -1,4 +1,5 @@
 use super::*;
+use weavon_archive::gather::Gather as _;
 
 #[derive(Clone, Copy)]
 pub(super) struct McFrame {
@@ -251,7 +252,7 @@ pub(super) fn check_figure_alt(doc: &mut Document<'_>, catalog: &Dict, pages: &[
         .cloned()
         .into_iter()
         .map(|k| (k, false, None))
-        .collect();
+        .gather();
 
     while let Some((item, in_figure, inherited_pg)) = stack.pop() {
         nodes += 1;

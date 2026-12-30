@@ -3,6 +3,7 @@
 //! crate checks the depth before it clones and takes deep trees apart
 //! before it drops them.
 
+use crate::gather::Gather as _;
 use weavon_ast::{Block, Inline, MetaValue, Pandoc, Row};
 
 use crate::markup::TooDeep;
@@ -35,7 +36,7 @@ pub(crate) fn check_inlines(inlines: &[Inline], max_depth: usize) -> Result<(), 
         return Ok(());
     }
     check(
-        inlines.iter().map(|i| (Node::Inline(i), 1)).collect(),
+        inlines.iter().map(|i| (Node::Inline(i), 1)).gather(),
         max_depth,
     )
 }

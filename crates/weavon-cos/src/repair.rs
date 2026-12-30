@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::collections::VecDeque;
 use std::ops::Range;
 
@@ -180,7 +181,7 @@ pub(crate) fn inspect(doc: &CosDoc<'_>) -> Result<Findings> {
             XrefEntry::InUse { offset, generation } => Some((offset, ObjRef::new(num, generation))),
             _ => None,
         })
-        .collect();
+        .gather();
     let mut findings = Findings {
         compressed: CosMap::new(),
         catalog: None,

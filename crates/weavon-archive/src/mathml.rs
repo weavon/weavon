@@ -3,6 +3,7 @@
 mod fences;
 mod symbols;
 
+use crate::gather::{Gather as _, Keep as _};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Limits;
 
@@ -622,12 +623,12 @@ impl MmlCtx {
                     .filter(|cell| cell.name.local == "mtd")
                     .map(|cell| {
                         let mut tokens = self.parse_children(cell, depth + 3);
-                        tokens.retain(|token| !matches!(token, Tok::Empty));
+                        tokens.keep(|token| !matches!(token, Tok::Empty));
                         render_ungrouped(&tokens)
                     })
-                    .collect()
+                    .gather()
             })
-            .collect();
+            .gather();
         let columns = rows.iter().map(Vec::len).max().unwrap_or_default();
         // Limit the number of cells that padding can add to a sparse table.
         let pad = rows.len().saturating_mul(columns) <= Limits::default().max_table_cells;

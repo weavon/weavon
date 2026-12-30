@@ -4,6 +4,7 @@ mod extension;
 mod types;
 mod value;
 
+use crate::gather::Gather as _;
 use std::ops::Range;
 
 use self::types::Structures;
@@ -335,7 +336,7 @@ impl Xmp {
         if let Some(defect) = self.rdf_defect {
             return Some(defect.to_owned());
         }
-        let name = value::repeated(self.properties.iter().map(|item| &item.name).collect())?;
+        let name = value::repeated(self.properties.iter().map(|item| &item.name).gather())?;
         Some(format!("the property {} occurs two times", name.local))
     }
 

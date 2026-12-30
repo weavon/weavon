@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target};
@@ -890,7 +891,7 @@ fn citation(role: &str, value: &str) -> Inline {
                 hash: 0,
             }
         })
-        .collect();
+        .gather();
     Inline::cite(citations, vec![str_inline(value)])
 }
 

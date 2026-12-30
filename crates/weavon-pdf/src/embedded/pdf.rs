@@ -17,6 +17,7 @@
 
 use std::fmt::{self, Write as _};
 use std::sync::Arc;
+use weavon_archive::gather::Gather as _;
 use weavon_ast::SortCold as _;
 
 use weavon_core::shared::{civil_date, sha256_parts};
@@ -135,19 +136,19 @@ impl PdfFile {
 
     #[inline(never)]
     fn alloc_many(&mut self, count: usize) -> Vec<u32> {
-        (0..count).map(|_| self.alloc()).collect()
+        (0..count).map(|_| self.alloc()).gather()
     }
 
     /// Reserves the object numbers of `count` pages and their contents.
     #[inline(never)]
     fn alloc_pages(&mut self, count: usize) -> Vec<(u32, u32)> {
-        (0..count).map(|_| (self.alloc(), self.alloc())).collect()
+        (0..count).map(|_| (self.alloc(), self.alloc())).gather()
     }
 
     fn alloc_imports(&mut self, docs: &[ImportedDocument]) -> Vec<Vec<(u32, u32)>> {
         docs.iter()
             .map(|doc| self.alloc_pages(doc.pages.len()))
-            .collect()
+            .gather()
     }
 
     #[inline(never)]
@@ -284,7 +285,7 @@ impl PdfFile {
 }
 
 fn file_digest(file: &[u8], id_seed: &[u8], threads: usize) -> [u8; 32] {
-    let parts: Vec<&[u8]> = file.chunks(DIGEST_PART_BYTES).collect();
+    let parts: Vec<&[u8]> = file.chunks(DIGEST_PART_BYTES).gather();
     let threads = if file.len() < MIN_SHARED_BYTES {
         1
     } else {

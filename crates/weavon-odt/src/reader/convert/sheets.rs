@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use weavon_archive::gather::Gather as _;
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Attr, Block, Cell, ColSpec, Inline, Row, Table, TableBody, TableHead};
 use weavon_core::shared::{text_from, words_to_inlines};

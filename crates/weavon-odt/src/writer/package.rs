@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use weavon_archive::gather::Gather as _;
 use weavon_archive::media::{decode_percent_bytes, is_safe_media_path, mime_from_extension};
 use weavon_archive::xml::{XmlBudget, XmlDoc, XmlLimits, XmlOptions};
 use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits, ArchiveWriter};

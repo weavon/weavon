@@ -5,6 +5,7 @@ mod inlines;
 mod postprocess;
 mod tables;
 
+use crate::gather::Gather as _;
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Component, Path, PathBuf};
@@ -236,7 +237,7 @@ fn attr_inner(id: weavon_ast::Text, classes: &[&str]) -> weavon_ast::Attr {
         classes
             .iter()
             .map(|&c| weavon_core::shared::text_from(c))
-            .collect(),
+            .gather(),
         Vec::new(),
     )
 }

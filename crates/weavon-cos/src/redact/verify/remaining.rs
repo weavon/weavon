@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use crate::map::CosSet;
 
 use super::Check;
@@ -181,7 +182,7 @@ fn count_glyph_matches(patterns: &[Pattern], glyphs: &[walk::Glyph]) -> usize {
         let texts: Vec<&str> = glyph_order
             .iter()
             .map(|&at| glyphs[at].text.as_str())
-            .collect();
+            .gather();
         let mut ranges = pattern::find(patterns, &texts);
         let skip = walk::line_end_hyphens(glyphs, glyph_order);
         if skip.iter().any(|&flag| flag) {

@@ -11,7 +11,7 @@ mod tables_and_lists;
 use std::collections::HashMap;
 
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use weavon_archive::gather::Gather as _;
 use weavon_archive::xml::{XmlElement, XmlNode};
 use weavon_archive::zip::Archive;
 use weavon_ast::{Attr, Block, Caption, Inline, Meta, Pandoc};

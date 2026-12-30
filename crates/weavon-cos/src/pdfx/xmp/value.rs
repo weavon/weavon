@@ -1,6 +1,7 @@
 //! The values of the properties of a packet, as RDF gives them (ISO
 //! 16684-1, 7).
 
+use crate::gather::Gather as _;
 use crate::pdfx::xml::{Attribute, QName, RDF, XML, XMLNS};
 use crate::sort::sorted_by;
 use crate::syntax::is_one_of;
@@ -212,7 +213,7 @@ impl Builder {
     /// A node with a `rdf:value` is that value with qualifiers (ISO 16684-1,
     /// 7.8).
     fn structure(&mut self, mut fields: Vec<(QName, Value)>) -> Value {
-        if repeated(fields.iter().map(|(name, _)| name).collect()).is_some() {
+        if repeated(fields.iter().map(|(name, _)| name).gather()).is_some() {
             self.refuse("a structure has the same field two times");
         }
         match fields.iter().position(|(name, _)| name.is(RDF, "value")) {

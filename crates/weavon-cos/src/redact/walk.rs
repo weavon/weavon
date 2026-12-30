@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::f64::consts::SQRT_2;
 use std::ops::Range;
 use std::rc::Rc;
@@ -493,7 +494,7 @@ impl Walker<'_, '_, '_, '_> {
             .take(count)
             .rev()
             .filter_map(Object::as_number)
-            .collect();
+            .gather();
         for &[x, y] in values.as_chunks::<2>().0 {
             self.add_point(index, x, y);
         }

@@ -6,7 +6,7 @@ use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind, BorrowedTokens};
 
 use super::conform::{MAX_DEPTH, find};
 use super::elements::{Rule, base_rule, has_word, is_block, is_void};
-use crate::gather::{Gather as _, Keep as _};
+use weavon_archive::gather::{Gather as _, Keep as _};
 
 pub(super) fn leave_text_to_caption(block: &mut Block, is_missing: impl Fn(&str) -> bool) {
     let Block::Figure(figure) = block else {

@@ -45,12 +45,12 @@ pub(super) fn find_vertical_cut(
             .iter()
             .copied()
             .filter(|r| (r.x + r.end_x) * 0.5 < cut_x)
-            .collect();
+            .gather();
         let right: Vec<&TextRun> = runs
             .iter()
             .copied()
             .filter(|r| (r.x + r.end_x) * 0.5 >= cut_x)
-            .collect();
+            .gather();
         if is_prose_column_split(&left, &right, body) {
             return Some(cut_x);
         }
@@ -110,7 +110,7 @@ pub(super) fn find_spanning_band_split<'r>(
         .zip(&sum_x)
         .filter(|(count, _)| **count >= 2)
         .map(|(count, sx)| (*count, sx / (*count as f64)))
-        .collect();
+        .gather();
     if ranked.is_empty() {
         return None;
     }
@@ -130,7 +130,7 @@ pub(super) fn find_spanning_band_split<'r>(
             .iter()
             .copied()
             .filter(|tb| tb[0] < cut_x - 2.0 && tb[2] > cut_x + 2.0)
-            .collect();
+            .gather();
         let mut clear_y_min = f64::INFINITY;
         let mut clear_y_max = f64::NEG_INFINITY;
         let mut clear_lines = 0usize;
@@ -175,7 +175,7 @@ pub(super) fn find_spanning_band_split<'r>(
         .iter()
         .copied()
         .filter(|tb| tb[0] < cut_x - 2.0 && tb[2] > cut_x + 2.0)
-        .collect();
+        .gather();
     // Collect Y intervals of full-width non-background graphics crossing `cut_x`.
     let graphic_barriers: Vec<(f64, f64)> = graphics
         .iter()
@@ -187,7 +187,7 @@ pub(super) fn find_spanning_band_split<'r>(
                 && g.bbox[2] > cut_x + half
         })
         .map(|g| (g.bbox[1], g.bbox[3]))
-        .collect();
+        .gather();
 
     // Partition lines in top-to-bottom order into contiguous full-width vs non-crossing bands,
     // also breaking non-crossing bands when a full-width graphic sits vertically between them.
@@ -337,8 +337,8 @@ pub(super) fn find_horizontal_cut(
         {
             return Some(cut_y);
         }
-        let top: Vec<&TextRun> = runs.iter().copied().filter(|r| r.y >= cut_y).collect();
-        let bottom: Vec<&TextRun> = runs.iter().copied().filter(|r| r.y < cut_y).collect();
+        let top: Vec<&TextRun> = runs.iter().copied().filter(|r| r.y >= cut_y).gather();
+        let bottom: Vec<&TextRun> = runs.iter().copied().filter(|r| r.y < cut_y).gather();
         if top.is_empty() || bottom.is_empty() {
             continue;
         }

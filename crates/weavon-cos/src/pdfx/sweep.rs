@@ -2,6 +2,7 @@
 
 use super::{Check, Generation, PdfXRuleId, Place, follow, list_of, show, value_of};
 use crate::error::{Result, skip_damage};
+use crate::gather::Gather as _;
 use crate::map::CosSet;
 use crate::object::{Dict, Indirect, ObjRef, Object, StreamRef};
 use crate::syntax::is_one_of;
@@ -24,7 +25,7 @@ pub(super) fn check(check: &mut Check<'_, '_>) -> Result<()> {
     let mut next: Vec<ObjRef> = [b"Root".as_slice(), b"Info"]
         .iter()
         .filter_map(|key| trailer.get_ref(key))
-        .collect();
+        .gather();
     while let Some(r) = next.pop() {
         if !seen.insert(r) {
             continue;

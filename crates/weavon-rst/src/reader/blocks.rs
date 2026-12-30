@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
@@ -41,7 +42,7 @@ pub(super) fn indented<'a>(
         .unwrap_or_default()
         .iter()
         .map(|line| line.cut(indent))
-        .collect();
+        .gather();
     (body, last)
 }
 
@@ -340,7 +341,7 @@ impl Parser<'_> {
                             self.highlight
                                 .iter()
                                 .map(|s| weavon_core::shared::text_from(s.as_str()))
-                                .collect(),
+                                .gather(),
                             Vec::new(),
                         ),
                         weavon_core::shared::text_owned(code),

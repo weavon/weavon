@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use crate::redact::pattern::{self, Pattern};
 use crate::syntax::{hex_digit, is_number_start, is_one_of, is_regular, is_whitespace};
 use crate::tables;
@@ -142,7 +143,7 @@ fn hexadecimal<'d>(rest: &mut &'d [u8]) -> (Part<'d>, &'d [u8]) {
     *rest = tail;
     let inner = raw.strip_prefix(b"<").unwrap_or(raw);
     let inner = inner.strip_suffix(b">").unwrap_or(inner);
-    let digits: Vec<u8> = inner.iter().filter_map(|&byte| hex_digit(byte)).collect();
+    let digits: Vec<u8> = inner.iter().filter_map(|&byte| hex_digit(byte)).gather();
     if digits.len() < inner.iter().filter(|&&byte| !is_whitespace(byte)).count() {
         return (Part::Word(raw), raw);
     }
@@ -152,7 +153,7 @@ fn hexadecimal<'d>(rest: &mut &'d [u8]) -> (Part<'d>, &'d [u8]) {
             unit.iter()
                 .fold(0, |sum, &digit| sum << 4 | u16::from(digit))
         })
-        .collect();
+        .gather();
     let text = String::from_utf16_lossy(&units);
     match text.chars().nth(1) {
         Some(_) => (Part::Mapping(text), raw),

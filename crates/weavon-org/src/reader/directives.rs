@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use weavon_ast::slicing::SliceExt as _;
@@ -329,7 +330,7 @@ impl Parser<'_> {
         weavon_ast::match_name! { name,
             "options" => self.export_options(value, true),
             "select_tags" | "export_select_tags" => {
-                self.select = value.split_whitespace().map(str::to_owned).collect();
+                self.select = value.split_whitespace().map(str::to_owned).gather();
             },
             "exclude_tags" => {
                 if !self.custom_exclude {

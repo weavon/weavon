@@ -43,6 +43,7 @@ mod tags;
 pub(crate) mod text;
 
 use std::collections::HashMap;
+use weavon_archive::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{Block, Meta, MetaValue, Pandoc};
@@ -433,7 +434,7 @@ fn scanned_page(index: usize, page: &document::Page, content: &PageContent) -> O
         .runs
         .iter()
         .filter(|run| !run.is_artifact && !run.text.trim().is_empty())
-        .collect();
+        .gather();
     let only_margin_page_num = only_margin_page_numbers(&non_artifact_runs, page.media_box);
     let text_chars: usize = if only_margin_page_num {
         0
@@ -516,7 +517,7 @@ fn remove_title_block(meta: &Meta, blocks: &mut Vec<Block>, first_page_tagged: b
         return;
     }
     let authors: Vec<String> = match meta.0.get("author") {
-        Some(MetaValue::MetaList(items)) => items.iter().map(plain).collect(),
+        Some(MetaValue::MetaList(items)) => items.iter().map(plain).gather(),
         _ => Vec::new(),
     };
     let mut count = 1;
@@ -588,7 +589,7 @@ fn metadata(document: &mut Document<'_>) -> Result<Meta> {
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .map(|name| MetaValue::MetaInlines(text::words(name)))
-            .collect();
+            .gather();
         meta.0.insert(
             weavon_core::shared::text_from("author"),
             MetaValue::MetaList(authors),
@@ -606,7 +607,7 @@ fn metadata(document: &mut Document<'_>) -> Result<Meta> {
             .map(str::trim)
             .filter(|keyword| !keyword.is_empty())
             .map(|keyword| MetaValue::MetaInlines(text::words(keyword)))
-            .collect();
+            .gather();
         meta.0.insert(
             weavon_core::shared::text_from("keywords"),
             MetaValue::MetaList(keywords),

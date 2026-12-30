@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Row, Table};
 use weavon_layout::{real_length, tape_to_doc};
@@ -165,7 +166,7 @@ impl Render<'_> {
                 .trim_end_matches('\n')
                 .split('\n')
                 .map(str::to_owned)
-                .collect();
+                .gather();
             for span in &mut spans[column..end] {
                 *span = (*span).max(height);
             }

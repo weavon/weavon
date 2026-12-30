@@ -1,6 +1,8 @@
 //! BCP 47 language tags: a port of `Text.Collate.Lang` of `unicode-collation`
 //! 0.1.3.7 (BSD-2-Clause, see `NOTICE.md`).
 
+use crate::gather::Gather as _;
+
 /// A BCP 47 language tag, for example `en-US` or `sr-Latn-RS`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Lang {
@@ -77,7 +79,7 @@ pub fn render_lang(lang: &Lang) -> String {
 /// The error is the text of the Parsec error of the upstream parser.
 pub fn parse_lang(text: &str) -> Result<Lang, String> {
     let text = text.split(char::is_whitespace).next().unwrap_or("");
-    let tokens: Vec<&str> = text.split(['-', '_']).collect();
+    let tokens: Vec<&str> = text.split(['-', '_']).gather();
     let mut cursor = Cursor {
         tokens: &tokens,
         index: 0,

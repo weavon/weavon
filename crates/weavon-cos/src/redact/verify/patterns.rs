@@ -1,5 +1,6 @@
 use super::Check;
 use crate::error::Result;
+use crate::gather::Gather as _;
 use crate::geometry::{Bounds, Matrix};
 use crate::object::{Dict, Name, ObjRef};
 use crate::overlay::Overlay;
@@ -62,7 +63,7 @@ impl Check<'_> {
                     paint_bounds.intersection(area)
                 }
             })
-            .collect();
+            .gather();
         if hits.is_empty() {
             return Ok(());
         }
@@ -161,7 +162,7 @@ impl Check<'_> {
             .iter()
             .map(|glyph| glyph.bounds)
             .chain(inner.painted)
-            .collect();
+            .gather();
         if elements.is_empty() {
             if pat_resources.get(b"Pattern").is_some() {
                 self.unchecked.insert(r);

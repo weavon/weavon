@@ -1,6 +1,7 @@
 //! Text helpers: PDF text strings, the joining of text runs into inlines
 //! and the inline clean-up.
 
+use weavon_archive::gather::Gather as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Inline};
@@ -137,7 +138,7 @@ impl Ignore {
         let nonempty: Vec<&&TextRun> = runs
             .iter()
             .filter(|run| !run.text.trim().is_empty())
-            .collect();
+            .gather();
         if nonempty.is_empty() {
             return Ignore::default();
         }
@@ -160,7 +161,7 @@ struct Style {
 /// Joins runs in reading order into inlines. Bold runs become `Strong`,
 /// italic runs `Emph` and monospace runs `Code`.
 pub(crate) fn assemble(runs: &[&TextRun], ignore: Ignore) -> Vec<Inline> {
-    let tagged: Vec<(&TextRun, bool)> = runs.iter().copied().map(|r| (r, false)).collect();
+    let tagged: Vec<(&TextRun, bool)> = runs.iter().copied().map(|r| (r, false)).gather();
     assemble_with_scripts(&tagged, ignore)
 }
 

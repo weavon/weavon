@@ -1,5 +1,6 @@
 mod reading_order;
 
+use crate::gather::Gather as _;
 use std::io::Write;
 
 use crate::doc::CosDoc;
@@ -256,7 +257,7 @@ pub fn reorder_pages(doc: &CosDoc<'_>, order: &PageRange, out: &mut dyn Write) -
         .ok_or_else(|| Fault::malformed(0, "the /Pages root is not a dictionary"))?;
     node.insert(
         "Kids",
-        Object::Array(order.iter().map(|&i| Object::Ref(all[i].r)).collect()),
+        Object::Array(order.iter().map(|&i| Object::Ref(all[i].r)).gather()),
     );
     node.insert("Count", Object::Int(all.len() as i64));
     let mut writer = IncrementalWriter::new(doc)?;

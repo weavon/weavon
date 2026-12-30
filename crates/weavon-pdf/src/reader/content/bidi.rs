@@ -1,4 +1,5 @@
 use super::*;
+use weavon_archive::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 
 pub(super) fn is_combining_mark(c: char) -> bool {
@@ -115,7 +116,7 @@ pub(super) fn slice_actual_ranges(
             let e = r.end.min(end);
             (s < e).then(|| s - start..e - start)
         })
-        .collect()
+        .gather()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -635,14 +636,14 @@ fn normalize_rtl_base_segment(
             rtl_visual_groups(&refs)
         };
         let start_x = seg.first().map_or(0.0, |r| r.x);
-        let widths: Vec<f64> = seg.iter().map(|r| (r.end_x - r.x).max(0.0)).collect();
+        let widths: Vec<f64> = seg.iter().map(|r| (r.end_x - r.x).max(0.0)).gather();
         let gaps: Vec<f64> = seg
             .windows(2)
             .filter_map(|pair| match pair {
                 [a, b] => Some((b.x - a.end_x).max(0.0)),
                 _ => None,
             })
-            .collect();
+            .gather();
 
         for group in &groups {
             if group.len() == 1 {
@@ -792,7 +793,7 @@ fn normalize_ltr_base_segment(
                         [a, b] => Some((b.x - a.end_x).max(0.0)),
                         _ => None,
                     })
-                    .collect();
+                    .gather();
                 for (offset, run) in slice.iter_mut().enumerate() {
                     let ranges = seg_actual
                         .and_then(|la| la.get(start + offset))

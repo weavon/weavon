@@ -394,9 +394,8 @@ fn list_marker(wiki: Wiki, line: &str) -> Option<Marker<'_>> {
             body: weavon_core::shared::str_from(trimmed, 1).trim_start(),
         });
     }
-    if wiki != Wiki::Creole && leading != 0
-        || !matches!(initial, b'*' | b'#') && !(wiki == Wiki::Jira && initial == b'-')
-    {
+    let is_marker = matches!(initial, b'*' | b'#') || wiki == Wiki::Jira && initial == b'-';
+    if wiki != Wiki::Creole && leading != 0 || !is_marker {
         return None;
     }
     let run = if wiki == Wiki::Creole {

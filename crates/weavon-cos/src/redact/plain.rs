@@ -1,5 +1,6 @@
 //! The text of data that has no format of its own in PDF.
 
+use crate::gather::Gather as _;
 use std::borrow::Cow;
 
 use crate::map::CosSet;
@@ -40,7 +41,7 @@ pub(super) fn read(data: &[u8]) -> Option<Plain> {
         Some(text) => readings(text),
         None => {
             let names = names.texts.iter();
-            names.flat_map(|name| readings(name)).collect()
+            names.flat_map(|name| readings(name)).gather()
         }
     };
     let encoding = whole.is_some().then(|| Encoding::of_xml(data));

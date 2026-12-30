@@ -597,7 +597,8 @@ impl Parser<'_> {
         if self.wiki == Wiki::Media && tag.close && name == "ref" {
             return Err(crate::BoxError::from(self.ref_error(scan.text, tag.end)));
         }
-        if !(self.wiki == Wiki::Media && matches!(name.as_str(), "s" | "u")) && !tag.close {
+        let is_media_strike = self.wiki == Wiki::Media && matches!(name.as_str(), "s" | "u");
+        if !is_media_strike && !tag.close {
             match name.as_str() {
                 "br" => return Ok(Some((tag.end, Some(Inline::LineBreak)))),
                 "nowiki" if tag.single => return Ok(Some((tag.end, None))),

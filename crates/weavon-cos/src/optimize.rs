@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::io::Write;
 
 use weavon_core::shared::Sha256Hasher;
@@ -456,7 +457,7 @@ fn marked(object: &Object, children: &mut Vec<ObjRef>) -> Object {
             Object::Ref(ObjRef::new(0, 0))
         }
         Object::Array(items) => {
-            Object::Array(items.iter().map(|item| marked(item, children)).collect())
+            Object::Array(items.iter().map(|item| marked(item, children)).gather())
         }
         Object::Dict(dict) => {
             let mut out = Dict::new();

@@ -33,7 +33,7 @@ use weavon_layout::{Doc, cr, hcat, nest, text, vcat};
 use weavon_templates::{Template, Val};
 
 use self::package::Resources;
-use crate::gather::Gather as _;
+use weavon_archive::gather::Gather as _;
 
 const BODY: &str = "Text_20_body";
 const FIRST: &str = "First_20_paragraph";

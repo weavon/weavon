@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::io::Write;
 use std::sync::Arc;
 
@@ -228,7 +229,7 @@ fn packed(
             Body::Object(bytes) => Some(((index + 1) as u32, bytes.as_slice())),
             Body::Stream { .. } => None,
         })
-        .collect();
+        .gather();
     let pack_count = objects.len().div_ceil(PACK);
     let xref_num = next.saturating_add(u32::try_from(pack_count).unwrap_or(u32::MAX));
     if xref_num >= limits.max_objects {
@@ -337,7 +338,7 @@ fn xref_stream<'s>(
     dict.insert_name("Type", "XRef");
     dict.insert(
         "W",
-        Object::Array(widths.iter().map(|&w| Object::Int(w as i64)).collect()),
+        Object::Array(widths.iter().map(|&w| Object::Int(w as i64)).gather()),
     );
     Ok(stream_body(dict, flate_encode(&data)?))
 }

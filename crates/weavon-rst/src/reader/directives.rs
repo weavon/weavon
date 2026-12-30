@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use weavon_ast::slicing::SliceExt as _;
@@ -84,7 +85,7 @@ fn attributes(kind: Option<&str>, fields: &Options) -> Attr {
                 .split_whitespace(),
         )
         .map(Text::new)
-        .collect();
+        .gather();
     let id = field(fields, "name").unwrap_or_default();
     let rest = fields
         .iter()
@@ -458,7 +459,7 @@ impl Parser<'_> {
             adjusted = body
                 .iter()
                 .map(|line| line.cut(line.indent().min(margin)))
-                .collect::<Vec<_>>();
+                .gather();
             &adjusted
         };
         if kind == "class" {
@@ -621,11 +622,9 @@ impl Parser<'_> {
                 Block::BlockQuote(self.blocks(body, depth)?)
             }
             "compound" => return self.blocks(body, depth),
-            "line-block" => Block::LineBlock(
-                body.iter()
-                    .map(|l| self.inlines(l.text, &l.pos()))
-                    .collect(),
-            ),
+            "line-block" => {
+                Block::LineBlock(body.iter().map(|l| self.inlines(l.text, &l.pos())).gather())
+            }
             "math" => math(arg, fields, body),
             "role" => {
                 let (name, base) = arg

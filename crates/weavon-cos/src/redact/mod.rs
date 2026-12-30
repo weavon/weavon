@@ -13,6 +13,7 @@ mod uses;
 mod verify;
 mod walk;
 
+use crate::gather::Gather as _;
 use std::io::Write;
 
 pub(crate) use markup::is_inline_element;
@@ -294,7 +295,7 @@ pub fn redact_pdf(
             .iter()
             .copied()
             .filter(|r| tree.parents.contains_key(r))
-            .collect();
+            .gather();
         if !widgets.is_empty() {
             widgets.sort_cold();
             prune_field_tree(&mut overlay, tree, &widgets)?;

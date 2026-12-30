@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use weavon_archive::gather::Gather as _;
 
 use weavon_ast::{MetaValue, Pandoc, join_text};
 use weavon_core::byte_source::SliceSource;
@@ -242,7 +243,7 @@ impl Request {
     /// PDF with imported pages.
     fn exact(standards: &[PdfStandard], whole: bool) -> Self {
         let is_archive = |standard: &&PdfStandard| **standard != PdfStandard::Ua1;
-        let archive: Vec<PdfStandard> = standards.iter().filter(is_archive).copied().collect();
+        let archive: Vec<PdfStandard> = standards.iter().filter(is_archive).copied().gather();
         let asks_archive = !archive.is_empty();
         if archive.len() == standards.len() {
             return Request::new(UaClaim::Refused, asks_archive, None);
@@ -340,7 +341,7 @@ fn drop_diagnostics(code: &str, start: usize, context: &mut Context) {
         .zip(added)
         .filter(|(_, diagnostic)| diagnostic.code != code)
         .map(|(at, diagnostic)| (diagnostic.clone(), context.diagnostic_node(at).cloned()))
-        .collect();
+        .gather();
     context.truncate_diagnostics(start);
     for (diagnostic, node) in kept {
         match node {

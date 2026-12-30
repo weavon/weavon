@@ -7,6 +7,7 @@
 //! and remove with keyed SipHash hashing. Deterministic sorted output uses
 //! [`SortCold`].
 
+use crate::gather::Keep as _;
 use std::borrow::Borrow;
 use std::collections::hash_map::{DefaultHasher, RandomState};
 use std::fmt;
@@ -442,7 +443,7 @@ impl<K: Hash + Eq> CosSet<K> {
 
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&K) -> bool) {
         let before = self.0.entries.len();
-        self.0.entries.retain(|(k, ())| keep(k));
+        self.0.entries.keep(|(k, ())| keep(k));
         if self.0.entries.len() != before {
             let entries = &self.0.entries;
             self.0

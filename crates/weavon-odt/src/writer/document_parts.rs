@@ -1,7 +1,7 @@
 use weavon_ast::SortCold as _;
 
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use weavon_archive::gather::Gather as _;
 use weavon_archive::xml::{self, XmlElement, XmlNode};
 use weavon_ast::{Meta, MetaValue};
 use weavon_citeproc::{Lang, parse_lang};

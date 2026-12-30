@@ -2,6 +2,7 @@
 
 use crate::doc::{CosDoc, resolve_readable};
 use crate::error::{Fault, Result};
+use crate::gather::Gather as _;
 use crate::limits::{CosLimits, Limit};
 use crate::map::CosMap;
 use crate::object::{Dict, Name, ObjRef, Object};
@@ -134,7 +135,7 @@ impl Config {
                 dict.insert("Intent", Object::Name(intent.clone()));
             }
             intents => {
-                let intents = intents.iter().cloned().map(Object::Name).collect();
+                let intents = intents.iter().cloned().map(Object::Name).gather();
                 dict.insert("Intent", Object::Array(intents));
             }
         }
@@ -174,7 +175,7 @@ impl Reader<'_> {
             Some(Object::Array(intents)) => intents
                 .into_iter()
                 .filter_map(|intent| intent.as_name().cloned())
-                .collect(),
+                .gather(),
             _ => vec![Name::from("View")],
         };
         for intent in intents {
@@ -255,7 +256,7 @@ impl Reader<'_> {
             .refs(value)?
             .into_iter()
             .filter_map(|layer| Some(Object::Ref(*self.layers.new.get(&layer)?)))
-            .collect())
+            .gather())
     }
 
     fn usage(&self, usage: &Object) -> Result<Option<Object>> {

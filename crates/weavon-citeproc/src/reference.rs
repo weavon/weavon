@@ -2,6 +2,7 @@
 //! `Name`, `Date`, `DateParts` and `Variable` of `Citeproc.Types`
 //! (`citeproc` 0.14.1.1), with their `FromJSON` and `ToJSON` instances.
 
+use crate::gather::Gather as _;
 use weavon_ast::sort::SortCold;
 
 use std::collections::BTreeMap;
@@ -672,7 +673,7 @@ pub fn raw_date_edtf(text: &str) -> Option<Date> {
 }
 
 fn raw_date_iso(raw: &str) -> Option<Date> {
-    let ranges: Vec<&str> = raw.split('/').map(haskell::strip).collect();
+    let ranges: Vec<&str> = raw.split('/').map(haskell::strip).gather();
     let circa = ranges.iter().any(|r| r.ends_with('~'));
     let mut parts = Vec::with_capacity(ranges.len());
     for range in &ranges {
@@ -792,7 +793,7 @@ fn val_to_json<T>(value: &Val<T>, render: &dyn Fn(&T) -> String) -> JsonOut {
         Val::Text(text) => JsonOut::String(text.clone()),
         Val::Fancy(fancy) => JsonOut::String(render(fancy)),
         Val::Num(number) => JsonOut::Int(*number),
-        Val::Names(names) => JsonOut::Array(names.iter().map(name_to_json).collect()),
+        Val::Names(names) => JsonOut::Array(names.iter().map(name_to_json).gather()),
         Val::Date(date) => date_to_json(date),
     }
 }
@@ -827,8 +828,8 @@ fn date_to_json(date: &Date) -> JsonOut {
     let parts = date
         .parts
         .iter()
-        .map(|parts| JsonOut::Array(parts.0.iter().map(|n| JsonOut::Int(*n)).collect()))
-        .collect();
+        .map(|parts| JsonOut::Array(parts.0.iter().map(|n| JsonOut::Int(*n)).gather()))
+        .gather();
     fields.push(("date-parts".into(), JsonOut::Array(parts)));
     json_object(fields)
 }

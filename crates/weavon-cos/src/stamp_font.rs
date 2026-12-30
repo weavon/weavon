@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -220,7 +221,7 @@ impl EmbeddedFont {
                     Object::Array(vec![number(width)]),
                 ]
             })
-            .collect();
+            .gather();
         let mut cid_font = Dict::new();
         cid_font.insert_name("Type", "Font");
         cid_font.insert_name("Subtype", cid_type);

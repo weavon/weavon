@@ -4,6 +4,7 @@
 //! `tools/collation_tailorings.py` compiles them to `tailorings.tsv`.
 
 use super::{Element, Node, TAGS, Table, child_key};
+use crate::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 
 /// The number of the tailoring in the packed data.
@@ -42,7 +43,7 @@ impl Table {
                 .filter_map(|&cp| char::from_u32(cp))
                 .flat_map(char::to_uppercase)
                 .map(u32::from)
-                .collect()
+                .gather()
         };
         let mut first = upper(sequence.get(..1).unwrap_or_default());
         first.extend(sequence.get(1..).unwrap_or_default());

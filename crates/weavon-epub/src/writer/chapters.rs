@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use weavon_archive::gather::Gather as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::walk::{query_blocks, walk_blocks_mut};
 use weavon_ast::{Attr, Block, Inline, Text};

@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use weavon_archive::gather::Gather as _;
 
 use weavon_archive::xml::{self, XmlError};
 use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
@@ -177,7 +178,7 @@ pub(crate) fn transcode_package(
         .into_iter()
         .filter(|&name| is_package_xml(name, body))
         .map(str::to_owned)
-        .collect();
+        .gather();
     let mut transcoded: HashMap<String, Vec<u8>> = HashMap::new();
     for name in targets {
         let Ok(Some(part)) = archive.read(&name) else {
@@ -220,7 +221,7 @@ pub(crate) fn transcode_package(
             .entry_names()
             .into_iter()
             .map(str::to_owned)
-            .collect();
+            .gather();
         for name in all_names {
             if !seen.insert(name.clone()) {
                 continue;

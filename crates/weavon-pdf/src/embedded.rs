@@ -26,6 +26,7 @@ mod pdf;
 mod presets;
 mod svg;
 
+use weavon_archive::gather::Gather as _;
 use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::shared::{stringify, stringify_blocks, stringify_meta};
 use weavon_core::templates::Val;
@@ -813,6 +814,12 @@ fn controlled_by(parent: &Context) -> Context {
     context
 }
 
+fn failed_checks(report: &crate::ComplianceReport) -> String {
+    let failed = report.checks.iter().filter(|check| !check.passed);
+    let reasons = failed.map(|check| weavon_ast::join_text!(check.id, ": ", check.message));
+    reasons.gather().join("; ")
+}
+
 fn verify_profile(
     file: &pdf::Assembled,
     profile: pdf::Profile,
@@ -835,18 +842,12 @@ fn verify_profile(
         if !report.passed {
             next_profile.ua = false;
             if explicit_standards {
-                let reasons: Vec<String> = report
-                    .checks
-                    .iter()
-                    .filter(|c| !c.passed)
-                    .map(|c| weavon_ast::join_text!(c.id, ": ", c.message))
-                    .collect();
                 warn_help(
                     context,
                     "W_PDF_UA_NONCOMPLIANT",
                     say!(
                         "The document does not satisfy PDF/UA-1 checks ({}); omitting the PDF/UA-1 claim from XMP metadata.",
-                        reasons.join("; ")
+                        failed_checks(&report)
                     ),
                     UA_HELP.text(),
                 );
@@ -861,13 +862,7 @@ fn verify_profile(
         };
         let report = check(std)?;
         if !report.passed {
-            let reasons: Vec<String> = report
-                .checks
-                .iter()
-                .filter(|c| !c.passed)
-                .map(|c| weavon_ast::join_text!(c.id, ": ", c.message))
-                .collect();
-            let detail = reasons.join("; ");
+            let detail = failed_checks(&report);
             if explicit_standards {
                 let message = say!(
                     "Cannot claim {} on assembled PDF (--pdf-prepend/--pdf-append): imported pages fail compliance checks ({}).",

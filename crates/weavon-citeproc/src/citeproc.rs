@@ -6,6 +6,7 @@
 //! gives the inlines of each citation and of each bibliography entry.
 //! [`evaluate`] gives the output trees before rendering.
 
+use crate::gather::Gather as _;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use weavon_ast::SortCold as _;
@@ -144,7 +145,7 @@ pub(crate) fn citeproc_until(
     let mut no_form = Vec::new();
     for (citation, inlines) in citations_in.iter().zip(&citations) {
         if inlines.is_empty() {
-            let ids: Vec<&str> = citation.items.iter().map(|i| i.id.as_str()).collect();
+            let ids: Vec<&str> = citation.items.iter().map(|i| i.id.as_str()).gather();
             no_form.push(weavon_data::concat2(
                 "Citation with no printed form: ",
                 &ids.join(","),
@@ -516,7 +517,7 @@ impl<'a> Engine<'a> {
                         let joined: Vec<String> = names
                             .iter()
                             .map(|n| name_sort_order(demote, n).join(" "))
-                            .collect();
+                            .gather();
                         Some(sort::normalize_sort_key(&joined.join(",")))
                     }
                     Some(Val::Date(date)) => Some(vec![sort::date_to_text(date).to_lowercase()]),

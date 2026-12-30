@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::str::Split;
 
 use crate::CrateResult as Result;
@@ -236,7 +237,7 @@ impl Writer<'_> {
                 rows.push(row);
             }
         }
-        let mut fractions: Vec<_> = table.col_specs.iter().map(fraction).collect();
+        let mut fractions: Vec<_> = table.col_specs.iter().map(fraction).gather();
         fractions.resize(columns, 0.0);
         Ok(Layout {
             rows,
@@ -324,7 +325,7 @@ impl Layout {
                 first.is_some_and(|cell| cell.kind == Kind::Cell && cell.part.tape.is_empty());
             blank.then_some(index)
         });
-        let blank = blank.into_iter().flatten().collect::<Vec<_>>();
+        let blank = blank.into_iter().flatten().gather();
         if !blank.is_empty() {
             let width = widths.at_mut(0);
             *width = (*width).max(2);
@@ -485,7 +486,7 @@ fn share_width(widths: &mut [usize], natural: &[usize], columns: usize) {
     let used = widths.iter().sum::<usize>() + 3 * widths.len() + 1;
     let mut left = columns.saturating_sub(used);
     let columns = widths.iter_mut().zip(natural);
-    let mut open: Vec<_> = columns.filter(|(width, _)| **width == 0).collect();
+    let mut open: Vec<_> = columns.filter(|(width, _)| **width == 0).gather();
     open.sort_cold_by_key(|(_, natural)| **natural);
     let count = open.len();
     let (mut share, mut before) = (0, 0);

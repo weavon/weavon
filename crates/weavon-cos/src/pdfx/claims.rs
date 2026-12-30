@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::io::Write;
 
 use super::xml::decode;
@@ -137,7 +138,7 @@ impl StandardClaims {
     fn namespaces(&self) -> Vec<&'static str> {
         let pdfa = self.pdfa.as_ref().map(|_| PDFA_ID);
         let pdfua = self.pdfua.as_ref().map(|_| PDFUA_ID);
-        pdfa.into_iter().chain(pdfua).collect()
+        pdfa.into_iter().chain(pdfua).gather()
     }
 }
 

@@ -1,5 +1,6 @@
 mod patterns;
 
+use crate::gather::Gather as _;
 use std::rc::Rc;
 
 use weavon_core::SortCold as _;
@@ -354,7 +355,7 @@ impl<'p> Redactor<'p> {
         (items, marks, removed): (&[Item], &[(usize, Mark)], &[bool]),
         (drop, replace, resources): (&CosSet<usize>, &mut CosMap<usize, Vec<Item>>, &mut Dict),
     ) -> Result<bool> {
-        let mut gone: Vec<usize> = drop.iter().chain(replace.keys()).copied().collect();
+        let mut gone: Vec<usize> = drop.iter().chain(replace.keys()).copied().gather();
         gone.sort_cold();
         gone.dedup();
         let mut properties_changed = false;
@@ -500,7 +501,7 @@ impl<'p> Redactor<'p> {
             return removed;
         }
         let stream_order: Vec<usize> = (0..glyphs.len()).collect();
-        let glyph_texts: Vec<&str> = glyphs.iter().map(|glyph| glyph.text.as_str()).collect();
+        let glyph_texts: Vec<&str> = glyphs.iter().map(|glyph| glyph.text.as_str()).gather();
         for range in pattern::find(self.patterns, &glyph_texts) {
             removed[range].fill(true);
         }

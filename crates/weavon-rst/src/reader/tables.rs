@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Block, Cell, ColSpec, ColWidth, Row, Table, TableBody};
 use weavon_core::Error;
@@ -34,7 +35,7 @@ fn border(text: &str, marker: char) -> Vec<(usize, usize)> {
 
 fn cuts(text: &str, points: &[usize]) -> Vec<usize> {
     if text.is_ascii() {
-        return points.iter().map(|p| (*p).min(text.len())).collect();
+        return points.iter().map(|p| (*p).min(text.len())).gather();
     }
     let mut chars = text.char_indices().peekable();
     let mut col = 0;
@@ -49,7 +50,7 @@ fn cuts(text: &str, points: &[usize]) -> Vec<usize> {
             }
             chars.peek().map_or(text.len(), |(i, _)| *i)
         })
-        .collect()
+        .gather()
 }
 
 fn make_table(cols: Vec<ColSpec>, mut rows: Vec<Row>, head: usize) -> Table {
@@ -92,7 +93,7 @@ fn grid_cuts(text: &str, points: &[usize]) -> Vec<usize> {
                 _ => text.len(),
             }
         })
-        .collect()
+        .gather()
 }
 
 fn grid_edges(lines: &[Line<'_>], width: usize) -> Vec<bool> {
@@ -280,7 +281,7 @@ impl Parser<'_> {
                     .map(|line| line.indent())
                     .min()
                     .unwrap_or(0);
-                let content: Vec<_> = content.iter().map(|line| line.cut(margin)).collect();
+                let content: Vec<_> = content.iter().map(|line| line.cut(margin)).gather();
                 let mut cell = self.parse_cell(&content, depth + 1)?;
                 cell.col_span = (right - left) as i64;
                 cells.push(cell);
@@ -357,7 +358,7 @@ impl Parser<'_> {
             .iter()
             .enumerate()
             .filter_map(|(i, marked)| marked.then_some(i))
-            .collect();
+            .gather();
         let columns = points.len().saturating_sub(1);
         if columns == 0 {
             return Ok(None);
@@ -453,7 +454,7 @@ impl Parser<'_> {
                 width: ColWidth::ColWidth((p[1] - p[0]) as f64 / columns as f64),
                 ..ColSpec::default()
             })
-            .collect();
+            .gather();
         Ok(Some((
             Block::Table(Box::new(make_table(cols, rendered, head))),
             next,

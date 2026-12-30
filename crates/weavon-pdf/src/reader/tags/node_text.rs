@@ -1,4 +1,5 @@
 use super::*;
+use weavon_archive::gather::Keep as _;
 
 /// Returns `true` when a space belongs between two runs across a group/wrapper
 /// boundary (where `assemble()` trims outer whitespace).
@@ -220,7 +221,7 @@ pub(super) fn strip_marker(body: &mut [Block]) {
             1
         };
         let mut i = 0;
-        inlines.retain(|_| {
+        inlines.keep(|_| {
             let keep = i >= drop;
             i += 1;
             keep

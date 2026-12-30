@@ -1,4 +1,5 @@
 use super::{names::begins_with_space, *};
+use crate::gather::Gather as _;
 
 impl<'a> Eval<'a, '_> {
     pub(super) fn variable(
@@ -370,7 +371,7 @@ fn is_one_identifier(text: &str) -> bool {
     let words: Vec<&str> = text
         .split(crate::haskell::is_space)
         .filter(|w| !w.is_empty())
-        .collect();
+        .gather();
     !text.chars().any(is_sep_punct)
         && !text.contains('&')
         && !words.contains(&"and")
@@ -561,7 +562,7 @@ pub fn format_page_range(format: Option<PageRangeFormat>, delimiter: &str, text:
     } else {
         text.split(['-', '\u{2013}'])
             .map(|p| crate::haskell::strip(p).to_owned())
-            .collect()
+            .gather()
     };
     let in_range = |prefix: &str, xs: &[&str]| -> String {
         let joined = xs.join(delimiter);
@@ -588,7 +589,7 @@ pub fn format_page_range(format: Option<PageRangeFormat>, delimiter: &str, text:
                     .iter()
                     .chain(y.iter())
                     .copied()
-                    .collect()
+                    .gather()
             } else {
                 y.clone()
             };

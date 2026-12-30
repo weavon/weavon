@@ -320,7 +320,7 @@ pub(super) fn meta_texts(meta: &Meta, name: &str) -> Vec<String> {
     };
     let texts = match meta.0.get(name) {
         None | Some(MetaValue::MetaBool(_)) => Vec::new(),
-        Some(MetaValue::MetaList(items)) => items.iter().map(to_text).collect(),
+        Some(MetaValue::MetaList(items)) => items.iter().map(to_text).gather(),
         Some(value) => vec![to_text(value)],
     };
     clean_texts(texts)

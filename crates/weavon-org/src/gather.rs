@@ -1,7 +1,7 @@
-//! Loops with one copy of the closures of their caller.
+//! A loop with one copy of the closures of its caller.
 //!
-//! For an iterator without an exact length, `collect` has one copy of the
-//! steps for the first item and one copy for the others.
+//! `collect` often has a second copy of the steps of the iterator, for the
+//! first item. Use this where the steps are long and the list is short.
 
 pub(crate) trait Gather: Iterator + Sized {
     /// Collects the items with one copy of the steps of the iterator.

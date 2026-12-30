@@ -29,7 +29,7 @@ pub(crate) fn lines_of_refs<'r>(runs: &[&'r TextRun]) -> Vec<Line<'r>> {
         .iter()
         .copied()
         .filter(|run| !run.is_artifact && !run.text.trim().is_empty())
-        .collect();
+        .gather();
     sorted.sort_cold_by(|a, b| b.y.total_cmp(&a.y).then(a.x.total_cmp(&b.x)));
     let mut lines: Vec<Line<'r>> = Vec::new();
     for run in sorted {
@@ -168,7 +168,7 @@ pub(crate) fn median_line_pitch(lines: &[Line<'_>], body: f64) -> f64 {
             _ => None,
         })
         .filter(|delta| *delta > 0.2 * body && *delta < 3.0 * body)
-        .collect();
+        .gather();
     if deltas.is_empty() {
         return 1.2 * body;
     }
@@ -287,7 +287,7 @@ pub(super) fn active_ruled_tables(runs: &[&TextRun], table_boxes: &[[f64; 4]]) -
                 .count()
                 >= 2
         })
-        .collect()
+        .gather()
 }
 
 /// Returns `true` when `line` lies inside ruled table bounding box `tb`.
@@ -389,8 +389,8 @@ pub(super) fn segment_rec<'r>(
     // 2. Clean horizontal split separating a column zone from a single-column zone
     //    or separating small-print footnotes at the bottom.
     if let Some(cut_y) = find_horizontal_cut(runs, &lines, rules, table_boxes, body) {
-        let top: Vec<&TextRun> = runs.iter().copied().filter(|r| r.y >= cut_y).collect();
-        let bottom: Vec<&TextRun> = runs.iter().copied().filter(|r| r.y < cut_y).collect();
+        let top: Vec<&TextRun> = runs.iter().copied().filter(|r| r.y >= cut_y).gather();
+        let bottom: Vec<&TextRun> = runs.iter().copied().filter(|r| r.y < cut_y).gather();
         let bottom_kind = if bottom
             .iter()
             .all(|r| r.font_size <= body * 0.90 && r.font_size > 0.0)
@@ -434,12 +434,12 @@ pub(super) fn segment_rec<'r>(
             .iter()
             .copied()
             .filter(|r| (r.x + r.end_x) * 0.5 < cut_x)
-            .collect();
+            .gather();
         let right: Vec<&TextRun> = runs
             .iter()
             .copied()
             .filter(|r| (r.x + r.end_x) * 0.5 >= cut_x)
-            .collect();
+            .gather();
         if rtl {
             segment_rec(
                 &right,

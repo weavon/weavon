@@ -1,6 +1,7 @@
 use crate::error::{Fault, Result};
 use crate::forms::fill::update;
 use crate::forms::{FieldKind, TerminalField};
+use crate::gather::Keep as _;
 use crate::limits::Limit;
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, ObjRef, Object};
@@ -104,7 +105,7 @@ impl Tags {
             return Ok(());
         };
         let mut kids = kids_of(overlay, parent)?;
-        kids.retain(|kid| kid.as_reference() != Some(element));
+        kids.keep(|kid| kid.as_reference() != Some(element));
         overlay.set_entry(parent, "K", Object::Array(kids))
     }
 

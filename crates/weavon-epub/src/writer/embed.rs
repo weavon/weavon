@@ -17,7 +17,7 @@ use weavon_tagsoup::{PANDOC, TokenKind, render, tokenize};
 use super::figure::leave_text_to_caption;
 use super::resources::Resources;
 use crate::CrateResult as Result;
-use crate::gather::{Gather as _, Keep as _};
+use weavon_archive::gather::{Gather as _, Keep as _};
 
 pub(super) fn embed_media(
     doc: &mut Pandoc,

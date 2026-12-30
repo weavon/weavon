@@ -1,4 +1,5 @@
 use super::*;
+use weavon_archive::gather::Gather as _;
 use weavon_cos::read::{MAX_CMAP_DESTINATION, MAX_CMAP_ENTRIES};
 
 /// The bytes of text that are sufficient for one destination, so the parse
@@ -67,7 +68,7 @@ fn appearance_resources(doc: &mut Document<'_>, pages: &[Page]) -> Vec<Rc<Dict>>
             };
             let forms: Vec<Object> = match doc.entry(&appearances, "N") {
                 Object::Dict(states) if doc.visit(states.len()) => {
-                    states.values().map(|state| doc.value(state)).collect()
+                    states.values().map(|state| doc.value(state)).gather()
                 }
                 form => vec![form],
             };

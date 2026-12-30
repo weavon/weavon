@@ -2,6 +2,7 @@
 //! after it, and [`Writer::doku_separator`] goes between two blocks.
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_ast::{Alignment, Attr, Block, Format, Inline, MathType, QuoteType, Table, Target};
 use weavon_core::shared::{blocks_to_inlines, stringify};
 use weavon_core::{Extension, FormatId, WrapOption};
@@ -338,9 +339,9 @@ impl Writer<'_> {
                         *width = (*width).max(offset + pad);
                         (text, offset)
                     })
-                    .collect()
+                    .gather()
             })
-            .collect();
+            .gather();
         for cells in rows {
             let mark = if std::mem::take(&mut heading) {
                 "^"

@@ -1,5 +1,6 @@
 mod normalize;
 
+use crate::gather::Gather as _;
 use std::ops::Range;
 
 use weavon_core::shared::nfc_with_spans;
@@ -471,7 +472,7 @@ fn scrub_spans(patterns: &[Pattern], text: &str) -> Vec<(usize, usize)> {
     let plain_units: Vec<(char, usize, usize)> = text
         .char_indices()
         .map(|(start, c)| (c, start, start + c.len_utf8()))
-        .collect();
+        .gather();
     collect_span_matches(patterns, &plain_units, &mut spans);
     collect_percent_span_matches(patterns, &plain_units, &mut spans);
     spans
@@ -582,7 +583,7 @@ fn collect_span_matches(
     if units.is_empty() {
         return;
     }
-    let strings: Vec<String> = units.iter().map(|&(c, _, _)| c.to_string()).collect();
+    let strings: Vec<String> = units.iter().map(|&(c, _, _)| c.to_string()).gather();
     let slices: Vec<&str> = strings.iter().map(String::as_str).collect();
     for range in find(patterns, &slices) {
         let lo = units[range.start].1;

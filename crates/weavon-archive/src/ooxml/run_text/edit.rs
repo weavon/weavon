@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::ops::Range;
 
 use super::{PieceKind, Run, RunPiece, RunText, Tags, TextElement, XML_SPACE};
@@ -29,7 +30,7 @@ fn split_symbols<'t>(text: &'t str, symbols: &[(char, &'static str)]) -> Split<&
     };
     let mut segments = text.split(|ch| local(ch).is_some());
     let head = segments.next().unwrap_or_default();
-    let tail = text.chars().filter_map(local).zip(segments).collect();
+    let tail = text.chars().filter_map(local).zip(segments).gather();
     Split { head, tail }
 }
 

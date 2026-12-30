@@ -1,5 +1,6 @@
 //! The parts of XML that a reader does not show, and the text without them.
 
+use crate::gather::Gather as _;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -27,7 +28,7 @@ fn cut(text: &str, at: usize) -> (&str, &str) {
 fn pieces(mut text: &str) -> Vec<Piece<'_>> {
     let mut found = Vec::new();
     let delimiters = DELIMITERS.lines().filter_map(|line| line.split_once(' '));
-    let mut delimiters: Vec<_> = delimiters.collect();
+    let mut delimiters: Vec<_> = delimiters.gather();
     let mut from = 0;
     let mut can_close_subset = true;
     while let Some(next) = cut(text, from).1.find('<') {
