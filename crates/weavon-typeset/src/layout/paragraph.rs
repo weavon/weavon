@@ -362,17 +362,21 @@ impl<'d> Layout<'d, '_> {
         format.measured_height(largest, last)
     }
 
-    fn word_breaks(&mut self, lines: &[Line], base: f64, lh: f64) -> Result<Vec<usize>> {
+    fn word_break(&mut self, lines: &[Line], base: f64, lh: f64) -> Result<Option<usize>> {
         use weavon_office_pagination as p;
         let Some(format) = self.drawn_para_format else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         if lines.len() < 2 || self.foot.in_note() {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         let room = (self.y - self.content_bottom()).max(0.0);
-        let height = (self.top() - self.bottom()).max(room);
-        let mut measured = Vec::new();
+        let fresh_body =
+            (self.top() - self.page_geom(self.page).bottom - 2.0 * self.reserved_bottom_pad())
+                .max(0.0);
+        let already_has_notes = self.foot.has_parts(self.page);
+        let has_pending = self.foot.has_pending();
+        let mut measured = Vec::with_capacity(lines.len());
         let mut seen = std::collections::HashSet::new();
         let mut used = 0.0;
         for (i, line) in lines.iter().enumerate() {
@@ -381,18 +385,27 @@ impl<'d> Layout<'d, '_> {
             }
             let h = self.source_height(line, i + 1 == lines.len(), lh);
             let (above, below) = line.line_vertical_extra(base, h, &self.ts);
-            let mut item = p::Line::new(h + above.max(0.0) + below.max(0.0));
-            item.notes = self.measured_notes(line, &mut seen)?;
+            let total_h = h + above.max(0.0) + below.max(0.0);
+            let mut item = p::Line::new(total_h);
+            item.notes = self.measured_notes(
+                line,
+                total_h,
+                room,
+                fresh_body,
+                already_has_notes,
+                has_pending,
+                &mut seen,
+            )?;
             used += item.height + item.notes.height;
             measured.push(item);
         }
-        let separator = if seen.is_empty() {
+        let separator = if already_has_notes || seen.is_empty() {
             0.0
         } else {
             self.note_separator()
         };
-        if used + separator <= room {
-            return Ok(Vec::new());
+        if used + separator <= room + 0.01 {
+            return Ok(None);
         }
         let keep = p::KeepRules {
             lines: format.keep_lines,
@@ -400,12 +413,16 @@ impl<'d> Layout<'d, '_> {
             ..Default::default()
         };
         let mut blocks = Vec::new();
-        if height > room && !self.at_fresh_top() {
+        let page_height = if self.at_fresh_top() {
+            room
+        } else {
+            let above_y = (self.top() - self.y).max(1.0);
             blocks.push(p::Block::Paragraph(p::Paragraph {
-                lines: vec![p::Line::new(height - room)],
+                lines: vec![p::Line::new(above_y)],
                 ..Default::default()
             }));
-        }
+            above_y + room
+        };
         let index = blocks.len();
         blocks.push(p::Block::Paragraph(p::Paragraph {
             keep,
@@ -415,7 +432,7 @@ impl<'d> Layout<'d, '_> {
         let doc = p::Document {
             section: p::Section {
                 page: p::PageSetup {
-                    height,
+                    height: page_height,
                     ..Default::default()
                 },
                 ..Default::default()
@@ -423,21 +440,15 @@ impl<'d> Layout<'d, '_> {
             compat: Default::default(),
             note_separator: separator,
             blocks,
-            max_pages: lines.len() + 2,
+            max_pages: lines.len() * 4 + 16,
         };
-        let Ok(pages) = p::paginate_on_grid(&doc, p::LayoutGrid::Unquantized) else {
-            return Ok(Vec::new());
+        let Ok(pages) = p::paginate(&doc) else {
+            return Ok(None);
         };
         Ok(pages
-            .iter()
-            .skip(1)
-            .filter_map(|page| {
-                page.fragments
-                    .iter()
-                    .find(|f| f.block == index)
-                    .map(|f| f.lines.start)
-            })
-            .collect())
+            .get(1)
+            .and_then(|page| page.fragments.iter().find(|f| f.block == index))
+            .map(|f| f.lines.start))
     }
 
     /// Draws the lines that `wrap` makes for a width. Returns the lines, or
@@ -461,7 +472,7 @@ impl<'d> Layout<'d, '_> {
                 lines = wrap(self, cur_w)?;
             }
         }
-        let mut breaks = self.word_breaks(&lines, base, lh)?.into_iter().peekable();
+        let mut next_break = self.word_break(&lines, base, lh)?;
         let mut whole = true;
         let mut idx = 0usize;
         while let Some(cur_line) = lines.get(idx) {
@@ -472,12 +483,10 @@ impl<'d> Layout<'d, '_> {
             let (above, below) = cur_line.line_vertical_extra(base, line_height, &self.ts);
             let (above, below) = (above.max(0.0), below.max(0.0));
             let page_before = self.page;
-            let planned = breaks.next_if_eq(&idx).is_some();
-            if planned && !self.at_fresh_top() {
+            if next_break == Some(idx) && !self.at_fresh_top() {
                 self.new_page()?;
             }
             self.ensure(line_height + above + below)?;
-            let admitted = self.admit_notes(cur_line, line_height + above + below)?;
             if self.page != page_before {
                 let next_w = self.effective_width(x, w);
                 if (next_w - cur_w).abs() >= 0.5 {
@@ -488,20 +497,33 @@ impl<'d> Layout<'d, '_> {
                     lines =
                         self.wrap_prose_with_dir(&remaining, x, cur_w, base, align, base_dir)?;
                     idx = 0;
-                    breaks = self.word_breaks(&lines, base, lh)?.into_iter().peekable();
+                    next_break = self.word_break(&lines, base, lh)?;
                     continue;
                 }
-                if !planned {
-                    breaks = self
-                        .word_breaks(lines.get(idx..).unwrap_or(&[]), base, lh)?
-                        .into_iter()
-                        .map(|b| b + idx)
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .peekable();
-                }
+                next_break = self
+                    .word_break(lines.get(idx..).unwrap_or(&[]), base, lh)?
+                    .map(|b| b + idx);
             }
+            let page_before_notes = self.page;
+            let admitted = self.admit_notes(cur_line, line_height + above + below)?;
             if !admitted {
+                if self.page != page_before_notes {
+                    let next_w = self.effective_width(x, w);
+                    if (next_w - cur_w).abs() >= 0.5 {
+                        let remaining = self.lines_to_pieces(lines.get(idx..).unwrap_or(&[]));
+                        let base_dir = cur_line.base_dir;
+                        cur_w = next_w;
+                        whole = false;
+                        lines =
+                            self.wrap_prose_with_dir(&remaining, x, cur_w, base, align, base_dir)?;
+                        idx = 0;
+                        next_break = self.word_break(&lines, base, lh)?;
+                    } else {
+                        next_break = self
+                            .word_break(lines.get(idx..).unwrap_or(&[]), base, lh)?
+                            .map(|b| b + idx);
+                    }
+                }
                 continue;
             }
             let top = self.y - above;

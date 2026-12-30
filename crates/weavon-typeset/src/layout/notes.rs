@@ -144,10 +144,14 @@ impl Footnotes<'_> {
             .map_or(f64::INFINITY, |notes| notes.low)
     }
 
-    fn has_parts(&self, page: usize) -> bool {
+    pub(super) fn has_parts(&self, page: usize) -> bool {
         self.pages
             .get(page)
             .is_some_and(|notes| !notes.parts.is_empty())
+    }
+
+    pub(super) fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
     }
 
     fn is_admitted(&self, id: usize) -> bool {
@@ -262,9 +266,18 @@ impl<'d> Layout<'d, '_> {
         self.note_metrics().separator
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the exact room and split inputs of reserve_notes"
+    )]
     pub(super) fn measured_notes(
         &mut self,
         line: &Line,
+        line_height: f64,
+        room: f64,
+        fresh_body: f64,
+        already_has_notes: bool,
+        has_pending: bool,
         seen: &mut std::collections::HashSet<usize>,
     ) -> Result<weavon_office_pagination::Notes> {
         use weavon_office_pagination::{NoteSplit, Notes};
@@ -272,27 +285,51 @@ impl<'d> Layout<'d, '_> {
         if calls.is_empty() {
             return Ok(Notes::default());
         }
+        if has_pending {
+            return Ok(Notes {
+                height: room + 1.0,
+                split: None,
+            });
+        }
         let ids = self.plan_calls(&calls)?;
-        let mut notes = Notes::default();
         let metrics = self.note_metrics();
+        let mut notes = Notes::default();
+        let mut fresh_need = 0.0;
+        let mut starts_no_sep = 0.0;
+        let mut last_units: Option<&[f64]> = None;
+        let mut added = 0usize;
         for id in ids {
             let heights = self.foot.heights(id);
             if heights.is_empty() || !seen.insert(id) {
                 continue;
             }
-            if seen.len() > 1 {
-                notes.height += metrics.gap;
-            }
-            notes.split = if heights.len() > 1 {
-                Some(NoteSplit {
-                    stays: notes.height + heights.first().copied().unwrap_or_default(),
-                    goes: heights.last().copied().unwrap_or_default(),
-                    line: metrics.lh,
-                })
+            let first_on_page = !already_has_notes && seen.len() == 1;
+            let lead_here = if first_on_page { 0.0 } else { metrics.gap };
+            let lead_fresh = if added == 0 {
+                metrics.separator
             } else {
-                None
+                metrics.gap
             };
-            notes.height += heights.iter().sum::<f64>();
+            let sum: f64 = heights.iter().sum();
+            notes.height += lead_here + sum;
+            fresh_need += lead_fresh + sum;
+            starts_no_sep += lead_here + heights.first().copied().unwrap_or_default();
+            last_units = Some(heights);
+            added += 1;
+        }
+        if added == 0 {
+            return Ok(Notes::default());
+        }
+        let fresh = fresh_body - line_height;
+        if fresh_need > fresh + 0.01
+            && let Some(last) = last_units
+            && last.len() > 1
+        {
+            notes.split = Some(NoteSplit {
+                stays: starts_no_sep,
+                goes: last.last().copied().unwrap_or_default(),
+                line: metrics.lh,
+            });
         }
         Ok(notes)
     }
