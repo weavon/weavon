@@ -1,7 +1,7 @@
 use std::cell::Cell;
 
 use weavon::ast::Pandoc;
-use weavon::{Context, Error, FormatId, ReaderOptions, Sources};
+use weavon::{CompatMode, Context, Error, FormatId, LogMessage, ReaderOptions, Sources};
 
 use crate::Result;
 use crate::settings::Settings;
@@ -53,7 +53,36 @@ fn run_shallow(args: &[String]) -> i32 {
     LARGE_STACK_REQUESTED.set(false);
     MAIN_THREAD_SHALLOW.set(true);
     let _guard = ShallowMainGuard;
+    let _watch = crate::termination::watch_shallow_blocking();
     crate::run(args)
+}
+
+#[inline(never)]
+pub(crate) fn flush_held_messages(context: &mut Context, mode: CompatMode) {
+    let messages = context.release_messages();
+    if large_stack_requested() {
+        return;
+    }
+    for message in messages {
+        if mode.is_native() && matches!(message, LogMessage::NotUtf8Encoded(_)) {
+            context.append_log(vec![message]);
+        } else {
+            context.report(message);
+        }
+    }
+}
+
+fn is_regular_input(path: &str) -> bool {
+    let decoded = weavon::os_path::decode(path);
+    let Ok(meta) = std::fs::symlink_metadata(&decoded) else {
+        return false;
+    };
+    if meta.is_file() {
+        return true;
+    }
+    meta.file_type().is_symlink()
+        && std::fs::metadata(&decoded).is_ok_and(|target| target.is_file())
+        && std::fs::canonicalize(&decoded).is_ok_and(|real| !real.starts_with("/dev/"))
 }
 
 #[inline(never)]
@@ -68,18 +97,21 @@ pub(crate) fn check_formats(
     if !in_shallow_main_thread() {
         return Ok(());
     }
-    let ok = matches!(
-        FormatId::from_name(from_name),
-        Some(
-            FormatId::Markdown
-                | FormatId::MarkdownStrict
-                | FormatId::MarkdownPhpextra
-                | FormatId::MarkdownMmd
+    let ok = !large_stack_requested()
+        && matches!(
+            FormatId::from_name(from_name),
+            Some(
+                FormatId::Markdown
+                    | FormatId::MarkdownStrict
+                    | FormatId::MarkdownPhpextra
+                    | FormatId::MarkdownMmd
+            )
         )
-    ) && matches!(
-        FormatId::from_name(to_name),
-        Some(FormatId::Html | FormatId::Html5 | FormatId::Html4)
-    ) && !standalone
+        && matches!(
+            FormatId::from_name(to_name),
+            Some(FormatId::Html | FormatId::Html5 | FormatId::Html4)
+        )
+        && !standalone
         && settings.filters.is_empty()
         && !settings.sandbox
         && settings.extract_media.is_none()
@@ -87,7 +119,8 @@ pub(crate) fn check_formats(
         && builtin_reader
         && inputs.len() == 1
         && inputs[0] != "-"
-        && !crate::convert::is_http_url(&inputs[0]);
+        && !crate::convert::is_http_url(&inputs[0])
+        && is_regular_input(&inputs[0]);
     if !ok {
         request_large_stack();
         return Err(Error::Cancelled.into());

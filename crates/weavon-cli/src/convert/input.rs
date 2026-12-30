@@ -90,6 +90,10 @@ pub(super) fn guess_output_format(path: Option<&str>, context: &mut Context) -> 
     if let Some(format) = formats::format_from_extension_with_mode(path, context.compat_mode()) {
         return format.to_owned();
     }
+    if crate::shallow::in_shallow_main_thread() {
+        crate::shallow::request_large_stack();
+        return "html".to_owned();
+    }
     let message =
         LogMessage::CouldNotDeduceFormat(vec![extension_of(path).into_text()], "html".into_text());
     if !context.shows_messages() {

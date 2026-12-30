@@ -429,6 +429,9 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
         self.i = pos + closer.len();
         let trimmed = trim_math(body);
         let body = (self.p.cold.expand_math)(self.p, &trimmed);
+        if self.p.stop_on_deep {
+            self.p.check_shallow_math(&body);
+        }
         out.push(Inline::Math(kind, body));
         true
     }

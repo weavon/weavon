@@ -557,6 +557,21 @@ impl Parser {
         self.leave_open()
     }
 
+    #[cold]
+    #[inline(never)]
+    pub fn check_shallow_math(&mut self, tex: &str) {
+        if tex.len() < self.thread_depth {
+            return;
+        }
+        let ops = tex
+            .bytes()
+            .filter(|byte| matches!(byte, b'{' | b'_' | b'^' | b'\\'))
+            .count();
+        if ops >= self.thread_depth {
+            self.stop_if_too_deep(self.thread_depth);
+        }
+    }
+
     /// Records that the result of this thread can differ from the one of a
     /// parser that reads the whole document.
     pub fn doubt(&mut self) {

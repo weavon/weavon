@@ -182,9 +182,39 @@ fn deprecated_highlight_flags_warn_once_when_deep_document_escalates() {
 }
 
 #[cfg(unix)]
+fn wait_for_signal_exit(
+    mut child: std::process::Child,
+    sig: nix::sys::signal::Signal,
+    label: &str,
+) -> Result<(), String> {
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::time::Duration;
+
+    let raw_pid = i32::try_from(child.id()).map_err(|err| format!("{label}: {err}"))?;
+    let pid = nix::unistd::Pid::from_raw(raw_pid);
+    nix::sys::signal::kill(pid, sig).map_err(|err| format!("{label}: kill {sig:?}: {err}"))?;
+    for _ in 0..80 {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|err| format!("{label}: try_wait: {err}"))?
+        {
+            if status.signal() == Some(sig as i32) || status.code() == Some(128 + sig as i32) {
+                return Ok(());
+            }
+            return Err(format!(
+                "unexpected exit status for {label} ({sig:?}): {status:?}"
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(format!("{label} remained alive after {sig:?}"))
+}
+
+#[cfg(unix)]
 #[test]
 fn shallow_run_blocked_on_full_pipe_exits_on_signal() {
-    use std::os::unix::process::ExitStatusExt as _;
     use std::process::{Command, Stdio};
     use std::time::Duration;
 
@@ -201,6 +231,7 @@ fn shallow_run_blocked_on_full_pipe_exits_on_signal() {
     for sig in [
         nix::sys::signal::Signal::SIGTERM,
         nix::sys::signal::Signal::SIGINT,
+        nix::sys::signal::Signal::SIGHUP,
     ] {
         let mut child = Command::new(env!("CARGO_BIN_EXE_weavon"))
             .current_dir(&root)
@@ -215,26 +246,278 @@ fn shallow_run_blocked_on_full_pipe_exits_on_signal() {
             .expect("spawn weavon");
         let _hold_pipe_open = child.stdout.take();
         std::thread::sleep(Duration::from_millis(300));
-        let pid = nix::unistd::Pid::from_raw(i32::try_from(child.id()).expect("pid fits i32"));
-        nix::sys::signal::kill(pid, sig).expect("send signal");
+        wait_for_signal_exit(child, sig, "shallow run on full stdout pipe")
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
 
-        let mut exited = None;
-        for _ in 0..80 {
-            if let Some(status) = child.try_wait().expect("poll child") {
-                exited = Some(status);
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
+#[cfg(unix)]
+#[test]
+fn deep_fifo_markdown_input_converts_without_losing_data() {
+    use std::process::Command;
+
+    let root = std::env::temp_dir().join(format!("weavon-fifo-deep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("create temp dir");
+    let deep = root.join("deep.md");
+    let payload = format!("{} x\n", ">".repeat(36));
+    std::fs::write(&deep, &payload).expect("write deep.md");
+
+    for compat in [None, Some("pandoc")] {
+        let mut expected_cmd = Command::new(env!("CARGO_BIN_EXE_weavon"));
+        expected_cmd
+            .current_dir(&root)
+            .env_remove("WEAVON_COMPAT")
+            .env_remove("WEAVON_CONFIG");
+        if let Some(mode) = compat {
+            expected_cmd.arg(format!("--compat={mode}"));
         }
-        if exited.is_none() {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("shallow run remained alive after {sig:?}");
+        let expected = expected_cmd
+            .arg(&deep)
+            .args(["-t", "html"])
+            .output()
+            .expect("regular file run");
+        assert!(expected.status.success(), "{expected:?}");
+
+        let fifo = root.join(format!("in-{}.md", compat.unwrap_or("native")));
+        let _ = std::fs::remove_file(&fifo);
+        nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).expect("mkfifo");
+        let fifo_writer = fifo.clone();
+        let data = payload.clone();
+        let writer = std::thread::spawn(move || {
+            std::fs::write(&fifo_writer, data).expect("write fifo");
+        });
+
+        let mut fifo_cmd = Command::new(env!("CARGO_BIN_EXE_weavon"));
+        fifo_cmd
+            .current_dir(&root)
+            .env_remove("WEAVON_COMPAT")
+            .env_remove("WEAVON_CONFIG");
+        if let Some(mode) = compat {
+            fifo_cmd.arg(format!("--compat={mode}"));
         }
-        let status = exited.expect("child exited");
+        let actual = fifo_cmd
+            .arg(&fifo)
+            .args(["-t", "html"])
+            .output()
+            .expect("fifo run");
+        writer.join().expect("writer thread");
         assert!(
-            status.signal() == Some(sig as i32) || status.code() == Some(128 + sig as i32),
-            "unexpected exit status for {sig:?}: {status:?}"
+            actual.status.success(),
+            "compat={compat:?} stderr={}",
+            String::from_utf8_lossy(&actual.stderr)
+        );
+        assert_eq!(actual.stdout, expected.stdout, "compat={compat:?}");
+    }
+
+    let stdin_link = root.join("stdin-link.md");
+    let _ = std::fs::remove_file(&stdin_link);
+    std::os::unix::fs::symlink("/dev/stdin", &stdin_link).expect("symlink /dev/stdin");
+    let mut link_child = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .current_dir(&root)
+        .env_remove("WEAVON_COMPAT")
+        .env_remove("WEAVON_CONFIG")
+        .arg(&stdin_link)
+        .args(["-t", "html"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn stdin symlink run");
+    {
+        use std::io::Write as _;
+        link_child
+            .stdin
+            .take()
+            .expect("stdin pipe")
+            .write_all(payload.as_bytes())
+            .expect("write stdin");
+    }
+    let link_out = link_child.wait_with_output().expect("wait stdin symlink");
+    assert!(
+        link_out.status.success(),
+        "stdin symlink stderr={}",
+        String::from_utf8_lossy(&link_out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&link_out.stdout).contains("<blockquote>"),
+        "stdin symlink stdout={}",
+        String::from_utf8_lossy(&link_out.stdout)
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn shallow_run_blocked_on_stderr_or_stalled_input_exits_on_signal() {
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    let root = std::env::temp_dir().join(format!("weavon-shallow-sig2-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("create temp dir");
+
+    let warn_md = root.join("warn.md");
+    let mut text = String::new();
+    for i in 0..3000 {
+        text.push_str(&format!("[a{i}]: x\n[a{i}]: y\n\n"));
+    }
+    std::fs::write(&warn_md, text).expect("write warn.md");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .current_dir(&root)
+        .env_remove("WEAVON_COMPAT")
+        .env_remove("WEAVON_CONFIG")
+        .arg(&warn_md)
+        .args(["-t", "html"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn warn weavon");
+    let _hold_stderr = child.stderr.take();
+    std::thread::sleep(Duration::from_millis(400));
+    wait_for_signal_exit(
+        child,
+        nix::sys::signal::Signal::SIGTERM,
+        "shallow run on full stderr pipe",
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+
+    let fifo = root.join("stalled.md");
+    nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).expect("mkfifo");
+    let _holder = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&fifo)
+        .expect("open fifo read-write");
+    let stalled = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .current_dir(&root)
+        .env_remove("WEAVON_COMPAT")
+        .env_remove("WEAVON_CONFIG")
+        .arg(&fifo)
+        .args(["-t", "html"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn stalled weavon");
+    std::thread::sleep(Duration::from_millis(300));
+    wait_for_signal_exit(
+        stalled,
+        nix::sys::signal::Signal::SIGTERM,
+        "stalled FIFO input",
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn escalation_emits_latin1_and_unknown_output_warnings_once() {
+    use std::process::Command;
+
+    let root = std::env::temp_dir().join(format!("weavon-escalate-warn-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("create temp dir");
+
+    let latin1 = root.join("l1.md");
+    let mut bytes = b"caf\xe9\n\n".to_vec();
+    bytes.extend(std::iter::repeat_n(b'>', 40));
+    bytes.extend_from_slice(b" x\n");
+    std::fs::write(&latin1, bytes).expect("write l1.md");
+
+    let out = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .current_dir(&root)
+        .env_remove("WEAVON_COMPAT")
+        .env_remove("WEAVON_CONFIG")
+        .args(["--compat=pandoc", "l1.md", "-t", "html"])
+        .output()
+        .expect("run compat latin1");
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let count = stderr
+        .lines()
+        .filter(|line| line.contains("is not UTF-8 encoded: falling back to latin1."))
+        .count();
+    assert_eq!(count, 1, "expected one latin1 warning, got:\n{stderr}");
+
+    let native_out = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .current_dir(&root)
+        .env_remove("WEAVON_COMPAT")
+        .env_remove("WEAVON_CONFIG")
+        .args(["l1.md", "-t", "html"])
+        .output()
+        .expect("run native latin1");
+    assert!(native_out.status.success(), "{native_out:?}");
+    let native_stderr = String::from_utf8_lossy(&native_out.stderr);
+    assert!(
+        !native_stderr.contains("[WARNING] l1.md is not UTF-8 encoded"),
+        "native mode should not duplicate compat warning:\n{native_stderr}"
+    );
+
+    let unknown_out = Command::new(env!("CARGO_BIN_EXE_weavon"))
+        .current_dir(&root)
+        .env_remove("WEAVON_COMPAT")
+        .env_remove("WEAVON_CONFIG")
+        .args(["--compat=pandoc", "l1.md", "-o", "out.unknownext"])
+        .output()
+        .expect("run unknown ext");
+    assert!(unknown_out.status.success(), "{unknown_out:?}");
+    let unknown_stderr = String::from_utf8_lossy(&unknown_out.stderr);
+    let ext_count = unknown_stderr
+        .lines()
+        .filter(|line| line.contains("Could not deduce format from file extension .unknownext"))
+        .count();
+    assert_eq!(
+        ext_count, 1,
+        "expected one unknown-extension warning, got:\n{unknown_stderr}"
+    );
+    let l1_count = unknown_stderr
+        .lines()
+        .filter(|line| line.contains("is not UTF-8 encoded: falling back to latin1."))
+        .count();
+    assert_eq!(
+        l1_count, 1,
+        "expected one latin1 warning with unknown ext, got:\n{unknown_stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn nested_math_braces_do_not_overflow_small_stack() {
+    use std::process::Command;
+
+    let root = std::env::temp_dir().join(format!("weavon-math-stack-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("create temp dir");
+    let sub = root.join("sub.md");
+    let doc = format!("${}x{}$\n", "x_{".repeat(200), "}".repeat(200));
+    std::fs::write(&sub, doc).expect("write sub.md");
+
+    let bin = env!("CARGO_BIN_EXE_weavon");
+    for mode in ["", "--compat=pandoc"] {
+        let out = Command::new("bash")
+            .current_dir(&root)
+            .env_remove("WEAVON_COMPAT")
+            .env_remove("WEAVON_CONFIG")
+            .args([
+                "-c",
+                &format!("ulimit -s 256; \"{bin}\" {mode} sub.md -t html"),
+            ])
+            .output()
+            .expect("run nested math under 256 KiB stack");
+        assert!(
+            out.status.success(),
+            "mode={mode:?} status={:?} stderr={}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("<msub>"),
+            "mode={mode:?} stdout={}",
+            String::from_utf8_lossy(&out.stdout)
         );
     }
     let _ = std::fs::remove_dir_all(&root);

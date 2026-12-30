@@ -220,6 +220,9 @@ impl Inl<'_, '_> {
         } else {
             Text::new(trimmed.as_ref())
         };
+        if self.p.stop_on_deep {
+            self.p.check_shallow_math(&body);
+        }
         out.push(Inline::Math(kind, body));
         true
     }

@@ -156,31 +156,6 @@ fn write_chunks_vectored(
     flush_iov(writer, &mut iov[..count])
 }
 
-#[cfg(unix)]
-#[inline(never)]
-fn watch_stdout_if_blocking() -> Option<crate::termination::BlockingGuard> {
-    use std::os::unix::fs::FileTypeExt as _;
-    if !crate::shallow::in_shallow_main_thread() {
-        return None;
-    }
-    let may_block = std::io::stdout().is_terminal()
-        || match stdout_stream().and_then(|file| file.metadata()) {
-            Ok(meta) => {
-                let ft = meta.file_type();
-                ft.is_fifo() || ft.is_socket()
-            }
-            Err(_) => true,
-        };
-    may_block
-        .then(crate::termination::watch_shallow_blocking)
-        .flatten()
-}
-
-#[cfg(not(unix))]
-fn watch_stdout_if_blocking() -> Option<crate::termination::BlockingGuard> {
-    None
-}
-
 /// Writes line-separated HTML chunks to a file or to standard output using vectored I/O.
 pub(super) fn write_output_chunks(
     mode: weavon::CompatMode,
@@ -191,7 +166,6 @@ pub(super) fn write_output_chunks(
     if let Some(path) = output {
         return write_file(path, &|file| write_chunks_vectored(file, chunks));
     }
-    let _watch = watch_stdout_if_blocking();
     if mode.is_native() && std::io::stdout().is_terminal() {
         return crate::write_output(&chunks_to_bytes(chunks));
     }
@@ -216,7 +190,6 @@ pub(super) fn write_output(
     match output {
         Some(path) => write_file(path, &|file| file.write_all(bytes)),
         None => {
-            let _watch = watch_stdout_if_blocking();
             if mode.is_native() {
                 crate::write_output(bytes)
             } else {
@@ -254,7 +227,6 @@ fn write_file(path: &str, write: &FileWriter<'_>) -> Result<()> {
     };
     if std::fs::symlink_metadata(&target).is_ok_and(|m| !m.is_file()) {
         crate::termination::check()?;
-        let _watch = crate::termination::watch_shallow_blocking();
         if crate::memory::limited() {
             let (_stage, mut source) = spool(write).map_err(failed)?;
             let mut output = std::fs::File::create(target).map_err(failed)?;
