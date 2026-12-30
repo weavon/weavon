@@ -110,9 +110,19 @@ class ExclusionTests(unittest.TestCase):
         self.map = self.root / "clean.map"
         self.symbols = self.root / "clean.nm"
         self.tree.write_text("weavon-cli v1\n└── weavon-companion-ipc v1\n")
-        self.map.write_text("00001000 T weavon_cos::stage::decode_brotli\n")
+        self.map.write_text(
+            "00001000 T weavon_cos::stage::decode_brotli\n"
+            r"104150  literal string: \007Object \300\t, filter \300\020 /BrotliDecode: \300\001." + "\n"
+            r"104203  literal string: \017/BrotliDecode: \300\001." + "\n"
+            r"105207  literal string: \007filter \300\020 /BrotliDecode: \300" + "\n"
+            "106000  literal string: *.sch\n"
+            "106010  literal string: .xsd .sch .xslt .xsl .xml\n"
+        )
         self.symbols.write_text(
             "00001000 T weavon_cli::companion::pdf::Stages::brotli\n"
+            "00001004 T __ZN10weavon_cli9companion3pdf6Stages6brotli17h0123456789abcdefE\n"
+            "00001008 T _RNvMNtNtCs1234_10weavon_cli9companion3pdf6Stages6brotli\n"
+            "0000100c T _RNvINtCs1234_4core3ptr13drop_in_placeNCNvMNtNtCs1234_10weavon_cli9companion3pdf6Stages6brotli0E\n"
             "00001010 T weavon_cos::pdfx::facturx::check_facturx\n"
             "00001020 T weavon_companion_ipc::protocol::JobMeta::PdfBrotli\n"
         )
@@ -154,6 +164,7 @@ class ExclusionTests(unittest.TestCase):
                 runpy.run_path(gate.__file__, run_name="__main__")
         self.assertEqual(exit.exception.code, 0)
         self.assertIn("stripped_bytes", out.getvalue())
+        self.assertIn("raw nm", out.getvalue())
 
     def test_both_feature_sets_and_all_dump_formats(self):
         for label, text in (
@@ -248,11 +259,18 @@ class ExclusionTests(unittest.TestCase):
             "brotli::dictionary", "libbrotli_common.a(dictionary.o)", "glyph_reference_table", "weavon_glyph_optics",
             "browser_editor_wasm_payload", "web/editor_bg.wasm", "weavon_wasm_bg.wasm",
             r"C:\src\companions\unlisted\lib.obj", "companions/other/src/lib.rs",
-            "brotli v" + "7.0.0", "brotli2 v" + "0.3.3", "brotli-decompressor v" + "4.0.1", "libbrotlidec.a",
+            "brotli v" + "7.0.0", "brotli2 v" + "0.3.3", "brotli3 v" + "1.0.0",
+            "brotlic-sys v" + "0.1.0", "brotli-rs v" + "0.1.0", "brotli-no-stdlib v" + "0.1.0",
+            "brotli-decompressor v" + "4.0.1", "libbrotlidec.a",
             "brotli_decompressor::decode::BrotliDecompressStream",
+            "_BrotliDecoderDecompressStream",
+            "_BrotliBuildHuffmanTable",
             "brotli::enc::BrotliCompress",
             "__ZN6brotli3enc8compressE",
+            "_RNvNtCs1a2b_6brotli3enc8compress",
+            "6brotli3enc",
             "_XRECHNUNG_SCHEMATRON_RULES", "_FACTURX_CII_D25A1_XSD", "_CEN_EN16931_CLOSURE_BIN",
+            "PEPPOL_EN16931_UBL_SCH", "CEN-EN16931-UBL.sch", "invoice_rules.sch",
             "Factur-X_1.07.2_EXTENDED.xsd",
             'path="companions/press/src/lib.rs"', "path='companions/other/src/lib.rs'",
             "src=companions/other/lib.rs",
@@ -268,18 +286,39 @@ class ExclusionTests(unittest.TestCase):
                     self.assertIn("dirty:2", self.output)
 
     def test_rejects_forbidden_entries_in_cargo_lock(self):
-        (self.root / "Cargo.lock").write_text('version = 4\n[[package]]\nname = "brotli"\nversion = "7.0.0"\n')
-        self.assertNotEqual(self.run_gate(), 0)
-        self.assertIn("Cargo.lock", self.output)
+        for crate in ("brotli", "brotli3", "brotlic-sys", "brotli-rs", "brotli-no-stdlib"):
+            with self.subTest(crate=crate):
+                (self.root / "Cargo.lock").write_text(
+                    f'version = 4\n[[package]]\nname = "{crate}"\nversion = "7.0.0"\n'
+                )
+                self.assertNotEqual(self.run_gate(), 0)
+                self.assertIn("Cargo.lock", self.output)
+
+    def test_tolerates_raw_non_utf8_bytes_in_linker_map_and_still_catches_leaks(self):
+        raw_clean = self.root / "ld64-clean.map"
+        raw_clean.write_bytes(
+            b"# Symbols:\n"
+            b"0x100001000\t0x10\t[  1] literal string: \xc0\x80\xff /BrotliDecode: \xfe.\n"
+        )
+        raw_dirty = self.root / "ld64-dirty.map"
+        raw_dirty.write_bytes(
+            b"# Symbols:\n"
+            b"0x100001000\t0x10\t[  1] literal string: \xc0\x80\xff\n"
+            b"0x100001010\t0x20\t[  2] _BrotliBuildHuffmanTable\n"
+        )
+        base = ["--tree", self.tree, self.tree, "--symbols", self.symbols, self.symbols]
+        self.assertEqual(self.run_gate(*base, "--map", raw_clean, raw_clean), 0, self.output)
+        self.assertNotEqual(self.run_gate(*base, "--map", raw_dirty, raw_clean), 0)
+        self.assertIn("ld64-dirty.map:3", self.output)
 
     def test_empty_or_missing_dump_fails(self):
         path = self.root / "dump"
         base = ["--tree", self.tree, self.tree, "--symbols", self.symbols, self.symbols]
         self.assertNotEqual(self.run_gate(*base, "--map", path, path), 0)
-        path.write_text("  \n")
-        self.assertNotEqual(self.run_gate(*base, "--map", path, path), 0)
-        path.write_bytes(b"\x00\x00")
-        self.assertNotEqual(self.run_gate(*base, "--map", path, path), 0)
+        for bad in (b"", b"  \n", b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff", b"\x00\x00", b"\x80\x81\x82"):
+            with self.subTest(bad=bad):
+                path.write_bytes(bad)
+                self.assertNotEqual(self.run_gate(*base, "--map", path, path), 0)
 
     def test_real_cargo_metadata_catches_transitive_and_direct_leaks(self):
         def build_workspace(name: str, cli_deps: str, cli_next: str = "", bridge_deps: str = ""):

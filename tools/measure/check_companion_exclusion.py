@@ -13,7 +13,7 @@ and "sections". Give absent sections zero bytes on the side without them.
 If a section grows, name it in the feature's "explanations" object and give
 the reason. Neither the file nor the section sum may grow in a W23 range.
 Supply paired --tree, --map and --symbols text dumps for each target to check
-linked code and assets.
+linked code and assets. Pass raw nm output to --symbols, not demangled output.
 """
 
 import argparse
@@ -27,22 +27,27 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 FEATURES = ("default", "next")
 FORBIDDEN_CRATE = re.compile(
-    r"^(?:(?:lib|rust[-_])?brotli(?:[-_]?(?:decompressor|dec|enc|common|sys|ffi|2|c))?|cbrotli)$",
+    r"^(?:(?:lib|rust[-_])?brotli"
+    r"(?:[-_]?c(?:[-_]?(?:sys|ffi))?|[-_]?(?:decompressor|dec|enc|common|sys|ffi|rs|no[-_]stdlib|\d+))?"
+    r"|cbrotli)$",
     re.IGNORECASE,
 )
 FORBIDDEN = re.compile(
     r"(?:^|[/\\\s(\"'=:,\[{])companions[/\\]"
     r"|weavon[-_](?:brotli|press|proof|einvoice[-_]eval)"
-    r"|(?:^|[\s/\\(\"'=:,\[{])(?:lib)?brotli(?:[-_]?(?:decompressor|dec|enc|common|sys|ffi|2|c))?"
+    r"|(?:^|[\s/\\(\"'=:,\[{])(?:lib|rust[-_])?brotli"
+    r"(?:[-_]?c(?:[-_]?(?:sys|ffi))?|[-_]?(?:decompressor|dec|enc|common|sys|ffi|rs|no[-_]stdlib|\d+))?"
     r"(?:\s+v\d|::|\.(?:a|rlib|o|obj|lib|so|dylib|dll)|[-_][0-9a-f]{8,}\b)"
-    r"|brotli[-_]?(?:decompressor|dec|enc|common|sys|ffi)"
+    r"|brotli(?:[-_]?c[-_]?(?:sys|ffi)|[-_]?(?:decompressor|dec(?!ode\b)|enc|common|sys|ffi|no[-_]stdlib)|[-_](?:rs|\d+)|[2-9](?![a-z0-9]))"
     r"|(?:^|[\s(\"'=:,\[{])__?ZN6brotli\d"
-    r"|kBrotli|Brotli(?:Decompress|Decoder|Encoder|Compress|GetDictionary|Transform)"
+    r"|(?:^|[\s(\"'=:,\[{_]|(?-i:C))6brotli(?-i:(?!17h[0-9a-f]{16}E)[1-9]\d*[a-zA-Z_])"
+    r"|kBrotli|Brotli(?:Decompress|Decoder|Encoder|Compress|GetDictionary|Transform|BuildHuffman|BitReader|CreateInstance|DestroyInstance|SharedDictionary)"
     r"|brotli.{0,48}dict"
     r"|glyph[-_ ]?optics|glyph[-_ ]?(?:reference|ref)[-_ ]?(?:table|bank)"
-    r"|(?:xrechnung|factur[-_]?x|zugferd|en[-_]?16931|kosit|cen[-_]?en16931|cii[-_]?d(?:16b|25a1))"
-    r"[-_./\\ a-z0-9]{0,40}(?:schematron|rules|xsd|xslt?|closure(?:[-_]?bin)?|validator)"
+    r"|(?:xrechnung|factur[-_]?x|zugferd|en[-_]?16931|kosit|cen[-_]?en16931|peppol|cii[-_]?d(?:16b|25a1))"
+    r"[-_./\\ a-z0-9]{0,40}(?:schematron|sch\b|rules|xsd|xslt?|closure(?:[-_]?bin)?|validator)"
     r"|schematron[-_ ]?(?:rules|validator|closure|assets|bundle)"
+    r"|[a-z0-9_-]+\.sch\b"
     r"|(?:browser[-_ ]?)?editor[-_. /\\]*(?:bg[-_.])?wasm"
     r"|weavon(?:[-_]wasm)?(?:[-_]bg)?\.wasm"
     r"|web[/\\]\S*\.wasm",
@@ -202,12 +207,16 @@ def check_workspace(root: Path) -> None:
 
 
 def check_dump(path: Path, feature: str) -> None:
-    with path.open(encoding="utf-8-sig") as lines:
+    with path.open("rb") as raw:
+        head = raw.read(2)
+    if head in (b"\xff\xfe", b"\xfe\xff"):
+        raise ValueError(f"{feature} {path} needs a UTF-8 text dump")
+    with path.open(encoding="utf-8-sig", errors="replace") as lines:
         content = False
         for number, line in enumerate(lines, 1):
             if "\x00" in line:
                 raise ValueError(f"{feature} {path} needs a text dump")
-            if line.strip():
+            if any(ch != "\ufffd" for ch in line.strip()):
                 content = True
             match = FORBIDDEN.search(line)
             if match:
