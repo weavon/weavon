@@ -401,12 +401,23 @@ impl Lsp<'_> {
                     (self.doc_mut(uri), call.param("contentChanges")) else {
                         return;
                     };
-                if doc.version.is_some_and(|old| version.is_none_or(|v| v <= old))
-                    || doc.change(changes, utf8).is_none()
-                {
+                if doc.version.is_some_and(|old| version.is_none_or(|v| v <= old)) {
                     return;
                 }
-                doc.version = version;
+                match doc.change(changes, utf8) {
+                    Ok(()) => doc.version = version,
+                    Err(document::ChangeError::Invalid) => return,
+                    Err(document::ChangeError::Desynced) => {
+                        doc.desynced = true;
+                        doc.version = version;
+                        doc.diagnostics.clear();
+                        notices.push(rpc::notification(
+                            "textDocument/publishDiagnostics",
+                            &weavon_data::concat3("{\"uri\":", &json_str(uri), ",\"diagnostics\":[]}"),
+                        ));
+                        return;
+                    }
+                }
             },
             "textDocument/didSave" => {},
             "textDocument/didClose" => {
@@ -418,6 +429,9 @@ impl Lsp<'_> {
                 return;
             },
             _ => return,
+        }
+        if self.doc(uri).is_some_and(|doc| doc.desynced) {
+            return;
         }
         notices.extend(self.diagnose(uri));
         if let (Some(preview), Some(doc)) = (self.preview, self.doc(uri)) {

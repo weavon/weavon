@@ -1,3 +1,4 @@
+use super::shell::{has_pandoc_word, scan_shell};
 use super::*;
 
 const JSON_KIND: &str = "json";
@@ -11,18 +12,178 @@ pub fn defaults<'a>(
 ) -> Result<Report<'a>> {
     check_size(text.len(), fuel)?;
     let mut report = Report::new(file, ctx.source, fuel)?;
-    let opts = defaults_options(text, &mut report, fuel)?;
+    let (opts, has_pandoc_key) = defaults_options(text, &mut report, fuel)?;
+    if !has_ext_in(file, JSON_KIND) && !has_pandoc_key {
+        let mut alt = Report::new(file, ctx.source, fuel)?;
+        scan_yaml_scripts(text, ctx, &mut alt, fuel)?;
+        return alt.finish(fuel);
+    }
     inspect(&opts, ctx, Target::Yaml, false, &mut report, fuel)?;
     report.finish(fuel)
 }
 
-fn scalar(s: &str) -> &str {
+pub(super) fn scalar_plain(s: &str) -> &str {
     let s = s.trim();
     if s.len() >= 2 && s.starts_with(['\'', '"']) && s.as_bytes().first() == s.as_bytes().last() {
         &s[1..s.len() - 1]
     } else {
         s
     }
+}
+
+#[inline(never)]
+fn read_hex(bytes: &[u8], pos: &mut usize, count: usize) -> Result<u32> {
+    let slice = bytes.get(*pos..*pos + count).ok_or(Error::InvalidInput)?;
+    *pos += count;
+    let mut v = 0u32;
+    for &b in slice {
+        let digit = match b {
+            b'0'..=b'9' => b - b'0',
+            b'a'..=b'f' => b - b'a' + 10,
+            b'A'..=b'F' => b - b'A' + 10,
+            _ => return Err(Error::InvalidInput),
+        };
+        v = (v << 4) | u32::from(digit);
+    }
+    Ok(v)
+}
+
+#[inline(never)]
+fn decode_double_quoted(
+    bytes: &[u8],
+    pos: &mut usize,
+    yaml: bool,
+    out: &mut BoundedBuf,
+    fuel: &mut Fuel,
+) -> Result<()> {
+    if bytes.get(*pos) != Some(&b'"') {
+        return Err(Error::InvalidInput);
+    }
+    *pos += 1;
+    while let Some(&b) = bytes.get(*pos) {
+        if b == b'"' {
+            *pos += 1;
+            return Ok(());
+        }
+        if !yaml && b < 0x20 {
+            return Err(Error::InvalidInput);
+        }
+        if b == b'\\' {
+            *pos += 1;
+            let esc = *bytes.get(*pos).ok_or(Error::InvalidInput)?;
+            *pos += 1;
+            let ch = match esc {
+                b'"' => '"',
+                b'\\' => '\\',
+                b'/' => '/',
+                b'b' => '\u{08}',
+                b'f' => '\u{0c}',
+                b'n' => '\n',
+                b'r' => '\r',
+                b't' => '\t',
+                b'u' => {
+                    let code = read_hex(bytes, pos, 4)?;
+                    if (0xD800..=0xDBFF).contains(&code) {
+                        if bytes.get(*pos..*pos + 2) != Some(b"\\u") {
+                            return Err(Error::InvalidInput);
+                        }
+                        *pos += 2;
+                        let low = read_hex(bytes, pos, 4)?;
+                        if !(0xDC00..=0xDFFF).contains(&low) {
+                            return Err(Error::InvalidInput);
+                        }
+                        let scalar = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                        char::from_u32(scalar).ok_or(Error::InvalidInput)?
+                    } else {
+                        char::from_u32(code).ok_or(Error::InvalidInput)?
+                    }
+                }
+                b'0' if yaml => '\0',
+                b'a' if yaml => '\u{07}',
+                b'v' if yaml => '\u{0b}',
+                b'e' if yaml => '\u{1b}',
+                b' ' if yaml => ' ',
+                b'\t' if yaml => '\t',
+                b'N' if yaml => '\u{85}',
+                b'_' if yaml => '\u{a0}',
+                b'L' if yaml => '\u{2028}',
+                b'P' if yaml => '\u{2029}',
+                b'x' if yaml => {
+                    char::from_u32(read_hex(bytes, pos, 2)?).ok_or(Error::InvalidInput)?
+                }
+                b'U' if yaml => {
+                    char::from_u32(read_hex(bytes, pos, 8)?).ok_or(Error::InvalidInput)?
+                }
+                _ => return Err(Error::InvalidInput),
+            };
+            out.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes(), fuel)?;
+        } else {
+            let start = *pos;
+            while bytes
+                .get(*pos)
+                .is_some_and(|&c| (yaml || c >= 0x20) && c != b'"' && c != b'\\')
+            {
+                *pos += 1;
+            }
+            out.extend_from_slice(&bytes[start..*pos], fuel)?;
+        }
+    }
+    Err(Error::InvalidInput)
+}
+
+#[inline(never)]
+fn decode_yaml_scalar<'t>(s: &'t str, fuel: &mut Fuel) -> Result<Option<Cow<'t, str>>> {
+    let s = s.trim();
+    if let Some(first) = s
+        .as_bytes()
+        .first()
+        .copied()
+        .filter(|&b| b == b'\'' || b == b'"')
+    {
+        if s.len() < 2 || s.as_bytes().last() != Some(&first) {
+            return Ok(None);
+        }
+        let inner = &s[1..s.len() - 1];
+        if first == b'\'' {
+            if !inner.contains('\'') {
+                return Ok(Some(Cow::Borrowed(inner)));
+            }
+            let mut buf = BoundedBuf::new();
+            let bytes = inner.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] == b'\'' {
+                    if bytes.get(i + 1) != Some(&b'\'') {
+                        return Ok(None);
+                    }
+                    buf.extend_from_slice(b"'", fuel)?;
+                    i += 2;
+                } else {
+                    let start = i;
+                    while i < bytes.len() && bytes[i] != b'\'' {
+                        i += 1;
+                    }
+                    buf.extend_from_slice(&bytes[start..i], fuel)?;
+                }
+            }
+            return Ok(Some(Cow::Owned(
+                String::from_utf8(buf.into_vec()).map_err(|_| Error::InvalidInput)?,
+            )));
+        }
+        if !inner.contains(['\\', '"']) {
+            return Ok(Some(Cow::Borrowed(inner)));
+        }
+        let mut buf = BoundedBuf::new();
+        let mut pos = 0;
+        return match decode_double_quoted(s.as_bytes(), &mut pos, true, &mut buf, fuel) {
+            Ok(()) if pos == s.len() => Ok(Some(Cow::Owned(
+                String::from_utf8(buf.into_vec()).map_err(|_| Error::InvalidInput)?,
+            ))),
+            Ok(()) | Err(Error::InvalidInput) => Ok(None),
+            Err(err) => Err(err),
+        };
+    }
+    Ok(Some(Cow::Borrowed(s)))
 }
 
 #[inline(never)]
@@ -150,110 +311,21 @@ impl<'a> JsonScanner<'a> {
     }
 
     #[inline(never)]
-    fn string(&mut self, out: &mut BoundedBuf, fuel: &mut Fuel) -> Result<()> {
-        if self.bytes.get(self.pos) != Some(&b'"') {
-            return Err(Error::InvalidInput);
-        }
-        self.pos += 1;
-        while let Some(&b) = self.bytes.get(self.pos) {
-            if b == b'"' {
-                self.pos += 1;
-                return Ok(());
-            }
-            if b < 0x20 {
-                return Err(Error::InvalidInput);
-            }
-            if b == b'\\' {
-                self.pos += 1;
-                let esc = *self.bytes.get(self.pos).ok_or(Error::InvalidInput)?;
-                self.pos += 1;
-                let ch = match esc {
-                    b'"' => '"',
-                    b'\\' => '\\',
-                    b'/' => '/',
-                    b'b' => '\u{08}',
-                    b'f' => '\u{0c}',
-                    b'n' => '\n',
-                    b'r' => '\r',
-                    b't' => '\t',
-                    b'u' => {
-                        let code = self.hex4()?;
-                        if (0xD800..=0xDBFF).contains(&code) {
-                            if self.bytes.get(self.pos..self.pos + 2) != Some(b"\\u") {
-                                return Err(Error::InvalidInput);
-                            }
-                            self.pos += 2;
-                            let low = self.hex4()?;
-                            if !(0xDC00..=0xDFFF).contains(&low) {
-                                return Err(Error::InvalidInput);
-                            }
-                            let scalar = 0x10000
-                                + ((u32::from(code) - 0xD800) << 10)
-                                + (u32::from(low) - 0xDC00);
-                            char::from_u32(scalar).ok_or(Error::InvalidInput)?
-                        } else {
-                            char::from_u32(u32::from(code)).ok_or(Error::InvalidInput)?
-                        }
-                    }
-                    _ => return Err(Error::InvalidInput),
-                };
-                out.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes(), fuel)?;
-            } else {
-                let start = self.pos;
-                while self
-                    .bytes
-                    .get(self.pos)
-                    .is_some_and(|&c| c >= 0x20 && c != b'"' && c != b'\\')
-                {
-                    self.pos += 1;
-                }
-                out.extend_from_slice(&self.bytes[start..self.pos], fuel)?;
-            }
-        }
-        Err(Error::InvalidInput)
-    }
-
-    #[inline(never)]
-    fn hex4(&mut self) -> Result<u16> {
-        let slice = self
-            .bytes
-            .get(self.pos..self.pos + 4)
-            .ok_or(Error::InvalidInput)?;
-        self.pos += 4;
-        let mut v = 0u16;
-        for &b in slice {
-            let digit = match b {
-                b'0'..=b'9' => b - b'0',
-                b'a'..=b'f' => b - b'a' + 10,
-                b'A'..=b'F' => b - b'A' + 10,
-                _ => return Err(Error::InvalidInput),
-            };
-            v = (v << 4) | u16::from(digit);
-        }
-        Ok(v)
-    }
-
-    #[inline(never)]
     fn number(&mut self) -> Result<()> {
-        if self.bytes.get(self.pos) == Some(&b'-') {
-            self.pos += 1;
-        }
-        match self.bytes.get(self.pos) {
+        self.eat(b'-');
+        match self.peek() {
             Some(b'0') => self.pos += 1,
             Some(b'1'..=b'9') => {
                 self.skip_digits();
             }
             _ => return Err(Error::InvalidInput),
         }
-        if self.bytes.get(self.pos) == Some(&b'.') {
-            self.pos += 1;
-            if !self.skip_digits() {
-                return Err(Error::InvalidInput);
-            }
+        if self.eat(b'.') && !self.skip_digits() {
+            return Err(Error::InvalidInput);
         }
-        if matches!(self.bytes.get(self.pos), Some(b'e' | b'E')) {
+        if matches!(self.peek(), Some(b'e' | b'E')) {
             self.pos += 1;
-            if matches!(self.bytes.get(self.pos), Some(b'+' | b'-')) {
+            if matches!(self.peek(), Some(b'+' | b'-')) {
                 self.pos += 1;
             }
             if !self.skip_digits() {
@@ -287,7 +359,7 @@ impl<'a> JsonScanner<'a> {
                     self.skip_ws();
                     let key_at = self.pos;
                     let start = key_buf.len();
-                    self.string(&mut key_buf, fuel)?;
+                    decode_double_quoted(self.bytes, &mut self.pos, false, &mut key_buf, fuel)?;
                     let end = key_buf.len();
                     fuel.step(keys.len() + 1)?;
                     if keys
@@ -330,7 +402,7 @@ impl<'a> JsonScanner<'a> {
             }
             b'"' => {
                 let mut scratch = BoundedBuf::new();
-                self.string(&mut scratch, fuel)?;
+                decode_double_quoted(self.bytes, &mut self.pos, false, &mut scratch, fuel)?;
                 Ok(None)
             }
             b't' | b'f' | b'n' => {
@@ -386,20 +458,23 @@ fn push_flow_filter<'a>(
             report.complete = false;
             return Ok(());
         };
-        let k = scalar(&field[..i]);
-        let v = scalar(&field[i + 1..]);
+        let k = scalar_plain(&field[..i]);
+        let Some(v) = decode_yaml_scalar(&field[i + 1..], fuel)? else {
+            report.complete = false;
+            return Ok(());
+        };
         match k {
             "type" => kind = Some(v),
             "path" => path = Some(v),
             _ => {}
         }
     }
-    match kind {
+    match kind.as_deref() {
         Some("citeproc") => {
             opts.push(
                 Opt {
                     key: "citeproc",
-                    value: Some("true"),
+                    value: Some(Cow::Borrowed("true")),
                     at,
                     width: 1,
                     dynamic: false,
@@ -409,15 +484,14 @@ fn push_flow_filter<'a>(
             )?;
             return Ok(());
         }
-        Some(JSON_KIND) | None => {}
-        Some("lua") => {}
+        Some(JSON_KIND) | None | Some("lua") => {}
         Some(_) => {
             report.complete = false;
             return Ok(());
         }
     }
     if let Some(path) = path {
-        let key = if kind == Some("lua") {
+        let key = if kind.as_deref() == Some("lua") {
             "lua-filter"
         } else {
             "filter"
@@ -441,6 +515,15 @@ fn push_flow_filter<'a>(
     Ok(())
 }
 
+fn is_pandoc_defaults_key(key: &str) -> bool {
+    takes_value(key)
+        || RULES.iter().any(|r| r.variant(key).is_some())
+        || in_list(
+            "input-files\ninput-file\nmetadata\nmetadata-files\nvariables\ntoc\ntable-of-contents\nstandalone\nembed-resources\nciteproc\nsection-divs\nascii\nstrip-comments\nfail-if-warnings\nsandbox\nverbosity\neol\ndpi\ntab-stop\nfile-scope\ntrack-changes\nreference-links\nreference-location\nlist-tables\nslide-level\ncite-method\nnatbib\nbiblatex\nipynb-output",
+            key,
+        )
+}
+
 struct DefaultsState<'t, 'f, 'r> {
     opts: BoundedVec<Opt<'t>>,
     cursor: Cursor<'t>,
@@ -448,6 +531,7 @@ struct DefaultsState<'t, 'f, 'r> {
     item_key: Option<&'t str>,
     flow: bool,
     indent: usize,
+    has_pandoc_key: bool,
     report: &'r mut Report<'f>,
 }
 
@@ -467,18 +551,19 @@ impl<'t> DefaultsState<'t, '_, '_> {
             let at = self.cursor.advance(entry)?;
             return push_flow_filter(inner, at, &mut self.opts, self.report, fuel);
         }
-        let literal = scalar(entry);
-        if entry.starts_with(['\'', '"'])
-            && (entry.len() < 2 || entry.as_bytes().last() != entry.as_bytes().first())
-        {
+        let quoted = entry.starts_with(['\'', '"']);
+        let Some(literal) = decode_yaml_scalar(entry, fuel)? else {
             self.report.complete = false;
             return Ok(());
-        }
+        };
         let at = self.cursor.advance(if use_entry { entry } else { raw })?;
-        let dynamic =
-            literal.contains(['$', '\x60']) || literal.starts_with(['*', '&', '{', '|', '>']);
+        let dynamic = literal.contains(['$', '\x60'])
+            || (!quoted && literal.starts_with(['*', '&', '{', '|', '>']));
         if dynamic {
             self.report.complete = false;
+        }
+        if key == "defaults" {
+            self.has_pandoc_key = true;
         }
         self.opts.push(
             Opt {
@@ -519,13 +604,13 @@ impl<'t> DefaultsState<'t, '_, '_> {
             };
             if base_key == "filter" {
                 if let Some(rest) = value.strip_prefix("type:") {
-                    match scalar(rest) {
+                    match scalar_plain(rest) {
                         "citeproc" => {
                             let at = self.cursor.advance(value)?;
                             self.opts.push(
                                 Opt {
                                     key: "citeproc",
-                                    value: Some("true"),
+                                    value: Some(Cow::Borrowed("true")),
                                     at,
                                     width: 1,
                                     dynamic: false,
@@ -558,8 +643,11 @@ impl<'t> DefaultsState<'t, '_, '_> {
                 self.report.complete = false;
                 return Ok(());
             };
-            let key = key_alias(scalar(&raw[..i]));
+            let key = key_alias(scalar_plain(&raw[..i]));
             let value = raw[i + 1..].trim();
+            if (key != "defaults" || !value.is_empty()) && is_pandoc_defaults_key(key) {
+                self.has_pandoc_key = true;
+            }
             if value.is_empty()
                 && in_list(
                     "filter\nbibliography\nresource-path\nlua-filter\ndefaults\nlatex-engine-opt\npdf-engine-opt",
@@ -589,11 +677,11 @@ pub(crate) fn defaults_options<'t>(
     text: &'t str,
     report: &mut Report<'_>,
     fuel: &mut Fuel,
-) -> Result<BoundedVec<Opt<'t>>> {
+) -> Result<(BoundedVec<Opt<'t>>, bool)> {
     let json = has_ext_in(report.file, JSON_KIND);
     if json && let Some(duplicate) = check_json_duplicates(text, fuel)? {
         report.add(M31, duplicate, "duplicate JSON key", None, fuel)?;
-        return Ok(BoundedVec::new());
+        return Ok((BoundedVec::new(), true));
     }
     let flow = text
         .trim()
@@ -612,6 +700,7 @@ pub(crate) fn defaults_options<'t>(
         item_key: None,
         flow: flow.is_some(),
         indent,
+        has_pandoc_key: false,
         report,
     };
     if let Some(inner) = flow {
@@ -623,362 +712,121 @@ pub(crate) fn defaults_options<'t>(
             state.line(line, fuel)?;
         }
     }
-    Ok(state.opts)
+    Ok((state.opts, state.has_pandoc_key))
 }
 
-struct Word {
-    text: String,
-    at: (usize, usize),
-    dynamic: bool,
+fn is_block_header(val: &str) -> Option<bool> {
+    let first = val.as_bytes().first().copied()?;
+    if first != b'|' && first != b'>' {
+        return None;
+    }
+    let rest = val[1..].split('#').next().unwrap_or("").trim();
+    if rest.bytes().all(|b| matches!(b, b'-' | b'+' | b'1'..=b'9')) {
+        Some(first == b'>')
+    } else {
+        None
+    }
 }
 
-#[inline(never)]
-fn command(
-    words: &[Word],
-    piped: bool,
-    mut ctx: Context<'_>,
+fn scan_yaml_inline(
+    line: &str,
+    val: &str,
+    line_no: usize,
+    ctx: Context<'_>,
     report: &mut Report<'_>,
     fuel: &mut Fuel,
 ) -> Result<()> {
-    let mut it = words.iter();
-    let Some(cmd) = it.find(|w| {
-        !w.text.contains('=')
-            && !in_list(
-                "env\ncommand\nexec\nthen\ndo\nif\nrun:\nscript:\n-",
-                &w.text,
-            )
-    }) else {
-        return Ok(());
-    };
-    let name = cmd
-        .text
-        .trim_start_matches(['@', '-', '+'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("");
-    if !in_list(
-        "pandoc\npandoc.exe\nweavon\n$(PANDOC)\n${PANDOC}\n$PANDOC",
-        name,
-    ) {
-        return Ok(());
-    }
-    ctx.current |= name == "weavon";
-    let words = it.as_slice();
-    let mut args = BoundedVec::new();
-    for w in words {
-        args.push(w.text.as_str(), fuel)?;
-    }
-    let mut opts = parse(&args, fuel)?;
-    let dynamic = words.iter().any(|w| w.dynamic);
-    if dynamic {
-        report.complete = false
-    }
-    for o in opts.iter_mut() {
-        o.at = words[o.at.1 - 1].at;
-        o.dynamic = dynamic;
-    }
-    inspect(&opts, ctx, Target::Shell, piped, report, fuel)
-}
-
-fn is_make_var(inner: &str) -> bool {
-    !inner.is_empty()
-        && inner
-            .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-}
-
-#[inline(never)]
-fn find_subst_end(rest: &str) -> Option<usize> {
-    let mut depth = 1usize;
-    let mut quote = None;
-    let mut escaped = false;
-    for (i, c) in rest.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if let Some(q) = quote {
-            if c == q {
-                quote = None;
-            } else if q == '"' && c == '\\' {
-                escaped = true;
-            }
-            continue;
-        }
-        match c {
-            '\\' => escaped = true,
-            '\'' | '"' => quote = Some(c),
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-#[inline(never)]
-fn find_backtick_end(rest: &str) -> Option<usize> {
-    let mut escaped = false;
-    for (i, c) in rest.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if c == '\\' {
-            escaped = true;
-        } else if c == '\x60' {
-            return Some(i);
-        }
-    }
-    None
-}
-
-#[inline(never)]
-fn heredoc_delim(after: &str) -> Option<&str> {
-    let tail = after.trim_start_matches('-').trim_start();
-    let token = tail
-        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | ')' | '#'))
-        .next()
-        .filter(|s| !s.is_empty())?;
-    let trimmed = token.strip_prefix('\\').unwrap_or(token);
-    Some(scalar(trimmed))
-}
-
-struct ShellWord {
-    buf: BoundedBuf,
-    start: Option<(usize, usize)>,
-    dynamic: bool,
-}
-
-impl ShellWord {
-    #[inline(never)]
-    fn push(&mut self, at: (usize, usize), slice: &[u8], fuel: &mut Fuel) -> Result<()> {
-        self.start.get_or_insert(at);
-        self.buf.extend_from_slice(slice, fuel)?;
-        Ok(())
-    }
-
-    #[inline(never)]
-    fn flush(&mut self, words: &mut BoundedVec<Word>, fuel: &mut Fuel) -> Result<()> {
-        if let Some(at) = self.start.take() {
-            let text = String::from_utf8(core::mem::take(&mut self.buf).into_vec())
-                .map_err(|_| Error::InvalidInput)?;
-            words.push(
-                Word {
-                    text,
-                    at,
-                    dynamic: self.dynamic,
-                },
-                fuel,
-            )?;
-            self.dynamic = false;
-        }
-        Ok(())
-    }
-
-    #[inline(never)]
-    fn try_subst(
-        &mut self,
-        line: &str,
-        byte_idx: usize,
-        at: (usize, usize),
-        ctx: Context<'_>,
-        report: &mut Report<'_>,
-        fuel: &mut Fuel,
-    ) -> Result<Option<(usize, usize)>> {
-        let bytes = line.as_bytes();
-        let (prefix_len, end_opt, is_dollar) = match bytes.get(byte_idx) {
-            Some(b'$') if bytes.get(byte_idx + 1) == Some(&b'(') => {
-                (2usize, find_subst_end(&line[byte_idx + 2..]), true)
-            }
-            Some(b'\x60') => (1usize, find_backtick_end(&line[byte_idx + 1..]), false),
-            _ => return Ok(None),
-        };
-        let Some(end) = end_opt else {
+    let col = line[..val.as_ptr() as usize - line.as_ptr() as usize]
+        .chars()
+        .count()
+        + 1;
+    if val.starts_with(['\'', '"']) {
+        if let Some(decoded) = decode_yaml_scalar(val, fuel)? {
+            scan_shell(&decoded, line_no, col, ctx, report, fuel)?;
+        } else {
             report.complete = false;
-            self.dynamic = true;
-            return Ok(None);
-        };
-        let inner = &line[byte_idx + prefix_len..byte_idx + prefix_len + end];
-        if !is_dollar || !is_make_var(inner) {
-            self.dynamic = true;
-            scan_shell(inner, at.0, at.1 + prefix_len, ctx, report, fuel)?;
-        } else if inner != "PANDOC" {
-            self.dynamic = true;
         }
-        let consumed = &line[byte_idx..byte_idx + prefix_len + 1 + end];
-        self.push(at, consumed.as_bytes(), fuel)?;
-        Ok(Some((consumed.len(), consumed.chars().count())))
-    }
-}
-
-fn scan_shell(
-    text: &str,
-    base_line: usize,
-    base_col: usize,
-    ctx: Context<'_>,
-    report: &mut Report<'_>,
-    fuel: &mut Fuel,
-) -> Result<()> {
-    fuel.enter()?;
-    let res = scan_shell_inner(text, base_line, base_col, ctx, report, fuel);
-    fuel.leave()?;
-    res
-}
-
-#[inline(never)]
-fn scan_shell_inner(
-    text: &str,
-    base_line: usize,
-    base_col: usize,
-    ctx: Context<'_>,
-    report: &mut Report<'_>,
-    fuel: &mut Fuel,
-) -> Result<()> {
-    let mut words = BoundedVec::new();
-    let mut word = ShellWord {
-        buf: BoundedBuf::new(),
-        start: None,
-        dynamic: false,
-    };
-    let mut quote = None;
-    let mut heredoc: Option<&str> = None;
-    let mut escaped = false;
-    let mut program = None;
-    for (n, line) in text.lines().enumerate() {
-        let line_no = base_line + n;
-        let col_offset = if n == 0 { base_col } else { 1 };
-        if let Some(end) = heredoc {
-            if line.trim() == end {
-                heredoc = None;
-            }
-            continue;
-        }
-        if quote.is_none()
-            && words.is_empty()
-            && let Some((key, value)) = line.trim().split_once('=')
-            && key.trim_end_matches([' ', ':', '?']) == "PANDOC"
-        {
-            program = Some(scalar(value.split('#').next().unwrap_or("")));
-            continue;
-        }
-        let mut pending_heredoc = None;
-        let mut byte_idx = 0usize;
-        let mut col = col_offset;
-        let bytes = line.as_bytes();
-        while byte_idx <= bytes.len() {
-            let at_eol = byte_idx == bytes.len();
-            let (b, step) = if at_eol {
-                (b'\n', 1)
-            } else if bytes[byte_idx] < 0x80 {
-                (bytes[byte_idx], 1)
-            } else {
-                (
-                    0x80,
-                    line[byte_idx..].chars().next().map_or(1, char::len_utf8),
-                )
-            };
-            let at = (line_no, col);
-            let slice = if at_eol {
-                b"\n"
-            } else {
-                &bytes[byte_idx..byte_idx + step]
-            };
-            if escaped {
-                escaped = false;
-                if at_eol {
-                    break;
-                }
-                word.push(at, slice, fuel)?;
-            } else if !at_eol
-                && quote != Some(b'\'')
-                && let Some((db, dc)) = word.try_subst(line, byte_idx, at, ctx, report, fuel)?
-            {
-                byte_idx += db;
-                col += dc;
-                continue;
-            } else if let Some(q) = quote {
-                if !at_eol && q == b'"' && b == b'\\' {
-                    escaped = true;
-                } else if !at_eol && b == q {
-                    quote = None;
-                } else {
-                    if !at_eol && q == b'"' && b == b'$' {
-                        word.dynamic = true;
-                    }
-                    word.push(at, slice, fuel)?;
-                }
-            } else if !at_eol && b == b'\\' {
-                escaped = true;
-            } else if !at_eol && b == b'#' && word.start.is_none() {
-                byte_idx = bytes.len();
-                continue;
-            } else if !at_eol && b == b'<' && bytes.get(byte_idx + 1) == Some(&b'<') {
-                let skip = if bytes.get(byte_idx + 2) == Some(&b'<') {
-                    3
-                } else {
-                    if pending_heredoc.is_none() {
-                        pending_heredoc = heredoc_delim(&line[byte_idx + 2..]);
-                    }
-                    2
-                };
-                byte_idx += skip;
-                col += skip;
-                continue;
-            } else if matches!(
-                b,
-                b' ' | b'\t' | b'\r' | b'\n' | b';' | b'|' | b'&' | b'(' | b')'
-            ) {
-                word.flush(&mut words, fuel)?;
-                if matches!(b, b'\n' | b';' | b'|' | b'&' | b'(' | b')') {
-                    if at_eol && let Some(delim) = pending_heredoc.take() {
-                        heredoc = Some(delim);
-                    }
-                    if let Some(program) = program
-                        && let Some(first) = words.first_mut()
-                        && matches!(
-                            first.text.trim_start_matches('@'),
-                            "$(PANDOC)" | "${PANDOC}" | "$PANDOC"
-                        )
-                    {
-                        first.text = join(&[program], fuel)?;
-                    }
-                    command(&words, b == b'|', ctx, report, fuel)?;
-                    while words.pop().is_some() {}
-                }
-            } else if matches!(b, b'\'' | b'"') {
-                word.start.get_or_insert(at);
-                quote = Some(b);
-            } else {
-                if b == b'$' {
-                    word.dynamic = true;
-                }
-                word.push(at, slice, fuel)?;
-            }
-            byte_idx += step;
-            col += 1;
-        }
-    }
-    if quote.is_some() || heredoc.is_some() || !words.is_empty() {
-        report.complete = false;
+    } else {
+        scan_shell(val, line_no, col, ctx, report, fuel)?;
     }
     Ok(())
 }
 
-/// Find literal Pandoc jobs in shell commands and Make recipes.
-pub fn script<'a>(
-    file: &'a str,
+#[inline(never)]
+fn scan_yaml_scripts(
     text: &str,
-    ctx: Context<'a>,
+    ctx: Context<'_>,
+    report: &mut Report<'_>,
     fuel: &mut Fuel,
-) -> Result<Report<'a>> {
-    check_size(text.len(), fuel)?;
-    let mut report = Report::new(file, ctx.source, fuel)?;
-    scan_shell(text, 1, 1, ctx, &mut report, fuel)?;
-    report.finish(fuel)
+) -> Result<()> {
+    let mut block: Option<(usize, usize, bool, BoundedBuf)> = None;
+    let mut list_indent: Option<usize> = None;
+    let flush = |block: &mut Option<(usize, usize, bool, BoundedBuf)>,
+                 report: &mut Report<'_>,
+                 fuel: &mut Fuel|
+     -> Result<()> {
+        if let Some((_, start_line, _, buf)) = block.take() {
+            let script_text = String::from_utf8(buf.into_vec()).map_err(|_| Error::InvalidInput)?;
+            scan_shell(&script_text, start_line, 1, ctx, report, fuel)?;
+        }
+        Ok(())
+    };
+    for (idx, line) in text.lines().enumerate() {
+        let line_no = idx + 1;
+        let trimmed_start = line.trim_start();
+        let indent = line.len() - trimmed_start.len();
+        if let Some((base_indent, _, folded, ref mut buf)) = block {
+            if trimmed_start.is_empty() || indent > base_indent {
+                buf.extend_from_slice(line.as_bytes(), fuel)?;
+                buf.extend_from_slice(if folded { b" " } else { b"\n" }, fuel)?;
+                continue;
+            }
+            flush(&mut block, report, fuel)?;
+        }
+        if trimmed_start.is_empty() || trimmed_start.starts_with('#') {
+            continue;
+        }
+        let body = trimmed_start
+            .strip_prefix("- ")
+            .map_or(trimmed_start, str::trim_start);
+        let script_val = delimiter(body, ':').and_then(|i| {
+            let key = scalar_plain(&body[..i]);
+            in_list("run\nscript\nbefore_script\nafter_script\ncommand", key)
+                .then_some((key, &body[i + 1..]))
+        });
+        if let Some((key, after_colon)) = script_val {
+            list_indent = None;
+            let val = after_colon.trim();
+            if val.is_empty() {
+                if in_list("script\nbefore_script\nafter_script", key) {
+                    list_indent = Some(indent);
+                }
+            } else if let Some(folded) = is_block_header(val) {
+                block = Some((indent, line_no + 1, folded, BoundedBuf::new()));
+            } else {
+                scan_yaml_inline(line, val, line_no, ctx, report, fuel)?;
+            }
+            continue;
+        }
+        if let Some(li) = list_indent {
+            if indent > li || (indent == li && trimmed_start.starts_with("- ")) {
+                if let Some(rest) = trimmed_start.strip_prefix("- ") {
+                    let val = rest.trim();
+                    if let Some(folded) = is_block_header(val) {
+                        block = Some((indent, line_no + 1, folded, BoundedBuf::new()));
+                    } else if !val.is_empty() {
+                        scan_yaml_inline(line, val, line_no, ctx, report, fuel)?;
+                    }
+                    continue;
+                }
+            } else {
+                list_indent = None;
+            }
+        }
+        let code = &trimmed_start[..delimiter(trimmed_start, '#').unwrap_or(trimmed_start.len())];
+        if has_pandoc_word(code) {
+            report.complete = false;
+        }
+    }
+    flush(&mut block, report, fuel)
 }

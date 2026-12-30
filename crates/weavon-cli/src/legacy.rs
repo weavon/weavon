@@ -127,25 +127,6 @@ fn plain_node(template: &Node, value: &str) -> Node {
     node
 }
 
-#[inline(never)]
-fn unquote_yaml(value: &str) -> String {
-    if let Some(inner) = value.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-        let mut out = String::with_capacity(inner.len());
-        let mut chars = inner.chars();
-        while let Some(c) = chars.next() {
-            if c == '\\'
-                && let Some(next) = chars.next()
-            {
-                out.push(next);
-            } else {
-                out.push(c);
-            }
-        }
-        return out;
-    }
-    value.to_owned()
-}
-
 impl Job {
     fn rewrite(&mut self, key: &str, value: &str) -> Result<Option<String>> {
         self.guards
@@ -253,14 +234,25 @@ impl Job {
                     set(&mut key, "embed-resources");
                 } else if fix.starts_with("math-method:\n  method: ") {
                     let method = plain_node(&value, &name);
-                    let url = plain_node(&value, &raw);
+                    let mut url = value.clone();
+                    url.kind = Kind::Scalar {
+                        text: raw,
+                        style: Style::DoubleQuoted,
+                    };
                     let k_method = plain_node(&key, "method");
                     let k_url = plain_node(&key, "url");
                     set(&mut key, "math-method");
                     value.kind = Kind::Mapping(vec![(k_method, method), (k_url, url)]);
                 } else if let Some((k, v)) = fix.split_once(": ") {
                     set(&mut key, k);
-                    set(&mut value, &unquote_yaml(v));
+                    if v.starts_with('"') {
+                        value.kind = Kind::Scalar {
+                            text: raw,
+                            style: Style::DoubleQuoted,
+                        };
+                    } else {
+                        set(&mut value, v);
+                    }
                 }
             }
             output.push((key, value));

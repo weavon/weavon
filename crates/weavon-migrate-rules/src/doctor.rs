@@ -3,6 +3,7 @@ use crate::{
     rules::{self, Disposition, Id::*, Matcher, RULES, Rewrite},
     *,
 };
+use alloc::borrow::Cow;
 use weavon_base::BoundedVec;
 
 const HTML_WRITERS: [&str; 3] = ["html", "html4", rules::HTML5];
@@ -11,7 +12,9 @@ const GFM_READER: &str = "gfm";
 const BIBLATEX_OPTION: &str = "biblatex";
 
 pub(crate) mod inputs;
-pub use inputs::{defaults, script};
+mod shell;
+pub use inputs::defaults;
+pub use shell::script;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
@@ -35,10 +38,10 @@ pub struct Context<'a> {
     pub current: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct Opt<'a> {
     pub key: &'a str,
-    pub value: Option<&'a str>,
+    pub value: Option<Cow<'a, str>>,
     pub at: (usize, usize),
     pub width: usize,
     pub dynamic: bool,
@@ -138,7 +141,7 @@ fn push_opt<'a>(
     opts.push(
         Opt {
             key,
-            value,
+            value: value.map(Cow::Borrowed),
             at,
             width,
             dynamic: false,
@@ -287,10 +290,11 @@ pub(crate) struct Guards {
 }
 impl Guards {
     #[inline(never)]
-    pub(crate) fn observe(&mut self, opt: Opt<'_>) {
+    pub(crate) fn observe(&mut self, opt: &Opt<'_>) {
         let key = opt.key;
+        let value = opt.value.as_deref();
         self.unknown |= opt.dynamic;
-        let disabled = is_false_bool(opt.value);
+        let disabled = is_false_bool(value);
         if math(key) && !(disabled && M28.rule().variant(key).is_some()) {
             self.math += 1
         }
@@ -302,11 +306,7 @@ impl Guards {
         match key {
             "citeproc" if !disabled => self.citations += 1,
             "natbib" | BIBLATEX_OPTION => self.citations += 1,
-            "filter"
-                if opt
-                    .value
-                    .is_some_and(|v| warns_citeproc(v) || v == "citeproc") =>
-            {
+            "filter" if value.is_some_and(|v| warns_citeproc(v) || v == "citeproc") => {
                 self.cite_filters += 1
             }
             "self-contained" | "standalone" | "embed-resources" => self.standalone += 1,
@@ -333,7 +333,7 @@ pub(crate) fn inspect(
     fuel: &mut Fuel,
 ) -> Result<()> {
     let mut g = Guards::default();
-    for &o in opts {
+    for o in opts {
         g.observe(o)
     }
     inspect_with(opts, ctx, target, piped, g, report, fuel)
@@ -345,7 +345,7 @@ fn has_lua_ext(path: &str) -> bool {
 
 #[inline(never)]
 fn track_reference(
-    o: Opt<'_>,
+    o: &Opt<'_>,
     val: &str,
     yaml: bool,
     report: &mut Report<'_>,
@@ -407,8 +407,8 @@ pub(crate) fn inspect_with(
     let last_to = opts.iter().rposition(|o| o.key == "to");
     let last_from = opts.iter().rposition(|o| o.key == "from");
     let implicit = !ctx.current && !g.unknown;
-    for (i, &o) in opts.iter().enumerate() {
-        let val = o.value.unwrap_or("");
+    for (i, o) in opts.iter().enumerate() {
+        let val = o.value.as_deref().unwrap_or("");
         let format = val.split(['+', '-']).next();
         let html = format.is_some_and(|name| HTML_WRITERS.contains(&name));
         fuel.step(RULES.len())?;
@@ -464,7 +464,9 @@ pub(crate) fn inspect_with(
                 }
                 Matcher::VersionPipeline if piped => false,
                 Matcher::FirstHeading
-                    if implicit && ctx.first_heading == Some(2) && !is_false_bool(o.value) =>
+                    if implicit
+                        && ctx.first_heading == Some(2)
+                        && !is_false_bool(o.value.as_deref()) =>
                 {
                     true
                 }
@@ -539,21 +541,101 @@ fn shell_quote(value: &str, fuel: &mut Fuel) -> Result<String> {
     String::from_utf8(buf.into_vec()).map_err(|_| Error::InvalidInput)
 }
 
+fn needs_yaml_quote(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return true;
+    };
+    if value.starts_with(char::is_whitespace)
+        || value.ends_with(char::is_whitespace)
+        || matches!(
+            first,
+            b'-' | b'?'
+                | b':'
+                | b','
+                | b'['
+                | b']'
+                | b'{'
+                | b'}'
+                | b'#'
+                | b'&'
+                | b'*'
+                | b'!'
+                | b'|'
+                | b'>'
+                | b'\''
+                | b'"'
+                | b'%'
+                | b'@'
+                | b'`'
+                | b'~'
+                | b'+'
+        )
+        || matches!(value, "=" | "<<" | "...")
+        || (first == b'.'
+            && (value.eq_ignore_ascii_case(".inf")
+                || value.eq_ignore_ascii_case(".nan")
+                || bytes.get(1).is_some_and(u8::is_ascii_digit)))
+        || "null\ntrue\nfalse\nyes\nno\non\noff\ny\nn"
+            .split('\n')
+            .any(|kw| value.eq_ignore_ascii_case(kw))
+        || (first.is_ascii_digit()
+            && (bytes.iter().all(|&b| {
+                b.is_ascii_digit()
+                    || matches!(
+                        b,
+                        b'_' | b'.' | b'+' | b'-' | b'e' | b'E' | b't' | b'T' | b'z' | b'Z'
+                    )
+            }) || (first == b'0'
+                && bytes
+                    .get(1)
+                    .is_some_and(|b| matches!(b, b'x' | b'X' | b'o' | b'O' | b'b' | b'B')))))
+    {
+        return true;
+    }
+    value.chars().any(|c| {
+        c < ' '
+            || c == '\x7f'
+            || matches!(
+                c,
+                '#' | ':'
+                    | '['
+                    | ']'
+                    | '{'
+                    | '}'
+                    | '\''
+                    | '"'
+                    | ','
+                    | '\\'
+                    | '\u{85}'
+                    | '\u{2028}'
+                    | '\u{2029}'
+            )
+    })
+}
+
 #[inline(never)]
 fn yaml_scalar(value: &str, fuel: &mut Fuel) -> Result<String> {
-    let needs_quote = value.is_empty()
-        || value.starts_with(char::is_whitespace)
-        || value.ends_with(char::is_whitespace)
-        || value.contains(['#', ':', '[', ']', '{', '}', '\'', '"', ',']);
-    if !needs_quote {
+    if !needs_yaml_quote(value) {
         return join(&[value], fuel);
     }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut buf = BoundedBuf::new();
     buf.extend_from_slice(b"\"", fuel)?;
     for c in value.chars() {
         match c {
             '\\' => buf.extend_from_slice(b"\\\\", fuel)?,
             '"' => buf.extend_from_slice(b"\\\"", fuel)?,
+            '\t' => buf.extend_from_slice(b"\\t", fuel)?,
+            '\n' => buf.extend_from_slice(b"\\n", fuel)?,
+            '\r' => buf.extend_from_slice(b"\\r", fuel)?,
+            '\u{85}' => buf.extend_from_slice(b"\\N", fuel)?,
+            '\u{2028}' => buf.extend_from_slice(b"\\L", fuel)?,
+            '\u{2029}' => buf.extend_from_slice(b"\\P", fuel)?,
+            c if c < ' ' || c == '\x7f' => {
+                let v = c as usize;
+                buf.extend_from_slice(&[b'\\', b'x', HEX[v >> 4], HEX[v & 0xf]], fuel)?;
+            }
             _ => buf.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes(), fuel)?,
         }
     }
@@ -565,8 +647,12 @@ fn yaml_scalar(value: &str, fuel: &mut Fuel) -> Result<String> {
 fn format_kv(key: &str, v: &str, target: Target, fuel: &mut Fuel) -> Result<String> {
     match target {
         Target::Yaml => {
-            let quoted = yaml_scalar(v, fuel)?;
-            join(&[key, ": ", &quoted], fuel)
+            if matches!(key, "shift-heading-level-by" | "split-level") {
+                join(&[key, ": ", v], fuel)
+            } else {
+                let quoted = yaml_scalar(v, fuel)?;
+                join(&[key, ": ", &quoted], fuel)
+            }
         }
         Target::Shell => {
             let quoted = shell_quote(v, fuel)?;
@@ -578,7 +664,7 @@ fn format_kv(key: &str, v: &str, target: Target, fuel: &mut Fuel) -> Result<Stri
 
 pub(crate) fn replacement(
     plan: Rewrite,
-    o: Opt<'_>,
+    o: &Opt<'_>,
     g: Guards,
     target: Target,
     fuel: &mut Fuel,
@@ -588,20 +674,21 @@ pub(crate) fn replacement(
         return Ok(None);
     }
     let yaml = target == Target::Yaml;
-    let v = o.value.unwrap_or("");
+    let val = o.value.as_deref();
+    let v = val.unwrap_or("");
     if v.contains(['$', '\x60', '\n', '\r', '\0'])
         || (takes_value(o.key)
-            && (v.is_empty() || v.starts_with("--") && o.key != "latex-engine-opt"))
+            && (v.is_empty() || (!yaml && v.starts_with("--") && o.key != "latex-engine-opt")))
     {
         return Ok(None);
     }
-    let disabled = yaml && is_false_bool(o.value);
+    let disabled = yaml && is_false_bool(val);
     if disabled && matches!(plan, Replace(_) | Remove | Math) {
         return Ok(Some(String::new()));
     }
-    let enabled = o.value.is_none()
-        || (yaml && is_true_bool(o.value))
-        || (o.key == "self-contained" && is_true_bool(o.value));
+    let enabled = val.is_none()
+        || (yaml && is_true_bool(val))
+        || (o.key == "self-contained" && is_true_bool(val));
     let fix = match plan {
         Citeproc if v == "pandoc-citeproc" && g.cite_filters == 1 && g.citations == 0 => {
             join(&[if yaml { "citeproc" } else { "--citeproc" }], fuel)?
@@ -657,9 +744,9 @@ pub(crate) fn replacement(
         }
         Math if g.math == 1
             && !v.is_empty()
-            && !is_false_bool(o.value)
+            && !is_false_bool(val)
             && matches!(o.key, "mathjax" | "katex" | "webtex")
-            && !is_true_bool(o.value) =>
+            && !is_true_bool(val) =>
         {
             if yaml {
                 let quoted = yaml_scalar(v, fuel)?;

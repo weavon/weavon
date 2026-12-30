@@ -542,3 +542,139 @@ fn bundled_flags_shell_constructs_citeproc_yaml_and_filter_accuracy() -> Result<
     assert!(r.findings.iter().any(|hit| hit.rule == M11), "{r:?}");
     Ok(())
 }
+
+#[test]
+fn shell_keywords_wrappers_redirects_workflows_and_unrecognized_pandoc() -> Result<()> {
+    let f = &mut fuel();
+    let ctx = Context::default();
+
+    for src in [
+        "else pandoc --smart a.md\n",
+        "elif pandoc --smart a.md; then :; fi\n",
+        "build() { pandoc --smart a.md; }\n",
+        "! pandoc --smart a.md\n",
+        "while pandoc --smart a.md; do :; done\n",
+        "until pandoc --smart a.md; do :; done\n",
+        "time pandoc --smart a.md\n",
+        "time -p pandoc --smart a.md\n",
+        "timeout 10 pandoc --smart a.md\n",
+        "timeout -s TERM 10s pandoc --smart a.md\n",
+        "sudo pandoc --smart a.md\n",
+        "sudo -u root FOO=1 pandoc --smart a.md\n",
+        "xargs pandoc --smart\n",
+        "xargs -0 -n 1 pandoc --smart\n",
+        "nohup pandoc --smart a.md\n",
+        "nice -n 10 pandoc --smart a.md\n",
+        ">log pandoc --smart a.md\n",
+        "> log pandoc --smart a.md\n",
+        "2>&1 pandoc --smart a.md\n",
+        "1>>out pandoc --smart a.md\n",
+        "<in pandoc --smart a.md\n",
+        "&>log pandoc --smart a.md\n",
+    ] {
+        let r = script("build.sh", src, ctx, f)?;
+        assert_eq!(r.exit_code(), 1, "{src}: {r:?}");
+        assert!(r.complete, "{src}: {r:?}");
+        assert!(r.findings.iter().any(|hit| hit.rule == M01), "{src}: {r:?}");
+    }
+
+    for unknown in [
+        "mywrapper pandoc --smart a.md\n",
+        "docker run img pandoc --smart a.md\n",
+        "sh -c 'pandoc --smart a.md'\n",
+        "env -S 'pandoc --smart a.md'\n",
+    ] {
+        let r = script("build.sh", unknown, ctx, f)?;
+        assert!(!r.complete, "{unknown}: {r:?}");
+        assert_eq!(r.exit_code(), 2, "{unknown}: {r:?}");
+    }
+
+    for wf in [
+        "- run: pandoc --smart a.md\n",
+        "jobs:\n  build:\n    steps:\n      - name: Build\n        run: pandoc --smart a.md\n",
+        "defaults:\n  run:\n    shell: bash\njobs:\n  build:\n    steps:\n      - run: |\n          echo hi\n          pandoc --smart a.md\n",
+        "build:\n  script:\n    - pandoc --smart a.md\n",
+    ] {
+        let r = defaults("wf.yml", wf, ctx, f)?;
+        assert_eq!(r.exit_code(), 1, "{wf}: {r:?}");
+        assert!(r.complete, "{wf}: {r:?}");
+        assert!(r.findings.iter().any(|hit| hit.rule == M01), "{wf}: {r:?}");
+    }
+
+    let unrecognized_wf = defaults("wf.yml", "custom_cmd: pandoc --smart a.md\n", ctx, f)?;
+    assert!(!unrecognized_wf.complete, "{unrecognized_wf:?}");
+    assert_eq!(unrecognized_wf.exit_code(), 2);
+    Ok(())
+}
+
+#[test]
+fn yaml_scalar_quoting_and_escape_decoding_preserve_exact_values() -> Result<()> {
+    let f = &mut fuel();
+    let ctx = Context::default();
+
+    for (raw_yaml, expected_value) in [
+        ("\"- a.docx\"", "- a.docx"),
+        ("\"null\"", "null"),
+        ("\"Null\"", "Null"),
+        ("\"~\"", "~"),
+        ("\"true\"", "true"),
+        ("\"false\"", "false"),
+        ("\"yes\"", "yes"),
+        ("\"no\"", "no"),
+        ("\"on\"", "on"),
+        ("\"off\"", "off"),
+        ("\"!x.docx\"", "!x.docx"),
+        ("\"@x.docx\"", "@x.docx"),
+        ("\"%x.docx\"", "%x.docx"),
+        ("\"&x.docx\"", "&x.docx"),
+        ("\"*x.docx\"", "*x.docx"),
+        ("\"? x.docx\"", "? x.docx"),
+        ("\": x.docx\"", ": x.docx"),
+        ("\"123\"", "123"),
+        ("\"3.14\"", "3.14"),
+        ("\"0x10\"", "0x10"),
+        ("\"2026-01-01\"", "2026-01-01"),
+        ("\"a\\\\b\"", "a\\b"),
+        ("\"a\\\"b\"", "a\"b"),
+        ("\"a\\tb\"", "a\tb"),
+        ("'it''s.docx'", "it's.docx"),
+        ("\" a.docx\"", " a.docx"),
+        ("\"a.docx \"", "a.docx "),
+        ("\"a: b.docx\"", "a: b.docx"),
+        ("\"a # b.docx\"", "a # b.docx"),
+        ("\".inf\"", ".inf"),
+    ] {
+        let yaml_in = format!("reference-docx: {raw_yaml}\n");
+        let r = defaults("d.yaml", &yaml_in, ctx, f)?;
+        assert_eq!(r.findings.len(), 1, "{raw_yaml}: {r:?}");
+        let repl = r.findings[0]
+            .replacement
+            .as_deref()
+            .unwrap_or_else(|| panic!("missing replacement for {raw_yaml}"));
+        assert!(repl.starts_with("reference-doc: "), "{raw_yaml} -> {repl}");
+        let re_in = format!("reference-docx: {}\n", &repl["reference-doc: ".len()..]);
+        let r2 = defaults("d.yaml", &re_in, ctx, f)?;
+        assert_eq!(
+            r2.findings[0].replacement.as_deref(),
+            Some(repl),
+            "{raw_yaml}"
+        );
+        let quoted_part = &repl["reference-doc: ".len()..];
+        assert!(
+            quoted_part.starts_with('"') && quoted_part.ends_with('"'),
+            "{raw_yaml} ({expected_value}) should be quoted, got {repl}"
+        );
+    }
+
+    let shift = defaults("d.yaml", "base-header-level: 3\n", ctx, f)?;
+    assert_eq!(
+        shift.findings[0].replacement.as_deref(),
+        Some("shift-heading-level-by: 2")
+    );
+    let split = defaults("d.yaml", "epub-chapter-level: 2\n", ctx, f)?;
+    assert_eq!(
+        split.findings[0].replacement.as_deref(),
+        Some("split-level: 2")
+    );
+    Ok(())
+}

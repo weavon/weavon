@@ -38,7 +38,7 @@ const TOP: &str = r#"{"start":{"line":0,"character":0},"end":{"line":0,"characte
 const MOVED: &str = "a folder of the workspace was moved or replaced";
 const LATE: &str = "a folder did not exist when the client opened it";
 /// The LSP error code for a request with valid parameters that failed.
-const REQUEST_FAILED: i64 = -32803;
+pub(super) const REQUEST_FAILED: i64 = -32803;
 
 /// A folder in which the server reads files.
 #[derive(Debug)]

@@ -192,6 +192,12 @@ pub(super) fn canonical(path: &Path) -> Option<PathBuf> {
     })
 }
 
+#[derive(Debug)]
+pub(super) enum ChangeError {
+    Invalid,
+    Desynced,
+}
+
 /// A document that a client opened, or a file of the workspace.
 pub(super) struct Doc {
     pub(super) uri: String,
@@ -201,6 +207,7 @@ pub(super) struct Doc {
     /// The line index of `text`.
     index: LineIndex,
     pub(super) version: Option<i32>,
+    pub(super) desynced: bool,
     pub(super) from: Option<String>,
     pub(super) diagnostics: Vec<Diagnostic>,
     /// The parse of the last text, with the source spans of its nodes.
@@ -232,6 +239,7 @@ impl Doc {
             path: uri_path(uri).and_then(|path| canonical(&path)),
             index: text_index(&text),
             version: None,
+            desynced: false,
             text,
             from: from.map(str::to_owned),
             diagnostics: Vec::new(),
@@ -260,30 +268,48 @@ impl Doc {
     }
 
     /// Commit a batch only after every edit has succeeded against its predecessor.
-    pub(super) fn change(&mut self, changes: JsonValue<'_>, utf8: bool) -> Option<()> {
-        const MAX_CONTENT_CHANGES: usize = 8_192;
+    pub(super) fn change(
+        &mut self,
+        changes: JsonValue<'_>,
+        utf8: bool,
+    ) -> std::result::Result<(), ChangeError> {
         const MAX_DOC_BYTES: usize = 16 << 20;
-        if !changes.is_array() || changes.items().next().is_none() {
-            return None;
+        if !changes.is_array() {
+            return Err(ChangeError::Invalid);
         }
-        let mut text = self.text.clone();
-        let mut index = self.index.clone();
-        let mut applied = 0usize;
+        let Some(first_change) = changes.items().next() else {
+            return Err(ChangeError::Invalid);
+        };
+        let first_full = first_change.lookup("range").is_none_or(|r| r.is_null());
+        if self.desynced && !first_full {
+            return Err(ChangeError::Desynced);
+        }
+        let (mut text, mut index) = if first_full {
+            (String::new(), LineIndex::new(""))
+        } else {
+            (self.text.clone(), self.index.clone())
+        };
+        let mut synced = !self.desynced;
         for change in changes.items() {
-            applied += 1;
-            if applied > MAX_CONTENT_CHANGES {
-                return None;
-            }
-            let replacement = change.lookup("text")?.as_str()?;
+            let replacement = change
+                .lookup("text")
+                .and_then(|v| v.as_str())
+                .ok_or(ChangeError::Invalid)?;
             if let Some(range) = change.lookup("range").filter(|r| !r.is_null()) {
+                if !synced {
+                    return Err(ChangeError::Desynced);
+                }
                 let position = |end| {
                     let pos = range.lookup(end)?;
                     let get = |key| usize::try_from(pos.lookup(key)?.as_u64()?).ok();
                     Some((get("line")?, get("character")?))
                 };
-                let (first, last) = (position("start")?, position("end")?);
+                let (first, last) = (
+                    position("start").ok_or(ChangeError::Invalid)?,
+                    position("end").ok_or(ChangeError::Invalid)?,
+                );
                 if first > last {
-                    return None;
+                    return Err(ChangeError::Invalid);
                 }
                 let lines = Lines {
                     text: &text,
@@ -300,17 +326,29 @@ impl Doc {
                     let split = units > col;
                     (actual == line && !(split && utf8)).then_some((offset, split))
                 };
-                let (start, left) = place(first)?;
-                let (end, right) = place(last)?;
-                if left || right {
-                    let edit_start = if left { start.checked_sub(4)? } else { start };
+                let (start, left) = place(first).ok_or(ChangeError::Invalid)?;
+                let (end, right) = place(last).ok_or(ChangeError::Invalid)?;
+                let (edit_start, owned);
+                let insert = if left || right {
+                    edit_start = if left {
+                        start.checked_sub(4).ok_or(ChangeError::Invalid)?
+                    } else {
+                        start
+                    };
                     let prefix = if left {
-                        text.get(edit_start..start)?.encode_utf16().next()
+                        text.get(edit_start..start)
+                            .ok_or(ChangeError::Invalid)?
+                            .encode_utf16()
+                            .next()
                     } else {
                         None
                     };
                     let suffix = if right {
-                        text.get(end.checked_sub(4)?..end)?.encode_utf16().nth(1)
+                        let lo = end.checked_sub(4).ok_or(ChangeError::Invalid)?;
+                        text.get(lo..end)
+                            .ok_or(ChangeError::Invalid)?
+                            .encode_utf16()
+                            .nth(1)
                     } else {
                         None
                     };
@@ -319,38 +357,35 @@ impl Doc {
                         .chain(replacement.encode_utf16())
                         .chain(suffix)
                         .collect();
-                    let insert = String::from_utf16_lossy(&units);
-                    let next_len = text
-                        .len()
-                        .checked_sub(end - edit_start)?
-                        .checked_add(insert.len())?;
-                    if next_len > MAX_DOC_BYTES {
-                        return None;
-                    }
-                    text.replace_range(edit_start..end, &insert);
-                    index.apply_edit(&text, edit_start, end, insert.len(), true);
+                    owned = String::from_utf16_lossy(&units);
+                    owned.as_str()
                 } else {
-                    let next_len = text
-                        .len()
-                        .checked_sub(end - start)?
-                        .checked_add(replacement.len())?;
-                    if next_len > MAX_DOC_BYTES {
-                        return None;
-                    }
-                    text.replace_range(start..end, replacement);
-                    index.apply_edit(&text, start, end, replacement.len(), true);
+                    edit_start = start;
+                    replacement
+                };
+                let next_len = text
+                    .len()
+                    .checked_sub(end - edit_start)
+                    .and_then(|n| n.checked_add(insert.len()))
+                    .ok_or(ChangeError::Desynced)?;
+                if next_len > MAX_DOC_BYTES {
+                    return Err(ChangeError::Desynced);
                 }
+                text.replace_range(edit_start..end, insert);
+                index.apply_edit(&text, edit_start, end, insert.len(), true);
             } else {
                 if replacement.len() > MAX_DOC_BYTES {
-                    return None;
+                    return Err(ChangeError::Desynced);
                 }
                 replacement.clone_into(&mut text);
                 index = text_index(&text);
+                synced = true;
             }
         }
         self.index = index;
         self.text = text;
-        Some(())
+        self.desynced = false;
+        Ok(())
     }
 
     pub(super) fn lines(&self, utf8: bool) -> Lines<'_> {
@@ -619,19 +654,39 @@ mod tests {
             .unwrap();
         assert_eq!(big.index, LineIndex::new(&big.text));
 
-        let too_many = format!(
+        let large_batch = format!(
             "[{}]",
-            vec![r#"{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"text":""}"#; 8193]
+            vec![r#"{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"text":"x"}"#; 8193]
                 .join(",")
         );
-        let before = doc.text.clone();
-        assert!(
-            doc.change(
-                crate::rpc::parse(too_many.as_bytes()).unwrap().root(),
-                false
-            )
-            .is_none()
+        let before_len = doc.text.len();
+        doc.change(
+            crate::rpc::parse(large_batch.as_bytes()).unwrap().root(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(doc.text.len(), before_len + 8193);
+        assert_eq!(doc.index, LineIndex::new(&doc.text));
+
+        let mut huge = Doc::new("untitled:huge", "a".repeat(9 << 20), None);
+        let over = format!(
+            r#"[{{"range":{{"start":{{"line":0,"character":0}},"end":{{"line":0,"character":0}}}},"text":"{}"}}]"#,
+            "b".repeat(8 << 20)
         );
-        assert_eq!(doc.text, before);
+        assert!(matches!(
+            huge.change(crate::rpc::parse(over.as_bytes()).unwrap().root(), false),
+            Err(ChangeError::Desynced)
+        ));
+        huge.desynced = true;
+        let inc = r#"[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"text":"z"}]"#;
+        assert!(matches!(
+            huge.change(crate::rpc::parse(inc.as_bytes()).unwrap().root(), false),
+            Err(ChangeError::Desynced)
+        ));
+        let full = r##"[{"range":null,"text":"# ok\n"}]"##;
+        huge.change(crate::rpc::parse(full.as_bytes()).unwrap().root(), false)
+            .unwrap();
+        assert!(!huge.desynced);
+        assert_eq!(huge.text, "# ok\n");
     }
 }

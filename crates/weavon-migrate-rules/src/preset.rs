@@ -3,6 +3,7 @@ use crate::{
     rules::{Disposition, Id, Rewrite},
     *,
 };
+use alloc::borrow::Cow;
 use weavon_base::BoundedVec;
 
 /// Source output conventions to preserve.
@@ -87,7 +88,7 @@ pub struct Defaults(Guards);
 impl Defaults {
     /// Record an option from a parsed defaults file before planning.
     pub fn observe(&mut self, key: &str, value: Option<&str>) {
-        self.0.observe(option(key, value));
+        self.0.observe(&option(key, value));
     }
 
     /// Return a replacement for a defaults value only when the whole job permits it.
@@ -98,7 +99,7 @@ impl Defaults {
         }
         for rule in &rules::RULES {
             if let Some(Disposition::ProvedRewrite(edit)) = rule.variant(o.key).map(|v| v.action) {
-                return doctor::replacement(edit, o, self.0, doctor::Target::Yaml, fuel);
+                return doctor::replacement(edit, &o, self.0, doctor::Target::Yaml, fuel);
             }
         }
         Ok(None)
@@ -115,7 +116,7 @@ impl Defaults {
         let opts = doctor::parse_with(args, fuel, required)?;
         let mut selected = None;
         for o in opts.iter().filter(|o| o.key == "legacy-preset") {
-            let p = match o.value {
+            let p = match o.value.as_deref() {
                 Some("2.19") => LegacyPreset::V2_19,
                 Some("3.1") => LegacyPreset::V3_1,
                 _ => return Err(Error::Usage(UsageError::InvalidPreset)),
@@ -137,10 +138,10 @@ impl Defaults {
             ..Context::default()
         };
         let mut guards = self.0;
-        for &o in opts.iter() {
+        for o in opts.iter() {
             if o.key == "compat" {
                 const NATIVE_MODE: &str = "native";
-                match o.value {
+                match o.value.as_deref() {
                     Some(NATIVE_MODE | "weavon") => {
                         return Err(Error::Usage(UsageError::NativeConflict));
                     }
@@ -153,8 +154,8 @@ impl Defaults {
         let defaults = if let Some((file, text)) = defaults {
             check_size(text.len(), fuel)?;
             let mut report = Report::new(file, source, fuel)?;
-            let keys = defaults_options(text, &mut report, fuel)?;
-            for &o in keys.iter() {
+            let (keys, _) = defaults_options(text, &mut report, fuel)?;
+            for o in keys.iter() {
                 guards.observe(o)
             }
             doctor::inspect_with(
@@ -238,7 +239,7 @@ impl Defaults {
 fn option<'a>(key: &'a str, value: Option<&'a str>) -> doctor::Opt<'a> {
     doctor::Opt {
         key: doctor::key_alias(key),
-        value,
+        value: value.map(Cow::Borrowed),
         at: (1, 1),
         width: 1,
         dynamic: value.is_some_and(|v| v.contains(['$', '\x60'])),

@@ -757,3 +757,120 @@ fn legacy_preset_rewrites_yaml_sequences_false_booleans_math_urls_and_mapping_fi
         assert_eq!(yaml_math, cli_math, "{preset}");
     }
 }
+
+#[test]
+fn m24_ignores_markdown_bullets_and_rules_and_keeps_org_and_asciidoc_headings() {
+    let work = Work::new(
+        "m24-heading-markers",
+        &[
+            ("bullet.md", "* item\n\n## H\n"),
+            ("rule.md", "* * *\n\n## H\n"),
+            ("eq_md.md", "= not heading\n\n## H\n"),
+            ("org_h1.org", "* Top\n\n** Sub\n"),
+            ("org_h2.org", "** Sub\n"),
+            ("adoc_h1.adoc", "= Top\n\n== Sub\n"),
+            ("adoc_h2.adoc", "== Sub\n"),
+        ],
+    );
+    for (file, want_m24) in [
+        ("bullet.md", true),
+        ("rule.md", true),
+        ("eq_md.md", true),
+        ("org_h1.org", false),
+        ("org_h2.org", true),
+        ("adoc_h1.adoc", false),
+        ("adoc_h2.adoc", true),
+    ] {
+        let res = work.run(&[
+            "doctor",
+            "--migrate",
+            "--json",
+            "--from=3.1",
+            "--",
+            "pandoc",
+            "-N",
+            file,
+        ]);
+        let has_m24 = res.1.contains("\"rule\":\"M24\"");
+        assert_eq!(has_m24, want_m24, "{file}: {res:?}");
+    }
+}
+
+#[test]
+fn migrate_workflow_yaml_shell_wrappers_and_legacy_quoted_string_values() {
+    let work = Work::new(
+        "migrate-workflow-and-yaml",
+        &[
+            ("m.md", "Hello.\n"),
+            ("wf.yml", "- run: pandoc --smart a.md\n"),
+            ("true", "placeholder"),
+            ("d_true.yaml", "reference-docx: \"true\"\n"),
+            ("d_tab.yaml", "reference-docx: \"a\\tb\"\n"),
+        ],
+    );
+    let wf = work.run(&["doctor", "--migrate", "--json", "wf.yml"]);
+    assert_eq!(wf.0, Some(1), "{wf:?}");
+    assert!(wf.1.contains("\"rule\":\"M01\""), "{wf:?}");
+
+    let quoted_true = work.run(&[
+        "--legacy-preset=3.1",
+        "-d",
+        "d_true.yaml",
+        "-t",
+        "html",
+        "m.md",
+    ]);
+    assert_eq!(quoted_true.0, Some(0), "{quoted_true:?}");
+
+    let quoted_tab = work.run(&[
+        "--legacy-preset=3.1",
+        "-d",
+        "d_tab.yaml",
+        "-t",
+        "html",
+        "m.md",
+    ]);
+    assert_eq!(quoted_tab.0, Some(0), "{quoted_tab:?}");
+
+    for raw in [
+        "\"- a.docx\"",
+        "\"null\"",
+        "\"true\"",
+        "\"!x.docx\"",
+        "\"@x.docx\"",
+        "\"%x.docx\"",
+        "\"a\\\\b\"",
+        "\"a\\\"b\"",
+        "\"a\\tb\"",
+    ] {
+        let p = work.0.join("rt.yaml");
+        std::fs::write(&p, format!("reference-docx: {raw}\n")).unwrap();
+        let out = work.run(&["doctor", "--migrate", "--json", "rt.yaml"]);
+        assert_eq!(out.0, Some(1), "{raw}: {out:?}");
+        let parsed: serde_json::Value = serde_json::from_str(&out.1).unwrap();
+        let repl = parsed["reports"][0]["findings"][0]["replacement"]
+            .as_str()
+            .unwrap();
+        let orig = weavon_yaml::parse_single(
+            &format!("reference-docx: {raw}\n"),
+            weavon_yaml::Limits::default(),
+        )
+        .unwrap();
+        let reparsed =
+            weavon_yaml::parse_single(&format!("{repl}\n"), weavon_yaml::Limits::default())
+                .unwrap();
+        let orig_val = orig.get("reference-docx").unwrap().scalar_text().unwrap();
+        let new_node = reparsed.get("reference-doc").unwrap();
+        assert_eq!(new_node.scalar_text().unwrap(), orig_val, "{raw} -> {repl}");
+        assert!(
+            matches!(
+                new_node.kind,
+                weavon_yaml::Kind::Scalar {
+                    style: weavon_yaml::Style::DoubleQuoted,
+                    ..
+                }
+            ),
+            "{raw} -> {repl}"
+        );
+    }
+}

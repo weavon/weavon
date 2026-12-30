@@ -1246,3 +1246,121 @@ fn lsp_null_range_and_cross_surrogate_utf16_edits_succeed() {
         "REPLACED"
     );
 }
+
+#[test]
+fn lsp_large_edit_batch_applies_cleanly_and_formats_updated_text() {
+    let mut c = client();
+    c.open(URI, "markdown", "# A\n\nbody  \n");
+    let inserts: Vec<Value> = (0..8193)
+        .map(|i| {
+            json!({
+                "range": {
+                    "start": {"line": 0, "character": 3 + i},
+                    "end": {"line": 0, "character": 3 + i}
+                },
+                "text": "x"
+            })
+        })
+        .collect();
+    c.notify(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": URI, "version": 2}, "contentChanges": inserts}),
+    );
+    let symbols = document(&mut c, "textDocument/documentSymbol", URI);
+    assert_eq!(symbols[0]["name"].as_str().unwrap().len(), 8194);
+    let end_char = 3 + 8193;
+    c.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": URI, "version": 3},
+            "contentChanges": [
+                {"range": {"start": {"line": 0, "character": end_char}, "end": {"line": 0, "character": end_char}}, "text": "y"},
+                {"range": {"start": {"line": 0, "character": end_char + 1}, "end": {"line": 0, "character": end_char + 1}}, "text": "y"},
+                {"range": {"start": {"line": 0, "character": end_char + 2}, "end": {"line": 0, "character": end_char + 2}}, "text": "y"}
+            ]
+        }),
+    );
+    let expected_heading = format!("A{}yyy", "x".repeat(8193));
+    let symbols = document(&mut c, "textDocument/documentSymbol", URI);
+    assert_eq!(symbols[0]["name"], expected_heading);
+    let edits = document(&mut c, "textDocument/formatting", URI);
+    let formatted = edits[0]["newText"].as_str().unwrap();
+    assert!(formatted.contains(&expected_heading));
+    assert!(formatted.ends_with("body\n"));
+}
+
+#[test]
+fn lsp_over_limit_batch_marks_doc_desynced_until_full_sync_or_reopen() {
+    let mut c = client();
+    let initial = format!("# Start\n\n{}\n", "a".repeat(9 << 20));
+    c.open(URI, "markdown", &initial);
+    let extra = "b".repeat(8 << 20);
+    c.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": URI, "version": 2},
+            "contentChanges": [{
+                "range": {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 0}},
+                "text": extra
+            }]
+        }),
+    );
+    c.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": URI, "version": 3},
+            "contentChanges": [{
+                "range": {"start": {"line": 0, "character": 2}, "end": {"line": 0, "character": 2}},
+                "text": "Stale"
+            }]
+        }),
+    );
+    let fmt_err = c.response(
+        "textDocument/formatting",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    assert_eq!(fmt_err["error"]["code"], -32803, "{fmt_err}");
+    let sym_err = c.response(
+        "textDocument/documentSymbol",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    assert_eq!(sym_err["error"]["code"], -32803, "{sym_err}");
+
+    c.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": URI, "version": 4},
+            "contentChanges": [{"range": null, "text": "# Resynced\n\nbody  \n"}]
+        }),
+    );
+    let edits = document(&mut c, "textDocument/formatting", URI);
+    assert_eq!(edits[0]["newText"], "# Resynced\n\nbody\n");
+
+    let big_again = format!("# Again\n\n{}\n", "c".repeat(9 << 20));
+    c.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": URI, "version": 5},
+            "contentChanges": [{"text": big_again}]
+        }),
+    );
+    c.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": URI, "version": 6},
+            "contentChanges": [{
+                "range": {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 0}},
+                "text": "d".repeat(8 << 20)
+            }]
+        }),
+    );
+    let err2 = c.response(
+        "textDocument/formatting",
+        json!({"textDocument": {"uri": URI}}),
+    );
+    assert_eq!(err2["error"]["code"], -32803, "{err2}");
+
+    c.open(URI, "markdown", "# Reopened\n\nbody  \n");
+    let edits = document(&mut c, "textDocument/formatting", URI);
+    assert_eq!(edits[0]["newText"], "# Reopened\n\nbody\n");
+}

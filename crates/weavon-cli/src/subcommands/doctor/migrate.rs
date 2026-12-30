@@ -28,8 +28,31 @@ fn run_len(bytes: &[u8], ch: u8) -> usize {
     bytes.iter().take_while(|&&b| b == ch).count()
 }
 
+fn heading_prefix(path: &str, from: Option<&str>) -> u8 {
+    let base_from = from.and_then(|f| f.split(['+', '-']).next());
+    let ext = Path::new(path).extension().and_then(|e| e.to_str());
+    let has = |v: Option<&str>, list: &str| {
+        v.is_some_and(|s| list.split(' ').any(|k| s.eq_ignore_ascii_case(k)))
+    };
+    if has(base_from, "org") || base_from.is_none() && has(ext, "org") {
+        b'*'
+    } else if has(
+        base_from,
+        "asciidoc mediawiki dokuwiki creole twiki tikiwiki vimwiki typst",
+    ) || base_from.is_none()
+        && has(
+            ext,
+            "adoc asciidoc asc wiki mediawiki dokuwiki creole typ typst",
+        )
+    {
+        b'='
+    } else {
+        b'#'
+    }
+}
+
 #[inline(never)]
-fn first_heading_level(text: &str) -> Option<u8> {
+fn first_heading_level(text: &str, marker: u8) -> Option<u8> {
     let mut in_front = false;
     let mut fence: Option<(u8, usize)> = None;
     let mut prev_text = false;
@@ -63,9 +86,9 @@ fn first_heading_level(text: &str) -> Option<u8> {
                 continue;
             }
         }
-        if let Some(&ch @ (b'#' | b'*' | b'=')) = bytes.first() {
-            let run = run_len(bytes, ch);
-            let ok = if ch == b'#' {
+        if bytes.first() == Some(&marker) {
+            let run = run_len(bytes, marker);
+            let ok = if marker == b'#' {
                 bytes.get(run).is_none_or(|b| *b == b' ' || *b == b'\t')
             } else {
                 bytes.get(run) == Some(&b' ')
@@ -115,8 +138,9 @@ fn is_local_candidate(path: &str) -> bool {
 }
 
 #[inline(never)]
-fn positional_inputs<'a>(words: &[&'a str]) -> Vec<&'a str> {
+fn positional_inputs<'a>(words: &[&'a str]) -> (Vec<&'a str>, Option<&'a str>) {
     let mut out = Vec::new();
+    let mut from = None;
     let mut i = 0;
     if let Some(&first) = words.first() {
         let base = first.rsplit(['/', '\\']).next().unwrap_or("");
@@ -136,25 +160,38 @@ fn positional_inputs<'a>(words: &[&'a str]) -> Vec<&'a str> {
             continue;
         }
         if raw.starts_with("--") {
-            if !raw.contains('=') && opts::requires_value(raw) && i < words.len() {
+            if let Some((k, v)) = raw.split_once('=') {
+                if matches!(k, "--from" | "--read") {
+                    from = Some(v);
+                }
+            } else if opts::requires_value(raw) && i < words.len() {
+                if matches!(raw, "--from" | "--read") {
+                    from = Some(words[i]);
+                }
                 i += 1;
             }
             continue;
         }
         if raw.starts_with('-') && raw.len() > 1 {
-            if opts::requires_value(raw) && i < words.len() {
+            if matches!(raw, "-f" | "-r") && i < words.len() {
+                from = Some(words[i]);
+                i += 1;
+            } else if let Some(rest) = raw.strip_prefix("-f").or_else(|| raw.strip_prefix("-r")) {
+                from = Some(rest);
+            } else if opts::requires_value(raw) && i < words.len() {
                 i += 1;
             }
             continue;
         }
         out.push(raw);
     }
-    out
+    (out, from)
 }
 
 #[inline(never)]
-fn defaults_inputs(text: &str) -> Vec<&str> {
+fn defaults_inputs(text: &str) -> (Vec<&str>, Option<&str>) {
     let mut out = Vec::new();
+    let mut from = None;
     let mut in_list = false;
     for line in text.lines() {
         let trimmed = line.trim();
@@ -172,6 +209,15 @@ fn defaults_inputs(text: &str) -> Vec<&str> {
             in_list = false;
         }
         if let Some(rest) = trimmed
+            .strip_prefix("from:")
+            .or_else(|| trimmed.strip_prefix("reader:"))
+            .or_else(|| trimmed.strip_prefix("read:"))
+        {
+            let v = rest.trim().trim_matches(['\'', '"']);
+            if !v.is_empty() {
+                from = Some(v);
+            }
+        } else if let Some(rest) = trimmed
             .strip_prefix("input-files:")
             .or_else(|| trimmed.strip_prefix("input-file:"))
         {
@@ -192,12 +238,17 @@ fn defaults_inputs(text: &str) -> Vec<&str> {
             }
         }
     }
-    out
+    (out, from)
 }
 
 impl Scan<'_> {
     #[inline(never)]
-    fn probe_first_heading(&mut self, parent: &Path, candidates: &[&str]) -> Option<u8> {
+    fn probe_first_heading(
+        &mut self,
+        parent: &Path,
+        candidates: &[&str],
+        from: Option<&str>,
+    ) -> Option<u8> {
         for &candidate in candidates {
             if !is_local_candidate(candidate) || self.inputs >= MAX_INPUTS || self.remaining == 0 {
                 continue;
@@ -215,7 +266,7 @@ impl Scan<'_> {
             self.remaining = self.remaining.saturating_sub(bytes.len());
             if let Ok(text) = std::str::from_utf8(&bytes)
                 && !text.contains('\0')
-                && let Some(level) = first_heading_level(text)
+                && let Some(level) = first_heading_level(text, heading_prefix(candidate, from))
             {
                 return Some(level);
             }
@@ -314,8 +365,8 @@ impl Scan<'_> {
         {
             let mut ctx = self.context;
             if ctx.first_heading.is_none() {
-                let inputs = defaults_inputs(text);
-                ctx.first_heading = self.probe_first_heading(parent, &inputs);
+                let (inputs, from) = defaults_inputs(text);
+                ctx.first_heading = self.probe_first_heading(parent, &inputs, from);
             }
             doctor::defaults(name, text, ctx, &mut self.fuel)?
         } else if is_ext("lua py js mjs cjs rb css template") {
@@ -335,10 +386,13 @@ impl Scan<'_> {
                 && (text.contains("-N") || text.contains("--number-sections"))
             {
                 let mut candidates = Vec::new();
+                let mut from = None;
                 for line in text.lines() {
                     if line.contains("pandoc") {
                         let words: Vec<&str> = line.split_whitespace().collect();
-                        for input in positional_inputs(&words) {
+                        let (inputs, line_from) = positional_inputs(&words);
+                        from = from.or(line_from);
+                        for input in inputs {
                             let clean = input.trim_matches(['\'', '"', ';']);
                             if is_local_candidate(clean) {
                                 candidates.push(clean);
@@ -346,7 +400,7 @@ impl Scan<'_> {
                         }
                     }
                 }
-                ctx.first_heading = self.probe_first_heading(parent, &candidates);
+                ctx.first_heading = self.probe_first_heading(parent, &candidates, from);
             }
             doctor::script(name, text, ctx, &mut self.fuel)?
         };
@@ -410,8 +464,8 @@ pub(super) fn run(flags: &[String], job: Option<&[String]>) -> Result<i32> {
         let words: Vec<_> = job.iter().map(String::as_str).collect();
         let mut ctx = scan.context;
         if ctx.first_heading.is_none() {
-            let inputs = positional_inputs(&words);
-            ctx.first_heading = scan.probe_first_heading(Path::new(""), &inputs);
+            let (inputs, from) = positional_inputs(&words);
+            ctx.first_heading = scan.probe_first_heading(Path::new(""), &inputs, from);
         }
         if doctor::argv("argv", &words, ctx, &mut scan.fuel)
             .and_then(|r| scan.emit(r))

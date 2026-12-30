@@ -159,6 +159,12 @@ impl Lsp<'_> {
             rpc::INVALID_PARAMS,
             weavon_data::concat2("unknown document ", uri),
         ))?;
+        if doc.desynced {
+            return Err((
+                super::workspace::REQUEST_FAILED,
+                "document is out of sync".to_owned(),
+            ));
+        }
         let lines = doc.lines(self.utf8);
         let text = lines.text;
         let items: Vec<String> = match method {
