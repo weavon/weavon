@@ -188,14 +188,6 @@
       1,
       "Both keyword resolvers sort the contexts by name before spending the shared budget."
     ],
-    "crates/weavon-index/src/builder/encode.rs": [
-      2,
-      "Length sums are independent of order and the encoder sorts terms."
-    ],
-    "crates/weavon-index/src/builder/mod.rs": [
-      1,
-      "The index builder sorts terms before encoding."
-    ],
     "crates/weavon-index/src/citations/mod.rs": [
       1,
       "The list of citation matches is a vector."
@@ -203,10 +195,6 @@
     "crates/weavon-index/src/schema/scan.rs": [
       4,
       "Each node holds an ordered list of labels."
-    ],
-    "crates/weavon-index/src/segment.rs": [
-      2,
-      "The segment sorts entries and visits words in vector order."
     ],
     "crates/weavon-latex-reader-core/src/scope.rs": [
       1,

@@ -139,6 +139,7 @@ impl<'a> Decoder<'a> {
         Ok(found)
     }
 
+    #[inline(never)]
     fn expect(&mut self, expected: &Token) -> Parsed<()> {
         if self.accept(expected)? {
             Ok(())
@@ -147,6 +148,7 @@ impl<'a> Decoder<'a> {
         }
     }
 
+    #[inline(never)]
     fn ident(&mut self) -> Parsed<Text> {
         match self.next()? {
             Token::Ident(name) => Ok(name),
@@ -154,6 +156,7 @@ impl<'a> Decoder<'a> {
         }
     }
 
+    #[inline(never)]
     fn expect_ident(&mut self, expected: &str) -> Parsed<()> {
         let name = self.ident()?;
         if name == expected {
@@ -172,6 +175,7 @@ impl<'a> Decoder<'a> {
         }
     }
 
+    #[inline(never)]
     fn peel_parens(&mut self) -> Parsed<usize> {
         let mut count = 0;
         while self.token == Some(Token::Open) {
@@ -182,6 +186,7 @@ impl<'a> Decoder<'a> {
         Ok(count)
     }
 
+    #[inline(never)]
     fn close_parens(&mut self, count: usize) -> Parsed<()> {
         for _ in 0..count {
             self.expect(&Token::Close)?;
@@ -190,6 +195,7 @@ impl<'a> Decoder<'a> {
         Ok(())
     }
 
+    #[inline(never)]
     fn tuple_open(&mut self) -> Parsed<usize> {
         let opens = self.peel_parens()?;
         if opens == 0 {
@@ -198,6 +204,7 @@ impl<'a> Decoder<'a> {
         Ok(opens)
     }
 
+    #[inline(never)]
     fn tuple_after_first(&mut self, opens: usize) -> Parsed<usize> {
         let mut closed = 0;
         while closed < opens && self.token == Some(Token::Close) {
@@ -213,6 +220,7 @@ impl<'a> Decoder<'a> {
         Ok(outer)
     }
 
+    #[inline(never)]
     fn open_con(&mut self, expected: &str, ctx: Ctx) -> Parsed<usize> {
         let parens = self.peel_parens()?;
         if ctx == Ctx::Arg && parens == 0 {
@@ -222,6 +230,7 @@ impl<'a> Decoder<'a> {
         Ok(parens)
     }
 
+    #[inline(never)]
     fn open_record(&mut self, expected: &str) -> Parsed<usize> {
         let parens = self.peel_parens()?;
         self.expect_ident(expected)?;
@@ -230,12 +239,14 @@ impl<'a> Decoder<'a> {
         Ok(parens)
     }
 
+    #[inline(never)]
     fn close_record(&mut self, parens: usize) -> Parsed<()> {
         self.expect(&Token::CloseBrace)?;
         self.depth -= 1;
         self.close_parens(parens)
     }
 
+    #[inline(never)]
     fn field(&mut self, expected: &str, comma: bool) -> Parsed<()> {
         if comma {
             self.expect(&Token::Comma)?;
@@ -665,18 +676,13 @@ impl<'a> Decoder<'a> {
         }
         let inline = weavon_ast::match_name! { name.as_str(),
             "Str" => Inline::Str(self.text()?),
-            "Emph" | "Underline" | "Strong" | "Strikeout" | "Superscript" | "Subscript" | "SmallCaps" => {
-                let items = self.inlines()?;
-                match name.as_bytes()[0] {
-                    b'E' => Inline::Emph(items),
-                    b'U' => Inline::Underline(items),
-                    b'S' if name == "Strong" => Inline::Strong(items),
-                    b'S' if name == "Strikeout" => Inline::Strikeout(items),
-                    b'S' if name == "Superscript" => Inline::Superscript(items),
-                    b'S' if name == "Subscript" => Inline::Subscript(items),
-                    _ => Inline::SmallCaps(items),
-                }
-            },
+            "Emph" => Inline::Emph(self.inlines()?),
+            "Underline" => Inline::Underline(self.inlines()?),
+            "Strong" => Inline::Strong(self.inlines()?),
+            "Strikeout" => Inline::Strikeout(self.inlines()?),
+            "Superscript" => Inline::Superscript(self.inlines()?),
+            "Subscript" => Inline::Subscript(self.inlines()?),
+            "SmallCaps" => Inline::SmallCaps(self.inlines()?),
             "Quoted" => Inline::Quoted(self.variant(quote_from)?, self.inlines()?),
             "Cite" => Inline::cite(self.list(Self::citation)?, self.inlines()?),
             "Code" => Inline::code(self.attr()?, self.text()?),
@@ -685,10 +691,8 @@ impl<'a> Decoder<'a> {
             "LineBreak" => Inline::LineBreak,
             "Math" => Inline::Math(self.variant(math_from)?, self.text()?),
             "RawInline" => Inline::raw_inline(self.format()?, self.text()?),
-            "Link" | "Image" => {
-                let (attr, label, target) = (self.attr()?, self.inlines()?, self.target()?);
-                if name == "Link" { Inline::link(attr, label, target) } else { Inline::image(attr, label, target) }
-            },
+            "Link" => Inline::link(self.attr()?, self.inlines()?, self.target()?),
+            "Image" => Inline::image(self.attr()?, self.inlines()?, self.target()?),
             "Note" => Inline::Note(self.blocks()?),
             "Span" => Inline::span(self.attr()?, self.inlines()?),
             _ => return Err(ParseError),
