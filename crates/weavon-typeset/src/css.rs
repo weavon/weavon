@@ -650,14 +650,13 @@ fn declarations_with(body: &str, notes: &mut Notes) -> (Vec<(String, String)>, b
 fn margin_ends<T: Copy>(value: &str, parse: fn(&str) -> Option<T>) -> (Option<T>, Option<T>) {
     let mut parts = value.split_whitespace();
     let first = parts.next();
-    let second = parts.next();
+    parts.next();
     let third = parts.next();
     let fourth = parts.next();
     let top = first.and_then(parse);
     let bottom = if third.is_some() && (fourth.is_none() || parts.next().is_none()) {
         third.and_then(parse)
     } else {
-        let _ = second;
         top
     };
     (top, bottom)

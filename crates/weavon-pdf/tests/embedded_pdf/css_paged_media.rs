@@ -1321,6 +1321,36 @@ fn css_page_box_padding_border_background_and_margin_boxes() {
 }
 
 #[test]
+fn css_page_border_paints_top_bottom_left_right_order() {
+    let css = r#"
+        @page {
+            size: 200pt 300pt;
+            margin: 20pt;
+            border-top: 4pt solid #ff0000;
+            border-right: 4pt solid #00ff00;
+            border-bottom: 4pt solid #0000ff;
+            border-left: 4pt solid #ffff00;
+        }
+    "#;
+    let document = doc(&[("pdf-css", meta_text(css))], vec![para("Body")]);
+    let mut ctx = Context::pure();
+    let pdf = write_embedded_pdf(&document, &EmbeddedPdfOptions::default(), &mut ctx).unwrap();
+    check_structure(&pdf);
+    assert!(ctx.diagnostics().is_empty(), "{:?}", codes(&ctx));
+    let pages = content_streams(&pdf);
+    assert_eq!(pages.len(), 1);
+    let page = &pages[0];
+    let top = page.find("1 0 0 rg").expect("top border color");
+    let bottom = page.find("0 0 1 rg").expect("bottom border color");
+    let left = page.find("1 1 0 rg").expect("left border color");
+    let right = page.find("0 1 0 rg").expect("right border color");
+    assert!(
+        top < bottom && bottom < left && left < right,
+        "expected top, bottom, left, right border paint order, got ({top}, {bottom}, {left}, {right})\n{page}"
+    );
+}
+
+#[test]
 fn css_blank_nth_page_and_named_group_reset_with_custom_counters() {
     let css = r#"
         @page {

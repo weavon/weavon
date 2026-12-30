@@ -294,10 +294,9 @@ impl SourceLayout {
             };
             add_pictures(scene, source, block, &mut pictures);
             if let Some((story, _, last)) = story_items(scene, source) {
-                if let Some((_, end)) = ends.iter_mut().find(|(id, _)| *id == story) {
-                    *end = last.max(*end);
-                } else {
-                    ends.push((story, last));
+                match ends.binary_search_by_key(&story, |&(id, _)| id) {
+                    Ok(at) => ends[at].1 = last.max(ends[at].1),
+                    Err(at) => ends.insert(at, (story, last)),
                 }
             }
         }
@@ -975,5 +974,214 @@ fn rgb(color: ColorRef) -> Option<Rgb> {
             f64::from(color.b) / 255.0,
         ]),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use weavon_ast::{
+        Alignment, Caption, Cell as AstCell, ColSpec, ColWidth, Meta, Row as AstRow, TableBody,
+        TableFoot, TableHead,
+    };
+    use weavon_scene::tree::{PandocCell, TreePath};
+    use weavon_scene::{
+        Cell as SceneCell, DocSettings, Family, NonEmpty, ParaPiece, Row as SceneRow, SceneBuilder,
+        Section, Table as SceneTable, TableFormat,
+    };
+
+    fn text_para(builder: &mut SceneBuilder, story: StoryId, text: &str) -> ParaId {
+        let defaults = builder.current_defaults();
+        let mut para = Paragraph::new(defaults.para, defaults.run);
+        if !text.is_empty() {
+            para.runs
+                .push(Run::new(RunKind::Text { text: text.into() }, defaults.run));
+        }
+        builder.para(story, para).unwrap()
+    }
+
+    #[test]
+    fn large_out_of_order_word_table_story_lookups_stay_accurate_and_sorted() {
+        const ROWS: usize = 200;
+        const COLS: usize = 10;
+        const TOTAL: usize = ROWS * COLS;
+        const STRIDE: usize = 7919;
+
+        let mut builder = SceneBuilder::new(Family::Docx, DocSettings::default(), 1 << 26);
+        let body = builder.body();
+        let scene_cells: Vec<SceneCell> = (0..ROWS as u32)
+            .flat_map(|r| (0..COLS as u32).map(move |c| SceneCell::new(r, c)))
+            .collect();
+        let scene_table = SceneTable::new(
+            vec![Length::twips(1000); COLS],
+            vec![SceneRow::default(); ROWS],
+            scene_cells,
+            TableFormat::default(),
+        )
+        .unwrap();
+        let (table_id, stories) = builder.table(body, scene_table).unwrap();
+        builder
+            .attach(TreePath::top(0), Attach::Table { table: table_id })
+            .unwrap();
+
+        let mut sample_blank = None;
+        let mut ast_rows = Vec::with_capacity(ROWS);
+        for r in 0..ROWS {
+            let mut row_cells = Vec::with_capacity(COLS);
+            for c in 0..COLS {
+                let flat = r * COLS + c;
+                let word = (flat * STRIDE) % TOTAL;
+                let story = stories[word];
+                builder
+                    .attach_cell(
+                        TreePath::top(0),
+                        PandocCell::new(r as u32, c as u32),
+                        word as u32,
+                    )
+                    .unwrap();
+                if word.is_multiple_of(17) {
+                    let blank_id = text_para(&mut builder, story, "");
+                    if sample_blank.is_none() {
+                        sample_blank = Some(blank_id);
+                    }
+                    row_cells.push(AstCell::default());
+                    continue;
+                }
+                let leading = word % 2;
+                let trailing = word % 3;
+                for _ in 0..leading {
+                    let blank_id = text_para(&mut builder, story, "");
+                    if sample_blank.is_none() {
+                        sample_blank = Some(blank_id);
+                    }
+                }
+                let label = format!("c{word}");
+                let para_id = text_para(&mut builder, story, &label);
+                for _ in 0..trailing {
+                    let blank_id = text_para(&mut builder, story, "");
+                    if sample_blank.is_none() {
+                        sample_blank = Some(blank_id);
+                    }
+                }
+                let path = TreePath::top(0).child(
+                    Slot::Cell {
+                        row: r as u32,
+                        col: c as u32,
+                    },
+                    0,
+                );
+                let pieces = NonEmpty::new(vec![ParaPiece::new(para_id, 0..1)]).unwrap();
+                builder.attach(path, Attach::Paras { pieces }).unwrap();
+                row_cells.push(AstCell {
+                    content: vec![Block::Para(vec![Inline::Str(label.into())])],
+                    ..Default::default()
+                });
+            }
+            ast_rows.push(AstRow {
+                attr: Attr::default(),
+                cells: row_cells,
+            });
+        }
+        builder
+            .end_section(Section::new(SectionKind::Word {
+                section: Box::new(WordSection::default()),
+            }))
+            .unwrap();
+
+        let table_block = Block::Table(Box::new(Table {
+            attr: Attr::default(),
+            caption: Caption::default(),
+            col_specs: vec![
+                ColSpec {
+                    align: Alignment::AlignDefault,
+                    width: ColWidth::ColWidthDefault,
+                };
+                COLS
+            ],
+            head: TableHead::default(),
+            bodies: vec![TableBody {
+                attr: Attr::default(),
+                row_head_columns: 0,
+                head: Vec::new(),
+                body: ast_rows,
+            }],
+            foot: TableFoot::default(),
+        }));
+        let doc = Pandoc {
+            meta: Meta::default(),
+            blocks: vec![table_block],
+        };
+        let built = builder.finish(&doc);
+        assert!(built.faults.is_empty(), "{:?}", built.faults);
+
+        let single_blank = placed_format(&built.scene, sample_blank.unwrap())
+            .0
+            .full_height();
+        assert!(single_blank > 0.0);
+
+        let layout = SourceLayout::new(&built.scene, &doc, 1 << 30);
+        let Block::Table(ast_table) = &doc.blocks[0] else {
+            panic!("expected table");
+        };
+        let source_table = layout.table(ast_table).expect("source table");
+        for r in 0..ROWS {
+            for c in 0..COLS {
+                let flat = r * COLS + c;
+                let word = (flat * STRIDE) % TOTAL;
+                let cell = source_table.cell(r, c);
+                let expected_tail = if word.is_multiple_of(17) {
+                    single_blank
+                } else {
+                    (word % 3) as f64 * single_blank
+                };
+                assert!(
+                    (cell.tail - expected_tail).abs() < 1e-6,
+                    "cell ({r},{c}) word {word}: expected tail {expected_tail}, got {}",
+                    cell.tail
+                );
+                if !word.is_multiple_of(17) {
+                    let ast_para = &ast_table.bodies[0].body[r].cells[c].content[0];
+                    let leading_height: f64 =
+                        layout.lead(ast_para).iter().map(BlankLine::height).sum();
+                    let expected_lead = (word % 2) as f64 * single_blank;
+                    assert!(
+                        (leading_height - expected_lead).abs() < 1e-6,
+                        "cell ({r},{c}) word {word}: expected lead {expected_lead}, got {leading_height}"
+                    );
+                }
+            }
+        }
+
+        let mut walk = StoryWalk::default();
+        for pass in 0..2usize {
+            for step in 0..TOTAL {
+                let word = (step * STRIDE) % TOTAL;
+                if word.is_multiple_of(17) {
+                    continue;
+                }
+                let story = stories[word];
+                let leading = word % 2;
+                let item_idx = if pass == 0 {
+                    leading
+                } else {
+                    leading + 1 + (word % 3)
+                };
+                let (lead, page_break) = walk.gap(&built.scene, (story, item_idx, item_idx));
+                assert!(!page_break);
+                let height: f64 = lead.iter().map(BlankLine::height).sum();
+                let expected = if pass == 0 {
+                    leading as f64 * single_blank
+                } else {
+                    (word % 3) as f64 * single_blank
+                };
+                assert!(
+                    (height - expected).abs() < 1e-6,
+                    "pass {pass} word {word}: expected {expected}, got {height}"
+                );
+            }
+        }
+        let entries = walk.next_stories();
+        assert_eq!(entries.len(), TOTAL - TOTAL.div_ceil(17));
+        assert!(entries.windows(2).all(|pair| pair[0].0 < pair[1].0));
     }
 }

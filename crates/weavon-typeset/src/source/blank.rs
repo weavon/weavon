@@ -18,11 +18,11 @@ impl StoryWalk {
         scene: &SceneDoc,
         (story, first, last): (StoryId, usize, usize),
     ) -> (Vec<BlankLine>, bool) {
-        let pos = match self.next.iter().position(|(id, _)| *id == story) {
-            Some(pos) => pos,
-            None => {
-                self.next.push((story, 0));
-                self.next.len() - 1
+        let pos = match self.next.binary_search_by_key(&story, |&(id, _)| id) {
+            Ok(pos) => pos,
+            Err(pos) => {
+                self.next.insert(pos, (story, 0));
+                pos
             }
         };
         let next = &mut self.next[pos].1;
@@ -64,6 +64,11 @@ impl StoryWalk {
         let size = |id| word_section(scene, id).map(|section| section.page.size());
         word_section(scene, at).is_some_and(|s| s.start != SectionStart::Continuous)
             || size(before) != size(at)
+    }
+
+    #[cfg(test)]
+    pub(super) fn next_stories(&self) -> &[(StoryId, usize)] {
+        &self.next
     }
 }
 

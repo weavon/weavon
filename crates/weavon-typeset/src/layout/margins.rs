@@ -666,8 +666,8 @@ fn fill_box_borders(
     borders: &[Option<(Rgb, f64)>; 4],
     [x, y, w, h]: [f64; 4],
 ) {
-    for (side, border) in borders.iter().enumerate() {
-        let Some((color, width)) = *border else {
+    for side in [0, 2, 3, 1] {
+        let Some((color, width)) = borders[side] else {
             continue;
         };
         let (rx, ry, rw, rh) = match side {

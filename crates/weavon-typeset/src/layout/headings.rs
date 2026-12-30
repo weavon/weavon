@@ -364,8 +364,6 @@ impl<'d> Layout<'d, '_> {
         Ok(())
     }
 
-    /// Returns the index of the heading that holds `inlines` in the table of
-    /// contents order. Returns `None` when the table of contents is off.
     pub(super) fn anchor_page(&self, id: &str) -> Option<usize> {
         self.anchor_pages
             .binary_search_by(|(k, _)| k.as_str().cmp(id))
@@ -373,6 +371,8 @@ impl<'d> Layout<'d, '_> {
             .map(|i| self.anchor_pages[i].1)
     }
 
+    /// Returns the index of the heading that holds `inlines` in the table of
+    /// contents order. Returns `None` when the table of contents is off.
     pub(super) fn heading_anchor(&self, inlines: &[Inline]) -> Option<usize> {
         let key = heading_key(inlines);
         self.heading_index
