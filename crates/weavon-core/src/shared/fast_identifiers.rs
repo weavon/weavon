@@ -52,10 +52,44 @@ impl FastIdentifierSet {
         text
     }
 
-    #[cold]
     #[inline(never)]
     fn unique_collision(&mut self, base: &str, initial_next: usize) -> Text {
         let mut next = initial_next;
+        if base.len() <= 40 {
+            let mut buf = [0u8; 64];
+            let base_bytes = base.as_bytes();
+            buf[..base_bytes.len()].copy_from_slice(base_bytes);
+            buf[base_bytes.len()] = b'-';
+            let prefix_len = base_bytes.len() + 1;
+            loop {
+                let len = write_usize_ascii(&mut buf[prefix_len..], next) + prefix_len;
+                next += 1;
+                let candidate = std::str::from_utf8(&buf[..len]).unwrap_or("");
+                if len <= 24 {
+                    if let std::collections::hash_map::Entry::Vacant(slot) =
+                        self.used.entry(text_from(candidate))
+                    {
+                        let text = slot.key().clone();
+                        slot.insert(1);
+                        if next != initial_next + 1
+                            && let Some(counter) = self.used.get_mut(base)
+                        {
+                            *counter = next;
+                        }
+                        return text;
+                    }
+                } else if !self.used.contains_key(candidate) {
+                    if next != initial_next + 1
+                        && let Some(counter) = self.used.get_mut(base)
+                    {
+                        *counter = next;
+                    }
+                    let text = text_from(candidate);
+                    self.used.insert(text.clone(), 1);
+                    return text;
+                }
+            }
+        }
         let mut candidate = String::with_capacity(base.len() + 12);
         candidate.push_str(base);
         candidate.push('-');
@@ -76,6 +110,23 @@ impl FastIdentifierSet {
             }
         }
     }
+}
+
+#[inline(always)]
+fn write_usize_ascii(dst: &mut [u8], mut n: usize) -> usize {
+    let mut digits = [0u8; 20];
+    let mut at = digits.len();
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let len = digits.len() - at;
+    dst[..len].copy_from_slice(&digits[at..]);
+    len
 }
 
 struct AsciiId<'a> {

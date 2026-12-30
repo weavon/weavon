@@ -108,21 +108,33 @@ impl Definitions {
         self.pending.iter().map(|part| part.headers.len()).sum()
     }
 
+    pub(super) fn reserve_header_ids(&mut self, count: usize) {
+        if self.header_refs.get().is_none() && self.header_ids.capacity() < count {
+            self.header_ids.reserve(count - self.header_ids.len());
+        }
+    }
+
     pub(super) fn add_header_ref(&mut self, index: usize, id: &Text) {
         let (part, local) = split_index(index);
         let Some(header) = self.pending.get(part).and_then(|p| p.headers.get(local)) else {
             return;
         };
-        for name in header.names() {
-            let name = name.trim_start();
-            let Some(first) = name.chars().next() else {
-                continue;
-            };
-            self.longest_key = self.longest_key.max(name.len());
-            if first.is_ascii() {
-                self.header_first_bytes |= 1u128 << u32::from(first.to_ascii_lowercase());
-            } else {
-                self.ordered_lookups |= first.to_lowercase().next().is_some_and(|c| c.is_ascii());
+        if header.first_byte != 0 {
+            self.longest_key = self.longest_key.max(header.name_len as usize);
+            self.header_first_bytes |= 1u128 << u32::from(header.first_byte);
+        } else {
+            for name in header.names() {
+                let name = name.trim_start();
+                let Some(first) = name.chars().next() else {
+                    continue;
+                };
+                self.longest_key = self.longest_key.max(name.len());
+                if first.is_ascii() {
+                    self.header_first_bytes |= 1u128 << u32::from(first.to_ascii_lowercase());
+                } else {
+                    self.ordered_lookups |=
+                        first.to_lowercase().next().is_some_and(|c| c.is_ascii());
+                }
             }
         }
         if let Some(refs) = self.header_refs.get_mut() {

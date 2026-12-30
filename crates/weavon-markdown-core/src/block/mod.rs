@@ -131,6 +131,9 @@ pub struct PendingHeader {
     pub line: u32,
     pub raw_text: HeaderRaw,
     pub label: Option<Text>,
+    pub precomputed_id: Option<Text>,
+    pub name_len: u32,
+    pub first_byte: u8,
     pub has_lbracket: bool,
 }
 
