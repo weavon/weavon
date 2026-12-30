@@ -324,7 +324,7 @@ impl ActiveThreads<'_, '_> {
         }
         if cited_blocks > 0 {
             batch.next.store(0, Relaxed);
-            if cited_blocks < 16_384 || cited_chunks <= 1 {
+            if cited_blocks < 32 || cited_chunks <= 1 {
                 run_shift_loop(&batch);
             } else {
                 let dispatched = self.pool.dispatch(PoolTask::Shift(Arc::clone(&batch)));

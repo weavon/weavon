@@ -117,6 +117,28 @@ pub(crate) fn read_text_or_fallback(
     result
 }
 
+const VALUE_FLAGS: &[&str] = &[
+    "-f",
+    "-r",
+    "--from",
+    "--read",
+    "-t",
+    "-w",
+    "--to",
+    "--write",
+    "-o",
+    "--output",
+    "--compat",
+    "--syntax-highlighting",
+    "--highlight-style",
+    "--wrap",
+    "--columns",
+    "--id-prefix",
+    "--eol",
+];
+
+const BOOL_FLAGS: &[&str] = &["--no-highlight", "--ascii", "--no-config"];
+
 pub(crate) fn can_run_on_main_thread(program: &str, rest: &[String]) -> bool {
     if rest.is_empty() || program == "pandoc-lua" {
         return false;
@@ -139,30 +161,14 @@ pub(crate) fn can_run_on_main_thread(program: &str, rest: &[String]) -> bool {
                     Some((k, _)) => (k, true),
                     None => (arg.as_str(), false),
                 };
-                match flag {
-                    "-f"
-                    | "-r"
-                    | "--from"
-                    | "--read"
-                    | "-t"
-                    | "-w"
-                    | "--to"
-                    | "--write"
-                    | "-o"
-                    | "--output"
-                    | "--compat"
-                    | "--syntax-highlighting"
-                    | "--highlight-style"
-                    | "--wrap"
-                    | "--columns"
-                    | "--id-prefix"
-                    | "--eol" => {
-                        expect_value = !has_eq;
-                        continue;
-                    }
-                    "--no-highlight" | "--ascii" | "--no-config" if !has_eq => continue,
-                    _ => return false,
+                if VALUE_FLAGS.contains(&flag) {
+                    expect_value = !has_eq;
+                    continue;
                 }
+                if !has_eq && BOOL_FLAGS.contains(&flag) {
+                    continue;
+                }
+                return false;
             }
         }
         if arg == "-" || crate::convert::is_http_url(arg) || has_md_file {

@@ -55,43 +55,35 @@ impl FastIdentifierSet {
     #[inline(never)]
     fn unique_collision(&mut self, base: &str, initial_next: usize) -> Text {
         let mut next = initial_next;
-        if base.len() <= 40 {
-            let mut buf = [0u8; 64];
-            let base_bytes = base.as_bytes();
-            buf[..base_bytes.len()].copy_from_slice(base_bytes);
-            buf[base_bytes.len()] = b'-';
-            let prefix_len = base_bytes.len() + 1;
-            loop {
-                let len = write_usize_ascii(&mut buf[prefix_len..], next) + prefix_len;
-                next += 1;
-                let candidate = std::str::from_utf8(&buf[..len]).unwrap_or("");
-                if !self.used.contains_key(candidate) {
-                    if next != initial_next + 1
-                        && let Some(counter) = self.used.get_mut(base)
-                    {
-                        *counter = next;
-                    }
-                    let text = text_from(candidate);
-                    self.used.insert(text.clone(), 1);
-                    return text;
-                }
-            }
+        let mut stack = [0u8; 64];
+        let mut heap = String::new();
+        let prefix_len = base.len() + 1;
+        let use_stack = base.len() <= 40;
+        if use_stack {
+            stack[..base.len()].copy_from_slice(base.as_bytes());
+            stack[base.len()] = b'-';
+        } else {
+            heap.reserve(prefix_len + 12);
+            heap.push_str(base);
+            heap.push('-');
         }
-        let mut candidate = String::with_capacity(base.len() + 12);
-        candidate.push_str(base);
-        candidate.push('-');
-        let prefix_len = candidate.len();
         loop {
-            candidate.truncate(prefix_len);
-            super::identifiers::push_usize(&mut candidate, next);
+            let candidate = if use_stack {
+                let len = prefix_len + write_usize_ascii(&mut stack[prefix_len..], next);
+                std::str::from_utf8(&stack[..len]).unwrap_or("")
+            } else {
+                heap.truncate(prefix_len);
+                super::identifiers::push_usize(&mut heap, next);
+                heap.as_str()
+            };
             next += 1;
-            if !self.used.contains_key(candidate.as_str()) {
+            if !self.used.contains_key(candidate) {
                 if next != initial_next + 1
-                    && let Some(slot) = self.used.get_mut(base)
+                    && let Some(counter) = self.used.get_mut(base)
                 {
-                    *slot = next;
+                    *counter = next;
                 }
-                let text = text_from(&candidate);
+                let text = text_from(candidate);
                 self.used.insert(text.clone(), 1);
                 return text;
             }

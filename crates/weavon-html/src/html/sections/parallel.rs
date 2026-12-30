@@ -160,11 +160,10 @@ struct SliceResult {
     html: String,
     notes: Vec<(usize, Tape)>,
     warnings: Vec<LogMessage>,
-    actual_notes: usize,
     actual_code_blocks: usize,
 }
 
-#[inline(never)]
+#[inline]
 fn block_weight(block: &Block) -> usize {
     match block {
         Block::Para(xs) | Block::Plain(xs) => xs.len() + 4,
@@ -215,6 +214,7 @@ fn plan_slices(
     let flat_eligible = probe.html5() && probe.options.identifier_prefix.is_empty();
     let mut all_flat = flat_eligible;
     let mut total_weight = 0usize;
+    let mut weights = Vec::with_capacity(blocks.len());
     for block in blocks {
         if let Block::Header(b) = block
             && b.1
@@ -227,7 +227,9 @@ fn plan_slices(
         if all_flat && !is_flat_block(block) {
             all_flat = false;
         }
-        total_weight = total_weight.saturating_add(block_weight(block));
+        let w = block_weight(block);
+        weights.push(u32::try_from(w).unwrap_or(u32::MAX));
+        total_weight = total_weight.saturating_add(w);
     }
     if total_weight < PARALLEL_MIN_WEIGHT || (!all_flat && probe.max_depth < 64) {
         return None;
@@ -243,12 +245,12 @@ fn plan_slices(
     let mut cur_start = 0usize;
     let mut cur_open_levels = open_levels;
     let mut cur_open_len = open_len;
-    let mut cur_flat = flat_eligible;
+    let mut cur_flat = all_flat || flat_eligible;
     let mut cur_weight = 0usize;
     let mut acc_weight = 0usize;
     let mut next_target = total_weight / desired;
 
-    for (idx, block) in blocks.iter().enumerate() {
+    for (idx, (block, &w)) in blocks.iter().zip(&weights).enumerate() {
         if plans.len() + 1 < desired
             && idx > cur_start
             && acc_weight >= next_target
@@ -265,27 +267,24 @@ fn plan_slices(
             cur_start = idx;
             cur_open_levels = open_levels;
             cur_open_len = open_len;
-            cur_flat = flat_eligible;
+            cur_flat = all_flat || flat_eligible;
             cur_weight = 0;
             next_target = total_weight * (plans.len() + 1) / desired;
         }
-        if cur_flat && !is_flat_block(block) {
+        if !all_flat && cur_flat && !is_flat_block(block) {
             cur_flat = false;
         }
         if let Block::Header(b) = block {
-            if let Some(level) = probe.section_level(block) {
-                while open_len > 0 && open_levels[open_len - 1] >= level {
-                    open_len -= 1;
-                }
-                if open_len < open_levels.len() {
-                    open_levels[open_len] = level;
-                    open_len += 1;
-                }
-            } else if heading_tag(b.0).is_some() {
-                open_len = 0;
+            let level = b.0;
+            while open_len > 0 && open_levels[open_len - 1] >= level {
+                open_len -= 1;
+            }
+            if open_len < open_levels.len() {
+                open_levels[open_len] = level;
+                open_len += 1;
             }
         }
-        let w = block_weight(block);
+        let w = w as usize;
         cur_weight = cur_weight.saturating_add(w);
         acc_weight = acc_weight.saturating_add(w);
     }
@@ -353,53 +352,50 @@ fn render_slice(
         worker.section_blocks(slice, 0)?;
     }
     let html = finish_slice_html(worker)?;
-    let actual_notes = worker.notes.len();
     let actual_code_blocks = worker.code_blocks - start_code;
     Ok(SliceResult {
         html,
         notes: std::mem::take(&mut worker.notes),
         warnings: worker.warnings.take(),
-        actual_notes,
         actual_code_blocks,
     })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-struct CollectedSlices {
-    chunks: Vec<String>,
-    notes: Vec<(usize, Tape)>,
-    warnings: Vec<LogMessage>,
-    taken_note_ids: Vec<Text>,
-    total_bytes: usize,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn collect_slice_results(
+#[inline(never)]
+fn finish_parallel_chunks(
     results: Vec<Option<Result<SliceResult>>>,
     counts: Vec<SliceCounts>,
-) -> Result<Option<CollectedSlices>> {
-    let mut outcomes = Vec::with_capacity(results.len());
-    for slot in results {
-        match slot {
-            Some(Ok(res)) => outcomes.push(res),
-            Some(Err(err)) => return Err(err),
-            None => {}
-        }
-    }
-    if outcomes.len() != counts.len() {
-        return Ok(None);
-    }
-    let mut chunks = Vec::with_capacity(outcomes.len() + 1);
-    let mut notes = Vec::new();
+    blocks: &[Block],
+    options: &WriterOptions,
+    context: &mut Context,
+    version: Version,
+    width: Option<usize>,
+) -> Result<Option<Vec<String>>> {
+    let limit = usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX);
+    let total_notes = counts.iter().map(|c| c.notes).sum();
+    let mut chunks = Vec::with_capacity(results.len() + 1);
+    let mut notes = Vec::with_capacity(total_notes);
     let mut warnings = Vec::new();
     let mut taken_note_ids = Vec::new();
     let mut total_bytes = 0usize;
+    let mut mismatch = results.len() != counts.len();
 
-    for (slice_res, expected) in outcomes.into_iter().zip(counts) {
-        if slice_res.actual_notes != expected.notes
+    for (slot, expected) in results.into_iter().zip(counts) {
+        let slice_res = match slot {
+            Some(Ok(res)) => res,
+            Some(Err(err)) => return Err(err),
+            None => {
+                mismatch = true;
+                continue;
+            }
+        };
+        if mismatch
+            || slice_res.notes.len() != expected.notes
             || slice_res.actual_code_blocks != expected.code_blocks
         {
-            return Ok(None);
+            mismatch = true;
+            continue;
         }
         taken_note_ids.extend(expected.taken_note_ids);
         warnings.extend(slice_res.warnings);
@@ -412,47 +408,44 @@ fn collect_slice_results(
             chunks.push(slice_res.html);
         }
     }
-    Ok(Some(CollectedSlices {
-        chunks,
-        notes,
-        warnings,
-        taken_note_ids,
-        total_bytes,
-    }))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn append_parallel_end_notes(
-    collected: &mut CollectedSlices,
-    blocks: &[Block],
-    options: &WriterOptions,
-    context: &mut Context,
-    version: Version,
-    width: Option<usize>,
-    limit: usize,
-) -> Result<()> {
-    if collected.notes.is_empty() {
-        return Ok(());
+    if mismatch {
+        return Ok(None);
     }
-    let mut end_writer = Html::new(options, version, context, 1);
-    end_writer.note_source = blocks;
-    if end_writer.native {
-        end_writer.taken_note_ids = Some(std::mem::take(&mut collected.taken_note_ids));
+    if !notes.is_empty() {
+        let mut end_writer = Html::new(options, version, context, 1);
+        end_writer.note_source = blocks;
+        if end_writer.native {
+            end_writer.taken_note_ids = Some(taken_note_ids);
+        }
+        let note_count = notes.len();
+        end_writer.notes = notes;
+        end_writer.out = Sink::with_stop(width, limit, context.layout_stop());
+        end_writer.out.reserve(note_count.saturating_mul(128));
+        end_writer.footnote_section(ReferenceLocation::EndOfDocument, &[])?;
+        let end_html = finish_slice_html(&mut end_writer)?;
+        if !end_html.is_empty() {
+            let sep = usize::from(!chunks.is_empty());
+            total_bytes = total_bytes.saturating_add(sep + end_html.len());
+            chunks.push(end_html);
+        }
+        warnings.extend(end_writer.warnings.take());
     }
-    end_writer.notes = std::mem::take(&mut collected.notes);
-    end_writer.out = Sink::with_stop(width, limit, context.layout_stop());
-    end_writer.end_notes(ReferenceLocation::EndOfDocument, &[])?;
-    let mut end_html = finish_slice_html(&mut end_writer)?;
-    if end_html.starts_with('\n') {
-        end_html.remove(0);
+    if total_bytes > limit {
+        return Err(Error::App("The HTML output exceeds the output limit.".into_text()).into());
     }
-    if !end_html.is_empty() {
-        let sep = usize::from(!collected.chunks.is_empty());
-        collected.total_bytes = collected.total_bytes.saturating_add(sep + end_html.len());
-        collected.chunks.push(end_html);
+    while let Some(last) = chunks.last_mut() {
+        let trimmed = last.trim_end_matches('\n').len();
+        last.truncate(trimmed);
+        if last.is_empty() {
+            chunks.pop();
+        } else {
+            break;
+        }
     }
-    collected.warnings.extend(end_writer.warnings.take());
-    Ok(())
+    for warning in warnings {
+        context.report(warning);
+    }
+    Ok(Some(chunks))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -520,14 +513,16 @@ pub(crate) fn try_write_parallel_chunks(
     let gate_state = Mutex::new((0usize, None::<usize>));
     let gate_cv = Condvar::new();
 
-    let wait_phase = || {
+    let wait_phase = |wait: bool| {
         let mut st = gate_state.lock().unwrap_or_else(PoisonError::into_inner);
         st.0 += 1;
         if st.1.is_some_and(|total| st.0 >= total) {
             gate_cv.notify_all();
         }
-        while st.1.is_none_or(|total| st.0 < total) {
-            st = gate_cv.wait(st).unwrap_or_else(PoisonError::into_inner);
+        if wait {
+            while st.1.is_none_or(|total| st.0 < total) {
+                st = gate_cv.wait(st).unwrap_or_else(PoisonError::into_inner);
+            }
         }
     };
 
@@ -543,12 +538,15 @@ pub(crate) fn try_write_parallel_chunks(
         }
         counts.lock().unwrap_or_else(PoisonError::into_inner)[idx] = local_counts;
 
-        wait_phase();
+        let skip_wait = idx == 0 && !last_is_raw_or_div;
+        wait_phase(!skip_wait);
 
         if fallback_serial.load(Relaxed) || abort.load(Relaxed) {
             return;
         }
-        let (start_notes, start_code, total_notes) = {
+        let (start_notes, start_code) = if skip_wait {
+            (0, 0)
+        } else {
             let guard = counts.lock().unwrap_or_else(PoisonError::into_inner);
             let mut sn = 0usize;
             let mut sc = 0usize;
@@ -560,12 +558,12 @@ pub(crate) fn try_write_parallel_chunks(
                 }
                 tn += c.notes;
             }
-            (sn, sc, tn)
+            if last_is_raw_or_div && tn > 0 {
+                fallback_serial.store(true, Relaxed);
+                return;
+            }
+            (sn, sc)
         };
-        if last_is_raw_or_div && total_notes > 0 {
-            fallback_serial.store(true, Relaxed);
-            return;
-        }
 
         let outcome = render_slice(
             &mut worker,
@@ -611,7 +609,7 @@ pub(crate) fn try_write_parallel_chunks(
         if spawned + 1 == worker_total {
             run_worker(0, &mut first_res[0]);
         } else {
-            wait_phase();
+            wait_phase(true);
         }
     });
     drop(slots);
@@ -623,34 +621,7 @@ pub(crate) fn try_write_parallel_chunks(
     context.check_deadline()?;
 
     let counts = counts.into_inner().unwrap_or_else(PoisonError::into_inner);
-    let Some(mut collected) = collect_slice_results(results, counts)? else {
-        return Ok(None);
-    };
-    append_parallel_end_notes(
-        &mut collected,
-        blocks,
-        options,
-        context,
-        version,
-        width,
-        limits.max_output_size,
-    )?;
-    if collected.total_bytes > limits.max_output_size {
-        return Err(Error::App("The HTML output exceeds the output limit.".into_text()).into());
-    }
-    while let Some(last) = collected.chunks.last_mut() {
-        let trimmed = last.trim_end_matches('\n').len();
-        last.truncate(trimmed);
-        if last.is_empty() {
-            collected.chunks.pop();
-        } else {
-            break;
-        }
-    }
-    for warning in collected.warnings {
-        context.report(warning);
-    }
-    Ok(Some(collected.chunks))
+    finish_parallel_chunks(results, counts, blocks, options, context, version, width)
 }
 
 #[cfg(test)]

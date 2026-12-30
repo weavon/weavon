@@ -114,6 +114,21 @@ fn flush_iov(
     Ok(())
 }
 
+fn push_iov<'a>(
+    writer: &mut dyn std::io::Write,
+    iov: &mut [std::io::IoSlice<'a>; 32],
+    count: &mut usize,
+    bytes: &'a [u8],
+) -> std::io::Result<()> {
+    if *count == iov.len() {
+        flush_iov(writer, &mut iov[..*count])?;
+        *count = 0;
+    }
+    iov[*count] = std::io::IoSlice::new(bytes);
+    *count += 1;
+    Ok(())
+}
+
 fn write_chunks_vectored(
     writer: &mut dyn std::io::Write,
     chunks: &[String],
@@ -125,29 +140,14 @@ fn write_chunks_vectored(
     let mut count = 0usize;
     for (idx, chunk) in chunks.iter().enumerate() {
         if idx > 0 {
-            if count == iov.len() {
-                flush_iov(writer, &mut iov[..count])?;
-                count = 0;
-            }
-            iov[count] = std::io::IoSlice::new(b"\n");
-            count += 1;
+            push_iov(writer, &mut iov, &mut count, b"\n")?;
         }
         if !chunk.is_empty() {
-            if count == iov.len() {
-                flush_iov(writer, &mut iov[..count])?;
-                count = 0;
-            }
-            iov[count] = std::io::IoSlice::new(chunk.as_bytes());
-            count += 1;
+            push_iov(writer, &mut iov, &mut count, chunk.as_bytes())?;
         }
     }
     if chunks.last().is_none_or(|last| !last.ends_with('\n')) {
-        if count == iov.len() {
-            flush_iov(writer, &mut iov[..count])?;
-            count = 0;
-        }
-        iov[count] = std::io::IoSlice::new(b"\n");
-        count += 1;
+        push_iov(writer, &mut iov, &mut count, b"\n")?;
     }
     flush_iov(writer, &mut iov[..count])
 }
@@ -158,24 +158,21 @@ pub(super) fn write_output_chunks(
     output: Option<&str>,
     chunks: &[String],
 ) -> Result<()> {
-    match output {
-        Some(path) => write_file(path, &|file| write_chunks_vectored(file, chunks)),
-        None if mode.is_native() && std::io::stdout().is_terminal() => {
-            Ok(crate::write_stdout(&chunks_to_bytes(chunks))?)
-        }
-        None => {
-            crate::memory::check_peak();
-            let total_len: usize =
-                chunks.iter().map(String::len).sum::<usize>() + chunks.len().max(1);
-            let mut stream = match stdout_stream() {
-                Ok(stream) => stream,
-                Err(error) => return crate::stdout_result(Err(error)),
-            };
-            let written = write_chunks_vectored(&mut stream, chunks).and_then(|()| stream.flush());
-            crate::memory::finish_staging();
-            stdout_result(mode, written, total_len)
-        }
+    if let Some(path) = output {
+        return write_file(path, &|file| write_chunks_vectored(file, chunks));
     }
+    if mode.is_native() && std::io::stdout().is_terminal() {
+        return Ok(crate::write_stdout(&chunks_to_bytes(chunks))?);
+    }
+    crate::memory::check_peak();
+    let total_len: usize = chunks.iter().map(String::len).sum::<usize>() + chunks.len().max(1);
+    let mut stream = match stdout_stream() {
+        Ok(stream) => stream,
+        Err(error) => return crate::stdout_result(Err(error)),
+    };
+    let written = write_chunks_vectored(&mut stream, chunks).and_then(|()| stream.flush());
+    crate::memory::finish_staging();
+    stdout_result(mode, written, total_len)
 }
 
 /// Writes the output to a file or to standard output.
