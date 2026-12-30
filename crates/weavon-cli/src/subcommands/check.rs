@@ -552,12 +552,40 @@ fn check_input(input: &str, sandbox: bool, bundle: bool) -> Result<Vec<u8>> {
 }
 
 fn pdf_or_sniffed(bytes: &[u8], fallback: &'static str) -> String {
-    if weavon_cos::Version::from_header(bytes).is_some() {
+    if crate::companion::pdf::is_pdf_bytes(bytes) {
         FormatId::Pdf.as_str()
     } else {
         fallback
     }
     .to_owned()
+}
+
+fn check_pdf_standard(
+    bytes: &[u8],
+    pdf_input: bool,
+    standard: weavon_pdf::ComplianceStandard,
+    format: DiagnosticFormat,
+) -> Result<(i32, String)> {
+    if !pdf_input {
+        return Err(opt_err!("Give a PDF file to check."));
+    }
+    let report = weavon_pdf::check_pdf_compliance(bytes, standard);
+    let text = match format {
+        DiagnosticFormat::Json => report.format_json(),
+        DiagnosticFormat::Human => report.format_human(),
+        DiagnosticFormat::Sarif => {
+            return Err(opt_err!("Choose human or json for PDF compliance."));
+        }
+    };
+    Ok((i32::from(!report.passed), text))
+}
+
+fn check_names_with(checks: u8, own_checks: Vec<&'static str>) -> Vec<&'static str> {
+    let mut names = check_names(checks);
+    for name in own_checks {
+        names.insert(names.partition_point(|other| *other < name), name);
+    }
+    names
 }
 
 fn run(
@@ -594,6 +622,8 @@ fn run(
     if settings.from.is_none() {
         let sniffed = weavon::sniff_format(&bytes);
         if sniffed.format == FormatId::Pdf.as_str()
+            || (sniffed.confidence == weavon::SniffConfidence::Fallback
+                && crate::companion::pdf::sniffs_as_pdf(input, &bytes))
             || input
                 .rsplit_once('.')
                 .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("pdf"))
@@ -606,19 +636,7 @@ fn run(
         .as_deref()
         .is_some_and(|s| FormatSpec::parse(s).name == FormatId::Pdf);
     if let Some(standard) = standard {
-        if !pdf_input {
-            return Err(opt_err!("Give a PDF file to check."));
-        }
-        let report = weavon_pdf::check_pdf_compliance(&bytes, standard);
-        let text = match format {
-            DiagnosticFormat::Json => report.format_json(),
-            DiagnosticFormat::Human => report.format_human(),
-            DiagnosticFormat::Sarif => {
-                return Err(opt_err!("Choose human or json for PDF compliance."));
-            }
-        };
-        crate::write_output(text.as_bytes())?;
-        return Ok(i32::from(!report.passed));
+        return check_pdf_standard(&bytes, pdf_input, standard, format);
     }
     if preflight {
         return preflight::check(
@@ -719,16 +737,8 @@ fn run(
         }
     };
     let mut snapshot = Some(bytes);
-    let conversion = if converts {
-        let preloaded = if bundle.is_some() {
-            snapshot.clone()
-        } else {
-            snapshot.take()
-        };
-        convert(settings, input.to_owned(), preloaded)?
-    } else {
-        Conversion::default()
-    };
+    let conversion =
+        run_check_conversion(converts, bundle.is_some(), settings, input, &mut snapshot)?;
     if checks & FONTS != 0 {
         for mut diagnostic in conversion.diagnostics {
             diagnostic.primary = None;
@@ -749,10 +759,7 @@ fn run(
         diagnostics: has_findings.then_some((diagnostics, sources)),
         loss: conversion.loss,
     };
-    let mut names = check_names(checks);
-    for name in own_checks {
-        names.insert(names.partition_point(|other| *other < name), name);
-    }
+    let names = check_names_with(checks, own_checks);
     if code == 0
         && let (Some(path), Some(bytes)) = (bundle, snapshot)
     {
@@ -774,6 +781,24 @@ fn run(
         code.max(status),
         render_with_details(&details, &report, format, &names, structured),
     ))
+}
+
+fn run_check_conversion(
+    converts: bool,
+    keep_snapshot: bool,
+    settings: Settings,
+    input: &str,
+    snapshot: &mut Option<Vec<u8>>,
+) -> Result<Conversion> {
+    if !converts {
+        return Ok(Conversion::default());
+    }
+    let preloaded = if keep_snapshot {
+        snapshot.clone()
+    } else {
+        snapshot.take()
+    };
+    convert(settings, input.to_owned(), preloaded)
 }
 
 fn enforce_check_sandbox(

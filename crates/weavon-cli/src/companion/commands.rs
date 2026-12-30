@@ -29,9 +29,14 @@ fn peer(name: &str) -> Result<Peer> {
     }
 }
 
+const PACK_USAGE: &str = "Usage: weavon pack install press|proof [--from DIR]\n       weavon pack import DIR\n       weavon pack list\n       weavon pack verify press|proof\n       weavon doctor pack\n\nOptions:\n      --from DIR   Install a signed companion pack from DIR.\n  -h, --help       Show this text.\n";
+
 pub(crate) fn pack_command(args: &[String], doctor: bool, json: crate::JsonMode) -> Result<i32> {
-    let usage = "Usage: weavon pack install press|proof [--from DIR]\n       weavon pack import DIR\n       weavon pack list\n       weavon pack verify press|proof\n       weavon doctor pack\n";
+    let usage = PACK_USAGE;
     if matches!(args, [arg] if arg == "--help" || arg == "-h") {
+        if json == crate::JsonMode::Output {
+            return crate::help::json(Some("pack"));
+        }
         crate::write_stdout(usage.as_bytes())?;
         return Ok(0);
     }

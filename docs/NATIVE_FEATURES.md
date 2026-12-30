@@ -448,7 +448,7 @@ and compares the new result with the signed digest.
 ```sh
 weavon check invoice bill.xml --closure rules/closure.bin
 weavon pack import rules
-weavon check bill.xml --for SCENARIO
+weavon check invoice bill.xml --for SCENARIO
 ```
 
 Use the scenario from the signed press descriptor. An import verifies the

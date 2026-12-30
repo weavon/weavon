@@ -2,14 +2,120 @@ use super::{Digest32, Error, Grant, InstalledHost, JobMeta, Operation, Peer, Req
 use super::{Record, RecordLimits, records};
 use crate::lists::CollectVec as _;
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use weavon::byte_source::ByteSource;
 use weavon::{Context, Diagnostic};
 use weavon_companion_ipc::glyph;
 use weavon_companion_ipc::protocol::FailCode;
-use weavon_cos::{CosDoc, CosError, CosLimits, Limit, StreamStageDecoder};
+use weavon_cos::{CosDoc, CosError, CosLimits, Limit, ParsePolicy, StreamStageDecoder};
+
+pub(crate) fn has_pdf_header(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(1024)];
+    head.windows(5).enumerate().any(|(at, window)| {
+        if window != b"%PDF-" {
+            return false;
+        }
+        let mut rest = &head[at + 5..];
+        let digits = |slice: &mut &[u8]| {
+            let count = slice.iter().take_while(|b| b.is_ascii_digit()).count();
+            *slice = &slice[count..];
+            count > 0
+        };
+        if !digits(&mut rest) {
+            return false;
+        }
+        let Some(after_dot) = rest.strip_prefix(b".") else {
+            return false;
+        };
+        rest = after_dot;
+        if !digits(&mut rest) {
+            return false;
+        }
+        while let [b' ' | b'\t', tail @ ..] = rest {
+            rest = tail;
+        }
+        matches!(rest, [] | [b'\r' | b'\n', ..])
+    })
+}
+
+pub(crate) fn is_cos_pdf(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(1024)];
+    if !head.windows(5).any(|window| window == b"%PDF-") {
+        return false;
+    }
+    let limits = CosLimits {
+        policy: ParsePolicy::Repair,
+        ..CosLimits::default()
+    };
+    matches!(
+        CosDoc::open(&weavon::byte_source::SliceSource(bytes), limits),
+        Ok(_) | Err(CosError::Encrypted)
+    )
+}
+
+fn looks_like_text_prefix(prefix: &[u8]) -> bool {
+    let trimmed = prefix.trim_ascii_start();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(trimmed) else {
+        return false;
+    };
+    if text
+        .bytes()
+        .any(|b| b < 0x20 && !matches!(b, b'\t' | b'\r' | b'\n'))
+    {
+        return false;
+    }
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty()
+            || line.starts_with("```")
+            || line.starts_with("~~~")
+            || line.starts_with("# ")
+            || line.starts_with("## ")
+            || line.starts_with("### ")
+            || line.split_once(':').is_some_and(|(key, rest)| {
+                !rest.is_empty()
+                    && (key.eq_ignore_ascii_case("from")
+                        || key.eq_ignore_ascii_case("to")
+                        || key.eq_ignore_ascii_case("subject")
+                        || key.eq_ignore_ascii_case("date"))
+            })
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn sniffs_as_pdf(name: &str, bytes: &[u8]) -> bool {
+    if weavon::formats::native_extension_format(name).is_some()
+        || !bytes.trim_ascii_end().ends_with(b"%%EOF")
+    {
+        return false;
+    }
+    let head = &bytes[..bytes.len().min(1024)];
+    let Some(header_at) = head.windows(5).position(|window| window == b"%PDF-") else {
+        return false;
+    };
+    !looks_like_text_prefix(&head[..header_at]) && is_cos_pdf(bytes)
+}
+
+pub(crate) fn sniff_input_format(name: &str, bytes: &[u8]) -> crate::Result<String> {
+    if weavon::sniff_format(bytes).confidence == weavon::SniffConfidence::Fallback
+        && sniffs_as_pdf(name, bytes)
+    {
+        return Ok(weavon::FormatId::Pdf.as_str().to_owned());
+    }
+    Ok(weavon::formats::native_input_format(name, bytes)?.to_owned())
+}
+
+pub(crate) fn is_pdf_bytes(bytes: &[u8]) -> bool {
+    has_pdf_header(bytes) || is_cos_pdf(bytes)
+}
 
 pub(crate) fn digest(bytes: &[u8]) -> Digest32 {
     Digest32::from_bytes(*weavon::revision::Sha256Digest::of(bytes).as_bytes())
@@ -28,6 +134,7 @@ pub(crate) fn grant(op: Operation) -> Grant {
 pub(crate) struct Stages {
     host: Option<InstalledHost>,
     decoded: RefCell<BTreeMap<Digest32, Vec<u8>>>,
+    invalid: RefCell<BTreeSet<Digest32>>,
     remaining: Cell<usize>,
     fuel: Cell<u64>,
     deadline: Instant,
@@ -44,6 +151,7 @@ impl Stages {
                 commands::host(Peer::Press).ok()
             },
             decoded: RefCell::default(),
+            invalid: RefCell::default(),
             remaining: Cell::new(64 << 20),
             fuel: Cell::new(grant.steps),
             deadline: Instant::now() + Duration::from_millis(grant.ms),
@@ -55,6 +163,7 @@ impl Stages {
     pub(crate) fn inspect(&self, source: &dyn ByteSource) -> Vec<String> {
         let mut issues = Vec::new();
         let limits = CosLimits {
+            policy: ParsePolicy::Repair,
             deadline: Some(self.deadline),
             ..CosLimits::default()
         };
@@ -89,8 +198,19 @@ impl Stages {
         Ok(())
     }
 
+    pub(crate) fn require_press(&self, source: &dyn ByteSource) -> crate::Result<()> {
+        let issues = self.inspect(source);
+        if self.refused.get() {
+            return Err(commands::missing(
+                Peer::Press,
+                &format!("{} ", issues.join(" ")),
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn require_pdf(&self, bytes: &[u8]) -> crate::Result<bool> {
-        let pdf = weavon_cos::Version::from_header(bytes).is_some();
+        let pdf = is_pdf_bytes(bytes);
         if pdf {
             self.require(&weavon::byte_source::SliceSource(bytes))?;
         }
@@ -197,6 +317,9 @@ impl Stages {
             }
             return Ok(bytes.clone());
         }
+        if self.invalid.borrow().contains(&key) {
+            return Err(Error::PeerFailed(FailCode::Invalid));
+        }
         let host = self.host.as_ref().ok_or(Error::UnverifiedPeer)?;
         let reply = host
             .run_metered(
@@ -208,6 +331,9 @@ impl Stages {
                 self.deadline,
             )
             .inspect_err(|error| {
+                if matches!(error, Error::PeerFailed(FailCode::Invalid)) {
+                    self.invalid.borrow_mut().insert(key);
+                }
                 if matches!(error, Error::PeerFailed(_) | Error::GrantExceeded) {
                     self.fuel.set(fuel.saturating_sub(grant.steps));
                 }

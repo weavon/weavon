@@ -109,7 +109,7 @@ fn read_input(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     file.by_ref()
         .take(PDF_HEADER_WINDOW)
         .read_to_end(&mut bytes)?;
-    let limit = if weavon_cos::Version::from_header(&bytes).is_some() {
+    let limit = if crate::companion::pdf::is_pdf_bytes(&bytes) {
         records::MAX_PDF_BODY
     } else {
         records::MAX_XML
@@ -128,6 +128,7 @@ fn embedded(bytes: &[u8], profile: &str) -> Option<Invoice> {
         max_decoded_len: records::MAX_XML,
         ..CosLimits::default()
     };
+    let max_ref_depth = limits.max_ref_depth;
     let doc = CosDoc::open(&source, limits).ok()?;
     let Indirect::Object(Object::Dict(catalog)) = doc.get_object(doc.root()?).ok()? else {
         return None;
@@ -135,8 +136,24 @@ fn embedded(bytes: &[u8], profile: &str) -> Option<Invoice> {
     let Indirect::Object(Object::Array(files)) = doc.resolve(catalog.get(b"AF")?).ok()? else {
         return None;
     };
+    let resolve_holder = |object: &Object| -> Option<(Option<weavon_cos::ObjRef>, Indirect)> {
+        let Object::Ref(mut current) = *object else {
+            return Some((None, Indirect::Object(object.clone())));
+        };
+        let mut seen = Vec::new();
+        loop {
+            if seen.contains(&current) || seen.len() == max_ref_depth {
+                return None;
+            }
+            seen.push(current);
+            match doc.get_object(current).ok()? {
+                Indirect::Object(Object::Ref(next)) => current = next,
+                found => return Some((Some(current), found)),
+            }
+        }
+    };
     let mut specs = files.iter().filter_map(|file| {
-        let Indirect::Object(Object::Dict(spec)) = doc.resolve(file).ok()? else {
+        let (holder, Indirect::Object(Object::Dict(spec))) = resolve_holder(file)? else {
             return None;
         };
         let is_invoice = [b"UF".as_slice(), b"F"].into_iter().any(|key| {
@@ -148,10 +165,10 @@ fn embedded(bytes: &[u8], profile: &str) -> Option<Invoice> {
                 })
                 .is_some_and(|name| INVOICE_FILES.contains(&name.as_str()))
         });
-        is_invoice.then_some(spec)
+        is_invoice.then_some((holder, spec))
     });
-    let spec = specs.next()?;
-    if specs.next().is_some() {
+    let (holder, spec) = specs.next()?;
+    if specs.any(|(other_holder, other_spec)| other_holder != holder || other_spec != spec) {
         return None;
     }
     let Indirect::Object(Object::Dict(ef)) = doc.resolve(spec.get(b"EF")?).ok()? else {
@@ -311,17 +328,17 @@ pub(super) fn check(arguments: &[String], structured: bool) -> Result<i32> {
         match arg {
             Arg::Positional(path) if source.is_none() => source = Some(path),
             Arg::Positional(path) => return Err(args.extra(path)),
-            Arg::Option(name) => weavon::ast::match_name! { name,
+            Arg::Option(name) => match name {
                 "--for" if scenario.is_none() => scenario = Some(args.text()?),
                 "--closure" if closure.is_none() => closure = Some(Path::new(args.text()?)),
                 "--sandbox" => {
                     args.flag()?;
                     sandbox = true;
-                },
+                }
                 "--format" | "--diagnostics" => {
                     format = DiagnosticFormat::parse(args.text()?)
                         .ok_or_else(|| opt_err!("Give a valid format."))?;
-                },
+                }
                 _ => return Err(args.unknown()),
             },
         }
@@ -365,7 +382,7 @@ pub(super) fn check(arguments: &[String], structured: bool) -> Result<i32> {
         return fail(true);
     };
     let outer = digest(&input);
-    let invoice = if weavon_cos::Version::from_header(&input).is_some() {
+    let invoice = if crate::companion::pdf::is_pdf_bytes(&input) {
         let parsed = Stages::scope(false, |stages| {
             stages.require(&SliceSource(&input))?;
             Ok::<_, crate::BoxError>(embedded(&input, &policy.profile))
