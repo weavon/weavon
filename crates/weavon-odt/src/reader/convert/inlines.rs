@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_archive::gather::{Put as _, exact, one};
 use weavon_archive::mathml::mathml_to_tex;
 use weavon_archive::media::{base64_decode, image_size_and_mime, is_safe_media_path};
 use weavon_archive::xml::{self, XmlBudget, XmlElement, XmlNode, XmlOptions};
@@ -173,7 +174,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     Some(Inline::SoftBreak | Inline::LineBreak) => 1,
                     _ => 0,
                 };
-                out.extend(std::iter::repeat_n(Inline::Space, count - joined));
+                out.put_all(std::iter::repeat_n(Inline::Space, count - joined));
             }
         } else if is_el(el, TEXT, "tab") {
             // Multiple consecutive tabs/spaces collapse to one Space (verified in `tab.native`).
@@ -265,7 +266,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 note_num: 0,
                 hash: 0,
             };
-            out.push(Inline::cite(vec![citation], inner));
+            out.put(Inline::cite(one(citation), inner));
         } else if is_el(el, DRAW, "frame") {
             self.convert_frame(el, depth + 1, out)?;
         } else if is_el(el, OFFICE, "annotation")
@@ -639,8 +640,8 @@ pub(super) fn apply_text_props(mut inlines: Vec<Inline>, props: TextProps) -> Ve
         inlines = vec![Inline::Emph(inlines)];
     }
     match props.vertical {
-        Some(VerticalPos::Super) => inlines = vec![Inline::Superscript(inlines)],
-        Some(VerticalPos::Sub) => inlines = vec![Inline::Subscript(inlines)],
+        Some(VerticalPos::Super) => inlines = one(Inline::Superscript(inlines)),
+        Some(VerticalPos::Sub) => inlines = one(Inline::Subscript(inlines)),
         _ => {}
     }
     inlines
@@ -662,40 +663,22 @@ fn push_collapsed_code_text(text: &str, out: &mut String) {
 }
 
 fn push_prose_text(text: &str, out: &mut Vec<Inline>) {
-    let mut word = weavon_ast::Text::default();
-    let mut in_space = matches!(
-        out.last(),
-        Some(Inline::Space | Inline::SoftBreak | Inline::LineBreak)
-    );
-    for ch in text.chars() {
-        if ch == '\n' {
-            if !word.is_empty() {
-                out.push(Inline::Str(std::mem::take(&mut word)));
-            }
-            match out.last() {
-                Some(Inline::LineBreak | Inline::SoftBreak) => {}
-                Some(Inline::Space) => {
-                    out.pop();
-                    out.push(Inline::SoftBreak);
-                }
-                _ => out.push(Inline::SoftBreak),
-            }
-            in_space = true;
-        } else if ch == ' ' || ch == '\t' || ch == '\r' {
-            if !word.is_empty() {
-                out.push(Inline::Str(std::mem::take(&mut word)));
-            }
-            if !in_space {
-                out.push(Inline::Space);
-                in_space = true;
-            }
-        } else {
-            in_space = false;
-            word.push(ch);
+    let mut rest = text;
+    while !rest.is_empty() {
+        let end = rest.find([' ', '\t', '\r', '\n']).unwrap_or(rest.len());
+        let word = weavon_core::shared::str_to(rest, end);
+        if !word.is_empty() {
+            out.push(Inline::Str(word.into()));
         }
-    }
-    if !word.is_empty() {
-        out.push(Inline::Str(word));
+        let mut after = weavon_core::shared::str_from(rest, end).chars();
+        match (after.next(), out.last_mut()) {
+            (None, _) | (Some('\n'), Some(Inline::LineBreak | Inline::SoftBreak)) => {}
+            (Some('\n'), Some(space @ Inline::Space)) => *space = Inline::SoftBreak,
+            (Some('\n'), _) => out.push(Inline::SoftBreak),
+            (_, Some(Inline::Space | Inline::SoftBreak | Inline::LineBreak)) => {}
+            _ => out.push(Inline::Space),
+        }
+        rest = after.as_str();
     }
 }
 
@@ -725,7 +708,7 @@ pub(super) fn normalize_inlines(inlines: Vec<Inline>) -> Vec<Inline> {
             (_, item) => out.push(item),
         }
     }
-    out
+    exact(out)
 }
 
 pub(super) fn is_effectively_empty(inlines: &[Inline]) -> bool {
@@ -756,7 +739,7 @@ pub(super) fn strip_leading_caption_separator(inlines: Vec<Inline>) -> Vec<Inlin
         } else if trimmed.len() != s.len() {
             let owned = trimmed.to_owned();
             iter.next();
-            let mut rest = vec![Inline::Str(weavon_core::shared::text_owned(owned))];
+            let mut rest = one(Inline::Str(weavon_core::shared::text_owned(owned)));
             rest.extend(iter);
             return rest;
         }

@@ -1,7 +1,7 @@
 mod lists;
 
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, exact, one};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Alignment, Attr, Block, Cell, ColSpec, Inline, MathType, Meta, MetaValue, Pandoc, Row, Table,
@@ -180,11 +180,11 @@ impl Parser {
                     .map_or(0, |at| at + 1),
             );
         }
-        Ok(items)
+        Ok(exact(items))
     }
 
     fn blocks(&mut self, source: &mut Lines<'_>) -> Result<Vec<Block>> {
-        let mut quotes = vec![Vec::new()];
+        let mut quotes = one(Vec::new());
         let mut at = 0;
         while at < source.lines.len() {
             let line = source.line(at);
@@ -239,7 +239,7 @@ impl Parser {
                     at += 1;
                 }
                 let text = join_lines(source.lines.get(start..at).unwrap_or_default());
-                Block::BlockQuote(vec![Block::Plain(self.inlines(&text, depth + 1, false)?)])
+                Block::BlockQuote(one(Block::Plain(self.inlines(&text, depth + 1, false)?)))
             } else {
                 let items = self.paragraph(source, &mut at, depth)?;
                 if items.is_empty() {
@@ -708,7 +708,7 @@ impl Parser {
         table.bodies.push(body);
         let block = Block::Table(Box::new(table));
         Ok(if centered {
-            Block::div(class("center"), vec![block])
+            Block::div(class("center"), one(block))
         } else {
             block
         })
@@ -741,7 +741,7 @@ fn close_quote(quotes: &mut Vec<Vec<Block>>) {
     if let Some(blocks) = quotes.pop()
         && let Some(parent) = quotes.last_mut()
     {
-        parent.push(Block::BlockQuote(blocks));
+        parent.put(Block::BlockQuote(blocks));
     }
 }
 

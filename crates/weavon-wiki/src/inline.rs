@@ -1,3 +1,4 @@
+use crate::gather::{exact, one};
 use weavon_core::shared::is_haskell_alphanum;
 mod delimiters;
 mod links;
@@ -93,9 +94,8 @@ impl Parser<'_> {
         depth: usize,
         delimiters: &Delimiters,
     ) -> Result<Vec<Inline>> {
-        Ok(self
-            .inline_run(scan, start, end, depth, delimiters, None)?
-            .0)
+        let (items, _) = self.inline_run(scan, start, end, depth, delimiters, None)?;
+        Ok(exact(items))
     }
 
     fn inline_run(
@@ -315,7 +315,7 @@ impl Parser<'_> {
             let target = url.replace('|', "%7C");
             result.push(link(
                 Attr::default(),
-                vec![Inline::Str(weavon_core::shared::text_from(url))],
+                one(Inline::Str(weavon_core::shared::text_from(url))),
                 &target,
                 "",
             ));
@@ -423,10 +423,10 @@ impl Parser<'_> {
             Attr::new(
                 "",
                 vec![],
-                vec![(
+                one((
                     weavon_core::shared::text_from("color"),
                     weavon_core::shared::text_from(color),
-                )],
+                )),
             ),
             content,
         );
@@ -481,7 +481,7 @@ impl Parser<'_> {
                 at + address.len() + 2,
                 Some(link(
                     Attr::default(),
-                    vec![Inline::Str(weavon_core::shared::text_from(address))],
+                    one(Inline::Str(weavon_core::shared::text_from(address))),
                     &weavon_data::concat2("mailto:", address),
                     "",
                 )),
@@ -651,10 +651,10 @@ impl Parser<'_> {
                         let s = body.trim();
                         if let Some(value) = s.strip_prefix("''").and_then(|x| x.strip_suffix("''"))
                         {
-                            Inline::Emph(vec![Inline::code(
+                            Inline::Emph(one(Inline::code(
                                 Attr::default(),
                                 weavon_core::shared::text_from(value),
-                            )])
+                            )))
                         } else {
                             code
                         }
@@ -794,7 +794,7 @@ fn letter_run(text: &str) -> usize {
     let bytes = text.as_bytes();
     let letters = bytes
         .iter()
-        .take_while(|b| b.is_ascii_alphanumeric())
+        .take_while(|b| matches!(b, b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z'))
         .count();
     letters + usize::from(letters > 0 && bytes.get(letters) == Some(&b','))
 }

@@ -407,7 +407,8 @@ impl<'a> Scanner<'a> {
 
 fn cell(text: &str) -> Cell {
     let bytes = text.as_bytes();
-    let mut parts = Vec::new();
+    let spaces = bytes.iter().filter(|&&byte| byte == b' ').count().min(64);
+    let mut parts = Vec::with_capacity(2 * spaces + usize::from(!bytes.is_empty()));
     let mut pos = 0;
     while let Some(&byte) = bytes.get(pos) {
         let start = pos;
@@ -426,14 +427,9 @@ fn cell(text: &str) -> Cell {
             pos += 1;
         }
         if !blank {
-            let word = Inline::Str(weavon_core::shared::text_from(
+            parts.push(Inline::Str(weavon_core::shared::text_from(
                 weavon_core::shared::str_range(text, start, pos),
-            ));
-            if parts.is_empty() && pos == bytes.len() {
-                parts = vec![word];
-            } else {
-                parts.push(word);
-            }
+            )));
         } else if bytes.get(pos) != Some(&b'\n') && !matches!(parts.last(), Some(Inline::LineBreak))
         {
             parts.push(Inline::Space);

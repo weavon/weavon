@@ -61,6 +61,7 @@ pub(super) fn push_case_folded(
         return out(c);
     }
     match c {
+        '\0'..='\x7F' => out(c.to_ascii_lowercase()),
         '\u{00DF}' | '\u{1E9E}' => out('s') || out('s'),
         '\u{017F}' => out('s'),
         '\u{03C2}' => out('\u{03C3}'),
@@ -275,7 +276,7 @@ fn push_window(window: &mut VecDeque<char>, pattern: &Pattern, c: char) -> bool 
         window.pop_front();
     }
     window.push_back(c);
-    window.len() == len && window.iter().eq(&pattern.chars)
+    pattern.chars.last() == Some(&c) && window.iter().eq(&pattern.chars)
 }
 
 impl<'p> CharMatcher<'p> {

@@ -1,3 +1,4 @@
+use crate::gather::{exact, one};
 use weavon_core::shared::is_haskell_alphanum;
 mod entities;
 mod index;
@@ -148,7 +149,7 @@ impl Parser<'_> {
         while matches!(output.last(), Some(Inline::Space | Inline::SoftBreak)) {
             output.pop();
         }
-        Ok(output)
+        Ok(exact(output))
     }
 
     #[allow(
@@ -339,7 +340,7 @@ impl Parser<'_> {
                 pos + url.len(),
                 Inline::link(
                     Attr::default(),
-                    vec![Inline::Str(weavon_core::shared::text_from(url))],
+                    one(Inline::Str(weavon_core::shared::text_from(url))),
                     Target::new(url.replace('[', "%5B").replace(']', "%5D"), ""),
                 ),
             );
@@ -510,7 +511,7 @@ impl Parser<'_> {
         let Some(body) = self.macros.get(name) else {
             return Ok(None);
         };
-        let mut arguments = vec![String::new()];
+        let mut arguments = one(String::new());
         let mut chars = args.chars().peekable();
         let mut nested = 0usize;
         while let Some(c) = chars.next() {
