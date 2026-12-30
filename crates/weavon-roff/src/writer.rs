@@ -25,7 +25,7 @@ macro_rules! value_doc {
 }
 
 mod depth;
-mod glyphs;
+pub(crate) mod glyphs;
 mod highlight;
 mod inline;
 mod table;
