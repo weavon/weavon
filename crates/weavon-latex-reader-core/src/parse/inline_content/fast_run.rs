@@ -320,7 +320,8 @@ impl FastRun<'_> {
                 return Ok(ControlFlow::Break(()));
             };
             scan = end;
-            if raw_fast::may_start_raw_dimension(tokens, scan, self.input, self.pool) {
+            if raw_fast::may_start_raw_dimension(tokens, scan, self.input, self.pool, self.context)?
+            {
                 return Ok(ControlFlow::Break(()));
             }
         }

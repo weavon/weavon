@@ -4,7 +4,7 @@ use weavon_core::shared::is_haskell_alpha;
 use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
-    pub(super) fn verbatim(&mut self, name: &str) -> Option<Block> {
+    pub(super) fn verbatim(&mut self, name: &str) -> R<Option<Block>> {
         let body = match self.peek_raw().copied() {
             Some(tok) if tok.tag() == KindTag::Verbatim => {
                 self.bump();
@@ -13,14 +13,35 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             _ => std::borrow::Cow::Borrowed(""),
         };
         if name == "comment" {
-            return None;
+            return Ok(None);
         }
-        let (attr, body) = code_attributes(name, &body);
+        let (attr, body) = code_attributes(name, &body, self.context)?;
+        if !self.native_features && self.copies <= self.cell_copies && self.peek_raw().is_none() {
+            return Ok(Some(Block::code_block(attr, Text::default())));
+        }
         let trimmed = body.trim_start_matches([' ', '\t']);
         let body = trimmed.strip_prefix('\n').unwrap_or(body);
         let end = body.trim_end_matches([' ', '\t']);
         let body = end.strip_suffix('\n').unwrap_or(body);
-        Some(Block::code_block(attr, text_from(body)))
+        let content = if body.len() <= BYTES_PER_DEADLINE_CHECK {
+            text_from(body)
+        } else {
+            let mut out = Text::with_capacity(body.len());
+            let mut pos = 0;
+            while pos < body.len() {
+                if pos > 0 && self.is_late() {
+                    return Err(Stop::Late);
+                }
+                let mut next = body.len().min(pos + BYTES_PER_DEADLINE_CHECK);
+                while next < body.len() && !body.is_char_boundary(next) {
+                    next += 1;
+                }
+                out.push_str(body.at(pos..next));
+                pos = next;
+            }
+            out
+        };
+        Ok(Some(Block::code_block(attr, content)))
     }
 
     /// Consumes an unknown command after its name was peeked: the name, a
@@ -155,6 +176,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 }
                 self.bump();
             }
+            if self.late.get() {
+                return Err(Stop::Late);
+            }
             self.bump();
             self.tokens_until_close_or_end_checked()?;
         } else {
@@ -187,6 +211,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 break;
             }
             body.push_str(token_text);
+        }
+        if self.late.get() {
+            return Err(Stop::Late);
         }
         let Some((count, line, column, after)) = closing else {
             return Ok(false);
@@ -329,7 +356,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 let mut brace_depth = 0usize;
                 let mut unbalanced_brace = false;
                 let mut expanded_len = 0usize;
-                for tok in cmd_tokens.iter().skip(1) {
+                for (i, tok) in cmd_tokens.iter().skip(1).enumerate() {
+                    if i & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                        return Err(Stop::Late);
+                    }
                     if tok.tag() == KindTag::Word
                         || tok.is_group_word()
                         || (tok.tag() == KindTag::Symbol && self.can_expand(tok))
@@ -638,26 +668,31 @@ pub(super) fn listing_extension(path: &str) -> Option<&'static str> {
 }
 
 /// the start of the verbatim body.
-pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) {
+pub(super) fn code_attributes<'a>(
+    name: &str,
+    body: &'a str,
+    context: &Context,
+) -> R<(Attr, &'a str)> {
     if name == "code" {
-        return (
+        return Ok((
             Attr::new(
                 "",
                 vec!["haskell".into_text(), "literate".into_text()],
                 vec![],
             ),
             body,
-        );
+        ));
     }
     let mut attr = Attr::default();
     if !weavon_ast::is_name!(name, "Verbatim" | "lstlisting" | "minted") {
-        return (attr, body);
+        return Ok((attr, body));
     }
     let mut body = body;
     let mut minted_number_lines = false;
-    if let Some((options, rest)) = split_balanced_bracket(strip_verbatim_option_gap(body)) {
+    if let Some((options, rest)) = split_balanced_bracket(strip_verbatim_option_gap(body), context)?
+    {
         body = rest;
-        let _ = for_each_kv_option(options, None, &mut |key, value| {
+        for_each_kv_option(options, Some(context), &mut |key, value| {
             match (name, key, value) {
                 ("lstlisting", "language", _) => attr.classes.push(listings_language(value)),
                 ("Verbatim" | "lstlisting", "numbers", "left") => {
@@ -674,7 +709,7 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
             };
             attr.attributes
                 .push((text_from(attr_key), text_from(value)));
-        });
+        })?;
     }
     if name == "minted"
         && let Some((language, rest)) = strip_verbatim_option_gap(body)
@@ -687,7 +722,7 @@ pub(super) fn code_attributes<'a>(name: &str, body: &'a str) -> (Attr, &'a str) 
     if minted_number_lines {
         attr.classes.push("numberLines".into_text());
     }
-    (attr, body)
+    Ok((attr, body))
 }
 
 fn strip_verbatim_option_gap(body: &str) -> &str {
@@ -702,11 +737,18 @@ fn strip_verbatim_option_gap(body: &str) -> &str {
     rest
 }
 
-fn split_balanced_bracket(text: &str) -> Option<(&str, &str)> {
-    let inner = text.strip_prefix('[')?;
+fn split_balanced_bracket<'a>(text: &'a str, context: &Context) -> R<Option<(&'a str, &'a str)>> {
+    let Some(inner) = text.strip_prefix('[') else {
+        return Ok(None);
+    };
     let mut brace_depth = 0usize;
     let mut escaped = false;
-    for (offset, ch) in inner.char_indices() {
+    for (step, (offset, ch)) in inner.char_indices().enumerate() {
+        if step & (BYTES_PER_DEADLINE_CHECK - 1) == BYTES_PER_DEADLINE_CHECK - 1
+            && context.check_deadline().is_err()
+        {
+            return Err(Stop::Late);
+        }
         if escaped {
             escaped = false;
             continue;
@@ -715,9 +757,11 @@ fn split_balanced_bracket(text: &str) -> Option<(&str, &str)> {
             '\\' => escaped = true,
             '{' => brace_depth += 1,
             '}' => brace_depth = brace_depth.saturating_sub(1),
-            ']' if brace_depth == 0 => return Some((inner.at(..offset), inner.at(offset + 1..))),
+            ']' if brace_depth == 0 => {
+                return Ok(Some((inner.at(..offset), inner.at(offset + 1..))));
+            }
             _ => {}
         }
     }
-    None
+    Ok(None)
 }

@@ -36,6 +36,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                         .get(at)
                         .is_some_and(|tok| matches!(tok.tag(), KindTag::Space | KindTag::Newline))
                     {
+                        if self.must_stop_at(at) {
+                            return false;
+                        }
                         at += 1;
                     }
                     if !self
@@ -137,12 +140,15 @@ impl<'a, 'c> Parser<'a, 'c> {
             return true;
         }
         let depths = self.group_depths.get_or_init(|| {
-            GroupDepths::new_with_ends(self.scan_tokens().map(|(_, tok)| {
-                (
-                    self.group_kind(tok),
-                    tok.tag() == KindTag::Word && self.is_word(tok, "end"),
-                )
-            }))
+            GroupDepths::new_with_ends_checked(
+                self.scan_tokens().map(|(_, tok)| {
+                    (
+                        self.group_kind(tok),
+                        tok.tag() == KindTag::Word && self.is_word(tok, "end"),
+                    )
+                }),
+                &mut || !self.late.get() && !self.is_late(),
+            )
         });
         if !depths.closes(self.raw_position(), nesting) {
             return true;
@@ -295,8 +301,15 @@ impl<'a, 'c> Parser<'a, 'c> {
             && tok.tag() == KindTag::Par
         {
             if let Some(end) = &self.package_end {
-                let nls = self.tok_text(tok).bytes().filter(|&b| b == b'\n').count();
-                let (line, col) = if nls > 2 {
+                let Some(more_than_two) = stream::has_more_than_n_newlines_checked(
+                    self.tok_text(tok).as_bytes(),
+                    2,
+                    self.context,
+                ) else {
+                    self.late.set(true);
+                    return Err(Stop::Late);
+                };
+                let (line, col) = if more_than_two {
                     (self.tok_position(tok).0 + 2, 1)
                 } else {
                     (end.line, end.column)
@@ -681,39 +694,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    /// The error of Pandoc for a construct that the input ends inside. In a
-    /// package file, the error names the end of that file. Native mode
-    /// closes the construct there, as LaTeX does.
-    pub fn ends_inside(&self, message: &str) -> R<()> {
-        if self.native_features {
-            return Ok(());
-        }
-        if let Some(end) = &self.package_end {
-            if self.copies > self.cell_copies {
-                return Ok(());
-            }
-            return Err(Stop::Unexpected(
-                format!(
-                    "Error at \"{}\" (line {}, column {}):\n{message}",
-                    end.source, end.line, end.column
-                )
-                .into(),
-            ));
-        }
-        let lines = self.line_offsets().len() - usize::from(self.input.ends_with('\n'));
-        let line = u32::try_from(lines + 1).unwrap_or(u32::MAX);
-        self.stop_at(line, 2, message)
-    }
-
-    /// The parse error at a position of the input. A rule that reads a copy
-    /// of tokens has no such error, as in [`Parser::ends_inside`].
-    pub fn stop_at(&self, line: u32, column: u32, message: &str) -> R<()> {
-        if self.copies > self.cell_copies {
-            return Ok(());
-        }
-        Err(self.error_at_position(line, column, message))
-    }
-
     /// Pandoc stops when the argument of a text style command is not
     /// there. Oracle matrices `errors/eofarg-*` and `errors/argap-*`: the
     /// command reads its argument after spaces, line ends and blank lines,
@@ -728,10 +708,20 @@ impl<'a, 'c> Parser<'a, 'c> {
 
     pub fn require_link_text(&mut self) -> R<()> {
         self.skip_spaces();
-        let paragraph_gap = self.peek_raw().is_some_and(|tok| {
-            tok.tag() == KindTag::Par
-                && self.tok_text(tok).bytes().filter(|&b| b == b'\n').count() > 1
-        });
+        let paragraph_gap = match self.peek_raw() {
+            Some(tok) if tok.tag() == KindTag::Par => {
+                let Some(more) = stream::has_more_than_n_newlines_checked(
+                    self.tok_text(tok).as_bytes(),
+                    1,
+                    self.context,
+                ) else {
+                    self.late.set(true);
+                    return Err(Stop::Late);
+                };
+                more
+            }
+            _ => false,
+        };
         self.skip_blank();
         if self.peek_raw().is_none() {
             self.ends_inside(if paragraph_gap {
@@ -773,145 +763,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.bump();
             self.skip_argument_tokens();
         }
-    }
-
-    /// The parse error of Pandoc for the next token.
-    pub fn unexpected(&self) -> Stop {
-        if let Some((call, origin, with_note)) = self.expansion_call {
-            return self.macro_not_found(&call, origin, false, with_note);
-        }
-        let Some(tok) = self.peek_raw() else {
-            return Stop::Unexpected(Text::default());
-        };
-        let shown = if let Some(name) = self.tok_word(tok) {
-            let spelling = self.diagnostic_spelling(tok, self.ahead().nth(1));
-            format!(
-                "(CtrlSeq \"{name}\") {}",
-                weavon_ast::json::show_string(&spelling)
-            )
-        } else if let Kind::Param(n @ 1..) = tok.kind() {
-            weavon_ast::join_text!("(Arg ", n, ") \"#", n, "\"")
-        } else {
-            weavon_ast::join_text!("Symbol \"", self.tok_first_text(tok), "\"")
-        };
-        let SourcePos {
-            source,
-            line,
-            column,
-        } = self.tok_source_pos(tok);
-        let source = if source.is_empty() {
-            String::new()
-        } else {
-            weavon_ast::join_text!("\"", source, "\" ")
-        };
-        let message = format!(
-            "unexpected Tok {source}(line {line}, column {column}) {shown}\nexpecting end of input"
-        );
-        // Pandoc names no file and shows no source line for an error at the
-        // first token of the input.
-        if (line, column) == (1, 1) && self.pending.is_empty() {
-            return Stop::Unexpected(
-                weavon_ast::join_text!("Error at \"source\" (line 1, column 1):\n", message).into(),
-            );
-        }
-        self.error_at(tok, &message)
-    }
-
-    /// A parse error at `tok`, with the source line and a caret, as Pandoc
-    /// prints it. An error in an included file has no source line.
-    pub fn error_at(&self, tok: &Tok, message: &str) -> Stop {
-        self.error_at_origin(self.tok_origin(tok), message)
-    }
-
-    /// Formats Pandoc's `Error at (line L, column C):unknown parse error`
-    /// diagnostic (no newline after the colon) right after `tok`.
-    pub fn unknown_parse_error_after(&self, tok: &Tok) -> Stop {
-        let origin = self.tok_origin(tok);
-        let (line, col) = self.resolve_origin(origin);
-        let column = col.saturating_add(1);
-        if let Origin::Token(included) = origin
-            && let Some((name, ..)) = self.pool.included_position(included.span)
-        {
-            return Stop::Unexpected(
-                format!("Error at \"{name}\" (line {line}, column {column}):unknown parse error")
-                    .into(),
-            );
-        }
-        let offsets = self.line_offsets();
-        let index = usize::try_from(line).unwrap_or(1).saturating_sub(1);
-        let source_line = offsets.get(index).map_or("", |&start| {
-            let end = offsets.get(index + 1).copied().unwrap_or(self.input.len());
-            self.input.at(start..end).trim_end_matches(['\r', '\n'])
-        });
-        let caret = " ".repeat(usize::try_from(column).unwrap_or(1).saturating_sub(1));
-        let source = if self.source_name.is_empty() {
-            String::new()
-        } else {
-            format!("\"{}\" ", self.source_name)
-        };
-        Stop::Unexpected(
-            format!(
-                "Error at {source}(line {line}, column {column}):unknown parse error\n{source_line}\n{caret}^"
-            )
-            .into(),
-        )
-    }
-
-    /// `error_at` for the token of `origin`.
-    pub fn error_at_origin(&self, origin: Origin, message: &str) -> Stop {
-        let (line, column) = self.resolve_origin(origin);
-        if let Origin::Token(included) = origin
-            && let Some((name, ..)) = self.pool.included_position(included.span)
-        {
-            return Stop::Unexpected(
-                format!("Error at \"{name}\" (line {line}, column {column}):\n{message}").into(),
-            );
-        }
-        self.error_at_position(line, column, message)
-    }
-
-    pub fn error_at_position(&self, line: u32, column: u32, message: &str) -> Stop {
-        if self.div_rule.drops_error_text {
-            return Stop::Unexpected(message.into());
-        }
-        let offsets = self.line_offsets();
-        let index = usize::try_from(line).unwrap_or(1).saturating_sub(1);
-        let source_line = offsets.get(index).map_or("", |&start| {
-            let end = offsets.get(index + 1).copied().unwrap_or(self.input.len());
-            self.input.at(start..end).trim_end_matches(['\r', '\n'])
-        });
-        #[cfg(any(test, feature = "test-hooks"))]
-        COPIED_LINE_BYTES.set(COPIED_LINE_BYTES.get() + source_line.len());
-        let caret = " ".repeat(usize::try_from(column).unwrap_or(1).saturating_sub(1));
-        let source = if self.source_name.is_empty() {
-            String::new()
-        } else {
-            weavon_ast::join_text!("\"", self.source_name, "\" ")
-        };
-        Stop::Unexpected(
-            format!(
-                "Error at {source}(line {line}, column {column}):\n{message}\n{source_line}\n{caret}^"
-            )
-            .into(),
-        )
-    }
-
-    pub fn macro_not_found(
-        &self,
-        call: &Tok,
-        origin: Origin,
-        paragraph: bool,
-        with_note: bool,
-    ) -> Stop {
-        let call_text = self.tok_text(call);
-        let name = self.tok_word(call).unwrap_or(call_text);
-        let prefix = if paragraph { "() or " } else { "" };
-        let (line, column) = self.resolve_origin(origin);
-        let spelling = weavon_ast::json::show_string(call_text);
-        let note = if with_note { "\nMacro not found" } else { "" };
-        self.error_at_position(line, column, &format!(
-            "unexpected {prefix}Tok (line {line}, column {column}) (CtrlSeq \"{name}\") {spelling}\nexpecting end of input{note}"
-        ))
     }
 
     /// Pandoc stops with a parse error when a command that needs an

@@ -42,8 +42,54 @@ pub fn reader(format: &str) -> Option<Reader> {
     (format == FormatId::Latex).then(|| Reader::Text(Arc::new(read)))
 }
 
+fn sources_as_cow_checked<'a>(
+    sources: &'a Sources,
+    context: &Context,
+) -> Result<std::borrow::Cow<'a, str>> {
+    match sources.0.as_slice() {
+        [] => Ok(std::borrow::Cow::Borrowed("")),
+        [source] if source.text.is_empty() || source.text.ends_with('\n') => {
+            Ok(std::borrow::Cow::Borrowed(source.text.as_str()))
+        }
+        slice => {
+            let mut total_len = slice.len().saturating_sub(1);
+            for source in slice {
+                total_len += source.text.len();
+                if !source.text.is_empty() && !source.text.ends_with('\n') {
+                    total_len += 1;
+                }
+            }
+            let mut out = String::with_capacity(total_len);
+            let step = weavon_latex_reader_core::tokens::BYTES_PER_DEADLINE_CHECK;
+            for (index, source) in slice.iter().enumerate() {
+                if index > 0 {
+                    out.push('\n');
+                }
+                let text = source.text.as_str();
+                let mut pos = 0;
+                while pos < text.len() {
+                    if pos > 0 {
+                        context.check_deadline()?;
+                    }
+                    let mut end = text.len().min(pos + step);
+                    while end < text.len() && !text.is_char_boundary(end) {
+                        end += 1;
+                    }
+                    out.push_str(&text[pos..end]);
+                    pos = end;
+                }
+                if !text.is_empty() && !text.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+            Ok(std::borrow::Cow::Owned(out))
+        }
+    }
+}
+
 fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Result<Pandoc> {
-    let input = sources.as_cow();
+    context.check_deadline()?;
+    let input = sources_as_cow_checked(sources, context)?;
     let native = options.native_features || context.compat_mode().is_native();
     let mut parser = match new_parser(&input, options.extensions, context) {
         Ok(parser) => parser,

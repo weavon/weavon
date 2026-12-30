@@ -867,6 +867,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 .get(scan)
                 .is_some_and(|t| t.tag() == KindTag::Space)
             {
+                if self.must_stop_at(scan) {
+                    return Err(Stop::Late);
+                }
                 scan += 1;
             }
         }
@@ -874,7 +877,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             && next.span.is_source()
             && next.tag() != KindTag::Open
             && raw_options_end(&self.tokens, scan, self.option_source(), &mut 0)? == Some(scan)
-            && !may_start_raw_dimension(&self.tokens, scan, self.input, &self.pool)
+            && !may_start_raw_dimension(&self.tokens, scan, self.input, &self.pool, self.context)?
         {
             let suffix_end = if scan == self.position + 1 {
                 start + tok.span.len()

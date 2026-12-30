@@ -27,7 +27,7 @@ fn count_utf8_chars(bytes: &[u8]) -> usize {
 
 #[cold]
 #[inline(never)]
-fn count_utf8_chars_checked(bytes: &[u8], context: &Context) -> u32 {
+pub(super) fn count_utf8_chars_checked(bytes: &[u8], context: &Context) -> u32 {
     let mut total = 0usize;
     for (ci, chunk) in bytes.chunks(BYTES_PER_DEADLINE_CHECK).enumerate() {
         if ci > 0 && context.check_deadline().is_err() {
@@ -36,6 +36,39 @@ fn count_utf8_chars_checked(bytes: &[u8], context: &Context) -> u32 {
         total = total.saturating_add(count_utf8_chars(chunk));
     }
     u32::try_from(total).unwrap_or(u32::MAX)
+}
+
+pub(crate) fn count_newlines_checked(bytes: &[u8], context: &Context) -> Option<usize> {
+    let mut count = 0usize;
+    for (ci, chunk) in bytes.chunks(BYTES_PER_DEADLINE_CHECK).enumerate() {
+        if ci > 0 && context.check_deadline().is_err() {
+            return None;
+        }
+        count += chunk.iter().filter(|&&b| b == b'\n').count();
+    }
+    Some(count)
+}
+
+pub(crate) fn has_more_than_n_newlines_checked(
+    bytes: &[u8],
+    limit: usize,
+    context: &Context,
+) -> Option<bool> {
+    let mut count = 0usize;
+    for (ci, chunk) in bytes.chunks(BYTES_PER_DEADLINE_CHECK).enumerate() {
+        if ci > 0 && context.check_deadline().is_err() {
+            return None;
+        }
+        for &b in chunk {
+            if b == b'\n' {
+                count += 1;
+                if count > limit {
+                    return Some(true);
+                }
+            }
+        }
+    }
+    Some(false)
 }
 
 #[cold]

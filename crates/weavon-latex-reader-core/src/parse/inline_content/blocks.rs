@@ -60,12 +60,16 @@ impl<'a, 'c> Parser<'a, 'c> {
                     }
                 }
                 if pos > self.position {
-                    self.bumps += pos - self.position;
+                    let skipped = pos - self.position;
+                    self.bumps += skipped;
                     self.position = pos;
                     self.expansion_call = None;
                     // A space, a line end or a comment is a complete first
                     // element of an environment body.
                     self.mark_body_progress();
+                    if skipped >= MAX_FAST_SCAN_TOKENS && self.is_late() {
+                        return Err(Stop::Late);
+                    }
                 }
             } else if self.spans.is_some() {
                 self.finish_span_round(span_round.take(), blocks);
@@ -310,6 +314,9 @@ impl<'a, 'c> Parser<'a, 'c> {
                     .get(at)
                     .is_some_and(|tok| tok.tag() == KindTag::Space)
                 {
+                    if self.must_stop_at(at) {
+                        return None;
+                    }
                     at += 1;
                 }
             }

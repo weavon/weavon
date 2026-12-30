@@ -93,6 +93,7 @@ impl Parser<'_, '_> {
 /// The group depth before each input token, in one pass. With it, a scan
 /// for the close of open groups is one lookup. See
 /// [`Parser::group_word_unclosed_in_input`].
+#[derive(Default)]
 pub struct GroupDepths {
     /// The depth before each token, and after the last token.
     before: Vec<i64>,
@@ -109,6 +110,13 @@ impl GroupDepths {
     }
 
     pub fn new_with_ends(items: impl Iterator<Item = (Kind, bool)>) -> Self {
+        Self::new_with_ends_checked(items, &mut || true)
+    }
+
+    pub fn new_with_ends_checked(
+        items: impl Iterator<Item = (Kind, bool)>,
+        keep_going: &mut dyn FnMut() -> bool,
+    ) -> Self {
         let mut before = Vec::new();
         let mut opens = Vec::new();
         let mut depth = 0i64;
@@ -128,10 +136,24 @@ impl GroupDepths {
             }
         }
         before.push(depth);
-        let mut least_from = before.clone();
-        for least in least_from.iter_mut().rev() {
-            depth = depth.min(*least);
-            *least = depth;
+        if !keep_going() {
+            return Self::default();
+        }
+        let mut least_from = Vec::with_capacity(before.len());
+        for chunk in before.chunks(DEADLINE_STEPS) {
+            if !keep_going() {
+                return Self::default();
+            }
+            least_from.extend_from_slice(chunk);
+        }
+        for chunk in least_from.rchunks_mut(DEADLINE_STEPS) {
+            if !keep_going() {
+                return Self::default();
+            }
+            for least in chunk.iter_mut().rev() {
+                depth = depth.min(*least);
+                *least = depth;
+            }
         }
         Self {
             before,

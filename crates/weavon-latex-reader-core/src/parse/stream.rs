@@ -1,9 +1,11 @@
 use super::*;
 use weavon_ast::slicing::{EditExt as _, SliceExt as _};
 
+mod errors;
 mod line_cursor;
-use line_cursor::line_starts;
+pub(crate) use line_cursor::has_more_than_n_newlines_checked;
 pub use line_cursor::{advance_line_cursor, offset_line_column_in};
+use line_cursor::{count_newlines_checked, count_utf8_chars_checked, line_starts};
 
 /// The state of the guard of one parser loop: the consumed count at the
 /// start of its last round.
@@ -83,6 +85,38 @@ impl<'a, 'c> Parser<'a, 'c> {
     pub fn line_offsets(&self) -> &[usize] {
         self.line_offsets
             .get_or_init(|| line_starts(self.input, self.context).0)
+    }
+
+    pub fn line_offsets_checked(&self) -> R<&[usize]> {
+        if self.late.get() || self.context.check_deadline().is_err() {
+            self.late.set(true);
+            return Err(Stop::Late);
+        }
+        if let Some(offsets) = self.line_offsets.get() {
+            return Ok(offsets);
+        }
+        let (built, ok) = line_starts(self.input, self.context);
+        if !ok {
+            self.late.set(true);
+            return Err(Stop::Late);
+        }
+        Ok(self.line_offsets.get_or_init(|| built))
+    }
+
+    pub(crate) fn input_line_count_checked(&self) -> R<usize> {
+        if self.late.get() || self.context.check_deadline().is_err() {
+            self.late.set(true);
+            return Err(Stop::Late);
+        }
+        let trailing = usize::from(self.input.ends_with('\n'));
+        if let Some(offsets) = self.line_offsets.get() {
+            return Ok(offsets.len() - trailing);
+        }
+        let Some(newlines) = count_newlines_checked(self.input.as_bytes(), self.context) else {
+            self.late.set(true);
+            return Err(Stop::Late);
+        };
+        Ok(1 + newlines - trailing)
     }
 
     /// Computes the 1-based `(line, column)` of a byte offset in `self.input`.
@@ -717,12 +751,25 @@ impl<'a, 'c> Parser<'a, 'c> {
         let lines = text.strip_suffix('\n').unwrap_or(text);
         let mut last_line = text;
         if let Some(last) = lines.rfind('\n') {
-            let ends = lines.bytes().filter(|&byte| byte == b'\n').count();
+            let ends = if lines.len() <= BYTES_PER_DEADLINE_CHECK {
+                lines.bytes().filter(|&byte| byte == b'\n').count()
+            } else {
+                let Some(count) = count_newlines_checked(lines.as_bytes(), self.context) else {
+                    self.late.set(true);
+                    return pos;
+                };
+                count
+            };
             pos.line = pos.line.saturating_add(ends as u32);
             pos.column = 1;
             last_line = text.at(last + 1..);
         }
-        pos.column = pos.column.saturating_add(last_line.chars().count() as u32);
+        let cols = if last_line.len() <= BYTES_PER_DEADLINE_CHECK {
+            u32::try_from(last_line.chars().count()).unwrap_or(u32::MAX)
+        } else {
+            count_utf8_chars_checked(last_line.as_bytes(), self.context)
+        };
+        pos.column = pos.column.saturating_add(cols);
         pos
     }
 }

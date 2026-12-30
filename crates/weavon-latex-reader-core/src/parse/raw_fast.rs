@@ -208,7 +208,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             return Ok(false);
         };
         pos = end;
-        if may_start_raw_dimension(&self.tokens, pos, self.input, &self.pool) {
+        if may_start_raw_dimension(&self.tokens, pos, self.input, &self.pool, self.context)? {
             return Ok(false);
         }
         let (after_groups, closed) = skip_raw_brace_groups(
@@ -307,12 +307,18 @@ pub fn may_start_raw_dimension(
     mut pos: usize,
     input: &str,
     pool: &TextPool,
-) -> bool {
+    context: &Context,
+) -> R<bool> {
+    let mut steps = 0usize;
     while tokens
         .get(pos)
         .is_some_and(|tok| tok.tag() == KindTag::Space)
     {
         pos += 1;
+        steps += 1;
+        if steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
     }
     if tokens
         .get(pos)
@@ -324,12 +330,16 @@ pub fn may_start_raw_dimension(
             .is_some_and(|tok| tok.tag() == KindTag::Space)
         {
             pos += 1;
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
+                return Err(Stop::Late);
+            }
         }
     }
     let Some(&tok) = tokens.get(pos) else {
-        return false;
+        return Ok(false);
     };
-    match tok.tag() {
+    Ok(match tok.tag() {
         KindTag::Other => matches!(tok.raw_payload() as u8, b'=' | b'-' | b'.'),
         KindTag::Letters | KindTag::TextRun => tok
             .text(input, pool)
@@ -337,7 +347,7 @@ pub fn may_start_raw_dimension(
             .first()
             .is_some_and(u8::is_ascii_digit),
         _ => false,
-    }
+    })
 }
 
 pub struct OptionSource<'r> {
@@ -364,10 +374,13 @@ pub fn raw_options_end(
 ) -> R<Option<usize>> {
     let mut steps = 0usize;
     let mut gap = scan;
-    while tokens
-        .get(gap)
-        .is_some_and(|tok| is_option_space(tok.tag()))
-    {
+    let mut newlines = 0usize;
+    while let Some(tok) = tokens.get(gap) {
+        match tok.tag() {
+            KindTag::Space | KindTag::Comment => {}
+            KindTag::Newline if newlines == 0 => newlines = 1,
+            _ => break,
+        }
         gap += 1;
         steps += 1;
         if steps & (DEADLINE_STEPS - 1) == 0 && source.context.check_deadline().is_err() {

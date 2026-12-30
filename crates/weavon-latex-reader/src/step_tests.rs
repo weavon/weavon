@@ -414,3 +414,68 @@ fn links_with_macro_closed_groups_take_linear_steps() {
         );
     }
 }
+
+#[test]
+fn unclosed_verbatim_reports_exact_line_without_building_line_offsets() {
+    let input = format!("\\begin{{lstlisting}}\n{}", "a b\n".repeat(4_000));
+    let mut context = Context::pure();
+    let mut parser =
+        new_parser(&input, weavon_core::Extensions::default(), &mut context).expect("parser");
+    let err = Cold(&mut parser).document().expect_err("unclosed");
+    assert_eq!(
+        err,
+        crate::parse::Stop::Unexpected(
+            "Error at (line 4002, column 2):\nunexpected end of input\nexpecting \\end{lstlisting}\n\n ^"
+                .into()
+        )
+    );
+    assert!(parser.line_offsets.get().is_none());
+}
+
+#[test]
+fn cancelled_error_formatting_returns_late_without_caching_partial_offsets() {
+    let input = "a b\n".repeat(10_000);
+    let token = weavon_core::CancelToken::new();
+    let mut context = Context::pure();
+    context.set_cancel_token(Some(token.clone()));
+    let parser =
+        new_parser(&input, weavon_core::Extensions::default(), &mut context).expect("parser");
+    token.cancel();
+    assert_eq!(
+        parser.ends_inside("unexpected end of input"),
+        Err(crate::parse::Stop::Late)
+    );
+    assert_eq!(
+        parser.error_at_position(1, 1, "boom"),
+        crate::parse::Stop::Late
+    );
+    assert!(parser.line_offsets.get().is_none());
+}
+
+#[test]
+fn sources_without_trailing_newline_stop_when_cancelled() {
+    let input = format!("\\foo{}[a]", "%\n".repeat(20_000));
+    let token = weavon_core::CancelToken::new();
+    token.cancel();
+    let mut context = Context::pure();
+    context.set_cancel_token(Some(token));
+    let err = crate::read(
+        &weavon_core::Sources::from_text(input),
+        &weavon_core::ReaderOptions::default(),
+        &mut context,
+    )
+    .expect_err("cancelled");
+    assert_eq!(err, weavon_core::Error::Cancelled);
+
+    let mut ok_context = Context::pure();
+    let doc = crate::read(
+        &weavon_core::Sources::from_text(format!("\\foo{}[a]", "%\n".repeat(100))),
+        &options("latex"),
+        &mut ok_context,
+    )
+    .expect("ok");
+    assert_eq!(
+        doc.blocks,
+        vec![Block::Para(vec![Inline::Str("[a]".into())])]
+    );
+}

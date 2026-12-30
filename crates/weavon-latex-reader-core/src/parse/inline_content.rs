@@ -193,7 +193,15 @@ impl<'a, 'c> Parser<'a, 'c> {
                             self.skip_word_spaces();
                             return Err(self.unexpected_word());
                         }
-                        if text.bytes().filter(|&byte| byte == b'\n').count() > 1 {
+                        let Some(more) = stream::has_more_than_n_newlines_checked(
+                            text.as_bytes(),
+                            1,
+                            self.context,
+                        ) else {
+                            self.late.set(true);
+                            return Err(Stop::Late);
+                        };
+                        if more {
                             let (line, _) = self.tok_position(&tok);
                             self.stop_at(line + 2, 1, "unexpected ()")?;
                         }

@@ -36,7 +36,14 @@ impl Sources {
     /// One more newline separates each source from the next one. Thus the
     /// last paragraph of a file does not continue in the next file.
     pub fn concat(&self) -> Text {
-        let mut out = Text::default();
+        let mut total_len = self.0.len().saturating_sub(1);
+        for source in &self.0 {
+            total_len += source.text.len();
+            if !source.text.is_empty() && !source.text.ends_with('\n') {
+                total_len += 1;
+            }
+        }
+        let mut out = Text::with_capacity(total_len);
         for (index, source) in self.0.iter().enumerate() {
             if index > 0 {
                 out.push('\n');

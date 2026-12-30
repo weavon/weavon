@@ -226,16 +226,19 @@ impl<'a> Tokenizer<'a, '_> {
         let mut out = std::mem::take(&mut self.out);
         let mut pos = self.pos;
         let mut prev_escaped_nl = false;
+        let mut reserved_dense = false;
         'input: while pos < len {
             if self.must_stop() {
                 break;
             }
-            if pos == BYTES_PER_DEADLINE_CHECK
-                && !track_groups
-                && out.len() > pos / 2
-                && len <= isize::MAX as usize / size_of::<Tok>()
-            {
-                out.reserve_exact(len - pos);
+            if !reserved_dense && pos >= BYTES_PER_DEADLINE_CHECK {
+                reserved_dense = true;
+                if !track_groups
+                    && out.len() > pos / 2
+                    && len <= isize::MAX as usize / size_of::<Tok>()
+                {
+                    out.reserve_exact(len - pos);
+                }
             }
             let next_check = len.min(pos + BYTES_PER_DEADLINE_CHECK);
             let window = &bytes[..next_check];
@@ -266,7 +269,12 @@ impl<'a> Tokenizer<'a, '_> {
                             break 'input;
                         }
                     }
-                    CLS_NEWLINE => pos = self.newline(&mut out, pos, &mut prev_escaped_nl),
+                    CLS_NEWLINE => {
+                        pos = self.newline(&mut out, pos, &mut prev_escaped_nl);
+                        if self.error.is_some() {
+                            break 'input;
+                        }
+                    }
                     CLS_OPEN => {
                         prev_escaped_nl = false;
                         if track_groups {
@@ -541,7 +549,7 @@ impl<'a> Tokenizer<'a, '_> {
         let mut after_spaces;
         loop {
             after_spaces = self.skip_spaces_from(end);
-            if after_spaces >= len || bytes[after_spaces] != b'\n' {
+            if self.error.is_some() || after_spaces >= len || bytes[after_spaces] != b'\n' {
                 break;
             }
             let last_end = std::mem::replace(&mut end, after_spaces + 1);

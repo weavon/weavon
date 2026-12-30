@@ -70,6 +70,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .get(scan)
             .is_some_and(|t| t.tag() == KindTag::Space)
         {
+            if self.must_stop_at(scan) {
+                return Err(Stop::Late);
+            }
             scan += 1;
         }
         if let Some(&name_tok) = self.tokens.get(scan)
@@ -278,7 +281,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     return Ok(None);
                 };
                 pos = after_opts;
-                if may_start_raw_dimension(tokens, pos, input, &self.pool) {
+                if may_start_raw_dimension(tokens, pos, input, &self.pool, self.context)? {
                     return Ok(None);
                 }
             }
@@ -289,13 +292,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             pos = after_groups;
             if chain_safe {
-                if tokens
-                    .at(cmd_start..pos)
-                    .iter()
-                    .any(|t| matches!(t.tag(), KindTag::Newline | KindTag::Par | KindTag::Comment))
-                {
-                    chain_safe = false;
-                } else {
+                for t in tokens.at(cmd_start..pos) {
+                    steps += 1;
+                    if steps & (DEADLINE_STEPS - 1) == 0 && self.context.check_deadline().is_err() {
+                        return Err(Stop::Late);
+                    }
+                    if matches!(t.tag(), KindTag::Newline | KindTag::Par | KindTag::Comment) {
+                        chain_safe = false;
+                        break;
+                    }
+                }
+                if chain_safe {
                     safe_end = pos;
                 }
             }

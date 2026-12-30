@@ -295,7 +295,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 if name != "minted" {
                     self.commit_body();
                 }
-                if let Some(block) = self.verbatim(name) {
+                if let Some(block) = self.verbatim(name)? {
                     if name == "minted"
                         && let Block::CodeBlock(cb) = &block
                         && !cb.0.classes.is_empty()
