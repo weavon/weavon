@@ -69,7 +69,7 @@ use weavon_core::{
     Error, Extension, Extensions, FormatId, LogMessage, ReaderOptions, Result, SourcePos,
 };
 
-use self::sections::{Fork, Section, ThreadExpansions, Threads};
+use self::sections::{ActiveThreads, Fork, Section, ThreadExpansions, Threads};
 use crate::tokens::{TokenRules, View};
 use weavon_core::shared::{
     FastIdentifierSet, ascii_auto_identifier_into, auto_identifier, parse_roman_numeral,
@@ -694,7 +694,7 @@ impl Parser {
     fn finish_document(
         &mut self,
         mut blocks: Vec<Block>,
-        threads: Option<&Threads<'_>>,
+        threads: Option<&mut ActiveThreads<'_, '_>>,
     ) -> Result<Pandoc> {
         let pending = std::mem::take(&mut self.pending);
         match self.defs.pending.first_mut() {
