@@ -78,6 +78,121 @@ fn create_dir_if_missing(dir: &str) -> Result<()> {
     }
 }
 
+/// Joins line-separated HTML chunks with a final newline into a single byte vector.
+pub(super) fn chunks_to_bytes(chunks: &[String]) -> Vec<u8> {
+    if chunks.is_empty() {
+        return vec![b'\n'];
+    }
+    let total = chunks.iter().map(String::len).sum::<usize>() + chunks.len();
+    let mut out = Vec::with_capacity(total);
+    for (idx, chunk) in chunks.iter().enumerate() {
+        if idx > 0 {
+            out.push(b'\n');
+        }
+        out.extend_from_slice(chunk.as_bytes());
+    }
+    if !out.ends_with(b"\n") {
+        out.push(b'\n');
+    }
+    out
+}
+
+fn write_all_vectored(writer: &mut impl std::io::Write, parts: &[&[u8]]) -> std::io::Result<()> {
+    let mut idx = 0;
+    let mut offset = 0;
+    let mut iov = [std::io::IoSlice::new(&[]); 32];
+    while idx < parts.len() {
+        while idx < parts.len() && offset >= parts[idx].len() {
+            idx += 1;
+            offset = 0;
+        }
+        if idx >= parts.len() {
+            break;
+        }
+        let mut count = 0;
+        for part in &parts[idx..] {
+            let bytes = if count == 0 { &part[offset..] } else { *part };
+            if !bytes.is_empty() {
+                iov[count] = std::io::IoSlice::new(bytes);
+                count += 1;
+                if count == iov.len() {
+                    break;
+                }
+            }
+        }
+        match writer.write_vectored(&iov[..count]) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WriteZero,
+                    "failed to write whole buffer",
+                ));
+            }
+            Ok(mut written) => {
+                while idx < parts.len() && written > 0 {
+                    let rem = parts[idx].len() - offset;
+                    if written < rem {
+                        offset += written;
+                        written = 0;
+                    } else {
+                        written -= rem;
+                        idx += 1;
+                        offset = 0;
+                    }
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
+fn write_chunks_vectored(
+    writer: &mut impl std::io::Write,
+    chunks: &[String],
+) -> std::io::Result<()> {
+    if chunks.is_empty() {
+        return writer.write_all(b"\n");
+    }
+    let mut parts: Vec<&[u8]> = Vec::with_capacity(chunks.len() * 2);
+    for (idx, chunk) in chunks.iter().enumerate() {
+        if idx > 0 {
+            parts.push(b"\n");
+        }
+        parts.push(chunk.as_bytes());
+    }
+    if chunks.last().is_none_or(|last| !last.ends_with('\n')) {
+        parts.push(b"\n");
+    }
+    write_all_vectored(writer, &parts)
+}
+
+/// Writes line-separated HTML chunks to a file or to standard output using vectored I/O.
+pub(super) fn write_output_chunks(
+    mode: weavon::CompatMode,
+    output: Option<&str>,
+    chunks: &[String],
+) -> Result<()> {
+    match output {
+        Some(path) => write_file(path, &|file| write_chunks_vectored(file, chunks)),
+        None if mode.is_native() && std::io::stdout().is_terminal() => {
+            Ok(crate::write_stdout(&chunks_to_bytes(chunks))?)
+        }
+        None => {
+            crate::memory::check_peak();
+            let total_len: usize =
+                chunks.iter().map(String::len).sum::<usize>() + chunks.len().max(1);
+            let mut stream = match stdout_stream() {
+                Ok(stream) => stream,
+                Err(error) => return crate::stdout_result(Err(error)),
+            };
+            let written = write_chunks_vectored(&mut stream, chunks).and_then(|()| stream.flush());
+            crate::memory::finish_staging();
+            stdout_result(mode, written, total_len)
+        }
+    }
+}
+
 /// Writes the output to a file or to standard output.
 pub(super) fn write_output(
     mode: weavon::CompatMode,
@@ -410,6 +525,7 @@ pub(super) fn envelope(
     let wrap = |converted| {
         let text = match converted {
             Converted::Bytes(bytes) | Converted::Ansi(bytes) => String::from_utf8(bytes).ok(),
+            Converted::Chunks(chunks) => String::from_utf8(chunks_to_bytes(&chunks)).ok(),
             _ => None,
         };
         let text = text.ok_or_else(|| {
@@ -444,6 +560,10 @@ pub(super) fn commit(
                 staged.push(stage_chunked_html(&path, &zip)?)
             }
             Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes) => {
+                staged.push(stage(&target, &bytes)?);
+            }
+            Converted::Chunks(chunks) => {
+                let bytes = chunks_to_bytes(&chunks);
                 staged.push(stage(&target, &bytes)?);
             }
             Converted::Streamed | Converted::Targets { .. } => {}
