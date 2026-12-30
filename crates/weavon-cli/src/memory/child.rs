@@ -87,12 +87,15 @@ fn child_args(args: &[String]) -> Option<(Stream, Vec<String>)> {
     })
 }
 
-pub(crate) fn limit(limit: MemoryLimit, report: String) -> io::Result<Option<i32>> {
+pub(crate) fn limit(
+    limit: MemoryLimit,
+    report: impl FnOnce() -> String,
+) -> io::Result<Option<i32>> {
     match ROLE.get() {
-        Some(Role::Parent { args }) => run_child(args, &report).map(Some),
+        Some(Role::Parent { args }) => run_child(args, report).map(Some),
         Some(Role::Child { .. }) => super::start_watch(limit, OnStop::Mark).map(|()| None),
         None => {
-            let report = weavon::terminal_text(&report).into_owned();
+            let report = weavon::terminal_text(&report()).into_owned();
             super::start_watch(limit, OnStop::Report(report.into_bytes().into())).map(|()| None)
         }
     }
@@ -203,7 +206,7 @@ pub(crate) fn interrupt() -> bool {
     false
 }
 
-fn run_child(args: &[OsString], report: &str) -> io::Result<i32> {
+fn run_child(args: &[OsString], report: impl FnOnce() -> String) -> io::Result<i32> {
     let program = args
         .first()
         .map_or(std::ffi::OsStr::new("weavon"), OsString::as_os_str);
@@ -250,7 +253,7 @@ fn run_child(args: &[OsString], report: &str) -> io::Result<i32> {
         }
         if memory_stop(status, &stderr) {
             remove_recorded(&record);
-            let _ = crate::stderr::text(report);
+            let _ = crate::stderr::text(&report());
             return MEMORY_EXIT_CODE;
         }
         crate::stderr::child(&stderr.from_allocation_failure);
