@@ -1008,13 +1008,29 @@ class InstallShTest(unittest.TestCase):
             zshrc.chmod(0o644)
 
 
+def reported_install_path(stdout):
+    """Returns the installed path from an installer's `installed weavon ... to <path>` line."""
+    match = re.search(r"^weavon: installed weavon .+ to (.+)$", stdout, re.MULTILINE)
+    if match is None:
+        raise AssertionError(f"missing 'installed weavon ... to <path>' line in stdout:\n{stdout}")
+    return Path(match.group(1).rstrip("\r\n"))
+
+
+def assert_reported_install_path(case, stdout, installed, expected_dir_name):
+    """Asserts that stdout reports the same installed file and keeps the target folder name."""
+    reported = reported_install_path(stdout)
+    case.assertTrue(os.path.samefile(reported, installed), f"{reported} does not refer to {installed}")
+    case.assertEqual(reported.parent.name, expected_dir_name)
+    case.assertEqual(reported.name, installed.name)
+
+
 @unittest.skipUnless(os.name == "nt" and shutil.which("pwsh") and os.environ.get("WEAVON_BIN"),
                      "the install.ps1 install test needs Windows, pwsh and WEAVON_BIN")
 class InstallPs1Test(unittest.TestCase):
     """install.ps1 installs a release zip from a local server, and -Uninstall removes it."""
 
     def test_install_and_uninstall(self):
-        temp = Path(tempfile.mkdtemp(prefix="weavon-ps1-"))
+        temp = Path(tempfile.mkdtemp(prefix="weavon-ps1-")).resolve()
         self.addCleanup(shutil.rmtree, temp, ignore_errors=True)
         write_windows_release(temp / "release", Path(os.environ["WEAVON_BIN"]).read_bytes())
         release = Release(temp / "release")
@@ -1036,7 +1052,7 @@ class InstallPs1PandocTest(unittest.TestCase):
     """install.ps1 -AsPandoc saves another pandoc.exe, and -Uninstall puts it back."""
 
     def setUp(self):
-        self.temp = Path(tempfile.mkdtemp(prefix="weavon-ps1-"))
+        self.temp = Path(tempfile.mkdtemp(prefix="weavon-ps1-")).resolve()
         self.addCleanup(shutil.rmtree, self.temp, ignore_errors=True)
         binary = (Path(os.environ["WEAVON_BIN"]).read_bytes() if os.name == "nt"
                   else FAKE_WEAVON)
@@ -1070,7 +1086,7 @@ class InstallPs1PandocTest(unittest.TestCase):
         result = self.run_installer("-AsPandoc", shims="Set-Location -LiteralPath $env:TEST_WORK;")
         self.assertEqual(result.returncode, 0, result.stderr)
         installed = self.temp / self.bin / "weavon.exe"
-        self.assertIn(str(installed), result.stdout)
+        assert_reported_install_path(self, result.stdout, installed, self.bin.name)
         self.assertTrue(os.path.samefile(installed, installed.with_name("pandoc.exe")))
 
     def test_upgrade_preserves_a_directory_named_weavon_exe(self):
@@ -1433,6 +1449,62 @@ class ReadmeArchiveCheckTest(unittest.TestCase):
         with self.archive.open("ab") as stream:
             stream.write(b"x")
         self.check(matches=False)
+
+
+class ReportedInstallPathTest(unittest.TestCase):
+    """Reported install path verification handles aliased temp roots without hiding path bugs."""
+
+    def setUp(self):
+        self.temp = Path(tempfile.mkdtemp(prefix="weavon-reported-path-")).resolve()
+        self.addCleanup(shutil.rmtree, self.temp, ignore_errors=True)
+        self.dir_name = "文 [1] it's here"
+        self.real_root = self.temp / "runneradmin"
+        self.installed = self.real_root / self.dir_name / "weavon.exe"
+        self.installed.parent.mkdir(parents=True)
+        self.installed.write_bytes(b"weavon")
+
+    def test_accepts_canonical_stdout_against_aliased_root(self):
+        version = TAG.lstrip("v")
+        stdout = (
+            f"weavon: installing weavon {TAG} for x86_64-pc-windows-msvc\r\n"
+            f"weavon: installed weavon {version} (compatible with Pandoc {version}) to {self.installed}\r\n"
+        )
+        alias_root = self.temp / "RUNNER~1"
+        try:
+            alias_root.symlink_to(self.real_root, target_is_directory=True)
+        except OSError:
+            alias_root = self.real_root
+        aliased_installed = alias_root / self.dir_name / "weavon.exe"
+        if alias_root != self.real_root:
+            self.assertNotIn(str(aliased_installed), stdout)
+        assert_reported_install_path(self, stdout, aliased_installed, self.dir_name)
+
+    def test_rejects_wrong_file_dropped_directory_or_missing_line(self):
+        version = TAG.lstrip("v")
+        other = self.real_root / self.dir_name / "other.exe"
+        other.write_bytes(b"other")
+        with self.assertRaises(AssertionError):
+            assert_reported_install_path(
+                self,
+                f"weavon: installed weavon {version} to {other}\n",
+                self.installed,
+                self.dir_name,
+            )
+
+        dropped_dir = self.real_root / "plain" / "weavon.exe"
+        dropped_dir.parent.mkdir(parents=True)
+        os.link(self.installed, dropped_dir)
+        with self.assertRaises(AssertionError):
+            assert_reported_install_path(
+                self,
+                f"weavon: installed weavon {version} to {dropped_dir}\n",
+                self.installed,
+                self.dir_name,
+            )
+
+        with self.assertRaises(AssertionError):
+            assert_reported_install_path(self, "weavon: checked the SHA-256 checksum\n", self.installed, self.dir_name)
+
 
 if __name__ == "__main__":
     unittest.main()
