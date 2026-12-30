@@ -1,5 +1,5 @@
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Row, Table};
 use weavon_layout::{real_length, tape_to_doc};
@@ -50,7 +50,7 @@ impl Render<'_> {
                     *width = (*width).max(real_length(line));
                 }
             }
-            rendered.push(row);
+            rendered.put(row);
         }
         let size_error = || crate::parse_err("Org tables exceed the output size limit.");
         let line_width = widths

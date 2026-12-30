@@ -3,7 +3,7 @@
 mod fences;
 mod symbols;
 
-use crate::gather::{Gather as _, Keep as _};
+use crate::gather::{Gather as _, Keep as _, Put as _, one};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Limits;
 
@@ -352,7 +352,7 @@ impl MmlCtx {
         if el.name.local == "mrow"
             && let Some(table) = self.fenced_matrix(el, child_depth)
         {
-            vec![Tok::Raw(table)]
+            one(Tok::Raw(table))
         } else {
             match el.name.local.as_str() {
                 "mmultiscripts" => self.parse_mmultiscripts(el, child_depth),
@@ -674,7 +674,7 @@ impl MmlCtx {
         }
         let row = self.resolve_fences(out);
         if has_middle(&row) && !self.in_script {
-            return vec![Tok::Fence(stretched_fence(".", ".", row))];
+            return one(Tok::Fence(stretched_fence(".", ".", row)));
         }
         row
     }
@@ -697,7 +697,7 @@ impl MmlCtx {
         // its script here.
         match out.as_slice() {
             [Tok::Open(_), Tok::Script(_)] => self.resolve_fences(out),
-            [_, Tok::Script(_)] => vec![Tok::Compound(render_tokens(&out))],
+            [_, Tok::Script(_)] => one(Tok::Compound(render_tokens(&out))),
             _ => out,
         }
     }
@@ -796,9 +796,9 @@ impl MmlCtx {
 fn push_row(mut tokens: Vec<Tok>, out: &mut Vec<Tok>) {
     drop_empty_rows(&mut tokens);
     match tokens.len() {
-        0 => out.push(Tok::Empty),
+        0 => out.put(Tok::Empty),
         1 => out.extend(tokens.pop().map(Tok::into_symbol)),
-        _ => out.push(Tok::Raw(braced("", &render_content(&tokens)))),
+        _ => out.put(Tok::Raw(braced("", &render_content(&tokens)))),
     }
 }
 

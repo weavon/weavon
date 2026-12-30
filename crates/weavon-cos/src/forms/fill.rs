@@ -1,4 +1,4 @@
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use std::io::Write;
 
 use crate::doc::CosDoc;
@@ -297,7 +297,7 @@ fn set_state(
             None => add_check_appearances(overlay, widget, &dict)?,
         };
         let on = state.as_deref() == Some(own.as_str());
-        buttons.push((widget, own, on));
+        buttons.put((widget, own, on));
     }
     let on = buttons.iter().filter(|(_, _, on)| *on).count();
     if state.is_some() && on == 0 {
@@ -404,7 +404,7 @@ pub(crate) fn refresh(
         .object(own.get(b"V"))?
         .or_else(|| field.inherited.get(b"V").cloned());
     let texts: Vec<String> = match &value {
-        Some(Object::String(text)) => vec![text::decode(&text.bytes)],
+        Some(Object::String(text)) => one(text::decode(&text.bytes)),
         Some(Object::Array(items)) => items
             .iter()
             .filter_map(Object::as_string)

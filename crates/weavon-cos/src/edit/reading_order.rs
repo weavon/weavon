@@ -1,6 +1,6 @@
 use crate::doc::CosDoc;
 use crate::error::{Fault, Result};
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use crate::incremental::IncrementalWriter;
 use crate::limits::Limit;
 use crate::map::{CosMap, CosSet};
@@ -42,7 +42,7 @@ pub(super) fn reorder(
     tree: &Object,
     ranks: &CosMap<ObjRef, usize>,
 ) -> Result<()> {
-    let mut pending = vec![Step::Visit(tree.clone(), None, 0)];
+    let mut pending = one(Step::Visit(tree.clone(), None, 0));
     let mut seen = CosSet::new();
     let mut kids = Vec::new();
     let mut remaining = doc.limits().max_entries;
@@ -73,7 +73,7 @@ pub(super) fn reorder(
                             .checked_sub(items.len())
                             .ok_or_else(|| Fault::limit(Limit::Entries))?;
                         pending.push(Step::Array(items.len()));
-                        pending.extend(
+                        pending.put_all(
                             items
                                 .into_iter()
                                 .rev()

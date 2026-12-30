@@ -1,3 +1,4 @@
+use weavon_archive::gather::Put as _;
 use weavon_ast::walk::{VisitorMut, walk_mut};
 use weavon_ast::{Attr, Block, Inline, Pandoc};
 use weavon_core::shared::{Quotes, escape_html_into, xml_scan};
@@ -680,7 +681,7 @@ fn write_repaired_open<'a>(
         ns_prefixes.truncate(ns_base);
     } else {
         out.push('>');
-        open.push((name, ns_base, foreign));
+        open.put((name, ns_base, foreign));
     }
 }
 

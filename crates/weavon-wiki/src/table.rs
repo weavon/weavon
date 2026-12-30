@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::{Put as _, one};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, ColSpec, ColWidth, Inline, Row, Table, TableBody};
 use weavon_core::shared::is_haskell_alphanum;
@@ -39,7 +40,7 @@ impl Parser<'_> {
         let sources = self.media_table_sources(scan, opener_end, close)?;
         let mut table = Table::default();
         if let Some((start, end)) = sources.caption {
-            table.caption.long = vec![Block::Plain(self.inlines(scan, start, end, depth)?)];
+            table.caption.long = one(Block::Plain(self.inlines(scan, start, end, depth)?));
         }
         let mut rows = Vec::new();
         let mut multiline = sources.multiline
@@ -299,7 +300,7 @@ impl Parser<'_> {
             if source.first_end < source.end
                 && let [Block::Para(items)] = content.as_mut_slice()
             {
-                content = vec![Block::Plain(std::mem::take(items))];
+                content = one(Block::Plain(std::mem::take(items)));
             }
             if let [Block::Plain(items)] = content.as_mut_slice()
                 && matches!(items.as_slice(), [Inline::Image(..)])
@@ -482,7 +483,7 @@ impl Parser<'_> {
                     } else {
                         Alignment::AlignDefault
                     };
-                    table.col_specs.push(ColSpec {
+                    table.col_specs.put(ColSpec {
                         align,
                         ..Default::default()
                     });
@@ -492,11 +493,11 @@ impl Parser<'_> {
                 let content = if items.is_empty() {
                     vec![]
                 } else {
-                    vec![if self.wiki == Wiki::Jira {
+                    one(if self.wiki == Wiki::Jira {
                         Block::Para(items)
                     } else {
                         Block::Plain(items)
-                    }]
+                    })
                 };
                 cells.push(Cell {
                     content,

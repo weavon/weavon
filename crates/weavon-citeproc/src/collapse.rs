@@ -5,7 +5,7 @@
 //! Upstream uses the raw `Formatted` constructor in some places and the
 //! filtering `formatted` in others; this port keeps each choice.
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use weavon_ast::SortCold as _;
 
 use crate::disambiguate::{transform, universe};
@@ -196,7 +196,7 @@ impl Collapse<'_> {
             if item.has_prefix || item.has_suffix {
                 run += 1;
             } else {
-                index.extend(item.index_keys(run).map(|key| (key, i)));
+                index.put_all(item.index_keys(run).map(|key| (key, i)));
             }
             runs.push(run);
         }
@@ -207,7 +207,7 @@ impl Collapse<'_> {
             if std::mem::replace(&mut taken[i], true) {
                 continue;
             }
-            let mut group = vec![i];
+            let mut group = one(i);
             if !z.has_suffix {
                 for key in z.index_keys(run) {
                     let after = index.partition_point(|entry| *entry <= (key, i));
@@ -223,7 +223,7 @@ impl Collapse<'_> {
                 }
                 group.sort_cold();
             }
-            groups.push(group);
+            groups.put(group);
         }
         let mut outputs: Vec<Option<Output>> = items.into_iter().map(|i| Some(i.output)).collect();
         groups
@@ -264,7 +264,7 @@ impl Collapse<'_> {
             };
             return Ok(Some(suffixed(suffix, vec![y])));
         }
-        let mut without_names = vec![y.clone()];
+        let mut without_names = one(y.clone());
         for u in &ys {
             let mut u = u.clone();
             transform(&mut u, self.depth, &mut |x| {
@@ -277,7 +277,7 @@ impl Collapse<'_> {
             }
         }
         let ws = self.collapse_year_suffix(kind, without_names.clone())?;
-        let mut original = vec![y];
+        let mut original = one(y);
         original.extend(ys);
         let no_collapse = ws == original;
         let no_year_suffix_collapse = ws == without_names;
@@ -296,7 +296,7 @@ impl Collapse<'_> {
                     } else {
                         after.clone()
                     };
-                parts.push(suffixed(suffix, vec![u]));
+                parts.put(suffixed(suffix, one(u)));
             }
         }
         let suffix = if !more {
@@ -383,8 +383,8 @@ fn group_successive(zs: Vec<Output>, adjacent: fn(&Output, &Output) -> bool) -> 
     let mut groups: Vec<Vec<Output>> = Vec::new();
     for z in zs {
         match groups.last_mut() {
-            Some(group) if group.last().is_some_and(|last| adjacent(last, &z)) => group.push(z),
-            _ => groups.push(vec![z]),
+            Some(group) if group.last().is_some_and(|last| adjacent(last, &z)) => group.put(z),
+            _ => groups.put(one(z)),
         }
     }
     groups

@@ -2,6 +2,7 @@
 //! them, because the text of a block depends on the blocks around it.
 
 use crate::CrateResult as Result;
+use crate::gather::{Put as _, one};
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Block, Inline, MathType, QuoteType, Table};
 use weavon_core::shared::is_haskell_alphanum;
@@ -114,7 +115,7 @@ impl Writer<'_> {
                 let mut items = Vec::with_capacity(terms.len());
                 for (term, definitions) in terms {
                     let term = self.jira_inlines(term, depth + 1)?;
-                    let mut item = vec![paragraph(&[Token::Styled('*', term)])];
+                    let mut item = one(paragraph(&[Token::Styled('*', term)]));
                     for definition in definitions {
                         item.append(&mut self.jira_blocks(definition, depth + 1)?);
                     }
@@ -132,7 +133,7 @@ impl Writer<'_> {
                 return Ok(());
             }
         };
-        out.push(result);
+        out.put(result);
         Ok(())
     }
 
@@ -145,7 +146,7 @@ impl Writer<'_> {
         self.jira_in_panel = outer;
         let blocks = with_anchor(&attr.id, blocks?);
         Ok(if panel {
-            vec![JiraBlock::Panel(panel_args(attr), blocks)]
+            one(JiraBlock::Panel(panel_args(attr), blocks))
         } else {
             blocks
         })
@@ -353,7 +354,7 @@ impl Writer<'_> {
         match weavon_math::to_inlines(kind, tex, remaining) {
             Ok(inlines) => self.tokens(&inlines, depth, out)?,
             Err(error) => {
-                self.messages.push(LogMessage::CouldNotConvertTexMath(
+                self.messages.put(LogMessage::CouldNotConvertTexMath(
                     weavon_core::shared::text_from(tex),
                     error.detail(tex).into(),
                 ));

@@ -1,7 +1,7 @@
 //! BCP 47 language tags: a port of `Text.Collate.Lang` of `unicode-collation`
 //! 0.1.3.7 (BSD-2-Clause, see `NOTICE.md`).
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 
 /// A BCP 47 language tag, for example `en-US` or `sr-Latn-RS`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -121,7 +121,7 @@ pub fn parse_lang(text: &str) -> Result<Lang, String> {
             }
             keywords.push((key.to_owned(), types.join("-")));
         }
-        extensions.push((singleton.to_ascii_lowercase(), keywords));
+        extensions.put((singleton.to_ascii_lowercase(), keywords));
     }
     Ok(Lang {
         language,

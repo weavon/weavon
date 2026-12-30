@@ -8,7 +8,7 @@ pub(super) fn collect_internal_targets(
 ) {
     for node in nodes {
         match node {
-            Node::Annot(Some(AnnotTarget::Explicit { page, y })) => explicit.push((*page, *y)),
+            Node::Annot(Some(AnnotTarget::Explicit { page, y })) => explicit.put((*page, *y)),
             Node::Annot(Some(AnnotTarget::Named(name))) => {
                 named.insert(name.strip_prefix('#').unwrap_or(name).to_owned());
             }
@@ -123,7 +123,7 @@ impl AnchorSearch<'_> {
             {
                 out.ids
                     .push((std::ptr::from_ref(elem) as usize, id.clone()));
-                out.places.push((page, first.y, id));
+                out.places.put((page, first.y, id));
             }
         }
     }

@@ -3,7 +3,7 @@
 //! crate checks the depth before it clones and takes deep trees apart
 //! before it drops them.
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use weavon_ast::{Block, Inline, MetaValue, Pandoc, Row};
 
 use crate::markup::TooDeep;
@@ -48,7 +48,7 @@ fn check(mut pending: Vec<(Node<'_>, usize)>, max_depth: usize) -> Result<(), To
             return Err(TooDeep);
         }
         push_children(node, &mut children);
-        pending.extend(children.drain(..).map(|child| (child, depth + 1)));
+        pending.put_all(children.drain(..).map(|child| (child, depth + 1)));
     }
     Ok(())
 }
@@ -69,8 +69,8 @@ fn push_children<'a>(node: Node<'a>, out: &mut Vec<Node<'a>>) {
     };
     match node {
         Node::Meta(value) => match value {
-            MetaValue::MetaMap(map) => out.extend(map.values().map(Node::Meta)),
-            MetaValue::MetaList(list) => out.extend(list.iter().map(Node::Meta)),
+            MetaValue::MetaMap(map) => out.put_all(map.values().map(Node::Meta)),
+            MetaValue::MetaList(list) => out.put_all(list.iter().map(Node::Meta)),
             MetaValue::MetaInlines(parts) => inlines(parts, out),
             MetaValue::MetaBlocks(parts) => blocks(parts, out),
             MetaValue::MetaBool(_) | MetaValue::MetaString(_) => {}

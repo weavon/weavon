@@ -1,6 +1,6 @@
 //! The incremental update (ISO 32000-1, 7.5.6).
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use std::io::Write;
 
 use weavon_core::shared::Sha256Hasher;
@@ -455,7 +455,7 @@ fn source_free_list(doc: &CosDoc<'_>) -> Vec<SourceFree> {
         if !seen.insert(next) {
             break;
         }
-        list.push(SourceFree {
+        list.put(SourceFree {
             num: next,
             next: after,
             generation,

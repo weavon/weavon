@@ -26,7 +26,7 @@ impl GlyphMaps {
             }
         }
         self.0.retain(|known| known.font != font);
-        self.0.push(GlyphMap {
+        self.0.put(GlyphMap {
             font,
             name,
             subset_codes,

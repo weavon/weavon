@@ -1,6 +1,7 @@
 //! The outline of a merged file (ISO 32000-1, 12.3.3).
 
 use crate::error::{CosError, Fault, Result};
+use crate::gather::Put as _;
 use crate::limits::{CosLimits, Limit};
 use crate::map::CosSet;
 use crate::object::{Dict, Indirect, ObjRef, Object};
@@ -44,7 +45,7 @@ impl<'a, 's> Outline<'a, 's> {
             };
             top.extend(read.level(root.get_ref(b"First"), 0)?);
             if let Object::Ref(old_root) = old_root {
-                old_roots.push((source, old_root));
+                old_roots.put((source, old_root));
             }
         }
         if top.is_empty() {
@@ -103,7 +104,7 @@ impl<'a, 's> Read<'_, 'a, 's> {
             let to = self.copier.reserve()?;
             self.copier.redirect(self.source, from, Object::Ref(to));
             let kids = self.level(first_kid, depth + 1)?;
-            level.push(Item {
+            level.put(Item {
                 source: self.source,
                 dict,
                 open,

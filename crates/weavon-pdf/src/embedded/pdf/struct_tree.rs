@@ -93,7 +93,7 @@ pub(super) fn tree_objects(
         if elem.tag == "Note" {
             let note_id = weavon_ast::join_text!("note-", note_ids.len() + 1);
             let _ = write!(body, " /ID ({note_id})");
-            note_ids.push((note_id, elem_id));
+            note_ids.put((note_id, elem_id));
         }
         if let Some(page) = first_page {
             let _ = write!(body, " /Pg {} 0 R", id_at(page_ids, page));
@@ -106,7 +106,7 @@ pub(super) fn tree_objects(
                 }
                 Kid::Elem(_) => {}
                 Kid::Mcid { page, mcid } if Some(page) == first_page => {
-                    kids.push(mcid.to_string());
+                    kids.put(mcid.to_string());
                 }
                 Kid::Mcid { page, mcid } => kids.push(format!(
                     "<< /Type /MCR /Pg {} 0 R /MCID {mcid} >>",

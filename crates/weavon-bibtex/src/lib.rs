@@ -11,6 +11,7 @@ mod syntax;
 mod write;
 use std::ops::Range;
 use std::sync::Arc;
+use weavon_archive::gather::one;
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::source::{NodeKind, NodePath, SourceSpan};
@@ -161,10 +162,10 @@ fn document(references: Vec<Located>, nocite_first: bool, context: &mut Context)
         note_num: 0,
         hash: 0,
     };
-    let nocite = MetaValue::MetaInlines(vec![Inline::cite(
-        vec![citation],
-        vec![Inline::Str(weavon_core::shared::text_from("[@*]"))],
-    )]);
+    let nocite = MetaValue::MetaInlines(one(Inline::cite(
+        one(citation),
+        one(Inline::Str(weavon_core::shared::text_from("[@*]"))),
+    )));
     let mut fields = [
         ("nocite", nocite),
         ("references", MetaValue::MetaList(references)),

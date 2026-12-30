@@ -1,4 +1,4 @@
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use std::f64::consts::SQRT_2;
 use std::ops::Range;
 use std::rc::Rc;
@@ -239,7 +239,7 @@ impl Walker<'_, '_, '_, '_> {
     fn op(&mut self, index: usize, operator: &[u8], operands: &[Object]) -> Result<()> {
         let state = &mut self.state;
         match operator {
-            b"q" => self.saved.push(state.clone()),
+            b"q" => self.saved.put(state.clone()),
             b"Q" => {
                 if let Some(saved) = self.saved.pop() {
                     self.state = saved;
@@ -931,7 +931,7 @@ impl TilingPattern {
         for kx in kx_min..=kx_max {
             for ky in ky_min..=ky_max {
                 let tile = Matrix::translate(kx as f64 * sx, ky as f64 * sy).then(pattern_to_page);
-                out.push(tile);
+                out.put(tile);
             }
         }
         TileSpan::Tiles(out)

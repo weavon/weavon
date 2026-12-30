@@ -1,4 +1,4 @@
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, one};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -242,10 +242,7 @@ impl EmbeddedFont {
         font.insert_name("Subtype", "Type0");
         font.set("BaseFont", Object::Name(name));
         font.insert_name("Encoding", "Identity-H");
-        font.set(
-            "DescendantFonts",
-            Object::Array(vec![Object::Ref(cid_font)]),
-        );
+        font.set("DescendantFonts", Object::Array(one(Object::Ref(cid_font))));
         font.set("ToUnicode", Object::Ref(to_unicode));
         overlay.add(Node::Object(Object::Dict(font)))
     }

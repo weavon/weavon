@@ -3,7 +3,7 @@ use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
-use weavon_archive::gather::Keep as _;
+use weavon_archive::gather::{Keep as _, Put as _};
 
 const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
 
@@ -68,13 +68,13 @@ pub(crate) fn select_switches(input: &str, max_depth: usize) -> Result<Cow<'_, s
                     "the document is nested too deeply",
                 )));
             }
-            switches.push(Switch {
+            switches.put(Switch {
                 edit: edits.len(),
                 branch: None,
                 supported: None,
                 fallback: None,
             });
-            edits.push(Edit {
+            edits.put(Edit {
                 start,
                 end: start,
                 keep: None,

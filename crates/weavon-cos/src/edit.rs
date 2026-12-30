@@ -1,6 +1,6 @@
 mod reading_order;
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use std::io::Write;
 
 use crate::doc::CosDoc;
@@ -388,7 +388,7 @@ pub(crate) fn rect_at(doc: &CosDoc<'_>, value: &Object) -> Result<Option<Rect>> 
     }
     let mut numbers = Vec::with_capacity(4);
     for item in &items {
-        numbers.push(
+        numbers.put(
             doc.resolve_value(item)?
                 .as_object()
                 .and_then(Object::as_number),

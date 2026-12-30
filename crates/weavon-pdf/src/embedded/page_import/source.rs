@@ -1,4 +1,5 @@
 use flate2::read::DeflateDecoder;
+use weavon_archive::gather::one;
 
 use weavon_cos::RawObject;
 use weavon_cos::read::{ImportFault, import_value_at, into_raw_entries};
@@ -217,7 +218,7 @@ impl<'a> Source<'a> {
         let filters: Vec<Obj> = match dict.get("Filter") {
             None | Some(Obj::Null) => Vec::new(),
             Some(Obj::Array(items)) => items.clone(),
-            Some(other) => vec![other.clone()],
+            Some(other) => one(other.clone()),
         };
         if filters.is_empty() {
             self.charge(raw.len())?;

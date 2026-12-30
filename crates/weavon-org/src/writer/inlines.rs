@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::Put as _;
 use weavon_ast::{CitationMode, Inline, MathType, QuoteType, Target};
 use weavon_core::{Extension, LogMessage, WrapOption};
 
@@ -139,7 +140,7 @@ impl Render<'_> {
                     .text(&weavon_data::concat3("[[", &url(target), "]]"));
             }
             Inline::Note(blocks) => {
-                self.notes.push((blocks.clone(), depth + 1));
+                self.notes.put((blocks.clone(), depth + 1));
                 let number = self.notes.len() as u64;
                 self.out.text(&weavon_data::wrap_u64("[fn:", number, "]"));
             }

@@ -43,7 +43,7 @@ mod tags;
 pub(crate) mod text;
 
 use std::collections::HashMap;
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, Put as _, one};
 use weavon_ast::slicing::SliceExt as _;
 
 use weavon_ast::{Block, Meta, MetaValue, Pandoc};
@@ -407,7 +407,7 @@ fn only_margin_page_numbers(runs: &[&content::TextRun], media_box: [f64; 4]) -> 
             last.2.push(run);
             continue;
         }
-        lines.push((run.y, run.font_size, vec![run]));
+        lines.put((run.y, run.font_size, one(run)));
     }
 
     lines.into_iter().all(|(_, _, mut line)| {

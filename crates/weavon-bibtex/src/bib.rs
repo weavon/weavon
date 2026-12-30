@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_archive::gather::{Put as _, one};
 use weavon_ast::{Inline, MetaValue, Text};
 use weavon_citeproc::case_transform::add_text_case;
 use weavon_citeproc::csljson::reference_to_meta;
@@ -188,13 +189,13 @@ impl<'a> Record<'a> {
         let values = if self.latex {
             names::split_and(&text)
         } else {
-            vec![text.as_str()]
+            one(text.as_str())
         };
         let mut out = Vec::new();
         for value in values {
             let text = if localize { bibstring(value) } else { value };
             let next = if text != value {
-                vec![Inline::Str(weavon_core::shared::text_from(text))]
+                one(Inline::Str(weavon_core::shared::text_from(text)))
             } else {
                 let Some(parts) = self.parsed_field(text)? else {
                     return Ok(Vec::new());
@@ -332,7 +333,7 @@ fn series_fields(record: &Record<'_>, map: &mut Fields, kind: &str) -> Result<()
     if let Some(value) = record.get("series") {
         let localized = bibstring(value);
         let parts = if localized != value {
-            vec![Inline::Str(weavon_core::shared::text_from(localized))]
+            one(Inline::Str(weavon_core::shared::text_from(localized)))
         } else if kind == "article-journal"
             && let Some(number) = weavon_data::parse_u64(value)
         {
@@ -479,7 +480,7 @@ fn date_fields(record: &Record<'_>, map: &mut Fields) {
             insert(
                 map,
                 "status",
-                vec![Inline::Str(weavon_core::shared::text_from(year))],
+                one(Inline::Str(weavon_core::shared::text_from(year))),
             );
         }
     }
@@ -503,9 +504,9 @@ fn date_fields(record: &Record<'_>, map: &mut Fields) {
         insert(
             map,
             "status",
-            vec![Inline::Str(weavon_core::shared::text_from(bibstring(
+            one(Inline::Str(weavon_core::shared::text_from(bibstring(
                 value,
-            )))],
+            )))),
         );
     }
 }
@@ -682,7 +683,7 @@ fn year_month_day(record: &Record<'_>) -> Option<Text> {
             }
         }
         date_metadata(Date {
-            parts: vec![DateParts(parts)],
+            parts: one(DateParts(parts)),
             ..Date::default()
         })
     } else {
@@ -717,7 +718,7 @@ fn protect_quotes(text: &str) -> String {
         let rest = weavon_core::shared::str_from(text, offset);
         if rest.starts_with("\\mkbibquote{") {
             out.push_str("{\\enquote{");
-            quoted.push(depth);
+            quoted.put(depth);
             depth += 1;
             offset += "\\mkbibquote{".len();
             continue;

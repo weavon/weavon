@@ -194,7 +194,7 @@ pub(super) fn build_page_stamps(
             ops.push(DrawOp::Restore);
             ops.push(DrawOp::End);
         }
-        overlays.push(ops);
+        overlays.put(ops);
     }
 
     Ok(pdf::PageStamps {

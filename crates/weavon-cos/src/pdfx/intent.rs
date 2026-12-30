@@ -1,3 +1,4 @@
+use crate::gather::Put as _;
 use std::rc::Rc;
 
 use super::{Check, Generation, PdfXRuleId, Place, follow, text_of, value_of};
@@ -99,7 +100,7 @@ pub(super) fn target_of(
         if let Some((object, Indirect::Object(Object::Dict(intent)))) = follow(doc, Some(&item))?
             && intent.has_name(b"S", b"GTS_PDFX")
         {
-            intents.push((object, intent));
+            intents.put((object, intent));
         }
     }
     let count = intents.len();

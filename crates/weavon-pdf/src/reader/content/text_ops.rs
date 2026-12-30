@@ -241,8 +241,8 @@ impl Interpreter<'_, '_> {
         if from_actual_text {
             actual_ranges.push(0..run.text.len());
         }
-        self.out.runs.push(run);
-        self.run_actual_ranges.push(actual_ranges);
+        self.out.runs.put(run);
+        self.run_actual_ranges.put(actual_ranges);
     }
 }
 

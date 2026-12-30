@@ -1,3 +1,4 @@
+use crate::gather::Put as _;
 use weavon_layout::{Sink, Tape, doc_to_tape, nowrap, real_length, tape_to_doc};
 
 /// The layout has no event for a block in the middle of a line. These marks of
@@ -202,7 +203,7 @@ impl Out {
             self.texts += 1;
         }
         self.items += 1;
-        self.waiting.extend(part.waiting);
+        self.waiting.put_all(part.waiting);
         self.sink.recycle(part.tape);
     }
 

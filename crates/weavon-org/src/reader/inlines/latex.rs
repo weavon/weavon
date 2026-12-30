@@ -1,3 +1,4 @@
+use crate::gather::one;
 use weavon_ast::{Attr, Format, Inline, MathType};
 use weavon_core::shared::IntoText as _;
 use weavon_core::shared::is_haskell_alpha;
@@ -62,7 +63,7 @@ impl Parser<'_> {
         }
         let argument = arg.and_then(|last| text.get(end + 1..last));
         if entities::latex_function(name) {
-            let mut atoms = vec![Inline::Str(weavon_core::shared::text_from(name))];
+            let mut atoms = one(Inline::Str(weavon_core::shared::text_from(name)));
             let suffix = latex_argument(&mut atoms, "\u{2006}", argument, digit_boundary);
             return Some((
                 if digit_boundary { end } else { close },
@@ -99,7 +100,7 @@ impl Parser<'_> {
             if let Some((value, emphatic)) = entities::latex_digit_entity(name) {
                 let value = Inline::Str(weavon_core::shared::text_from(value));
                 let item = if emphatic {
-                    Inline::Emph(vec![value])
+                    Inline::Emph(one(value))
                 } else {
                     value
                 };
@@ -112,8 +113,8 @@ impl Parser<'_> {
             }
             let number = Inline::Str(command.get(..digits)?.into_text());
             let item = weavon_ast::match_name! { name,
-                "textbf" => Inline::Strong(vec![number]),
-                "textit" => Inline::Emph(vec![number]),
+                "textbf" => Inline::Strong(one(number)),
+                "textit" => Inline::Emph(one(number)),
                 "texttt" => Inline::code(
                     Attr::default(),
                     weavon_core::shared::text_from(weavon_core::shared::str_to(command, digits)),
@@ -128,10 +129,10 @@ impl Parser<'_> {
             .filter(|body| !body.contains(['\\', '{', '}']));
         let item = match (name, literal) {
             ("textbf", Some(body)) => {
-                Inline::Strong(vec![Inline::Str(weavon_core::shared::text_from(body))])
+                Inline::Strong(one(Inline::Str(weavon_core::shared::text_from(body))))
             }
             ("textit", Some(body)) => {
-                Inline::Emph(vec![Inline::Str(weavon_core::shared::text_from(body))])
+                Inline::Emph(one(Inline::Str(weavon_core::shared::text_from(body))))
             }
             ("texttt", Some(body)) => {
                 Inline::code(Attr::default(), weavon_core::shared::text_from(body))

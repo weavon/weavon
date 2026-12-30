@@ -1,7 +1,7 @@
 //! Footnote detection, inline reattachment (`Inline::Note`), and figure/table
 //! caption pairing (`Block::Figure` and `Table.caption`) for untagged PDF pages.
 
-use weavon_archive::gather::{Gather as _, Keep as _};
+use weavon_archive::gather::{Gather as _, Keep as _, Put as _, one};
 use weavon_ast::SortCold as _;
 use weavon_ast::{Attr, Block, Caption, Inline, Target};
 use weavon_core::shared::{str_from, str_to, text_from};
@@ -243,7 +243,7 @@ pub(crate) fn parse_footnotes(lines: &[Line<'_>]) -> Vec<FootnoteEntry> {
     let mut groups: Vec<(LineMarker, Vec<&Line<'_>>)> = Vec::new();
     for line in lines {
         if let Some(lm) = footnote_line_marker(line) {
-            groups.push((lm, vec![line]));
+            groups.put((lm, one(line)));
         } else if let Some((_, group_lines)) = groups.last_mut() {
             group_lines.push(line);
         }
@@ -261,9 +261,9 @@ pub(crate) fn parse_footnotes(lines: &[Line<'_>]) -> Vec<FootnoteEntry> {
         for (li, line) in group_lines.iter().enumerate() {
             let tagged = line.tagged_runs();
             if li == 0 && lm.first_run_only {
-                stripped_tagged.extend(tagged.into_iter().skip(1));
+                stripped_tagged.put_all(tagged.into_iter().skip(1));
             } else {
-                stripped_tagged.extend(tagged);
+                stripped_tagged.put_all(tagged);
             }
         }
         let mut note_inlines = assemble_with_scripts(&stripped_tagged, Ignore::default());
@@ -274,7 +274,7 @@ pub(crate) fn parse_footnotes(lines: &[Line<'_>]) -> Vec<FootnoteEntry> {
         if note_inlines.is_empty() {
             continue;
         }
-        out.push(FootnoteEntry {
+        out.put(FootnoteEntry {
             marker: lm.marker,
             note_blocks: vec![Block::Para(note_inlines)],
             fallback_block: Block::Para(fallback_inlines),
@@ -343,7 +343,7 @@ pub(crate) fn attach_footnotes(blocks: &mut Vec<Block>, footnotes: Vec<FootnoteE
         .gather();
     if !unmatched.is_empty() {
         blocks.push(Block::div(
-            Attr::new("", vec![text_from("footnotes")], vec![]),
+            Attr::new("", one(text_from("footnotes")), vec![]),
             unmatched,
         ));
     }
@@ -753,7 +753,7 @@ fn cluster_graphics(
             merged.push(g);
         }
     }
-    images.extend(merged);
+    images.put_all(merged);
     images
 }
 
@@ -940,13 +940,13 @@ pub(crate) fn pair_captions(
                     Attr::default(),
                     Caption {
                         short: None,
-                        long: vec![Block::Plain(cap_inlines)],
+                        long: one(Block::Plain(cap_inlines)),
                     },
-                    vec![Block::Plain(vec![Inline::image(
+                    one(Block::Plain(one(Inline::image(
                         Attr::default(),
                         Vec::new(),
                         Target::new("", ""),
-                    )])],
+                    )))),
                 );
                 merge_bbox(&mut blk.bbox, g_bbox);
             }

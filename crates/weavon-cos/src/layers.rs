@@ -2,7 +2,7 @@
 
 use crate::doc::{CosDoc, resolve_readable};
 use crate::error::{Fault, Result};
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use crate::limits::{CosLimits, Limit};
 use crate::map::CosMap;
 use crate::object::{Dict, Name, ObjRef, Object};
@@ -54,7 +54,7 @@ pub(crate) fn optional_content<'a, 's>(
                 }
             }
         }
-        all.extend(layers.order.iter().map(|&(_, to)| Object::Ref(to)));
+        all.put_all(layers.order.iter().map(|&(_, to)| Object::Ref(to)));
     }
     if all.is_empty() {
         return Ok(None);
@@ -171,12 +171,12 @@ impl Reader<'_> {
             }
         }
         let intents = match self.plain(own.get(b"Intent"))? {
-            Some(Object::Name(intent)) => vec![intent],
+            Some(Object::Name(intent)) => one(intent),
             Some(Object::Array(intents)) => intents
                 .into_iter()
                 .filter_map(|intent| intent.as_name().cloned())
                 .gather(),
-            _ => vec![Name::from("View")],
+            _ => one(Name::from("View")),
         };
         for intent in intents {
             if !config.intents.contains(&intent) {
@@ -213,7 +213,7 @@ impl Reader<'_> {
             }
             None => config
                 .order
-                .extend(self.layers.order.iter().map(|&(_, to)| Object::Ref(to))),
+                .put_all(self.layers.order.iter().map(|&(_, to)| Object::Ref(to))),
         }
         if let Some(Object::Array(groups)) = resolve_readable(self.doc, own.get(b"RBGroups"))? {
             for group in &groups {

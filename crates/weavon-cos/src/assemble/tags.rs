@@ -1,3 +1,4 @@
+use crate::gather::Put as _;
 use std::io::Write;
 
 use super::structure::{self, Lead};
@@ -207,7 +208,7 @@ fn lend_values<'a, 's>(
             (Object::Dict(dict), Object::Dict(copies)) => {
                 for (key, value) in dict.iter() {
                     if let Some(copy) = copies.get(key.as_bytes()) {
-                        stack.push((value.clone(), copy.clone()));
+                        stack.put((value.clone(), copy.clone()));
                     }
                 }
             }

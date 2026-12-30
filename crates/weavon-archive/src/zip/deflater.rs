@@ -1,3 +1,4 @@
+use crate::gather::Put as _;
 use std::io;
 use std::panic::AssertUnwindSafe;
 
@@ -47,7 +48,7 @@ impl Deflater {
             if self.recent.len() == MAX_RECENT {
                 self.recent.remove(0);
             }
-            self.recent.push((bytes.to_vec(), deflated.to_vec()));
+            self.recent.put((bytes.to_vec(), deflated.to_vec()));
         }
         Ok(())
     }

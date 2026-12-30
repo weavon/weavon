@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::one;
 use weavon_ast::{Attr, Block, Citation, CitationMode, Inline, Target};
 use weavon_core::shared::is_citation_alphanum;
 use weavon_core::shared::words_to_inlines as plain_words;
@@ -65,18 +66,18 @@ impl Parser<'_> {
         {
             let content = match description {
                 Some(desc) => self.link_description(desc, depth)?,
-                None => vec![Inline::Str(weavon_core::shared::text_from(raw))],
+                None => one(Inline::Str(weavon_core::shared::text_from(raw))),
             };
             return Ok(Inline::span(
                 Attr::new(
                     "",
-                    vec![weavon_core::shared::text_from("spurious-link")],
-                    vec![(
+                    one(weavon_core::shared::text_from("spurious-link")),
+                    one((
                         weavon_core::shared::text_from("target"),
                         weavon_core::shared::text_from(raw),
-                    )],
+                    )),
                 ),
-                vec![Inline::Emph(content)],
+                one(Inline::Emph(content)),
             ));
         }
         if url.starts_with('/') {
@@ -95,12 +96,12 @@ impl Parser<'_> {
                 && image_path(desc)
                 && !desc.contains(char::is_whitespace)
             {
-                vec![self.link(desc, None, depth + 1)?]
+                one(self.link(desc, None, depth + 1)?)
             } else {
                 self.link_description(desc, depth)?
             }
         } else {
-            vec![Inline::Str(weavon_core::shared::text_from(raw))]
+            one(Inline::Str(weavon_core::shared::text_from(raw)))
         };
         Ok(Inline::link(Attr::default(), content, Target::new(url, "")))
     }
@@ -309,9 +310,9 @@ pub(super) fn org_ref_citation(tail: &str, native: bool) -> Option<(usize, Inlin
             end,
             Inline::cite(
                 citations,
-                vec![Inline::Str(weavon_core::shared::text_from(
+                one(Inline::Str(weavon_core::shared::text_from(
                     weavon_core::shared::str_to(tail, end),
-                ))],
+                ))),
             ),
         )
     })

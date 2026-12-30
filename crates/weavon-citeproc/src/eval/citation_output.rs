@@ -1,4 +1,5 @@
 use super::*;
+use crate::gather::one;
 
 /// Evaluates one citation with the citation layout of `style`: the
 /// pipeline of [`crate::citeproc::evaluate`] for a document with this one
@@ -157,7 +158,7 @@ fn align_second_field(mut xs: Vec<Output>) -> Vec<Output> {
         )
     };
     vec![
-        display(crate::types::DisplayStyle::LeftMargin, vec![first]),
+        display(crate::types::DisplayStyle::LeftMargin, one(first)),
         display(crate::types::DisplayStyle::RightInline, xs),
     ]
 }
@@ -175,7 +176,7 @@ fn capitalize_initial_term(xs: &mut [Output]) {
                         text_case: Some(TextCase::CapitalizeFirst),
                         ..Formatting::default()
                     },
-                    vec![term],
+                    one(term),
                 );
                 None
             }
@@ -188,7 +189,7 @@ fn capitalize_initial_term(xs: &mut [Output]) {
 
 /// `getAuthors`: the first names output in pre-order.
 pub(crate) fn first_names(x: &Output) -> Option<&Output> {
-    let mut pending = vec![x];
+    let mut pending = one(x);
     while let Some(x) = pending.pop() {
         match x {
             Output::Tagged(Tag::Names { .. }, _) => return Some(x),
@@ -255,7 +256,7 @@ pub(crate) fn handle_author_only(cite: Output, is_note: bool) -> Output {
     };
     let apart =
         |x: Output, others: Option<Output>, joined_by: fn(Vec<Output>) -> Output| match others {
-            None => joined_by(vec![x]),
+            None => joined_by(one(x)),
             Some(others) if is_note => joined_by(vec![x, Output::InNote(Box::new(others))]),
             Some(others) => joined_by(vec![x, Output::Literal(output::from_text(" ")), others]),
         };
@@ -278,7 +279,7 @@ pub(crate) fn handle_author_only(cite: Output, is_note: bool) -> Output {
         let f = std::mem::take(&mut **f);
         let ys = take_first(std::mem::take(ys)).map_or_else(Vec::new, |(_, tail)| tail);
         let others = (!xs.is_empty() || !ys.is_empty()).then(|| {
-            let mut parts = vec![output::formatted(f2, xs)];
+            let mut parts = one(output::formatted(f2, xs));
             parts.extend(ys);
             output::formatted(f, parts)
         });

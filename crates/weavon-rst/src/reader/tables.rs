@@ -1,5 +1,5 @@
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Block, Cell, ColSpec, ColWidth, Row, Table, TableBody};
 use weavon_core::Error;
@@ -60,7 +60,7 @@ fn make_table(cols: Vec<ColSpec>, mut rows: Vec<Row>, head: usize) -> Table {
         ..Table::default()
     };
     table.head.rows = rows;
-    table.bodies.push(TableBody {
+    table.bodies.put(TableBody {
         body,
         ..TableBody::default()
     });
@@ -260,7 +260,7 @@ impl Parser<'_> {
             }
             self.reserve_cells(layout.len())?;
             if spans.is_empty() {
-                spans.extend((0..layout.len()).map(|i| (i, i + 1)));
+                spans.put_all((0..layout.len()).map(|i| (i, i + 1)));
             }
             let mut positions: Vec<_> = spans.iter().map(|(i, _)| layout.at(*i).0).collect();
             positions.push(usize::MAX);
@@ -345,7 +345,7 @@ impl Parser<'_> {
             let mut top = band;
             for j in band + 1..=i {
                 if grid_separator(input.at(j).text, &edges, &mut boundaries) {
-                    rows.push(input.at(top..=j));
+                    rows.put(input.at(top..=j));
                     top = j;
                 }
             }
@@ -381,7 +381,7 @@ impl Parser<'_> {
                 let existing = active.at(left).filter(|&i| all.at(i).end == col);
                 let index = existing.unwrap_or_else(|| {
                     let index = all.len();
-                    all.push(GridCell {
+                    all.put(GridCell {
                         row: row_index,
                         start: left,
                         end: col,
@@ -403,7 +403,7 @@ impl Parser<'_> {
                     .get_mut(left..col)
                     .unwrap_or_default()
                     .fill(if closed { None } else { Some(index) });
-                row_cells.push((index, closed));
+                row_cells.put((index, closed));
             }
             for (offset, &line) in row.iter().enumerate().skip(1) {
                 let offsets = grid_cuts(line.text, &points);

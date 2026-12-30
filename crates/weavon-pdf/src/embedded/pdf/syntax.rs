@@ -47,7 +47,7 @@ pub(super) fn uri_string(uri: &str) -> String {
         if (0x21..=0x7E).contains(&byte) {
             ascii.push(byte);
         } else {
-            ascii.extend(format!("%{byte:02X}").bytes());
+            ascii.put_all(format!("%{byte:02X}").bytes());
         }
     }
     let mut out = String::new();

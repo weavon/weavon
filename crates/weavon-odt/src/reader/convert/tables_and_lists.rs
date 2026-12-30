@@ -1,5 +1,5 @@
 use crate::CrateResult as Result;
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, Put as _};
 use weavon_archive::xml::XmlElement;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
@@ -42,7 +42,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             }
             let item = self.convert_list_item(child, style_name, level, depth + 1)?;
             if native && header {
-                blocks.extend(item.into_iter().map(|block| match block {
+                blocks.put_all(item.into_iter().map(|block| match block {
                     Block::Plain(inlines) => Block::Para(inlines),
                     other => other,
                 }));
@@ -57,7 +57,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             } else {
                 None
             };
-            items.push((reset, item));
+            items.put((reset, item));
         }
 
         if matches!(level_kind, Some(ListLevelKind::Bullet)) {
@@ -123,20 +123,20 @@ impl<'a, 'b> Converter<'a, 'b> {
                 *val = next_num;
             } else {
                 self.list_next_by_style
-                    .push(((sn.to_owned(), level), next_num));
+                    .put(((sn.to_owned(), level), next_num));
             }
         }
         if let Some(id) = xml_id {
             if let Some((_, val)) = self.list_next_by_id.iter_mut().find(|(k, _)| k == id) {
                 *val = next_num;
             } else {
-                self.list_next_by_id.push((id.to_owned(), next_num));
+                self.list_next_by_id.put((id.to_owned(), next_num));
             }
         }
         if let Some((_, val)) = self.last_list_next.iter_mut().find(|(l, _)| *l == level) {
             *val = next_num;
         } else {
-            self.last_list_next.push((level, next_num));
+            self.last_list_next.put((level, next_num));
         }
     }
 

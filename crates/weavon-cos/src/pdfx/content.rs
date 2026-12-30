@@ -1,5 +1,6 @@
 //! A resource that no content stream uses does not break a rule.
 
+use crate::gather::{Put as _, one};
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -33,7 +34,7 @@ impl<K: Eq + Hash, V: Default> Numbered<K, V> {
 
     fn insert(&mut self, key: K, value: Rc<V>) -> usize {
         let number = self.values.len();
-        self.values.push(value);
+        self.values.put(value);
         self.numbers.insert(key, number);
         number
     }
@@ -592,7 +593,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
                 }),
                 None => Rc::clone(&scope.resources),
             };
-            self.jobs.extend(type3.glyphs.iter().map(|&object| Job {
+            self.jobs.put_all(type3.glyphs.iter().map(|&object| Job {
                 object,
                 state,
                 fallback: Rc::clone(&fallback),
@@ -650,7 +651,7 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
             }
             let modes = match value_of(doc, state, b"BM")? {
                 Some(Object::Array(modes)) => modes,
-                Some(mode) => vec![mode],
+                Some(mode) => one(mode),
                 None => Vec::new(),
             };
             for mode in modes.iter().filter_map(Object::as_name) {
@@ -698,13 +699,13 @@ impl<'c, 'a, 's> Walker<'c, 'a, 's> {
         let Some(dict) = halftone.dict() else {
             return Ok(());
         };
-        let mut screens = vec![dict.clone()];
+        let mut screens = one(dict.clone());
         if dict.get_int(b"HalftoneType") == Some(5) {
             for (key, value) in dict.iter() {
                 if key.as_bytes() != b"HalftoneType"
                     && let Some((_, found)) = follow(doc, Some(value))?
                 {
-                    screens.extend(found.dict().cloned());
+                    screens.put_all(found.dict().cloned());
                 }
             }
         }

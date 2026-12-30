@@ -290,8 +290,8 @@ pub(super) fn audit_resources_recursive(
                         match image_file(doc, &stream, "DCTDecode") {
                             Some(Ok(jpeg)) => surface
                                 .embedded_jpegs
-                                .push((join_text!(loc_prefix, ":image-", name), jpeg)),
-                            Some(Err(reason)) => surface.incomplete_reasons.push(say!(
+                                .put((join_text!(loc_prefix, ":image-", name), jpeg)),
+                            Some(Err(reason)) => surface.incomplete_reasons.put(say!(
                                 "{}: the JPEG data does not decode: {}",
                                 xobj_loc,
                                 reason

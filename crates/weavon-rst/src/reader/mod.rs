@@ -5,7 +5,7 @@ mod inlines;
 mod postprocess;
 mod tables;
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Component, Path, PathBuf};
@@ -178,7 +178,7 @@ impl<V> NameMap<V> {
         {
             *slot = value;
         } else {
-            self.values.push(value);
+            self.values.put(value);
         }
     }
 
@@ -269,8 +269,7 @@ impl Parser<'_> {
 
     fn reference(&mut self, reference: Reference, _pos: &SourcePos) -> Inline {
         let index = self.references.len();
-        self.references
-            .push((Some(reference), self.end_pos.clone()));
+        self.references.put((Some(reference), self.end_pos.clone()));
         Inline::span(
             attr(crate::u64_str(index as u64), &["\0rst-reference"]),
             Vec::new(),

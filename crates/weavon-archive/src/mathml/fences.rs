@@ -1,6 +1,6 @@
 //! Fences in a row of MathML tokens.
 
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use weavon_ast::slicing::SliceExt as _;
 
 use super::{Tok, drop_empty_rows, render_tokens};
@@ -26,7 +26,7 @@ pub(super) fn resolve_fences(tokens: Vec<Tok>) -> Vec<Tok> {
         };
         match token {
             Tok::Open(left) if open.len() < MAX_OPEN => {
-                open.push((left, std::mem::take(&mut row)));
+                open.put((left, std::mem::take(&mut row)));
             }
             Tok::Close(right) => match open.pop() {
                 Some((left, outer)) => {

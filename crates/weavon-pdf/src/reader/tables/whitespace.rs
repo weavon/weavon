@@ -284,7 +284,7 @@ fn map_lines_to_tracks(
         {
             break;
         }
-        mapped_rows.push((line_index, placements));
+        mapped_rows.put((line_index, placements));
     }
 
     // Trim trailing 1-span lines so we never absorb body paragraphs after a table.

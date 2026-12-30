@@ -11,7 +11,7 @@
 //! A table scan that the cell budget refuses marks its lines, so no later
 //! scan reads them again.
 
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, one};
 use weavon_ast::SortCold as _;
 use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
 use weavon_core::Context;
@@ -625,7 +625,7 @@ impl Reader<'_, '_> {
                 let mut inlines =
                     assemble_with_scripts(&self.tagged_runs(range.clone()), Ignore::default());
                 strip_marker(&mut inlines);
-                vec![Block::Para(inlines)]
+                one(Block::Para(inlines))
             })
             .gather();
         tighten(&mut bodies);

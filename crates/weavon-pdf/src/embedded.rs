@@ -26,7 +26,7 @@ mod pdf;
 mod presets;
 mod svg;
 
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, Put as _};
 use weavon_ast::{Block, Inline, Meta, MetaValue, Pandoc};
 use weavon_core::shared::{stringify, stringify_blocks, stringify_meta};
 use weavon_core::templates::Val;
@@ -709,7 +709,7 @@ fn import_attachments(
             attached_pages = attached_pages.saturating_add(imported.pages.len());
             remaining_objects = remaining_objects.saturating_sub(imported.objects.len());
             remaining_import_bytes = remaining_import_bytes.saturating_sub(imported.bytes_used);
-            target.push(imported);
+            target.put(imported);
         }
     }
     Ok((attachments, attached_pages))

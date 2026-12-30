@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::path::Path;
+use weavon_archive::gather::one;
 
 use crate::CrateResult as Result;
 use weavon_archive::image::{ImageType, image_size, image_type};
@@ -364,7 +365,7 @@ pub(super) fn text_width(styles: &[u8], context: &Context) -> f64 {
     }) else {
         return FALLBACK_TEXT_WIDTH;
     };
-    let mut pending = vec![&doc.root];
+    let mut pending = one(&doc.root);
     while let Some(element) = pending.pop() {
         if element.name.local.as_str() == "page-layout-properties" {
             let Some(page) = inches(element, "page-width") else {

@@ -1,5 +1,5 @@
 use super::*;
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, one};
 use weavon_cos::read::{MAX_CMAP_DESTINATION, MAX_CMAP_ENTRIES};
 
 /// The bytes of text that are sufficient for one destination, so the parse
@@ -70,7 +70,7 @@ fn appearance_resources(doc: &mut Document<'_>, pages: &[Page]) -> Vec<Rc<Dict>>
                 Object::Dict(states) if doc.visit(states.len()) => {
                     states.values().map(|state| doc.value(state)).gather()
                 }
-                form => vec![form],
+                form => one(form),
             };
             for form in forms {
                 if let Object::Stream(form) = form {
@@ -91,7 +91,7 @@ pub(super) fn check_fonts(doc: &mut Document<'_>, pages: &[Page]) -> [Verdict; 2
     let mut truncated = false;
 
     let mut queue = appearance_resources(doc, pages);
-    queue.extend(pages.iter().map(|p| Rc::clone(&p.resources)));
+    queue.put_all(pages.iter().map(|p| Rc::clone(&p.resources)));
     let mut res_count = 0usize;
 
     while let Some(resources) = queue.pop() {

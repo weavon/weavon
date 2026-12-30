@@ -1,4 +1,4 @@
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _, one};
 use weavon_core::byte_source::{ByteSource, SliceSource};
 
 use crate::cursor::{RangeReader, find_forward, read_range};
@@ -115,7 +115,7 @@ pub(crate) fn split_at_image_codec(
     let malformed = |reason| Fault::malformed(data_offset, reason);
     let names = match dict.get(b"Filter").map(&mut *resolve).transpose()? {
         None | Some(Object::Null) => return Ok((Vec::new(), Vec::new())),
-        Some(Object::Name(name)) => vec![name],
+        Some(Object::Name(name)) => one(name),
         Some(Object::Array(items)) => {
             let mut out = Vec::with_capacity(items.len());
             for item in &items {
@@ -130,7 +130,7 @@ pub(crate) fn split_at_image_codec(
     };
     let parms = match dict.get(b"DecodeParms").map(&mut *resolve).transpose()? {
         None | Some(Object::Null) => Vec::new(),
-        Some(Object::Dict(parms)) => vec![Some(parms)],
+        Some(Object::Dict(parms)) => one(Some(parms)),
         Some(Object::Array(items)) => {
             let mut out = Vec::with_capacity(items.len());
             for item in &items {
@@ -161,7 +161,7 @@ pub(crate) fn split_at_image_codec(
     let mut steps = Vec::with_capacity(filters.len());
     for (name, parms) in filters {
         let filter = Filter::from_name(name.as_bytes()).ok_or(CosError::UnsupportedFilter(name))?;
-        steps.push(Step {
+        steps.put(Step {
             filter,
             parms: FilterParms::of(parms.as_ref()),
         });

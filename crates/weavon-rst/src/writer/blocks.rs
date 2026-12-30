@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::Put as _;
 use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle, Target};
 use weavon_core::shared::auto_identifier;
 use weavon_core::{Extension, FormatId};
@@ -50,7 +51,7 @@ impl Writer<'_> {
                 while section_levels.last().is_some_and(|last| *last >= b.0) {
                     section_levels.pop();
                 }
-                section_levels.push(b.0);
+                section_levels.put(b.0);
                 Some(section_levels.len() as i64)
             } else {
                 None

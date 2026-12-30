@@ -1,5 +1,6 @@
 use super::*;
 use std::path::{Path, PathBuf};
+use weavon_archive::gather::one;
 use weavon_typeset::source::FirstSectionPage;
 
 /// Returns `true` for a path of a TrueType or OpenType font file.
@@ -57,7 +58,7 @@ pub(super) fn font_file(value: &str) -> Option<FontFile> {
 /// assert_eq!(embedded_font_path("Noto Serif"), None);
 /// ```
 pub fn embedded_font_path(value: &str) -> Option<String> {
-    let clean = clean_texts(vec![value.to_owned()]).into_iter().next()?;
+    let clean = clean_texts(one(value.to_owned())).into_iter().next()?;
     font_file(&clean).map(|file| file.path)
 }
 
@@ -335,7 +336,7 @@ fn read_style_sheet(path: &str, context: &mut Context) -> Option<Vec<u8>> {
         .gather();
     let sources = context.source_map();
     let input = sources.file_id(0).and_then(|id| sources.file_name(id));
-    files.extend(input.map(|name| Path::new(name).with_file_name(path)));
+    files.put_all(input.map(|name| Path::new(name).with_file_name(path)));
     files.push(PathBuf::from(path));
     for file in &files {
         let file = file.strip_prefix(".").unwrap_or(file);

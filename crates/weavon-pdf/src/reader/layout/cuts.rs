@@ -1,4 +1,5 @@
 use super::*;
+use weavon_archive::gather::Put as _;
 
 /// Finds a clean vertical whitespace gutter (`>= 1.2 * body` wide) across `runs`
 /// with zero runs straddling it and no active ruled table spanning across it.
@@ -212,7 +213,7 @@ pub(super) fn find_spanning_band_split<'r>(
                 continue;
             }
         }
-        bands.push((crosses, line.y, line.runs.clone()));
+        bands.put((crosses, line.y, line.runs.clone()));
     }
     if bands.len() <= 1 {
         return None;

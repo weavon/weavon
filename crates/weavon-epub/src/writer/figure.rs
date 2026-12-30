@@ -6,7 +6,7 @@ use weavon_tagsoup::{BorrowedAttr, BorrowedTokenKind, BorrowedTokens};
 
 use super::conform::{MAX_DEPTH, find};
 use super::elements::{Rule, base_rule, has_word, is_block, is_void};
-use weavon_archive::gather::{Gather as _, Keep as _};
+use weavon_archive::gather::{Gather as _, Keep as _, Put as _};
 
 pub(super) fn leave_text_to_caption(block: &mut Block, is_missing: impl Fn(&str) -> bool) {
     let Block::Figure(figure) = block else {
@@ -67,7 +67,7 @@ pub(super) fn missing_images_with_equal_caption(
                 }
                 let is_div = |class| name == "div" && has_class(attributes, class);
                 if name == "figure" || is_div("float") {
-                    figures.push(Figure {
+                    figures.put(Figure {
                         depth,
                         hidden_depth: None,
                         missing_images: Vec::new(),
@@ -104,7 +104,7 @@ pub(super) fn missing_images_with_equal_caption(
                             figure.add_to_caption(alt);
                         }
                     } else if find(attributes, "src").is_none_or(&is_missing) {
-                        figure.missing_images.push((index, alt));
+                        figure.missing_images.put((index, alt));
                     }
                 } else if is_hidden && !is_void(name) {
                     figure.hidden_depth.get_or_insert(depth);

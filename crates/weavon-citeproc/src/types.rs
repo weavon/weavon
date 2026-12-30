@@ -2,6 +2,7 @@
 //! of `Citeproc.Types` (citeproc 0.14.1.1, BSD-2-Clause, see `NOTICE.md`).
 //! The field names and the defaults follow the upstream types.
 
+use crate::gather::Put as _;
 use crate::lang::Lang;
 use std::cmp::Ordering;
 use weavon_ast::slicing::EditExt as _;
@@ -939,7 +940,7 @@ impl Locale {
                 .terms
                 .binary_search_by(|(k, _)| k.as_str().cmp(name.as_str()))
             {
-                Ok(idx) => self.terms[idx].1.extend(terms.iter().cloned()),
+                Ok(idx) => self.terms[idx].1.put_all(terms.iter().cloned()),
                 Err(idx) => self.terms.insert_at(idx, (name.clone(), terms.clone())),
             }
         }

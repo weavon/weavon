@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_archive::gather::Put as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, ColWidth, Row, Table};
 use weavon_core::{CaptionPosition, Error};
@@ -107,7 +108,7 @@ impl Renderer<'_> {
                     None => parent.to_owned(),
                 });
             }
-            styles.push(row_styles);
+            styles.put(row_styles);
         }
         let mut layout = RowLayout {
             styles,
@@ -267,7 +268,7 @@ fn alignment_properties(align: Alignment) -> Option<&'static str> {
 fn column_name(mut index: usize) -> String {
     let mut name = Vec::new();
     loop {
-        name.push(char::from(b'A' + (index % 26) as u8));
+        name.put(char::from(b'A' + (index % 26) as u8));
         let Some(next) = (index / 26).checked_sub(1) else {
             break;
         };

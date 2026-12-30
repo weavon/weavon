@@ -17,7 +17,7 @@ use weavon_tagsoup::{PANDOC, TokenKind, render, tokenize};
 use super::figure::leave_text_to_caption;
 use super::resources::Resources;
 use crate::CrateResult as Result;
-use weavon_archive::gather::{Gather as _, Keep as _};
+use weavon_archive::gather::{Gather as _, Keep as _, one};
 
 pub(super) fn embed_media(
     doc: &mut Pandoc,
@@ -118,12 +118,12 @@ fn embed_inline(
             };
             let image = Inline::image(
                 Attr::default(),
-                vec![Inline::Str(tex.clone())],
+                one(Inline::Str(tex.clone())),
                 Target::new(url, ""),
             );
             *inline = Inline::span(
                 Attr::new("", vec!["math".into_text(), class.into_text()], Vec::new()),
-                vec![image],
+                one(image),
             );
         }
         _ => {}

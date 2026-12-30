@@ -114,7 +114,7 @@ impl Walk<'_, '_> {
             .ref_id()
             .is_none_or(|id| self.visited.insert((kind, id)));
         if is_new && self.doc.visit(1) {
-            self.nodes.push(Node {
+            self.nodes.put(Node {
                 kind,
                 object: object.clone(),
                 page: self.page,

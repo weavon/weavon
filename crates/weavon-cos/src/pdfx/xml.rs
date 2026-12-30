@@ -1,3 +1,4 @@
+use crate::gather::Put as _;
 use std::borrow::Cow;
 use std::ops::Range;
 use std::rc::Rc;
@@ -161,7 +162,7 @@ pub(super) fn read(
                 }
                 has_root = true;
                 let element = open_element(body, at, place.clone(), &mut namespaces, visit)?;
-                open.push(element);
+                open.put(element);
                 if token.kind == Kind::Empty {
                     close_element(&mut open, place, &mut namespaces, visit);
                 }
@@ -261,10 +262,10 @@ fn open_element<'t>(
             namespaces
                 .bindings
                 .get_or_default(prefix.to_owned())
-                .push(value.as_str().into());
-            prefixes.push(prefix);
+                .put(value.as_str().into());
+            prefixes.put(prefix);
         }
-        attributes.push(Attribute {
+        attributes.put(Attribute {
             name: QName {
                 namespace: prefix.map_or("", |_| XMLNS).into(),
                 prefix: String::new(),

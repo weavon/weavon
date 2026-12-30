@@ -6,6 +6,7 @@
 //! rewrite writes only the objects that the catalog reaches
 //! (`WholeDocument`).
 
+use crate::gather::one;
 use std::io::{self, Write};
 use std::sync::Arc;
 
@@ -275,7 +276,7 @@ impl<'d, 's> Overlay<'d, 's> {
 
     pub(crate) fn visit_reachable(&self, visit: &mut dyn FnMut(&Object)) -> Result<Vec<ObjRef>> {
         let mut seen = CosSet::new();
-        let mut refs = vec![self.root()?];
+        let mut refs = one(self.root()?);
         if let Some(info) = &self.info {
             collect_refs(info, &mut refs);
         }

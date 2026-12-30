@@ -1,4 +1,4 @@
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use std::io::Write;
 
 use weavon_core::shared::Sha256Hasher;
@@ -349,7 +349,7 @@ fn equal_objects(overlay: &Overlay<'_, '_>, reachable: &[ObjRef]) -> Result<Vec<
         } else {
             *digests.get_or_insert(digest, next)
         };
-        nodes.push((r, class, children));
+        nodes.put((r, class, children));
     }
     let classes = split_by_children(overlay, &nodes, digests.len())?;
     let mut first: CosMap<u32, ObjRef> = CosMap::new();

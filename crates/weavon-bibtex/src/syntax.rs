@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
+use weavon_archive::gather::{Put as _, one};
 use weavon_ast::{SortCold as _, slicing::SliceExt as _};
 
 use crate::CrateResult as Result;
@@ -35,7 +36,7 @@ impl Values {
             *existing = value;
             return;
         }
-        self.items.push((key, value));
+        self.items.put((key, value));
         if self.items.len() > SEARCH_LIMIT {
             let indexed = self.places.len();
             for (place, (key, _)) in self.items.iter().enumerate().skip(indexed) {
@@ -106,7 +107,7 @@ pub(crate) fn parse(
         let start = parser.offset;
         parser.pop();
         if let Some((kind, id, fields)) = parser.entry()? {
-            entries.push(Entry {
+            entries.put(Entry {
                 kind,
                 id,
                 fields,
@@ -387,7 +388,7 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
                     charge(budget, id.len().saturating_add(1))?;
                     let target = id.trim();
                     if let Ok(slot) = by_id.binary_search_by_key(&target, |&(k, _)| k) {
-                        parents.push((by_id[slot].1, key == "crossref"));
+                        parents.put((by_id[slot].1, key == "crossref"));
                     }
                 }
             }
@@ -405,7 +406,7 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
             continue;
         }
         *active.at_mut(index) = true;
-        let mut path = vec![frame(index, budget)?];
+        let mut path = one(frame(index, budget)?);
         while let Some(current) = path.last_mut() {
             if let Some(&(parent, crossref)) = current.parents.as_slice().first() {
                 if let Some(complete) = completed.at(parent) {
@@ -464,7 +465,7 @@ fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u6
                     if path.len() >= max_depth {
                         return Err(depth_error());
                     }
-                    path.push(frame(parent, budget)?);
+                    path.put(frame(parent, budget)?);
                 }
             } else if let Some(mut finished) = path.pop() {
                 for (key, value) in &entries.at(finished.index).fields {

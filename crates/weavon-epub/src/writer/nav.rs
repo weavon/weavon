@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_archive::gather::Put as _;
 use weavon_ast::Block;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText;
@@ -90,7 +91,7 @@ pub(super) fn documents(
         if !levels.is_empty() && (index == 0 || entries.at(index - 1).0.level < heading.level) {
             nav.push_str("<ol class=\"toc\">");
         }
-        levels.push(heading.level);
+        levels.put(heading.level);
         let id = index + 1;
         let href = escape(&heading.href);
         {

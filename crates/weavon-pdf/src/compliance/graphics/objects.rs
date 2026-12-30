@@ -1,4 +1,5 @@
 use super::*;
+use weavon_archive::gather::one;
 
 /// PDF/A-2 does not permit LZW (ISO 19005-2, 6.1.7.2).
 const STREAM_FILTERS: &str = "ASCIIHexDecode ASCII85Decode FlateDecode RunLengthDecode \
@@ -40,7 +41,7 @@ impl Walk<'_, '_> {
         }
         let mut waiting: Vec<u32> = (1..size).collect();
         let mut beyond_size = HashSet::new();
-        let mut values = vec![Object::Dict(Rc::new(trailer))];
+        let mut values = one(Object::Dict(Rc::new(trailer)));
         let mut current = 0;
         while !self.doc.limited {
             while let Some(value) = values.pop() {
@@ -165,7 +166,7 @@ pub(in crate::compliance) fn image_file(
 ) -> Option<std::result::Result<Vec<u8>, String>> {
     let mut filters = match doc.lookup(&image.dict, "Filter") {
         Ok(Object::Array(filters)) => filters.to_vec(),
-        Ok(filter) => vec![filter],
+        Ok(filter) => one(filter),
         Err(error) => return Some(Err(error.to_string())),
     };
     let last = match doc.resolve(&filters.pop()?) {

@@ -5,6 +5,7 @@
 //! of punctuation. A state machine tracks the place in the sentence, and
 //! the transformer changes each run of letters and digits.
 
+use crate::gather::one;
 use weavon_ast::{Attr, Inline};
 
 use crate::haskell;
@@ -38,14 +39,14 @@ pub fn add_text_case(
     let turkish = lang.is_some_and(|lang| lang.language == "tr");
     let transform = match case {
         TextCase::PreserveCase => {
-            return Ok(vec![Inline::span(
+            return Ok(one(Inline::span(
                 Attr::new(
                     "",
-                    vec![weavon_core::shared::text_from("nocase")],
+                    one(weavon_core::shared::text_from("nocase")),
                     Vec::new(),
                 ),
                 inlines,
-            )]);
+            )));
         }
         TextCase::Lowercase => lowercase_all,
         TextCase::Uppercase => uppercase_all,
@@ -187,7 +188,7 @@ impl Walk {
 /// The concatenated text of the `Str` elements in an inline (`query fromStr`).
 fn str_text(inline: &Inline) -> String {
     let mut out = String::new();
-    let mut pending = vec![inline];
+    let mut pending = one(inline);
     while let Some(inline) = pending.pop() {
         let parts = match inline {
             Inline::Str(text) => {

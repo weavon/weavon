@@ -1,5 +1,6 @@
 //! The element API of the XML DOM and the XML escape functions.
 
+use crate::gather::one;
 use weavon_ast::Text;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -122,7 +123,7 @@ impl XmlElement {
     /// Concatenates all descendant text iteratively (never recurses on depth).
     pub fn all_text(&self) -> Text {
         let mut out = Text::default();
-        let mut stack: Vec<&[XmlNode]> = vec![&self.children];
+        let mut stack: Vec<&[XmlNode]> = one(&self.children);
         while let Some(slice) = stack.pop() {
             if let Some((first, rest)) = slice.split_first() {
                 if !rest.is_empty() {
@@ -148,7 +149,7 @@ impl XmlElement {
             Text(&'a str),
             Close(&'a XmlElement),
         }
-        let mut stack = vec![Step::Element(self)];
+        let mut stack = one(Step::Element(self));
         while let Some(step) = stack.pop() {
             match step {
                 Step::Text(t) => escape_xml_text(t, out),

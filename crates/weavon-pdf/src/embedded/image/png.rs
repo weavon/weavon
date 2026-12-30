@@ -1,4 +1,5 @@
 use super::*;
+use weavon_archive::gather::Put as _;
 use weavon_ast::slicing::CopyExt as _;
 
 // PNG.
@@ -46,7 +47,7 @@ impl PngHeader {
                 .saturating_sub(top)
                 .div_ceil(row_step);
             if width > 0 && height > 0 {
-                passes.push(Pass {
+                passes.put(Pass {
                     first,
                     top,
                     step,

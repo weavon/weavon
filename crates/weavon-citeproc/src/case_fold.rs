@@ -1,5 +1,6 @@
 //! Full Unicode case folding, packed in `weavon_data::cold::CITEPROC_CASE_FOLD`.
 
+use crate::gather::Put as _;
 use std::sync::OnceLock;
 
 /// The full case fold of a text, as `Data.Text.toCaseFold` gives it. Each
@@ -34,7 +35,7 @@ fn table() -> &'static [(u32, &'static str)] {
             if let Some((hex, val)) = line.split_once('\t')
                 && let Ok(code) = u32::from_str_radix(hex, 16)
             {
-                entries.push((code, val));
+                entries.put((code, val));
             }
         }
         entries

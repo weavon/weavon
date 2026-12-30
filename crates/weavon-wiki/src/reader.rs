@@ -1,3 +1,4 @@
+use crate::gather::one;
 use weavon_ast::slicing::EditExt as _;
 
 mod lists;
@@ -325,7 +326,7 @@ impl Parser<'_> {
     ) -> Result<Block> {
         let start = at + (label.as_ptr() as usize - line.as_ptr() as usize);
         let content = if self.wiki == Wiki::Creole {
-            vec![Inline::Str(weavon_core::shared::text_from(label))]
+            one(Inline::Str(weavon_core::shared::text_from(label)))
         } else {
             self.inlines(scan, start, start + label.len(), depth)?
         };
@@ -510,7 +511,7 @@ impl Parser<'_> {
             let stop = line_end(scan.text, at).min(end);
             let content = self.inlines(scan, at + 4, stop, depth + 1)?;
             return Ok(Some((
-                Some(Block::BlockQuote(vec![Block::Para(content)])),
+                Some(Block::BlockQuote(one(Block::Para(content)))),
                 stop.min(at + 4 + body.len()),
             )));
         }
@@ -533,7 +534,7 @@ impl Parser<'_> {
                                 weavon_core::shared::text_from(value),
                             ));
                         } else if index == 0 && !part.is_empty() {
-                            attr.classes = vec![weavon_core::shared::text_from(part)];
+                            attr.classes = one(weavon_core::shared::text_from(part));
                         }
                     }
                     Block::code_block(
@@ -565,10 +566,10 @@ impl Parser<'_> {
                             Block::div(
                                 Attr::new(
                                     "",
-                                    vec![weavon_core::shared::text_from("panelheader")],
+                                    one(weavon_core::shared::text_from("panelheader")),
                                     vec![],
                                 ),
-                                vec![Block::Plain(vec![Inline::Strong(title)])],
+                                one(Block::Plain(one(Inline::Strong(title)))),
                             ),
                         );
                     }
@@ -583,10 +584,10 @@ impl Parser<'_> {
                         Attr::new(
                             "",
                             vec![],
-                            vec![(
+                            one((
                                 weavon_core::shared::text_from("color"),
                                 weavon_core::shared::text_from(args),
-                            )],
+                            )),
                         ),
                         blocks,
                     )
@@ -747,10 +748,10 @@ impl Parser<'_> {
         let region = scan.region(start, end)?;
         let text = weavon_core::shared::str_range(scan.text, region.body, region.close).trim();
         Some((
-            Block::Para(vec![Inline::Math(
+            Block::Para(one(Inline::Math(
                 MathType::DisplayMath,
                 weavon_core::shared::text_from(text),
-            )]),
+            ))),
             region.end,
         ))
     }

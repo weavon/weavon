@@ -140,7 +140,7 @@ fn each_element(
                     doc.limited = true;
                     return false;
                 }
-                stack.extend(kids.iter().rev().cloned());
+                stack.put_all(kids.iter().rev().cloned());
             }
             Object::Dict(dict) => {
                 if let Ok(Object::Name(tag)) = doc.lookup(&dict, "S") {

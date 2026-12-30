@@ -11,7 +11,7 @@ mod tables_and_lists;
 use std::collections::HashMap;
 
 use crate::CrateResult as Result;
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, Put as _, one};
 use weavon_archive::xml::{XmlElement, XmlNode};
 use weavon_archive::zip::Archive;
 use weavon_ast::{Attr, Block, Caption, Inline, Meta, Pandoc};
@@ -193,7 +193,7 @@ impl<'a, 'b> Converter<'a, 'b> {
     /// Iterative pre-pass assigning Pandoc's sequential `"anchor"`, `"anchor-1"`, ...
     /// identifiers to all `<text:bookmark>` and `<text:bookmark-start>` elements.
     fn collect_bookmarks(&mut self, root: &XmlElement) -> Result<()> {
-        let mut stack: Vec<(&XmlElement, usize)> = vec![(root, 0)];
+        let mut stack: Vec<(&XmlElement, usize)> = one((root, 0));
         while let Some((el, depth)) = stack.pop() {
             self.check_depth(depth)?;
             if is_ignored_container(el) {
@@ -212,7 +212,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                 self.bookmark_ids.insert(name.to_owned(), id);
             }
             for child in el.elements().collect::<Vec<_>>().into_iter().rev() {
-                stack.push((child, depth + 1));
+                stack.put((child, depth + 1));
             }
         }
         Ok(())
@@ -305,7 +305,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             image.2.title = title.into();
             let caption = Caption {
                 short: None,
-                long: vec![Block::Plain(image.1.clone())],
+                long: one(Block::Plain(image.1.clone())),
             };
             let content = vec![Block::Plain(inlines)];
             out.push(RawBlock::Block(Block::figure(
@@ -344,7 +344,7 @@ impl<'a, 'b> Converter<'a, 'b> {
             let block = if attributes.is_empty() {
                 para
             } else {
-                Block::div(Attr::new("", Vec::new(), attributes), vec![para])
+                Block::div(Attr::new("", Vec::new(), attributes), one(para))
             };
             out.push(RawBlock::Block(block));
         }
@@ -397,7 +397,7 @@ impl<'a, 'b> Converter<'a, 'b> {
                     _ => return Ok(None),
                 }
             } else {
-                after_nodes.push(node);
+                after_nodes.put(node);
             }
         }
         let Some(inner_frame) = inner_frame else {
@@ -448,9 +448,9 @@ impl<'a, 'b> Converter<'a, 'b> {
             Attr::default(),
             Caption {
                 short: None,
-                long: vec![Block::Plain(caption_inlines)],
+                long: one(Block::Plain(caption_inlines)),
             },
-            vec![Block::Plain(vec![image])],
+            one(Block::Plain(one(image))),
         )))
     }
 }

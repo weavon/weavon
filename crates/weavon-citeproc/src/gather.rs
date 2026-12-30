@@ -9,7 +9,7 @@ pub(crate) trait Gather: Iterator + Sized {
     fn gather(self) -> Vec<Self::Item> {
         let mut items = Vec::with_capacity(self.size_hint().0);
         for item in self {
-            items.push(item);
+            items.put(item);
         }
         items
     }
@@ -34,5 +34,29 @@ impl<T> Keep<T> for Vec<T> {
             }
         }
         self.truncate(kept);
+    }
+}
+
+#[inline(never)]
+pub(crate) fn one<T>(item: T) -> Vec<T> {
+    vec![item]
+}
+
+pub(crate) trait Put<T> {
+    fn put(&mut self, item: T);
+
+    fn put_all(&mut self, items: impl IntoIterator<Item = T>);
+}
+
+impl<T> Put<T> for Vec<T> {
+    #[inline(never)]
+    fn put(&mut self, item: T) {
+        self.push(item);
+    }
+
+    fn put_all(&mut self, items: impl IntoIterator<Item = T>) {
+        for item in items {
+            self.put(item);
+        }
     }
 }

@@ -3,7 +3,7 @@
 
 use crate::element::{date, formatting, locale, term_form};
 use crate::error::{BoxCiteErr, CiteResult, CiteprocError};
-use crate::gather::Gather as _;
+use crate::gather::{Gather as _, Put as _};
 use crate::lang::parse_lang;
 use crate::types::{
     ChooseBranch, Collapsing, Condition, DelimiterPrecedes, DemoteNonDroppingParticle,
@@ -177,7 +177,7 @@ impl StyleParser {
         };
         let mut locales = Vec::new();
         for child in node.children_named("locale") {
-            locales.push(locale(child)?);
+            locales.put(locale(child)?);
         }
         let numbers: Vec<Option<i64>> =
             attr("version").map_or_else(Vec::new, |v| v.split('.').map(read_as_int).gather());
@@ -200,7 +200,7 @@ impl StyleParser {
     fn elements(&self, node: &XmlElement) -> CiteResult<Vec<Element>> {
         let mut out = Vec::new();
         for child in node.elements() {
-            out.push(self.element(child)?);
+            out.put(self.element(child)?);
         }
         Ok(out)
     }
@@ -236,7 +236,7 @@ impl StyleParser {
         let mut branches = Vec::new();
         for name in ["if", "else-if", "else"] {
             for branch in node.children_named(name) {
-                branches.push(ChooseBranch {
+                branches.put(ChooseBranch {
                     matching: weavon_ast::match_name! { branch.attr("match").unwrap_or_default(),
                         "any" => Match::Any,
                         "none" => Match::None,
@@ -324,7 +324,7 @@ impl StyleParser {
         let mut sort_keys = Vec::new();
         for sort in node.children_named("sort") {
             for key in sort.children_named("key") {
-                sort_keys.push(sort_key(key));
+                sort_keys.put(sort_key(key));
             }
         }
         Ok(Layout {

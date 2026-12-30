@@ -7,6 +7,7 @@
 //! give the bold, italic and monospace style.
 
 use std::rc::Rc;
+use weavon_archive::gather::Put as _;
 
 use weavon_cos::read::{CmapEvent, MAX_CMAP_ENTRIES, visit_cmap};
 use weavon_cos::{BaseEncoding, glyph_text};
@@ -734,7 +735,7 @@ fn differences(
                             break;
                         }
                         *text_left -= size;
-                        out.extend(text.map(|text| (byte, text)));
+                        out.put_all(text.map(|text| (byte, text)));
                     }
                     code = Some(current.saturating_add(1));
                 }

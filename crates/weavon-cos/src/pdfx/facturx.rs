@@ -1,3 +1,4 @@
+use crate::gather::Put as _;
 use crate::map::CosSet;
 use std::fmt;
 
@@ -224,7 +225,7 @@ impl Check<'_, '_> {
                 if let Some(name) = text_of(self.doc, &dict, key)?
                     && SCHEMAS.iter().any(|schema| schema.files.contains(&&*name))
                 {
-                    found.push(Invoice { name, object, dict });
+                    found.put(Invoice { name, object, dict });
                     break;
                 }
             }
@@ -246,7 +247,7 @@ impl Check<'_, '_> {
             {
                 next.extend(list_of(self.doc, &node, b"Kids")?);
                 let pairs = list_of(self.doc, &node, b"Names")?;
-                files.extend(pairs.as_chunks().0.iter().map(|[_, file]| file.clone()));
+                files.put_all(pairs.as_chunks().0.iter().map(|[_, file]| file.clone()));
             }
         }
         Ok(files)

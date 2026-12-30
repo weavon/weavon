@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_archive::gather::Put as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Inline, MathType, QuoteType};
 use weavon_citeproc::parse_lang;
@@ -121,7 +122,7 @@ impl Renderer<'_> {
             idx
         } else {
             self.text_style_index
-                .push(((styles, self.languages.clone()), next));
+                .put(((styles, self.languages.clone()), next));
             next
         };
         let name = weavon_data::prefix_u64("T", (index) as u64);

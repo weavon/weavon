@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use weavon_archive::gather::Put as _;
 
 use weavon_cos::{Token, read::Counted};
 use weavon_pages::{PathOp, Rect, Transform2D};
@@ -479,7 +480,7 @@ impl Interpreter<'_, '_> {
         match operator {
             b"q" => {
                 if self.stack.len() < MAX_STATE_DEPTH {
-                    self.stack.push(self.state.clone());
+                    self.stack.put(self.state.clone());
                 } else {
                     self.overflow += 1;
                 }
@@ -764,7 +765,7 @@ impl Interpreter<'_, '_> {
                 extend_bbox(&mut self.path.bbox, cx, cy);
             }
             if all_finite && self.path.rects.len() < MAX_PATH_ITEMS {
-                self.path.rects.push(corners);
+                self.path.rects.put(corners);
             }
             self.path.cur = Some(corners[0]);
             self.path.start = Some(corners[0]);
@@ -795,7 +796,7 @@ impl Interpreter<'_, '_> {
         if artifact && let Some(geometry) = &mut self.geometry {
             geometry.begin_artifact();
         }
-        self.marked.push(Marked {
+        self.marked.put(Marked {
             artifact,
             mcid,
             actual_text,

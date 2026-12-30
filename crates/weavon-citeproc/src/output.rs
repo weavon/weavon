@@ -8,7 +8,7 @@
 //! inlines, and [`finish`] applies the punctuation and quote rules of the
 //! locale. The walks stop at `max_depth` levels with [`TooDeep`].
 
-use crate::gather::Keep as _;
+use crate::gather::{Keep as _, one};
 use std::borrow::Cow;
 
 use weavon_ast::{Attr, Inline, QuoteType, Target};
@@ -179,7 +179,7 @@ pub fn render_output(
                 if options.link_bibliography && is_anchor() {
                     let moved = Output::Linked(
                         url.clone(),
-                        vec![Output::Formatted(formatting.clone(), inner.clone())],
+                        one(Output::Formatted(formatting.clone(), inner.clone())),
                     );
                     return render(&moved);
                 }
@@ -459,7 +459,7 @@ pub fn markup_to_inlines(
                     MarkupStyle::SmallCaps => add_font_variant(FontVariant::SmallCaps, inner),
                     MarkupStyle::Superscript => add_vertical_align(VerticalAlign::Sup, inner),
                     MarkupStyle::Subscript => add_vertical_align(VerticalAlign::Sub, inner),
-                    MarkupStyle::PlainSpan => vec![Inline::span(Attr::default(), inner)],
+                    MarkupStyle::PlainSpan => one(Inline::span(Attr::default(), inner)),
                     MarkupStyle::NoCase => add_text_case(
                         locale.language.as_ref(),
                         TextCase::PreserveCase,
@@ -495,10 +495,10 @@ pub fn finish(
 }
 
 fn span(class: &str, inlines: Vec<Inline>) -> Vec<Inline> {
-    vec![Inline::span(
-        Attr::new("", vec![weavon_core::shared::text_from(class)], Vec::new()),
+    one(Inline::span(
+        Attr::new("", one(weavon_core::shared::text_from(class)), Vec::new()),
         inlines,
-    )]
+    ))
 }
 
 /// `fromText`: text as inlines. A leading or a trailing space gives a `Space`.
@@ -518,7 +518,7 @@ pub fn from_text(text: &str) -> Vec<Inline> {
 pub fn add_font_style(style: FontStyle, inlines: Vec<Inline>) -> Vec<Inline> {
     match style {
         FontStyle::Normal => inlines,
-        FontStyle::Italic | FontStyle::Oblique => vec![Inline::Emph(inlines)],
+        FontStyle::Italic | FontStyle::Oblique => one(Inline::Emph(inlines)),
     }
 }
 
@@ -526,7 +526,7 @@ pub fn add_font_style(style: FontStyle, inlines: Vec<Inline>) -> Vec<Inline> {
 pub fn add_font_variant(variant: FontVariant, inlines: Vec<Inline>) -> Vec<Inline> {
     match variant {
         FontVariant::Normal => inlines,
-        FontVariant::SmallCaps => vec![Inline::SmallCaps(inlines)],
+        FontVariant::SmallCaps => one(Inline::SmallCaps(inlines)),
     }
 }
 
@@ -534,7 +534,7 @@ pub fn add_font_variant(variant: FontVariant, inlines: Vec<Inline>) -> Vec<Inlin
 pub fn add_font_weight(weight: FontWeight, inlines: Vec<Inline>) -> Vec<Inline> {
     match weight {
         FontWeight::Normal | FontWeight::Light => inlines,
-        FontWeight::Bold => vec![Inline::Strong(inlines)],
+        FontWeight::Bold => one(Inline::Strong(inlines)),
     }
 }
 
@@ -542,7 +542,7 @@ pub fn add_font_weight(weight: FontWeight, inlines: Vec<Inline>) -> Vec<Inline> 
 pub fn add_text_decoration(decoration: TextDecoration, inlines: Vec<Inline>) -> Vec<Inline> {
     match decoration {
         TextDecoration::None => span("nodecoration", inlines),
-        TextDecoration::Underline => vec![Inline::Underline(inlines)],
+        TextDecoration::Underline => one(Inline::Underline(inlines)),
     }
 }
 
@@ -550,8 +550,8 @@ pub fn add_text_decoration(decoration: TextDecoration, inlines: Vec<Inline>) -> 
 pub fn add_vertical_align(align: VerticalAlign, inlines: Vec<Inline>) -> Vec<Inline> {
     match align {
         VerticalAlign::Baseline => inlines,
-        VerticalAlign::Sub => vec![Inline::Subscript(inlines)],
-        VerticalAlign::Sup => vec![Inline::Superscript(inlines)],
+        VerticalAlign::Sub => one(Inline::Subscript(inlines)),
+        VerticalAlign::Sup => one(Inline::Superscript(inlines)),
     }
 }
 
@@ -578,11 +578,11 @@ pub fn in_note(inlines: Vec<Inline>) -> Vec<Inline> {
 
 /// `addHyperlink`.
 pub fn add_hyperlink(url: &str, inlines: Vec<Inline>) -> Vec<Inline> {
-    vec![Inline::link(
+    one(Inline::link(
         Attr::default(),
         inlines,
         Target::new(url.to_owned(), ""),
-    )]
+    ))
 }
 
 fn children(inline: &Inline) -> Option<&Vec<Inline>> {

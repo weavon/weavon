@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::io;
 use std::path::Path;
-use weavon_archive::gather::Gather as _;
+use weavon_archive::gather::{Gather as _, one};
 
 use weavon_archive::media::{
     base64_encode, decode_data_uri, image_size_and_mime, media_key, sha1_hex,
@@ -354,7 +354,7 @@ fn load(
     };
     let mime_src = resource.mime_source(url, mode);
     let candidates: Vec<Text> = if Path::new(path).is_absolute() {
-        vec![text_from(path)]
+        one(text_from(path))
     } else {
         state
             .resource_path

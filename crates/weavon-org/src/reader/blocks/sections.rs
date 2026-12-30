@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::{Put as _, one};
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, ListAttributes};
 use weavon_core::Extension;
@@ -21,7 +22,7 @@ impl Parser<'_> {
                 break;
             };
             let (level, _, title) = *b;
-            let mut item = vec![Block::Para(title)];
+            let mut item = one(Block::Para(title));
             while blocks
                 .peek()
                 .is_some_and(|block| !matches!(block, Block::Header(_)))
@@ -60,7 +61,7 @@ impl Parser<'_> {
             }
             let active = tagged || ancestors.last().is_some_and(|(_, _, active)| *active);
             *entries.at_mut(position) = active;
-            ancestors.push((level, position, active));
+            ancestors.put((level, position, active));
         }
         entries
     }
@@ -102,7 +103,7 @@ impl Parser<'_> {
         }
         let mut content = Vec::new();
         if let Some(done) = keyword.filter(|_| self.setting("todo", "t") != "nil") {
-            content.push(Inline::span(
+            content.put(Inline::span(
                 Attr::new(
                     "",
                     vec![
@@ -111,7 +112,7 @@ impl Parser<'_> {
                     ],
                     vec![],
                 ),
-                vec![Inline::Str(weavon_core::shared::text_from(word))],
+                one(Inline::Str(weavon_core::shared::text_from(word))),
             ));
             if !text.is_empty() {
                 content.push(Inline::Space);
@@ -124,18 +125,18 @@ impl Parser<'_> {
                 if i > 0 {
                     content.push(Inline::Str(weavon_core::shared::text_from("\u{a0}")));
                 }
-                content.push(Inline::span(
+                content.put(Inline::span(
                     Attr::new(
                         "",
-                        vec![weavon_core::shared::text_from("tag")],
-                        vec![(
+                        one(weavon_core::shared::text_from("tag")),
+                        one((
                             weavon_core::shared::text_from("tag-name"),
                             weavon_core::shared::text_from(tag),
-                        )],
+                        )),
                     ),
-                    vec![Inline::SmallCaps(vec![Inline::Str(
+                    one(Inline::SmallCaps(one(Inline::Str(
                         weavon_core::shared::text_from(tag),
-                    )])],
+                    )))),
                 ));
             }
         }
@@ -153,13 +154,13 @@ pub(super) fn planning_block(entries: Vec<(&str, &str)>) -> Block {
         if !content.is_empty() {
             content.push(Inline::Space);
         }
-        content.push(Inline::Strong(vec![Inline::Str(
+        content.put(Inline::Strong(one(Inline::Str(
             weavon_core::shared::text_from(key),
-        )]));
+        ))));
         content.push(Inline::Space);
-        content.push(Inline::Emph(vec![Inline::Str(
+        content.put(Inline::Emph(one(Inline::Str(
             weavon_core::shared::text_from(timestamp),
-        )]));
+        ))));
     }
     Block::Plain(content)
 }
