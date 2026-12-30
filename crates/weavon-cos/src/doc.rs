@@ -337,7 +337,7 @@ impl<'s> CosDoc<'s> {
         if steps.is_empty() && self.limits.policy == ParsePolicy::Strict {
             return decode(&self.limits);
         }
-        self.decode_counted(Some(offset), decode)
+        self.decode_counted(Some(offset), &decode)
     }
 
     /// Returns the bytes that the filters of the cross-reference streams and
@@ -379,7 +379,7 @@ impl<'s> CosDoc<'s> {
     pub(crate) fn decode_counted(
         &self,
         data_offset: Option<u64>,
-        decode: impl FnOnce(&CosLimits) -> Result<Vec<u8>>,
+        decode: &dyn Fn(&CosLimits) -> Result<Vec<u8>>,
     ) -> Result<Vec<u8>> {
         let is_counted = |decoded: &Decoded| {
             data_offset.is_some_and(|offset| decoded.counted_offsets.contains(&offset))

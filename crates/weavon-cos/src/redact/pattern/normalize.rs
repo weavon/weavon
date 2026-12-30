@@ -55,7 +55,7 @@ pub(super) fn map_equivalent(c: char) -> Mapped {
 pub(super) fn push_case_folded(
     c: char,
     ignore_case: bool,
-    mut out: impl FnMut(char) -> bool,
+    out: &mut dyn FnMut(char) -> bool,
 ) -> bool {
     if !ignore_case {
         return out(c);
@@ -179,7 +179,7 @@ pub(super) fn push_folded(text: &str, ignore_case: bool, out: &mut Vec<char>) {
     }
     let composed = nfc(&stage1);
     for c in composed.chars() {
-        push_case_folded(c, ignore_case, |fc| {
+        push_case_folded(c, ignore_case, &mut |fc| {
             out.push(fc);
             false
         });
@@ -310,7 +310,7 @@ impl<'p> CharMatcher<'p> {
             if self.dehyphen.is_none() {
                 self.dehyphen = Some(self.window.clone());
             }
-            if push_case_folded(pb.hyphen, self.pattern.ignore_case, |fc| {
+            if push_case_folded(pb.hyphen, self.pattern.ignore_case, &mut |fc| {
                 push_window(&mut self.window, self.pattern, fc)
             }) {
                 self.matched = true;
@@ -485,7 +485,7 @@ impl<'p> CharMatcher<'p> {
         let pattern = self.pattern;
         let window = &mut self.window;
         let dehyphen = &mut self.dehyphen;
-        let hit = push_case_folded(c, pattern.ignore_case, |fc| {
+        let hit = push_case_folded(c, pattern.ignore_case, &mut |fc| {
             let w_hit = push_window(window, pattern, fc);
             let d_hit = dehyphen
                 .as_mut()

@@ -697,7 +697,7 @@ fn read_stream_section(
         other => Ok(other.clone()),
     };
     let chain = stream::filter_chain(&dict, data_offset, &mut direct)?;
-    let data = limits.decode_after(*decoded, |limits| {
+    let data = limits.decode_after(*decoded, &|limits| {
         stream::decode_data(src, data_offset, data_len, &chain, limits)
     })?;
     *decoded += data.len() as u64;
@@ -836,7 +836,7 @@ impl RowLayout {
             Some(Object::Array(items)) if items.len() % 2 == 0 => items
                 .iter()
                 .map(Object::as_int)
-                .collect::<Option<_>>()
+                .gather_all()
                 .ok_or_else(malformed)?,
             Some(_) => return Err(malformed()),
         };
@@ -848,7 +848,7 @@ impl RowLayout {
                 Subsection::new(first, count)
                     .filter(|subsection| subsection.end() <= size || policy == ParsePolicy::Repair)
             })
-            .collect::<Option<_>>()
+            .gather_all()
             .ok_or_else(malformed)?;
         check_disjoint(subsections.clone(), policy, offset)?;
         Ok(RowLayout {

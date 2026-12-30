@@ -112,7 +112,7 @@ pub(super) fn assemble<'a, 's>(
             lead != Lead::First || inputs.iter().all(|(_, _, lang)| same_lang(lang, shared))
         });
     if let Some(lang) = &shared {
-        catalog.insert("Lang", Object::String(lang.clone()));
+        catalog.set("Lang", Object::String(lang.clone()));
     }
     for (source, mut input, lang) in inputs {
         limits.check()?;
@@ -169,7 +169,7 @@ pub(super) fn assemble<'a, 's>(
             && let Some(packet) = shared_packet(source.doc, others, all_marked)?
         {
             let packet = copier.add_metadata(source, packet.into_bytes())?;
-            catalog.insert("Metadata", packet);
+            catalog.set("Metadata", packet);
         }
         for key in ["Metadata", "ViewerPreferences", "OutputIntents"] {
             if catalog.get(key.as_bytes()).is_none()
@@ -180,12 +180,12 @@ pub(super) fn assemble<'a, 's>(
         }
     }
     if !mark.is_empty() {
-        mark.insert("Marked", Object::Bool(all_marked));
-        catalog.insert("MarkInfo", Object::Dict(mark));
+        mark.set("Marked", Object::Bool(all_marked));
+        catalog.set("MarkInfo", Object::Dict(mark));
     }
     if let Some(root) = root {
         tree.write(copier, root, limits)?;
-        catalog.insert("StructTreeRoot", Object::Ref(root));
+        catalog.set("StructTreeRoot", Object::Ref(root));
     }
     Ok(())
 }
@@ -275,7 +275,7 @@ impl Tree {
                     ids.insert(old, Some(id.clone()));
                 }
                 self.ids.insert(id.bytes.clone(), target);
-                node.dict.insert("ID", Object::String(id));
+                node.dict.set("ID", Object::String(id));
             }
         }
         let roles = merge_map(
@@ -339,23 +339,23 @@ impl Tree {
                 && elem.get(b"Lang").is_none()
                 && let Some(lang) = &lang
             {
-                elem.insert("Lang", Object::String(lang.clone()));
+                elem.set("Lang", Object::String(lang.clone()));
             }
             rename(source, &mut elem, "S", &roles)?;
             rename(source, &mut elem, "C", &classes)?;
             if !ids.is_empty()
                 && let Some(value) = elem.remove(b"A")
             {
-                elem.insert("A", attributes(source, value, &ids, limits)?);
+                elem.set("A", attributes(source, value, &ids, limits)?);
             }
             let ns = elem.get_ref(b"NS");
             let mut elem = copier.remap_dict(source, &elem)?;
             if let Some(ns) = ns {
                 self.add_namespaces(copier, source, ns, &mut seen, limits)?;
             }
-            elem.insert("P", Object::Ref(refs[node.parent].ok_or_else(invalid)?));
+            elem.set("P", Object::Ref(refs[node.parent].ok_or_else(invalid)?));
             if !kids.is_empty() {
-                elem.insert("K", Object::Array(kids));
+                elem.set("K", Object::Array(kids));
             }
             copier.put(target, &Object::Dict(elem))?;
         }
@@ -369,24 +369,24 @@ impl Tree {
             let mut elem = Dict::new();
             elem.insert_name("Type", "StructElem");
             elem.insert_name("S", "Document");
-            elem.insert("P", Object::Ref(root));
-            elem.insert("K", Object::Array(self.kids));
+            elem.set("P", Object::Ref(root));
+            elem.set("K", Object::Array(self.kids));
             copier.put(document, &Object::Dict(elem))?;
-            dict.insert("K", Object::Ref(document));
+            dict.set("K", Object::Ref(document));
         } else {
-            dict.insert("K", Object::Array(self.kids));
+            dict.set("K", Object::Array(self.kids));
         }
         let mut nums = Vec::new();
-        dict.insert("ParentTreeNextKey", Object::Int(self.parents.len() as i64));
+        dict.set("ParentTreeNextKey", Object::Int(self.parents.len() as i64));
         for (i, value) in self.parents.into_iter().enumerate() {
             limits.check()?;
             nums.extend([Object::Int(i as i64), value]);
         }
         let mut parents = Dict::new();
-        parents.insert("Nums", Object::Array(nums));
+        parents.set("Nums", Object::Array(nums));
         let parent_ref = copier.reserve()?;
         copier.put(parent_ref, &Object::Dict(parents))?;
-        dict.insert("ParentTree", Object::Ref(parent_ref));
+        dict.set("ParentTree", Object::Ref(parent_ref));
         if !self.ids.is_empty() {
             let mut names = Vec::new();
             for (id, target) in self.ids.into_sorted_vec() {
@@ -394,8 +394,8 @@ impl Tree {
                 names.extend([Object::String(PdfString::literal(id)), Object::Ref(target)]);
             }
             let mut ids = Dict::new();
-            ids.insert("Names", Object::Array(names));
-            dict.insert("IDTree", Object::Dict(ids));
+            ids.set("Names", Object::Array(names));
+            dict.set("IDTree", Object::Dict(ids));
         }
         if !self.namespaces.is_empty() {
             let namespaces = self
@@ -404,7 +404,7 @@ impl Tree {
                 .into_iter()
                 .map(Object::Ref)
                 .collect();
-            dict.insert("Namespaces", Object::Array(namespaces));
+            dict.set("Namespaces", Object::Array(namespaces));
         }
         for (key, map) in [("RoleMap", self.roles), ("ClassMap", self.classes)] {
             if !map.is_empty() {
@@ -639,12 +639,12 @@ fn in_form(item: Object, page: Object, form: ObjRef) -> Object {
         mcid => {
             let mut content = Dict::new();
             content.insert_name("Type", "MCR");
-            content.insert("Pg", page);
-            content.insert("MCID", mcid);
+            content.set("Pg", page);
+            content.set("MCID", mcid);
             content
         }
     };
-    content.insert("Stm", Object::Ref(form));
+    content.set("Stm", Object::Ref(form));
     Object::Dict(content)
 }
 
@@ -706,7 +706,7 @@ fn attributes(
             }
         }
         if !kept.is_empty() {
-            dict.insert("Headers", Object::Array(kept));
+            dict.set("Headers", Object::Array(kept));
         }
     }
     Ok(value)

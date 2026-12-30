@@ -109,7 +109,7 @@ pub(super) fn reorder(
                 let kid = kids
                     .last_mut()
                     .ok_or_else(|| Fault::invalid("missing structure child"))?;
-                dict.insert("K", std::mem::replace(&mut kid.value, Object::Null));
+                dict.set("K", std::mem::replace(&mut kid.value, Object::Null));
                 kid.value = Object::Dict(dict);
             }
             Step::Reference(original, holder) => {
@@ -132,7 +132,7 @@ pub(super) fn reorder(
         && let Some(root) = doc.root()
     {
         let mut catalog = doc.catalog()?;
-        catalog.insert("StructTreeRoot", kid.value);
+        catalog.set("StructTreeRoot", kid.value);
         writer.set_object(root, Object::Dict(catalog));
     }
     Ok(())
@@ -143,7 +143,7 @@ fn page_order(items: &[Kid]) -> Option<(Span, Vec<usize>)> {
         .iter()
         .enumerate()
         .map(|(i, kid)| Some((kid.span?, i)))
-        .collect::<Option<Vec<_>>>()?;
+        .gather_all()?;
     let order = sorted_by(order, Ord::cmp);
     for pair in order.windows(2) {
         let (left, i) = pair[0];

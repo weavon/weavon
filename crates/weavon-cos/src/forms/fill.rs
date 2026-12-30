@@ -254,7 +254,7 @@ fn fill_field(
         }
         (FieldKind::Choice, FillValue::Text(text)) if field.flag(COMBO) && field.flag(EDIT) => {
             update(overlay, field.r, |dict| {
-                dict.insert("V", Object::String(text_string(text)));
+                dict.set("V", Object::String(text_string(text)));
                 dict.remove(b"I");
             })?;
             refresh(overlay, tree, field, fallback)
@@ -331,10 +331,10 @@ fn add_check_appearances(
     let on = overlay.add(Node::Stream(on))?;
     let off = overlay.add(Node::Stream(off))?;
     let mut states = Dict::new();
-    states.insert("Yes", Object::Ref(on));
-    states.insert("Off", Object::Ref(off));
+    states.set("Yes", Object::Ref(on));
+    states.set("Off", Object::Ref(off));
     let mut appearances = Dict::new();
-    appearances.insert("N", Object::Dict(states));
+    appearances.set("N", Object::Dict(states));
     overlay.set_entry(widget, "AP", Object::Dict(appearances))?;
     Ok("Yes".to_owned())
 }
@@ -387,7 +387,7 @@ fn select(
                 .iter()
                 .map(|&index| Object::Int(index as i64))
                 .gather();
-            dict.insert("I", Object::Array(items));
+            dict.set("I", Object::Array(items));
         }
     })?;
     refresh(overlay, tree, field, fallback)
@@ -480,15 +480,16 @@ fn draw(
         let stream = text_appearance(overlay, tree, field, &dict, &shown, fallback)?;
         let normal = overlay.add(Node::Stream(stream))?;
         let mut appearances = Dict::new();
-        appearances.insert("N", Object::Ref(normal));
+        appearances.set("N", Object::Ref(normal));
         update(overlay, widget, |dict| {
-            dict.insert("AP", Object::Dict(appearances));
+            dict.set("AP", Object::Dict(appearances));
             dict.remove(b"AS");
         })?;
     }
     Ok(())
 }
 
+#[inline(never)]
 pub(crate) fn update(
     overlay: &mut Overlay<'_, '_>,
     r: ObjRef,

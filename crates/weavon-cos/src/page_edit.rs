@@ -103,8 +103,8 @@ impl PageEdit {
         let mut contents = vec![Object::Ref(add_content(overlay, before)?)];
         contents.extend(streams.into_iter().map(Object::Ref));
         contents.push(Object::Ref(add_content(overlay, after)?));
-        self.dict.insert("Contents", Object::Array(contents));
-        self.dict.insert("Resources", Object::Dict(self.resources));
+        self.dict.set("Contents", Object::Array(contents));
+        self.dict.set("Resources", Object::Dict(self.resources));
         overlay.set_object(self.r, Object::Dict(self.dict));
         Ok(())
     }

@@ -455,7 +455,7 @@ impl<'a, 's> Copier<'a, 's> {
         let len = i64::try_from(len)
             .map_err(|_| Fault::overflow("a stream is longer than an integer"))?;
         let mut dict = stream.dict;
-        dict.insert("Length", Object::Int(len));
+        dict.set("Length", Object::Int(len));
         let dict = self.remap_dict(source, &dict)?;
         let mut head = Vec::new();
         write_dict_capped(&dict, &mut head, self.room(to.num)).map_err(output_len)?;

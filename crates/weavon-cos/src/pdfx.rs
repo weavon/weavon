@@ -202,6 +202,7 @@ struct Check<'a, 's> {
 }
 
 impl Check<'_, '_> {
+    #[inline(never)]
     fn report(&mut self, rule: PdfXRuleId, place: Place, message: impl Into<String>) {
         self.report_inner(rule, place, message.into());
     }

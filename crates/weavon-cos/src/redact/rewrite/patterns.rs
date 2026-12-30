@@ -142,7 +142,7 @@ impl Redactor<'_> {
             return Ok(false);
         };
         patterns.insert(name.clone(), Object::Ref(copy));
-        resources.insert("Pattern", Object::Dict(patterns));
+        resources.set("Pattern", Object::Dict(patterns));
         Ok(true)
     }
 
@@ -188,7 +188,7 @@ impl Redactor<'_> {
             return Ok(None);
         }
         let mut dict = stream.dict.clone();
-        dict.insert("Resources", Object::Dict(outcome.resources));
+        dict.set("Resources", Object::Dict(outcome.resources));
         let copy = overlay.add(Node::Stream(encoded(dict, &outcome.items)?))?;
         self.redacted.insert(copy);
         self.copies.insert(r, copy);
@@ -232,7 +232,7 @@ fn remove_pattern_resource(
     if patterns.is_empty() {
         resources.remove(b"Pattern");
     } else {
-        resources.insert("Pattern", Object::Dict(patterns));
+        resources.set("Pattern", Object::Dict(patterns));
     }
     Ok(true)
 }

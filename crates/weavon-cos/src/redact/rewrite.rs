@@ -285,7 +285,7 @@ impl<'p> Redactor<'p> {
                             let mut xobjects =
                                 overlay.dict(resources.get(b"XObject"))?.unwrap_or_default();
                             xobjects.insert(fresh.clone(), Object::Ref(copy));
-                            resources.insert("XObject", Object::Dict(xobjects));
+                            resources.set("XObject", Object::Dict(xobjects));
                             replace.insert(index, vec![Item::op(b"Do", vec![Object::Name(fresh)])]);
                             boxes.extend(form_boxes);
                             invoked.extend(&inherits);
@@ -380,7 +380,7 @@ impl<'p> Redactor<'p> {
                         .dict(resources.get(b"Properties"))?
                         .unwrap_or_default();
                     named.insert(name, Object::Dict(kept));
-                    resources.insert("Properties", Object::Dict(named));
+                    resources.set("Properties", Object::Dict(named));
                     properties_changed = true;
                 }
                 None => {}
@@ -644,7 +644,7 @@ impl<'p> Redactor<'p> {
         let result = if outcome.changed || renamed || is_stale {
             let mut dict = source.dict.clone();
             let inherits = if own.is_some() || outcome.resources != *parent_resources {
-                dict.insert("Resources", Object::Dict(outcome.resources));
+                dict.set("Resources", Object::Dict(outcome.resources));
                 Invoked::none()
             } else {
                 outcome.invoked

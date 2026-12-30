@@ -1,5 +1,6 @@
 //! Object streams (ISO 32000-1, 7.5.7) and the cache of decoded ones.
 
+use crate::gather::Gather as _;
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
@@ -167,7 +168,7 @@ impl ObjStm {
                     repair.then_some((num, start.min(data.len())..data.len()))
                 }
             })
-            .collect::<Option<_>>()
+            .gather_all()
             .ok_or_else(|| malformed("the offsets of an object stream go down or past its end"))?;
         Ok(ObjStm {
             data,

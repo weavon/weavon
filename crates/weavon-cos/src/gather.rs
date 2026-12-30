@@ -13,6 +13,18 @@ pub(crate) trait Gather: Iterator + Sized {
         }
         items
     }
+
+    /// Collects the items, or returns `None` when one of them is `None`.
+    fn gather_all<T>(self) -> Option<Vec<T>>
+    where
+        Self: Iterator<Item = Option<T>>,
+    {
+        let mut items = Vec::with_capacity(self.size_hint().0);
+        for item in self {
+            items.push(item?);
+        }
+        Some(items)
+    }
 }
 
 impl<I: Iterator> Gather for I {}

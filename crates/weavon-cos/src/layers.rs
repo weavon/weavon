@@ -60,10 +60,10 @@ pub(crate) fn optional_content<'a, 's>(
         return Ok(None);
     }
     let mut properties = Dict::new();
-    properties.insert("OCGs", Object::Array(all));
-    properties.insert("D", Object::Dict(default.into_dict()));
+    properties.set("OCGs", Object::Array(all));
+    properties.set("D", Object::Dict(default.into_dict()));
     if !alternates.is_empty() {
-        properties.insert("Configs", Object::Array(alternates));
+        properties.set("Configs", Object::Array(alternates));
     }
     Ok(Some(Object::Dict(properties)))
 }
@@ -132,11 +132,11 @@ impl Config {
             [] => {}
             [intent] if intent.as_bytes() == b"View" => {}
             [intent] => {
-                dict.insert("Intent", Object::Name(intent.clone()));
+                dict.set("Intent", Object::Name(intent.clone()));
             }
             intents => {
                 let intents = intents.iter().cloned().map(Object::Name).gather();
-                dict.insert("Intent", Object::Array(intents));
+                dict.set("Intent", Object::Array(intents));
             }
         }
         for (key, list) in [
@@ -269,12 +269,12 @@ impl Reader<'_> {
         }
         let mut copy = Dict::new();
         if let Some(event) = self.plain(usage.get(b"Event"))? {
-            copy.insert("Event", event);
+            copy.set("Event", event);
         }
         if let Some(category) = self.plain(usage.get(b"Category"))? {
-            copy.insert("Category", category);
+            copy.set("Category", category);
         }
-        copy.insert("OCGs", Object::Array(layers));
+        copy.set("OCGs", Object::Array(layers));
         Ok(Some(Object::Dict(copy)))
     }
 
