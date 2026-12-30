@@ -239,20 +239,25 @@ pub fn plain_cell_inlines(
 ) -> R<Option<usize>> {
     let mut pos = 0;
     let mut bumps = tokens.len();
+    let mut plain = context.deadline().is_some() || context.cancel_token().is_some();
     loop {
         let end = tokens.len().min(pos + MAX_FAST_SCAN_TOKENS);
-        let (scanned, extra_bumps) =
-            scan_plain_inlines(tokens, input, pos..end, NO_DELIMITER, code_text, out);
+        let (scanned, extra_bumps, all_inline) =
+            scan_plain_inlines_tracked(tokens, input, pos..end, NO_DELIMITER, code_text, out);
+        plain &= all_inline;
         bumps += extra_bumps;
         pos = scanned;
         if pos < end {
             return Ok(None);
         }
+        if context.check_deadline().is_err() {
+            if plain {
+                std::mem::forget(out.0.drain(..));
+            }
+            return Err(Stop::Late);
+        }
         if pos == tokens.len() {
             return Ok(Some(bumps));
-        }
-        if context.check_deadline().is_err() {
-            return Err(Stop::Late);
         }
     }
 }
@@ -311,8 +316,23 @@ pub fn scan_plain_inlines(
     code_text: bool,
     inner: &mut Inlines,
 ) -> (usize, usize) {
+    let (pos, extra, _) =
+        scan_plain_inlines_tracked(tokens, input, range, delimiter, code_text, inner);
+    (pos, extra)
+}
+
+#[inline(never)]
+pub(super) fn scan_plain_inlines_tracked(
+    tokens: &[Tok],
+    input: &str,
+    range: Range<usize>,
+    delimiter: u32,
+    code_text: bool,
+    inner: &mut Inlines,
+) -> (usize, usize, bool) {
     let mut pos = range.start;
     let mut extra_bumps = 0usize;
+    let mut all_inline = true;
     let mut last_inline = LastInline::of(inner);
     let window = tokens.at(..range.end);
     while let Some(&tok) = window.get(pos) {
@@ -344,6 +364,9 @@ pub fn scan_plain_inlines(
                 if last_inline == LastInline::NonEmptyStr {
                     if let Some(Inline::Str(last)) = inner.0.last_mut() {
                         last.push_str(NBSP);
+                        if last.is_heap_allocated() {
+                            all_inline = false;
+                        }
                     }
                 } else {
                     inner.0.push(Inline::Str(Text::new(NBSP)));
@@ -356,7 +379,10 @@ pub fn scan_plain_inlines(
                 let run = input.at(start_byte..end_byte);
                 let words = tok.raw_payload() as usize;
                 extra_bumps += words * 2 - 2;
-                inner.0.reserve(words * 2);
+                let need = words * 2;
+                if inner.0.capacity() - inner.0.len() < need {
+                    inner.0.reserve(need);
+                }
                 let run_bytes = run.as_bytes();
                 let mut i = 0usize;
                 while i < run_bytes.len() && run_bytes[i] != b' ' {
@@ -365,9 +391,16 @@ pub fn scan_plain_inlines(
                 if last_inline == LastInline::NonEmptyStr {
                     if let Some(Inline::Str(last)) = inner.0.last_mut() {
                         last.push_str(run.at(..i));
+                        if last.is_heap_allocated() {
+                            all_inline = false;
+                        }
                     }
                 } else {
-                    inner.0.push(Inline::Str(text_from(run.at(..i))));
+                    let s = text_from(run.at(..i));
+                    if s.is_heap_allocated() {
+                        all_inline = false;
+                    }
+                    inner.0.push(Inline::Str(s));
                 }
                 while i < run_bytes.len() {
                     let w_start = i + 1;
@@ -376,7 +409,11 @@ pub fn scan_plain_inlines(
                         i += 1;
                     }
                     inner.0.push(Inline::Space);
-                    inner.0.push(Inline::Str(text_from(run.at(w_start..i))));
+                    let s = text_from(run.at(w_start..i));
+                    if s.is_heap_allocated() {
+                        all_inline = false;
+                    }
+                    inner.0.push(Inline::Str(s));
                 }
                 last_inline = LastInline::NonEmptyStr;
                 pos += 1;
@@ -407,16 +444,23 @@ pub fn scan_plain_inlines(
                 if last_inline == LastInline::NonEmptyStr {
                     if let Some(Inline::Str(last)) = inner.0.last_mut() {
                         last.push_str(slice);
+                        if last.is_heap_allocated() {
+                            all_inline = false;
+                        }
                     }
                 } else {
-                    inner.0.push(Inline::Str(text_from(slice)));
+                    let s = text_from(slice);
+                    if s.is_heap_allocated() {
+                        all_inline = false;
+                    }
+                    inner.0.push(Inline::Str(s));
                     last_inline = LastInline::NonEmptyStr;
                 }
             }
             _ => break,
         }
     }
-    (pos, extra_bumps)
+    (pos, extra_bumps, all_inline)
 }
 
 #[inline(never)]

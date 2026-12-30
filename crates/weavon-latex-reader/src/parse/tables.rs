@@ -209,6 +209,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 row.len() == 1 && (plain_empty && row[0].is_empty() || is_caption_row);
             let mut cells = Vec::new();
             for (index, tokens) in row.into_iter().enumerate() {
+                if index & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                    return Err(Stop::Late);
+                }
                 if specifications.get(index).is_some_and(|(_, math)| *math) {
                     let expanded = self.expand_tokens(tokens)?;
                     let text = self.tokens_text_checked(&expanded)?;
@@ -255,9 +258,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 _ => Vec::new(),
             }
         };
-        let head = fit_section(head_cells, columns, simple);
-        let rows = fit_section(rows, columns, simple);
-        let foot = fit_section(foot_section, columns, simple);
+        let head = fit_section(head_cells, columns, simple, self.context)?;
+        let rows = fit_section(rows, columns, simple, self.context)?;
+        let foot = fit_section(foot_section, columns, simple, self.context)?;
+        if self.context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
         Ok(Block::Table(Box::new(Table {
             col_specs: specifications.into_iter().map(|(spec, _)| spec).collect(),
             head: TableHead {
@@ -291,7 +297,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut has_url = false;
         let mut nesting = 0isize;
         let mut tab = None;
+        let mut steps = 0usize;
         while let Some(&tok) = self.peek_raw() {
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                return Err(Stop::Late);
+            }
             let is_row_end = open.is_empty()
                 && ((tok.tag() == KindTag::Symbol && tok.is_symbol('\\'))
                     || (tok.tag() == KindTag::Word
@@ -589,34 +600,47 @@ struct TableRuleMarker {
 /// cells covered by an earlier row's `\multirow`, drops cells past the last
 /// column, and pads short rows with empty cells. In a table where each cell
 /// holds one paragraph at most, the paragraphs are plain.
-fn fit_section(rows: Vec<Vec<Cell>>, columns: usize, simple: bool) -> Vec<Row> {
+fn fit_section(
+    rows: Vec<Vec<Cell>>,
+    columns: usize,
+    simple: bool,
+    context: &Context,
+) -> R<Vec<Row>> {
     if rows.iter().all(|cells| {
         cells.len() == columns && cells.iter().all(|c| c.row_span <= 1 && c.col_span <= 1)
     }) {
-        return rows
-            .into_iter()
-            .map(|mut cells| {
-                for cell in &mut cells {
-                    cell.col_span = 1;
-                    cell.row_span = 1;
-                    if simple
-                        && let [block] = cell.content.as_mut_slice()
-                        && let Block::Para(inlines) = block
-                    {
-                        *block = Block::Plain(std::mem::take(inlines));
-                    }
+        let mut out = Vec::with_capacity(rows.len());
+        for (row_idx, mut cells) in rows.into_iter().enumerate() {
+            if row_idx & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1
+                && context.check_deadline().is_err()
+            {
+                return Err(Stop::Late);
+            }
+            for cell in &mut cells {
+                cell.col_span = 1;
+                cell.row_span = 1;
+                if simple
+                    && let [block] = cell.content.as_mut_slice()
+                    && let Block::Para(inlines) = block
+                {
+                    *block = Block::Plain(std::mem::take(inlines));
                 }
-                Row {
-                    attr: Attr::default(),
-                    cells,
-                }
-            })
-            .collect();
+            }
+            out.push(Row {
+                attr: Attr::default(),
+                cells,
+            });
+        }
+        return Ok(out);
     }
     let total_rows = rows.len();
     let mut occupied = vec![0usize; columns];
     let mut out = Vec::with_capacity(total_rows);
     for (row_idx, cells) in rows.into_iter().enumerate() {
+        if row_idx & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && context.check_deadline().is_err()
+        {
+            return Err(Stop::Late);
+        }
         let remaining_rows = total_rows - row_idx;
         let mut next_occupied = vec![0usize; columns];
         for (slot, &rem) in next_occupied.iter_mut().zip(&occupied) {
@@ -671,7 +695,7 @@ fn fit_section(rows: Vec<Vec<Cell>>, columns: usize, simple: bool) -> Vec<Row> {
             cells: fitted,
         });
     }
-    out
+    Ok(out)
 }
 
 /// The columns of a table with true for a column of math, and true when the

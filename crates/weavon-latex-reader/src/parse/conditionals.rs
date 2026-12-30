@@ -169,8 +169,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let Some((else_mark, fi_mark)) = found else {
             return Ok(false);
         };
-        let ends_in_verb = else_mark.and(fi_mark.verb_tail).is_some()
-            || else_mark.unwrap_or(fi_mark).verb_tail.is_some();
+        let ends_in_verb = else_mark.and_then(CondMark::verb_tail).is_some()
+            || else_mark.unwrap_or(fi_mark).verb_tail().is_some();
         if value && ends_in_verb {
             return Ok(false);
         }
@@ -184,7 +184,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         } else {
             while !self.pending.is_empty() && self.bump().is_some() {}
         }
-        let parent = self.branch_at(fi_mark.index).map(|(start, _)| start);
+        let parent = self.branch_at(fi_mark.index()).map(|(start, _)| start);
         self.enter_input_branch(value, depth, parent, (else_mark, fi_mark))?;
         Ok(true)
     }
@@ -272,12 +272,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         (else_mark, fi_mark): (Option<CondMark>, CondMark),
     ) -> R<()> {
         for mark in else_mark.iter().chain([&fi_mark]) {
-            if mark.verb_tail.is_none() {
-                self.mark_conditional_break(mark.index);
+            if mark.verb_tail().is_none() {
+                self.mark_conditional_break(mark.index());
             }
         }
-        let mut after_fi = fi_mark.index + 1;
-        if fi_mark.verb_tail.is_none() {
+        let mut after_fi = fi_mark.index() + 1;
+        if fi_mark.verb_tail().is_none() {
             while self
                 .tokens
                 .get(after_fi)
@@ -289,24 +289,24 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let depth = depth + 1;
         match (value, else_mark) {
             (true, _) => {
-                let end = else_mark.unwrap_or(fi_mark).index;
+                let end = else_mark.unwrap_or(fi_mark).index();
                 let start = self.raw_position();
                 self.insert_branch(start, Branch { end, depth, parent });
                 self.skip_input(end, after_fi);
             }
             (false, Some(else_mark)) => {
-                let (start, end) = (else_mark.index + 1, fi_mark.index);
+                let (start, end) = (else_mark.index() + 1, fi_mark.index());
                 self.position = start;
                 self.insert_branch(start, Branch { end, depth, parent });
-                if let Some(tail_off) = else_mark.verb_tail {
-                    self.push_verb_tail(else_mark.index, tail_off)?;
+                if let Some(tail_off) = else_mark.verb_tail() {
+                    self.push_verb_tail(else_mark.index(), tail_off)?;
                 }
                 self.skip_input(end, after_fi);
             }
             (false, None) => {
                 self.position = after_fi;
-                if let Some(tail_off) = fi_mark.verb_tail {
-                    self.push_verb_tail(fi_mark.index, tail_off)?;
+                if let Some(tail_off) = fi_mark.verb_tail() {
+                    self.push_verb_tail(fi_mark.index(), tail_off)?;
                 }
             }
         }
@@ -474,10 +474,7 @@ impl WordScan<'_, '_, '_> {
                         i += text.at(i..).chars().next().map_or(0, char::len_utf8);
                         continue;
                     }
-                    let mark = CondMark {
-                        index,
-                        verb_tail: Some(i + len),
-                    };
+                    let mark = CondMark::new(index, Some(i + len));
                     self.add(mark, text.at(i..i + len), None);
                     i += len;
                 }
@@ -491,14 +488,7 @@ impl WordScan<'_, '_, '_> {
 fn match_conditionals(parser: &Parser) -> ConditionalMarks {
     let (input, pool) = (parser.input, &parser.pool);
     let has_all_words = parser.macros_open;
-    let counts = |(_, tok): &(usize, &Tok)| {
-        has_all_words && tok.tag() == KindTag::Word || parser.conditional_word(tok).is_some()
-    };
-    let words = parser.scan_tokens().filter(counts).count();
-    if parser.late.get() {
-        return ConditionalMarks::default();
-    }
-    let mut marks = ConditionalMarks::with_capacity(words);
+    let mut marks = ConditionalMarks::default();
     marks.changes_read = parser.changed_words.len();
     marks.has_all_words = has_all_words;
     let mut scan = WordScan {
@@ -534,17 +524,20 @@ fn match_conditionals(parser: &Parser) -> ConditionalMarks {
             newif = Some(index);
             continue;
         }
-        let mark = CondMark {
-            index,
-            verb_tail: None,
-        };
-        scan.add(mark, word, newif_before);
+        if has_all_words || is_conditional_word_str(word) {
+            scan.add(CondMark::new(index, None), word, newif_before);
+        }
     }
     if !parser.late.get() && scan.marks.finish_with_check(&mut || !parser.is_late()) {
         scan.marks
     } else {
         ConditionalMarks::default()
     }
+}
+
+#[inline]
+fn is_conditional_word_str(word: &str) -> bool {
+    matches!(word, "else" | "fi") || word.starts_with("if")
 }
 
 impl<'a, 'c> ColdRef<'_, 'a, 'c> {
@@ -602,7 +595,8 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
             return None;
         }
         let (else_mark, fi_mark) = self.branches_of(&marks, start)?;
-        if fi_mark.verb_tail.is_some() || else_mark.is_some_and(|mark| mark.verb_tail.is_some()) {
+        if fi_mark.verb_tail().is_some() || else_mark.is_some_and(|mark| mark.verb_tail().is_some())
+        {
             return None;
         }
         let name = self.tok_word(self.tokens.get(start)?)?;
@@ -615,8 +609,8 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         let value = self.evaluated_condition(name)?;
         let last = match (start == index, value) {
             (true, true) => index,
-            (true, false) => else_mark.unwrap_or(fi_mark).index,
-            (false, _) => fi_mark.index,
+            (true, false) => else_mark.unwrap_or(fi_mark).index(),
+            (false, _) => fi_mark.index(),
         };
         Some(last + 1)
     }

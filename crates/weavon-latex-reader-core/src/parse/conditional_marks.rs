@@ -4,15 +4,40 @@
 
 use super::DEADLINE_STEPS;
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 use std::ops::Range;
+
+/// Roles folded into one leaf of the segment tree.
+const BLOCK: usize = 32;
 
 /// Position of a matching `\else` or `\fi` in the source token stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CondMark {
-    pub index: usize,
-    /// When the marker occurred inside a `\verb|...|` token, the byte offset
-    /// inside that token's text immediately after the keyword.
-    pub verb_tail: Option<usize>,
+    index: u32,
+    /// When the marker occurred inside a `\verb|...|` token, the non-zero byte
+    /// offset inside that token's text immediately after the keyword.
+    verb_tail: Option<NonZeroU32>,
+}
+
+impl CondMark {
+    #[inline]
+    pub fn new(index: usize, verb_tail: Option<usize>) -> Self {
+        Self {
+            index: u32::try_from(index).unwrap_or(u32::MAX),
+            verb_tail: verb_tail
+                .and_then(|off| NonZeroU32::new(u32::try_from(off).unwrap_or(u32::MAX))),
+        }
+    }
+
+    #[inline]
+    pub fn index(self) -> usize {
+        self.index as usize
+    }
+
+    #[inline]
+    pub fn verb_tail(self) -> Option<usize> {
+        self.verb_tail.map(|off| off.get() as usize)
+    }
 }
 
 /// What a conditional word does to the number of open conditionals.
@@ -93,6 +118,20 @@ pub struct FiProfile {
     pub changes_read: usize,
 }
 
+#[inline]
+fn fold_roles(roles: &[Role]) -> Nesting {
+    roles
+        .iter()
+        .fold(Nesting::EMPTY, |acc, &role| acc.then(Nesting::of(role)))
+}
+
+#[inline]
+fn block_nesting(roles: &[Role], block: usize) -> Nesting {
+    let start = block * BLOCK;
+    let end = (start + BLOCK).min(roles.len());
+    fold_roles(&roles[start..end])
+}
+
 #[derive(Default)]
 struct Tree {
     ranges: Vec<Nesting>,
@@ -104,8 +143,13 @@ impl Tree {
         if !keep_going() {
             return None;
         }
-        let leaves = roles.len().next_power_of_two();
-        let nodes = leaves + roles.len();
+        if roles.is_empty() {
+            return Some(Tree::default());
+        }
+        let num_blocks = roles.len().div_ceil(BLOCK);
+        let leaves = num_blocks.next_power_of_two();
+        let nodes = leaves + num_blocks;
+        let block_step = (DEADLINE_STEPS / BLOCK).max(1);
         let mut ranges = Vec::with_capacity(nodes);
         for start in (0..nodes).step_by(DEADLINE_STEPS) {
             if start > 0 && !keep_going() {
@@ -113,11 +157,15 @@ impl Tree {
             }
             let end = (start + DEADLINE_STEPS).min(nodes);
             ranges.resize(end, Nesting::EMPTY);
-            if end > leaves {
-                let first = start.max(leaves);
-                let words = roles.iter().skip(first - leaves);
-                for (range, &role) in ranges.iter_mut().skip(first).zip(words) {
-                    *range = Nesting::of(role);
+        }
+        for block_start in (0..num_blocks).step_by(block_step) {
+            if block_start > 0 && !keep_going() {
+                return None;
+            }
+            let block_end = (block_start + block_step).min(num_blocks);
+            for block in block_start..block_end {
+                if let Some(slot) = ranges.get_mut(leaves + block) {
+                    *slot = block_nesting(roles, block);
                 }
             }
         }
@@ -143,11 +191,17 @@ impl Tree {
     }
 
     fn set(&mut self, words: &[usize], roles: &[Role]) {
+        if self.leaves == 0 {
+            return;
+        }
         let mut nodes = Vec::with_capacity(words.len());
         for &word in words {
-            let node = word + self.leaves;
-            if let (Some(range), Some(&role)) = (self.ranges.get_mut(node), roles.get(word)) {
-                *range = Nesting::of(role);
+            let block = word / BLOCK;
+            let node = block + self.leaves;
+            if nodes.last() != Some(&node) {
+                if let Some(range) = self.ranges.get_mut(node) {
+                    *range = block_nesting(roles, block);
+                }
                 nodes.push(node);
             }
         }
@@ -158,13 +212,13 @@ impl Tree {
         }
     }
 
-    fn open_before(&self, to: usize) -> i32 {
-        let before = self.between(0..to);
+    fn open_before(&self, to: usize, roles: &[Role]) -> i32 {
+        let before = self.between(0..to, roles);
         before.sum - before.least.min(0)
     }
 
-    fn between(&self, words: Range<usize>) -> Nesting {
-        let (mut from, mut to) = (words.start + self.leaves, words.end + self.leaves);
+    fn between_blocks(&self, blocks: Range<usize>) -> Nesting {
+        let (mut from, mut to) = (blocks.start + self.leaves, blocks.end + self.leaves);
         let (mut first, mut last) = (Nesting::EMPTY, Nesting::EMPTY);
         while from < to {
             if from % 2 == 1 {
@@ -181,14 +235,68 @@ impl Tree {
         first.then(last)
     }
 
+    fn between(&self, words: Range<usize>, roles: &[Role]) -> Nesting {
+        let end = words.end.min(roles.len());
+        if words.start >= end {
+            return Nesting::EMPTY;
+        }
+        let b_start = words.start / BLOCK;
+        let b_end = end / BLOCK;
+        if b_start == b_end {
+            return fold_roles(&roles[words.start..end]);
+        }
+        let (prefix, tree_from) = if !words.start.is_multiple_of(BLOCK) {
+            (
+                fold_roles(&roles[words.start..(b_start + 1) * BLOCK]),
+                b_start + 1,
+            )
+        } else {
+            (Nesting::EMPTY, b_start)
+        };
+        let middle = if tree_from < b_end {
+            self.between_blocks(tree_from..b_end)
+        } else {
+            Nesting::EMPTY
+        };
+        let suffix = if !end.is_multiple_of(BLOCK) {
+            fold_roles(&roles[b_end * BLOCK..end])
+        } else {
+            Nesting::EMPTY
+        };
+        prefix.then(middle).then(suffix)
+    }
+
     /// The first word from `from` on where `least` of the words since `from` is
     /// `limit` or less.
-    fn first(&self, from: usize, limit: i32, least: fn(Nesting) -> i32) -> Option<usize> {
-        if from >= self.leaves {
+    fn first(
+        &self,
+        from: usize,
+        limit: i32,
+        least: fn(Nesting) -> i32,
+        roles: &[Role],
+    ) -> Option<usize> {
+        if from >= roles.len() || self.leaves == 0 {
             return None;
         }
-        let mut node = from + self.leaves;
-        let mut sum = 0;
+        let mut sum = 0i32;
+        let b = from / BLOCK;
+        let b_start = if !from.is_multiple_of(BLOCK) {
+            let block_end = ((b + 1) * BLOCK).min(roles.len());
+            for (offset, &role) in roles[from..block_end].iter().enumerate() {
+                let n = Nesting::of(role);
+                if sum + least(n) <= limit {
+                    return Some(from + offset);
+                }
+                sum += n.sum;
+            }
+            b + 1
+        } else {
+            b
+        };
+        if b_start >= self.leaves || b_start * BLOCK >= roles.len() {
+            return None;
+        }
+        let mut node = b_start + self.leaves;
         loop {
             while node.is_multiple_of(2) {
                 node /= 2;
@@ -209,16 +317,41 @@ impl Tree {
                 node += 1;
             }
         }
-        Some(node - self.leaves)
+        let target_b = node - self.leaves;
+        let start = target_b * BLOCK;
+        let end = (start + BLOCK).min(roles.len());
+        for (offset, &role) in roles.get(start..end)?.iter().enumerate() {
+            let n = Nesting::of(role);
+            if sum + least(n) <= limit {
+                return Some(start + offset);
+            }
+            sum += n.sum;
+        }
+        None
     }
 
     /// The last word before `to` that starts a conditional which is open there.
-    fn last_open(&self, to: usize) -> Option<usize> {
-        if to == 0 {
+    fn last_open(&self, to: usize, roles: &[Role]) -> Option<usize> {
+        let to = to.min(roles.len());
+        if to == 0 || self.leaves == 0 {
             return None;
         }
-        let mut node = to + self.leaves;
-        let mut sum = 0;
+        let mut sum = 0i32;
+        let b_end = to / BLOCK;
+        if !to.is_multiple_of(BLOCK) {
+            let block_start = b_end * BLOCK;
+            for index in (block_start..to).rev() {
+                let n = Nesting::of(roles[index]);
+                if sum + n.most_at_end > 0 {
+                    return Some(index);
+                }
+                sum += n.sum;
+            }
+        }
+        if b_end == 0 {
+            return None;
+        }
+        let mut node = b_end + self.leaves;
         loop {
             node -= 1;
             while node > 1 && node % 2 == 1 {
@@ -239,7 +372,17 @@ impl Tree {
                 node -= 1;
             }
         }
-        Some(node - self.leaves)
+        let target_b = node - self.leaves;
+        let start = target_b * BLOCK;
+        let end = (start + BLOCK).min(roles.len());
+        for index in (start..end).rev() {
+            let n = Nesting::of(roles[index]);
+            if sum + n.most_at_end > 0 {
+                return Some(index);
+            }
+            sum += n.sum;
+        }
+        None
     }
 }
 
@@ -349,26 +492,32 @@ impl ConditionalMarks {
             }
         }
         let after = changed.last()? + 1;
-        let open = self.tree.open_before(after);
+        let open = self.tree.open_before(after, &self.roles);
         self.tree.set(&changed, &self.roles);
-        let open = open.max(self.tree.open_before(after));
+        let open = open.max(self.tree.open_before(after, &self.roles));
         let end = match open {
             0 => Some(after - 1),
-            _ => self.tree.first(after, -open, |range| range.least),
+            _ => self
+                .tree
+                .first(after, -open, |range| range.least, &self.roles),
         };
-        let index = |end: usize| self.words.get(end).map_or(0, |mark| mark.index);
+        let index = |end: usize| self.words.get(end).map_or(0, |mark| mark.index());
         Some(end.map_or(usize::MAX, index))
     }
 
     fn word_at(&self, index: usize) -> Option<usize> {
-        let word = self.words.partition_point(|mark| mark.index < index);
+        let word = self.words.partition_point(|mark| mark.index() < index);
         let mark = self.words.get(word)?;
-        (mark.index == index && mark.verb_tail.is_none()).then_some(word)
+        (mark.index() == index && mark.verb_tail().is_none()).then_some(word)
     }
 
     fn marks_from(&self, word: usize) -> Option<(Option<usize>, usize)> {
-        let end = self.tree.first(word, -1, |range| range.least)?;
-        let divides = self.tree.first(word, 0, |range| range.least_at_else);
+        let end = self
+            .tree
+            .first(word, -1, |range| range.least, &self.roles)?;
+        let divides = self
+            .tree
+            .first(word, 0, |range| range.least_at_else, &self.roles);
         Some((divides.filter(|&word| word < end), end))
     }
 
@@ -378,12 +527,12 @@ impl ConditionalMarks {
     }
 
     pub fn branches_in(&self, range: Range<usize>, open: usize) -> (Option<CondMark>, BranchEnd) {
-        let word_from = |index: usize| self.words.partition_point(|mark| mark.index < index);
+        let word_from = |index: usize| self.words.partition_point(|mark| mark.index() < index);
         let from = word_from(range.start);
         if open == 1
             && self.roles.get(from) == Some(&Role::Ends)
             && let Some(&end) = self.words.get(from)
-            && end.index < range.end
+            && end.index() < range.end
         {
             return (None, BranchEnd::Found(end));
         }
@@ -393,16 +542,21 @@ impl ConditionalMarks {
             word_from(range.end)
         };
         let all_end = -(open as i32);
-        let end = self.tree.first(from, all_end, |range| range.least);
+        let end = self
+            .tree
+            .first(from, all_end, |range| range.least, &self.roles);
         let end = end.filter(|&word| word < to);
         let only_outermost = all_end + 1;
-        let divides = self
-            .tree
-            .first(from, only_outermost, |range| range.least_at_else);
+        let divides = self.tree.first(
+            from,
+            only_outermost,
+            |range| range.least_at_else,
+            &self.roles,
+        );
         let divides = divides.filter(|&word| word < end.unwrap_or(to));
         let mark = |word: usize| self.words.get(word).copied();
         let still_open = || {
-            let change = self.tree.between(from..to).sum;
+            let change = self.tree.between(from..to, &self.roles).sum;
             BranchEnd::StillOpen(open.saturating_add_signed(change as isize))
         };
         (
@@ -423,12 +577,13 @@ impl ConditionalMarks {
             && self.roles.get(prev) == Some(&Role::Starts)
         {
             let start = self.words.get(prev)?;
-            return start.verb_tail.is_none().then_some(start.index);
+            return start.verb_tail().is_none().then_some(start.index());
         }
-        let start = self.tree.last_open(word)?;
+        let start = self.tree.last_open(word, &self.roles)?;
         let (divides, end) = self.marks_from(start + 1)?;
         let mark = self.words.get(start)?;
-        (mark.verb_tail.is_none() && (divides == Some(word) || end == word)).then_some(mark.index)
+        (mark.verb_tail().is_none() && (divides == Some(word) || end == word))
+            .then_some(mark.index())
     }
 }
 
@@ -437,13 +592,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cond_mark_is_compact() {
+        assert_eq!(size_of::<CondMark>(), 8);
+    }
+
+    #[test]
     fn a_stop_during_indexing_leaves_no_partial_matches() {
         let mut marks = ConditionalMarks::default();
         for index in 0..DEADLINE_STEPS * 4 {
-            let mark = CondMark {
-                index,
-                verb_tail: None,
-            };
+            let mark = CondMark::new(index, None);
             marks.push(
                 mark,
                 if index % 2 == 0 {
@@ -493,11 +650,11 @@ mod tests {
                 let BranchEnd::Found(end) = end else {
                     return None;
                 };
-                assert_eq!(marks.start_of(end.index), Some(index));
+                assert_eq!(marks.start_of(end.index()), Some(index));
                 if let Some(divides) = divides {
-                    assert_eq!(marks.start_of(divides.index), Some(index));
+                    assert_eq!(marks.start_of(divides.index()), Some(index));
                 }
-                Some((divides.map(|mark| mark.index), end.index))
+                Some((divides.map(CondMark::index), end.index()))
             })
             .collect()
     }
@@ -507,10 +664,7 @@ mod tests {
         words: Range<usize>,
         mut open: usize,
     ) -> (Option<CondMark>, BranchEnd) {
-        let mark = |index| CondMark {
-            index,
-            verb_tail: None,
-        };
+        let mark = |index| CondMark::new(index, None);
         let mut divides = None;
         for word in words {
             match roles[word] {
@@ -541,10 +695,7 @@ mod tests {
         for number in 0..4usize.pow(5) {
             let mut marks = ConditionalMarks::default();
             for index in 0..5 {
-                let mark = CondMark {
-                    index,
-                    verb_tail: None,
-                };
+                let mark = CondMark::new(index, None);
                 marks.push(mark, roles[number / 4usize.pow(index as u32) % 4]);
             }
             marks.finish();
@@ -559,13 +710,10 @@ mod tests {
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
             (seed >> 16) % count
         };
-        for size in 0..60 {
+        for size in (0..60).chain([63, 64, 65, 95, 96, 97, 160, 257]) {
             let mut marks = ConditionalMarks::default();
             for index in 0..size {
-                let mark = CondMark {
-                    index,
-                    verb_tail: None,
-                };
+                let mark = CondMark::new(index, None);
                 match next(6) {
                     0 => marks.push(mark, Role::Starts),
                     1 => marks.push(mark, Role::Divides),
@@ -575,7 +723,7 @@ mod tests {
             }
             marks.finish();
             assert_eq!(found(&marks), expected(&marks.roles));
-            for start in 0..size {
+            for start in (0..size).step_by(if size > 64 { 7 } else { 1 }) {
                 assert_branches_of_a_stack(&marks, start..start + (size - start) / 2);
             }
             for _ in 0..8 {

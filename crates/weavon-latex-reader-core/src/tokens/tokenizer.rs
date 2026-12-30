@@ -232,12 +232,36 @@ impl<'a> Tokenizer<'a, '_> {
                 break;
             }
             if !reserved_dense && pos >= BYTES_PER_DEADLINE_CHECK {
-                reserved_dense = true;
                 if !track_groups
                     && out.len() > pos / 2
                     && len <= isize::MAX as usize / size_of::<Tok>()
                 {
+                    reserved_dense = true;
                     out.reserve_exact(len - pos);
+                } else if !track_groups
+                    && out.len() >= 65_536
+                    && out.len() + BYTES_PER_DEADLINE_CHECK > out.capacity()
+                {
+                    reserved_dense = true;
+                    let remaining = len - pos;
+                    let est = ((remaining as u64).saturating_mul(out.len() as u64) / (pos as u64))
+                        .saturating_add(BYTES_PER_DEADLINE_CHECK as u64)
+                        as usize;
+                    let want = est.min(remaining);
+                    if out.len().saturating_add(want) <= isize::MAX as usize / size_of::<Tok>() {
+                        out.reserve_exact(want);
+                    }
+                }
+            } else if !track_groups
+                && out.capacity() >= 65_536
+                && out.len() + BYTES_PER_DEADLINE_CHECK > out.capacity()
+            {
+                let remaining = len - pos;
+                let want = remaining
+                    .min(out.capacity() / 2)
+                    .max(BYTES_PER_DEADLINE_CHECK);
+                if out.len().saturating_add(want) <= isize::MAX as usize / size_of::<Tok>() {
+                    out.reserve_exact(want);
                 }
             }
             let next_check = len.min(pos + BYTES_PER_DEADLINE_CHECK);
