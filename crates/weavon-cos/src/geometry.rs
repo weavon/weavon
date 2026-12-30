@@ -1,4 +1,5 @@
 use crate::edit::Rect;
+use crate::gather::Gather as _;
 use crate::object::Object;
 
 /// A transformation matrix `[a b c d e f]`. A point `(x, y)` goes to
@@ -85,7 +86,7 @@ impl Matrix {
     }
 
     pub(crate) fn to_objects(self) -> Vec<Object> {
-        self.0.iter().map(|&value| number(value)).collect()
+        self.0.iter().map(|&value| number(value)).gather()
     }
 }
 
@@ -180,7 +181,7 @@ impl Bounds {
         [self.x0, self.y0, self.x1, self.y1]
             .iter()
             .map(|&value| number(value))
-            .collect()
+            .gather()
     }
 }
 

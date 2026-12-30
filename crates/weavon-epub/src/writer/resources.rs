@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::ErrorKind;
 
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use weavon_archive::gather::Gather as _;
 use weavon_archive::media::{
     OCTET_STREAM, decode_data_uri, extension_for_mime, image_size_and_mime, mime_from_extension,
 };

@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use weavon_archive::gather::Gather as _;
 use weavon_archive::xml::XmlElement;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
@@ -62,7 +63,7 @@ impl<'a, 'b> Converter<'a, 'b> {
         if matches!(level_kind, Some(ListLevelKind::Bullet)) {
             if !items.is_empty() || blocks.is_empty() {
                 blocks.push(Block::BulletList(
-                    items.into_iter().map(|(_, item)| item).collect(),
+                    items.into_iter().map(|(_, item)| item).gather(),
                 ));
             }
             return Ok(blocks);

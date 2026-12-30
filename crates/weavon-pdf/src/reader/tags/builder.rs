@@ -1,4 +1,5 @@
 use super::*;
+use weavon_archive::gather::Gather as _;
 use weavon_core::Context;
 use weavon_core::shared::IntoText;
 
@@ -597,7 +598,7 @@ impl<'r> Builder<'r> {
                     }
                     _ => None,
                 })
-                .collect();
+                .gather();
             // A cell with spans fills `col_span × row_span` grid cells, so
             // the spans take from the cell budget too.
             let grid_cells = cells
@@ -614,7 +615,7 @@ impl<'r> Builder<'r> {
                 cells: cells
                     .into_iter()
                     .map(|(cell, header)| self.cell(cell, header))
-                    .collect(),
+                    .gather(),
             };
             match section {
                 Section::Head => head.push(row),

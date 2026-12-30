@@ -2,6 +2,7 @@
 
 use super::*;
 use std::collections::HashSet;
+use weavon_archive::gather::Gather as _;
 
 use crate::reader::text::text_string;
 use weavon_ast::SortCold as _;
@@ -112,7 +113,7 @@ impl Interpreter<'_, '_> {
             let kids = kids.as_array().unwrap_or_default().iter().take(room);
             stack.extend(kids.map(|kid| (kid.clone(), depth + 1)));
         }
-        let mut nodes: Vec<u32> = nodes.into_iter().collect();
+        let mut nodes: Vec<u32> = nodes.into_iter().gather();
         nodes.sort_cold();
         let nodes: Rc<[u32]> = nodes.into();
         self.cache.form_nodes = Some(Rc::clone(&nodes));
@@ -187,7 +188,7 @@ impl Interpreter<'_, '_> {
                 .iter()
                 .filter_map(Object::as_bytes)
                 .map(text_string)
-                .collect::<Vec<_>>()
+                .gather()
                 .join("\n"),
             _ => return Ok(None),
         };

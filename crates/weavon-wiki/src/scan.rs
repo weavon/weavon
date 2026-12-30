@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, SortCold};
 use weavon_core::shared::is_haskell_alphanum;
@@ -26,7 +27,7 @@ fn finish_order(keys: &mut Vec<usize>) -> Option<Vec<usize>> {
         write += 1;
     }
     order.truncate(write);
-    *keys = order.iter().map(|&index| keys[index]).collect();
+    *keys = order.iter().map(|&index| keys[index]).gather();
     Some(order)
 }
 
@@ -45,7 +46,7 @@ impl<V: Copy> PosMap<V> {
 
     fn finish(&mut self) {
         if let Some(order) = finish_order(&mut self.keys) {
-            self.values = order.iter().map(|&index| self.values[index]).collect();
+            self.values = order.iter().map(|&index| self.values[index]).gather();
         }
     }
 
@@ -173,7 +174,7 @@ impl<'a> Scan<'a> {
                     byte == b'\n' && (at == 0 || text.as_bytes().get(at - 1) == Some(&b'\n'))
                 })
                 .map(|(at, _)| at)
-                .collect();
+                .gather();
         }
         if wiki == Wiki::Media {
             scan.table_pairs();
@@ -191,7 +192,7 @@ impl<'a> Scan<'a> {
                     }
                 })
                 .map(|(at, _)| *at)
-                .collect();
+                .gather();
             let mut at = 0;
             while let Some(start) = scan.regions.next_key(at)
                 && let Some(region) = scan.regions.get(&start)
@@ -854,12 +855,7 @@ pub(crate) fn attrs(mut text: &str) -> Attr {
         }
         match key.to_ascii_lowercase().as_str() {
             "id" => attr.id = weavon_core::shared::text_from(value),
-            "class" => {
-                attr.classes = value
-                    .split_whitespace()
-                    .map(weavon_ast::Text::new)
-                    .collect()
-            }
+            "class" => attr.classes = value.split_whitespace().map(weavon_ast::Text::new).gather(),
             _ => attr.attributes.push((
                 key.to_ascii_lowercase().into(),
                 weavon_core::shared::text_from(value),

@@ -1,5 +1,6 @@
 //! Loads built-in CSL data and files from the data directory.
 
+use crate::gather::Gather as _;
 use std::sync::OnceLock;
 
 use weavon_ast::slicing::EditExt as _;
@@ -29,7 +30,7 @@ pub fn locale_path(data_dir: &str, code: &str) -> String {
 /// The first file with this path in the data directories.
 fn data_file(context: &mut Context, path: &str) -> Option<String> {
     let dirs = context.state.all_data_dirs();
-    let paths: Vec<String> = dirs.map(|dir| weavon_data::concat2(dir, path)).collect();
+    let paths: Vec<String> = dirs.map(|dir| weavon_data::concat2(dir, path)).gather();
     let host = context.host();
     paths.into_iter().find(|path| host.file_exists(path))
 }

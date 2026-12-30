@@ -1,6 +1,7 @@
 use super::color::Violation;
 use super::{Check, PdfXRuleId, dict_of, follow, list_of, value_of};
 use crate::error::Result;
+use crate::gather::Gather as _;
 use crate::object::{Dict, Indirect, ObjRef, Object};
 
 #[derive(Default)]
@@ -35,7 +36,7 @@ impl Font {
                     glyphs: programs
                         .iter()
                         .filter_map(|(_, program)| program.as_reference())
-                        .collect(),
+                        .gather(),
                     resources: dict_of(doc, &font, b"Resources")?,
                 }),
             });

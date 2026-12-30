@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::collections::VecDeque;
 
 use weavon_core::shared::{combining_class, is_nfc_quick, nfc};
@@ -158,7 +159,7 @@ pub(super) fn is_text_line_end_hyphen(chars: &[(char, usize)], at: usize) -> boo
 }
 
 pub(super) fn push_folded(text: &str, ignore_case: bool, out: &mut Vec<char>) {
-    let raw: Vec<(char, usize)> = text.chars().map(|c| (c, 0)).collect();
+    let raw: Vec<(char, usize)> = text.chars().map(|c| (c, 0)).gather();
     let mut stage1 = String::with_capacity(text.len());
     let mut i = 0;
     while i < raw.len() {
@@ -186,7 +187,7 @@ pub(super) fn push_folded(text: &str, ignore_case: bool, out: &mut Vec<char>) {
 }
 
 pub(crate) fn canonical_shadow(text: &str) -> Vec<String> {
-    let chars: Vec<(char, usize)> = text.chars().map(|c| (c, 0)).collect();
+    let chars: Vec<(char, usize)> = text.chars().map(|c| (c, 0)).gather();
     let mut out = Vec::new();
     let mut run = String::new();
     let mut token = String::new();

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use weavon_archive::gather::Gather as _;
 
 use crate::CrateResult as Result;
 use weavon_ast::MetaValue;
@@ -217,7 +218,7 @@ fn reference(
         .rev()
         .filter(|(tag, _)| *tag == "KW")
         .map(|(_, value)| *value)
-        .collect();
+        .gather();
     if !keywords.is_empty() {
         string(&mut map, "keyword", &keywords.join(", "));
     }

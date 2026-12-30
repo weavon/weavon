@@ -3,6 +3,7 @@
 
 pub(crate) use crate::header::{HEADER_SEARCH_LEN, Version};
 
+use crate::gather::Gather as _;
 use weavon_core::byte_source::ByteSource;
 
 use crate::cursor::{Cursor, read_range};
@@ -414,9 +415,9 @@ impl Section {
                     .table
                     .into_iter()
                     .partition(|(_, entry)| matches!(entry, XrefEntry::Free { .. }));
-                used.into_iter().chain(self.stream).chain(free).collect()
+                used.into_iter().chain(self.stream).chain(free).gather()
             }
-            ParsePolicy::Repair => self.stream.into_iter().chain(self.table).collect(),
+            ParsePolicy::Repair => self.stream.into_iter().chain(self.table).gather(),
         }
     }
 

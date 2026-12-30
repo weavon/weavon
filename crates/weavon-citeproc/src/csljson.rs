@@ -9,6 +9,7 @@
 //! `-t csljson`). `docs/ISSUES.md` lists the forms that the oracle matrix
 //! does not cover.
 
+use crate::gather::Gather as _;
 use std::sync::Arc;
 
 use weavon_ast::{
@@ -55,7 +56,7 @@ fn references_to_document(references: Vec<Reference<Vec<Markup>>>) -> Pandoc {
     meta.insert("nocite", nocite_all());
     meta.insert(
         "references",
-        MetaValue::MetaList(references.iter().map(reference_to_meta).collect()),
+        MetaValue::MetaList(references.iter().map(reference_to_meta).gather()),
     );
     Pandoc {
         meta,
@@ -206,12 +207,7 @@ fn name_to_meta(name: &Name) -> MetaValue {
 fn date_to_text(date: &Date) -> String {
     let mut out = match &date.literal {
         Some(literal) => literal.clone(),
-        None => date
-            .parts
-            .iter()
-            .map(date_parts_to_text)
-            .collect::<Vec<_>>()
-            .join("/"),
+        None => date.parts.iter().map(date_parts_to_text).gather().join("/"),
     };
     if date.circa {
         out.push('~');
@@ -520,8 +516,8 @@ fn meta_to_val(value: &MetaValue, max_depth: usize) -> Result<Val<Vec<Markup>>> 
 
 fn meta_to_names(value: &MetaValue) -> Vec<Name> {
     match value {
-        MetaValue::MetaList(items) => items.iter().filter_map(meta_to_name).collect(),
-        other => meta_to_name(other).into_iter().collect(),
+        MetaValue::MetaList(items) => items.iter().filter_map(meta_to_name).gather(),
+        other => meta_to_name(other).into_iter().gather(),
     }
 }
 
@@ -566,7 +562,7 @@ fn meta_date_parts(dates: &[MetaValue]) -> Vec<DateParts> {
             MetaValue::MetaList(parts) => Some(list_date_parts(parts)),
             _ => None,
         })
-        .collect()
+        .gather()
 }
 
 fn list_date_parts(parts: &[MetaValue]) -> DateParts {
@@ -588,7 +584,7 @@ fn map_date_parts(map: &OrderedMap<MetaValue>) -> Option<DateParts> {
     ]
     .into_iter()
     .map_while(|part| part)
-    .collect();
+    .gather();
     (!parts.is_empty()).then_some(DateParts(parts))
 }
 
@@ -624,7 +620,7 @@ fn meta_to_date(value: &MetaValue) -> Date {
                     MetaValue::MetaList(parts) => Some(list_date_parts(parts)),
                     _ => None,
                 })
-                .collect(),
+                .gather(),
             ..Date::default()
         },
         MetaValue::MetaBool(_) => Date::default(),

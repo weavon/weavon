@@ -9,6 +9,7 @@
 //! All work is bounded: the object count, the stream bytes and the nesting.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use weavon_archive::gather::Gather as _;
 
 /// Compact 8-byte boxed string error for internal page-import functions.
 #[derive(Debug)]
@@ -311,7 +312,7 @@ fn decode_hex_bytes(hex: &[u8]) -> Option<Vec<u8>> {
         .iter()
         .copied()
         .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+        .gather();
     if digits.is_empty() || !digits.len().is_multiple_of(2) {
         return None;
     }

@@ -3,7 +3,7 @@ use std::ops::Range;
 use weavon_ast::slicing::SliceExt as _;
 
 use crate::CrateResult as Result;
-use crate::gather::Keep as _;
+use weavon_archive::gather::Keep as _;
 
 const MATHML: &str = "http://www.w3.org/1998/Math/MathML";
 

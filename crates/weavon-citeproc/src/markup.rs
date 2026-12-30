@@ -9,6 +9,7 @@
 //! text to the start: the end of the item at each position, and the end of
 //! each closing tag search. Time and memory are linear in the text length.
 
+use crate::gather::Gather as _;
 use std::borrow::Cow;
 
 use crate::unicode_class::is_alpha_num;
@@ -265,7 +266,7 @@ impl Parser {
             if !open.is_empty() {
                 openers.push((open.chars().collect(), closers.len()));
             }
-            closers.push(close.chars().collect());
+            closers.push(close.chars().gather());
         }
         let quote_class = char_class(&marks.concat());
         let mut parser = Parser {

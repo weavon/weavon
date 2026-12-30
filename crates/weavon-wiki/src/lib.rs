@@ -6,6 +6,7 @@
 mod dialect_inline;
 mod dialect_reader;
 mod dialect_writer;
+mod gather;
 mod inline;
 mod reader;
 mod scan;

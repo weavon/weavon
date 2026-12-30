@@ -1,5 +1,6 @@
 //! Fences in a row of MathML tokens.
 
+use crate::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 
 use super::{Tok, drop_empty_rows, render_tokens};
@@ -121,7 +122,7 @@ pub(super) fn fence(left: &str, right: &str, content: Vec<Tok>) -> String {
 pub(super) fn stretched_fence(left: &str, right: &str, mut content: Vec<Tok>) -> String {
     let middles: Vec<usize> = (0..content.len())
         .filter(|&index| is_middle(&content, index))
-        .collect();
+        .gather();
     for index in middles {
         if let Some(bar) = content.get_mut(index) {
             *bar = Tok::Rel("\\middle|".to_owned());

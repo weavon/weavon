@@ -11,6 +11,7 @@
 //! A table scan that the cell budget refuses marks its lines, so no later
 //! scan reads them again.
 
+use weavon_archive::gather::Gather as _;
 use weavon_ast::SortCold as _;
 use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, ListNumberStyle};
 use weavon_core::Context;
@@ -105,7 +106,7 @@ pub(crate) fn body_size(contents: &[PageContent]) -> f64 {
             )
         })
         .filter(|(_, count)| *count > 0)
-        .collect();
+        .gather();
     if sizes.is_empty() {
         return 10.0;
     }
@@ -136,7 +137,7 @@ impl<'r> Line<'r> {
         self.runs
             .iter()
             .map(|run| run.text.as_str())
-            .collect::<Vec<_>>()
+            .gather()
             .join(" ")
     }
 
@@ -181,7 +182,7 @@ impl<'r> Line<'r> {
             .iter()
             .copied()
             .map(|run| (run, self.is_superscript(run)))
-            .collect()
+            .gather()
     }
 
     /// Returns the runs of column span `span_idx` paired with their superscript
@@ -194,7 +195,7 @@ impl<'r> Line<'r> {
             .iter()
             .copied()
             .map(|run| (run, self.is_superscript(run)))
-            .collect()
+            .gather()
     }
 
     /// Bounding box `[x0, y0, x1, y1]` of this line.
@@ -342,7 +343,7 @@ pub(crate) fn page_blocks_content(
                 && !ignored.is_some_and(|set| set.contains(idx))
         })
         .map(|(_, run)| run)
-        .collect();
+        .gather();
     if active.is_empty() {
         return Ok(Vec::new());
     }
@@ -369,7 +370,7 @@ pub(crate) fn page_blocks_content(
             .copied()
             .zip(&consumed)
             .filter_map(|(r, &used)| (!used).then_some(r))
-            .collect();
+            .gather();
 
         let lines = lines_of_refs(&remaining_runs);
         let (body_lines, footnote_lines) = split_footnote_lines(
@@ -391,7 +392,7 @@ pub(crate) fn page_blocks_content(
                     _ => None,
                 })
                 .filter(|delta| *delta > 0.0 && *delta < 3.0 * body)
-                .collect();
+                .gather();
             deltas.sort_cold_by(f64::total_cmp);
             let median = deltas.get(deltas.len() / 2).copied();
             let paragraph_gap = match median {
@@ -517,7 +518,7 @@ impl Reader<'_, '_> {
             .unwrap_or(&[])
             .iter()
             .flat_map(|line| line.runs.iter().copied())
-            .collect()
+            .gather()
     }
 
     fn code(&self, start: usize, out: &mut Vec<PositionedBlock>) -> usize {
@@ -626,7 +627,7 @@ impl Reader<'_, '_> {
                 strip_marker(&mut inlines);
                 vec![Block::Para(inlines)]
             })
-            .collect();
+            .gather();
         tighten(&mut bodies);
         let block = match first {
             Marker::Number(start_number, delim) => Block::ordered_list(

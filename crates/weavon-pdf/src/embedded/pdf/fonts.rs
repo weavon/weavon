@@ -302,7 +302,7 @@ pub(super) fn embed_face(
             .used
             .keys()
             .map(|glyph| (code(*glyph), data.advance(*glyph)))
-            .collect();
+            .gather();
         let mut text: Vec<(u16, String)> = face
             .used
             .iter()

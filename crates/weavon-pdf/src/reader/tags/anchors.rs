@@ -1,4 +1,5 @@
 use super::*;
+use weavon_archive::gather::Gather as _;
 
 pub(super) fn collect_internal_targets(
     nodes: &[Node],
@@ -160,7 +161,7 @@ impl AnchorSearch<'_> {
             return None;
         }
         if kind == AnchorKind::Heading {
-            let words: Vec<&str> = found.iter().map(|(_, run)| run.text.as_str()).collect();
+            let words: Vec<&str> = found.iter().map(|(_, run)| run.text.as_str()).gather();
             return Some(slugify_heading(&words.join(" "), &mut self.used_slugs));
         }
         loop {

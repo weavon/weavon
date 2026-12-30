@@ -1,6 +1,7 @@
 mod patterns;
 mod remaining;
 
+use crate::gather::Gather as _;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -519,7 +520,7 @@ impl Check<'_> {
             };
             join_content(&mut data, &part.unwrap_or_default(), overlay.limits())?;
         }
-        self.active_areas = areas.iter().map(|&(_, area)| area).collect();
+        self.active_areas = areas.iter().map(|&(_, area)| area).gather();
         let shown = self.glyphs(
             overlay,
             &data,
@@ -712,7 +713,7 @@ impl Check<'_> {
                 Mark::Image(bounds) | Mark::Shading { clip: bounds } => Some(*bounds),
                 _ => None,
             })
-            .collect();
+            .gather();
         if !self.active_areas.is_empty() {
             self.collect_pattern_areas(overlay, resources, &found.marks, ctm, stack, &mut painted)?;
         }

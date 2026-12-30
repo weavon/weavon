@@ -1,6 +1,7 @@
 //! Footnote detection, inline reattachment (`Inline::Note`), and figure/table
 //! caption pairing (`Block::Figure` and `Table.caption`) for untagged PDF pages.
 
+use weavon_archive::gather::{Gather as _, Keep as _};
 use weavon_ast::SortCold as _;
 use weavon_ast::{Attr, Block, Caption, Inline, Target};
 use weavon_core::shared::{str_from, str_to, text_from};
@@ -223,7 +224,7 @@ pub(crate) fn split_footnote_lines<'r>(
 
     if let Some(k) = split_at.filter(|&k| k <= lines.len()) {
         let mut body_lines = lines;
-        let footnote_lines = body_lines.drain(k..).collect();
+        let footnote_lines = body_lines.drain(k..).gather();
         (body_lines, footnote_lines)
     } else {
         (lines, Vec::new())
@@ -252,7 +253,7 @@ pub(crate) fn parse_footnotes(lines: &[Line<'_>]) -> Vec<FootnoteEntry> {
         let all_tagged: Vec<(&TextRun, bool)> = group_lines
             .iter()
             .flat_map(|line| line.tagged_runs())
-            .collect();
+            .gather();
         let fallback_inlines = assemble_with_scripts(&all_tagged, Ignore::default());
 
         // Build note inlines with the leading marker stripped.
@@ -339,7 +340,7 @@ pub(crate) fn attach_footnotes(blocks: &mut Vec<Block>, footnotes: Vec<FootnoteE
         .into_iter()
         .zip(used)
         .filter_map(|(entry, was_used)| (!was_used).then_some(entry.fallback_block))
-        .collect();
+        .gather();
     if !unmatched.is_empty() {
         blocks.push(Block::div(
             Attr::new("", vec![text_from("footnotes")], vec![]),
@@ -521,7 +522,7 @@ fn rewrite_inlines(inlines: &mut Vec<Inline>, footnotes: &[FootnoteEntry], used:
                     .split([',', ';'])
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .collect();
+                    .gather();
                 let mut matched = Vec::new();
                 let mut all_numeric = !parts.is_empty();
                 if !parts.is_empty() {
@@ -857,7 +858,7 @@ pub(crate) fn pair_captions(
     }
     if remove.iter().any(|&r| r) {
         let mut idx = 0usize;
-        blocks.retain(|_| {
+        blocks.keep(|_| {
             let keep = !remove.get(idx).copied().unwrap_or(false);
             idx += 1;
             keep
@@ -869,7 +870,7 @@ pub(crate) fn pair_captions(
         .iter()
         .filter(|b| matches!(b.block, Block::Table(_)))
         .map(|b| b.bbox)
-        .collect();
+        .gather();
     let candidates = cluster_graphics(graphics, &table_bboxes, media_box);
     if candidates.is_empty() {
         return;

@@ -4,7 +4,7 @@ use weavon_core::shared::IntoText;
 use weavon_ast::SortCold as _;
 
 use crate::CrateResult as Result;
-use crate::gather::{Gather as _, Keep as _};
+use weavon_archive::gather::{Gather as _, Keep as _};
 use weavon_archive::media::{image_size_and_mime, mime_from_extension};
 use weavon_archive::xml::{self, XmlElement, XmlError, XmlOptions, XmlParseError};
 use weavon_archive::zip::{Archive, ArchiveLimits};

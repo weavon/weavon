@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::{Attr, Block, Caption, Format, Inline, MetaValue};
 use weavon_core::shared::is_haskell_alphanum;
@@ -59,7 +60,7 @@ impl Parser<'_> {
                 let leading = line.len() - line.trim_start_matches([' ', '\t']).len();
                 weavon_core::shared::str_from(line, leading.min(indent))
             })
-            .collect();
+            .gather();
         self.blocks(&body, depth)
     }
 

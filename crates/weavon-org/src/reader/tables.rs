@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Alignment, Block, Cell, ColSpec, ColWidth, Row, Table, TableBody, TableHead};
 
@@ -37,7 +38,7 @@ impl Parser<'_> {
                 }
             } else {
                 self.charge_table_cells(columns)?;
-                rows.push(cells(text).take(columns).collect::<Vec<_>>());
+                rows.push(cells(text).take(columns).gather());
             }
         }
         let total = cookies
@@ -106,7 +107,7 @@ impl Parser<'_> {
             .chars()
             .enumerate()
             .filter_map(|(index, c)| (c == '+').then_some(index))
-            .collect::<Vec<_>>();
+            .gather();
         let columns = bounds.len().saturating_sub(1);
         self.charge_table_cells(columns)?;
         let separator = lines
@@ -159,7 +160,7 @@ impl Parser<'_> {
             cells,
             ..Row::default()
         });
-        let headers = rows.by_ref().take(head).collect();
+        let headers = rows.by_ref().take(head).gather();
         let body = rows.collect();
         Ok(Block::Table(Box::new(Table {
             attr: affiliated.attr(),
@@ -216,7 +217,7 @@ impl Parser<'_> {
             let text = text
                 .iter()
                 .map(|line| line.get(indent..).unwrap_or_default())
-                .collect::<Vec<_>>();
+                .gather();
             let mut content = self.blocks(&text, depth + 1)?;
             if let [Block::Para(inlines)] = content.as_mut_slice() {
                 content = vec![Block::Plain(std::mem::take(inlines))];
@@ -329,5 +330,5 @@ fn segments(border: &str, bounds: &[usize]) -> Vec<Alignment> {
                 (false, false) => Alignment::AlignDefault,
             }
         })
-        .collect()
+        .gather()
 }

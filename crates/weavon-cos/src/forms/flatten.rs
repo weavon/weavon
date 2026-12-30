@@ -4,6 +4,7 @@ use crate::forms::appearance::Fallback;
 use crate::forms::fill::refresh;
 use crate::forms::tags::Tags;
 use crate::forms::{FieldKind, FieldTree, TerminalField, has_signature};
+use crate::gather::{Gather as _, Keep as _};
 use crate::geometry::{Bounds, Matrix};
 use crate::map::{CosMap, CosSet};
 use crate::object::{Dict, Name, ObjRef, Object};
@@ -84,7 +85,7 @@ pub(crate) fn flatten(
     if let Some(tags) = tags {
         tags.write(overlay)?;
     }
-    let nodes: Vec<ObjRef> = tree.fields.iter().map(|field| field.r).collect();
+    let nodes: Vec<ObjRef> = tree.fields.iter().map(|field| field.r).gather();
     prune_field_tree(overlay, tree, &nodes)
 }
 
@@ -242,7 +243,7 @@ pub(crate) fn prune_field_tree(
     form.remove(b"XFA");
     form.remove(b"NeedAppearances");
     if let Some(mut order) = overlay.array(form.get(b"CO"))? {
-        order.retain(|item| item.as_reference().is_none_or(|r| !gone.contains(&r)));
+        order.keep(|item| item.as_reference().is_none_or(|r| !gone.contains(&r)));
         form.insert("CO", Object::Array(order));
     }
     match tree.form_ref {

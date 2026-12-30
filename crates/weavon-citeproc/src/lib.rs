@@ -43,6 +43,7 @@ mod element;
 mod error;
 pub mod eval;
 pub mod filter;
+mod gather;
 mod haskell;
 mod item_cache;
 pub mod json;

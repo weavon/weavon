@@ -9,6 +9,7 @@ pub use fill::{FillOptions, FillValue, fill_form};
 use crate::doc::CosDoc;
 use crate::edit::Rect;
 use crate::error::{CosError, CosResult, Fault, Result};
+use crate::gather::Gather as _;
 use crate::geometry::Bounds;
 use crate::limits::Limit;
 use crate::map::CosMap;
@@ -135,7 +136,7 @@ pub fn list_form_fields(doc: &CosDoc<'_>) -> CosResult<Vec<FormField>> {
                 .collect(),
             FieldKind::Checkbox | FieldKind::Radio => {
                 let mut states: Vec<String> =
-                    widgets.iter().filter_map(|w| w.state.clone()).collect();
+                    widgets.iter().filter_map(|w| w.state.clone()).gather();
                 states.dedup();
                 states
                     .into_iter()
@@ -365,7 +366,7 @@ fn field_value(overlay: &Overlay<'_, '_>, field: &TerminalField) -> Result<Optio
                 .iter()
                 .filter_map(Object::as_string)
                 .map(|item| text::decode(&item.bytes))
-                .collect(),
+                .gather(),
         )),
         (_, Object::String(text)) => Some(FieldValue::Text(text::decode(&text.bytes))),
         _ => None,

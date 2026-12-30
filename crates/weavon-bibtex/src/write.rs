@@ -1,5 +1,6 @@
 use crate::CrateResult as Result;
 use std::{borrow::Cow, rc::Rc};
+use weavon_archive::gather::Gather as _;
 use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Text};
 use weavon_citeproc::case_transform::add_text_case;
 use weavon_citeproc::reference::{Date, DateParts, raw_date_edtf};
@@ -421,7 +422,7 @@ impl EntryWriter<'_> {
                             }
                             [] => String::new(),
                         })
-                        .collect::<Vec<_>>()
+                        .gather()
                         .join("/");
                     if date.circa && !value.is_empty() {
                         value.push('~');
@@ -444,7 +445,7 @@ impl EntryWriter<'_> {
                         .map(|year| weavon_data::prefix_i64_padded("", *year, 4))
                         .unwrap_or_default()
                 })
-                .collect::<Vec<_>>();
+                .gather();
             self.text_field("year", &years.join("--"));
             let mut months = Some(Vec::with_capacity(date.parts.len()));
             for p in &date.parts {
@@ -589,12 +590,12 @@ fn render_names(value: &MetaValue) -> Vec<Inline> {
                 let last = ["non-dropping-particle", "family", "suffix"]
                     .into_iter()
                     .filter_map(get)
-                    .collect::<Vec<_>>()
+                    .gather()
                     .join(" ");
                 let first = ["given", "dropping-particle"]
                     .into_iter()
                     .filter_map(get)
-                    .collect::<Vec<_>>()
+                    .gather()
                     .join(" ");
                 words(&if first.is_empty() {
                     last
@@ -645,10 +646,10 @@ fn date(value: &MetaValue) -> Option<Date> {
                                 .iter()
                                 .take(3)
                                 .map(|p| weavon_data::parse_i64(&stringify_meta(p)).unwrap_or(0))
-                                .collect(),
+                                .gather(),
                         ))
                     })
-                    .collect()
+                    .gather()
             } else {
                 date_parts(map).into_iter().collect()
             };
@@ -670,7 +671,7 @@ fn date(value: &MetaValue) -> Option<Date> {
                     };
                     date_parts(map)
                 })
-                .collect();
+                .gather();
             Some(Date {
                 parts,
                 ..Date::default()

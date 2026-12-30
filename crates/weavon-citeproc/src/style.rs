@@ -3,6 +3,7 @@
 
 use crate::element::{date, formatting, locale, term_form};
 use crate::error::{BoxCiteErr, CiteResult, CiteprocError};
+use crate::gather::Gather as _;
 use crate::lang::parse_lang;
 use crate::types::{
     ChooseBranch, Collapsing, Condition, DelimiterPrecedes, DemoteNonDroppingParticle,
@@ -179,7 +180,7 @@ impl StyleParser {
             locales.push(locale(child)?);
         }
         let numbers: Vec<Option<i64>> =
-            attr("version").map_or_else(Vec::new, |v| v.split('.').map(read_as_int).collect());
+            attr("version").map_or_else(Vec::new, |v| v.split('.').map(read_as_int).gather());
         let csl_version = match numbers.as_slice() {
             [Some(x), Some(y), Some(z), ..] => (*x, *y, *z),
             [Some(x), Some(y), ..] => (*x, *y, 0),
@@ -415,7 +416,7 @@ pub(crate) fn haskell_words(text: &str) -> impl Iterator<Item = &str> {
 
 /// `splitVars`: variable names, which compare without regard to case.
 fn split_vars(text: &str) -> Vec<Variable> {
-    haskell_words(text).map(Variable::new).collect()
+    haskell_words(text).map(Variable::new).gather()
 }
 
 fn conditions(node: &XmlElement) -> Vec<Condition> {
@@ -446,7 +447,7 @@ fn conditions(node: &XmlElement) -> Vec<Condition> {
     }
     if let Some(types) = node.attr("type") {
         out.push(Condition::HasType(
-            haskell_words(types).map(str::to_owned).collect(),
+            haskell_words(types).map(str::to_owned).gather(),
         ));
     }
     push_variables(&mut out, "variable", Condition::HasVariable);

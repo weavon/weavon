@@ -5,6 +5,7 @@
 //! The searches that upstream makes over all pairs of items use maps here,
 //! with the same result.
 
+use crate::gather::Gather as _;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -37,7 +38,7 @@ pub(crate) fn disambiguate_citations(
     bib_sort_keys: &SortKeys,
     citations: &[Citation],
 ) -> Result<Vec<Output>, EvalError> {
-    let mut ids: Vec<String> = engine.refs.iter().map(|r| r.id.clone()).collect();
+    let mut ids: Vec<String> = engine.refs.iter().map(|r| r.id.clone()).gather();
     ids.sort_cold();
     let clean = |citation: &Citation| {
         let remove_affixes = |item: &CitationItem| CitationItem {
@@ -65,7 +66,7 @@ pub(crate) fn disambiguate_citations(
             ..citation.clone()
         }
     };
-    let mut all: Vec<Citation> = citations.iter().map(clean).collect();
+    let mut all: Vec<Citation> = citations.iter().map(clean).gather();
     all.extend(ids.iter().map(|id| Citation {
         items: vec![CitationItem::new(id)],
         ..Citation::default()
@@ -200,7 +201,7 @@ fn group_ambiguities(rendered: &[Rendered]) -> Vec<Group> {
             .iter()
             .filter(|d| seen.insert(d.item.as_str()))
             .map(|d| Rc::clone(d))
-            .collect();
+            .gather();
         if unique.len() >= 2 {
             out.push(unique);
         }
@@ -243,7 +244,7 @@ fn global_names_map(
         }
         // The names of a group are distinct, so another name with the same
         // initials exists when two names of the group have them.
-        let initials: Vec<Option<String>> = names.iter().map(|n| initials(lang, n)).collect();
+        let initials: Vec<Option<String>> = names.iter().map(|n| initials(lang, n)).gather();
         for (name, init) in names.iter().zip(&initials) {
             let initials_match =
                 init.is_some() && initials.iter().filter(|other| *other == init).count() > 1;
@@ -394,7 +395,7 @@ impl Disambiguation<'_, '_, '_> {
                     let name = d.names.get(n - 1)?;
                     Some((key, name_in_form(self.lang, rule, n - 1, name)))
                 })
-                .collect();
+                .gather();
             extended.sort_cold();
             for same in extended.chunk_by_mut(|a, b| a == b) {
                 last_key += 1;
@@ -423,7 +424,7 @@ impl Disambiguation<'_, '_, '_> {
     /// `tryAddGivenNames`: for each name position, the names that another
     /// name of the position shares the family name with get a hint.
     fn try_add_given_names(&mut self, group: &[Rc<DisambData>]) {
-        let mut remaining: Vec<&str> = group.iter().map(|d| d.item.as_str()).collect();
+        let mut remaining: Vec<&str> = group.iter().map(|d| d.item.as_str()).gather();
         let longest = group.iter().map(|d| d.names.len()).max().unwrap_or(0);
         for position in 0..longest {
             if remaining.is_empty() {
@@ -431,7 +432,7 @@ impl Disambiguation<'_, '_, '_> {
             }
             // `transpose` drops the missing names; `zip` pairs the column
             // with the items by place.
-            let column: Vec<&Name> = group.iter().filter_map(|d| d.names.get(position)).collect();
+            let column: Vec<&Name> = group.iter().filter_map(|d| d.names.get(position)).gather();
             let pairs: Vec<(&str, &Name)> = group
                 .iter()
                 .map(|d| d.item.as_str())
@@ -445,7 +446,7 @@ impl Disambiguation<'_, '_, '_> {
     /// `addNameHint` for each pair of a column.
     fn add_name_hints<'s>(&mut self, column: &[&Name], pairs: &[(&'s str, &Name)]) -> Vec<&'s str> {
         let col_initials: Vec<Option<String>> =
-            column.iter().map(|n| initials(self.lang, n)).collect();
+            column.iter().map(|n| initials(self.lang, n)).gather();
         let mut hinted: Vec<&'s str> = Vec::new();
         for ((item, name), init) in pairs.iter().zip(&col_initials) {
             let family = (&name.family, &name.non_dropping_particle);
@@ -519,7 +520,7 @@ impl Disambiguation<'_, '_, '_> {
                 .filter_map(|n| groups.get(*n))
                 .flatten()
                 .cloned()
-                .collect();
+                .gather();
             list.sort_cold_by(|a, b| keys.compare(place(a), place(b)));
             companions.push(list);
         }
@@ -681,7 +682,7 @@ fn replace_names(
                         Output::Tagged(Tag::Name(_), o) => Some(output::output_to_text(o)),
                         _ => None,
                     })
-                    .collect()
+                    .gather()
             };
             let (a, b) = (rendered_names(raw), rendered_names(r));
             let same = if a.is_empty() && b.is_empty() {

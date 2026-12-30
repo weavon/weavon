@@ -4,6 +4,7 @@
 //! code point order, and reports a decoding error with a path such as
 //! `$[0]['date-parts'][0]`.
 
+use crate::gather::Gather as _;
 use std::fmt;
 
 use weavon_ast::SortCold as _;
@@ -192,7 +193,7 @@ impl Json {
             JsonKind::Bool(flag) => Json::Bool(flag),
             JsonKind::Number(text) => Json::Number(Number::parse(text)),
             JsonKind::String(text) => Json::String(text.to_owned()),
-            JsonKind::Array => Json::Array(value.items().map(Json::from_value).collect()),
+            JsonKind::Array => Json::Array(value.items().map(Json::from_value).gather()),
             JsonKind::Object => {
                 let mut entries: Vec<(String, Json)> = value
                     .entries()

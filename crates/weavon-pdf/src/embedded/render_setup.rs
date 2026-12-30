@@ -191,11 +191,7 @@ pub(super) fn resolve_standards(
             let names = lookup("pdf-standard");
             let parsed: Vec<PdfStandard> = names
                 .iter()
-                .flat_map(|text| {
-                    text.split([',', ' '])
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>()
-                })
+                .flat_map(|text| text.split([',', ' ']).map(str::to_owned).gather())
                 .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("none"))
                 .filter_map(|name| {
                     let standard = PdfStandard::parse(&name);
@@ -336,7 +332,7 @@ fn read_style_sheet(path: &str, context: &mut Context) -> Option<Vec<u8>> {
         .iter()
         .filter(|folder| !working_folder.contains(&folder.as_str()))
         .map(|folder| Path::new(folder.as_str()).join(path))
-        .collect();
+        .gather();
     let sources = context.source_map();
     let input = sources.file_id(0).and_then(|id| sources.file_name(id));
     files.extend(input.map(|name| Path::new(name).with_file_name(path)));

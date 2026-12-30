@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::io::Write;
 
 use crate::doc::CosDoc;
@@ -371,7 +372,7 @@ fn select(
         many => Object::Array(
             many.iter()
                 .map(|text| Object::String(text_string(text)))
-                .collect(),
+                .gather(),
         ),
     };
     update(overlay, field.r, |dict| {
@@ -385,7 +386,7 @@ fn select(
             let items = indices
                 .iter()
                 .map(|&index| Object::Int(index as i64))
-                .collect();
+                .gather();
             dict.insert("I", Object::Array(items));
         }
     })?;
@@ -408,7 +409,7 @@ pub(crate) fn refresh(
             .iter()
             .filter_map(Object::as_string)
             .map(|text| text::decode(&text.bytes))
-            .collect(),
+            .gather(),
         _ => Vec::new(),
     };
     draw(overlay, tree, field, &texts, fallback)
@@ -458,7 +459,7 @@ fn draw(
                 .enumerate()
                 .filter(|(_, option)| texts.contains(&option.export))
                 .map(|(index, _)| index)
-                .collect();
+                .gather();
             let own = overlay.dict_at(field.r)?;
             let top = own
                 .get_int(b"TI")

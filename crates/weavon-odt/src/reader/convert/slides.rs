@@ -1,5 +1,5 @@
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
+use weavon_archive::gather::Gather as _;
 use weavon_archive::xml::XmlElement;
 use weavon_ast::{Attr, Block, Inline};
 use weavon_core::shared::{blocks_to_inlines, text_from, words_to_inlines};

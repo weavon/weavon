@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::rc::Rc;
 
 use super::content::Walker;
@@ -218,11 +219,11 @@ fn appearance(walker: &mut Walker<'_, '_, '_>, annotation: &Dict) -> Result<bool
         return Ok(false);
     };
     let forms: Vec<ObjRef> = match follow(doc, appearances.get(b"N"))? {
-        Some((object, Indirect::Stream(_))) => object.into_iter().collect(),
+        Some((object, Indirect::Stream(_))) => object.into_iter().gather(),
         Some((_, Indirect::Object(Object::Dict(states)))) => states
             .iter()
             .filter_map(|(_, state)| state.as_reference())
-            .collect(),
+            .gather(),
         _ => Vec::new(),
     };
     for &form in &forms {

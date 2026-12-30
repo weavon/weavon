@@ -5,8 +5,8 @@ use weavon_html::{EpubVersion, write_epub_chapter};
 use weavon_templates::{Context as TemplateContext, Val};
 
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
 use crate::path;
+use weavon_archive::gather::Gather as _;
 
 pub(super) struct Values<'a> {
     options: &'a WriterOptions,

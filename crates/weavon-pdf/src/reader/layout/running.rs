@@ -31,7 +31,7 @@ pub(crate) fn running_header_footer_runs(
             .iter()
             .enumerate()
             .filter(|(_, r)| !r.is_artifact && !r.text.trim().is_empty())
-            .collect();
+            .gather();
         indexed.sort_cold_by(|a, b| b.1.y.total_cmp(&a.1.y).then(a.1.x.total_cmp(&b.1.x)));
 
         type LineGroup<'r> = (f64, f64, Vec<(usize, &'r TextRun)>);
@@ -69,7 +69,7 @@ pub(crate) fn running_header_footer_runs(
             let text: String = group
                 .iter()
                 .map(|(_, r)| r.text.as_str())
-                .collect::<Vec<_>>()
+                .gather()
                 .join(" ");
             let norm = normalize_running_text(&text);
             if norm.is_empty() || norm.chars().count() > 140 {

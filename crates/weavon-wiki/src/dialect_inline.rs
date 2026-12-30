@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use weavon_core::shared::is_haskell_alphanum;
 mod tiki;
 
@@ -101,7 +102,7 @@ fn pairs(text: &str, dialect: Dialect, smart: bool) -> Vec<Pair> {
         .chain(quote_rules)
         .rev()
         .map(|rule| (rule, PairState::default()))
-        .collect();
+        .gather();
     let mut markers = if dialect == Dialect::Tiki {
         tiki::markers(text)
     } else {
@@ -843,7 +844,7 @@ struct MacroIndex {
 impl MacroIndex {
     fn new(text: &str) -> Self {
         let mut index = Self {
-            closes: text.match_indices("}%").map(|(at, _)| at).collect(),
+            closes: text.match_indices("}%").map(|(at, _)| at).gather(),
             ..Self::default()
         };
         for (at, _) in text.match_indices('%') {

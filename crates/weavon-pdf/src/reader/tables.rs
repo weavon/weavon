@@ -4,6 +4,7 @@
 //! and rectangles) and whitespace-aligned multi-column tables with `col_span`
 //! and `row_span` populated on Pandoc [`Cell`] values.
 
+use weavon_archive::gather::Gather as _;
 use weavon_ast::SortCold as _;
 use weavon_ast::{
     Attr, Block, Caption, Cell, ColSpec, Row, Table, TableBody, TableFoot, TableHead,
@@ -544,15 +545,15 @@ pub(crate) fn extract_ruled_tables(
                         ..Cell::default()
                     }
                 })
-                .collect();
+                .gather();
             Row {
                 attr: Attr::default(),
                 cells,
             }
         };
 
-        let head: Vec<Row> = (0..head_rows).map(|r| build_row(r, true)).collect();
-        let body_rows: Vec<Row> = (head_rows..num_rows).map(|r| build_row(r, false)).collect();
+        let head: Vec<Row> = (0..head_rows).map(|r| build_row(r, true)).gather();
+        let body_rows: Vec<Row> = (head_rows..num_rows).map(|r| build_row(r, false)).gather();
         let total_cells = cell_specs
             .iter()
             .flat_map(|row| row.iter())

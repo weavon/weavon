@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::ops::Range;
 
 use weavon_ast::{Attr, Inline, Target, Text};
@@ -100,7 +101,7 @@ pub(super) fn image(content: &str) -> Option<Inline> {
     let Some(src) = get("src") else {
         let list: Vec<_> = (attributes.iter())
             .map(|(key, value)| weavon_data::concat4(key, "=\"", value, "\""))
-            .collect();
+            .gather();
         return Some(Inline::Str(weavon_core::shared::text_owned(
             weavon_data::concat3(
                 " NOT SUPPORTED: image without src attribute BEGIN: {img ",

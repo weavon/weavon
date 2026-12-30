@@ -5,6 +5,7 @@
 //! writes one space for adjacent spaces, and drops a space at each end of a
 //! group.
 
+use crate::gather::Gather as _;
 use std::borrow::Cow;
 use weavon_ast::slicing::SliceExt as _;
 
@@ -479,8 +480,8 @@ fn over(mark: &str, body: &[Exp], out: &mut Vec<Tok>) {
 fn environment(name: &str, rows: &[Vec<Vec<Exp>>], out: &mut Vec<Tok>) {
     let rows: Vec<Vec<&[Exp]>> = rows
         .iter()
-        .map(|row| row.iter().map(Vec::as_slice).collect())
-        .collect();
+        .map(|row| row.iter().map(Vec::as_slice).gather())
+        .gather();
     matrix(name, &rows, out);
 }
 
@@ -519,8 +520,8 @@ fn block(begin: &str, rows: &[Vec<&[Exp]>], end: &str, out: &mut Vec<Tok>) {
 fn eq_array(rows: &[Vec<Exp>], out: &mut Vec<Tok>) {
     let rows: Vec<Vec<&[Exp]>> = rows
         .iter()
-        .map(|row| row.split(|item| *item == Exp::Char('&')).collect())
-        .collect();
+        .map(|row| row.split(|item| *item == Exp::Char('&')).gather())
+        .gather();
     let columns = rows.iter().map(Vec::len).max();
     let (begin, end) = match columns {
         None => ("\\begin{matrix}".to_owned(), "\\end{matrix}"),

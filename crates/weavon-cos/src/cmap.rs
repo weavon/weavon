@@ -1,6 +1,7 @@
 use crate::Token;
 use crate::content::{self, Item};
 use crate::error::Result as CosResult;
+use crate::gather::Gather as _;
 use crate::limits::CosLimits;
 use crate::object::Object;
 use crate::read::Counted;
@@ -49,13 +50,13 @@ impl CMap {
                     Mapping::Range(low, high, target) => {
                         let target = match target {
                             Object::String(first) => {
-                                Target::First(utf16(&first.bytes, Mode::Compact, 0).collect())
+                                Target::First(utf16(&first.bytes, Mode::Compact, 0).gather())
                             }
                             Object::Array(items) => Target::Each(
                                 items
                                     .iter()
                                     .map(|item| text(item).unwrap_or_default())
-                                    .collect(),
+                                    .gather(),
                             ),
                             _ => continue,
                         };

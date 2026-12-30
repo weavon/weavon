@@ -4,6 +4,7 @@
 
 mod tex;
 
+use crate::gather::Gather as _;
 use weavon_ast::Text;
 
 use crate::mathml::is_known_func;
@@ -531,7 +532,7 @@ impl Reader {
                 children(el)
                     .filter(|row| is_m(row, "mr"))
                     .map(|row| self.cells(row, depth))
-                    .collect(),
+                    .gather(),
             )),
             "eqArr" => out.push(Exp::EqArray(self.cells(el, depth))),
             "e" | "oMath" => out.extend(self.list(el, depth)),
@@ -545,7 +546,7 @@ impl Reader {
         children(el)
             .filter(|cell| is_m(cell, "e"))
             .map(|cell| self.list(cell, depth + 1))
-            .collect()
+            .gather()
     }
 
     fn delimiter(&self, el: Element<'_, '_>, depth: usize) -> Exp {

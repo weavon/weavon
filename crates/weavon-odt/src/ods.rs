@@ -6,8 +6,8 @@ use weavon_core::Context;
 use weavon_core::locator::{Cell, ColNo, RowNo};
 
 use crate::CrateResult as Result;
-use crate::gather::Gather as _;
 use crate::ns::{OFFICE, TABLE, TEXT};
+use weavon_archive::gather::Gather as _;
 
 type Cells = Vec<(Cell, String)>;
 

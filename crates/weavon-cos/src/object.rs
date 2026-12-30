@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use std::fmt;
 
 use crate::map::CosMap;
@@ -213,7 +214,7 @@ impl FromIterator<(Name, Object)> for Dict {
     /// Collects the entries. A later entry with a repeated key replaces the
     /// value of the first one and keeps its place.
     fn from_iter<I: IntoIterator<Item = (Name, Object)>>(iter: I) -> Self {
-        Dict::from_entries(iter.into_iter().collect())
+        Dict::from_entries(iter.into_iter().gather())
     }
 }
 

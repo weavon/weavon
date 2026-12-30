@@ -5,6 +5,7 @@
 //! Upstream uses the raw `Formatted` constructor in some places and the
 //! filtering `formatted` in others; this port keeps each choice.
 
+use crate::gather::Gather as _;
 use weavon_ast::SortCold as _;
 
 use crate::disambiguate::{transform, universe};
@@ -395,7 +396,7 @@ fn year_suffixes(x: &Output) -> Vec<i64> {
             Output::Tagged(Tag::YearSuffix(n), _) => Some(*n),
             _ => None,
         })
-        .collect()
+        .gather()
 }
 
 /// `isSuccessive`: two items with one year suffix each, the second one next.
@@ -428,11 +429,11 @@ fn years(x: &Output) -> Vec<Vec<Option<i64>>> {
             Output::Tagged(Tag::Date(date), _) if date.literal.is_none() => Some(date_years(date)),
             _ => None,
         })
-        .collect()
+        .gather()
 }
 
 fn date_years(date: &Date) -> Vec<Option<i64>> {
-    date.parts.iter().map(|p| p.0.first().copied()).collect()
+    date.parts.iter().map(|p| p.0.first().copied()).gather()
 }
 
 fn annotate(x: Output) -> Item {

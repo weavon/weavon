@@ -1,3 +1,4 @@
+use weavon_archive::gather::Gather as _;
 use weavon_cos::{CosLimits, Xmp};
 
 use super::*;
@@ -168,7 +169,7 @@ pub(super) fn decode_xmp_text(bytes: &[u8]) -> Option<String> {
             .0
             .iter()
             .map(|&c| u16::from_be_bytes(c))
-            .collect();
+            .gather();
         return String::from_utf16(&units).ok();
     }
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {

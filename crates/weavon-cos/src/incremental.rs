@@ -1,5 +1,6 @@
 //! The incremental update (ISO 32000-1, 7.5.6).
 
+use crate::gather::Gather as _;
 use std::io::Write;
 
 use weavon_core::shared::Sha256Hasher;
@@ -275,7 +276,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             .into_iter()
             .filter(|&(&num, row)| num != 0 && matches!(row, Row::Free { .. }))
             .map(|(&num, _)| num)
-            .collect();
+            .gather();
         let kept: Vec<SourceFree> = source_free_list(self.doc)
             .into_iter()
             .filter(|free| !self.changes.contains_key(&free.num))
@@ -284,7 +285,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
             .iter()
             .copied()
             .chain(kept.iter().map(|free| free.num))
-            .collect();
+            .gather();
         let next_of = |place: usize| order.get(place + 1).copied().unwrap_or(0);
         for (place, num) in freed.iter().enumerate() {
             if let Some(Row::Free { next, .. }) = rows.get_mut(num) {
@@ -392,7 +393,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
                     Object::Int(run.len() as i64),
                 ]
             })
-            .collect();
+            .gather();
         let mut dict = self.trailer(size, id);
         dict.insert_name("Type", "XRef");
         dict.insert("Index", Object::Array(index));
@@ -402,7 +403,7 @@ impl<'d, 's> IncrementalWriter<'d, 's> {
                 widths
                     .iter()
                     .map(|&width| Object::Int(width as i64))
-                    .collect(),
+                    .gather(),
             ),
         );
         write_stream(num, 0, &dict, &data, out);

@@ -8,6 +8,7 @@
 //! inlines, and [`finish`] applies the punctuation and quote rules of the
 //! locale. The walks stop at `max_depth` levels with [`TooDeep`].
 
+use crate::gather::Keep as _;
 use std::borrow::Cow;
 
 use weavon_ast::{Attr, Inline, QuoteType, Target};
@@ -113,7 +114,7 @@ pub fn formatted(formatting: Formatting, mut parts: Vec<Output>) -> Output {
     if formatting.is_empty() {
         return plain(parts);
     }
-    parts.retain(|part| !part.is_null());
+    parts.keep(|part| !part.is_null());
     if parts.is_empty() {
         Output::Null
     } else {
@@ -123,7 +124,7 @@ pub fn formatted(formatting: Formatting, mut parts: Vec<Output>) -> Output {
 
 /// [`formatted`] with no formatting.
 pub(crate) fn plain(mut parts: Vec<Output>) -> Output {
-    parts.retain(|part| !part.is_null());
+    parts.keep(|part| !part.is_null());
     if parts.len() > 1 {
         Output::Formatted(Box::default(), parts)
     } else {
@@ -710,7 +711,7 @@ fn drop_start(
         }
     }
     if emptied {
-        inlines.retain(|inline| !matches!(inline, Inline::Str(text) if text.is_empty()));
+        inlines.keep(|inline| !matches!(inline, Inline::Str(text) if text.is_empty()));
     }
 }
 

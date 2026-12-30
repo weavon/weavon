@@ -1,4 +1,5 @@
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Block, Inline, ListAttributes, ListNumberDelim, Text};
 use weavon_core::shared::blocks_to_inlines;
@@ -394,7 +395,7 @@ impl Render<'_> {
             .into_iter()
             .chain(attributes.map(|(key, value)| (key.as_str(), value.as_str())))
             .map(|(key, value)| weavon_data::concat4(":", key, " ", value))
-            .collect::<Vec<_>>();
+            .gather();
         if !pairs.is_empty() {
             self.out
                 .text(&weavon_data::concat2("#+attr_html: ", &pairs.join(" ")));

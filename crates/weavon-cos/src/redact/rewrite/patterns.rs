@@ -1,5 +1,6 @@
 use crate::content::{self, Item};
 use crate::error::{Fault, Result, skip_damage};
+use crate::gather::Gather as _;
 use crate::geometry::{Bounds, Matrix};
 use crate::limits::Limit;
 use crate::map::CosSet;
@@ -65,13 +66,13 @@ impl Redactor<'_> {
                     .iter()
                     .filter(|(n, _)| n == &name)
                     .map(|(_, bounds)| *bounds)
-                    .collect();
+                    .gather();
                 let kept: Vec<Bounds> = paints
                     .kept
                     .iter()
                     .filter(|(n, _)| n == &name)
                     .map(|(_, bounds)| *bounds)
-                    .collect();
+                    .gather();
                 if !dropped.is_empty()
                     && self.redact_kept_pattern(
                         overlay,

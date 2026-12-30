@@ -1,6 +1,7 @@
 mod lists;
 
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
     Alignment, Attr, Block, Cell, ColSpec, Inline, MathType, Meta, MetaValue, Pandoc, Row, Table,
@@ -85,12 +86,12 @@ impl<'a> Lines<'a> {
                 .iter()
                 .zip(&offsets)
                 .filter_map(|(line, &offset)| (line.trim() == code_end).then_some(offset))
-                .collect()
+                .gather()
         } else {
-            text.match_indices(code_end).map(|(at, _)| at).collect()
+            text.match_indices(code_end).map(|(at, _)| at).gather()
         };
         let tables = if dialect == Dialect::Tiki {
-            text.match_indices("||").map(|(at, _)| at).collect()
+            text.match_indices("||").map(|(at, _)| at).gather()
         } else {
             Vec::new()
         };
@@ -99,7 +100,7 @@ impl<'a> Lines<'a> {
                 .iter()
                 .enumerate()
                 .filter_map(|(index, line)| (line.trim() == "}}$").then_some(index))
-                .collect()
+                .gather()
         } else {
             Vec::new()
         };
@@ -108,7 +109,7 @@ impl<'a> Lines<'a> {
                 .iter()
                 .enumerate()
                 .filter_map(|(index, line)| line.contains("}%").then_some(index))
-                .collect()
+                .gather()
         } else {
             Vec::new()
         };
@@ -118,7 +119,7 @@ impl<'a> Lines<'a> {
             offsets,
             codes,
             pre_closes: if dialect == Dialect::TWiki {
-                text.match_indices("</pre>").map(|(at, _)| at).collect()
+                text.match_indices("</pre>").map(|(at, _)| at).gather()
             } else {
                 Vec::new()
             },

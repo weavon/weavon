@@ -1,3 +1,4 @@
+use crate::gather::Gather as _;
 use weavon_core::byte_source::{ByteSource, SliceSource};
 
 use crate::cursor::{RangeReader, find_forward, read_range};
@@ -152,7 +153,7 @@ pub(crate) fn split_at_image_codec(
         }
     };
     let parms = parms.into_iter().chain(std::iter::repeat(None));
-    let mut filters: Vec<(Name, Option<Dict>)> = names.into_iter().zip(parms).collect();
+    let mut filters: Vec<(Name, Option<Dict>)> = names.into_iter().zip(parms).gather();
     let codec = filters
         .iter()
         .position(|(name, _)| is_one_of(name.as_bytes(), IMAGE_CODECS))

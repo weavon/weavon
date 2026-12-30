@@ -1,5 +1,6 @@
 use crate::doc::CosDoc;
 use crate::error::{Fault, Result};
+use crate::gather::Gather as _;
 use crate::incremental::IncrementalWriter;
 use crate::limits::Limit;
 use crate::map::{CosMap, CosSet};
@@ -165,7 +166,7 @@ fn ordered(mut items: Vec<Kid>) -> Kid {
         let values = order
             .into_iter()
             .map(|i| std::mem::replace(&mut items[i].value, Object::Null))
-            .collect();
+            .gather();
         (Some(span), values)
     } else {
         (None, items.into_iter().map(|kid| kid.value).collect())
