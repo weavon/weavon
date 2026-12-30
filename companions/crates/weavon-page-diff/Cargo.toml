@@ -1,0 +1,17 @@
+[package]
+name = "weavon-page-diff"
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Canonical RFC 6 page atoms, exact-cover verification, spatial matching, and analytic raster comparison"
+
+[dependencies]
+weavon-base.workspace = true
+
+[dev-dependencies]
+weavon-alloc.workspace = true
+
+[lints]
+workspace = true

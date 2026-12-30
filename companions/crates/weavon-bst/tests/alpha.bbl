@@ -1,0 +1,76 @@
+\newcommand{\etalchar}[1]{$^{#1}$}
+\providecommand{\Lab}{Laboratory}
+\begin{thebibliography}{LKT{\etalchar{+}}22}
+
+\bibitem[Bro89]{report}
+Ada Brown.
+\newblock Mapping the sea.
+\newblock Technical Report~A2, Lab, 1989.
+
+\bibitem[Del01]{manual}
+The Delta Group, Berlin.
+\newblock {\em The Tool Manual}.
+\newblock 2001.
+
+\bibitem[dlC97]{guide}
+Maria de~la Cruz.
+\newblock Tides and time.
+\newblock Museum handout, Kent, 1997.
+
+\bibitem[Dur95]{collection}
+Jean-Pierre Durand.
+\newblock Earth: A history.
+\newblock In Anne Bond, editor, {\em Sky}, pages 6--10. Hub, 1995.
+
+\bibitem[GS05]{misc}
+Maria Green and Alan Scott.
+\newblock Grain and salt.
+\newblock Online, 2005.
+\newblock Revised.
+
+\bibitem[JB10]{event}
+Paul Jones and Irma Black, editors.
+\newblock {\em A Meeting}.
+\newblock West Press, 2010.
+
+\bibitem[Knu84a]{kn-one}
+Donald~E. Knuth.
+\newblock {\em The Algorithms Book}.
+\newblock Reading Press, Toronto, second edition, 1984.
+
+\bibitem[Knu84b]{kn-two}
+Donald~E. Knuth.
+\newblock The second {CPU} study.
+\newblock {\em Annals of Computation}, 7(3):10--17, February 1984.
+
+\bibitem[Li18]{ms}
+Helen Li.
+\newblock Our {GPU} method.
+\newblock Master's thesis, East College, 2018.
+
+\bibitem[LKT{\etalchar{+}}22]{panel}
+Eve Lee, Alice Kho, David Teal, and Nancy Grey.
+\newblock A case study.
+\newblock In {\em Methods}, pages 1--5, Paris, 2022. ACM, Wing.
+
+\bibitem[Lon87]{chapter}
+Tim Long, Jr, editor.
+\newblock {\em The Whole}, volume~2 of {\em Essays}, chapter~3.
+\newblock Lake, 1987.
+
+\bibitem[Qui21]{phd}
+Leon Quill.
+\newblock {\em Rare Materials}.
+\newblock PhD thesis, West College, York, 2021.
+
+\bibitem[W{\etalchar{+}}94]{paper}
+R.~B. Wang et~al.
+\newblock Signals.
+\newblock In {\em Annual Meeting}, page~5, September 1994.
+
+\bibitem[Wes12]{draft}
+Jack West.
+\newblock Early results.
+\newblock Draft, March 2012.
+
+\end{thebibliography}

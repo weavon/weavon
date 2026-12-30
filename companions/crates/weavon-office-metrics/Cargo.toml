@@ -1,0 +1,11 @@
+[package]
+name = "weavon-office-metrics"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Line heights, paragraph spacing and font substitutes of Microsoft Word, from the metrics of the font files"
+
+[lints]
+workspace = true

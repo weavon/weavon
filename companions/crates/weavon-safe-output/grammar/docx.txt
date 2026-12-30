@@ -1,0 +1,112 @@
+safe.docx.v1
+disarm.docx.strict
+word/document.xml with w:document. Allow styles, numbering, header, footer and font table parts.
+Compare paragraph, run, table and list occurrences in page order.
+The shared productions of safe.office.v1 apply. The last line binds them.
+A section has one default header and one default footer. A cell that continues a vertical merge has
+one empty paragraph. A hyperlink names a bookmark of the package.
+
+productions
+part word/document.xml w:document officeDocument application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml -
+part word/styles.xml w:styles styles application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml w:document
+part word/numbering.xml w:numbering numbering application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml w:document
+part word/fontTable.xml w:fonts fontTable application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml w:document
+part word/theme/theme#.xml a:theme theme application/vnd.openxmlformats-officedocument.theme+xml w:document
+part word/header#.xml w:hdr header application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml -
+part word/footer#.xml w:ftr footer application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml -
+part word/media/*.png png image image/png -
+part word/media/*.jpg jpeg image image/jpeg -
+part word/media/*.jpeg jpeg image image/jpeg -
+part word/fonts/*.ttf ttf font font/ttf -
+part word/fonts/*.otf otf font font/otf -
+part word/_rels/document.xml.rels Relationships - application/vnd.openxmlformats-package.relationships+xml -
+part word/_rels/fontTable.xml.rels Relationships - application/vnd.openxmlformats-package.relationships+xml -
+part word/_rels/header#.xml.rels Relationships - application/vnd.openxmlformats-package.relationships+xml -
+part word/_rels/footer#.xml.rels Relationships - application/vnd.openxmlformats-package.relationships+xml -
+%xmlns:w http://schemas.openxmlformats.org/wordprocessingml/2006/main
+%xmlns:wp http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing
+%align left|center|right|both|start|end
+%line single|double|thick|dotted|dash|wave|none
+w:document xmlns:a=?%xmlns:a xmlns:pic=?%xmlns:pic xmlns:r=?%xmlns:r xmlns:w=%xmlns:w xmlns:wp=?%xmlns:wp > w:body!
+w:body > w:p|w:tbl|w:bookmarkStart|w:bookmarkEnd* w:sectPr
+w:hdr xmlns:a=?%xmlns:a xmlns:pic=?%xmlns:pic xmlns:r=?%xmlns:r xmlns:w=%xmlns:w xmlns:wp=?%xmlns:wp > w:p|w:tbl+
+w:ftr xmlns:a=?%xmlns:a xmlns:pic=?%xmlns:pic xmlns:r=?%xmlns:r xmlns:w=%xmlns:w xmlns:wp=?%xmlns:wp > w:p|w:tbl+
+w:p > w:pPr w:r|w:hyperlink|w:bookmarkStart|w:bookmarkEnd*
+w:p/empty
+w:bookmarkStart w:id=%uint&+bookmarkid&-bookmarkend w:name=%name&+bookmark
+w:bookmarkEnd w:id=%uint&^bookmarkid&+bookmarkend
+w:hyperlink w:anchor=%name&-bookmark > w:r+
+w:pPr > w:pStyle w:keepNext w:numPr w:spacing w:ind w:jc w:rPr w:sectPr
+w:pPr/style > w:keepNext w:numPr w:spacing w:ind w:jc
+w:pPr/level > w:spacing w:ind w:jc
+w:pStyle w:val=%name&-pstyle
+w:keepNext w:val=?%bool
+w:numPr > w:ilvl! w:numId!
+w:ilvl w:val=0-8
+w:numId w:val=%uint&-num
+w:spacing w:after=?0-31680 w:before=?0-31680 w:line=?1-31680 w:lineRule=?auto|exact|atLeast
+w:ind w:left=?%int w:right=?%int
+w:jc w:val=%align
+w:r > w:rPr w:t|w:br|w:tab|w:drawing+
+w:rPr > w:rStyle w:rFonts w:b w:i w:color w:sz w:u
+w:rPr/style > w:rFonts w:b w:i w:color w:sz w:u
+w:rStyle w:val=%name&-rstyle
+w:rFonts w:ascii=?%label w:eastAsia=?%label w:hAnsi=?%label
+w:b w:val=?%bool
+w:i w:val=?%bool
+w:color w:val=%hex6|auto
+w:sz w:val=2-3276
+w:u w:val=%line
+w:t xml:space=preserve > #?%text
+w:t > #?%trim
+w:br w:type=?page|column|textWrapping
+w:tab
+w:drawing > wp:inline!
+wp:inline > wp:extent! wp:docPr! wp:cNvGraphicFramePr a:graphic!
+wp:extent cx=1-2147483647 cy=1-2147483647
+wp:docPr descr=?%text id=%uint&~drawing name=%label
+wp:cNvGraphicFramePr
+a:graphicData uri=http://schemas.openxmlformats.org/drawingml/2006/picture > pic:pic!
+pic:pic > pic:nvPicPr! pic:blipFill! pic:spPr!
+pic:nvPicPr > pic:cNvPr! pic:cNvPicPr!
+pic:cNvPr descr=?%text id=%uint name=%label
+pic:cNvPicPr
+pic:blipFill > a:blip! a:stretch
+pic:spPr > a:xfrm a:prstGeom a:solidFill|a:noFill a:ln
+w:tbl > w:tblPr! w:tblGrid! w:tr+
+w:tblPr > w:tblW w:jc
+w:tblW w:type=auto|dxa|pct w:w=0-31680
+w:tblGrid > w:gridCol+
+w:gridCol w:w=1-31680
+w:tr > w:tc+
+w:tc > w:tcPr w:p|w:tbl+
+w:tcPr > w:tcW w:gridSpan w:vMerge
+w:tcW w:type=auto|dxa|pct w:w=0-31680
+w:gridSpan w:val=1-63
+w:vMerge w:val=restart
+w:vMerge w:val=?continue =covered
+covered w:tcPr w:p/empty!
+w:sectPr > w:headerReference w:footerReference w:pgSz! w:pgMar!
+w:headerReference r:id=@header w:type=default
+w:footerReference r:id=@footer w:type=default
+w:pgSz w:h=1-31680 w:w=1-31680
+w:pgMar w:bottom=0-31680 w:footer=0-31680 w:gutter=0-31680 w:header=0-31680 w:left=0-31680 w:right=0-31680 w:top=0-31680
+w:styles xmlns:r=?%xmlns:r xmlns:w=%xmlns:w > w:style+
+w:style w:default=?%bool w:styleId=%name&+style&+pstyle w:type=paragraph > w:name! w:basedOn w:next w:pPr/style w:rPr/style
+w:style w:default=?%bool w:styleId=%name&+style&+rstyle w:type=character > w:name! w:basedOn/run w:rPr/style
+w:name w:val=%label&+stylename
+w:basedOn w:val=%name&^pstyle
+w:basedOn/run w:val=%name&^rstyle
+w:next w:val=%name&-pstyle
+w:numbering xmlns:r=?%xmlns:r xmlns:w=%xmlns:w > w:abstractNum+ w:num+
+w:abstractNum w:abstractNumId=%uint&+list > w:lvl+
+w:lvl w:ilvl=0-8&%rising > w:start w:numFmt! w:lvlText! w:pPr/level w:rPr/style
+w:start w:val=0-32767
+w:numFmt w:val=decimal|upperRoman|lowerRoman|upperLetter|lowerLetter|bullet|none
+w:lvlText w:val=%label|
+w:num w:numId=1-2147483647&+num > w:abstractNumId!
+w:abstractNumId w:val=%uint&-list
+w:fonts xmlns:r=?%xmlns:r xmlns:w=%xmlns:w > w:font+
+w:font w:name=%label&+font > w:embedRegular
+w:embedRegular r:id=@font
+rules-sha256 2982a902d2a5eb48bca1b7823f6c375f5471d133ffb5d9b519439802e4a52635

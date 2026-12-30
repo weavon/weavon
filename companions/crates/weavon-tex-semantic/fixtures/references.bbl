@@ -1,0 +1,20 @@
+\refsection{0}
+\datalist[entry]{nty}
+  \entry{a}{book}{}
+    \name{author}{1}{}{{family={Aubert}}}
+    \field{title}{Atlas}
+    \field{year}{2022}
+  \endentry
+  \entry{b}{book}{}
+    \name{author}{1}{}{{family={Aubert}}}
+    \field{title}{Birds}
+    \field{year}{2018}
+  \endentry
+  \entry{c}{book}{}
+    \name{author}{1}{}{{family={Zhou}}}
+    \field{title}{Clouds}
+    \field{year}{2017}
+  \endentry
+\enddatalist
+\endrefsection
+\endinput

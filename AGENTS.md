@@ -22,6 +22,7 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before you change code. [`do
 | `spec/` | `baseline.json` (each conformance unit that must pass), `capabilities.json`, the <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> feature inventory in `inventory/`, the size limits of the release binaries in `size-budgets.json`, and harness settings |
 | `scripts/` | `gate.sh` (the workspace gate that CI runs), `fuzz.sh`, and the `commit-msg` hook |
 | `tools/` | Measurement, verification, and site tools for the whole workspace |
+| `companions/` | Press and Proof services, their libraries and an independent Cargo workspace |
 | `bindings/` | The Python package and the Node.js package |
 | `plugins/vscode/` | The VS Code extension |
 | `plugins/weavon.nvim/` | The Neovim plugin |

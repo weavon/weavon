@@ -1,0 +1,15 @@
+[package]
+name = "weavon-einvoice-eval"
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "In-memory invoice validation for the press companion"
+
+[dependencies]
+weavon-base.workspace = true
+weavon-companion-ipc.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,223 @@
+{
+  "schema": "weavon.page_diff",
+  "schema_version": "1.0",
+  "profile": "visual_parity",
+  "input": {
+    "digest_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "page_count": 1,
+    "source_id": "candidate.pdf",
+    "icc_profile_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "reference": {
+    "digest_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+    "page_count": 1,
+    "source_id": "reference.pdf",
+    "icc_profile_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  },
+  "tolerance_pt": 0.0,
+  "coord_origin": "bottom-left",
+  "pages": [
+    {
+      "page": 1,
+      "page_width_pt": 612.0,
+      "page_height_pt": 792.0,
+      "input_atoms": [
+        {
+          "atom_id": "a_in_0",
+          "kind": "clip",
+          "paint_order": 0,
+          "bbox_pt": [72.0, 72.0, 540.0, 720.0],
+          "clip_rule": "nonzero",
+          "path_digest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "atom_id": "a_in_1",
+          "kind": "glyph_run",
+          "paint_order": 1,
+          "bbox_pt": [72.0, 680.0, 198.4, 692.0],
+          "clip_id": "a_in_0",
+          "text": "Quarterly Revenue",
+          "font_id": "Arimo-Bold",
+          "font_size_pt": 12.0,
+          "origin_pt": [72.0, 682.5],
+          "advance_pt": 126.4,
+          "outline_digest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "glyph_count": 17
+        },
+        {
+          "atom_id": "a_in_2",
+          "kind": "vector_path",
+          "paint_order": 2,
+          "bbox_pt": [72.0, 675.0, 540.0, 676.0],
+          "clip_id": "a_in_0",
+          "paint_op": "stroke",
+          "segment_count": 1,
+          "stroke_width_pt": 1.0,
+          "path_digest_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "color_space": "DeviceGray"
+        },
+        {
+          "atom_id": "a_in_3",
+          "kind": "raster_image",
+          "paint_order": 3,
+          "bbox_pt": [72.0, 420.0, 312.0, 600.0],
+          "clip_id": "a_in_0",
+          "pixel_width": 1000,
+          "pixel_height": 750,
+          "pixel_digest_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "color_space": "ICCBased",
+          "effective_dpi": 300.0
+        }
+      ],
+      "reference_atoms": [
+        {
+          "atom_id": "a_ref_0",
+          "kind": "clip",
+          "paint_order": 0,
+          "bbox_pt": [72.0, 72.0, 540.0, 720.0],
+          "clip_rule": "nonzero",
+          "path_digest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "atom_id": "a_ref_1",
+          "kind": "glyph_run",
+          "paint_order": 1,
+          "bbox_pt": [72.0, 680.0, 198.4, 692.0],
+          "clip_id": "a_ref_0",
+          "text": "Quarterly Revenue",
+          "font_id": "Arimo-Bold",
+          "font_size_pt": 12.0,
+          "origin_pt": [72.0, 682.5],
+          "advance_pt": 126.4,
+          "outline_digest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "glyph_count": 17
+        },
+        {
+          "atom_id": "a_ref_2",
+          "kind": "vector_path",
+          "paint_order": 2,
+          "bbox_pt": [72.0, 675.0, 540.0, 676.0],
+          "clip_id": "a_ref_0",
+          "paint_op": "stroke",
+          "segment_count": 1,
+          "stroke_width_pt": 1.0,
+          "path_digest_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "color_space": "DeviceGray"
+        },
+        {
+          "atom_id": "a_ref_3",
+          "kind": "raster_image",
+          "paint_order": 3,
+          "bbox_pt": [72.0, 420.0, 312.0, 600.0],
+          "clip_id": "a_ref_0",
+          "pixel_width": 1000,
+          "pixel_height": 750,
+          "pixel_digest_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "color_space": "ICCBased",
+          "effective_dpi": 300.0
+        }
+      ],
+      "ledger": [
+        {
+          "kind": "same",
+          "atom_kind": "clip",
+          "input_atom_id": "a_in_0",
+          "reference_atom_id": "a_ref_0",
+          "shift_pt": [0.0, 0.0],
+          "shift_norm_pt": 0.0
+        },
+        {
+          "kind": "same",
+          "atom_kind": "glyph_run",
+          "input_atom_id": "a_in_1",
+          "reference_atom_id": "a_ref_1",
+          "shift_pt": [0.0, 0.0],
+          "shift_norm_pt": 0.0
+        },
+        {
+          "kind": "same",
+          "atom_kind": "vector_path",
+          "input_atom_id": "a_in_2",
+          "reference_atom_id": "a_ref_2",
+          "shift_pt": [0.0, 0.0],
+          "shift_norm_pt": 0.0
+        },
+        {
+          "kind": "same",
+          "atom_kind": "raster_image",
+          "input_atom_id": "a_in_3",
+          "reference_atom_id": "a_ref_3",
+          "shift_pt": [0.0, 0.0],
+          "shift_norm_pt": 0.0
+        }
+      ],
+      "exact_cover": {
+        "input_assignments": [
+          { "cover_kind": "explained", "atom_id": "a_in_0", "role": "clip_boundary", "owner_id": "p1/clip0" },
+          { "cover_kind": "explained", "atom_id": "a_in_1", "role": "heading", "owner_id": "sec1/title" },
+          { "cover_kind": "explained", "atom_id": "a_in_2", "role": "table_rule", "owner_id": "sec1/rule0" },
+          { "cover_kind": "explained", "atom_id": "a_in_3", "role": "artifact", "owner_id": "fig1/bitmap0" }
+        ],
+        "reference_assignments": [
+          { "cover_kind": "explained", "atom_id": "a_ref_0", "role": "clip_boundary", "owner_id": "p1/clip0" },
+          { "cover_kind": "explained", "atom_id": "a_ref_1", "role": "heading", "owner_id": "sec1/title" },
+          { "cover_kind": "explained", "atom_id": "a_ref_2", "role": "table_rule", "owner_id": "sec1/rule0" },
+          { "cover_kind": "explained", "atom_id": "a_ref_3", "role": "artifact", "owner_id": "fig1/bitmap0" }
+        ]
+      },
+      "summary": {
+        "input_atom_count": 4,
+        "reference_atom_count": 4,
+        "same_count": 4,
+        "moved_count": 0,
+        "input_only_count": 0,
+        "reference_only_count": 0,
+        "max_shift_pt": 0.0
+      },
+      "raster": {
+        "dpi": 300,
+        "total_pixels": 8415000,
+        "different_pixels": 0,
+        "max_channel_delta": 0,
+        "max_delta_e00": 0.0,
+        "plate_mismatches": 0
+      }
+    }
+  ],
+  "owner_inventory": {
+    "inventory_digest_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+    "inventory_source": "weavon_page_diff_scene_v1",
+    "owners": [
+      { "owner_id": "p1/clip0", "role": "clip_boundary", "expected_atoms": 2 },
+      { "owner_id": "sec1/title", "role": "heading", "expected_atoms": 2 },
+      { "owner_id": "sec1/rule0", "role": "table_rule", "expected_atoms": 2 },
+      { "owner_id": "fig1/bitmap0", "role": "artifact", "expected_atoms": 2 }
+    ]
+  },
+  "redraw_metrics": {
+    "total_input_atoms": 4,
+    "total_reference_atoms": 4,
+    "same_atoms": 4,
+    "moved_atoms": 0,
+    "input_only_atoms": 0,
+    "reference_only_atoms": 0,
+    "max_shift_pt": 0.0,
+    "matched_atom_share": 1.0,
+    "raster_summary": {
+      "dpi": 300,
+      "total_pixels": 8415000,
+      "different_pixels": 0,
+      "max_channel_delta": 0,
+      "max_delta_e00": 0.0,
+      "plate_mismatches": 0
+    }
+  },
+  "semantic_scores": {
+    "explained_input_atoms": 4,
+    "residual_input_atoms": 0,
+    "explained_reference_atoms": 4,
+    "residual_reference_atoms": 0,
+    "explained_share_input": 1.0,
+    "explained_share_reference": 1.0
+  }
+}

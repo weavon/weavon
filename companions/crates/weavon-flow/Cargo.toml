@@ -1,0 +1,18 @@
+[package]
+name = "weavon-flow"
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Shared deterministic layout kernel, strict Optimize vs Replay choosers, GC11 incremental book pagination, GC07 joint fit frontiers, and RFC 13 wire verification"
+
+[dependencies]
+weavon-base.workspace = true
+
+[dev-dependencies]
+weavon-alloc.workspace = true
+weavon-proof-check.workspace = true
+
+[lints]
+workspace = true

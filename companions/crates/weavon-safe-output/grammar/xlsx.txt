@@ -1,0 +1,97 @@
+safe.xlsx.v1
+disarm.xlsx.strict
+xl/workbook.xml with workbook. Allow worksheets, shared strings, drawings and styles.
+Compare sheets and cells in order, including formulas and values.
+The shared productions of safe.office.v1 apply. The last line binds them.
+A formula adds, subtracts or multiplies two unsigned decimal operands in signed 64-bit range.
+Its cell has no type attribute or the type n and one value with the matching checked integer result.
+Cells use the default spreadsheet namespace. Each shared string has a cell that shows it.
+
+productions
+part xl/workbook.xml workbook officeDocument application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml -
+part xl/worksheets/sheet#.xml worksheet worksheet application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml -
+part xl/styles.xml styleSheet styles application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml workbook
+part xl/sharedStrings.xml sst sharedStrings application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml workbook
+part xl/theme/theme#.xml a:theme theme application/vnd.openxmlformats-officedocument.theme+xml workbook
+part xl/drawings/drawing#.xml xdr:wsDr drawing application/vnd.openxmlformats-officedocument.drawing+xml -
+part xl/media/*.png png image image/png -
+part xl/media/*.jpg jpeg image image/jpeg -
+part xl/media/*.jpeg jpeg image image/jpeg -
+part xl/_rels/workbook.xml.rels Relationships - application/vnd.openxmlformats-package.relationships+xml -
+part xl/worksheets/_rels/sheet#.xml.rels Relationships - application/vnd.openxmlformats-package.relationships+xml -
+part xl/drawings/_rels/drawing#.xml.rels Relationships - application/vnd.openxmlformats-package.relationships+xml -
+%xmlns http://schemas.openxmlformats.org/spreadsheetml/2006/main
+%xmlns:xdr http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing
+%edge thin|medium|thick|dashed|dotted|double|hair
+workbook xmlns=%xmlns xmlns:r=?%xmlns:r > sheets!
+sheets > sheet+
+sheet name=%sheet&+sheet r:id=@worksheet&+sheetpart sheetId=1-65534&+sheetid
+worksheet xmlns=%xmlns xmlns:r=?%xmlns:r > dimension cols sheetData! mergeCells drawing
+dimension ref=%range
+cols > col+
+col customWidth=?%bool min=1-16384&%rising max=1-16384&%reach width=%size
+sheetData > row*
+row customHeight=?%bool ht=?%size r=%row&%rising > c*
+c r=%cell s=?<xf t=s > v/index!
+c r=%cell s=?<xf t=b > v/bool!
+c r=%cell s=?<xf t=inlineStr > is!
+c r=%cell s=?<xf t=?n > f v
+f > #%formula
+v > #%number
+v/index > #%uint&<si
+v/bool > #0|1
+is > t^ r+
+mergeCells count=?%children > mergeCell+
+mergeCell ref=%merge
+drawing r:id=@drawing
+sst xmlns=%xmlns xmlns:r=?%xmlns:r uniqueCount=?%children > si+
+si &si > t^ r+
+r > rPr t!
+rPr > b i sz color
+t xml:space=preserve > #?%text
+t > #?%trim
+styleSheet xmlns=%xmlns xmlns:r=?%xmlns:r > numFmts fonts! fills! borders! cellStyleXfs cellXfs!
+numFmts count=?%children > numFmt+
+numFmt formatCode=%format numFmtId=164-65535&+numfmt
+fonts count=?%children > font+
+font *font > b i sz color name family
+b val=?%bool
+i val=?%bool
+sz val=%size
+color rgb=%hex8
+name val=%label
+family val=0-14
+fills count=?%children > fill+
+fill *fill > patternFill!
+patternFill patternType=none|gray125
+patternFill patternType=solid > fgColor!
+fgColor rgb=%hex8
+borders count=?%children > border+
+border *border > left right top bottom diagonal
+left style=?%edge > color
+right style=?%edge > color
+top style=?%edge > color
+bottom style=?%edge > color
+diagonal
+cellStyleXfs count=?%children > xf/base+
+cellXfs count=?%children > xf+
+xf/base *base borderId=<border fillId=<fill fontId=<font numFmtId=0
+xf *xf borderId=<border fillId=<fill fontId=<font numFmtId=0-4|9-22|37-40|45-49 xfId=?<base > alignment
+xf *xf borderId=<border fillId=<fill fontId=<font numFmtId=164-65535&-numfmt xfId=?<base > alignment
+alignment horizontal=?left|center|right wrapText=?%bool
+xdr:wsDr xmlns:a=?%xmlns:a xmlns:r=?%xmlns:r xmlns:xdr=%xmlns:xdr > xdr:twoCellAnchor+
+xdr:twoCellAnchor > xdr:from! xdr:to! xdr:pic! xdr:clientData!
+xdr:from > xdr:col! xdr:colOff! xdr:row! xdr:rowOff!
+xdr:to > xdr:col! xdr:colOff! xdr:row! xdr:rowOff!
+xdr:col > #0-16383
+xdr:colOff > #%uint
+xdr:row > #0-1048575
+xdr:rowOff > #%uint
+xdr:clientData
+xdr:pic > xdr:nvPicPr! xdr:blipFill! xdr:spPr!
+xdr:nvPicPr > xdr:cNvPr! xdr:cNvPicPr!
+xdr:cNvPr descr=?%text id=%uint&~drawing name=%label
+xdr:cNvPicPr
+xdr:blipFill > a:blip! a:stretch
+xdr:spPr > a:xfrm a:prstGeom a:solidFill|a:noFill a:ln
+rules-sha256 2982a902d2a5eb48bca1b7823f6c375f5471d133ffb5d9b519439802e4a52635

@@ -1,0 +1,17 @@
+[package]
+name = "weavon-proof-service"
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+weavon-base = { workspace = true, features = ["deflate"] }
+weavon-brotli.workspace = true
+weavon-companion-ipc.workspace = true
+weavon-proof-check.workspace = true
+weavon-vector-raster.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,14 @@
+[package]
+name = "weavon-proof-check"
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Independent replay of Weavon proof certificates"
+
+[dependencies]
+weavon-base.workspace = true
+
+[lints]
+workspace = true

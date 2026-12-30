@@ -1,0 +1,5 @@
+# The second column can be a single space.
+proof/src/font/glyphs.tsv whitespace=-blank-at-eol
+proof/src/forms.tsv whitespace=-blank-at-eol
+# Preserve the upstream licence byte for byte.
+proof/UNICODE-LICENSE.txt whitespace=-blank-at-eof

@@ -1,0 +1,15 @@
+[package]
+name = "weavon-smt"
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Metered exact feasibility and replayable contract clashes"
+
+[dependencies]
+weavon-base.workspace = true
+weavon-proof-check.workspace = true
+
+[lints]
+workspace = true
