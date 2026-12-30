@@ -636,8 +636,8 @@ impl LatexWriter<'_> {
             }
             _ => (false, false),
         };
-        let is_notes = self.beamer && attr.has_class("notes");
-        let write_anchor = !moved_id && !is_notes && !attr.id.is_empty();
+        let write_anchor =
+            !moved_id && !attr.id.is_empty() && (!self.beamer || !attr.has_class("notes"));
         let anchor_deferred = if write_anchor {
             // The contents come before the anchor, so a heading in them ends
             // the heading state first.
@@ -775,7 +775,7 @@ fn is_plain_heading_inlines(inlines: &[Inline]) -> bool {
 
 fn is_plain_term(inlines: &[Inline]) -> bool {
     inlines.iter().all(|inline| match inline {
-        Inline::Str(text) => is_plain_text(text) && !text.contains('='),
+        Inline::Str(text) => is_plain_text(text) && !text.as_bytes().contains(&b'='),
         Inline::Space | Inline::SoftBreak => true,
         _ => false,
     })

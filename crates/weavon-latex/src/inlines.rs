@@ -465,7 +465,7 @@ impl LatexWriter<'_> {
             }
             let source = escape_url_cow(url);
             let uri_matches = |a: &str, b: &str| {
-                if !a.contains('%') && !b.contains('%') {
+                if !a.as_bytes().contains(&b'%') && !b.as_bytes().contains(&b'%') {
                     a == b
                 } else {
                     percent_decode(a) == percent_decode(b)

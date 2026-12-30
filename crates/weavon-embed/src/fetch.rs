@@ -256,7 +256,10 @@ impl<'a> Fetcher<'a> {
     }
 
     fn http(&mut self, url: &str, hint: Option<&str>) -> Result<Fetched> {
-        let escaped = url.contains(' ').then(|| url.replace(' ', "%20"));
+        let escaped = url
+            .as_bytes()
+            .contains(&b' ')
+            .then(|| url.replace(' ', "%20"));
         let url = escaped.as_deref().unwrap_or(url);
         if self.host().is_sandboxed() {
             return self.failed(url, "");

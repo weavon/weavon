@@ -117,7 +117,7 @@ pub(crate) fn read(
     }
     let source = sources.as_cow();
     let mut expanded = Cow::Borrowed(&*source);
-    if source.contains('\t') {
+    if source.as_bytes().contains(&b'\t') {
         let mut text = String::with_capacity(source.len());
         expand_tabs(&source, options.tab_stop, &mut |_, _, c| text.push(c));
         expanded = Cow::Owned(text);
@@ -828,7 +828,7 @@ fn quote(text: &str) -> Option<usize> {
 
 fn definition(text: &str) -> Option<(&str, &str, usize)> {
     let (key, body) = text.strip_prefix('[')?.split_once("]:")?;
-    if key.is_empty() || key.contains('[') {
+    if key.is_empty() || key.as_bytes().contains(&b'[') {
         return None;
     }
     let body = body.trim_start();

@@ -276,9 +276,7 @@ impl LatexWriter<'_> {
         let any_sized = columns
             .iter()
             .any(|c| c.explicit && c.width.is_some_and(|w| w > 0.0));
-        let has_pause = self.beamer && rows.iter().flat_map(|row| &row.cells).any(is_pause_cell);
         if !any_sized
-            && !has_pause
             && !self.options.prefer_ascii
             && !self
                 .options
@@ -289,6 +287,7 @@ impl LatexWriter<'_> {
             && !self.links_as_spans
             && !self.options.listings
             && self.depth + 3 < self.max_depth
+            && (!self.beamer || !rows.iter().flat_map(|row| &row.cells).any(is_pause_cell))
         {
             let cfg = weavon_latex_core::FastLatexConfig {
                 wraps: self.options.wrap_text == weavon_core::WrapOption::WrapAuto,

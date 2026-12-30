@@ -51,7 +51,7 @@ impl Lexicon {
         for run in runs {
             for word in run.text.split_whitespace() {
                 let word = word.trim_matches(|c: char| !c.is_alphanumeric());
-                if word.contains('-') && word.split('-').all(|part| !part.is_empty()) {
+                if word.as_bytes().contains(&b'-') && word.split('-').all(|part| !part.is_empty()) {
                     compounds.insert(word.to_lowercase());
                 }
             }
@@ -118,7 +118,7 @@ impl Tokens {
                 let right_word: String = next.chars().take_while(|c| c.is_alphanumeric()).collect();
                 let compound = weavon_ast::join_text!(left_word, "-", right_word).to_lowercase();
                 let keep = next_char.is_some_and(char::is_uppercase)
-                    || left_word.contains('-')
+                    || left_word.as_bytes().contains(&b'-')
                     || lexicon.compounds.contains(&compound);
                 !keep
             }

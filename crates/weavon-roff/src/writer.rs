@@ -843,7 +843,7 @@ fn words(text: &str) -> Vec<Inline> {
         let space = is_space(first);
         let end = rest.find(|ch| is_space(ch) != space).unwrap_or(rest.len());
         let (run, tail) = rest.split_at(end);
-        words.push(match (space, run.contains('\n')) {
+        words.push(match (space, run.as_bytes().contains(&b'\n')) {
             (false, _) => Inline::Str(run.into_text()),
             (true, true) => Inline::SoftBreak,
             (true, false) => Inline::Space,

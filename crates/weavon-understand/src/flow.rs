@@ -309,10 +309,6 @@ fn text_blocks(
                 line,
             ));
         } else {
-            let hanging_indent = indented
-                && previous.as_ref().is_some_and(|before| {
-                    before.bbox.x0() - geometry.left < MARGIN_EM * before.size
-                });
             match last {
                 Some(group)
                     if !style_break
@@ -331,7 +327,7 @@ fn text_blocks(
                     if matches!(group.kind, GroupKind::Text)
                         && !gap_break
                         && !style_break
-                        && !hanging_indent =>
+                        && !is_hanging_indent(indented, previous.as_ref(), geometry.left) =>
                 {
                     group.push(line);
                 }
@@ -341,6 +337,10 @@ fn text_blocks(
         previous = Some(next);
     }
     emit(groups, facts, drafts)
+}
+
+fn is_hanging_indent(indented: bool, previous: Option<&Previous>, left: f32) -> bool {
+    indented && previous.is_some_and(|before| before.bbox.x0() - left < MARGIN_EM * before.size)
 }
 
 fn continues_item(group: &Group<'_>, x0: f32, size: f32) -> bool {

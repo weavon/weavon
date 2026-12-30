@@ -108,7 +108,7 @@ impl Parser {
                 if line.text == "." || line.text == "'" {
                 } else if rest.is_empty() {
                     flush(&mut blocks, &mut para);
-                } else if !rest.contains('\\') {
+                } else if !rest.as_bytes().contains(&b'\\') {
                     append_words(&mut para, rest, true);
                 } else {
                     append(&mut para, styled(rest, Font::Roman), true);

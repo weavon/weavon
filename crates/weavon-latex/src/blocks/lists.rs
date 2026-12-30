@@ -260,7 +260,7 @@ impl LatexWriter<'_> {
                 self.out.ascii("]");
             } else {
                 let braced = term.iter().any(|inline| match inline {
-                    Inline::Str(text) => text.contains('='),
+                    Inline::Str(text) => text.as_bytes().contains(&b'='),
                     Inline::Link(link) => link.2.url.starts_with('#'),
                     _ => false,
                 });

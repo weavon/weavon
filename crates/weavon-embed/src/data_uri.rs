@@ -29,7 +29,7 @@ pub(crate) fn data_uri(mime: &str, bytes: &[u8]) -> Result<String> {
     uri.extend_from_slice(b"data:");
     uri.extend_from_slice(mime.as_bytes());
     if is_text {
-        if !mime.contains(';') {
+        if !mime.as_bytes().contains(&b';') {
             uri.extend_from_slice(b";charset=utf-8");
         }
         uri.push(b',');
