@@ -608,3 +608,44 @@ fn conflicting_values_for_case_aliases_are_never_trusted() {
         RefusalReason::Unevaluated(UnevaluatedCause::NoResult)
     );
 }
+
+#[test]
+fn large_workbook_settle_propagates_refusals_and_keeps_cause_precedence() {
+    let mut sheet = Sheet::new("Big");
+    let mut values = HashMap::new();
+    for row in 0..2_000u32 {
+        let pos = weavon_xlsx_adapter::CellPos::new(row, 0).unwrap();
+        let expr = if row == 0 {
+            "=1".to_owned()
+        } else {
+            format!("=A{row}")
+        };
+        sheet.cells.insert(
+            pos,
+            CellContent::formula(&expr, FormulaState::Cached(number(OLD))).into(),
+        );
+        values.insert(CellAddress::new("Big", pos), number(f64::from(row + 1)));
+    }
+    let mut book = Workbook::default();
+    book.push(sheet).unwrap();
+    let eval = Evaluation {
+        values,
+        unevaluated: vec![(at("Big/A1500"), UnevaluatedCause::VolatileUnresolved)],
+        budget_exhausted: Some(BudgetExhausted {
+            cells: vec![at("Big/A1500")],
+            steps_used: 42,
+        }),
+    };
+    let refusals = book.settle(eval);
+    assert_eq!(refusals.len(), 501);
+    assert_eq!(refusals[0].at, at("Big/A1500"));
+    assert_eq!(
+        refusals[0].reason,
+        RefusalReason::Unevaluated(UnevaluatedCause::VolatileUnresolved)
+    );
+    assert_eq!(
+        book.trusted_value(&at("Big/A1499")),
+        Ok(Some(&number(1499.0)))
+    );
+    assert!(book.trusted_value(&at("Big/A2000")).is_err());
+}

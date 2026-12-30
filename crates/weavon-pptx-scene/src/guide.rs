@@ -1,5 +1,7 @@
 //! The guides and the paths of a custom shape (`a:custGeom`).
 
+use std::collections::HashMap;
+
 use crate::geometry::{Angle, Emu, Point, Size};
 use crate::scene::{Geometry, PathStep, ShapePath};
 use crate::source::{CustomGeometry, CustomPath, CustomStep, Guide, PathFill, Sides};
@@ -16,23 +18,39 @@ const HALF_TURN: i64 = 10_800_000;
 
 /// The outline of a custom shape with a size. The second value is `false` when
 /// a formula or a coordinate has a name that the shape does not define.
+/// Returns `None` when `keep_going` stops evaluation early.
 #[inline(never)]
-pub(crate) fn outline(source: &CustomGeometry, size: Size) -> (Geometry, bool) {
+pub(crate) fn outline(
+    source: &CustomGeometry,
+    size: Size,
+    keep_going: &mut dyn FnMut() -> bool,
+) -> Option<(Geometry, bool)> {
     let mut guides = Guides {
         width: i128::from(size.width().get()) * ONE,
         height: i128::from(size.height().get()) * ONE,
-        values: Vec::new(),
+        index: HashMap::with_capacity(source.guides.len()),
+        values: Vec::with_capacity(source.guides.len()),
         is_complete: true,
     };
-    for Guide { name, formula } in &source.guides {
+    for (at, Guide { name, formula }) in source.guides.iter().enumerate() {
+        if at & 63 == 0 && !keep_going() {
+            return None;
+        }
         let value = guides.formula(formula);
-        guides.values.push((name, value));
+        if let Some(&slot) = guides.index.get(name.as_str()) {
+            guides.values[slot] = value;
+        } else {
+            let slot = guides.values.len();
+            guides.values.push(value);
+            guides.index.insert(name.as_str(), slot);
+        }
     }
-    let mut paths: Vec<ShapePath> = source
-        .paths
-        .iter()
-        .filter_map(|path| guides.path(path))
-        .collect();
+    let mut paths = Vec::with_capacity(source.paths.len());
+    for path in &source.paths {
+        if let Some(built) = guides.path(path, keep_going)? {
+            paths.push(built);
+        }
+    }
     if paths.is_empty() {
         paths.push(ShapePath {
             space: Size::default(),
@@ -63,13 +81,14 @@ pub(crate) fn outline(source: &CustomGeometry, size: Size) -> (Geometry, bool) {
         paths,
         text_area: text_area.unwrap_or_default(),
     };
-    (geometry, guides.is_complete)
+    Some((geometry, guides.is_complete))
 }
 
 struct Guides<'a> {
     width: i128,
     height: i128,
-    values: Vec<(&'a str, i128)>,
+    index: HashMap<&'a str, usize>,
+    values: Vec<i128>,
     is_complete: bool,
 }
 
@@ -79,10 +98,9 @@ impl Guides<'_> {
     fn value(&mut self, text: &str) -> i128 {
         let text = text.trim();
         let known = self
-            .values
-            .iter()
-            .rev()
-            .find_map(|&(name, value)| (name == text).then_some(value));
+            .index
+            .get(text)
+            .and_then(|&slot| self.values.get(slot).copied());
         known
             .or_else(|| {
                 text.parse()
@@ -218,18 +236,31 @@ impl Guides<'_> {
 
     /// A path starts at the corner of its box when it has no first move.
     #[inline(never)]
-    fn path(&mut self, source: &CustomPath) -> Option<ShapePath> {
-        let mut steps: Vec<PathStep> = source.steps.iter().map(|step| self.step(step)).collect();
-        if !matches!(steps.first()?, PathStep::Move { .. }) {
+    fn path(
+        &mut self,
+        source: &CustomPath,
+        keep_going: &mut dyn FnMut() -> bool,
+    ) -> Option<Option<ShapePath>> {
+        let mut steps = Vec::with_capacity(source.steps.len());
+        for (at, step) in source.steps.iter().enumerate() {
+            if at & 63 == 0 && !keep_going() {
+                return None;
+            }
+            steps.push(self.step(step));
+        }
+        let Some(first) = steps.first() else {
+            return Some(None);
+        };
+        if !matches!(first, PathStep::Move { .. }) {
             let to = Point::default();
             steps.insert(0, PathStep::Move { to });
         }
-        Some(ShapePath {
+        Some(Some(ShapePath {
             space: source.space,
             steps,
             fill: source.fill,
             no_line: source.no_line,
-        })
+        }))
     }
 }
 

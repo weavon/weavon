@@ -27,11 +27,15 @@ pub struct Limits {
     /// The memory of the scene in bytes. A colour transform and a guide formula
     /// count a fixed allowance for the time that they take.
     pub max_bytes: u64,
+    /// The most custom-geometry guide definitions allowed across the deck.
+    pub max_guides: usize,
 }
 
 impl Limits {
     /// The maximum nesting depth for group transforms and scene serialization.
     pub const MAX_GROUP_DEPTH: usize = 64;
+    /// Default cap on total custom-geometry guide definitions across a deck.
+    pub const DEFAULT_MAX_GUIDES: usize = 65_536;
 }
 
 impl Default for Limits {
@@ -39,6 +43,7 @@ impl Default for Limits {
         Self {
             max_group_depth: 32,
             max_bytes: 1 << 30,
+            max_guides: Self::DEFAULT_MAX_GUIDES,
         }
     }
 }
@@ -51,12 +56,18 @@ pub enum LowerError {
         /// The part that exceeds the limit.
         part: Part,
     },
+    /// The caller cancelled lowering before completion.
+    Cancelled {
+        /// The part active when lowering stopped.
+        part: Part,
+    },
 }
 
 impl fmt::Display for LowerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooLarge { part } => write!(f, "{part}: the scene is above the memory limit"),
+            Self::Cancelled { part } => write!(f, "{part}: slide lowering exceeded its time limit"),
         }
     }
 }
@@ -149,6 +160,16 @@ impl WarningKind {
 
 /// Resolves each slide, layout and master of a deck.
 pub fn lower(deck: &Deck, limits: &Limits) -> Result<Lowered, LowerError> {
+    lower_checked(deck, limits, &mut || true)
+}
+
+/// Resolves each slide, layout and master of a deck, stopping with
+/// [`LowerError::Cancelled`] when `keep_going` returns `false`.
+pub fn lower_checked(
+    deck: &Deck,
+    limits: &Limits,
+    keep_going: &mut dyn FnMut() -> bool,
+) -> Result<Lowered, LowerError> {
     let usable = deck.size.filter(|size| size.has_area());
     let (index, meter) = (Index::new(deck), Meter::new(limits.max_bytes));
     let mut lowering = Lowering {
@@ -157,6 +178,9 @@ pub fn lower(deck: &Deck, limits: &Limits) -> Result<Lowered, LowerError> {
         meter: &meter,
         table_styles: table::styles(&deck.table_styles),
         max_group_depth: limits.max_group_depth.min(Limits::MAX_GROUP_DEPTH),
+        max_guides: limits.max_guides,
+        guides_used: 0,
+        keep_going,
         slide: usable.unwrap_or(Size::STANDARD),
         warnings: Vec::new(),
     };
@@ -259,20 +283,26 @@ struct Holder<'a> {
     depth: usize,
 }
 
-struct Lowering<'a> {
+struct Lowering<'a, 'c> {
     deck: &'a Deck,
     index: &'a Index<'a>,
     meter: &'a Meter,
     table_styles: table::Styles<'a>,
     max_group_depth: usize,
+    max_guides: usize,
+    guides_used: usize,
+    keep_going: &'c mut dyn FnMut() -> bool,
     slide: Size,
     warnings: Vec<Warning>,
 }
 
-impl<'a> Lowering<'a> {
-    fn check(&self, part: Part) -> Result<(), LowerError> {
+impl<'a> Lowering<'a, '_> {
+    fn check(&mut self, part: Part) -> Result<(), LowerError> {
         if self.meter.is_over() {
             return Err(LowerError::TooLarge { part });
+        }
+        if !(self.keep_going)() {
+            return Err(LowerError::Cancelled { part });
         }
         Ok(())
     }
@@ -513,7 +543,14 @@ impl<'a> Lowering<'a> {
             None => Geometry::default(),
             Some(source::Geometry::Preset(preset)) => Geometry::Preset(preset.clone()),
             Some(source::Geometry::Custom(custom)) => {
-                let (geometry, is_complete) = guide::outline(custom, size);
+                self.guides_used = self.guides_used.saturating_add(custom.guides.len());
+                if self.guides_used > self.max_guides {
+                    return Err(LowerError::TooLarge { part: view.part });
+                }
+                let Some((geometry, is_complete)) = guide::outline(custom, size, self.keep_going)
+                else {
+                    return Err(LowerError::Cancelled { part: view.part });
+                };
                 if !is_complete {
                     self.warn(Some(view.part), WarningKind::CustomShape, &element.name);
                 }

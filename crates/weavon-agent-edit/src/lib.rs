@@ -110,6 +110,7 @@ pub fn checkout<R: Resolver>(
     field(&mut hash, selection.as_bytes());
     let mut seen: Vec<&str> = Vec::with_capacity(spans.len());
     let mut length = 0usize;
+    let mut sorted = true;
     for span in &spans {
         if !span.anchor.starts_with('#')
             || span.anchor.contains(char::is_whitespace)
@@ -117,10 +118,15 @@ pub fn checkout<R: Resolver>(
         {
             return Err(R::refuse(Refusal::Malformed));
         }
-        match seen.binary_search(&span.anchor.as_str()) {
-            Ok(_) => return Err(R::refuse(Refusal::Ambiguous)),
-            Err(pos) => seen.insert(pos, span.anchor.as_str()),
+        let anchor = span.anchor.as_str();
+        if let Some(&prev) = seen.last() {
+            match prev.cmp(anchor) {
+                std::cmp::Ordering::Equal => return Err(R::refuse(Refusal::Ambiguous)),
+                std::cmp::Ordering::Greater => sorted = false,
+                std::cmp::Ordering::Less => {}
+            }
         }
+        seen.push(anchor);
         field(&mut hash, span.anchor.as_bytes());
         field(&mut hash, span.text.as_bytes());
         length = length
@@ -129,6 +135,12 @@ pub fn checkout<R: Resolver>(
             .saturating_add(span.text.matches('\n').count());
         if length > limit {
             return Err(R::refuse(Refusal::Limit));
+        }
+    }
+    if !sorted {
+        seen.sort_unstable();
+        if seen.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(R::refuse(Refusal::Ambiguous));
         }
     }
     let header = format!(
@@ -259,6 +271,46 @@ mod tests {
                 .unwrap()
                 .splices(&text)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn checkout_handles_unsorted_large_sets_and_rejects_non_adjacent_duplicates() {
+        struct Unsorted {
+            anchors: Vec<String>,
+        }
+        impl Resolver for Unsorted {
+            type Target = usize;
+            type Error = Refusal;
+            fn refuse(reason: Refusal) -> Refusal {
+                reason
+            }
+            fn resolve(&self, _: &str) -> Result<Vec<Span<usize>>, Refusal> {
+                Ok(self
+                    .anchors
+                    .iter()
+                    .enumerate()
+                    .map(|(i, anchor)| Span {
+                        anchor: anchor.clone(),
+                        text: format!("v{i}"),
+                        target: i,
+                    })
+                    .collect())
+            }
+        }
+        let reversed = Unsorted {
+            anchors: (0..2000).rev().map(|i| format!("#c{i}")).collect(),
+        };
+        let view = checkout("s", [3; 32], "all", &reversed, 1 << 20).unwrap();
+        let rendered = view.render();
+        assert_eq!(view.splices(&rendered).unwrap().len(), 0);
+
+        let dup = Unsorted {
+            anchors: vec!["#b".into(), "#a".into(), "#c".into(), "#b".into()],
+        };
+        assert_eq!(
+            checkout("s", [3; 32], "all", &dup, 4096).unwrap_err(),
+            Refusal::Ambiguous
         );
     }
 }

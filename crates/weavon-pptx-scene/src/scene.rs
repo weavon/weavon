@@ -22,7 +22,7 @@ pub use crate::source::{
     LineEnd, Link, PathFill, Pattern, Place, Placeholder, PlaceholderKind, Preset, RadialForm,
     RunKind, Sides, Spacing, Strike, Tab, TabAlign, TextDirection, Underline,
 };
-pub use lower::{Limits, LowerError, Lowered, Part, Warning, WarningKind, lower};
+pub use lower::{Limits, LowerError, Lowered, Part, Warning, WarningKind, lower, lower_checked};
 
 /// The slides of a deck, and the layouts and masters that they show.
 #[derive(Debug, Clone, PartialEq)]

@@ -67,4 +67,6 @@ pub mod scene;
 pub mod source;
 pub mod units;
 
-pub use scene::{Limits, LowerError, Lowered, Part, SlideScene, Warning, WarningKind, lower};
+pub use scene::{
+    Limits, LowerError, Lowered, Part, SlideScene, Warning, WarningKind, lower, lower_checked,
+};

@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use super::SlideReader;
 use crate::CrateResult as Result;
 
@@ -81,6 +83,7 @@ struct Scope<'a> {
     /// The drawing that PowerPoint saved for each diagram, with the
     /// relationship of the diagram data.
     diagrams: Vec<(String, XmlElement)>,
+    guides_left: &'a Cell<usize>,
 }
 
 #[inline(never)]
@@ -89,6 +92,7 @@ pub(super) fn begin<'a>(
     presentation: &str,
     root: &XmlElement,
     slides: &'a Slides,
+    max_guides: usize,
 ) -> Result<Reader<'a>> {
     let links = Links::of(parts, presentation)?;
     let mut master_paths = Vec::new();
@@ -103,6 +107,7 @@ pub(super) fn begin<'a>(
     }
     let mut reader = Reader {
         next: 0,
+        guides_left: Cell::new(max_guides.saturating_add(1)),
         slides,
         themes: Vec::new(),
         layouts: Vec::new(),
@@ -120,6 +125,7 @@ pub(super) fn begin<'a>(
         reader.table_styles(parts, styles)?;
     }
     for master in master_paths {
+        parts.context.check_deadline()?;
         reader.master(parts, &master)?;
     }
     Ok(reader)
@@ -154,6 +160,7 @@ fn flag(element: &XmlElement, name: &str) -> Option<bool> {
 
 pub(super) struct Reader<'a> {
     next: u32,
+    guides_left: Cell<usize>,
     slides: &'a Slides,
     /// The index of each theme and each layout by the path of its part.
     themes: Vec<(String, usize)>,
@@ -163,7 +170,7 @@ pub(super) struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     #[inline(never)]
-    fn scope(&mut self, parts: &mut SlideReader<'_, '_>, path: &str) -> Result<Scope<'a>> {
+    fn scope<'s>(&'s self, parts: &mut SlideReader<'_, '_>, path: &str) -> Result<Scope<'s>> {
         let links = Links::of(parts, path)?;
         let mut diagrams = Vec::new();
         for (link, target) in &links.all {
@@ -181,14 +188,15 @@ impl<'a> Reader<'a> {
             links,
             slides: self.slides,
             diagrams,
+            guides_left: &self.guides_left,
         })
     }
 
-    fn elements(&mut self, root: &XmlElement, scope: &Scope<'_>) -> Vec<Element> {
+    fn elements(root: &XmlElement, scope: &Scope<'_>, next: &mut u32) -> Vec<Element> {
         let tree = root
             .child_local("cSld")
             .and_then(|slide| slide.child_local("spTree"));
-        tree.map(|tree| drawing::elements(tree, scope, &mut self.next))
+        tree.map(|tree| drawing::elements(tree, scope, next))
             .unwrap_or_default()
     }
 
@@ -198,44 +206,64 @@ impl<'a> Reader<'a> {
             return Ok(*index);
         }
         let part = parts.package.xml(path)?;
-        let scope = self.scope(parts, path)?;
+        let built = {
+            let scope = self.scope(parts, path)?;
+            theme(&part.root, &scope)
+        };
         let index = self.deck.themes.len();
         self.themes.push((path.to_owned(), index));
-        self.deck.themes.push(theme(&part.root, &scope));
+        self.deck.themes.push(built);
         Ok(index)
     }
 
     #[inline(never)]
     fn master(&mut self, parts: &mut SlideReader<'_, '_>, path: &str) -> Result<()> {
         let part = parts.package.xml(path)?;
-        let (root, scope) = (&part.root, self.scope(parts, path)?);
-        let theme = scope.links.of_kind("theme").map(str::to_owned);
+        let root = &part.root;
         let styles = root.child_local("txStyles");
         let style = |name| {
             let own = styles.and_then(|styles| styles.child_local(name));
             own.map(text_style).unwrap_or_default()
         };
+        let mut next = self.next;
+        let (theme_path, bg, elems, layout_paths) = {
+            let scope = self.scope(parts, path)?;
+            let theme_path = scope.links.of_kind("theme").map(str::to_owned);
+            let bg = background(root, &scope);
+            let elems = Self::elements(root, &scope, &mut next);
+            let mut layout_paths = Vec::new();
+            if let Some(list) = root.child_local("sldLayoutIdLst") {
+                for id in list.children_local("sldLayoutId") {
+                    if let Some(id) = relation(id, "id")
+                        && let Some(path) = scope.links.path(id)
+                    {
+                        layout_paths.push(path.to_owned());
+                    }
+                }
+            }
+            (theme_path, bg, elems, layout_paths)
+        };
+        self.next = next;
         let index = self.deck.masters.len();
         let master = Master {
             name: slide_name(root),
-            theme: theme.map(|theme| self.theme(parts, &theme)).transpose()?,
+            theme: theme_path
+                .map(|theme| self.theme(parts, &theme))
+                .transpose()?,
             color_map: root
                 .child_local("clrMap")
                 .map(color_map)
                 .unwrap_or_default(),
-            background: background(root, &scope),
-            elements: self.elements(root, &scope),
+            background: bg,
+            elements: elems,
             title_style: style("titleStyle"),
             body_style: style("bodyStyle"),
             other_style: style("otherStyle"),
         };
         self.deck.masters.push(master);
-        if let Some(list) = root.child_local("sldLayoutIdLst") {
-            for id in list.children_local("sldLayoutId") {
-                if let Some(path) = relation(id, "id").and_then(|id| scope.links.path(id)) {
-                    self.layout(parts, path, index)?;
-                }
-            }
+        for path in layout_paths {
+            parts.context.check_deadline()?;
+            self.layout(parts, &path, index)?;
         }
         Ok(())
     }
@@ -243,13 +271,22 @@ impl<'a> Reader<'a> {
     #[inline(never)]
     fn layout(&mut self, parts: &mut SlideReader<'_, '_>, path: &str, master: usize) -> Result<()> {
         let part = parts.package.xml(path)?;
-        let (root, scope) = (&part.root, self.scope(parts, path)?);
+        let root = &part.root;
+        let mut next = self.next;
+        let (bg, elems) = {
+            let scope = self.scope(parts, path)?;
+            (
+                background(root, &scope),
+                Self::elements(root, &scope, &mut next),
+            )
+        };
+        self.next = next;
         let layout = Layout {
             name: slide_name(root),
             master,
             color_map: own_color_map(root),
-            background: background(root, &scope),
-            elements: self.elements(root, &scope),
+            background: bg,
+            elements: elems,
             hide_master_shapes: flag(root, "showMasterSp") == Some(false),
         };
         let index = self.deck.layouts.len();
@@ -265,13 +302,21 @@ impl<'a> Reader<'a> {
         path: &str,
         root: &XmlElement,
     ) -> Result<()> {
-        let scope = self.scope(parts, path)?;
-        let layout = scope.links.of_kind("slideLayout").and_then(|path| {
-            self.layouts
-                .iter()
-                .rev()
-                .find_map(|(known, index)| (known == path).then_some(*index))
-        });
+        let mut next = self.next;
+        let (layout, notes_path, bg, elems) = {
+            let scope = self.scope(parts, path)?;
+            let layout = scope.links.of_kind("slideLayout").and_then(|path| {
+                self.layouts
+                    .iter()
+                    .rev()
+                    .find_map(|(known, index)| (known == path).then_some(*index))
+            });
+            let notes_path = scope.links.of_kind("notesSlide").map(str::to_owned);
+            let bg = background(root, &scope);
+            let elems = Self::elements(root, &scope, &mut next);
+            (layout, notes_path, bg, elems)
+        };
+        self.next = next;
         let use_master = root
             .child_local("clrMapOvr")
             .and_then(|map| map.child_local("masterClrMapping"))
@@ -284,9 +329,8 @@ impl<'a> Reader<'a> {
         } else {
             own_color_map(root)
         };
-        let notes = scope
-            .links
-            .of_kind("notesSlide")
+        let notes = notes_path
+            .as_deref()
             .map(|path| self.notes(parts, path))
             .transpose()?
             .flatten();
@@ -297,8 +341,8 @@ impl<'a> Reader<'a> {
         let slide = Slide {
             layout,
             color_map,
-            background: background(root, &scope),
-            elements: self.elements(root, &scope),
+            background: bg,
+            elements: elems,
             hide_base_shapes: flag(root, "showMasterSp") == Some(false),
             hidden: flag(root, "show") == Some(false),
             notes,
@@ -312,8 +356,12 @@ impl<'a> Reader<'a> {
     #[inline(never)]
     fn notes(&mut self, parts: &mut SlideReader<'_, '_>, path: &str) -> Result<Option<TextBody>> {
         let part = parts.package.xml(path)?;
-        let scope = self.scope(parts, path)?;
-        let elements = self.elements(&part.root, &scope);
+        let mut next = self.next;
+        let elements = {
+            let scope = self.scope(parts, path)?;
+            Self::elements(&part.root, &scope, &mut next)
+        };
+        self.next = next;
         Ok(elements.into_iter().find_map(|element| match element {
             Element {
                 placeholder:
@@ -331,11 +379,14 @@ impl<'a> Reader<'a> {
     #[inline(never)]
     fn table_styles(&mut self, parts: &mut SlideReader<'_, '_>, path: &str) -> Result<()> {
         let part = parts.package.xml(path)?;
-        let scope = self.scope(parts, path)?;
-        let mut out = Vec::new();
-        for style in part.root.children_local("tblStyle") {
-            out.push(table_style(style, &scope));
-        }
+        let out = {
+            let scope = self.scope(parts, path)?;
+            let mut out = Vec::new();
+            for style in part.root.children_local("tblStyle") {
+                out.push(table_style(style, &scope));
+            }
+            out
+        };
         self.deck.table_styles = out;
         Ok(())
     }

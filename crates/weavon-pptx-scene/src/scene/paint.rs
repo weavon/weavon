@@ -73,12 +73,12 @@ impl Painter<'_> {
 
     #[inline(never)]
     fn gradient(&self, source: &GradientSource, placeholder: Option<Paint>) -> Option<Fill> {
-        let mut stops: Vec<_> = Vec::with_capacity(source.stops.len());
-        for (at, color) in &source.stops {
-            let paint = self.resolve(color, placeholder);
-            let pos = stops.partition_point(|&(other, _)| other <= *at);
-            stops.insert(pos, (*at, paint));
-        }
+        let mut stops: Vec<_> = source
+            .stops
+            .iter()
+            .map(|(at, color)| (*at, self.resolve(color, placeholder)))
+            .collect();
+        stops.sort_by_key(|&(at, _)| at);
         match stops.as_slice() {
             [] => None,
             [(_, paint)] => Some(Fill::Solid(*paint)),
