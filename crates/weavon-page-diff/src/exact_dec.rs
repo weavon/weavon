@@ -108,13 +108,95 @@ impl ExactDec {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn from_wire_f64(v: f64) -> Self {
         if !v.is_finite() || v == 0.0 {
             return Self::zero();
         }
-        with_wire_f64(v, |s| {
-            Self::parse_json_token(s, "f64").unwrap_or_else(|_| Self::zero())
-        })
+        let clean = normalize_zero(v);
+        let mut s = String::with_capacity(32);
+        let _ = write!(s, "{clean}");
+        Self::parse_ascii_unchecked(&s)
+    }
+
+    fn parse_ascii_unchecked(raw: &str) -> Self {
+        let bytes = raw.as_bytes();
+        let mut idx = 0usize;
+        let neg = if bytes.first() == Some(&b'-') {
+            idx = 1;
+            true
+        } else {
+            false
+        };
+        let mut digits = Vec::with_capacity(bytes.len());
+        let mut frac_digits = 0i64;
+        let mut seen_dot = false;
+        let mut exp = 0i64;
+        while idx < bytes.len() {
+            match bytes[idx] {
+                b'0'..=b'9' => {
+                    digits.push(bytes[idx] - b'0');
+                    if seen_dot {
+                        frac_digits += 1;
+                    }
+                    idx += 1;
+                }
+                b'.' => {
+                    seen_dot = true;
+                    idx += 1;
+                }
+                b'e' | b'E' => {
+                    idx += 1;
+                    let exp_neg = match bytes.get(idx) {
+                        Some(b'-') => {
+                            idx += 1;
+                            true
+                        }
+                        Some(b'+') => {
+                            idx += 1;
+                            false
+                        }
+                        _ => false,
+                    };
+                    let mut acc = 0i64;
+                    while idx < bytes.len() && bytes[idx].is_ascii_digit() {
+                        acc = acc * 10 + i64::from(bytes[idx] - b'0');
+                        idx += 1;
+                    }
+                    exp = if exp_neg { -acc } else { acc };
+                    break;
+                }
+                _ => break,
+            }
+        }
+        Self::from_digits(neg, &digits, exp - frac_digits)
+    }
+
+    fn from_digits(neg: bool, digits: &[u8], base_scale: i64) -> Self {
+        let Some(start) = digits.iter().position(|&d| d != 0) else {
+            return Self::zero();
+        };
+        let mut end = digits.len();
+        let mut trailing_zeros = 0i64;
+        while end > start && digits[end - 1] == 0 {
+            end -= 1;
+            trailing_zeros = trailing_zeros.saturating_add(1);
+        }
+        let sig = &digits[start..end];
+        let scale = base_scale.saturating_add(trailing_zeros);
+        let mut limbs = Vec::with_capacity(sig.len().div_ceil(9));
+        let mut pos = sig.len();
+        while pos > 0 {
+            let chunk_start = pos.saturating_sub(9);
+            let mut val = 0u32;
+            for &d in &sig[chunk_start..pos] {
+                val = val * 10 + u32::from(d);
+            }
+            limbs.push(val);
+            pos = chunk_start;
+        }
+        trim_limbs(&mut limbs);
+        Self { neg, limbs, scale }
     }
 
     pub(crate) fn to_f64(&self) -> f64 {
@@ -229,24 +311,8 @@ impl ExactDec {
                 detail: "decimal exponent out of range".into(),
             });
         }
-        let first_nz = digits.iter().position(|&d| d != 0);
-        let Some(start) = first_nz else {
-            return Ok(Self::zero());
-        };
-        let mut end = digits.len();
-        let mut trailing_zeros: i64 = 0;
-        while end > start && digits[end - 1] == 0 {
-            end -= 1;
-            trailing_zeros = trailing_zeros.saturating_add(1);
-        }
-
-        let sig = &digits[start..end];
-        let scale_i64 = exp
-            .saturating_sub(frac_digits)
-            .saturating_add(trailing_zeros);
-        let eff_exp = scale_i64.saturating_add(sig.len() as i64 - 1);
-
-        if eff_exp > 308 {
+        let dec = Self::from_digits(neg, &digits, exp.saturating_sub(frac_digits));
+        if !dec.is_zero() && dec.magnitude() > 308 {
             return Err(Error::InvalidNumber {
                 path: escape_control_chars(path),
                 detail: format!(
@@ -255,25 +321,7 @@ impl ExactDec {
                 ),
             });
         }
-
-        let mut limbs = Vec::with_capacity(sig.len().div_ceil(9));
-        let mut pos = sig.len();
-        while pos > 0 {
-            let chunk_start = pos.saturating_sub(9);
-            let mut val = 0u32;
-            for &d in &sig[chunk_start..pos] {
-                val = val * 10 + u32::from(d);
-            }
-            limbs.push(val);
-            pos = chunk_start;
-        }
-        trim_limbs(&mut limbs);
-
-        Ok(Self {
-            neg,
-            limbs,
-            scale: scale_i64,
-        })
+        Ok(dec)
     }
 
     /// Parse a JSON number token as an exact non-negative `u64` integer matching JSON Schema

@@ -57,6 +57,7 @@ pub(super) struct ClipMatchPair<'a> {
     pub(super) exact_zero: bool,
 }
 
+#[inline(never)]
 pub(super) fn clips_match_exact(pair: &ClipMatchPair<'_>, fuel: &mut Fuel) -> Result<bool> {
     let in_atoms = pair.in_atoms;
     let in_parents = pair.in_parents;
@@ -165,6 +166,7 @@ pub(super) fn clips_match_exact(pair: &ClipMatchPair<'_>, fuel: &mut Fuel) -> Re
     }
 }
 
+#[inline(never)]
 pub(super) fn scan_clipped_out_atoms(
     atoms: &[PageAtom],
     clip_parents: &[Option<ClipLink>],
@@ -203,12 +205,13 @@ pub(super) fn is_occluding_atom(atom: &PageAtom) -> bool {
     }
 }
 
+#[inline(never)]
 pub(super) fn sweep_overlaps(
     atoms: &[PageAtom],
-    class: impl Fn(usize) -> Option<usize>,
+    class: &dyn Fn(usize) -> Option<usize>,
     cross_class: bool,
     fuel: &mut Fuel,
-    mut visit: impl FnMut(usize, usize, &mut Fuel) -> Result<()>,
+    visit: &mut dyn FnMut(usize, usize, &mut Fuel) -> Result<()>,
 ) -> Result<()> {
     let mut rows = BoundedVec::new();
     rows.try_reserve_exact(atoms.len(), fuel)?;
@@ -289,6 +292,7 @@ pub(super) fn sweep_overlaps(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn detect_occlusion_hazards(
     input_atoms: &[PageAtom],
     reference_atoms: &[PageAtom],
@@ -359,13 +363,13 @@ pub(super) fn detect_occlusion_hazards(
     if !monotonic {
         sweep_overlaps(
             input_atoms,
-            |i| {
+            &|i| {
                 (matched_ref_for_in[i].is_some() && input_atoms[i].kind() != AtomKind::Clip)
                     .then_some(0)
             },
             false,
             fuel,
-            |lower, upper, fuel| {
+            &mut |lower, upper, fuel| {
                 if matched_ref_for_in[lower] > matched_ref_for_in[upper] {
                     report.paint_order_inversions += 1;
                     hazards.push(
@@ -401,7 +405,7 @@ pub(super) fn detect_occlusion_hazards(
         }
         sweep_overlaps(
             atoms,
-            |i| {
+            &|i| {
                 if atoms[i].kind() == AtomKind::GlyphRun && (is_input || partners[i].is_some()) {
                     Some(0)
                 } else if is_occluding_atom(&atoms[i])
@@ -414,7 +418,7 @@ pub(super) fn detect_occlusion_hazards(
             },
             true,
             fuel,
-            |text, cover, fuel| {
+            &mut |text, cover, fuel| {
                 if atoms[text].kind() != AtomKind::GlyphRun
                     || partners[text].is_some() == partners[cover].is_some()
                 {

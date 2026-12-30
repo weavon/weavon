@@ -126,7 +126,7 @@ pub mod forms {
     ) -> Result<Vec<(&'s str, FillValue)>> {
         let fields = list_form_fields(doc).map_err(failed)?;
         let tooltips = weavon_cos::list_form_field_tooltips(doc).map_err(failed)?;
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen: Vec<&str> = Vec::new();
         settings
             .iter()
             .map(|setting| {
@@ -138,7 +138,11 @@ pub mod forms {
                 let (idx, field) = matched
                     .next()
                     .ok_or_else(|| failed(format!("The form has no field {}.", name)))?;
-                if matched.next().is_some() || !seen.insert(name) {
+                let duplicate = seen.contains(&name.as_str());
+                if !duplicate {
+                    seen.push(name.as_str());
+                }
+                if matched.next().is_some() || duplicate {
                     return Err(failed(format!("Ambiguous answer for {name}.")));
                 }
                 let tooltip_requires_person = tooltips

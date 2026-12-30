@@ -2,7 +2,7 @@
 use super::super::document::native_context;
 use super::{Result, failed, rm};
 use rm::{EmbeddedCustomXmlManifest, PackagePart};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use weavon::{ReaderOptions, TrackChanges};
 use weavon_archive::{
     xml,
@@ -42,20 +42,20 @@ fn free_relationship_id(rels_xml: &str) -> Result<String> {
         xml::XmlOptions::default(),
     )
     .map_err(failed)?;
-    let mut used = BTreeSet::new();
-    visit(&doc.root, |n| {
+    let mut used: Vec<String> = Vec::new();
+    visit(&doc.root, &mut |n| {
         if n.name.local == "Relationship"
             && let Some((_, id)) = n.attrs.iter().find(|(k, _)| k.local == "Id")
         {
-            used.insert(id.clone());
+            used.push(id.to_string());
         }
     });
-    if !used.contains("rIdWeavonReview") {
+    if !used.iter().any(|id| id == "rIdWeavonReview") {
         return Ok("rIdWeavonReview".to_owned());
     }
     for n in 2..=u32::MAX {
         let candidate = format!("rIdWeavonReview{n}");
-        if !used.contains(candidate.as_str()) {
+        if !used.iter().any(|id| id == &candidate) {
             return Ok(candidate);
         }
     }
@@ -124,7 +124,7 @@ pub(super) fn embedded(bytes: &[u8]) -> Result<EmbeddedCustomXmlManifest> {
 
 pub(super) fn packaging(bytes: &[u8]) -> Result<rm::CustomXmlPackaging> {
     let archive = Archive::open(bytes, ArchiveLimits::default()).map_err(failed)?;
-    let mut used = BTreeSet::new();
+    let mut used: Vec<u32> = Vec::new();
     for name in archive.entry_names() {
         if let Some(item) = name.strip_prefix("customXml/") {
             let index = item
@@ -132,7 +132,7 @@ pub(super) fn packaging(bytes: &[u8]) -> Result<rm::CustomXmlPackaging> {
                 .split('.')
                 .next();
             if let Some(i) = index.and_then(|n| n.parse::<u32>().ok()) {
-                used.insert(i);
+                used.push(i);
             }
         }
     }
@@ -166,7 +166,8 @@ fn document(bytes: &[u8]) -> Result<xml::XmlDoc> {
     let mut archive = Archive::open(bytes, ArchiveLimits::default()).map_err(failed)?;
     parse_part(&mut archive, "word/document.xml")?.ok_or_else(|| failed("Missing Word body."))
 }
-fn visit(root: &xml::XmlElement, mut see: impl FnMut(&xml::XmlElement)) {
+#[inline(never)]
+fn visit(root: &xml::XmlElement, see: &mut dyn FnMut(&xml::XmlElement)) {
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
         see(node);
@@ -199,12 +200,12 @@ fn revision(node: &xml::XmlElement) -> Option<u32> {
 }
 pub(super) fn revisions(bytes: &[u8]) -> Result<BTreeSet<u32>> {
     let mut ids = BTreeSet::new();
-    visit(&document(bytes)?.root, |n| ids.extend(revision(n)));
+    visit(&document(bytes)?.root, &mut |n| ids.extend(revision(n)));
     Ok(ids)
 }
 
-fn read_comments_part(archive: &mut Archive<'_>) -> Result<BTreeMap<String, rm::Comment>> {
-    let mut out = BTreeMap::new();
+fn read_comments_part(archive: &mut Archive<'_>) -> Result<Vec<(String, rm::Comment)>> {
+    let mut out: Vec<(String, rm::Comment)> = Vec::new();
     let Some(doc) = parse_part(archive, "word/comments.xml")? else {
         return Ok(out);
     };
@@ -221,7 +222,7 @@ fn read_comments_part(archive: &mut Archive<'_>) -> Result<BTreeMap<String, rm::
         for child in element_children(node) {
             if child.name.local == "p" {
                 let mut para_text = String::new();
-                visit(child, |n| {
+                visit(child, &mut |n| {
                     if n.name.local == "t" {
                         for c in &n.children {
                             if let xml::XmlNode::Text(t) = c {
@@ -242,7 +243,7 @@ fn read_comments_part(archive: &mut Archive<'_>) -> Result<BTreeMap<String, rm::
             }
         }
         if para_count == 0 {
-            visit(node, |n| {
+            visit(node, &mut |n| {
                 if n.name.local == "t" {
                     for c in &n.children {
                         if let xml::XmlNode::Text(t) = c {
@@ -252,8 +253,14 @@ fn read_comments_part(archive: &mut Archive<'_>) -> Result<BTreeMap<String, rm::
                 }
             });
         }
-        out.insert(id.to_owned(), rm::Comment { author, text });
+        let comment = rm::Comment { author, text };
+        if let Some((_, slot)) = out.iter_mut().find(|(k, _)| k == id) {
+            *slot = comment;
+        } else {
+            out.push((id.to_owned(), comment));
+        }
     }
+    weavon::ast::SortCold::sort_cold_by(out.as_mut_slice(), |a, b| a.0.cmp(&b.0));
     Ok(out)
 }
 
@@ -272,23 +279,24 @@ pub(super) fn read_annotated(bytes: &[u8], track_changes: TrackChanges) -> Resul
     let comments_map = read_comments_part(&mut archive)?;
 
     let mut blocks = super::blocks(&reviewed.doc);
-    let mut attached_comments = BTreeSet::new();
+    let mut attached = vec![false; comments_map.len()];
     for (block, meta) in blocks.iter_mut().zip(&reviewed.blocks) {
         block.para_id = meta.para_id.and_then(|id| rm::ParaId::new(id).ok());
         block.revision_ids.extend(meta.revision_ids.iter().copied());
         for id in &meta.comment_ids {
-            if let Some(comment) = comments_map.get(id)
-                && attached_comments.insert(id.clone())
+            if let Ok(pos) = comments_map.binary_search_by(|(k, _)| k.as_str().cmp(id.as_str()))
+                && !attached[pos]
             {
-                block.comments.push(comment.clone());
+                attached[pos] = true;
+                block.comments.push(comments_map[pos].1.clone());
             }
         }
     }
 
     let orphan_comments = comments_map
         .into_iter()
-        .filter(|(id, _)| !attached_comments.contains(id))
-        .map(|(_, comment)| comment)
+        .zip(attached)
+        .filter_map(|((_, comment), used)| (!used).then_some(comment))
         .collect();
     Ok(AnnotatedDocx {
         doc: reviewed.doc,

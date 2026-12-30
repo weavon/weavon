@@ -38,6 +38,7 @@ impl From<FactError> for WiringError {
 /// # Errors
 ///
 /// Returns [`WiringError`] when the inspector and the policy engine have different vocabularies.
+#[inline(never)]
 pub(super) fn document_facts(
     pack: &DestinationPack<'_>,
     files: &[(&str, ExtractedFactSet)],

@@ -123,6 +123,7 @@ pub(super) struct Matches {
     matched_ref_for_in: BoundedVec<Option<(usize, PairClassification)>>,
     ref_used: BoundedVec<bool>,
 }
+#[inline(never)]
 pub(super) fn match_exact(
     inp: &MatchInput<'_>,
     in_clip_sigs: &[ClipSig],
@@ -229,6 +230,7 @@ pub(super) fn match_exact(
         ref_used,
     })
 }
+#[inline(never)]
 pub(super) fn visibility(
     inp: &MatchInput<'_>,
     pairs: &mut Matches,
@@ -365,6 +367,7 @@ pub(super) fn visibility(
 
     Ok(visibility)
 }
+#[inline(never)]
 pub(super) fn ledger(
     inp: &MatchInput<'_>,
     pairs: Matches,

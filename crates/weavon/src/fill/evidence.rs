@@ -205,6 +205,42 @@ fn format_receipt(result: &[Resolution]) -> String {
     receipt
 }
 
+fn resolve_widgets(
+    path: &str,
+    bytes: &[u8],
+    answers: &str,
+    data: JsonValue<'_>,
+    build_widgets: &dyn Fn(&Revision) -> Result<Vec<Widget>, String>,
+) -> Result<(Vec<FillFieldValue>, String), String> {
+    let live = [
+        revision(path, bytes)?,
+        revision("answers.json", answers.as_bytes())?,
+    ];
+    let store = vault(data, &live[1])?;
+    let subject = Subject {
+        entity: Some(EntityId(text(field(data, "subject")?)?)),
+        ..Subject::default()
+    };
+    let widgets = build_widgets(&live[0])?;
+    let binder = Binder::new(&store, date(field(data, "as_of")?)?, Mode::Interactive);
+    let result = binder.resolve(&widgets, &subject);
+    let receipt = format_receipt(&result);
+    let mut out = Vec::with_capacity(result.len());
+    for resolution in &result {
+        let Resolution::Unique(unique) = resolution else {
+            return Err(receipt);
+        };
+        let authorized = unique
+            .verify(&live)
+            .map_err(|_| "The evidence has changed.")?;
+        let EditOp::FillField(fill) = authorized.op() else {
+            return Err("Expected a field assignment.".into());
+        };
+        out.push(fill.value().clone());
+    }
+    Ok((out, receipt))
+}
+
 #[cfg(feature = "pdf-edit")]
 pub(super) fn resolve(
     path: &str,
@@ -215,49 +251,35 @@ pub(super) fn resolve(
     tooltips: &[Option<String>],
     pages: &[Page],
 ) -> Result<(Vec<Setting>, String), String> {
-    let live = [
-        revision(path, bytes)?,
-        revision("answers.json", answers.as_bytes())?,
-    ];
-    let store = vault(data, &live[1])?;
-    let subject = Subject {
-        entity: Some(EntityId(text(field(data, "subject")?)?)),
-        ..Subject::default()
-    };
-    let widgets = fields
+    let (resolved, receipt) = resolve_widgets(path, bytes, answers, data, &|form| {
+        fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let tip = tooltips.get(i).and_then(Option::as_deref);
+                widget(f, tip, pages, i + 1, form)
+            })
+            .collect()
+    })?;
+    let settings = fields
         .iter()
-        .enumerate()
-        .map(|(i, f)| {
-            let tip = tooltips.get(i).and_then(Option::as_deref);
-            widget(f, tip, pages, i + 1, &live[0])
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    let binder = Binder::new(&store, date(field(data, "as_of")?)?, Mode::Interactive);
-    let result = binder.resolve(&widgets, &subject);
-    let receipt = format_receipt(&result);
-    let mut settings = Vec::new();
-    for (field, resolution) in fields.iter().zip(result.iter()) {
-        let Resolution::Unique(unique) = resolution else {
-            return Err(receipt);
-        };
-        let authorized = unique
-            .verify(&live)
-            .map_err(|_| "The evidence has changed.")?;
-        let EditOp::FillField(fill) = authorized.op() else {
-            return Err("Expected a field assignment.".into());
-        };
-        let value = match fill.value() {
-            FillFieldValue::Text(v) | FillFieldValue::Select(v) | FillFieldValue::Radio(v) => {
-                UntypedValue::Text(v.clone())
+        .zip(resolved)
+        .map(|(field, fill_val)| {
+            let value = match fill_val {
+                FillFieldValue::Text(v) | FillFieldValue::Select(v) | FillFieldValue::Radio(v) => {
+                    UntypedValue::Text(v)
+                }
+                FillFieldValue::Date(day) => UntypedValue::Text(day.to_string()),
+                FillFieldValue::Checkbox(state) => {
+                    UntypedValue::Bool(state == CheckboxValue::Checked)
+                }
+            };
+            Setting {
+                name: field.name.clone(),
+                value,
             }
-            FillFieldValue::Date(day) => UntypedValue::Text(day.to_string()),
-            FillFieldValue::Checkbox(state) => UntypedValue::Bool(*state == CheckboxValue::Checked),
-        };
-        settings.push(Setting {
-            name: field.name.clone(),
-            value,
-        });
-    }
+        })
+        .collect();
     Ok((settings, receipt))
 }
 
@@ -272,51 +294,29 @@ pub(super) fn resolve_keys(
     if keys.is_empty() {
         return Err("The template has no placeholders to fill.".into());
     }
-    let live = [
-        revision(path, bytes)?,
-        revision("answers.json", answers.as_bytes())?,
-    ];
-    let store = vault(data, &live[1])?;
-    let subject = Subject {
-        entity: Some(EntityId(text(field(data, "subject")?)?)),
-        ..Subject::default()
-    };
-    let widgets = keys
-        .iter()
-        .enumerate()
-        .map(|(i, key)| {
-            Ok(Widget {
-                at: selection(&live[0], &format!("b{}", i + 1))?,
-                kind: WidgetKind::Text,
-                field_name: key.clone(),
-                tooltip: String::new(),
-                nearby_above: String::new(),
-                nearby_left: String::new(),
-                form_year: None,
+    let (resolved, receipt) = resolve_widgets(path, bytes, answers, data, &|form| {
+        keys.iter()
+            .enumerate()
+            .map(|(i, key)| {
+                Ok(Widget {
+                    at: selection(form, &format!("b{}", i + 1))?,
+                    kind: WidgetKind::Text,
+                    field_name: key.clone(),
+                    tooltip: String::new(),
+                    nearby_above: String::new(),
+                    nearby_left: String::new(),
+                    form_year: None,
+                })
             })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    let binder = Binder::new(&store, date(field(data, "as_of")?)?, Mode::Interactive);
-    let result = binder.resolve(&widgets, &subject);
-    let receipt = format_receipt(&result);
+            .collect()
+    })?;
     let mut values = BTreeMap::new();
-    for (key, resolution) in keys.iter().zip(result.iter()) {
-        let Resolution::Unique(unique) = resolution else {
-            return Err(receipt);
-        };
-        let authorized = unique
-            .verify(&live)
-            .map_err(|_| "The evidence has changed.")?;
-        let EditOp::FillField(fill) = authorized.op() else {
-            return Err("Expected a field assignment.".into());
-        };
-        let text_val = match fill.value() {
-            FillFieldValue::Text(v) | FillFieldValue::Select(v) | FillFieldValue::Radio(v) => {
-                v.clone()
-            }
+    for (key, fill_val) in keys.iter().zip(resolved) {
+        let text_val = match fill_val {
+            FillFieldValue::Text(v) | FillFieldValue::Select(v) | FillFieldValue::Radio(v) => v,
             FillFieldValue::Date(day) => day.to_string(),
             FillFieldValue::Checkbox(state) => {
-                if *state == CheckboxValue::Checked {
+                if state == CheckboxValue::Checked {
                     "true".to_owned()
                 } else {
                     "false".to_owned()

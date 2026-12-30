@@ -53,6 +53,7 @@ fn read_docx(bytes: &[u8], track_changes: TrackChanges) -> Result<Pandoc> {
     options.track_changes = track_changes;
     Ok(reader.read(bytes, &options, &mut native_context())?)
 }
+#[inline(never)]
 fn send(input: &str, source: &[u8], output: &str) -> Result<i32> {
     let mut cx = native_context();
     let normalized = (!source.starts_with(b"PK"))
@@ -504,6 +505,7 @@ fn detect_unhandled_review_changes(original: &Pandoc, returned: &Pandoc) -> Opti
     None
 }
 
+#[inline(never)]
 fn pull(docx: &[u8], output: Option<&str>) -> Result<i32> {
     let embedded = package::embedded(docx)?;
     let (manifest, key) = store::load(embedded.review_id())?;
@@ -700,6 +702,7 @@ enum ExpectedBlock<'a> {
     Edited(Block),
 }
 
+#[inline(never)]
 fn splice(
     bytes: &[u8],
     source_name: &str,

@@ -117,8 +117,9 @@ struct ClipKey {
     bounds: [u64; 4],
 }
 
-type ClipPaths = std::collections::BTreeMap<ClipKey, usize>;
+type ClipPaths = Vec<(ClipKey, usize)>;
 
+#[inline(never)]
 fn validate_and_resolve_clips(
     atoms: &[PageAtom],
     path: &str,
@@ -203,11 +204,12 @@ fn validate_and_resolve_clips(
             };
             let next = paths.len();
             fuel.step((next + 1).ilog2() as usize + 1)?;
-            let chain = match paths.entry(key) {
-                std::collections::btree_map::Entry::Occupied(e) => *e.get(),
-                std::collections::btree_map::Entry::Vacant(e) => {
+            let chain = match paths.binary_search_by(|(existing, _)| existing.cmp(&key)) {
+                Ok(pos) => paths[pos].1,
+                Err(pos) => {
                     fuel.reserve(3 * core::mem::size_of::<ClipKey>())?;
-                    *e.insert(next)
+                    paths.insert(pos, (key, next));
+                    next
                 }
             };
             let mut bounds = bbox_pt.as_array();
@@ -682,6 +684,7 @@ pub(crate) enum PairClassification {
     Moved { dx: f64, dy: f64, norm: f64 },
 }
 
+#[inline(never)]
 fn classify_atom_pair_exact(
     in_atom: &PageAtom,
     ref_atom: &PageAtom,

@@ -2,7 +2,7 @@
 #[cfg(feature = "pdf-edit")]
 use crate::pdf_tools::forms::{Setting, UntypedValue};
 #[cfg(feature = "format-office")]
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 #[cfg(any(feature = "pdf-edit", feature = "format-office"))]
 use weavon_ast::json::{JsonKind, JsonValue, parse_value};
 #[cfg(feature = "format-office")]
@@ -207,6 +207,7 @@ pub fn stage_pdf(
 }
 
 #[cfg(feature = "format-office")]
+#[inline(never)]
 fn extract_template_placeholders(bytes: &[u8]) -> Result<Vec<String>, String> {
     let mut archive =
         weavon_archive::zip::Archive::open(bytes, weavon_archive::zip::ArchiveLimits::default())
@@ -216,7 +217,7 @@ fn extract_template_placeholders(bytes: &[u8]) -> Result<Vec<String>, String> {
         .into_iter()
         .map(str::to_owned)
         .collect();
-    let mut keys = BTreeSet::new();
+    let mut keys: Vec<String> = Vec::new();
     for (i, name) in names.iter().enumerate() {
         if !name.ends_with(".xml") {
             continue;
@@ -239,12 +240,14 @@ fn extract_template_placeholders(bytes: &[u8]) -> Result<Vec<String>, String> {
                 && !key.contains('<')
                 && !key.contains('>')
             {
-                keys.insert(key.to_owned());
+                keys.push(key.to_owned());
             }
             rest = tail;
         }
     }
-    Ok(keys.into_iter().collect())
+    weavon_base::sort::sort_unstable(&mut keys);
+    keys.dedup();
+    Ok(keys)
 }
 
 /// Stages a filled copy. The caller decides whether to publish the verified bytes.

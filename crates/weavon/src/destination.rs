@@ -211,28 +211,10 @@ fn is_blank_html_entity(entity: &str) -> bool {
             .and_then(char::from_u32)
             .is_some_and(is_blank_title_char);
     }
-    matches!(
-        entity.to_ascii_lowercase().as_str(),
-        "nbsp"
-            | "ensp"
-            | "emsp"
-            | "thinsp"
-            | "hairsp"
-            | "numsp"
-            | "puncsp"
-            | "tab"
-            | "newline"
-            | "zerowidthspace"
-            | "mediumspace"
-            | "thickspace"
-            | "verythinspace"
-            | "negativethinspace"
-            | "negativeverythinspace"
-            | "negativemediumspace"
-            | "negativethickspace"
-            | "nonbreakingspace"
-            | "shy"
-    )
+    const BLANK_ENTITIES: &str = "nbsp ensp emsp thinsp hairsp numsp puncsp tab newline zerowidthspace mediumspace thickspace verythinspace negativethinspace negativeverythinspace negativemediumspace negativethickspace nonbreakingspace shy";
+    BLANK_ENTITIES
+        .split(' ')
+        .any(|name| entity.eq_ignore_ascii_case(name))
 }
 
 fn title_has_visible_text(raw: &str) -> bool {
@@ -256,6 +238,7 @@ fn title_has_visible_text(raw: &str) -> bool {
     false
 }
 
+#[inline(never)]
 fn check_html_access(bytes: &[u8]) -> Check {
     let Ok(text) = std::str::from_utf8(bytes) else {
         let mut w = JsonWriter::new();
@@ -395,6 +378,7 @@ fn check_html_access(bytes: &[u8]) -> Check {
     format_html_access_report(&counts)
 }
 
+#[inline(never)]
 fn format_html_access_report(counts: &HtmlAccessCounts) -> Check {
     let math_ok = counts.math_missing_label == 0 && counts.math_open == 0;
     let img_ok = counts.img_missing_alt == 0;

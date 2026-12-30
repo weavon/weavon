@@ -33,6 +33,7 @@ pub(super) fn revision(
 /// # Errors
 ///
 /// A number of the relation has no form in a resolution.
+#[inline(never)]
 pub(super) fn question(
     graph: &truth::NumberGraph,
     finding: &truth::Finding,
@@ -160,46 +161,57 @@ fn reprint(quantity: &truth::Quantity, value: truth::Fixed) -> Option<String> {
     let point = if fraction.is_empty() { "" } else { "." };
     let prefix = &raw[..first];
     let suffix = &raw[last..];
-    let candidate = if prefix.contains('(') && suffix.contains(')') {
-        if negative {
-            format!("{prefix}{grouped}{point}{fraction}{suffix}")
+    let (pre, suf): (std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>) =
+        if prefix.contains('(') && suffix.contains(')') {
+            if negative {
+                (prefix.into(), suffix.into())
+            } else {
+                (
+                    prefix.replacen('(', "", 1).into(),
+                    suffix.replacen(')', "", 1).into(),
+                )
+            }
+        } else if prefix.contains(['-', '\u{2212}', '\u{2013}']) {
+            if negative {
+                (prefix.into(), suffix.into())
+            } else {
+                (
+                    prefix
+                        .chars()
+                        .filter(|&c| !matches!(c, '-' | '\u{2212}' | '\u{2013}'))
+                        .collect::<String>()
+                        .into(),
+                    suffix.into(),
+                )
+            }
+        } else if suffix.contains(['-', '\u{2212}']) {
+            if negative {
+                (prefix.into(), suffix.into())
+            } else {
+                (
+                    prefix.into(),
+                    suffix
+                        .chars()
+                        .filter(|&c| !matches!(c, '-' | '\u{2212}'))
+                        .collect::<String>()
+                        .into(),
+                )
+            }
+        } else if prefix.contains('+') {
+            if negative {
+                (
+                    format!("-{}", prefix.replacen('+', "", 1)).into(),
+                    suffix.into(),
+                )
+            } else {
+                (prefix.into(), suffix.into())
+            }
+        } else if negative {
+            (format!("-{prefix}").into(), suffix.into())
         } else {
-            let clean_prefix = prefix.replacen('(', "", 1);
-            let clean_suffix = suffix.replacen(')', "", 1);
-            format!("{clean_prefix}{grouped}{point}{fraction}{clean_suffix}")
-        }
-    } else if prefix.contains(['-', '\u{2212}', '\u{2013}']) {
-        if negative {
-            format!("{prefix}{grouped}{point}{fraction}{suffix}")
-        } else {
-            let clean_prefix: String = prefix
-                .chars()
-                .filter(|&c| !matches!(c, '-' | '\u{2212}' | '\u{2013}'))
-                .collect();
-            format!("{clean_prefix}{grouped}{point}{fraction}{suffix}")
-        }
-    } else if suffix.contains(['-', '\u{2212}']) {
-        if negative {
-            format!("{prefix}{grouped}{point}{fraction}{suffix}")
-        } else {
-            let clean_suffix: String = suffix
-                .chars()
-                .filter(|&c| !matches!(c, '-' | '\u{2212}'))
-                .collect();
-            format!("{prefix}{grouped}{point}{fraction}{clean_suffix}")
-        }
-    } else if prefix.contains('+') {
-        if negative {
-            let clean_prefix = prefix.replacen('+', "", 1);
-            format!("-{clean_prefix}{grouped}{point}{fraction}{suffix}")
-        } else {
-            format!("{prefix}{grouped}{point}{fraction}{suffix}")
-        }
-    } else if negative {
-        format!("-{prefix}{grouped}{point}{fraction}{suffix}")
-    } else {
-        format!("{prefix}{grouped}{point}{fraction}{suffix}")
-    };
+            (prefix.into(), suffix.into())
+        };
+    let candidate = format!("{pre}{grouped}{point}{fraction}{suf}");
     truth::parses_to(raw, &candidate, quantity.rounding.header_scale, value).then_some(candidate)
 }
 

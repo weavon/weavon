@@ -237,16 +237,9 @@ fn read_yaml_modified(bytes: &[u8], meta: &mut MetaDates) {
         let Ok(key_str) = std::str::from_utf8(key) else {
             continue;
         };
-        if ![
-            "modified",
-            "updated",
-            "lastmod",
-            "datemodified",
-            "article:modified_time",
-            "dcterms.modified",
-        ]
-        .iter()
-        .any(|k| key_str.eq_ignore_ascii_case(k))
+        if !"modified updated lastmod datemodified article:modified_time dcterms.modified"
+            .split(' ')
+            .any(|k| key_str.eq_ignore_ascii_case(k))
         {
             continue;
         }
@@ -315,14 +308,9 @@ fn read_html_modified(bytes: &[u8], meta: &mut MetaDates) {
             cursor = next;
         }
         if let (Some(key), Some(val)) = (name, content)
-            && [
-                "modified",
-                "dcterms.modified",
-                "article:modified_time",
-                "last-modified",
-            ]
-            .iter()
-            .any(|k| key.eq_ignore_ascii_case(k))
+            && "modified dcterms.modified article:modified_time last-modified"
+                .split(' ')
+                .any(|k| key.eq_ignore_ascii_case(k))
         {
             meta.record_modified(val);
         }
@@ -502,9 +490,7 @@ impl Budget {
             &visual::MatcherRules::default(),
             &mut self.0,
         )?;
-        let cover = visual::build_visual_only_cover(&left, &right, &mut self.0)?;
-        counts.complete &= cover.input_assignments.len() == left.len()
-            && cover.reference_assignments.len() == right.len();
+        self.0.step(left.len().saturating_add(right.len()))?;
 
         counts.unmatched += matched.summary.input_only_count + matched.summary.reference_only_count;
         counts.moved += matched.summary.moved_count;

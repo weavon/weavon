@@ -61,6 +61,7 @@ pub(super) fn atom_attr_vec(atom: &PageAtom, fuel: &mut Fuel) -> Result<[f64; AT
     ])
 }
 
+#[inline(never)]
 pub(super) fn maximize_same(
     ctx: &MatchContext<'_>,
     free_inputs: &[usize],
@@ -183,6 +184,7 @@ pub(super) fn maximize_same(
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn match_bucket_attr_kdtree(
     in_indices: &[usize],
     ref_indices: &[usize],
