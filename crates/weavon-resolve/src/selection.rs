@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::json::{Fields, Json};
+use crate::json::Writer;
 use crate::locator::{Locator, SingleCellRef};
 use crate::names::{HtmlId, NonEmptyText, QuoteExcerpt, RuleId, Sha256Digest, wire_enum};
 
@@ -25,18 +25,18 @@ pub struct Revision {
 }
 
 impl Revision {
-    pub(crate) fn json(&self) -> Json {
-        let analysis = Fields::default()
-            .with(
-                "segmentation_version",
-                Json::text(&self.analysis.segmentation_version),
-            )
-            .with_some("fingerprint", self.analysis.fingerprint.map(Json::text));
-        Fields::default()
-            .with("source_id", Json::text(&self.source_id))
-            .with("digest", Json::text(self.digest))
-            .with("analysis", analysis.object())
-            .object()
+    pub(crate) fn write_json(&self, w: &mut Writer) {
+        w.str("source_id", self.source_id.as_str());
+        w.display("digest", &self.digest);
+        w.begin_obj("analysis");
+        w.str(
+            "segmentation_version",
+            self.analysis.segmentation_version.as_str(),
+        );
+        if let Some(fp) = &self.analysis.fingerprint {
+            w.display("fingerprint", fp);
+        }
+        w.end_obj();
     }
 }
 
@@ -124,35 +124,31 @@ pub struct AnchorHint {
 }
 
 impl AnchorHint {
-    fn json(&self) -> Json {
-        let id = |id: &u32| Json::Integer(i64::from(*id));
-        let (kind, value) = match &self.target {
-            AnchorTarget::DocxParagraph { para_id } => (
-                "docx_paragraph",
-                Fields::default().with("para_id", id(para_id)),
-            ),
-            AnchorTarget::PptxShape { slide_id, shape_id } => (
-                "pptx_shape",
-                Fields::default()
-                    .with("slide_id", id(slide_id))
-                    .with("shape_id", id(shape_id)),
-            ),
-            AnchorTarget::HtmlId { document, id } => (
-                "html_id",
-                Fields::default()
-                    .with_some("document", document.as_ref().map(Json::text))
-                    .with("id", Json::text(id)),
-            ),
-            AnchorTarget::XlsxName { name } => (
-                "xlsx_name",
-                Fields::default().with("name", Json::text(name)),
-            ),
+    fn write_json(&self, w: &mut Writer) {
+        let kind = match &self.target {
+            AnchorTarget::DocxParagraph { .. } => "docx_paragraph",
+            AnchorTarget::PptxShape { .. } => "pptx_shape",
+            AnchorTarget::HtmlId { .. } => "html_id",
+            AnchorTarget::XlsxName { .. } => "xlsx_name",
         };
-        Fields::default()
-            .with("kind", Json::text(kind))
-            .with("value", value.object())
-            .with("content_sha256", Json::text(self.content_sha256))
-            .object()
+        w.str("kind", kind);
+        w.begin_obj("value");
+        match &self.target {
+            AnchorTarget::DocxParagraph { para_id } => w.i64("para_id", i64::from(*para_id)),
+            AnchorTarget::PptxShape { slide_id, shape_id } => {
+                w.i64("slide_id", i64::from(*slide_id));
+                w.i64("shape_id", i64::from(*shape_id));
+            }
+            AnchorTarget::HtmlId { document, id } => {
+                if let Some(doc) = document {
+                    w.str("document", doc.as_str());
+                }
+                w.str("id", id.as_str());
+            }
+            AnchorTarget::XlsxName { name } => w.str("name", name.as_str()),
+        }
+        w.end_obj();
+        w.display("content_sha256", &self.content_sha256);
     }
 }
 
@@ -219,21 +215,29 @@ impl Selection {
         &self.revision
     }
 
-    pub(crate) fn json(&self) -> Json {
-        let page_box = self.page_box.map_or_else(Fields::default, |page| {
-            Fields::default()
-                .with("bbox", Json::array(page.bbox, Json::Number))
-                .with("coord_origin", Json::text(page.origin))
-                .with("page_width", Json::Number(page.width))
-                .with("page_height", Json::Number(page.height))
-        });
-        Fields::default()
-            .with("locator", Json::text(&self.locator))
-            .with("revision", self.revision.json())
-            .with_some("expected_digest", self.expected_digest.map(Json::text))
-            .with_some("anchor", self.anchor.as_ref().map(AnchorHint::json))
-            .extend(page_box)
-            .object()
+    pub(crate) fn write_json(&self, w: &mut Writer) {
+        w.display("locator", &self.locator);
+        w.begin_obj("revision");
+        self.revision.write_json(w);
+        w.end_obj();
+        if let Some(digest) = &self.expected_digest {
+            w.display("expected_digest", digest);
+        }
+        if let Some(anchor) = &self.anchor {
+            w.begin_obj("anchor");
+            anchor.write_json(w);
+            w.end_obj();
+        }
+        if let Some(page) = self.page_box {
+            w.begin_arr("bbox");
+            for value in page.bbox {
+                w.arr_f64(value);
+            }
+            w.end_arr();
+            w.str("coord_origin", page.origin.as_str());
+            w.f64("page_width", page.width);
+            w.f64("page_height", page.height);
+        }
     }
 }
 
@@ -273,14 +277,16 @@ pub struct Evidence {
 }
 
 impl Evidence {
-    pub(crate) fn json(&self) -> Json {
-        Fields::default()
-            .with("at", self.at.json())
-            .with("rule", Json::text(&self.rule))
-            .with("quote_excerpt", Json::text(&self.quote_excerpt))
-            .with("source_digest", Json::text(self.source_digest))
-            .with_some("note", self.note.as_ref().map(Json::text))
-            .object()
+    pub(crate) fn write_json(&self, w: &mut Writer) {
+        w.begin_obj("at");
+        self.at.write_json(w);
+        w.end_obj();
+        w.str("rule", self.rule.as_str());
+        w.str("quote_excerpt", self.quote_excerpt.as_str());
+        w.display("source_digest", &self.source_digest);
+        if let Some(note) = &self.note {
+            w.str("note", note.as_str());
+        }
     }
 }
 

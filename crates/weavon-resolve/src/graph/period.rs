@@ -1,5 +1,5 @@
 use crate::date::CivilDate;
-use crate::json::{Fields, Json};
+use crate::json::Writer;
 use crate::names::{NonEmptyText, wire_enum};
 
 wire_enum! {
@@ -115,38 +115,45 @@ impl Period {
         self.is_stated() && other.is_stated() && self.span != other.span
     }
 
-    pub(super) fn json(&self) -> Json {
-        let kind = |kind: &str| Fields::default().with("kind", Json::text(kind));
-        let label = |label: &Option<NonEmptyText>| label.as_ref().map(Json::text);
-        let fields = match &self.span {
-            Span::Unspecified => kind("unspecified"),
-            Span::Instant { date, label: name } => kind("instant")
-                .with("date", Json::text(date))
-                .with_some("label", label(name)),
-            Span::Interval {
-                start,
-                end,
-                label: name,
-            } => kind("interval")
-                .with("start", Json::text(start))
-                .with("end", Json::text(end))
-                .with_some("label", label(name)),
+    pub(super) fn write_json(&self, w: &mut Writer) {
+        match &self.span {
+            Span::Unspecified => w.str("kind", "unspecified"),
+            Span::Instant { date, label } => {
+                w.str("kind", "instant");
+                w.display("date", date);
+                if let Some(label) = label {
+                    w.str("label", label.as_str());
+                }
+            }
+            Span::Interval { start, end, label } => {
+                w.str("kind", "interval");
+                w.display("start", start);
+                w.display("end", end);
+                if let Some(label) = label {
+                    w.str("label", label.as_str());
+                }
+            }
             Span::Named {
                 label,
                 year,
                 quarter,
                 month,
-            } => kind("named")
-                .with("label", Json::text(label))
-                .with_some("year", year.map(|year| Json::Integer(year.into())))
-                .with_some(
-                    "quarter",
-                    quarter.map(|quarter| Json::Integer(quarter.into())),
-                )
-                .with_some("month", month.map(|month| Json::Integer(month.into()))),
-        };
-        fields
-            .with_some("basis", self.basis.map(Json::text))
-            .object()
+            } => {
+                w.str("kind", "named");
+                w.str("label", label.as_str());
+                if let Some(year) = year {
+                    w.i64("year", i64::from(*year));
+                }
+                if let Some(quarter) = quarter {
+                    w.i64("quarter", i64::from(*quarter));
+                }
+                if let Some(month) = month {
+                    w.i64("month", i64::from(*month));
+                }
+            }
+        }
+        if let Some(basis) = self.basis {
+            w.str("basis", basis.as_str());
+        }
     }
 }

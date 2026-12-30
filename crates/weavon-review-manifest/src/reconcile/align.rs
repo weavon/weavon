@@ -6,8 +6,6 @@
 //! repeated blocks is which, and where an edited block moved to.
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
-use std::hash::Hash;
 use std::ops::Range;
 
 use super::Refusal;
@@ -23,7 +21,7 @@ const MAX_OVERLAP_CELLS: usize = 1 << 14;
 const MIN_OVERLAP: f64 = 0.3;
 
 /// The identity of a block in an alignment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct Key {
     pub(super) kind: BlockKind,
     pub(super) digest: Sha256Digest,
@@ -102,14 +100,18 @@ pub(super) fn align(base: &[Item<'_>], other: &[Item<'_>]) -> Result<Alignment, 
     let hints = para_id_pairs(base, other);
     let mut alignment = align_equal(base, other, &hints);
     pair_equal_moved(base, other, &mut alignment);
-    let unmatched: HashSet<Key> = base
+    let mut unmatched: Vec<Key> = base
         .iter()
         .zip(&alignment.to_other)
         .chain(other.iter().zip(&alignment.to_base))
         .filter_map(|(item, pair)| pair.is_none().then_some(item.key))
         .collect();
+    weavon_base::sort::sort_unstable(&mut unmatched);
+    unmatched.dedup();
     if alignment.to_other.iter().enumerate().any(|(b, o)| {
-        o.is_some_and(|o| unmatched.contains(&base[b].key) && hints.binary_search(&(b, o)).is_err())
+        o.is_some_and(|o| {
+            unmatched.binary_search(&base[b].key).is_ok() && hints.binary_search(&(b, o)).is_err()
+        })
     }) {
         return Err(Refusal::AmbiguousMatch);
     }
@@ -169,24 +171,31 @@ fn para_id_pairs(base: &[Item<'_>], other: &[Item<'_>]) -> Vec<(usize, usize)> {
     let other = ids(other);
     let mut pairs: Vec<_> = ids(base)
         .into_iter()
-        .filter_map(|(id, at)| Some((at, *other.get(&id)?)))
+        .filter_map(|(id, at)| {
+            let pos = other.binary_search_by(|(k, _)| k.cmp(&id)).ok()?;
+            Some((at, other[pos].1))
+        })
         .collect();
-    weavon_base::sort::sort(&mut pairs);
+    weavon_base::sort::sort_unstable(&mut pairs);
     pairs
 }
 
-fn unique_positions<K: Eq + Hash>(items: impl Iterator<Item = (K, usize)>) -> HashMap<K, usize> {
-    let mut positions: HashMap<K, Option<usize>> = HashMap::new();
-    for (key, at) in items {
-        positions
-            .entry(key)
-            .and_modify(|seen| *seen = None)
-            .or_insert(Some(at));
+fn unique_positions<K: Ord + Copy>(items: impl Iterator<Item = (K, usize)>) -> Vec<(K, usize)> {
+    let mut list: Vec<(K, usize)> = items.collect();
+    weavon_base::sort::sort_unstable_by(&mut list, |a, b| a.0.cmp(&b.0));
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < list.len() {
+        let mut j = i + 1;
+        while j < list.len() && list[j].0 == list[i].0 {
+            j += 1;
+        }
+        if j == i + 1 {
+            out.push(list[i]);
+        }
+        i = j;
     }
-    positions
-        .into_iter()
-        .filter_map(|(key, at)| Some((key, at?)))
-        .collect()
+    out
 }
 
 /// Pairs equal blocks with the same `w14:paraId` when the content occurs more
@@ -197,16 +206,19 @@ fn pair_repeated_by_hint(
     hints: &[(usize, usize)],
     alignment: &mut Alignment,
 ) {
-    let mut seen = HashSet::new();
-    let repeated: HashSet<Key> = base
-        .iter()
-        .map(|item| item.key)
-        .filter(|key| !seen.insert(*key))
+    let mut keys: Vec<Key> = base.iter().map(|item| item.key).collect();
+    weavon_base::sort::sort_unstable(&mut keys);
+    let mut repeated: Vec<Key> = keys
+        .windows(2)
+        .filter_map(|pair| (pair[0] == pair[1]).then_some(pair[0]))
         .collect();
+    repeated.dedup();
     let pairs: Vec<(usize, usize)> = hints
         .iter()
         .copied()
-        .filter(|&(b, o)| base[b].key == other[o].key && repeated.contains(&base[b].key))
+        .filter(|&(b, o)| {
+            base[b].key == other[o].key && repeated.binary_search(&base[b].key).is_ok()
+        })
         .collect();
     let in_order = longest_increasing(&pairs.iter().map(|&(_, o)| o).collect::<Vec<_>>());
     for index in in_order {
@@ -263,9 +275,12 @@ fn unique_anchors(
     let in_other = keys(other, o);
     let mut pairs: Vec<(usize, usize)> = keys(base, b)
         .into_iter()
-        .filter_map(|(key, at)| Some((at, *in_other.get(&key)?)))
+        .filter_map(|(key, at)| {
+            let pos = in_other.binary_search_by(|(k, _)| k.cmp(&key)).ok()?;
+            Some((at, in_other[pos].1))
+        })
         .collect();
-    weavon_base::sort::sort(&mut pairs);
+    weavon_base::sort::sort_unstable(&mut pairs);
     longest_increasing(&pairs.iter().map(|&(_, y)| y).collect::<Vec<_>>())
         .into_iter()
         .map(|index| pairs[index])
@@ -282,33 +297,38 @@ fn longest_common(
 ) -> Vec<(usize, usize)> {
     let is_equal = |x: usize, y: usize| base[x].key == other[y].key;
     if b.len().saturating_mul(o.len()) > MAX_EXACT_CELLS {
-        let mut positions: HashMap<Key, Vec<usize>> = HashMap::new();
-        for y in o.clone() {
-            positions.entry(other[y].key).or_default().push(y);
-        }
+        let mut positions: Vec<(Key, usize)> = o.clone().map(|y| (other[y].key, y)).collect();
+        weavon_base::sort::sort_unstable(&mut positions);
         let mut next = o.start;
         return b
             .clone()
             .filter_map(|x| {
-                let found = positions.get(&base[x].key)?;
-                let y = *found.get(found.partition_point(|y| *y < next))?;
+                let key = base[x].key;
+                let idx = positions.partition_point(|&(k, y)| (k, y) < (key, next));
+                let &(found_key, y) = positions.get(idx)?;
+                if found_key != key {
+                    return None;
+                }
                 next = y + 1;
                 Some((x, y))
             })
             .collect();
     }
-    let scored = |x: usize, y: usize| if is_equal(x, y) { 1.0 } else { 0.0 };
-    best_in_order(b.clone(), o.clone(), scored)
+    let b_vec: Vec<usize> = b.clone().collect();
+    let o_vec: Vec<usize> = o.clone().collect();
+    best_in_order(&b_vec, &o_vec, &|x, y| {
+        if is_equal(x, y) { 1.0 } else { 0.0 }
+    })
 }
 
 /// Returns the pairs in order with the largest sum of scores. A pair with the
 /// score 0 is never in the result.
+#[inline(never)]
 fn best_in_order(
-    b: impl ExactSizeIterator<Item = usize>,
-    o: impl ExactSizeIterator<Item = usize>,
-    score: impl Fn(usize, usize) -> f64,
+    b: &[usize],
+    o: &[usize],
+    score: &dyn Fn(usize, usize) -> f64,
 ) -> Vec<(usize, usize)> {
-    let (b, o): (Vec<usize>, Vec<usize>) = (b.collect(), o.collect());
     let width = o.len() + 1;
     let mut sums = vec![0.0f64; (b.len() + 1) * width];
     for x in (0..b.len()).rev() {
@@ -340,12 +360,26 @@ fn best_in_order(
 }
 
 fn pair_equal_moved(base: &[Item<'_>], other: &[Item<'_>], alignment: &mut Alignment) {
-    let mut free: HashMap<Key, Vec<usize>> = HashMap::new();
-    for o in alignment.free_other(0..other.len()).into_iter().rev() {
-        free.entry(other[o].key).or_default().push(o);
+    let mut raw: Vec<(Key, usize)> = alignment
+        .free_other(0..other.len())
+        .into_iter()
+        .map(|o| (other[o].key, o))
+        .collect();
+    weavon_base::sort::sort_unstable_by(&mut raw, |a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    let mut free: Vec<(Key, Vec<usize>)> = Vec::new();
+    for (key, o) in raw {
+        if let Some(last) = free.last_mut()
+            && last.0 == key
+        {
+            last.1.push(o);
+        } else {
+            free.push((key, vec![o]));
+        }
     }
     for b in alignment.free_base(0..base.len()) {
-        if let Some(o) = free.get_mut(&base[b].key).and_then(Vec::pop) {
+        if let Ok(pos) = free.binary_search_by(|(k, _)| k.cmp(&base[b].key))
+            && let Some(o) = free[pos].1.pop()
+        {
             alignment.pair(b, o);
         }
     }
@@ -359,12 +393,9 @@ fn mark_moved(alignment: &mut Alignment) {
         .enumerate()
         .filter_map(|(o, b)| Some((o, (*b)?)))
         .collect();
-    let in_order: HashSet<usize> =
-        longest_increasing(&pairs.iter().map(|&(_, b)| b).collect::<Vec<_>>())
-            .into_iter()
-            .collect();
+    let in_order = longest_increasing(&pairs.iter().map(|&(_, b)| b).collect::<Vec<_>>());
     for (index, (o, _)) in pairs.into_iter().enumerate() {
-        alignment.is_moved[o] = !in_order.contains(&index);
+        alignment.is_moved[o] = in_order.binary_search(&index).is_err();
     }
 }
 
@@ -404,26 +435,25 @@ fn pair_edited(
     if free_base.len().saturating_mul(free_other.len()) > MAX_OVERLAP_CELLS {
         return in_order().filter(|&(b, o)| is_same_kind(b, o)).collect();
     }
-    let grams_of = |items: &[Item<'_>], free: &[usize]| -> HashMap<usize, Vec<Gram>> {
-        free.iter()
-            .filter_map(|at| Some((*at, grams(items[*at].text?))))
-            .collect()
+    let grams_of = |items: &[Item<'_>], free: &[usize]| -> Vec<Option<Vec<Gram>>> {
+        free.iter().map(|&at| items[at].text.map(grams)).collect()
     };
     let base_grams = grams_of(base, free_base);
     let other_grams = grams_of(other, free_other);
-    best_in_order(
-        free_base.iter().copied(),
-        free_other.iter().copied(),
-        |b, o| {
-            match (base_grams.get(&b), other_grams.get(&o)) {
-                (Some(left), Some(right)) => {
-                    Some(overlap(left, right)).filter(|overlap| *overlap >= MIN_OVERLAP)
-                }
-                _ => None,
+    let b_idx: Vec<usize> = (0..free_base.len()).collect();
+    let o_idx: Vec<usize> = (0..free_other.len()).collect();
+    best_in_order(&b_idx, &o_idx, &|bi, oi| {
+        match (&base_grams[bi], &other_grams[oi]) {
+            (Some(left), Some(right)) => {
+                Some(overlap(left, right)).filter(|overlap| *overlap >= MIN_OVERLAP)
             }
-            .unwrap_or(0.0)
-        },
-    )
+            _ => None,
+        }
+        .unwrap_or(0.0)
+    })
+    .into_iter()
+    .map(|(bi, oi)| (free_base[bi], free_other[oi]))
+    .collect()
 }
 
 /// Four characters in a row. Two unrelated English paragraphs share many

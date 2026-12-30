@@ -96,6 +96,7 @@ impl<'a> Writer<'a> {
         w.out.push('}');
     }
 
+    #[inline(never)]
     fn key(&mut self, key: &str) {
         if !self.first {
             self.out.push(',');
@@ -105,31 +106,32 @@ impl<'a> Writer<'a> {
         self.out.push(':');
     }
 
+    #[inline(never)]
     pub(crate) fn str(&mut self, key: &str, value: &str) {
         self.key(key);
         push_string(self.out, value, Escapes::ControlsHex);
     }
 
-    pub(crate) fn display(&mut self, key: &str, value: impl Display) {
-        self.str(key, &value.to_string());
+    #[inline(never)]
+    pub(crate) fn display(&mut self, key: &str, value: &dyn Display) {
+        let mut buf = String::new();
+        let _ = write!(buf, "{value}");
+        self.str(key, &buf);
     }
 
-    pub(crate) fn opt_display(&mut self, key: &str, value: Option<impl Display>) {
-        if let Some(value) = value {
-            self.display(key, value);
-        }
-    }
-
+    #[inline(never)]
     pub(crate) fn bool(&mut self, key: &str, value: bool) {
         self.key(key);
         self.out.push_str(if value { "true" } else { "false" });
     }
 
+    #[inline(never)]
     pub(crate) fn u64(&mut self, key: &str, value: u64) {
         self.key(key);
         let _ = write!(self.out, "{value}");
     }
 
+    #[inline(never)]
     pub(crate) fn opt_u32(&mut self, key: &str, value: Option<u32>) {
         if let Some(value) = value {
             self.u64(key, u64::from(value));
@@ -166,11 +168,13 @@ impl ArrayWriter<'_> {
         self.first = false;
     }
 
+    #[inline(never)]
     pub(crate) fn str(&mut self, value: &str) {
         self.sep();
         push_string(self.out, value, Escapes::ControlsHex);
     }
 
+    #[inline(never)]
     pub(crate) fn u64(&mut self, value: u64) {
         self.sep();
         let _ = write!(self.out, "{value}");

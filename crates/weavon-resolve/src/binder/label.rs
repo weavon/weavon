@@ -24,143 +24,103 @@ pub(super) struct Label {
 
 struct AttributeRule {
     attribute: Attribute,
-    phrases: &'static [&'static str],
-    not_in_label: &'static [&'static str],
-    not_in_context: &'static [&'static str],
+    phrases: &'static str,
+    not_in_label: &'static str,
+    not_in_context: &'static str,
 }
 
-const EMPLOYER: &[&str] = &["employer"];
+const EMPLOYER: &str = "employer";
 
 const ATTRIBUTES: &[AttributeRule] = &[
     AttributeRule {
         attribute: Attribute::TaxId,
-        phrases: &[
-            "social security number",
-            "ssn",
-            "s s n",
-            "taxpayer identification number",
-            "tin",
-        ],
-        not_in_label: &[],
-        not_in_context: &[],
+        phrases: "social security number\nssn\ns s n\ntaxpayer identification number\ntin",
+        not_in_label: "",
+        not_in_context: "",
     },
     AttributeRule {
         attribute: Attribute::DateOfBirth,
-        phrases: &["date of birth", "birth date", "birthdate", "dob"],
-        not_in_label: &[],
-        not_in_context: &[],
+        phrases: "date of birth\nbirth date\nbirthdate\ndob",
+        not_in_label: "",
+        not_in_context: "",
     },
     AttributeRule {
         attribute: Attribute::Email,
-        phrases: &["home? email address?", "home? e mail address?"],
-        not_in_label: &[],
+        phrases: "home? email address?\nhome? e mail address?",
+        not_in_label: "",
         not_in_context: EMPLOYER,
     },
     AttributeRule {
         attribute: Attribute::Phone,
-        phrases: &["daytime|home|cell|mobile? telephone|phone number|no?"],
-        not_in_label: &[],
+        phrases: "daytime|home|cell|mobile? telephone|phone number|no?",
+        not_in_label: "",
         not_in_context: EMPLOYER,
     },
     AttributeRule {
         attribute: Attribute::ZipCode,
-        phrases: &["zip 4? code? 4?", "postal code"],
-        not_in_label: &[],
+        phrases: "zip 4? code? 4?\npostal code",
+        not_in_label: "",
         not_in_context: EMPLOYER,
     },
     AttributeRule {
         attribute: Attribute::City,
-        phrases: &[
-            "^ current|prior|previous|mailing|home? or? city town? $",
-            "^ city or town $",
-            "^ permanent address city $",
-            "enter city here",
-        ],
-        not_in_label: &[],
-        not_in_context: &["court|employer|business|preparer|witness|agency|birth"],
+        phrases: "^ current|prior|previous|mailing|home? or? city town? $\n^ city or town $\n^ permanent address city $\nenter city here",
+        not_in_label: "",
+        not_in_context: "court|employer|business|preparer|witness|agency|birth",
     },
     AttributeRule {
         attribute: Attribute::State,
-        phrases: &[
-            "^ current|prior|previous|mailing|home? state $",
-            "^ permanent address state $",
-            "enter state here",
-            "enter state as a two letter",
-            "state 2 letter abbr|abbreviation",
-        ],
-        not_in_label: &[],
+        phrases: "^ current|prior|previous|mailing|home? state $\n^ permanent address state $\nenter state here\nenter state as a two letter\nstate 2 letter abbr|abbreviation",
+        not_in_label: "",
         not_in_context: EMPLOYER,
     },
     AttributeRule {
         attribute: Attribute::StreetAddress,
-        phrases: &[
-            "street address",
-            "number and street",
-            "mailing? address line 1",
-        ],
-        not_in_label: &[],
+        phrases: "street address\nnumber and street\nmailing? address line 1",
+        not_in_label: "",
         not_in_context: EMPLOYER,
     },
     AttributeRule {
         attribute: Attribute::Address,
-        phrases: &[
-            "current|present|prior|previous|former|home|mailing|residential? address",
-            "permanent residence address",
-        ],
-        not_in_label: &["email", "e mail"],
+        phrases: "current|present|prior|previous|former|home|mailing|residential? address\npermanent residence address",
+        not_in_label: "email\ne mail",
         not_in_context: EMPLOYER,
     },
     AttributeRule {
         attribute: Attribute::EmployerId,
-        phrases: &["employer identification number", "employer? ein"],
-        not_in_label: &[],
-        not_in_context: &[],
+        phrases: "employer identification number\nemployer? ein",
+        not_in_label: "",
+        not_in_context: "",
     },
     AttributeRule {
         attribute: Attribute::Employer,
-        phrases: &[
-            "^ current|prior|previous|former? employer name $",
-            "^ name of employer $",
-            "^ current|previous employer $",
-            "^ # employer name? $",
-        ],
-        not_in_label: &[],
-        not_in_context: &[],
+        phrases: "^ current|prior|previous|former? employer name $\n^ name of employer $\n^ current|previous employer $\n^ # employer name? $",
+        not_in_label: "",
+        not_in_context: "",
     },
     AttributeRule {
         attribute: Attribute::Occupation,
-        phrases: &[
-            "^ your|applicant? occupation $",
-            "^ your|applicant? job title $",
-        ],
-        not_in_label: &[],
-        not_in_context: &[],
+        phrases: "^ your|applicant? occupation $\n^ your|applicant? job title $",
+        not_in_label: "",
+        not_in_context: "",
     },
     AttributeRule {
         attribute: Attribute::FullName,
-        phrases: &[
-            "full legal? name",
-            "first middle last name",
-            "applicant|taxpayer|employee|your full? name",
-            "^ name 1? $",
-        ],
-        not_in_label: &[],
-        not_in_context: &[
-            "employer|business|company|firm|organization|bank|court|clerk|judge|document|agency\
-             |plan|spouse|preparer|dependent",
-        ],
+        phrases: "full legal? name\nfirst middle last name\napplicant|taxpayer|employee|your full? name\n^ name 1? $",
+        not_in_label: "",
+        not_in_context: "employer|business|company|firm|organization|bank|court|clerk|judge|document|agency|plan|spouse|preparer|dependent",
     },
     AttributeRule {
         attribute: Attribute::FirstName,
-        phrases: &["first name", "given name"],
-        not_in_label: &["last name"],
-        not_in_context: &[],
+        phrases: "first name\ngiven name",
+        not_in_label: "last name",
+        not_in_context: "",
     },
     AttributeRule {
         attribute: Attribute::LastName,
-        phrases: &["last name", "surname", "family name"],
-        not_in_label: &["first name"],
-        not_in_context: &[],
+        phrases: "last name\nsurname\nfamily name",
+        not_in_label: "first name",
+        not_in_context: "",
     },
 ];
 
@@ -174,160 +134,155 @@ const FAMILY_ROLES: &[(&str, FamilyRole)] = &[
     ("^ dependent", FamilyRole::Dependent),
 ];
 
-const OPAQUE_NAMES: &[&str] = &[
-    "^ topmost subform",
-    "^ form|page|text|field|f|c|p #",
-    "^ text|check field|box",
-    "^ undefined|untitled",
-];
+const OPAQUE_NAMES: &str = "\
+^ topmost subform
+^ form|page|text|field|f|c|p #
+^ text|check field|box
+^ undefined|untitled";
 
-const NOT_THE_SUBJECT: &[&str] = &[
-    "spouse|husband|wife|widow|widower|partner|fiance",
-    "father|mother|parent|son|daughter|child|children|dependent|sibling|brother|sister",
-    "grandfather|grandmother|grandparent|grandchild|grandchildren|uncle|aunt|cousin|nephew|niece",
-    "stepfather|stepmother|stepparent|stepson|stepdaughter|stepchild|stepchildren|relative",
-    "joint filer",
-    "co debtor|applicant|borrower|signer|tenant|owner",
-    "codebtor|coapplicant|coborrower|cosigner|cotenant|coowner",
-    "preparer|ptin|attorney|lawyer|counsel|representative|agent|proxy",
-    "judge|clerk|court|judicial|magistrate|officer|server",
-    "physician|doctor|provider|practitioner|clinician",
-    "health care",
-    "hospital|facility|facilities|nursing|snf|clinic|practice",
-    "medical record",
-    "disregarded entity",
-    "branch|intermediary|foreign address",
-    "payer|payee|recipient|vendor|contractor|insurer|carrier",
-    "plan sponsor",
-    "school|university|college|institution|agency|agencies|department",
-    "landlord|lessor|lender|creditor|bank|partnership|corporation",
-    "supervisor|manager|official|custodian|guardian|beneficiary|beneficiaries|trustee|annuitant",
-    "military|family|household member",
-    "next of kin",
-    "patient|decedent|deceased",
-    "third party",
-    "duty station",
-    "firm|organization|office|business",
-    "where you worked",
-    "debtor|applicant|borrower|taxpayer|owner|member|claimant 2|two|3|three",
-    "of the person",
-    "other taxpayer",
-    "another|second social",
-    "additional contact",
-    "changed last",
-    "printed incorrectly",
-    "corrected date",
-    "relationship|reference|document|plaintiff|defendant",
-    "contact person",
-    "emergency contact",
-    "form|file|case name",
-    "if different",
-    "other than applicant",
-];
+const NOT_THE_SUBJECT: &str = "\
+spouse|husband|wife|widow|widower|partner|fiance
+father|mother|parent|son|daughter|child|children|dependent|sibling|brother|sister
+grandfather|grandmother|grandparent|grandchild|grandchildren|uncle|aunt|cousin|nephew|niece
+stepfather|stepmother|stepparent|stepson|stepdaughter|stepchild|stepchildren|relative
+joint filer
+co debtor|applicant|borrower|signer|tenant|owner
+codebtor|coapplicant|coborrower|cosigner|cotenant|coowner
+preparer|ptin|attorney|lawyer|counsel|representative|agent|proxy
+judge|clerk|court|judicial|magistrate|officer|server
+physician|doctor|provider|practitioner|clinician
+health care
+hospital|facility|facilities|nursing|snf|clinic|practice
+medical record
+disregarded entity
+branch|intermediary|foreign address
+payer|payee|recipient|vendor|contractor|insurer|carrier
+plan sponsor
+school|university|college|institution|agency|agencies|department
+landlord|lessor|lender|creditor|bank|partnership|corporation
+supervisor|manager|official|custodian|guardian|beneficiary|beneficiaries|trustee|annuitant
+military|family|household member
+next of kin
+patient|decedent|deceased
+third party
+duty station
+firm|organization|office|business
+where you worked
+debtor|applicant|borrower|taxpayer|owner|member|claimant 2|two|3|three
+of the person
+other taxpayer
+another|second social
+additional contact
+changed last
+printed incorrectly
+corrected date
+relationship|reference|document|plaintiff|defendant
+contact person
+emergency contact
+form|file|case name
+if different
+other than applicant";
 
-const PARTS_OR_PAIRS_OF_VALUES: &[&str] = &[
-    "first|next|last|middle # digit|character",
-    "area code",
-    "extension|ext|suffix",
-    "middle name|initial",
-    "m i",
-    "apt only",
-    "unit number",
-    "line 2",
-    "suite room",
-    "room apt",
-    "row # of #",
-    "dob mm|dd|yyyy",
-    "ssn|phone|tin 1|2|3 $",
-    "last first",
-    "month|year|day only",
-    "name and? address",
-    "city or? town? state",
-    "include postal code",
-    "foreign province",
-];
+const PARTS_OR_PAIRS_OF_VALUES: &str = "\
+first|next|last|middle # digit|character
+area code
+extension|ext|suffix
+middle name|initial
+m i
+apt only
+unit number
+line 2
+suite room
+room apt
+row # of #
+dob mm|dd|yyyy
+ssn|phone|tin 1|2|3 $
+last first
+month|year|day only
+name and? address
+city or? town? state
+include postal code
+foreign province";
 
-const INSTRUCTIONS: &[&str] = &[
-    "see instruction",
-    "you cannot",
-    "complete part",
-    "check this box",
-    "if more than",
-    "if yes",
-    "furnish the",
-    "provide the name and address",
-    "separately mfs",
-    "checked the hoh",
-    "restricted distributor",
-    "get the ein",
-    "ein from",
-    "allocation start month",
-    "tax exempt interest",
-    "if an individual",
-    "if the employee used",
-    "has used an additional",
-];
+const INSTRUCTIONS: &str = "\
+see instruction
+you cannot
+complete part
+check this box
+if more than
+if yes
+furnish the
+provide the name and address
+separately mfs
+checked the hoh
+restricted distributor
+get the ein
+ein from
+allocation start month
+tax exempt interest
+if an individual
+if the employee used
+has used an additional";
 
-const NEUTRAL: &[&str] = &[
-    "your|my|applicant|taxpayer|employee",
-    "enter|type|print|input|please|here",
-    "the|a|an|of|in|on|at|as|for|from|to|and|or|with",
-    "section|part|item|number|no|line|schedule|step",
-    "information|identifying|identification|personal",
-    "home|mailing|street|legal|full|daytime",
-    "digit|letter|abbreviation|month|day|year|one|two|three|four|five|nine",
-    "mm|dd|yy|yyyy",
-    "optional|if|applicable|including|include",
-    "apt|suite|unit|box|po|rfd|urb|route",
-    "# digit|letter",
-    "section|part|item|number|no|line|schedule|step #",
-    "^ #",
-];
+const NEUTRAL: &str = "\
+your|my|applicant|taxpayer|employee
+enter|type|print|input|please|here
+the|a|an|of|in|on|at|as|for|from|to|and|or|with
+section|part|item|number|no|line|schedule|step
+information|identifying|identification|personal
+home|mailing|street|legal|full|daytime
+digit|letter|abbreviation|month|day|year|one|two|three|four|five|nine
+mm|dd|yy|yyyy
+optional|if|applicable|including|include
+apt|suite|unit|box|po|rfd|urb|route
+# digit|letter
+section|part|item|number|no|line|schedule|step #
+^ #";
 
 struct Column {
-    names: &'static [&'static str],
+    names: &'static str,
     attributes: &'static [Attribute],
 }
 
 const COLUMNS: &[Column] = &[
     Column {
-        names: &["state"],
+        names: "state",
         attributes: &[Attribute::State],
     },
     Column {
-        names: &["city"],
+        names: "city",
         attributes: &[Attribute::City],
     },
     Column {
-        names: &["zip", "postal code"],
+        names: "zip\npostal code",
         attributes: &[Attribute::ZipCode],
     },
     Column {
-        names: &["country|province"],
+        names: "country|province",
         attributes: &[],
     },
     Column {
-        names: &["ssn", "social security"],
+        names: "ssn\nsocial security",
         attributes: &[Attribute::TaxId],
     },
     Column {
-        names: &["ein"],
+        names: "ein",
         attributes: &[Attribute::EmployerId],
     },
     Column {
-        names: &["phone|telephone"],
+        names: "phone|telephone",
         attributes: &[Attribute::Phone],
     },
     Column {
-        names: &["email", "e mail"],
+        names: "email\ne mail",
         attributes: &[Attribute::Email],
     },
     Column {
-        names: &["address", "street"],
+        names: "address\nstreet",
         attributes: &[Attribute::Address, Attribute::StreetAddress],
     },
     Column {
-        names: &["name"],
+        names: "name",
         attributes: &[
             Attribute::FullName,
             Attribute::FirstName,
@@ -337,7 +292,7 @@ const COLUMNS: &[Column] = &[
     },
 ];
 
-const SUBJECT: &[&str] = &["your|my|applicant|taxpayer|employee"];
+const SUBJECT: &str = "your|my|applicant|taxpayer|employee";
 
 const NEARBY_LIMIT: usize = 75;
 
@@ -456,7 +411,7 @@ fn read(widget: &Widget, today: CivilDate) -> Result<Label, String> {
         Some("The label is text near the field and not a name of the field")
     } else if !all_known {
         Some("The label has words that the binder does not know")
-    } else if attribute_rule.attribute == Attribute::EmployerId && !has(&["employer ein"], &words) {
+    } else if attribute_rule.attribute == Attribute::EmployerId && !has("employer ein", &words) {
         Some("The label does not say whose identification number it asks for")
     } else if has(NOT_THE_SUBJECT, &nearby_words) {
         Some("The text near the field is not about the subject of the form")
@@ -486,14 +441,14 @@ fn family_role(words: &[String], spans: &[Range<usize>]) -> Option<FamilyRole> {
     let asks_directly = spans.iter().any(|span| span.start == 1);
     let (_, role) = FAMILY_ROLES
         .iter()
-        .find(|(phrase, _)| asks_directly && has(&[phrase], words))?;
+        .find(|(phrase, _)| asks_directly && has(phrase, words))?;
     Some(*role)
 }
 
 fn names_two_columns(words: &[String], attribute: Attribute) -> bool {
     let columns = COLUMNS.iter().filter(|column| has(column.names, words));
     let is_address = matches!(attribute, Attribute::Address | Attribute::StreetAddress);
-    columns.count() > 1 && !(is_address && has(&["^ current? street? address"], words))
+    columns.count() > 1 && !(is_address && has("^ current? street? address", words))
 }
 
 fn names_other_column(words: &[String], attribute: Attribute) -> bool {
@@ -530,10 +485,7 @@ fn matching_attribute(
         |found: &[&AttributeRule], wanted| found.iter().any(|rule| rule.attribute == wanted);
     let one_line_of_address = has_attribute(&found, Attribute::StreetAddress)
         || has(
-            &[
-                "permanent address city|state|zip",
-                "home mailing address enter city|state|zip",
-            ],
+            "permanent address city|state|zip\nhome mailing address enter city|state|zip",
             words,
         );
     if one_line_of_address {

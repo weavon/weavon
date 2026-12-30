@@ -1,5 +1,5 @@
 use crate::decimal::Decimal;
-use crate::json::{Fields, Json};
+use crate::json::Writer;
 use crate::names::{FindingId, NonEmpty, NonEmptyText, QuantityId, RelationId, RuleId, wire_enum};
 use crate::selection::Evidence;
 
@@ -116,37 +116,42 @@ pub struct TruthFinding {
 }
 
 impl TruthFinding {
-    pub(super) fn json(&self) -> Json {
-        let head = |kind: &str| {
-            Fields::default()
-                .with("id", Json::text(&self.id))
-                .with("finding_kind", Json::text(kind))
-                .with("relation_id", Json::text(&self.relation))
-        };
-        let message = Json::text(&self.message);
-        let fields = match &self.kind {
+    pub(super) fn write_json(&self, w: &mut Writer) {
+        w.str("id", self.id.as_str());
+        match &self.kind {
             FindingKind::Discrepancy {
                 flag,
                 stated,
                 expected,
                 delta,
-            } => head("discrepancy")
-                .with("severity", Json::text(flag.severity))
-                .with("error_code", Json::text(flag.code))
-                .with("stated_quantity_id", Json::text(stated))
-                .extend(expected.fields("expected_amount_i128", "expected_scale_pow10"))
-                .extend(delta.fields("delta_i128", "delta_scale_pow10"))
-                .with("message", message),
-            FindingKind::Abstained { reason, quantities } => head("abstained")
-                .with("abstention_reason", Json::text(reason))
-                .with("message", message)
-                .with("quantity_ids", Json::array(quantities.iter(), Json::text)),
-        };
-        fields
-            .with(
-                "evidence",
-                Json::array(self.evidence.iter(), Evidence::json),
-            )
-            .object()
+            } => {
+                w.str("finding_kind", "discrepancy");
+                w.str("relation_id", self.relation.as_str());
+                w.str("severity", flag.severity.as_str());
+                w.str("error_code", flag.code.as_str());
+                w.str("stated_quantity_id", stated.as_str());
+                expected.write_fields(w, "expected_amount_i128", "expected_scale_pow10");
+                delta.write_fields(w, "delta_i128", "delta_scale_pow10");
+                w.str("message", self.message.as_str());
+            }
+            FindingKind::Abstained { reason, quantities } => {
+                w.str("finding_kind", "abstained");
+                w.str("relation_id", self.relation.as_str());
+                w.str("abstention_reason", reason.as_str());
+                w.str("message", self.message.as_str());
+                w.begin_arr("quantity_ids");
+                for id in quantities.iter() {
+                    w.arr_display(id);
+                }
+                w.end_arr();
+            }
+        }
+        w.begin_arr("evidence");
+        for item in self.evidence.iter() {
+            w.arr_obj();
+            item.write_json(w);
+            w.end_obj();
+        }
+        w.end_arr();
     }
 }

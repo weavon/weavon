@@ -5,9 +5,8 @@
 //! types with no common base, so no code path can put a source locator, a
 //! source digest or a raw block digest in the exported file.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::fmt;
-use std::hash::Hash;
 use std::num::NonZeroU32;
 
 use crate::crypto::{HmacTag, ReviewKey, Sha256, Sha256Digest};
@@ -106,17 +105,22 @@ impl fmt::Display for ManifestError {
 
 impl std::error::Error for ManifestError {}
 
-pub(crate) fn check_unique<T: Eq + Hash>(
+pub(crate) fn check_unique<T: Ord>(
     values: impl Iterator<Item = (usize, T)>,
     path: impl Fn(usize) -> String,
 ) -> Result<(), ManifestError> {
-    let mut seen = HashSet::new();
-    for (index, value) in values {
-        if !seen.insert(value) {
-            return Err(ManifestError::new(path(index), ManifestProblem::Duplicate));
+    let mut items: Vec<(T, usize)> = values.map(|(index, value)| (value, index)).collect();
+    weavon_base::sort::sort_unstable(&mut items);
+    let mut first_dup: Option<usize> = None;
+    for pair in items.windows(2) {
+        if pair[0].0 == pair[1].0 {
+            first_dup = Some(first_dup.map_or(pair[1].1, |best| best.min(pair[1].1)));
         }
     }
-    Ok(())
+    match first_dup {
+        Some(index) => Err(ManifestError::new(path(index), ManifestProblem::Duplicate)),
+        None => Ok(()),
+    }
 }
 
 /// Where the embedded manifest is in the package, and which filing
@@ -449,12 +453,13 @@ impl LocalSidecarManifest {
         blocks: &[SentBlock],
         key: &ReviewKey,
     ) -> Result<Self, ManifestError> {
-        let mut seen = HashSet::new();
-        let repeated: HashSet<ParaId> = blocks
-            .iter()
-            .filter_map(|block| block.para_id)
-            .filter(|para_id| !seen.insert(*para_id))
+        let mut all_ids: Vec<ParaId> = blocks.iter().filter_map(|block| block.para_id).collect();
+        weavon_base::sort::sort_unstable(&mut all_ids);
+        let mut repeated: Vec<ParaId> = all_ids
+            .windows(2)
+            .filter_map(|pair| (pair[0] == pair[1]).then_some(pair[0]))
             .collect();
+        repeated.dedup();
         let mut sidecar_blocks = Vec::with_capacity(blocks.len());
         for (index, block) in blocks.iter().enumerate() {
             let block_id = BlockId::at_index(index)
@@ -467,7 +472,9 @@ impl LocalSidecarManifest {
                 locator: block.locator.clone(),
                 kind: block.kind,
                 source_locator: block.source_locator.clone(),
-                para_id_hint: block.para_id.filter(|id| !repeated.contains(id)),
+                para_id_hint: block
+                    .para_id
+                    .filter(|id| repeated.binary_search(id).is_err()),
             });
         }
         let hmac_key_ref = HmacKeyRef::new(record.review_id.clone());

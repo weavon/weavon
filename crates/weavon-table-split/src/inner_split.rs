@@ -7,8 +7,6 @@
 //! A gap of one em separates a column of text from its neighbour. Two numbers
 //! need only a gap that is wider than a normal space.
 
-use std::collections::BTreeSet;
-
 use crate::geometry::{Interval, SpanBox};
 use crate::grid::TableGrid;
 use crate::section::Section;
@@ -68,7 +66,7 @@ impl Token {
 
 struct Track {
     ink: Interval,
-    rows: BTreeSet<usize>,
+    rows: Vec<usize>,
     tokens: Vec<Token>,
 }
 
@@ -76,20 +74,24 @@ impl Track {
     fn new(token: Token) -> Self {
         Self {
             ink: token.x,
-            rows: BTreeSet::from([token.row]),
+            rows: vec![token.row],
             tokens: vec![token],
         }
     }
 
     fn push(&mut self, token: Token) {
         self.ink = self.ink.union(token.x);
-        self.rows.insert(token.row);
+        if let Err(at) = self.rows.binary_search(&token.row) {
+            self.rows.insert(at, token.row);
+        }
         self.tokens.push(token);
     }
 
     fn join(&mut self, other: Self) {
         self.ink = self.ink.union(other.ink);
-        self.rows.extend(other.rows);
+        self.rows.extend_from_slice(&other.rows);
+        weavon_base::sort::sort_unstable(&mut self.rows);
+        self.rows.dedup();
         self.tokens.extend(other.tokens);
     }
 
@@ -163,12 +165,27 @@ pub(crate) fn hits(columns: impl Iterator<Item = Interval>, x: Interval) -> Opti
 }
 
 fn share_no_row(tracks: &[Track], row: usize) -> bool {
-    let mut seen = BTreeSet::from([row]);
-    tracks.len() < 2
-        || tracks
-            .iter()
-            .flat_map(|track| &track.rows)
-            .all(|&row| seen.insert(row))
+    if tracks.len() < 2 {
+        return true;
+    }
+    let mut seen = vec![row];
+    for track in tracks {
+        seen.extend_from_slice(&track.rows);
+    }
+    weavon_base::sort::sort_unstable(&mut seen);
+    seen.windows(2).all(|pair| pair[0] != pair[1])
+}
+
+fn rows_disjoint(left: &[usize], right: &[usize]) -> bool {
+    let (mut i, mut j) = (0, 0);
+    while i < left.len() && j < right.len() {
+        match left[i].cmp(&right[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => return false,
+        }
+    }
+    true
 }
 
 fn join_neighbours_with_no_shared_row(tracks: &mut Vec<Track>, em: f32) {
@@ -181,7 +198,7 @@ fn join_neighbours_with_no_shared_row(tracks: &mut Vec<Track>, em: f32) {
             LABEL_INDENT_EM
         };
         let near = right.ink.lo - left.ink.hi < limit * em;
-        if near && left.rows.is_disjoint(&right.rows) {
+        if near && rows_disjoint(&left.rows, &right.rows) {
             let right = tracks.remove(index);
             tracks[index - 1].join(right);
         } else {

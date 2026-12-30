@@ -1,62 +1,60 @@
 use crate::resolution::RefusalReason;
 use crate::text::{find, fold_without_spaces, identifier_words, split_words};
 
-const SIGNATURE: &[&str] = &[
-    "signature|signaturer|signaturedate|datesigned",
-    "signed",
-    "sign",
-    "signing",
-    "signatory",
-    "signatories",
-    "signer",
-    "signor",
-    "sig",
-    "esign",
-    "esignature",
-    "esig",
-    "countersign",
-    "countersigned",
-    "countersignature",
-    "undersigned",
-    "initials",
-    "^ initial $",
-    "please initial",
-    "initial here|below|above|each|every|this|all|the|on|page|box",
-    "initialed",
-    "notary",
-    "notarial",
-    "notarized",
-    "witness",
-    "affiant",
-];
+const SIGNATURE: &str = "\
+signature|signaturer|signaturedate|datesigned
+signed
+sign
+signing
+signatory
+signatories
+signer
+signor
+sig
+esign
+esignature
+esig
+countersign
+countersigned
+countersignature
+undersigned
+initials
+^ initial $
+please initial
+initial here|below|above|each|every|this|all|the|on|page|box
+initialed
+notary
+notarial
+notarized
+witness
+affiant";
 
-const ATTESTATION: &[&str] = &[
-    "perjury|penalty",
-    "authorize|authorise|authorization|authorisation",
-    "authorized|authorised",
-    "consent",
-    "attest|attestation|attesting",
-    "certify|certifier|certification",
-    "certified by|that",
-    "declaration",
-    "declare",
-    "i|we hereby? certify|declare|attest|swear|affirm|consent|acknowledge|agree|understand",
-    "sworn",
-    "subscribed",
-    "oath",
-    "jurat",
-    "affidavit",
-    "acknowledge and agree",
-    "read and agree",
-    "accept|agree to? the|these? terms|conditions",
-    "by checking this box",
-    "accept and submit",
-    "legally bound",
-    "waiver",
-    "release of claim|liability|record|information",
-    "executed this|by",
-    "true correct and? complete",
-];
+const ATTESTATION: &str = "\
+perjury|penalty
+authorize|authorise|authorization|authorisation
+authorized|authorised
+consent
+attest|attestation|attesting
+certify|certifier|certification
+certified by|that
+declaration
+declare
+i|we hereby? certify|declare|attest|swear|affirm|consent|acknowledge|agree|understand
+sworn
+subscribed
+oath
+jurat
+affidavit
+acknowledge and agree
+read and agree
+accept|agree to? the|these? terms|conditions
+by checking this box
+accept and submit
+legally bound
+waiver
+release of claim|liability|record|information
+executed this|by
+true correct and? complete";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Cue {
@@ -103,7 +101,7 @@ pub(crate) fn is_signature_value(value: &str) -> bool {
             .is_some_and(|rest| rest.starts_with("/ "));
     conformed
         || fold_without_spaces(value).contains("/s/")
-        || !find(&["signed by"], &split_words(value)).is_empty()
+        || !find("signed by", &split_words(value)).is_empty()
 }
 
 #[cfg(test)]

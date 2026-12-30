@@ -242,13 +242,17 @@ impl Vault {
     /// Two people have the same identifier, or a fact is about nobody in
     /// `entities`.
     pub fn new(entities: Vec<Entity>, facts: Vec<Fact>) -> Result<Self, VaultError> {
-        let mut ids = BTreeSet::new();
+        let mut ids: Vec<&EntityId> = Vec::with_capacity(entities.len());
         for entity in &entities {
-            if !ids.insert(&entity.id) {
-                return Err(VaultError::DuplicateEntity(entity.id.clone()));
+            match ids.binary_search(&&entity.id) {
+                Ok(_) => return Err(VaultError::DuplicateEntity(entity.id.clone())),
+                Err(at) => ids.insert(at, &entity.id),
             }
         }
-        if let Some(fact) = facts.iter().find(|fact| !ids.contains(&fact.entity)) {
+        if let Some(fact) = facts
+            .iter()
+            .find(|fact| ids.binary_search(&&fact.entity).is_err())
+        {
             return Err(VaultError::UnknownEntity(fact.entity.clone()));
         }
         Ok(Vault { entities, facts })

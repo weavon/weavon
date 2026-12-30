@@ -1,8 +1,6 @@
 //! The result for each block, from the base, the current source and the
 //! returned DOCX.
 
-use std::collections::{HashMap, HashSet};
-
 use super::align::Alignment;
 use super::types::{
     AskCause, BaseTier, BlockContent, BlockOutcome, Candidate, Comment, EditOp, EditProposal,
@@ -287,12 +285,14 @@ impl Merge<'_> {
         let new = new?.block;
         let citations: Vec<_> = blocks().flat_map(|block| &block.citations).collect();
         if !citations.is_empty() {
-            let mut seen = HashSet::new();
-            let source_syntax = citations
-                .into_iter()
-                .filter_map(|citation| citation.source_syntax.clone())
-                .filter(|syntax| seen.insert(syntax.clone()))
-                .collect();
+            let mut source_syntax: Vec<String> = Vec::new();
+            for citation in citations {
+                if let Some(syntax) = &citation.source_syntax
+                    && !source_syntax.contains(syntax)
+                {
+                    source_syntax.push(syntax.clone());
+                }
+            }
             return Some(AskCause::Citation { source_syntax });
         }
         let has_math = blocks().any(|block| block.math != MathContent::None);
@@ -609,7 +609,7 @@ impl Merge<'_> {
     /// Returns the comments that the source and the base do not have.
     fn new_comments(&self, returned: Option<usize>, base: Option<usize>) -> Vec<&Comment> {
         let local = base.and_then(|at| self.local_of(at));
-        let known: HashSet<&Comment> = [
+        let known: Vec<&Comment> = [
             base.filter(|at| self.base[*at].tier == BaseTier::Tier1)
                 .and_then(|at| self.base[at].content),
             local.map(|at| &self.local[at]),
@@ -670,23 +670,31 @@ fn loses_formatting(current: &ReadBackBlock, new: Option<&ReadBackBlock>) -> boo
         .any(|word| !take(&mut kept, word))
 }
 
-fn word_counts(text: &str) -> HashMap<&str, usize> {
-    let mut counts = HashMap::new();
-    for word in text.split_whitespace() {
-        *counts.entry(word).or_default() += 1;
+fn word_counts(text: &str) -> Vec<(&str, usize)> {
+    let mut words: Vec<&str> = text.split_whitespace().collect();
+    weavon_base::sort::sort_unstable(&mut words);
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for word in words {
+        if let Some(last) = counts.last_mut()
+            && last.0 == word
+        {
+            last.1 += 1;
+        } else {
+            counts.push((word, 1));
+        }
     }
     counts
 }
 
 /// Removes one `word` from the counts. Returns `false` when there is none.
-fn take(counts: &mut HashMap<&str, usize>, word: &str) -> bool {
-    match counts.get_mut(word) {
-        Some(count) if *count > 0 => {
-            *count -= 1;
-            true
-        }
-        _ => false,
+fn take(counts: &mut [(&str, usize)], word: &str) -> bool {
+    if let Ok(at) = counts.binary_search_by(|(w, _)| (*w).cmp(word))
+        && counts[at].1 > 0
+    {
+        counts[at].1 -= 1;
+        return true;
     }
+    false
 }
 
 /// Returns the edit that the author can accept in an open question.

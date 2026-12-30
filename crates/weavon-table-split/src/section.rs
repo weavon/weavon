@@ -219,6 +219,7 @@ impl Section {
         y
     }
 
+    #[inline(never)]
     fn body_start(&self, bands: &[Band]) -> usize {
         let Some(band) = bands.iter().find(|band| band.is_data()) else {
             return 0;
@@ -235,6 +236,7 @@ impl Section {
         start
     }
 
+    #[inline(never)]
     fn columns(&self, body: Range<usize>, em: f32) -> Option<Vec<Column>> {
         let mut borders = vec![self.frame.lo];
         borders.extend(self.long_walls(self.y_of(body.clone())));
@@ -292,6 +294,7 @@ impl Section {
         walls.into_iter().map(|(at, _)| at).collect()
     }
 
+    #[inline(never)]
     fn body_rows(
         &self,
         bands: &[Band],

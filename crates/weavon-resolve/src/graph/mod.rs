@@ -12,10 +12,9 @@ mod period;
 mod quantity;
 mod relation;
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::json::{Fields, Json};
+use crate::json::Writer;
 use crate::names::{NonEmpty, QuantityId, RelationId, wire_enum};
 use crate::selection::Revision;
 use check::Checked;
@@ -67,10 +66,10 @@ pub struct NumberGraph {
     grid_source: Option<GridSource>,
     revisions: NonEmpty<Revision>,
     quantities: Vec<Quantity>,
-    index: BTreeMap<QuantityId, usize>,
+    index: Vec<(QuantityId, usize)>,
     relations: Vec<Relation>,
-    relation_ids: BTreeSet<RelationId>,
-    outputs_by_input: BTreeMap<QuantityId, Vec<QuantityId>>,
+    relation_ids: Vec<RelationId>,
+    outputs_by_input: Vec<(QuantityId, Vec<QuantityId>)>,
     findings: Vec<TruthFinding>,
 }
 
@@ -81,12 +80,16 @@ impl NumberGraph {
             grid_source,
             revisions,
             quantities: Vec::new(),
-            index: BTreeMap::new(),
+            index: Vec::new(),
             relations: Vec::new(),
-            relation_ids: BTreeSet::new(),
-            outputs_by_input: BTreeMap::new(),
+            relation_ids: Vec::new(),
+            outputs_by_input: Vec::new(),
             findings: Vec::new(),
         }
+    }
+
+    pub(super) fn has_relation(&self, id: &RelationId) -> bool {
+        self.relation_ids.binary_search(id).is_ok()
     }
 
     /// Adds a number.
@@ -98,9 +101,10 @@ impl NumberGraph {
     /// than the document prints.
     pub fn add_quantity(&mut self, quantity: Quantity) -> Result<(), GraphError> {
         let id = quantity.id.clone();
-        if self.index.contains_key(&id) {
-            return Err(GraphError::DuplicateQuantity(id));
-        }
+        let insert_at = match self.index.binary_search_by(|(known, _)| known.cmp(&id)) {
+            Ok(_) => return Err(GraphError::DuplicateQuantity(id)),
+            Err(at) => at,
+        };
         let revision = quantity.selection.revision();
         if !self.revisions.iter().any(|known| known == revision) {
             return Err(GraphError::UnknownRevision(id));
@@ -108,7 +112,7 @@ impl NumberGraph {
         if !quantity.agrees_with_display() {
             return Err(GraphError::ValueFinerThanDisplay(id));
         }
-        self.index.insert(id, self.quantities.len());
+        self.index.insert(insert_at, (id, self.quantities.len()));
         self.quantities.push(quantity);
         Ok(())
     }
@@ -161,11 +165,20 @@ impl NumberGraph {
         if checked.relation.status == RelationStatus::Proven {
             self.refuse_cycle(claim)?;
             for input in claim.equation.inputs() {
-                let outputs = self.outputs_by_input.entry(input.clone()).or_default();
-                outputs.push(claim.output.clone());
+                match self
+                    .outputs_by_input
+                    .binary_search_by(|(known, _)| known.cmp(input))
+                {
+                    Ok(at) => self.outputs_by_input[at].1.push(claim.output.clone()),
+                    Err(at) => self
+                        .outputs_by_input
+                        .insert(at, (input.clone(), vec![claim.output.clone()])),
+                }
             }
         }
-        self.relation_ids.insert(claim.id.clone());
+        if let Err(at) = self.relation_ids.binary_search(&claim.id) {
+            self.relation_ids.insert(at, claim.id.clone());
+        }
         self.findings.extend(checked.finding);
         let index = self.relations.len();
         self.relations.push(checked.relation);
@@ -175,13 +188,19 @@ impl NumberGraph {
     fn refuse_cycle(&self, claim: &Claim) -> Result<(), GraphError> {
         let inputs = claim.equation.inputs();
         let mut open = vec![&claim.output];
-        let mut seen = BTreeSet::new();
+        let mut seen: Vec<&QuantityId> = Vec::new();
         while let Some(quantity) = open.pop() {
             if inputs.contains(&quantity) {
                 return Err(GraphError::Cycle(claim.id.clone()));
             }
-            if seen.insert(quantity) {
-                open.extend(self.outputs_by_input.get(quantity).into_iter().flatten());
+            if let Err(at) = seen.binary_search(&quantity) {
+                seen.insert(at, quantity);
+                if let Ok(idx) = self
+                    .outputs_by_input
+                    .binary_search_by(|(known, _)| known.cmp(quantity))
+                {
+                    open.extend(self.outputs_by_input[idx].1.iter());
+                }
             }
         }
         Ok(())
@@ -189,9 +208,11 @@ impl NumberGraph {
 
     /// Returns the quantity `id`.
     pub fn quantity(&self, id: &QuantityId) -> Option<&Quantity> {
-        self.index
-            .get(id)
-            .and_then(|&index| self.quantities.get(index))
+        let pos = self
+            .index
+            .binary_search_by(|(known, _)| known.cmp(id))
+            .ok()?;
+        self.quantities.get(self.index[pos].1)
     }
 
     /// Returns the quantities in the order in which they were added.
@@ -212,19 +233,41 @@ impl NumberGraph {
     /// Writes the graph as one `weavon.number_graph` object on one line, with
     /// a final newline. The same graph always gives the same bytes.
     pub fn to_json(&self) -> String {
-        Fields::default()
-            .with("schema", Json::text("weavon.number_graph"))
-            .with("schema_version", Json::text("1.0"))
-            .with_some("grid_source", self.grid_source.map(Json::text))
-            .with(
-                "revisions",
-                Json::array(self.revisions.iter(), Revision::json),
-            )
-            .with("quantities", Json::array(&self.quantities, Quantity::json))
-            .with("relations", Json::array(&self.relations, Relation::json))
-            .with("findings", Json::array(&self.findings, TruthFinding::json))
-            .object()
-            .render_line()
+        let mut w = Writer::new_object();
+        w.str("schema", "weavon.number_graph");
+        w.str("schema_version", "1.0");
+        if let Some(grid_source) = self.grid_source {
+            w.str("grid_source", grid_source.as_str());
+        }
+        w.begin_arr("revisions");
+        for rev in self.revisions.iter() {
+            w.arr_obj();
+            rev.write_json(&mut w);
+            w.end_obj();
+        }
+        w.end_arr();
+        w.begin_arr("quantities");
+        for quantity in &self.quantities {
+            w.arr_obj();
+            quantity.write_json(&mut w);
+            w.end_obj();
+        }
+        w.end_arr();
+        w.begin_arr("relations");
+        for relation in &self.relations {
+            w.arr_obj();
+            relation.write_json(&mut w);
+            w.end_obj();
+        }
+        w.end_arr();
+        w.begin_arr("findings");
+        for finding in &self.findings {
+            w.arr_obj();
+            finding.write_json(&mut w);
+            w.end_obj();
+        }
+        w.end_arr();
+        w.finish_line()
     }
 }
 

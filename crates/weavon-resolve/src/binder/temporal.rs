@@ -12,49 +12,24 @@ pub(super) enum When {
     Unclear,
 }
 
-const MONTHS: [&str; 12] = [
-    "jan|january",
-    "feb|february",
-    "mar|march",
-    "apr|april",
-    "may",
-    "jun|june",
-    "jul|july",
-    "aug|august",
-    "sep|sept|september",
-    "oct|october",
-    "nov|november",
-    "dec|december",
-];
-const REVISION: &[&str] = &["rev|revised|revision", "edition"];
-const OPEN_ENDED: &[&str] = &[
-    "since",
-    "until",
-    "before",
-    "after",
-    "through",
-    "prior to",
-    "last|next|past|previous|prior year|month|quarter",
-    "at|on the? time|date of",
-    "when",
-    "fy|ty #",
-    "fiscal year",
-];
-const PRIOR: &[&str] = &["prior|previous|former", "old|last address"];
-const CURRENT: &[&str] = &[
-    "current|present",
-    "new address",
-    "today",
-    "as of now",
-    "permanent residence",
-];
-const TIME_WORDS: &[&str] = &[
-    "prior|previous|former",
-    "current|present",
-    "during",
-    "as of",
-    "tax|calendar year #",
-];
+const MONTHS: &str = "jan|january\nfeb|february\nmar|march\napr|april\nmay\njun|june\njul|july\naug|august\nsep|sept|september\noct|october\nnov|november\ndec|december";
+const REVISION: &str = "rev|revised|revision\nedition";
+const OPEN_ENDED: &str = "\
+since
+until
+before
+after
+through
+prior to
+last|next|past|previous|prior year|month|quarter
+at|on the? time|date of
+when
+fy|ty #
+fiscal year";
+const PRIOR: &str = "prior|previous|former\nold|last address";
+const CURRENT: &str = "current|present\nnew address\ntoday\nas of now\npermanent residence";
+const TIME_WORDS: &str =
+    "prior|previous|former\ncurrent|present\nduring\nas of\ntax|calendar year #";
 
 /// Returns the filing year in the header of a form.
 ///
@@ -69,8 +44,8 @@ const TIME_WORDS: &[&str] = &[
 /// ```
 pub fn filing_year(header: &str) -> Option<u16> {
     let words = without_revision(split_words(header));
-    let named = find(&["tax|calendar year #"], &words).into_iter();
-    let headed = find(&["for the year"], &words).into_iter();
+    let named = find("tax|calendar year #", &words).into_iter();
+    let headed = find("for the year", &words).into_iter();
     let named = named.filter_map(|range| year(&words[range.end - 1]));
     let headed = headed.filter_map(|range| words[range.end..].iter().take(6).find_map(|w| year(w)));
     named.chain(headed).next()
@@ -198,7 +173,7 @@ fn is_number(word: &str) -> bool {
 
 fn month(word: &str) -> Option<u8> {
     let index = MONTHS
-        .iter()
+        .split('\n')
         .position(|names| names.split('|').any(|name| name == word))?;
     u8::try_from(index + 1).ok()
 }

@@ -132,7 +132,7 @@ fn measure<'g>(graph: &'g NumberGraph, claim: &Claim) -> Result<Measurement<'g>,
 }
 
 fn operands<'g>(graph: &'g NumberGraph, claim: &Claim) -> Result<Operands<'g>, GraphError> {
-    if graph.relation_ids.contains(&claim.id) {
+    if graph.has_relation(&claim.id) {
         return Err(GraphError::DuplicateRelation(claim.id.clone()));
     }
     let find = |id| {

@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use super::{Quantity, RelationRefusalReason, SourceKind};
 use crate::names::FormulaText;
 use crate::rational::Rational;
@@ -31,7 +29,7 @@ pub(super) fn evaluate(
         return Err(FormulaBudgetExhausted);
     }
     let (sheet, target) = address(output).ok_or(UnevaluatedFormula)?;
-    let mut cells = BTreeMap::new();
+    let mut cells: Vec<(String, Rational, bool)> = Vec::new();
     for input in inputs {
         let (source, cell) = address(input).ok_or(UnevaluatedFormula)?;
         if source != sheet
@@ -45,16 +43,18 @@ pub(super) fn evaluate(
             .value
             .rational()
             .ok_or(RelationRefusalReason::InsufficientPrecision)?;
-        if cells.insert(cell.to_string(), (value, false)).is_some() {
+        let key = cell.to_string();
+        if cells.iter().any(|(existing, _, _)| *existing == key) {
             return Err(UnevaluatedFormula);
         }
+        cells.push((key, value, false));
     }
     let mut parser = Parser {
         rest: &expression.as_str()[1..],
         cells,
     };
     let result = parser.expression(1, 0)?;
-    if !parser.rest.trim().is_empty() || parser.cells.values().any(|(_, used)| !used) {
+    if !parser.rest.trim().is_empty() || parser.cells.iter().any(|(_, _, used)| !used) {
         return Err(UnevaluatedFormula);
     }
     Ok(result)
@@ -62,7 +62,7 @@ pub(super) fn evaluate(
 
 struct Parser<'a> {
     rest: &'a str,
-    cells: BTreeMap<String, (Rational, bool)>,
+    cells: Vec<(String, Rational, bool)>,
 }
 
 impl<'a> Parser<'a> {
@@ -139,7 +139,7 @@ impl<'a> Parser<'a> {
         self.rest = self.rest.strip_prefix('$').unwrap_or(self.rest);
         let row = self.take(|c| c.is_ascii_digit());
         let key = format!("{}{row}", column.to_ascii_uppercase());
-        let (value, used) = self.cells.get_mut(&key)?;
+        let (_, value, used) = self.cells.iter_mut().find(|(k, _, _)| *k == key)?;
         *used = true;
         Some(*value)
     }

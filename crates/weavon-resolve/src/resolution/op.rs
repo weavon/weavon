@@ -4,7 +4,7 @@ use super::ResolutionError;
 use super::vocabulary::SourceBlockFormat;
 use crate::attestation;
 use crate::decimal::Decimal;
-use crate::json::{Fields, Json};
+use crate::json::Writer;
 use crate::names::{FormulaText, InvalidText, NonEmptyText, QuantityId, wire_enum};
 use crate::selection::{CellSelection, Selection};
 use crate::unit::Unit;
@@ -266,64 +266,82 @@ impl EditOp {
         }
     }
 
-    pub(super) fn json(&self) -> Json {
-        let op = |name: &str| {
-            Fields::default()
-                .with("op", Json::text(name))
-                .with("at", self.target().json())
+    pub(super) fn write_json(&self, w: &mut Writer) {
+        let name = match self {
+            EditOp::ReplaceText { .. } => "replace-text",
+            EditOp::SetCell { .. } => "set-cell",
+            EditOp::FillField(_) => "fill-field",
+            EditOp::SetNumber { .. } => "set-number",
+            EditOp::InsertBlock { .. } => "insert-block",
+            EditOp::ReplaceBlock { .. } => "replace-block",
+            EditOp::DeleteBlock { .. } => "delete-block",
         };
-        let format = |format: &Option<SourceBlockFormat>| format.map(Json::text);
-        let fields = match self {
+        w.str("op", name);
+        w.begin_obj("at");
+        self.target().write_json(w);
+        w.end_obj();
+        match self {
             EditOp::ReplaceText {
                 find,
                 replace,
                 track_changes,
                 ..
-            } => op("replace-text")
-                .with("find", Json::text(find))
-                .with("replace", Json::text(replace))
-                .with_some(
-                    "track_changes",
-                    track_changes.as_ref().map(|change| {
-                        Fields::default()
-                            .with("author", Json::text(&change.author))
-                            .with_some("date", change.date.as_ref().map(Json::text))
-                            .object()
-                    }),
-                ),
+            } => {
+                w.str("find", find.as_str());
+                w.str("replace", replace);
+                if let Some(change) = track_changes {
+                    w.begin_obj("track_changes");
+                    w.str("author", change.author.as_str());
+                    if let Some(date) = &change.date {
+                        w.str("date", date.as_str());
+                    }
+                    w.end_obj();
+                }
+            }
             EditOp::SetCell {
                 value,
                 number_format,
                 quantity_id,
                 ..
             } => {
-                let (value_type, value) = match value {
-                    CellValue::Text(text) => ("text", Some(Json::text(text))),
-                    CellValue::Number(CellNumber(number)) => {
-                        ("number", Some(Json::Number(*number)))
+                match value {
+                    CellValue::Text(text) => {
+                        w.str("value_type", "text");
+                        w.str("value", text);
                     }
-                    CellValue::Bool(value) => ("bool", Some(Json::Bool(*value))),
-                    CellValue::Formula(formula) => ("formula", Some(Json::text(formula))),
-                    CellValue::Empty => ("empty", None),
-                };
-                op("set-cell")
-                    .with("value_type", Json::text(value_type))
-                    .with_some("value", value)
-                    .with_some("number_format", number_format.as_ref().map(Json::text))
-                    .with_some("quantity_id", quantity_id.as_ref().map(Json::text))
+                    CellValue::Number(CellNumber(number)) => {
+                        w.str("value_type", "number");
+                        w.f64("value", *number);
+                    }
+                    CellValue::Bool(value) => {
+                        w.str("value_type", "bool");
+                        w.bool("value", *value);
+                    }
+                    CellValue::Formula(formula) => {
+                        w.str("value_type", "formula");
+                        w.str("value", formula.as_str());
+                    }
+                    CellValue::Empty => w.str("value_type", "empty"),
+                }
+                if let Some(fmt) = number_format {
+                    w.str("number_format", fmt.as_str());
+                }
+                if let Some(id) = quantity_id {
+                    w.str("quantity_id", id.as_str());
+                }
             }
-            EditOp::FillField(field) => op("fill-field")
-                .with("field_kind", Json::text(field.value.kind()))
-                .with_some("field_name", field.field_name.as_ref().map(Json::text))
-                .with(
-                    "value",
-                    match &field.value {
-                        FillFieldValue::Checkbox(state) => {
-                            Json::Bool(*state == CheckboxValue::Checked)
-                        }
-                        value => Json::text(value.text().unwrap_or_default()),
-                    },
-                ),
+            EditOp::FillField(field) => {
+                w.str("field_kind", field.value.kind());
+                if let Some(name) = &field.field_name {
+                    w.str("field_name", name.as_str());
+                }
+                match &field.value {
+                    FillFieldValue::Checkbox(state) => {
+                        w.bool("value", *state == CheckboxValue::Checked);
+                    }
+                    value => w.str("value", value.text().unwrap_or_default()),
+                }
+            }
             EditOp::SetNumber {
                 quantity_id,
                 old_raw_text,
@@ -331,31 +349,39 @@ impl EditOp {
                 value,
                 unit,
                 ..
-            } => op("set-number")
-                .with("quantity_id", Json::text(quantity_id))
-                .with("old_raw_text", Json::text(old_raw_text))
-                .with("new_raw_text", Json::text(new_raw_text))
-                .extend(value.fields("amount_i128", "scale_pow10"))
-                .with("unit", unit.json()),
+            } => {
+                w.str("quantity_id", quantity_id.as_str());
+                w.str("old_raw_text", old_raw_text.as_str());
+                w.str("new_raw_text", new_raw_text.as_str());
+                value.write_fields(w, "amount_i128", "scale_pow10");
+                w.begin_obj("unit");
+                unit.write_json(w);
+                w.end_obj();
+            }
             EditOp::InsertBlock {
                 position,
                 content,
                 format: source,
                 ..
-            } => op("insert-block")
-                .with("position", Json::text(position))
-                .with("content", Json::text(content))
-                .with_some("format", format(source)),
+            } => {
+                w.str("position", position.as_str());
+                w.str("content", content.as_str());
+                if let Some(source) = source {
+                    w.str("format", source.as_str());
+                }
+            }
             EditOp::ReplaceBlock {
                 content,
                 format: source,
                 ..
-            } => op("replace-block")
-                .with("content", Json::text(content))
-                .with_some("format", format(source)),
-            EditOp::DeleteBlock { .. } => op("delete-block"),
-        };
-        fields.object()
+            } => {
+                w.str("content", content);
+                if let Some(source) = source {
+                    w.str("format", source.as_str());
+                }
+            }
+            EditOp::DeleteBlock { .. } => {}
+        }
     }
 }
 

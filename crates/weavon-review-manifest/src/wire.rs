@@ -1,6 +1,5 @@
 //! The `weavon.review_manifest` JSON of both manifest forms.
 
-use std::hash::Hash;
 use std::str::FromStr;
 
 use weavon_base::json::{JsonKind, JsonRef};
@@ -39,12 +38,12 @@ impl EmbeddedCustomXmlManifest {
         let mut out = String::new();
         Writer::object(&mut out, |w| {
             write_header(w, EMBEDDED);
-            w.display("review_id", self.review_id());
-            w.display("weavon_version", self.weavon_version());
+            w.str("review_id", self.review_id().as_str());
+            w.str("weavon_version", self.weavon_version().as_str());
             w.sub_object("custom_xml_packaging", |p| {
                 p.display(
                     "item_path",
-                    format_args!("customXml/item{}.xml", self.packaging().item()),
+                    &format_args!("customXml/item{}.xml", self.packaging().item()),
                 );
                 p.str("namespace_uri", MANIFEST_NAMESPACE);
                 p.bool("strip_on_redact", true);
@@ -52,7 +51,7 @@ impl EmbeddedCustomXmlManifest {
                 if !profiles.is_empty() {
                     p.array("strip_on_filing_profiles", |arr| {
                         for profile in profiles {
-                            arr.str(&profile.to_string());
+                            arr.str(profile.as_str());
                         }
                     });
                 }
@@ -60,10 +59,12 @@ impl EmbeddedCustomXmlManifest {
             w.array("entries", |arr| {
                 for entry in self.entries() {
                     arr.object(|e| {
-                        e.display("block_id", &entry.block_id);
-                        e.display("kind", entry.kind);
+                        e.str("block_id", entry.block_id.as_str());
+                        e.str("kind", entry.kind.as_str());
                         e.opt_u32("para_id_hint", entry.para_id_hint.map(ParaId::get));
-                        e.opt_display("exported_hmac_sha256", entry.exported_hmac_sha256);
+                        if let Some(tag) = &entry.exported_hmac_sha256 {
+                            e.display("exported_hmac_sha256", tag);
+                        }
                     });
                 }
             });
@@ -93,17 +94,19 @@ impl LocalSidecarManifest {
         let mut out = String::new();
         Writer::object(&mut out, |w| {
             write_header(w, SIDECAR);
-            w.display("review_id", &record.review_id);
-            w.display("weavon_version", &record.weavon_version);
-            w.display("source_format", record.source_format);
-            w.display("source_digest", record.source_digest);
+            w.str("review_id", record.review_id.as_str());
+            w.str("weavon_version", record.weavon_version.as_str());
+            w.str("source_format", record.source_format.as_str());
+            w.display("source_digest", &record.source_digest);
             w.str("digest_basis", DIGEST_BASIS);
-            w.display("content_tree_digest", self.content_tree_digest());
-            w.opt_display("exported_docx_digest", record.exported_docx_digest);
+            w.display("content_tree_digest", &self.content_tree_digest());
+            if let Some(digest) = &record.exported_docx_digest {
+                w.display("exported_docx_digest", digest);
+            }
             w.display("hmac_key_ref", self.hmac_key_ref());
             w.sub_object("export_options", |o| {
-                o.display("compat_mode", options.compat_mode);
-                o.display("track_changes", options.track_changes);
+                o.str("compat_mode", options.compat_mode.as_str());
+                o.str("track_changes", options.track_changes.as_str());
                 o.bool("number_sections", options.number_sections);
                 o.bool("toc", options.toc);
                 if !options.extensions.is_empty() {
@@ -113,8 +116,12 @@ impl LocalSidecarManifest {
                         }
                     });
                 }
-                o.opt_display("reference_doc_digest", options.reference_doc_digest);
-                o.opt_display("template_digest", options.template_digest);
+                if let Some(digest) = &options.reference_doc_digest {
+                    o.display("reference_doc_digest", digest);
+                }
+                if let Some(digest) = &options.template_digest {
+                    o.display("template_digest", digest);
+                }
             });
             w.sub_object("normalization", |n| {
                 n.str("unicode_form", "NFC");
@@ -131,12 +138,14 @@ impl LocalSidecarManifest {
                 for (order, block) in self.blocks().iter().enumerate() {
                     arr.object(|b| {
                         b.u64("order", order as u64);
-                        b.display("block_id", &block.block_id);
-                        b.display("locator", &block.locator);
-                        b.display("kind", block.kind);
-                        b.display("exported_digest_sha256", block.exported_digest_sha256);
-                        b.display("exported_hmac_sha256", block.exported_hmac_sha256);
-                        b.opt_display("source_locator", block.source_locator.as_ref());
+                        b.str("block_id", block.block_id.as_str());
+                        b.str("locator", block.locator.as_str());
+                        b.str("kind", block.kind.as_str());
+                        b.display("exported_digest_sha256", &block.exported_digest_sha256);
+                        b.display("exported_hmac_sha256", &block.exported_hmac_sha256);
+                        if let Some(loc) = &block.source_locator {
+                            b.str("source_locator", loc.as_str());
+                        }
                         b.opt_u32("para_id_hint", block.para_id_hint.map(ParaId::get));
                     });
                 }
@@ -558,7 +567,7 @@ impl<'a> Fields<'a> {
 
     /// Returns the items of an optional list. A list that is there has one or
     /// more items, and no item occurs two times.
-    fn unique_list<T: Eq + Hash>(
+    fn unique_list<T: Ord>(
         &mut self,
         key: &str,
         read: fn(JsonRef<'_>) -> Result<T, InvalidValue>,

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use super::arithmetic::Measured;
 use super::period::Period;
 use crate::decimal::Decimal;
-use crate::json::{Fields, Json};
+use crate::json::Writer;
 use crate::names::{FormulaText, NonEmptyText, QuantityId, wire_enum};
 use crate::rational::Rational;
 use crate::selection::Selection;
@@ -154,16 +154,11 @@ impl DisplayRounding {
         Rational::scaled(5, self.last_digit_pow10() - 1)
     }
 
-    fn json(self) -> Json {
-        Fields::default()
-            .with("shown_decimals", Json::Integer(self.shown_decimals.into()))
-            .with(
-                "header_scale_pow10",
-                Json::Integer(self.header_scale_pow10.into()),
-            )
-            .with("scale_source", Json::text(self.scale_source))
-            .with("rounding_mode", Json::text(self.mode))
-            .object()
+    fn write_json(self, w: &mut Writer) {
+        w.i64("shown_decimals", i64::from(self.shown_decimals));
+        w.i64("header_scale_pow10", i64::from(self.header_scale_pow10));
+        w.str("scale_source", self.scale_source.as_str());
+        w.str("rounding_mode", self.mode.as_str());
     }
 }
 
@@ -189,28 +184,30 @@ impl LabelPath {
             && self.col_path == other.col_path
     }
 
-    fn json(&self) -> Json {
-        Fields::default()
-            .with("sheet_or_table", Json::text(&self.sheet_or_table))
-            .with("row_path", Json::array(&self.row_path, Json::text))
-            .with("col_path", Json::array(&self.col_path, Json::text))
-            .with_some(
-                "occurrence_index",
-                self.occurrence_index
-                    .map(|index| Json::Integer(index.into())),
-            )
-            .object()
+    fn write_json(&self, w: &mut Writer) {
+        w.str("sheet_or_table", self.sheet_or_table.as_str());
+        w.begin_arr("row_path");
+        for label in &self.row_path {
+            w.arr_display(label);
+        }
+        w.end_arr();
+        w.begin_arr("col_path");
+        for label in &self.col_path {
+            w.arr_display(label);
+        }
+        w.end_arr();
+        if let Some(index) = self.occurrence_index {
+            w.i64("occurrence_index", i64::from(index));
+        }
     }
 }
 
 pub(super) fn ends_in_total(path: &[NonEmptyText]) -> bool {
-    const TOTAL: &[&str] = &["^ grand? total", "^ subtotal", "^ sub total", "^ sum"];
-    const TOTAL_CJK: &[&str] = &[
-        "合计", "总计", "小计", "合計", "総計", "小計", "합계", "총계", "소계",
-    ];
+    const TOTAL: &str = "^ grand? total\n^ subtotal\n^ sub total\n^ sum";
+    const TOTAL_CJK: &str = "合计 总计 小计 合計 総計 小計 합계 총계 소계";
     path.last().is_some_and(|label| {
         let label = label.as_str().trim();
-        has(TOTAL, &split_words(label)) || TOTAL_CJK.iter().any(|word| label.starts_with(word))
+        has(TOTAL, &split_words(label)) || TOTAL_CJK.split(' ').any(|word| label.starts_with(word))
     })
 }
 
@@ -268,24 +265,37 @@ impl Quantity {
         })
     }
 
-    pub(super) fn json(&self) -> Json {
-        Fields::default()
-            .with("id", Json::text(&self.id))
-            .with("selection", self.selection.json())
-            .with("raw_text", Json::text(&self.raw_text))
-            .extend(self.value.fields("amount_i128", "scale_pow10"))
-            .with("unit", self.unit.json())
-            .with("column_additivity", Json::text(self.column_additivity))
-            .with("display_rounding", self.display_rounding.json())
-            .with("sign_convention", Json::text(self.sign_convention))
-            .with("label_path", self.label_path.json())
-            .with("period", self.period.json())
-            .with("source_kind", Json::text(self.source_kind))
-            .with_some("formula_raw", self.formula_raw.as_ref().map(Json::text))
-            .with_non_empty_list(
-                "qualifiers",
-                self.qualifiers.iter().map(Json::text).collect(),
-            )
-            .object()
+    pub(super) fn write_json(&self, w: &mut Writer) {
+        w.str("id", self.id.as_str());
+        w.begin_obj("selection");
+        self.selection.write_json(w);
+        w.end_obj();
+        w.str("raw_text", self.raw_text.as_str());
+        self.value.write_fields(w, "amount_i128", "scale_pow10");
+        w.begin_obj("unit");
+        self.unit.write_json(w);
+        w.end_obj();
+        w.str("column_additivity", self.column_additivity.as_str());
+        w.begin_obj("display_rounding");
+        self.display_rounding.write_json(w);
+        w.end_obj();
+        w.str("sign_convention", self.sign_convention.as_str());
+        w.begin_obj("label_path");
+        self.label_path.write_json(w);
+        w.end_obj();
+        w.begin_obj("period");
+        self.period.write_json(w);
+        w.end_obj();
+        w.str("source_kind", self.source_kind.as_str());
+        if let Some(formula_raw) = &self.formula_raw {
+            w.str("formula_raw", formula_raw.as_str());
+        }
+        if !self.qualifiers.is_empty() {
+            w.begin_arr("qualifiers");
+            for q in &self.qualifiers {
+                w.arr_display(q);
+            }
+            w.end_arr();
+        }
     }
 }

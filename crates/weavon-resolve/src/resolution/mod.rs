@@ -9,11 +9,10 @@ mod op;
 mod receipt;
 mod vocabulary;
 
-use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::attestation;
-use crate::json::{Fields, Json};
+use crate::json::Writer;
 use crate::names::{NonEmpty, NonEmptyText, Probability};
 use crate::selection::{Evidence, Revision, Selection};
 
@@ -182,7 +181,7 @@ pub struct Candidate {
     evidence: NonEmpty<Evidence>,
     summary: NonEmptyText,
     confidence: Option<Probability>,
-    conflicts_with: BTreeSet<NonEmptyText>,
+    conflicts_with: Vec<NonEmptyText>,
 }
 
 impl Candidate {
@@ -204,7 +203,7 @@ impl Candidate {
             evidence,
             summary,
             confidence: None,
-            conflicts_with: BTreeSet::new(),
+            conflicts_with: Vec::new(),
         })
     }
 
@@ -219,6 +218,8 @@ impl Candidate {
     #[must_use]
     pub fn with_conflicts(mut self, ids: impl IntoIterator<Item = NonEmptyText>) -> Self {
         self.conflicts_with = ids.into_iter().collect();
+        weavon_base::sort::sort_unstable(&mut self.conflicts_with);
+        self.conflicts_with.dedup();
         self
     }
 
@@ -232,24 +233,29 @@ impl Candidate {
         &self.op
     }
 
-    fn json(&self) -> Json {
-        Fields::default()
-            .with("candidate_id", Json::text(&self.id))
-            .with("summary", Json::text(&self.summary))
-            .with("op", self.op.json())
-            .with(
-                "evidence",
-                Json::array(self.evidence.iter(), Evidence::json),
-            )
-            .with_some(
-                "confidence",
-                self.confidence.map(|score| Json::Number(score.get())),
-            )
-            .with_non_empty_list(
-                "conflicts_with",
-                self.conflicts_with.iter().map(Json::text).collect(),
-            )
-            .object()
+    fn write_json(&self, w: &mut Writer) {
+        w.str("candidate_id", self.id.as_str());
+        w.str("summary", self.summary.as_str());
+        w.begin_obj("op");
+        self.op.write_json(w);
+        w.end_obj();
+        w.begin_arr("evidence");
+        for item in self.evidence.iter() {
+            w.arr_obj();
+            item.write_json(w);
+            w.end_obj();
+        }
+        w.end_arr();
+        if let Some(score) = self.confidence {
+            w.f64("confidence", score.get());
+        }
+        if !self.conflicts_with.is_empty() {
+            w.begin_arr("conflicts_with");
+            for id in &self.conflicts_with {
+                w.arr_display(id);
+            }
+            w.end_arr();
+        }
     }
 }
 
@@ -273,15 +279,18 @@ impl AskResolution {
         code: Option<AmbiguityCode>,
         candidates: NonEmpty<Candidate>,
     ) -> Result<Self, ResolutionError> {
-        let mut ids = BTreeSet::new();
-        if !candidates.iter().all(|candidate| ids.insert(&candidate.id)) {
-            return Err(ResolutionError::DuplicateCandidate);
+        let mut ids: Vec<&NonEmptyText> = Vec::new();
+        for candidate in candidates.iter() {
+            match ids.binary_search(&&candidate.id) {
+                Ok(_) => return Err(ResolutionError::DuplicateCandidate),
+                Err(at) => ids.insert(at, &candidate.id),
+            }
         }
         let known = candidates.iter().all(|candidate| {
-            let others = &candidate.conflicts_with;
-            others
+            candidate
+                .conflicts_with
                 .iter()
-                .all(|id| *id != candidate.id && ids.contains(id))
+                .all(|id| *id != candidate.id && ids.binary_search(&id).is_ok())
         });
         if !known {
             return Err(ResolutionError::UnknownConflict);
@@ -345,60 +354,85 @@ impl Resolution {
     /// Writes the resolution as one `weavon.resolution` object on one line,
     /// with a final newline. The same resolution always gives the same bytes.
     pub fn to_json(&self, envelope: &Envelope) -> String {
-        let (outcome, fields) = match self {
-            Resolution::Unique(unique) => (
-                "unique",
-                Fields::default()
-                    .with("op", unique.op.json())
-                    .with(
-                        "evidence",
-                        Json::array(unique.evidence.iter(), Evidence::json),
-                    )
-                    .with(
-                        "preconditions",
-                        Json::array(unique.preconditions.iter(), |Precondition(revision)| {
-                            revision.json()
-                        }),
-                    )
-                    .with_some("receipt", unique.receipt.as_ref().map(Receipt::json)),
-            ),
-            Resolution::Ask(ask) => (
-                "ask",
-                Fields::default()
-                    .with("prompt", Json::text(&ask.prompt))
-                    .with_some("ambiguity_code", ask.code.map(Json::text))
-                    .with(
-                        "candidates",
-                        Json::array(ask.candidates.iter(), Candidate::json),
-                    ),
-            ),
-            Resolution::Refused(refused) => (
-                "refused",
-                Fields::default()
-                    .with("reason", Json::text(refused.reason))
-                    .with("error_code", Json::text(refused.reason.error_code()))
-                    .with("message", Json::text(&refused.message))
-                    .with_some("at", refused.at.as_ref().map(Selection::json))
-                    .with_non_empty_list(
-                        "related_selections",
-                        refused
-                            .related_selections
-                            .iter()
-                            .map(Selection::json)
-                            .collect(),
-                    )
-                    .with_some("fix", refused.fix.as_ref().map(DiagnosticFix::json)),
-            ),
+        let outcome = match self {
+            Resolution::Unique(_) => "unique",
+            Resolution::Ask(_) => "ask",
+            Resolution::Refused(_) => "refused",
         };
-        Fields::default()
-            .with("schema", Json::text("weavon.resolution"))
-            .with("schema_version", Json::text("1.0"))
-            .with("outcome", Json::text(outcome))
-            .with_some("command", envelope.command.map(Json::text))
-            .with_some("request_id", envelope.request_id.as_ref().map(Json::text))
-            .extend(fields)
-            .object()
-            .render_line()
+        let mut w = Writer::new_object();
+        w.str("schema", "weavon.resolution");
+        w.str("schema_version", "1.0");
+        w.str("outcome", outcome);
+        if let Some(command) = envelope.command {
+            w.str("command", command.as_str());
+        }
+        if let Some(request_id) = &envelope.request_id {
+            w.str("request_id", request_id.as_str());
+        }
+        match self {
+            Resolution::Unique(unique) => {
+                w.begin_obj("op");
+                unique.op.write_json(&mut w);
+                w.end_obj();
+                w.begin_arr("evidence");
+                for item in unique.evidence.iter() {
+                    w.arr_obj();
+                    item.write_json(&mut w);
+                    w.end_obj();
+                }
+                w.end_arr();
+                w.begin_arr("preconditions");
+                for Precondition(revision) in unique.preconditions.iter() {
+                    w.arr_obj();
+                    revision.write_json(&mut w);
+                    w.end_obj();
+                }
+                w.end_arr();
+                if let Some(receipt) = &unique.receipt {
+                    w.begin_obj("receipt");
+                    receipt.write_json(&mut w);
+                    w.end_obj();
+                }
+            }
+            Resolution::Ask(ask) => {
+                w.str("prompt", ask.prompt.as_str());
+                if let Some(code) = ask.code {
+                    w.str("ambiguity_code", code.as_str());
+                }
+                w.begin_arr("candidates");
+                for candidate in ask.candidates.iter() {
+                    w.arr_obj();
+                    candidate.write_json(&mut w);
+                    w.end_obj();
+                }
+                w.end_arr();
+            }
+            Resolution::Refused(refused) => {
+                w.str("reason", refused.reason.as_str());
+                w.str("error_code", refused.reason.error_code());
+                w.str("message", refused.message.as_str());
+                if let Some(at) = &refused.at {
+                    w.begin_obj("at");
+                    at.write_json(&mut w);
+                    w.end_obj();
+                }
+                if !refused.related_selections.is_empty() {
+                    w.begin_arr("related_selections");
+                    for sel in &refused.related_selections {
+                        w.arr_obj();
+                        sel.write_json(&mut w);
+                        w.end_obj();
+                    }
+                    w.end_arr();
+                }
+                if let Some(fix) = &refused.fix {
+                    w.begin_obj("fix");
+                    fix.write_json(&mut w);
+                    w.end_obj();
+                }
+            }
+        }
+        w.finish_line()
     }
 }
 

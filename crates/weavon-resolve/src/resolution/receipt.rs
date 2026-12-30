@@ -1,4 +1,4 @@
-use crate::json::{Fields, Json};
+use crate::json::Writer;
 use crate::locator::Locator;
 use crate::names::{Sha256Digest, wire_enum};
 use crate::selection::Revision;
@@ -66,29 +66,38 @@ pub struct Receipt {
 }
 
 impl Receipt {
-    pub(super) fn json(&self) -> Json {
-        Fields::default()
-            .with("schema", Json::text("weavon.receipt"))
-            .with("schema_version", Json::text("1.0"))
-            .with("base", self.base.json())
-            .with("result", self.result.json())
-            .with_some("write", self.write.map(Json::text))
-            .with("changes", Json::array(&self.changes, EditChange::json))
-            .with(
-                "moves",
-                Json::array(&self.moves, |moved| {
-                    Fields::default()
-                        .with("old", Json::text(&moved.old))
-                        .with("new", Json::text(&moved.new))
-                        .object()
-                }),
-            )
-            .object()
+    pub(super) fn write_json(&self, w: &mut Writer) {
+        w.str("schema", "weavon.receipt");
+        w.str("schema_version", "1.0");
+        w.begin_obj("base");
+        self.base.write_json(w);
+        w.end_obj();
+        w.begin_obj("result");
+        self.result.write_json(w);
+        w.end_obj();
+        if let Some(write) = self.write {
+            w.str("write", write.as_str());
+        }
+        w.begin_arr("changes");
+        for change in &self.changes {
+            w.arr_obj();
+            change.write_json(w);
+            w.end_obj();
+        }
+        w.end_arr();
+        w.begin_arr("moves");
+        for moved in &self.moves {
+            w.arr_obj();
+            w.display("old", &moved.old);
+            w.display("new", &moved.new);
+            w.end_obj();
+        }
+        w.end_arr();
     }
 }
 
 impl EditChange {
-    fn json(&self) -> Json {
+    fn write_json(&self, w: &mut Writer) {
         let (change, address, before, after) = match self {
             EditChange::Replaced {
                 address,
@@ -98,11 +107,13 @@ impl EditChange {
             EditChange::Inserted { address, after } => ("insert", address, None, Some(after)),
             EditChange::Removed { address, before } => ("remove", address, Some(before), None),
         };
-        Fields::default()
-            .with("change", Json::text(change))
-            .with("address", Json::text(address))
-            .with_some("before", before.map(Json::text))
-            .with_some("after", after.map(Json::text))
-            .object()
+        w.str("change", change);
+        w.display("address", address);
+        if let Some(before) = before {
+            w.display("before", before);
+        }
+        if let Some(after) = after {
+            w.display("after", after);
+        }
     }
 }

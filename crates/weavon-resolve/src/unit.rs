@@ -1,4 +1,4 @@
-use crate::json::{Fields, Json};
+use crate::json::Writer;
 use crate::names::{InvalidText, NonEmptyText};
 
 /// An ISO 4217 currency code, three capital letters.
@@ -55,24 +55,35 @@ pub enum Unit {
 }
 
 impl Unit {
-    pub(crate) fn json(&self) -> Json {
-        let kind = |kind: &str| Fields::default().with("kind", Json::text(kind));
-        let fields = match self {
-            Unit::Currency(CurrencyCode(code)) => kind("currency").with(
-                "code",
-                Json::text(code.map(char::from).iter().collect::<String>()),
-            ),
-            Unit::CurrencySymbol(symbol) => {
-                kind("currency_symbol").with("symbol", Json::text(symbol))
+    pub(crate) fn write_json(&self, w: &mut Writer) {
+        match self {
+            Unit::Currency(CurrencyCode(code)) => {
+                w.str("kind", "currency");
+                let text = std::str::from_utf8(code).unwrap_or("");
+                w.str("code", text);
             }
-            Unit::Percent => kind("percent"),
-            Unit::PercentagePoints => kind("percentage_points"),
-            Unit::BasisPoints => kind("basis_points"),
-            Unit::Index { base } => kind("index").with_some("base", base.as_ref().map(Json::text)),
-            Unit::Count { label } => kind("count").with("label", Json::text(label)),
-            Unit::Dimensionless => kind("dimensionless"),
-            Unit::Other { label } => kind("other").with("label", Json::text(label)),
-        };
-        fields.object()
+            Unit::CurrencySymbol(symbol) => {
+                w.str("kind", "currency_symbol");
+                w.str("symbol", symbol.as_str());
+            }
+            Unit::Percent => w.str("kind", "percent"),
+            Unit::PercentagePoints => w.str("kind", "percentage_points"),
+            Unit::BasisPoints => w.str("kind", "basis_points"),
+            Unit::Index { base } => {
+                w.str("kind", "index");
+                if let Some(base) = base {
+                    w.str("base", base.as_str());
+                }
+            }
+            Unit::Count { label } => {
+                w.str("kind", "count");
+                w.str("label", label.as_str());
+            }
+            Unit::Dimensionless => w.str("kind", "dimensionless"),
+            Unit::Other { label } => {
+                w.str("kind", "other");
+                w.str("label", label.as_str());
+            }
+        }
     }
 }

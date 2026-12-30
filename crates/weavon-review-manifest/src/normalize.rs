@@ -31,10 +31,11 @@ macro_rules! names {
             type Err = $crate::ids::InvalidValue;
 
             fn from_str(text: &str) -> Result<Self, Self::Err> {
-                match text {
-                    $($text => Ok($name::$variant),)+
-                    _ => Err($crate::ids::InvalidValue::new($expected)),
-                }
+                Self::ALL
+                    .iter()
+                    .copied()
+                    .find(|variant| variant.as_str() == text)
+                    .ok_or($crate::ids::InvalidValue::new($expected))
             }
         }
 

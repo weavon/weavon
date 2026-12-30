@@ -13,10 +13,8 @@ const SAME_LINE_OVERLAP: f32 = 0.5;
 const HEADING_WORDS: usize = 8;
 const MIN_HEIGHT: f32 = 0.1;
 
-const PLACEHOLDERS: &[&str] = &[
-    "-", "\u{2013}", "\u{2014}", "\u{2212}", "--", "---", "...", "\u{2026}", "n.a.", "n.a", "n/a",
-    "N/A", "NA", "(NA)", "(X)", "(D)", "(S)", "(Z)", "*",
-];
+const PLACEHOLDERS: &str =
+    "- \u{2013} \u{2014} \u{2212} -- --- ... \u{2026} n.a. n.a n/a N/A NA (NA) (X) (D) (S) (Z) *";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -32,7 +30,7 @@ pub(crate) enum Kind {
 
 impl Kind {
     fn of(text: &str) -> Self {
-        if PLACEHOLDERS.contains(&text) {
+        if PLACEHOLDERS.split(' ').any(|p| p == text) {
             return Self::Placeholder;
         }
         if text
@@ -123,7 +121,8 @@ impl Line {
         Some(Self { words, y, em })
     }
 
-    pub(crate) fn filtered(&self, keep: impl Fn(&Word) -> bool) -> Option<Self> {
+    #[inline(never)]
+    pub(crate) fn filtered(&self, keep: &dyn Fn(&Word) -> bool) -> Option<Self> {
         let mut words = self.words.clone();
         words.retain(keep);
         Self::new(words)

@@ -6,7 +6,6 @@
 //! document. A caller that reads one page at a time then gets the same
 //! result as a caller that knows the whole document.
 
-use std::collections::BTreeSet;
 use std::ops::Range;
 
 use crate::geometry::{GridLine, Interval, SpanBox};
@@ -62,23 +61,21 @@ pub fn extract_tables(spans: &[SpanBox<'_>], rules: &[GridLine], options: &Optio
     let mut builder = Builder {
         cells_left: options.max_cells,
         grids: Vec::new(),
-        used: BTreeSet::new(),
+        used: Vec::new(),
     };
     for region in regions {
         let near = |range: Interval| Interval::new(range.lo - CROSS_PT, range.hi + CROSS_PT);
         let (x, y) = (near(region.x), near(region.y));
-        let inside = builder.unused(&all, |word| {
-            x.contains(word.x.center()) && y.contains(word.y.center())
-        });
+        let inside = builder.unused(&all, Some((x, y)));
         for section in Section::walled(inside, region).split_at_headings() {
             builder.add(&section);
         }
     }
-    let open = builder.unused(&all, |_| true);
+    let open = builder.unused(&all, None);
     builder.add_open_tables(&open, &open_rules, MAX_PAGE_COLUMNS);
 
     let mut items: Vec<(f32, FlowItem)> = Vec::new();
-    for line in builder.unused(&all, |_| true) {
+    for line in builder.unused(&all, None) {
         items.push((line.y.lo, FlowItem::Text(line.x())));
     }
     for grid in std::mem::take(&mut builder.grids) {
@@ -100,9 +97,9 @@ pub fn extract_tables(spans: &[SpanBox<'_>], rules: &[GridLine], options: &Optio
         }
     }
     builder.used.clear();
-    builder.used.extend(pieces_of(&tables));
+    builder.mark_used(&tables);
     let mut rest = Vec::new();
-    for line in builder.unused(&all, |_| true) {
+    for line in builder.unused(&all, None) {
         rest.extend(line.words.into_iter().flat_map(|word| word.pieces));
     }
     PageTables { tables, rest }
@@ -161,23 +158,36 @@ fn has_scattered_labels(grid: &TableGrid) -> bool {
 struct Builder {
     cells_left: usize,
     grids: Vec<TableGrid>,
-    used: BTreeSet<Piece>,
+    used: Vec<Piece>,
 }
 
 impl Builder {
-    fn unused(&self, lines: &[Line], keep: impl Fn(&Word) -> bool) -> Vec<Line> {
-        let is_free =
-            |word: &Word| keep(word) && !word.pieces.iter().any(|piece| self.used.contains(piece));
+    #[inline(never)]
+    fn mark_used(&mut self, grids: &[TableGrid]) {
+        self.used.extend(pieces_of(grids));
+        weavon_base::sort::sort_unstable(&mut self.used);
+        self.used.dedup();
+    }
+
+    #[inline(never)]
+    fn unused(&self, lines: &[Line], clip: Option<(Interval, Interval)>) -> Vec<Line> {
+        let is_free = |word: &Word| {
+            clip.is_none_or(|(x, y)| x.contains(word.x.center()) && y.contains(word.y.center()))
+                && !word
+                    .pieces
+                    .iter()
+                    .any(|piece| self.used.binary_search(piece).is_ok())
+        };
         lines
             .iter()
-            .filter_map(|line| line.filtered(is_free))
+            .filter_map(|line| line.filtered(&is_free))
             .collect()
     }
 
     fn add(&mut self, section: &Section) {
         if let Some(grid) = section.build(self.cells_left) {
             self.cells_left -= grid.rows.len() * grid.columns.len();
-            self.used.extend(pieces_of(std::slice::from_ref(&grid)));
+            self.mark_used(std::slice::from_ref(&grid));
             self.grids.push(grid);
         }
     }
@@ -241,7 +251,8 @@ impl Builder {
             && let Some(cut) = page_column_edge(&lines[run.clone()])
         {
             for keep_left in [true, false] {
-                let side = |line: &Line| line.filtered(|word| (word.x.center() < cut) == keep_left);
+                let side =
+                    |line: &Line| line.filtered(&|word| (word.x.center() < cut) == keep_left);
                 let side: Vec<Line> = lines[run.clone()].iter().filter_map(side).collect();
                 self.add_open_tables(&side, rules, page_columns - 1);
             }

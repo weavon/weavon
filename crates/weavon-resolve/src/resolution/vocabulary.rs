@@ -1,4 +1,4 @@
-use crate::json::{Fields, Json};
+use crate::json::Writer;
 use crate::names::{NonEmptyText, wire_enum};
 
 wire_enum! {
@@ -180,18 +180,20 @@ pub enum DiagnosticFix {
 }
 
 impl DiagnosticFix {
-    pub(super) fn json(&self) -> Json {
-        let base = |text| Fields::default().with("text", Json::text(text));
-        let fields = match self {
-            DiagnosticFix::Advice { text } => base(text),
-            DiagnosticFix::Edit { text, replace } => base(text)
-                .with("kind", Json::text("edit"))
-                .with("replace", Json::text(replace)),
-            DiagnosticFix::Argument { text, from, to } => base(text)
-                .with("kind", Json::text("argument"))
-                .with("from", Json::text(from))
-                .with("to", Json::text(to)),
-        };
-        fields.object()
+    pub(super) fn write_json(&self, w: &mut Writer) {
+        match self {
+            DiagnosticFix::Advice { text } => w.str("text", text.as_str()),
+            DiagnosticFix::Edit { text, replace } => {
+                w.str("text", text.as_str());
+                w.str("kind", "edit");
+                w.str("replace", replace);
+            }
+            DiagnosticFix::Argument { text, from, to } => {
+                w.str("text", text.as_str());
+                w.str("kind", "argument");
+                w.str("from", from.as_str());
+                w.str("to", to.as_str());
+            }
+        }
     }
 }

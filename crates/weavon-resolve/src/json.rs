@@ -1,102 +1,129 @@
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 
-pub(crate) enum Json {
-    Bool(bool),
-    Integer(i64),
-    Number(f64),
-    String(String),
-    Array(Vec<Json>),
-    Object(Vec<(&'static str, Json)>),
+use weavon_base::json::{Escapes, push_string};
+
+pub(crate) struct Writer {
+    out: String,
+    need_comma: bool,
 }
 
-impl Json {
-    pub(crate) fn text(value: impl ToString) -> Self {
-        Json::String(value.to_string())
-    }
-
-    pub(crate) fn array<T>(items: impl IntoIterator<Item = T>, json: impl Fn(T) -> Json) -> Self {
-        Json::Array(items.into_iter().map(json).collect())
-    }
-
-    pub(crate) fn render_line(&self) -> String {
-        let mut out = String::new();
-        self.write(&mut out);
-        out.push('\n');
-        out
-    }
-
-    fn write(&self, out: &mut String) {
-        match self {
-            Json::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
-            Json::Integer(value) => {
-                let _ = write!(out, "{value}");
-            }
-            Json::Number(value) => {
-                let _ = write!(out, "{}", if *value == 0.0 { 0.0 } else { *value });
-            }
-            Json::String(text) => {
-                weavon_base::json::push_string(out, text, weavon_base::json::Escapes::ControlsHex)
-            }
-            Json::Array(items) => {
-                out.push('[');
-                for (index, item) in items.iter().enumerate() {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    item.write(out);
-                }
-                out.push(']');
-            }
-            Json::Object(fields) => {
-                out.push('{');
-                for (index, (key, value)) in fields.iter().enumerate() {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    weavon_base::json::push_string(
-                        out,
-                        key,
-                        weavon_base::json::Escapes::ControlsHex,
-                    );
-                    out.push(':');
-                    value.write(out);
-                }
-                out.push('}');
-            }
-        }
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct Fields(Vec<(&'static str, Json)>);
-
-impl Fields {
-    pub(crate) fn with(mut self, key: &'static str, value: Json) -> Self {
-        self.0.push((key, value));
-        self
-    }
-
-    pub(crate) fn with_some(self, key: &'static str, value: Option<Json>) -> Self {
-        match value {
-            Some(value) => self.with(key, value),
-            None => self,
+impl Writer {
+    pub(crate) fn new_object() -> Self {
+        Self {
+            out: String::from("{"),
+            need_comma: false,
         }
     }
 
-    pub(crate) fn with_non_empty_list(self, key: &'static str, items: Vec<Json>) -> Self {
-        if items.is_empty() {
-            return self;
+    pub(crate) fn finish_line(mut self) -> String {
+        self.out.push_str("}\n");
+        self.out
+    }
+
+    fn sep(&mut self) {
+        if self.need_comma {
+            self.out.push(',');
         }
-        self.with(key, Json::Array(items))
+        self.need_comma = true;
     }
 
-    pub(crate) fn extend(mut self, other: Fields) -> Self {
-        self.0.extend(other.0);
-        self
+    #[inline(never)]
+    fn key(&mut self, key: &str) {
+        self.sep();
+        push_string(&mut self.out, key, Escapes::ControlsHex);
+        self.out.push(':');
     }
 
-    pub(crate) fn object(self) -> Json {
-        Json::Object(self.0)
+    #[inline(never)]
+    fn str_val(&mut self, text: &str) {
+        push_string(&mut self.out, text, Escapes::ControlsHex);
+    }
+
+    #[inline(never)]
+    fn display_val(&mut self, value: &dyn fmt::Display) {
+        let mut buf = String::new();
+        let _ = write!(buf, "{value}");
+        self.str_val(&buf);
+    }
+
+    #[inline(never)]
+    fn f64_val(&mut self, value: f64) {
+        let _ = write!(self.out, "{}", if value == 0.0 { 0.0 } else { value });
+    }
+
+    #[inline(never)]
+    pub(crate) fn str(&mut self, key: &str, value: &str) {
+        self.key(key);
+        self.str_val(value);
+    }
+
+    #[inline(never)]
+    pub(crate) fn display(&mut self, key: &str, value: &dyn fmt::Display) {
+        self.key(key);
+        self.display_val(value);
+    }
+
+    #[inline(never)]
+    pub(crate) fn bool(&mut self, key: &str, value: bool) {
+        self.key(key);
+        self.out.push_str(if value { "true" } else { "false" });
+    }
+
+    #[inline(never)]
+    pub(crate) fn i64(&mut self, key: &str, value: i64) {
+        self.key(key);
+        let _ = write!(self.out, "{value}");
+    }
+
+    #[inline(never)]
+    pub(crate) fn f64(&mut self, key: &str, value: f64) {
+        self.key(key);
+        self.f64_val(value);
+    }
+
+    #[inline(never)]
+    pub(crate) fn begin_obj(&mut self, key: &str) {
+        self.key(key);
+        self.out.push('{');
+        self.need_comma = false;
+    }
+
+    #[inline(never)]
+    pub(crate) fn end_obj(&mut self) {
+        self.out.push('}');
+        self.need_comma = true;
+    }
+
+    #[inline(never)]
+    pub(crate) fn begin_arr(&mut self, key: &str) {
+        self.key(key);
+        self.out.push('[');
+        self.need_comma = false;
+    }
+
+    #[inline(never)]
+    pub(crate) fn end_arr(&mut self) {
+        self.out.push(']');
+        self.need_comma = true;
+    }
+
+    #[inline(never)]
+    pub(crate) fn arr_obj(&mut self) {
+        self.sep();
+        self.out.push('{');
+        self.need_comma = false;
+    }
+
+    #[inline(never)]
+    pub(crate) fn arr_display(&mut self, value: &dyn fmt::Display) {
+        self.sep();
+        self.display_val(value);
+    }
+
+    #[inline(never)]
+    pub(crate) fn arr_f64(&mut self, value: f64) {
+        self.sep();
+        self.f64_val(value);
     }
 }
 
@@ -106,24 +133,29 @@ mod tests {
 
     #[test]
     fn strings_escape_quotes_and_control_characters() {
-        let json = Json::text("a\"\\\n\u{1}\u{7f}é").render_line();
-        assert_eq!(json, "\"a\\\"\\\\\\n\\u0001\\u007fé\"\n");
+        let mut w = Writer::new_object();
+        w.str("s", "a\"\\\n\u{1}\u{7f}é");
+        assert_eq!(w.finish_line(), "{\"s\":\"a\\\"\\\\\\n\\u0001\\u007fé\"}\n");
     }
 
     #[test]
     fn numbers_have_one_form() {
-        let numbers = [-0.0, 612.0, 0.0004, 1e21].map(Json::Number);
-        let json = Json::Array(numbers.into()).render_line();
-        assert_eq!(json, "[0,612,0.0004,1000000000000000000000]\n");
+        let mut w = Writer::new_object();
+        w.begin_arr("n");
+        for n in [-0.0, 612.0, 0.0004, 1e21] {
+            w.arr_f64(n);
+        }
+        w.end_arr();
+        assert_eq!(
+            w.finish_line(),
+            "{\"n\":[0,612,0.0004,1000000000000000000000]}\n"
+        );
     }
 
     #[test]
     fn absent_fields_are_not_written() {
-        let json = Fields::default()
-            .with("a", Json::Bool(true))
-            .with_some("b", None)
-            .with_non_empty_list("c", Vec::new())
-            .object();
-        assert_eq!(json.render_line(), "{\"a\":true}\n");
+        let mut w = Writer::new_object();
+        w.bool("a", true);
+        assert_eq!(w.finish_line(), "{\"a\":true}\n");
     }
 }

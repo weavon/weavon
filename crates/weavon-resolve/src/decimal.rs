@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::json::{Fields, Json};
+use crate::json::Writer;
 use crate::rational::Rational;
 
 /// The exact number `significand * 10^scale_pow10`.
@@ -55,10 +55,9 @@ impl Decimal {
         Rational::scaled(self.significand, self.scale_pow10)
     }
 
-    pub(crate) fn fields(self, amount: &'static str, scale: &'static str) -> Fields {
-        Fields::default()
-            .with(amount, Json::text(self.significand))
-            .with(scale, Json::Integer(i64::from(self.scale_pow10)))
+    pub(crate) fn write_fields(self, w: &mut Writer, amount: &'static str, scale: &'static str) {
+        w.display(amount, &self.significand);
+        w.i64(scale, i64::from(self.scale_pow10));
     }
 }
 

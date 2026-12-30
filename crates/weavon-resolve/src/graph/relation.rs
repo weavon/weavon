@@ -1,5 +1,5 @@
 use crate::decimal::Decimal;
-use crate::json::{Fields, Json};
+use crate::json::Writer;
 use crate::names::{FormulaText, NonEmpty, Probability, QuantityId, RelationId, wire_enum};
 use crate::selection::Evidence;
 
@@ -310,7 +310,7 @@ impl Relation {
         self.status
     }
 
-    pub(super) fn json(&self) -> Json {
+    pub(super) fn write_json(&self, w: &mut Writer) {
         let Claim {
             id,
             equation,
@@ -319,51 +319,54 @@ impl Relation {
             other_periods,
             ..
         } = &self.claim;
-        let coefficients = match equation {
-            Equation::WeightedSum(terms) => terms
-                .iter()
-                .map(|(_, factor)| factor.fields("amount_i128", "scale_pow10").object())
-                .collect(),
-            _ => Vec::new(),
-        };
-        let tolerance = self
-            .tolerance
+        w.str("id", id.as_str());
+        w.str("kind", equation.kind());
+        w.str("origin", origin.name());
+        w.begin_arr("inputs");
+        for input in equation.inputs() {
+            w.arr_display(input);
+        }
+        w.end_arr();
+        w.str("output", output.as_str());
+        if let Equation::WeightedSum(terms) = equation {
+            w.begin_arr("coefficients");
+            for (_, factor) in terms.iter() {
+                w.arr_obj();
+                factor.write_fields(w, "amount_i128", "scale_pow10");
+                w.end_obj();
+            }
+            w.end_arr();
+        }
+        if let Some(formula) = &self.formula {
+            w.str("formula_expr", formula.as_str());
+        }
+        w.begin_obj("tolerance");
+        self.tolerance
             .max_abs_error
-            .fields("max_abs_error_i128", "scale_pow10")
-            .with("basis", Json::text(self.tolerance.basis));
-        let (status, detail) = match self.status {
-            RelationStatus::Proven => ("proven", Fields::default()),
-            RelationStatus::Candidate => ("candidate", Fields::default()),
-            RelationStatus::Discrepancy { observed_residual } => (
-                "discrepancy",
-                observed_residual.fields("observed_residual_i128", "observed_residual_scale_pow10"),
-            ),
-            RelationStatus::Refused(reason) => (
-                "refused",
-                Fields::default().with("refusal_reason", Json::text(reason)),
-            ),
-        };
+            .write_fields(w, "max_abs_error_i128", "scale_pow10");
+        w.str("basis", self.tolerance.basis.as_str());
+        w.end_obj();
         let held = i64::from(other_periods.held) + i64::from(self.holds);
-        Fields::default()
-            .with("id", Json::text(id))
-            .with("kind", Json::text(equation.kind()))
-            .with("origin", Json::text(origin.name()))
-            .with("inputs", Json::array(equation.inputs(), Json::text))
-            .with("output", Json::text(output))
-            .with_non_empty_list("coefficients", coefficients)
-            .with_some("formula_expr", self.formula.as_ref().map(Json::text))
-            .with("tolerance", tolerance.object())
-            .with(
-                "periods_tested",
-                Json::Integer(i64::from(other_periods.tested) + 1),
-            )
-            .with("periods_held", Json::Integer(held))
-            .with_some(
-                "chance_match_rate",
-                (origin != &Origin::XlsxFormula).then(|| Json::Number(origin.chance().get())),
-            )
-            .with("status", Json::text(status))
-            .extend(detail)
-            .object()
+        w.i64("periods_tested", i64::from(other_periods.tested) + 1);
+        w.i64("periods_held", held);
+        if origin != &Origin::XlsxFormula {
+            w.f64("chance_match_rate", origin.chance().get());
+        }
+        match self.status {
+            RelationStatus::Proven => w.str("status", "proven"),
+            RelationStatus::Candidate => w.str("status", "candidate"),
+            RelationStatus::Discrepancy { observed_residual } => {
+                w.str("status", "discrepancy");
+                observed_residual.write_fields(
+                    w,
+                    "observed_residual_i128",
+                    "observed_residual_scale_pow10",
+                );
+            }
+            RelationStatus::Refused(reason) => {
+                w.str("status", "refused");
+                w.str("refusal_reason", reason.as_str());
+            }
+        }
     }
 }

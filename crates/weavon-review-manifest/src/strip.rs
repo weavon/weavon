@@ -4,7 +4,6 @@
 //! `weavon redact --verify` must call [`review_manifest_stripped`].
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 use std::fmt;
 use std::ops::Range;
 
@@ -81,11 +80,13 @@ pub fn strip_review_manifests(parts: &mut Vec<PackagePart>) -> Result<StripRepor
             ),
             None => removed.extend(numbered_props(item)),
         }
-        removed.insert(rels_name);
+        removed.push(rels_name);
     }
     if removed.is_empty() {
         return Ok(StripReport::default());
     }
+    weavon_base::sort::sort_unstable(&mut removed);
+    removed.dedup();
 
     let mut edits = Vec::new();
     for (index, part) in parts.iter().enumerate() {
@@ -141,8 +142,8 @@ pub fn review_manifest_stripped(parts: &[PackagePart]) -> Result<bool, StripErro
 
 /// Returns the keys of the custom XML parts that name the manifest schema. A
 /// custom XML part is in `customXml/`, or a custom XML relationship names it.
-fn manifest_parts(parts: &[PackagePart]) -> Result<BTreeSet<String>, StripError> {
-    let mut targets = BTreeSet::new();
+fn manifest_parts(parts: &[PackagePart]) -> Result<Vec<String>, StripError> {
+    let mut targets: Vec<String> = Vec::new();
     for part in parts
         .iter()
         .filter(|part| key(&part.name).ends_with(".rels"))
@@ -154,16 +155,20 @@ fn manifest_parts(parts: &[PackagePart]) -> Result<BTreeSet<String>, StripError>
                 .map(|relationship| relationship.target),
         );
     }
-    let mut found = BTreeSet::new();
+    weavon_base::sort::sort_unstable(&mut targets);
+    targets.dedup();
+    let mut found: Vec<String> = Vec::new();
     for part in parts {
         let name = key(&part.name);
         if !name.ends_with(".rels")
-            && (name.starts_with("customxml/") || targets.contains(&name))
+            && (name.starts_with("customxml/") || targets.binary_search(&name).is_ok())
             && names_manifest(&part.data)
         {
-            found.insert(name);
+            found.push(name);
         }
     }
+    weavon_base::sort::sort_unstable(&mut found);
+    found.dedup();
     Ok(found)
 }
 

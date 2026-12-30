@@ -5,8 +5,6 @@ mod align;
 mod classify;
 mod types;
 
-use std::collections::{HashMap, HashSet};
-
 use self::align::{Alignment, Item, Key, align};
 use self::classify::Merge;
 pub use self::types::{
@@ -290,9 +288,10 @@ fn pull_back(
     Ok((tier, outcomes, comments))
 }
 
-fn duplicate_anchor<'a>(mut locators: impl Iterator<Item = &'a Locator>) -> bool {
-    let mut seen = HashSet::new();
-    locators.any(|locator| !seen.insert(locator))
+fn duplicate_anchor<'a>(locators: impl Iterator<Item = &'a Locator>) -> bool {
+    let mut seen: Vec<&str> = locators.map(Locator::as_str).collect();
+    weavon_base::sort::sort_unstable(&mut seen);
+    seen.windows(2).any(|pair| pair[0] == pair[1])
 }
 
 fn base_items<'a>(base: &'a [BaseBlock<'_>]) -> Vec<Item<'a>> {
@@ -355,12 +354,14 @@ fn check_tags<'a>(
     known: impl Iterator<Item = &'a Prepared<'a>>,
     has_embedded: bool,
 ) -> Result<(), Refusal> {
-    let texts: HashMap<Key, &NormalizedText> =
+    let mut texts: Vec<(Key, &NormalizedText)> =
         known.map(|block| (block.key, &block.text)).collect();
+    weavon_base::sort::sort_unstable_by(&mut texts, |a, b| a.0.cmp(&b.0));
     let mut is_related = has_embedded;
     for entry in sidecar.blocks() {
-        if let Some(text) = texts.get(&entry_key(entry)) {
-            if key.tag(&entry.block_id, text) != entry.exported_hmac_sha256 {
+        let wanted = entry_key(entry);
+        if let Ok(pos) = texts.binary_search_by(|(k, _)| k.cmp(&wanted)) {
+            if key.tag(&entry.block_id, texts[pos].1) != entry.exported_hmac_sha256 {
                 return Err(Refusal::TamperedSidecar);
             }
             is_related = true;

@@ -76,9 +76,10 @@ pub(crate) fn fold_without_spaces(text: &str) -> String {
         .collect()
 }
 
-pub(crate) fn find(phrases: &[&str], words: &[String]) -> Vec<Range<usize>> {
+#[inline(never)]
+pub(crate) fn find(phrases: &str, words: &[String]) -> Vec<Range<usize>> {
     let mut found = Vec::new();
-    for phrase in phrases {
+    for phrase in phrases.split('\n').filter(|p| !p.is_empty()) {
         let items: Vec<Item> = phrase.split(' ').map(Item::parse).collect();
         for start in 0..words.len() {
             if let Some(end) = match_at(&items, words, start) {
@@ -89,8 +90,17 @@ pub(crate) fn find(phrases: &[&str], words: &[String]) -> Vec<Range<usize>> {
     found
 }
 
-pub(crate) fn has(phrases: &[&str], words: &[String]) -> bool {
-    !find(phrases, words).is_empty()
+#[inline(never)]
+pub(crate) fn has(phrases: &str, words: &[String]) -> bool {
+    for phrase in phrases.split('\n').filter(|p| !p.is_empty()) {
+        let items: Vec<Item> = phrase.split(' ').map(Item::parse).collect();
+        for start in 0..words.len() {
+            if match_at(&items, words, start).is_some() {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[derive(Clone, Copy)]
@@ -181,7 +191,7 @@ mod tests {
 
     #[test]
     fn phrases_match_choices_options_numbers_and_ends() {
-        let matches = |phrase: &str, text: &str| has(&[phrase], &split_words(text));
+        let matches = |phrase: &str, text: &str| has(phrase, &split_words(text));
         assert!(matches("date of? birth|hire", "Your date of birth"));
         assert!(matches("date of? birth|hire", "Date hire"));
         assert!(!matches("date of? birth|hire", "Date of the birth"));
