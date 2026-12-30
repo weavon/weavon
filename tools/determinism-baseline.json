@@ -125,7 +125,7 @@
       "The linter receives an ordered list of inputs."
     ],
     "crates/weavon-cli/src/subcommands/output_record.rs": [
-      12,
+      11,
       "Output records sort paths before publication. Other passes retain independent entries or copy distinct keys."
     ],
     "crates/weavon-cli/src/subcommands/pdf/edit.rs": [

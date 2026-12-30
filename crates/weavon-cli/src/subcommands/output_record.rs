@@ -576,7 +576,8 @@ pub(super) fn recover_interrupted_build(root: &Path, lock: LockState) {
     }
     let text = read_pending(root);
     let mut record = OutputRecord::load(root);
-    let mut written: HashMap<String, (Entry, bool)> = HashMap::new();
+    let mut written: HashMap<String, Entry> = HashMap::new();
+    let mut confirmed: HashSet<String> = HashSet::new();
     for line in text.lines() {
         let (entry, is_written) = match line.strip_prefix(INTENT) {
             Some(intent) => (parse_line(&intent.replace(INTENT, "\t")), false),
@@ -584,15 +585,21 @@ pub(super) fn recover_interrupted_build(root: &Path, lock: LockState) {
             None => continue,
         };
         if let Some(entry) = entry {
-            written.insert(lookup_key(&entry.path), (entry, is_written));
+            let key = lookup_key(&entry.path);
+            if is_written {
+                confirmed.insert(key.clone());
+            } else {
+                confirmed.remove(&key);
+            }
+            written.insert(key, entry);
         }
     }
     let mut recovered = 0usize;
-    written.retain(|_, (entry, is_written)| {
+    written.retain(|key, entry| {
         let is_current =
             hash_output(&root.join(decode(&entry.path))).as_deref() == Some(entry.hash.as_str());
         recovered += usize::from(is_current);
-        is_current || *is_written
+        is_current || confirmed.contains(key)
     });
     record.dirty |= !written.is_empty();
     let planned: HashMap<String, String> = text
@@ -614,7 +621,6 @@ pub(super) fn recover_interrupted_build(root: &Path, lock: LockState) {
         }
     }
     record.interrupted = interrupted;
-    let written = written.into_iter().map(|(key, (entry, _))| (key, entry));
     record.entries.extend(written);
     record.finish();
     if recovered > 0 {

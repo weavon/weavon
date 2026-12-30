@@ -118,10 +118,11 @@ pub(super) fn render_rows(
         std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(worker_count);
             for _ in 0..worker_count {
-                if let Ok(handle) = std::thread::Builder::new()
-                    .stack_size(crate::CONVERSION_STACK_BYTES)
-                    .spawn_scoped(scope, run_worker)
-                {
+                if let Ok(handle) = crate::runtime_helpers::spawn_scoped(
+                    scope,
+                    Some(crate::CONVERSION_STACK_BYTES),
+                    Box::new(run_worker),
+                ) {
                     handles.push(handle);
                 }
             }

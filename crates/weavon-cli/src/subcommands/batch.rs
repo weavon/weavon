@@ -356,9 +356,10 @@ fn run_workers(threads: usize, worker: &(dyn Fn() + Sync)) -> Result<()> {
     let ready = Mutex::new(false);
     std::thread::scope(|scope| {
         start_workers(threads, &ready, || {
-            std::thread::Builder::new()
-                .stack_size(crate::CONVERSION_STACK_BYTES)
-                .spawn_scoped(scope, || {
+            crate::runtime_helpers::spawn_scoped(
+                scope,
+                Some(crate::CONVERSION_STACK_BYTES),
+                Box::new(|| {
                     if *ready
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -366,8 +367,9 @@ fn run_workers(threads: usize, worker: &(dyn Fn() + Sync)) -> Result<()> {
                         let _pool = crate::lua::enable_thread_pool();
                         worker();
                     }
-                })
-                .map(drop)
+                }),
+            )
+            .map(drop)
         })
     })
 }

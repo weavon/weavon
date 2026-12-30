@@ -411,8 +411,10 @@ impl Pipes {
         let (tx, events) = mpsc::sync_channel(4);
         let (send, input) = mpsc::sync_channel::<Vec<u8>>(2);
         let reader = tx.clone();
-        thread::Builder::new()
-            .spawn_scoped(scope, move || {
+        crate::runtime_helpers::spawn_scoped(
+            scope,
+            None,
+            Box::new(move || {
                 loop {
                     let mut buf = vec![0; 16384];
                     let event = match stdout.read(&mut buf) {
@@ -429,11 +431,14 @@ impl Pipes {
                         break;
                     }
                 }
-            })
-            .map_err(|_| Error::Io)?;
+            }),
+        )
+        .map_err(|_| Error::Io)?;
         let writer = tx.clone();
-        thread::Builder::new()
-            .spawn_scoped(scope, move || {
+        crate::runtime_helpers::spawn_scoped(
+            scope,
+            None,
+            Box::new(move || {
                 for _ in 0..2 {
                     let Ok(bytes) = input.recv() else { return };
                     if stdin.write_all(&bytes).is_err() {
@@ -443,18 +448,22 @@ impl Pipes {
                 }
                 drop(stdin);
                 let _ = writer.send(Event::Sent);
-            })
-            .map_err(|_| Error::Io)?;
-        thread::Builder::new()
-            .spawn_scoped(scope, move || {
+            }),
+        )
+        .map_err(|_| Error::Io)?;
+        crate::runtime_helpers::spawn_scoped(
+            scope,
+            None,
+            Box::new(move || {
                 let event = match io::copy(&mut stderr.take(MAX_STDERR + 1), &mut io::sink()) {
                     Ok(count) if count <= MAX_STDERR => Event::Stderr,
                     Ok(_) => Event::Failed(Error::StderrLimit),
                     Err(_) => Event::Failed(Error::Io),
                 };
                 let _ = tx.send(event);
-            })
-            .map_err(|_| Error::Io)?;
+            }),
+        )
+        .map_err(|_| Error::Io)?;
         Ok(Self {
             events,
             send,

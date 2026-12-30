@@ -351,16 +351,28 @@ fn terminal_output_error(format: &str) -> BoxError {
 /// line. The conversion runs on its own thread with the stack that the
 /// nesting limit of the program needs, so the stack of the caller is safe.
 pub fn run(settings: Settings, positional: Vec<String>) -> weavon::Result<()> {
-    std::thread::Builder::new()
-        .stack_size(crate::CONVERSION_STACK_BYTES)
-        .spawn(move || run_with(settings, positional, RunHooks::default()))
+    let mut outcome = None;
+    let joined = std::thread::scope(|scope| -> weavon::Result<bool> {
+        let handle = crate::runtime_helpers::spawn_scoped(
+            scope,
+            Some(crate::CONVERSION_STACK_BYTES),
+            Box::new(|| {
+                outcome = Some(run_with(settings, positional, RunHooks::default()));
+            }),
+        )
         .map_err(|error| {
             Error::ShouldNeverHappen(say!("The conversion thread: {}", display: error).into())
-        })?
-        .join()
-        .unwrap_or_else(|_| {
-            Err(Error::ShouldNeverHappen(cold!("The conversion thread stopped.").into()).into())
         })?;
+        Ok(handle.join().is_ok())
+    })?;
+    if !joined {
+        return Err(Error::ShouldNeverHappen(
+            cold!("The conversion thread stopped.").into(),
+        ));
+    }
+    outcome.unwrap_or_else(|| {
+        Err(Error::ShouldNeverHappen(cold!("The conversion thread stopped.").into()).into())
+    })?;
     Ok(())
 }
 
