@@ -469,8 +469,7 @@ impl<'a> Parser<'a> {
             let start = *index;
             while let Some(arg) = tokens.get(*index).filter(|_| *index - start < limit) {
                 if is_macro(arg)
-                    || !whole
-                        && !(name == "Lk" && *index > start)
+                    || !(whole || name == "Lk" && *index > start)
                         && (name != "St" && delimiter(arg.text) || opens_or_joins(arg))
                 {
                     break;
@@ -639,7 +638,7 @@ impl<'a> Parser<'a> {
             "Xr" => {
                 let label = values
                     .get(1)
-                    .map_or_else(|| arg.into(), |s| weavon_data::concat4(&*arg, "(", s, ")"));
+                    .map_or_else(|| arg.into(), |s| weavon_data::concat4(arg, "(", s, ")"));
                 vec![Inline::span(attr(name), vec![Inline::Str(label.into())])]
             },
             "Lk" | "Mt" => {

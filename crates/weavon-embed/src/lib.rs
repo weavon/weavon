@@ -156,9 +156,7 @@ fn external<'a>(
         let (processed, _) =
             css::process(&item.bytes, &item.base, Some(&item.import_key), fetcher)?;
         let text = to_text(&processed)?;
-        if !contains_tag(&text, b"</")
-            && !attribute(attributes, "media").is_some_and(|media| !media.is_empty())
-        {
+        if !contains_tag(&text, b"</") && attribute(attributes, "media").is_none_or(str::is_empty) {
             fetcher.charge(text.len())?;
             return Ok(External::Inline {
                 mime: Some("text/css".into()),

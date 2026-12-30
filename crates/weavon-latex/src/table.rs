@@ -45,7 +45,7 @@ impl LatexWriter<'_> {
         let long = self.record_caption_text(&table.caption)?;
         let repeat_caption = !long.is_empty() && table.attr.has_class("repeat-caption");
         let empty = table.caption.long.is_empty() && table.caption.short.is_none();
-        let has_caption = !long.is_empty() || (!table.attr.id.is_empty() && !(unnumbered && empty));
+        let has_caption = !long.is_empty() || !(table.attr.id.is_empty() || unnumbered && empty);
         let caption_above = self.options.table_caption_position == CaptionPosition::CaptionAbove;
         let uncaptioned = !has_caption || unnumbered;
         let has_head = !table.head.rows.is_empty() && !table.col_specs.is_empty();
@@ -276,8 +276,9 @@ impl LatexWriter<'_> {
         let any_sized = columns
             .iter()
             .any(|c| c.explicit && c.width.is_some_and(|w| w > 0.0));
+        let has_pause = self.beamer && rows.iter().flat_map(|row| &row.cells).any(is_pause_cell);
         if !any_sized
-            && !(self.beamer && rows.iter().flat_map(|row| &row.cells).any(is_pause_cell))
+            && !has_pause
             && !self.options.prefer_ascii
             && !self
                 .options

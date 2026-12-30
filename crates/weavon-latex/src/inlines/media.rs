@@ -133,7 +133,7 @@ impl LatexWriter<'_> {
             let prefix = &item.contents[..item.contents.len().min(1024)];
             std::str::from_utf8(prefix).is_ok_and(|head| head.contains("<svg"))
         };
-        if !is_svg_mime && !(is_svg_ext && is_svg_bytes) {
+        if !(is_svg_mime || is_svg_ext && is_svg_bytes) {
             return None;
         }
         let png_path = companion_png_path(lookup_key);

@@ -309,6 +309,10 @@ fn text_blocks(
                 line,
             ));
         } else {
+            let hanging_indent = indented
+                && previous.as_ref().is_some_and(|before| {
+                    before.bbox.x0() - geometry.left < MARGIN_EM * before.size
+                });
             match last {
                 Some(group)
                     if !style_break
@@ -327,10 +331,7 @@ fn text_blocks(
                     if matches!(group.kind, GroupKind::Text)
                         && !gap_break
                         && !style_break
-                        && !(indented
-                            && previous.as_ref().is_some_and(|before| {
-                                before.bbox.x0() - geometry.left < MARGIN_EM * before.size
-                            })) =>
+                        && !hanging_indent =>
                 {
                     group.push(line);
                 }

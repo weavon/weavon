@@ -301,7 +301,7 @@ impl State<'_> {
                     let lines = text
                         .lines()
                         .filter(|line| {
-                            !comment(line) && !(line.starts_with('[') && line.ends_with(']'))
+                            !(comment(line) || line.starts_with('[') && line.ends_with(']'))
                         })
                         .collect::<Vec<_>>();
                     let text = lines.join("\n");

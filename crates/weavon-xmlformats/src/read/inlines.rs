@@ -374,7 +374,7 @@ impl<'a> Read<'a, '_> {
             _ => None,
         };
         if let Some((href, fragment, title)) = destination {
-            let target = href.map_or_else(|| weavon_data::concat2("#", &*fragment), str::to_owned);
+            let target = href.map_or_else(|| weavon_data::concat2("#", fragment), str::to_owned);
             if label.is_empty() {
                 label.push(Inline::Str(target.clone().into()));
             }

@@ -636,8 +636,8 @@ impl LatexWriter<'_> {
             }
             _ => (false, false),
         };
-        let write_anchor =
-            !moved_id && !(self.beamer && attr.has_class("notes")) && !attr.id.is_empty();
+        let is_notes = self.beamer && attr.has_class("notes");
+        let write_anchor = !moved_id && !is_notes && !attr.id.is_empty();
         let anchor_deferred = if write_anchor {
             // The contents come before the anchor, so a heading in them ends
             // the heading state first.

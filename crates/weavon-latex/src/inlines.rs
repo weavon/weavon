@@ -65,7 +65,7 @@ impl LatexWriter<'_> {
                 && !matches!(previous, Some(Inline::Quoted(..)))
                 && match &inlines[i] {
                     Inline::Str(text) => {
-                        !text.is_empty() && !(after_break && text.starts_with(NBSP))
+                        !(text.is_empty() || after_break && text.starts_with(NBSP))
                     }
                     Inline::Space => true,
                     Inline::SoftBreak => wraps,
