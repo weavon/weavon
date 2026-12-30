@@ -336,37 +336,50 @@ fn svg_px(raw: &str) -> Option<u32> {
 }
 
 const B64_ENC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const B64_SKIP: u8 = u8::MAX;
+
+static B64_DEC: [u8; 256] = {
+    let mut values = [B64_SKIP; 256];
+    let mut value = 0;
+    while value < B64_ENC.len() {
+        values[B64_ENC[value] as usize] = value as u8;
+        value += 1;
+    }
+    values
+};
+
+/// Appends standard Base64 with `=` padding to `out`.
+pub fn base64_encode_into(bytes: &[u8], out: &mut Vec<u8>) {
+    let digit = |bits: u8| B64_ENC[usize::from(bits & 63)];
+    let encode = |&[a, b, c]: &[u8; 3], out: &mut [u8; 4]| {
+        out[0] = digit(a >> 2);
+        out[1] = digit((a << 4) | (b >> 4));
+        out[2] = digit((b << 2) | (c >> 6));
+        out[3] = digit(c);
+    };
+    let start = out.len();
+    out.resize(start + bytes.len().div_ceil(3) * 4, b'=');
+    let (groups, _) = out.at_mut(start..).as_chunks_mut::<4>();
+    let mut groups = groups.iter_mut();
+    let (triples, rest) = bytes.as_chunks::<3>();
+    for (triple, group) in triples.iter().zip(&mut groups) {
+        encode(triple, group);
+    }
+    if let (Some(&first), Some(group)) = (rest.first(), groups.next()) {
+        let second = rest.get(1).copied();
+        encode(&[first, second.unwrap_or_default(), 0], group);
+        group[3] = b'=';
+        if second.is_none() {
+            group[2] = b'=';
+        }
+    }
+}
 
 /// Encodes `bytes` to standard Base64 with `=` padding.
 pub fn base64_encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = u32::from(chunk.copy_at(0));
-        let b1 = if chunk.len() > 1 {
-            u32::from(chunk[1])
-        } else {
-            0
-        };
-        let b2 = if chunk.len() > 2 {
-            u32::from(chunk[2])
-        } else {
-            0
-        };
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(char::from(B64_ENC[((triple >> 18) & 0x3F) as usize]));
-        out.push(char::from(B64_ENC[((triple >> 12) & 0x3F) as usize]));
-        if chunk.len() > 1 {
-            out.push(char::from(B64_ENC[((triple >> 6) & 0x3F) as usize]));
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(char::from(B64_ENC[(triple & 0x3F) as usize]));
-        } else {
-            out.push('=');
-        }
-    }
-    out
+    let mut out = Vec::with_capacity(bytes.len().div_ceil(3) * 4);
+    base64_encode_into(bytes, &mut out);
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// Decodes a data URI and returns its MIME type and content within the byte limit.
@@ -404,11 +417,12 @@ fn decode_marked_data_uri(
     let max_usize = usize::try_from(max_bytes).unwrap_or(usize::MAX);
     let is_base64 = (meta.rsplit_once(';')).is_some_and(|(_, mark)| marks_base64(mark));
     let bytes = if is_base64 {
-        let mut raw = payload.as_bytes();
-        decode_base64_bytes(
-            std::iter::from_fn(|| next_percent_byte(&mut raw)),
-            max_usize,
-        )?
+        if payload.as_bytes().contains(&b'%') {
+            let decoded = decode_percent_bytes(payload, payload.len())?;
+            decode_base64_slice(&decoded, max_usize)?
+        } else {
+            decode_base64_slice(payload.as_bytes(), max_usize)?
+        }
     } else {
         decode_percent_bytes(payload, max_usize)?
     };
@@ -442,53 +456,57 @@ fn next_percent_byte(raw: &mut &[u8]) -> Option<u8> {
 }
 
 fn base64_value(byte: u8) -> Option<u8> {
-    match byte {
-        b'A'..=b'Z' => Some(byte - b'A'),
-        b'a'..=b'z' => Some(byte - b'a' + 26),
-        b'0'..=b'9' => Some(byte - b'0' + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
-    }
+    let value = B64_DEC[usize::from(byte)];
+    (value != B64_SKIP).then_some(value)
 }
 
 /// Decodes Base64 and skips characters outside its alphabet.
 /// Returns `None` if the decoded data exceeds `max_bytes`.
 pub fn base64_decode_lenient(input: &str, max_bytes: usize) -> Option<Vec<u8>> {
-    decode_lenient_bytes(input.bytes(), max_bytes)
+    decode_lenient_slice(input.as_bytes(), max_bytes)
 }
 
 pub(crate) fn base64_decode_percent_lenient(input: &str, max_bytes: usize) -> Option<Vec<u8>> {
-    let mut raw = input.as_bytes();
-    decode_lenient_bytes(
-        std::iter::from_fn(|| next_percent_byte(&mut raw)),
-        max_bytes,
-    )
-}
-
-fn decode_lenient_bytes(mut input: impl Iterator<Item = u8>, max_bytes: usize) -> Option<Vec<u8>> {
-    decode_lenient_bytes_dyn(&mut input, max_bytes)
+    if input.as_bytes().contains(&b'%') {
+        let decoded = decode_percent_bytes(input, input.len())?;
+        decode_lenient_slice(&decoded, max_bytes)
+    } else {
+        decode_lenient_slice(input.as_bytes(), max_bytes)
+    }
 }
 
 #[inline(never)]
-fn decode_lenient_bytes_dyn(
-    input: &mut dyn Iterator<Item = u8>,
-    max_bytes: usize,
-) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut bits = 0;
-    let mut pending = 0u16;
-    for value in input.filter_map(base64_value) {
-        pending = (pending << 6) | u16::from(value);
+fn decode_lenient_slice(input: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
+    let cap = (input.len() / 4)
+        .saturating_mul(3)
+        .saturating_add(3)
+        .min(max_bytes);
+    let mut out = Vec::with_capacity(cap);
+    let (mut pending, mut bits) = (0u32, 0u32);
+    for &byte in input {
+        let value = B64_DEC[usize::from(byte)];
+        if value == B64_SKIP {
+            continue;
+        }
+        pending = (pending << 6) | u32::from(value);
         bits += 6;
-        if bits >= 8 {
-            if out.len() == max_bytes {
+        if bits == 24 {
+            if max_bytes - out.len() < 3 {
                 return None;
             }
-            bits -= 8;
-            out.push((pending >> bits) as u8);
-            pending &= (1 << bits) - 1;
+            let [_, a, b, c] = pending.to_be_bytes();
+            out.extend_from_slice(&[a, b, c]);
+            bits = 0;
         }
+    }
+    if bits >= 8 {
+        pending <<= 24 - bits;
+        let [_, bytes @ ..] = pending.to_be_bytes();
+        let tail = (bits / 8) as usize;
+        if max_bytes - out.len() < tail {
+            return None;
+        }
+        out.extend_from_slice(&bytes[..tail]);
     }
     Some(out)
 }
@@ -496,20 +514,16 @@ fn decode_lenient_bytes_dyn(
 /// Decodes standard Base64 (ignoring ASCII whitespace). Returns `None` on
 /// invalid characters or malformed padding.
 pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
-    decode_base64_bytes(input.bytes(), usize::MAX)
-}
-
-fn decode_base64_bytes(mut input: impl Iterator<Item = u8>, limit: usize) -> Option<Vec<u8>> {
-    decode_base64_bytes_dyn(&mut input, limit)
+    decode_base64_slice(input.as_bytes(), usize::MAX)
 }
 
 #[inline(never)]
-fn decode_base64_bytes_dyn(input: &mut dyn Iterator<Item = u8>, limit: usize) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
+fn decode_base64_slice(input: &[u8], limit: usize) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity((input.len() / 4).saturating_mul(3).min(limit));
     let mut buf = [0u8; 4];
     let mut count = 0usize;
     let mut pad = 0usize;
-    for b in input {
+    for &b in input {
         if b.is_ascii_whitespace() {
             continue;
         }
@@ -719,9 +733,28 @@ mod tests {
     fn base64_roundtrips() {
         for sample in [&b""[..], b"f", b"fo", b"foo", b"foob", b"fooba", b"foobar"] {
             let enc = base64_encode(sample);
+            let mut prefixed = b"prefix:".to_vec();
+            base64_encode_into(sample, &mut prefixed);
+            assert_eq!(prefixed, format!("prefix:{enc}").as_bytes());
             let dec = base64_decode(&enc).unwrap_or_default();
             assert_eq!(dec, sample);
+            assert_eq!(
+                base64_decode_lenient(&enc, sample.len()),
+                Some(sample.to_vec())
+            );
+            if !sample.is_empty() {
+                assert_eq!(base64_decode_lenient(&enc, sample.len() - 1), None);
+            }
         }
+        assert_eq!(
+            base64_decode_percent_lenient("aGk%3D", 2).as_deref(),
+            Some(&b"hi"[..])
+        );
+        assert_eq!(
+            base64_decode_lenient("éYWJj\r\nZGVm", 6).as_deref(),
+            Some(&b"abcdef"[..])
+        );
+        assert_eq!(base64_decode_lenient("éYWJj\r\nZGVm", 5), None);
         assert!(base64_decode("!!!").is_none());
     }
 

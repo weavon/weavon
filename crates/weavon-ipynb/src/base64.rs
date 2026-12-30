@@ -1,20 +1,21 @@
-use weavon_archive::media::base64_encode;
+use weavon_archive::media::base64_encode_into;
 
 const LINE_WIDTH: usize = 76;
 
 pub(crate) fn encode_lines(bytes: &[u8]) -> String {
     let lines = bytes.chunks(LINE_WIDTH / 4 * 3);
-    let mut out = String::with_capacity(lines.len().saturating_mul(LINE_WIDTH + 1));
+    let mut out = Vec::with_capacity(lines.len().saturating_mul(LINE_WIDTH + 1));
     for line in lines {
-        out.push_str(&base64_encode(line));
-        out.push('\n');
+        base64_encode_into(line, &mut out);
+        out.push(b'\n');
     }
-    out
+    String::from_utf8(out).unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use weavon_archive::media::base64_encode;
 
     #[test]
     fn encode_lines_breaks_after_76_characters() {

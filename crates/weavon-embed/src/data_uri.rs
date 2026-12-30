@@ -1,6 +1,6 @@
 use crate::Result;
 use std::borrow::Cow;
-use weavon_archive::media::base64_encode;
+use weavon_archive::media::base64_encode_into;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_core::Error;
 use weavon_core::shared::{IntoText, has_byte};
@@ -46,7 +46,7 @@ pub(crate) fn data_uri(mime: &str, bytes: &[u8]) -> Result<String> {
         }
     } else {
         uri.extend_from_slice(b";base64,");
-        uri.extend_from_slice(base64_encode(bytes).as_bytes());
+        base64_encode_into(bytes, &mut uri);
     }
     Ok(String::from_utf8(uri).unwrap_or_default())
 }
