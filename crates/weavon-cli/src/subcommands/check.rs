@@ -551,6 +551,15 @@ fn check_input(input: &str, sandbox: bool, bundle: bool) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn pdf_or_sniffed(bytes: &[u8], fallback: &'static str) -> String {
+    if weavon_cos::Version::from_header(bytes).is_some() {
+        FormatId::Pdf.as_str()
+    } else {
+        fallback
+    }
+    .to_owned()
+}
+
 fn run(
     request: Request<'_>,
     input: &str,
@@ -589,7 +598,7 @@ fn run(
                 .rsplit_once('.')
                 .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("pdf"))
         {
-            settings.from = Some(sniffed.format.to_owned());
+            settings.from = Some(pdf_or_sniffed(&bytes, sniffed.format));
         }
     }
     let pdf_input = settings

@@ -20,6 +20,20 @@ use weavon_cos::{CosDoc, CosLimits, Indirect, Object, Xmp};
 const STALE: &str = "E_FOR_UPSTREAM_MISMATCH";
 const UNSAFE: &str = "E_XML_UNSAFE";
 const PROFILE: &str = "FX-PROFILE-MISMATCH";
+const PDF_HEADER_WINDOW: u64 = 1024;
+const INVOICE_FILES: [&str; 4] = [
+    "factur-x.xml",
+    "xrechnung.xml",
+    "zugferd-invoice.xml",
+    "ZUGFeRD-invoice.xml",
+];
+const INVOICE_XMP_NAMESPACES: [&str; 5] = [
+    "urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#",
+    "urn:zugferd:pdfa:CrossIndustryDocument:invoice:1p0#",
+    "urn:zugferd:pdfa:CrossIndustryDocument:invoice:2p0#",
+    "urn:ferd:pdfa:CrossIndustryDocument:invoice:1p0#",
+    "urn:zugferd:pdfa:CrossIndustryDocument:invoice:2p1#",
+];
 
 fn closure_path(sha: Digest32) -> PathBuf {
     crate::pack_loader::packs_dir()
@@ -92,8 +106,10 @@ fn read_input(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     use std::io::Read;
     let mut file = weavon::open_regular_nofollow(path)?;
     let mut bytes = Vec::new();
-    file.by_ref().take(5).read_to_end(&mut bytes)?;
-    let limit = if bytes == b"%PDF-" {
+    file.by_ref()
+        .take(PDF_HEADER_WINDOW)
+        .read_to_end(&mut bytes)?;
+    let limit = if weavon_cos::Version::from_header(&bytes).is_some() {
         records::MAX_PDF_BODY
     } else {
         records::MAX_XML
@@ -119,21 +135,23 @@ fn embedded(bytes: &[u8], profile: &str) -> Option<Invoice> {
     let Indirect::Object(Object::Array(files)) = doc.resolve(catalog.get(b"AF")?).ok()? else {
         return None;
     };
-    let [file] = files.as_slice() else {
-        return None;
-    };
-    let Indirect::Object(Object::Dict(spec)) = doc.resolve(file).ok()? else {
-        return None;
-    };
-    let name = spec
-        .get(b"UF")
-        .or_else(|| spec.get(b"F"))?
-        .as_string()?
-        .to_text();
-    if !matches!(
-        name.as_str(),
-        "factur-x.xml" | "zugferd-invoice.xml" | "ZUGFeRD-invoice.xml"
-    ) {
+    let mut specs = files.iter().filter_map(|file| {
+        let Indirect::Object(Object::Dict(spec)) = doc.resolve(file).ok()? else {
+            return None;
+        };
+        let is_invoice = [b"UF".as_slice(), b"F"].into_iter().any(|key| {
+            spec.get(key)
+                .and_then(|value| doc.resolve(value).ok())
+                .and_then(|obj| match obj {
+                    Indirect::Object(Object::String(text)) => Some(text.to_text()),
+                    _ => None,
+                })
+                .is_some_and(|name| INVOICE_FILES.contains(&name.as_str()))
+        });
+        is_invoice.then_some(spec)
+    });
+    let spec = specs.next()?;
+    if specs.next().is_some() {
         return None;
     }
     let Indirect::Object(Object::Dict(ef)) = doc.resolve(spec.get(b"EF")?).ok()? else {
@@ -148,14 +166,9 @@ fn embedded(bytes: &[u8], profile: &str) -> Option<Invoice> {
     let xml = stream(ef.get(b"UF").or_else(|| ef.get(b"F"))?)?;
     let packet = stream(catalog.get(b"Metadata")?)?;
     let xmp = Xmp::parse(std::str::from_utf8(&packet).ok()?, &CosLimits::default()).ok()?;
-    let mut levels = [
-        "urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#",
-        "urn:zugferd:pdfa:CrossIndustryDocument:invoice:2p0#",
-        "urn:ferd:pdfa:CrossIndustryDocument:invoice:1p0#",
-        "urn:zugferd:pdfa:CrossIndustryDocument:invoice:2p1#",
-    ]
-    .into_iter()
-    .filter_map(|uri| xmp.get(uri, "ConformanceLevel"));
+    let mut levels = INVOICE_XMP_NAMESPACES
+        .into_iter()
+        .filter_map(|uri| xmp.get(uri, "ConformanceLevel"));
     let profile_mismatch = levels.next() != Some(profile) || levels.next().is_some();
     Some(Invoice {
         xml,
@@ -352,7 +365,7 @@ pub(super) fn check(arguments: &[String], structured: bool) -> Result<i32> {
         return fail(true);
     };
     let outer = digest(&input);
-    let invoice = if input.starts_with(b"%PDF-") {
+    let invoice = if weavon_cos::Version::from_header(&input).is_some() {
         let parsed = Stages::scope(false, |stages| {
             stages.require(&SliceSource(&input))?;
             Ok::<_, crate::BoxError>(embedded(&input, &policy.profile))

@@ -29,7 +29,7 @@ fn peer(name: &str) -> Result<Peer> {
     }
 }
 
-pub(crate) fn pack_command(args: &[String], doctor: bool) -> Result<i32> {
+pub(crate) fn pack_command(args: &[String], doctor: bool, json: crate::JsonMode) -> Result<i32> {
     let usage = "Usage: weavon pack install press|proof [--from DIR]\n       weavon pack import DIR\n       weavon pack list\n       weavon pack verify press|proof\n       weavon doctor pack\n";
     if matches!(args, [arg] if arg == "--help" || arg == "-h") {
         crate::write_stdout(usage.as_bytes())?;
@@ -73,13 +73,46 @@ pub(crate) fn pack_command(args: &[String], doctor: bool) -> Result<i32> {
             .filter_map(|name| peer(name.as_str()).ok())
             .collect(),
     };
+    let mut verified = Vec::with_capacity(peers.len());
+    for peer in peers {
+        let checked = host.verified(peer).map_err(|_| missing(peer, ""))?;
+        checked.session().map_err(|_| missing(peer, ""))?;
+        verified.push((peer, checked));
+    }
+    if json == crate::JsonMode::Output {
+        let mut writer = weavon::ast::json::JsonWriter::new();
+        writer.object(|w| {
+            if doctor {
+                w.field_bool("pack_root_configured", true);
+            }
+            w.field("packs", |w| {
+                w.array(|w| {
+                    for (peer, checked) in &verified {
+                        w.item(|w| {
+                            w.object(|w| {
+                                w.field_str("name", peer.name())
+                                    .field_str("version", &checked.version)
+                                    .field_u64("generation", checked.generation)
+                                    .field_str(
+                                        "executable_sha256",
+                                        &checked.executable_sha256.to_string(),
+                                    );
+                            });
+                        });
+                    }
+                });
+            });
+        });
+        let mut output = writer.into_string();
+        output.push('\n');
+        crate::write_stdout(output.as_bytes())?;
+        return Ok(0);
+    }
     let mut output = String::new();
     if doctor {
         output.push_str("The pack root is configured.\n");
     }
-    for peer in peers {
-        let checked = host.verified(peer).map_err(|_| missing(peer, ""))?;
-        checked.session().map_err(|_| missing(peer, ""))?;
+    for (peer, checked) in verified {
         output.push_str(&format!(
             "{} {} generation {} {}\n",
             peer.name(),

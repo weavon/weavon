@@ -178,9 +178,14 @@ impl Stages {
         if self.refused.get() {
             return Err(Error::UnverifiedPeer);
         }
+        let fuel = self.fuel.get();
         let mut grant = grant(Operation::PdfBrotli);
-        grant.steps = self.fuel.get();
         grant.max_out = cap.min(self.remaining.get()) as u64;
+        grant.steps = (coded.len() as u64)
+            .saturating_add(grant.max_out)
+            .saturating_mul(8)
+            .saturating_add(1 << 20)
+            .min(fuel);
         grant.ms = super::time_left(self.deadline)?.as_millis().max(1) as u64;
         if grant.max_out == 0 || grant.steps == 0 {
             return Err(Error::DecodedLimit);
@@ -203,11 +208,11 @@ impl Stages {
                 self.deadline,
             )
             .inspect_err(|error| {
-                if matches!(error, Error::PeerFailed(_)) {
-                    self.fuel.set(0);
+                if matches!(error, Error::PeerFailed(_) | Error::GrantExceeded) {
+                    self.fuel.set(fuel.saturating_sub(grant.steps));
                 }
             })?;
-        self.fuel.set(grant.steps - reply.steps);
+        self.fuel.set(fuel.saturating_sub(reply.steps));
         self.decoded.borrow_mut().insert(key, reply.bytes.clone());
         Ok(reply.bytes)
     }

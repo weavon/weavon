@@ -260,7 +260,7 @@ fn verify_bytes(bytes: &[u8]) -> Option<Verified<'_>> {
 
 fn replay(verified: &Verified<'_>) -> Result<bool> {
     let pdf = verified.source;
-    if !pdf.starts_with(b"%PDF-") {
+    if weavon_cos::Version::from_header(pdf).is_none() {
         return Ok(verified.glyph_digest.is_none());
     }
     crate::companion::pdf::Stages::scope(false, |stages| {
