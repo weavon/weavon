@@ -233,8 +233,6 @@ impl<'d> Layout<'d, '_> {
         }
     }
 
-    /// Appends the notes that `lines` call and that no earlier line admitted,
-    /// in logical order.
     pub(super) fn add_note_calls(&self, lines: &[Line], calls: &mut Vec<usize>) {
         if self.notes.is_empty()
             || self.s.notes != NotePlacement::Footnotes

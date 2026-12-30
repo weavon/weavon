@@ -198,8 +198,6 @@ fn ranked_files(mut found: Vec<Candidate>, lang: CjkLang) -> Vec<FontFile> {
         .collect()
 }
 
-/// Reads the font folders of `dir` and visits each matching font file. A
-/// folder that the host cannot read gives no file.
 fn scan_dir(
     context: &mut Context,
     dir: &str,

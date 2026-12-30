@@ -392,7 +392,6 @@ pub struct PageRule {
     pub(crate) fill: Option<Option<Rgb>>,
     /// The top, right, bottom and left page borders.
     pub(crate) borders: [BorderEdge; 4],
-    /// The page padding, in points (`top`, `right`, `bottom`, `left`).
     pub(crate) pad: [Option<f64>; 4],
     /// The `counter-reset: page N` value, which restarts the page counter.
     pub(crate) page_counter_start: Option<u64>,

@@ -45,7 +45,6 @@ pub fn push_parts(out: &mut String, parts: &[&str]) {
     }
 }
 
-/// Collapses runs of whitespace into single ASCII spaces.
 #[inline(never)]
 pub(crate) fn collapse_ws(text: &str) -> String {
     let mut out = String::new();
@@ -58,7 +57,6 @@ pub(crate) fn collapse_ws(text: &str) -> String {
     out
 }
 
-/// Joins a directory path and a trailing path component with `/`.
 #[inline(never)]
 pub(crate) fn join_path(dir: &str, suffix: &str) -> String {
     cat3(
