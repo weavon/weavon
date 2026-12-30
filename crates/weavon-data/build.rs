@@ -58,41 +58,6 @@ fn file_names(dir: &Path) -> io::Result<Vec<String>> {
 
 const DEFAULT_TEMPLATE_MARK: &str = "=";
 
-const WEB: &[&str] = &[
-    ".html",
-    ".html4",
-    ".html5",
-    ".epub2",
-    ".epub3",
-    ".chunkedhtml",
-    ".revealjs",
-    ".slidy",
-    ".slideous",
-    ".s5",
-    ".dzslides",
-];
-
-const XML: &[&str] = &[
-    ".jats",
-    ".jats_archiving",
-    ".jats_articleauthoring",
-    ".jats_publishing",
-    ".docbook4",
-    ".docbook5",
-    ".tei",
-    ".opml",
-    ".icml",
-    ".opendocument",
-    ".openxml",
-];
-
-fn file_group(path: &str) -> usize {
-    [&[".lua"], WEB, XML]
-        .iter()
-        .take_while(|group| !group.iter().any(|end| path.ends_with(end)))
-        .count()
-}
-
 fn pack_files(data: &Path, texts: &mut Texts) -> io::Result<()> {
     let mut paths = ["creole.lua", "dzslides/template.html", "init.lua"]
         .map(String::from)
@@ -100,22 +65,16 @@ fn pack_files(data: &Path, texts: &mut Texts) -> io::Result<()> {
     for name in file_names(&data.join("templates"))? {
         paths.push(format!("templates/{name}"));
     }
-    paths.sort_by_key(|path| (file_group(path), path.clone()));
-    let mut names = Vec::new();
-    for group in paths.chunk_by(|a, b| file_group(a) == file_group(b)) {
-        let mut files = Vec::new();
-        for path in group {
-            let name = path.replace("templates/default.", DEFAULT_TEMPLATE_MARK);
-            files.push((name, read(&data.join(path))?));
-        }
-        let (group_names, mut files) = similar_together(files);
-        names.extend(group_names);
-        if names.len() == paths.len() {
-            let aliases = read(&data.join("babel_aliases.tsv"))?;
-            files.extend(aliases.split_once('\n').map(|(_, rows)| rows.to_string()));
-        }
-        texts.add(&files)?;
+    paths.sort();
+    let mut files = Vec::with_capacity(paths.len());
+    for path in &paths {
+        let name = path.replace("templates/default.", DEFAULT_TEMPLATE_MARK);
+        files.push((name, read(&data.join(path))?));
     }
+    let (names, mut files) = similar_together(files);
+    let aliases = read(&data.join("babel_aliases.tsv"))?;
+    files.extend(aliases.split_once('\n').map(|(_, rows)| rows.to_string()));
+    texts.add(&files)?;
     texts.list("FILES", &names);
     texts.list("DEFAULT_TEMPLATE_MARK", &[DEFAULT_TEMPLATE_MARK]);
     texts.number("BABEL_ALIASES", names.len());
@@ -164,40 +123,20 @@ fn pack_labels(data: &Path, texts: &mut Texts) -> io::Result<()> {
     Ok(())
 }
 
-fn cold_group(name: &str) -> usize {
-    if name.ends_with("_languages.txt") {
-        return 2;
-    }
-    [
-        &["docx_", "epub_", "odt_", "pptx_"][..],
-        &["program_", "srv_"],
-    ]
-    .iter()
-    .take_while(|group| !group.iter().any(|start| name.starts_with(start)))
-    .count()
-}
-
 fn pack_cold_tables(data: &Path, texts: &mut Texts) -> io::Result<String> {
     let dir = data.join("cold");
     let mut names = file_names(&dir)?;
     names.retain(|name| name.ends_with(".txt"));
-    names.sort_by_key(|name| (cold_group(name), name.clone()));
-    let mut ordered = Vec::new();
-    let mut first = None;
-    for group in names.chunk_by(|a, b| cold_group(a) == cold_group(b)) {
-        let mut tables = Vec::new();
-        for name in group {
-            tables.push((name, read(&dir.join(name))?));
-        }
-        let (group_names, tables) = similar_together(tables);
-        ordered.extend(group_names.into_iter().cloned());
-        let slot = texts.add(&tables)?;
-        first.get_or_insert(slot);
+    let mut tables = Vec::with_capacity(names.len() + 1);
+    for name in names {
+        let text = read(&dir.join(&name))?;
+        tables.push((name, text));
     }
     let (actions, redirects) = weavon_buildutil::cli_spec::shared()?;
-    texts.add(&[redirects])?;
-    ordered.push("COMMAND_REDIRECTS".to_owned());
-    texts.number("COLD", first.unwrap_or_default());
+    tables.push(("COMMAND_REDIRECTS".to_owned(), redirects));
+    let (ordered, tables) = similar_together(tables);
+    let first = texts.add(&tables)?;
+    texts.number("COLD", first);
     let mut ids = format!("pub const COMMAND_ACTIONS: &str = {actions:?};\n");
     for (id, name) in ordered.iter().enumerate() {
         let name = name.trim_end_matches(".txt").to_ascii_uppercase();

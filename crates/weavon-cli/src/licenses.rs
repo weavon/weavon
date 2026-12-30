@@ -7,7 +7,6 @@ use weavon::ast::json::JsonWriter;
 use weavon::shared::IntoText;
 use weavon_data::fonts::{FONT_PACKS, OFFICE_GROUP, OFFICE_PACK_LICENSE};
 
-static TABLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/licenses.bwt"));
 const WEAVON_LICENSE: &str = "MIT OR Apache-2.0";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const USAGE: &str = "Usage: weavon help licenses [--json]";
@@ -31,12 +30,14 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
         [flag] if flag == "--json" => true,
         _ => return Err(crate::opt_err(USAGE)),
     };
-    let table = weavon::decompress_bwt(TABLE)
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .ok_or_else(|| {
-            Error::ShouldNeverHappen(cold!("the licence table does not decode").into_text())
-        })?;
-    let report = report(&table, texts_place());
+    let table = crate::cold_text::licenses();
+    if table.is_empty() {
+        return Err(Error::ShouldNeverHappen(
+            cold!("the licence table does not decode").into_text(),
+        )
+        .into());
+    }
+    let report = report(table, texts_place());
     let out = if json {
         json_text(&report)
     } else {

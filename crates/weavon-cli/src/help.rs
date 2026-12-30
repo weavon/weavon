@@ -132,7 +132,62 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
                 }
             });
         });
-        w.field_raw("tree", subcommands::topic("tree"));
+        w.field("tree", |w| {
+            w.array(|w| {
+                for line in subcommands::topic("tree").lines() {
+                    let mut fields = line.split('\t');
+                    let (
+                        Some(id),
+                        Some(path),
+                        Some(group),
+                        Some(min_args),
+                        Some(arguments),
+                        Some(schema),
+                        Some(mcp),
+                        Some(effect),
+                        Some(flags_key),
+                    ) = (
+                        fields.next(),
+                        fields.next(),
+                        fields.next(),
+                        fields.next(),
+                        fields.next(),
+                        fields.next(),
+                        fields.next(),
+                        fields.next(),
+                        fields.next(),
+                    )
+                    else {
+                        continue;
+                    };
+                    w.item(|w| {
+                        w.object(|w| {
+                            w.field_str("arguments", arguments)
+                                .field_str("effect", effect)
+                                .field_str("group", group)
+                                .field_i64("id", id.parse().unwrap_or(0))
+                                .field_str("json_schema", schema)
+                                .field_str("mcp", mcp)
+                                .field_i64("min_args", min_args.parse().unwrap_or(0))
+                                .field("options", |w| {
+                                    w.array(|w| {
+                                        if !flags_key.is_empty() {
+                                            for flag in subcommands::topic(&weavon_data::concat2(
+                                                "flags ", flags_key,
+                                            ))
+                                            .split_whitespace()
+                                            {
+                                                w.item_str(flag);
+                                            }
+                                        }
+                                    });
+                                })
+                                .field_str("path", path);
+                        });
+                    });
+                }
+            });
+        });
         w.field("exit_codes", |w| {
             w.object(|w| {
                 for &(name, code) in EXIT_CODES {

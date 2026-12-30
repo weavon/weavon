@@ -305,8 +305,16 @@ pub fn shared() -> io::Result<(String, String)> {
     Ok((catalog, hints))
 }
 
+/// The generated help and completion topic pools for `weavon-cli`.
+pub struct Topics {
+    /// Completion topics placed first in the compressed bundle for prefix decoding.
+    pub complete: String,
+    /// Command help, receipts, schemas, and tree metadata topics.
+    pub commands: String,
+}
+
 /// Generate the enabled CLI projection and the offline manual in the build directory.
-pub fn generate(out: &Path) -> io::Result<()> {
+pub fn generate(out: &Path) -> io::Result<Topics> {
     generate::emit(&Registry::parse(TABLE)?, out)
 }
 

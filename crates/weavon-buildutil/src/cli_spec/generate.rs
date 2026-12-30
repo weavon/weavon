@@ -265,7 +265,7 @@ fn options(spec: &Registry<'_>, actions: &BTreeMap<&str, &Row<'_>>, code: &mut S
     choices
 }
 
-pub(super) fn emit(spec: &Registry<'_>, out: &Path) -> io::Result<()> {
+pub(super) fn emit(spec: &Registry<'_>, out: &Path) -> io::Result<super::Topics> {
     let mut topics: BTreeMap<_, _> = spec
         .rows("topic")
         .map(|r| (r.words.to_owned(), r.usage.clone()))
@@ -302,7 +302,7 @@ pub(super) fn emit(spec: &Registry<'_>, out: &Path) -> io::Result<()> {
     let mut routes = String::new();
     let mut old = String::new();
     let mut paths = BTreeSet::new();
-    let mut tree = Vec::new();
+    let mut tree = String::new();
     let mut groups = String::from("Commands:\n");
     for group in spec.rows("group") {
         let mut text = String::new();
@@ -319,11 +319,23 @@ pub(super) fn emit(spec: &Registry<'_>, out: &Path) -> io::Result<()> {
                 }
             }
             text += &format!("    {:<20} {}\n", r.words, r.summary);
-            let flags = action_flags(r, &mut topics);
-            tree.push(
-                json!({"id":r.id,"path":r.words,"group":r.group,"min_args":r.min_args,
-                "arguments":r.operands,"json_schema":r.schema,"mcp":r.mcp,"effect":r.effect,
-                "options":flags.split_whitespace().collect::<Vec<_>>()}),
+            let _ = action_flags(r, &mut topics);
+            let flags_key = if r.flags.is_empty() {
+                r.target.split(' ').next().unwrap_or_default().to_owned()
+            } else {
+                format!("+{}", r.words)
+            };
+            tree += &format!(
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                r.id,
+                r.words,
+                r.group,
+                r.min_args,
+                r.operands,
+                r.schema,
+                r.mcp,
+                r.effect,
+                flags_key
             );
             topics.entry(r.words.into()).or_insert_with(|| path_help(r));
         }
@@ -397,7 +409,7 @@ pub(super) fn emit(spec: &Registry<'_>, out: &Path) -> io::Result<()> {
     let choices = options(spec, &actions, &mut code);
     topics.insert("choices".into(), choices);
     topics.insert("old".into(), old);
-    topics.insert("tree".into(), json!(tree).to_string());
+    topics.insert("tree".into(), tree);
     topics.insert(
         "paths".into(),
         paths.iter().copied().collect::<Vec<_>>().join("\n"),
@@ -445,15 +457,11 @@ pub(super) fn emit(spec: &Registry<'_>, out: &Path) -> io::Result<()> {
         pool.push_str(&value);
         pool.push('\x0c');
     }
-    fs::write(
-        out.join("complete.bwt"),
-        crate::bwt_compress(fast.as_bytes())?,
-    )?;
-    fs::write(
-        out.join("commands.bwt"),
-        crate::bwt_compress(bytes.as_bytes())?,
-    )?;
-    fs::write(out.join("commands.rs"), code)
+    fs::write(out.join("commands.rs"), code)?;
+    Ok(super::Topics {
+        complete: fast,
+        commands: bytes,
+    })
 }
 
 #[cfg(test)]

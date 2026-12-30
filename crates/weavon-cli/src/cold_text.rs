@@ -1,5 +1,5 @@
-//! Re-exports CLI cold static texts from `weavon_data::cold` and local BWT-packed
-//! CLI help/template/preview texts decoded lazily via `weavon::decompress_bwt`.
+//! Re-exports CLI cold static texts from `weavon_data::cold` and local LZMA-packed
+//! CLI help/template/preview texts decoded lazily via `weavon_data::lzma_decompress_prefix`.
 
 use std::sync::OnceLock;
 
@@ -25,31 +25,50 @@ pub(crate) const LOCAL_INIT_INVOICE: usize = 6;
 pub(crate) const LOCAL_INIT_REPORT: usize = 7;
 pub(crate) const LOCAL_AGENT_HELP: usize = 8;
 
-static LOCAL_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cli_cold.bwt"));
+include!(concat!(env!("OUT_DIR"), "/cli_bundle.rs"));
+
+static CLI_BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cli_bundle.lzma"));
 
 #[inline(never)]
-pub(crate) fn texts(cell: &'static OnceLock<String>, blob: &[u8]) -> &'static str {
+fn decode(cell: &'static OnceLock<String>, limit: usize) -> &'static str {
     cell.get_or_init(|| {
-        weavon::decompress_bwt(blob)
+        weavon_data::lzma_decompress_prefix(CLI_BUNDLE, limit)
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .unwrap_or_default()
     })
 }
 
-fn unpacked(cell: &'static OnceLock<String>, blob: &[u8], index: usize) -> &'static str {
-    texts(cell, blob)
-        .split('\u{c}')
-        .nth(index)
-        .unwrap_or_default()
+#[inline(never)]
+fn bundle() -> &'static str {
+    static FULL: OnceLock<String> = OnceLock::new();
+    decode(&FULL, usize::MAX)
+}
+
+#[inline(never)]
+pub(crate) fn complete_topics() -> &'static str {
+    static FAST: OnceLock<String> = OnceLock::new();
+    decode(&FAST, COMPLETE_END)
+}
+
+#[inline(never)]
+pub(crate) fn command_topics() -> &'static str {
+    bundle().get(COMMANDS_RANGE).unwrap_or_default()
+}
+
+#[inline(never)]
+pub(crate) fn licenses() -> &'static str {
+    bundle().get(LICENSES_START..).unwrap_or_default()
 }
 
 #[inline(never)]
 pub(crate) fn local(index: usize) -> &'static str {
-    static TEXT: OnceLock<String> = OnceLock::new();
-    unpacked(&TEXT, LOCAL_BLOB, index)
+    bundle()
+        .get(LOCAL_RANGE)
+        .unwrap_or_default()
+        .split('\u{c}')
+        .nth(index)
+        .unwrap_or_default()
 }
-
-static MESSAGE_BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/messages.bwt"));
 
 const MESSAGES: &[&str] = include!(concat!(env!("OUT_DIR"), "/messages.rs"));
 
@@ -99,8 +118,12 @@ pub(crate) const fn message_id(text: &str, values: usize) -> MessageId {
 #[cold]
 #[inline(never)]
 pub(crate) fn message(id: MessageId) -> &'static str {
-    static TEXT: OnceLock<String> = OnceLock::new();
-    unpacked(&TEXT, MESSAGE_BLOB, usize::from(id.0))
+    bundle()
+        .get(MESSAGES_RANGE)
+        .unwrap_or_default()
+        .split('\u{c}')
+        .nth(usize::from(id.0))
+        .unwrap_or_default()
 }
 
 #[cold]

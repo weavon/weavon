@@ -1,6 +1,5 @@
 use crate::{JsonMode, Result};
 use std::io::IsTerminal;
-use std::sync::OnceLock;
 
 #[derive(Clone, Copy)]
 struct Span(u16);
@@ -114,24 +113,15 @@ pub(crate) fn complete_path(prior: &[String]) -> Option<(&'static str, &'static 
 
 #[inline(never)]
 pub(crate) fn topic(name: &str) -> &'static str {
-    static HELP: OnceLock<String> = OnceLock::new();
-    static FAST: OnceLock<String> = OnceLock::new();
-    let (cell, blob) = if name == "paths"
+    let all = if name == "paths"
         || name == "choices"
         || name.starts_with("flags ")
         || name.starts_with("allowed ")
     {
-        (
-            &FAST,
-            &include_bytes!(concat!(env!("OUT_DIR"), "/complete.bwt"))[..],
-        )
+        crate::cold_text::complete_topics()
     } else {
-        (
-            &HELP,
-            &include_bytes!(concat!(env!("OUT_DIR"), "/commands.bwt"))[..],
-        )
+        crate::cold_text::command_topics()
     };
-    let all = crate::cold_text::texts(cell, blob);
     all.split('\x0c')
         .find_map(|s| s.strip_prefix(name)?.strip_prefix('\t'))
         .unwrap_or_default()

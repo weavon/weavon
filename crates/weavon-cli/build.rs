@@ -1,14 +1,13 @@
-//! Platform linker flags, and the BWT-packed cold texts, messages and licence table of the `weavon` CLI binary.
+//! Platform linker flags, and the LZMA-packed cold texts, messages and licence table of the `weavon` CLI binary.
 
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use weavon_buildutil::bwt_compress;
+use weavon_buildutil::lzma_compress;
 
-fn pack_cold_texts(manifest: &Path, out_dir: &Path) -> io::Result<()> {
+fn read_cold_texts(manifest: &Path) -> io::Result<String> {
     println!("cargo:rerun-if-changed=cold_texts.txt");
-    let text = std::fs::read_to_string(manifest.join("cold_texts.txt"))?.replace("\r\n", "\n");
-    std::fs::write(out_dir.join("cli_cold.bwt"), bwt_compress(text.as_bytes())?)
+    Ok(std::fs::read_to_string(manifest.join("cold_texts.txt"))?.replace("\r\n", "\n"))
 }
 
 const MESSAGE_MACROS: [&str; 8] = [
@@ -64,19 +63,16 @@ fn string_value(literal: &str) -> Option<String> {
     }
 }
 
-fn pack_messages(manifest: &Path, out_dir: &Path) -> io::Result<()> {
+fn collect_and_write_messages(manifest: &Path, out_dir: &Path) -> io::Result<String> {
     println!("cargo:rerun-if-changed=src");
     let mut texts = BTreeSet::new();
     collect_messages(&manifest.join("src"), &mut texts)?;
     let texts: Vec<String> = texts.into_iter().collect();
     std::fs::write(out_dir.join("messages.rs"), format!("&{texts:?}"))?;
-    std::fs::write(
-        out_dir.join("messages.bwt"),
-        bwt_compress(texts.join("\u{c}").as_bytes())?,
-    )
+    Ok(texts.join("\u{c}"))
 }
 
-fn pack_licenses(manifest: &Path, out_dir: &Path) -> io::Result<()> {
+fn read_licenses(manifest: &Path) -> io::Result<String> {
     println!("cargo:rerun-if-changed=licenses.tsv");
     let target = std::env::var("TARGET").map_err(io::Error::other)?;
     let table = std::fs::read_to_string(manifest.join("licenses.tsv"))?.replace("\r\n", "\n");
@@ -98,7 +94,42 @@ fn pack_licenses(manifest: &Path, out_dir: &Path) -> io::Result<()> {
             rows.push('\n');
         }
     }
-    std::fs::write(out_dir.join("licenses.bwt"), bwt_compress(rows.as_bytes())?)
+    Ok(rows)
+}
+
+fn pack_bundle(
+    out_dir: &Path,
+    complete: &str,
+    local: &str,
+    licenses: &str,
+    messages: &str,
+    commands: &str,
+) -> io::Result<()> {
+    let mut bundle = String::with_capacity(
+        complete.len() + local.len() + licenses.len() + messages.len() + commands.len(),
+    );
+    bundle.push_str(complete);
+    let complete_end = bundle.len();
+    bundle.push_str(commands);
+    let commands_end = bundle.len();
+    bundle.push_str(local);
+    let local_end = bundle.len();
+    bundle.push_str(messages);
+    let messages_end = bundle.len();
+    bundle.push_str(licenses);
+    let index = [
+        format!("const COMPLETE_END: usize = {complete_end};"),
+        format!("const COMMANDS_RANGE: std::ops::Range<usize> = {complete_end}..{commands_end};"),
+        format!("const LOCAL_RANGE: std::ops::Range<usize> = {commands_end}..{local_end};"),
+        format!("const MESSAGES_RANGE: std::ops::Range<usize> = {local_end}..{messages_end};"),
+        format!("const LICENSES_START: usize = {messages_end};"),
+    ]
+    .join("\n");
+    std::fs::write(out_dir.join("cli_bundle.rs"), index)?;
+    std::fs::write(
+        out_dir.join("cli_bundle.lzma"),
+        lzma_compress(bundle.as_bytes())?,
+    )
 }
 
 fn main() -> io::Result<()> {
@@ -112,10 +143,18 @@ fn main() -> io::Result<()> {
     let out_dir = PathBuf::from(
         std::env::var_os("OUT_DIR").ok_or_else(|| io::Error::other("OUT_DIR is missing"))?,
     );
-    weavon_buildutil::cli_spec::generate(&out_dir)?;
-    pack_cold_texts(&manifest, &out_dir)?;
-    pack_messages(&manifest, &out_dir)?;
-    pack_licenses(&manifest, &out_dir)?;
+    let topics = weavon_buildutil::cli_spec::generate(&out_dir)?;
+    let local = read_cold_texts(&manifest)?;
+    let messages = collect_and_write_messages(&manifest, &out_dir)?;
+    let licenses = read_licenses(&manifest)?;
+    pack_bundle(
+        &out_dir,
+        &topics.complete,
+        &local,
+        &licenses,
+        &messages,
+        &topics.commands,
+    )?;
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let dist_link = std::env::var("WEAVON_DIST_LINK")
