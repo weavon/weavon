@@ -1,5 +1,6 @@
 mod limits;
 mod mdoc_functions;
+mod names;
 mod pandoc315;
 mod tables;
 
