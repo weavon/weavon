@@ -153,8 +153,22 @@ impl<'d> Layout<'d, '_> {
                     true
                 }
                 Block::Div(b) => {
-                    let (attr, children) = &**b;
-                    self.flow_div(attr, children, style, depth, out, measure)?
+                    if let Some((attr, inner, inlines)) = unwrap_wrapper_para(block) {
+                        let rule = self.paragraph_box_rule_for(inner, Some(attr));
+                        let mut para_style = style.clone();
+                        self.apply_inline_box_style(&rule, &mut para_style);
+                        let inline_block = self.css_tree.node_for_block(inner);
+                        let prev_inline_block =
+                            std::mem::replace(&mut self.inline_block, inline_block);
+                        let result =
+                            self.inline_pieces(inlines, &para_style, depth + 1, out, measure);
+                        self.inline_block = prev_inline_block;
+                        result?;
+                        true
+                    } else {
+                        let (attr, children) = &**b;
+                        self.flow_div(attr, children, style, depth, out, measure)?
+                    }
                 }
                 Block::Figure(b) => {
                     let (_, caption, children) = &**b;

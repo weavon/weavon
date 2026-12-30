@@ -245,7 +245,15 @@ impl<'d> Layout<'d, '_> {
                     false,
                 ))
             }
-            Block::Div(b) => self.div_fit_height(b, w, extra_pad, depth, lh),
+            Block::Div(b) => {
+                if let Some((attr, inner, inlines)) = unwrap_wrapper_para(block) {
+                    let source = self.s.source.block(inner).copied();
+                    let rule = self.paragraph_box_rule_for(inner, Some(attr));
+                    self.para_fit_height(inlines, w, extra_pad, source, &rule)
+                } else {
+                    self.div_fit_height(b, w, extra_pad, depth, lh)
+                }
+            }
             Block::LineBlock(lines) => Ok((if lines.len() >= 2 { 2.0 * lh } else { lh }, false)),
             Block::RawBlock(b) => self.raw_block_fit_height(b, w, lh),
         }

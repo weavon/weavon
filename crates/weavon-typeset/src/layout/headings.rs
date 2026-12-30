@@ -167,6 +167,10 @@ impl<'d> Layout<'d, '_> {
         if self.foot.floats.is_taken(block) {
             return true;
         }
+        if let Some((attr, inner, _)) = unwrap_wrapper_para(block) {
+            return self.is_hidden_block(inner)
+                || self.paragraph_box_rule_for(inner, Some(attr)).display == Some(Display::None);
+        }
         if let Some(cell) = self
             .css_tree
             .node_for_block(block)

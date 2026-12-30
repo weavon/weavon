@@ -141,7 +141,7 @@ impl SheetParser {
                 }
             }
             if !targets.pseudos.is_empty()
-                && let Some(style) = parse_pseudo_body(&decls, notes, rule_label)
+                && let Some(style) = parse_pseudo_body(&decls, notes, rule_label, body)
             {
                 let style = std::sync::Arc::new(style);
                 for target in targets.pseudos {

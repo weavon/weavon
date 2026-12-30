@@ -258,30 +258,33 @@ impl<'d> Layout<'d, '_> {
                 MarginVAlign::Middle => cy + content_h * 0.5 - entry.size * 0.3,
                 MarginVAlign::Bottom => cy + line_h * 0.5 - entry.size * 0.3,
             };
-            let clip = width > content_w + 0.01 || entry.overflow != Overflow::Visible;
-            if clip {
-                let area = if entry.overflow == Overflow::Visible {
-                    [cx, y - entry.size * 0.5, content_w, entry.size * 2.0]
-                } else {
-                    [cx, cy, content_w, content_h]
-                };
-                if area[2] > 0.0 && area[3] > 0.0 {
+            let clip_area =
+                (width > content_w + 0.01 || entry.overflow != Overflow::Visible).then(|| {
+                    if entry.overflow == Overflow::Visible {
+                        [cx, y - entry.size * 0.5, content_w, entry.size * 2.0]
+                    } else {
+                        [cx, cy, content_w, content_h]
+                    }
+                });
+            let empty_clip = clip_area.is_some_and(|area| !(area[2] > 0.0 && area[3] > 0.0));
+            if !empty_clip {
+                if let Some(area) = clip_area {
                     out.push(DrawOp::Save(Saved::Clip(area.into())));
                 }
-            }
-            draw_text_with_checkboxes(
-                &mut self.ts.fonts,
-                out,
-                &text,
-                entry.font,
-                entry.size,
-                entry.color,
-                (x, y),
-                true,
-                box_dir,
-            );
-            if clip {
-                out.push(DrawOp::Restore);
+                draw_text_with_checkboxes(
+                    &mut self.ts.fonts,
+                    out,
+                    &text,
+                    entry.font,
+                    entry.size,
+                    entry.color,
+                    (x, y),
+                    true,
+                    box_dir,
+                );
+                if clip_area.is_some() {
+                    out.push(DrawOp::Restore);
+                }
             }
         }
         out.push(DrawOp::End);

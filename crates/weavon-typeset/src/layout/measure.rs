@@ -93,42 +93,7 @@ impl<'d> Layout<'d, '_> {
         }
         match block {
             Block::Para(inlines) | Block::Plain(inlines) => {
-                let source = self.s.source.block(block).copied();
-                let rule = self.paragraph_box_rule(block);
-                let (size, lh, align) = self.paragraph_metrics_with(Some(&rule), source.as_ref());
-                let gap = match source {
-                    Some(format) => format.after,
-                    None if matches!(block, Block::Plain(_)) => size * 0.25,
-                    None => para_gap,
-                };
-                if let Some((attr, _, target)) = single_image(inlines)
-                    && let Some(ih) = self.measure_block_image_height(attr, &target.url, w, 0.0)?
-                {
-                    return Ok((ih, gap));
-                }
-                let w = source.map_or(w, |f| f.frame(0.0, w).3);
-                let gap = self
-                    .paragraph_margin_bottom(Some(&rule), size)
-                    .unwrap_or(gap);
-                let mut style = self.para_style(size, source);
-                self.apply_box_text(&rule, &mut style);
-                let inline_block = self.css_tree.node_for_block(block);
-                let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
-                let measured =
-                    self.measure_lines(inlines, &style, w, size, align, |layout, lines| {
-                        let height = |line: &Line| {
-                            let (a, b) = line.line_vertical_extra(size, lh, &layout.ts);
-                            lh + a.max(0.0) + b.max(0.0)
-                        };
-                        lines.iter().map(height).sum()
-                    });
-                self.inline_block = prev_inline_block;
-                let h: f64 = measured?;
-                let top = source.map_or(0.0, |f| f.before);
-                let top = self
-                    .paragraph_margin_top(Some(&rule), size)
-                    .map_or(top, |margin| top + margin);
-                Ok((top + h, gap))
+                self.measure_para_height(block, None, inlines, w, para_gap)
             }
             Block::LineBlock(lines) => Ok((lines.len() as f64 * lh, para_gap)),
             Block::Header(b) => {
@@ -225,12 +190,63 @@ impl<'d> Layout<'d, '_> {
                 let word = self.word_table(table).is_some();
                 Ok((h, if word { 0.0 } else { para_gap }))
             }
-            Block::Div(b) => self.measure_div_height(b, w, depth, lh, para_gap),
+            Block::Div(b) => {
+                if let Some((attr, inner, inlines)) = unwrap_wrapper_para(block) {
+                    self.measure_para_height(inner, Some(attr), inlines, w, para_gap)
+                } else {
+                    self.measure_div_height(b, w, depth, lh, para_gap)
+                }
+            }
             Block::RawBlock(_) => {
                 let (h, _) = self.block_initial_fit_height(block, w, 0.0, depth)?;
                 Ok((h, para_gap))
             }
         }
+    }
+
+    fn measure_para_height(
+        &mut self,
+        block: &'d Block,
+        attr: Option<&Attr>,
+        inlines: &'d [Inline],
+        w: f64,
+        para_gap: f64,
+    ) -> Result<(f64, f64)> {
+        let source = self.s.source.block(block).copied();
+        let rule = self.paragraph_box_rule_for(block, attr);
+        let (size, lh, align) = self.paragraph_metrics_with(Some(&rule), source.as_ref());
+        let gap = match source {
+            Some(format) => format.after,
+            None if matches!(block, Block::Plain(_)) => size * 0.25,
+            None => para_gap,
+        };
+        if let Some((img_attr, _, target)) = single_image(inlines)
+            && let Some(ih) = self.measure_block_image_height(img_attr, &target.url, w, 0.0)?
+        {
+            return Ok((ih, gap));
+        }
+        let w = source.map_or(w, |f| f.frame(0.0, w).3);
+        let gap = self
+            .paragraph_margin_bottom(Some(&rule), size)
+            .unwrap_or(gap);
+        let mut style = self.para_style(size, source);
+        self.apply_box_text(&rule, &mut style);
+        let inline_block = self.css_tree.node_for_block(block);
+        let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
+        let measured = self.measure_lines(inlines, &style, w, size, align, |layout, lines| {
+            let height = |line: &Line| {
+                let (a, b) = line.line_vertical_extra(size, lh, &layout.ts);
+                lh + a.max(0.0) + b.max(0.0)
+            };
+            lines.iter().map(height).sum()
+        });
+        self.inline_block = prev_inline_block;
+        let h: f64 = measured?;
+        let top = source.map_or(0.0, |f| f.before);
+        let top = self
+            .paragraph_margin_top(Some(&rule), size)
+            .map_or(top, |margin| top + margin);
+        Ok((top + h, gap))
     }
 
     fn measure_div_height(

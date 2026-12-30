@@ -1491,3 +1491,22 @@ fn generated_content_uses_the_same_ancestry_and_specificity_as_box_styles() {
     chain.nodes.insert(2, test_el("div", Attr::default(), 1, 1));
     assert_eq!(text(&chain, true), [ContentItem::Text("other".into())]);
 }
+
+#[test]
+fn parse_sheet_reports_pseudo_rules_missing_content() {
+    let (_, warnings) =
+        parse_sheet_with_warnings("p::before { color: red; } p::after { font-weight: bold; }");
+    let summaries: Vec<&str> = warnings.iter().map(|w| w.summary.as_str()).collect();
+    assert_eq!(
+        summaries,
+        [
+            "the rule 'p::before { color: red }'",
+            "the rule 'p::after { font-weight: bold }'",
+        ]
+    );
+
+    let (_, ok_warnings) = parse_sheet_with_warnings(
+        "p::before { content: none; } p::after { content: 'ok'; color: red; }",
+    );
+    assert!(ok_warnings.is_empty(), "{ok_warnings:?}");
+}

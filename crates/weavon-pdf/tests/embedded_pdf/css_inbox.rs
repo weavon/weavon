@@ -265,3 +265,251 @@ fn supported_css_emits_no_ignored_warnings() {
     );
     check_structure(&pdf);
 }
+
+#[test]
+fn zero_area_margin_boxes_keep_balanced_graphics_state_and_hide_overflow() {
+    let cases = [
+        (
+            "@page { margin-left: 0; @left-middle { content: \"SideLeak\"; } }",
+            "SideLeak",
+        ),
+        (
+            "@page { margin: 10pt; @top-left { content: \"PadLeak\"; padding: 6pt; overflow: hidden; } }",
+            "PadLeak",
+        ),
+        (
+            "@page { margin: 40pt; @top-left { content: \"ZeroWLeak\"; width: 0pt; overflow: hidden; } }",
+            "ZeroWLeak",
+        ),
+    ];
+    for (css, hidden) in cases {
+        let pdf = render_css(css, vec![para("Body")]);
+        let stream = content_streams(&pdf).concat();
+        assert!(stream.contains("Body"), "missing body text for {css}");
+        assert!(
+            !stream.contains(hidden),
+            "zero-area margin box leaked {hidden} for {css}:\n{stream}"
+        );
+    }
+}
+
+#[test]
+fn wrapper_paragraph_div_matches_p_selectors_and_applies_styles_once() {
+    let wrapped = |class: &str, text: &str| {
+        Block::div(
+            Attr::new("", vec![class.into()], vec![("wrapper".into(), "1".into())]),
+            vec![para(text)],
+        )
+    };
+
+    let pdf_hidden = render_css(
+        "div { display: none; }",
+        vec![
+            wrapped("big", "WrappedCM"),
+            Block::div(Attr::default(), vec![para("RealDiv")]),
+            para("PlainCM"),
+        ],
+    );
+    let stream_hidden = content_streams(&pdf_hidden).concat();
+    assert!(stream_hidden.contains("WrappedCM"), "{stream_hidden}");
+    assert!(stream_hidden.contains("PlainCM"), "{stream_hidden}");
+    assert!(!stream_hidden.contains("RealDiv"), "{stream_hidden}");
+
+    let pdf_scale = render_css(
+        ".big { font-size: 1.5em; }",
+        vec![wrapped("big", "WrappedPara"), para("PlainPara")],
+    );
+    let stream_scale = content_streams(&pdf_scale).concat();
+    assert!(
+        stream_scale.contains("16.5 Tf"),
+        "expected single 1.5em scale (16.5pt):\n{stream_scale}"
+    );
+    assert!(
+        !stream_scale.contains("24.75 Tf"),
+        "font-size must not compound twice:\n{stream_scale}"
+    );
+
+    let pdf_wrap_margin = render_css(
+        ".lead { margin-top: 30pt; }",
+        vec![para("First"), wrapped("lead", "Second")],
+    );
+    let pdf_div_margin = render_css(
+        ".lead { margin-top: 30pt; }",
+        vec![
+            para("First"),
+            Block::div(
+                Attr::new("", vec!["lead".into()], vec![]),
+                vec![para("Second")],
+            ),
+        ],
+    );
+    let wrap_stream = content_streams(&pdf_wrap_margin).concat();
+    let div_stream = content_streams(&pdf_div_margin).concat();
+    let (_, w_first) = text_xy(&wrap_stream, "First").expect("wrap First");
+    let (_, w_second) = text_xy(&wrap_stream, "Second").expect("wrap Second");
+    let (_, d_first) = text_xy(&div_stream, "First").expect("div First");
+    let (_, d_second) = text_xy(&div_stream, "Second").expect("div Second");
+    let wrap_gap = w_first - w_second;
+    let div_gap = d_first - d_second;
+    assert!(
+        (wrap_gap - div_gap).abs() < 0.1,
+        "wrapper gap {wrap_gap} diverged from real div gap {div_gap}"
+    );
+}
+
+#[test]
+fn heading_inside_container_honors_selector_matched_page_rule() {
+    let css = r#"
+        @page chapter { size: a5; @top-center { content: "CHAP"; } }
+        .part h1 { page: chapter; }
+    "#;
+    let pdf = render_css(
+        css,
+        vec![
+            para("First."),
+            Block::div(
+                Attr::new("", vec!["part".into()], vec![]),
+                vec![header(1, "", "SubHeading"), para("Body.")],
+            ),
+        ],
+    );
+    let boxes = super::css_paged_media::media_boxes(&pdf);
+    assert!(
+        boxes.len() >= 2,
+        "expected page break to chapter: {boxes:?}"
+    );
+    let (w, h) = boxes[1];
+    assert!(
+        (w - 419.53).abs() < 0.5 && (h - 595.28).abs() < 0.5,
+        "expected A5 chapter page, got {boxes:?}"
+    );
+    let pages = content_streams(&pdf);
+    assert!(
+        pages[1].contains("CHAP"),
+        "missing CHAP header: {}",
+        pages[1]
+    );
+    assert!(
+        pages[1].contains("SubHeading"),
+        "missing SubHeading on chapter page: {}",
+        pages[1]
+    );
+}
+
+#[test]
+fn forward_target_counter_honors_blank_page_counter_increment() {
+    let css = r#"
+        @page { margin: 72pt; @bottom-center { content: counter(page); } }
+        @page :blank { counter-increment: page 0; @top-center { content: "BLANK"; } }
+        h1 { break-before: right; }
+        a::after { content: " -> p." target-counter(attr(href), page); }
+    "#;
+    let pdf = render_css(
+        css,
+        vec![
+            Block::Para(vec![link("#ch2", "Jump")]),
+            header(1, "ch2", "Ch2"),
+            para("Body"),
+        ],
+    );
+    let pages = content_streams(&pdf);
+    assert_eq!(pages.len(), 3, "{pages:?}");
+    assert!(
+        pages[0].contains("-> p.2"),
+        "forward target-counter should match printed page 2:\n{}",
+        pages[0]
+    );
+    assert!(
+        pages[1].contains("BLANK"),
+        "page 2 should be blank:\n{}",
+        pages[1]
+    );
+    assert!(
+        pages[2].contains("Ch2") && pages[2].contains("(2) Tj"),
+        "target page should print page 2:\n{}",
+        pages[2]
+    );
+}
+
+#[test]
+fn table_row_head_columns_match_th_selectors_in_css_tree() {
+    let cell = |text: &str, row_span: i64| Cell {
+        attr: Attr::default(),
+        align: Alignment::AlignDefault,
+        row_span,
+        col_span: 1,
+        content: vec![Block::Plain(words(text))],
+    };
+    let table = Block::Table(Box::new(Table {
+        attr: Attr::default(),
+        caption: Caption::default(),
+        col_specs: vec![
+            ColSpec {
+                align: Alignment::AlignDefault,
+                width: ColWidth::ColWidthDefault,
+            },
+            ColSpec {
+                align: Alignment::AlignDefault,
+                width: ColWidth::ColWidthDefault,
+            },
+        ],
+        head: TableHead::default(),
+        bodies: vec![TableBody {
+            attr: Attr::default(),
+            row_head_columns: 1,
+            head: Vec::new(),
+            body: vec![
+                Row {
+                    attr: Attr::default(),
+                    cells: vec![cell("RowHead", 2), cell("DataOne", 1)],
+                },
+                Row {
+                    attr: Attr::default(),
+                    cells: vec![cell("DataTwo", 1)],
+                },
+            ],
+        }],
+        foot: TableFoot::default(),
+    }));
+    let css = "tbody tr > th { color: #ff0000; } tbody td th { color: #0000ff; }";
+    let pdf = render_css(css, vec![table]);
+    let stream = content_streams(&pdf).concat();
+    let row_head_line = stream
+        .lines()
+        .find(|line| line.contains("RowHead"))
+        .expect("RowHead line");
+    assert!(
+        row_head_line.contains("1 0 0 rg") && !row_head_line.contains("0 0 1 rg"),
+        "row_head_columns cell should match tbody tr > th: {row_head_line}"
+    );
+    for data_word in ["DataOne", "DataTwo"] {
+        let data_line = stream
+            .lines()
+            .find(|line| line.contains(data_word))
+            .unwrap_or_else(|| panic!("{data_word} line"));
+        assert!(
+            !data_line.contains("1 0 0 rg") && !data_line.contains("0 0 1 rg"),
+            "data cell {data_word} must stay td: {data_line}"
+        );
+    }
+}
+
+#[test]
+fn strict_mode_rejects_pseudo_rules_without_content() {
+    for css in [
+        "p::before { color: red; }",
+        "p::after { font-weight: bold; }",
+    ] {
+        let document = doc(&[("pdf-css", meta_text(css))], vec![para("Hello")]);
+        let mut writer_options = WriterOptions::default();
+        writer_options.variables.insert("pdf-css-strict", "true");
+        let mut context = Context::pure();
+        let error =
+            write_embedded_pdf_from_writer_options(&document, &writer_options, &mut context)
+                .expect_err("strict mode should reject pseudo rule missing content");
+        assert!(error.to_string().contains("pdf-css-strict"), "{error}");
+        let diagnostics = context.diagnostics();
+        assert_eq!(diagnostics.len(), 1, "{:?}", codes(&context));
+        assert_eq!(diagnostics[0].code, "E_PDF_CSS_IGNORED");
+    }
+}

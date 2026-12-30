@@ -350,6 +350,14 @@ impl<'d> Layout<'d, '_> {
         &self,
         block: &Block,
     ) -> (Option<BreakBefore>, Option<BreakInside>, Option<BreakAfter>) {
+        if let Some((attr, inner, _)) = unwrap_wrapper_para(block) {
+            let rule = self.paragraph_box_rule_for(inner, Some(attr));
+            return (
+                rule.break_before.or(self.s.sheet.para.break_before),
+                rule.break_inside.or(self.s.sheet.para.break_inside),
+                rule.break_after.or(self.s.sheet.para.break_after),
+            );
+        }
         let empty = Attr::default();
         let (tag, attr) = match block {
             Block::Div(b) => ("div", &b.0),

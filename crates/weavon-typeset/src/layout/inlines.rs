@@ -19,6 +19,7 @@ impl<'d, 'c> Layout<'d, 'c> {
         anchor_pages: HashMap<String, usize>,
         known_page_count: usize,
         known_page_names: PageNames,
+        known_page_blanks: Vec<bool>,
         dry_run: bool,
     ) -> Self {
         let geom0 = settings.page_geom(0, &PageNames::default());
@@ -90,6 +91,7 @@ impl<'d, 'c> Layout<'d, 'c> {
             dir_stack: settings.dir.into_iter().collect(),
             page_names: PageNames::default(),
             known_page_names,
+            known_page_blanks,
             page_after: None,
             pending_leader: None,
         }

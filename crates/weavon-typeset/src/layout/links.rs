@@ -55,7 +55,12 @@ impl<'d> Layout<'d, '_> {
         // A forward reference lands on a page this pass has not laid out yet,
         // so take its counter from the previous pass's names.
         let count = self.known_page_count.max(self.pages.len());
-        let known = PageCounter::compute(&self.s.sheet.page, &self.known_page_names, count, &[]);
+        let known = PageCounter::compute(
+            &self.s.sheet.page,
+            &self.known_page_names,
+            count,
+            &self.known_page_blanks,
+        );
         offset.saturating_add(known.get(page_index))
     }
 

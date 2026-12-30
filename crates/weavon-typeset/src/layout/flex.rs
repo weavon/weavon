@@ -102,7 +102,7 @@ impl<'d> Layout<'d, '_> {
 
     pub(super) fn flex_item_style(&self, block: &Block) -> DivStyle {
         match block {
-            Block::Div(b) => self.resolve_div_style(&b.0),
+            Block::Div(b) if unwrap_wrapper_para(block).is_none() => self.resolve_div_style(&b.0),
             _ => DivStyle {
                 flex_shrink: 1.0,
                 ..DivStyle::default()
@@ -120,7 +120,7 @@ impl<'d> Layout<'d, '_> {
     ) -> Result<f64> {
         let base_style = self.style(self.s.font_size);
         match block {
-            Block::Div(b) => {
+            Block::Div(b) if unwrap_wrapper_para(block).is_none() => {
                 let (attr, children) = &**b;
                 let style = self.resolve_div_style(attr);
                 let padding = style.resolved_padding();
@@ -402,6 +402,7 @@ impl<'d> Layout<'d, '_> {
                 Block::Div(b)
                     if stretch
                         && depth <= self.max_depth
+                        && unwrap_wrapper_para(child).is_none()
                         && !b.0.classes.iter().any(|c| c == "columns")
                         && Callout::from_block(&Block::div(b.0.clone(), Vec::new())).is_none() =>
                 {

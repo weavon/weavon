@@ -107,8 +107,10 @@ pub(crate) fn parse_pseudo_body(
     decls: &[(String, String)],
     notes: &mut Notes,
     label: &str,
+    body: &str,
 ) -> Option<PseudoStyle> {
     let mut content: Option<Vec<ContentItem>> = None;
+    let mut saw_content = false;
     let mut color = None;
     let mut bold = None;
     let mut italic = None;
@@ -120,6 +122,7 @@ pub(crate) fn parse_pseudo_body(
         }
         weavon_ast::match_name! { name.as_str(),
             "content" => {
+                saw_content = true;
                 match parse_content_with(value, notes, label) {
                     Some(Some(items)) => content = Some(items),
                     Some(None) => content = Some(Vec::new()),
@@ -133,7 +136,12 @@ pub(crate) fn parse_pseudo_body(
             _ => notes.property(label, name, value),
         }
     }
-    let content = content?;
+    let Some(content) = content else {
+        if !saw_content {
+            notes.rule(label, body);
+        }
+        return None;
+    };
     let leader = match content.first() {
         Some(ContentItem::Leader(kind)) => Some(*kind),
         _ => None,

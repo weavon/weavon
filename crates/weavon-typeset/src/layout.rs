@@ -120,7 +120,7 @@ use code::{
     token_run_style,
 };
 use columns::{column_gap, side_by_side, track_widths};
-use css_tree::{CssTree, inline_element};
+use css_tree::{CssTree, inline_element, unwrap_wrapper_para};
 #[cfg(test)]
 use divs::div_style_with_base;
 use divs::{is_column_div, parse_non_negative_points};
@@ -750,6 +750,7 @@ fn render_passes<'d>(
             HashMap::new(),
             0,
             PageNames::default(),
+            Vec::new(),
             false,
         );
         layout.run_document(doc, info)?;
@@ -760,6 +761,7 @@ fn render_passes<'d>(
     let mut anchor_pages: HashMap<String, usize> = HashMap::new();
     let mut known_pages: usize = 0;
     let mut known_page_names = PageNames::default();
+    let mut known_page_blanks: Vec<bool> = Vec::new();
     let mut pass = 0usize;
     let mut known = KnownProse::default();
 
@@ -779,6 +781,7 @@ fn render_passes<'d>(
             anchor_pages.clone(),
             known_pages,
             known_page_names.clone(),
+            known_page_blanks.clone(),
             dry_run,
         );
         layout.run_document(doc, info)?;
@@ -790,9 +793,11 @@ fn render_passes<'d>(
             .map(|(id, (page, _, _))| (id.clone(), *page))
             .collect();
         let new_page_names = layout.page_names.clone();
+        let new_page_blanks: Vec<bool> = layout.pages.iter().map(PageBuf::is_blank).collect();
         let converged = !dry_run
             && new_pages == known_pages
             && new_page_names == known_page_names
+            && new_page_blanks == known_page_blanks
             && layout
                 .used_target_anchors
                 .iter()
@@ -814,6 +819,7 @@ fn render_passes<'d>(
         anchor_pages = new_anchor_pages;
         known_pages = new_pages;
         known_page_names = new_page_names;
+        known_page_blanks = new_page_blanks;
         ts = layout.ts;
         ts.fonts.clear_pass_usage();
         known = layout.known;
@@ -932,6 +938,9 @@ struct Layout<'d, 'c> {
     /// The page names from the layout pass before this one, used for the
     /// geometry of pages that this pass has not reached yet.
     known_page_names: PageNames,
+    /// Blank-page flags from the layout pass before this one, used for forward
+    /// page counters before this pass lays out those pages.
+    known_page_blanks: Vec<bool>,
     /// The page name that the next block restores after a named box ends.
     page_after: Option<Option<String>>,
     /// The leader of the last emitted link `::after` content, set while
