@@ -171,7 +171,7 @@ fn para_id_pairs(base: &[Item<'_>], other: &[Item<'_>]) -> Vec<(usize, usize)> {
         .into_iter()
         .filter_map(|(id, at)| Some((at, *other.get(&id)?)))
         .collect();
-    pairs.sort_unstable();
+    weavon_base::sort::sort(&mut pairs);
     pairs
 }
 
@@ -265,7 +265,7 @@ fn unique_anchors(
         .into_iter()
         .filter_map(|(key, at)| Some((at, *in_other.get(&key)?)))
         .collect();
-    pairs.sort_unstable();
+    weavon_base::sort::sort(&mut pairs);
     longest_increasing(&pairs.iter().map(|&(_, y)| y).collect::<Vec<_>>())
         .into_iter()
         .map(|index| pairs[index])
@@ -433,7 +433,7 @@ type Gram = [char; 4];
 fn grams(text: &str) -> Vec<Gram> {
     let chars: Vec<char> = text.chars().collect();
     let mut grams: Vec<Gram> = chars.windows(4).map(|w| [w[0], w[1], w[2], w[3]]).collect();
-    grams.sort_unstable();
+    weavon_base::sort::sort(&mut grams);
     grams
 }
 

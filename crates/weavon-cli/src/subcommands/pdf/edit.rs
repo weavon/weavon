@@ -26,7 +26,11 @@ pub(super) enum Edit<'a> {
     Reorder(PageRange),
     Merge,
     Repair,
-    Fill { values: Vec<Setting>, flatten: bool },
+    Fill {
+        data: Option<&'a str>,
+        values: Vec<Setting>,
+        flatten: bool,
+    },
     Stamp(PageRange, Box<Stamp>),
     Optimize,
     Redact(Vec<RedactTarget>),
@@ -68,7 +72,7 @@ pub(super) fn failed(error: impl std::fmt::Display) -> BoxError {
     crate::app_err(&sentence(error))
 }
 
-fn font_advice(problem: impl std::fmt::Display) -> BoxError {
+pub(in crate::subcommands) fn font_advice(problem: impl std::fmt::Display) -> BoxError {
     failed(say!(
         "{}. Install the font pack of its script with `weavon setup --fonts`, or a system font that has it",
         display: problem
@@ -169,7 +173,8 @@ fn parse(args: &[String]) -> Result<Job<'_>> {
         ("merge", [_, ..]) => Edit::Merge,
         ("repair", []) => Edit::Repair,
         ("fill", []) => Edit::Fill {
-            values: forms::settings(&flags)?,
+            data: flags.one("--data"),
+            values: forms::set_pairs(&flags)?,
             flatten: flags.on("--flatten"),
         },
         ("stamp", []) => Edit::Stamp(pages, Box::new(stamp(&flags)?)),
@@ -241,7 +246,7 @@ pub(super) fn limits(repair: bool) -> CosLimits {
 }
 
 pub(super) fn run(args: &[String]) -> Result<i32> {
-    let job = parse(args)?;
+    let mut job = parse(args)?;
     let mut sources = Vec::new();
     let mut remaining = MAX_BYTES;
     for &file in &job.files {
@@ -264,6 +269,22 @@ pub(super) fn run(args: &[String]) -> Result<i32> {
             CosDoc::open(s, limits(matches!(job.op, Edit::Repair))).map_err(|e| unopened(file, e))
         })
         .try_collect_vec()?;
+    if let Edit::Fill {
+        data,
+        values,
+        flatten,
+    } = &mut job.op
+    {
+        if let Some(data_path) = *data {
+            let mut resolved =
+                forms::resolve_data(job.files[0], &sources[0].0, &docs[0], data_path)?;
+            resolved.append(values);
+            *values = resolved;
+        }
+        if values.is_empty() && !*flatten {
+            return Err(usage());
+        }
+    }
     let mut bytes = Vec::new();
     let explain = |error| with_damage(&job.op, &sources[0], error);
     write(&job.op, &docs, &mut bytes).map_err(explain)?;
@@ -315,7 +336,9 @@ fn write(op: &Edit<'_>, docs: &[CosDoc<'_>], out: &mut Vec<u8>) -> Result<()> {
         Edit::Reorder(range) => reorder_pages(doc, range, out),
         Edit::Merge => merge_documents(&docs.iter().collect_vec(), &limits(false), out),
         Edit::Repair => repair_document(doc, out),
-        Edit::Fill { values, flatten } => {
+        Edit::Fill {
+            values, flatten, ..
+        } => {
             return weavon::pdf_tools::forms::fill(
                 doc, values, *flatten, super::font::covering, |e| font_advice(e), out,
             );

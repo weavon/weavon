@@ -162,7 +162,7 @@ fn validate_cover_side(
         atom_ids.push(atom.atom_id().as_str(), fuel)?;
     }
     charge_sort_steps(atom_ids.len(), fuel)?;
-    atom_ids.sort_unstable();
+    weavon_base::sort::sort_unstable(&mut atom_ids);
 
     let mut seen: BoundedVec<bool> = BoundedVec::new();
     seen.try_reserve_exact(atoms.len(), fuel)?;
@@ -271,7 +271,9 @@ pub(crate) fn validate_owner_inventory(
     }
 
     charge_sort_steps(sorted_owners.len(), fuel)?;
-    sorted_owners.sort_unstable_by(|a, b| a.0.cmp(b.0).then_with(|| a.3.cmp(&b.3)));
+    weavon_base::sort::sort_unstable_by(&mut sorted_owners, |a, b| {
+        a.0.cmp(b.0).then_with(|| a.3.cmp(&b.3))
+    });
     for pair in sorted_owners.windows(2) {
         if pair[0].0 == pair[1].0 {
             return Err(Error::SemanticViolation {
@@ -490,7 +492,7 @@ fn atom_index<'a>(atoms: &'a [PageAtom], fuel: &mut Fuel) -> Result<BoundedVec<(
         ids.push((a.atom_id().as_str(), i), fuel)?;
     }
     charge_sort_steps(ids.len(), fuel)?;
-    ids.sort_unstable_by_key(|entry| entry.0);
+    weavon_base::sort::sort_unstable_by_key(&mut ids, |entry| entry.0);
     Ok(ids)
 }
 fn unseen(count: usize, fuel: &mut Fuel) -> Result<BoundedVec<bool>> {

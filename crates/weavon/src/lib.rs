@@ -116,7 +116,6 @@ pub mod diagrams;
 pub mod document_tools;
 #[cfg(feature = "format-office")]
 pub mod edit;
-#[cfg(feature = "format-office")]
 pub mod fill;
 #[cfg(feature = "format-markdown")]
 pub mod fmt;

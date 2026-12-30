@@ -194,7 +194,7 @@ impl<'a> Reader<'_, 'a> {
         let Some(data) = self.package.read(name, self.budget)? else {
             return Ok(None);
         };
-        let image = match crate::image_inspect::inspect_with_budget(&data, self.budget) {
+        let image = match crate::image_inspect::inspect_raster_with_budget(&data, self.budget) {
             Ok(image) if image.image_count == 1 => image,
             Err(error @ InspectError::OverLimit(_)) => return Err(error),
             _ => return Ok(None),
@@ -426,16 +426,13 @@ fn inspect_package(
             related = reader.relations(story.part)?;
             &related
         };
-        let targets: BTreeMap<_, _> = links
-            .iter()
-            .filter(|link| link.kind == "image" && !link.is_external)
-            .map(|link| (link.id.as_str(), link.target.as_str()))
-            .collect();
         for picture in findings.pictures.drain(..) {
-            if let Some(name) = targets.get(picture.id.as_str())
-                && let Some(page) = reader.picture(name, &picture)?
+            if let Some(link) = links
+                .iter()
+                .find(|link| link.kind == "image" && !link.is_external && link.id == picture.id)
+                && let Some(page) = reader.picture(&link.target, &picture)?
             {
-                images.push(((*name).to_owned(), page));
+                images.push((link.target.clone(), page));
             }
         }
         let links = links

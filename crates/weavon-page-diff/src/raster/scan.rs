@@ -67,7 +67,7 @@ pub(super) fn clip_edges_to_rows(
     }
     if spans.len() > 1 {
         charge_sort_steps(spans.len(), fuel)?;
-        spans.sort_unstable_by_key(|s| s.row);
+        weavon_base::sort::sort_unstable_by_key(&mut spans, |s| s.row);
     }
     Ok(spans)
 }
@@ -283,7 +283,7 @@ pub(super) fn compute_row_coverage(
         y_breaks.push(s.by.clamp(row_f, row_f + 1.0), fuel)?;
     }
     charge_sort_steps(y_breaks.len(), fuel)?;
-    y_breaks.sort_unstable_by(|a, b| a.total_cmp(b));
+    weavon_base::sort::sort_unstable_by(&mut y_breaks, |a, b| a.total_cmp(b));
 
     let mut uniq_y: BoundedVec<f64> = BoundedVec::new();
     for &y in y_breaks.iter() {
@@ -355,7 +355,9 @@ pub(super) fn compute_row_coverage(
 
     if crossings.len() > 1 {
         charge_sort_steps(crossings.len(), fuel)?;
-        crossings.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+        weavon_base::sort::sort_unstable_by(&mut crossings, |a, b| {
+            a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1))
+        });
     }
 
     scratch.cov.fill(0.0);

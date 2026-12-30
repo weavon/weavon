@@ -4,7 +4,7 @@
 //! A destination is a printer, a court, a patent office or a journal. Its rules are data: a
 //! [`DestinationPack`] holds each rule with the words and the address of the primary source.
 //! An inspector measures a submission and fills [`DocumentFacts`], and [`evaluate`] compares
-//! the two. The crate reads no file and has no dependency.
+//! the two. The crate reads no file and opens no network connection.
 //!
 //! ```
 //! use weavon_for::{CheckType, DocumentFacts, FactKey, Status, Unit, builtin_pack, evaluate};
@@ -58,5 +58,7 @@ pub use report::{
 pub use rule::{Case, Condition, Limit, Operator, Rule, RuleValue, Severity};
 pub use scope::{ALL_DOCUMENTS, Element, FileKind, Scope};
 pub use unit::{Quantity, Unit};
-pub use upstream::{UpstreamFinding, UpstreamReport, UpstreamVerdict};
+pub use upstream::{
+    UpstreamBinding, UpstreamFinding, UpstreamReport, UpstreamVerdict, ValidationStage,
+};
 pub use vocabulary::CheckType;

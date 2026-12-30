@@ -98,6 +98,7 @@ fn each_plant_breaks_its_own_rule_and_no_other_rule() -> TestResult {
         let status = match diagnostic.severity {
             Severity::Error => Status::Fail,
             Severity::Warning => Status::PassWithWarnings,
+            Severity::Info => Status::Pass,
         };
         assert_eq!(report.status, status, "{}", plant.rule);
     }

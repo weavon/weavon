@@ -218,7 +218,7 @@ impl ContentTypes {
         }
         for rules in [&mut defaults, &mut overrides] {
             charge_sort(rules.len(), bytes.len(), fuel)?;
-            rules.sort_unstable_by(|a, b| cmp(&a.0, &b.0));
+            weavon_base::sort::sort_unstable_by(rules, |a, b| cmp(&a.0, &b.0));
             if rules.windows(2).any(|p| cmp(&p[0].0, &p[1].0).is_eq()) {
                 return Err(Error::ContentTypes);
             }
@@ -381,7 +381,7 @@ impl Relationships {
             )?;
         }
         charge_sort(links.len(), bytes.len(), fuel)?;
-        links.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        weavon_base::sort::sort_unstable_by(&mut links, |a, b| a.id.cmp(&b.id));
         if links.windows(2).any(|p| p[0].id == p[1].id) {
             return Err(Error::DuplicateId);
         }

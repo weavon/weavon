@@ -209,6 +209,11 @@ impl<'s> CosDoc<'s> {
         self.index.get(&num).copied()
     }
 
+    /// Returns the object numbers indexed in the newest revision.
+    pub fn object_numbers(&self) -> impl Iterator<Item = u32> + '_ {
+        self.index.keys().copied()
+    }
+
     pub(crate) fn index(&self) -> &CosMap<u32, XrefEntry> {
         &self.index
     }

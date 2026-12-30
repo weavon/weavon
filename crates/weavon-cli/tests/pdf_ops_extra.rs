@@ -1282,3 +1282,115 @@ fn preview_answers(work: &Work, data: &str) {
     assert!(result.contains("Email j@example.org"));
     assert!(!work.exists("email.edited.pdf"));
 }
+
+#[test]
+fn m2_m3_fill_routing_signature_rejection_and_tooltip_attestation() {
+    let work = Work::new("m2-m3-fill");
+    let form = form_pdf(false);
+    work.write("form.pdf", &form);
+    work.write("answers.json", br#"{"name":"Ada"}"#);
+
+    work.ok(&["merge", "form.pdf", "--data=answers.json", "-o", "eq.pdf"]);
+    assert!(work.ok(&["pdf", "forms", "eq.pdf"]).contains("Value: Ada"));
+
+    let email_pdf = build(&[
+        (1, "<</Type /Catalog /Pages 2 0 R /AcroForm 20 0 R>>", None),
+        (2, "<</Type /Pages /Kids [3 0 R] /Count 1>>", None),
+        (
+            3,
+            "<</Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [10 0 R]>>",
+            None,
+        ),
+        (
+            10,
+            "<</Type /Annot /Subtype /Widget /FT /Tx /T (Email) /Rect [72 700 272 720] /DA (/Helv 12 Tf 0 g) /P 3 0 R>>",
+            None,
+        ),
+        (
+            20,
+            "<</Fields [10 0 R] /DA (/Helv 12 Tf 0 g) /DR <</Font <</Helv 21 0 R>>>>>>",
+            None,
+        ),
+        (
+            21,
+            "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>",
+            None,
+        ),
+    ]);
+    let evidence = r#"{"subject":"jane","as_of":"2026-12-25","people":[{"id":"jane","name":"Jane Doe"}],"facts":[{"subject":"jane","attribute":"email","value":"j@example.org","quote":"Email j@example.org","from":"2024-01-01"}]}"#;
+    work.write("email.pdf", &email_pdf);
+    work.write("EMAIL.PDF", &email_pdf);
+    work.write("evidence.json", evidence.as_bytes());
+    work.ok(&[
+        "pdf",
+        "fill",
+        "email.pdf",
+        "--data",
+        "evidence.json",
+        "--flatten",
+        "-o",
+        "flat.pdf",
+    ]);
+    assert!(work.exists("flat.pdf"));
+    work.ok(&[
+        "edit",
+        "fill",
+        "EMAIL.PDF",
+        "--data",
+        "evidence.json",
+        "-o",
+        "upper.pdf",
+    ]);
+    assert!(
+        work.ok(&["pdf", "forms", "upper.pdf"])
+            .contains("j@example.org")
+    );
+
+    let sig_err = work.fails(&[
+        "fill",
+        "form.pdf",
+        "--set",
+        "name=/s/ Jane Doe",
+        "-o",
+        "bad-sig.pdf",
+    ]);
+    assert!(sig_err.to_lowercase().contains("sign"), "{sig_err}");
+    assert!(!work.exists("bad-sig.pdf"));
+
+    let tu_pdf = build(&[
+        (1, "<</Type /Catalog /Pages 2 0 R /AcroForm 20 0 R>>", None),
+        (2, "<</Type /Pages /Kids [3 0 R] /Count 1>>", None),
+        (
+            3,
+            "<</Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [10 0 R]>>",
+            None,
+        ),
+        (
+            10,
+            "<</Type /Annot /Subtype /Widget /FT /Tx /T (f1_01) /TU (Applicant Signature) /Rect [72 700 272 720] /DA (/Helv 12 Tf 0 g) /P 3 0 R>>",
+            None,
+        ),
+        (
+            20,
+            "<</Fields [10 0 R] /DA (/Helv 12 Tf 0 g) /DR <</Font <</Helv 21 0 R>>>>>>",
+            None,
+        ),
+        (
+            21,
+            "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>",
+            None,
+        ),
+    ]);
+    work.write("tu.pdf", &tu_pdf);
+    work.fails(&[
+        "fill",
+        "tu.pdf",
+        "--set",
+        "f1_01=Jane Doe",
+        "-o",
+        "tu-direct.pdf",
+    ]);
+    assert!(!work.exists("tu-direct.pdf"));
+    work.fails(&["fill", "tu.pdf", "evidence.json", "-o", "tu-ev.pdf"]);
+    assert!(!work.exists("tu-ev.pdf"));
+}

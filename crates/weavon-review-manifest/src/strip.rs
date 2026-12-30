@@ -10,7 +10,9 @@ use std::ops::Range;
 
 use crate::custom_xml::PackagePart;
 use crate::wire::{MANIFEST_NAMESPACE, MANIFEST_SCHEMA};
-use crate::xml::{Token, attribute, decode_bytes, decode_entities, split_name, tokens};
+use crate::xml::{decode_bytes, decode_entities, split_name};
+use weavon_base::Fuel;
+use weavon_base::xml::{XmlEvent, XmlReader};
 
 const CONTENT_TYPES: &str = "[content_types].xml";
 const ITEM_KIND: &str = "customXml";
@@ -152,15 +154,17 @@ fn manifest_parts(parts: &[PackagePart]) -> Result<BTreeSet<String>, StripError>
                 .map(|relationship| relationship.target),
         );
     }
-    Ok(parts
-        .iter()
-        .map(|part| (key(&part.name), part))
-        .filter(|(name, _)| {
-            !name.ends_with(".rels") && (name.starts_with("customxml/") || targets.contains(name))
-        })
-        .filter(|(_, part)| names_manifest(&part.data))
-        .map(|(name, _)| name)
-        .collect())
+    let mut found = BTreeSet::new();
+    for part in parts {
+        let name = key(&part.name);
+        if !name.ends_with(".rels")
+            && (name.starts_with("customxml/") || targets.contains(&name))
+            && names_manifest(&part.data)
+        {
+            found.insert(name);
+        }
+    }
+    Ok(found)
 }
 
 fn names_manifest(data: &[u8]) -> bool {
@@ -211,26 +215,69 @@ fn unreadable(part: &PackagePart) -> StripError {
     }
 }
 
+fn find_tag_end(text: &str) -> Option<usize> {
+    let mut quote = None;
+    for (at, b) in text.bytes().enumerate() {
+        match (quote, b) {
+            (Some(open), b) if b == open => quote = None,
+            (None, b'"' | b'\'') => quote = Some(b),
+            (None, b'>') => return Some(at + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn attr_value<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    attrs
+        .iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.as_str())
+}
+
+type ElementSpan = (Vec<(String, String)>, Range<usize>);
+
 /// Returns the attributes and the span of each empty element or start tag
 /// with the local name `name`.
-fn elements(part: &PackagePart, name: &str) -> Result<Vec<(String, Range<usize>)>, StripError> {
+fn elements(part: &PackagePart, target: &str) -> Result<Vec<ElementSpan>, StripError> {
     let text = decoded(part)?;
-    let mut out: Vec<(String, Range<usize>)> = Vec::new();
+    let base = text.as_ptr() as usize;
+    let mut fuel = Fuel::new(
+        text.len().saturating_mul(8).saturating_add(65_536),
+        text.len().saturating_mul(32).saturating_add(65_536),
+        32,
+    );
+    let mut reader = XmlReader::new(&text, &mut fuel);
+    let mut out: Vec<ElementSpan> = Vec::new();
     let mut is_open = false;
-    for token in tokens(&text).map_err(|_| unreadable(part))? {
-        match token {
-            Token::Start {
-                name: found,
+    while let Some(event) = reader.read_event().map_err(|_| unreadable(part))? {
+        match event {
+            XmlEvent::Start {
+                name,
                 attributes,
-                is_empty,
-                span,
-            } if split_name(found).1 == name => {
-                out.push((attributes.to_owned(), span));
-                is_open = !is_empty;
+                empty,
+            } if split_name(name).1 == target => {
+                let name_off = (name.as_ptr() as usize).saturating_sub(base);
+                let tag_start = name_off.checked_sub(1).ok_or_else(|| unreadable(part))?;
+                let tag_end = find_tag_end(&text[tag_start..])
+                    .map(|len| tag_start + len)
+                    .ok_or_else(|| unreadable(part))?;
+                let attrs = attributes
+                    .into_iter()
+                    .map(|a| (a.name.to_owned(), a.value.into_owned()))
+                    .collect();
+                out.push((attrs, tag_start..tag_end));
+                is_open = !empty;
             }
-            Token::End { name: found, span } if is_open && split_name(found).1 == name => {
+            XmlEvent::End(name) if is_open && split_name(name).1 == target => {
+                let name_off = (name.as_ptr() as usize).saturating_sub(base);
+                let close_end = text
+                    .get(name_off..)
+                    .and_then(|s| s.find('>'))
+                    .map(|len| name_off + len + 1)
+                    .ok_or_else(|| unreadable(part))?;
                 if let Some((_, open)) = out.last_mut() {
-                    open.end = span.end;
+                    open.end = close_end;
                 }
                 is_open = false;
             }
@@ -247,13 +294,13 @@ fn relationships(part: &PackagePart) -> Result<Vec<Relationship>, StripError> {
     Ok(elements(part, "Relationship")?
         .into_iter()
         .filter(|(attributes, _)| {
-            attribute(attributes, "TargetMode").is_none_or(|mode| mode != "External")
+            attr_value(attributes, "TargetMode").is_none_or(|mode| mode != "External")
         })
         .filter_map(|(attributes, span)| {
-            let kind = attribute(&attributes, "Type")?;
-            let target = attribute(&attributes, "Target")?.to_ascii_lowercase();
+            let kind = attr_value(&attributes, "Type")?;
+            let target = attr_value(&attributes, "Target")?.to_ascii_lowercase();
             Some(Relationship {
-                kind: split_path(&kind).1.to_owned(),
+                kind: split_path(kind).1.to_owned(),
                 target: resolve(folder, &target),
                 span,
             })
@@ -283,7 +330,7 @@ fn resolve(folder: &str, target: &str) -> String {
 fn overrides(part: &PackagePart) -> Result<Vec<(String, Range<usize>)>, StripError> {
     Ok(elements(part, "Override")?
         .into_iter()
-        .filter_map(|(attributes, span)| Some((key(&attribute(&attributes, "PartName")?), span)))
+        .filter_map(|(attributes, span)| Some((key(attr_value(&attributes, "PartName")?), span)))
         .collect())
 }
 

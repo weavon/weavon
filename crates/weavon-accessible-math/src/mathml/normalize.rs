@@ -85,7 +85,7 @@ impl Normalizer {
             }
             MathNode::Menclose { notation, body } => {
                 let mut names: Vec<&str> = notation.split_whitespace().collect();
-                names.sort_unstable();
+                weavon_base::sort::sort_unstable(&mut names);
                 names.dedup();
                 match *names {
                     ["radical"] => MathNode::Msqrt(self.row(body)),

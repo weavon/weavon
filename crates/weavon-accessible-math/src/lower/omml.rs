@@ -5,11 +5,10 @@ use crate::symbols;
 use crate::xml::{self, Element};
 
 pub(super) fn formula(source: &str) -> Result<MathNode, SourceError> {
-    let root = xml::parse(source)?;
-    match root.name {
+    xml::parse_with(source, |root| match root.name {
         "oMath" => Ok(MathNode::Math {
             display: Display::Inline,
-            body: row(&root)?,
+            body: row(root)?,
         }),
         "oMathPara" => {
             let mut lines = Vec::new();
@@ -25,7 +24,7 @@ pub(super) fn formula(source: &str) -> Result<MathNode, SourceError> {
             })
         }
         name => fail(root.offset, Problem::UnsupportedElement(name.to_owned())),
-    }
+    })
 }
 
 fn row(element: &Element<'_>) -> Result<Vec<MathNode>, SourceError> {

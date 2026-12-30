@@ -962,24 +962,6 @@
         "fn": "start",
         "name": "xml",
         "reason": "xml is the reserved namespace prefix."
-      },
-      {
-        "path": "crates/weavon-ixbrl/src/xml.rs",
-        "fn": "skip_plain_doctype",
-        "name": "html",
-        "reason": "The reader recognizes the HTML doctype and the reserved XML namespace prefix."
-      },
-      {
-        "path": "crates/weavon-ixbrl/src/xml.rs",
-        "fn": "bind",
-        "name": "xml",
-        "reason": "The reader recognizes the HTML doctype and the reserved XML namespace prefix."
-      },
-      {
-        "path": "crates/weavon-ixbrl/src/xml.rs",
-        "fn": "namespace",
-        "name": "xml",
-        "reason": "The reader recognizes the HTML doctype and the reserved XML namespace prefix."
       }
     ]
   }

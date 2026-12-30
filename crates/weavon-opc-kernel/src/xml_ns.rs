@@ -273,7 +273,7 @@ impl<'a> Scope<'a> {
                 fuel,
             )?;
         }
-        attributes.sort_unstable_by(|a, b| a.expanded.cmp(&b.expanded));
+        weavon_base::sort::sort_unstable_by(&mut attributes, |a, b| a.expanded.cmp(&b.expanded));
         if attributes
             .windows(2)
             .any(|pair| pair[0].expanded == pair[1].expanded)

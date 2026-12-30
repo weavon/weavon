@@ -84,7 +84,7 @@ pub fn extract_tables(spans: &[SpanBox<'_>], rules: &[GridLine], options: &Optio
     for grid in std::mem::take(&mut builder.grids) {
         items.push((grid.y.lo, FlowItem::Table(grid)));
     }
-    items.sort_by(|a, b| a.0.total_cmp(&b.0));
+    weavon_base::sort::sort_by(&mut items, |a, b| a.0.total_cmp(&b.0));
     let items = items.into_iter().map(|(_, item)| item).collect();
 
     let mut tables = Vec::new();
@@ -99,7 +99,8 @@ pub fn extract_tables(spans: &[SpanBox<'_>], rules: &[GridLine], options: &Optio
             tables.push(grid);
         }
     }
-    builder.used = pieces_of(&tables).collect();
+    builder.used.clear();
+    builder.used.extend(pieces_of(&tables));
     let mut rest = Vec::new();
     for line in builder.unused(&all, |_| true) {
         rest.extend(line.words.into_iter().flat_map(|word| word.pieces));

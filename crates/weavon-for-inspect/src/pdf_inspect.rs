@@ -402,7 +402,7 @@ fn metadata(pdf: &Pdf<'_>, catalog: &Dict, pages: &[PageNode<'_>]) -> PdfMetadat
         .filter_map(|dict| pdf.dict(dict, "PieceInfo"))
         .flat_map(|programs| programs.0.iter().map(|(program, _)| program.clone()))
         .collect();
-    piece_info.sort();
+    weavon_base::sort::sort(&mut piece_info);
     piece_info.dedup();
     PdfMetadata {
         title: text(info, "Title"),

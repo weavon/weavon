@@ -84,18 +84,17 @@ pub(crate) fn find_column_groups(grid: &Grid<'_>) -> Vec<ColumnGroup> {
             continue;
         }
         let tried = f64::from(u32::try_from(candidates.len()).unwrap_or(u32::MAX));
-        let mut confirmed: Vec<(ColumnGroup, bool)> = candidates
-            .into_iter()
-            .filter(|cand| !repeats_a_column(grid, &cand.terms))
-            .map(|cand| {
-                (
-                    evaluate(grid, target, cand.terms, tried),
-                    cand.is_named_total,
-                )
-            })
-            .filter(|(group, is_named)| is_confirmed(group, *is_named))
-            .collect();
-        confirmed.sort_by(|(left, _), (right, _)| {
+        let mut confirmed: Vec<(ColumnGroup, bool)> = Vec::new();
+        for cand in candidates {
+            if repeats_a_column(grid, &cand.terms) {
+                continue;
+            }
+            let group = evaluate(grid, target, cand.terms, tried);
+            if is_confirmed(&group, cand.is_named_total) {
+                confirmed.push((group, cand.is_named_total));
+            }
+        }
+        weavon_base::sort::sort_by(&mut confirmed, |(left, _), (right, _)| {
             let rank = |group: &ColumnGroup| (group.failures(), usize::MAX - group.support());
             rank(left)
                 .cmp(&rank(right))
@@ -225,12 +224,12 @@ fn candidates_for(grid: &Grid<'_>, target: usize) -> Vec<ColumnCandidate> {
             .filter(|col| is_additive(*col) && leaf_words(grid, *col) == target_leaf)
             .collect();
         let distinct_parents = target_parent.is_empty()
-            || matching
-                .iter()
-                .map(|col| parent_path(grid, *col))
-                .collect::<BTreeSet<_>>()
-                .len()
-                == matching.len();
+            || !matching.iter().enumerate().any(|(idx, &col)| {
+                let parent = parent_path(grid, col);
+                matching[idx + 1..]
+                    .iter()
+                    .any(|&other| parent_path(grid, other) == parent)
+            });
         if matching.len() >= 3
             && distinct_parents
             && (matching.first() == Some(&target) || matching.last() == Some(&target))

@@ -105,7 +105,7 @@ pub fn verify_owner_recovery(
     }
 
     charge_sort_steps(rendered_order.len(), fuel)?;
-    rendered_order.sort_unstable_by(|&a, &b| {
+    weavon_base::sort::sort_usize_by(&mut rendered_order, &|a, b| {
         let ga = &provenance.rendered_owners[a];
         let gb = &provenance.rendered_owners[b];
         ga.page
@@ -330,7 +330,7 @@ pub(super) fn build_sorted_inventory_index<'a>(
         )?;
     }
     charge_sort_steps(inv_index.len(), fuel)?;
-    inv_index.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    weavon_base::sort::sort_unstable_by(&mut inv_index, |a, b| a.0.cmp(b.0));
     Ok(inv_index)
 }
 
@@ -519,7 +519,7 @@ pub(super) fn collect_side_claims<'a>(
         atom_by_id.push((atom.atom_id().as_str(), idx), fuel)?;
     }
     charge_sort_steps(atom_by_id.len(), fuel)?;
-    atom_by_id.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    weavon_base::sort::sort_unstable_by(&mut atom_by_id, |a, b| a.0.cmp(b.0));
 
     let mut explained_claims: BoundedVec<(&str, SemanticRole, usize)> = BoundedVec::new();
     let mut residual = 0u64;
@@ -554,7 +554,7 @@ pub(super) fn collect_side_claims<'a>(
     }
 
     charge_sort_steps(explained_claims.len(), fuel)?;
-    explained_claims.sort_unstable_by(|a, b| {
+    weavon_base::sort::sort_unstable_by(&mut explained_claims, |a, b| {
         a.0.cmp(b.0)
             .then_with(|| a.1.cmp(&b.1))
             .then_with(|| a.2.cmp(&b.2))

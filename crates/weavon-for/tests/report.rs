@@ -12,7 +12,7 @@ use weavon_for::{
 
 #[test]
 fn the_report_is_json_with_the_schema_fields() -> TestResult {
-    for pack in BUILTIN_PACKS {
+    for pack in *BUILTIN_PACKS {
         let facts = DocumentFacts::new("a \"b\"\\\u{1}\n.pdf");
         let json = Json::parse(&evaluate(pack, &facts)?.to_json())?;
         assert_eq!(json.at(&["schema"])?.text(), Some(REPORT_SCHEMA));
@@ -122,7 +122,7 @@ fn the_built_in_packs_are_valid_and_leave_out_the_sec() -> TestResult {
             ("epubcheck", 0),
         ]
     );
-    for pack in BUILTIN_PACKS {
+    for pack in *BUILTIN_PACKS {
         pack.validate()?;
         assert_eq!(builtin_pack(pack.id), Some(pack));
         for source in pack.sources {

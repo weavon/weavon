@@ -63,7 +63,7 @@ pub fn validate_json(input: &[u8], fuel: &mut Fuel) -> Result<()> {
     let mut ordinals = Ordinals::default();
     scan_forbidden_and_non_finite(parsed.root(), Some(&mut ordinals), fuel)?;
     charge_sort_steps(ordinals.0.len(), fuel)?;
-    ordinals.0.sort_unstable_by(ExactDec::cmp_exact);
+    weavon_base::sort::sort_unstable_by(&mut ordinals.0, ExactDec::cmp_exact);
     parse_verified(parsed.root(), &ordinals, fuel).map(drop)
 }
 
@@ -449,7 +449,7 @@ fn build_atom_index<'a>(
         index.push((a.atom_id().as_str(), i), fuel)?;
     }
     charge_sort_steps(index.len(), fuel)?;
-    index.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    weavon_base::sort::sort_unstable_by(&mut index, |a, b| a.0.cmp(b.0));
     Ok(index)
 }
 

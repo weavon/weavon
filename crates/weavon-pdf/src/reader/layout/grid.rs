@@ -1,5 +1,5 @@
 use super::{PositionedBlock, TextRun};
-use weavon_ast::{Block, Cell, ColSpec, Inline, Row, Table, TableBody};
+use weavon_ast::{Block, Cell, ColSpec, Inline, Row, SortCold as _, Table, TableBody};
 use weavon_table_split::{Piece, TableGrid};
 
 pub(super) fn residual(
@@ -17,7 +17,7 @@ pub(super) fn residual(
         consumed[piece.span] = true;
     }
     rest.retain(|piece| consumed[piece.span]);
-    rest.sort_unstable_by_key(|piece| (piece.span, piece.start));
+    rest.sort_cold_by_key(|piece| (piece.span, piece.start));
     let mut fragments = Vec::with_capacity(rest.len());
     for pieces in rest.chunk_by(|a, b| a.span == b.span) {
         let run = runs[pieces[0].span];

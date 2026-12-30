@@ -172,7 +172,12 @@ pub(super) fn run(request: Request<'_>) -> Result<(bool, bool)> {
         .flat_map(|m| &m.rows)
         .flat_map(|row| &row.cells);
     let is_same = cells.all(|cell| cell.as_ref().is_some_and(|cell| cell.same))
-        && changes.iter().all(|change| change.diff.is_unchanged());
+        && changes.iter().all(|change| {
+            change.diff.is_unchanged()
+                && change.coverage.unmatched == 0
+                && change.coverage.moved == 0
+                && change.coverage.visibility == 0
+        });
     Ok((!is_same, complete))
 }
 

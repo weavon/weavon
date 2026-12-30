@@ -27,435 +27,6 @@ pub(crate) struct Symbol {
     tex: &'static str,
 }
 
-const fn sym(ch: char, class: Class, spoken: &'static str, tex: &'static str) -> Symbol {
-    Symbol {
-        ch,
-        class,
-        spoken,
-        tex,
-    }
-}
-
-const SYMBOLS: &[Symbol] = &[
-    sym('α', Ordinary, "alpha", "alpha"),
-    sym('β', Ordinary, "beta", "beta"),
-    sym('γ', Ordinary, "gamma", "gamma"),
-    sym('δ', Ordinary, "delta", "delta"),
-    sym('ε', Ordinary, "epsilon", "varepsilon"),
-    sym('ϵ', Ordinary, "epsilon", "epsilon"),
-    sym('ζ', Ordinary, "zeta", "zeta"),
-    sym('η', Ordinary, "eta", "eta"),
-    sym('θ', Ordinary, "theta", "theta"),
-    sym('ϑ', Ordinary, "variant theta", "vartheta"),
-    sym('ι', Ordinary, "iota", "iota"),
-    sym('κ', Ordinary, "kappa", "kappa"),
-    sym('ϰ', Ordinary, "variant kappa", "varkappa"),
-    sym('λ', Ordinary, "lambda", "lambda"),
-    sym('μ', Ordinary, "mu", "mu"),
-    sym('ν', Ordinary, "nu", "nu"),
-    sym('ξ', Ordinary, "xi", "xi"),
-    sym('ο', Ordinary, "omicron", "omicron"),
-    sym('π', Ordinary, "pi", "pi"),
-    sym('ϖ', Ordinary, "variant pi", "varpi"),
-    sym('ρ', Ordinary, "rho", "rho"),
-    sym('ϱ', Ordinary, "variant rho", "varrho"),
-    sym('σ', Ordinary, "sigma", "sigma"),
-    sym('ς', Ordinary, "final sigma", "varsigma"),
-    sym('τ', Ordinary, "tau", "tau"),
-    sym('υ', Ordinary, "upsilon", "upsilon"),
-    sym('φ', Ordinary, "phi", "varphi"),
-    sym('ϕ', Ordinary, "phi", "phi"),
-    sym('χ', Ordinary, "chi", "chi"),
-    sym('ψ', Ordinary, "psi", "psi"),
-    sym('ω', Ordinary, "omega", "omega"),
-    sym('Α', Ordinary, "cap alpha", "Alpha"),
-    sym('Β', Ordinary, "cap beta", "Beta"),
-    sym('Γ', Ordinary, "cap gamma", "Gamma"),
-    sym('Δ', Ordinary, "cap delta", "Delta"),
-    sym('Ε', Ordinary, "cap epsilon", "Epsilon"),
-    sym('Ζ', Ordinary, "cap zeta", "Zeta"),
-    sym('Η', Ordinary, "cap eta", "Eta"),
-    sym('Θ', Ordinary, "cap theta", "Theta"),
-    sym('ϴ', Ordinary, "variant cap theta", ""),
-    sym('Ι', Ordinary, "cap iota", "Iota"),
-    sym('Κ', Ordinary, "cap kappa", "Kappa"),
-    sym('Λ', Ordinary, "cap lambda", "Lambda"),
-    sym('Μ', Ordinary, "cap mu", "Mu"),
-    sym('Ν', Ordinary, "cap nu", "Nu"),
-    sym('Ξ', Ordinary, "cap xi", "Xi"),
-    sym('Ο', Ordinary, "cap omicron", "Omicron"),
-    sym('Π', Ordinary, "cap pi", "Pi"),
-    sym('Ρ', Ordinary, "cap rho", "Rho"),
-    sym('Σ', Ordinary, "cap sigma", "Sigma"),
-    sym('Τ', Ordinary, "cap tau", "Tau"),
-    sym('Υ', Ordinary, "cap upsilon", "Upsilon"),
-    sym('Φ', Ordinary, "cap phi", "Phi"),
-    sym('Χ', Ordinary, "cap chi", "Chi"),
-    sym('Ψ', Ordinary, "cap psi", "Psi"),
-    sym('Ω', Ordinary, "cap omega", "Omega"),
-    sym('ℓ', Ordinary, "script l", "ell"),
-    sym('ℏ', Ordinary, "h bar", "hbar hslash"),
-    sym('ı', Ordinary, "dotless i", "imath"),
-    sym('ȷ', Ordinary, "dotless j", "jmath"),
-    sym('℘', Ordinary, "weierstrass p", "wp"),
-    sym('ℵ', Ordinary, "aleph", "aleph"),
-    sym('ℶ', Ordinary, "beth", "beth"),
-    sym('ℷ', Ordinary, "gimel", "gimel"),
-    sym('ð', Ordinary, "eth", "eth"),
-    sym('∞', Ordinary, "infinity", "infty"),
-    sym('∅', Ordinary, "empty set", "emptyset varnothing"),
-    sym('…', Ordinary, "ellipsis", "ldots dotsc dotso mathellipsis"),
-    sym('⋮', Ordinary, "vertical ellipsis", "vdots"),
-    sym('⋱', Ordinary, "diagonal ellipsis", "ddots"),
-    sym('□', Ordinary, "square", "square Box"),
-    sym('■', Ordinary, "black square", "blacksquare"),
-    sym('◊', Ordinary, "lozenge", "lozenge"),
-    sym(
-        '△',
-        Ordinary,
-        "triangle",
-        "triangle bigtriangleup vartriangle",
-    ),
-    sym(
-        '▽',
-        Ordinary,
-        "down triangle",
-        "bigtriangledown triangledown",
-    ),
-    sym('★', Ordinary, "black star", "bigstar"),
-    sym('♠', Ordinary, "spade", "spadesuit"),
-    sym('♡', Ordinary, "heart", "heartsuit"),
-    sym('♢', Ordinary, "diamond suit", "diamondsuit"),
-    sym('♣', Ordinary, "club", "clubsuit"),
-    sym('♭', Ordinary, "flat", "flat"),
-    sym('♮', Ordinary, "natural", "natural"),
-    sym('♯', Ordinary, "sharp", "sharp"),
-    sym('@', Ordinary, "at", ""),
-    sym('$', Ordinary, "dollar", "$ textdollar"),
-    sym('£', Ordinary, "pound", "pounds"),
-    sym('€', Ordinary, "euro", "euro"),
-    sym('#', Ordinary, "number sign", "#"),
-    sym('_', Ordinary, "underscore", "_"),
-    sym('§', Ordinary, "section", "S"),
-    sym('¶', Ordinary, "paragraph", "P"),
-    sym('©', Ordinary, "copyright", "copyright"),
-    sym('?', Ordinary, "question mark", ""),
-    sym('∀', Prefix, "for all", "forall"),
-    sym('∃', Prefix, "there exists", "exists"),
-    sym('∄', Prefix, "there does not exist", "nexists"),
-    sym('¬', Prefix, "not", "neg lnot"),
-    sym('∂', Prefix, "partial", "partial"),
-    sym('∇', Prefix, "nabla", "nabla"),
-    sym('∠', Prefix, "angle", "angle"),
-    sym('∡', Prefix, "measured angle", "measuredangle"),
-    sym('√', Prefix, "square root", "surd"),
-    sym('∴', Prefix, "therefore", "therefore"),
-    sym('∵', Prefix, "because", "because"),
-    sym('∁', Prefix, "complement", "complement"),
-    sym('∆', Prefix, "increment", ""),
-    sym('!', Postfix, "factorial", ""),
-    sym('%', Postfix, "percent", "%"),
-    sym('‰', Postfix, "per mille", ""),
-    sym('°', Postfix, "degrees", "degree"),
-    sym('′', Postfix, "prime", "prime"),
-    sym('″', Postfix, "double prime", ""),
-    sym('‴', Postfix, "triple prime", ""),
-    sym('⁗', Postfix, "quadruple prime", ""),
-    sym('‵', Postfix, "back prime", "backprime"),
-    sym('+', Binary, "plus", ""),
-    sym('−', Binary, "minus", ""),
-    sym('±', Binary, "plus or minus", "pm"),
-    sym('∓', Binary, "minus or plus", "mp"),
-    sym('×', Binary, "times", "times"),
-    sym('÷', Binary, "divided by sign", "div"),
-    sym('/', Binary, "divided by", "slash"),
-    sym('⋅', Binary, "dot", "cdot cdotp"),
-    sym('•', Binary, "bullet", "bullet"),
-    sym('∗', Binary, "star", "ast"),
-    sym('⋆', Binary, "star", "star"),
-    sym('∘', Binary, "composed with", "circ"),
-    sym('◯', Binary, "large circle", "bigcirc"),
-    sym('∖', Binary, "set minus", "setminus smallsetminus"),
-    sym('\\', Binary, "backslash", "backslash"),
-    sym('∩', Binary, "intersection", "cap"),
-    sym('∪', Binary, "union", "cup"),
-    sym('⊎', Binary, "multiset union", "uplus"),
-    sym('⊓', Binary, "square intersection", "sqcap"),
-    sym('⊔', Binary, "square union", "sqcup"),
-    sym('∧', Binary, "and", "wedge land"),
-    sym('∨', Binary, "or", "vee lor"),
-    sym('⊻', Binary, "exclusive or", "veebar"),
-    sym('⊕', Binary, "circled plus", "oplus"),
-    sym('⊖', Binary, "circled minus", "ominus"),
-    sym('⊗', Binary, "circled times", "otimes"),
-    sym('⊘', Binary, "circled slash", "oslash"),
-    sym('⊙', Binary, "circled dot", "odot"),
-    sym('⊛', Binary, "circled asterisk", "circledast"),
-    sym('⊞', Binary, "boxed plus", "boxplus"),
-    sym('⊟', Binary, "boxed minus", "boxminus"),
-    sym('⊠', Binary, "boxed times", "boxtimes"),
-    sym('⊡', Binary, "boxed dot", "boxdot"),
-    sym('⋄', Binary, "diamond", "diamond"),
-    sym('◁', Binary, "left triangle", "triangleleft"),
-    sym('▷', Binary, "right triangle", "triangleright"),
-    sym('≀', Binary, "wreath product", "wr"),
-    sym('⨿', Binary, "amalgamation", "amalg"),
-    sym('⋉', Binary, "left semidirect product", "ltimes"),
-    sym('⋊', Binary, "right semidirect product", "rtimes"),
-    sym('⊺', Binary, "intercal", "intercal"),
-    sym('†', Binary, "dagger", "dagger dag"),
-    sym('‡', Binary, "double dagger", "ddagger ddag"),
-    sym('⋯', Binary, "centered ellipsis", "cdots dotsb dotsm dotsi"),
-    sym('&', Binary, "ampersand", "&"),
-    sym('=', Relation, "equals", ""),
-    sym('≠', Relation, "not equal to", "neq ne"),
-    sym('<', Relation, "less than", "lt"),
-    sym('>', Relation, "greater than", "gt"),
-    sym('≤', Relation, "less than or equal to", "leq le"),
-    sym('≥', Relation, "greater than or equal to", "geq ge"),
-    sym('⩽', Relation, "less than or slanted equal to", "leqslant"),
-    sym(
-        '⩾',
-        Relation,
-        "greater than or slanted equal to",
-        "geqslant",
-    ),
-    sym('≦', Relation, "less than over equal to", "leqq"),
-    sym('≧', Relation, "greater than over equal to", "geqq"),
-    sym('≮', Relation, "not less than", "nless"),
-    sym('≯', Relation, "not greater than", "ngtr"),
-    sym('≰', Relation, "not less than or equal to", "nleq"),
-    sym('≱', Relation, "not greater than or equal to", "ngeq"),
-    sym('≪', Relation, "much less than", "ll"),
-    sym('≫', Relation, "much greater than", "gg"),
-    sym('⋘', Relation, "very much less than", "lll"),
-    sym('⋙', Relation, "very much greater than", "ggg"),
-    sym('≲', Relation, "less than or similar to", "lesssim"),
-    sym('≳', Relation, "greater than or similar to", "gtrsim"),
-    sym(
-        '⪅',
-        Relation,
-        "less than or approximately equal to",
-        "lessapprox",
-    ),
-    sym(
-        '⪆',
-        Relation,
-        "greater than or approximately equal to",
-        "gtrapprox",
-    ),
-    sym('≶', Relation, "less than or greater than", "lessgtr"),
-    sym('≷', Relation, "greater than or less than", "gtrless"),
-    sym('≺', Relation, "precedes", "prec"),
-    sym('≻', Relation, "succeeds", "succ"),
-    sym('⪯', Relation, "precedes or equals", "preceq"),
-    sym('⪰', Relation, "succeeds or equals", "succeq"),
-    sym('≼', Relation, "precedes or curly equals", "preccurlyeq"),
-    sym('≽', Relation, "succeeds or curly equals", "succcurlyeq"),
-    sym('≾', Relation, "precedes or similar to", "precsim"),
-    sym('≿', Relation, "succeeds or similar to", "succsim"),
-    sym('⊀', Relation, "does not precede", "nprec"),
-    sym('⊁', Relation, "does not succeed", "nsucc"),
-    sym('∼', Relation, "similar to", "sim thicksim"),
-    sym('≁', Relation, "not similar to", "nsim"),
-    sym('≃', Relation, "asymptotically equal to", "simeq"),
-    sym('≅', Relation, "congruent to", "cong"),
-    sym('≇', Relation, "not congruent to", "ncong"),
-    sym(
-        '≈',
-        Relation,
-        "approximately equal to",
-        "approx thickapprox",
-    ),
-    sym('≉', Relation, "not approximately equal to", ""),
-    sym('≊', Relation, "approximately equal or equal to", "approxeq"),
-    sym('≍', Relation, "equivalent to", "asymp"),
-    sym('≐', Relation, "approaches the limit", "doteq"),
-    sym('≑', Relation, "geometrically equal to", "doteqdot"),
-    sym('≜', Relation, "equal to by definition", "triangleq"),
-    sym('≔', Relation, "is defined as", "coloneqq coloneq"),
-    sym('≕', Relation, "defines", "eqqcolon"),
-    sym('≡', Relation, "identical to", "equiv"),
-    sym('≢', Relation, "not identical to", ""),
-    sym('∝', Relation, "proportional to", "propto varpropto"),
-    sym('∈', Relation, "in", "in isin"),
-    sym('∉', Relation, "not in", "notin"),
-    sym('∋', Relation, "contains", "ni owns"),
-    sym('∌', Relation, "does not contain", ""),
-    sym('⊂', Relation, "proper subset of", "subset"),
-    sym('⊃', Relation, "proper superset of", "supset"),
-    sym('⊆', Relation, "subset of", "subseteq"),
-    sym('⊇', Relation, "superset of", "supseteq"),
-    sym('⊄', Relation, "not a proper subset of", ""),
-    sym('⊅', Relation, "not a proper superset of", ""),
-    sym('⊈', Relation, "not a subset of", "nsubseteq"),
-    sym('⊉', Relation, "not a superset of", "nsupseteq"),
-    sym(
-        '⊊',
-        Relation,
-        "subset of and not equal to",
-        "subsetneq varsubsetneq",
-    ),
-    sym(
-        '⊋',
-        Relation,
-        "superset of and not equal to",
-        "supsetneq varsupsetneq",
-    ),
-    sym('⋐', Relation, "double subset of", "Subset"),
-    sym('⋑', Relation, "double superset of", "Supset"),
-    sym('⊏', Relation, "square proper subset of", "sqsubset"),
-    sym('⊐', Relation, "square proper superset of", "sqsupset"),
-    sym('⊑', Relation, "square subset of", "sqsubseteq"),
-    sym('⊒', Relation, "square superset of", "sqsupseteq"),
-    sym('⊲', Relation, "normal subgroup of", "vartriangleleft lhd"),
-    sym(
-        '⊳',
-        Relation,
-        "contains as normal subgroup",
-        "vartriangleright rhd",
-    ),
-    sym(
-        '⊴',
-        Relation,
-        "normal subgroup of or equal to",
-        "trianglelefteq unlhd",
-    ),
-    sym(
-        '⊵',
-        Relation,
-        "contains as normal subgroup or equal to",
-        "trianglerighteq unrhd",
-    ),
-    sym('⊢', Relation, "proves", "vdash"),
-    sym('⊣', Relation, "left tack", "dashv"),
-    sym('⊨', Relation, "models", "vDash models"),
-    sym('⊩', Relation, "forces", "Vdash"),
-    sym('⊬', Relation, "does not prove", "nvdash"),
-    sym('⊭', Relation, "does not model", "nvDash"),
-    sym('⊤', Relation, "top", "top"),
-    sym('⊥', Relation, "bottom", "bot"),
-    sym('⟂', Relation, "perpendicular to", "perp"),
-    sym('∤', Relation, "does not divide", "nmid"),
-    sym('∦', Relation, "not parallel to", "nparallel"),
-    sym('⋈', Relation, "bowtie", "bowtie Join"),
-    sym('≬', Relation, "between", "between"),
-    sym('⌣', Relation, "smile", "smile"),
-    sym('⌢', Relation, "frown", "frown"),
-    sym(':', Relation, "colon", "colon"),
-    sym('→', Relation, "right arrow", "rightarrow to"),
-    sym('←', Relation, "left arrow", "leftarrow gets"),
-    sym('↔', Relation, "left right arrow", "leftrightarrow"),
-    sym('↑', Relation, "up arrow", "uparrow"),
-    sym('↓', Relation, "down arrow", "downarrow"),
-    sym('↕', Relation, "up down arrow", "updownarrow"),
-    sym('⇒', Relation, "implies", "Rightarrow"),
-    sym('⇐', Relation, "is implied by", "Leftarrow"),
-    sym('⇔', Relation, "if and only if", "Leftrightarrow"),
-    sym('⇑', Relation, "double up arrow", "Uparrow"),
-    sym('⇓', Relation, "double down arrow", "Downarrow"),
-    sym('⟶', Relation, "long right arrow", "longrightarrow"),
-    sym('⟵', Relation, "long left arrow", "longleftarrow"),
-    sym('⟷', Relation, "long left right arrow", "longleftrightarrow"),
-    sym('⟹', Relation, "long implies", "Longrightarrow implies"),
-    sym(
-        '⟸',
-        Relation,
-        "long is implied by",
-        "Longleftarrow impliedby",
-    ),
-    sym(
-        '⟺',
-        Relation,
-        "long if and only if",
-        "Longleftrightarrow iff",
-    ),
-    sym('↦', Relation, "maps to", "mapsto"),
-    sym('⟼', Relation, "long maps to", "longmapsto"),
-    sym('↪', Relation, "right hook arrow", "hookrightarrow"),
-    sym('↩', Relation, "left hook arrow", "hookleftarrow"),
-    sym('↠', Relation, "two headed right arrow", "twoheadrightarrow"),
-    sym('↣', Relation, "right arrow with tail", "rightarrowtail"),
-    sym('⇀', Relation, "right harpoon up", "rightharpoonup"),
-    sym('⇁', Relation, "right harpoon down", "rightharpoondown"),
-    sym('↼', Relation, "left harpoon up", "leftharpoonup"),
-    sym('↽', Relation, "left harpoon down", "leftharpoondown"),
-    sym(
-        '⇌',
-        Relation,
-        "right harpoon over left harpoon",
-        "rightleftharpoons",
-    ),
-    sym(
-        '⇄',
-        Relation,
-        "right arrow over left arrow",
-        "rightleftarrows",
-    ),
-    sym('⇉', Relation, "paired right arrows", "rightrightarrows"),
-    sym(
-        '⇝',
-        Relation,
-        "right squiggle arrow",
-        "rightsquigarrow leadsto",
-    ),
-    sym('↛', Relation, "not right arrow", "nrightarrow"),
-    sym('⇏', Relation, "does not imply", "nRightarrow"),
-    sym('↗', Relation, "up right arrow", "nearrow"),
-    sym('↘', Relation, "down right arrow", "searrow"),
-    sym('↙', Relation, "down left arrow", "swarrow"),
-    sym('↖', Relation, "up left arrow", "nwarrow"),
-    sym('(', Open, "open paren", "lparen"),
-    sym(')', Close, "close paren", "rparen"),
-    sym('[', Open, "open bracket", "lbrack"),
-    sym(']', Close, "close bracket", "rbrack"),
-    sym('{', Open, "open brace", "{ lbrace"),
-    sym('}', Close, "close brace", "} rbrace"),
-    sym('⟨', Open, "open angle bracket", "langle"),
-    sym('⟩', Close, "close angle bracket", "rangle"),
-    sym('⟦', Open, "open double bracket", "llbracket"),
-    sym('⟧', Close, "close double bracket", "rrbracket"),
-    sym('⌊', Open, "floor of", "lfloor"),
-    sym('⌋', Close, "end floor", "rfloor"),
-    sym('⌈', Open, "ceiling of", "lceil"),
-    sym('⌉', Close, "end ceiling", "rceil"),
-    sym('⌜', Open, "open upper corner", "ulcorner"),
-    sym('⌝', Close, "close upper corner", "urcorner"),
-    sym('⌞', Open, "open lower corner", "llcorner"),
-    sym('⌟', Close, "close lower corner", "lrcorner"),
-    sym('|', Fence, "vertical bar", "vert lvert rvert"),
-    sym('∣', Fence, "vertical bar", "mid shortmid"),
-    sym('‖', Fence, "double vertical bar", "| Vert lVert rVert"),
-    sym('∥', Fence, "double vertical bar", "parallel shortparallel"),
-    sym(',', Punctuation, "comma", ""),
-    sym(';', Punctuation, "semicolon", ""),
-    sym('.', Punctuation, "period", "ldotp"),
-    sym('\u{2063}', Punctuation, "comma", ""),
-    sym('∑', Large, "sum", "sum"),
-    sym('∏', Large, "product", "prod"),
-    sym('∐', Large, "coproduct", "coprod"),
-    sym('⋃', Large, "big union", "bigcup"),
-    sym('⋂', Large, "big intersection", "bigcap"),
-    sym('⋁', Large, "big or", "bigvee"),
-    sym('⋀', Large, "big and", "bigwedge"),
-    sym('⨁', Large, "big circled plus", "bigoplus"),
-    sym('⨂', Large, "big circled times", "bigotimes"),
-    sym('⨀', Large, "big circled dot", "bigodot"),
-    sym('⨄', Large, "big multiset union", "biguplus"),
-    sym('⨅', Large, "big square intersection", "bigsqcap"),
-    sym('⨆', Large, "big square union", "bigsqcup"),
-    sym('∫', Integral, "integral", "int"),
-    sym('∬', Integral, "double integral", "iint"),
-    sym('∭', Integral, "triple integral", "iiint"),
-    sym('⨌', Integral, "quadruple integral", "iiiint"),
-    sym('∮', Integral, "contour integral", "oint"),
-    sym('∯', Integral, "surface integral", "oiint"),
-    sym('∰', Integral, "volume integral", "oiiint"),
-    sym('\u{2061}', Binary, "of", ""),
-    sym('\u{2062}', Binary, "times", ""),
-    sym('\u{2064}', Binary, "and", ""),
-];
-
 pub(crate) struct Accent {
     pub(crate) mark: char,
     /// The combining character that OMML has.
@@ -464,38 +35,6 @@ pub(crate) struct Accent {
     tex: &'static str,
 }
 
-const fn accent(mark: char, lookalike: char, spoken: &'static str, tex: &'static str) -> Accent {
-    Accent {
-        mark,
-        lookalike,
-        spoken,
-        tex,
-    }
-}
-
-const ACCENTS: &[Accent] = &[
-    accent('^', '\u{302}', "hat", "hat widehat"),
-    accent('~', '\u{303}', "tilde", "tilde widetilde"),
-    accent('¯', '\u{305}', "bar", "bar overline"),
-    accent('→', '\u{20d7}', "vector", "vec overrightarrow"),
-    accent('←', '\u{20d6}', "left arrow", "overleftarrow"),
-    accent('↔', '\u{20e1}', "double arrow", "overleftrightarrow"),
-    accent('˙', '\u{307}', "dot accent", "dot"),
-    accent('¨', '\u{308}', "double dot", "ddot"),
-    accent('\u{20db}', '\u{20db}', "triple dot", "dddot"),
-    accent('ˇ', '\u{30c}', "check", "check widecheck"),
-    accent('˘', '\u{306}', "breve", "breve"),
-    accent('´', '\u{301}', "acute", "acute"),
-    accent('`', '\u{300}', "grave", "grave"),
-    accent('˚', '\u{30a}', "ring", "mathring"),
-    accent('⏞', '⏞', "brace", "overbrace"),
-    accent('⏟', '⏟', "brace", ""),
-    accent('⎴', '⎴', "square bracket", "overbracket"),
-    accent('⎵', '⎵', "square bracket", ""),
-    accent('⏜', '⏜', "parenthesis", "overparen"),
-    accent('⏝', '⏝', "parenthesis", ""),
-];
-
 pub(crate) struct Function {
     pub(crate) name: &'static str,
     pub(crate) spoken: &'static str,
@@ -503,93 +42,139 @@ pub(crate) struct Function {
     tex: &'static str,
 }
 
-const fn function(
-    name: &'static str,
-    spoken: &'static str,
-    limits_below: bool,
-    tex: &'static str,
-) -> Function {
-    Function {
-        name,
-        spoken,
-        limits_below,
-        tex,
-    }
-}
-
-const FUNCTIONS: &[Function] = &[
-    function("sin", "sine", false, "sin"),
-    function("cos", "cosine", false, "cos"),
-    function("tan", "tangent", false, "tan"),
-    function("cot", "cotangent", false, "cot"),
-    function("sec", "secant", false, "sec"),
-    function("csc", "cosecant", false, "csc"),
-    function("arcsin", "arc sine", false, "arcsin"),
-    function("arccos", "arc cosine", false, "arccos"),
-    function("arctan", "arc tangent", false, "arctan"),
-    function("sinh", "hyperbolic sine", false, "sinh"),
-    function("cosh", "hyperbolic cosine", false, "cosh"),
-    function("tanh", "hyperbolic tangent", false, "tanh"),
-    function("coth", "hyperbolic cotangent", false, "coth"),
-    function("log", "log", false, "log"),
-    function("ln", "natural log", false, "ln"),
-    function("lg", "l g", false, "lg"),
-    function("exp", "exp", false, "exp"),
-    function("lim", "limit", true, "lim"),
-    function("lim sup", "limit superior", true, "limsup"),
-    function("lim inf", "limit inferior", true, "liminf"),
-    function("inj lim", "injective limit", true, "injlim"),
-    function("proj lim", "projective limit", true, "projlim"),
-    function("sup", "supremum", true, "sup"),
-    function("inf", "infimum", true, "inf"),
-    function("max", "maximum", true, "max"),
-    function("min", "minimum", true, "min"),
-    function("argmax", "arg max", true, "argmax"),
-    function("argmin", "arg min", true, "argmin"),
-    function("arg max", "arg max", true, ""),
-    function("arg min", "arg min", true, ""),
-    function("arg", "argument", false, "arg"),
-    function("det", "determinant", true, "det"),
-    function("dim", "dimension", false, "dim"),
-    function("gcd", "greatest common divisor", true, "gcd"),
-    function("lcm", "least common multiple", true, ""),
-    function("hom", "hom", false, "hom"),
-    function("ker", "kernel", false, "ker"),
-    function("deg", "degree", false, "deg"),
-    function("Pr", "probability", true, "Pr"),
-    function("Tr", "trace", false, ""),
-    function("tr", "trace", false, ""),
-    function("rank", "rank", false, ""),
-    function("diag", "diagonal", false, ""),
-    function("sgn", "sign", false, ""),
-    function("sign", "sign", false, ""),
-    function("mod", "mod", false, ""),
-    function("var", "variance", false, ""),
-    function("Var", "variance", false, ""),
-    function("cov", "covariance", false, ""),
-    function("Cov", "covariance", false, ""),
-    function("Re", "real part", false, ""),
-    function("Im", "imaginary part", false, ""),
-];
-
-struct Index {
+struct Tables {
+    names: &'static str,
     symbols: HashMap<char, &'static Symbol>,
     commands: HashMap<&'static str, char>,
+    accents: &'static [Accent],
+    functions: &'static [Function],
+    entities: HashMap<&'static str, char>,
 }
 
-fn index() -> &'static Index {
-    static INDEX: OnceLock<Index> = OnceLock::new();
-    INDEX.get_or_init(|| Index {
-        symbols: SYMBOLS.iter().map(|symbol| (symbol.ch, symbol)).collect(),
-        commands: SYMBOLS
-            .iter()
-            .flat_map(|symbol| symbol.tex.split_whitespace().map(|name| (name, symbol.ch)))
-            .collect(),
+const COMPRESSED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tables.zlib"));
+
+fn parse_char(hex: &str) -> Option<char> {
+    u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+}
+
+fn parse_class(tag: &str) -> Option<Class> {
+    Some(match tag {
+        "O" => Ordinary,
+        "P" => Prefix,
+        "X" => Postfix,
+        "B" => Binary,
+        "R" => Relation,
+        "L" => Open,
+        "C" => Close,
+        "F" => Fence,
+        "U" => Punctuation,
+        "G" => Large,
+        "I" => Integral,
+        _ => return None,
     })
 }
 
+fn load_tables() -> Tables {
+    let raw = weavon_data::inflate_zlib(COMPRESSED).unwrap_or_default();
+    let text: &'static str = Box::leak(String::from_utf8(raw).unwrap_or_default().into_boxed_str());
+    let mut sections = text.split('\x1e');
+    let names = sections.next().unwrap_or_default();
+    let sym_sec = sections.next().unwrap_or_default();
+    let acc_sec = sections.next().unwrap_or_default();
+    let fn_sec = sections.next().unwrap_or_default();
+    let ent_sec = sections.next().unwrap_or_default();
+
+    let mut sym_vec = Vec::new();
+    for line in sym_sec.lines() {
+        let mut cols = line.split('\t');
+        let (Some(ch), Some(cls), Some(spoken)) = (
+            cols.next().and_then(parse_char),
+            cols.next().and_then(parse_class),
+            cols.next(),
+        ) else {
+            continue;
+        };
+        let tex = cols.next().unwrap_or_default();
+        sym_vec.push(Symbol {
+            ch,
+            class: cls,
+            spoken,
+            tex,
+        });
+    }
+    let sym_slice: &'static [Symbol] = Box::leak(sym_vec.into_boxed_slice());
+    let symbols = sym_slice.iter().map(|s| (s.ch, s)).collect();
+    let commands = sym_slice
+        .iter()
+        .flat_map(|s| s.tex.split_whitespace().map(move |name| (name, s.ch)))
+        .collect();
+
+    let mut acc_vec = Vec::new();
+    for line in acc_sec.lines() {
+        let mut cols = line.split('\t');
+        let (Some(mark), Some(lookalike), Some(spoken)) = (
+            cols.next().and_then(parse_char),
+            cols.next().and_then(parse_char),
+            cols.next(),
+        ) else {
+            continue;
+        };
+        let tex = cols.next().unwrap_or_default();
+        acc_vec.push(Accent {
+            mark,
+            lookalike,
+            spoken,
+            tex,
+        });
+    }
+    let accents: &'static [Accent] = Box::leak(acc_vec.into_boxed_slice());
+
+    let mut fn_vec = Vec::new();
+    for line in fn_sec.lines() {
+        let mut cols = line.split('\t');
+        let (Some(name), Some(spoken), Some(lb)) = (cols.next(), cols.next(), cols.next()) else {
+            continue;
+        };
+        let tex = cols.next().unwrap_or_default();
+        fn_vec.push(Function {
+            name,
+            spoken,
+            limits_below: lb == "1",
+            tex,
+        });
+    }
+    let functions: &'static [Function] = Box::leak(fn_vec.into_boxed_slice());
+
+    let mut entities = HashMap::new();
+    for line in ent_sec.lines() {
+        let Some((hex, names_str)) = line.split_once('\t') else {
+            continue;
+        };
+        let Some(ch) = parse_char(hex) else {
+            continue;
+        };
+        for name in names_str.split_whitespace() {
+            entities.insert(name, ch);
+        }
+    }
+
+    Tables {
+        names,
+        symbols,
+        commands,
+        accents,
+        functions,
+        entities,
+    }
+}
+
+fn tables() -> &'static Tables {
+    static TABLES: OnceLock<Tables> = OnceLock::new();
+    TABLES.get_or_init(load_tables)
+}
+
 pub(crate) fn symbol(ch: char) -> Option<&'static Symbol> {
-    index().symbols.get(&ch).copied()
+    tables().symbols.get(&ch).copied()
 }
 
 pub(crate) fn class(ch: char) -> Option<Class> {
@@ -597,11 +182,16 @@ pub(crate) fn class(ch: char) -> Option<Class> {
 }
 
 pub(crate) fn command(name: &str) -> Option<char> {
-    index().commands.get(name).copied()
+    tables().commands.get(name).copied()
+}
+
+pub(crate) fn entity(name: &str) -> Option<char> {
+    tables().entities.get(name).copied()
 }
 
 pub(crate) fn accent_command(name: &str) -> Option<char> {
-    ACCENTS
+    tables()
+        .accents
         .iter()
         .find(|accent| accent.tex.split_whitespace().any(|tex| tex == name))
         .map(|accent| accent.mark)
@@ -615,24 +205,29 @@ pub(crate) fn accent_mark(ch: char) -> Option<&'static Accent> {
         '.' | '⋅' => '˙',
         _ => ch,
     };
-    ACCENTS
+    tables()
+        .accents
         .iter()
         .find(|accent| accent.mark == ch || accent.lookalike == ch)
 }
 
 pub(crate) fn function_named(name: &str) -> Option<&'static Function> {
-    FUNCTIONS.iter().find(|function| function.name == name)
+    tables()
+        .functions
+        .iter()
+        .find(|function| function.name == name)
 }
 
 pub(crate) fn function_command(name: &str) -> Option<&'static Function> {
-    FUNCTIONS
+    tables()
+        .functions
         .iter()
         .find(|function| function.tex == name && !name.is_empty())
 }
 
 pub(crate) fn unicode_name(ch: char) -> Option<&'static str> {
     let code = u32::from(ch);
-    let lines = include_str!("symbols/names.txt").lines();
+    let lines = tables().names.lines();
     let (first, names) = lines
         .filter_map(|line| {
             let (first, names) = line.split_once(':')?;

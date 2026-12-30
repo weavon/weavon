@@ -165,11 +165,8 @@ fn field_json(out: &mut JsonWriter, field: &FormField) {
     });
 }
 
-pub(super) fn settings(flags: &Flags<'_>) -> Result<Vec<Setting>> {
-    let mut settings = match flags.one("--data") {
-        Some(file) => data(file)?,
-        None => Vec::new(),
-    };
+pub(super) fn set_pairs(flags: &Flags<'_>) -> Result<Vec<Setting>> {
+    let mut settings = Vec::new();
     for pair in flags.all("--set") {
         let (name, value) = pair.split_once('=').ok_or_else(usage)?;
         if name.is_empty() {
@@ -180,13 +177,19 @@ pub(super) fn settings(flags: &Flags<'_>) -> Result<Vec<Setting>> {
             value: UntypedValue::Text(value.into()),
         });
     }
-    if settings.is_empty() && !flags.on("--flatten") {
-        return Err(usage());
-    }
     Ok(settings)
 }
 
-fn data(file: &str) -> Result<Vec<Setting>> {
+pub(super) fn resolve_data(
+    pdf_path: &str,
+    pdf_bytes: &[u8],
+    doc: &weavon_cos::CosDoc<'_>,
+    file: &str,
+) -> Result<Vec<Setting>> {
     let bytes = read(Path::new(file), MAX_DATA)?;
-    weavon::fill::pdf_settings(file, &bytes).map_err(|e| crate::opt_err(&e))
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| crate::opt_err(&format!("{file} is not UTF-8 text.")))?;
+    weavon::fill::resolve_pdf_answers(pdf_path, pdf_bytes, doc, text)
+        .map(|(settings, _)| settings)
+        .map_err(|e| crate::opt_err(&e))
 }

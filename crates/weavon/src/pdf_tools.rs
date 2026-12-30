@@ -125,24 +125,43 @@ pub mod forms {
         settings: &'s [Setting],
     ) -> Result<Vec<(&'s str, FillValue)>> {
         let fields = list_form_fields(doc).map_err(failed)?;
+        let tooltips = weavon_cos::list_form_field_tooltips(doc).map_err(failed)?;
         let mut seen = std::collections::BTreeSet::new();
         settings
             .iter()
             .map(|setting| {
                 let name = &setting.name;
-                let mut matched = fields.iter().filter(|field| field.name == *name);
-                let field = matched
+                let mut matched = fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, field)| field.name == *name);
+                let (idx, field) = matched
                     .next()
                     .ok_or_else(|| failed(format!("The form has no field {}.", name)))?;
                 if matched.next().is_some() || !seen.insert(name) {
                     return Err(failed(format!("Ambiguous answer for {name}.")));
                 }
+                let tooltip_requires_person = tooltips
+                    .get(idx)
+                    .and_then(Option::as_deref)
+                    .is_some_and(weavon_resolve::binder::requires_person);
                 if field.kind == FieldKind::Signature
                     || weavon_resolve::binder::requires_person(name)
+                    || tooltip_requires_person
                 {
                     return Err(failed(format!(
                         "Only a person can answer the signature or attestation field {name}."
                     )));
+                }
+                let has_sig_value = match &setting.value {
+                    UntypedValue::Text(text) => weavon_resolve::binder::is_signature_value(text),
+                    UntypedValue::List(items) => items
+                        .iter()
+                        .any(|text| weavon_resolve::binder::is_signature_value(text)),
+                    UntypedValue::Bool(_) => false,
+                };
+                if has_sig_value {
+                    return Err(failed(format!("Only a person can sign field {name}.")));
                 }
                 let value = match (field.kind, &setting.value) {
                     (FieldKind::Text, UntypedValue::Text(text)) => FillValue::Text(text.clone()),

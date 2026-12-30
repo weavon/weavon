@@ -66,16 +66,15 @@ impl ScoreTree {
     /// The source is not well-formed XML.
     pub fn parse(source: &str) -> Result<Self, SourceError> {
         let source = source.trim();
-        let wrapped;
-        let root = match xml::parse(source) {
-            Ok(root) => root,
+        let tree = match xml::parse_with(source, |root| Ok(reduce(root))) {
+            Ok(tree) => tree,
             Err(error) if source.is_empty() => return Err(error),
             Err(error) => {
-                wrapped = format!("<math>{source}</math>");
-                xml::parse(&wrapped).map_err(|_| error)?
+                let wrapped = format!("<math>{source}</math>");
+                xml::parse_with(&wrapped, |root| Ok(reduce(root))).map_err(|_| error)?
             }
         };
-        Ok(match reduce(&root) {
+        Ok(match tree {
             Some(tree) => without_final_punctuation(tree),
             None => Self::branch("empty", Vec::new()),
         })

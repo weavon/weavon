@@ -119,7 +119,7 @@ impl Merge<'_> {
                 outcomes.push(((Some(returned), 0, 0), block));
             }
         }
-        outcomes.sort_by_key(|(order, _)| *order);
+        weavon_base::sort::sort_by_key(&mut outcomes, |(order, _)| *order);
         let outcomes = outcomes.into_iter().map(|(_, block)| block).collect();
         (outcomes, self.comments())
     }

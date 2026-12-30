@@ -473,31 +473,52 @@ fn math_method(name: &str) -> Result<HtmlMathMethod, ToolError> {
 
 pub(super) fn diff(server: &McpServer, a: Args<'_>, cx: &mut Context) -> Result<Out, ToolError> {
     if a.str("to") == Some("matrix") {
-        use weavon_diff_matrix::{self as matrix, Document, Fuel};
-        let docs = [
-            Document::markdown("old", a.need("old")?),
-            Document::markdown("new", a.need("new")?),
-        ];
-        let mut fuel = Fuel::new(32 << 20, 50_000_000, 64);
-        let report = matrix::compare(&docs, Default::default(), &mut fuel)
-            .and_then(|m| m.json(&mut fuel))
-            .map_err(|_| ToolError::option("The matrix comparison did not finish."))?;
-        return Ok(Out::Members(format!(r#""matrix":{}"#, report.trim())));
+        let from = a.str("from").unwrap_or("markdown");
+        let read = |key: &str, cx: &mut Context| -> Result<Pandoc, ToolError> {
+            let source = a.need(key)?;
+            Ok(read_bytes(source.as_bytes(), "", Some(from), false, false, cx)?.document)
+        };
+        let (old_doc, new_doc) = (read("old", cx)?, read("new", cx)?);
+        let named = [("old", &old_doc), ("new", &new_doc)];
+        let options = weavon_align::matrix::MatrixOptions {
+            limits: (&cx.limits).into(),
+        };
+        let matrix = weavon_align::matrix::clause_matrix(&named, &options, &mut || {
+            cx.check_deadline().is_ok()
+        })
+        .map_err(|_| ToolError::option("The matrix comparison did not finish."))?;
+        return Ok(Out::Members(format!(
+            r#""matrix":{}"#,
+            matrix.to_json(None).trim()
+        )));
     }
     if a.str("to") == Some("pages") {
-        let mut names = [a.need("old")?, a.need("new")?];
-        names.sort_unstable();
+        let raw_old = a.need("old")?;
+        let raw_new = a.need("new")?;
         let mut budget = weavon::comparison::Budget::default();
-        let mut load = |path: &str| -> Result<_, ToolError> {
-            let bytes = server.read_file(path, cx)?;
-            let modified = budget.modified(path, &bytes);
+        let mut load = |label: &'static str, value: &str| -> Result<_, ToolError> {
+            let (source_name, bytes) = if value.starts_with("%PDF-") {
+                (label, value.as_bytes().to_vec())
+            } else if let Some(decoded) = base64_decode(value)
+                && decoded.starts_with(b"%PDF-")
+            {
+                (label, decoded)
+            } else {
+                (value, server.read_file(value, cx)?)
+            };
+            let modified = budget.modified(source_name, &bytes);
             let pages =
                 weavon_pdf::extract_pdf_pages(&bytes, cx)?.collect::<weavon::Result<Vec<_>>>()?;
-            Ok((pages, modified))
+            Ok((source_name.to_owned(), pages, modified))
         };
-        let (left, l_date) = load(names[0])?;
-        let (right, r_date) = load(names[1])?;
-        let coverage = budget.compare(&left, &right);
+        let left = load("old", raw_old)?;
+        let right = load("new", raw_new)?;
+        let (first, second) = if left.0 != "old" && right.0 != "new" && right.0 < left.0 {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        let coverage = budget.compare(&first.1, &second.1);
         let mut json = weavon_ast::json::JsonWriter::new();
         json.object(|w| {
             w.field_bool("complete", coverage.complete)
@@ -509,10 +530,10 @@ pub(super) fn diff(server: &McpServer, a: Args<'_>, cx: &mut Context) -> Result<
                 .field_u64("visibility", coverage.visibility);
             w.field("versions", |w| {
                 w.array(|w| {
-                    for (source, date) in names.into_iter().zip([l_date, r_date]) {
+                    for (source, _, date) in [first, second] {
                         w.item(|w| {
                             w.object(|w| {
-                                w.field_str("source", source);
+                                w.field_str("source", &source);
                                 if let Some(date) = date {
                                     w.field_str("modified", &date);
                                 } else {

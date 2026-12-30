@@ -189,7 +189,7 @@ impl MathNode {
     /// The source is not well-formed, an element has the wrong number of
     /// children, or an element is not Presentation MathML.
     pub fn parse(source: &str) -> Result<Self, SourceError> {
-        read::formula(&xml::parse(source)?)
+        xml::parse_with(source, read::formula)
     }
 
     /// Writes the MathML element of the node.

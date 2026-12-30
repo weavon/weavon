@@ -589,7 +589,7 @@ fn rounding_reach(grid: &Grid<'_>, group: &Group, column: usize) -> Option<Fixed
 /// The kind of a sum, with the inputs in the order that the kind needs.
 fn arithmetic(sources: &[(CellRef, bool)]) -> (RelationKind, Vec<(String, bool)>) {
     let mut ordered = sources.to_vec();
-    ordered.sort_by_key(|(_, is_negated)| *is_negated);
+    weavon_base::sort::sort_by_key(&mut ordered, |(_, is_negated)| *is_negated);
     let negated = ordered.iter().filter(|(_, is_negated)| *is_negated).count();
     let kind = match (ordered.len() - negated, negated) {
         (_, 0) => RelationKind::Sum,

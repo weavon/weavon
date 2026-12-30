@@ -58,7 +58,7 @@ pub(super) fn references(
             }
         }
         charge_sort(paragraphs.len(), paragraphs.len(), fuel)?;
-        paragraphs.sort_unstable();
+        weavon_base::sort::sort_unstable(&mut paragraphs);
         for n in tree.nodes() {
             let Some(e) = n
                 .element()
@@ -97,6 +97,6 @@ pub(super) fn references(
     for (id, _) in refs.iter() {
         charge_sort(refs.len(), id.len(), fuel)?;
     }
-    refs.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    weavon_base::sort::sort_unstable_by(&mut refs, |a, b| a.0.cmp(&b.0));
     Ok(refs.into_vec())
 }

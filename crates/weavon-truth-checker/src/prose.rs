@@ -35,10 +35,11 @@ pub(crate) enum ClaimResult {
 /// Compares each number of `text` that names a row of `grids`.
 pub(crate) fn check_passage(text: &str, grids: &[Grid<'_>]) -> Vec<Claim> {
     let phrases = row_phrases(grids);
-    sentences(text)
-        .iter()
-        .flat_map(|sentence| Sentence::read(sentence, &phrases).claims(grids))
-        .collect()
+    let mut claims = Vec::new();
+    for sentence in sentences(text) {
+        claims.extend(Sentence::read(&sentence, &phrases).claims(grids));
+    }
+    claims
 }
 
 /// The words that name a row, and the rows that they name.
@@ -160,10 +161,13 @@ impl<'s, 'p> Sentence<'s, 'p> {
             return Vec::new();
         }
         let numbers = self.numbers();
-        numbers
-            .iter()
-            .filter_map(|number| self.judge(number, &numbers, grids))
-            .collect()
+        let mut out = Vec::new();
+        for number in &numbers {
+            if let Some(claim) = self.judge(number, &numbers, grids) {
+                out.push(claim);
+            }
+        }
+        out
     }
 
     fn clause_text(&self, clause: usize) -> String {
@@ -618,39 +622,50 @@ fn candidates(
     let Some(grid) = grids.get(table) else {
         return Vec::new();
     };
-    grid.columns
-        .iter()
-        .enumerate()
-        .filter(|(_, profile)| profile.additivity != ColumnAdditivity::Unknown)
-        .filter_map(|(column, profile)| {
-            let mut columns = profile.period.clone();
-            columns.include(&grid.rows.get(row)?.period);
-            if columns.elements.is_empty() {
-                columns = Mentions::find(&grid.table.title);
-            }
-            if columns.conflicts()
-                || period.basis.zip(columns.basis).is_some_and(|(a, b)| a != b)
-                || !period.elements.is_subset(&columns.elements)
-            {
-                return None;
-            }
-            let reading = grid.reading(row, column)?;
-            let (unit, mixes_points) = shared_unit(&number.printed, &reading, profile.additivity)?;
-            let is_percent = !matches!(number.printed.mark, None | Some(Mark::Currency(_)));
-            let check = compare_claim(&number.printed, &reading, is_percent.then_some(clause))?;
-            let names_period = !period.elements.is_empty();
-            Some(Candidate {
-                cell: (table, row, column),
-                unit,
-                check: SumCheck {
-                    holds: check.holds && !mixes_points,
-                    ..check
-                },
-                is_exact: names_period && period.elements == columns.elements,
-                mixes_points,
-            })
-        })
-        .collect()
+    let mut out = Vec::new();
+    for (column, profile) in grid.columns.iter().enumerate() {
+        if profile.additivity == ColumnAdditivity::Unknown {
+            continue;
+        }
+        let Some(grid_row) = grid.rows.get(row) else {
+            continue;
+        };
+        let mut columns = profile.period.clone();
+        columns.include(&grid_row.period);
+        if columns.elements.is_empty() {
+            columns = Mentions::find(&grid.table.title);
+        }
+        if columns.conflicts()
+            || period.basis.zip(columns.basis).is_some_and(|(a, b)| a != b)
+            || !period.elements.is_subset(&columns.elements)
+        {
+            continue;
+        }
+        let Some(reading) = grid.reading(row, column) else {
+            continue;
+        };
+        let Some((unit, mixes_points)) = shared_unit(&number.printed, &reading, profile.additivity)
+        else {
+            continue;
+        };
+        let is_percent = !matches!(number.printed.mark, None | Some(Mark::Currency(_)));
+        let Some(check) = compare_claim(&number.printed, &reading, is_percent.then_some(clause))
+        else {
+            continue;
+        };
+        let names_period = !period.elements.is_empty();
+        out.push(Candidate {
+            cell: (table, row, column),
+            unit,
+            check: SumCheck {
+                holds: check.holds && !mixes_points,
+                ..check
+            },
+            is_exact: names_period && period.elements == columns.elements,
+            mixes_points,
+        });
+    }
+    out
 }
 
 /// The unit that a claim has when it repeats `reading`, and whether one of the

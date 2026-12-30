@@ -16,11 +16,9 @@ categories = ["text-processing"]
 weavon-base = { workspace = true }
 weavon-page-diff = { workspace = true }
 weavon-pages = { workspace = true }
-weavon-diff-matrix = { workspace = true }
 weavon-for = { workspace = true }
 weavon-for-inspect = { workspace = true }
 weavon-truth-checker = { workspace = true }
-weavon-ixbrl = { workspace = true }
 weavon-resolve = { workspace = true }
 flate2 = { workspace = true }
 weavon-archive = { workspace = true, optional = true }

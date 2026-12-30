@@ -1,5 +1,12 @@
-use super::{JsonValue, Setting, UntypedValue};
+#[cfg(feature = "pdf-edit")]
+use super::{Setting, UntypedValue};
+#[cfg(feature = "format-office")]
+use std::collections::BTreeMap;
+use weavon_ast::json::JsonValue;
+#[cfg(feature = "pdf-edit")]
 use weavon_cos::{FieldKind, FormField};
+#[cfg(feature = "pdf-edit")]
+use weavon_pages::{Page, PageItem, Rect};
 use weavon_resolve::{
     AnalysisId, CivilDate, NonEmptyText, QuoteExcerpt, Revision, Selection, Sha256Digest,
     binder::{
@@ -105,7 +112,65 @@ fn vault(data: JsonValue<'_>, source: &Revision) -> Result<Vault, String> {
     Vault::new(entities, facts).map_err(|e| e.to_string())
 }
 
-fn widget(field: &FormField, index: usize, form: &Revision) -> Result<Widget, String> {
+#[cfg(feature = "pdf-edit")]
+fn nearby_labels(field: &FormField, pages: &[Page]) -> (String, String) {
+    let Some(first) = field.widgets.first() else {
+        return (String::new(), String::new());
+    };
+    let (Some(page_no), Some(cos_rect)) = (first.page, first.rect) else {
+        return (String::new(), String::new());
+    };
+    let Some(page) = page_no.checked_sub(1).and_then(|idx| pages.get(idx)) else {
+        return (String::new(), String::new());
+    };
+    let [x0, y0, x1, y1] = cos_rect.coords();
+    let Some(pdf_rect) = Rect::new(x0 as f32, y0 as f32, x1 as f32, y1 as f32) else {
+        return (String::new(), String::new());
+    };
+    let Some(wbox) = page.boxes.pdf_rect_to_display(pdf_rect) else {
+        return (String::new(), String::new());
+    };
+    let mut above: Vec<(f32, f32, &str)> = Vec::new();
+    let mut left: Vec<(f32, f32, &str)> = Vec::new();
+    for item in &page.items {
+        let PageItem::GlyphRun(run) = item else {
+            continue;
+        };
+        if run.is_invisible() || run.text.trim().is_empty() {
+            continue;
+        }
+        let r = run.bbox;
+        let horiz_overlap = r.x1() >= wbox.x0() - 12.0 && r.x0() <= wbox.x1() + 12.0;
+        let dist_above = wbox.y0() - r.y1();
+        if horiz_overlap && (-4.0..=28.0).contains(&dist_above) {
+            above.push((r.y0(), r.x0(), run.text.trim()));
+        }
+        let vert_overlap = r.y1() >= wbox.y0() - 6.0 && r.y0() <= wbox.y1() + 6.0;
+        let dist_left = wbox.x0() - r.x1();
+        if vert_overlap && (-4.0..=200.0).contains(&dist_left) {
+            left.push((r.y0(), r.x0(), run.text.trim()));
+        }
+    }
+    let join = |mut runs: Vec<(f32, f32, &str)>| -> String {
+        weavon_base::sort::sort_by(&mut runs, |a, b| {
+            a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1))
+        });
+        runs.into_iter()
+            .map(|(_, _, text)| text)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    (join(above), join(left))
+}
+
+#[cfg(feature = "pdf-edit")]
+fn widget(
+    field: &FormField,
+    tooltip: Option<&str>,
+    pages: &[Page],
+    index: usize,
+    form: &Revision,
+) -> Result<Widget, String> {
     let kind = match field.kind {
         FieldKind::Text => WidgetKind::Text,
         FieldKind::Checkbox => WidgetKind::Checkbox,
@@ -116,23 +181,39 @@ fn widget(field: &FormField, index: usize, form: &Revision) -> Result<Widget, St
     };
     let page = field.widgets.first().and_then(|w| w.page);
     let place = page.map_or_else(|| format!("b{index}"), |n| format!("p{n}/b{index}"));
+    let (nearby_above, nearby_left) = nearby_labels(field, pages);
     Ok(Widget {
         at: selection(form, &place)?,
         kind,
         field_name: field.name.clone(),
-        tooltip: String::new(),
-        nearby_above: String::new(),
-        nearby_left: String::new(),
+        tooltip: tooltip.unwrap_or_default().to_owned(),
+        nearby_above,
+        nearby_left,
         form_year: None,
     })
 }
 
+fn format_receipt(result: &[Resolution]) -> String {
+    let mut receipt = String::from("[");
+    for (i, r) in result.iter().enumerate() {
+        if i > 0 {
+            receipt.push(',');
+        }
+        receipt.push_str(r.to_json(&Envelope::default()).trim_end());
+    }
+    receipt.push(']');
+    receipt
+}
+
+#[cfg(feature = "pdf-edit")]
 pub(super) fn resolve(
     path: &str,
     bytes: &[u8],
     answers: &str,
     data: JsonValue<'_>,
     fields: &[FormField],
+    tooltips: &[Option<String>],
+    pages: &[Page],
 ) -> Result<(Vec<Setting>, String), String> {
     let live = [
         revision(path, bytes)?,
@@ -146,18 +227,14 @@ pub(super) fn resolve(
     let widgets = fields
         .iter()
         .enumerate()
-        .map(|(i, f)| widget(f, i + 1, &live[0]))
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|(i, f)| {
+            let tip = tooltips.get(i).and_then(Option::as_deref);
+            widget(f, tip, pages, i + 1, &live[0])
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let binder = Binder::new(&store, date(field(data, "as_of")?)?, Mode::Interactive);
     let result = binder.resolve(&widgets, &subject);
-    let mut receipt = String::from("[");
-    for (i, r) in result.iter().enumerate() {
-        if i > 0 {
-            receipt.push(',');
-        }
-        receipt.push_str(r.to_json(&Envelope::default()).trim_end());
-    }
-    receipt.push(']');
+    let receipt = format_receipt(&result);
     let mut settings = Vec::new();
     for (field, resolution) in fields.iter().zip(result.iter()) {
         let Resolution::Unique(unique) = resolution else {
@@ -182,4 +259,71 @@ pub(super) fn resolve(
         });
     }
     Ok((settings, receipt))
+}
+
+#[cfg(feature = "format-office")]
+pub(super) fn resolve_keys(
+    path: &str,
+    bytes: &[u8],
+    answers: &str,
+    data: JsonValue<'_>,
+    keys: &[String],
+) -> Result<(BTreeMap<String, String>, String), String> {
+    if keys.is_empty() {
+        return Err("The template has no placeholders to fill.".into());
+    }
+    let live = [
+        revision(path, bytes)?,
+        revision("answers.json", answers.as_bytes())?,
+    ];
+    let store = vault(data, &live[1])?;
+    let subject = Subject {
+        entity: Some(EntityId(text(field(data, "subject")?)?)),
+        ..Subject::default()
+    };
+    let widgets = keys
+        .iter()
+        .enumerate()
+        .map(|(i, key)| {
+            Ok(Widget {
+                at: selection(&live[0], &format!("b{}", i + 1))?,
+                kind: WidgetKind::Text,
+                field_name: key.clone(),
+                tooltip: String::new(),
+                nearby_above: String::new(),
+                nearby_left: String::new(),
+                form_year: None,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let binder = Binder::new(&store, date(field(data, "as_of")?)?, Mode::Interactive);
+    let result = binder.resolve(&widgets, &subject);
+    let receipt = format_receipt(&result);
+    let mut values = BTreeMap::new();
+    for (key, resolution) in keys.iter().zip(result.iter()) {
+        let Resolution::Unique(unique) = resolution else {
+            return Err(receipt);
+        };
+        let authorized = unique
+            .verify(&live)
+            .map_err(|_| "The evidence has changed.")?;
+        let EditOp::FillField(fill) = authorized.op() else {
+            return Err("Expected a field assignment.".into());
+        };
+        let text_val = match fill.value() {
+            FillFieldValue::Text(v) | FillFieldValue::Select(v) | FillFieldValue::Radio(v) => {
+                v.clone()
+            }
+            FillFieldValue::Date(day) => day.to_string(),
+            FillFieldValue::Checkbox(state) => {
+                if *state == CheckboxValue::Checked {
+                    "true".to_owned()
+                } else {
+                    "false".to_owned()
+                }
+            }
+        };
+        values.insert(key.clone(), text_val);
+    }
+    Ok((values, receipt))
 }

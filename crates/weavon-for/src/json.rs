@@ -1,4 +1,5 @@
 use std::fmt::{self, Write};
+use weavon_base::json::{Escapes, push_string};
 
 pub(crate) enum Json {
     Null,
@@ -52,17 +53,7 @@ impl fmt::Display for Json {
 }
 
 fn write_text(f: &mut fmt::Formatter<'_>, text: &str) -> fmt::Result {
-    f.write_char('"')?;
-    for c in text.chars() {
-        match c {
-            '"' => f.write_str("\\\"")?,
-            '\\' => f.write_str("\\\\")?,
-            '\n' => f.write_str("\\n")?,
-            '\r' => f.write_str("\\r")?,
-            '\t' => f.write_str("\\t")?,
-            c if c < ' ' => write!(f, "\\u{:04x}", u32::from(c))?,
-            c => f.write_char(c)?,
-        }
-    }
-    f.write_char('"')
+    let mut out = String::with_capacity(text.len() + 2);
+    push_string(&mut out, text, Escapes::ControlsHex);
+    f.write_str(&out)
 }

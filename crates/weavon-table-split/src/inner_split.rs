@@ -110,7 +110,9 @@ pub(crate) fn columns(tokens: Vec<Token>, em: f32, prose_lines: usize) -> Option
 }
 
 fn tracks(mut tokens: Vec<Token>) -> Option<Vec<Track>> {
-    tokens.sort_by(|a, b| (a.x.width().total_cmp(&b.x.width())).then(a.x.lo.total_cmp(&b.x.lo)));
+    weavon_base::sort::sort_by(&mut tokens, |a, b| {
+        (a.x.width().total_cmp(&b.x.width())).then(a.x.lo.total_cmp(&b.x.lo))
+    });
     let mut tracks: Vec<Track> = Vec::new();
     let mut wide = Vec::new();
     for token in tokens {
@@ -228,7 +230,7 @@ fn is_tabular(tracks: &[Track], em: f32, prose_lines: usize) -> bool {
 
 pub(crate) fn runs_on(tokens: &[Token]) -> bool {
     let mut lines = tokens.to_vec();
-    lines.sort_by_key(|token| token.row);
+    weavon_base::sort::sort_by_key(&mut lines, |token| token.row);
     let continued = lines
         .windows(2)
         .filter(|pair| !pair[0].ends_sentence && pair[1].starts_lowercase)

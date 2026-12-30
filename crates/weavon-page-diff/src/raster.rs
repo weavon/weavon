@@ -176,7 +176,7 @@ impl PlateSurface {
             sorted_names.push(name.as_str(), fuel)?;
         }
         charge_sort_steps(sorted_names.len(), fuel)?;
-        sorted_names.sort_unstable();
+        weavon_base::sort::sort_unstable(&mut sorted_names);
         for pair in sorted_names.windows(2) {
             if pair[0] == pair[1] {
                 return Err(Error::RasterError {

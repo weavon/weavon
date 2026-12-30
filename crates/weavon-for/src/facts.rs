@@ -6,7 +6,7 @@ use std::fmt;
 use crate::check::Check;
 use crate::scope::{Element, FileKind};
 use crate::unit::{Quantity, Unit};
-use crate::upstream::UpstreamReport;
+use crate::upstream::{UpstreamBinding, UpstreamReport};
 use crate::vocabulary::CheckType;
 
 /// The place of a fact: a check, an element and a file.
@@ -125,6 +125,7 @@ pub struct DocumentFacts {
     absent_files: BTreeSet<FileKind>,
     observations: BTreeMap<FactKey, Vec<Observation>>,
     upstream: Option<UpstreamReport>,
+    expected_upstream_binding: Option<UpstreamBinding>,
 }
 
 impl DocumentFacts {
@@ -160,6 +161,21 @@ impl DocumentFacts {
     /// Attaches the result of the validator that the publisher of a format supplies.
     pub fn attach_upstream(&mut self, report: UpstreamReport) {
         self.upstream = Some(report);
+    }
+
+    /// Sets the host-derived binding that an attached upstream report must match.
+    pub fn expect_upstream_binding(&mut self, binding: UpstreamBinding) {
+        self.expected_upstream_binding = Some(binding);
+    }
+
+    /// Attaches an upstream report together with the host-derived expected binding.
+    pub fn attach_upstream_with_binding(
+        &mut self,
+        report: UpstreamReport,
+        expected: UpstreamBinding,
+    ) {
+        self.upstream = Some(report);
+        self.expected_upstream_binding = Some(expected);
     }
 
     /// Records one value. Record a value for each page, font or image that has one.
@@ -246,6 +262,10 @@ impl DocumentFacts {
 
     pub(crate) fn upstream(&self) -> Option<&UpstreamReport> {
         self.upstream.as_ref()
+    }
+
+    pub(crate) fn expected_upstream_binding(&self) -> Option<&UpstreamBinding> {
+        self.expected_upstream_binding.as_ref()
     }
 
     pub(crate) fn has_type(&self, document_type: &str) -> bool {

@@ -14,6 +14,7 @@ pub(super) const PACK: DestinationPack<'static> = DestinationPack {
     sources: &[Source {
         title: "Rules of the Supreme Court of the United States, adopted 2026-02-17",
         url: RULES_PDF,
+        publication_date: Some("2026-02-17"),
         effective_date: Some("2026-03-16"),
     }],
     verified_date: "2026-12-25",

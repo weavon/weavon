@@ -82,7 +82,7 @@ impl Section {
 
     pub(crate) fn walled(lines: Vec<Line>, region: Region) -> Self {
         let mut separators: Vec<f32> = region.across.iter().map(|line| line.at).collect();
-        separators.sort_by(f32::total_cmp);
+        weavon_base::sort::sort_by(&mut separators, f32::total_cmp);
         separators.dedup_by(|later, earlier| *later - *earlier <= ALIGN_PT);
         Self {
             lines,
@@ -100,7 +100,7 @@ impl Section {
                 walls.push(wall.at);
             }
         }
-        walls.sort_by(f32::total_cmp);
+        weavon_base::sort::sort_by(&mut walls, f32::total_cmp);
         walls
     }
 
@@ -382,7 +382,7 @@ impl Section {
                 }
             }
         }
-        slots.sort_by_key(|slot| slot.first);
+        weavon_base::sort::sort_by_key(&mut slots, |slot| slot.first);
         slots
     }
 }

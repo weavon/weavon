@@ -15,7 +15,7 @@ lua = ["dep:weavon-lua"]
 office-edit = ["dep:weavon-docx"]
 
 [dependencies]
-weavon-diff-matrix = { workspace = true }
+weavon-align = { workspace = true }
 weavon-review-manifest = { workspace = true }
 weavon = { workspace = true, features = ["reader-pdf", "pdf-edit"] }
 weavon-ast = { workspace = true }

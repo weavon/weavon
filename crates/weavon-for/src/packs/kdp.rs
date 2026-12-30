@@ -21,11 +21,13 @@ pub(super) const PACK: DestinationPack<'static> = DestinationPack {
         Source {
             title: "KDP Help, Set Trim Size, Bleed, and Margins",
             url: TRIM_PAGE,
+            publication_date: None,
             effective_date: None,
         },
         Source {
             title: "KDP Help, Paperback Submission Guidelines",
             url: GUIDELINES,
+            publication_date: None,
             effective_date: None,
         },
     ],

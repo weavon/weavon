@@ -10,5 +10,8 @@ homepage.workspace = true
 authors.workspace = true
 exclude = ["tests/"]
 
+[dependencies]
+weavon-base = { workspace = true }
+
 [lints]
 workspace = true

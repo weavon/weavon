@@ -157,6 +157,20 @@ pub fn list_form_fields(doc: &CosDoc<'_>) -> Result<Vec<FormField>> {
     Ok(out)
 }
 
+/// Returns the `/TU` user-visible tooltip of each terminal form field in the
+/// same order as [`list_form_fields`].
+///
+/// # Errors
+///
+/// The errors of [`list_form_fields`].
+pub fn list_form_field_tooltips(doc: &CosDoc<'_>) -> Result<Vec<Option<String>>> {
+    let overlay = Overlay::new(doc);
+    let Some(tree) = FieldTree::read(&overlay)? else {
+        return Ok(Vec::new());
+    };
+    Ok(tree.fields.into_iter().map(|field| field.tooltip).collect())
+}
+
 /// Returns each text that [`fill_form`] can draw with `values`. These are
 /// the new values, and the values and the options that the form holds. A
 /// password field gives only the `*` that the page shows.
@@ -203,6 +217,7 @@ pub(crate) struct TerminalField {
     /// The inheritable entries of the field and its ancestors (ISO
     /// 32000-1, Table 220, Table 222 and Table 229).
     pub(crate) inherited: Dict,
+    pub(crate) tooltip: Option<String>,
 }
 
 impl TerminalField {
@@ -247,11 +262,15 @@ impl FieldTree {
         let roots = overlay.array(tree.form.get(b"Fields"))?.unwrap_or_default();
         let mut path = Vec::new();
         for root in roots.iter().filter_map(Object::as_reference) {
-            tree.walk(overlay, root, None, &Dict::new(), "", &mut path)?;
+            tree.walk(overlay, root, None, &Dict::new(), "", None, &mut path)?;
         }
         Ok(Some(tree))
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "internal recursive tree walk state"
+    )]
     fn walk(
         &mut self,
         overlay: &Overlay<'_, '_>,
@@ -259,6 +278,7 @@ impl FieldTree {
         parent: Option<ObjRef>,
         inherited: &Dict,
         prefix: &str,
+        parent_tooltip: Option<&str>,
         path: &mut Vec<ObjRef>,
     ) -> Result<()> {
         overlay.limits().check()?;
@@ -280,6 +300,10 @@ impl FieldTree {
                 own.insert(key, value);
             }
         }
+        let own_tooltip = match overlay.object(dict.get(b"TU"))? {
+            Some(Object::String(tu)) => Some(text::decode(&tu.bytes)),
+            _ => parent_tooltip.map(str::to_owned),
+        };
         let name = match overlay.object(dict.get(b"T"))? {
             Some(Object::String(part)) if prefix.is_empty() => text::decode(&part.bytes),
             Some(Object::String(part)) => format!("{prefix}.{}", text::decode(&part.bytes)),
@@ -316,11 +340,20 @@ impl FieldTree {
                     flags,
                     widgets,
                     inherited: own,
+                    tooltip: own_tooltip,
                 });
             }
         } else {
             for kid in fields {
-                self.walk(overlay, kid, Some(r), &own, &name, path)?;
+                self.walk(
+                    overlay,
+                    kid,
+                    Some(r),
+                    &own,
+                    &name,
+                    own_tooltip.as_deref(),
+                    path,
+                )?;
             }
         }
         path.pop();

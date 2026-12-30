@@ -24,26 +24,31 @@ pub(super) const PACK: DestinationPack<'static> = DestinationPack {
         Source {
             title: "37 CFR 1.52, eCFR of 2026-12-22",
             url: SECTION_1_52,
+            publication_date: None,
             effective_date: Some("2026-12-22"),
         },
         Source {
             title: "37 CFR 1.72, eCFR of 2026-12-22",
             url: SECTION_1_72,
+            publication_date: None,
             effective_date: Some("2026-12-22"),
         },
         Source {
             title: "USPTO DOCX supported fonts, March 2026",
             url: FONT_LIST,
+            publication_date: None,
             effective_date: Some("2026-03-26"),
         },
         Source {
             title: "USPTO DOCX quick start guide",
             url: QUICK_START,
+            publication_date: None,
             effective_date: Some("2021-07-22"),
         },
         Source {
             title: "USPTO, File patent application documents in DOCX",
             url: PORTAL,
+            publication_date: None,
             effective_date: Some("2024-01-17"),
         },
     ],

@@ -17,6 +17,7 @@ pub(super) const PACK: DestinationPack<'static> = DestinationPack {
     sources: &[Source {
         title: "IngramSpark File Creation Guide, revision 8.24.26",
         url: GUIDE,
+        publication_date: None,
         effective_date: Some("2026-08-24"),
     }],
     verified_date: "2026-12-25",

@@ -6,7 +6,7 @@ use support::json::Json;
 use support::{TestResult, pack};
 use weavon_for::{
     BUILTIN_PACKS, DestinationPack, DocumentFacts, ForReport, PackBacking, Severity, Status,
-    UpstreamFinding, UpstreamReport, UpstreamVerdict, evaluate,
+    UpstreamBinding, UpstreamFinding, UpstreamReport, UpstreamVerdict, ValidationStage, evaluate,
 };
 
 fn validators() -> Vec<(&'static DestinationPack<'static>, UpstreamReport)> {
@@ -25,6 +25,7 @@ fn validators() -> Vec<(&'static DestinationPack<'static>, UpstreamReport)> {
                     edition: edition.to_owned(),
                     verdict: UpstreamVerdict::Accepted,
                     findings: Vec::new(),
+                    binding: None,
                 },
             )),
         })
@@ -190,5 +191,124 @@ fn the_json_carries_the_verdict_and_the_words_of_the_validator() -> TestResult {
         diagnostic.at(&["loc"])?.text(),
         Some("invoice.xml#/Invoice")
     );
+    Ok(())
+}
+
+fn sample_binding(policy_date: &str, edition: &str) -> UpstreamBinding {
+    UpstreamBinding {
+        outer_file: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned(),
+        xml: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned(),
+        xmp_profile: Some("EN 16931".to_owned()),
+        policy_date: policy_date.to_owned(),
+        edition: edition.to_owned(),
+        closure_digest: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            .to_owned(),
+        engine_build: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd".to_owned(),
+        ordered_stages: vec![
+            ValidationStage::Xsd {
+                member: "xsd/cii.xsd".to_owned(),
+            },
+            ValidationStage::Schematron {
+                member: "sch/en16931.sch".to_owned(),
+                phase: "default".to_owned(),
+            },
+        ],
+    }
+}
+
+#[test]
+fn factur_x_separates_publication_and_applicability_dates() -> TestResult {
+    let fx = pack("factur-x")?;
+    assert_eq!(fx.publication_date(), Some("2026-12-08"));
+    assert_eq!(fx.applicability_date(), Some("2027-01-04"));
+
+    for (date, expected_status, expected_codes) in [
+        (
+            "2026-12-08",
+            Status::Incomplete,
+            vec!["E_FOR_UPSTREAM_MISMATCH"],
+        ),
+        (
+            "2027-01-03",
+            Status::Incomplete,
+            vec!["E_FOR_UPSTREAM_MISMATCH"],
+        ),
+        ("2027-01-04", Status::Pass, vec![]),
+    ] {
+        let binding = sample_binding(date, "1.10");
+        let report = UpstreamReport {
+            tool: "fnfe-mpe-factur-x".to_owned(),
+            edition: "1.10".to_owned(),
+            verdict: UpstreamVerdict::Accepted,
+            findings: Vec::new(),
+            binding: Some(binding.clone()),
+        };
+        let mut facts = DocumentFacts::new("invoice.pdf");
+        facts.attach_upstream_with_binding(report, binding);
+        let evaluated = evaluate(fx, &facts)?;
+        assert_eq!(evaluated.status, expected_status, "date={date}");
+        assert_eq!(codes(&evaluated), expected_codes, "date={date}");
+    }
+    Ok(())
+}
+
+#[test]
+fn bound_upstream_mismatches_yield_incomplete_and_info_is_preserved() -> TestResult {
+    let fx = pack("factur-x")?;
+    let expected = sample_binding("2027-01-04", "1.10");
+
+    let mut wrong_outer = expected.clone();
+    wrong_outer.outer_file = "0".repeat(64);
+    let mut wrong_xml = expected.clone();
+    wrong_xml.xml = "1".repeat(64);
+    let mut wrong_xmp = expected.clone();
+    wrong_xmp.xmp_profile = Some("BASIC".to_owned());
+    let mut wrong_closure = expected.clone();
+    wrong_closure.closure_digest = "2".repeat(64);
+    let mut wrong_engine = expected.clone();
+    wrong_engine.engine_build = "3".repeat(64);
+    let mut wrong_stages = expected.clone();
+    wrong_stages.ordered_stages.reverse();
+
+    for (label, actual) in [
+        ("outer_file", Some(wrong_outer)),
+        ("xml", Some(wrong_xml)),
+        ("xmp_profile", Some(wrong_xmp)),
+        ("closure_digest", Some(wrong_closure)),
+        ("engine_build", Some(wrong_engine)),
+        ("ordered_stages", Some(wrong_stages)),
+        ("missing_binding", None),
+    ] {
+        let mut facts = DocumentFacts::new("invoice.pdf");
+        facts.attach_upstream_with_binding(
+            UpstreamReport {
+                tool: "fnfe-mpe-factur-x".to_owned(),
+                edition: "1.10".to_owned(),
+                verdict: UpstreamVerdict::Accepted,
+                findings: Vec::new(),
+                binding: actual,
+            },
+            expected.clone(),
+        );
+        let evaluated = evaluate(fx, &facts)?;
+        assert_eq!(evaluated.status, Status::Incomplete, "{label}");
+        assert_eq!(codes(&evaluated), ["E_FOR_UPSTREAM_MISMATCH"], "{label}");
+    }
+
+    let mut info_facts = DocumentFacts::new("invoice.pdf");
+    info_facts.attach_upstream_with_binding(
+        UpstreamReport {
+            tool: "fnfe-mpe-factur-x".to_owned(),
+            edition: "1.10".to_owned(),
+            verdict: UpstreamVerdict::Accepted,
+            findings: vec![finding(Severity::Info)],
+            binding: Some(expected.clone()),
+        },
+        expected,
+    );
+    let evaluated = evaluate(fx, &info_facts)?;
+    assert_eq!(evaluated.status, Status::Pass);
+    assert_eq!(codes(&evaluated), ["I_FOR_UPSTREAM_FINDING"]);
+    assert_eq!(evaluated.diagnostics[0].severity, Severity::Info);
     Ok(())
 }

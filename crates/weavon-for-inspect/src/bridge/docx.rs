@@ -1,6 +1,6 @@
 //! The facts of a DOCX file.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::{
     Check, Element, ExtractedFactSet, FactValue, FileKind, Recorder, Unit, language_name,
@@ -164,11 +164,10 @@ fn text(out: &mut Recorder, docx: &DocxFacts) {
             "the document has no text",
         );
     }
-    let classes: BTreeMap<_, _> = docx
-        .font_table
-        .iter()
-        .map(|(name, class)| (name.to_ascii_lowercase(), *class))
-        .collect();
+    let mut classes = BTreeMap::new();
+    for (name, class) in &docx.font_table {
+        classes.insert(name.to_ascii_lowercase(), *class);
+    }
     let class = |typeface: &str| {
         classes
             .get(&typeface.to_ascii_lowercase())
@@ -215,7 +214,9 @@ fn text(out: &mut Recorder, docx: &DocxFacts) {
         },
         "the font table does not tell the character widths of a typeface",
     );
-    let typefaces: BTreeSet<&str> = used.map(|(_, typeface, _)| typeface).collect();
+    let mut typefaces: Vec<&str> = used.map(|(_, typeface, _)| typeface).collect();
+    weavon_base::sort::sort_unstable(&mut typefaces);
+    typefaces.dedup();
     for typeface in typefaces {
         let value = FactValue::Flag(class(typeface).is_embedded);
         let key = (Check::FontEmbedding, FILE);

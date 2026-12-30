@@ -98,9 +98,18 @@ pub(super) fn analysis(target: &Path) -> AnalysisInputs {
 
 pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     if args.first().is_some_and(|arg| arg == "fill")
-        && args
-            .iter()
-            .any(|arg| arg == "--dry-run" || arg.ends_with(".xlsx") || arg.ends_with(".pdf"))
+        && args.iter().any(|arg| {
+            arg == "--dry-run"
+                || Path::new(arg)
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| {
+                        matches!(
+                            weavon::FormatId::from_name(&ext.to_ascii_lowercase()),
+                            Some(weavon::FormatId::Xlsx | weavon::FormatId::Pdf)
+                        )
+                    })
+        })
     {
         return super::fill::run(&args[1..]);
     }

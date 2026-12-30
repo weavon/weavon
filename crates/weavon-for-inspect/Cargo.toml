@@ -12,6 +12,10 @@ exclude = ["tests/"]
 
 [dependencies]
 flate2 = { workspace = true }
+weavon-base = { workspace = true }
+weavon-core = { workspace = true }
+weavon-cos = { workspace = true, features = ["document"] }
+weavon-opc-kernel = { workspace = true }
 
 [lints]
 workspace = true

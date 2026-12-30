@@ -429,7 +429,7 @@ impl Finder<'_, '_> {
             !group.has_rows(&layout.natural)
                 && natural_distance.is_some_and(|natural| group.distance() >= natural)
         };
-        confirmed.sort_by(|left, right| {
+        weavon_base::sort::sort_by(&mut confirmed, |left, right| {
             let rank = |group: &Group| {
                 (
                     only_widens(group),

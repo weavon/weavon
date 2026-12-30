@@ -35,7 +35,6 @@
 #![warn(missing_docs)]
 
 mod alphabet;
-mod entities;
 mod error;
 mod symbols;
 mod xml;
@@ -65,8 +64,8 @@ pub fn describe(
         Display::Inline
     };
     let mut formula = match office {
-        Some(xml) => lower::omml(xml),
-        None => lower::latex(tex, position),
+        Some(xml) if !xml.trim().is_empty() => lower::omml(xml),
+        _ => lower::latex(tex, position),
     }
     .map_err(|e| e.to_string())?;
     if let MathNode::Math { display, .. } = &mut formula {
@@ -74,4 +73,18 @@ pub fn describe(
     }
     let label = alt::AltText::new(&speech::EnglishSpeech, &formula).map_err(|e| e.to_string())?;
     Ok((formula, label))
+}
+
+#[cfg(test)]
+mod describe_tests {
+    use super::describe;
+
+    #[test]
+    fn empty_office_math_falls_back_to_latex() -> Result<(), String> {
+        let (_, alt) = describe("x^2 + 1", false, Some(""))?;
+        assert_eq!(alt.text, "x squared plus 1");
+        let (_, alt_ws) = describe("x", true, Some("   "))?;
+        assert_eq!(alt_ws.text, "x");
+        Ok(())
+    }
 }

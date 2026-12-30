@@ -143,13 +143,12 @@ fn reprint(quantity: &truth::Quantity, value: truth::Fixed) -> Option<String> {
         let divisor = 10_i128.checked_pow(step.unsigned_abs())?;
         (value.units() % divisor == 0).then_some(value.units() / divisor)?
     };
-    if units < 0 {
-        return None;
-    }
+    let negative = units < 0;
+    let abs_units = units.unsigned_abs();
     let raw = &quantity.raw_text;
     let first = raw.find(|c: char| c.is_ascii_digit())?;
     let last = raw.rfind(|c: char| c.is_ascii_digit())? + 1;
-    let digits = format!("{units:0>width$}", width = decimals as usize + 1);
+    let digits = format!("{abs_units:0>width$}", width = decimals as usize + 1);
     let (whole, fraction) = digits.split_at(digits.len() - decimals as usize);
     let mut grouped = String::new();
     for (index, digit) in whole.chars().enumerate() {
@@ -159,11 +158,34 @@ fn reprint(quantity: &truth::Quantity, value: truth::Fixed) -> Option<String> {
         grouped.push(digit);
     }
     let point = if fraction.is_empty() { "" } else { "." };
-    Some(format!(
-        "{}{grouped}{point}{fraction}{}",
-        &raw[..first],
-        &raw[last..]
-    ))
+    let prefix = &raw[..first];
+    let suffix = &raw[last..];
+    let was_parens = prefix.trim_start().starts_with('(') && suffix.trim_end().ends_with(')');
+    if was_parens {
+        let inner_prefix = prefix.trim_start().strip_prefix('(').unwrap_or(prefix);
+        let inner_suffix = suffix.trim_end().strip_suffix(')').unwrap_or(suffix);
+        return Some(if negative {
+            format!("({inner_prefix}{grouped}{point}{fraction}{inner_suffix})")
+        } else {
+            format!("{inner_prefix}{grouped}{point}{fraction}{inner_suffix}")
+        });
+    }
+    let had_minus = prefix.contains('-') || prefix.contains('\u{2212}');
+    Some(if negative {
+        if had_minus {
+            format!("{prefix}{grouped}{point}{fraction}{suffix}")
+        } else {
+            format!("-{prefix}{grouped}{point}{fraction}{suffix}")
+        }
+    } else if had_minus {
+        let clean_prefix: String = prefix
+            .chars()
+            .filter(|&c| c != '-' && c != '\u{2212}')
+            .collect();
+        format!("{clean_prefix}{grouped}{point}{fraction}{suffix}")
+    } else {
+        format!("{prefix}{grouped}{point}{fraction}{suffix}")
+    })
 }
 
 fn unit(unit: &truth::Unit) -> Result<Unit, String> {

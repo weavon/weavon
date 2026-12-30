@@ -40,6 +40,7 @@ pub mod hash;
 pub mod json;
 pub mod math;
 mod png;
+pub mod sort;
 pub mod xml;
 
 pub use fuel::{

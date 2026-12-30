@@ -666,6 +666,14 @@ fn run_checked(
                 "verify" if arguments.first().is_some_and(|arg| arg == "evidence") => {
                     return subcommands::check::verify_evidence(&arguments[1..], json);
                 }
+                "review" => return subcommands::review::run(arguments),
+                "fix" => {
+                    return match arguments.split_first() {
+                        Some((action, args)) if action == "access" => subcommands::fill::remedy(args),
+                        _ => Err(opt_err!("Use fix access FILE.pdf.")),
+                    };
+                }
+                "fill" => return subcommands::fill::run(arguments),
                 "help" => return help::run(arguments),
                 "version" if arguments.is_empty() && is_word() => {
                     let text = info::version_text("weavon", &user_data_dir_text());

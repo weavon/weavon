@@ -281,6 +281,7 @@ struct Request<'a> {
     fail_on: Option<FailOn>,
     checks: Option<u8>,
     standard: Option<weavon_pdf::ComplianceStandard>,
+    destination: Option<&'a str>,
     pdf_checks: PdfChecks<'a>,
     citations: CitationCheck<'a>,
     preflight: bool,
@@ -300,6 +301,7 @@ fn parse(arguments: &[String]) -> Result<Request<'_>> {
         fail_on: None,
         checks: None,
         standard: None,
+        destination: None,
         pdf_checks: PdfChecks::default(),
         citations: CitationCheck::default(),
         preflight: false,
@@ -314,6 +316,7 @@ fn parse(arguments: &[String]) -> Result<Request<'_>> {
             Arg::Option(name) => weavon::ast::match_name! { name,
                 "-f" | "--from" => request.settings.from = Some(args.text()?.to_owned()),
                 "-t" | "--to" => request.settings.to = Some(args.text()?.to_owned()),
+                "--for" => request.destination = Some(args.text()?),
                 "--preflight" => {
                     args.flag()?;
                     request.preflight = true;
@@ -405,29 +408,17 @@ pub(super) fn run_all(arguments: &[String], structured: bool) -> Result<i32> {
     {
         return super::extract::numbers::run(rest, true);
     }
-    if let [first, rest @ ..] = arguments {
-        let (dest, file) = match (first.as_str(), rest) {
-            ("--for", [dest, file]) => (Some(dest.as_str()), file.as_str()),
-            (flag, [file]) if flag.starts_with("--for=") => {
-                (flag.strip_prefix("--for="), file.as_str())
-            }
-            ("access", [file]) => (None, file.as_str()),
-            _ => return standard_checks(arguments, structured),
+    if let [action, rest @ ..] = arguments
+        && action == "access"
+    {
+        let [file] = rest else {
+            return Err(opt_err!("Give one PDF or HTML file to check access."));
         };
-        let bytes =
-            super::document::read_bytes(Some(file), &mut super::document::native_context())?;
-        let (json, status) = if let Some(id) = dest {
-            let policy = weavon::destination::Destination::parse(id)
-                .ok_or_else(|| app_err!("Unknown destination {}.", id))?;
-            let report = policy.check(file, &bytes).map_err(|e| app_err!("{}", e))?;
-            (report.json, report.status)
-        } else {
-            let report =
-                weavon_pdf::check_pdf_compliance(&bytes, weavon_pdf::ComplianceStandard::PdfUa1);
-            (report.format_json(), i32::from(!report.passed))
-        };
-        crate::write_stdout(json.as_bytes())?;
-        return Ok(status);
+        let bytes = read_bytes(Some(file), &mut native_context())?;
+        let report =
+            weavon::destination::check_access(file, &bytes).map_err(|e| opt_err!("{}", e))?;
+        crate::write_stdout(report.json.as_bytes())?;
+        return Ok(report.status);
     }
     standard_checks(arguments, structured)
 }
@@ -488,6 +479,7 @@ fn run(request: Request<'_>, input: &str, structured: bool) -> Result<i32> {
         fail_on: wanted_fail_on,
         checks,
         standard,
+        destination,
         pdf_checks,
         citations,
         preflight,
@@ -497,6 +489,14 @@ fn run(request: Request<'_>, input: &str, structured: bool) -> Result<i32> {
         signing_key,
         verify_key,
     } = request;
+    if let Some(id) = destination {
+        let policy = weavon::destination::Destination::parse(id)
+            .ok_or_else(|| opt_err!("Unknown destination {}.", id))?;
+        let bytes = read_input(input, settings.sandbox)?;
+        let report = policy.check(input, &bytes).map_err(|e| app_err!("{}", e))?;
+        crate::write_stdout(report.json.as_bytes())?;
+        return Ok(report.status);
+    }
     let fail_on = wanted_fail_on.unwrap_or(FailOn::ERROR);
     let own_checks = [pdf_checks.names()?, citations.names()?].concat();
     if !preflight && (overlay.is_some() || settings.native.contact_sheet) {

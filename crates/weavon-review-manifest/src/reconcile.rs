@@ -383,7 +383,7 @@ fn tier1_base<'a>(
             .eq(sidecar.blocks().iter().map(entry_key))
     };
     let mut bases: Vec<&Tier1Base> = request.tier1.iter().collect();
-    bases.sort_by_key(|base| (&base.origin, base.digest));
+    weavon_base::sort::sort_by_key(&mut bases, |base| (&base.origin, base.digest));
     let mut selected: Option<&Tier1Base> = None;
     let mut ambiguous = false;
     let mut wrong_copy = false;

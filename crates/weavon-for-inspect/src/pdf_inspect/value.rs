@@ -93,7 +93,7 @@ pub(super) struct Lexer<'a, 'b> {
     budget: &'b Budget,
 }
 
-pub(super) fn is_space(byte: u8) -> bool {
+fn is_space(byte: u8) -> bool {
     matches!(byte, 0 | 9 | 10 | 12 | 13 | 32)
 }
 
@@ -144,13 +144,13 @@ impl<'a, 'b> Lexer<'a, 'b> {
         is_found
     }
 
-    pub(super) fn unsigned(&mut self) -> Option<u32> {
+    fn unsigned(&mut self) -> Option<u32> {
         let digits = self.skip_while(|byte| byte.is_ascii_digit());
         std::str::from_utf8(digits).ok()?.parse().ok()
     }
 
     /// Reads `N G keyword` and returns `N`. The place stays the same when the text is different.
-    pub(super) fn numbered(&mut self, keyword: &[u8]) -> Option<u32> {
+    fn numbered(&mut self, keyword: &[u8]) -> Option<u32> {
         let start = self.at;
         let mut read = || {
             let number = self.unsigned()?;
@@ -308,7 +308,7 @@ fn parse_number(text: &[u8]) -> Option<f64> {
     number.is_finite().then_some(number)
 }
 
-pub(super) fn decode_hex(text: &[u8]) -> Option<Vec<u8>> {
+fn decode_hex(text: &[u8]) -> Option<Vec<u8>> {
     let mut digits = text
         .iter()
         .filter(|byte| !is_space(**byte))

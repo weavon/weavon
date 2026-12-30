@@ -237,12 +237,12 @@ fn command_selection_precedes_io_and_respects_arity() -> Result {
         assert!(!bad.status.success() && bad.stdout.is_empty());
         assert!(String::from_utf8(bad.stderr)?.contains(value), "{value}");
     }
-    std::fs::write(dir.join("truth"), "some text\n")?;
-    let file = invoke(&["check", "truth", "--from", "markdown"])?;
+    std::fs::write(dir.join("claims"), "some text\n")?;
+    let file = invoke(&["check", "claims", "--from", "markdown"])?;
     assert!(file.status.success(), "{file:?}");
-    let action = invoke(&["check", "truth", "another.md"])?;
+    let action = invoke(&["check", "claims", "another.md"])?;
     assert_eq!(action.status.code(), Some(6));
-    assert!(String::from_utf8(action.stderr)?.contains("weavon check truth"));
+    assert!(String::from_utf8(action.stderr)?.contains("weavon check claims"));
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
@@ -1030,18 +1030,15 @@ fn reserved_refusals_multiword_hints_compat_complete_and_sandbox_guard() -> Resu
             assert!(err.contains(&expected), "{path}: {err}");
         }
     }
-    assert_eq!(reserved_count, 41);
+    assert_eq!(reserved_count, 33);
 
     for args in [
         &["help", "destinations"][..],
-        &["fix", "access"][..],
-        &["review", "send"][..],
+        &["fix", "print"][..],
         &["verify", "proof"][..],
         &["link", "list"][..],
         &["pdf", "print"][..],
         &["edit", "checkout"][..],
-        &["fix"][..],
-        &["review"][..],
         &["pack"][..],
     ] {
         let out = dir.run(args)?;
@@ -1303,8 +1300,7 @@ fn minor_hints_reserved_help_folder_fix_and_docx_fill_set() -> Result {
     }
 
     for args in [
-        &["help", "fix"][..],
-        &["help", "fix", "access"][..],
+        &["help", "fix", "print"][..],
         &["help", "pack"][..],
     ] {
         let out = dir.run(args)?;

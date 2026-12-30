@@ -55,14 +55,14 @@ pub(super) fn match_atoms_internal(
     rem_ref.retain(|&j| !ref_used[j]);
     if !rem_in.is_empty() && !rem_ref.is_empty() {
         charge_sort_steps(rem_in.len(), fuel)?;
-        rem_in.sort_unstable_by(|&a, &b| {
+        weavon_base::sort::sort_usize_by(&mut rem_in, &|a, b| {
             cmp_discrete_key(&input_atoms[a], &input_atoms[b])
                 .then_with(|| in_clip_sigs[a].cmp(&in_clip_sigs[b]))
                 .then_with(|| cmp_point(&input_atoms[a], &input_atoms[b]))
                 .then_with(|| a.cmp(&b))
         });
         charge_sort_steps(rem_ref.len(), fuel)?;
-        rem_ref.sort_unstable_by(|&a, &b| {
+        weavon_base::sort::sort_usize_by(&mut rem_ref, &|a, b| {
             cmp_discrete_key(&reference_atoms[a], &reference_atoms[b])
                 .then_with(|| ref_clip_sigs[a].cmp(&ref_clip_sigs[b]))
                 .then_with(|| cmp_point(&reference_atoms[a], &reference_atoms[b]))
@@ -161,14 +161,14 @@ pub(super) fn match_exact(
         }
 
         charge_sort_steps(n_in, fuel)?;
-        in_order.sort_unstable_by(|&(ha, a), &(hb, b)| {
+        weavon_base::sort::sort_u64_usize_by(&mut in_order, &|(ha, a), (hb, b)| {
             ha.cmp(&hb)
                 .then_with(|| in_clip_sigs[a].cmp(&in_clip_sigs[b]))
                 .then_with(|| cmp_exact_full(&input_atoms[a], &input_atoms[b]))
                 .then_with(|| a.cmp(&b))
         });
         charge_sort_steps(n_ref, fuel)?;
-        ref_order.sort_unstable_by(|&(ha, a), &(hb, b)| {
+        weavon_base::sort::sort_u64_usize_by(&mut ref_order, &|(ha, a), (hb, b)| {
             ha.cmp(&hb)
                 .then_with(|| ref_clip_sigs[a].cmp(&ref_clip_sigs[b]))
                 .then_with(|| cmp_exact_full(&reference_atoms[a], &reference_atoms[b]))
@@ -270,11 +270,11 @@ pub(super) fn visibility(
             }
             if !unmatched_in.is_empty() && !unmatched_ref.is_empty() {
                 charge_sort_steps(unmatched_in.len(), fuel)?;
-                unmatched_in.sort_unstable_by(|&a, &b| {
+                weavon_base::sort::sort_usize_by(&mut unmatched_in, &|a, b| {
                     cmp_discrete_key(&input_atoms[a], &input_atoms[b]).then_with(|| a.cmp(&b))
                 });
                 charge_sort_steps(unmatched_ref.len(), fuel)?;
-                unmatched_ref.sort_unstable_by(|&a, &b| {
+                weavon_base::sort::sort_usize_by(&mut unmatched_ref, &|a, b| {
                     cmp_discrete_key(&reference_atoms[a], &reference_atoms[b])
                         .then_with(|| a.cmp(&b))
                 });

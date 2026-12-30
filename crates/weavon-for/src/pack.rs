@@ -16,8 +16,9 @@ pub struct Source<'a> {
     pub title: &'a str,
     /// The address.
     pub url: &'a str,
-    /// The date from which the edition applies, or its publication date. `None` means that the
-    /// source gives no date.
+    /// The publication date of the edition, when separate from its applicability date.
+    pub publication_date: Option<&'a str>,
+    /// The date from which the edition applies. `None` means that the source gives no date.
     pub effective_date: Option<&'a str>,
 }
 
@@ -80,6 +81,18 @@ impl fmt::Display for PackError {
 impl std::error::Error for PackError {}
 
 impl<'a> DestinationPack<'a> {
+    /// The publication date of the first primary source that declares one.
+    #[must_use]
+    pub fn publication_date(&self) -> Option<&'a str> {
+        self.sources.iter().find_map(|s| s.publication_date)
+    }
+
+    /// The applicability date of the first primary source that declares one.
+    #[must_use]
+    pub fn applicability_date(&self) -> Option<&'a str> {
+        self.sources.iter().find_map(|s| s.effective_date)
+    }
+
     /// The rules of the pack. A pack with an upstream validator has none.
     #[must_use]
     pub const fn rules(&self) -> &'a [Rule<'a>] {

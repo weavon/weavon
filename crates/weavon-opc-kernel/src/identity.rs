@@ -361,14 +361,16 @@ fn assign_keys(ids: &mut [StableId<'_>], fuel: &mut Fuel) -> Result<()> {
         order.push(i, fuel)?;
     }
     charge_sort(ids.len(), ids.len().saturating_mul(128), fuel)?;
-    order.sort_unstable_by(|&a, &b| ids[a].id.cmp(&ids[b].id));
+    weavon_base::sort::sort_usize_by(&mut order, &|a, b| ids[a].id.cmp(&ids[b].id));
     for pair in order.windows(2) {
         if ids[pair[0]].id == ids[pair[1]].id {
             ids[pair[0]].origin = Origin::Derived;
             ids[pair[1]].origin = Origin::Derived;
         }
     }
-    order.sort_unstable_by_key(|&i| (ids[i].parent, ids[i].kind, i));
+    weavon_base::sort::sort_usize_by(&mut order, &|a, b| {
+        (ids[a].parent, ids[a].kind, a).cmp(&(ids[b].parent, ids[b].kind, b))
+    });
     let mut rest = &order[..];
     while let Some(&head) = rest.first() {
         let key = (ids[head].parent, ids[head].kind);

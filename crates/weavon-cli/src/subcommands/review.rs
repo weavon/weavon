@@ -115,35 +115,45 @@ fn send(input: &str, source: &[u8], output: &str) -> Result<i32> {
         .map_err(failed)?;
     let bytes = package::embed(candidate, &embedded)?;
     let bound = manifest.with_exported_docx_digest(Sha256Digest::of(&bytes));
-    store::save(&bound, &key)?;
     write_new_output(output, &bytes)?;
+    if let Err(error) = store::save(&bound, &key) {
+        let _ = std::fs::remove_file(output);
+        return Err(error);
+    }
     Ok(0)
 }
 
-fn collect_comments(docx: &[u8], returned: &mut [ReadBackBlock]) -> Result<()> {
-    let marked = read_docx(docx, TrackChanges::AllChanges)?;
-    if marked.blocks.len() == returned.len() {
-        for (block, item) in marked.blocks.iter().zip(returned) {
-            weavon::ast::walk::query_inlines(block, |inline| {
-                if let weavon::ast::Inline::Span(span) = inline
-                    && span.0.classes.as_slice() == ["comment-start"]
-                {
-                    let author = span
-                        .0
-                        .attributes
-                        .iter()
-                        .find(|(key, _)| key == "author")
-                        .map(|(_, s)| s.to_string())
-                        .unwrap_or_default();
-                    item.comments.push(rm::Comment {
-                        author,
-                        text: weavon::shared::stringify(&span.1).into_string(),
-                    });
-                }
-            });
-        }
+fn has_inline_markup(block: &Block) -> bool {
+    if let Block::Header(h) = block
+        && (!h.1.id.is_empty() || !h.1.classes.is_empty() || !h.1.attributes.is_empty())
+    {
+        return true;
     }
-    Ok(())
+    let mut found = false;
+    weavon::ast::walk::query_inlines(block, |inline| {
+        if matches!(
+            inline,
+            weavon::ast::Inline::Emph(_)
+                | weavon::ast::Inline::Underline(_)
+                | weavon::ast::Inline::Strong(_)
+                | weavon::ast::Inline::Strikeout(_)
+                | weavon::ast::Inline::Superscript(_)
+                | weavon::ast::Inline::Subscript(_)
+                | weavon::ast::Inline::SmallCaps(_)
+                | weavon::ast::Inline::Quoted(..)
+                | weavon::ast::Inline::Cite(..)
+                | weavon::ast::Inline::Code(..)
+                | weavon::ast::Inline::Math(..)
+                | weavon::ast::Inline::RawInline(..)
+                | weavon::ast::Inline::Link(..)
+                | weavon::ast::Inline::Image(..)
+                | weavon::ast::Inline::Note(_)
+                | weavon::ast::Inline::Span(..)
+        ) {
+            found = true;
+        }
+    });
+    found
 }
 
 fn pull(docx: &[u8], output: Option<&str>) -> Result<i32> {
@@ -173,29 +183,33 @@ fn pull(docx: &[u8], output: Option<&str>) -> Result<i32> {
     if digest != record.source_digest {
         return Err(failed("The local source changed. No changes were written."));
     }
-    let original = load_bytes(
-        &bytes,
-        source,
-        &LoadOptions::default(),
-        &mut native_context(),
-    )?
-    .doc;
+    let mut cx = native_context();
+    cx.set_track_source_spans(true);
+    let original = load_bytes(&bytes, source, &LoadOptions::default(), &mut cx)?.doc;
+    let ranges: Vec<Option<std::ops::Range<usize>>> = (0..original.blocks.len())
+        .map(|index| {
+            let path = weavon::ast::source::NodePath::from_indices([u32::try_from(index).ok()?]);
+            Some(cx.span_table().get(&path)?.range())
+        })
+        .collect();
     let accepted = read_docx(docx, TrackChanges::AcceptChanges)?;
-    let comparison =
-        weavon_align::doc_diff::diff(&original, &accepted, &Default::default(), &mut || true)
-            .map_err(failed)?;
-    if !comparison.complete {
-        return Err(failed("The comparison budget ended."));
-    }
     let mut local = blocks(&original);
-    for (i, b) in local.iter_mut().enumerate() {
+    for (i, (ast_block, b)) in original.blocks.iter().zip(local.iter_mut()).enumerate() {
         b.source_locator = Some(format!("{source}#b{}", i + 1).parse().map_err(failed)?);
+        if record.source_format == rm::SourceFormat::Markdown
+            && has_inline_markup(ast_block)
+            && let Some(range) = ranges.get(i).and_then(Option::as_ref)
+            && let Some(raw) = bytes
+                .get(range.clone())
+                .and_then(|s| std::str::from_utf8(s).ok())
+        {
+            b.markup = Some(raw.to_owned());
+        }
     }
     let mut returned = blocks(&accepted);
-    if package::annotate(docx, &mut returned)? {
-        collect_comments(docx, &mut returned)?;
-    }
-    let has_revisions = returned.iter().any(|b| !b.revision_ids.is_empty());
+    let annotations = package::annotate(docx, &mut returned)?;
+    let has_revisions =
+        annotations.has_revisions || returned.iter().any(|b| !b.revision_ids.is_empty());
     let rejected = if has_revisions && record.prior_author_revision_ids.is_empty() {
         Some(blocks(&read_docx(docx, TrackChanges::RejectChanges)?))
     } else {
@@ -221,6 +235,13 @@ fn pull(docx: &[u8], output: Option<&str>) -> Result<i32> {
                 .map_or("Unanchored comment", rm::Locator::as_str),
             comment.comment.text
         ));
+    }
+    for comment in &annotations.orphan_comments {
+        super::document::note(&format!("Unanchored comment: {}", comment.text));
+    }
+    if !annotations.orphan_comments.is_empty() {
+        super::document::note("unverified_binding");
+        return Ok(2);
     }
     let Some(edits) = changes.unattended_edits() else {
         for block in changes.outcomes() {
@@ -249,73 +270,143 @@ fn pull(docx: &[u8], output: Option<&str>) -> Result<i32> {
                 "Review the changes in Word before replacing a DOCX source.",
             ));
         }
-        splice(&bytes, &local, edits)?
+        splice(&bytes, &original.blocks, &ranges, edits)?
     };
     super::document::write_regular_output(output, &edited, "-o takes")?;
     Ok(0)
 }
 
+fn atx_prefix(raw: &str) -> Option<&str> {
+    let hashes = raw.bytes().take_while(|&b| b == b'#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    let rest = &raw[hashes..];
+    let spaces = rest
+        .bytes()
+        .take_while(|&b| b == b' ' || b == b'\t')
+        .count();
+    if spaces == 0 || rest.contains('\n') {
+        return None;
+    }
+    Some(&raw[..hashes + spaces])
+}
+
+fn expand_delete_range(bytes: &[u8], range: std::ops::Range<usize>) -> std::ops::Range<usize> {
+    let after = &bytes[range.end..];
+    if after.starts_with(b"\r\n\r\n") {
+        return range.start..range.end + 4;
+    }
+    if after.starts_with(b"\n\n") {
+        return range.start..range.end + 2;
+    }
+    if after == b"\r\n" {
+        return range.start..range.end + 2;
+    }
+    if after == b"\n" {
+        return range.start..range.end + 1;
+    }
+    let before = &bytes[..range.start];
+    if before.ends_with(b"\r\n\r\n") {
+        return range.start - 4..range.end;
+    }
+    if before.ends_with(b"\n\n") {
+        return range.start - 2..range.end;
+    }
+    range
+}
+
 fn splice(
     bytes: &[u8],
-    blocks: &[ReadBackBlock],
+    ast_blocks: &[Block],
+    ranges: &[Option<std::ops::Range<usize>>],
     edits: Vec<&rm::EditProposal>,
 ) -> Result<Vec<u8>> {
     let text = std::str::from_utf8(bytes).map_err(failed)?;
-    let mut ranges = Vec::with_capacity(blocks.len());
-    let mut start = 0;
-    for block in blocks {
-        let tail = &text[start..];
-        let at = tail
-            .find(&block.text)
-            .ok_or_else(|| failed("The source anchor is missing."))?
-            + start;
-        let end = at + block.text.len();
-        if block.text.is_empty()
-            || !text[start..at].trim().is_empty() && block.kind != BlockKind::Heading
-        {
-            return Err(failed(
-                "The source has markup that cannot be replaced safely.",
-            ));
+    let range_of = |index: usize| -> Result<std::ops::Range<usize>> {
+        let range = ranges
+            .get(index)
+            .and_then(Clone::clone)
+            .ok_or_else(|| failed("The source anchor is missing."))?;
+        if range.start > range.end || range.end > bytes.len() {
+            return Err(failed("The source anchor is missing."));
         }
-        ranges.push(at..end);
-        start = end;
-    }
+        Ok(range)
+    };
     let mut replacements = Vec::with_capacity(edits.len());
     for edit in edits {
         match &edit.op {
             rm::EditOp::ReplaceBlock { target, content } => {
-                replacements.push((ranges[target.index].clone(), 0, content.text.clone()))
+                let range = range_of(target.index)?;
+                let ast_block = ast_blocks
+                    .get(target.index)
+                    .ok_or_else(|| failed("The source anchor is missing."))?;
+                if has_inline_markup(ast_block) {
+                    return Err(failed(
+                        "The source has markup that cannot be replaced safely.",
+                    ));
+                }
+                let raw = &text[range.clone()];
+                let value = match ast_block {
+                    Block::Para(_) | Block::Plain(_) => content.text.clone(),
+                    Block::Header(_) => {
+                        let Some(prefix) = atx_prefix(raw) else {
+                            return Err(failed(
+                                "The source has markup that cannot be replaced safely.",
+                            ));
+                        };
+                        format!("{prefix}{}", content.text)
+                    }
+                    _ => {
+                        return Err(failed(
+                            "The source has markup that cannot be replaced safely.",
+                        ));
+                    }
+                };
+                replacements.push((range, 0, value));
             }
             rm::EditOp::DeleteBlock { target } => {
-                replacements.push((ranges[target.index].clone(), 0, String::new()))
+                let range = range_of(target.index)?;
+                replacements.push((expand_delete_range(bytes, range), 0, String::new()));
             }
             rm::EditOp::InsertBlock { position, content } => {
-                let at = position.after.as_ref().map_or(0, |b| ranges[b.index].end);
-                let added = if at == 0 {
-                    format!("{}\n\n", content.text)
-                } else {
-                    format!("\n\n{}", content.text)
+                let (at, added) = match &position.after {
+                    Some(b) => (range_of(b.index)?.end, format!("\n\n{}", content.text)),
+                    None => {
+                        let start = ranges
+                            .first()
+                            .and_then(Option::as_ref)
+                            .map_or(0, |r| r.start);
+                        (start, format!("{}\n\n", content.text))
+                    }
                 };
                 replacements.push((at..at, position.sequence, added));
             }
         }
     }
-    replacements.sort_by_key(|(r, seq, _)| (r.start, r.end, *seq));
+    weavon::ast::SortCold::sort_cold_by_key(replacements.as_mut_slice(), |(r, seq, _)| {
+        (r.start, r.end, *seq)
+    });
     let mut out = Vec::with_capacity(bytes.len());
     let mut start = 0;
     for (range, _, value) in replacements {
-        if range.start < start {
+        let range_start = if value.is_empty() && range.start < start {
+            start
+        } else {
+            range.start
+        };
+        if range_start < start {
             return Err(failed("Two changes overlap."));
         }
-        out.extend_from_slice(&bytes[start..range.start]);
+        out.extend_from_slice(&bytes[start..range_start]);
         out.extend_from_slice(value.as_bytes());
-        start = range.end;
+        start = range.end.max(start);
     }
     out.extend_from_slice(&bytes[start..]);
     Ok(out)
 }
 
-pub(super) fn run(args: &[String]) -> Result<i32> {
+pub(crate) fn run(args: &[String]) -> Result<i32> {
     let Some((action, args)) = args.split_first() else {
         return Err(opt_err!("Choose send, pull, list or remove."));
     };

@@ -1,24 +1,22 @@
-//! The objects of a PDF file.
+//! The objects of a PDF file, backed by `weavon-cos`.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashMap;
+
+use weavon_core::byte_source::SliceSource;
+use weavon_cos::{
+    CosDoc, CosError, CosLimits, Dict as CosDict, Indirect, ObjRef, Object as CosObject, XrefEntry,
+};
 
 use super::filter::{self, FilterError};
-use super::value::{Dict, Lexer, Value};
+use super::value::{Dict, Value};
 use crate::error::{Budget, InspectError, Limits};
 
 #[derive(Debug)]
 struct Object {
     value: Value,
-    /// The place of the stream data in the file.
-    stream_at: Option<usize>,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum Entry {
-    At(usize),
-    InStream(u32),
-    Free,
+    /// Offset and length of stream bytes in `Pdf::bytes`.
+    stream_range: Option<(usize, usize)>,
 }
 
 #[derive(Debug)]
@@ -36,24 +34,88 @@ pub(super) fn header(bytes: &[u8]) -> Option<usize> {
 }
 
 impl<'a> Pdf<'a> {
-    /// Reads the objects through the cross-reference data. When that data is damaged, it finds
-    /// each object by its header, as PDF viewers do.
+    /// Opens the PDF via `weavon-cos` (xref tables, xref streams, object streams, and repair scan).
     pub(super) fn open(bytes: &'a [u8], limits: Limits) -> Result<Self, InspectError> {
-        let start = header(bytes).ok_or(InspectError::UnknownFormat)?;
-        let mut pdf = Self {
-            bytes: bytes.get(start..).unwrap_or_default(),
-            trailer: Dict::default(),
-            budget: Budget::new(limits),
-            limits,
-            objects: HashMap::new(),
+        let _ = header(bytes).ok_or(InspectError::UnknownFormat)?;
+        let budget = Budget::new(limits);
+        let cos_limits = CosLimits {
+            max_repair_len: bytes.len() as u64,
+            max_decoded_len: limits.expanded_bytes as u64,
+            max_total_decoded_len: limits.expanded_bytes as u64,
+            max_objects: u32::try_from(limits.items).unwrap_or(u32::MAX),
+            max_depth: limits.depth.min(64),
+            ..CosLimits::default()
         };
-        let is_read = pdf.read_tables()?.is_some();
-        if !is_read || pdf.catalog().is_none() && !pdf.is_encrypted() {
-            pdf.objects.clear();
-            pdf.trailer = Dict::default();
-            pdf.search_objects()?;
+
+        let source = SliceSource(bytes);
+        let doc = match CosDoc::open(&source, cos_limits) {
+            Ok(doc) => doc,
+            Err(CosError::Encrypted) => {
+                let mut trailer = Dict::default();
+                trailer.0.push(("Encrypt".to_owned(), Value::Bool(true)));
+                return Ok(Self {
+                    bytes,
+                    trailer,
+                    budget,
+                    limits,
+                    objects: HashMap::new(),
+                });
+            }
+            Err(CosError::Limit(_)) => return Err(InspectError::OverLimit("PDF structure")),
+            Err(_) => return Err(InspectError::Damaged("the PDF structure")),
+        };
+
+        let decoded = usize::try_from(doc.decoded_len()).unwrap_or(usize::MAX);
+        budget.expand(decoded)?;
+
+        let trailer = dict_from_cos(doc.trailer().clone());
+        let mut objects = HashMap::new();
+        for num in doc.object_numbers() {
+            let r = match doc.xref_entry(num) {
+                Some(XrefEntry::InUse { generation, .. }) => ObjRef::new(num, generation),
+                Some(XrefEntry::Compressed { .. }) => ObjRef::new(num, 0),
+                _ => continue,
+            };
+            budget.item()?;
+            match doc.get_object(r) {
+                Ok(Indirect::Object(obj)) => {
+                    objects.insert(
+                        num,
+                        Object {
+                            value: value_from_cos(obj),
+                            stream_range: None,
+                        },
+                    );
+                }
+                Ok(Indirect::Stream(st)) => {
+                    let start = usize::try_from(st.data_offset)
+                        .map_err(|_| InspectError::Damaged("a PDF stream"))?;
+                    let len = usize::try_from(st.data_len)
+                        .map_err(|_| InspectError::Damaged("a PDF stream"))?;
+                    let end = start
+                        .checked_add(len)
+                        .filter(|&end| end <= bytes.len())
+                        .ok_or(InspectError::Damaged("a PDF stream"))?;
+                    objects.insert(
+                        num,
+                        Object {
+                            value: Value::Dict(dict_from_cos(st.dict)),
+                            stream_range: Some((start, end - start)),
+                        },
+                    );
+                }
+                Err(CosError::Limit(_)) => return Err(InspectError::OverLimit("PDF objects")),
+                Err(_) => return Err(InspectError::Damaged("a PDF object")),
+            }
         }
-        Ok(pdf)
+
+        Ok(Self {
+            bytes,
+            trailer,
+            budget,
+            limits,
+            objects,
+        })
     }
 
     pub(super) fn is_encrypted(&self) -> bool {
@@ -117,30 +179,17 @@ impl<'a> Pdf<'a> {
             let Some(object) = number.and_then(|number| self.objects.get(&number)) else {
                 break;
             };
-            if let (Value::Dict(dict), Some(at)) = (&object.value, object.stream_at) {
-                return Ok(Some((dict, self.stream_data(dict, at)?)));
+            if let (Value::Dict(dict), Some((start, len))) = (&object.value, object.stream_range) {
+                let data = self
+                    .bytes
+                    .get(start..start + len)
+                    .ok_or(InspectError::Damaged("a PDF stream"))?;
+                return Ok(Some((dict, data)));
             }
             self.budget.item()?;
             number = object.value.reference();
         }
         Ok(None)
-    }
-
-    fn stream_data(&self, dict: &Dict, at: usize) -> Result<&'a [u8], InspectError> {
-        let rest = self.bytes.get(at..).unwrap_or_default();
-        if let Some(len) = self.get(dict, "Length").and_then(Value::size)
-            && let Some((data, after)) = rest.split_at_checked(len)
-            && let after = after.trim_ascii_start()
-            && after.starts_with(b"endstream")
-        {
-            return Ok(data);
-        }
-        let len =
-            find(rest, b"endstream").ok_or(InspectError::Damaged("a PDF stream has no end"))?;
-        self.budget.scan(len)?;
-        let data = rest.get(..len).unwrap_or_default();
-        let data = data.strip_suffix(b"\n").unwrap_or(data);
-        Ok(data.strip_suffix(b"\r").unwrap_or(data))
     }
 
     /// The expanded data of a stream object.
@@ -192,289 +241,27 @@ impl<'a> Pdf<'a> {
             _ => Vec::new(),
         }
     }
+}
 
-    /// Reads the chain of cross-reference sections. `None` means that a part is damaged.
-    fn read_tables(&mut self) -> Result<Option<()>, InspectError> {
-        let tail_at = self.bytes.len().saturating_sub(2048);
-        let tail = self.bytes.get(tail_at..).unwrap_or_default();
-        let Some(found) = rfind(tail, b"startxref") else {
-            return Ok(None);
-        };
-        let mut lexer = Lexer::new(tail, found + 9, &self.budget);
-        lexer.space();
-        let mut next = lexer.unsigned().map(|at| at as usize);
-        let mut entries: BTreeMap<u32, Entry> = BTreeMap::new();
-        let mut trailer = Dict::default();
-        let mut seen = HashSet::new();
-        while let Some(at) = next {
-            if !seen.insert(at) {
-                break;
-            }
-            let Some(section) = self.read_section(at, &mut entries)? else {
-                return Ok(None);
-            };
-            if let Some(hybrid) = section.get("XRefStm").and_then(Value::size)
-                && seen.insert(hybrid)
-                && self.read_section(hybrid, &mut entries)?.is_none()
-            {
-                return Ok(None);
-            }
-            next = section.get("Prev").and_then(Value::size);
-            if trailer.0.is_empty() {
-                trailer = section;
-            }
-        }
-        self.trailer = trailer;
-        self.load(entries)
-    }
+fn dict_from_cos(dict: CosDict) -> Dict {
+    Dict(
+        dict.iter()
+            .map(|(k, v)| (k.clone().into_string_lossy(), value_from_cos(v.clone())))
+            .collect(),
+    )
+}
 
-    /// Reads one table or one cross-reference stream, and returns its trailer dictionary.
-    fn read_section(
-        &self,
-        at: usize,
-        entries: &mut BTreeMap<u32, Entry>,
-    ) -> Result<Option<Dict>, InspectError> {
-        let mut lexer = Lexer::new(self.bytes, at, &self.budget);
-        lexer.space();
-        if !lexer.eat(b"xref") {
-            return self.read_section_stream(lexer.at, entries);
-        }
-        loop {
-            lexer.space();
-            if lexer.eat(b"trailer") {
-                return Ok(match lexer.value() {
-                    Some(Value::Dict(trailer)) => Some(trailer),
-                    _ => None,
-                });
-            }
-            let Some(first) = lexer.unsigned() else {
-                return Ok(None);
-            };
-            lexer.space();
-            let Some(count) = lexer.unsigned() else {
-                return Ok(None);
-            };
-            for number in first..first.saturating_add(count) {
-                self.budget.item()?;
-                lexer.space();
-                let offset = lexer.unsigned();
-                lexer.space();
-                let generation = lexer.unsigned();
-                lexer.space();
-                let entry = match (offset, generation) {
-                    (Some(offset), Some(_)) if lexer.eat(b"n") => Entry::At(offset as usize),
-                    (Some(_), Some(_)) if lexer.eat(b"f") => Entry::Free,
-                    _ => return Ok(None),
-                };
-                entries.entry(number).or_insert(entry);
-            }
-        }
-    }
-
-    fn read_section_stream(
-        &self,
-        at: usize,
-        entries: &mut BTreeMap<u32, Entry>,
-    ) -> Result<Option<Dict>, InspectError> {
-        let Some((_, object, _)) = self.object_at(at)? else {
-            return Ok(None);
-        };
-        let (Value::Dict(dict), Some(data_at)) = (object.value, object.stream_at) else {
-            return Ok(None);
-        };
-        let data = match self.expand(&dict, self.stream_data(&dict, data_at)?) {
-            Ok(data) => data,
-            Err(FilterError::OverLimit) => return Err(InspectError::OverLimit("expanded bytes")),
-            Err(_) => return Ok(None),
-        };
-        let widths: Vec<usize> = dict
-            .get("W")
-            .map(Value::items)
-            .unwrap_or_default()
-            .iter()
-            .filter_map(Value::size)
-            .collect();
-        let [kind_len, first_len, second_len] = widths.as_slice() else {
-            return Ok(None);
-        };
-        let row_len = kind_len
-            .saturating_add(*first_len)
-            .saturating_add(*second_len);
-        if row_len == 0 || row_len > 24 {
-            return Ok(None);
-        }
-        let size = dict.get("Size").cloned().unwrap_or(Value::Null);
-        let whole = [Value::Number(0.0), size];
-        let ranges = dict.get("Index").map_or(whole.as_slice(), Value::items);
-        let mut rows = data.chunks_exact(row_len);
-        for range in ranges.as_chunks::<2>().0 {
-            let (Some(first), Some(count)) = (
-                range.first().and_then(Value::size),
-                range.get(1).and_then(Value::size),
-            ) else {
-                return Ok(None);
-            };
-            for (number, row) in (first..=usize::MAX).zip(rows.by_ref().take(count)) {
-                self.budget.item()?;
-                let (kind, rest) = row.split_at(*kind_len);
-                let (one, _) = rest.split_at(*first_len);
-                let kind = if kind.is_empty() { 1 } else { big_endian(kind) };
-                let entry = match kind {
-                    0 => Entry::Free,
-                    1 => Entry::At(big_endian(one)),
-                    2 => Entry::InStream(big_endian(one) as u32),
-                    _ => continue,
-                };
-                if let Ok(number) = u32::try_from(number) {
-                    entries.entry(number).or_insert(entry);
-                }
-            }
-        }
-        Ok(Some(dict))
-    }
-
-    fn load(&mut self, entries: BTreeMap<u32, Entry>) -> Result<Option<()>, InspectError> {
-        let mut containers: BTreeMap<u32, HashSet<u32>> = BTreeMap::new();
-        for (number, entry) in entries {
-            match entry {
-                Entry::At(at) => match self.object_at(at)? {
-                    Some((found, object, _)) if found == number => {
-                        self.objects.insert(number, object);
-                    }
-                    _ => return Ok(None),
-                },
-                Entry::InStream(container) => {
-                    containers.entry(container).or_default().insert(number);
-                }
-                Entry::Free => {}
-            }
-        }
-        if !self.is_encrypted() {
-            for (container, wanted) in containers {
-                let Some(found) = self.unpack(container)? else {
-                    return Ok(None);
-                };
-                let wanted = found
-                    .into_iter()
-                    .filter(|(number, _)| wanted.contains(number));
-                self.objects.extend(wanted);
-            }
-        }
-        Ok(Some(()))
-    }
-
-    /// Reads the objects of an object stream.
-    fn unpack(&self, container: u32) -> Result<Option<Vec<(u32, Object)>>, InspectError> {
-        let reference = Value::Ref(container);
-        let Some((dict, raw)) = self.raw_stream(&reference)? else {
-            return Ok(None);
-        };
-        let data = match self.expand(dict, raw) {
-            Ok(data) => data,
-            Err(FilterError::OverLimit) => return Err(InspectError::OverLimit("expanded bytes")),
-            Err(_) => return Ok(None),
-        };
-        let size = |key| self.get(dict, key).and_then(Value::size);
-        let (Some(count), Some(first)) = (size("N"), size("First")) else {
-            return Ok(None);
-        };
-        let mut index = Lexer::new(&data, 0, &self.budget);
-        let mut objects = Vec::new();
-        for _ in 0..count {
-            index.space();
-            let number = index.unsigned();
-            index.space();
-            let (Some(number), Some(offset)) = (number, index.unsigned()) else {
-                return Ok(None);
-            };
-            let at = first.saturating_add(offset as usize);
-            let value = Lexer::new(&data, at, &self.budget).value();
-            self.budget.item()?;
-            objects.push((
-                number,
-                Object {
-                    value: value.unwrap_or(Value::Null),
-                    stream_at: None,
-                },
-            ));
-        }
-        Ok(Some(objects))
-    }
-
-    /// Reads the object at `at`, with its number and the place after it.
-    fn object_at(&self, at: usize) -> Result<Option<(u32, Object, usize)>, InspectError> {
-        let mut lexer = Lexer::new(self.bytes, at, &self.budget);
-        lexer.space();
-        let Some(number) = lexer.numbered(b"obj") else {
-            return Ok(None);
-        };
-        let Some(value) = lexer.value() else {
-            self.budget.scan(lexer.at.saturating_sub(at))?;
-            return Ok(None);
-        };
-        lexer.space();
-        let is_stream = matches!(value, Value::Dict(_)) && lexer.eat(b"stream");
-        let stream_at = is_stream.then(|| {
-            if !lexer.eat(b"\r\n") {
-                lexer.eat(b"\n");
-            }
-            lexer.at
-        });
-        Ok(Some((number, Object { value, stream_at }, lexer.at)))
-    }
-
-    /// Finds each object by its header. A later object replaces an earlier one.
-    fn search_objects(&mut self) -> Result<(), InspectError> {
-        let mut at = 0;
-        let mut containers = Vec::new();
-        while let Some(rest) = self.bytes.get(at..).filter(|rest| !rest.is_empty()) {
-            let is_start = at == 0
-                || self
-                    .bytes
-                    .get(at - 1)
-                    .is_none_or(|byte| !byte.is_ascii_alphanumeric());
-            if is_start
-                && rest.first().is_some_and(u8::is_ascii_digit)
-                && let Some((number, object, end)) = self.object_at(at)?
-            {
-                at = end;
-                if let (Value::Dict(dict), Some(data_at)) = (&object.value, object.stream_at) {
-                    at = data_at + self.stream_data(dict, data_at)?.len();
-                    match dict.get("Type").and_then(Value::name) {
-                        Some("XRef") => self.trailer.0.extend(dict.0.iter().cloned()),
-                        Some("ObjStm") => containers.push(number),
-                        _ => {}
-                    }
-                }
-                self.objects.insert(number, object);
-            } else if is_start && rest.starts_with(b"trailer") {
-                let mut lexer = Lexer::new(self.bytes, at + 7, &self.budget);
-                if let Some(Value::Dict(trailer)) = lexer.value() {
-                    self.trailer.0.extend(trailer.0);
-                }
-                at += 7;
-            } else {
-                at += 1;
-            }
-        }
-        if !self.is_encrypted() {
-            for container in containers.into_iter().rev() {
-                for (number, object) in self.unpack(container)?.unwrap_or_default() {
-                    self.objects.entry(number).or_insert(object);
-                }
-            }
-        }
-        if self.trailer.get("Root").is_none() {
-            let is_catalog = |object: &Object| {
-                let kind = object.value.dict().and_then(|dict| dict.get("Type"));
-                kind.and_then(Value::name) == Some("Catalog")
-            };
-            let catalogs = self.objects.iter().filter(|(_, object)| is_catalog(object));
-            if let Some(number) = catalogs.map(|(number, _)| *number).max() {
-                self.trailer.0.push(("Root".to_owned(), Value::Ref(number)));
-            }
-        }
-        Ok(())
+fn value_from_cos(obj: CosObject) -> Value {
+    match obj {
+        CosObject::Null => Value::Null,
+        CosObject::Bool(b) => Value::Bool(b),
+        CosObject::Int(i) => Value::Number(i as f64),
+        CosObject::Real(r) => Value::Number(r),
+        CosObject::Name(n) => Value::Name(n.into_string_lossy()),
+        CosObject::String(s) => Value::Text(s.bytes),
+        CosObject::Array(items) => Value::Array(items.into_iter().map(value_from_cos).collect()),
+        CosObject::Dict(dict) => Value::Dict(dict_from_cos(dict)),
+        CosObject::Ref(r) => Value::Ref(r.num),
     }
 }
 
@@ -482,16 +269,4 @@ pub(super) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
-}
-
-fn rfind(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .rposition(|window| window == needle)
-}
-
-fn big_endian(bytes: &[u8]) -> usize {
-    bytes
-        .iter()
-        .fold(0usize, |value, byte| value << 8 | usize::from(*byte))
 }

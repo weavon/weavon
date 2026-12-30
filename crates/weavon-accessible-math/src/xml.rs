@@ -1,12 +1,15 @@
 use std::borrow::Cow;
-use std::collections::HashSet;
 
-use crate::entities::entity;
+use weavon_base::{
+    BudgetError, Fuel,
+    xml::{XmlError, XmlEvent, XmlReader},
+};
+
 use crate::error::{MAX_DEPTH, Problem, SourceError, fail};
+use crate::symbols::entity;
 
 #[derive(Debug)]
 pub(crate) struct Element<'a> {
-    qualified_name: &'a str,
     pub(crate) name: &'a str,
     pub(crate) offset: usize,
     attributes: Vec<(&'a str, Cow<'a, str>)>,
@@ -67,257 +70,206 @@ impl<'a> Element<'a> {
     }
 }
 
-pub(crate) fn parse(source: &str) -> Result<Element<'_>, SourceError> {
-    if let Some(offset) = source.find(|ch| !xml_char(ch)) {
-        return fail(offset, Problem::Expected("an XML character"));
-    }
-    let mut reader = Reader { source, offset: 0 };
-    reader.take("\u{feff}");
-    let mut open: Vec<Element<'_>> = Vec::new();
-    let mut root = None;
-    while reader.offset < source.len() {
-        let start = reader.offset;
-        let closed = if reader.take("<!--") {
-            let comment = reader.until("-->")?;
-            if comment.contains("--") || comment.ends_with('-') {
-                return fail(start, Problem::Expected("a valid XML comment"));
-            }
-            None
-        } else if reader.take("<![CDATA[") {
-            let text = reader.until("]]>")?;
-            let Some(parent) = open.last_mut() else {
-                return fail(start, Problem::Expected("an element"));
-            };
-            parent.content.push(Content::Text(Cow::Borrowed(text)));
-            None
-        } else if reader.take("<?") {
-            reader.until("?>")?;
-            None
-        } else if reader.take("<!") {
-            return fail(start, Problem::Doctype);
-        } else if reader.take("</") {
-            let name = reader.name()?;
-            reader.skip_space();
-            reader.require(">", "`>`")?;
-            let Some(element) = open.pop() else {
-                return fail(start, Problem::Expected("a start tag"));
-            };
-            if element.qualified_name != name {
-                return fail(
-                    start,
-                    Problem::MismatchedTag {
-                        open: element.qualified_name.to_owned(),
-                        close: name.to_owned(),
-                    },
-                );
-            }
-            Some(element)
-        } else if reader.take("<") {
-            if root.is_some() {
-                return fail(start, Problem::Expected("the end of the source"));
-            }
-            if open.len() >= MAX_DEPTH {
-                return fail(start, Problem::TooDeep);
-            }
-            let (element, empty) = reader.start_tag(start)?;
-            if empty {
-                Some(element)
-            } else {
-                open.push(element);
-                None
-            }
-        } else {
-            let raw = reader.take_while(|ch| ch != '<');
-            if let Some(index) = raw.find("]]>") {
-                return fail(start + index, Problem::Expected("escaped text"));
-            }
-            let text = decode(raw, start)?;
-            match open.last_mut() {
-                Some(parent) => parent.content.push(Content::Text(text)),
-                None if raw.chars().all(|ch| matches!(ch, ' ' | '\n' | '\t' | '\r')) => {}
-                None => return fail(start, Problem::Expected("an element")),
-            }
-            None
-        };
-        if let Some(element) = closed {
-            match open.last_mut() {
-                Some(parent) => parent.content.push(Content::Element(element)),
-                None => root = Some(element),
-            }
-        }
-    }
-    match root {
-        Some(root) => Ok(root),
-        None => fail(source.len(), Problem::UnexpectedEnd),
-    }
+pub(crate) fn parse_with<T>(
+    source: &str,
+    visit: impl FnOnce(&Element<'_>) -> Result<T, SourceError>,
+) -> Result<T, SourceError> {
+    let expanded = expand_math_entities(source)?;
+    let root = parse_expanded(&expanded)?;
+    visit(&root)
 }
 
 pub(crate) fn xml_char(ch: char) -> bool {
-    matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..)
+    weavon_base::xml::is_char(ch)
 }
 
 fn local_name(name: &str) -> &str {
     name.split_once(':').map_or(name, |(_, local)| local)
 }
 
-struct Reader<'a> {
-    source: &'a str,
-    offset: usize,
+fn valid_qname(name: &str) -> bool {
+    let valid_part = |part: &str| part.starts_with(|ch: char| ch.is_alphabetic() || ch == '_');
+    name.split(':').all(valid_part) && !local_name(name).contains(':')
 }
 
-impl<'a> Reader<'a> {
-    fn rest(&self) -> &'a str {
-        self.source.get(self.offset..).unwrap_or_default()
+fn expand_math_entities(source: &str) -> Result<Cow<'_, str>, SourceError> {
+    if !source.contains('&') {
+        return Ok(Cow::Borrowed(source));
     }
-
-    fn take(&mut self, prefix: &str) -> bool {
-        let found = self.rest().starts_with(prefix);
-        if found {
-            self.offset += prefix.len();
-        }
-        found
-    }
-
-    fn require(&mut self, token: &str, item: &'static str) -> Result<(), SourceError> {
-        if self.take(token) {
-            Ok(())
-        } else if self.rest().is_empty() {
-            fail(self.offset, Problem::UnexpectedEnd)
-        } else {
-            fail(self.offset, Problem::Expected(item))
-        }
-    }
-
-    fn until(&mut self, end: &str) -> Result<&'a str, SourceError> {
-        let Some((text, _)) = self.rest().split_once(end) else {
-            return fail(self.source.len(), Problem::UnexpectedEnd);
-        };
-        self.offset += text.len() + end.len();
-        Ok(text)
-    }
-
-    fn take_while(&mut self, accept: impl Fn(char) -> bool) -> &'a str {
-        let rest = self.rest();
-        let end = rest.find(|ch| !accept(ch)).unwrap_or(rest.len());
-        self.offset += end;
-        rest.get(..end).unwrap_or_default()
-    }
-
-    fn skip_space(&mut self) {
-        self.take_while(|ch| ch.is_ascii_whitespace());
-    }
-
-    fn name(&mut self) -> Result<&'a str, SourceError> {
-        let offset = self.offset;
-        let name =
-            self.take_while(|ch| ch.is_alphanumeric() || matches!(ch, ':' | '-' | '_' | '.'));
-        let valid_start = |part: &str| part.starts_with(|ch: char| ch.is_alphabetic() || ch == '_');
-        if !name.split(':').all(valid_start) || local_name(name).contains(':') {
-            return fail(offset, Problem::Expected("a name"));
-        }
-        Ok(name)
-    }
-
-    fn start_tag(&mut self, offset: usize) -> Result<(Element<'a>, bool), SourceError> {
-        let qualified_name = self.name()?;
-        let mut seen = HashSet::new();
-        let mut element = Element {
-            qualified_name,
-            name: local_name(qualified_name),
-            offset,
-            attributes: Vec::new(),
-            content: Vec::new(),
-        };
-        loop {
-            let before_space = self.offset;
-            self.skip_space();
-            if self.take("/>") {
-                return Ok((element, true));
-            }
-            if self.take(">") {
-                return Ok((element, false));
-            }
-            if self.rest().is_empty() {
-                return fail(self.offset, Problem::UnexpectedEnd);
-            }
-            if self.offset == before_space {
-                return fail(
-                    self.offset,
-                    Problem::Expected("a space before an attribute"),
-                );
-            }
-            let name = self.name()?;
-            if !seen.insert(name) {
-                return fail(before_space, Problem::Expected("a unique attribute name"));
-            }
-            self.skip_space();
-            self.require("=", "`=`")?;
-            self.skip_space();
-            let quote = if self.take("\"") {
-                "\""
-            } else if self.take("'") {
-                "'"
-            } else {
-                return fail(self.offset, Problem::Expected("a quotation mark"));
+    let bytes = source.as_bytes();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0;
+    let mut copied = 0;
+    while i < bytes.len() {
+        let rest = &source[i..];
+        if rest.starts_with("<!--") {
+            let Some(end) = rest.find("-->") else {
+                break;
             };
-            let start = self.offset;
-            let raw = self.until(quote)?;
-            if let Some(index) = raw.find('<') {
-                return fail(
-                    start + index,
-                    Problem::Expected("an escaped less-than sign"),
-                );
+            i += end + 3;
+        } else if rest.starts_with("<![CDATA[") {
+            let Some(end) = rest.find("]]>") else {
+                break;
+            };
+            i += end + 3;
+        } else if rest.starts_with("<?") {
+            let Some(end) = rest.find("?>") else {
+                break;
+            };
+            i += end + 2;
+        } else if rest.starts_with("<!") {
+            return fail(i, Problem::Doctype);
+        } else if bytes[i] == b'&' {
+            let after = &source[i + 1..];
+            let Some((name, _)) = after.split_once(';') else {
+                return fail(i, Problem::Expected("`;` after a reference"));
+            };
+            if name.contains('<') || name.contains('&') {
+                return fail(i, Problem::Expected("`;` after a reference"));
             }
-            let value = decode(raw, start)?;
-            if !name.starts_with("xmlns:") {
-                element.attributes.push((name, value));
+            if matches!(name, "lt" | "gt" | "amp" | "quot" | "apos") {
+                i += name.len() + 2;
+                continue;
             }
+            if let Some(number) = name.strip_prefix('#') {
+                let valid = !number.contains('+')
+                    && match number.strip_prefix('x') {
+                        Some(digits) => u32::from_str_radix(digits, 16),
+                        None => number.parse(),
+                    }
+                    .ok()
+                    .and_then(char::from_u32)
+                    .is_some_and(xml_char);
+                if !valid {
+                    return fail(i, Problem::UnknownEntity(name.chars().take(32).collect()));
+                }
+                i += name.len() + 2;
+                continue;
+            }
+            let Some(ch) = entity(name) else {
+                return fail(i, Problem::UnknownEntity(name.chars().take(32).collect()));
+            };
+            out.push_str(&source[copied..i]);
+            out.push_str("&#x");
+            push_hex_u32(&mut out, u32::from(ch));
+            out.push(';');
+            i += name.len() + 2;
+            copied = i;
+        } else if bytes[i] == b'<' {
+            i += 1;
+        } else {
+            let Some(step) = rest.find(['<', '&']) else {
+                break;
+            };
+            i += step;
         }
+    }
+    if copied == 0 {
+        return Ok(Cow::Borrowed(source));
+    }
+    out.push_str(&source[copied..]);
+    Ok(Cow::Owned(out))
+}
+
+fn push_hex_u32(out: &mut String, value: u32) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut buf = [0u8; 8];
+    let mut v = value;
+    let mut len = 0;
+    loop {
+        buf[len] = HEX[(v & 0xf) as usize];
+        len += 1;
+        v >>= 4;
+        if v == 0 {
+            break;
+        }
+    }
+    for &b in buf[..len].iter().rev() {
+        out.push(char::from(b));
     }
 }
 
-fn decode(text: &str, offset: usize) -> Result<Cow<'_, str>, SourceError> {
-    if !text.contains('&') {
-        return Ok(Cow::Borrowed(text));
-    }
-    let mut decoded = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once('&') {
-        decoded.push_str(before);
-        let at = offset + text.len() - after.len() - 1;
-        let Some((name, tail)) = after.split_once(';') else {
-            return fail(at, Problem::Expected("`;` after a reference"));
-        };
-        let Some(ch) = reference(name) else {
-            return fail(at, Problem::UnknownEntity(name.chars().take(32).collect()));
-        };
-        decoded.push(ch);
-        rest = tail;
-    }
-    decoded.push_str(rest);
-    Ok(Cow::Owned(decoded))
+fn map_xml_error(err: XmlError, open_name: Option<&str>) -> SourceError {
+    let problem = match err {
+        XmlError::Budget(BudgetError::DepthExceeded) => Problem::TooDeep,
+        XmlError::ForbiddenDeclaration => Problem::Doctype,
+        XmlError::UnclosedTag | XmlError::MissingRoot => Problem::UnexpectedEnd,
+        XmlError::MismatchedTag => Problem::MismatchedTag {
+            open: open_name.unwrap_or_default().to_owned(),
+            close: String::new(),
+        },
+        _ => Problem::Expected("valid XML"),
+    };
+    SourceError { offset: 0, problem }
 }
 
-fn reference(name: &str) -> Option<char> {
-    if let Some(number) = name.strip_prefix('#') {
-        if number.contains('+') {
-            return None;
+fn parse_expanded(source: &str) -> Result<Element<'_>, SourceError> {
+    let byte_budget = source.len().saturating_mul(16).max(65_536);
+    let step_budget = source.len().saturating_mul(32).max(65_536);
+    let mut fuel = Fuel::new(byte_budget, step_budget, MAX_DEPTH);
+    let mut reader = XmlReader::new(source, &mut fuel);
+    let mut open: Vec<(&str, Element<'_>)> = Vec::new();
+    let mut root = None;
+
+    while let Some(event) = reader
+        .read_event()
+        .map_err(|err| map_xml_error(err, open.last().map(|(q, _)| *q)))?
+    {
+        match event {
+            XmlEvent::Start {
+                name,
+                attributes,
+                empty,
+            } => {
+                if !valid_qname(name) {
+                    return fail(0, Problem::Expected("a name"));
+                }
+                let mut attrs = Vec::with_capacity(attributes.len());
+                for attr in attributes {
+                    if !valid_qname(attr.name) {
+                        return fail(0, Problem::Expected("a name"));
+                    }
+                    if !attr.name.starts_with("xmlns:") {
+                        attrs.push((attr.name, attr.value));
+                    }
+                }
+                let element = Element {
+                    name: local_name(name),
+                    offset: 0,
+                    attributes: attrs,
+                    content: Vec::new(),
+                };
+                if empty {
+                    match open.last_mut() {
+                        Some((_, parent)) => parent.content.push(Content::Element(element)),
+                        None => root = Some(element),
+                    }
+                } else {
+                    open.push((name, element));
+                }
+            }
+            XmlEvent::End(_) => {
+                let Some((_, element)) = open.pop() else {
+                    return fail(0, Problem::Expected("a start tag"));
+                };
+                match open.last_mut() {
+                    Some((_, parent)) => parent.content.push(Content::Element(element)),
+                    None => root = Some(element),
+                }
+            }
+            XmlEvent::Text(text) | XmlEvent::Cdata(text) => {
+                if let Some((_, parent)) = open.last_mut() {
+                    parent.content.push(Content::Text(text));
+                }
+            }
+            XmlEvent::Declaration { .. }
+            | XmlEvent::Comment(_)
+            | XmlEvent::ProcessingInstruction { .. } => {}
         }
-        let code = match number.strip_prefix('x') {
-            Some(digits) => u32::from_str_radix(digits, 16),
-            None => number.parse(),
-        };
-        return code
-            .ok()
-            .and_then(char::from_u32)
-            .filter(|ch| xml_char(*ch));
     }
-    match name {
-        "lt" => Some('<'),
-        "gt" => Some('>'),
-        "amp" => Some('&'),
-        "quot" => Some('"'),
-        "apos" => Some('\''),
-        _ => entity(name),
+
+    match root {
+        Some(root) => Ok(root),
+        None => fail(source.len(), Problem::UnexpectedEnd),
     }
 }

@@ -366,17 +366,19 @@ impl Styles {
                 run: RunProperties::read(node.child("rPr"), theme),
                 paragraph: ParagraphProperties::read(node.child("pPr")),
             };
-            let fonts = node.child("rPr").and_then(|run| run.child("rFonts"));
-            let names = fonts.map(|fonts| {
-                [Script::Ascii, Script::HighAnsi].map(|script| typeface(fonts, script, theme))
-            });
-            let names: BTreeSet<&str> = names.into_iter().flatten().flatten().collect();
             let is_table = node.get("type") == Some("table");
-            typefaces.extend(
-                names
-                    .into_iter()
-                    .map(|name| (id, is_table, name.to_owned())),
-            );
+            if let Some(fonts) = node.child("rPr").and_then(|run| run.child("rFonts")) {
+                let ascii = typeface(fonts, Script::Ascii, theme);
+                let high = typeface(fonts, Script::HighAnsi, theme);
+                if let Some(name) = ascii {
+                    typefaces.push((id, is_table, name.to_owned()));
+                }
+                if let Some(name) = high
+                    && Some(name) != ascii
+                {
+                    typefaces.push((id, is_table, name.to_owned()));
+                }
+            }
             styles.styles.insert(id.to_owned(), style);
         }
         for id in styles.styles.keys() {
@@ -552,28 +554,30 @@ pub struct TypefaceClass {
 
 pub(super) fn font_table(root: &Node<'_>) -> BTreeMap<String, TypefaceClass> {
     let fonts = root.nodes().filter(|node| node.word() == "font");
-    fonts
-        .filter_map(|font| {
-            let value = |name: &str| font.child(name).and_then(|child| child.get("val"));
-            let class = TypefaceClass {
-                is_monospaced: match value("pitch") {
-                    Some("fixed") => Some(true),
-                    Some("variable") => Some(false),
-                    _ => None,
-                },
-                is_serif: match value("family") {
-                    Some("roman") => Some(true),
-                    Some("swiss") => Some(false),
-                    _ => None,
-                },
-                is_embedded: font.children.iter().any(
-                    |child| matches!(child, Child::Node(node) if node.word().starts_with("embed")),
-                ),
-            };
-            Some((font.get("name")?.trim().to_owned(), class))
-        })
-        .filter(|(name, _)| !name.is_empty())
-        .collect()
+    let mut out = BTreeMap::new();
+    for font in fonts {
+        let Some(name) = font.get("name").map(str::trim).filter(|n| !n.is_empty()) else {
+            continue;
+        };
+        let value = |key: &str| font.child(key).and_then(|child| child.get("val"));
+        let class = TypefaceClass {
+            is_monospaced: match value("pitch") {
+                Some("fixed") => Some(true),
+                Some("variable") => Some(false),
+                _ => None,
+            },
+            is_serif: match value("family") {
+                Some("roman") => Some(true),
+                Some("swiss") => Some(false),
+                _ => None,
+            },
+            is_embedded: font.children.iter().any(
+                |child| matches!(child, Child::Node(node) if node.word().starts_with("embed")),
+            ),
+        };
+        out.insert(name.to_owned(), class);
+    }
+    out
 }
 
 #[cfg(test)]

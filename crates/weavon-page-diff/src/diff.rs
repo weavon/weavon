@@ -143,7 +143,9 @@ fn validate_and_resolve_clips(
     }
 
     charge_sort_steps(id_index.len(), fuel)?;
-    id_index.sort_unstable_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1)));
+    weavon_base::sort::sort_unstable_by(&mut id_index, |a, b| {
+        a.0.cmp(b.0).then_with(|| a.1.cmp(&b.1))
+    });
     for pair in id_index.windows(2) {
         if pair[0].0 == pair[1].0 {
             return Err(Error::SemanticViolation {
@@ -272,7 +274,7 @@ pub fn audit_page_visibility(page: &PageDiff, fuel: &mut Fuel) -> Result<PageVis
         in_id_index.push((a.atom_id().as_str(), i), fuel)?;
     }
     charge_sort_steps(in_id_index.len(), fuel)?;
-    in_id_index.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    weavon_base::sort::sort_unstable_by(&mut in_id_index, |a, b| a.0.cmp(b.0));
 
     let mut ref_id_index: BoundedVec<(&str, usize)> = BoundedVec::new();
     ref_id_index.try_reserve_exact(page.reference_atoms.len(), fuel)?;
@@ -280,7 +282,7 @@ pub fn audit_page_visibility(page: &PageDiff, fuel: &mut Fuel) -> Result<PageVis
         ref_id_index.push((a.atom_id().as_str(), j), fuel)?;
     }
     charge_sort_steps(ref_id_index.len(), fuel)?;
-    ref_id_index.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    weavon_base::sort::sort_unstable_by(&mut ref_id_index, |a, b| a.0.cmp(b.0));
 
     let mut matched_ref_for_in: BoundedVec<Option<usize>> = BoundedVec::new();
     matched_ref_for_in.try_reserve_exact(page.input_atoms.len(), fuel)?;

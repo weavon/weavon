@@ -95,7 +95,9 @@ pub(super) fn verify(
             }
         }
         Edit::Reorder(_) => copied(op, docs, output, &pages, sources, saved)?,
-        Edit::Fill { values, flatten } => forms::confirm(doc, output, values, *flatten)?,
+        Edit::Fill {
+            values, flatten, ..
+        } => forms::confirm(doc, output, values, *flatten)?,
         Edit::Stamp(range, _) => stamped(doc, output, range, &sources[0].0, saved)?,
         _ => {}
     }

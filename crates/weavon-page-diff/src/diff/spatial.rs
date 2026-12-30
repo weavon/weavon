@@ -105,7 +105,7 @@ pub(super) fn maximize_same(
         }
     }
     charge_sort_steps(index.len(), fuel)?;
-    index.sort_unstable_by(|&a, &b| {
+    weavon_base::sort::sort_usize_by(&mut index, &|a, b| {
         strip(point(a).x())
             .total_cmp(&strip(point(b).x()))
             .then_with(|| point(a).y().total_cmp(&point(b).y()))
@@ -339,14 +339,14 @@ impl AttrKdTree {
             let slice = &mut work[lo..hi];
             let local_mid = mid - lo;
             if let Some(attr_dim) = split_attr {
-                slice.select_nth_unstable_by(local_mid, |&la, &lb| {
+                weavon_base::sort::select_nth_usize_by(slice, local_mid, &|la, lb| {
                     ref_attrs[la][attr_dim]
                         .total_cmp(&ref_attrs[lb][attr_dim])
                         .then_with(|| ref_indices[la].cmp(&ref_indices[lb]))
                 });
             } else {
                 let axis = depth_mod & 1;
-                slice.select_nth_unstable_by(local_mid, |&la, &lb| {
+                weavon_base::sort::select_nth_usize_by(slice, local_mid, &|la, lb| {
                     let pa = reference_atoms[ref_indices[la]].canonical_point();
                     let pb = reference_atoms[ref_indices[lb]].canonical_point();
                     let primary = if axis == 0 {

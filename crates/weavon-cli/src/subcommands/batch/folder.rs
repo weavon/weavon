@@ -122,6 +122,7 @@ pub(super) fn run_conversion_batch_inner(
                 });
             }
             let mut messages = String::new();
+            let mut predicate_status = 0i32;
             let done = convert_one(
                 &settings,
                 job,
@@ -140,15 +141,16 @@ pub(super) fn run_conversion_batch_inner(
                 receipt_settings.as_deref(),
                 force,
                 &mut messages,
+                &mut predicate_status,
             );
             if done.is_err() && !settings.native.keep_going {
                 stop.store(true, Ordering::Relaxed);
             }
             if let Some(progress) = &progress {
-                progress.step(done.is_ok());
+                progress.step(done.is_ok() && predicate_status == 0);
             }
             if let Ok(mut slot) = results.at(index).lock() {
-                *slot = Some((messages, done));
+                *slot = Some((messages, predicate_status, done));
             }
         }
     };
@@ -157,19 +159,25 @@ pub(super) fn run_conversion_batch_inner(
     drop(progress);
     let mut converted = 0;
     let mut failed = 0;
+    let mut predicate = 0i32;
     let mut errors = Vec::new();
     let mut entries = Vec::new();
     for (job, slot) in jobs.iter().zip(results) {
-        let Some((messages, result)) = slot.into_inner().ok().flatten() else {
+        let Some((messages, job_predicate, result)) = slot.into_inner().ok().flatten() else {
             continue;
         };
         if !messages.is_empty() {
             let _ = crate::stderr::text(&messages);
         }
+        predicate = predicate.max(job_predicate);
         match result {
             Ok(llms) => {
-                converted += 1;
-                entries.push_all(llms);
+                if job_predicate == 0 {
+                    converted += 1;
+                    entries.push_all(llms);
+                } else {
+                    failed += 1;
+                }
             }
             Err(error) => {
                 failed += 1;
@@ -207,6 +215,9 @@ pub(super) fn run_conversion_batch_inner(
         &output_dir,
         persistent_cache.as_deref(),
     )?;
+    if predicate > 0 && errors.is_empty() {
+        return Ok(predicate);
+    }
     Ok(i32::from(failed > 0 || converted < jobs.len()))
 }
 
@@ -424,6 +435,7 @@ fn convert_one(
     receipt_settings: Option<&str>,
     force: bool,
     messages: &mut String,
+    predicate_status: &mut i32,
 ) -> Result<Option<LlmsEntry>> {
     let key = persistent_cache.map(|_| receipts::output_key(approved_output_root, output));
     let receipt = persistent_cache.zip(key.as_deref()).zip(receipt_settings);
@@ -548,7 +560,7 @@ fn convert_one(
     };
     let mut bytes = None;
     let hooks = crate::convert::RunHooks {
-        predicate: None,
+        predicate: settings.native.destination.map(|_| &mut *predicate_status),
         preloaded: None,
         capture,
         post_process: Some(&mut post_hook),

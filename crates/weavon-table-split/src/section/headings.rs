@@ -25,7 +25,7 @@ impl Section {
                     for slot in slots {
                         merge(&mut row.slots, slot);
                     }
-                    row.slots.sort_by_key(|slot| slot.first);
+                    weavon_base::sort::sort_by_key(&mut row.slots, |slot| slot.first);
                 }
                 _ => rows.push(Draft {
                     lines: index..index + 1,
@@ -114,7 +114,7 @@ impl Section {
                 add(&mut slots, span, index, part);
             }
         }
-        slots.sort_by_key(|slot| slot.first);
+        weavon_base::sort::sort_by_key(&mut slots, |slot| slot.first);
         slots
     }
 

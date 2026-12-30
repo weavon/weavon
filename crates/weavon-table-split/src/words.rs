@@ -307,7 +307,7 @@ pub(crate) fn lines(spans: &[SpanBox<'_>], rules: &[GridLine]) -> Vec<Line> {
         .iter()
         .filter(|rule| rule.axis == Axis::Vertical && rule.is_usable())
         .collect();
-    walls.sort_by(|a, b| a.at.total_cmp(&b.at));
+    weavon_base::sort::sort_by(&mut walls, |a, b| a.at.total_cmp(&b.at));
     let mut fragments = Vec::new();
     for (index, span) in spans.iter().enumerate() {
         if span.is_usable() {
@@ -316,7 +316,7 @@ pub(crate) fn lines(spans: &[SpanBox<'_>], rules: &[GridLine]) -> Vec<Line> {
     }
     let mut lines = Vec::new();
     for mut line in cluster(fragments) {
-        line.sort_by(|a, b| a.x.lo.total_cmp(&b.x.lo));
+        weavon_base::sort::sort_by(&mut line, |a, b| a.x.lo.total_cmp(&b.x.lo));
         lines.extend(Line::new(join_words(&line, &walls)));
     }
     lines
@@ -351,7 +351,7 @@ fn push_fragments<'a>(index: usize, span: &SpanBox<'a>, fragments: &mut Vec<Frag
 }
 
 fn cluster(mut fragments: Vec<Fragment<'_>>) -> Vec<Vec<Fragment<'_>>> {
-    fragments.sort_by(|a, b| {
+    weavon_base::sort::sort_by(&mut fragments, |a, b| {
         a.y.center()
             .total_cmp(&b.y.center())
             .then(a.x.lo.total_cmp(&b.x.lo))
@@ -428,6 +428,6 @@ pub(crate) fn usual_em(lines: &[&Line]) -> f32 {
     for line in lines {
         sizes.extend(line.words.iter().map(|word| word.em));
     }
-    sizes.sort_by(f32::total_cmp);
+    weavon_base::sort::sort_by(&mut sizes, f32::total_cmp);
     sizes.get(sizes.len() / 2).copied().unwrap_or(0.0)
 }

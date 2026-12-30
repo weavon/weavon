@@ -12,7 +12,7 @@ use crate::subcommands::publish::read;
 /// Returns a font with a glyph for each character of `text` other than a
 /// line break. Arimo comes first, then the font packs of
 /// `weavon setup --fonts`, then one installed system font.
-pub(super) fn covering(text: &str) -> Result<Option<EmbeddedFont>> {
+pub(in crate::subcommands) fn covering(text: &str) -> Result<Option<EmbeddedFont>> {
     let covers = |face: &Face<'_>| {
         text.chars()
             .all(|c| matches!(c, '\n' | '\r') || has_glyph(face, c))

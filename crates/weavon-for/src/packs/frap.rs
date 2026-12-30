@@ -15,6 +15,7 @@ pub(super) const PACK: DestinationPack<'static> = DestinationPack {
     sources: &[Source {
         title: "Federal Rules of Appellate Procedure, edition of 2025-12-01, Rules 29 and 32",
         url: RULES_PDF,
+        publication_date: None,
         effective_date: Some("2025-12-01"),
     }],
     verified_date: "2026-12-25",

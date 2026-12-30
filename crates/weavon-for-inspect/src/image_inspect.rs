@@ -102,17 +102,54 @@ pub(crate) fn inspect_with_budget(
     bytes: &[u8],
     budget: &Budget,
 ) -> Result<ImageFacts, InspectError> {
-    let mut facts = if tiff::is_tiff(bytes) {
-        tiff::inspect(bytes, budget)?
-    } else if bytes.starts_with(png::SIGNATURE) {
-        png::inspect(bytes, budget)?
-    } else if bytes.starts_with(jpeg::SIGNATURE) {
-        jpeg::inspect(bytes, budget)?
+    let mut facts = if let Some(raster) = inspect_raster_inner(bytes, budget)? {
+        raster
     } else {
         eps::inspect(bytes, budget)?
     };
     facts.byte_len = bytes.len() as u64;
     Ok(facts)
+}
+
+pub(crate) fn inspect_raster_with_budget(
+    bytes: &[u8],
+    budget: &Budget,
+) -> Result<ImageFacts, InspectError> {
+    let mut facts = inspect_raster_inner(bytes, budget)?.ok_or(InspectError::UnknownFormat)?;
+    facts.byte_len = bytes.len() as u64;
+    Ok(facts)
+}
+
+fn inspect_raster_inner(bytes: &[u8], budget: &Budget) -> Result<Option<ImageFacts>, InspectError> {
+    if tiff::is_tiff(bytes) {
+        tiff::inspect(bytes, budget).map(Some)
+    } else if bytes.starts_with(png::SIGNATURE) {
+        png::inspect(bytes, budget).map(Some)
+    } else if bytes.starts_with(jpeg::SIGNATURE) {
+        jpeg::inspect(bytes, budget).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+pub(crate) fn sniff_image_format(bytes: &[u8]) -> Option<&'static str> {
+    if tiff::is_tiff(bytes) {
+        Some("tiff")
+    } else if bytes.starts_with(png::SIGNATURE) {
+        Some("png")
+    } else if bytes.starts_with(jpeg::SIGNATURE) {
+        Some("jpeg")
+    } else if bytes.starts_with(b"\xc5\xd0\xd3\xc6")
+        || (bytes.starts_with(b"%!PS-Adobe-")
+            && bytes
+                .split(|b| matches!(*b, b'\r' | b'\n'))
+                .next()
+                .is_some_and(|line| line.windows(5).any(|w| w == b"EPSF-")))
+    {
+        Some("eps")
+    } else {
+        None
+    }
 }
 
 /// The text of a header field up to its first zero byte, with a bound on its length.

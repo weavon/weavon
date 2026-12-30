@@ -212,6 +212,11 @@ pub fn requires_person(label: &str) -> bool {
     attestation::in_label(label).is_some()
 }
 
+/// Returns `true` when `value` carries an electronic signature marker such as `/s/`.
+pub fn is_signature_value(value: &str) -> bool {
+    attestation::is_signature_value(value)
+}
+
 fn refuse_attestation(widget: &Widget) -> Result<(), Refusal> {
     if widget.kind == WidgetKind::Signature {
         let message = "The field is a signature field".to_owned();

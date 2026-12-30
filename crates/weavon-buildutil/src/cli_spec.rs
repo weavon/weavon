@@ -218,7 +218,7 @@ impl<'a> Registry<'a> {
         let mut roots = BTreeSet::new();
         let mut adapters: BTreeSet<_> = spec.rows("legacy").map(|r| r.words).collect();
         adapters.extend([
-            "help", "licenses", "version", "selftest", "lua", "verify", "fill",
+            "help", "licenses", "version", "selftest", "lua", "verify", "fill", "review", "fix",
         ]);
         let known = |name: &str| adapters.contains(name.split(' ').next().unwrap_or_default());
         for row in spec.rows("action") {

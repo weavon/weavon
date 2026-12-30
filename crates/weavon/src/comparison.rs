@@ -1,7 +1,7 @@
 //! Read-only comparison of internal dates and the geometry of extracted PDF text.
-use weavon_diff_matrix::{self as matrix, Format, Fuel};
+use weavon_base::Fuel;
 use weavon_page_diff as visual;
-use weavon_pages::{Page, PageItem, PathOp, Point, VectorPath};
+use weavon_pages::{Page, PageImage, PageItem, PathOp, Point, VectorPath};
 
 /// A single comparison budget shared by metadata and all unordered pairs.
 pub struct Budget(Fuel);
@@ -10,30 +10,443 @@ impl Default for Budget {
         Self(Fuel::new(128 << 20, 250_000_000, 64))
     }
 }
+
+#[derive(Default)]
+struct MetaDates {
+    modified: Option<String>,
+    uncertain: bool,
+    invalid: bool,
+    conflict: bool,
+}
+
+impl MetaDates {
+    fn record_modified(&mut self, raw: &str) {
+        let Some((iso, uncertain)) = parse_utc(raw) else {
+            self.invalid = true;
+            return;
+        };
+        self.uncertain |= uncertain;
+        if self.modified.as_deref().is_some_and(|old| old != iso) {
+            self.conflict = true;
+        }
+        self.modified = Some(iso);
+    }
+
+    fn finish(self) -> Option<String> {
+        if self.uncertain || self.invalid || self.conflict {
+            None
+        } else {
+            self.modified
+        }
+    }
+}
+
+fn digits(s: &mut &str, n: usize) -> Option<i32> {
+    let (head, tail) = s.split_at_checked(n)?;
+    if !head.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    *s = tail;
+    head.parse().ok()
+}
+
+fn days_in_month(y: i32, m: i32) -> i32 {
+    match m {
+        2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+fn parse_zone(mut s: &str, pdf: bool) -> Option<i32> {
+    if matches!(s, "" | "Z" | "z") || (pdf && s == "Z'") {
+        return Some(0);
+    }
+    let sign = match *s.as_bytes().first()? {
+        b'+' => 1,
+        b'-' => -1,
+        b'Z' if pdf => 0,
+        _ => return None,
+    };
+    s = &s[1..];
+    let width = if !pdf && (s.len() == 1 || s.as_bytes().get(1) == Some(&b':')) {
+        1
+    } else {
+        2
+    };
+    let hours = digits(&mut s, width)?;
+    let minutes = if s.is_empty() || (pdf && s == "'") {
+        0
+    } else {
+        if s.starts_with(':') || (pdf && s.starts_with('\'')) {
+            s = &s[1..];
+        }
+        let value = digits(&mut s, 2)?;
+        if !(s.is_empty() || (pdf && s == "'")) {
+            return None;
+        }
+        value
+    };
+    if hours > 23 || minutes > 59 || (sign == 0 && (hours != 0 || minutes != 0)) {
+        return None;
+    }
+    Some(sign * (hours * 3600 + minutes * 60))
+}
+
+fn parse_utc(raw: &str) -> Option<(String, bool)> {
+    let mut s = raw.trim();
+    if s.len() > 48 || !s.is_ascii() {
+        return None;
+    }
+    let pdf = s.starts_with("D:");
+    if pdf {
+        s = &s[2..];
+    }
+    let mut y = digits(&mut s, 4)?;
+    let (mut m, mut d, mut hour, mut min, mut sec, mut nanos) = (1, 1, 0, 0, 0, 0u32);
+    let mut coarse = false;
+    if pdf {
+        for field in [&mut m, &mut d, &mut hour, &mut min, &mut sec] {
+            if !s.starts_with(|c: char| c.is_ascii_digit()) {
+                coarse = true;
+                break;
+            }
+            *field = digits(&mut s, 2)?;
+        }
+    } else {
+        s = s.strip_prefix('-')?;
+        m = digits(&mut s, 2)?;
+        s = s.strip_prefix('-')?;
+        d = digits(&mut s, 2)?;
+        if !s.is_empty() {
+            s = s.strip_prefix(['T', 't', ' '])?;
+            hour = digits(&mut s, 2)?;
+            s = s.strip_prefix(':')?;
+            min = digits(&mut s, 2)?;
+            if let Some(tail) = s.strip_prefix(':') {
+                s = tail;
+                sec = digits(&mut s, 2)?;
+                if let Some(tail) = s.strip_prefix('.') {
+                    s = tail;
+                    let n = s.bytes().take_while(u8::is_ascii_digit).count();
+                    if !(1..=9).contains(&n) {
+                        return None;
+                    }
+                    nanos = digits(&mut s, n)? as u32 * 10_u32.pow(9 - n as u32);
+                }
+            }
+        }
+    }
+    if y == 0
+        || !(1..=12).contains(&m)
+        || !(1..=days_in_month(y, m)).contains(&d)
+        || hour > 23
+        || min > 59
+        || sec > 59
+    {
+        return None;
+    }
+    if !pdf {
+        s = s.trim_start();
+    }
+    let uncertain = coarse || s.is_empty() || s == "-00:00";
+    let offset = parse_zone(s, pdf)?;
+    let t = hour * 3600 + min * 60 + sec - offset;
+    d += t.div_euclid(86400);
+    if d == 0 {
+        m -= 1;
+        if m == 0 {
+            m = 12;
+            y -= 1;
+        }
+        d = days_in_month(y, m);
+    } else if d > days_in_month(y, m) {
+        d = 1;
+        m += 1;
+        if m == 13 {
+            m = 1;
+            y += 1;
+        }
+    }
+    if !(1..=9999).contains(&y) {
+        return None;
+    }
+    let secs = t.rem_euclid(86400);
+    let mut out = format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    );
+    if nanos != 0 {
+        let (mut n, mut width) = (nanos, 9usize);
+        while n % 10 == 0 {
+            n /= 10;
+            width -= 1;
+        }
+        out.push_str(&format!(".{n:0width$}"));
+    }
+    out.push('Z');
+    Some((out, uncertain))
+}
+
+fn unquote(s: &[u8]) -> &[u8] {
+    match s {
+        [b'"', inner @ .., b'"'] | [b'\'', inner @ .., b'\''] => inner,
+        _ => s,
+    }
+}
+
+fn read_yaml_modified(bytes: &[u8], meta: &mut MetaDates) {
+    let data = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let mut lines = data.split_inclusive(|b| *b == b'\n');
+    let Some(first) = lines.next() else {
+        return;
+    };
+    let body = if first.trim_ascii_end() == b"---" {
+        let mut end = None;
+        let mut offset = first.len();
+        for line in lines {
+            let trimmed = line.trim_ascii_end();
+            if matches!(trimmed, b"---" | b"...") {
+                end = Some(offset);
+                break;
+            }
+            offset += line.len();
+        }
+        let Some(end) = end else {
+            return;
+        };
+        &data[first.len()..end]
+    } else {
+        return;
+    };
+    for line in body.split(|b| *b == b'\n') {
+        let line = line.trim_ascii_end();
+        if line.is_empty() || line[0].is_ascii_whitespace() || line.starts_with(b"#") {
+            continue;
+        }
+        let Some(at) = line.iter().enumerate().find_map(|(i, &c)| {
+            (c == b':' && line.get(i + 1).is_none_or(u8::is_ascii_whitespace)).then_some(i)
+        }) else {
+            continue;
+        };
+        let key = unquote(line[..at].trim_ascii_end());
+        let Ok(key_str) = std::str::from_utf8(key) else {
+            continue;
+        };
+        if ![
+            "modified",
+            "updated",
+            "lastmod",
+            "datemodified",
+            "article:modified_time",
+            "dcterms.modified",
+        ]
+        .iter()
+        .any(|k| key_str.eq_ignore_ascii_case(k))
+        {
+            continue;
+        }
+        let raw = unquote(
+            line[at + 1..]
+                .split(|b| *b == b'#')
+                .next()
+                .unwrap_or_default()
+                .trim_ascii(),
+        );
+        if !raw.is_empty() {
+            meta.record_modified(std::str::from_utf8(raw).unwrap_or_default());
+        }
+    }
+}
+
+fn read_html_modified(bytes: &[u8], meta: &mut MetaDates) {
+    let Ok(text) = std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)) else {
+        return;
+    };
+    let mut rest = text;
+    while let Some(lt) = rest.find('<') {
+        rest = &rest[lt + 1..];
+        let Some(gt) = rest.find('>') else {
+            break;
+        };
+        let tag = rest[..gt].trim();
+        rest = &rest[gt + 1..];
+        if !tag
+            .get(..4)
+            .is_some_and(|head| head.eq_ignore_ascii_case("meta"))
+        {
+            continue;
+        }
+        let attrs = &tag[4..];
+        if attrs
+            .as_bytes()
+            .first()
+            .is_none_or(|b| !b.is_ascii_whitespace())
+        {
+            continue;
+        }
+        let mut name = None;
+        let mut content = None;
+        let mut cursor = attrs;
+        while let Some((k, after)) = cursor.split_once('=') {
+            let key = k.split_whitespace().last().unwrap_or_default();
+            let after = after.trim_ascii_start();
+            let (val, next) =
+                if let Some(q) = after.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+                    match after[1..].split_once(q) {
+                        Some((v, n)) => (v, n),
+                        None => break,
+                    }
+                } else {
+                    let end = after
+                        .find(|c: char| c.is_ascii_whitespace() || c == '/')
+                        .unwrap_or(after.len());
+                    (&after[..end], &after[end..])
+                };
+            if key.eq_ignore_ascii_case("name") || key.eq_ignore_ascii_case("property") {
+                name = Some(val);
+            } else if key.eq_ignore_ascii_case("content") {
+                content = Some(val);
+            }
+            cursor = next;
+        }
+        if let (Some(key), Some(val)) = (name, content)
+            && [
+                "modified",
+                "dcterms.modified",
+                "article:modified_time",
+                "last-modified",
+            ]
+            .iter()
+            .any(|k| key.eq_ignore_ascii_case(k))
+        {
+            meta.record_modified(val);
+        }
+    }
+}
+
+#[cfg(any(feature = "pdf-edit", feature = "format-office"))]
+fn read_xml_modified(xml_bytes: &[u8], odf: bool, fuel: &mut Fuel, meta: &mut MetaDates) {
+    let Ok(text) =
+        std::str::from_utf8(xml_bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml_bytes))
+    else {
+        return;
+    };
+    let mut reader = weavon_base::xml::XmlReader::new(text, fuel);
+    let mut capture = false;
+    let mut buf = String::new();
+    while let Ok(Some(ev)) = reader.read_event() {
+        match ev {
+            weavon_base::xml::XmlEvent::Start {
+                name,
+                attributes,
+                empty,
+            } => {
+                let local = name.rsplit_once(':').map_or(name, |(_, l)| l);
+                for attr in &attributes {
+                    let attr_local = attr.name.rsplit_once(':').map_or(attr.name, |(_, l)| l);
+                    if attr_local.eq_ignore_ascii_case("ModifyDate") {
+                        meta.record_modified(&attr.value);
+                    }
+                }
+                let wanted = if odf {
+                    local == "date"
+                } else {
+                    local == "modified" || local == "ModifyDate"
+                };
+                if wanted && !empty {
+                    capture = true;
+                    buf.clear();
+                }
+            }
+            weavon_base::xml::XmlEvent::Text(t) | weavon_base::xml::XmlEvent::Cdata(t)
+                if capture =>
+            {
+                buf.push_str(&t);
+            }
+            weavon_base::xml::XmlEvent::End(_) if capture => {
+                capture = false;
+                if !buf.trim().is_empty() {
+                    meta.record_modified(&buf);
+                }
+                buf.clear();
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(feature = "pdf-edit")]
+fn read_pdf_modified(bytes: &[u8], fuel: &mut Fuel, meta: &mut MetaDates) {
+    let source = crate::byte_source::SliceSource(bytes);
+    let Ok(doc) = weavon_cos::CosDoc::open(&source, weavon_cos::CosLimits::default()) else {
+        return;
+    };
+    if let Some(info_ref) = doc.info()
+        && let Ok(obj) = doc.get_object(info_ref)
+        && let Some(dict) = obj.dict()
+        && let Some(val) = dict.get(b"ModDate").and_then(weavon_cos::Object::as_string)
+    {
+        meta.record_modified(&val.to_text());
+    }
+    if let Some(root_ref) = doc.root()
+        && let Ok(root_obj) = doc.get_object(root_ref)
+        && let Some(root_dict) = root_obj.dict()
+        && let Some(meta_ref) = root_dict.get_ref(b"Metadata")
+        && let Ok(meta_obj) = doc.get_object(meta_ref)
+        && let Some(stream) = meta_obj.as_stream()
+        && let Ok(xmp) = doc.decode_stream(stream)
+    {
+        read_xml_modified(&xmp, false, fuel, meta);
+    }
+}
+
+#[cfg(feature = "format-office")]
+fn read_zip_modified(bytes: &[u8], odf: bool, fuel: &mut Fuel, meta: &mut MetaDates) {
+    let Ok(mut archive) =
+        weavon_archive::zip::Archive::open(bytes, weavon_archive::zip::ArchiveLimits::default())
+    else {
+        return;
+    };
+    let target = if odf { "meta.xml" } else { "docProps/core.xml" };
+    if let Ok(Some(part)) = archive.read(target) {
+        read_xml_modified(&part, odf, fuel, meta);
+    }
+}
+
 impl Budget {
     /// The internal modified date alone. An unzoned or conflicting date is unknown.
     pub fn modified(&mut self, name: &str, bytes: &[u8]) -> Option<String> {
-        let format = if bytes.starts_with(b"%PDF-") {
-            Format::Pdf
+        self.0.step(bytes.len().max(1)).ok()?;
+        let mut meta = MetaDates::default();
+        let ext = name.rsplit('.').next().unwrap_or_default();
+        let fmt = crate::FormatId::from_name(&ext.to_ascii_lowercase());
+        if bytes.starts_with(b"%PDF-") {
+            #[cfg(feature = "pdf-edit")]
+            read_pdf_modified(bytes, &mut self.0, &mut meta);
         } else if bytes.starts_with(b"PK") {
-            if name.ends_with(".odt") {
-                Format::Odf
-            } else {
-                Format::Ooxml
-            }
-        } else if name.ends_with(".html") {
-            Format::Html
+            let odf = matches!(fmt, Some(crate::FormatId::Odt))
+                || ext.eq_ignore_ascii_case("ods")
+                || ext.eq_ignore_ascii_case("odp");
+            #[cfg(feature = "format-office")]
+            read_zip_modified(bytes, odf, &mut self.0, &mut meta);
+            let _ = odf;
+        } else if matches!(fmt, Some(crate::FormatId::Html))
+            || ext.eq_ignore_ascii_case("htm")
+            || ext.eq_ignore_ascii_case("xhtml")
+        {
+            read_html_modified(bytes, &mut meta);
         } else {
-            Format::Text
-        };
-        let meta = matrix::extract(format, bytes, None, &mut self.0).ok()?;
-        if meta.uncertain || meta.invalid || meta.conflict {
-            return None;
+            read_yaml_modified(bytes, &mut meta);
         }
-        meta.modified.map(|date| date.to_string())
+        meta.finish()
     }
 
-    /// Checks geometry for every text run, including pages present on only one side.
+    /// Checks geometry for every text run, vector path, image, and invisible run,
+    /// including pages present on only one side.
     pub fn compare(&mut self, a: &[Page], b: &[Page]) -> Coverage {
         let mut coverage = Coverage {
             complete: true,
@@ -50,14 +463,15 @@ impl Budget {
         }
         coverage
     }
+
     fn page(
         &mut self,
         a: Option<&Page>,
         b: Option<&Page>,
         counts: &mut Coverage,
     ) -> visual::Result<()> {
-        let left = atoms(a, &mut self.0, counts)?;
-        let right = atoms(b, &mut self.0, counts)?;
+        let (left, left_hidden) = atoms(a, &mut self.0, counts)?;
+        let (right, right_hidden) = atoms(b, &mut self.0, counts)?;
         let matched = visual::diff_page_atoms(
             &left,
             &right,
@@ -72,6 +486,9 @@ impl Budget {
         counts.unmatched += matched.summary.input_only_count + matched.summary.reference_only_count;
         counts.moved += matched.summary.moved_count;
         counts.visibility += matched.visibility.hazards.len() as u64;
+        if left_hidden != right_hidden {
+            counts.visibility += left_hidden.len().abs_diff(right_hidden.len()).max(1) as u64;
+        }
         Ok(())
     }
 }
@@ -79,7 +496,7 @@ impl Budget {
 /// Evidence for the extracted runs, independent of clause matching.
 #[derive(Default)]
 pub struct Coverage {
-    /// Each extracted run was accounted for.
+    /// Each extracted item was accounted for.
     pub complete: bool,
     /// Runs on both sides.
     pub runs: u64,
@@ -99,10 +516,13 @@ fn atoms(
     page: Option<&Page>,
     fuel: &mut Fuel,
     counts: &mut Coverage,
-) -> visual::Result<Vec<visual::PageAtom>> {
+) -> visual::Result<(Vec<visual::PageAtom>, Vec<String>)> {
     use visual::{Bbox, PageAtom, Point2D, Sha256Hex, SingleLineIdentifier};
     let mut atoms = Vec::new();
-    let Some(page) = page else { return Ok(atoms) };
+    let mut hidden_runs = Vec::new();
+    let Some(page) = page else {
+        return Ok((atoms, hidden_runs));
+    };
     fuel.step(page.items.len())?;
     for (i, item) in page.items.iter().enumerate() {
         let run = match item {
@@ -116,10 +536,24 @@ fn atoms(
                 }
                 continue;
             }
+            PageItem::Image(image) => {
+                fuel.reserve(size_of::<PageAtom>() + image.key.len() + 64)?;
+                fuel.step(1)?;
+                if let Some(atom) = raster_image(image, page.number.get().into(), i)? {
+                    atoms.push(atom);
+                } else {
+                    counts.complete = false;
+                }
+                continue;
+            }
             _ => continue,
         };
         counts.clipped += u64::from(run.clipped_out);
-        if run.text.is_empty() || run.is_invisible() {
+        if run.text.is_empty() {
+            continue;
+        }
+        if run.is_invisible() {
+            hidden_runs.push(run.text.clone());
             continue;
         }
         fuel.reserve(size_of::<PageAtom>() + run.text.len() + run.font.len() + 64)?;
@@ -158,7 +592,44 @@ fn atoms(
             glyph_count: run.glyphs.len() as u64,
         });
     }
-    Ok(atoms)
+    Ok((atoms, hidden_runs))
+}
+
+fn raster_image(
+    image: &PageImage,
+    page: u64,
+    index: usize,
+) -> visual::Result<Option<visual::PageAtom>> {
+    if image.width == 0 || image.height == 0 {
+        return Ok(None);
+    }
+    let r = image.bbox;
+    let width_pt = f64::from(r.width());
+    if !width_pt.is_finite() || width_pt <= 0.0 {
+        return Ok(None);
+    }
+    let effective_dpi = f64::from(image.width) / (width_pt / 72.0);
+    if !effective_dpi.is_finite() || effective_dpi <= 0.0 {
+        return Ok(None);
+    }
+    let mut signature = weavon_base::hash::Sha256::new();
+    signature.update(image.key.as_bytes());
+    signature.update(&image.width.to_le_bytes());
+    signature.update(&image.height.to_le_bytes());
+    Ok(Some(visual::PageAtom::RasterImage {
+        atom_id: source_id(page, index, image.node_id, image.mcid)?,
+        paint_order: index as u64,
+        bbox_pt: visual::Bbox::new(r.x0().into(), r.y0().into(), r.x1().into(), r.y1().into())?,
+        clip_id: None,
+        transform: Some(visual::Matrix2D::new(
+            image.transform.coefficients().map(f64::from),
+        )?),
+        pixel_width: u64::from(image.width),
+        pixel_height: u64::from(image.height),
+        pixel_digest_sha256: visual::Sha256Hex::from_bytes(*signature.finalize().as_bytes()),
+        color_space: visual::RasterColorSpace::DeviceRGB,
+        effective_dpi,
+    }))
 }
 
 fn source_id(

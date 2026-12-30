@@ -324,7 +324,7 @@ struct ContextPrivate {
     /// The loader of [`Context::set_lazy_translations`], until the first term lookup.
     pending_translations: Option<TranslationLoader>,
     compat: CompatMode,
-    office_math: Option<BTreeMap<Text, Text>>,
+    office_math: Option<BTreeMap<Text, Option<Text>>>,
     source_map: SourceMap,
     span_table: SpanTable,
     /// Readers record source spans (see [`Context::set_track_source_spans`]).

@@ -111,7 +111,7 @@ pub use {
     font::StandardFont,
     forms::{
         FieldKind, FieldOption, FieldValue, FillOptions, FillValue, FormField, Widget, drawn_text,
-        fill_form, list_form_fields,
+        fill_form, list_form_field_tooltips, list_form_fields,
     },
     hyphen::{should_dehyphenate_line_break, should_preserve_compound_hyphen},
     incremental::IncrementalWriter,

@@ -798,7 +798,6 @@ dependencies = [
  "weavon-core",
  "weavon-cos",
  "weavon-data",
- "weavon-diff-matrix",
  "weavon-djot",
  "weavon-docx",
  "weavon-epub",
@@ -807,7 +806,6 @@ dependencies = [
  "weavon-html",
  "weavon-html-reader",
  "weavon-ipynb",
- "weavon-ixbrl",
  "weavon-latex",
  "weavon-latex-reader",
  "weavon-layout",
@@ -842,7 +840,10 @@ dependencies = [
 name = "weavon-accessible-math"
 version = "0.3.3"
 dependencies = [
+ "weavon-base",
+ "weavon-buildutil",
  "weavon-core",
+ "weavon-data",
 ]
 
 [[package]]
@@ -1066,16 +1067,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "weavon-diff-matrix"
-version = "0.3.3"
-dependencies = [
- "flate2",
- "weavon-archive",
- "weavon-base",
- "weavon-opc-kernel",
-]
-
-[[package]]
 name = "weavon-djot"
 version = "0.3.3"
 dependencies = [
@@ -1150,12 +1141,21 @@ dependencies = [
 [[package]]
 name = "weavon-for"
 version = "0.3.3"
+dependencies = [
+ "weavon-base",
+ "weavon-buildutil",
+ "weavon-data",
+]
 
 [[package]]
 name = "weavon-for-inspect"
 version = "0.3.3"
 dependencies = [
  "flate2",
+ "weavon-base",
+ "weavon-core",
+ "weavon-cos",
+ "weavon-opc-kernel",
 ]
 
 [[package]]
@@ -1259,13 +1259,6 @@ dependencies = [
  "weavon-core",
  "weavon-markdown",
  "weavon-markdown-writer",
-]
-
-[[package]]
-name = "weavon-ixbrl"
-version = "0.3.3"
-dependencies = [
- "weavon-base",
 ]
 
 [[package]]
@@ -1588,13 +1581,13 @@ dependencies = [
  "serde",
  "serde_json",
  "weavon",
+ "weavon-align",
  "weavon-archive",
  "weavon-ast",
  "weavon-citeproc",
  "weavon-companion-ipc",
  "weavon-core",
  "weavon-data",
- "weavon-diff-matrix",
  "weavon-docx",
  "weavon-embed",
  "weavon-lua",
@@ -1605,6 +1598,9 @@ dependencies = [
 [[package]]
 name = "weavon-table-split"
 version = "0.3.3"
+dependencies = [
+ "weavon-base",
+]
 
 [[package]]
 name = "weavon-tabular"

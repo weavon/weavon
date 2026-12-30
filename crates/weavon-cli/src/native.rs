@@ -496,8 +496,18 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> weavon::Resu
             native.max_memory = Some(limit);
         },
         "keep-going" => native.keep_going = true,
-        "for" => native.destination = Some(weavon::destination::Destination::parse(&value).ok_or_else(||app_err!("Unknown destination {}.",value))?),
-        "accessible" => native.accessible=true,
+        "for" => {
+            native.destination = Some(
+                weavon::destination::Destination::parse(&value)
+                    .ok_or_else(|| app_err!("Unknown destination {}.", value))?,
+            )
+        },
+        "accessible" => {
+            native.accessible = true;
+            if native.pdf_standard.is_none() {
+                native.pdf_standard = Some("pdfua-1".into());
+            }
+        },
         "emit-llms-txt" => native.emit_llms_txt = true,
         "config" => native.config = Some(value),
         "include-root" => native.include_root = Some(value),

@@ -31,6 +31,7 @@ fn pack<'a>(rules: &'a [Rule<'a>], type_choices: &'a [&'a [&'a str]]) -> Destina
         sources: &[Source {
             title: "Example rules",
             url: "https://example.org/rules",
+            publication_date: None,
             effective_date: None,
         }],
         verified_date: "2026-12-25",
@@ -201,7 +202,7 @@ fn one_bad_page_breaks_a_rule_and_each_place_is_in_the_report() -> TestResult {
 
 #[test]
 fn a_rule_with_no_measurement_leaves_the_report_incomplete() -> TestResult {
-    for pack in weavon_for::BUILTIN_PACKS {
+    for pack in *weavon_for::BUILTIN_PACKS {
         let facts = DocumentFacts::new("empty.pdf");
         let report = evaluate(pack, &facts)?;
         assert_eq!(report.status, Status::Incomplete, "{}", pack.id);

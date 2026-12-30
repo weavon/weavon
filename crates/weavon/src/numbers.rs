@@ -6,7 +6,6 @@ use weavon_core::{
     revision::Revision,
     shared::{stringify, stringify_blocks},
 };
-use weavon_ixbrl as ix;
 use weavon_resolve::{Decimal, QuoteExcerpt};
 use weavon_truth_checker as truth;
 
@@ -30,41 +29,9 @@ fn exact(units: i128, exponent: i32, quote: &str) -> bool {
     Decimal::new(units, exponent).is_some() && QuoteExcerpt::first_of(quote).is_some()
 }
 
-/// Reads only the supplied filing and optional calculation linkbase.
-pub fn filing(name: &str, bytes: &[u8], link: Option<(&str, &[u8])>) -> Result<Report, String> {
-    fn read(name: &str, bytes: &[u8], link: Option<(&str, &[u8])>) -> Result<Report, ix::Error> {
-        let input = ix::Document::new(name, bytes)?;
-        let filing = ix::Filing::read(&[input])?;
-        let mut declarations = vec![input];
-        if let Some((path, bytes)) = link {
-            declarations.push(ix::Document::new(path, bytes)?);
-        }
-        let calculations = ix::Calculations::read(&declarations)?;
-        let graph = ix::NumberGraph::check(&filing, &calculations)?;
-        let incomplete = !filing.rejected().is_empty()
-            || !graph.unbound().is_empty()
-            || filing.facts().iter().any(|fact| {
-                !fact
-                    .reading
-                    .as_ref()
-                    .is_ok_and(|n| exact(n.value.units(), n.value.exponent(), &fact.raw_text))
-            });
-        let status = graph
-            .findings()
-            .iter()
-            .fold(if incomplete { 2 } else { 0 }, |status, f| {
-                status.max(match f {
-                    ix::TruthFinding::Discrepancy { .. } => 1,
-                    ix::TruthFinding::Abstained { .. } => 2,
-                })
-            });
-        Ok(Report {
-            json: graph.to_json(),
-            questions: Vec::new(),
-            status,
-        })
-    }
-    read(name, bytes, link).map_err(|e| e.to_string())
+/// Inline XBRL filing checks run in the `press` companion (`ixbrl.check`).
+pub fn filing(_name: &str, _bytes: &[u8], _link: Option<(&str, &[u8])>) -> Result<Report, String> {
+    Err("Inline XBRL checks require the press pack (operation ixbrl.check).".to_owned())
 }
 
 fn rows(table: &Table) -> impl Iterator<Item = &weavon_ast::Row> {
@@ -143,6 +110,57 @@ pub fn cells(doc: &Pandoc, source: &str, json: &mut JsonWriter) {
     });
 }
 
+fn collect_truth(
+    blocks: &[Block],
+    block_no: &mut u32,
+    input: &mut truth::Document,
+) -> Result<(), String> {
+    for block in blocks {
+        *block_no += 1;
+        let place = truth::Place::block(1, *block_no).map_err(|e| e.to_string())?;
+        match block {
+            Block::Table(table) => {
+                input.tables.push(observations(place, table));
+                walk::query_blocks(&table.caption.long, |_| *block_no += 1);
+                for row in rows(table) {
+                    for cell in &row.cells {
+                        walk::query_blocks(&cell.content, |_| *block_no += 1);
+                    }
+                }
+            }
+            Block::Plain(text) | Block::Para(text) => input.passages.push(truth::Passage {
+                place,
+                text: stringify(text).into_string(),
+            }),
+            Block::BlockQuote(inner) => collect_truth(inner, block_no, input)?,
+            Block::Div(div) => collect_truth(&div.1, block_no, input)?,
+            Block::BulletList(items) => {
+                for item in items {
+                    collect_truth(item, block_no, input)?;
+                }
+            }
+            Block::OrderedList(list) => {
+                for item in &list.1 {
+                    collect_truth(item, block_no, input)?;
+                }
+            }
+            Block::DefinitionList(items) => {
+                for (_, defs) in items {
+                    for def in defs {
+                        collect_truth(def, block_no, input)?;
+                    }
+                }
+            }
+            Block::Figure(fig) => {
+                collect_truth(&fig.1.long, block_no, input)?;
+                collect_truth(&fig.2, block_no, input)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Checks the same graph that the extraction command returns.
 pub fn check(doc: &Pandoc, revision: &Revision) -> Result<Report, String> {
     let source = truth::Revision::new(
@@ -156,19 +174,8 @@ pub fn check(doc: &Pandoc, revision: &Revision) -> Result<Report, String> {
         tables: Vec::new(),
         passages: Vec::new(),
     };
-    for (i, block) in doc.blocks.iter().enumerate() {
-        let place = truth::Place::block(1, (i + 1) as u32).map_err(|e| e.to_string())?;
-        match block {
-            Block::Table(table) => {
-                input.tables.push(observations(place, table));
-            }
-            Block::Plain(text) | Block::Para(text) => input.passages.push(truth::Passage {
-                place,
-                text: stringify(text).into_string(),
-            }),
-            _ => {}
-        }
-    }
+    let mut block_no = 0u32;
+    collect_truth(&doc.blocks, &mut block_no, &mut input)?;
     let graph = truth::check(&input).map_err(|e| e.to_string())?;
     let status = if graph
         .quantities()
@@ -186,11 +193,12 @@ pub fn check(doc: &Pandoc, revision: &Revision) -> Result<Report, String> {
         weavon_resolve::Sha256Digest::from_bytes(*revision.digest.as_bytes()),
         &revision.analysis.segmentation_version,
     )?;
-    let questions = graph
-        .discrepancies()
-        .filter_map(|finding| resolve::question(&graph, finding, &pin).ok())
-        .map(|r| r.to_json(&Default::default()))
-        .collect();
+    let mut questions = Vec::new();
+    for finding in graph.discrepancies() {
+        if let Ok(resolution) = resolve::question(&graph, finding, &pin) {
+            questions.push(resolution.to_json(&Default::default()));
+        }
+    }
     Ok(Report {
         questions,
         json: graph.to_json(),

@@ -1,0 +1,595 @@
+3b1	O	alpha	alpha
+3b2	O	beta	beta
+3b3	O	gamma	gamma
+3b4	O	delta	delta
+3b5	O	epsilon	varepsilon
+3f5	O	epsilon	epsilon
+3b6	O	zeta	zeta
+3b7	O	eta	eta
+3b8	O	theta	theta
+3d1	O	variant theta	vartheta
+3b9	O	iota	iota
+3ba	O	kappa	kappa
+3f0	O	variant kappa	varkappa
+3bb	O	lambda	lambda
+3bc	O	mu	mu
+3bd	O	nu	nu
+3be	O	xi	xi
+3bf	O	omicron	omicron
+3c0	O	pi	pi
+3d6	O	variant pi	varpi
+3c1	O	rho	rho
+3f1	O	variant rho	varrho
+3c3	O	sigma	sigma
+3c2	O	final sigma	varsigma
+3c4	O	tau	tau
+3c5	O	upsilon	upsilon
+3c6	O	phi	varphi
+3d5	O	phi	phi
+3c7	O	chi	chi
+3c8	O	psi	psi
+3c9	O	omega	omega
+391	O	cap alpha	Alpha
+392	O	cap beta	Beta
+393	O	cap gamma	Gamma
+394	O	cap delta	Delta
+395	O	cap epsilon	Epsilon
+396	O	cap zeta	Zeta
+397	O	cap eta	Eta
+398	O	cap theta	Theta
+3f4	O	variant cap theta
+399	O	cap iota	Iota
+39a	O	cap kappa	Kappa
+39b	O	cap lambda	Lambda
+39c	O	cap mu	Mu
+39d	O	cap nu	Nu
+39e	O	cap xi	Xi
+39f	O	cap omicron	Omicron
+3a0	O	cap pi	Pi
+3a1	O	cap rho	Rho
+3a3	O	cap sigma	Sigma
+3a4	O	cap tau	Tau
+3a5	O	cap upsilon	Upsilon
+3a6	O	cap phi	Phi
+3a7	O	cap chi	Chi
+3a8	O	cap psi	Psi
+3a9	O	cap omega	Omega
+2113	O	script l	ell
+210f	O	h bar	hbar hslash
+131	O	dotless i	imath
+237	O	dotless j	jmath
+2118	O	weierstrass p	wp
+2135	O	aleph	aleph
+2136	O	beth	beth
+2137	O	gimel	gimel
+f0	O	eth	eth
+221e	O	infinity	infty
+2205	O	empty set	emptyset varnothing
+2026	O	ellipsis	ldots dotsc dotso mathellipsis
+22ee	O	vertical ellipsis	vdots
+22f1	O	diagonal ellipsis	ddots
+25a1	O	square	square Box
+25a0	O	black square	blacksquare
+25ca	O	lozenge	lozenge
+25b3	O	triangle	triangle bigtriangleup vartriangle
+25bd	O	down triangle	bigtriangledown triangledown
+2605	O	black star	bigstar
+2660	O	spade	spadesuit
+2661	O	heart	heartsuit
+2662	O	diamond suit	diamondsuit
+2663	O	club	clubsuit
+266d	O	flat	flat
+266e	O	natural	natural
+266f	O	sharp	sharp
+40	O	at
+24	O	dollar	$ textdollar
+a3	O	pound	pounds
+20ac	O	euro	euro
+23	O	number sign	#
+5f	O	underscore	_
+a7	O	section	S
+b6	O	paragraph	P
+a9	O	copyright	copyright
+3f	O	question mark
+2200	P	for all	forall
+2203	P	there exists	exists
+2204	P	there does not exist	nexists
+ac	P	not	neg lnot
+2202	P	partial	partial
+2207	P	nabla	nabla
+2220	P	angle	angle
+2221	P	measured angle	measuredangle
+221a	P	square root	surd
+2234	P	therefore	therefore
+2235	P	because	because
+2201	P	complement	complement
+2206	P	increment
+21	X	factorial
+25	X	percent	%
+2030	X	per mille
+b0	X	degrees	degree
+2032	X	prime	prime
+2033	X	double prime
+2034	X	triple prime
+2057	X	quadruple prime
+2035	X	back prime	backprime
+2b	B	plus
+2212	B	minus
+b1	B	plus or minus	pm
+2213	B	minus or plus	mp
+d7	B	times	times
+f7	B	divided by sign	div
+2f	B	divided by	slash
+22c5	B	dot	cdot cdotp
+2022	B	bullet	bullet
+2217	B	star	ast
+22c6	B	star	star
+2218	B	composed with	circ
+25ef	B	large circle	bigcirc
+2216	B	set minus	setminus smallsetminus
+5c	B	backslash	backslash
+2229	B	intersection	cap
+222a	B	union	cup
+228e	B	multiset union	uplus
+2293	B	square intersection	sqcap
+2294	B	square union	sqcup
+2227	B	and	wedge land
+2228	B	or	vee lor
+22bb	B	exclusive or	veebar
+2295	B	circled plus	oplus
+2296	B	circled minus	ominus
+2297	B	circled times	otimes
+2298	B	circled slash	oslash
+2299	B	circled dot	odot
+229b	B	circled asterisk	circledast
+229e	B	boxed plus	boxplus
+229f	B	boxed minus	boxminus
+22a0	B	boxed times	boxtimes
+22a1	B	boxed dot	boxdot
+22c4	B	diamond	diamond
+25c1	B	left triangle	triangleleft
+25b7	B	right triangle	triangleright
+2240	B	wreath product	wr
+2a3f	B	amalgamation	amalg
+22c9	B	left semidirect product	ltimes
+22ca	B	right semidirect product	rtimes
+22ba	B	intercal	intercal
+2020	B	dagger	dagger dag
+2021	B	double dagger	ddagger ddag
+22ef	B	centered ellipsis	cdots dotsb dotsm dotsi
+26	B	ampersand	&
+3d	R	equals
+2260	R	not equal to	neq ne
+3c	R	less than	lt
+3e	R	greater than	gt
+2264	R	less than or equal to	leq le
+2265	R	greater than or equal to	geq ge
+2a7d	R	less than or slanted equal to	leqslant
+2a7e	R	greater than or slanted equal to	geqslant
+2266	R	less than over equal to	leqq
+2267	R	greater than over equal to	geqq
+226e	R	not less than	nless
+226f	R	not greater than	ngtr
+2270	R	not less than or equal to	nleq
+2271	R	not greater than or equal to	ngeq
+226a	R	much less than	ll
+226b	R	much greater than	gg
+22d8	R	very much less than	lll
+22d9	R	very much greater than	ggg
+2272	R	less than or similar to	lesssim
+2273	R	greater than or similar to	gtrsim
+2a85	R	less than or approximately equal to	lessapprox
+2a86	R	greater than or approximately equal to	gtrapprox
+2276	R	less than or greater than	lessgtr
+2277	R	greater than or less than	gtrless
+227a	R	precedes	prec
+227b	R	succeeds	succ
+2aaf	R	precedes or equals	preceq
+2ab0	R	succeeds or equals	succeq
+227c	R	precedes or curly equals	preccurlyeq
+227d	R	succeeds or curly equals	succcurlyeq
+227e	R	precedes or similar to	precsim
+227f	R	succeeds or similar to	succsim
+2280	R	does not precede	nprec
+2281	R	does not succeed	nsucc
+223c	R	similar to	sim thicksim
+2241	R	not similar to	nsim
+2243	R	asymptotically equal to	simeq
+2245	R	congruent to	cong
+2247	R	not congruent to	ncong
+2248	R	approximately equal to	approx thickapprox
+2249	R	not approximately equal to
+224a	R	approximately equal or equal to	approxeq
+224d	R	equivalent to	asymp
+2250	R	approaches the limit	doteq
+2251	R	geometrically equal to	doteqdot
+225c	R	equal to by definition	triangleq
+2254	R	is defined as	coloneqq coloneq
+2255	R	defines	eqqcolon
+2261	R	identical to	equiv
+2262	R	not identical to
+221d	R	proportional to	propto varpropto
+2208	R	in	in isin
+2209	R	not in	notin
+220b	R	contains	ni owns
+220c	R	does not contain
+2282	R	proper subset of	subset
+2283	R	proper superset of	supset
+2286	R	subset of	subseteq
+2287	R	superset of	supseteq
+2284	R	not a proper subset of
+2285	R	not a proper superset of
+2288	R	not a subset of	nsubseteq
+2289	R	not a superset of	nsupseteq
+228a	R	subset of and not equal to	subsetneq varsubsetneq
+228b	R	superset of and not equal to	supsetneq varsupsetneq
+22d0	R	double subset of	Subset
+22d1	R	double superset of	Supset
+228f	R	square proper subset of	sqsubset
+2290	R	square proper superset of	sqsupset
+2291	R	square subset of	sqsubseteq
+2292	R	square superset of	sqsupseteq
+22b2	R	normal subgroup of	vartriangleleft lhd
+22b3	R	contains as normal subgroup	vartriangleright rhd
+22b4	R	normal subgroup of or equal to	trianglelefteq unlhd
+22b5	R	contains as normal subgroup or equal to	trianglerighteq unrhd
+22a2	R	proves	vdash
+22a3	R	left tack	dashv
+22a8	R	models	vDash models
+22a9	R	forces	Vdash
+22ac	R	does not prove	nvdash
+22ad	R	does not model	nvDash
+22a4	R	top	top
+22a5	R	bottom	bot
+27c2	R	perpendicular to	perp
+2224	R	does not divide	nmid
+2226	R	not parallel to	nparallel
+22c8	R	bowtie	bowtie Join
+226c	R	between	between
+2323	R	smile	smile
+2322	R	frown	frown
+3a	R	colon	colon
+2192	R	right arrow	rightarrow to
+2190	R	left arrow	leftarrow gets
+2194	R	left right arrow	leftrightarrow
+2191	R	up arrow	uparrow
+2193	R	down arrow	downarrow
+2195	R	up down arrow	updownarrow
+21d2	R	implies	Rightarrow
+21d0	R	is implied by	Leftarrow
+21d4	R	if and only if	Leftrightarrow
+21d1	R	double up arrow	Uparrow
+21d3	R	double down arrow	Downarrow
+27f6	R	long right arrow	longrightarrow
+27f5	R	long left arrow	longleftarrow
+27f7	R	long left right arrow	longleftrightarrow
+27f9	R	long implies	Longrightarrow implies
+27f8	R	long is implied by	Longleftarrow impliedby
+27fa	R	long if and only if	Longleftrightarrow iff
+21a6	R	maps to	mapsto
+27fc	R	long maps to	longmapsto
+21aa	R	right hook arrow	hookrightarrow
+21a9	R	left hook arrow	hookleftarrow
+21a0	R	two headed right arrow	twoheadrightarrow
+21a3	R	right arrow with tail	rightarrowtail
+21c0	R	right harpoon up	rightharpoonup
+21c1	R	right harpoon down	rightharpoondown
+21bc	R	left harpoon up	leftharpoonup
+21bd	R	left harpoon down	leftharpoondown
+21cc	R	right harpoon over left harpoon	rightleftharpoons
+21c4	R	right arrow over left arrow	rightleftarrows
+21c9	R	paired right arrows	rightrightarrows
+21dd	R	right squiggle arrow	rightsquigarrow leadsto
+219b	R	not right arrow	nrightarrow
+21cf	R	does not imply	nRightarrow
+2197	R	up right arrow	nearrow
+2198	R	down right arrow	searrow
+2199	R	down left arrow	swarrow
+2196	R	up left arrow	nwarrow
+28	L	open paren	lparen
+29	C	close paren	rparen
+5b	L	open bracket	lbrack
+5d	C	close bracket	rbrack
+7b	L	open brace	{ lbrace
+7d	C	close brace	} rbrace
+27e8	L	open angle bracket	langle
+27e9	C	close angle bracket	rangle
+27e6	L	open double bracket	llbracket
+27e7	C	close double bracket	rrbracket
+230a	L	floor of	lfloor
+230b	C	end floor	rfloor
+2308	L	ceiling of	lceil
+2309	C	end ceiling	rceil
+231c	L	open upper corner	ulcorner
+231d	C	close upper corner	urcorner
+231e	L	open lower corner	llcorner
+231f	C	close lower corner	lrcorner
+7c	F	vertical bar	vert lvert rvert
+2223	F	vertical bar	mid shortmid
+2016	F	double vertical bar	| Vert lVert rVert
+2225	F	double vertical bar	parallel shortparallel
+2c	U	comma
+3b	U	semicolon
+2e	U	period	ldotp
+2063	U	comma
+2211	G	sum	sum
+220f	G	product	prod
+2210	G	coproduct	coprod
+22c3	G	big union	bigcup
+22c2	G	big intersection	bigcap
+22c1	G	big or	bigvee
+22c0	G	big and	bigwedge
+2a01	G	big circled plus	bigoplus
+2a02	G	big circled times	bigotimes
+2a00	G	big circled dot	bigodot
+2a04	G	big multiset union	biguplus
+2a05	G	big square intersection	bigsqcap
+2a06	G	big square union	bigsqcup
+222b	I	integral	int
+222c	I	double integral	iint
+222d	I	triple integral	iiint
+2a0c	I	quadruple integral	iiiint
+222e	I	contour integral	oint
+222f	I	surface integral	oiint
+2230	I	volume integral	oiiint
+2061	B	of
+2062	B	times
+2064	B	and5e	302	hat	hat widehat
+7e	303	tilde	tilde widetilde
+af	305	bar	bar overline
+2192	20d7	vector	vec overrightarrow
+2190	20d6	left arrow	overleftarrow
+2194	20e1	double arrow	overleftrightarrow
+2d9	307	dot accent	dot
+a8	308	double dot	ddot
+20db	20db	triple dot	dddot
+2c7	30c	check	check widecheck
+2d8	306	breve	breve
+b4	301	acute	acute
+60	300	grave	grave
+2da	30a	ring	mathring
+23de	23de	brace	overbrace
+23df	23df	brace
+23b4	23b4	square bracket	overbracket
+23b5	23b5	square bracket
+23dc	23dc	parenthesis	overparen
+23dd	23dd	parenthesissin	sine	0	sin
+cos	cosine	0	cos
+tan	tangent	0	tan
+cot	cotangent	0	cot
+sec	secant	0	sec
+csc	cosecant	0	csc
+arcsin	arc sine	0	arcsin
+arccos	arc cosine	0	arccos
+arctan	arc tangent	0	arctan
+sinh	hyperbolic sine	0	sinh
+cosh	hyperbolic cosine	0	cosh
+tanh	hyperbolic tangent	0	tanh
+coth	hyperbolic cotangent	0	coth
+log	log	0	log
+ln	natural log	0	ln
+lg	l g	0	lg
+exp	exp	0	exp
+lim	limit	1	lim
+lim sup	limit superior	1	limsup
+lim inf	limit inferior	1	liminf
+inj lim	injective limit	1	injlim
+proj lim	projective limit	1	projlim
+sup	supremum	1	sup
+inf	infimum	1	inf
+max	maximum	1	max
+min	minimum	1	min
+argmax	arg max	1	argmax
+argmin	arg min	1	argmin
+arg max	arg max	1
+arg min	arg min	1
+arg	argument	0	arg
+det	determinant	1	det
+dim	dimension	0	dim
+gcd	greatest common divisor	1	gcd
+lcm	least common multiple	1
+hom	hom	0	hom
+ker	kernel	0	ker
+deg	degree	0	deg
+Pr	probability	1	Pr
+Tr	trace	0
+tr	trace	0
+rank	rank	0
+diag	diagonal	0
+sgn	sign	0
+sign	sign	0
+mod	mod	0
+var	variance	0
+Var	variance	0
+cov	covariance	0
+Cov	covariance	0
+Re	real part	0
+Im	imaginary part	0a0	nbsp NonBreakingSpace
+2002	ensp
+2003	emsp
+2004	emsp13
+2005	emsp14
+2009	thinsp ThinSpace
+200a	hairsp VeryThinSpace
+205f	MediumSpace
+200b	ZeroWidthSpace
+200c	zwnj
+200d	zwj
+2060	NoBreak
+2061	ApplyFunction af
+2062	InvisibleTimes it
+2063	InvisibleComma ic
+3b1	alpha
+3b2	beta
+3b3	gamma
+3b4	delta
+3b5	epsi epsilon
+3f5	epsiv varepsilon straightepsilon
+3b6	zeta
+3b7	eta
+3b8	theta
+3d1	thetav vartheta thetasym
+3b9	iota
+3ba	kappa
+3f0	kappav varkappa
+3bb	lambda
+3bc	mu
+3bd	nu
+3be	xi
+3bf	omicron
+3c0	pi
+3d6	piv varpi
+3c1	rho
+3f1	rhov varrho
+3c3	sigma
+3c2	sigmaf sigmav varsigma
+3c4	tau
+3c5	upsi upsilon
+3c6	phi
+3d5	phiv varphi straightphi
+3c7	chi
+3c8	psi
+3c9	omega
+391	Alpha
+392	Beta
+393	Gamma
+394	Delta
+395	Epsilon
+396	Zeta
+397	Eta
+398	Theta
+399	Iota
+39a	Kappa
+39b	Lambda
+39c	Mu
+39d	Nu
+39e	Xi
+39f	Omicron
+3a0	Pi
+3a1	Rho
+3a3	Sigma
+3a4	Tau
+3a5	Upsilon
+3a6	Phi
+3a7	Chi
+3a8	Psi
+3a9	Omega
+2113	ell
+210f	hbar planck hslash plankv
+211c	real Re
+2111	image Im
+2135	alefsym aleph
+2118	weierp wp
+221e	infin
+2205	empty emptyset emptyv varnothing
+2202	part PartialD
+2207	nabla Del
+2200	forall ForAll
+2203	exist Exists
+2204	nexist NotExists
+ac	not
+2220	ang angle
+2146	DifferentialD dd
+2145	CapitalDifferentialD DD
+2147	ExponentialE ee exponentiale
+2148	ImaginaryI ii
+2211	sum Sum
+220f	prod Product
+2210	coprod Coproduct
+222b	int Integral
+222c	Int
+222d	tint iiint
+222e	conint oint ContourIntegral
+22c3	bigcup xcup Union
+22c2	bigcap xcap Intersection
+2b	plus
+3d	equals
+2212	minus
+b1	plusmn pm PlusMinus
+2213	mnplus mp MinusPlus
+d7	times
+f7	divide div
+22c5	sdot
+b7	middot CenterDot centerdot
+2022	bull bullet
+2217	lowast
+2218	compfn SmallCircle
+2216	setminus setmn Backslash
+2044	frasl
+2f	sol
+2229	cap
+222a	cup
+2227	and wedge
+2228	or vee
+2295	oplus CirclePlus
+2297	otimes CircleTimes
+2260	ne NotEqual
+2264	le leq
+2265	ge geq GreaterEqual
+226a	ll Lt
+226b	gg Gt
+2261	equiv Congruent
+2248	asymp ap approx TildeTilde
+2245	cong TildeFullEqual
+223c	sim Tilde
+2243	simeq sime TildeEqual
+221d	prop propto Proportional
+2208	isin in isinv Element
+2209	notin NotElement
+220b	ni SuchThat
+2282	sub subset
+2283	sup supset Superset
+2286	sube subseteq SubsetEqual
+2287	supe supseteq SupersetEqual
+2284	nsub
+22a5	perp bot bottom UpTee
+22a4	top DownTee
+2234	there4 therefore Therefore
+2235	because Because
+2190	larr leftarrow LeftArrow
+2192	rarr rightarrow RightArrow
+2194	harr leftrightarrow LeftRightArrow
+2191	uarr uparrow UpArrow
+2193	darr downarrow DownArrow
+21d0	lArr Leftarrow DoubleLeftArrow
+21d2	rArr Rightarrow Implies DoubleRightArrow
+21d4	hArr iff Leftrightarrow DoubleLeftRightArrow
+21a6	map mapsto RightTeeArrow
+28	lpar
+29	rpar
+5b	lsqb lbrack
+5d	rsqb rbrack
+7b	lcub lbrace
+7d	rcub rbrace
+27e8	lang langle LeftAngleBracket
+27e9	rang rangle RightAngleBracket
+2308	lceil LeftCeiling
+2309	rceil RightCeiling
+230a	lfloor LeftFloor
+230b	rfloor RightFloor
+7c	vert verbar VerticalLine
+2223	mid VerticalBar
+2016	Vert Verbar
+2225	par parallel DoubleVerticalBar
+2c	comma
+3b	semi
+3a	colon
+2e	period
+21	excl
+b0	deg
+2030	permil
+2032	prime
+2033	Prime
+2026	hellip mldr
+22ef	ctdot
+22ee	vellip
+22f1	dtdot
+5e	Hat
+af	macr strns
+203e	oline OverBar
+5f	lowbar UnderBar
+2dc	tilde DiacriticalTilde
+23de	OverBrace
+23df	UnderBrace
+2d9	dot DiacriticalDot
+a8	Dot die uml

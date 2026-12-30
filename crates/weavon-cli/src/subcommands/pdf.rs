@@ -7,11 +7,11 @@ use weavon_cos::Version;
 #[cfg(feature = "pdf-edit")]
 mod claims;
 #[cfg(feature = "pdf-edit")]
-mod edit;
+pub(super) mod edit;
 #[cfg(feature = "pdf-edit")]
 mod flags;
 #[cfg(feature = "pdf-edit")]
-mod font;
+pub(super) mod font;
 #[cfg(feature = "pdf-edit")]
 mod forms;
 #[cfg(feature = "pdf-edit")]
@@ -27,13 +27,10 @@ pub(super) fn run(args: &[String], json: crate::JsonMode) -> Result<i32> {
     let json = json == crate::JsonMode::Output;
     #[cfg(feature = "pdf-edit")]
     if args.first().is_some_and(|arg| arg == "fill")
-        && args
-            .iter()
-            .any(|arg| arg == "--dry-run" || arg == "--data" || arg.starts_with("--data="))
         && !args.iter().any(|arg| {
             matches!(
                 arg.split('=').next().unwrap_or_default(),
-                "--set" | "--in-place" | "--expect-sha256" | "--flatten"
+                "--in-place" | "--expect-sha256"
             )
         })
     {

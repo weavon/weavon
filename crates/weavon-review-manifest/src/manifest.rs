@@ -455,27 +455,24 @@ impl LocalSidecarManifest {
             .filter_map(|block| block.para_id)
             .filter(|para_id| !seen.insert(*para_id))
             .collect();
-        let blocks: Vec<SidecarBlock> = blocks
-            .iter()
-            .enumerate()
-            .map(|(index, block)| {
-                let block_id = BlockId::at_index(index)
-                    .map_err(|error| ManifestError::invalid("$.blocks", error))?;
-                let text = NormalizedText::new(block.kind, &block.text);
-                Ok(SidecarBlock {
-                    exported_digest_sha256: text.digest(),
-                    exported_hmac_sha256: key.tag(&block_id, &text),
-                    block_id,
-                    locator: block.locator.clone(),
-                    kind: block.kind,
-                    source_locator: block.source_locator.clone(),
-                    para_id_hint: block.para_id.filter(|id| !repeated.contains(id)),
-                })
-            })
-            .collect::<Result<_, ManifestError>>()?;
+        let mut sidecar_blocks = Vec::with_capacity(blocks.len());
+        for (index, block) in blocks.iter().enumerate() {
+            let block_id = BlockId::at_index(index)
+                .map_err(|error| ManifestError::invalid("$.blocks", error))?;
+            let text = NormalizedText::new(block.kind, &block.text);
+            sidecar_blocks.push(SidecarBlock {
+                exported_digest_sha256: text.digest(),
+                exported_hmac_sha256: key.tag(&block_id, &text),
+                block_id,
+                locator: block.locator.clone(),
+                kind: block.kind,
+                source_locator: block.source_locator.clone(),
+                para_id_hint: block.para_id.filter(|id| !repeated.contains(id)),
+            });
+        }
         let hmac_key_ref = HmacKeyRef::new(record.review_id.clone());
-        let content_tree_digest = content_tree_digest(&blocks);
-        Self::from_parts(record, hmac_key_ref, content_tree_digest, blocks)
+        let content_tree_digest = content_tree_digest(&sidecar_blocks);
+        Self::from_parts(record, hmac_key_ref, content_tree_digest, sidecar_blocks)
     }
 
     pub(crate) fn from_parts(

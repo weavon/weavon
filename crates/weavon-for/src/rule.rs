@@ -32,12 +32,15 @@ wire_enum! {
     /// How serious a diagnostic is.
     ///
     /// A pack uses `Error` when the destination states a requirement or says that it can reject
-    /// the file, and `Warning` when the destination recommends or only warns.
+    /// the file, `Warning` when the destination recommends or only warns, and `Info` for
+    /// informational upstream messages.
     Severity {
         /// The destination can reject the submission.
         Error => "error",
         /// The destination accepts the submission.
         Warning => "warning",
+        /// Informational message that does not fail or warn on the submission.
+        Info => "info",
     }
 }
 

@@ -25,7 +25,7 @@
 //! A measurement of only a part of a file is not a fact. A page with a filter that this crate
 //! does not run, for example, gives a [`Gap`] for each check that needs all pages.
 //!
-//! The crate has no dependency, it opens no file and it runs no program that a file contains.
+//! The crate opens no file and runs no program that a file contains.
 //! [`Limits`] bounds the work on a hostile file.
 
 #![forbid(unsafe_code)]
@@ -34,7 +34,6 @@
 mod bridge;
 mod docx_inspect;
 mod error;
-mod flate;
 mod geometry;
 mod image_inspect;
 mod link;
@@ -44,6 +43,7 @@ mod typeface;
 
 pub use bridge::{
     Check, Element, ExtractedFact, ExtractedFactSet, FactValue, FileKind, Gap, Unit, inspect,
+    inspect_document,
 };
 pub use docx_inspect::{
     ApplicationPart, DocxFacts, DocxSection, DocxTextUse, LineSpacing, Margins, ParagraphUse,
@@ -59,15 +59,7 @@ pub use pdf_inspect::{
 pub use role::TextRole;
 
 fn crc32(bytes: &[u8]) -> u32 {
-    static TABLE: std::sync::LazyLock<[u32; 256]> = std::sync::LazyLock::new(|| {
-        std::array::from_fn(|i| {
-            (0..8).fold(i as u32, |crc, _| {
-                (crc >> 1) ^ if crc & 1 == 1 { 0xedb88320 } else { 0 }
-            })
-        })
-    });
-    !bytes.iter().fold(u32::MAX, |crc, byte| {
-        let index = usize::from(crc as u8 ^ byte);
-        (crc >> 8) ^ TABLE.get(index).copied().unwrap_or_default()
-    })
+    let mut crc = flate2::Crc::new();
+    crc.update(bytes);
+    crc.sum()
 }

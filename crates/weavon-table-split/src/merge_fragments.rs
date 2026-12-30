@@ -247,7 +247,7 @@ fn layout(above: &TableGrid, below: &TableGrid, places: &[Place]) -> Option<Layo
             Place::New => columns.push((*column, None)),
         }
     }
-    columns.sort_by(|a, b| {
+    weavon_base::sort::sort_by(&mut columns, |a, b| {
         text_range(&a.0)
             .center()
             .total_cmp(&text_range(&b.0).center())

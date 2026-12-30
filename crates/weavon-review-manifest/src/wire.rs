@@ -1,13 +1,13 @@
 //! The `weavon.review_manifest` JSON of both manifest forms.
 
-use std::borrow::Cow;
-use std::fmt::Display;
 use std::hash::Hash;
 use std::str::FromStr;
 
+use weavon_base::json::{JsonKind, JsonRef};
+
 use crate::crypto::HmacTag;
 use crate::ids::{InvalidValue, ParaId, is_positive_number};
-use crate::json::{Json, parse};
+use crate::json::{self, Writer, parse};
 use crate::manifest::{
     CustomXmlPackaging, EmbeddedCustomXmlManifest, EmbeddedEntry, ExportOptions,
     LocalSidecarManifest, MAX_REVISION_ID, ManifestError, ManifestProblem, REVISION_ID_RANGE,
@@ -26,91 +26,49 @@ const SIDECAR: &str = "local_sidecar";
 const DIGEST_BASIS: &str = "exported_docx_readback_v1";
 const VERBATIM_KINDS: [&str; 2] = ["code_block", "raw_block"];
 
-/// An object under construction. An optional field with no value is absent.
-struct Object(Vec<(Cow<'static, str>, Json)>);
-
-impl Object {
-    fn new() -> Self {
-        Object(Vec::new())
-    }
-
-    fn manifest(packaging: &str) -> Self {
-        Self::new()
-            .text("schema", MANIFEST_SCHEMA)
-            .text("schema_version", SCHEMA_VERSION)
-            .text("packaging", packaging)
-    }
-
-    fn field(mut self, key: &'static str, value: Json) -> Self {
-        self.0.push((Cow::Borrowed(key), value));
-        self
-    }
-
-    fn text(self, key: &'static str, value: impl Display) -> Self {
-        self.field(key, Json::string(value))
-    }
-
-    fn optional_text(self, key: &'static str, value: Option<impl Display>) -> Self {
-        match value {
-            Some(value) => self.text(key, value),
-            None => self,
-        }
-    }
-
-    fn optional_integer(self, key: &'static str, value: Option<u32>) -> Self {
-        match value {
-            Some(value) => self.field(key, Json::Integer(value.into())),
-            None => self,
-        }
-    }
-
-    fn optional_list(self, key: &'static str, items: Vec<Json>) -> Self {
-        if items.is_empty() {
-            self
-        } else {
-            self.field(key, Json::Array(items))
-        }
-    }
-
-    fn done(self) -> Json {
-        Json::Object(self.0)
-    }
+fn write_header(w: &mut Writer<'_>, packaging: &str) {
+    w.str("schema", MANIFEST_SCHEMA);
+    w.str("schema_version", SCHEMA_VERSION);
+    w.str("packaging", packaging);
 }
 
 impl EmbeddedCustomXmlManifest {
     /// Returns the canonical JSON of the manifest: one line with the fields in
     /// schema order. The same manifest always gives the same bytes.
     pub fn to_json(&self) -> String {
-        let packaging = Object::new()
-            .text(
-                "item_path",
-                format_args!("customXml/item{}.xml", self.packaging().item()),
-            )
-            .text("namespace_uri", MANIFEST_NAMESPACE)
-            .field("strip_on_redact", Json::Bool(true))
-            .optional_list(
-                "strip_on_filing_profiles",
-                self.packaging()
-                    .strip_on_filing_profiles()
-                    .iter()
-                    .map(Json::string)
-                    .collect(),
-            );
-        let entries = self.entries().iter().map(|entry| {
-            Object::new()
-                .text("block_id", &entry.block_id)
-                .text("kind", entry.kind)
-                .optional_integer("para_id_hint", entry.para_id_hint.map(ParaId::get))
-                .optional_text("exported_hmac_sha256", entry.exported_hmac_sha256)
-                .done()
+        let mut out = String::new();
+        Writer::object(&mut out, |w| {
+            write_header(w, EMBEDDED);
+            w.display("review_id", self.review_id());
+            w.display("weavon_version", self.weavon_version());
+            w.sub_object("custom_xml_packaging", |p| {
+                p.display(
+                    "item_path",
+                    format_args!("customXml/item{}.xml", self.packaging().item()),
+                );
+                p.str("namespace_uri", MANIFEST_NAMESPACE);
+                p.bool("strip_on_redact", true);
+                let profiles = self.packaging().strip_on_filing_profiles();
+                if !profiles.is_empty() {
+                    p.array("strip_on_filing_profiles", |arr| {
+                        for profile in profiles {
+                            arr.str(&profile.to_string());
+                        }
+                    });
+                }
+            });
+            w.array("entries", |arr| {
+                for entry in self.entries() {
+                    arr.object(|e| {
+                        e.display("block_id", &entry.block_id);
+                        e.display("kind", entry.kind);
+                        e.opt_u32("para_id_hint", entry.para_id_hint.map(ParaId::get));
+                        e.opt_display("exported_hmac_sha256", entry.exported_hmac_sha256);
+                    });
+                }
+            });
         });
-        Object::manifest(EMBEDDED)
-            .text("review_id", self.review_id())
-            .text("weavon_version", self.weavon_version())
-            .field("custom_xml_packaging", packaging.done())
-            .field("entries", Json::Array(entries.collect()))
-            .done()
-            .render()
+        out
     }
 
     /// Reads the JSON of an embedded manifest.
@@ -132,56 +90,84 @@ impl LocalSidecarManifest {
     pub fn to_json(&self) -> String {
         let record = self.record();
         let options = &record.export_options;
-        let export_options = Object::new()
-            .text("compat_mode", options.compat_mode)
-            .text("track_changes", options.track_changes)
-            .field("number_sections", Json::Bool(options.number_sections))
-            .field("toc", Json::Bool(options.toc))
-            .optional_list(
-                "extensions",
-                options.extensions.iter().map(Json::string).collect(),
-            )
-            .optional_text("reference_doc_digest", options.reference_doc_digest)
-            .optional_text("template_digest", options.template_digest);
-        let blocks = self.blocks().iter().enumerate().map(|(order, block)| {
-            Object::new()
-                .field("order", Json::Integer(order as u64))
-                .text("block_id", &block.block_id)
-                .text("locator", &block.locator)
-                .text("kind", block.kind)
-                .text("exported_digest_sha256", block.exported_digest_sha256)
-                .text("exported_hmac_sha256", block.exported_hmac_sha256)
-                .optional_text("source_locator", block.source_locator.as_ref())
-                .optional_integer("para_id_hint", block.para_id_hint.map(ParaId::get))
-                .done()
+        let mut out = String::new();
+        Writer::object(&mut out, |w| {
+            write_header(w, SIDECAR);
+            w.display("review_id", &record.review_id);
+            w.display("weavon_version", &record.weavon_version);
+            w.display("source_format", record.source_format);
+            w.display("source_digest", record.source_digest);
+            w.str("digest_basis", DIGEST_BASIS);
+            w.display("content_tree_digest", self.content_tree_digest());
+            w.opt_display("exported_docx_digest", record.exported_docx_digest);
+            w.display("hmac_key_ref", self.hmac_key_ref());
+            w.sub_object("export_options", |o| {
+                o.display("compat_mode", options.compat_mode);
+                o.display("track_changes", options.track_changes);
+                o.bool("number_sections", options.number_sections);
+                o.bool("toc", options.toc);
+                if !options.extensions.is_empty() {
+                    o.array("extensions", |arr| {
+                        for ext in &options.extensions {
+                            arr.str(ext);
+                        }
+                    });
+                }
+                o.opt_display("reference_doc_digest", options.reference_doc_digest);
+                o.opt_display("template_digest", options.template_digest);
+            });
+            w.sub_object("normalization", |n| {
+                n.str("unicode_form", "NFC");
+                n.str("prose_whitespace", "collapse_inline");
+                n.str("verbatim_whitespace", "preserve_verbatim");
+                n.array("verbatim_block_kinds", |arr| {
+                    for kind in VERBATIM_KINDS {
+                        arr.str(kind);
+                    }
+                });
+                n.str("hash_algorithm", "sha256");
+            });
+            w.array("blocks", |arr| {
+                for (order, block) in self.blocks().iter().enumerate() {
+                    arr.object(|b| {
+                        b.u64("order", order as u64);
+                        b.display("block_id", &block.block_id);
+                        b.display("locator", &block.locator);
+                        b.display("kind", block.kind);
+                        b.display("exported_digest_sha256", block.exported_digest_sha256);
+                        b.display("exported_hmac_sha256", block.exported_hmac_sha256);
+                        b.opt_display("source_locator", block.source_locator.as_ref());
+                        b.opt_u32("para_id_hint", block.para_id_hint.map(ParaId::get));
+                    });
+                }
+            });
+            if let Some(snapshot) = &record.snapshot_ref {
+                w.sub_object("snapshot_ref", |s| match snapshot {
+                    SnapshotRef::GitObject { oid } => {
+                        s.str("kind", "git_object");
+                        s.display("oid", oid);
+                    }
+                    SnapshotRef::LocalSnapshot { relative_path } => {
+                        s.str("kind", "local_snapshot");
+                        s.display("relative_path", relative_path);
+                    }
+                    SnapshotRef::SentCopy {
+                        exported_docx_digest,
+                    } => {
+                        s.str("kind", "sent_copy");
+                        s.display("exported_docx_digest", exported_docx_digest);
+                    }
+                });
+            }
+            if !record.prior_author_revision_ids.is_empty() {
+                w.array("prior_author_revision_ids", |arr| {
+                    for &id in &record.prior_author_revision_ids {
+                        arr.u64(u64::from(id));
+                    }
+                });
+            }
         });
-        let object = Object::manifest(SIDECAR)
-            .text("review_id", &record.review_id)
-            .text("weavon_version", &record.weavon_version)
-            .text("source_format", record.source_format)
-            .text("source_digest", record.source_digest)
-            .text("digest_basis", DIGEST_BASIS)
-            .text("content_tree_digest", self.content_tree_digest())
-            .optional_text("exported_docx_digest", record.exported_docx_digest)
-            .text("hmac_key_ref", self.hmac_key_ref())
-            .field("export_options", export_options.done())
-            .field("normalization", normalization().done())
-            .field("blocks", Json::Array(blocks.collect()));
-        let object = match &record.snapshot_ref {
-            Some(snapshot) => object.field("snapshot_ref", snapshot_json(snapshot)),
-            None => object,
-        };
-        object
-            .optional_list(
-                "prior_author_revision_ids",
-                record
-                    .prior_author_revision_ids
-                    .iter()
-                    .map(|id| Json::Integer((*id).into()))
-                    .collect(),
-            )
-            .done()
-            .render()
+        out
     }
 
     /// Reads the JSON of a local sidecar manifest.
@@ -201,33 +187,6 @@ fn wrong_packaging(expected: &'static str) -> ManifestError {
     ManifestError::invalid("$.packaging", InvalidValue::new(expected))
 }
 
-fn normalization() -> Object {
-    Object::new()
-        .text("unicode_form", "NFC")
-        .text("prose_whitespace", "collapse_inline")
-        .text("verbatim_whitespace", "preserve_verbatim")
-        .field(
-            "verbatim_block_kinds",
-            Json::Array(VERBATIM_KINDS.iter().map(Json::string).collect()),
-        )
-        .text("hash_algorithm", "sha256")
-}
-
-fn snapshot_json(snapshot: &SnapshotRef) -> Json {
-    match snapshot {
-        SnapshotRef::GitObject { oid } => Object::new().text("kind", "git_object").text("oid", oid),
-        SnapshotRef::LocalSnapshot { relative_path } => Object::new()
-            .text("kind", "local_snapshot")
-            .text("relative_path", relative_path),
-        SnapshotRef::SentCopy {
-            exported_docx_digest,
-        } => Object::new()
-            .text("kind", "sent_copy")
-            .text("exported_docx_digest", exported_docx_digest),
-    }
-    .done()
-}
-
 impl ReviewManifest {
     /// Reads the JSON of a manifest of any form.
     ///
@@ -238,11 +197,11 @@ impl ReviewManifest {
     ///
     /// Returns an error when the text is not a valid manifest.
     pub fn from_json(text: &str) -> Result<Self, ManifestError> {
-        let value = parse(text).map_err(|error| {
+        let parsed = parse(text).map_err(|error| {
             let (offset, detail) = (error.offset, error.detail);
             ManifestError::new("$", ManifestProblem::Syntax { offset, detail })
         })?;
-        let mut root = Fields::new("$".to_owned(), value)?;
+        let mut root = Fields::new("$".to_owned(), parsed.root())?;
         root.constant("schema", MANIFEST_SCHEMA)?;
         root.constant("schema_version", SCHEMA_VERSION)?;
         let packaging = root.text("packaging")?;
@@ -262,11 +221,12 @@ impl ReviewManifest {
     }
 }
 
-fn read_embedded(mut root: Fields) -> Result<EmbeddedCustomXmlManifest, ManifestError> {
+#[inline(never)]
+fn read_embedded(mut root: Fields<'_>) -> Result<EmbeddedCustomXmlManifest, ManifestError> {
     let review_id = root.parsed("review_id")?;
     let weavon_version = root.parsed("weavon_version")?;
     let mut packaging = root.object("custom_xml_packaging")?;
-    let entries = root.objects("entries")?;
+    let entries_raw = root.objects("entries")?;
     root.finish()?;
 
     let item_path = packaging.text("item_path")?;
@@ -287,37 +247,69 @@ fn read_embedded(mut root: Fields) -> Result<EmbeddedCustomXmlManifest, Manifest
         packaging.unique_list("strip_on_filing_profiles", |item| string(item)?.parse())?;
     packaging.finish()?;
 
-    let entries = entries
-        .into_iter()
-        .map(|mut entry| {
-            let read = EmbeddedEntry {
-                block_id: entry.parsed("block_id")?,
-                kind: entry.parsed("kind")?,
-                para_id_hint: entry.para_id_hint()?,
-                exported_hmac_sha256: entry.optional("exported_hmac_sha256", HmacTag::parse)?,
-            };
-            entry.finish().map(|()| read)
-        })
-        .collect::<Result<_, _>>()?;
+    let mut entries = Vec::with_capacity(entries_raw.len());
+    for mut entry in entries_raw {
+        let read = EmbeddedEntry {
+            block_id: entry.parsed("block_id")?,
+            kind: entry.parsed("kind")?,
+            para_id_hint: entry.para_id_hint()?,
+            exported_hmac_sha256: entry.optional("exported_hmac_sha256", HmacTag::parse)?,
+        };
+        entry.finish()?;
+        entries.push(read);
+    }
     let packaging = CustomXmlPackaging::from_parts(item.to_owned(), profiles);
     EmbeddedCustomXmlManifest::new(review_id, weavon_version, packaging, entries)
 }
 
-fn read_sidecar(mut root: Fields) -> Result<LocalSidecarManifest, ManifestError> {
-    root.constant("digest_basis", DIGEST_BASIS)?;
-    let mut fields = root.object("normalization")?;
-    if !normalization()
-        .0
-        .into_iter()
-        .all(|(key, value)| fields.take_optional(&key) == Some(value))
+#[inline(never)]
+fn check_normalization(mut fields: Fields<'_>) -> Result<(), ManifestError> {
+    let fail = |path: String| {
+        Err(ManifestError::invalid(
+            path,
+            InvalidValue::new("the normalization of schema version 1.0"),
+        ))
+    };
+    let ok_str = |fields: &mut Fields<'_>, key: &str, expected: &str| {
+        matches!(
+            fields.take_optional(key).map(|v| v.kind()),
+            Some(JsonKind::String(s)) if s == expected
+        )
+    };
+    if !ok_str(&mut fields, "unicode_form", "NFC")
+        || !ok_str(&mut fields, "prose_whitespace", "collapse_inline")
+        || !ok_str(&mut fields, "verbatim_whitespace", "preserve_verbatim")
+        || !ok_str(&mut fields, "hash_algorithm", "sha256")
     {
-        let expected = InvalidValue::new("the normalization of schema version 1.0");
-        return Err(ManifestError::invalid(fields.path, expected));
+        return fail(fields.path);
     }
-    fields.finish()?;
+    let Some(kinds) = fields.take_optional("verbatim_block_kinds") else {
+        return fail(fields.path);
+    };
+    let JsonKind::Array(len) = kinds.kind() else {
+        return fail(fields.path);
+    };
+    if len != VERBATIM_KINDS.len() {
+        return fail(fields.path);
+    }
+    for (idx, expected) in VERBATIM_KINDS.iter().enumerate() {
+        if !matches!(
+            kinds.element(idx).map(|v| v.kind()),
+            Some(JsonKind::String(s)) if s == *expected
+        ) {
+            return fail(fields.path);
+        }
+    }
+    fields.finish()
+}
+
+#[inline(never)]
+fn read_sidecar(mut root: Fields<'_>) -> Result<LocalSidecarManifest, ManifestError> {
+    root.constant("digest_basis", DIGEST_BASIS)?;
+    check_normalization(root.object("normalization")?)?;
     let hmac_key_ref = root.parsed("hmac_key_ref")?;
     let content_tree_digest = root.parsed("content_tree_digest")?;
-    let blocks = root.objects("blocks")?;
+    let blocks_raw = root.objects("blocks")?;
     let mut options = root.object("export_options")?;
     let snapshot_ref = match root.take_optional("snapshot_ref") {
         Some(value) => Some(read_snapshot(Fields::new(
@@ -337,43 +329,45 @@ fn read_sidecar(mut root: Fields) -> Result<LocalSidecarManifest, ManifestError>
             track_changes: options.parsed("track_changes")?,
             number_sections: options.boolean("number_sections")?,
             toc: options.boolean("toc")?,
-            extensions: options.unique_list("extensions", string)?,
+            extensions: options.unique_list("extensions", |v| Ok(string(v)?.to_owned()))?,
             reference_doc_digest: options.optional("reference_doc_digest", str::parse)?,
             template_digest: options.optional("template_digest", str::parse)?,
         },
         snapshot_ref,
-        prior_author_revision_ids: root
-            .unique_list("prior_author_revision_ids", revision_id)?
-            .into_iter()
-            .collect(),
+        prior_author_revision_ids: {
+            let mut ids = std::collections::BTreeSet::new();
+            for id in root.unique_list("prior_author_revision_ids", revision_id)? {
+                ids.insert(id);
+            }
+            ids
+        },
     };
     options.finish()?;
     root.finish()?;
 
-    let blocks = blocks
-        .into_iter()
-        .enumerate()
-        .map(|(order, mut block)| {
-            if block.integer("order")? != order as u64 {
-                let expected = InvalidValue::new("the position of the block, from 0");
-                return Err(ManifestError::invalid(block.path("order"), expected));
-            }
-            let read = SidecarBlock {
-                block_id: block.parsed("block_id")?,
-                locator: block.parsed("locator")?,
-                kind: block.parsed("kind")?,
-                exported_digest_sha256: block.parsed("exported_digest_sha256")?,
-                exported_hmac_sha256: block.required("exported_hmac_sha256", HmacTag::parse)?,
-                source_locator: block.optional("source_locator", str::parse)?,
-                para_id_hint: block.para_id_hint()?,
-            };
-            block.finish().map(|()| read)
-        })
-        .collect::<Result<_, _>>()?;
+    let mut blocks = Vec::with_capacity(blocks_raw.len());
+    for (order, mut block) in blocks_raw.into_iter().enumerate() {
+        if block.integer("order")? != order as u64 {
+            let expected = InvalidValue::new("the position of the block, from 0");
+            return Err(ManifestError::invalid(block.path("order"), expected));
+        }
+        let read = SidecarBlock {
+            block_id: block.parsed("block_id")?,
+            locator: block.parsed("locator")?,
+            kind: block.parsed("kind")?,
+            exported_digest_sha256: block.parsed("exported_digest_sha256")?,
+            exported_hmac_sha256: block.required("exported_hmac_sha256", HmacTag::parse)?,
+            source_locator: block.optional("source_locator", str::parse)?,
+            para_id_hint: block.para_id_hint()?,
+        };
+        block.finish()?;
+        blocks.push(read);
+    }
     LocalSidecarManifest::from_parts(record, hmac_key_ref, content_tree_digest, blocks)
 }
 
-fn read_snapshot(mut fields: Fields) -> Result<SnapshotRef, ManifestError> {
+#[inline(never)]
+fn read_snapshot(mut fields: Fields<'_>) -> Result<SnapshotRef, ManifestError> {
     let kind = fields.text("kind")?;
     let snapshot = match kind.as_str() {
         "git_object" => SnapshotRef::GitObject {
@@ -394,33 +388,50 @@ fn read_snapshot(mut fields: Fields) -> Result<SnapshotRef, ManifestError> {
 }
 
 /// The fields of an object that the reader did not take yet.
-struct Fields {
+struct Fields<'a> {
     path: String,
-    left: Vec<(Cow<'static, str>, Json)>,
+    left: Vec<(&'a str, JsonRef<'a>)>,
 }
 
-impl Fields {
-    fn new(path: String, value: Json) -> Result<Self, ManifestError> {
-        match value {
-            Json::Object(left) => Ok(Fields { path, left }),
+impl<'a> Fields<'a> {
+    #[inline(never)]
+    fn new(path: String, value: JsonRef<'a>) -> Result<Self, ManifestError> {
+        match value.kind() {
+            JsonKind::Object(len) => {
+                let mut left = Vec::with_capacity(len);
+                for i in 0..len {
+                    if let Some(pair) = value.field(i) {
+                        left.push(pair);
+                    }
+                }
+                Ok(Fields { path, left })
+            }
             _ => Err(ManifestError::invalid(path, InvalidValue::new("an object"))),
         }
     }
 
+    #[inline(never)]
     fn path(&self, key: &str) -> String {
         format!("{}.{key}", self.path)
     }
 
-    fn take_optional(&mut self, key: &str) -> Option<Json> {
-        let index = self.left.iter().position(|(name, _)| name == key)?;
+    #[inline(never)]
+    fn take_optional(&mut self, key: &str) -> Option<JsonRef<'a>> {
+        let index = self.left.iter().position(|(name, _)| *name == key)?;
         Some(self.left.swap_remove(index).1)
     }
 
-    fn take(&mut self, key: &str) -> Result<Json, ManifestError> {
-        self.take_optional(key)
-            .ok_or_else(|| ManifestError::new(self.path(key), ManifestProblem::Missing))
+    #[inline(never)]
+    fn take(&mut self, key: &str) -> Result<JsonRef<'a>, ManifestError> {
+        self.take_optional(key).ok_or_else(|| self.missing(key))
     }
 
+    #[inline(never)]
+    fn missing(&self, key: &str) -> ManifestError {
+        ManifestError::new(self.path(key), ManifestProblem::Missing)
+    }
+
+    #[inline(never)]
     fn finish(self) -> Result<(), ManifestError> {
         match self.left.first() {
             Some((key, _)) => Err(ManifestError::new(self.path(key), ManifestProblem::Unknown)),
@@ -428,92 +439,121 @@ impl Fields {
         }
     }
 
+    #[inline(never)]
     fn invalid(&self, key: &str, expected: &'static str) -> ManifestError {
         ManifestError::invalid(self.path(key), InvalidValue::new(expected))
+    }
+
+    #[inline(never)]
+    fn invalid_value(&self, key: &str, error: InvalidValue) -> ManifestError {
+        ManifestError::invalid(self.path(key), error)
+    }
+
+    #[inline(never)]
+    fn optional_str(&mut self, key: &str) -> Result<Option<&'a str>, ManifestError> {
+        match self.take_optional(key) {
+            None => Ok(None),
+            Some(node) => match node.kind() {
+                JsonKind::String(text) => Ok(Some(text)),
+                _ => Err(self.invalid(key, "a string")),
+            },
+        }
+    }
+
+    #[inline(never)]
+    fn required_str(&mut self, key: &str) -> Result<&'a str, ManifestError> {
+        self.optional_str(key)?.ok_or_else(|| self.missing(key))
     }
 
     fn optional<T>(
         &mut self,
         key: &str,
-        read: impl FnOnce(&str) -> Result<T, InvalidValue>,
+        read: fn(&str) -> Result<T, InvalidValue>,
     ) -> Result<Option<T>, ManifestError> {
-        match self.take_optional(key) {
+        match self.optional_str(key)? {
             None => Ok(None),
-            Some(Json::String(text)) => read(&text)
+            Some(text) => read(text)
                 .map(Some)
-                .map_err(|error| ManifestError::invalid(self.path(key), error)),
-            Some(_) => Err(self.invalid(key, "a string")),
+                .map_err(|error| self.invalid_value(key, error)),
         }
     }
 
     fn required<T>(
         &mut self,
         key: &str,
-        read: impl FnOnce(&str) -> Result<T, InvalidValue>,
+        read: fn(&str) -> Result<T, InvalidValue>,
     ) -> Result<T, ManifestError> {
-        self.optional(key, read)?
-            .ok_or_else(|| ManifestError::new(self.path(key), ManifestProblem::Missing))
+        let text = self.required_str(key)?;
+        read(text).map_err(|error| self.invalid_value(key, error))
     }
 
     fn parsed<T: FromStr<Err = InvalidValue>>(&mut self, key: &str) -> Result<T, ManifestError> {
         self.required(key, str::parse)
     }
 
+    #[inline(never)]
     fn text(&mut self, key: &str) -> Result<String, ManifestError> {
-        self.required(key, |text| Ok(text.to_owned()))
+        self.required_str(key).map(str::to_owned)
     }
 
+    #[inline(never)]
     fn constant(&mut self, key: &str, expected: &'static str) -> Result<(), ManifestError> {
-        self.required(key, |text| {
-            (text == expected)
-                .then_some(())
-                .ok_or(InvalidValue::new(expected))
-        })
+        let text = self.required_str(key)?;
+        if text == expected {
+            Ok(())
+        } else {
+            Err(self.invalid(key, expected))
+        }
     }
 
+    #[inline(never)]
     fn boolean(&mut self, key: &str) -> Result<bool, ManifestError> {
-        match self.take(key)? {
-            Json::Bool(value) => Ok(value),
+        match self.take(key)?.kind() {
+            JsonKind::Bool(value) => Ok(value),
             _ => Err(self.invalid(key, "true or false")),
         }
     }
 
+    #[inline(never)]
     fn integer(&mut self, key: &str) -> Result<u64, ManifestError> {
-        match self.take(key)? {
-            Json::Integer(value) => Ok(value),
-            _ => Err(self.invalid(key, "an integer")),
-        }
+        json::integer(self.take(key)?).ok_or_else(|| self.invalid(key, "an integer"))
     }
 
+    #[inline(never)]
     fn para_id_hint(&mut self) -> Result<Option<ParaId>, ManifestError> {
         const KEY: &str = "para_id_hint";
         const EXPECTED: &str = "an integer from 1 to 2147483647";
         match self.take_optional(KEY) {
             None => Ok(None),
-            Some(Json::Integer(value)) => u32::try_from(value)
-                .ok()
+            Some(node) => json::integer(node)
+                .and_then(|value| u32::try_from(value).ok())
                 .and_then(|value| ParaId::new(value).ok())
                 .map(Some)
                 .ok_or_else(|| self.invalid(KEY, EXPECTED)),
-            Some(_) => Err(self.invalid(KEY, EXPECTED)),
         }
     }
 
-    fn object(&mut self, key: &str) -> Result<Fields, ManifestError> {
+    #[inline(never)]
+    fn object(&mut self, key: &str) -> Result<Fields<'a>, ManifestError> {
         let value = self.take(key)?;
         Fields::new(self.path(key), value)
     }
 
-    fn objects(&mut self, key: &str) -> Result<Vec<Fields>, ManifestError> {
-        let Json::Array(items) = self.take(key)? else {
+    #[inline(never)]
+    fn objects(&mut self, key: &str) -> Result<Vec<Fields<'a>>, ManifestError> {
+        let arr = self.take(key)?;
+        let JsonKind::Array(len) = arr.kind() else {
             return Err(self.invalid(key, "an array"));
         };
         let path = self.path(key);
-        items
-            .into_iter()
-            .enumerate()
-            .map(|(index, item)| Fields::new(format!("{path}[{index}]"), item))
-            .collect()
+        let mut out = Vec::with_capacity(len);
+        for index in 0..len {
+            let item = arr
+                .element(index)
+                .ok_or_else(|| self.invalid(key, "an array"))?;
+            out.push(Fields::new(format!("{path}[{index}]"), item)?);
+        }
+        Ok(out)
     }
 
     /// Returns the items of an optional list. A list that is there has one or
@@ -521,42 +561,42 @@ impl Fields {
     fn unique_list<T: Eq + Hash>(
         &mut self,
         key: &str,
-        read: impl Fn(Json) -> Result<T, InvalidValue>,
+        read: fn(JsonRef<'_>) -> Result<T, InvalidValue>,
     ) -> Result<Vec<T>, ManifestError> {
         let Some(value) = self.take_optional(key) else {
             return Ok(Vec::new());
         };
         let path = self.path(key);
-        let Json::Array(items) = value else {
+        let JsonKind::Array(len) = value.kind() else {
             return Err(self.invalid(key, "an array"));
         };
-        if items.is_empty() {
+        if len == 0 {
             return Err(ManifestError::new(path, ManifestProblem::Empty));
         }
         let item_path = |index| format!("{path}[{index}]");
-        let items = items
-            .into_iter()
-            .enumerate()
-            .map(|(index, item)| {
-                read(item).map_err(|error| ManifestError::invalid(item_path(index), error))
-            })
-            .collect::<Result<Vec<T>, _>>()?;
+        let mut items = Vec::with_capacity(len);
+        for index in 0..len {
+            let item = value
+                .element(index)
+                .ok_or_else(|| self.invalid(key, "an array"))?;
+            items
+                .push(read(item).map_err(|error| ManifestError::invalid(item_path(index), error))?);
+        }
         check_unique(items.iter().enumerate(), item_path)?;
         Ok(items)
     }
 }
 
-fn string(value: Json) -> Result<String, InvalidValue> {
-    match value {
-        Json::String(text) => Ok(text),
+fn string(value: JsonRef<'_>) -> Result<&str, InvalidValue> {
+    match value.kind() {
+        JsonKind::String(text) => Ok(text),
         _ => Err(InvalidValue::new("a string")),
     }
 }
 
-fn revision_id(value: Json) -> Result<u32, InvalidValue> {
-    match value {
-        Json::Integer(id) => u32::try_from(id).ok().filter(|id| *id <= MAX_REVISION_ID),
-        _ => None,
-    }
-    .ok_or(REVISION_ID_RANGE)
+fn revision_id(value: JsonRef<'_>) -> Result<u32, InvalidValue> {
+    json::integer(value)
+        .and_then(|id| u32::try_from(id).ok())
+        .filter(|id| *id <= MAX_REVISION_ID)
+        .ok_or(REVISION_ID_RANGE)
 }

@@ -105,7 +105,11 @@ impl McpServer {
                 });
                 return Ok(Out::object(&json.into_string()));
             }
-            _ => return Err(ToolError::option("Use numbers or cells with extract.")),
+            _ => {
+                return Err(ToolError::option(
+                    "Use numbers, cells or review with extract.",
+                ));
+            }
         }
         .map_err(ToolError::option)?;
         Ok(Out::Members(format!(
@@ -137,13 +141,16 @@ impl McpServer {
             )));
         }
         if a.str("checks") == Some("access") {
-            let (bytes, _) = self.source_at(path, a, cx)?;
-            let report =
-                weavon_pdf::check_pdf_compliance(&bytes, weavon_pdf::ComplianceStandard::PdfUa1);
+            let (bytes, name) = self.source_at(path, a, cx)?;
+            let report = weavon::destination::check_access(
+                name.as_deref().unwrap_or(document_tools::UNNAMED_SOURCE),
+                &bytes,
+            )
+            .map_err(ToolError::option)?;
             return Ok(Out::Members(format!(
                 r#""access":{},"status":{}"#,
-                report.format_json().trim(),
-                i32::from(!report.passed)
+                report.json.trim(),
+                report.status
             )));
         }
         let (lint, injection) = match a.str("checks").unwrap_or("all") {
@@ -152,7 +159,7 @@ impl McpServer {
             "all" => (true, true),
             _ => {
                 return Err(ToolError::option(
-                    "Give `lint`, `injection` or `all` for `checks`.",
+                    "Give `lint`, `injection`, `truth`, `access` or `all` for `checks`.",
                 ));
             }
         };
@@ -768,6 +775,51 @@ mod tests {
                 .unwrap()
                 .len(),
             3
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mcp_diff_matrix_order_access_html_and_inspect_schema() {
+        let root = temp_root("mcp-pr15-16");
+        std::fs::write(
+            root.join("ok.html"),
+            "<!DOCTYPE html><html lang=\"en\"><head><title>Eq</title></head><body><math aria-label=\"x\"><mi>x</mi></math></body></html>",
+        )
+        .unwrap();
+        let server = server(&root);
+        let (failed, checked) = structured(
+            &server,
+            "check",
+            json!({"path": "ok.html", "checks": "access"}),
+        );
+        assert!(!failed, "{checked}");
+        assert_eq!(checked["access"]["standard"], "html-access");
+        assert_eq!(checked["access"]["passed"], true);
+
+        let (failed, matrix) = structured(
+            &server,
+            "diff",
+            json!({"old": "# 1 Payment\n\nPay 30 days.\n", "new": "# 1 Payment\n\nPay 60 days.\n", "to": "matrix"}),
+        );
+        assert!(!failed, "{matrix}");
+        assert_eq!(matrix["matrix"]["documents"], json!(["old", "new"]));
+
+        let list: Value = serde_json::from_str(
+            &server
+                .handle(br#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#)
+                .unwrap(),
+        )
+        .unwrap();
+        let inspect_tool = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "inspect")
+            .unwrap();
+        assert_eq!(
+            inspect_tool["inputSchema"]["properties"]["extract"]["enum"],
+            json!(["numbers", "cells", "review"])
         );
         std::fs::remove_dir_all(root).unwrap();
     }

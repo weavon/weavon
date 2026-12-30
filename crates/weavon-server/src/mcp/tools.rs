@@ -389,6 +389,10 @@ impl Listed {
                     r#""checks":{"type":"string","enum":["lint","injection","truth","access","all"],"default":"all"}"#
                 )
                 .to_owned(),
+                "extract" => cold!(
+                    r#""extract":{"type":"string","enum":["numbers","cells","review"]}"#
+                )
+                .to_owned(),
                 _ => weavon_data::concat4("\"", param.name, "\":", param.kind.schema()),
             })
             .collect();
@@ -905,7 +909,13 @@ mod tests {
                     fields["checks"],
                     json!({"type":"string","enum":["lint","injection","truth","access","all"],"default":"all"})
                 ),
-                "inspect" => assert_eq!(fields["address"]["type"], "string"),
+                "inspect" => {
+                    assert_eq!(fields["address"]["type"], "string");
+                    assert_eq!(
+                        fields["extract"],
+                        json!({"type":"string","enum":["numbers","cells","review"]})
+                    );
+                }
                 "edit" => {
                     for key in ["address", "analysis_id", "expect_sha256"] {
                         assert_eq!(fields[key]["type"], "string");

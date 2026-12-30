@@ -224,7 +224,7 @@ pub(super) fn sweep_overlaps(
         return Ok(());
     }
     charge_sort_steps(rows.len(), fuel)?;
-    rows.sort_unstable_by(|&(a, _), &(b, _)| {
+    weavon_base::sort::sort_unstable_by(&mut rows, |&(a, _), &(b, _)| {
         atoms[a]
             .bbox_pt()
             .y0()
@@ -245,7 +245,9 @@ pub(super) fn sweep_overlaps(
         events.push((b.x1(), false, row), fuel)?;
     }
     charge_sort_steps(events.len(), fuel)?;
-    events.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    weavon_base::sort::sort_unstable_by(&mut events, |a, b| {
+        a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2))
+    });
     let mut stack = BoundedVec::new();
     stack.try_reserve_exact(base.ilog2() as usize + 1, fuel)?;
     for &(_, start, row) in events.iter() {

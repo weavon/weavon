@@ -48,8 +48,8 @@ pub(crate) fn regions(lines: &[GridLine]) -> (Vec<Region>, Vec<GridLine>) {
             None => open.extend(across),
         }
     }
-    open.sort_by(|a, b| a.at.total_cmp(&b.at));
-    regions.sort_by(|a, b| a.y.lo.total_cmp(&b.y.lo));
+    weavon_base::sort::sort_by(&mut open, |a, b| a.at.total_cmp(&b.at));
+    weavon_base::sort::sort_by(&mut regions, |a, b| a.y.lo.total_cmp(&b.y.lo));
     (regions, open)
 }
 
@@ -87,13 +87,13 @@ fn root(parent: &mut [usize], mut index: usize) -> usize {
 }
 
 fn merge_collinear(mut lines: Vec<GridLine>) -> Vec<GridLine> {
-    lines.sort_by(|a, b| a.at.total_cmp(&b.at));
+    weavon_base::sort::sort_by(&mut lines, |a, b| a.at.total_cmp(&b.at));
     let mut merged: Vec<GridLine> = Vec::new();
     let mut start = 0;
     while let Some(first) = lines.get(start).copied() {
         let end = start + lines[start..].partition_point(|line| line.at - first.at <= ALIGN_PT);
         let group = &mut lines[start..end];
-        group.sort_by(|a, b| a.from.total_cmp(&b.from));
+        weavon_base::sort::sort_by(group, |a, b| a.from.total_cmp(&b.from));
         let in_group = merged.len();
         for line in group {
             match merged[in_group..].last_mut() {

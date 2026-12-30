@@ -152,6 +152,26 @@ pub fn inspect(
     })
 }
 
+/// Measures a document submission (DOCX or PDF). An image passed as a document records its
+/// file format without pulling in figure parsers.
+///
+/// # Errors
+///
+/// Returns [`InspectError`] when the format is unknown, damaged, or over a limit.
+pub fn inspect_document(bytes: &[u8], limits: Limits) -> Result<ExtractedFactSet, InspectError> {
+    Ok(if is_docx(bytes) {
+        ExtractedFactSet::from_docx(&inspect_docx(bytes, limits)?, FileKind::Document)
+    } else if is_pdf(bytes) {
+        ExtractedFactSet::from_pdf(&inspect_pdf(bytes, limits)?, FileKind::Document)
+    } else if let Some(name) = crate::image_inspect::sniff_image_format(bytes) {
+        let mut out = Recorder::new(FileKind::Document);
+        out.file(name, Some(bytes.len() as u64), false);
+        out.finish("the file is an image, and an image has no pages of text")
+    } else {
+        return Err(InspectError::UnknownFormat);
+    })
+}
+
 /// Collects facts and gaps. It keeps the first place of each value.
 struct Recorder {
     set: ExtractedFactSet,
@@ -390,9 +410,8 @@ impl Recorder {
         self.set
             .facts
             .retain(|fact| !withdrawn.contains(&fact.check));
-        let measured: BTreeSet<Check> = self.set.facts.iter().map(|fact| fact.check).collect();
         for check in Check::ALL {
-            if measured.contains(check) {
+            if self.set.facts.iter().any(|fact| fact.check == *check) {
                 continue;
             }
             let reason = match check {

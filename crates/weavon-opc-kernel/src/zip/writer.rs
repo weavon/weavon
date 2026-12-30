@@ -283,7 +283,7 @@ fn create<'a>(
     for (name, _) in sorted.iter() {
         charge_sort(sorted.len(), name.len(), &mut s.fuel)?;
     }
-    sorted.sort_unstable_by(|a, b| cmp(a.0, b.0));
+    weavon_base::sort::sort_unstable_by(&mut sorted, |a, b| cmp(a.0, b.0));
     if sorted.windows(2).any(|p| cmp(p[0].0, p[1].0).is_eq()) {
         return Err(DuplicateName);
     }

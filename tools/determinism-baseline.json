@@ -184,10 +184,6 @@
       1,
       "Font names enter a sorted set before publication."
     ],
-    "crates/weavon-for-inspect/src/pdf_inspect/file.rs": [
-      1,
-      "The catalog lookup accepts exactly one match."
-    ],
     "crates/weavon-highlight-core/src/tokenizer/frames.rs": [
       1,
       "Capture groups are a vector of ranges."
@@ -219,22 +215,6 @@
     "crates/weavon-index/src/segment.rs": [
       2,
       "The segment sorts entries and visits words in vector order."
-    ],
-    "crates/weavon-ixbrl/src/calc_linkbase.rs": [
-      2,
-      "Map iteration builds membership sets for winners and cycles. Calculation output follows the declared order."
-    ],
-    "crates/weavon-ixbrl/src/emit.rs": [
-      3,
-      "The facts are a vector in document order. The emitted groups are sorted."
-    ],
-    "crates/weavon-ixbrl/src/evaluate.rs": [
-      8,
-      "Facts and parts follow the filing. Reachability visits each member of a set without emitting traversal order."
-    ],
-    "crates/weavon-ixbrl/src/ixbrl.rs": [
-      5,
-      "Continuations, contexts and units are looked up by identifier. Facts retain document order."
     ],
     "crates/weavon-latex-reader-core/src/scope.rs": [
       1,
@@ -941,10 +921,6 @@
     "crates/weavon-index/src/search.rs": [
       1,
       "The ranking weight can reorder nearly tied scores."
-    ],
-    "crates/weavon-ixbrl/src/decimal.rs": [
-      1,
-      "Floating point estimates only rank candidates. The declared calculation uses exact decimals."
     ],
     "crates/weavon-latex-reader/src/parse/eval.rs": [
       10,

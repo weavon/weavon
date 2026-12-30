@@ -5,7 +5,7 @@ use crate::facts::{DocumentFacts, FactValue, Observation};
 use crate::json::Json;
 use crate::pack::{DestinationPack, PackBacking};
 use crate::rule::{Condition, Limit, Rule, RuleValue, Severity};
-use crate::upstream::{UpstreamReport, UpstreamVerdict};
+use crate::upstream::{UpstreamBinding, UpstreamReport, UpstreamVerdict, ValidationStage};
 use crate::wire::wire_enum;
 
 /// The name of the report schema.
@@ -166,6 +166,10 @@ impl<'a> ForReport<'a> {
             );
             return unusable(mismatch);
         }
+        if let Some(reason) = binding_mismatch(pack, report, facts.expected_upstream_binding()) {
+            let mismatch = whole_file("E_FOR_UPSTREAM_MISMATCH", Severity::Error, reason, run_tool);
+            return unusable(mismatch);
+        }
         let mut found: Vec<(Status, Diagnostic)> = report
             .findings
             .iter()
@@ -261,6 +265,7 @@ impl<'a> ForReport<'a> {
                 ("title", Json::text(source.title)),
                 ("url", Json::text(source.url)),
             ];
+            push_text(&mut fields, "publication_date", source.publication_date);
             push_text(&mut fields, "effective_date", source.effective_date);
             Json::Object(fields)
         });
@@ -293,11 +298,14 @@ impl<'a> ForReport<'a> {
                 UpstreamVerdict::Accepted => "accepted",
                 UpstreamVerdict::Rejected => "rejected",
             };
-            let report = vec![
+            let mut report = vec![
                 ("tool", Json::text(&upstream.tool)),
                 ("edition", Json::text(&upstream.edition)),
                 ("verdict", Json::text(verdict)),
             ];
+            if let Some(binding) = &upstream.binding {
+                report.push(("binding", binding_json(binding)));
+            }
             fields.push(("upstream", Json::Object(report)));
         }
         let diagnostics = self.diagnostics.iter().map(diagnostic_json).collect();
@@ -310,6 +318,7 @@ const fn code_letter(severity: Severity) -> char {
     match severity {
         Severity::Error => 'E',
         Severity::Warning => 'W',
+        Severity::Info => 'I',
     }
 }
 
@@ -317,7 +326,109 @@ const fn failure_status(severity: Severity) -> Status {
     match severity {
         Severity::Error => Status::Fail,
         Severity::Warning => Status::PassWithWarnings,
+        Severity::Info => Status::Pass,
     }
+}
+
+fn is_iso_date(date: &str) -> bool {
+    let b = date.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[0..4].iter().all(u8::is_ascii_digit)
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && b[8..10].iter().all(u8::is_ascii_digit)
+        && date[5..7]
+            .parse::<u8>()
+            .is_ok_and(|m| (1..=12).contains(&m))
+        && date[8..10]
+            .parse::<u8>()
+            .is_ok_and(|d| (1..=31).contains(&d))
+}
+
+fn binding_mismatch(
+    pack: &DestinationPack<'_>,
+    report: &UpstreamReport,
+    expected: Option<&UpstreamBinding>,
+) -> Option<String> {
+    if let Some(expected) = expected {
+        let Some(actual) = report.binding.as_ref() else {
+            return Some(format!(
+                "{} expected a bound upstream validation report.",
+                pack.title
+            ));
+        };
+        if actual != expected {
+            return Some(format!(
+                "The upstream validation binding does not match the input or policy for {}.",
+                pack.title
+            ));
+        }
+    }
+    if let Some(actual) = report.binding.as_ref() {
+        if actual.edition != report.edition {
+            return Some(format!(
+                "The upstream binding edition {:?} disagrees with report edition {:?}.",
+                actual.edition, report.edition
+            ));
+        }
+        if !is_iso_date(&actual.policy_date) {
+            return Some(format!(
+                "The upstream policy date {:?} is not a valid YYYY-MM-DD date.",
+                actual.policy_date
+            ));
+        }
+        if let Some(applies_from) = pack.applicability_date()
+            && actual.policy_date.as_str() < applies_from
+        {
+            return Some(format!(
+                "{} applies from {applies_from}, after policy date {}.",
+                pack.title, actual.policy_date
+            ));
+        }
+        if actual.ordered_stages.is_empty() {
+            return Some(format!(
+                "The upstream binding for {} has no validation stage.",
+                pack.title
+            ));
+        }
+    }
+    None
+}
+
+fn binding_json(binding: &UpstreamBinding) -> Json {
+    let mut fields = vec![
+        ("outer_file", Json::text(&binding.outer_file)),
+        ("xml", Json::text(&binding.xml)),
+    ];
+    push_text(&mut fields, "xmp_profile", binding.xmp_profile.as_deref());
+    fields.extend([
+        ("policy_date", Json::text(&binding.policy_date)),
+        ("edition", Json::text(&binding.edition)),
+        ("closure_digest", Json::text(&binding.closure_digest)),
+        ("engine_build", Json::text(&binding.engine_build)),
+        (
+            "ordered_stages",
+            Json::List(
+                binding
+                    .ordered_stages
+                    .iter()
+                    .map(|stage| match stage {
+                        ValidationStage::Xsd { member } => Json::Object(vec![
+                            ("kind", Json::text("xsd")),
+                            ("member", Json::text(member)),
+                        ]),
+                        ValidationStage::Schematron { member, phase } => Json::Object(vec![
+                            ("kind", Json::text("schematron")),
+                            ("member", Json::text(member)),
+                            ("phase", Json::text(phase)),
+                        ]),
+                    })
+                    .collect(),
+            ),
+        ),
+    ]);
+    Json::Object(fields)
 }
 
 fn type_not_declared(choice: &[&str]) -> Diagnostic {

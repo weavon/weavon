@@ -363,8 +363,8 @@ fn a_locator_has_the_parts_of_adr_0002() {
 fn the_parser_rejects_json_that_a_manifest_cannot_be() -> TestResult {
     let deep = "[".repeat(100_000);
     let cases = [
-        ("", "the end of the text in a value"),
-        ("{", "no key in an object"),
+        ("", "invalid JSON syntax"),
+        ("{", "invalid JSON syntax"),
         ("{\"a\":1,\"a\":2}", "a duplicate key"),
         ("{\"a\":1} x", "text after the JSON value"),
         ("{\"a\":-1}", "a value that a manifest does not use"),
@@ -377,10 +377,10 @@ fn the_parser_rejects_json_that_a_manifest_cannot_be() -> TestResult {
         ),
         ("{\"a\":\"\\ud800\"}", "an invalid escape"),
         ("{\"a\":\"\\u12é\"}", "an invalid escape"),
-        ("{\"a\":\"\n\"}", "a control character in a string"),
-        ("{\"a\":\"b", "a string with no end"),
-        ("{\"a\" 1}", "no ':' after a key"),
-        ("[1 2]", "no ',' between items"),
+        ("{\"a\":\"\n\"}", "invalid JSON syntax"),
+        ("{\"a\":\"b", "invalid JSON syntax"),
+        ("{\"a\" 1}", "invalid JSON syntax"),
+        ("[1 2]", "invalid JSON syntax"),
         (deep.as_str(), "too many nested values"),
     ];
     for (text, expected) in cases {

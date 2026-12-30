@@ -4,9 +4,9 @@ use crate::crypto::Sha256Digest;
 use crate::json::SyntaxError;
 use crate::manifest::{EmbeddedCustomXmlManifest, ManifestError, ManifestProblem};
 use crate::wire::MANIFEST_NAMESPACE;
-use crate::xml::{
-    Token, attribute, decode_bytes, decode_entities, escape_custom_xml, split_name, tokens,
-};
+use crate::xml::{decode_bytes, escape_custom_xml, split_name};
+use weavon_base::Fuel;
+use weavon_base::xml::{XmlAttribute, XmlEvent, XmlReader};
 
 const ROOT_NAME: &str = "reviewManifest";
 const DECLARATION: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
@@ -102,28 +102,38 @@ impl EmbeddedCustomXmlManifest {
         };
         let failure = |detail| syntax(SyntaxError { offset: 0, detail });
         let text = decode_bytes(bytes).ok_or(failure("bytes that are not UTF-8 or UTF-16"))?;
+        let mut fuel = Fuel::new(
+            text.len().saturating_mul(4).saturating_add(256 << 10),
+            text.len().saturating_mul(16).saturating_add(1_000_000),
+            16,
+        );
+        let mut reader = XmlReader::new(&text, &mut fuel);
         let mut json = String::new();
         let mut open: Option<&str> = None;
         let mut is_closed = false;
-        for token in tokens(&text).map_err(syntax)? {
-            match token {
-                Token::Start {
+        while let Some(event) = reader
+            .read_event()
+            .map_err(|_| failure("invalid custom XML syntax"))?
+        {
+            match event {
+                XmlEvent::Declaration { .. }
+                | XmlEvent::Comment(_)
+                | XmlEvent::ProcessingInstruction { .. } => {}
+                XmlEvent::Start {
                     name,
                     attributes,
-                    is_empty: false,
-                    ..
-                } if open.is_none() && !is_closed && is_manifest_root(name, attributes) => {
+                    empty: false,
+                } if open.is_none() && !is_closed && is_manifest_root(name, &attributes) => {
                     open = Some(name);
                 }
-                Token::End { name, .. } if open == Some(name) => {
+                XmlEvent::End(name) if open == Some(name) => {
                     open = None;
                     is_closed = true;
                 }
-                Token::Text(raw) if open.is_some() => {
-                    json += &decode_entities(raw).ok_or(failure("an invalid reference"))?;
+                XmlEvent::Text(raw) | XmlEvent::Cdata(raw) if open.is_some() => {
+                    json.push_str(&raw);
                 }
-                Token::CData(raw) if open.is_some() => json += raw,
-                Token::Text(raw) if raw.trim_ascii().is_empty() => {}
+                XmlEvent::Text(raw) if raw.trim_ascii().is_empty() => {}
                 _ => return Err(failure("content that is not one manifest element")),
             }
         }
@@ -134,7 +144,7 @@ impl EmbeddedCustomXmlManifest {
     }
 }
 
-fn is_manifest_root(name: &str, attributes: &str) -> bool {
+fn is_manifest_root(name: &str, attributes: &[XmlAttribute<'_>]) -> bool {
     let (prefix, local) = split_name(name);
     let declaration = if prefix.is_empty() {
         "xmlns".to_owned()
@@ -142,7 +152,9 @@ fn is_manifest_root(name: &str, attributes: &str) -> bool {
         format!("xmlns:{prefix}")
     };
     local == ROOT_NAME
-        && attribute(attributes, &declaration).is_some_and(|uri| uri == MANIFEST_NAMESPACE)
+        && attributes
+            .iter()
+            .any(|attr| attr.name == declaration && attr.value == MANIFEST_NAMESPACE)
 }
 
 /// Returns the GUID of the data store item. It comes from the review

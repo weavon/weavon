@@ -300,7 +300,6 @@ fn finish_unmatched_root(args: &mut Vec<String>, policy: Policy) -> Result<()> {
 pub(crate) fn policy(args: &mut Vec<String>) -> Result<Policy> {
     let mut offline = false;
     let mut watch = false;
-    let mut accessible = false;
     let mut unattended = false;
     let leading = args.len() - command_args(args).len();
     let command = args
@@ -318,17 +317,10 @@ pub(crate) fn policy(args: &mut Vec<String>) -> Result<Policy> {
             "--non-interactive" => unattended = true,
             "--offline" if command => offline = true,
             "--watch" if !command || args_are_convert => watch = true,
-            "--accessible" if !command || args_are_convert => accessible = true,
             _ => return Ok(false),
         }
         Ok(true)
     })?;
-    if accessible {
-        args.insert(
-            usize::from(args_are_convert),
-            "--pdf-standard=pdfua-1".to_owned(),
-        );
-    }
     if watch {
         if args_are_convert {
             args.remove(0);
@@ -488,16 +480,14 @@ pub(crate) fn normalize(args: &mut Vec<String>, json: JsonMode, policy: Policy) 
         }
     }
     if path == "fill" {
-        let explicit = has_option(root, &args[n..], &["--data", "--set"]);
+        let explicit = has_option(root, &args[n..], &["--data", "--set", "--flatten"]);
         let pos = operand_positions(root, &args[n..], n);
         let Some(file_idx) = pos[0] else {
             return Err(opt_err!("Use weavon fill FILE DATA."));
         };
-        target = if args[file_idx].to_ascii_lowercase().ends_with(".pdf") {
-            "pdf fill"
-        } else {
-            "edit fill"
-        };
+        let is_pdf = args[file_idx].to_ascii_lowercase().ends_with(".pdf");
+        let legacy_route = has_option(root, &args[n..], &["--in-place", "--expect-sha256"])
+            || (!is_pdf && has_option(root, &args[n..], &["--set", "--missing"]));
         if !explicit {
             let Some(data_idx) = pos[1] else {
                 return Err(opt_err!("Use weavon fill FILE DATA."));
@@ -505,6 +495,11 @@ pub(crate) fn normalize(args: &mut Vec<String>, json: JsonMode, policy: Policy) 
             let data = args.remove(data_idx);
             args.insert(n, weavon_data::concat2("--data=", &data));
         }
+        target = if legacy_route {
+            if is_pdf { "pdf fill" } else { "edit fill" }
+        } else {
+            "fill"
+        };
     }
     if path == "edit text" || path == "edit cell" {
         let (names, first, second) = if path == "edit text" {

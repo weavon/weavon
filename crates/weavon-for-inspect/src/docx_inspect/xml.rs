@@ -1,7 +1,11 @@
 //! XML parts as trees, with resolved namespaces.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+
+use weavon_base::{
+    BudgetError, Fuel,
+    xml::{XmlAttribute, XmlError, XmlEvent, XmlReader},
+};
 
 use crate::error::{Budget, InspectError};
 
@@ -29,7 +33,7 @@ impl Namespace {
             "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
             | "http://purl.oclc.org/ooxml/wordprocessingml/main" => Self::Word,
             "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
-            | "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing" => Self::WordDrawing,
+            | "http://purl.oclc.org/ooxml/wordprocessingDrawing" => Self::WordDrawing,
             "http://schemas.openxmlformats.org/drawingml/2006/main"
             | "http://purl.oclc.org/ooxml/drawingml/main" => Self::Drawing,
             "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -122,9 +126,12 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, InspectError> {
             return Err(damaged);
         }
         let units: Vec<u16> = pairs.iter().map(|pair| unit(*pair)).collect();
-        String::from_utf16(&units)
-            .map(Cow::Owned)
-            .map_err(|_| damaged)
+        let text = String::from_utf16(&units).map_err(|_| damaged)?;
+        let stripped = match text.split_once("?>") {
+            Some((decl, rest)) if decl.starts_with("<?xml") => rest.to_owned(),
+            _ => text,
+        };
+        Ok(Cow::Owned(stripped))
     };
     match bytes {
         [0xff, 0xfe, rest @ ..] => wide(rest, u16::from_le_bytes),
@@ -142,6 +149,11 @@ pub(super) fn parse<'a>(
     budget: &Budget,
 ) -> Result<Node<'a>, InspectError> {
     let damaged = InspectError::Damaged("an XML part");
+    let max_depth = depth.min(128);
+    let byte_budget = source.len().saturating_mul(16).max(65_536);
+    let step_budget = source.len().saturating_mul(32).max(65_536);
+    let mut fuel = Fuel::new(byte_budget, step_budget, max_depth);
+    let mut reader = XmlReader::new(source, &mut fuel);
     let mut open: Vec<Node<'a>> = vec![Node {
         namespace: Namespace::None,
         name: "",
@@ -149,76 +161,51 @@ pub(super) fn parse<'a>(
         children: Vec::new(),
     }];
     let mut scopes: Vec<(&'a str, Namespace, usize)> = vec![("", Namespace::None, 0)];
-    if !source.chars().all(xml_char) {
-        return Err(damaged);
-    }
-    let mut names = Vec::new();
-    let mut rest = source;
-    while !rest.is_empty() {
+
+    while let Some(event) = reader.read_event().map_err(|err| match err {
+        XmlError::Budget(BudgetError::DepthExceeded) => {
+            InspectError::OverLimit("the depth of an XML part")
+        }
+        XmlError::Budget(_) => InspectError::OverLimit("items"),
+        XmlError::ForbiddenDeclaration => InspectError::Damaged("an XML part has a document type"),
+        _ => damaged,
+    })? {
         budget.item()?;
-        let after = |mark: &str| {
-            rest.find(mark)
-                .and_then(|at| rest.get(at + mark.len()..))
-                .ok_or(damaged)
-        };
-        if !rest.starts_with('<') {
-            let end = rest.find('<').unwrap_or(rest.len());
-            let (text, next) = rest.split_at(end);
-            if text.contains("]]>") || (open.len() == 1 && !text.trim().is_empty()) {
-                return Err(damaged);
-            }
-            if let Some(parent) = open.last_mut() {
-                parent.children.push(Child::Text(unescape(text)?));
-            }
-            rest = next;
-        } else if rest.starts_with("<!--") {
-            rest = after("-->")?;
-        } else if rest.starts_with("<?") {
-            rest = after("?>")?;
-        } else if let Some(data) = rest.strip_prefix("<![CDATA[") {
-            if open.len() == 1 {
-                return Err(damaged);
-            }
-            let (text, next) = data.split_once("]]>").ok_or(damaged)?;
-            if let Some(parent) = open.last_mut() {
-                parent.children.push(Child::Text(Cow::Borrowed(text)));
-            }
-            rest = next;
-        } else if rest.starts_with("<!") {
-            return Err(InspectError::Damaged("an XML part has a document type"));
-        } else if let Some(end) = rest.strip_prefix("</") {
-            let (name, next) = end.split_once('>').ok_or(damaged)?;
-            let node = open.pop().ok_or(damaged)?;
-            let parent = open.last_mut().ok_or(damaged)?;
-            if names.pop() != Some(name.trim_end()) {
-                return Err(damaged);
-            }
-            parent.children.push(Child::Node(node));
-            let level = open.len();
-            scopes.retain(|(_, _, depth)| *depth < level);
-            rest = next;
-        } else {
-            let end = tag_end(rest).ok_or(damaged)?;
-            let tag = rest.get(1..end).ok_or(damaged)?;
-            let is_empty = tag.ends_with('/');
-            let level = open.len();
-            if level > depth.min(128) {
-                return Err(InspectError::OverLimit("the depth of an XML part"));
-            }
-            let tag = tag.strip_suffix('/').unwrap_or(tag);
-            let (name, node) = start(tag, level, &mut scopes, budget)?;
-            if is_empty {
-                scopes.retain(|(_, _, depth)| *depth < level);
-                if let Some(parent) = open.last_mut() {
-                    parent.children.push(Child::Node(node));
+        match event {
+            XmlEvent::Start {
+                name,
+                attributes,
+                empty,
+            } => {
+                let level = open.len();
+                let node = start(name, attributes, level, &mut scopes, budget)?;
+                if empty {
+                    scopes.retain(|(_, _, d)| *d < level);
+                    if let Some(parent) = open.last_mut() {
+                        parent.children.push(Child::Node(node));
+                    }
+                } else {
+                    open.push(node);
                 }
-            } else {
-                names.push(name);
-                open.push(node);
             }
-            rest = rest.get(end + 1..).unwrap_or_default();
+            XmlEvent::End(_) => {
+                let node = open.pop().ok_or(damaged)?;
+                let parent = open.last_mut().ok_or(damaged)?;
+                parent.children.push(Child::Node(node));
+                let level = open.len();
+                scopes.retain(|(_, _, d)| *d < level);
+            }
+            XmlEvent::Text(text) | XmlEvent::Cdata(text) => {
+                if let Some(parent) = open.last_mut() {
+                    parent.children.push(Child::Text(text));
+                }
+            }
+            XmlEvent::Declaration { .. }
+            | XmlEvent::Comment(_)
+            | XmlEvent::ProcessingInstruction { .. } => {}
         }
     }
+
     let document = open.pop().filter(|_| open.is_empty()).ok_or(damaged)?;
     let mut nodes = document
         .children
@@ -232,10 +219,6 @@ pub(super) fn parse<'a>(
         return Err(damaged);
     }
     Ok(root)
-}
-
-fn xml_char(c: char) -> bool {
-    matches!(c,'\t'|'\n'|'\r'|'\u{20}'..='\u{d7ff}'|'\u{e000}'..='\u{fffd}'|'\u{10000}'..='\u{10ffff}')
 }
 
 fn qualified(name: &str) -> bool {
@@ -254,62 +237,34 @@ fn qualified(name: &str) -> bool {
 }
 
 fn start<'a>(
-    tag: &'a str,
+    name: &'a str,
+    raw: Vec<XmlAttribute<'a>>,
     level: usize,
     scopes: &mut Vec<(&'a str, Namespace, usize)>,
     budget: &Budget,
-) -> Result<(&'a str, Node<'a>), InspectError> {
+) -> Result<Node<'a>, InspectError> {
     let damaged = InspectError::Damaged("an XML tag");
-    let name_end = tag
-        .find(|c: char| c.is_ascii_whitespace())
-        .unwrap_or(tag.len());
-    let (name, mut rest) = tag.split_at(name_end);
     if !qualified(name) {
         return Err(damaged);
     }
-    let mut keys = BTreeSet::new();
-    let mut raw = Vec::new();
-    loop {
-        rest = rest.trim_start();
-        if rest.is_empty() {
-            break;
-        }
-        let (key, after) = rest.split_once('=').ok_or(damaged)?;
-        let after = after.trim_start();
-        let quote = after
-            .chars()
-            .next()
-            .filter(|c| matches!(c, '"' | '\''))
-            .ok_or(damaged)?;
-        let (value, next) = after
-            .get(1..)
-            .and_then(|after| after.split_once(quote))
-            .ok_or(damaged)?;
+    for attr in &raw {
         budget.item()?;
-        let key = key.trim_end();
-        if !qualified(key)
-            || !keys.insert(key)
-            || value.contains('<')
-            || (!next.is_empty() && !next.starts_with(char::is_whitespace))
-        {
+        if !qualified(attr.name) {
             return Err(damaged);
         }
-        raw.push((key, unescape(value)?));
-        rest = next;
-    }
-    for (key, value) in &raw {
-        if let Some(prefix) = key
+        if let Some(prefix) = attr
+            .name
             .strip_prefix("xmlns:")
-            .or_else(|| (*key == "xmlns").then_some(""))
+            .or_else(|| (attr.name == "xmlns").then_some(""))
         {
-            scopes.push((prefix, Namespace::of(value), level));
+            scopes.push((prefix, Namespace::of(&attr.value), level));
         }
     }
     if scopes.len() > MAX_SCOPES {
         return Err(InspectError::OverLimit("the namespaces of an XML part"));
     }
-    let resolve = |name: &'a str, is_attribute: bool| {
-        let (prefix, local) = name.split_once(':').unwrap_or(("", name));
+    let resolve = |qname: &'a str, is_attribute: bool| {
+        let (prefix, local) = qname.split_once(':').unwrap_or(("", qname));
         if prefix.is_empty() && is_attribute {
             return Ok((Namespace::None, local));
         }
@@ -323,65 +278,19 @@ fn start<'a>(
     };
     let (namespace, local) = resolve(name, false)?;
     let mut attributes = Vec::new();
-    for (key, value) in raw {
-        if key == "xmlns" || key.starts_with("xmlns:") {
+    for attr in raw {
+        if attr.name == "xmlns" || attr.name.starts_with("xmlns:") {
             continue;
         }
-        let (namespace, local) = resolve(key, true)?;
-        attributes.push((namespace, local, value));
+        let (ns, local) = resolve(attr.name, true)?;
+        attributes.push((ns, local, attr.value));
     }
-    Ok((
-        name,
-        Node {
-            namespace,
-            name: local,
-            attributes,
-            children: Vec::new(),
-        },
-    ))
-}
-
-fn tag_end(text: &str) -> Option<usize> {
-    let mut quote = None;
-    text.bytes().position(|byte| {
-        match quote {
-            Some(open) if byte == open => quote = None,
-            Some(_) => {}
-            None if matches!(byte, b'"' | b'\'') => quote = Some(byte),
-            None => return byte == b'>',
-        }
-        false
+    Ok(Node {
+        namespace,
+        name: local,
+        attributes,
+        children: Vec::new(),
     })
-}
-
-fn unescape(text: &str) -> Result<Cow<'_, str>, InspectError> {
-    if !text.contains('&') {
-        return Ok(Cow::Borrowed(text));
-    }
-    let damaged = InspectError::Damaged("a character reference in an XML part");
-    let mut parts = text.split('&');
-    let mut out = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        let (name, after) = part.split_once(';').ok_or(damaged)?;
-        out.push(match name {
-            "lt" => '<',
-            "gt" => '>',
-            "amp" => '&',
-            "quot" => '"',
-            "apos" => '\'',
-            _ => {
-                let code = match name.strip_prefix("#x") {
-                    Some(hex) => u32::from_str_radix(hex, 16).ok(),
-                    None => name.strip_prefix('#').and_then(|code| code.parse().ok()),
-                };
-                code.and_then(char::from_u32)
-                    .filter(|c| xml_char(*c))
-                    .ok_or(damaged)?
-            }
-        });
-        out.push_str(after);
-    }
-    Ok(Cow::Owned(out))
 }
 
 #[cfg(test)]

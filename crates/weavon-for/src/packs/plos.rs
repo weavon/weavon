@@ -15,11 +15,13 @@ pub(super) const PACK: DestinationPack<'static> = DestinationPack {
         Source {
             title: "PLOS ONE, Submission guidelines",
             url: GUIDELINES,
+            publication_date: None,
             effective_date: None,
         },
         Source {
             title: "PLOS ONE, Figures",
             url: FIGURES,
+            publication_date: None,
             effective_date: None,
         },
     ],
