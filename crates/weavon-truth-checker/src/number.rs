@@ -1,7 +1,7 @@
 //! Reading of printed numbers.
 
 use crate::fixed::Fixed;
-use crate::unit::{CURRENCY_SIGNS, Currency};
+use crate::unit::{Currency, currency_signs};
 
 const MAX_DIGITS: usize = 30;
 const MAX_DECIMALS: usize = 20;
@@ -11,37 +11,12 @@ const MISSING_MARKS: &str =
     "- – — − -- --- ... … na n/a n.a. n.a nm n.m. nil (d) (s) (x) (z) (na) * ** :";
 
 /// Scale words and letters. A longer word comes before a word that it ends with.
-const SCALE_SUFFIXES: &[(&str, i32)] = &[
-    ("thousand", 3),
-    ("million", 6),
-    ("billion", 9),
-    ("trillion", 12),
-    ("mn", 6),
-    ("bn", 9),
-    ("tn", 12),
-    ("K", 3),
-    ("k", 3),
-    ("M", 6),
-    ("m", 6),
-    ("B", 9),
-    ("T", 12),
-];
+const SCALE_SUFFIXES: &str =
+    "thousand:3 million:6 billion:9 trillion:12 mn:6 bn:9 tn:12 K:3 k:3 M:6 m:6 B:9 T:12";
 
-const POINT_SUFFIXES: &[(&str, Mark)] = &[
-    ("percentage points", Mark::PercentagePoints),
-    ("percentage point", Mark::PercentagePoints),
-    ("basis points", Mark::BasisPoints),
-    ("basis point", Mark::BasisPoints),
-    ("percent", Mark::Percent),
-    ("ppts", Mark::PercentagePoints),
-    ("ppt", Mark::PercentagePoints),
-    ("bps", Mark::BasisPoints),
-    ("bp", Mark::BasisPoints),
-    ("pp", Mark::PercentagePoints),
-    ("%", Mark::Percent),
-    ("x", Mark::Multiple),
-    ("×", Mark::Multiple),
-];
+const POINT_SUFFIXES: &str = "percentage points:P|percentage point:P|basis points:B|basis point:B|percent:%|ppts:P|ppt:P|bps:B|bp:B|pp:P|%:%|x:X|×:X";
+
+const CREDIT_SUFFIXES: &str = "CR:1 DR:0 Cr:1 Dr:0";
 
 /// The unit sign printed with a number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,19 +203,23 @@ impl<'a> Affixes<'a> {
             } else if let Some((inner, currency)) = strip_currency(rest) {
                 found.set_mark(Mark::Currency(currency))?;
                 found.digits = inner;
-            } else if let Some((inner, mark)) = strip_suffix(rest, POINT_SUFFIXES) {
+            } else if let Some((inner, tag)) = strip_tagged(rest, POINT_SUFFIXES, '|') {
+                let mark = match tag {
+                    "P" => Mark::PercentagePoints,
+                    "B" => Mark::BasisPoints,
+                    "%" => Mark::Percent,
+                    _ => Mark::Multiple,
+                };
                 found.set_mark(mark)?;
                 found.digits = inner;
-            } else if let Some((inner, scale)) = strip_suffix(rest, SCALE_SUFFIXES) {
+            } else if let Some((inner, tag)) = strip_tagged(rest, SCALE_SUFFIXES, ' ') {
+                let scale: i32 = tag.parse().ok()?;
                 if found.scale.replace(scale).is_some() {
                     return None;
                 }
                 found.digits = inner;
-            } else if let Some((inner, credit)) = strip_suffix(
-                rest,
-                &[("CR", true), ("DR", false), ("Cr", true), ("Dr", false)],
-            ) {
-                (found.digits, found.credit) = (inner, Some(credit));
+            } else if let Some((inner, tag)) = strip_tagged(rest, CREDIT_SUFFIXES, ' ') {
+                (found.digits, found.credit) = (inner, Some(tag == "1"));
             } else if let Some(inner) = rest.strip_suffix(['p', 'r', 'e', '*']) {
                 found.digits = inner;
             } else if let Some(inner) = rest.strip_suffix(['-', '−']).filter(|_| !found.minus) {
@@ -281,21 +260,30 @@ impl<'a> Affixes<'a> {
 }
 
 fn strip_currency(text: &str) -> Option<(&str, Currency)> {
-    CURRENCY_SIGNS.iter().find_map(|(sign, currency)| {
+    currency_signs().find_map(|(sign, currency)| {
         let inner = text
             .strip_prefix(sign)
             .or_else(|| text.strip_suffix(sign))?;
-        Some((inner, *currency))
+        Some((inner, currency))
     })
 }
 
-fn strip_suffix<'a, T: Copy>(text: &'a str, suffixes: &[(&str, T)]) -> Option<(&'a str, T)> {
-    suffixes.iter().find_map(|(suffix, value)| {
-        let inner = text.strip_suffix(suffix)?.trim_end();
-        inner
-            .ends_with(|c: char| c.is_ascii_digit() || c == ')')
-            .then_some((inner, *value))
-    })
+fn strip_tagged<'a>(
+    text: &'a str,
+    table: &'static str,
+    sep: char,
+) -> Option<(&'a str, &'static str)> {
+    for entry in table.split(sep) {
+        let Some((suffix, tag)) = entry.split_once(':') else {
+            continue;
+        };
+        if let Some(inner) = text.strip_suffix(suffix).map(str::trim_end)
+            && inner.ends_with(|c: char| c.is_ascii_digit() || c == ')')
+        {
+            return Some((inner, tag));
+        }
+    }
+    None
 }
 
 fn parse_digits(text: &str, style: NumberStyle) -> Option<(i128, u32, bool)> {

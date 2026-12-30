@@ -3,8 +3,6 @@
 //! An EPS file is a program. This reader does not run it. It follows the names that the program
 //! can call, so it finds each color operator and each font name that the drawing can reach.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-
 use super::{ImageFacts, ImageFormat, ImagePage};
 use crate::error::{Budget, InspectError};
 use crate::pdf_inspect::ColorModel;
@@ -84,9 +82,9 @@ struct Comments {
     exact_box: Option<Corners>,
     creator: Option<String>,
     /// The fonts that the program names in its comments.
-    named: BTreeSet<String>,
+    named: Vec<String>,
     /// The fonts whose programs are in the file.
-    supplied: BTreeSet<String>,
+    supplied: Vec<String>,
 }
 
 impl Comments {
@@ -295,17 +293,23 @@ const UNNAMED: &[u8] = b"";
 
 #[derive(Debug, Default)]
 struct Drawing<'a> {
-    procedures: HashMap<&'a [u8], Vec<Procedure<'a>>>,
+    procedures: Vec<(&'a [u8], Vec<Procedure<'a>>)>,
     /// What the program calls outside of its procedures.
-    calls: BTreeSet<&'a [u8]>,
+    calls: Vec<&'a [u8]>,
     /// The fonts that the program selects by name.
-    selected: BTreeSet<&'a [u8]>,
+    selected: Vec<&'a [u8]>,
     /// The names that the program gives to its own fonts.
-    defined: HashSet<&'a [u8]>,
+    defined: Vec<&'a [u8]>,
     /// The fonts with a font program in the file.
-    supplied: HashSet<&'a [u8]>,
+    supplied: Vec<&'a [u8]>,
     /// Whether the program selects a font by a computed name.
     has_computed_font: bool,
+}
+
+fn push_unique<T: PartialEq>(list: &mut Vec<T>, item: T) {
+    if !list.contains(&item) {
+        list.push(item);
+    }
 }
 
 impl<'a> Drawing<'a> {
@@ -365,6 +369,14 @@ impl<'a> Drawing<'a> {
         Ok(drawing)
     }
 
+    fn push_procedure(&mut self, name: &'a [u8], body: Procedure<'a>) {
+        if let Some((_, list)) = self.procedures.iter_mut().find(|(k, _)| *k == name) {
+            list.push(body);
+        } else {
+            self.procedures.push((name, vec![body]));
+        }
+    }
+
     fn see(&mut self, token: Token<'a>, scan: &mut Scan<'a>) {
         match token {
             Token::Open => {
@@ -377,10 +389,7 @@ impl<'a> Drawing<'a> {
             }
             Token::Close => match scan.open.take() {
                 Some((name, body, 1)) => {
-                    self.procedures
-                        .entry(name.unwrap_or(UNNAMED))
-                        .or_default()
-                        .push(body);
+                    self.push_procedure(name.unwrap_or(UNNAMED), body);
                 }
                 Some((name, body, depth)) => scan.open = Some((name, body, depth - 1)),
                 None => {}
@@ -399,15 +408,16 @@ impl<'a> Drawing<'a> {
                     None if word == b"load" => {
                         // `/k /setcmykcolor load def` gives an operator a second name.
                         if let (Some(alias), Some(source)) = (scan.name_before, scan.name) {
-                            self.procedures.entry(alias).or_default().push(Procedure {
-                                calls: vec![source],
-                                is_conditional: false,
-                            });
+                            self.push_procedure(
+                                alias,
+                                Procedure {
+                                    calls: vec![source],
+                                    is_conditional: false,
+                                },
+                            );
                         }
                     }
-                    None => {
-                        self.calls.insert(word);
-                    }
+                    None => push_unique(&mut self.calls, word),
                 }
             }
             Token::Other => {}
@@ -428,15 +438,13 @@ impl<'a> Drawing<'a> {
 
     fn see_name(&mut self, name: &'a [u8], scan: &mut Scan<'a>) {
         if scan.last_name == Some(b"FontName".as_slice()) && scan.words_since_name == 0 {
-            self.supplied.insert(name);
+            push_unique(&mut self.supplied, name);
         }
         if name.starts_with(b"Device") || matches!(name, b"Separation" | b"Indexed") {
             // A color space by its name, for example `/DeviceRGB setcolorspace`.
             match &mut scan.open {
                 Some((_, body, _)) => body.calls.push(name),
-                None => {
-                    self.calls.insert(name);
-                }
+                None => push_unique(&mut self.calls, name),
             }
         }
         scan.last_name = Some(name);
@@ -451,36 +459,37 @@ impl<'a> Drawing<'a> {
             b"findfont" => 0,
             b"selectfont" => 1,
             b"definefont" => {
-                self.defined.extend(scan.last_name);
+                if let Some(name) = scan.last_name {
+                    push_unique(&mut self.defined, name);
+                }
                 return;
             }
             _ => return,
         };
         match scan.last_name.filter(|_| scan.words_since_name == distance) {
-            Some(name) => {
-                self.selected.insert(name);
-            }
+            Some(name) => push_unique(&mut self.selected, name),
             None => self.has_computed_font = true,
         }
     }
 
     fn fonts(&self, comments: &Comments) -> Option<Vec<EpsFont>> {
-        let selected = self
+        let mut names: Vec<String> = self
             .selected
             .iter()
-            .filter(|name| !self.defined.contains(**name))
-            .map(|name| String::from_utf8_lossy(name).into_owned());
-        let names: BTreeSet<String> = selected
+            .filter(|name| !self.defined.contains(*name))
+            .map(|name| String::from_utf8_lossy(name).into_owned())
             .chain(comments.named.iter().cloned())
             .chain(comments.supplied.iter().cloned())
             .collect();
+        weavon_base::sort::sort_unstable(&mut names);
+        names.dedup();
         if names.is_empty() && self.has_computed_font {
             return None;
         }
         let fonts = names.into_iter().map(|name| EpsFont {
             family: typeface::postscript_family(typeface::without_subset_prefix(&name).0),
-            is_embedded: comments.supplied.contains(&name)
-                || self.supplied.contains(name.as_bytes()),
+            is_embedded: comments.supplied.iter().any(|s| s == &name)
+                || self.supplied.contains(&name.as_bytes()),
             name,
         });
         Some(fonts.collect())
@@ -490,19 +499,24 @@ impl<'a> Drawing<'a> {
     /// one of them.
     fn colors(&self, budget: &Budget) -> Result<Option<Vec<ColorModel>>, InspectError> {
         // Each name that the drawing can call, with whether it always calls it.
-        let mut reached: BTreeMap<&[u8], bool> = BTreeMap::new();
+        let mut reached: Vec<(&[u8], bool)> = Vec::new();
         let mut waiting = vec![(UNNAMED, false)];
         waiting.extend(self.calls.iter().map(|call| (*call, true)));
         while let Some((name, is_certain)) = waiting.pop() {
             budget.item()?;
-            match reached.get(name) {
-                Some(known) if *known || !is_certain => continue,
-                _ => reached.insert(name, is_certain),
-            };
+            if let Some((_, known)) = reached.iter_mut().find(|(k, _)| *k == name) {
+                if *known || !is_certain {
+                    continue;
+                }
+                *known = true;
+            } else {
+                reached.push((name, is_certain));
+            }
             let own = self
                 .procedures
-                .get(name)
-                .map(Vec::as_slice)
+                .iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v.as_slice())
                 .unwrap_or_default();
             // The last definition counts, but this reader does not know which one ran.
             let is_certain = is_certain && own.len() == 1;
@@ -511,7 +525,14 @@ impl<'a> Drawing<'a> {
                 waiting.extend(procedure.calls.iter().map(|call| (*call, is_certain)));
             }
         }
-        let mut colors = BTreeMap::new();
+        let mut colors: Vec<(ColorModel, bool)> = Vec::new();
+        let mut record_color = |model: ColorModel, certain: bool| {
+            if let Some((_, slot)) = colors.iter_mut().find(|(m, _)| *m == model) {
+                *slot |= certain;
+            } else {
+                colors.push((model, certain));
+            }
+        };
         for (name, is_certain) in reached {
             let model = match name {
                 b"setgray" | b"DeviceGray" => ColorModel::Gray,
@@ -519,20 +540,21 @@ impl<'a> Drawing<'a> {
                 b"setcmykcolor" | b"DeviceCMYK" => ColorModel::Cmyk,
                 b"setcustomcolor" | b"Separation" | b"DeviceN" => ColorModel::Separation,
                 b"colorimage" => {
-                    colors.entry(ColorModel::Rgb).or_insert(false);
-                    colors.entry(ColorModel::Cmyk).or_insert(false);
+                    record_color(ColorModel::Rgb, false);
+                    record_color(ColorModel::Cmyk, false);
                     continue;
                 }
                 _ => continue,
             };
-            *colors.entry(model).or_default() |= is_certain;
+            record_color(model, is_certain);
         }
         if colors.is_empty() {
             // A drawing starts with black in the gray space.
-            colors.insert(ColorModel::Gray, true);
+            colors.push((ColorModel::Gray, true));
         }
-        let is_certain = colors.values().all(|is_certain| *is_certain);
-        Ok(is_certain.then(|| colors.into_keys().collect()))
+        weavon_base::sort::sort_unstable_by(&mut colors, |a, b| a.0.cmp(&b.0));
+        let is_certain = colors.iter().all(|(_, is_certain)| *is_certain);
+        Ok(is_certain.then(|| colors.into_iter().map(|(m, _)| m).collect()))
     }
 }
 

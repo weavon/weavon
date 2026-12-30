@@ -13,6 +13,7 @@ use crate::role::TextRole;
 const FILE: Element = Element::File;
 const DOCUMENT: Element = Element::Document;
 
+#[inline(never)]
 pub(super) fn facts(pdf: &PdfFacts, file_kind: FileKind) -> ExtractedFactSet {
     let kind = if file_kind.is_figure() {
         FileKind::Figure

@@ -22,117 +22,48 @@ pub(super) struct Label {
     pub(super) doubt: Option<&'static str>,
 }
 
-struct AttributeRule {
-    attribute: Attribute,
-    phrases: &'static str,
-    not_in_label: &'static str,
-    not_in_context: &'static str,
+fn attr_from_code(code: &str) -> Option<Attribute> {
+    Some(match code {
+        "T" => Attribute::TaxId,
+        "D" => Attribute::DateOfBirth,
+        "M" => Attribute::Email,
+        "P" => Attribute::Phone,
+        "Z" => Attribute::ZipCode,
+        "C" => Attribute::City,
+        "S" => Attribute::State,
+        "R" => Attribute::StreetAddress,
+        "A" => Attribute::Address,
+        "I" => Attribute::EmployerId,
+        "E" => Attribute::Employer,
+        "O" => Attribute::Occupation,
+        "N" => Attribute::FullName,
+        "F" => Attribute::FirstName,
+        "L" => Attribute::LastName,
+        _ => return None,
+    })
 }
 
-const EMPLOYER: &str = "employer";
+/// Packed attribute rules: records separated by `\x1e`, fields by `\x1f`
+/// (`code\x1fphrases\x1fnot_in_label\x1fnot_in_context`).
+const ATTRIBUTES_DATA: &str = "\
+T\x1fsocial security number\nssn\ns s n\ntaxpayer identification number\ntin\x1f\x1f\x1e\
+D\x1fdate of birth\nbirth date\nbirthdate\ndob\x1f\x1f\x1e\
+M\x1fhome? email address?\nhome? e mail address?\x1f\x1femployer\x1e\
+P\x1fdaytime|home|cell|mobile? telephone|phone number|no?\x1f\x1femployer\x1e\
+Z\x1fzip 4? code? 4?\npostal code\x1f\x1femployer\x1e\
+C\x1f^ current|prior|previous|mailing|home? or? city town? $\n^ city or town $\n^ permanent address city $\nenter city here\x1f\x1fcourt|employer|business|preparer|witness|agency|birth\x1e\
+S\x1f^ current|prior|previous|mailing|home? state $\n^ permanent address state $\nenter state here\nenter state as a two letter\nstate 2 letter abbr|abbreviation\x1f\x1femployer\x1e\
+R\x1fstreet address\nnumber and street\nmailing? address line 1\x1f\x1femployer\x1e\
+A\x1fcurrent|present|prior|previous|former|home|mailing|residential? address\npermanent residence address\x1femail\ne mail\x1femployer\x1e\
+I\x1femployer identification number\nemployer? ein\x1f\x1f\x1e\
+E\x1f^ current|prior|previous|former? employer name $\n^ name of employer $\n^ current|previous employer $\n^ # employer name? $\x1f\x1f\x1e\
+O\x1f^ your|applicant? occupation $\n^ your|applicant? job title $\x1f\x1f\x1e\
+N\x1ffull legal? name\nfirst middle last name\napplicant|taxpayer|employee|your full? name\n^ name 1? $\x1f\x1femployer|business|company|firm|organization|bank|court|clerk|judge|document|agency|plan|spouse|preparer|dependent\x1e\
+F\x1ffirst name\ngiven name\x1flast name\x1f\x1e\
+L\x1flast name\nsurname\nfamily name\x1ffirst name\x1f";
 
-const ATTRIBUTES: &[AttributeRule] = &[
-    AttributeRule {
-        attribute: Attribute::TaxId,
-        phrases: "social security number\nssn\ns s n\ntaxpayer identification number\ntin",
-        not_in_label: "",
-        not_in_context: "",
-    },
-    AttributeRule {
-        attribute: Attribute::DateOfBirth,
-        phrases: "date of birth\nbirth date\nbirthdate\ndob",
-        not_in_label: "",
-        not_in_context: "",
-    },
-    AttributeRule {
-        attribute: Attribute::Email,
-        phrases: "home? email address?\nhome? e mail address?",
-        not_in_label: "",
-        not_in_context: EMPLOYER,
-    },
-    AttributeRule {
-        attribute: Attribute::Phone,
-        phrases: "daytime|home|cell|mobile? telephone|phone number|no?",
-        not_in_label: "",
-        not_in_context: EMPLOYER,
-    },
-    AttributeRule {
-        attribute: Attribute::ZipCode,
-        phrases: "zip 4? code? 4?\npostal code",
-        not_in_label: "",
-        not_in_context: EMPLOYER,
-    },
-    AttributeRule {
-        attribute: Attribute::City,
-        phrases: "^ current|prior|previous|mailing|home? or? city town? $\n^ city or town $\n^ permanent address city $\nenter city here",
-        not_in_label: "",
-        not_in_context: "court|employer|business|preparer|witness|agency|birth",
-    },
-    AttributeRule {
-        attribute: Attribute::State,
-        phrases: "^ current|prior|previous|mailing|home? state $\n^ permanent address state $\nenter state here\nenter state as a two letter\nstate 2 letter abbr|abbreviation",
-        not_in_label: "",
-        not_in_context: EMPLOYER,
-    },
-    AttributeRule {
-        attribute: Attribute::StreetAddress,
-        phrases: "street address\nnumber and street\nmailing? address line 1",
-        not_in_label: "",
-        not_in_context: EMPLOYER,
-    },
-    AttributeRule {
-        attribute: Attribute::Address,
-        phrases: "current|present|prior|previous|former|home|mailing|residential? address\npermanent residence address",
-        not_in_label: "email\ne mail",
-        not_in_context: EMPLOYER,
-    },
-    AttributeRule {
-        attribute: Attribute::EmployerId,
-        phrases: "employer identification number\nemployer? ein",
-        not_in_label: "",
-        not_in_context: "",
-    },
-    AttributeRule {
-        attribute: Attribute::Employer,
-        phrases: "^ current|prior|previous|former? employer name $\n^ name of employer $\n^ current|previous employer $\n^ # employer name? $",
-        not_in_label: "",
-        not_in_context: "",
-    },
-    AttributeRule {
-        attribute: Attribute::Occupation,
-        phrases: "^ your|applicant? occupation $\n^ your|applicant? job title $",
-        not_in_label: "",
-        not_in_context: "",
-    },
-    AttributeRule {
-        attribute: Attribute::FullName,
-        phrases: "full legal? name\nfirst middle last name\napplicant|taxpayer|employee|your full? name\n^ name 1? $",
-        not_in_label: "",
-        not_in_context: "employer|business|company|firm|organization|bank|court|clerk|judge|document|agency|plan|spouse|preparer|dependent",
-    },
-    AttributeRule {
-        attribute: Attribute::FirstName,
-        phrases: "first name\ngiven name",
-        not_in_label: "last name",
-        not_in_context: "",
-    },
-    AttributeRule {
-        attribute: Attribute::LastName,
-        phrases: "last name\nsurname\nfamily name",
-        not_in_label: "first name",
-        not_in_context: "",
-    },
-];
-
-const FAMILY_ROLES: &[(&str, FamilyRole)] = &[
-    ("^ father", FamilyRole::Father),
-    ("^ mother", FamilyRole::Mother),
-    ("^ parent", FamilyRole::Parent),
-    ("^ son", FamilyRole::Son),
-    ("^ daughter", FamilyRole::Daughter),
-    ("^ child", FamilyRole::Child),
-    ("^ dependent", FamilyRole::Dependent),
-];
+const FAMILY_ROLES_DATA: &str =
+    "^ father:0|^ mother:1|^ parent:2|^ son:3|^ daughter:4|^ child:5|^ dependent:6";
 
 const OPAQUE_NAMES: &str = "\
 ^ topmost subform
@@ -239,58 +170,27 @@ apt|suite|unit|box|po|rfd|urb|route
 section|part|item|number|no|line|schedule|step #
 ^ #";
 
-struct Column {
-    names: &'static str,
-    attributes: &'static [Attribute],
-}
+/// Packed columns: records separated by `\x1e`, fields by `\x1f` (`names\x1fcodes`).
+const COLUMNS_DATA: &str = "\
+state\x1fS\x1e\
+city\x1fC\x1e\
+zip\npostal code\x1fZ\x1e\
+country|province\x1f\x1e\
+ssn\nsocial security\x1fT\x1e\
+ein\x1fI\x1e\
+phone|telephone\x1fP\x1e\
+email\ne mail\x1fM\x1e\
+address\nstreet\x1fAR\x1e\
+name\x1fNFLE";
 
-const COLUMNS: &[Column] = &[
-    Column {
-        names: "state",
-        attributes: &[Attribute::State],
-    },
-    Column {
-        names: "city",
-        attributes: &[Attribute::City],
-    },
-    Column {
-        names: "zip\npostal code",
-        attributes: &[Attribute::ZipCode],
-    },
-    Column {
-        names: "country|province",
-        attributes: &[],
-    },
-    Column {
-        names: "ssn\nsocial security",
-        attributes: &[Attribute::TaxId],
-    },
-    Column {
-        names: "ein",
-        attributes: &[Attribute::EmployerId],
-    },
-    Column {
-        names: "phone|telephone",
-        attributes: &[Attribute::Phone],
-    },
-    Column {
-        names: "email\ne mail",
-        attributes: &[Attribute::Email],
-    },
-    Column {
-        names: "address\nstreet",
-        attributes: &[Attribute::Address, Attribute::StreetAddress],
-    },
-    Column {
-        names: "name",
-        attributes: &[
-            Attribute::FullName,
-            Attribute::FirstName,
-            Attribute::LastName,
-            Attribute::Employer,
-        ],
-    },
-];
+fn column_has_attribute(codes: &str, attribute: Attribute) -> bool {
+    codes
+        .as_bytes()
+        .iter()
+        .filter_map(|b| std::str::from_utf8(std::slice::from_ref(b)).ok())
+        .filter_map(attr_from_code)
+        .any(|a| a == attribute)
+}
 
 const SUBJECT: &str = "your|my|applicant|taxpayer|employee";
 
@@ -375,8 +275,8 @@ fn read(widget: &Widget, today: CivilDate) -> Result<Label, String> {
         return Err("The label asks for a part of a value or for two values".into());
     }
 
-    let attribute_rule = matching_attribute(widget, &words, &name_words, &nearby_words)?;
-    let spans = find(attribute_rule.phrases, &words);
+    let (attribute, phrases) = matching_attribute(widget, &words, &name_words, &nearby_words)?;
+    let spans = find(phrases, &words);
     let role = family_role(&words, &spans);
     let subject_words = &words[usize::from(role.is_some())..];
     let named_by_field = has(NOT_THE_SUBJECT, &name_words);
@@ -386,7 +286,7 @@ fn read(widget: &Widget, today: CivilDate) -> Result<Label, String> {
     if rule != TOOLTIP && has(NOT_THE_SUBJECT, &nearby_words) {
         return Err("The text near the field is not about the subject of the form".into());
     }
-    if is_nearby && names_two_columns(&words, attribute_rule.attribute) {
+    if is_nearby && names_two_columns(&words, attribute) {
         return Err("The nearby text belongs to more than one field".into());
     }
 
@@ -411,19 +311,19 @@ fn read(widget: &Widget, today: CivilDate) -> Result<Label, String> {
         Some("The label is text near the field and not a name of the field")
     } else if !all_known {
         Some("The label has words that the binder does not know")
-    } else if attribute_rule.attribute == Attribute::EmployerId && !has("employer ein", &words) {
+    } else if attribute == Attribute::EmployerId && !has("employer ein", &words) {
         Some("The label does not say whose identification number it asks for")
     } else if has(NOT_THE_SUBJECT, &nearby_words) {
         Some("The text near the field is not about the subject of the form")
-    } else if names_other_column(&nearby_words, attribute_rule.attribute)
-        || !name_is_opaque && names_other_column(&name_words, attribute_rule.attribute)
+    } else if names_other_column(&nearby_words, attribute)
+        || !name_is_opaque && names_other_column(&name_words, attribute)
     {
         Some("The label and the text of the field ask for different facts")
     } else {
         None
     };
     Ok(Label {
-        attribute: attribute_rule.attribute,
+        attribute,
         quote,
         rule,
         role,
@@ -439,24 +339,44 @@ fn is_single_letter(word: &str) -> bool {
 
 fn family_role(words: &[String], spans: &[Range<usize>]) -> Option<FamilyRole> {
     let asks_directly = spans.iter().any(|span| span.start == 1);
-    let (_, role) = FAMILY_ROLES
-        .iter()
-        .find(|(phrase, _)| asks_directly && has(phrase, words))?;
-    Some(*role)
+    if !asks_directly {
+        return None;
+    }
+    for entry in FAMILY_ROLES_DATA.split('|') {
+        let Some((phrase, tag)) = entry.split_once(':') else {
+            continue;
+        };
+        if has(phrase, words) {
+            return Some(match tag {
+                "0" => FamilyRole::Father,
+                "1" => FamilyRole::Mother,
+                "2" => FamilyRole::Parent,
+                "3" => FamilyRole::Son,
+                "4" => FamilyRole::Daughter,
+                "5" => FamilyRole::Child,
+                _ => FamilyRole::Dependent,
+            });
+        }
+    }
+    None
 }
 
 fn names_two_columns(words: &[String], attribute: Attribute) -> bool {
-    let columns = COLUMNS.iter().filter(|column| has(column.names, words));
+    let columns = COLUMNS_DATA
+        .split('\x1e')
+        .filter_map(|rec| rec.split_once('\x1f'))
+        .filter(|(names, _)| has(names, words));
     let is_address = matches!(attribute, Attribute::Address | Attribute::StreetAddress);
     columns.count() > 1 && !(is_address && has("^ current? street? address", words))
 }
 
 fn names_other_column(words: &[String], attribute: Attribute) -> bool {
-    let mut columns = COLUMNS
-        .iter()
-        .filter(|column| has(column.names, words))
+    let mut columns = COLUMNS_DATA
+        .split('\x1e')
+        .filter_map(|rec| rec.split_once('\x1f'))
+        .filter(|(names, _)| has(names, words))
         .peekable();
-    columns.peek().is_some() && columns.all(|column| !column.attributes.contains(&attribute))
+    columns.peek().is_some() && columns.all(|(_, codes)| !column_has_attribute(codes, attribute))
 }
 
 fn matching_attribute(
@@ -464,38 +384,44 @@ fn matching_attribute(
     words: &[String],
     name_words: &[String],
     nearby_words: &[String],
-) -> Result<&'static AttributeRule, String> {
+) -> Result<(Attribute, &'static str), String> {
     let label_words = split_words(&widget.tooltip);
     let context = [&label_words, name_words, nearby_words];
-    let mut found: Vec<&AttributeRule> = ATTRIBUTES
-        .iter()
-        .filter(|rule| {
+    let mut found: Vec<(Attribute, &'static str)> = ATTRIBUTES_DATA
+        .split('\x1e')
+        .filter_map(|rec| {
+            let mut f = rec.split('\x1f');
+            let attribute = attr_from_code(f.next()?)?;
+            let phrases = f.next()?;
+            let not_in_label = f.next()?;
+            let not_in_context = f.next()?;
             let takes_kind = match widget.kind {
-                WidgetKind::Date => rule.attribute == Attribute::DateOfBirth,
-                WidgetKind::Choice => rule.attribute == Attribute::State,
+                WidgetKind::Date => attribute == Attribute::DateOfBirth,
+                WidgetKind::Choice => attribute == Attribute::State,
                 _ => true,
             };
-            takes_kind
-                && has(rule.phrases, words)
-                && !has(rule.not_in_label, words)
-                && !context.iter().any(|words| has(rule.not_in_context, words))
+            (takes_kind
+                && has(phrases, words)
+                && !has(not_in_label, words)
+                && !context.iter().any(|w| has(not_in_context, w)))
+            .then_some((attribute, phrases))
         })
         .collect();
     let has_attribute =
-        |found: &[&AttributeRule], wanted| found.iter().any(|rule| rule.attribute == wanted);
+        |found: &[(Attribute, &str)], wanted| found.iter().any(|(attr, _)| *attr == wanted);
     let one_line_of_address = has_attribute(&found, Attribute::StreetAddress)
         || has(
             "permanent address city|state|zip\nhome mailing address enter city|state|zip",
             words,
         );
     if one_line_of_address {
-        found.retain(|rule| rule.attribute != Attribute::Address);
+        found.retain(|(attr, _)| *attr != Attribute::Address);
     }
     match found.as_slice() {
-        [one] => Ok(one),
+        [one] => Ok(*one),
         [] => Err("The label does not ask for a fact that the answer folder can have".into()),
         several => {
-            let nouns: Vec<&str> = several.iter().map(|rule| rule.attribute.noun()).collect();
+            let nouns: Vec<&str> = several.iter().map(|(attr, _)| attr.noun()).collect();
             Err(format!(
                 "The label asks for more than one fact: {}",
                 nouns.join(", ")

@@ -109,6 +109,7 @@ impl<'v> Binder<'v> {
         resolutions.collect()
     }
 
+    #[inline(never)]
     fn bind(
         &self,
         widget: &Widget,
@@ -182,6 +183,7 @@ impl<'v> Binder<'v> {
         ask(widget, &label, &facts, code, message).map_err(refusal)
     }
 
+    #[inline(never)]
     fn people(&self, subject: &Subject, label: &Label) -> Result<Matches<'v>, String> {
         let Matches { mut people, doubt } = self.vault.matches(subject);
         let mut doubt = label.doubt.or(doubt);
@@ -217,6 +219,7 @@ pub fn is_signature_value(value: &str) -> bool {
     attestation::is_signature_value(value)
 }
 
+#[inline(never)]
 fn refuse_attestation(widget: &Widget) -> Result<(), Refusal> {
     if widget.kind == WidgetKind::Signature {
         let message = "The field is a signature field".to_owned();
@@ -270,6 +273,7 @@ fn evidence(widget: &Widget, label: &Label, fact: &Fact) -> NonEmpty<Evidence> {
     })
 }
 
+#[inline(never)]
 fn unique(widget: &Widget, label: &Label, fact: &Fact) -> Result<Resolution, ResolutionError> {
     let preconditions = NonEmpty::new(Precondition::unchanged(&widget.at))
         .and(Precondition::unchanged(&fact.source));
@@ -281,6 +285,7 @@ fn unique(widget: &Widget, label: &Label, fact: &Fact) -> Result<Resolution, Res
     .map(|unique| Resolution::Unique(Box::new(unique)))
 }
 
+#[inline(never)]
 fn ask(
     widget: &Widget,
     label: &Label,

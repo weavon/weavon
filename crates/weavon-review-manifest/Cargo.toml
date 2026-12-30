@@ -11,6 +11,7 @@ authors.workspace = true
 exclude = ["tests/"]
 
 [dependencies]
+weavon-archive = { workspace = true }
 weavon-core = { workspace = true }
 weavon-base = { workspace = true }
 

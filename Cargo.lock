@@ -840,6 +840,7 @@ dependencies = [
 name = "weavon-accessible-math"
 version = "0.3.3"
 dependencies = [
+ "weavon-archive",
  "weavon-base",
  "weavon-buildutil",
  "weavon-core",
@@ -1518,6 +1519,7 @@ dependencies = [
 name = "weavon-review-manifest"
 version = "0.3.3"
 dependencies = [
+ "weavon-archive",
  "weavon-base",
  "weavon-core",
 ]

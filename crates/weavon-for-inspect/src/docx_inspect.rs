@@ -13,7 +13,7 @@ pub use style::{LineSpacing, StyleTypeface, TextLook, TypefaceClass};
 
 use story::{Findings, Kind, Shown, Story, Walker};
 use style::{Styles, Theme, font_table, is_on, twips};
-use xml::{Namespace, Node};
+use xml::{Namespace, Node, NodeExt};
 use zip::Package;
 
 use crate::error::{Budget, InspectError, Limits};
@@ -234,7 +234,7 @@ impl<'a> Reader<'_, 'a> {
     }
 
     #[inline(never)]
-    fn parse_xml<'s>(&self, source: &'s str) -> Result<Node<'s>, InspectError> {
+    fn parse_xml(&self, source: &str) -> Result<Node, InspectError> {
         xml::parse(source, self.limits.depth, self.budget)
     }
 
@@ -256,7 +256,7 @@ impl<'a> Reader<'_, 'a> {
         let root = self.parse_xml(&source)?;
         Ok(root
             .nodes()
-            .filter(|node| node.namespace == Namespace::PackageRelationship)
+            .filter(|node| node.ns() == Namespace::PackageRelationship)
             .map(|node| {
                 let field = |name| node.attribute(Namespace::None, name).unwrap_or_default();
                 let is_external = field("TargetMode") == "External";
@@ -306,7 +306,7 @@ struct Census {
 }
 
 impl Census {
-    fn count(&mut self, root: &Node<'_>) {
+    fn count(&mut self, root: &Node) {
         root.walk(&mut |node| match node.word() {
             "ins" | "del" | "moveFrom" | "moveTo" | "cellIns" | "cellDel" | "cellMerge"
             | "rPrChange" | "pPrChange" | "sectPrChange" | "tblPrChange" | "tblPrExChange"
@@ -321,6 +321,7 @@ impl Census {
     }
 }
 
+#[inline(never)]
 fn inspect_package(
     package: &Package<'_>,
     limits: Limits,
@@ -518,7 +519,7 @@ struct Settings {
 }
 
 impl Settings {
-    fn read(root: &Node<'_>) -> Self {
+    fn read(root: &Node) -> Self {
         let is_set = |name: &str| root.child(name).is_some_and(is_on);
         let is_enforced = root
             .child("documentProtection")
@@ -540,20 +541,20 @@ struct RawSection {
     references: Vec<((bool, String), String)>,
 }
 
-fn current_sections(node: &Node<'_>, top: bool, out: &mut Vec<RawSection>) {
+fn current_sections(node: &Node, top: bool, out: &mut Vec<RawSection>) {
     for child in node.nodes() {
         match child.word() {
             "sectPr" => out.push(RawSection::read(child, top)),
             "del" | "moveFrom" | "pPrChange" | "sectPrChange" => {}
-            _ if child.namespace == Namespace::Compatibility && child.name == "Fallback" => {}
+            _ if child.ns() == Namespace::Compatibility && child.local() == "Fallback" => {}
             _ => current_sections(child, top, out),
         }
     }
 }
 
 impl RawSection {
-    fn read(node: &Node<'_>, has_top_gutter: bool) -> Self {
-        let length = |node: &Node<'_>, name: &str| node.get(name).and_then(twips);
+    fn read(node: &Node, has_top_gutter: bool) -> Self {
+        let length = |node: &Node, name: &str| node.get(name).and_then(twips);
         let mut raw = Self::default();
         raw.section.columns = 1;
         let is_right_to_left = node.child("bidi").is_some_and(is_on);

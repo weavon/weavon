@@ -9,9 +9,9 @@ use std::ops::Range;
 
 use crate::custom_xml::PackagePart;
 use crate::wire::{MANIFEST_NAMESPACE, MANIFEST_SCHEMA};
-use crate::xml::{decode_bytes, decode_entities, split_name};
-use weavon_base::Fuel;
-use weavon_base::xml::{XmlEvent, XmlReader};
+use crate::xml::{decode_bytes, decode_entities, has_doctype, split_name};
+use weavon_archive::xml::{XmlBudget, XmlLimits, XmlOptions};
+use weavon_core::shared::xml_scan::{Attributes, Kind, Scanner, split_name as scan_split_name};
 
 const CONTENT_TYPES: &str = "[content_types].xml";
 const ITEM_KIND: &str = "customXml";
@@ -220,19 +220,6 @@ fn unreadable(part: &PackagePart) -> StripError {
     }
 }
 
-fn find_tag_end(text: &str) -> Option<usize> {
-    let mut quote = None;
-    for (at, b) in text.bytes().enumerate() {
-        match (quote, b) {
-            (Some(open), b) if b == open => quote = None,
-            (None, b'"' | b'\'') => quote = Some(b),
-            (None, b'>') => return Some(at + 1),
-            _ => {}
-        }
-    }
-    None
-}
-
 fn attr_value<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     attrs
         .iter()
@@ -246,45 +233,52 @@ type ElementSpan = (Vec<(String, String)>, Range<usize>);
 /// with the local name `name`.
 fn elements(part: &PackagePart, target: &str) -> Result<Vec<ElementSpan>, StripError> {
     let text = decoded(part)?;
-    let base = text.as_ptr() as usize;
-    let mut fuel = Fuel::new(
-        text.len().saturating_mul(8).saturating_add(65_536),
-        text.len().saturating_mul(32).saturating_add(65_536),
-        32,
-    );
-    let mut reader = XmlReader::new(&text, &mut fuel);
+    if has_doctype(&text) {
+        return Err(unreadable(part));
+    }
+    let limits = XmlLimits {
+        max_depth: 32,
+        ..XmlLimits::default()
+    };
+    XmlBudget::new(limits)
+        .parse(&text, XmlOptions::default())
+        .map_err(|_| unreadable(part))?;
+
+    let mut scanner = Scanner::new(text.as_bytes());
     let mut out: Vec<ElementSpan> = Vec::new();
     let mut is_open = false;
-    while let Some(event) = reader.read_event().map_err(|_| unreadable(part))? {
-        match event {
-            XmlEvent::Start {
-                name,
-                attributes,
-                empty,
-            } if split_name(name).1 == target => {
-                let name_off = (name.as_ptr() as usize).saturating_sub(base);
-                let tag_start = name_off.checked_sub(1).ok_or_else(|| unreadable(part))?;
-                let tag_end = find_tag_end(&text[tag_start..])
-                    .map(|len| tag_start + len)
+    loop {
+        let tok = scanner.read().map_err(|_| unreadable(part))?;
+        match tok.kind {
+            Kind::Eof => break,
+            Kind::Start | Kind::Empty => {
+                let tag_start = tok
+                    .body
+                    .start
+                    .checked_sub(1)
                     .ok_or_else(|| unreadable(part))?;
-                let attrs = attributes
-                    .into_iter()
-                    .map(|a| (a.name.to_owned(), a.value.into_owned()))
-                    .collect();
-                out.push((attrs, tag_start..tag_end));
-                is_open = !empty;
-            }
-            XmlEvent::End(name) if is_open && split_name(name).1 == target => {
-                let name_off = (name.as_ptr() as usize).saturating_sub(base);
-                let close_end = text
-                    .get(name_off..)
-                    .and_then(|s| s.find('>'))
-                    .map(|len| name_off + len + 1)
-                    .ok_or_else(|| unreadable(part))?;
-                if let Some((_, open)) = out.last_mut() {
-                    open.end = close_end;
+                let tag_end = scanner.position();
+                let body = text.get(tok.body).ok_or_else(|| unreadable(part))?;
+                let (name, _) = scan_split_name(body);
+                if split_name(name).1 == target {
+                    let mut attrs = Vec::new();
+                    let mut parser = Attributes::new(body, name.len());
+                    while let Some(attr) = parser.read().map_err(|_| unreadable(part))? {
+                        let val = decode_entities(attr.value).ok_or_else(|| unreadable(part))?;
+                        attrs.push((attr.name.to_owned(), val));
+                    }
+                    out.push((attrs, tag_start..tag_end));
+                    is_open = tok.kind == Kind::Start;
                 }
-                is_open = false;
+            }
+            Kind::End if is_open => {
+                let body = text.get(tok.body).ok_or_else(|| unreadable(part))?.trim();
+                if split_name(body).1 == target {
+                    if let Some((_, open)) = out.last_mut() {
+                        open.end = scanner.position();
+                    }
+                    is_open = false;
+                }
             }
             _ => {}
         }

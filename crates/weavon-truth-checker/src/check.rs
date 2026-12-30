@@ -292,6 +292,7 @@ impl Builder<'_, '_> {
         self.add_sum_finding_with_standing(grid, group.standing, cell, relation, check, sources);
     }
 
+    #[inline(never)]
     fn add_sum_finding_with_standing(
         &mut self,
         grid: &Grid<'_>,
@@ -376,6 +377,7 @@ impl Builder<'_, '_> {
         });
     }
 
+    #[inline(never)]
     fn add_passage(&mut self, index: usize, passage: &Passage) {
         for (number, claim) in check_passage(&passage.text, self.grids)
             .into_iter()
@@ -385,6 +387,7 @@ impl Builder<'_, '_> {
         }
     }
 
+    #[inline(never)]
     fn add_claim(&mut self, id: &str, passage: &Passage, claim: &Claim) {
         let (table, row, column) = claim.cell;
         let Some(grid) = self.grids.get(table) else {
@@ -605,6 +608,7 @@ fn arithmetic(sources: &[(CellRef, bool)]) -> (RelationKind, Vec<(String, bool)>
 }
 
 /// Writes a value in the scale of its column, as in `2,215,704`.
+#[inline(never)]
 fn show(value: Fixed, scale: i32) -> String {
     let exponent = value.exponent() - scale;
     let mut digits = value.units().unsigned_abs().to_string();

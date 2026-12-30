@@ -7,7 +7,7 @@
 use crate::number::{CellValue, Mark, Printed};
 use crate::period::{Mentions, is_only_a_period};
 use crate::table::{HeaderCell, Table};
-use crate::unit::{CURRENCY_SIGNS, Currency, Unit};
+use crate::unit::{Currency, Unit, currency_signs};
 use crate::words::{Label, has_any, has_phrase, in_list, words};
 
 /// Whether the numbers of a column can be added.
@@ -71,19 +71,7 @@ const NON_ADDITIVE_WORDS: &str = "average averages avg mean means median medians
 const DATE_HEADERS: &str = "year|fiscal year|date";
 const LEVEL_PHRASES: &str =
     "annual rate|annual rates|annualized rate|annualised rate|current prices|current price";
-const SCALE_WORDS: &[(&str, i32)] = &[
-    ("thousand", 3),
-    ("thousands", 3),
-    ("000s", 3),
-    ("million", 6),
-    ("millions", 6),
-    ("mn", 6),
-    ("billion", 9),
-    ("billions", 9),
-    ("bn", 9),
-    ("trillion", 12),
-    ("trillions", 12),
-];
+const SCALE_WORDS: &str = "thousand:3 thousands:3 000s:3 million:6 millions:6 mn:6 billion:9 billions:9 bn:9 trillion:12 trillions:12";
 const COUNT_WORDS: &str = "number count counts units quantity employees employment persons people households establishments jobs shipments tons tonnes barrels gallons acres hectares headcount population";
 const AMOUNT_WORDS: &str = "amount amounts revenue revenues sales cost costs expenses expenditure expenditures spending assets liabilities receipts outlays exports imports";
 
@@ -252,10 +240,14 @@ fn read_level(text: &str, words: &[String]) -> Option<Level> {
 }
 
 fn read_scale(words: &[String]) -> Option<i32> {
-    let word = SCALE_WORDS
-        .iter()
-        .find(|(word, _)| words.iter().any(|other| other == word))
-        .map(|(_, scale)| *scale);
+    let word = SCALE_WORDS.split(' ').find_map(|entry| {
+        let (word, scale) = entry.split_once(':')?;
+        words
+            .iter()
+            .any(|other| other == word)
+            .then(|| scale.parse().ok())
+            .flatten()
+    });
     let is_thousands =
         |index: usize| match index.checked_sub(1).and_then(|before| words.get(before)) {
             None => true,
@@ -270,7 +262,7 @@ fn read_scale(words: &[String]) -> Option<i32> {
 fn read_currency(text: &str, words: &[String]) -> Option<Currency> {
     let named = |word: &str| words.iter().any(|other| other == word);
     let us_dollars = has_phrase(words, "u s dollars|us dollars");
-    let sign = CURRENCY_SIGNS.iter().find(|(sign, _)| {
+    let sign = currency_signs().find(|(sign, _)| {
         if sign.chars().all(|c| c.is_ascii_alphabetic()) {
             named(&sign.to_lowercase())
         } else {
@@ -285,7 +277,7 @@ fn read_currency(text: &str, words: &[String]) -> Option<Currency> {
         });
     }
     if let Some((_, currency)) = sign {
-        return Some(*currency);
+        return Some(currency);
     }
     if named("dollars") || named("dollar") {
         Some(bare("$"))

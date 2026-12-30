@@ -3,7 +3,7 @@
 use crate::InspectError;
 use std::collections::BTreeMap;
 
-use super::xml::{Child, Namespace, Node};
+use super::xml::{Namespace, Node, NodeExt};
 use crate::role::TextRole;
 
 /// The type size of Word when no style sets one, in half-points.
@@ -56,17 +56,17 @@ pub(super) struct Theme {
 }
 
 impl Theme {
-    pub(super) fn read(root: &Node<'_>) -> Self {
+    pub(super) fn read(root: &Node) -> Self {
         let mut theme = Self::default();
         root.walk(&mut |node| {
-            let fonts = match (node.namespace, node.name) {
+            let fonts = match (node.ns(), node.local()) {
                 (Namespace::Drawing, "majorFont") => &mut theme.major,
                 (Namespace::Drawing, "minorFont") => &mut theme.minor,
                 _ => return,
             };
             for font in node.nodes() {
                 let [latin, east_asia, complex] = &mut *fonts;
-                let slot = match font.name {
+                let slot = match font.local() {
                     "latin" => latin,
                     "ea" => east_asia,
                     "cs" => complex,
@@ -131,7 +131,7 @@ pub(super) struct RunProperties {
 }
 
 impl RunProperties {
-    pub(super) fn read(node: Option<&Node<'_>>, theme: &Theme) -> Self {
+    pub(super) fn read(node: Option<&Node>, theme: &Theme) -> Self {
         let mut run = Self::default();
         for property in node.into_iter().flat_map(Node::nodes) {
             let value = property.get("val");
@@ -266,7 +266,7 @@ pub(super) struct ParagraphProperties {
 }
 
 impl ParagraphProperties {
-    pub(super) fn read(node: Option<&Node<'_>>) -> Self {
+    pub(super) fn read(node: Option<&Node>) -> Self {
         let mut paragraph = Self::default();
         for property in node.into_iter().flat_map(Node::nodes) {
             match property.word() {
@@ -352,7 +352,7 @@ impl Styles {
             .map(|(_, s)| s)
     }
 
-    pub(super) fn read(root: &Node<'_>, theme: &Theme, depth: usize) -> Result<Self, InspectError> {
+    pub(super) fn read(root: &Node, theme: &Theme, depth: usize) -> Result<Self, InspectError> {
         let mut styles = Self::default();
         if let Some(defaults) = root.child("docDefaults") {
             let inner = |outer: &str, inner: &str| defaults.child(outer)?.child(inner);
@@ -486,7 +486,7 @@ impl Styles {
     }
 }
 
-fn typeface<'n>(fonts: &'n Node<'_>, script: Script, theme: &'n Theme) -> Option<&'n str> {
+fn typeface<'n>(fonts: &'n Node, script: Script, theme: &'n Theme) -> Option<&'n str> {
     let (plain, themed) = script.attributes();
     fonts
         .get(themed)
@@ -516,7 +516,7 @@ fn role(name: &str) -> Option<TextRole> {
     })
 }
 
-pub(super) fn is_on(property: &Node<'_>) -> bool {
+pub(super) fn is_on(property: &Node) -> bool {
     !property.get("val").is_some_and(is_off)
 }
 
@@ -568,7 +568,7 @@ pub struct TypefaceClass {
     pub is_embedded: bool,
 }
 
-pub(super) fn font_table(root: &Node<'_>) -> BTreeMap<String, TypefaceClass> {
+pub(super) fn font_table(root: &Node) -> BTreeMap<String, TypefaceClass> {
     let fonts = root.nodes().filter(|node| node.word() == "font");
     let mut out = BTreeMap::new();
     for font in fonts {
@@ -587,9 +587,7 @@ pub(super) fn font_table(root: &Node<'_>) -> BTreeMap<String, TypefaceClass> {
                 Some("swiss") => Some(false),
                 _ => None,
             },
-            is_embedded: font.children.iter().any(
-                |child| matches!(child, Child::Node(node) if node.word().starts_with("embed")),
-            ),
+            is_embedded: font.nodes().any(|node| node.word().starts_with("embed")),
         };
         out.insert(name.to_owned(), class);
     }

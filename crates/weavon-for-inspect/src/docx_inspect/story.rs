@@ -6,7 +6,7 @@ use super::style::{
     LineSpacing, ParagraphProperties, Resolved, RunProperties, Script, Styles, TextLook, Theme,
     is_on,
 };
-use super::xml::{Namespace, Node};
+use super::xml::{Namespace, Node, NodeExt};
 use crate::role::TextRole;
 
 /// Text with one typeface, one size, one role, one look and one color.
@@ -158,12 +158,12 @@ impl<'s> Walker<'s> {
         }
     }
 
-    pub(super) fn run(mut self, root: &Node<'_>) -> Shown {
+    pub(super) fn run(mut self, root: &Node) -> Shown {
         self.blocks(root, None);
         self.shown
     }
 
-    fn blocks(&mut self, node: &Node<'_>, table: Option<&Resolved>) {
+    fn blocks(&mut self, node: &Node, table: Option<&Resolved>) {
         for child in visible(node) {
             match child.word() {
                 "del" | "moveFrom" => {}
@@ -184,7 +184,7 @@ impl<'s> Walker<'s> {
         }
     }
 
-    fn paragraph(&mut self, node: &Node<'_>, table: Option<&Resolved>) {
+    fn paragraph(&mut self, node: &Node, table: Option<&Resolved>) {
         let properties = node.child("pPr");
         let style = properties
             .and_then(|properties| properties.child("pStyle"))
@@ -258,7 +258,7 @@ impl<'s> Walker<'s> {
         }
     }
 
-    fn inline(&mut self, node: &Node<'_>, table: Option<&Resolved>, paragraph: &mut Paragraph) {
+    fn inline(&mut self, node: &Node, table: Option<&Resolved>, paragraph: &mut Paragraph) {
         for child in visible(node) {
             match child.word() {
                 "r" => self.text_run(child, table, paragraph),
@@ -276,7 +276,7 @@ impl<'s> Walker<'s> {
         }
     }
 
-    fn text_run(&mut self, node: &Node<'_>, table: Option<&Resolved>, paragraph: &mut Paragraph) {
+    fn text_run(&mut self, node: &Node, table: Option<&Resolved>, paragraph: &mut Paragraph) {
         let properties = node.child("rPr");
         let style = properties
             .and_then(|properties| properties.child("rStyle"))
@@ -354,7 +354,7 @@ impl<'s> Walker<'s> {
 
     fn run_content(
         &mut self,
-        node: &Node<'_>,
+        node: &Node,
         table: Option<&Resolved>,
         paragraph: &mut Paragraph,
         run: &RunProperties,
@@ -401,7 +401,7 @@ impl<'s> Walker<'s> {
                     }
                     self.text_boxes(child, table);
                 }
-                _ if child.namespace == Namespace::Compatibility => {
+                _ if child.ns() == Namespace::Compatibility => {
                     self.run_content(child, table, paragraph, run);
                 }
                 _ => {}
@@ -409,7 +409,7 @@ impl<'s> Walker<'s> {
         }
     }
 
-    fn text_boxes(&mut self, node: &Node<'_>, table: Option<&Resolved>) {
+    fn text_boxes(&mut self, node: &Node, table: Option<&Resolved>) {
         for child in visible(node) {
             if child.word() == "txbxContent" {
                 self.blocks(child, table);
@@ -461,12 +461,12 @@ pub(super) struct Picture {
     pub(super) visible: (f64, f64),
 }
 
-fn picture(node: &Node<'_>) -> Option<Picture> {
+fn picture(node: &Node) -> Option<Picture> {
     let mut crop = None;
     let mut extent = None;
     let mut image = None;
     let mut ambiguous = false;
-    node.walk(&mut |child| match (child.namespace, child.name) {
+    node.walk(&mut |child| match (child.ns(), child.local()) {
         (Namespace::WordDrawing, "extent") => {
             let size = |key| {
                 child
@@ -480,18 +480,28 @@ fn picture(node: &Node<'_>) -> Option<Picture> {
         }
         (Namespace::Drawing, "blip") => {
             ambiguous |= image.is_some();
-            image = child.attribute(Namespace::Relationship, "embed");
+            image = child
+                .attribute(Namespace::Relationship, "embed")
+                .map(str::to_owned);
         }
         (Namespace::Drawing, "srcRect") => {
-            ambiguous |= crop.replace(child).is_some();
+            let read_side = |key| child.attribute(Namespace::None, key).map(str::to_owned);
+            ambiguous |= crop
+                .replace([
+                    read_side("l"),
+                    read_side("r"),
+                    read_side("t"),
+                    read_side("b"),
+                ])
+                .is_some();
         }
         _ => {}
     });
     if ambiguous {
         return None;
     }
-    let fraction = |key| {
-        let Some(value) = crop.and_then(|node| node.attribute(Namespace::None, key)) else {
+    let fraction = |index: usize| {
+        let Some(value) = crop.as_ref().and_then(|sides| sides[index].as_deref()) else {
             return Some(0.0);
         };
         match value.strip_suffix('%') {
@@ -500,8 +510,8 @@ fn picture(node: &Node<'_>) -> Option<Picture> {
         }
     };
     let visible = (
-        1.0 - fraction("l")? - fraction("r")?,
-        1.0 - fraction("t")? - fraction("b")?,
+        1.0 - fraction(0)? - fraction(1)?,
+        1.0 - fraction(2)? - fraction(3)?,
     );
     if ![visible.0, visible.1]
         .iter()
@@ -510,7 +520,7 @@ fn picture(node: &Node<'_>) -> Option<Picture> {
         return None;
     }
     Some(Picture {
-        id: image?.to_owned(),
+        id: image?,
         extent: extent?,
         visible,
     })
@@ -527,16 +537,16 @@ fn field_name(instruction: &str) -> String {
 
 /// The children that a current version of Word shows. An alternate content element has a new
 /// drawing and an old rendering of it, and only one of them counts.
-fn visible<'n, 'a>(node: &'n Node<'a>) -> impl Iterator<Item = &'n Node<'a>> {
-    let has_choice = node.namespace == Namespace::Compatibility
-        && node.name == "AlternateContent"
-        && node.nodes().any(|child| child.name == "Choice");
+fn visible(node: &Node) -> impl Iterator<Item = &Node> {
+    let has_choice = node.ns() == Namespace::Compatibility
+        && node.local() == "AlternateContent"
+        && node.nodes().any(|child| child.local() == "Choice");
     let mut selected = false;
     node.nodes().filter(move |child| {
         if !has_choice {
             return true;
         }
-        if selected || child.name != "Choice" {
+        if selected || child.local() != "Choice" {
             return false;
         }
         selected = true;

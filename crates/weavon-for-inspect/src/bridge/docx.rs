@@ -13,6 +13,7 @@ const DOCUMENT: Element = Element::Document;
 const TWIPS_PER_INCH: f64 = 1440.0;
 const TWIPS_PER_POINT: f64 = 20.0;
 
+#[inline(never)]
 pub(super) fn facts(docx: &DocxFacts, file_kind: FileKind) -> ExtractedFactSet {
     let mut out = Recorder::new(file_kind);
     out.file("docx", docx.byte_len, docx.is_encrypted || docx.is_locked);

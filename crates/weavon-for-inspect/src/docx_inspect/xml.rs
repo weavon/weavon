@@ -1,15 +1,13 @@
-//! XML parts as trees, with resolved namespaces.
+//! XML parts as trees with resolved namespaces, backed by `weavon_core::shared::xml_scan`.
 
 use std::borrow::Cow;
 
-use weavon_base::{
-    BudgetError, Fuel,
-    xml::{XmlAttribute, XmlError, XmlEvent, XmlReader},
+use weavon_core::shared::xml_scan::{
+    Attributes, Kind, Scanner, end_name, is_name, predefined_or_char_reference, split_name,
 };
 
 use crate::error::{Budget, InspectError};
 
-/// Each lookup of a prefix searches the open declarations, so their number has a limit.
 const MAX_SCOPES: usize = 512;
 
 /// The namespaces that carry facts.
@@ -26,7 +24,6 @@ pub(super) enum Namespace {
 }
 
 impl Namespace {
-    /// The namespace of a URI, in the transitional and in the strict edition of the format.
     fn of(uri: &str) -> Self {
         match uri {
             "" => Self::None,
@@ -48,65 +45,81 @@ impl Namespace {
 }
 
 #[derive(Debug)]
-pub(super) enum Child<'a> {
-    Node(Node<'a>),
-    Text(Cow<'a, str>),
+pub(super) enum Child {
+    Node(Node),
+    Text(String),
 }
 
 #[derive(Debug)]
-pub(super) struct Node<'a> {
-    pub(super) namespace: Namespace,
-    pub(super) name: &'a str,
-    attributes: Vec<(Namespace, &'a str, Cow<'a, str>)>,
-    pub(super) children: Vec<Child<'a>>,
+pub(super) struct Node {
+    namespace: Namespace,
+    name: String,
+    attributes: Vec<(Namespace, String, String)>,
+    children: Vec<Child>,
 }
 
-impl<'a> Node<'a> {
-    /// The name of an element of the main Word namespace, or an empty text.
-    pub(super) fn word(&self) -> &'a str {
+pub(super) trait NodeExt {
+    fn ns(&self) -> Namespace;
+    fn local(&self) -> &str;
+    fn word(&self) -> &str;
+    fn attribute(&self, namespace: Namespace, name: &str) -> Option<&str>;
+    fn get(&self, name: &str) -> Option<&str>;
+    fn nodes(&self) -> impl Iterator<Item = &Node>;
+    fn child(&self, name: &str) -> Option<&Node>;
+    fn text(&self) -> String;
+    fn walk(&self, visit: &mut dyn FnMut(&Node));
+}
+
+impl NodeExt for Node {
+    fn ns(&self) -> Namespace {
+        self.namespace
+    }
+
+    fn local(&self) -> &str {
+        &self.name
+    }
+
+    fn word(&self) -> &str {
         if self.namespace == Namespace::Word {
-            self.name
+            &self.name
         } else {
             ""
         }
     }
 
-    pub(super) fn attribute(&self, namespace: Namespace, name: &str) -> Option<&str> {
+    fn attribute(&self, namespace: Namespace, name: &str) -> Option<&str> {
         self.attributes
             .iter()
-            .find(|(found, key, _)| *found == namespace && *key == name)
-            .map(|(_, _, value)| value.as_ref())
+            .find(|(found, key, _)| *found == namespace && key == name)
+            .map(|(_, _, value)| value.as_str())
     }
 
-    /// An attribute of the main Word namespace.
-    pub(super) fn get(&self, name: &str) -> Option<&str> {
+    fn get(&self, name: &str) -> Option<&str> {
         self.attribute(Namespace::Word, name)
     }
 
-    pub(super) fn nodes(&self) -> impl Iterator<Item = &Node<'a>> {
+    fn nodes(&self) -> impl Iterator<Item = &Node> {
         self.children.iter().filter_map(|child| match child {
             Child::Node(node) => Some(node),
             Child::Text(_) => None,
         })
     }
 
-    pub(super) fn child(&self, name: &str) -> Option<&Node<'a>> {
+    fn child(&self, name: &str) -> Option<&Node> {
         self.nodes().find(|node| node.word() == name)
     }
 
-    pub(super) fn text(&self) -> String {
+    fn text(&self) -> String {
         self.children
             .iter()
             .filter_map(|child| match child {
-                Child::Text(text) => Some(text.as_ref()),
+                Child::Text(text) => Some(text.as_str()),
                 Child::Node(_) => None,
             })
             .collect()
     }
 
-    /// Calls `visit` for this node and for each node below it. It skips the old rendering that
-    /// a newer drawing carries for old programs.
-    pub(super) fn walk<'n>(&'n self, visit: &mut impl FnMut(&'n Node<'a>)) {
+    fn walk(&self, visit: &mut dyn FnMut(&Node)) {
         if self.namespace == Namespace::Compatibility && self.name == "Fallback" {
             return;
         }
@@ -142,71 +155,122 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, InspectError> {
     }
 }
 
+fn unescape(raw: &str) -> Result<String, InspectError> {
+    let damaged = InspectError::Damaged("an XML entity");
+    if !raw.contains('&') {
+        return Ok(raw.to_owned());
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some((before, after)) = rest.split_once('&') {
+        out.push_str(before);
+        let (name, tail) = after.split_once(';').ok_or(damaged)?;
+        let ch = predefined_or_char_reference(name)
+            .ok_or(damaged)?
+            .map_err(|_| damaged)?;
+        out.push(ch);
+        rest = tail;
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+fn qualified(name: &str) -> bool {
+    match name.split_once(':') {
+        Some((p, l)) => {
+            !p.is_empty() && !l.is_empty() && !l.contains(':') && is_name(p) && is_name(l)
+        }
+        None => is_name(name),
+    }
+}
+
 /// Reads a part. A document type declaration is an error, because the Office format forbids it.
-pub(super) fn parse<'a>(
-    source: &'a str,
-    depth: usize,
-    budget: &Budget,
-) -> Result<Node<'a>, InspectError> {
+pub(super) fn parse(source: &str, depth: usize, budget: &Budget) -> Result<Node, InspectError> {
     let damaged = InspectError::Damaged("an XML part");
     let max_depth = depth.min(128);
-    let byte_budget = source.len().saturating_mul(16).max(65_536);
-    let step_budget = source.len().saturating_mul(32).max(65_536);
-    let mut fuel = Fuel::new(byte_budget, step_budget, max_depth);
-    let mut reader = XmlReader::new(source, &mut fuel);
-    let mut open: Vec<Node<'a>> = vec![Node {
-        namespace: Namespace::None,
-        name: "",
-        attributes: Vec::new(),
-        children: Vec::new(),
-    }];
-    let mut scopes: Vec<(&'a str, Namespace, usize)> = vec![("", Namespace::None, 0)];
+    let mut scanner = Scanner::new(source.as_bytes());
+    let mut open: Vec<(&str, Node)> = vec![(
+        "",
+        Node {
+            namespace: Namespace::None,
+            name: String::new(),
+            attributes: Vec::new(),
+            children: Vec::new(),
+        },
+    )];
+    let mut scopes: Vec<(&str, Namespace, usize)> = vec![("", Namespace::None, 0)];
 
-    while let Some(event) = reader.read_event().map_err(|err| match err {
-        XmlError::Budget(BudgetError::DepthExceeded) => {
-            InspectError::OverLimit("the depth of an XML part")
+    loop {
+        let tok = scanner.read().map_err(|_| damaged)?;
+        if tok.kind == Kind::Eof {
+            break;
         }
-        XmlError::Budget(_) => InspectError::OverLimit("items"),
-        XmlError::ForbiddenDeclaration => InspectError::Damaged("an XML part has a document type"),
-        _ => damaged,
-    })? {
         budget.item()?;
-        match event {
-            XmlEvent::Start {
-                name,
-                attributes,
-                empty,
-            } => {
+        let body = source.get(tok.body).ok_or(damaged)?;
+        match tok.kind {
+            Kind::Doctype => return Err(InspectError::Damaged("an XML part has a document type")),
+            Kind::Start | Kind::Empty => {
+                if open.len() > max_depth {
+                    return Err(InspectError::OverLimit("the depth of an XML part"));
+                }
+                let (name, _) = split_name(body);
+                let mut attrs = Vec::new();
+                let mut parser = Attributes::new(body, name.len());
+                while let Some(attr) = parser.read().map_err(|_| damaged)? {
+                    if attr.value.contains('<') || attrs.iter().any(|(k, _)| *k == attr.name) {
+                        return Err(damaged);
+                    }
+                    attrs.push((attr.name, unescape(attr.value)?));
+                }
                 let level = open.len();
-                let node = start(name, attributes, level, &mut scopes, budget)?;
-                if empty {
+                let node = start(name, attrs, level, &mut scopes, budget)?;
+                if tok.kind == Kind::Empty {
                     scopes.retain(|(_, _, d)| *d < level);
-                    if let Some(parent) = open.last_mut() {
+                    if let Some((_, parent)) = open.last_mut() {
                         parent.children.push(Child::Node(node));
                     }
                 } else {
-                    open.push(node);
+                    open.push((name, node));
                 }
             }
-            XmlEvent::End(_) => {
-                let node = open.pop().ok_or(damaged)?;
-                let parent = open.last_mut().ok_or(damaged)?;
-                parent.children.push(Child::Node(node));
+            Kind::End => {
+                let close = end_name(body);
+                let (expected, node) = open.pop().ok_or(damaged)?;
+                if open.is_empty() || expected != close {
+                    return Err(damaged);
+                }
+                if let Some((_, parent)) = open.last_mut() {
+                    parent.children.push(Child::Node(node));
+                }
                 let level = open.len();
                 scopes.retain(|(_, _, d)| *d < level);
             }
-            XmlEvent::Text(text) | XmlEvent::Cdata(text) => {
-                if let Some(parent) = open.last_mut() {
-                    parent.children.push(Child::Text(text));
+            Kind::Text => {
+                if body.contains('&') || body.contains("]]>") {
+                    return Err(damaged);
+                }
+                if let Some((_, parent)) = open.last_mut() {
+                    parent.children.push(Child::Text(body.to_owned()));
                 }
             }
-            XmlEvent::Declaration { .. }
-            | XmlEvent::Comment(_)
-            | XmlEvent::ProcessingInstruction { .. } => {}
+            Kind::Reference => {
+                let ch = predefined_or_char_reference(body)
+                    .ok_or(damaged)?
+                    .map_err(|_| damaged)?;
+                if let Some((_, parent)) = open.last_mut() {
+                    parent.children.push(Child::Text(ch.to_string()));
+                }
+            }
+            Kind::CData => {
+                if let Some((_, parent)) = open.last_mut() {
+                    parent.children.push(Child::Text(body.to_owned()));
+                }
+            }
+            Kind::Declaration | Kind::Comment | Kind::Pi | Kind::Eof => {}
         }
     }
 
-    let document = open.pop().filter(|_| open.is_empty()).ok_or(damaged)?;
+    let (_, document) = open.pop().filter(|_| open.is_empty()).ok_or(damaged)?;
     let mut nodes = document
         .children
         .into_iter()
@@ -221,43 +285,27 @@ pub(super) fn parse<'a>(
     Ok(root)
 }
 
-fn qualified(name: &str) -> bool {
-    let valid = |part: &str| {
-        let mut chars = part.chars();
-        chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
-            && chars.all(|c| {
-                c.is_alphanumeric()
-                    || matches!(c, '_' | '-' | '.' | '\u{b7}' | '\u{300}'..='\u{36f}')
-            })
-    };
-    name.split_once(':').map_or_else(
-        || valid(name),
-        |(prefix, local)| valid(prefix) && valid(local),
-    )
-}
-
 fn start<'a>(
     name: &'a str,
-    raw: Vec<XmlAttribute<'a>>,
+    raw: Vec<(&'a str, String)>,
     level: usize,
     scopes: &mut Vec<(&'a str, Namespace, usize)>,
     budget: &Budget,
-) -> Result<Node<'a>, InspectError> {
+) -> Result<Node, InspectError> {
     let damaged = InspectError::Damaged("an XML tag");
     if !qualified(name) {
         return Err(damaged);
     }
-    for attr in &raw {
+    for (attr_name, attr_value) in &raw {
         budget.item()?;
-        if !qualified(attr.name) {
+        if !qualified(attr_name) {
             return Err(damaged);
         }
-        if let Some(prefix) = attr
-            .name
+        if let Some(prefix) = attr_name
             .strip_prefix("xmlns:")
-            .or_else(|| (attr.name == "xmlns").then_some(""))
+            .or_else(|| (*attr_name == "xmlns").then_some(""))
         {
-            scopes.push((prefix, Namespace::of(&attr.value), level));
+            scopes.push((prefix, Namespace::of(attr_value), level));
         }
     }
     if scopes.len() > MAX_SCOPES {
@@ -278,16 +326,22 @@ fn start<'a>(
     };
     let (namespace, local) = resolve(name, false)?;
     let mut attributes = Vec::new();
-    for attr in raw {
-        if attr.name == "xmlns" || attr.name.starts_with("xmlns:") {
+    for (attr_name, attr_value) in raw {
+        if attr_name == "xmlns" || attr_name.starts_with("xmlns:") {
             continue;
         }
-        let (ns, local) = resolve(attr.name, true)?;
-        attributes.push((ns, local, attr.value));
+        let (ns, local) = resolve(attr_name, true)?;
+        if attributes
+            .iter()
+            .any(|(ens, elocal, _)| *ens == ns && elocal == local)
+        {
+            return Err(damaged);
+        }
+        attributes.push((ns, local.to_owned(), attr_value));
     }
     Ok(Node {
         namespace,
-        name: local,
+        name: local.to_owned(),
         attributes,
         children: Vec::new(),
     })
@@ -300,12 +354,7 @@ mod tests {
 
     fn read(source: &str) -> Result<String, InspectError> {
         let node = parse(source, 8, &Budget::new(Limits::default()))?;
-        Ok(format!(
-            "{:?} {} {}",
-            node.namespace,
-            node.name,
-            node.text()
-        ))
+        Ok(format!("{:?} {} {}", node.ns(), node.local(), node.text()))
     }
 
     #[test]

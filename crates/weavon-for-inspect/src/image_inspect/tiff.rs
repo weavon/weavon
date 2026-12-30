@@ -313,11 +313,12 @@ pub(super) fn inspect(bytes: &[u8], budget: &Budget) -> Result<ImageFacts, Inspe
     let (reader, mut at) = Reader::open(bytes).ok_or(DAMAGED)?;
     let mut pages = Vec::new();
     let mut software = None;
-    let mut seen = std::collections::HashSet::new();
+    let mut seen: Vec<usize> = Vec::new();
     while at != 0 {
-        if !seen.insert(at) {
+        if seen.contains(&at) {
             return Err(InspectError::Damaged("the TIFF directories have a loop"));
         }
+        seen.push(at);
         let directory = reader.directory(at, budget)?;
         // Bit 0 is a smaller copy of a page and bit 2 is a mask of a page.
         let kind = directory.integer(NEW_SUBFILE_TYPE).unwrap_or(0);

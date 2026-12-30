@@ -23,27 +23,36 @@ impl Currency {
 }
 
 /// Printed currency signs. A longer sign comes before a sign that it contains.
-pub(crate) const CURRENCY_SIGNS: &[(&str, Currency)] = &[
-    ("US$", Currency::new(Some("USD"), "$")),
-    ("CA$", Currency::new(Some("CAD"), "$")),
-    ("A$", Currency::new(Some("AUD"), "$")),
-    ("USD", Currency::new(Some("USD"), "$")),
-    ("CAD", Currency::new(Some("CAD"), "$")),
-    ("AUD", Currency::new(Some("AUD"), "$")),
-    ("EUR", Currency::new(Some("EUR"), "€")),
-    ("GBP", Currency::new(Some("GBP"), "£")),
-    ("JPY", Currency::new(Some("JPY"), "¥")),
-    ("CNY", Currency::new(Some("CNY"), "¥")),
-    ("INR", Currency::new(Some("INR"), "₹")),
-    ("KRW", Currency::new(Some("KRW"), "₩")),
-    ("CHF", Currency::new(Some("CHF"), "CHF")),
-    ("$", Currency::new(None, "$")),
-    ("£", Currency::new(None, "£")),
-    ("€", Currency::new(None, "€")),
-    ("¥", Currency::new(None, "¥")),
-    ("₹", Currency::new(None, "₹")),
-    ("₩", Currency::new(None, "₩")),
-];
+const CURRENCY_SIGNS_DATA: &str = "\
+US$\tUSD\t$
+CA$\tCAD\t$
+A$\tAUD\t$
+USD\tUSD\t$
+CAD\tCAD\t$
+AUD\tAUD\t$
+EUR\tEUR\t€
+GBP\tGBP\t£
+JPY\tJPY\t¥
+CNY\tCNY\t¥
+INR\tINR\t₹
+KRW\tKRW\t₩
+CHF\tCHF\tCHF
+$\t\t$
+£\t\t£
+€\t\t€
+¥\t\t¥
+₹\t\t₹
+₩\t\t₩";
+
+pub(crate) fn currency_signs() -> impl Iterator<Item = (&'static str, Currency)> {
+    CURRENCY_SIGNS_DATA.lines().filter_map(|line| {
+        let mut parts = line.split('\t');
+        let sign = parts.next()?;
+        let code = parts.next().filter(|s| !s.is_empty());
+        let symbol = parts.next()?;
+        Some((sign, Currency::new(code, symbol)))
+    })
+}
 
 /// The unit of a number.
 #[derive(Debug, Clone, PartialEq, Eq)]

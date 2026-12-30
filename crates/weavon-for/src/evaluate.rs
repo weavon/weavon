@@ -69,6 +69,7 @@ struct Evaluator<'a, 'c> {
 }
 
 impl<'a> Evaluator<'a, '_> {
+    #[inline(never)]
     fn outcome(&self, rule: &Rule<'a>) -> Outcome<'a> {
         let key = rule.key();
         let subclass = rule.scope.document_subclass;
@@ -166,6 +167,7 @@ impl<'a> Evaluator<'a, '_> {
             .any(|rule| rule.key() == key && self.governs(rule))
     }
 
+    #[inline(never)]
     fn active_limits(
         &self,
         rule: &Rule<'a>,
@@ -295,6 +297,7 @@ fn compares(operator: Operator, found: Quantity, value: f64, unit: Unit, toleran
     }
 }
 
+#[inline(never)]
 fn requirement(limit: Limit<'_>) -> String {
     let unit = limit.unit;
     match (limit.operator, limit.value) {
@@ -317,6 +320,7 @@ fn requirement(limit: Limit<'_>) -> String {
 ///
 /// One rule that passes excuses the others. When no rule passes, the first failed rule reports
 /// the failure for the set, unless a different member has no measurement.
+#[inline(never)]
 fn settle_alternatives(results: &mut [RuleResult<'_>]) {
     for first in 0..results.len() {
         let group = results[first].rule.any_of;

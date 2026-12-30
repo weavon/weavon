@@ -2,17 +2,17 @@ use crate::alphabet::Alphabet;
 use crate::error::{Problem, SourceError, fail};
 use crate::mathml::{Display, MathNode, single_char};
 use crate::symbols;
-use crate::xml::{self, Element};
+use crate::xml::{self, Element, XmlExt as _};
 
 pub(super) fn formula(source: &str) -> Result<MathNode, SourceError> {
-    xml::parse_with(source, |root| match root.name {
+    xml::parse_with(source, |root| match root.tag() {
         "oMath" => Ok(MathNode::Math {
             display: Display::Inline,
             body: row(root)?,
         }),
         "oMathPara" => {
             let mut lines = Vec::new();
-            for formula in root.elements().filter(|child| child.name == "oMath") {
+            for formula in root.elements().filter(|child| child.tag() == "oMath") {
                 lines.push(row(formula)?);
             }
             Ok(MathNode::Math {
@@ -23,15 +23,15 @@ pub(super) fn formula(source: &str) -> Result<MathNode, SourceError> {
                 },
             })
         }
-        name => fail(root.offset, Problem::UnsupportedElement(name.to_owned())),
+        name => fail(0, Problem::UnsupportedElement(name.to_owned())),
     })
 }
 
-fn row(element: &Element<'_>) -> Result<Vec<MathNode>, SourceError> {
+fn row(element: &Element) -> Result<Vec<MathNode>, SourceError> {
     let mut nodes = Vec::new();
     let mut run: Option<Run> = None;
     for child in element.elements() {
-        if child.name == "r" {
+        if child.tag() == "r" {
             let next = Run::read(child)?;
             match &mut run {
                 Some(run) if run.is_joined_by(&next) => run.text.push_str(&next.text),
@@ -41,7 +41,7 @@ fn row(element: &Element<'_>) -> Result<Vec<MathNode>, SourceError> {
                     }
                 }
             }
-        } else if !has_no_content(child.name) {
+        } else if !has_no_content(child.tag()) {
             if let Some(run) = run.take() {
                 run.push_nodes(&mut nodes);
             }
@@ -58,9 +58,9 @@ fn row(element: &Element<'_>) -> Result<Vec<MathNode>, SourceError> {
     Ok(nodes)
 }
 
-fn push(nodes: &mut Vec<MathNode>, element: &Element<'_>) -> Result<(), SourceError> {
+fn push(nodes: &mut Vec<MathNode>, element: &Element) -> Result<(), SourceError> {
     let part = |name| argument(element, name);
-    let node = match element.name {
+    let node = match element.tag() {
         "f" => MathNode::Mfrac {
             numerator: part("num")?,
             denominator: part("den")?,
@@ -125,7 +125,7 @@ fn push(nodes: &mut Vec<MathNode>, element: &Element<'_>) -> Result<(), SourceEr
             property(element, "pos") == Some("top"),
         ),
         "m" => {
-            let rows = element.elements().filter(|child| child.name == "mr");
+            let rows = element.elements().filter(|child| child.tag() == "mr");
             table(rows.map(lines).collect::<Result<Vec<_>, _>>()?)
         }
         "eqArr" => {
@@ -142,18 +142,18 @@ fn push(nodes: &mut Vec<MathNode>, element: &Element<'_>) -> Result<(), SourceEr
         "ins" | "moveTo" | "hyperlink" | "smartTag" | "customXml" | "sdt" | "sdtContent"
         | "oMath" => MathNode::Mrow(row(element)?),
         name => {
-            return fail(element.offset, Problem::UnsupportedElement(name.to_owned()));
+            return fail(0, Problem::UnsupportedElement(name.to_owned()));
         }
     };
     nodes.push(node);
     Ok(())
 }
 
-fn push_parts(nodes: &mut Vec<MathNode>, element: &Element<'_>) -> Result<(), SourceError> {
+fn push_parts(nodes: &mut Vec<MathNode>, element: &Element) -> Result<(), SourceError> {
     for part in element.elements() {
-        if part.name == "mr" {
+        if part.tag() == "mr" {
             push_parts(nodes, part)?;
-        } else if !has_no_content(part.name) {
+        } else if !has_no_content(part.tag()) {
             nodes.push(MathNode::Mrow(row(part)?));
         }
     }
@@ -167,23 +167,23 @@ fn has_no_content(name: &str) -> bool {
 
 /// A tracked deletion of the structure alone, for example of a fraction bar,
 /// is in the control properties. The parts of the structure stay.
-fn is_structure_deleted(element: &Element<'_>) -> bool {
+fn is_structure_deleted(element: &Element) -> bool {
     setting(element, "ctrlPr").is_some_and(|properties| {
         let mut marks = properties.elements();
-        marks.any(|mark| matches!(mark.name, "del" | "moveFrom"))
+        marks.any(|mark| matches!(mark.tag(), "del" | "moveFrom"))
     })
 }
 
-fn argument(element: &Element<'_>, name: &str) -> Result<Box<MathNode>, SourceError> {
-    let nodes = match element.child(name) {
+fn argument(element: &Element, name: &str) -> Result<Box<MathNode>, SourceError> {
+    let nodes = match element.child_local(name) {
         Some(child) => row(child)?,
         None => Vec::new(),
     };
     Ok(Box::new(MathNode::Mrow(nodes)))
 }
 
-fn lines(element: &Element<'_>) -> Result<Vec<Vec<MathNode>>, SourceError> {
-    let cells = element.elements().filter(|child| child.name == "e");
+fn lines(element: &Element) -> Result<Vec<Vec<MathNode>>, SourceError> {
+    let cells = element.elements().filter(|child| child.tag() == "e");
     cells.map(row).collect()
 }
 
@@ -196,30 +196,30 @@ fn table(rows: impl IntoIterator<Item = Vec<Vec<MathNode>>>) -> MathNode {
     )
 }
 
-fn setting<'e>(element: &'e Element<'_>, name: &str) -> Option<&'e Element<'e>> {
+fn setting<'e>(element: &'e Element, name: &str) -> Option<&'e Element> {
     element
         .elements()
-        .filter(|child| child.name.ends_with("Pr"))
-        .find_map(|properties| properties.child(name))
+        .filter(|child| child.tag().ends_with("Pr"))
+        .find_map(|properties| properties.child_local(name))
 }
 
-fn property<'e>(element: &'e Element<'_>, name: &str) -> Option<&'e str> {
+fn property<'e>(element: &'e Element, name: &str) -> Option<&'e str> {
     setting(element, name)?.property_value()
 }
 
 /// An empty value means that there is no character.
-fn character<'e>(element: &'e Element<'_>, name: &str, usual: &'static str) -> &'e str {
+fn character<'e>(element: &'e Element, name: &str, usual: &'static str) -> &'e str {
     match setting(element, name) {
         Some(setting) => setting.property_value().unwrap_or_default(),
         None => usual,
     }
 }
 
-fn is_on(element: &Element<'_>, name: &str) -> bool {
+fn is_on(element: &Element, name: &str) -> bool {
     setting(element, name).is_some() && !is_off(element, name)
 }
 
-fn is_off(element: &Element<'_>, name: &str) -> bool {
+fn is_off(element: &Element, name: &str) -> bool {
     matches!(property(element, name), Some("0" | "off" | "false"))
 }
 
@@ -232,7 +232,7 @@ fn marked(base: Box<MathNode>, mark: &str, is_top: bool) -> MathNode {
     }
 }
 
-fn large_operator(element: &Element<'_>) -> Result<MathNode, SourceError> {
+fn large_operator(element: &Element) -> Result<MathNode, SourceError> {
     let limit = |name, hide| {
         if is_on(element, hide) {
             Ok(None)
@@ -258,7 +258,7 @@ fn large_operator(element: &Element<'_>) -> Result<MathNode, SourceError> {
     })
 }
 
-fn delimited(element: &Element<'_>) -> Result<MathNode, SourceError> {
+fn delimited(element: &Element) -> Result<MathNode, SourceError> {
     let separator = character(element, "sepChr", "|");
     let mut nodes = vec![MathNode::mo(character(element, "begChr", "("))];
     for (index, line) in lines(element)?.into_iter().enumerate() {
@@ -271,26 +271,25 @@ fn delimited(element: &Element<'_>) -> Result<MathNode, SourceError> {
     Ok(MathNode::Mrow(nodes))
 }
 
-fn boxed(element: &Element<'_>) -> Result<MathNode, SourceError> {
-    const SIDES: [(&str, &str); 4] = [
-        ("hideTop", "top"),
-        ("hideBot", "bottom"),
-        ("hideLeft", "left"),
-        ("hideRight", "right"),
-    ];
-    const STRIKES: [(&str, &str); 4] = [
-        ("strikeBLTR", "updiagonalstrike"),
-        ("strikeTLBR", "downdiagonalstrike"),
-        ("strikeH", "horizontalstrike"),
-        ("strikeV", "verticalstrike"),
-    ];
-    let sides = SIDES.iter().filter(|(hide, _)| !is_on(element, hide));
-    let mut names: Vec<&str> = sides.map(|(_, name)| *name).collect();
-    if names.len() == SIDES.len() {
+fn boxed(element: &Element) -> Result<MathNode, SourceError> {
+    const SIDES: &str = "hideTop:top hideBot:bottom hideLeft:left hideRight:right";
+    const STRIKES: &str = "strikeBLTR:updiagonalstrike strikeTLBR:downdiagonalstrike strikeH:horizontalstrike strikeV:verticalstrike";
+    let mut names: Vec<&str> = SIDES
+        .split(' ')
+        .filter_map(|e| e.split_once(':'))
+        .filter(|(hide, _)| !is_on(element, hide))
+        .map(|(_, name)| name)
+        .collect();
+    if names.len() == 4 {
         names = vec!["box"];
     }
-    let strikes = STRIKES.iter().filter(|(strike, _)| is_on(element, strike));
-    names.extend(strikes.map(|(_, name)| *name));
+    names.extend(
+        STRIKES
+            .split(' ')
+            .filter_map(|e| e.split_once(':'))
+            .filter(|(strike, _)| is_on(element, strike))
+            .map(|(_, name)| name),
+    );
     let body = vec![*argument(element, "e")?];
     Ok(if names.is_empty() {
         MathNode::Mrow(body)
@@ -319,7 +318,7 @@ struct Run {
 }
 
 impl Run {
-    fn read(element: &Element<'_>) -> Result<Self, SourceError> {
+    fn read(element: &Element) -> Result<Self, SourceError> {
         let mut text = String::new();
         push_text(&mut text, element)?;
         if is_on(element, "nor") {
@@ -402,10 +401,10 @@ impl Run {
     }
 }
 
-fn push_text(text: &mut String, element: &Element<'_>) -> Result<(), SourceError> {
+fn push_text(text: &mut String, element: &Element) -> Result<(), SourceError> {
     for child in element.elements() {
-        match child.name {
-            "t" => text.push_str(&child.text()),
+        match child.tag() {
+            "t" => text.push_str(&child.all_text()),
             "br" | "tab" | "cr" => text.push(' '),
             "ins" | "moveTo" => push_text(text, child)?,
             "noBreakHyphen" => text.push('-'),
@@ -416,7 +415,7 @@ fn push_text(text: &mut String, element: &Element<'_>) -> Result<(), SourceError
             | "lastRenderedPageBreak"
             | "commentReference"
             | "annotationRef" => {}
-            name => return fail(child.offset, Problem::UnsupportedElement(name.to_owned())),
+            name => return fail(0, Problem::UnsupportedElement(name.to_owned())),
         }
     }
     Ok(())

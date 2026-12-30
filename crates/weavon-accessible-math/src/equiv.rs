@@ -12,7 +12,7 @@ use std::fmt;
 
 use crate::alphabet::{self, Alphabet};
 use crate::error::SourceError;
-use crate::xml::{self, Element};
+use crate::xml::{self, Element, XmlExt as _};
 use weavon_core::shared::nfc;
 
 mod controls;
@@ -161,20 +161,20 @@ const BIG_OPERATORS: &str =
 
 const NAMED_FUNCTIONS: &str = "sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh coth log ln lg exp lim liminf limsup sup inf max min argmax argmin arg det dim gcd hom ker deg Pr Tr tr rank diag sgn sign mod var Var cov Cov Re Im";
 
-fn reduce(element: &Element<'_>) -> Option<ScoreTree> {
+fn reduce(element: &Element) -> Option<ScoreTree> {
     let children = || element.elements().filter_map(reduce).collect::<Vec<_>>();
-    let tag = element.name;
+    let tag = element.tag();
     match tag {
         "mspace" | "mphantom" | "maligngroup" | "malignmark" | "annotation" | "annotation-xml" => {
             None
         }
         "semantics" => element
             .elements()
-            .find(|child| !matches!(child.name, "annotation" | "annotation-xml"))
+            .find(|child| !matches!(child.tag(), "annotation" | "annotation-xml"))
             .and_then(reduce),
         "math" | "mrow" | "mstyle" | "mpadded" | "maction" | "menclose" => row(children()),
         "mfenced" => row(fenced(element, children())),
-        "mi" | "mn" | "mo" | "mtext" | "ms" => token(tag, &element.text()),
+        "mi" | "mn" | "mo" | "mtext" | "ms" => token(tag, &element.all_text()),
         "msub" | "msup" => Some(script(tag, children())),
         "munder" | "mover" | "munderover" => {
             let children = children();
@@ -195,8 +195,8 @@ fn reduce(element: &Element<'_>) -> Option<ScoreTree> {
             row(children()).into_iter().collect(),
         )),
         "mmultiscripts" => {
-            let parts = element.elements().filter_map(|child| match child.name {
-                "mprescripts" | "none" => Some(ScoreTree::branch(child.name, Vec::new())),
+            let parts = element.elements().filter_map(|child| match child.tag() {
+                "mprescripts" | "none" => Some(ScoreTree::branch(child.tag(), Vec::new())),
                 _ => reduce(child),
             });
             Some(ScoreTree::branch(tag, parts.collect()))
@@ -205,7 +205,7 @@ fn reduce(element: &Element<'_>) -> Option<ScoreTree> {
     }
 }
 
-fn fenced(element: &Element<'_>, children: Vec<ScoreTree>) -> Vec<ScoreTree> {
+fn fenced(element: &Element, children: Vec<ScoreTree>) -> Vec<ScoreTree> {
     let separators: Vec<char> = element
         .attribute("separators")
         .unwrap_or(",")

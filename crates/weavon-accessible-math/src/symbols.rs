@@ -47,7 +47,7 @@ struct Tables {
     commands: Vec<(&'static str, char)>,
     accents: &'static [Accent],
     functions: &'static [Function],
-    entities: Vec<(&'static str, char)>,
+    entities: Vec<(&'static str, &'static str)>,
 }
 
 const COMPRESSED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tables.lzma"));
@@ -146,7 +146,8 @@ fn load_tables() -> Tables {
     }
     let functions: &'static [Function] = Box::leak(fn_vec.into_boxed_slice());
 
-    let mut entities: Vec<(&'static str, char)> = Vec::new();
+    let mut entity_chars = String::new();
+    let mut entity_spans: Vec<(&'static str, usize, usize)> = Vec::new();
     for line in ent_sec.lines() {
         let Some((hex, names_str)) = line.split_once('\t') else {
             continue;
@@ -154,10 +155,18 @@ fn load_tables() -> Tables {
         let Some(ch) = parse_char(hex) else {
             continue;
         };
+        let start = entity_chars.len();
+        entity_chars.push(ch);
+        let end = entity_chars.len();
         for name in names_str.split_whitespace() {
-            entities.push((name, ch));
+            entity_spans.push((name, start, end));
         }
     }
+    let entity_buf: &'static str = Box::leak(entity_chars.into_boxed_str());
+    let mut entities: Vec<(&'static str, &'static str)> = entity_spans
+        .into_iter()
+        .map(|(name, start, end)| (name, &entity_buf[start..end]))
+        .collect();
     weavon_base::sort::sort_by(&mut entities, |a, b| a.0.cmp(b.0));
 
     Tables {
@@ -194,8 +203,10 @@ pub(crate) fn command(name: &str) -> Option<char> {
     lookup_str(&tables().commands, name)
 }
 
-pub(crate) fn entity(name: &str) -> Option<char> {
-    lookup_str(&tables().entities, name)
+pub(crate) fn entity_str(name: &str) -> Option<&'static str> {
+    let pairs = &tables().entities;
+    let idx = pairs.partition_point(|&(k, _)| k <= name).checked_sub(1)?;
+    (pairs[idx].0 == name).then_some(pairs[idx].1)
 }
 
 pub(crate) fn accent_command(name: &str) -> Option<char> {

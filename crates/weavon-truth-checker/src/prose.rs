@@ -388,41 +388,15 @@ fn find_mentions<'p>(
 }
 
 fn can_precede_subject(word: &str) -> bool {
-    [
-        "the", "our", "its", "their", "total", "overall", "reported", "that", "of", "for", "on",
-        "in",
-    ]
-    .contains(&word)
+    "the our its their total overall reported that of for on in"
+        .split(' ')
+        .any(|w| w == word)
 }
 
 fn can_follow_subject(word: &str) -> bool {
-    [
-        "was",
-        "were",
-        "is",
-        "are",
-        "of",
-        "totaled",
-        "totalled",
-        "reached",
-        "came",
-        "stood",
-        "amounted",
-        "hit",
-        "equaled",
-        "equalled",
-        "rose",
-        "fell",
-        "grew",
-        "increased",
-        "decreased",
-        "declined",
-        "dropped",
-        "climbed",
-        "in",
-        "for",
-    ]
-    .contains(&word)
+    "was were is are of totaled totalled reached came stood amounted hit equaled equalled rose fell grew increased decreased declined dropped climbed in for"
+        .split(' ')
+        .any(|w| w == word)
 }
 
 /// Reads the number at the start of `tokens` with its scale and unit words.

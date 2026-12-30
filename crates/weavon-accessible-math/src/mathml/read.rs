@@ -1,7 +1,7 @@
 use super::{Display, MathNode, single_char};
 use crate::alphabet::Alphabet;
 use crate::error::{MAX_DEPTH, Problem, SourceError, fail};
-use crate::xml::Element;
+use crate::xml::{Element, XmlExt as _};
 
 #[derive(Clone, Copy)]
 enum Variant {
@@ -11,7 +11,7 @@ enum Variant {
 }
 
 impl Variant {
-    fn of(element: &Element<'_>, inherited: Self) -> Self {
+    fn of(element: &Element, inherited: Self) -> Self {
         match element.attribute("mathvariant") {
             Some("normal") => Self::Normal,
             Some(value) => Alphabet::from_mathvariant(value).map_or(inherited, Self::Styled),
@@ -20,15 +20,15 @@ impl Variant {
     }
 }
 
-pub(super) fn formula(root: &Element<'_>) -> Result<MathNode, SourceError> {
+pub(super) fn formula(root: &Element) -> Result<MathNode, SourceError> {
     let formula = node(root, Variant::Default)?.unwrap_or_default();
     if formula.depth() > MAX_DEPTH {
-        return fail(root.offset, Problem::TooDeep);
+        return fail(0, Problem::TooDeep);
     }
     Ok(formula)
 }
 
-fn node(element: &Element<'_>, inherited: Variant) -> Result<Option<MathNode>, SourceError> {
+fn node(element: &Element, inherited: Variant) -> Result<Option<MathNode>, SourceError> {
     let Some(node) = plain_node(element, Variant::of(element, inherited))? else {
         return Ok(None);
     };
@@ -43,18 +43,18 @@ fn node(element: &Element<'_>, inherited: Variant) -> Result<Option<MathNode>, S
     }))
 }
 
-fn plain_node(element: &Element<'_>, variant: Variant) -> Result<Option<MathNode>, SourceError> {
-    match element.name {
+fn plain_node(element: &Element, variant: Variant) -> Result<Option<MathNode>, SourceError> {
+    match element.tag() {
         "mi" | "mn" | "mo" | "mtext" | "ms" | "mspace" => return token(element, variant).map(Some),
         "mphantom" | "maligngroup" | "malignmark" | "annotation" | "annotation-xml" => {
             return Ok(None);
         }
         _ if element.has_text() => {
-            return fail(element.offset, Problem::Expected("a MathML element"));
+            return fail(0, Problem::Expected("a MathML element"));
         }
         _ => {}
     }
-    let node = match element.name {
+    let node = match element.tag() {
         "mfrac" | "msup" | "msub" | "msubsup" | "mroot" | "munder" | "mover" | "munderover" => {
             with_slots(element, variant)
         }
@@ -74,8 +74,8 @@ fn plain_node(element: &Element<'_>, variant: Variant) -> Result<Option<MathNode
     node.map(Some)
 }
 
-fn container(element: &Element<'_>, body: Vec<MathNode>) -> Result<MathNode, SourceError> {
-    Ok(match element.name {
+fn container(element: &Element, body: Vec<MathNode>) -> Result<MathNode, SourceError> {
+    Ok(match element.tag() {
         "math" => MathNode::Math {
             display: match element.attribute("display") {
                 Some("block") => Display::Block,
@@ -103,7 +103,7 @@ fn container(element: &Element<'_>, body: Vec<MathNode>) -> Result<MathNode, Sou
         }
         "mtd" => MathNode::Mtd(body),
         name => {
-            return fail(element.offset, Problem::UnsupportedElement(name.to_owned()));
+            return fail(0, Problem::UnsupportedElement(name.to_owned()));
         }
     })
 }
@@ -122,13 +122,13 @@ fn cell(node: MathNode) -> MathNode {
     }
 }
 
-fn token(element: &Element<'_>, variant: Variant) -> Result<MathNode, SourceError> {
+fn token(element: &Element, variant: Variant) -> Result<MathNode, SourceError> {
     let text = text(element)?;
     let styled = |text: String| match variant {
         Variant::Styled(alphabet) => text.chars().map(|ch| alphabet.apply(ch)).collect(),
         Variant::Default | Variant::Normal => text,
     };
-    Ok(match element.name {
+    Ok(match element.tag() {
         "mi" => MathNode::Mi {
             upright: matches!(variant, Variant::Normal) && single_char(text.trim()).is_some(),
             text: styled(text),
@@ -147,12 +147,12 @@ fn token(element: &Element<'_>, variant: Variant) -> Result<MathNode, SourceErro
     })
 }
 
-fn with_slots(element: &Element<'_>, variant: Variant) -> Result<MathNode, SourceError> {
+fn with_slots(element: &Element, variant: Variant) -> Result<MathNode, SourceError> {
     let children = element.elements().map(|child| slot(child, variant));
     let children = children.collect::<Result<Vec<_>, _>>()?;
-    if matches!(element.name, "msubsup" | "munderover") {
+    if matches!(element.tag(), "msubsup" | "munderover") {
         let [base, under, over] = exactly(element, children)?;
-        return Ok(match element.name {
+        return Ok(match element.tag() {
             "msubsup" => MathNode::Msubsup {
                 base,
                 subscript: under,
@@ -162,7 +162,7 @@ fn with_slots(element: &Element<'_>, variant: Variant) -> Result<MathNode, Sourc
         });
     }
     let [first, second] = exactly(element, children)?;
-    Ok(match element.name {
+    Ok(match element.tag() {
         "mfrac" => MathNode::Mfrac {
             numerator: first,
             denominator: second,
@@ -194,7 +194,7 @@ fn with_slots(element: &Element<'_>, variant: Variant) -> Result<MathNode, Sourc
 }
 
 fn exactly<const N: usize>(
-    element: &Element<'_>,
+    element: &Element,
     children: Vec<MathNode>,
 ) -> Result<[Box<MathNode>; N], SourceError> {
     let children = <[MathNode; N]>::try_from(children);
@@ -202,9 +202,9 @@ fn exactly<const N: usize>(
         .map(|children| children.map(Box::new))
         .or_else(|children| {
             fail(
-                element.offset,
+                0,
                 Problem::ChildCount {
-                    element: element.name.to_owned(),
+                    element: element.tag().to_owned(),
                     expected: N,
                     found: children.len(),
                 },
@@ -212,37 +212,37 @@ fn exactly<const N: usize>(
         })
 }
 
-fn first(element: &Element<'_>, variant: Variant) -> Result<Option<MathNode>, SourceError> {
+fn first(element: &Element, variant: Variant) -> Result<Option<MathNode>, SourceError> {
     match element.elements().next() {
         Some(child) => node(child, variant),
         None => Ok(None),
     }
 }
 
-fn row(element: &Element<'_>, variant: Variant) -> Result<Vec<MathNode>, SourceError> {
+fn row(element: &Element, variant: Variant) -> Result<Vec<MathNode>, SourceError> {
     element
         .elements()
         .filter_map(|child| node(child, variant).transpose())
         .collect()
 }
 
-fn slot(element: &Element<'_>, variant: Variant) -> Result<MathNode, SourceError> {
+fn slot(element: &Element, variant: Variant) -> Result<MathNode, SourceError> {
     Ok(node(element, variant)?.unwrap_or_default())
 }
 
-fn text(element: &Element<'_>) -> Result<String, SourceError> {
+fn text(element: &Element) -> Result<String, SourceError> {
     has_only_text(element)?;
-    let text = element.text();
+    let text = element.all_text();
     let trimmed = text.trim_matches(|ch: char| ch.is_ascii_whitespace());
     Ok(trimmed.replace('\u{a0}', " "))
 }
 
 const TEXT_MARKUP: &str = "a abbr b bdi bdo cite code data dfn em font i kbd malignmark mark samp small span strong time tt u var wbr";
 
-fn has_only_text(element: &Element<'_>) -> Result<(), SourceError> {
+fn has_only_text(element: &Element) -> Result<(), SourceError> {
     for child in element.elements() {
-        if !TEXT_MARKUP.split(' ').any(|t| t == child.name) {
-            return fail(child.offset, Problem::UnsupportedElement(child.name.into()));
+        if !TEXT_MARKUP.split(' ').any(|t| t == child.tag()) {
+            return fail(0, Problem::UnsupportedElement(child.tag().into()));
         }
         has_only_text(child)?;
     }
@@ -254,7 +254,7 @@ fn is_zero_length(length: &str) -> bool {
     number.trim().parse::<f64>().is_ok_and(|value| value == 0.0)
 }
 
-fn fenced(element: &Element<'_>, variant: Variant) -> Result<MathNode, SourceError> {
+fn fenced(element: &Element, variant: Variant) -> Result<MathNode, SourceError> {
     let separators: Vec<char> = element
         .attribute("separators")
         .unwrap_or(",")
@@ -279,23 +279,23 @@ fn fenced(element: &Element<'_>, variant: Variant) -> Result<MathNode, SourceErr
     Ok(MathNode::Mrow(body))
 }
 
-fn multiscripts(element: &Element<'_>, variant: Variant) -> Result<MathNode, SourceError> {
+fn multiscripts(element: &Element, variant: Variant) -> Result<MathNode, SourceError> {
     let mut children = element.elements();
     let Some(base) = children.next() else {
-        return fail(element.offset, Problem::Expected("a base for the scripts"));
+        return fail(0, Problem::Expected("a base for the scripts"));
     };
     let base = slot(base, variant)?;
     let mut after = Vec::new();
     let mut before = Vec::new();
     let mut is_before = false;
     for child in children {
-        if child.name == "mprescripts" {
+        if child.tag() == "mprescripts" {
             if is_before {
-                return fail(child.offset, Problem::Expected("only one prescript marker"));
+                return fail(0, Problem::Expected("only one prescript marker"));
             }
             is_before = true;
         } else {
-            let script = match child.name {
+            let script = match child.tag() {
                 "none" => MathNode::default(),
                 _ => slot(child, variant)?,
             };
@@ -303,7 +303,7 @@ fn multiscripts(element: &Element<'_>, variant: Variant) -> Result<MathNode, Sou
         }
     }
     if !before.len().is_multiple_of(2) || !after.len().is_multiple_of(2) {
-        return fail(element.offset, Problem::Expected("a pair of scripts"));
+        return fail(0, Problem::Expected("a pair of scripts"));
     }
     let mut row = Vec::new();
     push_scripts(&mut row, None, before);

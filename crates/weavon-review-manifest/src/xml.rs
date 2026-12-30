@@ -43,6 +43,24 @@ pub(crate) fn escape_custom_xml(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// Returns `true` when the XML prolog contains a `<!DOCTYPE` declaration.
+pub(crate) fn has_doctype(source: &str) -> bool {
+    let mut scanner = weavon_core::shared::xml_scan::Scanner::new(source.as_bytes());
+    while let Ok(tok) = scanner.read() {
+        match tok.kind {
+            weavon_core::shared::xml_scan::Kind::Doctype => return true,
+            weavon_core::shared::xml_scan::Kind::Text
+                if source.get(tok.body).is_some_and(|t| t.contains("]]>")) =>
+            {
+                return true;
+            }
+            weavon_core::shared::xml_scan::Kind::Eof => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Decodes the bytes of a part as UTF-8, or as UTF-16 when they start as
 /// UTF-16. Returns `None` when the bytes are not valid.
 pub(crate) fn decode_bytes(bytes: &[u8]) -> Option<Cow<'_, str>> {

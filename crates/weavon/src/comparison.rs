@@ -318,27 +318,30 @@ fn read_html_modified(bytes: &[u8], meta: &mut MetaDates) {
 }
 
 #[cfg(any(feature = "pdf-edit", feature = "format-office"))]
-fn read_xml_modified(xml_bytes: &[u8], odf: bool, fuel: &mut Fuel, meta: &mut MetaDates) {
+fn read_xml_modified(xml_bytes: &[u8], odf: bool, _fuel: &mut Fuel, meta: &mut MetaDates) {
+    use weavon_core::shared::xml_scan::{Attributes, Kind, Scanner, split_name};
     let Ok(text) =
         std::str::from_utf8(xml_bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml_bytes))
     else {
         return;
     };
-    let mut reader = weavon_base::xml::XmlReader::new(text, fuel);
+    let mut scanner = Scanner::new(text.as_bytes());
     let mut capture = false;
     let mut buf = String::new();
-    while let Ok(Some(ev)) = reader.read_event() {
-        match ev {
-            weavon_base::xml::XmlEvent::Start {
-                name,
-                attributes,
-                empty,
-            } => {
+    while let Ok(tok) = scanner.read() {
+        match tok.kind {
+            Kind::Eof => break,
+            Kind::Start | Kind::Empty => {
+                let Some(body) = text.get(tok.body) else {
+                    break;
+                };
+                let (name, _) = split_name(body);
                 let local = name.rsplit_once(':').map_or(name, |(_, l)| l);
-                for attr in &attributes {
+                let mut attrs = Attributes::new(body, name.len());
+                while let Ok(Some(attr)) = attrs.read() {
                     let attr_local = attr.name.rsplit_once(':').map_or(attr.name, |(_, l)| l);
                     if attr_local.eq_ignore_ascii_case("ModifyDate") {
-                        meta.record_modified(&attr.value);
+                        meta.record_modified(attr.value);
                     }
                 }
                 let wanted = if odf {
@@ -346,17 +349,17 @@ fn read_xml_modified(xml_bytes: &[u8], odf: bool, fuel: &mut Fuel, meta: &mut Me
                 } else {
                     local == "modified" || local == "ModifyDate"
                 };
-                if wanted && !empty {
+                if wanted && tok.kind == Kind::Start {
                     capture = true;
                     buf.clear();
                 }
             }
-            weavon_base::xml::XmlEvent::Text(t) | weavon_base::xml::XmlEvent::Cdata(t)
-                if capture =>
-            {
-                buf.push_str(&t);
+            Kind::Text | Kind::CData if capture => {
+                if let Some(part) = text.get(tok.body) {
+                    buf.push_str(part);
+                }
             }
-            weavon_base::xml::XmlEvent::End(_) if capture => {
+            Kind::End if capture => {
                 capture = false;
                 if !buf.trim().is_empty() {
                     meta.record_modified(&buf);

@@ -4,9 +4,8 @@ use crate::crypto::Sha256Digest;
 use crate::json::SyntaxError;
 use crate::manifest::{EmbeddedCustomXmlManifest, ManifestError, ManifestProblem};
 use crate::wire::MANIFEST_NAMESPACE;
-use crate::xml::{decode_bytes, escape_custom_xml, split_name};
-use weavon_base::Fuel;
-use weavon_base::xml::{XmlAttribute, XmlEvent, XmlReader};
+use crate::xml::{decode_bytes, escape_custom_xml, has_doctype};
+use weavon_archive::xml::{XmlBudget, XmlLimits, XmlNode, XmlOptions};
 
 const ROOT_NAME: &str = "reviewManifest";
 const DECLARATION: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
@@ -102,59 +101,28 @@ impl EmbeddedCustomXmlManifest {
         };
         let failure = |detail| syntax(SyntaxError { offset: 0, detail });
         let text = decode_bytes(bytes).ok_or(failure("bytes that are not UTF-8 or UTF-16"))?;
-        let mut fuel = Fuel::new(
-            text.len().saturating_mul(4).saturating_add(256 << 10),
-            text.len().saturating_mul(16).saturating_add(1_000_000),
-            16,
-        );
-        let mut reader = XmlReader::new(&text, &mut fuel);
-        let mut json = String::new();
-        let mut open: Option<&str> = None;
-        let mut is_closed = false;
-        while let Some(event) = reader
-            .read_event()
-            .map_err(|_| failure("invalid custom XML syntax"))?
+        if has_doctype(&text) {
+            return Err(failure("invalid custom XML syntax"));
+        }
+        let limits = XmlLimits {
+            max_depth: 16,
+            ..XmlLimits::default()
+        };
+        let doc = XmlBudget::new(limits)
+            .parse(&text, XmlOptions::default())
+            .map_err(|_| failure("invalid custom XML syntax"))?;
+        if doc.root.name.local != ROOT_NAME
+            || doc.root.name.ns.as_deref() != Some(MANIFEST_NAMESPACE)
+            || doc
+                .root
+                .children
+                .iter()
+                .any(|node| matches!(node, XmlNode::Element(_)))
         {
-            match event {
-                XmlEvent::Declaration { .. }
-                | XmlEvent::Comment(_)
-                | XmlEvent::ProcessingInstruction { .. } => {}
-                XmlEvent::Start {
-                    name,
-                    attributes,
-                    empty: false,
-                } if open.is_none() && !is_closed && is_manifest_root(name, &attributes) => {
-                    open = Some(name);
-                }
-                XmlEvent::End(name) if open == Some(name) => {
-                    open = None;
-                    is_closed = true;
-                }
-                XmlEvent::Text(raw) | XmlEvent::Cdata(raw) if open.is_some() => {
-                    json.push_str(&raw);
-                }
-                XmlEvent::Text(raw) if raw.trim_ascii().is_empty() => {}
-                _ => return Err(failure("content that is not one manifest element")),
-            }
+            return Err(failure("content that is not one manifest element"));
         }
-        if !is_closed {
-            return Err(failure("no complete manifest element"));
-        }
-        Self::from_json(&json)
+        Self::from_json(&doc.root.text())
     }
-}
-
-fn is_manifest_root(name: &str, attributes: &[XmlAttribute<'_>]) -> bool {
-    let (prefix, local) = split_name(name);
-    let declaration = if prefix.is_empty() {
-        "xmlns".to_owned()
-    } else {
-        format!("xmlns:{prefix}")
-    };
-    local == ROOT_NAME
-        && attributes
-            .iter()
-            .any(|attr| attr.name == declaration && attr.value == MANIFEST_NAMESPACE)
 }
 
 /// Returns the GUID of the data store item. It comes from the review
