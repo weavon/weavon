@@ -326,9 +326,11 @@ pub struct Parser {
     /// See [`Parser::leave_open`].
     open: bool,
     /// The levels of nesting that fit on the stack of a thread.
-    thread_depth: usize,
+    pub thread_depth: usize,
     /// Some text has more levels than `thread_depth`.
-    deep: bool,
+    pub deep: bool,
+    /// Stops parsing on the main parser as soon as `thread_depth` is reached.
+    pub stop_on_deep: bool,
     /// See [`Parser::note_ordered_tex`].
     ordered_tex: bool,
     /// Some citation took its note number from `note_number`.
@@ -484,6 +486,7 @@ impl Parser {
             open: false,
             thread_depth: sections::THREAD_DEPTH,
             deep: false,
+            stop_on_deep: false,
             ordered_tex: false,
             numbers_cites: false,
             finished_headers: 0,

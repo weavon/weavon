@@ -272,7 +272,20 @@ pub fn load(
                 }
             },
         );
-    let Some(path) = discover(&start, host) else {
+    let found = discover_config(&start, host);
+    if crate::shallow::in_shallow_main_thread()
+        && (found.path.is_some() || !found.skipped.is_empty())
+    {
+        crate::shallow::request_large_stack();
+        return Err(weavon::Error::Cancelled);
+    }
+    for path in &found.skipped {
+        warn(&say!(
+            "{} is not a regular file, so Weavon skipped it",
+            path
+        ));
+    }
+    let Some(path) = found.path else {
         if let Some(profile) = &native.profile {
             return Err(opt_err!("--profile {} needs a weavon.yaml file, and none was found from '{}' up to the folder with .git.", profile, start).into());
         }

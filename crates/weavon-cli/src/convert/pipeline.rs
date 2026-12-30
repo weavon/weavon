@@ -29,15 +29,15 @@ struct Job<'a> {
 }
 
 /// The formats and the PDF route of one conversion.
-struct FormatPlan<'a> {
-    output: Option<&'a str>,
+pub(super) struct FormatPlan<'a> {
+    pub(super) output: Option<&'a str>,
     pdf_output: bool,
-    standalone: bool,
-    mode: weavon::CompatMode,
+    pub(super) standalone: bool,
+    pub(super) mode: weavon::CompatMode,
     embedded_pdf: bool,
-    from_spec: weavon::FormatSpec,
+    pub(super) from_spec: weavon::FormatSpec,
     /// For PDF output, the intermediate writer of the engine.
-    to_spec: weavon::FormatSpec,
+    pub(super) to_spec: weavon::FormatSpec,
     pdf_plan: Option<weavon_pdf::PdfPlan>,
     east_asian_line_breaks: bool,
     /// The embedded engine lays out a Word or a workbook source with its
@@ -60,9 +60,9 @@ impl FormatPlan<'_> {
 
 /// The reader of one conversion and the input that `resolve_formats` read
 /// before the reader phase.
-struct ReaderSetup {
+pub(super) struct ReaderSetup {
     from: String,
-    reader: InputReader,
+    pub(super) reader: InputReader,
     reader_options: ReaderOptions,
     clipped_page: Option<clipper::ClippedPage>,
     preloaded: Option<RawInput>,
@@ -200,6 +200,7 @@ pub(super) fn convert_with_cache(
     };
     let mut descriptors = DescriptorInputs::new(inputs);
     let (format, reader_setup) = resolve_formats(&job, context, preloaded)?;
+    output::check_shallow(&format, settings, &reader_setup, inputs)?;
     descriptors.restore()?;
     let ReaderSetup {
         from,
@@ -921,15 +922,7 @@ fn write_document(
     // Stream built-in `-t json` directly into a 64 KiB BufWriter so peak RSS
     // does not double while the Pandoc AST is still live.
     if stream_json {
-        finalize_log_and_warnings(settings, context)?;
-        stream_json_output(mode, &doc, output, standalone, settings.eol)?;
-        if mode.is_native() {
-            native_steps::print_diagnostics(&settings.native, context, None);
-        }
-        if process_exits {
-            std::mem::forget(doc);
-        }
-        return Ok(Converted::Streamed);
+        return output::try_write_stream_json(doc, settings, format, process_exits, context);
     }
     if process_exits && writer.lays_out_what_it_drops() {
         weavon_layout::keep_dropped_documents(KEPT_LAYOUT_BYTES);
@@ -944,15 +937,17 @@ fn write_document(
     if mode.is_compat() && !settings.sandbox && is_epub(&to_spec.name) {
         check_epub_cover(&doc, writer_options, context)?;
     }
-    if matches!(writer, OutputWriter::Builtin(_))
-        && !standalone
-        && !settings.embed_resources
-        && !settings.eol.is_crlf()
-        && let Some(written) =
-            weavon::formats::write_html_chunks(&to_spec.name, &doc, writer_options, context)
-    {
+    if let Some(res) = output::try_write_html_chunks(
+        writer,
+        &to_spec.name,
+        &doc,
+        writer_options,
+        standalone,
+        settings,
+        context,
+    ) {
         report_template_messages(context);
-        let chunks = written?;
+        let chunks = res?;
         if process_exits {
             std::mem::forget(doc);
         }

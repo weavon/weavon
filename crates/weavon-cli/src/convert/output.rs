@@ -576,6 +576,100 @@ pub(super) fn commit(
     publish(&mut staged)
 }
 
+pub(super) fn deliver(
+    converted: Converted,
+    output: Option<&mut Option<Vec<u8>>>,
+    path: Option<&str>,
+    mode: weavon::CompatMode,
+    context: &mut Context,
+) -> Result<()> {
+    if let Some(slot) = output {
+        match converted {
+            Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes) => {
+                *slot = Some(bytes);
+            }
+            Converted::Chunks(chunks) => {
+                *slot = Some(chunks_to_bytes(&chunks));
+            }
+            Converted::Streamed | Converted::Targets { .. } => {}
+        }
+        return Ok(());
+    }
+    match (path, converted) {
+        (_, Converted::Targets { outputs, media }) => commit(outputs, media, context),
+        (Some(dir), Converted::ChunkedHtml(bytes)) if !is_zip_path(dir) => {
+            write_chunked_html_dir(dir, &bytes)
+        }
+        (None, Converted::Ansi(bytes)) => crate::write_exact_stdout(&bytes),
+        (path, Converted::Chunks(chunks)) => write_output_chunks(mode, path, &chunks),
+        (
+            path,
+            Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes),
+        ) => write_output(mode, path, &bytes),
+        (_, Converted::Streamed) => Ok(()),
+    }
+}
+
+pub(super) fn check_shallow(
+    format: &pipeline::FormatPlan<'_>,
+    settings: &Settings,
+    reader_setup: &pipeline::ReaderSetup,
+    inputs: &[String],
+) -> Result<()> {
+    crate::shallow::check_formats(
+        &format.from_spec.name,
+        &format.to_spec.name,
+        format.standalone,
+        settings,
+        reader_setup.reader.is_builtin(),
+        inputs,
+    )
+}
+
+pub(super) fn try_write_stream_json(
+    doc: Pandoc,
+    settings: &Settings,
+    format: &pipeline::FormatPlan<'_>,
+    process_exits: bool,
+    context: &mut Context,
+) -> Result<Converted> {
+    finalize_log_and_warnings(settings, context)?;
+    stream_json_output(
+        format.mode,
+        &doc,
+        format.output,
+        format.standalone,
+        settings.eol,
+    )?;
+    if format.mode.is_native() {
+        native_steps::print_diagnostics(&settings.native, context, None);
+    }
+    if process_exits {
+        std::mem::forget(doc);
+    }
+    Ok(Converted::Streamed)
+}
+
+pub(super) fn try_write_html_chunks(
+    writer: &OutputWriter,
+    to_name: &str,
+    doc: &Pandoc,
+    writer_options: &WriterOptions,
+    standalone: bool,
+    settings: &Settings,
+    context: &mut Context,
+) -> Option<Result<Vec<String>>> {
+    if !matches!(writer, OutputWriter::Builtin(_))
+        || standalone
+        || settings.embed_resources
+        || settings.eol.is_crlf()
+    {
+        return None;
+    }
+    weavon::formats::write_html_chunks(to_name, doc, writer_options, context)
+        .map(|written| written.map_err(Into::into))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -82,9 +82,10 @@ use metadata::{
     Phase, add_citation_metadata, apply_metadata, document_language, load_translations,
     metadata_options, read_metadata_files, reader_language, run_citeproc,
 };
+#[cfg(test)]
+use output::stream_json_output;
 use output::{
-    OutputWriter, StagedMedia, chunks_to_bytes, create_parent_dirs, finalize_log_and_warnings,
-    is_zip_path, stream_json_output, write_chunked_html_dir, write_output, write_output_chunks,
+    OutputWriter, StagedMedia, create_parent_dirs, finalize_log_and_warnings, write_output,
 };
 use pdf_output::{
     apply_embedded_pdf_css, has_pdf_assembly_options, pdf_assembly_requires_embedded_err,
@@ -630,46 +631,19 @@ pub(crate) fn run_with(
                 slot.extend(context.diagnostics().iter().cloned());
                 *sources = std::mem::take(context.source_map_mut());
             }
-            if let Some(slot) = output {
-                match converted {
-                    Converted::Bytes(bytes)
-                    | Converted::Ansi(bytes)
-                    | Converted::ChunkedHtml(bytes) => {
-                        *slot = Some(bytes);
-                    }
-                    Converted::Chunks(chunks) => {
-                        *slot = Some(chunks_to_bytes(&chunks));
-                    }
-                    Converted::Streamed | Converted::Targets { .. } => {}
-                }
-                return Ok(());
-            }
             let path = settings.output_file.as_deref().filter(|path| *path != "-");
-            if let Some(rule) = rule {
+            if output.is_none()
+                && let Some(rule) = rule
+            {
                 converted = rule.into_targets(converted, path, single.staged);
             }
-            match (path, converted) {
-                (_, Converted::Targets { outputs, media }) => {
-                    output::commit(outputs, media, &mut context)
-                }
-                (Some(dir), Converted::ChunkedHtml(bytes)) if !is_zip_path(dir) => {
-                    write_chunked_html_dir(dir, &bytes)
-                }
-                (None, Converted::Ansi(bytes)) => crate::write_exact_stdout(&bytes),
-                (path, Converted::Chunks(chunks)) => {
-                    write_output_chunks(settings.native.mode, path, &chunks)
-                }
-                (
-                    path,
-                    Converted::Bytes(bytes)
-                    | Converted::Ansi(bytes)
-                    | Converted::ChunkedHtml(bytes),
-                ) => write_output(settings.native.mode, path, &bytes),
-                (_, Converted::Streamed) => Ok(()),
-            }
+            output::deliver(converted, output, path, settings.native.mode, &mut context)
         }
         Err(error) => {
-            if settings.native.mode.is_native() && !settings.native.json.enabled() {
+            if !crate::shallow::large_stack_requested()
+                && settings.native.mode.is_native()
+                && !settings.native.json.enabled()
+            {
                 native_steps::print_diagnostics(&settings.native, &context, Some(&error));
             }
             Err(error)
@@ -932,7 +906,7 @@ impl Converted {
             Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes) => {
                 bytes
             }
-            Converted::Chunks(chunks) => chunks_to_bytes(&chunks),
+            Converted::Chunks(chunks) => output::chunks_to_bytes(&chunks),
             Converted::Streamed | Converted::Targets { .. } => Vec::new(),
         }
     }

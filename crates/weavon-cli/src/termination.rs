@@ -28,17 +28,29 @@ pub(crate) fn check() -> weavon::Result<()> {
 }
 
 pub(crate) fn install() -> std::io::Result<()> {
+    let token = TOKEN.get_or_init(weavon::CancelToken::new);
     #[cfg(unix)]
     {
         use signal_hook::consts::signal::{SIGHUP, SIGINT, SIGTERM};
         for number in [SIGINT, SIGTERM, SIGHUP] {
             signal_hook::flag::register_usize(number, &SIGNAL, number as usize)?;
+            signal_hook::flag::register(number, token.flag())?;
         }
     }
     #[cfg(windows)]
-    ctrlc::set_handler(|| SIGNAL.store(2, Ordering::Release)).map_err(std::io::Error::other)?;
-    TOKEN.get_or_init(weavon::CancelToken::new);
+    {
+        let flag = token.flag();
+        ctrlc::set_handler(move || {
+            SIGNAL.store(2, Ordering::Release);
+            flag.store(true, Ordering::Release);
+        })
+        .map_err(std::io::Error::other)?;
+    }
     Ok(())
+}
+
+pub(crate) fn finish_direct(code: i32) -> i32 {
+    finish(code)
 }
 
 pub(crate) fn complete(caller: thread::Thread) {

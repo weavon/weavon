@@ -933,11 +933,11 @@ impl InputReader {
                     });
                 }
                 let sources = Sources(sources);
-                if context.compat_mode().is_native() && context.source_map().is_empty() {
-                    *context.source_map_mut() = weavon::SourceMap::from_sources(&sources);
-                }
-                let sources = sources.0;
-                if settings.file_scope && sources.len() > 1 {
+                if settings.file_scope && sources.0.len() > 1 {
+                    if context.compat_mode().is_native() && context.source_map().is_empty() {
+                        *context.source_map_mut() = weavon::SourceMap::from_sources(&sources);
+                    }
+                    let sources = sources.0;
                     let paths = file_scope_paths(sources.iter().map(|source| source.name.as_str()));
                     let mut combined = Pandoc::default();
                     for (source, (_, prefix)) in sources.into_iter().zip(&paths) {
@@ -950,17 +950,20 @@ impl InputReader {
                         scope_file(&mut part, format, prefix, &paths);
                         append(&mut combined, part);
                     }
-                    // Each read replaces the span table with the spans of one
-                    // file, relative to that file. The spans do not fit the
-                    // combined document, so none stay.
                     *context.span_table_mut() = weavon::SpanTable::default();
                     combined
                 } else {
-                    reader.read_text_dedup_deprecated(
+                    let builtin = matches!(reader, ReaderSource::Builtin(_));
+                    let read = |s: &Sources, c: &mut Context| {
+                        reader.read_text_dedup_deprecated(format, s, reader_options, c)
+                    };
+                    crate::shallow::read_text_or_fallback(
+                        builtin,
                         format,
-                        &Sources(sources),
+                        sources,
                         reader_options,
                         context,
+                        read,
                     )?
                 }
             }
