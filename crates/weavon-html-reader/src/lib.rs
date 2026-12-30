@@ -67,7 +67,8 @@ fn read(sources: &Sources, options: &ReaderOptions, context: &mut Context) -> Re
 
 /// Reads HTML text that is a part of a different document, for example an
 /// attribute value. The `html` reader adds newlines at the end of its input.
-/// This function reads `input` as it is.
+/// This function reads `input` as it is. It records no source spans, because
+/// its positions are not positions in the document.
 ///
 /// # Errors
 ///
@@ -77,7 +78,7 @@ pub fn read_fragment(
     options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
-    read_html(input, SOURCE_NAME, options, context)
+    read_tracked(input, SOURCE_NAME, options, context, false)
 }
 
 /// Reads HTML text. `source` is the source name for the positions in messages.
@@ -87,8 +88,18 @@ fn read_html(
     options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
-    let limits = context.conversion_limits();
     let track = context.track_source_spans();
+    read_tracked(input, source, options, context, track)
+}
+
+fn read_tracked(
+    input: &str,
+    source: &str,
+    options: &ReaderOptions,
+    context: &mut Context,
+    track: bool,
+) -> Result<Pandoc> {
+    let limits = context.conversion_limits();
     let native = context.compat_mode().is_native();
     let mut page = Page::new(input);
     let is_google_docs = native && gdocs::is_google_docs_page(input, &page.tokens);

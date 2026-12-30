@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::RefCell;
 
 use crate::CrateResult as Result;
@@ -68,8 +69,8 @@ pub(crate) fn read(input: &str, options: &ReaderOptions, context: &mut Context) 
         if element.name.local == "outline" {
             depth += 1;
             check_depth(depth, context.limits.max_nesting_depth)?;
-            let text = element.attr_unqualified("text").unwrap_or("");
-            let note = element.attr_unqualified("_note").unwrap_or("");
+            let text = &*without_cr(element.attr_unqualified("text").unwrap_or(""));
+            let note = &*without_cr(element.attr_unqualified("_note").unwrap_or(""));
             remaining = remaining
                 .checked_sub(text.len().saturating_add(note.len()))
                 .ok_or_else(|| crate::app_err("The outline attributes are too large."))?;
@@ -215,16 +216,29 @@ fn metadata_text(text: &str) -> Vec<Inline> {
     out
 }
 
-/// Calls `read` with the nesting levels that remain in an outline at `depth`.
+/// Removes each `\r`, as Pandoc does before it reads a label or a note.
+fn without_cr(text: &str) -> Cow<'_, str> {
+    if text.as_bytes().contains(&b'\r') {
+        text.replace('\r', "").into()
+    } else {
+        text.into()
+    }
+}
+
+/// Calls `read` with the nesting levels that remain in an outline at `depth`,
+/// and without source spans.
 fn read_at_depth(
     depth: usize,
     context: &mut Context,
     read: impl FnOnce(&mut Context) -> weavon_core::Result<Pandoc>,
 ) -> Result<Vec<Block>> {
     let limits = context.limits;
+    let track = context.track_source_spans();
     context.limits.max_nesting_depth = limits.max_nesting_depth.saturating_sub(depth);
+    context.set_track_source_spans(false);
     let parsed = read(context);
     context.limits = limits;
+    context.set_track_source_spans(track);
     Ok(parsed?.blocks)
 }
 
