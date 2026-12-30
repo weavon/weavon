@@ -1,6 +1,6 @@
 //! Read local job inputs without running a converter or a filter.
 use super::super::document::{CurrentFolder, read_under_root};
-use crate::Result;
+use crate::{Result, opts};
 use std::path::Path;
 use weavon::ast::SortCold as _;
 use weavon::ast::json::JsonWriter;
@@ -24,24 +24,226 @@ struct Scan<'a> {
     ancestors: Vec<String>,
 }
 
+fn run_len(bytes: &[u8], ch: u8) -> usize {
+    bytes.iter().take_while(|&&b| b == ch).count()
+}
+
+#[inline(never)]
+fn first_heading_level(text: &str) -> Option<u8> {
+    let mut in_front = false;
+    let mut fence: Option<(u8, usize)> = None;
+    let mut prev_text = false;
+    for (idx, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        if idx == 0 && trimmed == "---" {
+            in_front = true;
+            continue;
+        }
+        if in_front {
+            if matches!(trimmed, "---" | "...") {
+                in_front = false;
+            }
+            continue;
+        }
+        let trimmed = line.trim_start();
+        let bytes = trimmed.as_bytes();
+        if let Some((ch, len)) = fence {
+            let run = run_len(bytes, ch);
+            if run >= len && trimmed[run..].trim().is_empty() {
+                fence = None;
+            }
+            prev_text = false;
+            continue;
+        }
+        if let Some(&ch @ (b'`' | b'~')) = bytes.first() {
+            let run = run_len(bytes, ch);
+            if run >= 3 {
+                fence = Some((ch, run));
+                prev_text = false;
+                continue;
+            }
+        }
+        if let Some(&ch @ (b'#' | b'*' | b'=')) = bytes.first() {
+            let run = run_len(bytes, ch);
+            let ok = if ch == b'#' {
+                bytes.get(run).is_none_or(|b| *b == b' ' || *b == b'\t')
+            } else {
+                bytes.get(run) == Some(&b' ')
+            };
+            if (1..=6).contains(&run) && ok {
+                return Some(run as u8);
+            }
+        }
+        if prev_text {
+            let t = trimmed.trim_end();
+            if !t.is_empty() && t.bytes().all(|b| b == b'=') {
+                return Some(1);
+            }
+            if t.len() >= 2 && t.bytes().all(|b| b == b'-') {
+                return Some(2);
+            }
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("<h")
+            .or_else(|| trimmed.strip_prefix("<H"))
+            && let Some(&digit) = rest.as_bytes().first()
+            && (b'1'..=b'6').contains(&digit)
+            && matches!(rest.as_bytes().get(1), Some(b'>' | b' ' | b'\t'))
+        {
+            return Some(digit - b'0');
+        }
+        for (prefix, level) in [
+            ("\\section", 1),
+            ("\\subsection", 2),
+            ("\\subsubsection", 3),
+        ] {
+            if trimmed.starts_with(prefix) {
+                return Some(level);
+            }
+        }
+        prev_text = !trimmed.is_empty();
+    }
+    None
+}
+
+fn is_local_candidate(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with(['/', '\\', '~', '-'])
+        && !path.contains(':')
+        && !path.split(['/', '\\']).any(|p| p == "..")
+        && !path.chars().any(char::is_control)
+}
+
+#[inline(never)]
+fn positional_inputs<'a>(words: &[&'a str]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    if let Some(&first) = words.first() {
+        let base = first.rsplit(['/', '\\']).next().unwrap_or("");
+        if matches!(base, "pandoc" | "pandoc.exe" | "weavon") {
+            i = 1;
+        }
+    }
+    let mut after_double_dash = false;
+    while let Some(&raw) = words.get(i) {
+        i += 1;
+        if after_double_dash {
+            out.push(raw);
+            continue;
+        }
+        if raw == "--" {
+            after_double_dash = true;
+            continue;
+        }
+        if raw.starts_with("--") {
+            if !raw.contains('=') && opts::requires_value(raw) && i < words.len() {
+                i += 1;
+            }
+            continue;
+        }
+        if raw.starts_with('-') && raw.len() > 1 {
+            if opts::requires_value(raw) && i < words.len() {
+                i += 1;
+            }
+            continue;
+        }
+        out.push(raw);
+    }
+    out
+}
+
+#[inline(never)]
+fn defaults_inputs(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut in_list = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if in_list {
+            if let Some(rest) = trimmed.strip_prefix("- ") {
+                let item = rest.trim().trim_matches(['\'', '"']);
+                if is_local_candidate(item) {
+                    out.push(item);
+                }
+                continue;
+            }
+            in_list = false;
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("input-files:")
+            .or_else(|| trimmed.strip_prefix("input-file:"))
+        {
+            let rest = rest.trim();
+            if rest.is_empty() {
+                in_list = true;
+            } else {
+                let inner = rest
+                    .strip_prefix('[')
+                    .and_then(|s| s.strip_suffix(']'))
+                    .unwrap_or(rest);
+                for part in inner.split(',') {
+                    let item = part.trim().trim_matches(['\'', '"']);
+                    if is_local_candidate(item) {
+                        out.push(item);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 impl Scan<'_> {
+    #[inline(never)]
+    fn probe_first_heading(&mut self, parent: &Path, candidates: &[&str]) -> Option<u8> {
+        for &candidate in candidates {
+            if !is_local_candidate(candidate) || self.inputs >= MAX_INPUTS || self.remaining == 0 {
+                continue;
+            }
+            let path = parent.join(candidate);
+            let Some(name) = path.to_str() else {
+                continue;
+            };
+            let Ok(CurrentFolder::Inside(bytes)) =
+                read_under_root(name, self.remaining.min(MAX_BYTES) as u64, 0)
+            else {
+                continue;
+            };
+            self.inputs += 1;
+            self.remaining = self.remaining.saturating_sub(bytes.len());
+            if let Ok(text) = std::str::from_utf8(&bytes)
+                && !text.contains('\0')
+                && let Some(level) = first_heading_level(text)
+            {
+                return Some(level);
+            }
+        }
+        None
+    }
+
+    #[inline(never)]
     fn incomplete(&mut self, name: &str) {
         self.code = 2;
         let text = if self.json {
             let mut w = JsonWriter::new();
             w.object(|w| {
-                w.field_str("file", name)
-                    .field_bool("complete", false)
+                w.field_bool("complete", false)
+                    .field_str("file", name)
                     .field_raw("findings", "[]")
+                    .field_opt_str("from", self.context.source.pin())
+                    .field_str("schema", "weavon.migration")
                     .field_u64("version", 1);
             });
             w.into_string()
         } else {
-            format!("{name}: incomplete scan\n")
+            say!("{}: incomplete scan\n", name)
         };
         self.reports.push((name.to_owned(), text));
     }
 
+    #[inline(never)]
     fn emit(&mut self, report: Report<'_>) -> rules::Result<()> {
         self.code = self.code.max(report.exit_code());
         let text = if self.json {
@@ -77,6 +279,7 @@ impl Scan<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn bytes(&mut self, name: &str) -> rules::Result<Vec<u8>> {
         self.inputs += 1;
         if self.inputs > MAX_INPUTS {
@@ -94,34 +297,64 @@ impl Scan<'_> {
         Ok(bytes)
     }
 
+    #[inline(never)]
     fn file(&mut self, name: &str) -> rules::Result<()> {
         let bytes = self.bytes(name)?;
         let text = std::str::from_utf8(&bytes).map_err(|_| rules::Error::InvalidInput)?;
         if text.contains('\0') {
             return Err(rules::Error::InvalidInput);
         }
-        let report = match name.rsplit('.').next().unwrap_or("") {
-            ext if matches!(ext, "yaml" | "yml") || ext == weavon::FormatId::Json => {
-                doctor::defaults(name, text, self.context, &mut self.fuel)?
+        let ext = Path::new(name).extension().and_then(|e| e.to_str());
+        let parent = Path::new(name).parent().unwrap_or(Path::new(""));
+        let is_ext = |list: &str| {
+            ext.is_some_and(|e| list.split(' ').any(|want| e.eq_ignore_ascii_case(want)))
+        };
+        let report = if is_ext("yaml yml")
+            || ext.is_some_and(|e| e.eq_ignore_ascii_case(weavon::FormatId::Json.as_str()))
+        {
+            let mut ctx = self.context;
+            if ctx.first_heading.is_none() {
+                let inputs = defaults_inputs(text);
+                ctx.first_heading = self.probe_first_heading(parent, &inputs);
             }
-            "lua" | "py" | "js" | "mjs" | "cjs" | "rb" | "css" | "template" => {
-                let kind = if name.ends_with(".lua") {
-                    Script::LuaFilter
-                } else if name.ends_with(".css") {
-                    Script::Stylesheet
-                } else if name.ends_with(".template") {
-                    Script::Template
-                } else {
-                    Script::External
-                };
-                filter_scan::scan(name, &bytes, kind, self.context.source, &mut self.fuel)?
+            doctor::defaults(name, text, ctx, &mut self.fuel)?
+        } else if is_ext("lua py js mjs cjs rb css template") {
+            let kind = if is_ext("lua") {
+                Script::LuaFilter
+            } else if is_ext("css") {
+                Script::Stylesheet
+            } else if is_ext("template") {
+                Script::Template
+            } else {
+                Script::External
+            };
+            filter_scan::scan(name, &bytes, kind, self.context.source, &mut self.fuel)?
+        } else {
+            let mut ctx = self.context;
+            if ctx.first_heading.is_none()
+                && (text.contains("-N") || text.contains("--number-sections"))
+            {
+                let mut candidates = Vec::new();
+                for line in text.lines() {
+                    if line.contains("pandoc") {
+                        let words: Vec<&str> = line.split_whitespace().collect();
+                        for input in positional_inputs(&words) {
+                            let clean = input.trim_matches(['\'', '"', ';']);
+                            if is_local_candidate(clean) {
+                                candidates.push(clean);
+                            }
+                        }
+                    }
+                }
+                ctx.first_heading = self.probe_first_heading(parent, &candidates);
             }
-            _ => doctor::script(name, text, self.context, &mut self.fuel)?,
+            doctor::script(name, text, ctx, &mut self.fuel)?
         };
         self.emit(report)
     }
 }
 
+#[inline(never)]
 pub(super) fn run(flags: &[String], job: Option<&[String]>) -> Result<i32> {
     let mut args = flags.iter().map(String::as_str);
     let mut pin = None;
@@ -175,7 +408,12 @@ pub(super) fn run(flags: &[String], job: Option<&[String]>) -> Result<i32> {
     }
     if let Some(job) = job {
         let words: Vec<_> = job.iter().map(String::as_str).collect();
-        if doctor::argv("argv", &words, scan.context, &mut scan.fuel)
+        let mut ctx = scan.context;
+        if ctx.first_heading.is_none() {
+            let inputs = positional_inputs(&words);
+            ctx.first_heading = scan.probe_first_heading(Path::new(""), &inputs);
+        }
+        if doctor::argv("argv", &words, ctx, &mut scan.fuel)
             .and_then(|r| scan.emit(r))
             .is_err()
         {
@@ -185,8 +423,9 @@ pub(super) fn run(flags: &[String], job: Option<&[String]>) -> Result<i32> {
     scan.reports.sort_cold_by(|a, b| a.0.cmp(&b.0));
     let mut output = String::new();
     if json {
-        output
-            .push_str("{\"schema\":\"weavon.migration\",\"schema_version\":\"1.0\",\"reports\":[");
+        output.push_str(cold!(
+            "{\"schema\":\"weavon.migration\",\"schema_version\":\"1.0\",\"reports\":["
+        ));
     }
     for (at, (_, text)) in scan.reports.iter().enumerate() {
         if json && at != 0 {
@@ -197,7 +436,7 @@ pub(super) fn run(flags: &[String], job: Option<&[String]>) -> Result<i32> {
     if json {
         output.push_str("]}\n");
     } else if output.is_empty() {
-        output.push_str("No migration findings.\n");
+        output.push_str(cold!("No migration findings.\n"));
     }
     crate::write_stdout(output.as_bytes())?;
     Ok(i32::from(scan.code))

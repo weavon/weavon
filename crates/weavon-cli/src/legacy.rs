@@ -10,7 +10,7 @@ use weavon_migrate_rules::{
     Fuel, MAX_BYTES,
     preset::{self, Defaults},
 };
-use weavon_yaml::{Kind, Node};
+use weavon_yaml::{Kind, Node, Style};
 
 pub(super) fn selected(
     program: &str,
@@ -47,6 +47,7 @@ pub(super) fn selected(
     Some(convert(program, &rest, variable, &pin))
 }
 
+#[inline(never)]
 fn convert(program: &str, args: &[String], variable: Option<&str>, pin: &str) -> Result<i32> {
     let (mode, mut rest, explicit) = native::resolve_job_mode(args, variable, program, true)?;
     if mode == CompatMode::Native && explicit {
@@ -114,12 +115,45 @@ fn limit() -> crate::BoxError {
 }
 
 fn set(node: &mut Node, value: &str) {
-    if let Kind::Scalar { text, .. } = &mut node.kind {
-        value.clone_into(text);
+    node.kind = Kind::Scalar {
+        text: value.to_owned(),
+        style: Style::Plain,
+    };
+}
+
+fn plain_node(template: &Node, value: &str) -> Node {
+    let mut node = template.clone();
+    set(&mut node, value);
+    node
+}
+
+#[inline(never)]
+fn unquote_yaml(value: &str) -> String {
+    if let Some(inner) = value.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            if c == '\\'
+                && let Some(next) = chars.next()
+            {
+                out.push(next);
+            } else {
+                out.push(c);
+            }
+        }
+        return out;
     }
+    value.to_owned()
 }
 
 impl Job {
+    fn rewrite(&mut self, key: &str, value: &str) -> Result<Option<String>> {
+        self.guards
+            .rewrite(key, value, &mut self.fuel)
+            .map_err(|_| limit())
+    }
+
+    #[inline(never)]
     pub(super) fn defaults(
         &mut self,
         path: &str,
@@ -142,35 +176,73 @@ impl Job {
         }
         let mut output = Vec::with_capacity(entries.len());
         for (mut key, mut value) in std::mem::take(entries) {
-            let name = key.scalar_text().unwrap_or_default();
+            let name = key.scalar_text().unwrap_or_default().to_owned();
             if name == "filters"
                 && let Kind::Sequence(items) = &mut value.kind
             {
                 for item in items {
-                    let text = item
-                        .scalar_text()
-                        .or_else(|| item.get("path").and_then(Node::scalar_text))
-                        .unwrap_or_default();
+                    if item.get("type").and_then(Node::scalar_text) == Some("citeproc") {
+                        if self.collecting {
+                            self.guards.observe("citeproc", Some("true"));
+                        }
+                        continue;
+                    }
+                    let kind = item.get("type").and_then(Node::scalar_text);
+                    let scalar_path = item.scalar_text();
+                    let map_path = (kind.is_none()
+                        || kind == Some(weavon::FormatId::Json.as_str()))
+                    .then(|| item.get("path").and_then(Node::scalar_text))
+                    .flatten();
+                    let Some(text) = scalar_path.or(map_path) else {
+                        continue;
+                    };
                     if self.collecting {
                         self.guards.observe("filter", Some(text));
-                    } else if item.scalar_text().is_some()
-                        && self
-                            .guards
-                            .rewrite("filter", text, &mut self.fuel)
-                            .map_err(|_| limit())?
-                            .as_deref()
-                            == Some("citeproc")
-                    {
+                    } else if self.rewrite("filter", text)?.as_deref() == Some("citeproc") {
                         set(item, "citeproc");
                     }
                 }
+            } else if let Kind::Sequence(items) = &value.kind {
+                if self.collecting {
+                    if items.is_empty() {
+                        self.guards.observe(&name, None);
+                    } else {
+                        for item in items {
+                            self.guards.observe(&name, item.scalar_text());
+                        }
+                    }
+                } else {
+                    let mut target_key: Option<String> = None;
+                    let mut all_ok = !items.is_empty();
+                    for item in items {
+                        let Some(raw) = item.scalar_text() else {
+                            all_ok = false;
+                            break;
+                        };
+                        let Some(fix) = self.rewrite(&name, raw)? else {
+                            all_ok = false;
+                            break;
+                        };
+                        let Some((k, _)) = fix.split_once(": ") else {
+                            all_ok = false;
+                            break;
+                        };
+                        if target_key.as_deref().is_some_and(|prev| prev != k) {
+                            all_ok = false;
+                            break;
+                        }
+                        if target_key.is_none() {
+                            target_key = Some(k.to_owned());
+                        }
+                    }
+                    if all_ok && let Some(k) = target_key {
+                        set(&mut key, &k);
+                    }
+                }
             } else if self.collecting {
-                self.guards.observe(name, value.scalar_text());
-            } else if let Some(raw) = value.scalar_text()
-                && let Some(fix) = self
-                    .guards
-                    .rewrite(name, raw, &mut self.fuel)
-                    .map_err(|_| limit())?
+                self.guards.observe(&name, value.scalar_text());
+            } else if let Some(raw) = value.scalar_text().map(str::to_owned)
+                && let Some(fix) = self.rewrite(&name, &raw)?
             {
                 if fix.is_empty() {
                     continue;
@@ -179,9 +251,16 @@ impl Job {
                     set(&mut key, "standalone");
                     output.push((key.clone(), value.clone()));
                     set(&mut key, "embed-resources");
+                } else if fix.starts_with("math-method:\n  method: ") {
+                    let method = plain_node(&value, &name);
+                    let url = plain_node(&value, &raw);
+                    let k_method = plain_node(&key, "method");
+                    let k_url = plain_node(&key, "url");
+                    set(&mut key, "math-method");
+                    value.kind = Kind::Mapping(vec![(k_method, method), (k_url, url)]);
                 } else if let Some((k, v)) = fix.split_once(": ") {
                     set(&mut key, k);
-                    set(&mut value, v);
+                    set(&mut value, &unquote_yaml(v));
                 }
             }
             output.push((key, value));

@@ -98,7 +98,7 @@ impl Defaults {
         }
         for rule in &rules::RULES {
             if let Some(Disposition::ProvedRewrite(edit)) = rule.variant(o.key).map(|v| v.action) {
-                return doctor::replacement(edit, o, self.0, true, fuel);
+                return doctor::replacement(edit, o, self.0, doctor::Target::Yaml, fuel);
             }
         }
         Ok(None)
@@ -157,14 +157,30 @@ impl Defaults {
             for &o in keys.iter() {
                 guards.observe(o)
             }
-            doctor::inspect_with(&keys, ctx, true, false, guards, &mut report, fuel)?;
+            doctor::inspect_with(
+                &keys,
+                ctx,
+                doctor::Target::Yaml,
+                false,
+                guards,
+                &mut report,
+                fuel,
+            )?;
             Some(report.finish(fuel)?)
         } else {
             None
         };
         self.0 = guards;
         let mut diagnostics = Report::new("argv", source, fuel)?;
-        doctor::inspect_with(&opts, ctx, false, false, guards, &mut diagnostics, fuel)?;
+        doctor::inspect_with(
+            &opts,
+            ctx,
+            doctor::Target::Argv,
+            false,
+            guards,
+            &mut diagnostics,
+            fuel,
+        )?;
         let diagnostics = diagnostics.finish(fuel)?;
         let mut findings = diagnostics.findings.iter().peekable();
         let mut argv = BoundedVec::new();
@@ -226,5 +242,6 @@ fn option<'a>(key: &'a str, value: Option<&'a str>) -> doctor::Opt<'a> {
         at: (1, 1),
         width: 1,
         dynamic: value.is_some_and(|v| v.contains(['$', '\x60'])),
+        bundled: false,
     }
 }

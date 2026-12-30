@@ -654,3 +654,106 @@ fn a_citeproc_warning_depends_on_the_original_basename() {
             .contains(warning)
     );
 }
+
+#[test]
+fn migration_cli_reaches_m24_handles_uppercase_and_complete_incomplete_schema() {
+    let work = Work::new(
+        "migrate-regressions",
+        &[
+            ("h2.md", "## Second level\n\nBody.\n"),
+            ("h1.md", "# First level\n\nBody.\n"),
+            ("UPPER.LUA", "function Doc (d) return pandoc.Null() end\n"),
+            ("UPPER.YAML", "chapters: true\n"),
+        ],
+    );
+    let m24 = work.run(&[
+        "doctor",
+        "--migrate",
+        "--json",
+        "--from=3.1",
+        "--",
+        "pandoc",
+        "-N",
+        "h2.md",
+    ]);
+    assert_eq!(m24.0, Some(1), "{m24:?}");
+    assert!(m24.1.contains("\"rule\":\"M24\""), "{m24:?}");
+
+    let h1 = work.run(&[
+        "doctor",
+        "--migrate",
+        "--json",
+        "--from=3.1",
+        "--",
+        "pandoc",
+        "-N",
+        "h1.md",
+    ]);
+    assert_eq!(h1.0, Some(0), "{h1:?}");
+
+    let lua = work.run(&["doctor", "--migrate", "--json", "UPPER.LUA"]);
+    assert_eq!(lua.0, Some(1), "{lua:?}");
+    assert!(lua.1.contains("M15") && lua.1.contains("M19"), "{lua:?}");
+
+    let yaml = work.run(&["doctor", "--migrate", "--json", "UPPER.YAML"]);
+    assert_eq!(yaml.0, Some(1), "{yaml:?}");
+    assert!(yaml.1.contains("M05"), "{yaml:?}");
+
+    let cite = work.run(&[
+        "doctor",
+        "--migrate",
+        "--json",
+        "--",
+        "pandoc",
+        "-F",
+        "pandoc-citeproc.exe",
+        "h1.md",
+    ]);
+    assert_eq!(cite.0, Some(1), "{cite:?}");
+    let parsed: serde_json::Value = serde_json::from_str(&cite.1).expect("valid JSON");
+    assert_eq!(parsed["reports"].as_array().expect("reports").len(), 1);
+    assert_eq!(parsed["reports"][0]["complete"], true);
+
+    let missing = work.run(&["doctor", "--migrate", "--json", "--from=2.19", "missing.sh"]);
+    assert_eq!(missing.0, Some(2), "{missing:?}");
+    let parsed: serde_json::Value = serde_json::from_str(&missing.1).expect("valid JSON");
+    let report = &parsed["reports"][0];
+    assert_eq!(report["complete"], false);
+    assert_eq!(report["from"], "2.19");
+    assert_eq!(report["schema"], "weavon.migration");
+    assert_eq!(report["version"], 1);
+}
+
+#[test]
+fn legacy_preset_rewrites_yaml_sequences_false_booleans_math_urls_and_mapping_filters() {
+    let work = Work::new(
+        "legacy-yaml-regressions",
+        &[
+            ("m.md", "$x^2$\n"),
+            ("d_seq.yaml", "latex-engine-opt:\n  - -shell-escape\n"),
+            (
+                "d_false.yaml",
+                "chapters: false\nno-highlight: false\natx-headers: false\nstrip-empty-paragraphs: false\n",
+            ),
+            ("d_url.yaml", "mathjax: \"https://example.com/mj.js\"\n"),
+            ("d_obj_flt.yaml", "filters:\n  - path: pandoc-citeproc\n"),
+        ],
+    );
+    for preset in ["--legacy-preset=2.19", "--legacy-preset=3.1"] {
+        for file in ["d_seq.yaml", "d_false.yaml", "d_obj_flt.yaml"] {
+            let res = work.run(&[preset, "-d", file, "-t", "html", "m.md"]);
+            assert_eq!(res.0, Some(0), "{preset} {file}: {res:?}");
+        }
+        let cli_math = work.run(&[
+            preset,
+            "--mathjax=https://example.com/mj.js",
+            "-s",
+            "-t",
+            "html",
+            "m.md",
+        ]);
+        let yaml_math = work.run(&[preset, "-d", "d_url.yaml", "-s", "-t", "html", "m.md"]);
+        assert_eq!(cli_math.0, Some(0), "{preset}: {cli_math:?}");
+        assert_eq!(yaml_math, cli_math, "{preset}");
+    }
+}

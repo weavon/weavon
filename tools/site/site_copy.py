@@ -304,7 +304,8 @@ PANDOC_REPLACEMENT = {
 <section id="how" aria-labelledby="how-title">
 <h2 id="how-title">How compat mode activates</h2>
 <p class="prose">Under the name <code>pandoc</code>, or with <code>--compat=pandoc</code>, Weavon behaves as Pandoc {P}. It reads no extra config file and makes no extra network request.</p>
-<p class="prose">Check a script with <code>weavon doctor --migrate build.sh</code>. This reads local files up to {D.MIGRATION_LIMIT} each without running the job. Use <code>--legacy-preset=2.19</code> or <code>--legacy-preset=3.1</code> on a conversion for plain HTML math by default and the external JSON filter API of that version.</p>
+<p class="prose">Check a script with <code>weavon doctor --migrate build.sh</code>. The scanner reads local files up to {D.MIGRATION_LIMIT} each without running the job.</p>
+<p class="prose">Use <code>--legacy-preset=2.19</code> or <code>--legacy-preset=3.1</code> on a conversion for plain HTML math by default and the external JSON filter API of that version.</p>
 <p class="prose small muted">Versioned <code>--compat</code> aliases from earlier releases also remain accepted, so your v0.2.0 scripts keep working.</p>
 {_swap(("Link pandoc to Weavon", "weavon setup pandoc"), ("Verify the link", _PANDOC_VERSION_VERIFY))}
 </section>

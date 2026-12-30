@@ -473,3 +473,72 @@ fn named_filter_entries_and_json_ast_shapes() -> Result<()> {
     assert_eq!(r.references[0].scan(modern, r.source, f)?.exit_code(), 0);
     Ok(())
 }
+
+#[test]
+fn bundled_flags_shell_constructs_citeproc_yaml_and_filter_accuracy() -> Result<()> {
+    let f = &mut fuel();
+    let ctx = Context::default();
+
+    for (args, expected) in [
+        (&["-sS", "a.md"][..], M01),
+        (&["-sR", "a.md"], M04),
+        (&["-s5", "a.md"], M30),
+        (&["-sF", "pandoc-citeproc", "a.md"], M07),
+    ] {
+        let r = argv("argv", args, ctx, f)?;
+        assert_eq!(r.exit_code(), 1, "{args:?}: {r:?}");
+        assert!(
+            r.findings.iter().any(|hit| hit.rule == expected),
+            "{args:?}: {r:?}"
+        );
+    }
+
+    for src in [
+        "out=$(pandoc --smart doc.md -t html)\n",
+        "out=`pandoc --smart doc.md -t html`\n",
+        "cat <<< \"hi\"\npandoc --smart doc.md\n",
+        "echo \"a<<b\"\npandoc --smart doc.md\n",
+    ] {
+        let r = script("build.sh", src, ctx, f)?;
+        assert_eq!(r.exit_code(), 1, "{src}: {r:?}");
+        assert!(r.complete, "{src}: {r:?}");
+        assert!(r.findings.iter().any(|hit| hit.rule == M01), "{src}: {r:?}");
+    }
+
+    let yaml = "filters:\n  - type: citeproc\n  - type: lua\n    path: clean.lua\n";
+    let r = defaults("job.yaml", yaml, ctx, f)?;
+    assert_eq!(r.exit_code(), 0, "{r:?}");
+    assert!(r.complete, "{r:?}");
+    assert_eq!(r.references.len(), 1, "{r:?}");
+    assert_eq!(r.references[0].path, "clean.lua");
+    assert_eq!(r.references[0].kind, Script::LuaFilter);
+
+    for path in ["/usr/bin/pandoc-citeproc", "pandoc-citeproc.exe"] {
+        let r = argv("argv", &["-F", path, "a.md"], ctx, f)?;
+        assert_eq!(r.exit_code(), 1, "{path}: {r:?}");
+        assert!(r.complete, "{path}: {r:?}");
+        assert!(r.references.is_empty(), "{path}: {r:?}");
+        assert!(
+            r.findings.iter().any(|hit| hit.rule == M07),
+            "{path}: {r:?}"
+        );
+    }
+
+    let quoted = argv("argv", &["--reference-docx", "my ref.docx", "a.md"], ctx, f)?;
+    assert_eq!(
+        quoted.findings[0].replacement.as_deref(),
+        Some("--reference-doc='my ref.docx'")
+    );
+
+    let py_clean = b"def ok():\n    return Table(a, b, c, d, e, f)\n\ndef unrelated(x):\n    if len(x) == 5:\n        return x\n";
+    assert_eq!(scan_filter("clean.py", py_clean, f)?.exit_code(), 0);
+
+    let lua_long = b"local s = [[pandoc.Null()]]\nlocal t = [=[pandoc.Null()]=]\n";
+    assert_eq!(scan_filter("clean.lua", lua_long, f)?.exit_code(), 0);
+
+    let lua_spaced = b"function Doc (d)\n  return pandoc.Table(\n    cap,\n    aligns,\n    widths,\n    headers,\n    rows\n  )\nend\n";
+    let r = scan_filter("legacy.lua", lua_spaced, f)?;
+    assert!(r.findings.iter().any(|hit| hit.rule == M15), "{r:?}");
+    assert!(r.findings.iter().any(|hit| hit.rule == M11), "{r:?}");
+    Ok(())
+}

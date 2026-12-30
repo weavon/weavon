@@ -2,7 +2,6 @@ use crate::{
     rules::{Id, Since},
     *,
 };
-use core::fmt::{self, Write};
 use weavon_base::BoundedVec;
 
 /// The original Pandoc version. Its default represents an unknown version.
@@ -185,8 +184,7 @@ impl<'a> Report<'a> {
         let count = self.findings.len();
         if count > 1 {
             fuel.step(count * (1 + count.ilog2() as usize))?;
-            self.findings
-                .sort_unstable_by_key(|f| (f.line, f.column, f.rule, f.evidence));
+            sort_findings(&mut self.findings);
         }
         Ok(self)
     }
@@ -199,53 +197,66 @@ impl<'a> Report<'a> {
         }
     }
     /// Render one line per finding plus any incomplete scan notice.
+    #[inline(never)]
     pub fn human(&self, fuel: &mut Fuel) -> Result<String> {
         let mut out = Output::new(fuel);
         for f in self.findings.iter() {
-            out.write(format_args!(
-                "{}:{}:{} [{}] {}{}\n",
-                self.file,
-                f.line,
-                f.column,
-                f.rule.name(),
-                if f.conditional {
-                    "Check the source patch. "
-                } else {
-                    ""
-                },
+            out.raw(self.file)?;
+            out.raw(":")?;
+            out.num(f.line)?;
+            out.raw(":")?;
+            out.num(f.column)?;
+            out.raw(" [")?;
+            out.raw(f.rule.name())?;
+            out.raw("] ")?;
+            if f.conditional {
+                out.raw("Check the source patch. ")?;
+            }
+            out.raw(
                 f.replacement
                     .as_deref()
                     .filter(|s| !s.is_empty())
-                    .unwrap_or(f.rule.rule().hint)
-            ))?;
+                    .unwrap_or_else(|| f.rule.rule().hint()),
+            )?;
+            out.raw("\n")?;
         }
         if !self.complete {
-            out.write(format_args!("{}: incomplete scan\n", self.file))?;
+            out.raw(self.file)?;
+            out.raw(": incomplete scan\n")?;
         }
         out.finish()
     }
     /// Serialize the report as versioned JSON.
+    #[inline(never)]
     pub fn json(&self, fuel: &mut Fuel) -> Result<String> {
         let mut out = Output::new(fuel);
-        out.write(format_args!("{{\"complete\":{},\"file\":", self.complete))?;
+        out.raw("{\"complete\":")?;
+        out.flag(self.complete)?;
+        out.raw(",\"file\":")?;
         out.quote(self.file)?;
         out.raw(",\"findings\":[")?;
         for (n, f) in self.findings.iter().enumerate() {
             if n > 0 {
-                out.raw(",")?
+                out.raw(",")?;
             }
-            out.write(format_args!(
-                "{{\"column\":{},\"conditional\":{},\"effect\":\"{}\",\"evidence\":",
-                f.column,
-                f.conditional,
-                f.rule.rule().effect.name()
-            ))?;
+            let rule = f.rule.rule();
+            out.raw("{\"column\":")?;
+            out.num(f.column)?;
+            out.raw(",\"conditional\":")?;
+            out.flag(f.conditional)?;
+            out.raw(",\"effect\":\"")?;
+            out.raw(rule.effect.name())?;
+            out.raw("\",\"evidence\":")?;
             out.quote(f.evidence)?;
             out.raw(",\"hint\":")?;
-            out.quote(f.rule.rule().hint)?;
-            out.write(format_args!(",\"line\":{},\"replacement\":", f.line))?;
+            out.quote(rule.hint())?;
+            out.raw(",\"line\":")?;
+            out.num(f.line)?;
+            out.raw(",\"replacement\":")?;
             out.optional(f.replacement.as_deref())?;
-            out.write(format_args!(",\"rule\":\"{}\"}}", f.rule.name()))?;
+            out.raw(",\"rule\":\"")?;
+            out.raw(f.rule.name())?;
+            out.raw("\"}")?;
         }
         out.raw("],\"from\":")?;
         out.optional(self.source.pin)?;
@@ -254,42 +265,76 @@ impl<'a> Report<'a> {
     }
 }
 
+fn finding_lt(a: &Finding, b: &Finding) -> bool {
+    (a.line, a.column, a.rule, a.evidence) < (b.line, b.column, b.rule, b.evidence)
+}
+
+#[inline(never)]
+fn sort_findings(items: &mut [Finding]) {
+    let n = items.len();
+    let sift = |items: &mut [Finding], mut root: usize, end: usize| {
+        while root * 2 + 1 < end {
+            let mut child = root * 2 + 1;
+            if child + 1 < end && finding_lt(&items[child], &items[child + 1]) {
+                child += 1;
+            }
+            if !finding_lt(&items[root], &items[child]) {
+                break;
+            }
+            items.swap(root, child);
+            root = child;
+        }
+    };
+    for start in (0..n / 2).rev() {
+        sift(items, start, n);
+    }
+    for end in (1..n).rev() {
+        items.swap(0, end);
+        sift(items, 0, end);
+    }
+}
+
 struct Output<'a> {
     buf: BoundedBuf,
     fuel: &'a mut Fuel,
-    error: Option<BudgetError>,
-}
-impl Write for Output<'_> {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        self.raw(s).map_err(|e| {
-            self.error = Some(e);
-            fmt::Error
-        })
-    }
 }
 impl<'a> Output<'a> {
     fn new(fuel: &'a mut Fuel) -> Self {
         Self {
             buf: BoundedBuf::new(),
             fuel,
-            error: None,
         }
     }
-    fn raw(&mut self, s: &str) -> core::result::Result<(), BudgetError> {
+    fn raw(&mut self, s: &str) -> Result<()> {
         self.fuel.step(s.len())?;
-        self.buf.extend_from_slice(s.as_bytes(), self.fuel)
+        self.buf.extend_from_slice(s.as_bytes(), self.fuel)?;
+        Ok(())
     }
-    fn write(&mut self, args: fmt::Arguments<'_>) -> Result<()> {
-        self.write_fmt(args)
-            .map_err(|_| Error::Budget(self.error.unwrap_or(BudgetError::Overflow)))
+    fn flag(&mut self, b: bool) -> Result<()> {
+        self.raw(if b { "true" } else { "false" })
+    }
+    fn num(&mut self, mut n: usize) -> Result<()> {
+        let mut digits = [0u8; 20];
+        let mut i = digits.len();
+        loop {
+            i -= 1;
+            digits[i] = b'0' + (n % 10) as u8;
+            n /= 10;
+            if n == 0 {
+                break;
+            }
+        }
+        let s = core::str::from_utf8(&digits[i..]).map_err(|_| Error::InvalidInput)?;
+        self.raw(s)
     }
     fn optional(&mut self, s: Option<&str>) -> Result<()> {
         match s {
             Some(value) => self.quote(value),
-            None => Ok(self.raw("null")?),
+            None => self.raw("null"),
         }
     }
     fn quote(&mut self, s: &str) -> Result<()> {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         self.raw("\"")?;
         for c in s.chars() {
             match c {
@@ -300,12 +345,16 @@ impl<'a> Output<'a> {
                 '\t' => self.raw("\\t")?,
                 '\u{8}' => self.raw("\\b")?,
                 '\u{c}' => self.raw("\\f")?,
-                c if c < ' ' => self.write(format_args!("\\u{:04x}", c as u32))?,
+                c if c < ' ' => {
+                    let v = c as usize;
+                    let esc = [b'\\', b'u', b'0', b'0', HEX[v >> 4], HEX[v & 0xf]];
+                    let text = core::str::from_utf8(&esc).map_err(|_| Error::InvalidInput)?;
+                    self.raw(text)?;
+                }
                 _ => self.raw(c.encode_utf8(&mut [0; 4]))?,
             }
         }
-        self.raw("\"")?;
-        Ok(())
+        self.raw("\"")
     }
     fn finish(self) -> Result<String> {
         String::from_utf8(self.buf.into_vec()).map_err(|_| Error::InvalidInput)

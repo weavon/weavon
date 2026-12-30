@@ -89,6 +89,7 @@ def _build_minimal_repo_copy(dst_root: Path) -> None:
         "devcontainer-feature/weavon/devcontainer-feature.json",
         "devcontainer-feature/weavon/install.sh",
         "crates/weavon/src/lib.rs",
+        "crates/weavon-migrate-rules/src/lib.rs",
         "bindings/python/pyproject.toml",
         "bindings/python/native/Cargo.toml",
         "bindings/node/package.json",

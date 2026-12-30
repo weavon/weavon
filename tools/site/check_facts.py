@@ -818,6 +818,7 @@ QUANTITY_GRAMMAR: dict[str, object] = {
         "measured_pandoc": "We measured Weavon against pandoc v3.13.",
         "msrv": "Builds require MSRV 1.87 or newer.",
         "rust_toolchain": "CI pins Rust 1.98.0 for workspace checks.",
+        "migration": "The migration scanner reads up to 1 MiB per file.",
         "crates": "The workspace holds fifty-two crates.",
         "release_targets": "Release workflow packages seven targets.",
         "format_counts": "Supports fifty-five formats out of the box.",
