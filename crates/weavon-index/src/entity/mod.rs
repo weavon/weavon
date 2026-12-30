@@ -3,11 +3,11 @@ mod date;
 mod terms;
 mod xref;
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use weavon_ast::SortCold as _;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::FastHashSet;
 
 use crate::analyze::ascii_words;
 use crate::error::Result;
@@ -118,7 +118,8 @@ pub(crate) fn extract(
     let scan = Scan::new(text);
     let mut found = Found {
         entities: Vec::new(),
-        seen: FastHashSet::default(),
+        seen: HashMap::new(),
+        next: Vec::new(),
         entities_before,
         max_entities,
         interrupt,
@@ -139,7 +140,8 @@ pub(crate) fn extract(
 
 pub(super) struct Found<'a> {
     entities: Vec<Entity>,
-    seen: FastHashSet<(EntityKind, usize, usize)>,
+    seen: HashMap<u64, usize>,
+    next: Vec<usize>,
     entities_before: u64,
     max_entities: u64,
     interrupt: &'a Interrupt,
@@ -147,18 +149,27 @@ pub(super) struct Found<'a> {
 
 impl Found<'_> {
     fn push(&mut self, entity: Entity) -> Result<()> {
-        if !self
-            .seen
-            .insert((entity.kind, entity.span.start, entity.span.end))
-        {
-            return Ok(());
+        let key = (u64::from(entity.kind.code()) << 58)
+            ^ ((entity.span.start as u64) << 29)
+            ^ (entity.span.end as u64);
+        let head = self.seen.get(&key).copied().unwrap_or(usize::MAX);
+        let mut cur = head;
+        while cur != usize::MAX {
+            let prev = self.entities.at(cur);
+            if prev.kind == entity.kind && prev.span == entity.span {
+                return Ok(());
+            }
+            cur = *self.next.at(cur);
         }
         let count = self.entities_before + self.entities.len() as u64 + 1;
         check_limit("max_entities", count, self.max_entities)?;
         if self.entities.len().is_multiple_of(ENTITIES_PER_CHECK) {
             self.interrupt.poll()?;
         }
+        let slot = self.entities.len();
         self.entities.push(entity);
+        self.next.push(head);
+        self.seen.insert(key, slot);
         Ok(())
     }
 }

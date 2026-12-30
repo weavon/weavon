@@ -1,5 +1,6 @@
+use std::collections::HashMap;
+
 use weavon_ast::SortCold as _;
-use weavon_core::shared::FastHashMap;
 
 use super::{AnalyzedDoc, FieldTf};
 use crate::codec::bytes::ByteWriter;
@@ -32,7 +33,9 @@ pub(super) fn encode(
     doc_section.u32(docs.len() as u32);
     block_section.u32(u32::try_from(block_count).unwrap_or(u32::MAX));
     let mut total_tokens = 0u64;
-    let mut postings: FastHashMap<&str, Vec<(u32, FieldTf)>> = FastHashMap::default();
+    let mut posting_count = 0u64;
+    let mut term_index: HashMap<&str, usize> = HashMap::new();
+    let mut terms: Vec<(&str, Vec<(u32, FieldTf)>)> = Vec::new();
     let mut entities: Vec<EntityOrder<'_>> = Vec::new();
     for (id, (path, doc)) in docs.iter().enumerate() {
         interrupt.poll()?;
@@ -63,7 +66,19 @@ pub(super) fn encode(
             text.raw(block.text.as_bytes());
         }
         for (term, tf) in &doc.terms {
-            postings.entry(term).or_default().push((id, *tf));
+            posting_count += 1;
+            match term_index.get(term.as_ref()).copied() {
+                Some(slot) => {
+                    if let Some((_, list)) = terms.get_mut(slot) {
+                        list.push((id, *tf));
+                    }
+                }
+                None => {
+                    let slot = terms.len();
+                    term_index.insert(term.as_ref(), slot);
+                    terms.push((term.as_ref(), vec![(id, *tf)]));
+                }
+            }
         }
         entities.extend(doc.entities.iter().map(|stored| EntityOrder {
             kind: stored.entity.kind,
@@ -75,19 +90,13 @@ pub(super) fn encode(
             raw: &stored.entity.raw,
         }));
     }
-    let posting_count: u64 = postings.values().map(|list| list.len() as u64).sum();
-    check_limit(
-        "max_terms",
-        postings.len() as u64,
-        u64::from(limits.max_terms),
-    )?;
+    check_limit("max_terms", terms.len() as u64, u64::from(limits.max_terms))?;
     check_limit("max_postings", posting_count, limits.max_postings)?;
     check_limit(
         "max_entities",
         entities.len() as u64,
         u64::from(limits.max_entities),
     )?;
-    let mut terms: Vec<(&str, Vec<(u32, FieldTf)>)> = postings.into_iter().collect();
     terms.sort_cold_by_key(|(term, _)| *term);
     let mut term_section = ByteWriter::default();
     let mut posting_section = ByteWriter::default();

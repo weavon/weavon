@@ -105,10 +105,16 @@ fn string<'a>(value: JsonValue<'a>, pointer: &str, reason: &str) -> Result<&'a s
     }
 }
 
-fn strings<'a>(list: JsonValue<'a>, pointer: &str, reason: &str) -> Result<Vec<&'a str>> {
-    list.items()
-        .map(|item| string(item, pointer, reason))
-        .collect()
+fn each_string<'a>(
+    list: JsonValue<'a>,
+    pointer: &str,
+    reason: &str,
+    each: &mut dyn FnMut(&'a str) -> Result<()>,
+) -> Result<()> {
+    for item in list.items() {
+        each(string(item, pointer, reason)?)?;
+    }
+    Ok(())
 }
 
 pub(super) fn parse(text: &str) -> Result<Node> {
@@ -178,9 +184,15 @@ fn node(
         add(description);
     }
     if let Some(extra) = value.lookup("x-labels") {
-        for label in strings(extra, pointer, "a label of x-labels is not a string")? {
-            add(label);
-        }
+        each_string(
+            extra,
+            pointer,
+            "a label of x-labels is not a string",
+            &mut |label| {
+                add(label);
+                Ok(())
+            },
+        )?;
     }
     Ok(Node {
         name: name.to_owned(),
@@ -194,20 +206,17 @@ fn node(
 fn schema_type<'a>(value: JsonValue<'a>, pointer: &str) -> Result<&'a str> {
     let mut types = 0;
     let mut kind = "";
-    let mut name = |name: &'a str| {
+    let mut name = |name: &'a str| -> Result<()> {
         if name != "null" {
             types += 1;
             kind = name;
         }
+        Ok(())
     };
     if let Some(found) = value.lookup("type") {
         match found.kind() {
-            JsonKind::String(only) => name(only),
-            JsonKind::Array => {
-                for item in strings(found, pointer, "a type is not a string")? {
-                    name(item);
-                }
-            }
+            JsonKind::String(only) => name(only)?,
+            JsonKind::Array => each_string(found, pointer, "a type is not a string", &mut name)?,
             _ => return Err(invalid(pointer, "type is not a string or an array")),
         }
     } else if value.lookup("properties").is_some() {
@@ -250,19 +259,25 @@ fn properties(
         }
     }
     if let Some(required) = value.lookup("required") {
-        for name in strings(required, pointer, "a required name is not a string")? {
-            match children.iter_mut().find(|child| child.name == name) {
-                Some(child) => child.required = true,
+        each_string(
+            required,
+            pointer,
+            "a required name is not a string",
+            &mut |name| match children.iter_mut().find(|child| child.name == name) {
+                Some(child) => {
+                    child.required = true;
+                    Ok(())
+                }
                 None => {
                     let reason = weavon_data::wrap_debug_str(
                         "required names ",
                         name,
                         ", which is not a property",
                     );
-                    return Err(invalid(pointer, &reason));
+                    Err(invalid(pointer, &reason))
                 }
-            }
-        }
+            },
+        )?;
     }
     for (index, child) in children.iter().enumerate() {
         let child_pointer =
@@ -322,7 +337,7 @@ fn checks(value: JsonValue<'_>, pointer: &str) -> Result<Vec<Check>> {
         };
         let mut operands = Vec::new();
         let reason = weavon_data::concat3("an operand of ", key, " is not a string");
-        for text in strings(found, pointer, &reason)? {
+        each_string(found, pointer, &reason, &mut |text| {
             let (negative, text) = match text.strip_prefix('-') {
                 Some(rest) => (true, rest),
                 None => (false, text),
@@ -335,7 +350,8 @@ fn checks(value: JsonValue<'_>, pointer: &str) -> Result<Vec<Check>> {
                 None => Source::Field(text.to_owned()),
             };
             operands.push(Operand { negative, source });
-        }
+            Ok(())
+        })?;
         if operands.is_empty() {
             return Err(invalid(
                 pointer,

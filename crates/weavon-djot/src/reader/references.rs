@@ -88,14 +88,13 @@ impl<'s> State<'_, 's> {
             usize::MAX,
             None,
         )?];
-        let mut active = HashSet::new();
         while !frames.is_empty() {
-            let Some(frame) = frames.last_mut() else {
-                break;
-            };
-            if let Some((key, next_depth)) = frame.references.next() {
+            let next = frames.last_mut().and_then(|frame| frame.references.next());
+            if let Some((key, next_depth)) = next {
                 if let Some(lines) = self.notes.get(&key)
-                    && !active.contains(&key)
+                    && !frames
+                        .iter()
+                        .any(|frame| frame.key.as_deref() == Some(key.as_str()))
                 {
                     let bytes = lines.iter().fold(EXPANSION_OVERHEAD, |size, line| {
                         size.saturating_add(line.text.len() + 1)
@@ -104,16 +103,14 @@ impl<'s> State<'_, 's> {
                     charge(&mut self.budget, bytes)?;
                     let lines = lines.clone();
                     let body = self.blocks(&lines, next_depth)?;
-                    active.insert(key.clone());
                     frames.push(Expansion::new(body, next_depth, limit, Some(key))?);
                     continue;
                 }
-                frame.notes.push(None);
-            } else if let Some(frame) = frames.pop() {
-                let (key, body) = self.finish_expansion(frame)?;
-                if let Some(key) = key {
-                    active.remove(&key);
+                if let Some(frame) = frames.last_mut() {
+                    frame.notes.push(None);
                 }
+            } else if let Some(frame) = frames.pop() {
+                let body = self.finish_expansion(frame)?;
                 if let Some(parent) = frames.last_mut() {
                     parent.notes.push(Some(body));
                 } else {
@@ -124,7 +121,7 @@ impl<'s> State<'_, 's> {
         Ok(())
     }
 
-    fn finish_expansion(&mut self, frame: Expansion) -> Result<(Option<String>, Vec<Block>)> {
+    fn finish_expansion(&mut self, frame: Expansion) -> Result<Vec<Block>> {
         struct Resolve<'a, 'b, 's> {
             state: &'a mut State<'b, 's>,
             status: Result<()>,
@@ -146,7 +143,7 @@ impl<'s> State<'_, 's> {
             }
         }
         if !frame.has_references {
-            return Ok((frame.key, frame.blocks));
+            return Ok(frame.blocks);
         }
         let mut visitor = Resolve {
             state: self,
@@ -156,7 +153,7 @@ impl<'s> State<'_, 's> {
         let mut blocks = frame.blocks;
         walk_mut(&mut blocks, &mut visitor);
         visitor.status?;
-        Ok((frame.key, blocks))
+        Ok(blocks)
     }
 
     fn resolve_link(&mut self, node: &mut Inline) -> Result<()> {

@@ -5,7 +5,7 @@ use std::ops::{Index, IndexMut, Range};
 use std::sync::Arc;
 
 use weavon_ast::SortCold as _;
-use weavon_core::shared::{FastHashMap, sha256};
+use weavon_core::shared::sha256;
 
 use crate::analyze::Analyzer;
 use crate::document::{BlockKind, Corpus, DocPath, DocumentText, FileStamp, SourceDocument};
@@ -322,18 +322,25 @@ impl IndexBuilder {
             }
             .into());
         }
-        let mut counts: FastHashMap<String, FieldTf> = FastHashMap::default();
+        let mut index: HashMap<String, usize> = HashMap::new();
+        let mut terms: Vec<(Arc<str>, FieldTf)> = Vec::new();
         let mut tokens = 0u64;
         let mut add = |raw: &str, kind: BlockKind| {
             self.analyzer
                 .tokens(&fold(raw), SegmentMode::Index, &mut |token, _| {
                     tokens += 1;
-                    match counts.get_mut(token) {
-                        Some(tf) => tf[kind] += 1,
+                    match index.get(token).copied() {
+                        Some(slot) => {
+                            if let Some((_, tf)) = terms.get_mut(slot) {
+                                tf[kind] += 1;
+                            }
+                        }
                         None => {
                             let mut tf = FieldTf::default();
                             tf[kind] = 1;
-                            counts.insert(token.to_owned(), tf);
+                            let slot = terms.len();
+                            index.insert(token.to_owned(), slot);
+                            terms.push((Arc::from(token), tf));
                         }
                     }
                 });
@@ -348,10 +355,6 @@ impl IndexBuilder {
             value: text.text_bytes(),
             max: limits.max_text_bytes,
         })?;
-        let mut terms: Vec<(Arc<str>, FieldTf)> = counts
-            .into_iter()
-            .map(|(term, tf)| (term.into(), tf))
-            .collect();
         terms.sort_cold_by(|a, b| a.0.cmp(&b.0));
         let max_entities = u64::from(limits.max_entities);
         let mut entities = Vec::new();
