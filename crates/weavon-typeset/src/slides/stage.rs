@@ -125,8 +125,10 @@ pub(crate) struct Stage<'a> {
     annots: Vec<Annot>,
     outlines: Vec<Outline>,
     out: DisplayList,
-    substitutes: Vec<((Option<FontId>, bool, bool), Substitute)>,
+    substitutes: Vec<(SubstituteKey, Substitute)>,
 }
+
+type SubstituteKey = (Option<FontId>, bool, bool);
 
 impl<'a> Stage<'a> {
     pub(crate) fn new(

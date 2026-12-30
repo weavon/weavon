@@ -374,7 +374,7 @@ impl<'d> Layout<'d, '_> {
         let first_piece = out.len();
         let css_depth = self.inline_ancestors.len();
         let mut st = InlineState {
-            current: style.clone(),
+            current: *style,
             hidden: false,
             open: Vec::new(),
             ruby: None,
@@ -396,7 +396,7 @@ impl<'d> Layout<'d, '_> {
                             acc.annotation.push_str(&s);
                         } else {
                             if acc.base.is_empty() {
-                                acc.base_style = st.current.clone();
+                                acc.base_style = st.current;
                             }
                             acc.base.push_str(&s);
                         }
@@ -440,7 +440,7 @@ impl<'d> Layout<'d, '_> {
                                 st.ruby = Some(RubyAccum {
                                     base: String::new(),
                                     annotation: String::new(),
-                                    base_style: st.current.clone(),
+                                    base_style: st.current,
                                     in_rt: false,
                                     in_rp: false,
                                 });
@@ -476,7 +476,7 @@ impl<'d> Layout<'d, '_> {
                         Tag::Span(attr) => Some(self.resolve_inline_box_rule("span", attr)),
                         _ => None,
                     };
-                    let mut next = st.current.clone();
+                    let mut next = st.current;
                     let mut next_hidden = st.hidden;
                     if let Some(rule) = &span_rule {
                         if rule.display == Some(Display::None) {
@@ -542,7 +542,7 @@ impl<'d> Layout<'d, '_> {
                             self.inline_ancestors
                                 .truncate(len.saturating_sub(popped_css));
                         }
-                        st.current = saved_style.clone();
+                        st.current = *saved_style;
                         st.hidden = *saved_hidden;
                         st.open.truncate(position);
                     }
@@ -560,7 +560,7 @@ impl<'d> Layout<'d, '_> {
                                     acc.annotation.push_str(&text);
                                 } else {
                                     if acc.base.is_empty() {
-                                        acc.base_style = st.current.clone();
+                                        acc.base_style = st.current;
                                     }
                                     acc.base.push_str(&text);
                                 }
@@ -649,7 +649,7 @@ impl<'d> Layout<'d, '_> {
         out: &mut Vec<Piece>,
         measure: bool,
     ) -> Result<()> {
-        let mut inner = style.clone();
+        let mut inner = *style;
         match inline {
             Inline::Str(text) => self.words(out, text, style)?,
             Inline::Space | Inline::SoftBreak => out.push(Piece::Space(self.ts.intern(style)?)),
@@ -783,7 +783,7 @@ impl<'d> Layout<'d, '_> {
         out: &mut Vec<Piece>,
         measure: bool,
     ) -> Result<()> {
-        let mut inner = style.clone();
+        let mut inner = *style;
         let (link_attr, children, target) = b;
         let rule = self.resolve_inline_box_rule("a", link_attr);
         if rule.display == Some(Display::None) {
@@ -867,7 +867,7 @@ impl<'d> Layout<'d, '_> {
         out: &mut Vec<Piece>,
         measure: bool,
     ) -> Result<()> {
-        let mut inner = style.clone();
+        let mut inner = *style;
         let (attr, children) = b;
         let rule = self.resolve_inline_box_rule("span", attr);
         if rule.display == Some(Display::None) {

@@ -483,7 +483,9 @@ impl Preset<'_> {
     }
 }
 
-const FIXED_POLYGONS: &[(PrstGeom, &[(u8, u8)], [u8; 4])] = &[
+type FixedPolygon = (PrstGeom, &'static [(u8, u8)], [u8; 4]);
+
+const FIXED_POLYGONS: &[FixedPolygon] = &[
     (
         PrstGeom::FlowChartMerge,
         &[(0, 0), (100, 0), (50, 100)],

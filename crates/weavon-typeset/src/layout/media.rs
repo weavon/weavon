@@ -15,7 +15,7 @@ pub(super) fn image_alt(attr: &Attr, alt: &[Inline], title: &str) -> String {
     let title = title.strip_prefix("fig:").unwrap_or(title);
     [&stringify(alt), attr.get("alt").unwrap_or_default(), title]
         .into_iter()
-        .map(|text| crate::text::collapse_ws(&text))
+        .map(crate::text::collapse_ws)
         .find(|text| has_visible_text(text))
         .unwrap_or_default()
 }

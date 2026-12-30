@@ -238,7 +238,7 @@ fn push_prose(
             }
             _ => {
                 if let Some((change, children)) = restyled(inline) {
-                    let mut inner = style.clone();
+                    let mut inner = *style;
                     change(&mut inner);
                     push_prose(ts, config, children, &inner, out)?;
                 }
@@ -376,7 +376,7 @@ impl<'d> Layout<'d, '_> {
         align: Align,
     ) -> Result<(usize, Vec<Line>)> {
         let prose_box = ProseBox {
-            style: style.clone(),
+            style: *style,
             config: self.break_config(x, w, base, align),
             dir: self.effective_dir(),
         };

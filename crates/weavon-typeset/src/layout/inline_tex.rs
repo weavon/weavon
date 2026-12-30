@@ -126,7 +126,7 @@ impl<'d> Layout<'d, '_> {
         for item in latex_boundary::parse(text, self.s.font_size) {
             match item {
                 Tex::Run(run) => {
-                    let mut inner = style.clone();
+                    let mut inner = *style;
                     inner.bold |= run.bold;
                     inner.italic ^= run.italic;
                     inner.mono |= run.mono;

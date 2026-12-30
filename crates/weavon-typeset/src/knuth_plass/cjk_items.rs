@@ -151,7 +151,7 @@ impl CjkItemStream<'_> {
         }
         self.prev_was_ruby = false;
         self.has_rtl |= has_rtl(&clean);
-        let style = self.ts.style(style_id).clone();
+        let style = *self.ts.style(style_id);
         let atom_style = AtomStyle {
             id: style_id,
             size: style.font_size(),

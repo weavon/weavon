@@ -557,7 +557,7 @@ impl<'d> Layout<'d, '_> {
     }
 
     pub(super) fn draw_marker(&mut self, marker: &Marker, baseline: f64) {
-        let style = self.ts.style(marker.style).clone();
+        let style = *self.ts.style(marker.style);
         let size = style.font_size();
         let x_delta = self.page_geom(self.page).left - self.x_ref_left;
         match &marker.kind {

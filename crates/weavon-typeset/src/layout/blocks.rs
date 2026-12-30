@@ -673,7 +673,7 @@ impl<'d> Layout<'d, '_> {
         for item in items {
             match item {
                 Tex::Run(run) => {
-                    let mut style = base.clone();
+                    let mut style = base;
                     style.bold = run.bold;
                     style.italic = run.italic;
                     style.mono = run.mono;

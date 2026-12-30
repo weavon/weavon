@@ -42,7 +42,7 @@ pub(super) fn token_run_style(
     token: TokenType,
     fallback_bg: Option<Rgb>,
 ) -> RunStyle {
-    let mut style = base.clone();
+    let mut style = *base;
     if let Some(ts) = hl.token_styles.get(&token) {
         if let Some(c) = ts.color {
             style.color = hl_color_to_rgb(c);

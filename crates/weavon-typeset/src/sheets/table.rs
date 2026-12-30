@@ -229,6 +229,8 @@ struct PageRow {
     used: CellRange,
 }
 
+pub(super) type SheetTables = (Vec<Table>, Vec<(u64, usize)>);
+
 pub(super) fn tables_of_equal_columns(
     context: &Context,
     places: &[((u64, u64), CellRange)],
@@ -236,7 +238,7 @@ pub(super) fn tables_of_equal_columns(
     cols: &Axis,
     contents: &Contents,
     work: &mut Work,
-) -> Result<(Vec<Table>, Vec<(u64, usize)>)> {
+) -> Result<SheetTables> {
     let mut pages: Vec<PageRow> = Vec::new();
     for &((row, col), used) in places {
         match pages.last_mut() {

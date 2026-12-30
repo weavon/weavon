@@ -194,7 +194,7 @@ impl<'d> Layout<'d, '_> {
         if text.is_empty() {
             return Ok(String::new());
         }
-        let mut style = base.clone();
+        let mut style = *base;
         if let Some(color) = rule.color {
             style.color = color;
         }

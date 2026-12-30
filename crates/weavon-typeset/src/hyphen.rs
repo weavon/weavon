@@ -344,9 +344,15 @@ impl HyphenTable {
         let mut levels = vec![0u8; letters.len()];
         self.trie.raise_levels(&letters, &mut levels);
         let mut out = Vec::new();
-        for at in MIN_BEFORE_BREAK..word_len.saturating_sub(self.right_min.saturating_sub(1)) {
+        let end = word_len.saturating_sub(self.right_min.saturating_sub(1));
+        for (at, &start) in char_starts
+            .iter()
+            .enumerate()
+            .take(end)
+            .skip(MIN_BEFORE_BREAK)
+        {
             if levels.get(at + 1).is_some_and(|level| level % 2 == 1) {
-                out.push(char_starts[at]);
+                out.push(start);
             }
         }
         out

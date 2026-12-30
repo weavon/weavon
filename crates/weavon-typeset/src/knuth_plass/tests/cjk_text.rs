@@ -263,7 +263,7 @@ fn cjk_spaceless_justified_uses_knuth_plass_not_greedy_and_hits_measure() -> Res
 fn cjk_autospace_rules_edges_punct_spaces_supsub_and_hangul() -> Result<()> {
     let sample = "中文Rust开发2026年，中文 Rust 2026，中文，ABC中文123한국어PDF를2026년에";
     let (mut ts, id) = cjk_test_typeset(sample, false)?;
-    let mut sup_style = ts.style(id).clone();
+    let mut sup_style = *ts.style(id);
     sup_style.scale = 0.7;
     sup_style.rise = 4.0;
     let sup_id = ts.intern(&sup_style)?;

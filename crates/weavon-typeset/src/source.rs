@@ -507,7 +507,7 @@ impl SourceLayout {
             .binary_search_by_key(&k, |&(id, _)| id)
             .ok()
             .and_then(|i| self.pictures.get(i))
-            .map_or_default(|&(_, p)| p)
+            .map_or_else(BodyPicture::default, |&(_, p)| p)
     }
 
     #[inline(never)]
@@ -578,7 +578,7 @@ fn add_pictures(
     }
     query_inlines(block, |inline| {
         if let Inline::Image(image) = inline
-            && let Some((_, queue)) = pictures.iter_mut().find(|(k, _)| *k == &image.2.url)
+            && let Some((_, queue)) = pictures.iter_mut().find(|(k, _)| **k == image.2.url)
             && let Some(shown) = queue.pop_front()
             && shown != BodyPicture::default()
         {

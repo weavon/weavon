@@ -476,7 +476,7 @@ impl<'d> Layout<'d, '_> {
                     };
                     let cell_tag = if header.is_some() { "th" } else { "td" };
                     let cell_rule = self.resolve_element_box_rule(cell_tag, &cell.attr);
-                    let mut cell_style = base_style.clone();
+                    let mut cell_style = base_style;
                     cell_style.bold = header.is_some() && source.is_none();
                     self.apply_text_classes(&row.attr, &mut cell_style);
                     self.apply_text_style(&row_text, &mut cell_style);

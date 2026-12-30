@@ -214,7 +214,7 @@ impl Typeset {
                 self.fonts.prepare_stack(style.font())?;
                 self.styles.push(RunStyle {
                     link: None,
-                    ..style.clone()
+                    ..*style
                 });
                 self.index.insert_at(i, (key, index));
                 index
@@ -226,7 +226,7 @@ impl Typeset {
     pub(crate) fn style_with_link(&self, id: StyleId) -> RunStyle {
         RunStyle {
             link: id.link(),
-            ..self.style(id).clone()
+            ..*self.style(id)
         }
     }
 

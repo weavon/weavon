@@ -54,7 +54,7 @@ impl<'d> Layout<'d, '_> {
             let block_emitted = match block {
                 Block::Plain(inlines) | Block::Para(inlines) => {
                     let rule = self.paragraph_box_rule(block);
-                    let mut para_style = style.clone();
+                    let mut para_style = *style;
                     self.apply_inline_box_style(&rule, &mut para_style);
                     let inline_block = self.css_tree.node_for_block(block);
                     let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
@@ -88,7 +88,7 @@ impl<'d> Layout<'d, '_> {
                     let list_rule = node
                         .map(|node| self.resolve_node_rule(node))
                         .unwrap_or_default();
-                    let mut list_style = style.clone();
+                    let mut list_style = *style;
                     self.apply_inline_box_style(&list_rule, &mut list_style);
                     let markers = ordered_markers(attributes, items.len());
                     let mut emitted = 0usize;
@@ -101,7 +101,7 @@ impl<'d> Layout<'d, '_> {
                         if li_rule.display == Some(Display::None) {
                             continue;
                         }
-                        let mut item_style = list_style.clone();
+                        let mut item_style = list_style;
                         self.apply_inline_box_style(&li_rule, &mut item_style);
                         if emitted > 0 {
                             out.push(Piece::Break);
@@ -114,7 +114,7 @@ impl<'d> Layout<'d, '_> {
                     emitted > 0
                 }
                 Block::BlockQuote(children) => {
-                    let mut qstyle = style.clone();
+                    let mut qstyle = *style;
                     qstyle.italic = true;
                     qstyle.color = MUTED;
                     self.words(out, "\u{2502}", &qstyle)?;
@@ -123,7 +123,7 @@ impl<'d> Layout<'d, '_> {
                     true
                 }
                 Block::DefinitionList(items) => {
-                    let mut term_style = style.clone();
+                    let mut term_style = *style;
                     term_style.bold = true;
                     for (item_idx, (term, definitions)) in items.iter().enumerate() {
                         if item_idx > 0 {
@@ -141,7 +141,7 @@ impl<'d> Layout<'d, '_> {
                     let (level, attr, inlines) = &**b;
                     let (_, tag) = heading_tag(*level);
                     let rule = self.resolve_element_box_rule(tag, attr);
-                    let mut hstyle = style.clone();
+                    let mut hstyle = *style;
                     hstyle.bold = true;
                     self.apply_inline_box_style(&rule, &mut hstyle);
                     let inline_block = self.css_tree.node_for_attr(attr);
@@ -154,7 +154,7 @@ impl<'d> Layout<'d, '_> {
                 Block::Div(b) => {
                     if let Some((attr, inner, inlines)) = unwrap_wrapper_para(block) {
                         let rule = self.paragraph_box_rule_for(inner, Some(attr));
-                        let mut para_style = style.clone();
+                        let mut para_style = *style;
                         self.apply_classes(attr, &mut para_style);
                         self.apply_inline_box_style(&rule, &mut para_style);
                         let inline_block = self.css_tree.node_for_block(inner);
@@ -223,7 +223,7 @@ impl<'d> Layout<'d, '_> {
     ) -> Result<()> {
         let rule = self.resolve_element_box_rule("pre", attr);
         let highlighted = self.highlight_code_lines(attr, text)?;
-        let mut code_style = style.clone();
+        let mut code_style = *style;
         code_style.mono = true;
         if let Some(font_size) = rule.font_size {
             let parent = code_style.size * code_style.scale;
@@ -343,7 +343,7 @@ impl<'d> Layout<'d, '_> {
         let list_rule = list_node
             .map(|node| self.resolve_node_rule(node))
             .unwrap_or_default();
-        let mut list_style = style.clone();
+        let mut list_style = *style;
         self.apply_inline_box_style(&list_rule, &mut list_style);
         let mut emitted = 0usize;
         for item in items {
@@ -355,7 +355,7 @@ impl<'d> Layout<'d, '_> {
             if li_rule.display == Some(Display::None) {
                 continue;
             }
-            let mut item_style = list_style.clone();
+            let mut item_style = list_style;
             self.apply_inline_box_style(&li_rule, &mut item_style);
             if emitted > 0 {
                 out.push(Piece::Break);
@@ -392,7 +392,7 @@ impl<'d> Layout<'d, '_> {
         out: &mut Vec<Piece>,
         measure: bool,
     ) -> Result<bool> {
-        let mut child_style = style.clone();
+        let mut child_style = *style;
         self.apply_classes(attr, &mut child_style);
         let div_style = self.resolve_div_style(attr);
         self.apply_text_style(&div_style.text, &mut child_style);

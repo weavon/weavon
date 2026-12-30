@@ -274,8 +274,9 @@ pub(crate) fn discover_for_uncovered_clusters(
     let mut out: Vec<(Role, Arc<FaceData>, f64)> = Vec::new();
     let bold_weight = main_weight.saturating_add(300).clamp(600, 900);
 
+    type LoadedFace = ((String, usize), Option<Arc<FaceData>>);
     // Each face loads once. `None` marks a face that cannot be used.
-    let mut faces: Vec<((String, usize), Option<Arc<FaceData>>)> = Vec::new();
+    let mut faces: Vec<LoadedFace> = Vec::new();
     let mut load_face = |ctx: &mut Context, path: &str, face_idx: usize| -> Option<Arc<FaceData>> {
         if let Some((_, loaded)) = faces
             .iter()
