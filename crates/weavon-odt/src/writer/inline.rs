@@ -307,6 +307,7 @@ impl Renderer<'_> {
         })
     }
 
+    #[inline(never)]
     fn math(&mut self, kind: MathType, tex: &str, styles: u8, depth: usize) -> Result<Doc> {
         let max_depth = self.context.limits.max_nesting_depth;
         if self.format != Format::Fragment {

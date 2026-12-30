@@ -22,6 +22,7 @@ pub fn sheet_cells(bytes: &[u8], context: &Context) -> weavon_core::Result<Vec<(
     read_sheets(bytes, context).map_err(Into::into)
 }
 
+#[inline(never)]
 fn read_sheets(bytes: &[u8], context: &Context) -> Result<Vec<(String, Cells)>> {
     let mode = context.compat_mode();
     let mut archive =
@@ -92,6 +93,7 @@ impl CopiesLeft {
     }
 }
 
+#[inline(never)]
 fn table_cells(table: &XmlElement, copies: &mut CopiesLeft, context: &Context) -> Result<Cells> {
     let mut cells = Cells::new();
     for (rows, row) in placed(table, &ROWS) {

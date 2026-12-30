@@ -272,6 +272,7 @@ fn slots(tailoring: Option<Tailoring>) -> &'static [OnceLock<Table>] {
 
 /// A table with at least the entries of the parts of the root table up to
 /// `part`.
+#[inline(never)]
 fn table(tailoring: Option<Tailoring>, part: usize) -> &'static Table {
     let slots = slots(tailoring);
     if let Some(table) = slots.iter().skip(part).rev().find_map(OnceLock::get) {
@@ -365,6 +366,7 @@ impl Collator {
     /// The collator of citeproc for a language (`Citeproc.Unicode.comp`):
     /// the options of `collatorFor`, and `Shifted` unless the tag has the
     /// keyword `ka`.
+    #[inline(never)]
     pub fn for_lang(lang: Option<&Lang>, mode: CompatMode) -> Collator {
         let keyword = |key: &str| {
             lang?

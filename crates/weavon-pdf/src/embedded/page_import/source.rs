@@ -207,6 +207,7 @@ impl<'a> Source<'a> {
     /// Decodes stream data with no filter or `/FlateDecode`. The budget
     /// pays for each output byte before the copy, also for a stream
     /// without a filter.
+    #[inline(never)]
     pub(super) fn decode(&mut self, dict: &Obj, raw: &[u8]) -> IResult<Vec<u8>> {
         if dict
             .get("DecodeParms")

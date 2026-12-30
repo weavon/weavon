@@ -199,6 +199,7 @@ impl<'a> PdfPages<'a> {
         Some(result.map(|blocks| (number, blocks)).map_err(Into::into))
     }
 
+    #[inline(never)]
     fn read_blocks(
         &mut self,
         number: PageNumber,

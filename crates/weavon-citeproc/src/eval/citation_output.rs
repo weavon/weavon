@@ -239,6 +239,7 @@ pub(crate) fn move_suffix_inside_display(
 
 /// `handleAuthorOnly`: an author-only item at the start of the citation
 /// stands apart from the other items.
+#[inline(never)]
 pub(crate) fn handle_author_only(cite: Output, is_note: bool) -> Output {
     let is_author_only = |x: &Output| {
         matches!(

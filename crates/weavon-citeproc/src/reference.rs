@@ -150,6 +150,7 @@ impl ReadError {
 ///
 /// Formatted text has the markup of CSL JSON. Markup deeper than
 /// `max_depth` gives [`ReadError::TooDeep`].
+#[inline(never)]
 pub fn read_reference(value: &Json, max_depth: usize) -> Result<Reference<Vec<Markup>>, ReadError> {
     let Json::Object(object) = value else {
         return Err(DecodeError::mismatch_in("Map", "Object", value).into());
@@ -680,6 +681,7 @@ fn raw_date_iso(raw: &str) -> Option<Date> {
     })
 }
 
+#[inline(never)]
 fn iso_parts(text: &str) -> Option<DateParts> {
     let (has_y, text) = match text.strip_prefix('y') {
         Some(rest) => (true, rest),
@@ -724,6 +726,7 @@ fn iso_parts(text: &str) -> Option<DateParts> {
     }
 }
 
+#[inline(never)]
 fn raw_date_old(raw: &str) -> Option<Date> {
     const MONTHS: [&str; 12] = [
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
@@ -808,6 +811,7 @@ fn name_to_json(name: &Name) -> JsonOut {
     json_object(fields)
 }
 
+#[inline(never)]
 fn date_to_json(date: &Date) -> JsonOut {
     let mut fields = Vec::new();
     if date.circa {
@@ -866,6 +870,7 @@ fn take_children(value: &mut JsonOut) -> Vec<JsonOut> {
 ///
 /// The walk keeps its pending work on the heap, so a deep value cannot
 /// overflow the stack.
+#[inline(never)]
 pub fn write_pretty(value: &JsonOut) -> String {
     let mut out = String::new();
     let mut work = vec![Pretty::Value(value, 0)];

@@ -69,6 +69,7 @@ impl<'s> CosDoc<'s> {
         Ok(Self::read(source, limits)?)
     }
 
+    #[inline(never)]
     fn read(source: &'s dyn ByteSource, limits: CosLimits) -> Result<Self> {
         limits.check()?;
         let version = xref::find_header(source, limits.policy)?;
@@ -405,6 +406,7 @@ impl<'s> CosDoc<'s> {
         Ok(data)
     }
 
+    #[inline(never)]
     pub(crate) fn earlier_revisions(
         &self,
         mut visit: impl FnMut(&CosDoc<'_>, &CosSet<u32>) -> Result<()>,

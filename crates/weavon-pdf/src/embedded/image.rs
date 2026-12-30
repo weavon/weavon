@@ -459,6 +459,7 @@ impl ImageStore {
         Ok(loaded)
     }
 
+    #[inline(never)]
     fn fetch_and_decode(
         &mut self,
         context: &mut Context,
@@ -553,6 +554,7 @@ impl ImageStore {
         Ok(index)
     }
 
+    #[inline(never)]
     fn add_fragment(
         &mut self,
         context: &mut Context,
@@ -680,6 +682,7 @@ fn decode_raster(
 }
 
 /// Decodes JPEG, PNG, GIF, or WebP bytes.
+#[inline(never)]
 fn decode(
     bytes: Vec<u8>,
     pdfa: bool,

@@ -30,6 +30,7 @@ struct Edit {
 }
 
 /// Selects the first supported case in an EPUB switch, or its default branch.
+#[inline(never)]
 pub(crate) fn select_switches(input: &str, max_depth: usize) -> Result<Cow<'_, str>> {
     if !input.contains("<epub:switch") && !input.contains("<switch") {
         return Ok(Cow::Borrowed(input));

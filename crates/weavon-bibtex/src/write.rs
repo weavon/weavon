@@ -40,6 +40,7 @@ pub(crate) fn write(
         .into())
 }
 
+#[inline(never)]
 fn entries(
     doc: &Pandoc,
     options: &WriterOptions,
@@ -123,6 +124,7 @@ struct EntryWriter<'a> {
 }
 
 impl EntryWriter<'_> {
+    #[inline(never)]
     fn fields(&mut self) -> Result<&'static str> {
         let kind = self.text("type");
         let genre = self.text("genre");
@@ -390,6 +392,7 @@ impl EntryWriter<'_> {
         )?)
     }
 
+    #[inline(never)]
     fn dates(&mut self) -> Result<()> {
         if self.latex {
             for &(key, target) in &[
@@ -563,6 +566,7 @@ fn protected_attr() -> Attr {
     )
 }
 
+#[inline(never)]
 fn render_names(value: &MetaValue) -> Vec<Inline> {
     let items = match value {
         MetaValue::MetaList(items) => items.as_slice(),

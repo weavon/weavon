@@ -207,6 +207,7 @@ impl Out {
         self.sink.recycle(part.tape);
     }
 
+    #[inline(never)]
     pub(super) fn row_lines(&mut self, lines: &str) {
         self.has_row_marks = true;
         self.flush();

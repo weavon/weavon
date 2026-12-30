@@ -402,6 +402,7 @@ impl Parser<'_> {
         }
     }
 
+    #[inline(never)]
     fn todo_keywords(&mut self, value: &str) {
         if !self.custom_keywords {
             self.keywords.clear();
@@ -517,6 +518,7 @@ impl Parser<'_> {
         }
     }
 
+    #[inline(never)]
     fn include(
         &mut self,
         line: &str,
@@ -736,6 +738,7 @@ fn select_lines<'a>(slice: &'a str, start: &str, end: &str) -> &'a str {
 impl Parser<'_> {
     /// In Pandoc, the last line of a file without a final newline cannot start
     /// or continue a list item. It becomes a separate plain block.
+    #[inline(never)]
     fn included_blocks(
         &mut self,
         lines: &[&str],

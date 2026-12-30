@@ -458,6 +458,7 @@ impl Parser<'_> {
         })
     }
 
+    #[inline(never)]
     pub(super) fn directive_table(
         &mut self,
         kind: &str,
@@ -534,6 +535,7 @@ impl Parser<'_> {
         Ok(vec![Block::Table(Box::new(table))])
     }
 
+    #[inline(never)]
     fn list_table(&mut self, body: &[Line<'_>], fields: &Options, depth: usize) -> Result<Table> {
         let mut layout = Vec::new();
         let mut i = 0;
@@ -576,6 +578,7 @@ impl Parser<'_> {
         self.directive_rows(layout, usize::from(header_count(fields) > 0))
     }
 
+    #[inline(never)]
     fn csv_table(
         &mut self,
         body: &[Line<'_>],

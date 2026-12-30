@@ -455,6 +455,7 @@ fn scanned_warning(info: &PdfPageInfo) -> Diagnostic {
 /// Puts the blocks of the structure tree and of the other pages in page
 /// order. A page that the tree does not cover goes before the first tree
 /// block of a later page.
+#[inline(never)]
 fn merge(tagged: Vec<(Option<usize>, Block)>, pages: Vec<(usize, Vec<Block>)>) -> Vec<Block> {
     let mut out = Vec::new();
     let mut pages = pages.into_iter().peekable();
@@ -476,6 +477,7 @@ fn merge(tagged: Vec<(Option<usize>, Block)>, pages: Vec<(usize, Vec<Block>)>) -
 /// the metadata: the title, then the authors. On a tagged first page, body
 /// headings (`Block::Header`) are preserved so a PDF/UA-1 fallback title
 /// copied from the first heading never deletes that heading on round-trip.
+#[inline(never)]
 fn remove_title_block(meta: &Meta, blocks: &mut Vec<Block>, first_page_tagged: bool) {
     let plain = |value: &MetaValue| match value {
         MetaValue::MetaInlines(inlines) => text::plain(inlines),
@@ -551,6 +553,7 @@ fn field(document: &mut Document<'_>, info: &Dict, key: &str) -> Result<Option<S
 
 /// Reads `/Title`, `/Author`, `/Subject` and `/Keywords` of the document
 /// information dictionary.
+#[inline(never)]
 fn metadata(document: &mut Document<'_>) -> Result<Meta> {
     let mut meta = Meta::default();
     let Some(info) = document.info()? else {

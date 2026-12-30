@@ -402,6 +402,7 @@ fn header_includes(doc: &Pandoc, writer_options: Option<&WriterOptions>) -> Vec<
     out
 }
 
+#[inline(never)]
 fn configure_highlighting(
     settings: &mut layout::Settings,
     options: &EmbeddedPdfOptions,
@@ -651,6 +652,7 @@ fn shown_info(
     (shown, hides_title)
 }
 
+#[inline(never)]
 fn import_attachments(
     options: &EmbeddedPdfOptions,
     context: &mut Context,
@@ -719,6 +721,7 @@ fn import_attachments(
 /// layout runs again: the text then uses the next face of its fallback
 /// chain. The diagnostics of the earlier layout go, as the next layout
 /// gives them again.
+#[inline(never)]
 fn layout_with_font_retry(
     (doc, scene): (&Pandoc, Option<&SceneDoc>),
     effective_info: &DocInfo,
@@ -820,6 +823,7 @@ fn failed_checks(report: &crate::ComplianceReport) -> String {
     reasons.gather().join("; ")
 }
 
+#[inline(never)]
 fn verify_profile(
     file: &pdf::Assembled,
     profile: pdf::Profile,
@@ -896,6 +900,7 @@ fn verify_profile(
 /// multi-script system fallback faces on demand for uncovered grapheme clusters.
 /// The font search needs each cluster and each run of CJK text one time, so an
 /// ASCII text that adds none of them is not in the result.
+#[inline(never)]
 fn collect_document_text(
     doc: &Pandoc,
     info: &DocInfo,

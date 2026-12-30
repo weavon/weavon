@@ -67,6 +67,7 @@ pub(crate) struct Copier<'a, 's> {
 }
 
 impl<'a, 's> Copier<'a, 's> {
+    #[inline(never)]
     pub(crate) fn new(
         limits: &'a CosLimits,
         unreadable: Unreadable,

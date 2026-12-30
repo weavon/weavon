@@ -8,6 +8,7 @@ use weavon_layout::{Doc, text, vcat};
 use super::{Renderer, attribute, structure};
 
 impl Renderer<'_> {
+    #[inline(never)]
     pub(super) fn table(&mut self, table: &Table, depth: usize) -> Result<Doc> {
         self.check_depth(depth)?;
         self.charge_cells(table.col_specs.len())?;

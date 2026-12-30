@@ -191,6 +191,7 @@ fn read_png_scanline(reader: &mut dyn Read, buf: &mut [u8]) -> std::result::Resu
 
 /// Decodes a non-interlaced or Adam7-interlaced PNG file to 8-bit color and
 /// alpha samples, streaming scanlines and safely downscaling oversized images.
+#[inline(never)]
 pub(super) fn decode_png(
     bytes: &[u8],
     context: &Context,
@@ -545,6 +546,7 @@ impl PngRows<'_> {
     }
 }
 
+#[inline(never)]
 pub(super) fn parse_png_header(data: &[u8]) -> std::result::Result<PngHeader, Failure> {
     let width = be32(data, 0).unwrap_or(0);
     let height = be32(data, 4).unwrap_or(0);

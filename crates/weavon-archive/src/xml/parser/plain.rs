@@ -41,6 +41,7 @@ pub(super) struct PlainTag {
 impl PlainTag {
     /// Reads the tag whose `<` is at `start`. Returns `None` when the tag is
     /// not plain.
+    #[inline(never)]
     pub(super) fn read(&mut self, bytes: &[u8], start: usize) -> Option<()> {
         self.name_end = ascii_name_end(bytes, start + 1)?;
         self.count = 0;

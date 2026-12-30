@@ -174,6 +174,7 @@ pub(crate) struct Findings {
     xref_dict: Option<Dict>,
 }
 
+#[inline(never)]
 pub(crate) fn inspect(doc: &CosDoc<'_>) -> Result<Findings> {
     let objects: Vec<(u64, ObjRef)> = doc
         .index()

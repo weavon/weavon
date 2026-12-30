@@ -31,6 +31,7 @@ impl Parser<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     pub(crate) fn media_table(
         &mut self,
         scan: &Scan<'_>,
@@ -66,6 +67,7 @@ impl Parser<'_> {
         self.finish_media_table(table, rows, multiline, width)
     }
 
+    #[inline(never)]
     fn finish_media_table(
         &mut self,
         mut table: Table,
@@ -156,6 +158,7 @@ impl Parser<'_> {
         Ok(Some(Block::Table(Box::new(table))))
     }
 
+    #[inline(never)]
     fn media_table_sources(
         &mut self,
         scan: &Scan<'_>,
@@ -257,6 +260,7 @@ impl Parser<'_> {
         self.unexpected(text, offset, &token).into()
     }
 
+    #[inline(never)]
     fn media_row(&mut self, scan: &Scan<'_>, sources: &[CellSource], depth: usize) -> Result<Row> {
         let mut cells = Vec::with_capacity(sources.len());
         for source in sources {
@@ -356,6 +360,7 @@ impl Parser<'_> {
         }
     }
 
+    #[inline(never)]
     fn normalize_row(
         &mut self,
         mut row: Row,
@@ -401,6 +406,7 @@ impl Parser<'_> {
         Ok(row)
     }
 
+    #[inline(never)]
     pub(crate) fn pipe_table(
         &mut self,
         scan: &Scan<'_>,
@@ -635,6 +641,7 @@ enum Refusal {
 ///
 /// Each template is a cell. Returns the end of the last line read. Without inline cells, only
 /// empty lines can come before the end of the table.
+#[inline(never)]
 fn media_row_start(
     scan: &Scan<'_>,
     line: std::ops::Range<usize>,

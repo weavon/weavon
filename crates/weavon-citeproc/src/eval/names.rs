@@ -159,6 +159,7 @@ impl<'a> Eval<'a, '_> {
 
     /// `formatNames`: the names of one variable with their delimiters, `and`,
     /// `et-al` and the label. The second value counts the names shown.
+    #[inline(never)]
     fn format_names(
         &mut self,
         names_format: &NamesFormat,
@@ -259,6 +260,7 @@ impl<'a> Eval<'a, '_> {
         }
     }
 
+    #[inline(never)]
     fn last_name_delimiter(
         &self,
         name_format: &NameOptions,
@@ -312,6 +314,7 @@ impl<'a> Eval<'a, '_> {
         weavon_data::concat2(before_last, &and_delimiter)
     }
 
+    #[inline(never)]
     fn et_al_output(
         &mut self,
         names_format: &NamesFormat,
@@ -354,6 +357,7 @@ impl<'a> Eval<'a, '_> {
         ))
     }
 
+    #[inline(never)]
     fn join_names(
         &mut self,
         formatted_names: Vec<Output>,
@@ -409,6 +413,7 @@ impl<'a> Eval<'a, '_> {
     }
 
     /// `formatName`: a literal name, or the parts of a personal name.
+    #[inline(never)]
     fn format_name(
         &self,
         name_format: &NameOptions,
@@ -462,6 +467,7 @@ impl<'a> Eval<'a, '_> {
 
     /// `getDisplayName`: the parts of a personal name in the order of the
     /// name options.
+    #[inline(never)]
     fn display_name(
         &self,
         name_format: &NameOptions,

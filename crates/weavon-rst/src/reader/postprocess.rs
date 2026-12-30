@@ -57,6 +57,7 @@ fn pending_reference(reference: Reference, out: &mut Vec<Inline>) -> (Vec<Inline
 }
 
 impl Parser<'_> {
+    #[inline(never)]
     pub(super) fn finish(&mut self, mut blocks: Vec<Block>) -> Result<Pandoc> {
         let citations = std::mem::take(&mut self.citations);
         let citation_names = citations.iter().map(|(k, _)| (key(k), k.clone())).collect();
@@ -449,6 +450,7 @@ impl Resolver<'_, '_> {
     }
 }
 
+#[inline(never)]
 fn promote(blocks: &mut Vec<Block>, native: bool) -> Meta {
     let mut meta = Meta::default();
     let mut promoted = 0;
@@ -518,6 +520,7 @@ fn promote(blocks: &mut Vec<Block>, native: bool) -> Meta {
 }
 
 /// Reads the authors that `;` separates.
+#[inline(never)]
 fn authors(inlines: Vec<Inline>, native: bool) -> Vec<MetaValue> {
     let mut authors = Vec::new();
     let mut current = Vec::new();

@@ -33,6 +33,7 @@ pub(super) fn latex_relation(name: &str) -> Option<&'static str> {
     lookup_pair(RELS, name)
 }
 
+#[inline(never)]
 pub(super) fn latex_digit_entity(name: &str) -> Option<(&'static str, bool)> {
     let value = get(name)?;
     match name {

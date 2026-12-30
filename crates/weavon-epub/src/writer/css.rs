@@ -60,6 +60,7 @@ impl Sheet<'_> {
 
     /// Returns `None` when the `url()` names no file, and an empty path when
     /// the file is missing.
+    #[inline(never)]
     fn url(&mut self, url: &str, source: &str) -> Result<Option<String>> {
         let font = url.strip_prefix("../fonts/").map(path::decode);
         if let Some(name) = font
@@ -75,6 +76,7 @@ impl Sheet<'_> {
             .map(Some)
     }
 
+    #[inline(never)]
     fn import(
         &mut self,
         url: &str,

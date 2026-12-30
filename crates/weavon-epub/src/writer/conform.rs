@@ -848,6 +848,7 @@ pub(super) fn is_xml_name(name: &str) -> bool {
     }
 }
 
+#[inline(never)]
 fn list_label(number: u64, style: &str) -> String {
     let is = |letter: &str, name: &str| style.eq_ignore_ascii_case(letter) || style.contains(name);
     let mut label = String::new();

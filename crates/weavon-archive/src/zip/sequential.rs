@@ -36,6 +36,7 @@ struct Local {
 /// Returns the entries of `bytes` in central directory order, and the
 /// position of the end record. The `header_start` and `end` of each entry
 /// hold its data range.
+#[inline(never)]
 pub(super) fn entries<'a>(
     bytes: &'a [u8],
     limits: &ArchiveLimits,
@@ -107,6 +108,7 @@ fn check_method(method: u16) -> Result<(), ArchiveOpenError> {
 
 /// Reads the local entry at `pos`. Returns its data range and the position
 /// after the entry and its data descriptor.
+#[inline(never)]
 fn local_entry(
     bytes: &[u8],
     pos: usize,

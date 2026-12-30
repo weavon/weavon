@@ -43,6 +43,7 @@ impl Interpreter<'_, '_> {
         }
     }
 
+    #[inline(never)]
     pub(super) fn paint_path(&mut self, close: bool, stroke: bool) {
         if let Some(path_bbox) = self.path.bbox {
             self.record_actual_path_bbox(path_bbox);
@@ -176,6 +177,7 @@ impl Interpreter<'_, '_> {
         }
     }
 
+    #[inline(never)]
     pub(super) fn draw_xobject(
         &mut self,
         name: &str,
@@ -296,6 +298,7 @@ impl Interpreter<'_, '_> {
 
     /// Skips an inline image: the key and value pairs, `ID`, the data
     /// and `EI`.
+    #[inline(never)]
     pub(super) fn inline_image(&mut self, parser: &mut Counted<'_>) {
         let mut key = None;
         let mut size = (0, 0);

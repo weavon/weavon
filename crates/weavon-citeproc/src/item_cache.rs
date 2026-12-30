@@ -176,6 +176,7 @@ impl ItemCache {
     /// What disambiguation reads from an item with no locator, no label and no
     /// affixes, or `None` when the item gives no output. The `suffix` of the
     /// layout goes only through its depth check.
+    #[inline(never)]
     pub(crate) fn analyze(
         &mut self,
         engine: &mut Engine,

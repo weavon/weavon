@@ -139,6 +139,7 @@ impl Render<'_> {
 
     /// Returns the lines of each cell of `row`, and the width of each cell
     /// with the breakable spaces that the lines drop at their ends.
+    #[inline(never)]
     fn row(
         &mut self,
         row: &Row,

@@ -411,6 +411,7 @@ fn panel_args(attr: &Attr) -> String {
     out
 }
 
+#[inline(never)]
 fn link(attr: &Attr, plain: &str, label: &[Token], url: &str) -> String {
     let same = plain == url || url.strip_prefix("mailto:") == Some(plain);
     let label = if same { &[] } else { label };
@@ -431,6 +432,7 @@ fn link(attr: &Attr, plain: &str, label: &[Token], url: &str) -> String {
     weavon_data::concat_slices(&["[", &label, separator, tilde, url, "]"])
 }
 
+#[inline(never)]
 fn image(attr: &Attr, alt: &[Inline], target: &weavon_ast::Target) -> String {
     if attr.has_class("thumbnail") {
         return weavon_data::concat3("!", &target.url, "|thumbnail!");
@@ -567,6 +569,7 @@ fn print_special(ch: char, before: Option<&Token>, next: Option<&Token>, out: &m
     out.push(ch);
 }
 
+#[inline(never)]
 fn escape_math(tex: &str) -> String {
     let mut out = String::new();
     for (index, ch) in tex.char_indices() {

@@ -314,6 +314,7 @@ fn reference(
     Ok((styles, resources))
 }
 
+#[inline(never)]
 fn reference_path(name: &str, context: &mut Context) -> Result<String> {
     if let Some(uri) = name.strip_prefix("file://") {
         let path = uri

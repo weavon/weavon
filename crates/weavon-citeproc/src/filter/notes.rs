@@ -22,6 +22,7 @@ pub(super) fn clean_quotes(mut inlines: Vec<Inline>) -> Vec<Inline> {
 /// a comma after the author; the final period goes. A normal citation that
 /// opens a note is the text of that note: the note part stays as it is, in
 /// a span with no class (oracle).
+#[inline(never)]
 pub(super) fn note_citation(
     inlines: Vec<Inline>,
     place: Place,

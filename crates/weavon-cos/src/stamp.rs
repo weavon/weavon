@@ -221,6 +221,7 @@ pub fn stamp_pages(
 
 /// Returns the part of the page that a viewer shows, which is the
 /// `/CropBox` clipped to the `/MediaBox` (ISO 32000-1, 14.11.2.1).
+#[inline(never)]
 fn visible_box(doc: &CosDoc<'_>, page: &Page, number: usize) -> Result<Rect> {
     let refuse = |reason| Fault::from(CosError::Page { number, reason });
     let rect = |key: &[u8]| page.get(key).map_or(Ok(None), |value| rect_at(doc, value));
@@ -252,6 +253,7 @@ enum Kind {
 }
 
 impl Drawing {
+    #[inline(never)]
     fn new(overlay: &mut Overlay<'_, '_>, stamp: &Stamp) -> Result<Drawing> {
         if !(0.0..=1.0).contains(&stamp.opacity) {
             return Err(Fault::invalid("the opacity is not a number from 0 to 1"));
@@ -408,6 +410,7 @@ impl Drawing {
     }
 }
 
+#[inline(never)]
 fn image_stream(image: &StampImage) -> Result<Stream> {
     let mut dict = Dict::new();
     dict.insert_name("Type", "XObject");
@@ -475,6 +478,7 @@ struct Frame {
 /// Reads the frame header of a JPEG file, and checks that a scan and an
 /// end of image marker follow it, so the file is not cut after its
 /// headers (ITU-T T.81, B.2.1 to B.2.3).
+#[inline(never)]
 fn jpeg_frame(data: &[u8]) -> Option<Frame> {
     if !data.starts_with(&[0xFF, 0xD8]) {
         return None;

@@ -19,6 +19,7 @@ use weavon_typeset::layout::{draw_text_with_checkboxes, measure_text_with_checkb
 const PLACEHOLDER: &str =
     "q 0.5 G 0.01 w 0.01 0.01 0.98 0.98 re S 0.01 0.01 m 0.99 0.99 l 0.01 0.99 m 0.99 0.01 l S Q\n";
 
+#[inline(never)]
 pub(super) fn write_content_streams(
     images: &mut [Image],
     fonts: &mut Fonts,

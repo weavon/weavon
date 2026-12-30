@@ -26,6 +26,7 @@ pub(crate) fn group_lines<'r>(mut runs: Vec<(usize, &'r TextRun)>) -> Vec<RunLin
 
 /// Identifies text run indices on each page that belong to repeated running
 /// headers or footers across documents with 3 or more pages.
+#[inline(never)]
 pub(crate) fn running_header_footer_runs(
     contents: &[PageContent],
     page_boxes: &[[f64; 4]],
@@ -209,6 +210,7 @@ pub(super) fn is_running_page_number_only(norm: &str) -> bool {
 /// Normalizes running header/footer text so page numbers match across pages:
 /// contiguous digit runs and standalone or `page`/`p.`-prefixed Roman numeral
 /// page numbers normalize to `#`, and whitespace is collapsed.
+#[inline(never)]
 pub(super) fn normalize_running_text(text: &str) -> String {
     let mut collapsed = String::with_capacity(text.len());
     let mut prev_space = true;

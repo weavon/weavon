@@ -66,6 +66,7 @@ fn escape(text: &str) -> Cow<'_, str> {
 }
 
 /// Returns `None` when `text` has no character that changes.
+#[inline(never)]
 fn escape_smart(mut text: &str) -> Option<String> {
     if !text.contains([
         '-', '.', '"', '\'', '\u{2019}', '\u{2026}', '\u{2013}', '\u{2014}',
@@ -154,6 +155,7 @@ impl Writer<'_> {
     }
 
     /// Writes an inline that is not text, a space or a line break.
+    #[inline(never)]
     fn inline(&mut self, out: &mut Page, inline: &Inline, depth: usize) -> Result<()> {
         let smart = self.options.extensions.contains(Extension::Smart);
         let (start, content, end) = match inline {
@@ -236,6 +238,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn link(
         &mut self,
         out: &mut Page,
@@ -348,6 +351,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     pub(super) fn figure_options(
         &mut self,
         out: &mut Page,

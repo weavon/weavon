@@ -129,6 +129,7 @@ pub(crate) struct Tree {
 impl Tree {
     /// Collects explicit `/O /Layout /WritingMode` directions inherited by each
     /// marked-content `(page, mcid)` leaf in the structure tree.
+    #[inline(never)]
     pub(crate) fn mcid_directions(&self) -> HashMap<(usize, i64), bool> {
         let mut out = HashMap::new();
         let mut stack: Vec<(&[Node], Option<bool>)> = one((&self.nodes, None));
@@ -318,6 +319,7 @@ impl Walker<'_, '_> {
         })))
     }
 
+    #[inline(never)]
     fn spans_and_dir(&mut self, dict: &Dict) -> Walk<(i64, i64, Option<bool>)> {
         let attributes = self.document.lookup(dict, "A")?;
         let mut dicts = Vec::new();
@@ -369,6 +371,7 @@ impl Walker<'_, '_> {
         "Span"
     }
 
+    #[inline(never)]
     fn annot_target(&mut self, annotation: &Dict) -> Result<Option<AnnotTarget>> {
         let action = self.document.lookup_dict(annotation, "A")?;
         if !action.is_empty() {
@@ -420,6 +423,7 @@ impl Walker<'_, '_> {
         Some((page, y))
     }
 
+    #[inline(never)]
     fn read_named_dests(&mut self, catalog: &Dict) -> Result<Vec<(String, usize, Option<f64>)>> {
         const MAX_DESTS: usize = 8192;
         let mut out = Vec::new();

@@ -130,6 +130,7 @@ impl Builder {
         self.stack.put(frame);
     }
 
+    #[inline(never)]
     fn attribute(&mut self, frame: &mut Frame, attribute: &Attribute, is_top: bool) {
         let Attribute { name, value, .. } = attribute;
         let text = || Value::Text(value.clone());
@@ -172,6 +173,7 @@ impl Builder {
 
     /// Ends the last element. Returns the value of a property of the
     /// resource that the packet describes.
+    #[inline(never)]
     pub(super) fn close(&mut self) -> Option<Value> {
         let mut frame = self.stack.pop()?;
         let value = match frame.kind {

@@ -130,6 +130,7 @@ pub(crate) struct Footer {
 }
 
 impl Footer {
+    #[inline(never)]
     pub(crate) fn read(cur: &mut Cursor<'_>, keyword: u64) -> Result<Option<Self>> {
         let Some(Token::Int(offset)) = cur.next_token()? else {
             return Ok(None);

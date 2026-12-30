@@ -255,6 +255,7 @@ impl PdfFile {
         )
     }
 
+    #[inline(never)]
     fn finish(mut self, root: u32, info: u32, id_seed: &[u8], threads: usize) -> Result<Vec<u8>> {
         let mut id = String::with_capacity(32);
         for &byte in &file_digest(&self.buf, id_seed, threads)[..16] {

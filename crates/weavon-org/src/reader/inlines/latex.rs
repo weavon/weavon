@@ -9,6 +9,7 @@ use super::{Token, TokenItem, entities, token};
 use crate::reader::{Parser, blocks};
 
 impl Parser<'_> {
+    #[inline(never)]
     pub(super) fn backslash(&self, text: &str, index: &Index, pos: usize) -> Token {
         let tail = text.get(pos..)?;
         if let Some(rest) = tail.strip_prefix("\\\\") {

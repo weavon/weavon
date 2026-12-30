@@ -186,6 +186,7 @@ impl Parser {
         Ok(exact(items))
     }
 
+    #[inline(never)]
     fn blocks(&mut self, source: &mut Lines<'_>) -> Result<Vec<Block>> {
         let mut quotes = one(Vec::new());
         let mut at = 0;
@@ -386,6 +387,7 @@ impl Parser {
         Some((level as i64, text.trim()))
     }
 
+    #[inline(never)]
     fn header(&mut self, level: i64, label: &str, line: &str, depth: usize) -> Result<Block> {
         let items = self.inlines(label, depth, false)?;
         let mut attr = Attr::default();

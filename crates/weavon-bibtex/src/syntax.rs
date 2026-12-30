@@ -78,6 +78,7 @@ struct Parser<'a> {
     locations: &'a Locations<'a>,
 }
 
+#[inline(never)]
 pub(crate) fn parse(
     text: &str,
     limits: &Limits,
@@ -204,6 +205,7 @@ impl<'a> Parser<'a> {
         self.token("{},=#()\"%@")
     }
 
+    #[inline(never)]
     fn entry(&mut self) -> Result<Option<(String, String, Values)>> {
         self.space();
         let kind = self.identifier()?.to_lowercase();
@@ -354,6 +356,7 @@ struct ResolvedEntry {
 
 const PARENT_KEYS: [&str; 2] = ["crossref", "xdata"];
 
+#[inline(never)]
 fn inherit(entries: &mut [Entry], latex: bool, max_depth: usize, budget: &mut u64) -> Result<()> {
     let mut completed: Vec<Option<ResolvedEntry>> = entries
         .iter()

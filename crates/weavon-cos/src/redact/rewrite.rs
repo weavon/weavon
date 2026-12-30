@@ -111,6 +111,7 @@ pub(crate) struct Redactor<'p> {
 const PATH_OPERATORS: &str = "m l c v y h re W W* S s f F f* B B* b b* n";
 
 impl<'p> Redactor<'p> {
+    #[inline(never)]
     pub(crate) fn new(patterns: &'p [Pattern], strips_images: bool, limits: &'p CosLimits) -> Self {
         Redactor {
             patterns,
@@ -425,6 +426,7 @@ impl<'p> Redactor<'p> {
 
     /// Removes the metadata of the inline images. Returns the images that
     /// hold a match, and `true` when an image changed.
+    #[inline(never)]
     fn inline_images(
         &mut self,
         items: &mut [Item],

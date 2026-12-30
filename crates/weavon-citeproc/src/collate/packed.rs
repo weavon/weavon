@@ -125,6 +125,7 @@ impl<'a> Entries<'a> {
 }
 
 /// The parts of the root table up to `last`, with the changes of `tailoring`.
+#[inline(never)]
 pub(super) fn table(tailoring: Option<Tailoring>, last: usize) -> Option<Table> {
     let packed = include_bytes!(concat!(env!("OUT_DIR"), "/collation.lzma"));
     // The changes are the second block.

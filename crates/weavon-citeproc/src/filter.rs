@@ -276,6 +276,7 @@ fn process_citations_inner(
     Ok(())
 }
 
+#[inline(never)]
 fn filter_cited_references(
     doc: &Pandoc,
     mut nocite: Vec<String>,
@@ -317,6 +318,7 @@ fn filter_cited_references(
 /// Replaces each alias from the variable `other-ids` in the citations by the
 /// identifier of its reference. The first reference with an alias wins, and
 /// an alias wins over an equal identifier (oracle).
+#[inline(never)]
 fn resolve_aliases(references: &[Reference<Vec<Inline>>], citations: &mut [Citation]) {
     let key = Variable::new("other-ids");
     let mut aliases: HashMap<String, usize> = HashMap::new();
@@ -341,6 +343,7 @@ fn resolve_aliases(references: &[Reference<Vec<Inline>>], citations: &mut [Citat
 /// Puts the bibliography into the div `refs`, or at the end of the
 /// document after the `reference-section-title` heading. In native mode, each
 /// JATS reference list gets its own entries.
+#[inline(never)]
 fn insert_bibliography(doc: &mut Pandoc, style: &Style, entries: Vec<Block>, native: bool) {
     let tf = weavon_core::shared::text_from;
     let to = weavon_core::shared::text_owned;

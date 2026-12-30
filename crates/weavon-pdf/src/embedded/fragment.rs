@@ -27,6 +27,7 @@ pub const FRAGMENT_ENGINES: [&str; 3] = ["lualatex", "xelatex", "pdflatex"];
 
 /// Compiles raw LaTeX as a standalone document with the first engine that
 /// runs, and returns the PDF bytes or the reason of the failure.
+#[inline(never)]
 fn compile_fragment(
     context: &mut Context,
     preamble: &str,

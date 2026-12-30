@@ -20,6 +20,7 @@ pub(crate) struct Tags {
 }
 
 impl Tags {
+    #[inline(never)]
     pub(crate) fn read(overlay: &Overlay<'_, '_>) -> Result<Option<Tags>> {
         let catalog = overlay.dict_at(overlay.root()?)?;
         let Some(root) = catalog.get_ref(b"StructTreeRoot") else {
@@ -51,6 +52,7 @@ impl Tags {
     /// marked-content ID of the content on the page. A widget that is in no
     /// element gets a new `Form` element. The new element goes to the end of
     /// the first top-level element, or of the root of a tree with no element.
+    #[inline(never)]
     pub(crate) fn place(
         &mut self,
         overlay: &mut Overlay<'_, '_>,
@@ -131,6 +133,7 @@ impl Tags {
         std::mem::replace(owner, Object::Null).as_reference()
     }
 
+    #[inline(never)]
     fn add_form(&self, overlay: &mut Overlay<'_, '_>) -> Result<ObjRef> {
         let mut parent = self.root;
         if let Some(top) = kids_of(overlay, self.root)?
@@ -223,6 +226,7 @@ fn replace_widget(
 
 /// Gives a `Form` element the attributes of a form field that is page
 /// content (ISO 32000-1, Table 348).
+#[inline(never)]
 fn describe(
     overlay: &mut Overlay<'_, '_>,
     element: ObjRef,

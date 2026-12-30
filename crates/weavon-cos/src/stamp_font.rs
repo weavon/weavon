@@ -65,6 +65,7 @@ pub struct EmbeddedFont {
 
 impl EmbeddedFont {
     /// Returns the font with no glyph and no metrics.
+    #[inline(never)]
     pub fn new(name: impl Into<String>, program: Vec<u8>) -> Self {
         EmbeddedFont {
             name: name.into(),
@@ -114,6 +115,7 @@ fn no_glyph() -> Fault {
 }
 
 impl StampFont {
+    #[inline(never)]
     pub(crate) fn letter(
         &self,
         overlay: &mut Overlay<'_, '_>,
@@ -140,6 +142,7 @@ impl StampFont {
 }
 
 impl EmbeddedFont {
+    #[inline(never)]
     fn letter(&self, overlay: &mut Overlay<'_, '_>, text: &str, scale: f64) -> Result<Lettering> {
         let font = self.embed(overlay)?;
         let mut encoded = Vec::with_capacity(text.len() * 2);

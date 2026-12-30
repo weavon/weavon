@@ -23,6 +23,7 @@ impl Render<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn block(&mut self, block: &Block, depth: usize) -> Result<()> {
         match block {
             Block::Plain(text) => {
@@ -136,6 +137,7 @@ impl Render<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn header(&mut self, level: i64, attr: &Attr, content: &[Inline], depth: usize) -> Result<()> {
         let level = usize::try_from(level.max(1)).unwrap_or(usize::MAX);
         if level as u64 > self.context.limits.max_input_size || level > 1_000_000 {
@@ -323,6 +325,7 @@ impl Render<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn div(&mut self, attr: &Attr, blocks: &[Block], depth: usize) -> Result<()> {
         if let Some(((code_attr, text), rest)) = notebook_cell(attr, blocks) {
             self.out.text(&code_block(code_attr, text, "jupyter-"));

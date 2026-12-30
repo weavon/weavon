@@ -87,6 +87,7 @@ pub fn read_table(input: &str, options: CsvOptions, limits: &Limits) -> Result<O
     read_table_with_control(input, options, limits, || Ok(()))
 }
 
+#[inline(never)]
 fn read_table_with_control(
     input: &str,
     options: CsvOptions,

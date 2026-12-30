@@ -36,6 +36,7 @@ enum Step {
     Reference(ObjRef, ObjRef),
 }
 
+#[inline(never)]
 pub(super) fn reorder(
     doc: &CosDoc<'_>,
     writer: &mut IncrementalWriter<'_, '_>,
@@ -159,6 +160,7 @@ fn page_order(items: &[Kid]) -> Option<(Span, Vec<usize>)> {
     Some((span, order.into_iter().map(|(_, i)| i).collect()))
 }
 
+#[inline(never)]
 fn ordered(mut items: Vec<Kid>) -> Kid {
     let mut changed = items.iter().any(|kid| kid.changed);
     let (span, values) = if let Some((span, order)) = page_order(&items) {

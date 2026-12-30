@@ -68,6 +68,7 @@ pub fn embedded_font_pack_paths(user_data_dir: &str) -> Vec<String> {
     font::font_pack_paths(user_data_dir)
 }
 
+#[inline(never)]
 pub(super) fn settings(
     options: &EmbeddedPdfOptions,
     default_page: &css::PageRule,
@@ -145,6 +146,7 @@ pub(super) fn settings(
 }
 
 /// Resolves the requested highlight style name or KDE `.theme` JSON file.
+#[inline(never)]
 pub(super) fn load_highlight_style(
     name: Option<&str>,
     preloaded: Option<&LoadedFile>,
@@ -181,6 +183,7 @@ pub(super) fn load_highlight_style(
         .map_err(|_| pdf_err(say!("Could not read highlighting theme {}.", trimmed)))
 }
 
+#[inline(never)]
 pub(super) fn resolve_standards(
     options: &EmbeddedPdfOptions,
     lookup: &dyn Fn(&str) -> Vec<String>,
@@ -269,6 +272,7 @@ pub(super) fn resolve_fallback(
         })
 }
 
+#[inline(never)]
 pub(super) fn check_preamble(
     preamble: &latex_boundary::Preamble,
     doc: &Pandoc,
@@ -325,6 +329,7 @@ pub(super) fn apply_preamble_page(
     }
 }
 
+#[inline(never)]
 fn read_style_sheet(path: &str, context: &mut Context) -> Option<Vec<u8>> {
     let working_folder = ["", "."];
     let mut files: Vec<PathBuf> = context
@@ -349,6 +354,7 @@ fn read_style_sheet(path: &str, context: &mut Context) -> Option<Vec<u8>> {
     None
 }
 
+#[inline(never)]
 pub(super) fn apply_source_page(
     options: &mut EmbeddedPdfOptions,
     rule: &mut css::PageRule,
@@ -403,6 +409,7 @@ pub(super) fn apply_source_page(
     options.line_height = source.body_line_height();
 }
 
+#[inline(never)]
 pub(super) fn document_css(
     options: &EmbeddedPdfOptions,
     lookup: &dyn Fn(&str) -> Vec<String>,
@@ -446,6 +453,7 @@ pub(super) fn document_css(
     css
 }
 
+#[inline(never)]
 pub(super) fn apply_sheet_options(
     options: &mut EmbeddedPdfOptions,
     sheet: &css::Sheet,
@@ -503,6 +511,7 @@ pub(super) fn apply_sheet_options(
     }
 }
 
+#[inline(never)]
 pub(super) fn explicit_fonts(
     lookup: &dyn Fn(&str) -> Vec<String>,
     cjk: Option<font::CjkLang>,

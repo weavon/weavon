@@ -307,6 +307,7 @@ impl<'a> RangeReader<'a> {
 }
 
 impl io::Read for RangeReader<'_> {
+    #[inline(never)]
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let rest = self.end.saturating_sub(self.pos);
         let want = usize::try_from(rest).map_or(buf.len(), |rest| rest.min(buf.len()));

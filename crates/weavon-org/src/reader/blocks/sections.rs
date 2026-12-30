@@ -67,6 +67,7 @@ impl Parser<'_> {
         entries
     }
 
+    #[inline(never)]
     pub(super) fn header(
         &mut self,
         level: i64,

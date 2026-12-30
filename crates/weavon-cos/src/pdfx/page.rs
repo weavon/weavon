@@ -17,6 +17,7 @@ const HIDDEN: i64 = 1 << 1;
 const PRINT: i64 = 1 << 2;
 const NO_VIEW: i64 = 1 << 5;
 
+#[inline(never)]
 pub(super) fn check(check: &mut Check<'_, '_>, catalog: &Dict) -> Result<()> {
     let document_target = target_of(check, catalog, None)?.map(Rc::new);
     let pages = check.doc.page_list()?;
@@ -64,6 +65,7 @@ struct Areas {
     bleed: Option<Bounds>,
 }
 
+#[inline(never)]
 fn boxes(check: &mut Check<'_, '_>, page: &Page, place: Place) -> Result<Areas> {
     let doc = check.doc;
     let mut bounds = |key: &[u8]| -> Result<Option<Bounds>> {
@@ -141,6 +143,7 @@ fn shares_area(a: Bounds, b: Bounds) -> bool {
         && b.y0 + TOLERANCE < a.y1
 }
 
+#[inline(never)]
 fn annotation(
     walker: &mut Walker<'_, '_, '_>,
     value: &Object,

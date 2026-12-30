@@ -393,6 +393,7 @@ impl Attached<'_> {
         self.before.is_empty() && self.after.is_empty()
     }
 
+    #[inline(never)]
     fn finish(
         &self,
         pdf: Vec<u8>,
@@ -460,6 +461,7 @@ impl Attached<'_> {
         None
     }
 
+    #[inline(never)]
     fn settle_archive(
         &self,
         pdf: Vec<u8>,
@@ -491,6 +493,7 @@ impl Attached<'_> {
         Ok(settled)
     }
 
+    #[inline(never)]
     fn merge(
         &self,
         pdf: &[u8],
@@ -554,6 +557,7 @@ fn open<'s>(
 
 /// Returns the XMP packet of the engine with the PDF/UA-1 claim. PDF/A-2
 /// needs an extension schema for the property (ISO 19005-2, 6.6.2.3).
+#[inline(never)]
 fn ua_packet(pdf: &CosDoc<'_>) -> std::result::Result<Option<String>, CosError> {
     let catalog = match pdf.root() {
         Some(root) => pdf.get_object(root)?,

@@ -58,6 +58,7 @@ impl<'a, 's> Outline<'a, 's> {
         Ok(Some(Outline { root, top }))
     }
 
+    #[inline(never)]
     pub(crate) fn write(self, copier: &mut Copier<'a, 's>) -> Result<ObjRef> {
         let visible = write_level(copier, &self.top, self.root)?;
         let mut root = Dict::new();

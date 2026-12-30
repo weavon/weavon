@@ -11,6 +11,7 @@ use crate::sort::insert_all;
 
 const PLAIN_KEYS: [&str; 3] = ["Name", "Creator", "ListMode"];
 
+#[inline(never)]
 pub(crate) fn optional_content<'a, 's>(
     copier: &mut Copier<'a, 's>,
     sources: &[Source<'a, 's>],
@@ -74,6 +75,7 @@ struct Layers {
 }
 
 impl Layers {
+    #[inline(never)]
     fn read<'a, 's>(
         copier: &mut Copier<'a, 's>,
         source: Source<'a, 's>,
@@ -259,6 +261,7 @@ impl Reader<'_> {
             .gather())
     }
 
+    #[inline(never)]
     fn usage(&self, usage: &Object) -> Result<Option<Object>> {
         let Some(Object::Dict(usage)) = resolve_readable(self.doc, Some(usage))? else {
             return Ok(None);

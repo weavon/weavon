@@ -91,6 +91,7 @@ pub(crate) struct Package<'a> {
 }
 
 impl<'a> Package<'a> {
+    #[inline(never)]
     pub(crate) fn open(bytes: &'a [u8], context: &Context, max_depth: usize) -> Result<Self> {
         let mode = context.compat_mode();
         let mut archive =
@@ -341,6 +342,7 @@ impl VisitorMut for ChapterVisitor<'_, '_, '_> {
     }
 }
 
+#[inline(never)]
 fn append_chapter(
     output: &mut Vec<Block>,
     chapter: Pandoc,
@@ -392,6 +394,7 @@ fn remove_title_pages(blocks: &mut Vec<Block>) {
     walk_mut(blocks, &mut TitlePages);
 }
 
+#[inline(never)]
 fn read_metadata(metadata: Option<&XmlElement>, native: bool) -> Meta {
     let mut values: Vec<(Text, Vec<MetaValue>)> = Vec::new();
     for element in metadata.into_iter().flat_map(XmlElement::elements) {
@@ -457,6 +460,7 @@ fn is_linear(itemref: &XmlElement) -> bool {
         .is_some_and(|value| value.eq_ignore_ascii_case("no"))
 }
 
+#[inline(never)]
 fn native_chapter_ids(dir: &str, spine: &[(&Item<'_>, &XmlElement)]) -> HashMap<String, String> {
     let mut ids = HashMap::new();
     let mut used = HashSet::new();

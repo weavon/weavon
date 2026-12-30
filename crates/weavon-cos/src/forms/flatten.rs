@@ -110,6 +110,7 @@ struct Drawing {
 
 /// Returns the normal appearance of `widget`, mapped onto the `/Rect` of the
 /// widget as ISO 32000-1, 12.5.5 tells. A hidden widget draws nothing.
+#[inline(never)]
 fn drawing(
     overlay: &mut Overlay<'_, '_>,
     widget: &Dict,
@@ -175,6 +176,7 @@ fn drawing(
     }))
 }
 
+#[inline(never)]
 fn burn(
     overlay: &Overlay<'_, '_>,
     edit: &mut PageEdit,

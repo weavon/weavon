@@ -9,6 +9,7 @@ use weavon_core::Context;
 
 use crate::{EndOfInput, Fields, Located, Locations, diagnostic, names, sorted, string, words};
 
+#[inline(never)]
 pub(crate) fn read(
     text: &str,
     locations: &Locations<'_>,
@@ -128,6 +129,7 @@ fn field_name(tag: &str) -> Option<&'static str> {
     })
 }
 
+#[inline(never)]
 fn reference(
     fields: &[(&str, &str)],
     used: &mut HashSet<String>,

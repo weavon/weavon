@@ -74,6 +74,7 @@ struct Reader {
 }
 
 impl Reader {
+    #[inline(never)]
     fn event(&mut self, event: Event<'_>) {
         match event {
             Event::Open(name, attributes, place) => self.open(name, attributes, place),
@@ -208,6 +209,7 @@ impl Reader {
         }
     }
 
+    #[inline(never)]
     fn close(&mut self, value: Option<Value>, place: Range<usize>) {
         if self.level == self.rdf {
             self.rdf = 0;

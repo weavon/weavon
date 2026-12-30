@@ -114,6 +114,7 @@ pub fn citeproc(options: RenderOptions, input: Input) -> Result<CiteprocResult, 
     citeproc_until(options, input, None)
 }
 
+#[inline(never)]
 pub(crate) fn citeproc_until(
     options: RenderOptions,
     input: Input,
@@ -355,6 +356,7 @@ fn evaluate_each(
 
 /// `makeReferenceMap`: the last reference with an identifier wins and
 /// takes that place.
+#[inline(never)]
 fn reference_map(
     references: Vec<Reference<Vec<Inline>>>,
 ) -> (Vec<Reference<Vec<Inline>>>, HashMap<String, usize>) {
@@ -456,6 +458,7 @@ impl<'a> Engine<'a> {
     }
 
     /// `evalSortKey`.
+    #[inline(never)]
     fn sort_key_words(
         &mut self,
         layout: &Layout,

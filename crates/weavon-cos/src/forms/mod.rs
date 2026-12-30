@@ -435,6 +435,7 @@ pub(crate) fn choice_options(
 /// Returns the 1-based number of the page whose `/Annots` holds each
 /// annotation. The `/P` entry of an annotation is optional, so the
 /// `/Annots` arrays are the record of the page (ISO 32000-1, Table 164).
+#[inline(never)]
 pub(crate) fn annotation_pages(overlay: &Overlay<'_, '_>) -> Result<CosMap<ObjRef, usize>> {
     let mut pages = CosMap::new();
     for (index, page) in overlay.doc().page_list()?.iter().enumerate() {

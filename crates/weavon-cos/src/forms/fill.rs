@@ -194,6 +194,7 @@ fn fill(
     overlay.write_rewrite(&rewrite, out).map(drop)
 }
 
+#[inline(never)]
 fn fill_field(
     overlay: &mut Overlay<'_, '_>,
     tree: &FieldTree,
@@ -318,6 +319,7 @@ fn set_state(
     overlay.set_entry(field.r, "V", Object::Name(value))
 }
 
+#[inline(never)]
 fn add_check_appearances(
     overlay: &mut Overlay<'_, '_>,
     widget: ObjRef,

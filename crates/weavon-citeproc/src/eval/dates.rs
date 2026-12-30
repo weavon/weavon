@@ -104,6 +104,7 @@ impl<'a> Eval<'a, '_> {
 
     /// `formatDateParts`: one date, or a range that shows the parts that
     /// are equal once.
+    #[inline(never)]
     fn date_parts(
         &mut self,
         specs: &[Cow<DatePart>],

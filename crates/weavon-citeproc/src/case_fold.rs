@@ -27,6 +27,7 @@ pub(crate) fn fold(text: &str) -> String {
     out
 }
 
+#[inline(never)]
 fn table() -> &'static [(u32, &'static str)] {
     static TABLE: OnceLock<Vec<(u32, &'static str)>> = OnceLock::new();
     TABLE.get_or_init(|| {

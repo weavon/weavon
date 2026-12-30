@@ -293,6 +293,7 @@ pub(super) fn value_text(value: &Val) -> Option<String> {
     }
 }
 
+#[inline(never)]
 pub(super) fn styles(
     css: Option<&Val>,
     fonts: &[weavon_ast::Text],
@@ -344,6 +345,7 @@ pub(super) fn styles(
 /// Reads a stylesheet as Pandoc does: a plain file path, without the resource
 /// path, URLs or data URIs. Under `--sandbox` Pandoc finds a stylesheet only
 /// when a different option, such as `--epub-embed-font`, names the same file.
+#[inline(never)]
 fn stylesheet(source: &str, fonts: &[weavon_ast::Text], context: &mut Context) -> Result<Vec<u8>> {
     let file = if context.host().is_sandboxed() {
         fonts
@@ -363,6 +365,7 @@ fn stylesheet(source: &str, fonts: &[weavon_ast::Text], context: &mut Context) -
         })
 }
 
+#[inline(never)]
 pub(super) fn font(source: &str, context: &mut Context) -> Result<Resource> {
     let name = path::basename(source);
     if path::resolve("", name).as_deref() != Some(name) {

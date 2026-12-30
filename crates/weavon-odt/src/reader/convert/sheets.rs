@@ -33,6 +33,7 @@ impl UsedArea {
 }
 
 impl Converter<'_, '_> {
+    #[inline(never)]
     pub(super) fn convert_spreadsheet(&mut self, spreadsheet: &XmlElement) -> Result<Vec<Block>> {
         let sheets: Vec<(String, &XmlElement)> = (1..)
             .zip(spreadsheet.children_ns(TABLE, "table"))
@@ -154,6 +155,7 @@ impl Converter<'_, '_> {
         Ok(Some(table))
     }
 
+    #[inline(never)]
     fn convert_sheet_cell(&mut self, cell: &XmlElement, props: TextProps) -> Result<Cell> {
         if !is_el(cell, TABLE, "table-cell") {
             return Ok(Cell::default());
@@ -207,6 +209,7 @@ impl Converter<'_, '_> {
     }
 }
 
+#[inline(never)]
 fn place_row(
     row: u32,
     is_last: bool,

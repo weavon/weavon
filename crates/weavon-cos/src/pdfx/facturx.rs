@@ -253,6 +253,7 @@ impl Check<'_, '_> {
         Ok(files)
     }
 
+    #[inline(never)]
     fn metadata(&mut self, xmp: &Xmp, file_name: Option<&str>) -> Option<String> {
         let place = Place::DOCUMENT;
         let has = |schema: &&Schema| {

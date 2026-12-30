@@ -93,6 +93,7 @@ fn literal(text: Option<&str>) -> Output {
 }
 
 /// `groupAndCollapseCitations` for one citation.
+#[inline(never)]
 pub(crate) fn group_and_collapse(
     group_delimiter: &str,
     year_suffix_delimiter: Option<&str>,
@@ -310,6 +311,7 @@ impl Collapse<'_> {
     }
 
     /// `collapseYearSuffix`.
+    #[inline(never)]
     fn collapse_year_suffix(
         &self,
         kind: Collapsing,

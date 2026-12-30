@@ -38,6 +38,7 @@ pub(super) struct Builder<'r> {
 }
 
 /// Converts a structure tree to blocks.
+#[inline(never)]
 pub(crate) fn build(
     tree: &Tree,
     contents: &[PageContent],
@@ -229,6 +230,7 @@ impl<'r> Builder<'r> {
         out
     }
 
+    #[inline(never)]
     pub(super) fn elem_blocks(&mut self, elem: &Elem) -> Vec<Block> {
         let kids = elem_kids(elem);
         if let Some(level) = heading_level(elem.tag) {
@@ -286,6 +288,7 @@ impl<'r> Builder<'r> {
 
     /// Returns a figure block for a `Div` with one `Figure` with alt text
     /// and one `Caption`.
+    #[inline(never)]
     pub(super) fn figure(&mut self, elem: &Elem) -> Option<Block> {
         let mut figure = None;
         let mut caption = None;
@@ -553,6 +556,7 @@ impl<'r> Builder<'r> {
         })
     }
 
+    #[inline(never)]
     pub(super) fn table(&mut self, elem: &Elem) -> Vec<Block> {
         #[derive(Clone, Copy, PartialEq)]
         enum Section {
@@ -667,6 +671,7 @@ impl<'r> Builder<'r> {
         }))]
     }
 
+    #[inline(never)]
     pub(super) fn cell(&mut self, cell: &Elem, header: bool) -> Cell {
         let kids = elem_kids(cell);
         let content = if kids.iter().all(|kid| is_inline(kid)) {

@@ -186,6 +186,7 @@ pub fn reference_to_meta(reference: &Reference<Vec<Markup>>) -> MetaValue {
     MetaValue::MetaMap(map)
 }
 
+#[inline(never)]
 fn name_to_meta(name: &Name) -> MetaValue {
     let mut map = OrderedMap::new();
     for (key, value) in name.texts() {
@@ -577,6 +578,7 @@ fn map_date_parts(map: &OrderedMap<MetaValue>) -> Option<DateParts> {
     (!parts.is_empty()).then_some(DateParts(parts))
 }
 
+#[inline(never)]
 fn meta_to_date(value: &MetaValue) -> Date {
     match value {
         MetaValue::MetaString(_) | MetaValue::MetaInlines(_) | MetaValue::MetaBlocks(_) => {

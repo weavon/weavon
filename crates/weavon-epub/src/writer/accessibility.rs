@@ -23,6 +23,7 @@ const PROPERTIES: [(&str, &str, &str); 4] = [
 const SUMMARY: &str = "schema:accessibilitySummary";
 
 /// Writes the metadata of Pandoc, which takes a list only.
+#[inline(never)]
 pub(super) fn append_compat(xml: &mut String, meta: &Meta, form: Form) {
     for (key, property, default) in PROPERTIES {
         if let Some(MetaValue::MetaList(values)) = meta.get(key) {
@@ -40,6 +41,7 @@ pub(super) fn append_compat(xml: &mut String, meta: &Meta, form: Form) {
     }
 }
 
+#[inline(never)]
 pub(super) fn append(xml: &mut String, meta: &Meta, form: Form, content: &Content) {
     let given = |key: &str| {
         let mut given = Vec::new();

@@ -18,6 +18,7 @@ impl PdfPages<'_> {
         Ok(self.pixels(image, max_bytes)?)
     }
 
+    #[inline(never)]
     fn pixels(&mut self, image: &PageImage, max_bytes: usize) -> PdfResult<Option<Rgba8>> {
         let Some(id) = image
             .key

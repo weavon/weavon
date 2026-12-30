@@ -210,6 +210,7 @@ impl Renderer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn block(&mut self, block: &Block, depth: usize) -> Result<Piece> {
         let x = self.dialect == Dialect::XWiki;
         let next = depth + 1;

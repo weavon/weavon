@@ -232,6 +232,7 @@ impl StyleParser {
         }
     }
 
+    #[inline(never)]
     fn choose(&self, node: &XmlElement) -> CiteResult<Element> {
         let mut branches = Vec::new();
         for name in ["if", "else-if", "else"] {
@@ -419,6 +420,7 @@ fn split_vars(text: &str) -> Vec<Variable> {
     haskell_words(text).map(Variable::new).gather()
 }
 
+#[inline(never)]
 fn conditions(node: &XmlElement) -> Vec<Condition> {
     let mut out = Vec::new();
     if node.attr("disambiguate") == Some("true") {

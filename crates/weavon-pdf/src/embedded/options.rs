@@ -222,6 +222,7 @@ impl EmbeddedPdfOptions {
 ///
 /// English documents without a custom override return `None` so the default
 /// `"Notes"` heading stays byte-identical.
+#[inline(never)]
 pub(super) fn translated_notes_title(lang: &str, context: &mut Context) -> Option<String> {
     let trimmed = lang.trim();
     let is_english = trimmed.is_empty()

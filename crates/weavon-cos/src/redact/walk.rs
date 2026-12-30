@@ -236,6 +236,7 @@ fn read_numbers(operands: &[Object], out: &mut [f64]) -> bool {
 }
 
 impl Walker<'_, '_, '_, '_> {
+    #[inline(never)]
     fn op(&mut self, index: usize, operator: &[u8], operands: &[Object]) -> Result<()> {
         let state = &mut self.state;
         match operator {
@@ -412,6 +413,7 @@ impl Walker<'_, '_, '_, '_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn finish_path(&mut self, index: usize, operator: &[u8]) {
         if is_one_of(operator, "s b b*") {
             self.close_subpath(false);
@@ -666,6 +668,7 @@ impl Walker<'_, '_, '_, '_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn xobject(&mut self, value: Option<&Object>) -> Result<Option<(ObjRef, Option<Matrix>)>> {
         let overlay = self.overlay;
         let Some((r, stream)) = overlay.stream(value)? else {

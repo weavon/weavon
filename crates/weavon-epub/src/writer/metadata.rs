@@ -219,6 +219,7 @@ impl Metadata {
         })
     }
 
+    #[inline(never)]
     pub(super) fn append_package_metadata(
         &mut self,
         meta: &Meta,
@@ -600,6 +601,7 @@ fn onix_code(kind: &str) -> &'static str {
     }
 }
 
+#[inline(never)]
 fn extra_metadata(options: &WriterOptions, context: &Context) -> Result<Vec<XmlElement>> {
     let mut entries = Vec::new();
     let Some(text) = &options.epub_metadata else {

@@ -8,6 +8,7 @@ use super::{Dialect, Renderer};
 use crate::cell_error;
 
 impl Renderer<'_> {
+    #[inline(never)]
     pub(super) fn table(
         &mut self,
         table: &Table,

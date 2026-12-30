@@ -274,6 +274,7 @@ fn is_preformatted(name: &str) -> bool {
     matches!(name, "Preformatted_20_Text" | "Preformatted_Text")
 }
 
+#[inline(never)]
 fn parse_style_def(el: &XmlElement) -> StyleDef {
     let mut def = StyleDef {
         parent: el.attr(STYLE, "parent-style-name").map(str::to_owned),
@@ -318,6 +319,7 @@ fn parse_style_def(el: &XmlElement) -> StyleDef {
     def
 }
 
+#[inline(never)]
 fn parse_latin_language(el: &XmlElement) -> Option<String> {
     if matches!(el.attr(STYLE, "script-type"), Some("asian" | "complex")) {
         return Some(String::new());
@@ -343,6 +345,7 @@ fn parse_latin_language(el: &XmlElement) -> Option<String> {
     Some(tag)
 }
 
+#[inline(never)]
 fn parse_text_props(el: &XmlElement, props: &mut TextProps) {
     if let Some(weight) = el.attr(FO, "font-weight") {
         let w = weight.trim();
@@ -393,6 +396,7 @@ fn parse_text_props(el: &XmlElement, props: &mut TextProps) {
     }
 }
 
+#[inline(never)]
 fn parse_list_style(el: &XmlElement) -> ListStyle {
     let mut levels = ListStyle::new();
     for child in el.elements() {

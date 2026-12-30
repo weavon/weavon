@@ -41,6 +41,7 @@ struct Cut {
 }
 
 impl RunText {
+    #[inline(never)]
     pub(super) fn splices(
         &self,
         part: &[u8],
@@ -123,6 +124,7 @@ impl RunText {
         Ok(splices)
     }
 
+    #[inline(never)]
     fn text_splices(
         &self,
         part: &[u8],
@@ -198,6 +200,7 @@ impl RunText {
         Ok(())
     }
 
+    #[inline(never)]
     fn split_text(
         &self,
         part: &[u8],
@@ -231,6 +234,7 @@ impl RunText {
         out
     }
 
+    #[inline(never)]
     fn start_tag(&self, part: &[u8], element: &TextElement, text: &str) -> Vec<u8> {
         let start = element.start_tag.start;
         let mut tag = part

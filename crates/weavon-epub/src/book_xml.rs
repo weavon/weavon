@@ -120,6 +120,7 @@ struct Declarations<'a> {
 }
 
 impl<'a> Declarations<'a> {
+    #[inline(never)]
     fn of(text: &'a str) -> Self {
         let mut declarations = Self {
             text,
@@ -145,6 +146,7 @@ impl<'a> Declarations<'a> {
 
     /// Returns the bytes of the entities that the text can use. References in
     /// comments and scripts count too.
+    #[inline(never)]
     fn scan_references(&self) -> Result<usize, XmlParseError> {
         for name in references(self.text, '%') {
             for value in self.parameters.get(name).into_iter().flatten() {

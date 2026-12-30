@@ -11,6 +11,7 @@ pub(crate) struct NamedDests {
 }
 
 impl NamedDests {
+    #[inline(never)]
     pub(crate) fn read(doc: &CosDoc<'_>, limits: &CosLimits) -> Result<Self> {
         let catalog = doc.catalog()?;
         let mut dests = NamedDests {

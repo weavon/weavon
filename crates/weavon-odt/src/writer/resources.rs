@@ -25,6 +25,7 @@ use super::{Format, Renderer, attribute, escaped, span};
 use crate::ns::{self, OFFICE};
 
 impl Renderer<'_> {
+    #[inline(never)]
     pub(super) fn formula(&mut self, kind: MathType, math: String) -> Result<Doc> {
         let is_inline = kind == MathType::InlineMath;
         let style = if is_inline { "fr1" } else { "fr2" };
@@ -114,6 +115,7 @@ impl Renderer<'_> {
         Cow::Owned(concat3(authority, "../", rest))
     }
 
+    #[inline(never)]
     pub(super) fn image(
         &mut self,
         attr: &Attr,
@@ -384,6 +386,7 @@ pub(super) fn text_width(styles: &[u8], context: &Context) -> f64 {
 /// attributes and the natural size of the image in points, as <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> does.
 /// A given length shows at most 5 decimals; a length that the other dimension
 /// and the aspect ratio give shows in full precision.
+#[inline(never)]
 fn frame_size(
     width: Option<&str>,
     height: Option<&str>,
@@ -439,6 +442,7 @@ fn frame_size(
     }
 }
 
+#[inline(never)]
 fn odt_svg_size(bytes: &[u8], limits: &XmlLimits, dpi: u32) -> Option<(u32, u32)> {
     let xml = xml::parse(
         std::str::from_utf8(bytes).ok()?,
@@ -537,6 +541,7 @@ pub(super) fn valid_uri_component(value: &str, extra: &[u8]) -> bool {
     true
 }
 
+#[inline(never)]
 fn image_density(bytes: &[u8]) -> Option<(f64, f64)> {
     match bytes {
         [
@@ -614,6 +619,7 @@ enum FetchOutcome {
     InvalidScheme,
 }
 
+#[inline(never)]
 fn fetch(context: &mut Context, url: &str) -> FetchOutcome {
     let max = context.limits.max_resource_size;
     if let Some(item) = context.media.get(url) {

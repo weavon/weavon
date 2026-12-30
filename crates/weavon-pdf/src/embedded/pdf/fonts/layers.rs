@@ -113,6 +113,7 @@ impl<'a> Painter<'a> {
         format!("X{}", self.xobjects.len() - 1)
     }
 
+    #[inline(never)]
     pub(super) fn finish(self) -> Result<u32> {
         let mut body = String::from("<<");
         for (kind, prefix, entries) in [

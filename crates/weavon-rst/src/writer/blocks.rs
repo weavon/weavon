@@ -69,6 +69,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn block(
         &mut self,
         out: &mut Page,
@@ -185,6 +186,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn definition(
         &mut self,
         out: &mut Page,
@@ -248,6 +250,7 @@ impl Writer<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     fn header(
         &mut self,
         out: &mut Page,
@@ -472,6 +475,7 @@ fn takes_indent(block: &Block) -> bool {
     )
 }
 
+#[inline(never)]
 fn number_marker(
     ListAttributes {
         start,

@@ -39,6 +39,7 @@ impl PdfPreset {
     }
 
     /// Returns the default options with the settings of the preset.
+    #[inline(never)]
     pub fn options(self) -> EmbeddedPdfOptions {
         let mut options = EmbeddedPdfOptions {
             preset: Some(self),

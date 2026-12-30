@@ -55,6 +55,7 @@ fn adornment(text: &str) -> Option<(char, usize)> {
     (c.is_ascii_punctuation() && text.bytes().all(|b| b == c as u8)).then_some((c, text.len()))
 }
 
+#[inline(never)]
 fn heading<'a>(input: &[Line<'a>], i: usize) -> Option<((char, bool), Line<'a>, usize)> {
     let line = *input.get(i)?;
     let second = *input.get(i + 1)?;
@@ -345,6 +346,7 @@ impl Parser<'_> {
         Ok(out)
     }
 
+    #[inline(never)]
     fn heading_block(
         &mut self,
         style: (char, bool),
@@ -376,6 +378,7 @@ impl Parser<'_> {
         Block::header(level as i64 + 1, attr(id, &[]), label)
     }
 
+    #[inline(never)]
     fn line_block(&mut self, input: &[Line<'_>], start: usize) -> (Block, usize) {
         let mut i = start;
         let mut rows = Vec::new();
@@ -404,6 +407,7 @@ impl Parser<'_> {
         (Block::LineBlock(rows), i)
     }
 
+    #[inline(never)]
     fn field_list_block(
         &mut self,
         input: &[Line<'_>],
@@ -440,6 +444,7 @@ impl Parser<'_> {
         Ok((block, i))
     }
 
+    #[inline(never)]
     fn definition_block(
         &mut self,
         input: &[Line<'_>],
@@ -469,6 +474,7 @@ impl Parser<'_> {
         Ok((Block::DefinitionList(items), i))
     }
 
+    #[inline(never)]
     fn paragraph_block(
         &mut self,
         input: &[Line<'_>],
@@ -537,6 +543,7 @@ impl Parser<'_> {
         }
     }
 
+    #[inline(never)]
     fn list(
         &mut self,
         input: &[Line<'_>],
