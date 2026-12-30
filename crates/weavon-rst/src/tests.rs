@@ -1,3 +1,4 @@
+mod bare_uris;
 mod code;
 mod date;
 mod emphasis;
