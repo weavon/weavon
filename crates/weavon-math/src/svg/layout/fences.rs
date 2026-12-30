@@ -178,22 +178,21 @@ impl Layout<'_> {
             }
             grid.push(cells);
         }
-        let mut widths = vec![0.0_f64; columns];
-        for row in &grid {
-            for (width, cell) in widths.iter_mut().zip(row) {
-                *width = width.max(cell.width);
-            }
-        }
-        let column_aligns: Vec<_> = (0..columns)
-            .map(|i| column_align(aligns, i, columns, first_row))
-            .collect();
         // Half the column gap on each side of a column, except on a side
         // with no padding.
         let half = 0.5 * s;
-        let mut xs = Vec::with_capacity(columns);
+        // The place, the width and the alignment of each column.
+        let mut places = Vec::with_capacity(columns);
         let mut x = 0.0;
         let mut previous: Option<(&str, bool)> = None;
-        for (&(align, tight), width) in column_aligns.iter().zip(&widths) {
+        for column in 0..columns {
+            let (align, tight) = column_align(aligns, column, columns, first_row);
+            let mut width = 0.0_f64;
+            for row in &grid {
+                if let Some(cell) = row.get(column) {
+                    width = width.max(cell.width);
+                }
+            }
             if let Some((prev_align, prev_tight)) = previous {
                 let right_pad = if prev_tight && prev_align == "right" {
                     0.0
@@ -203,22 +202,24 @@ impl Layout<'_> {
                 let left_pad = if tight && align == "left" { 0.0 } else { half };
                 x += right_pad + left_pad;
             }
-            xs.push(x);
+            places.push((x, width, align));
             x += width;
             previous = Some((align, tight));
         }
         let width = x;
         let row_gap = 0.15 * s;
-        let extents: Vec<(f64, f64)> = grid
-            .iter()
-            .map(|row| {
-                row.iter().fold((0.7 * s, 0.3 * s), |(a, d), cell| {
-                    (a.max(cell.ascent), d.max(cell.descent))
-                })
-            })
-            .collect();
-        let total = extents.iter().map(|(a, d)| a + d).sum::<f64>()
-            + row_gap * extents.len().saturating_sub(1) as f64;
+        let mut extents = Vec::with_capacity(grid.len());
+        let mut total = 0.0;
+        for row in &grid {
+            let (mut ascent, mut descent) = (0.7 * s, 0.3 * s);
+            for cell in row {
+                ascent = cell.ascent.max(ascent);
+                descent = cell.descent.max(descent);
+            }
+            total += ascent + descent;
+            extents.push((ascent, descent));
+        }
+        total += row_gap * grid.len().saturating_sub(1) as f64;
         let top = -ctx.axis() - total / 2.0;
         let mut out = LayoutBox {
             width,
@@ -229,11 +230,9 @@ impl Layout<'_> {
         let mut y = top;
         for (row, (ascent, descent)) in grid.into_iter().zip(extents) {
             let baseline = y + ascent;
-            for (((cell, column_x), column_width), (align, _)) in
-                row.into_iter().zip(&xs).zip(&widths).zip(&column_aligns)
-            {
+            for (cell, &(column_x, column_width, align)) in row.into_iter().zip(&places) {
                 let free = column_width - cell.width;
-                let offset = match *align {
+                let offset = match align {
                     "left" => 0.0,
                     "right" => free,
                     _ => free / 2.0,

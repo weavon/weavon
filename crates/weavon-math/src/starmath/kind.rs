@@ -215,7 +215,7 @@ pub(super) fn kind(item: &Exp, display: bool) -> Kind {
         Exp::Scripts { base, limits, .. } => match kind(base, display) {
             Kind::LargeOperator | Kind::Function
                 if limits.unwrap_or_else(|| display && has_limits(base))
-                    && matches!(&**base, Exp::Sym(_, text) if matches!(text.as_str(), "∑" | "∏" | "⋃" | "⋂" | "∫" | "lim" | "limsup" | "liminf")) =>
+                    && matches!(&**base, Exp::Sym(_, text) if weavon_ast::is_name!(text.as_str(), "∑" | "∏" | "⋃" | "⋂" | "∫" | "lim" | "limsup" | "liminf")) =>
             {
                 Kind::LimitsOperator
             }

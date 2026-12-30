@@ -210,10 +210,12 @@ impl Table {
             variant_ends: numbers(input)?,
             variant_chars: {
                 let plain = numbers(input)?;
-                let pairs = plain.into_iter().zip(numbers(input)?);
+                let styled = numbers(input)?;
+                let mut pairs = Vec::with_capacity(plain.len());
+                for (plain, styled) in plain.into_iter().zip(styled) {
+                    pairs.push((char::from_u32(plain)?, char::from_u32(styled)?));
+                }
                 pairs
-                    .map(|(plain, styled)| Some((char::from_u32(plain)?, char::from_u32(styled)?)))
-                    .collect::<Option<_>>()?
             },
             negations: WordMap::read(input)?,
             accents: words(input)?,
