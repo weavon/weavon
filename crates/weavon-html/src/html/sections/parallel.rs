@@ -202,8 +202,13 @@ pub(super) fn is_flat_block(block: &Block) -> bool {
     }
 }
 
-fn is_safe_cut_predecessor(writer: &Html<'_>, block: &Block) -> bool {
-    !matches!(block, Block::RawBlock(_) | Block::Div(_)) && writer.block_present(block)
+fn is_safe_cut_block(writer: &Html<'_>, block: &Block) -> bool {
+    !matches!(block, Block::RawBlock(_) | Block::Div(_) | Block::Plain(_))
+        && writer.block_present(block)
+}
+
+fn is_safe_cut(writer: &Html<'_>, prev: &Block, next: &Block) -> bool {
+    is_safe_cut_block(writer, prev) && is_safe_cut_block(writer, next)
 }
 
 #[inline(never)]
@@ -255,7 +260,7 @@ fn plan_slices(
         if plans.len() + 1 < desired
             && idx > cur_start
             && acc_weight >= next_target
-            && is_safe_cut_predecessor(probe, &blocks[idx - 1])
+            && is_safe_cut(probe, &blocks[idx - 1], block)
         {
             plans.push(SlicePlan {
                 start: cur_start,
@@ -303,8 +308,10 @@ fn plan_slices(
     if plans.len() <= 1 {
         return None;
     }
-    let last_is_raw_or_div = matches!(blocks.last(), Some(Block::RawBlock(_) | Block::Div(_)));
-    Some((plans, last_is_raw_or_div))
+    let last_may_be_empty = blocks
+        .last()
+        .is_some_and(|block| !is_safe_cut_block(probe, block));
+    Some((plans, last_may_be_empty))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -728,6 +735,17 @@ mod tests {
                 Attr::new(format!("sec-{i}"), vec![], vec![]),
                 vec![Inline::Str(format!("Heading {i}").into())],
             ));
+            if i % 7 == 0 {
+                blocks.push(Block::raw_block(
+                    weavon_ast::Format::new("latex"),
+                    "\\newpage".into(),
+                ));
+                continue;
+            }
+            if i % 11 == 0 {
+                blocks.push(Block::Para(vec![]));
+                continue;
+            }
             blocks.push(Block::Para(vec![
                 Inline::Str("Some ".into()),
                 Inline::Emph(vec![
@@ -787,6 +805,128 @@ mod tests {
             assert!(chunks.len() >= 2, "expected multiple parallel chunks");
             assert_eq!(chunks.join("\n"), serial.as_str());
         }
+
+        let mut cut_blocks = Vec::new();
+        for i in 0..18 {
+            cut_blocks.push(Block::header(
+                if i % 3 == 0 { 1 } else { 2 },
+                Attr::new(format!("c-{i}"), vec![], vec![]),
+                vec![Inline::Str(format!("Cut {i}").into())],
+            ));
+            match i % 6 {
+                0 => cut_blocks.push(Block::raw_block(
+                    weavon_ast::Format::new("latex"),
+                    "\\newpage".into(),
+                )),
+                1 => cut_blocks.push(Block::Para(vec![])),
+                2 => {
+                    cut_blocks.push(Block::raw_block(
+                        weavon_ast::Format::new("latex"),
+                        "\\newpage".into(),
+                    ));
+                    cut_blocks.push(Block::Para(vec![Inline::Str("After raw".into())]));
+                }
+                3 => cut_blocks.push(Block::Plain(vec![Inline::Str("".into())])),
+                4 => cut_blocks.push(Block::div(
+                    Attr::new("", vec!["box".into()], vec![]),
+                    vec![Block::Para(vec![Inline::Str("In div".into())])],
+                )),
+                _ => cut_blocks.push(Block::Para(vec![
+                    Inline::Str("Body ".into()),
+                    Inline::Note(vec![Block::Para(vec![Inline::Str("Note".into())])]),
+                ])),
+            }
+        }
+        let cut_doc = Pandoc {
+            blocks: cut_blocks,
+            ..Default::default()
+        };
+        let opts = WriterOptions::default();
+        let mut serial_ctx = Context::pure();
+        let serial = crate::html::write(&cut_doc, &opts, &mut serial_ctx, Version::Html5).unwrap();
+        let probe_ctx = Context::pure();
+        let probe = Html::new(&opts, Version::Html5, &probe_ctx, 1);
+        let limits = WorkerLimits::from_context(&probe_ctx);
+        let width = Some(usize::try_from(opts.columns).unwrap_or(72));
+        let mut tested_cuts = 0usize;
+        for cut in 1..cut_doc.blocks.len() {
+            if !is_safe_cut(&probe, &cut_doc.blocks[cut - 1], &cut_doc.blocks[cut]) {
+                continue;
+            }
+            tested_cuts += 1;
+            let slices = [&cut_doc.blocks[..cut], &cut_doc.blocks[cut..]];
+            let mut counts = Vec::with_capacity(2);
+            for slice in slices {
+                counts.push(count_slice_state(&probe, slice));
+            }
+            let mut results = Vec::with_capacity(2);
+            let mut start_notes = 0usize;
+            let mut start_code = 0usize;
+            for (idx, slice) in slices.into_iter().enumerate() {
+                let mut worker = Html::new_with_limits(&opts, Version::Html5, limits.clone(), 1);
+                worker.note_source = &cut_doc.blocks;
+                let plan = SlicePlan {
+                    start: if idx == 0 { 0 } else { cut },
+                    end: if idx == 0 { cut } else { cut_doc.blocks.len() },
+                    est_bytes: 4096,
+                    open_levels: [0; 8],
+                    open_len: 0,
+                    all_flat: false,
+                };
+                results.push(Some(render_slice(
+                    &mut worker,
+                    slice,
+                    plan,
+                    width,
+                    &limits,
+                    start_notes,
+                    start_code,
+                )));
+                start_notes += counts[idx].notes;
+                start_code += counts[idx].code_blocks;
+            }
+            let mut par_ctx = Context::pure();
+            let chunks = finish_parallel_chunks(
+                results,
+                counts,
+                &cut_doc.blocks,
+                &opts,
+                &mut par_ctx,
+                Version::Html5,
+                width,
+            )
+            .unwrap()
+            .expect("cut should join cleanly");
+            assert_eq!(chunks.join("\n"), serial.as_str(), "mismatch at cut {cut}");
+        }
+        assert!(tested_cuts >= 4, "expected safe cut points to be exercised");
+
+        let mut heading_raw_blocks = Vec::with_capacity(800);
+        for i in 0..400 {
+            heading_raw_blocks.push(Block::header(
+                1,
+                Attr::new(format!("a-{i}"), vec![], vec![]),
+                vec![Inline::Str(format!("a {i}").into())],
+            ));
+            heading_raw_blocks.push(Block::raw_block(
+                weavon_ast::Format::new("latex"),
+                "\\newpage".into(),
+            ));
+        }
+        let heading_raw_doc = Pandoc {
+            blocks: heading_raw_blocks,
+            ..Default::default()
+        };
+        let mut s_ctx = Context::pure();
+        let serial_hr =
+            crate::html::write(&heading_raw_doc, &opts, &mut s_ctx, Version::Html5).unwrap();
+        let mut p_ctx = Context::pure();
+        let chunks_hr = with_forced_live_sink(|| {
+            write_chunks(&heading_raw_doc, &opts, &mut p_ctx, Version::Html5)
+        })
+        .unwrap();
+        assert_eq!(chunks_hr.join("\n"), serial_hr.as_str());
+        assert_eq!(chunks_hr.join("\n").lines().count(), 799);
     }
 
     #[test]
