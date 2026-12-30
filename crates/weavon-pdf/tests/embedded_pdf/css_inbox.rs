@@ -284,7 +284,11 @@ fn zero_area_margin_boxes_keep_balanced_graphics_state_and_hide_overflow() {
     ];
     for (css, hidden) in cases {
         let pdf = render_css(css, vec![para("Body")]);
-        let stream = content_streams(&pdf).concat();
+        let pages = content_streams(&pdf);
+        for page in &pages {
+            check_marked_content(page);
+        }
+        let stream = pages.concat();
         assert!(stream.contains("Body"), "missing body text for {css}");
         assert!(
             !stream.contains(hidden),
@@ -512,4 +516,304 @@ fn strict_mode_rejects_pseudo_rules_without_content() {
         assert_eq!(diagnostics.len(), 1, "{:?}", codes(&context));
         assert_eq!(diagnostics[0].code, "E_PDF_CSS_IGNORED");
     }
+
+    let document = doc(
+        &[("pdf-css", meta_text("p::before { } p::after { }"))],
+        vec![para("Hello")],
+    );
+    let mut writer_options = WriterOptions::default();
+    writer_options.variables.insert("pdf-css-strict", "true");
+    let mut context = Context::pure();
+    let pdf = write_embedded_pdf_from_writer_options(&document, &writer_options, &mut context)
+        .expect("empty pseudo rules should pass strict mode");
+    check_structure(&pdf);
+    assert!(context.diagnostics().is_empty(), "{:?}", codes(&context));
+}
+
+#[test]
+fn wrapper_paragraph_keeps_box_border_padding_and_inline_style() {
+    let css = ".box { border: 1pt solid #ff0000; padding: 10pt; }";
+    let blocks = vec![
+        para("Before"),
+        Block::div(
+            Attr::new("", vec!["box".into()], vec![("wrapper".into(), "1".into())]),
+            vec![para("Boxed")],
+        ),
+        Block::div(
+            Attr::new(
+                "",
+                vec![],
+                vec![
+                    ("wrapper".into(), "1".into()),
+                    (
+                        "style".into(),
+                        "border: 1pt solid #0000ff; padding: 12pt;".into(),
+                    ),
+                ],
+            ),
+            vec![para("InlineBoxed")],
+        ),
+        para("After"),
+    ];
+    let pdf = render_css(css, blocks);
+    let pages = content_streams(&pdf);
+    assert_eq!(pages.len(), 1);
+    let stream = &pages[0];
+    check_marked_content(stream);
+    assert!(stream.contains("1 0 0 RG"), "missing red border:\n{stream}");
+    assert!(
+        stream.contains("0 0 1 RG"),
+        "missing blue inline-style border:\n{stream}"
+    );
+    let (boxed_x, _) = text_xy(stream, "Boxed").expect("Boxed");
+    assert!(
+        (boxed_x - 82.0).abs() < 0.5,
+        "expected Boxed at x=82 (72+10), got {boxed_x}"
+    );
+    let (inline_x, _) = text_xy(stream, "InlineBoxed").expect("InlineBoxed");
+    assert!(
+        (inline_x - 84.0).abs() < 0.5,
+        "expected InlineBoxed at x=84 (72+12), got {inline_x}"
+    );
+}
+
+#[test]
+fn wrapper_paragraph_keeps_callout_title_and_box() {
+    let blocks = vec![Block::div(
+        Attr::new(
+            "warn-1",
+            vec!["callout".into()],
+            vec![
+                ("kind".into(), "warning".into()),
+                ("title".into(), "Careful".into()),
+                ("wrapper".into(), "1".into()),
+            ],
+        ),
+        vec![para("Body")],
+    )];
+    let pdf = render_css("", blocks);
+    let pages = content_streams(&pdf);
+    assert_eq!(pages.len(), 1);
+    let stream = &pages[0];
+    check_marked_content(stream);
+    assert!(
+        stream.contains("(Careful) Tj"),
+        "callout title missing:\n{stream}"
+    );
+    assert!(
+        stream.contains("(Body) Tj"),
+        "callout body missing:\n{stream}"
+    );
+    assert!(
+        stream.contains("1 0.97 0.9 rg") && stream.contains("0.86 0.58 0.08"),
+        "warning callout box fill/accent missing:\n{stream}"
+    );
+}
+
+#[test]
+fn wrapper_paragraph_keeps_string_set_running_header() {
+    let css = r#"
+        .chap { string-set: chap content(text); }
+        @page { @top-center { content: "S=" string(chap); } }
+    "#;
+    let blocks = vec![Block::div(
+        Attr::new(
+            "",
+            vec!["chap".into()],
+            vec![("wrapper".into(), "1".into())],
+        ),
+        vec![para("Name")],
+    )];
+    let pdf = render_css(css, blocks);
+    let pages = content_streams(&pdf);
+    assert_eq!(pages.len(), 1);
+    let stream = &pages[0];
+    check_marked_content(stream);
+    assert!(
+        stream.contains("(S=Name) Tj"),
+        "running header lost wrapper string-set:\n{stream}"
+    );
+}
+
+#[test]
+fn wrapper_paragraph_keeps_tracked_change_marks() {
+    let blocks = vec![
+        Block::div(
+            Attr::new(
+                "",
+                vec!["insertion".into()],
+                vec![("wrapper".into(), "1".into())],
+            ),
+            vec![para("AddedWords")],
+        ),
+        Block::div(
+            Attr::new(
+                "",
+                vec!["deletion".into()],
+                vec![("wrapper".into(), "1".into())],
+            ),
+            vec![para("RemovedWords")],
+        ),
+    ];
+    let pdf = render_css("", blocks);
+    let pages = content_streams(&pdf);
+    assert_eq!(pages.len(), 1);
+    let stream = &pages[0];
+    check_marked_content(stream);
+    let added_line = stream
+        .lines()
+        .find(|line| line.contains("AddedWords"))
+        .expect("AddedWords");
+    assert!(
+        added_line.contains("0 0.47 0.2 rg"),
+        "insertion color missing: {added_line}"
+    );
+    assert!(
+        stream.contains("0 0.47 0.2 RG"),
+        "insertion underline stroke missing:\n{stream}"
+    );
+    let removed_line = stream
+        .lines()
+        .find(|line| line.contains("RemovedWords"))
+        .expect("RemovedWords");
+    assert!(
+        removed_line.contains("0.74 0.07 0.2 rg"),
+        "deletion color missing: {removed_line}"
+    );
+    assert!(
+        stream.contains("0.74 0.07 0.2 RG"),
+        "deletion strikeout stroke missing:\n{stream}"
+    );
+}
+
+#[test]
+fn wrapper_paragraph_keeps_flex_item_styles() {
+    let css = r#"
+        .row { display: flex; }
+        .a { width: 100pt; padding: 5pt; }
+        .b { flex-grow: 1; padding: 5pt; }
+    "#;
+    let blocks = vec![Block::div(
+        Attr::new("", vec!["row".into()], vec![]),
+        vec![
+            Block::div(
+                Attr::new("", vec!["a".into()], vec![("wrapper".into(), "1".into())]),
+                vec![para("ItemA")],
+            ),
+            Block::div(
+                Attr::new("", vec!["b".into()], vec![("wrapper".into(), "1".into())]),
+                vec![para("ItemB")],
+            ),
+        ],
+    )];
+    let pdf = render_css(css, blocks);
+    let pages = content_streams(&pdf);
+    assert_eq!(pages.len(), 1);
+    let stream = &pages[0];
+    check_marked_content(stream);
+    let (a_x, _) = text_xy(stream, "ItemA").expect("ItemA");
+    let (b_x, _) = text_xy(stream, "ItemB").expect("ItemB");
+    assert!(
+        (a_x - 77.0).abs() < 0.5,
+        "expected ItemA at x=77 (72+5), got {a_x}"
+    );
+    assert!(
+        (b_x - 177.0).abs() < 0.5,
+        "expected ItemB at x=177 (72+100+5), got {b_x}"
+    );
+}
+
+#[test]
+fn wrapper_paragraph_single_image_keeps_id_anchor_and_page_rule() {
+    let dot = png_rows(
+        4,
+        2,
+        &[
+            vec![255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0],
+            vec![255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0],
+            vec![255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0],
+            vec![255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0],
+        ],
+        0,
+    );
+
+    let css_link = r#"
+        a::after { content: " p" target-counter(attr(href), page); }
+        .later { break-before: page; }
+    "#;
+    let doc_link = doc(
+        &[("pdf-css", meta_text(css_link))],
+        vec![
+            Block::Para(vec![link("#tgt", "go")]),
+            Block::div(
+                Attr::new(
+                    "tgt",
+                    vec!["later".into()],
+                    vec![("wrapper".into(), "1".into())],
+                ),
+                vec![Block::Para(vec![image("dot.png", "alt", &[])])],
+            ),
+        ],
+    );
+    let mut ctx_link = media_context(&[("dot.png", &dot)]);
+    let pdf_link = render_with(&doc_link, &mut ctx_link);
+    assert!(ctx_link.diagnostics().is_empty(), "{:?}", codes(&ctx_link));
+    let raw_link = text(&pdf_link);
+    assert!(
+        raw_link.contains("/Subtype /Link"),
+        "wrapped single-image target lost its link annotation"
+    );
+    let pages_link = content_streams(&pdf_link);
+    assert_eq!(pages_link.len(), 2, "{pages_link:?}");
+    assert!(
+        pages_link[0].contains("p2"),
+        "wrapped single-image target-counter should print p2:\n{}",
+        pages_link[0]
+    );
+    assert!(
+        !pages_link[0].contains("p0"),
+        "wrapped single-image target-counter printed p0:\n{}",
+        pages_link[0]
+    );
+
+    let css_page = r#"
+        @page chapter { size: a5; @top-center { content: "CHAP"; } }
+        .chap-img { page: chapter; }
+    "#;
+    let doc_page = doc(
+        &[("pdf-css", meta_text(css_page))],
+        vec![
+            para("First."),
+            Block::div(
+                Attr::new("", vec!["outer".into()], vec![]),
+                vec![Block::div(
+                    Attr::new(
+                        "",
+                        vec!["chap-img".into()],
+                        vec![("wrapper".into(), "1".into())],
+                    ),
+                    vec![Block::Para(vec![image("dot.png", "alt", &[])])],
+                )],
+            ),
+        ],
+    );
+    let mut ctx_page = media_context(&[("dot.png", &dot)]);
+    let pdf_page = render_with(&doc_page, &mut ctx_page);
+    assert!(ctx_page.diagnostics().is_empty(), "{:?}", codes(&ctx_page));
+    let boxes = super::css_paged_media::media_boxes(&pdf_page);
+    assert!(
+        boxes.len() >= 2,
+        "wrapped image inside Div should break to chapter page: {boxes:?}"
+    );
+    let (w, h) = boxes[1];
+    assert!(
+        (w - 419.53).abs() < 0.5 && (h - 595.28).abs() < 0.5,
+        "expected A5 chapter page for wrapped image, got {boxes:?}"
+    );
+    let pages_page = content_streams(&pdf_page);
+    assert!(
+        pages_page[1].contains("CHAP") && pages_page[1].contains(" Do"),
+        "expected CHAP header and drawn image on page 2:\n{}",
+        pages_page[1]
+    );
 }

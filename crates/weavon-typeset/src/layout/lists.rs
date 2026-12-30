@@ -387,7 +387,7 @@ impl<'d> Layout<'d, '_> {
         }
         if rest_str.is_empty()
             && let Some((attr, alt, target)) = single_image(rest_inlines)
-            && self.figure_image(attr, alt, target, x, w, depth)?
+            && self.figure_image(attr, alt, target, "", (x, w), depth)?
         {
             self.gap(gap);
             return Ok(());

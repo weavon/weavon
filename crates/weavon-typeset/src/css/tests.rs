@@ -1506,7 +1506,7 @@ fn parse_sheet_reports_pseudo_rules_missing_content() {
     );
 
     let (_, ok_warnings) = parse_sheet_with_warnings(
-        "p::before { content: none; } p::after { content: 'ok'; color: red; }",
+        "p::before { } p::after { } p::before { content: none; } p::after { content: 'ok'; color: red; }",
     );
     assert!(ok_warnings.is_empty(), "{ok_warnings:?}");
 }

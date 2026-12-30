@@ -129,6 +129,12 @@ impl<'d> Layout<'d, '_> {
         div_style_with_base(base, attr, size, self.inherited_font_size(size))
     }
 
+    pub(super) fn resolve_wrapper_para_style(&self, attr: &Attr, inner: &Block) -> DivStyle {
+        let base = self.paragraph_box_rule_for(inner, Some(attr));
+        let size = self.s.font_size;
+        div_style_with_base(base, attr, size, self.inherited_font_size(size))
+    }
+
     /// Applies a CSS `page` property. A name other than the name of the
     /// current page starts a new page with that name. Returns the name that
     /// [`Self::end_page_group`] restores after the box. A box that follows a

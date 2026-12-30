@@ -113,7 +113,7 @@ impl<'d> CssTree<'d> {
                     ElementData::new("p", attr, index, siblings),
                     parent,
                     Some(inner),
-                    None,
+                    Some(attr),
                 );
                 continue;
             }
@@ -537,12 +537,10 @@ impl<'d> Layout<'d, '_> {
             let element = self.css_tree.element(node);
             apply_style_attr(&mut rule, element.attr);
             rule
+        } else if let Some(attr) = attr {
+            self.resolve_inline_box_rule("p", attr)
         } else {
-            let mut rule = BoxRule::default();
-            if let Some(attr) = attr {
-                apply_style_attr(&mut rule, attr);
-            }
-            rule
+            BoxRule::default()
         }
     }
 

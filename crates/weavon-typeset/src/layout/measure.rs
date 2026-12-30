@@ -93,7 +93,7 @@ impl<'d> Layout<'d, '_> {
         }
         match block {
             Block::Para(inlines) | Block::Plain(inlines) => {
-                self.measure_para_height(block, None, inlines, w, para_gap)
+                self.measure_para_height(block, inlines, w, para_gap)
             }
             Block::LineBlock(lines) => Ok((lines.len() as f64 * lh, para_gap)),
             Block::Header(b) => {
@@ -192,7 +192,7 @@ impl<'d> Layout<'d, '_> {
             }
             Block::Div(b) => {
                 if let Some((attr, inner, inlines)) = unwrap_wrapper_para(block) {
-                    self.measure_para_height(inner, Some(attr), inlines, w, para_gap)
+                    self.measure_wrapper_para_height(attr, inner, inlines, w, depth, lh, para_gap)
                 } else {
                     self.measure_div_height(b, w, depth, lh, para_gap)
                 }
@@ -207,14 +207,77 @@ impl<'d> Layout<'d, '_> {
     fn measure_para_height(
         &mut self,
         block: &'d Block,
-        attr: Option<&Attr>,
         inlines: &'d [Inline],
         w: f64,
         para_gap: f64,
     ) -> Result<(f64, f64)> {
+        let rule = self.paragraph_box_rule(block);
         let source = self.s.source.block(block).copied();
-        let rule = self.paragraph_box_rule_for(block, attr);
-        let (size, lh, align) = self.paragraph_metrics_with(Some(&rule), source.as_ref());
+        let (size, _, _) = self.paragraph_metrics_with(Some(&rule), source.as_ref());
+        let (body_h, default_gap) =
+            self.measure_para_body(block, inlines, w, Some(&rule), para_gap)?;
+        let gap = self
+            .paragraph_margin_bottom(Some(&rule), size)
+            .unwrap_or(default_gap);
+        let top = self.paragraph_margin_top(Some(&rule), size).unwrap_or(0.0);
+        Ok((top + body_h, gap))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "wrapper paragraph measurement needs attributes, inner block, geometry, depth and metrics"
+    )]
+    fn measure_wrapper_para_height(
+        &mut self,
+        attr: &Attr,
+        inner: &'d Block,
+        inlines: &'d [Inline],
+        w: f64,
+        depth: usize,
+        lh: f64,
+        para_gap: f64,
+    ) -> Result<(f64, f64)> {
+        if Callout::from_block(&Block::div(attr.clone(), Vec::new())).is_some() {
+            let pad = FrameKind::Callout {
+                accent: TEXT,
+                fill: TEXT,
+            }
+            .padding();
+            let cw = if w - 20.0 >= MIN_WIDTH { w - 20.0 } else { w };
+            let inner_h = self.measure_blocks_height(slice::from_ref(inner), cw, depth + 1)?;
+            return Ok((2.0 * pad + lh + self.s.font_size * 0.3 + inner_h, para_gap));
+        }
+        let style = self.resolve_wrapper_para_style(attr, inner);
+        if style.display.or(self.s.sheet.para.display) == Some(Display::None) {
+            return Ok((0.0, 0.0));
+        }
+        let pushed = self.push_div_mods(attr, &style, false);
+        let own_size = self.inherited_font_size(self.s.font_size);
+        let (padding, cw) = style.content_padding(w);
+        let measured = self.measure_para_body(inner, inlines, cw, None, para_gap);
+        self.mods.truncate(self.mods.len().saturating_sub(pushed));
+        let (inner_h, default_gap) = measured?;
+        let mt = style
+            .margin_top
+            .or_else(|| self.s.sheet.para.margin_top.map(|m| m.resolve(own_size)))
+            .unwrap_or(0.0);
+        let gap = style
+            .margin_bottom
+            .or_else(|| self.s.sheet.para.margin_bottom.map(|m| m.resolve(own_size)))
+            .unwrap_or(default_gap);
+        Ok((mt + padding.vertical() + inner_h, gap))
+    }
+
+    fn measure_para_body(
+        &mut self,
+        block: &'d Block,
+        inlines: &'d [Inline],
+        w: f64,
+        rule: Option<&BoxRule>,
+        para_gap: f64,
+    ) -> Result<(f64, f64)> {
+        let source = self.s.source.block(block).copied();
+        let (size, lh, align) = self.paragraph_metrics_with(rule, source.as_ref());
         let gap = match source {
             Some(format) => format.after,
             None if matches!(block, Block::Plain(_)) => size * 0.25,
@@ -226,11 +289,10 @@ impl<'d> Layout<'d, '_> {
             return Ok((ih, gap));
         }
         let w = source.map_or(w, |f| f.frame(0.0, w).3);
-        let gap = self
-            .paragraph_margin_bottom(Some(&rule), size)
-            .unwrap_or(gap);
         let mut style = self.para_style(size, source);
-        self.apply_box_text(&rule, &mut style);
+        if let Some(rule) = rule {
+            self.apply_box_text(rule, &mut style);
+        }
         let inline_block = self.css_tree.node_for_block(block);
         let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
         let measured = self.measure_lines(inlines, &style, w, size, align, |layout, lines| {
@@ -243,9 +305,6 @@ impl<'d> Layout<'d, '_> {
         self.inline_block = prev_inline_block;
         let h: f64 = measured?;
         let top = source.map_or(0.0, |f| f.before);
-        let top = self
-            .paragraph_margin_top(Some(&rule), size)
-            .map_or(top, |margin| top + margin);
         Ok((top + h, gap))
     }
 

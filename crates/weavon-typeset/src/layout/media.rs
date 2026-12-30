@@ -275,7 +275,7 @@ impl<'d> Layout<'d, '_> {
     /// image goes to a new page when it does not fit on the current page.
     /// An image taller than an empty page scales down to fit.
     pub(super) fn block_image(&mut self, piece: &ImagePiece, x: f64, w: f64) -> Result<()> {
-        self.block_image_with_anchor(piece, x, w, "")
+        self.block_image_with_anchor(piece, x, w, &[])
     }
 
     pub(super) fn block_image_with_anchor(
@@ -283,7 +283,7 @@ impl<'d> Layout<'d, '_> {
         piece: &ImagePiece,
         x: f64,
         w: f64,
-        anchor_id: &str,
+        anchors: &[&str],
     ) -> Result<()> {
         self.flush_gap();
         if self.marker.is_some() {
@@ -302,7 +302,9 @@ impl<'d> Layout<'d, '_> {
             (iw, ih) = fit((piece.width, piece.height), ew, new_page_room);
         }
         let sx = self.shift_x(x);
-        self.anchor_at(anchor_id, sx, self.y);
+        for id in anchors {
+            self.anchor_at(id, sx, self.y);
+        }
         let room = self.y - self.content_bottom();
         if ih > room {
             (iw, ih) = fit((iw, ih), ew, room.max(1.0));
@@ -373,8 +375,8 @@ impl<'d> Layout<'d, '_> {
         attr: &Attr,
         alt: &'d [Inline],
         target: &Target,
-        x: f64,
-        w: f64,
+        outer_id: &str,
+        (x, w): (f64, f64),
         depth: usize,
     ) -> Result<bool> {
         if self.is_hidden_attr("img", attr) {
@@ -418,7 +420,7 @@ impl<'d> Layout<'d, '_> {
         if caption_above && is_fig && !alt.is_empty() {
             emit_caption(self)?;
         }
-        self.block_image_with_anchor(&piece, x, w, &attr.id)?;
+        self.block_image_with_anchor(&piece, x, w, &[outer_id, &attr.id])?;
         if !caption_above && is_fig && !alt.is_empty() {
             emit_caption(self)?;
         }

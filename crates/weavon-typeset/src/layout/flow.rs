@@ -156,6 +156,7 @@ impl<'d> Layout<'d, '_> {
                     if let Some((attr, inner, inlines)) = unwrap_wrapper_para(block) {
                         let rule = self.paragraph_box_rule_for(inner, Some(attr));
                         let mut para_style = style.clone();
+                        self.apply_classes(attr, &mut para_style);
                         self.apply_inline_box_style(&rule, &mut para_style);
                         let inline_block = self.css_tree.node_for_block(inner);
                         let prev_inline_block =

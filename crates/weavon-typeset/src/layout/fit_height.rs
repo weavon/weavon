@@ -189,7 +189,7 @@ impl<'d> Layout<'d, '_> {
                 let w = source.map_or(w, |format| format.frame(0.0, w).3);
                 let inline_block = self.css_tree.node_for_block(block);
                 let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
-                let measured = self.para_fit_height(inlines, w, extra_pad, source, &rule);
+                let measured = self.para_fit_height(inlines, w, extra_pad, source, Some(&rule));
                 self.inline_block = prev_inline_block;
                 let (height, force) = measured?;
                 let top = source.map_or(0.0, |format| format.before);
@@ -247,9 +247,7 @@ impl<'d> Layout<'d, '_> {
             }
             Block::Div(b) => {
                 if let Some((attr, inner, inlines)) = unwrap_wrapper_para(block) {
-                    let source = self.s.source.block(inner).copied();
-                    let rule = self.paragraph_box_rule_for(inner, Some(attr));
-                    self.para_fit_height(inlines, w, extra_pad, source, &rule)
+                    self.wrapper_para_fit_height(attr, inner, inlines, w, extra_pad, lh)
                 } else {
                     self.div_fit_height(b, w, extra_pad, depth, lh)
                 }
@@ -259,13 +257,55 @@ impl<'d> Layout<'d, '_> {
         }
     }
 
+    fn wrapper_para_fit_height(
+        &mut self,
+        attr: &Attr,
+        inner: &'d Block,
+        inlines: &'d [Inline],
+        w: f64,
+        extra_pad: f64,
+        lh: f64,
+    ) -> Result<(f64, bool)> {
+        if Callout::from_block(&Block::div(attr.clone(), Vec::new())).is_some() {
+            let pad = FrameKind::Callout {
+                accent: TEXT,
+                fill: TEXT,
+            }
+            .padding();
+            return Ok((2.0 * pad + 2.0 * lh, false));
+        }
+        let style = self.resolve_wrapper_para_style(attr, inner);
+        let pushed = self.push_div_mods(attr, &style, false);
+        let own_size = self.inherited_font_size(self.s.font_size);
+        let (padding, cw) = style.content_padding(w);
+        let box_min = if style.has_box() {
+            padding.vertical() + lh
+        } else {
+            0.0
+        };
+        let source = self.s.source.block(inner).copied();
+        let cw = source.map_or(cw, |format| format.frame(0.0, cw).3);
+        let inline_block = self.css_tree.node_for_block(inner);
+        let prev_inline_block = std::mem::replace(&mut self.inline_block, inline_block);
+        let measured = self.para_fit_height(inlines, cw, extra_pad + padding.top, source, None);
+        self.inline_block = prev_inline_block;
+        self.mods.truncate(self.mods.len().saturating_sub(pushed));
+        let (height, force) = measured?;
+        let top = source.map_or(0.0, |format| format.before);
+        let top = style
+            .margin_top
+            .or_else(|| self.s.sheet.para.margin_top.map(|m| m.resolve(own_size)))
+            .map_or(top, |margin| top + margin);
+        Ok((top + (padding.vertical() + height).max(box_min), force))
+    }
+
     fn para_fit_height(
         &mut self,
         inlines: &'d [Inline],
         w: f64,
         extra_pad: f64,
         source: Option<BlockFormat>,
-        rule: &BoxRule,
+        rule: Option<&BoxRule>,
     ) -> Result<(f64, bool)> {
         if let Some((attr, _, target)) = single_image(inlines)
             && let Some(ih) = self.measure_block_image_height(attr, &target.url, w, extra_pad)?
@@ -284,9 +324,11 @@ impl<'d> Layout<'d, '_> {
                 return Ok((ih, false));
             }
         }
-        let (size, lh, _) = self.paragraph_metrics_with(Some(rule), source.as_ref());
+        let (size, lh, _) = self.paragraph_metrics_with(rule, source.as_ref());
         let mut style = self.para_style(size, source);
-        self.apply_box_text(rule, &mut style);
+        if let Some(rule) = rule {
+            self.apply_box_text(rule, &mut style);
+        }
         let lines = self.measure_inlines_lines(inlines, &style, w, 0)?;
         Ok((if lines >= 2 { 2.0 * lh } else { lh }, false))
     }

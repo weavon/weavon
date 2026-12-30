@@ -137,7 +137,7 @@ pub(crate) fn parse_pseudo_body(
         }
     }
     let Some(content) = content else {
-        if !saw_content {
+        if !saw_content && !decls.is_empty() {
             notes.rule(label, body);
         }
         return None;

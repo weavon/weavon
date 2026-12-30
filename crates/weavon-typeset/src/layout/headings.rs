@@ -168,8 +168,23 @@ impl<'d> Layout<'d, '_> {
             return true;
         }
         if let Some((attr, inner, _)) = unwrap_wrapper_para(block) {
-            return self.is_hidden_block(inner)
-                || self.paragraph_box_rule_for(inner, Some(attr)).display == Some(Display::None);
+            if self.foot.floats.is_taken(inner) {
+                return true;
+            }
+            if let Some(cell) = self
+                .css_tree
+                .node_for_block(inner)
+                .and_then(|node| self.css_tree.parent(node))
+                && matches!(self.css_tree.element(cell).tag, "td" | "th")
+                && (self.resolve_node_rule(cell).display == Some(Display::None)
+                    || self.css_tree.parent(cell).is_some_and(|row| {
+                        self.resolve_node_rule(row).display == Some(Display::None)
+                    }))
+            {
+                return true;
+            }
+            let rule = self.paragraph_box_rule_for(inner, Some(attr));
+            return rule.display.or(self.s.sheet.para.display) == Some(Display::None);
         }
         if let Some(cell) = self
             .css_tree

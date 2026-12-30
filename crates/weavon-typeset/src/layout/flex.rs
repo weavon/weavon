@@ -101,8 +101,11 @@ impl<'d> Layout<'d, '_> {
     }
 
     pub(super) fn flex_item_style(&self, block: &Block) -> DivStyle {
+        if let Some((attr, inner, _)) = unwrap_wrapper_para(block) {
+            return self.resolve_wrapper_para_style(attr, inner);
+        }
         match block {
-            Block::Div(b) if unwrap_wrapper_para(block).is_none() => self.resolve_div_style(&b.0),
+            Block::Div(b) => self.resolve_div_style(&b.0),
             _ => DivStyle {
                 flex_shrink: 1.0,
                 ..DivStyle::default()
@@ -119,8 +122,16 @@ impl<'d> Layout<'d, '_> {
         depth: usize,
     ) -> Result<f64> {
         let base_style = self.style(self.s.font_size);
+        if let Some((attr, inner, _)) = unwrap_wrapper_para(block) {
+            let style = self.resolve_wrapper_para_style(attr, inner);
+            let padding = style.resolved_padding();
+            let pieces = self.measure_flow(slice::from_ref(block), &base_style, depth)?;
+            let lines = wrap(&pieces, f64::INFINITY, &mut self.ts)?;
+            let w = lines.iter().map(|l| l.width).fold(0.0, f64::max);
+            return Ok((w + padding.left + padding.right).clamp(MIN_COLUMN_WIDTH.min(max_w), max_w));
+        }
         match block {
-            Block::Div(b) if unwrap_wrapper_para(block).is_none() => {
+            Block::Div(b) => {
                 let (attr, children) = &**b;
                 let style = self.resolve_div_style(attr);
                 let padding = style.resolved_padding();
@@ -398,45 +409,70 @@ impl<'d> Layout<'d, '_> {
             if self.is_hidden_block(child) {
                 continue;
             }
-            match child {
-                Block::Div(b)
-                    if stretch
-                        && depth <= self.max_depth
-                        && unwrap_wrapper_para(child).is_none()
-                        && !b.0.classes.iter().any(|c| c == "columns")
-                        && Callout::from_block(&Block::div(b.0.clone(), Vec::new())).is_none() =>
-                {
-                    let (item_attr, item_children) = &**b;
-                    let item_style = self.resolve_div_style(item_attr);
-                    if item_style.display == Some(Display::None) {
-                        continue;
-                    }
-                    if item_style.display == Some(Display::Flex) {
-                        self.tagged("Div", |layout| layout.block(child, item_x, item_w, depth))?;
-                    } else {
-                        let prev = self.push_ancestors(item_attr);
-                        let mut deferred = None;
-                        let res = self.tagged("Div", |layout| {
-                            deferred = layout.styled_div_with(
-                                item_attr,
-                                &item_style,
-                                item_children,
-                                item_x,
-                                item_w,
-                                depth,
-                                true,
-                            )?;
-                            Ok(())
-                        });
-                        self.pop_ancestors(prev);
-                        res?;
-                        if let Some(frame) = deferred {
-                            deferred_frames.push((frame, self.y));
+            if stretch
+                && depth <= self.max_depth
+                && let Some((item_attr, inner, inlines)) = unwrap_wrapper_para(child)
+                && Callout::from_block(&Block::div(item_attr.clone(), Vec::new())).is_none()
+            {
+                let mut deferred = None;
+                let res = self.tagged("Div", |layout| {
+                    deferred = layout.wrapper_paragraph(
+                        item_attr,
+                        inner,
+                        inlines,
+                        (item_x, item_w),
+                        depth,
+                        true,
+                    )?;
+                    Ok(())
+                });
+                res?;
+                if let Some(frame) = deferred {
+                    deferred_frames.push((frame, self.y));
+                }
+            } else {
+                match child {
+                    Block::Div(b)
+                        if stretch
+                            && depth <= self.max_depth
+                            && !b.0.classes.iter().any(|c| c == "columns")
+                            && Callout::from_block(&Block::div(b.0.clone(), Vec::new()))
+                                .is_none() =>
+                    {
+                        let (item_attr, item_children) = &**b;
+                        let item_style = self.resolve_div_style(item_attr);
+                        if item_style.display == Some(Display::None) {
+                            continue;
+                        }
+                        if item_style.display == Some(Display::Flex) {
+                            self.tagged("Div", |layout| {
+                                layout.block(child, item_x, item_w, depth)
+                            })?;
+                        } else {
+                            let prev = self.push_ancestors(item_attr);
+                            let mut deferred = None;
+                            let res = self.tagged("Div", |layout| {
+                                deferred = layout.styled_div_with(
+                                    item_attr,
+                                    &item_style,
+                                    item_children,
+                                    item_x,
+                                    item_w,
+                                    depth,
+                                    true,
+                                )?;
+                                Ok(())
+                            });
+                            self.pop_ancestors(prev);
+                            res?;
+                            if let Some(frame) = deferred {
+                                deferred_frames.push((frame, self.y));
+                            }
                         }
                     }
-                }
-                _ => {
-                    self.tagged("Div", |layout| layout.block(child, item_x, item_w, depth))?;
+                    _ => {
+                        self.tagged("Div", |layout| layout.block(child, item_x, item_w, depth))?;
+                    }
                 }
             }
             let end = self.flow_pos();
