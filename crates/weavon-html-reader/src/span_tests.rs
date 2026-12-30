@@ -118,3 +118,22 @@ fn each_item_of_a_long_list_has_its_span() {
         "{plain:?}"
     );
 }
+
+#[test]
+fn a_fragment_keeps_the_spans_of_its_document() {
+    let mut context = Context::pure();
+    context.set_track_source_spans(true);
+    let options = ReaderOptions::default();
+    let result = crate::read(&Sources::from_text(SAMPLE), &options, &mut context);
+    assert!(result.is_ok(), "{result:?}");
+    let before = context.span_table().clone();
+    assert!(!before.is_empty());
+
+    let fragment = crate::read_fragment("<img src=\"a.png\"/>", &options, &mut context);
+    assert!(
+        fragment.is_ok_and(|doc| !doc.blocks.is_empty()),
+        "the fragment has no blocks"
+    );
+    assert_eq!(context.span_table(), &before);
+    assert!(context.track_source_spans());
+}

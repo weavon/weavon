@@ -242,3 +242,80 @@ fn unclosed_labels_end_at_the_last_character_of_the_attribute()
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }
+
+#[test]
+fn labels_and_notes_record_no_spans() -> Result<()> {
+    for input in [
+        r#"<outline text="&lt;img src=&quot;a.png&quot;/&gt;"/>"#,
+        r#"<outline text="a" _note="![](n.png)"/>"#,
+        r#"<outline text="&lt;b&gt;a&lt;/b&gt;" _note="*n*"><outline text="&lt;i&gt;b&lt;/i&gt;"/></outline>"#,
+    ] {
+        let mut context = Context::pure();
+        context.set_track_source_spans(true);
+        read_in(input, &mut context)?;
+        assert!(context.span_table().is_empty(), "{input}");
+        assert!(context.track_source_spans(), "{input}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failed_label_keeps_span_tracking_on() {
+    let mut context = Context::pure();
+    context.set_track_source_spans(true);
+    context.limits.max_nesting_depth = 8;
+    let label = "&lt;span&gt;".repeat(20);
+    let input = format!(r#"<outline text="{label}"/>"#);
+    assert!(read_in(&input, &mut context).is_err());
+    assert!(context.track_source_spans());
+}
+
+// The expected values are the output of <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->.
+#[test]
+fn carriage_returns_are_removed_from_labels_and_notes()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let mut options = ReaderOptions::default();
+    options.extensions = weavon_core::default_extensions("opml");
+    let cases = [
+        (
+            "<pre>a\r\n",
+            json!([{"t": "Str", "c": "a"}, {"t": "LineBreak"}]),
+        ),
+        (
+            "<pre>a\r\nb</pre>",
+            json!([{"t": "Str", "c": "a"}, {"t": "LineBreak"}, {"t": "Str", "c": "b"}]),
+        ),
+        ("<pre>a\rb</pre>", json!([{"t": "Str", "c": "ab"}])),
+        ("a\rb", json!([{"t": "Str", "c": "ab"}])),
+        (
+            "<!-- a\r\nb -->",
+            json!([{"t": "RawInline", "c": ["html", "<!-- a\nb -->"]}]),
+        ),
+        (
+            "<script>a\r\nb</script>",
+            json!([{"t": "RawInline", "c": ["html", "<script>a\nb</script>"]}]),
+        ),
+        ("\r", json!([])),
+        (
+            "a&#13;b",
+            json!([{"t": "Str", "c": "a"}, {"t": "SoftBreak"}, {"t": "Str", "c": "b"}]),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (label, expected) in cases {
+        let actual = read_label(label, &options)?;
+        if actual != expected {
+            failures.push(format!("{label:?}: expected {expected}, got {actual}"));
+        }
+    }
+    let note = read(r#"<outline text="h" _note="a&#13;b"/>"#)?;
+    let expected = [heading(1, "h"), Block::Para(vec![Inline::Str("ab".into())])];
+    if note.blocks != expected {
+        failures.push(format!(
+            "note: expected {expected:?}, got {:?}",
+            note.blocks
+        ));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
