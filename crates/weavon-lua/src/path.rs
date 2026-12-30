@@ -34,7 +34,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
     };
     match name {
         "join" => {
-            let parts = call.required(0, "filepaths", |v| cx.list(v, |item| cx.text(item)))?;
+            let parts = call.texts(0, "filepaths")?;
             let total: usize = parts.iter().map(|part| part.len().saturating_add(1)).sum();
             crate::runtime::charge_host_work(lua, (total as u64).max(1))?;
             crate::tree::check_can_alloc_lua(lua, total.saturating_mul(2))?;

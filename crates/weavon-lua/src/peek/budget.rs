@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use weavon_core::Limits;
+use weavon_core::{CompatMode, Context};
 
 use super::{Cx, Peek, PeekError};
 use crate::runtime::{Mode, RuntimeLimits};
@@ -33,10 +33,15 @@ pub(crate) struct Budget {
     max_call_bytes: usize,
     depth: Cell<usize>,
     error: Cell<Option<&'static str>>,
+    pub(crate) max_table_cells: usize,
+    /// Native-only option values, such as the `mathsvg` math method, need
+    /// the compatibility mode of the run.
+    pub(crate) compat: CompatMode,
 }
 
 impl Budget {
-    pub(crate) fn new(mode: Mode, runtime: RuntimeLimits, limits: &Limits) -> Self {
+    pub(crate) fn new(mode: Mode, runtime: RuntimeLimits, context: &Context) -> Self {
+        let limits = &context.limits;
         let (total_nodes, total_bytes, max_call_nodes, max_call_bytes) = if mode == Mode::Full {
             (
                 FULL_CUMULATIVE_NODES,
@@ -67,6 +72,8 @@ impl Budget {
             max_call_bytes,
             depth: Cell::new(0),
             error: Cell::new(None),
+            max_table_cells: limits.max_table_cells,
+            compat: context.compat_mode(),
         }
     }
 

@@ -70,6 +70,10 @@ pub(crate) fn read(lua: &Lua, value: &Value) -> Option<Source> {
     host::<LuaSource>(lua, value).map(|source| source.0.clone())
 }
 
+pub(crate) fn expect(cx: &Cx, value: &Value) -> Peek<Source> {
+    read(cx.lua, value).ok_or_else(|| mismatch(cx.lua, "Source", value))
+}
+
 fn charge(remaining: &Cell<usize>, source: &Source) -> Peek<()> {
     let length = source.name.len().saturating_add(source.text.len());
     let left = remaining
@@ -87,13 +91,12 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
     match call.name {
         "Sources" => {
             let sources = if matches!(value, Value::Table(_)) {
-                call.required(0, "srcs", |value| {
-                    cx.list(value, |item| {
-                        let source = source(cx, item)?;
-                        charge(&remaining, &source)?;
-                        Ok(source)
-                    })
-                })?
+                let sources = cx.list_with(&value, &mut |item| {
+                    let source = source(cx, item)?;
+                    charge(&remaining, &source)?;
+                    Ok(source)
+                });
+                call.named("srcs", sources)?
             } else {
                 let source = source(cx, &value).map_err(|_| {
                     PeekError::throw(weavon_ast::join_text!(
@@ -112,9 +115,8 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
         }
         "concat" => {
             let parts = cx
-                .list(&value, |item| {
-                    let source =
-                        read(cx.lua, item).ok_or_else(|| mismatch(cx.lua, "Source", item))?;
+                .list_with(&value, &mut |item| {
+                    let source = expect(cx, item)?;
                     charge(&remaining, &source)?;
                     Ok(source)
                 })
@@ -127,7 +129,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
         }
         _ => {}
     }
-    let source = read(cx.lua, &value).ok_or_else(|| mismatch(cx.lua, "Source", &value))?;
+    let source = expect(cx, &value)?;
     if call.name == "tostring" {
         return push::text(cx.lua, &source.text);
     }

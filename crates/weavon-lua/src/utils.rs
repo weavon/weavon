@@ -26,8 +26,8 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
     let lua = cx.lua;
     weavon_ast::match_name! { name,
         "blocks_to_inlines" => {
-            let sblocks = call.required(0, "blocks", |v| cx.list(v, |b| cx.sblock(b)))?;
-            let ssep = call.optional(1, "sep", |v| cx.list(v, |i| cx.sinline(i)))?;
+            let sblocks = call.required(0, "blocks", |cx, v| cx.list(v, Cx::sblock))?;
+            let ssep = call.optional(1, "sep", |cx, v| cx.list(v, Cx::sinline))?;
             let mut stats = list_stats(&sblocks);
             let sep = ssep.as_deref().map_or(
                 Stats {
@@ -55,11 +55,11 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
         },
         "make_sections" => {
             let number = is_truthy(&call.argument(0));
-            let base = call.required(1, "baselevel", |v| match v {
+            let base = call.required(1, "baselevel", |cx, v| match v {
                 Value::Nil => Ok(None),
                 other => cx.integral(other).map(Some),
             })?;
-            let sblocks = call.required(2, "blocks", |v| cx.list(v, |b| cx.sblock(b)))?;
+            let sblocks = call.required(2, "blocks", |cx, v| cx.list(v, Cx::sblock))?;
             let stats = list_stats(&sblocks);
             crate::runtime::charge_host_work(
                 lua,
@@ -86,7 +86,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
             }
         },
         "sha1" => {
-            let input = call.required(0, "input", |v| cx.bytes(v))?;
+            let input = call.bytes(0, "input")?;
             let input = input.as_bytes();
             crate::runtime::charge_host_work(
                 lua,
@@ -99,7 +99,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
             Ok(push::text(lua, &roman_numeral(number))?)
         },
         "slide_level" => {
-            let blocks = call.required(0, "blocks", |v| document_blocks(cx, v))?;
+            let blocks = call.required(0, "blocks", document_blocks)?;
             crate::runtime::charge_host_work(
                 lua,
                 1_000u64.saturating_add((blocks.len() as u64).saturating_mul(64)),
@@ -107,7 +107,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
             Ok(Value::Integer(slide_level(&blocks)))
         },
         "unique_identifier" => {
-            let inlines = call.required(0, "inlines", |v| cx.inlines_fuzzy(v))?;
+            let inlines = call.inlines(0, "inlines")?;
             let used = call.argument(1);
             if !is_none_or_nil(&used) && !matches!(used, Value::Table(_)) {
                 return Err(PeekError::failure_with_context(
@@ -123,7 +123,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
                 )
                 .thrown());
             }
-            let extensions = call.optional(2, "exts", |v| cx.list(v, |item| cx.text(item)))?;
+            let extensions = call.optional(2, "exts", |cx, v| cx.list(v, Cx::text))?;
             let extensions = extensions
                 .unwrap_or_default()
                 .iter()

@@ -100,15 +100,14 @@ impl Os {
     /// Each variable with its value. Each byte of a name or a value that is
     /// not part of valid UTF-8 gives one U+FFFD, as in Pandoc.
     pub(crate) fn variables(&self) -> Vec<(String, String)> {
-        match &self.replaced {
-            Some(variables) => variables
-                .iter()
-                .map(|(name, value)| (name.clone(), value.clone()))
-                .collect(),
-            None => std::env::vars_os()
-                .map(|(name, value)| (os_text(&name), os_text(&value)))
-                .collect(),
+        if let Some(variables) = &self.replaced {
+            return variables.clone();
         }
+        let mut variables = Vec::new();
+        for (name, value) in std::env::vars_os() {
+            variables.push((os_text(&name), os_text(&value)));
+        }
+        variables
     }
 
     /// The bytes of one variable.

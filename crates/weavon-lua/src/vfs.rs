@@ -552,18 +552,18 @@ fn date(lua: &Lua, host: &mut dyn Host, arguments: &[Value]) -> Peek<Vec<Value>>
     if format.split(|&byte| byte == 0).next() == Some(b"*t") {
         let table = lua.create_table()?;
         for (key, value) in [
-            ("year", Value::Integer(tm.year)),
-            ("month", Value::Integer(i64::from(tm.month))),
-            ("day", Value::Integer(i64::from(tm.day))),
-            ("hour", Value::Integer(tm.hour)),
-            ("min", Value::Integer(tm.minute)),
-            ("sec", Value::Integer(tm.second)),
-            ("wday", Value::Integer(tm.weekday + 1)),
-            ("yday", Value::Integer(tm.yearday + 1)),
-            ("isdst", Value::Boolean(false)),
+            ("year", tm.year),
+            ("month", i64::from(tm.month)),
+            ("day", i64::from(tm.day)),
+            ("hour", tm.hour),
+            ("min", tm.minute),
+            ("sec", tm.second),
+            ("wday", tm.weekday + 1),
+            ("yday", tm.yearday + 1),
         ] {
-            push::set_value(&table, key, value)?;
+            push::set_value(&table, key, Value::Integer(value))?;
         }
+        push::set_value(&table, "isdst", Value::Boolean(false))?;
         return push::one(Value::Table(table));
     }
     let mut length = 0;

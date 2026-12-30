@@ -5,7 +5,7 @@ use weavon_core::Text;
 
 use crate::construct::Call;
 use crate::host::Host;
-use crate::peek::{Peek, PeekError, mismatch};
+use crate::peek::{Cx, Peek, PeekError, mismatch};
 use crate::push;
 
 #[derive(Default)]
@@ -43,7 +43,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
         );
     }
 
-    let mut overrides = call.required(0, "options", |value| {
+    let mut overrides = call.required(0, "options", |cx, value| {
         let Value::Table(table) = value else {
             return Err(mismatch(cx.lua, "table", value));
         };
@@ -51,10 +51,10 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
         for pair in table.pairs::<Value, Value>() {
             let (key, value) = pair?;
             match cx.text(&key)?.as_str() {
-                "resource_path" => options.paths = Some(cx.list(&value, |v| cx.text(v))?),
+                "resource_path" => options.paths = Some(cx.list(&value, Cx::text)?),
                 "user_data_dir" => options.directory = Some(Some(cx.text(&value)?)),
                 "request_headers" => {
-                    options.headers = Some(cx.list(&value, |item| {
+                    options.headers = Some(cx.list(&value, |cx, item| {
                         let Value::Table(item) = item else {
                             return Err(mismatch(cx.lua, "table", item));
                         };

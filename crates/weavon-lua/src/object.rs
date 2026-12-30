@@ -134,10 +134,9 @@ impl Cx<'_> {
     ) -> Peek<Node> {
         let _active = ActiveObject::enter(active, address)?;
         let mut properties = Vec::new();
-        cache.for_each(|key: Value, value: Value| {
-            properties.push((key, value));
-            Ok(())
-        })?;
+        for pair in cache.pairs::<Value, Value>() {
+            properties.push(pair?);
+        }
         for (key, value) in &properties {
             if let Value::String(key) = key {
                 node = set_property(self, node, &key.text(), value)?;

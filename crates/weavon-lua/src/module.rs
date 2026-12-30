@@ -275,9 +275,9 @@ fn constructor(call: &Call) -> Peek<Value> {
 fn walk_function(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let node = if call.name == "walk_inline" {
-        call.required(0, "inline", |value| cx.sinline_fuzzy(value))?
+        call.required(0, "inline", Cx::sinline_fuzzy)?
     } else {
-        call.required(0, "block", |value| cx.sblock_fuzzy(value))?
+        call.required(0, "block", Cx::sblock_fuzzy)?
     };
     new_object(cx.lua, walk_node(call, node)?)
 }
@@ -349,7 +349,7 @@ fn tostring_operation(cx: &Cx, rest: &[Value]) -> Peek<Vec<Value>> {
             name: "",
             arguments: rest,
         };
-        let parts = call.required(0, "version", |v| version(cx, v))?;
+        let parts = call.required(0, "version", version)?;
         let text = show_version(&parts);
         return push::one(push::text(lua, &text)?);
     }
@@ -383,7 +383,7 @@ fn list_operation(cx: &Cx, operation: &str, rest: &[Value]) -> Peek<Vec<Value>> 
         name: "",
         arguments: rest.get(1..).unwrap_or_default(),
     };
-    let mut items = call.required(0, "self", |value| list.peek(cx, value))?;
+    let mut items = call.named("self", list.peek(cx, call.value(0)))?;
     if operation == "list_show" {
         check_materialize_ast(lua, list_stats(&items))?;
         let text = list_element(list, &items).show(cx.max_depth);
@@ -469,14 +469,11 @@ fn method(cx: &Cx, type_name: &str, name: &str, arguments: &[Value]) -> Peek<Val
         arguments,
     };
     let parameter = self_parameter(type_name, name);
-    let mut node = call.required(0, parameter, |value| {
-        let node = cx.object(type_name, value);
-        if type_name == "Pandoc" {
-            retrieving("Pandoc", node)
-        } else {
-            node
-        }
-    })?;
+    let mut node = cx.object(type_name, call.value(0));
+    if type_name == "Pandoc" {
+        node = retrieving("Pandoc", node);
+    }
+    let mut node = call.named(parameter, node)?;
     match name {
         "clone" => {}
         "show" => {
@@ -518,7 +515,7 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
                 name: "Version",
                 arguments: arguments.get(2..).unwrap_or_default(),
             };
-            let parts = call.required(0, &name, |v| version(cx, v))?;
+            let parts = call.required(0, &name, version)?;
             push::one(version_object(lua, parts)?)
         },
         "new" => {
@@ -531,8 +528,8 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
                 name: "",
                 arguments: arguments.get(1..).unwrap_or_default(),
             };
-            let left = call.required(0, "v1", |v| version(cx, v))?;
-            let right = call.required(1, "v2", |v| version(cx, v))?;
+            let left = call.required(0, "v1", version)?;
+            let right = call.required(1, "v2", version)?;
             push::one(Value::Integer(match left.cmp(&right) {
                 std::cmp::Ordering::Less => -1,
                 std::cmp::Ordering::Equal => 0,
@@ -581,7 +578,7 @@ fn versions(cx: &Cx, arguments: &[Value]) -> Peek<Vec<Value>> {
                 name: "",
                 arguments: arguments.get(1..).unwrap_or_default(),
             };
-            let parts = call.required(0, "version", |v| version(cx, v))?;
+            let parts = call.required(0, "version", version)?;
             if operation == "len" {
                 push::one(Value::Integer(parts.len() as i64))
             } else {

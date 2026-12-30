@@ -5,7 +5,7 @@ use mlua::Value;
 use weavon_templates::Val;
 
 use crate::construct::Call;
-use crate::peek::{Peek, is_none_or_nil};
+use crate::peek::{Cx, Peek, is_none_or_nil};
 use crate::typed::host;
 use crate::{layout, options, push, template};
 
@@ -15,23 +15,23 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
     // Pandoc gives these functions no name, so their messages end with a space.
     let call = &Call { name: "", ..*call };
     weavon_ast::match_name! { name,
-        "inline" => push::node(lua, &call.required(0, name, |v| cx.sinline_fuzzy(v))?),
-        "block" => push::node(lua, &call.required(0, name, |v| cx.sblock_fuzzy(v))?),
+        "inline" => push::node(lua, &call.required(0, name, Cx::sinline_fuzzy)?),
+        "block" => push::node(lua, &call.required(0, name, Cx::sblock_fuzzy)?),
         "inlines" => {
-            let items = call.required(0, name, |v| cx.list(v, |v| cx.sinline(v)))?;
+            let items = call.required(0, name, |cx, v| cx.list(v, Cx::sinline))?;
             push::nodes(lua, "Inlines", &items)
         },
         "blocks" => {
-            let items = call.required(0, name, |v| cx.list(v, |v| cx.sblock(v)))?;
+            let items = call.required(0, name, |cx, v| cx.list(v, Cx::sblock))?;
             push::nodes(lua, "Blocks", &items)
         },
         "sep" => {
-            let sep = call.optional(1, name, |v| layout::read_result(cx, v))?;
+            let sep = call.optional(1, name, layout::read_result)?;
             layout::userdata(lua, sep.unwrap_or_else(weavon_layout::blankline))
         },
         "doc" => push::node(lua, &call.spandoc(0, name)?),
         "opts" => {
-            let opts = call.optional(1, name, |v| options::writer_argument(cx, v))?;
+            let opts = call.optional(1, name, options::writer_argument)?;
             let (opts, extensions) = opts.unwrap_or_default();
             options::writer_object(cx, &opts, extensions.as_deref())
         },

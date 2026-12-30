@@ -15,7 +15,7 @@ impl Cx<'_> {
         Ok(match letter {
             b'a' => self.attr(value)?.into_attr_field(),
             b'b' => Field::Nodes(self.stable_bodies(value)?),
-            b'c' => Field::Nodes(self.list(value, |item| self.object("Citation", item))?),
+            b'c' => Field::Nodes(self.list(value, |cx, item| cx.object("Citation", item))?),
             b'e' => Field::Meta(self.smeta(value)?),
             b'f' => Field::Node(self.object("TableFoot", value)?),
             b'h' => Field::Node(self.object("TableHead", value)?),
@@ -24,16 +24,16 @@ impl Cx<'_> {
             b'n' => Field::Int(self.integral(value)?),
             b'p' => Field::Pairs(self.attribute_list(value)?),
             b'r' => Field::Format(Format(self.text(value)?)),
-            b's' => Field::ColSpecs(self.list(value, |item| self.col_spec(item))?),
+            b's' => Field::ColSpecs(self.list(value, Cx::col_spec)?),
             b't' => Field::Text(self.text(value)?),
-            b'x' => Field::Texts(self.list(value, |item| self.text(item))?),
+            b'x' => Field::Texts(self.list(value, Cx::text)?),
             b'B' => Field::Blocks(self.sblocks_fuzzy(value)?),
-            b'C' => Field::Nodes(self.list(value, |item| self.scell_fuzzy(item))?),
+            b'C' => Field::Nodes(self.list(value, Cx::scell_fuzzy)?),
             b'D' => Field::Definitions(self.definitions(value)?),
             b'I' | b'S' => Field::Inlines(self.sinlines_fuzzy(value)?),
-            b'L' => Field::Lines(self.list(value, |line| self.sinlines_fuzzy(line))?),
+            b'L' => Field::Lines(self.list(value, Cx::sinlines_fuzzy)?),
             b'M' => Field::Items(self.sitems_fuzzy(value)?),
-            b'R' => Field::Nodes(self.list(value, |item| self.srow_fuzzy(item))?),
+            b'R' => Field::Nodes(self.list(value, Cx::srow_fuzzy)?),
             letter => Field::Constructor(self.constructor(letter, value)?),
         })
     }
@@ -62,11 +62,9 @@ impl Cx<'_> {
         match value {
             Value::UserData(_) => (self.object("AttributeList", value))
                 .map(|node| node.pairs().unwrap_or_default().to_vec()),
-            Value::Table(table) if table.raw_len() == 0 => {
-                self.key_value_pairs(value, |k| self.text(k), |v| self.text(v))
-            }
-            Value::Table(_) => self.list(value, |item| {
-                self.pair(item, |k| self.text(k), |v| self.text(v))
+            Value::Table(table) if table.raw_len() == 0 => self.text_pairs(value),
+            Value::Table(_) => self.list(value, |cx, item| {
+                cx.pair(item, |k| cx.text(k), |v| cx.text(v))
             }),
             _ => Err(PeekError::failure("unsupported type")),
         }
@@ -84,8 +82,7 @@ impl Cx<'_> {
     fn attr_table(&self, value: &Value, table: &Table) -> Peek<Node> {
         if table.raw_len() > 0 {
             let id = self.index(table, 1, |item| self.text(item))?;
-            let classes =
-                optional(self.index(table, 2, |item| self.list(item, |class| self.text(class))))?;
+            let classes = optional(self.index(table, 2, |item| self.list(item, Cx::text)))?;
             let attributes = optional(self.index(table, 3, |item| self.attribute_list(item)))?;
             return self.attr_node(
                 id,
@@ -93,10 +90,7 @@ impl Cx<'_> {
                 attributes.unwrap_or_default(),
             );
         }
-        let pairs = retrieving(
-            "HTML-like attributes",
-            self.key_value_pairs(value, |k| self.text(k), |v| self.text(v)),
-        )?;
+        let pairs = retrieving("HTML-like attributes", self.text_pairs(value))?;
         let find = |name: &str| pairs.iter().find(|(key, _)| key == name);
         let id = find("id").map(|(_, id)| id.clone()).unwrap_or_default();
         let mut classes = Vec::new();
@@ -132,7 +126,7 @@ impl Cx<'_> {
         match id {
             Value::String(text) => self.attr_node(
                 self.lua_text(text)?,
-                optional(self.list(classes, |class| self.text(class)))?.unwrap_or_default(),
+                optional(self.list(classes, Cx::text))?.unwrap_or_default(),
                 optional(self.attribute_list(pairs))?.unwrap_or_default(),
             ),
             Value::Table(table) => self.attr_table(id, table).map_err(PeekError::thrown),
@@ -228,17 +222,14 @@ impl Cx<'_> {
     /// when neither form converts.
     fn stable_bodies(&self, value: &Value) -> Peek<Vec<Node>> {
         let one = self.stable_body_fuzzy(value).map(|body| vec![body]);
-        all_choices(or_else(one, || {
-            self.list(value, |body| self.stable_body_fuzzy(body))
-        }))
+        all_choices(or_else(one, || self.list(value, Cx::stable_body_fuzzy)))
     }
 
     /// Reads the items of a definition list, or one item.
     fn definitions(&self, value: &Value) -> Peek<Vec<super::Definition>> {
-        all_choices(or_else(
-            self.list(value, |item| self.sdefinition_item(item)),
-            || self.sdefinition_item(value).map(|item| vec![item]),
-        ))
+        all_choices(or_else(self.list(value, Cx::sdefinition_item), || {
+            self.sdefinition_item(value).map(|item| vec![item])
+        }))
     }
 
     /// Reads a column specification: a pair of an alignment and a width.
@@ -308,24 +299,15 @@ impl Cx<'_> {
                 let result = match mt.as_deref() {
                     Some("Inlines") => self.sinlines_fuzzy(value).map(Field::Inlines),
                     Some("Blocks") => self.sblocks_fuzzy(value).map(Field::Blocks),
-                    Some("List") => self
-                        .list(value, |item| self.smeta_value_seen(item, depth + 1, seen))
-                        .map(Field::List),
+                    Some("List") => self.smeta_list(value, depth, seen),
                     _ if table.raw_len() == 0 => self
                         .map(value, |item| self.smeta_value_seen(item, depth + 1, seen))
                         .map(|map| Field::Map(Box::new(map))),
                     _ => {
-                        let inlines = self
-                            .list(value, |item| self.sinline(item))
-                            .map(Field::Inlines);
-                        let result = or_else(inlines, || {
-                            self.list(value, |item| self.sblock(item))
-                                .map(Field::Blocks)
-                        });
-                        or_else(result, || {
-                            self.list(value, |item| self.smeta_value_seen(item, depth + 1, seen))
-                                .map(Field::List)
-                        })
+                        let inlines = self.list(value, Cx::sinline).map(Field::Inlines);
+                        let result =
+                            or_else(inlines, || self.list(value, Cx::sblock).map(Field::Blocks));
+                        or_else(result, || self.smeta_list(value, depth, seen))
                     }
                 };
                 seen.pop();
@@ -334,6 +316,13 @@ impl Cx<'_> {
             _ => Err(PeekError::failure("could not get meta value")),
         };
         retrieving("MetaValue", read())
+    }
+
+    fn smeta_list(&self, value: &Value, depth: usize, seen: &mut Vec<usize>) -> Peek<Field> {
+        self.list_with(value, &mut |item| {
+            self.smeta_value_seen(item, depth + 1, seen)
+        })
+        .map(Field::List)
     }
 
     /// Reads shared metadata of a document: a table with string keys.

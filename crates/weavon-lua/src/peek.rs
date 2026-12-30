@@ -253,15 +253,6 @@ impl From<PeekError> for mlua::Error {
     }
 }
 
-/// Adds a context to a failure.
-pub(crate) fn within<T>(context: impl FnOnce() -> String, result: Peek<T>) -> Peek<T> {
-    match result {
-        Ok(value) => Ok(value),
-        Err(error) if error.is_failure() => Err(error.with_context(context())),
-        Err(thrown) => Err(thrown),
-    }
-}
-
 /// Adds the context `retrieving WHAT` to a failure.
 pub(crate) fn retrieving<T>(what: &str, result: Peek<T>) -> Peek<T> {
     match result {
@@ -444,11 +435,6 @@ impl LuaText for mlua::LuaString {
     }
 }
 
-fn push_item<T>(items: &mut Vec<T>, item: Peek<T>) -> Peek<()> {
-    items.push(item?);
-    Ok(())
-}
-
 /// Returns the position of a key from [`push::set_ordered`].
 #[inline(never)]
 fn key_position(positions: &Value, key: &Value) -> Peek<usize> {
@@ -462,7 +448,7 @@ fn key_position(positions: &Value, key: &Value) -> Peek<usize> {
     })
 }
 
-impl Cx<'_> {
+impl<'a> Cx<'a> {
     /// Reads a string. Lua converts a number to a string, as `lua_tolstring`
     /// does.
     pub(crate) fn text(&self, value: &Value) -> Peek<Text> {
@@ -537,10 +523,23 @@ impl Cx<'_> {
     pub(crate) fn list<T>(
         &self,
         value: &Value,
-        mut item: impl FnMut(&Value) -> Peek<T>,
+        item: fn(&Cx<'a>, &Value) -> Peek<T>,
+    ) -> Peek<Vec<T>> {
+        self.list_with(value, &mut |element| item(self, element))
+    }
+
+    /// Reads a list with a function that keeps a state.
+    #[inline(never)]
+    pub(crate) fn list_with<T>(
+        &self,
+        value: &Value,
+        item: &mut dyn FnMut(&Value) -> Peek<T>,
     ) -> Peek<Vec<T>> {
         let mut items = Vec::new();
-        self.for_each_list_item(value, &mut |element| push_item(&mut items, item(element)))?;
+        self.for_each_list_item(value, &mut |element| {
+            items.push(item(element)?);
+            Ok(())
+        })?;
         Ok(items)
     }
 
@@ -611,16 +610,12 @@ impl Cx<'_> {
         Ok(())
     }
 
-    pub(crate) fn key_value_pairs<K, V>(
-        &self,
-        value: &Value,
-        mut key: impl FnMut(&Value) -> Peek<K>,
-        mut item: impl FnMut(&Value) -> Peek<V>,
-    ) -> Peek<Vec<(K, V)>> {
+    #[inline(never)]
+    pub(crate) fn text_pairs(&self, value: &Value) -> Peek<Vec<(Text, Text)>> {
         let mut pairs = Vec::new();
         self.for_each_pair(value, &mut |k, v| {
-            let k = retrieving("key", key(k))?;
-            let v = retrieving("value", item(v))?;
+            let k = retrieving("key", self.text(k))?;
+            let v = retrieving("value", self.text(v))?;
             pairs.push((k, v));
             Ok(())
         })?;
@@ -733,7 +728,7 @@ impl Cx<'_> {
         let items = match value {
             Value::String(text) => self.text_to_sinlines(&self.lua_text(text)?)?,
             Value::Table(_) => or_else(self.sinline_metamethod(value).map(|x| vec![x]), || {
-                self.list(value, |item| self.sinline_fuzzy(item))
+                self.list(value, Cx::sinline_fuzzy)
             })?,
             Value::UserData(_) => self.sinline_fuzzy(value).map(|x| vec![x])?,
             _ => {
@@ -779,7 +774,7 @@ impl Cx<'_> {
         let one = || self.sblock_fuzzy(value).map(|x| vec![x]);
         let result = if value.is_table() {
             let result = self.sblock_metamethod(value).map(|x| vec![x]);
-            let result = or_else(result, || self.list(value, |item| self.sblock_fuzzy(item)));
+            let result = or_else(result, || self.list(value, Cx::sblock_fuzzy));
             or_else(result, one)
         } else {
             one()
@@ -805,7 +800,7 @@ impl Cx<'_> {
     /// Reads the list items of a bullet list or an ordered list (shared form).
     pub(crate) fn sitems_fuzzy(&self, value: &Value) -> Peek<Vec<Vec<Node>>> {
         let _scope = self.begin_conversion();
-        or_else(self.list(value, |item| self.sblocks_fuzzy(item)), || {
+        or_else(self.list(value, Cx::sblocks_fuzzy), || {
             self.sblocks_fuzzy(value).map(|x| vec![x])
         })
     }

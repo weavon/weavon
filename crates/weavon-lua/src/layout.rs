@@ -140,15 +140,15 @@ fn size_error() -> PeekError {
     PeekError::throw("layout document exceeded size limit".into())
 }
 
-fn validate_doc_arg(lua: &Lua, value: &Value) -> Peek<()> {
+fn validate_doc_arg(cx: &Cx, value: &Value) -> Peek<()> {
     if matches!(
         value,
         Value::String(_) | Value::Integer(_) | Value::Number(_)
-    ) || host::<LuaDoc>(lua, value).is_some()
+    ) || host::<LuaDoc>(cx.lua, value).is_some()
     {
         Ok(())
     } else {
-        Err(mismatch(lua, "Doc", value))
+        Err(mismatch(cx.lua, "Doc", value))
     }
 }
 
@@ -412,18 +412,16 @@ fn with_doc<R>(
             }
         };
     }
-    let owned = call.required(0, parameter, |v| read(call.cx, v))?;
+    let owned = call.required(0, parameter, read)?;
     f(&owned)
 }
 
 fn render(call: &Call, value: &Value) -> Peek<Value> {
-    call.required(0, "doc", |v| validate_doc_arg(call.cx.lua, v))?;
-    let width = call
-        .optional(1, "colwidth", |v| call.cx.integral(v))?
-        .map(bounded_number);
+    call.required(0, "doc", validate_doc_arg)?;
+    let width = call.opt_integral(1, "colwidth")?.map(bounded_number);
     let ansi = call
-        .optional(2, "style", |v| {
-            let style = call.cx.text(v)?;
+        .optional(2, "style", |cx, v| {
+            let style = cx.text(v)?;
             match style.as_str() {
                 "plain" => Ok(false),
                 "ansi" => Ok(true),
@@ -470,8 +468,8 @@ fn equal(lua: &Lua, a: &Value, b: &Value) -> Peek<bool> {
 
 fn concat_node(call: &Call) -> Peek<Rc<DocNode>> {
     let cx = call.cx;
-    let docs = call.required(0, "docs", |v| cx.list(v, |item| read_node(cx, item)))?;
-    let sep = call.optional(1, "sep", |v| read_node(cx, v))?;
+    let docs = call.required(0, "docs", |cx, v| cx.list(v, read_node))?;
+    let sep = call.optional(1, "sep", read_node)?;
     let mut acc = doc_constants(cx.lua).empty;
     for (index, doc) in docs.into_iter().enumerate() {
         if index > 0
@@ -544,8 +542,8 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
         "real_length" => return Ok(Value::Integer(layout::real_length(&text(0, "str")?) as i64)),
         op @ ("__concat" | "__add" | "__div" | "__idiv") => {
             let operands = Call { name: "", ..*call };
-            let a = operands.required(0, "a", |v| read_node(cx, v))?;
-            let b = operands.required(1, "b", |v| read_node(cx, v))?;
+            let a = operands.required(0, "a", read_node)?;
+            let b = operands.required(1, "b", read_node)?;
             let node = weavon_ast::match_name! { op,
                 "__add" => join_with_sep(cx.lua, a, b, doc_constants(cx.lua).space)?,
                 "__div" => join_with_sep(cx.lua, a, b, doc_constants(cx.lua).cr)?,
@@ -569,7 +567,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
                 if let Some(doc) = host::<LuaDoc>(cx.lua, &arg0) {
                     return Ok(Value::Boolean(doc.node.is_empty));
                 }
-                let doc = call.required(0, parameter, |v| read(cx, v))?;
+                let doc = call.required(0, parameter, read)?;
                 return Ok(Value::Boolean(doc.is_empty()));
             }
             if weavon_ast::is_name!(
@@ -616,7 +614,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
                     }
                 });
             }
-            call.required(0, parameter, |v| validate_doc_arg(cx.lua, v))?;
+            call.required(0, parameter, validate_doc_arg)?;
             let mut extra = peek_doc_bytes(cx.lua, &arg0);
             weavon_ast::match_name! { name,
                 "nest" => {
@@ -640,18 +638,18 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
                 _ => {}
             }
             check_doc_budget(cx.lua, extra)?;
-            let doc = call.required(0, parameter, |v| read(cx, v))?;
+            let doc = call.required(0, parameter, read)?;
             weavon_ast::match_name! { name,
-                "fg" => layout::fg(call.required(1, "color", |v| color(cx, v))?, doc),
-                "bg" => layout::bg(call.required(1, "color", |v| color(cx, v))?, doc),
+                "fg" => layout::fg(call.required(1, "color", color)?, doc),
+                "bg" => layout::bg(call.required(1, "color", color)?, doc),
                 "hang" => layout::hang(
                     magnitude(call, 1, "ind")?,
-                    call.required(2, "start", |v| read(cx, v))?,
+                    call.required(2, "start", read)?,
                     doc,
                 ),
                 "inside" => layout::inside(
-                    call.required(1, "start", |v| read(cx, v))?,
-                    call.required(2, "end", |v| read(cx, v))?,
+                    call.required(1, "start", read)?,
+                    call.required(2, "end", read)?,
                     doc,
                 ),
                 "nest" => layout::nest(magnitude(call, 1, "ind")?, doc),

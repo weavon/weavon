@@ -22,71 +22,92 @@ pub(crate) struct Call<'a> {
     pub(crate) arguments: &'a [Value],
 }
 
-impl Call<'_> {
+impl<'a> Call<'a> {
     /// Returns argument `index` (from 0), or the "no value" marker.
     pub(crate) fn argument(&self, index: usize) -> Value {
-        argument(self.arguments, index).clone()
+        self.value(index).clone()
+    }
+
+    pub(crate) fn value(&self, index: usize) -> &'a Value {
+        argument(self.arguments, index)
     }
 
     /// Reads a required argument.
+    #[inline(never)]
     pub(crate) fn required<T>(
         &self,
         index: usize,
         parameter: &str,
-        read: impl FnOnce(&Value) -> Peek<T>,
+        read: fn(&Cx<'a>, &Value) -> Peek<T>,
     ) -> Peek<T> {
-        match read(argument(self.arguments, index)) {
-            Ok(value) => Ok(value),
-            Err(error) => Err(error.with_argument(parameter, self.name)),
-        }
+        self.named(parameter, read(self.cx, self.value(index)))
     }
 
     /// Reads an optional argument: `nil` and a missing argument give `None`.
+    #[inline(never)]
     pub(crate) fn optional<T>(
         &self,
         index: usize,
         parameter: &str,
-        read: impl FnOnce(&Value) -> Peek<T>,
+        read: fn(&Cx<'a>, &Value) -> Peek<T>,
     ) -> Peek<Option<T>> {
-        if is_none_or_nil(argument(self.arguments, index)) {
+        if is_none_or_nil(self.value(index)) {
             return Ok(None);
         }
         self.required(index, parameter, read).map(Some)
     }
 
+    /// Adds the names of a parameter and of the function to a failure.
+    pub(crate) fn named<T>(&self, parameter: &str, result: Peek<T>) -> Peek<T> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => Err(error.with_argument(parameter, self.name)),
+        }
+    }
+
     #[inline(never)]
     pub(crate) fn inlines(&self, index: usize, parameter: &str) -> Peek<Vec<Inline>> {
-        self.required(index, parameter, |v| self.cx.inlines_fuzzy(v))
+        self.required(index, parameter, Cx::inlines_fuzzy)
     }
 
     #[inline(never)]
     pub(crate) fn spandoc(&self, index: usize, parameter: &str) -> Peek<Node> {
-        self.required(index, parameter, |v| self.cx.spandoc(v))
+        self.required(index, parameter, Cx::spandoc)
     }
 
     #[inline(never)]
     pub(crate) fn pandoc(&self, index: usize, parameter: &str) -> Peek<Pandoc> {
-        self.required(index, parameter, |v| self.cx.pandoc(v))
+        self.required(index, parameter, Cx::pandoc)
     }
 
     #[inline(never)]
     pub(crate) fn text(&self, index: usize, parameter: &str) -> Peek<weavon_ast::Text> {
-        self.required(index, parameter, |v| self.cx.text(v))
+        self.required(index, parameter, Cx::text)
     }
 
     #[inline(never)]
     pub(crate) fn opt_text(&self, index: usize, parameter: &str) -> Peek<Option<weavon_ast::Text>> {
-        self.optional(index, parameter, |v| self.cx.text(v))
+        self.optional(index, parameter, Cx::text)
     }
 
     #[inline(never)]
     pub(crate) fn integral(&self, index: usize, parameter: &str) -> Peek<i64> {
-        self.required(index, parameter, |v| self.cx.integral(v))
+        self.required(index, parameter, Cx::integral)
     }
 
     #[inline(never)]
     pub(crate) fn opt_integral(&self, index: usize, parameter: &str) -> Peek<Option<i64>> {
-        self.optional(index, parameter, |v| self.cx.integral(v))
+        self.optional(index, parameter, Cx::integral)
+    }
+
+    #[inline(never)]
+    pub(crate) fn bytes(&self, index: usize, parameter: &str) -> Peek<mlua::LuaString> {
+        self.required(index, parameter, Cx::bytes)
+    }
+
+    #[inline(never)]
+    pub(crate) fn texts(&self, index: usize, parameter: &str) -> Peek<Vec<weavon_ast::Text>> {
+        self.required(index, parameter, |cx, v| cx.list(v, Cx::text))
     }
 }
 
@@ -124,20 +145,16 @@ pub(crate) fn construct(call: &Call) -> Peek<Value> {
     if let Some(kind) = Kind::from_name(call.name).filter(|kind| *kind <= Kind::Pandoc) {
         let mut fields = Vec::with_capacity(6);
         for (index, spec) in kind.fields().enumerate() {
-            let read = |value: &Value| cx.field(spec.letter, value);
-            let field = if spec.default.is_none() {
-                call.required(index, spec.parameter, read)?
+            let value = call.value(index);
+            fields.push(if spec.default.is_some() && is_none_or_nil(value) {
+                default_field(cx, spec)?
             } else {
-                match call.optional(index, spec.parameter, read)? {
-                    Some(field) => field,
-                    None => default_field(cx, spec)?,
-                }
-            };
-            fields.push(field);
+                call.named(spec.parameter, cx.field(spec.letter, value))?
+            });
         }
         return new_object(lua, Node::from_fields(cx, kind, fields)?);
     }
-    let field = |parameter, letter| call.required(0, parameter, |value| cx.field(letter, value));
+    let field = |parameter, letter| call.named(parameter, cx.field(letter, call.value(0)));
     let field = weavon_ast::match_name! { call.name,
         "Attr" => {
             let (id, classes, pairs) = (call.argument(0), call.argument(1), call.argument(2));
@@ -157,12 +174,12 @@ pub(crate) fn construct(call: &Call) -> Peek<Value> {
         },
         "MetaInlines" => field("inlines", b'I')?,
         "MetaList" => call
-            .required(0, "values", |v| cx.list(v, |item| cx.smeta_value(item, 1)))
+            .required(0, "values", |cx, v| cx.list(v, |cx, item| cx.smeta_value(item, 1)))
             .map(Field::List)?,
         // `cx.smeta` adds the context of the type `Meta`, which the
         // constructor `MetaMap` does not have.
         "MetaMap" => call
-            .required(0, "key_value_map", |v| {
+            .required(0, "key_value_map", |cx, v| {
                 cx.smeta(v).map_err(PeekError::pop_context)
             })
             .map(Field::Map)?,
@@ -199,7 +216,7 @@ pub(crate) fn version(cx: &Cx, value: &Value) -> Peek<Vec<i64>> {
         }
         Value::Integer(number) => Ok(vec![*number]),
         Value::Number(_) => cx.integral(value).map(|number| vec![number]),
-        Value::Table(_) => cx.list(value, |item| cx.integral(item)),
+        Value::Table(_) => cx.list(value, Cx::integral),
         Value::UserData(_) => {
             (cx.object("Version", value)).map(|node| node.parts().unwrap_or_default().to_vec())
         }

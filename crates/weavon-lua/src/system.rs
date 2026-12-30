@@ -45,7 +45,7 @@ pub(crate) fn call(
         },
         "write_file" => {
             let file = call.text(0, "filepath")?;
-            let contents = call.required(1, "contents", |v| bytes(cx, v))?;
+            let contents = call.required(1, "contents", bytes)?;
             check_nul_binary_file(&file)?;
             let result = host.write_file(&file, &contents);
             done(result, &file, "withBinaryFile", false)
@@ -110,7 +110,7 @@ pub(crate) fn call(
             Ok(vec![push::text(lua, &old)?, own])
         },
         "with_environment" => {
-            let wanted = call.required(0, "environment", |v| string_pairs(cx, v))?;
+            let wanted = call.required(0, "environment", string_pairs)?;
             callback(&call, 1)?;
             os.enter(set_env_semantics(wanted)?);
             Ok(Vec::new())
@@ -129,11 +129,11 @@ pub(crate) fn call(
         "exists" => exists(&call, host, os),
         "command" | "pipe" => {
             let program = call.text(0, "command")?;
-            let arguments = call.required(1, "args", |v| {
-                cx.list(v, |item| Ok(cx.text(item)?.into_string()))
+            let arguments = call.required(1, "args", |cx, v| {
+                cx.list(v, |cx, item| Ok(cx.text(item)?.into_string()))
             })?;
             let (input, options, errors, operation) = if name == "pipe" {
-                let input = call.required(2, "input", |v| bytes(cx, v))?;
+                let input = call.required(2, "input", bytes)?;
                 (
                     input,
                     ProcessOptions::default(),
@@ -141,8 +141,8 @@ pub(crate) fn call(
                     "createProcess",
                 )
             } else {
-                let input = call.optional(2, "input", |v| bytes(cx, v))?;
-                let options = call.optional(3, "opts", |v| process_options(cx, v))?;
+                let input = call.optional(2, "input", bytes)?;
+                let options = call.optional(3, "opts", process_options)?;
                 (
                     input.unwrap_or_default(),
                     options.unwrap_or_default(),
@@ -220,7 +220,7 @@ fn change_directory(host: &mut dyn Host, directory: &str) -> Peek<Vec<Value>> {
 fn list_directory(call: &Call, host: &mut dyn Host) -> Peek<Vec<Value>> {
     let cx = call.cx;
     let lua = cx.lua;
-    let directory = call.optional(0, "directory", |v| cx.text(v))?;
+    let directory = call.opt_text(0, "directory")?;
     let directory = directory.unwrap_or_else(|| weavon_core::shared::text_from("."));
     check_nul_posix(&directory, Some("getDirectoryContents"))?;
     let names = host.list_directory(&directory).map_err(|e| {
@@ -354,7 +354,7 @@ fn run_shell(call: &Call, os: &mut Os) -> Peek<Vec<Value>> {
     let cx = call.cx;
     let lua = cx.lua;
     let command = call.text(0, "command")?;
-    let input = call.optional(1, "input", |v| bytes(cx, v))?;
+    let input = call.optional(1, "input", bytes)?;
     let output = os
         .run_shell(&command, input.as_deref(), truthy(call, 2))
         .map_err(|e| PeekError::throw(e.to_string()))?;
@@ -424,9 +424,8 @@ fn with_temporary_directory(call: &Call, host: &mut dyn Host, os: &mut Os) -> Pe
 }
 
 fn exists(call: &Call, host: &mut dyn Host, os: &Os) -> Peek<Vec<Value>> {
-    let cx = call.cx;
     let file = call.text(0, "path")?;
-    let kind = call.optional(1, "type", |v| cx.text(v))?;
+    let kind = call.opt_text(1, "type")?;
     let mut found = |follow: bool| host.path_kind(&file, follow).unwrap_or(PathKind::Missing);
     let exists = match kind.map(|kind| kind.to_lowercase()).as_deref() {
         None => found(true) != PathKind::Missing,
@@ -489,9 +488,9 @@ fn haskell_name(name: &str) -> &str {
 /// Checks that argument `index` is a function, as the callback of the
 /// `with_*` functions must be.
 fn callback(call: &Call, index: usize) -> Peek<()> {
-    call.required(index, "callback", |value| match value {
+    call.required(index, "callback", |cx, value| match value {
         Value::Function(_) => Ok(()),
-        other => Err(mismatch(call.cx.lua, "function", other)),
+        other => Err(mismatch(cx.lua, "function", other)),
     })
 }
 
@@ -507,18 +506,9 @@ fn bytes(cx: &Cx, value: &Value) -> Peek<Vec<u8>> {
 /// The string keys and values of a table, as `peekKeyValuePairs` of HsLua
 /// reads them.
 fn string_pairs(cx: &Cx, value: &Value) -> Peek<Vec<(String, String)>> {
-    let Value::Table(table) = value else {
-        return Err(mismatch(cx.lua, "table", value));
-    };
     let mut pairs = Vec::new();
-    for pair in table.pairs::<Value, Value>() {
-        let (key, value) = pair?;
-        let read = || {
-            let key = retrieving("key", cx.text(&key))?.into_string();
-            let value = retrieving("value", cx.text(&value))?.into_string();
-            Ok((key, value))
-        };
-        pairs.push(retrieving("key-value pair", read())?);
+    for (key, value) in cx.text_pairs(value)? {
+        pairs.push((key.into_string(), value.into_string()));
     }
     Ok(pairs)
 }
@@ -632,7 +622,7 @@ fn iso_time(time: &Timestamp) -> String {
 /// Specification from the environment.
 fn xdg(cx: &Cx, os: &Os, call: &Call) -> Peek<Vec<Value>> {
     let lua = cx.lua;
-    let key = call.required(0, "xdg_directory_type", |v| {
+    let key = call.required(0, "xdg_directory_type", |cx, v| {
         let wanted: String = cx
             .text(v)?
             .chars()
@@ -648,7 +638,7 @@ fn xdg(cx: &Cx, os: &Os, call: &Call) -> Peek<Vec<Value>> {
             ))),
         }
     })?;
-    let file = call.optional(1, "filepath", |v| cx.text(v))?;
+    let file = call.opt_text(1, "filepath")?;
     if Platform::current() == Platform::Windows {
         let found = crate::xdg::windows(&key, file.as_deref(), &|name| os.variable_text(name));
         return push::one(match found {

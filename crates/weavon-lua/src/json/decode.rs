@@ -151,11 +151,11 @@ impl<'a> LuaParser<'a> {
                     }
                     self.at += 1;
                     let item = self.value(depth + 1)?;
-                    let lua_key = self.lua.create_string(&key_bytes)?;
+                    let key = push::bytes(self.lua, &key_bytes)?;
                     // Aeson rule: first of two equal keys wins. No JSON value
                     // decodes to Lua `nil` (`null` is `pandoc.json.null`).
-                    if matches!(table.raw_get::<Value>(lua_key.clone())?, Value::Nil) {
-                        table.raw_set(lua_key, item)?;
+                    if push::raw_get_value_key(&table, &key)?.is_nil() {
+                        push::raw_set_value_key(&table, key, item)?;
                     }
                     self.space();
                     match self.peek() {

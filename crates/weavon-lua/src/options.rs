@@ -141,11 +141,11 @@ pub(crate) fn reader_options(cx: &Cx, value: &Value) -> Peek<ReaderOptions> {
 
 fn reader_argument(cx: &Cx, value: &Value) -> Peek<(ReaderOptions, Option<Vec<Text>>)> {
     let mut options = ReaderOptions::default();
-    let words = LIBRARY_DEFAULT_ABBREVIATIONS.split(' ');
-    options.abbreviations = words
-        .map(Text::from)
-        .collect::<std::collections::BTreeSet<_>>()
-        .into();
+    let mut abbreviations = std::collections::BTreeSet::new();
+    for word in LIBRARY_DEFAULT_ABBREVIATIONS.split(' ') {
+        abbreviations.insert(Text::from(word));
+    }
+    options.abbreviations = abbreviations.into();
     match read(cx, value, READER, Options::Reader(Box::new(options)))? {
         Parts {
             options: Options::Reader(options),
@@ -256,14 +256,13 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     match call.name {
         READER => {
-            let (options, extensions) = call.required(0, "opts", |value| {
+            let (options, extensions) = call.required(0, "opts", |cx, value| {
                 retrieving(READER, reader_argument(cx, value))
             })?;
             return reader_object(cx, &options, extensions.as_deref());
         }
         WRITER => {
-            let (options, extensions) =
-                call.required(0, "opts", |value| writer_argument(cx, value))?;
+            let (options, extensions) = call.required(0, "opts", writer_argument)?;
             return writer_object(cx, &options, extensions.as_deref());
         }
         _ => {}

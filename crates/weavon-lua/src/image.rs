@@ -10,7 +10,7 @@ use crate::push;
 pub(crate) fn call(call: &Call) -> Peek<Value> {
     let cx = call.cx;
     let lua = cx.lua;
-    let bytes = call.required(0, "image", |v| cx.bytes(v))?;
+    let bytes = call.bytes(0, "image")?;
     if call.name == "format" {
         let name = match image_type(&bytes.as_bytes()) {
             Some(ImageType::Png) => "png",
@@ -27,7 +27,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
         return push::text(lua, name);
     }
     let options = call
-        .optional(1, "opts", |v| {
+        .optional(1, "opts", |cx, v| {
             retrieving("WriterOptions", crate::options::writer_options(cx, v))
         })?
         .unwrap_or_default();

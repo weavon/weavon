@@ -134,12 +134,12 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Value> {
             )?)
         },
         "apply" => {
-            let template = call.required(0, "template", |v| extract_template(cx, v))?;
-            let context = call.required(1, "context", |v| context(cx, v))?;
+            let template = call.required(0, "template", extract_template)?;
+            let context = call.required(1, "context", context)?;
             apply(cx, &template, &context)
         },
         "meta_to_context" => {
-            let meta = call.required(0, "meta", |value| cx.meta(value))?;
+            let meta = call.required(0, "meta", Cx::meta)?;
             let render_blocks = push::nth(call.arguments, 1);
             let render_inlines = push::nth(call.arguments, 2);
             meta_value(
@@ -193,7 +193,7 @@ pub(crate) fn extract_template(cx: &Cx, value: &Value) -> Peek<Template> {
 pub(crate) fn file(call: &Call, host: &mut Context) -> Peek<Value> {
     let cx = call.cx;
     let name = if call.name == "default" {
-        match call.optional(0, "writer", |v| cx.text(v))? {
+        match call.opt_text(0, "writer")? {
             Some(name) => name,
             None => {
                 let format = push::raw_get_value(&cx.lua.globals(), "FORMAT")?;
@@ -201,7 +201,7 @@ pub(crate) fn file(call: &Call, host: &mut Context) -> Peek<Value> {
             }
         }
     } else {
-        call.required(0, "filename", |v| cx.text(v))?
+        call.text(0, "filename")?
     };
     let limit = usize::try_from(host.limits.max_resource_size).unwrap_or(usize::MAX);
     let data_name = if call.name == "default" {
@@ -303,8 +303,8 @@ fn builtin_template(name: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn compile_userdata(call: &Call, host: &mut Context) -> Peek<Value> {
-    let source = call.required(0, "template", |v| call.cx.text(v))?;
-    let path = call.optional(1, "path", |v| call.cx.text(v))?;
+    let source = call.text(0, "template")?;
+    let path = call.opt_text(1, "path")?;
     let template = compile(call.cx, &source, path.as_deref(), Some(host))?;
     userdata(call.cx.lua, template)
 }
@@ -409,7 +409,9 @@ fn template_value(cx: &Cx, value: &Value, level: usize, budget: &ContextBudget) 
         Value::Table(table)
             if table.raw_len() > 0 || (budget.from_metadata && table.metatable().is_none()) =>
         {
-            Val::List(cx.list(value, |item| template_value(cx, item, level + 1, budget))?)
+            Val::List(cx.list_with(value, &mut |item| {
+                template_value(cx, item, level + 1, budget)
+            })?)
         }
         Value::Table(_) => Val::Map(context_map(cx, value, level + 1, budget)?),
         Value::UserData(_) => {

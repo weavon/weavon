@@ -77,7 +77,7 @@ pub(crate) fn install(lua: &Lua, mode: Mode) -> Peek<()> {
                 .into_function()?;
             let load = push::get_value(&globals, "load")?;
             let search = push::call(&search, vec![Value::Function(open_lpeg), re_src, load])?;
-            searchers.push(search)?;
+            push::raw_set_index(&searchers, searchers.raw_len() + 1, search)?;
             re
         }
         Mode::Restricted => restricted_re(lua, lpeg)?,

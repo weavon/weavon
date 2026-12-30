@@ -6,7 +6,7 @@ use weavon_ast::SortCold as _;
 use weavon_core::{Extension, Extensions, FormatId, default_extensions, supported_extensions};
 
 use crate::construct::Call;
-use crate::peek::{Peek, PeekError, all_choices};
+use crate::peek::{Cx, Peek, PeekError, all_choices};
 use crate::push;
 
 /// Runs the function `name` of `pandoc.format`.
@@ -44,10 +44,10 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             push::one(Value::Table(table))
         }
         "from_path" => {
-            let paths = call.required(0, "path", |v| {
+            let paths = call.required(0, "path", |cx, v| {
                 all_choices(match cx.text(v) {
                     Ok(path) => Ok(vec![path]),
-                    Err(err) if err.is_failure() => cx.list(v, |item| cx.text(item)),
+                    Err(err) if err.is_failure() => cx.list(v, Cx::text),
                     Err(thrown) => Err(thrown),
                 })
             })?;

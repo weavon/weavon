@@ -9,18 +9,16 @@ use weavon_ast::{
 };
 
 use crate::construct::Call;
-use crate::peek::{Cx, Peek, PeekError, mismatch, retrieving};
+use crate::peek::{Budget, Cx, Peek, PeekError, mismatch, retrieving};
 use crate::push;
 use crate::show::{show_blocks, show_inlines};
 use crate::typed::{HostType, ensure_cache, host, new_host};
 use crate::walk::check_blocks;
 
-pub(crate) struct TableCellLimit(pub(crate) usize);
-
 fn cell_limit_for(lua: &Lua) -> usize {
-    lua.app_data_ref::<TableCellLimit>().map_or_else(
+    lua.app_data_ref::<Budget>().map_or_else(
         || weavon_core::Limits::default().max_table_cells,
-        |limit| limit.0,
+        |budget| budget.max_table_cells,
     )
 }
 
@@ -49,11 +47,15 @@ fn read_cells(cx: &Cx, value: &Value, budget: &CellBudget<usize>) -> Peek<Cells>
             .ok_or_else(cell_limit)?;
         budget.set(remaining);
     }
-    cx.list(value, |cell| cx.blocks_fuzzy(cell))
+    cx.list(value, Cx::blocks_fuzzy)
 }
 
 fn read_rows(cx: &Cx, value: &Value, budget: &CellBudget<usize>) -> Peek<Vec<Cells>> {
-    cx.list(value, |row| read_cells(cx, row, budget))
+    cx.list_with(value, &mut |row| read_cells(cx, row, budget))
+}
+
+fn alignment(cx: &Cx, value: &Value) -> Peek<Alignment> {
+    Ok((&cx.field(b'g', value)?).into())
 }
 
 fn cell_limit() -> PeekError {
@@ -70,8 +72,8 @@ fn read(cx: &Cx, value: &Value) -> Peek<SimpleTable> {
     let field = |name| get_field(cx.lua, value, &data.0, &push::text(cx.lua, name)?);
     Ok(SimpleTable {
         caption: cx.inlines_fuzzy(&field("caption")?)?,
-        aligns: cx.list(&field("aligns")?, |v| Ok((&cx.field(b'g', v)?).into()))?,
-        widths: cx.list(&field("widths")?, |v| cx.real_float(v))?,
+        aligns: cx.list(&field("aligns")?, alignment)?,
+        widths: cx.list(&field("widths")?, Cx::real_float)?,
         headers: read_cells(cx, &field("headers")?, &budget)?,
         rows: read_rows(cx, &field("rows")?, &budget)?,
     })
@@ -109,7 +111,15 @@ fn userdata(lua: &Lua, table: SimpleTable) -> Peek<Value> {
 }
 
 fn show_list<T>(items: &[T], show: impl Fn(&T) -> String) -> String {
-    format!("[{}]", items.iter().map(show).collect::<Vec<_>>().join(","))
+    let mut text = String::from("[");
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            text.push(',');
+        }
+        text.push_str(&show(item));
+    }
+    text.push(']');
+    text
 }
 
 fn show(table: &SimpleTable, depth: usize) -> String {
@@ -290,14 +300,14 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
             lua,
             SimpleTable {
                 caption: call.inlines(0, "caption")?,
-                aligns: call.required(1, "align", |v| cx.list(v, |v| Ok((&cx.field(b'g', v)?).into())))?,
-                widths: call.required(2, "widths", |v| cx.list(v, |v| cx.real_float(v)))?,
-                headers: call.required(3, "header", |v| read_cells(cx, v, &budget))?,
-                rows: call.required(4, "rows", |v| read_rows(cx, v, &budget))?,
+                aligns: call.required(1, "align", |cx, v| cx.list(v, alignment))?,
+                widths: call.required(2, "widths", |cx, v| cx.list(v, Cx::real_float))?,
+                headers: call.named("header", read_cells(cx, call.value(3), &budget))?,
+                rows: call.named("rows", read_rows(cx, call.value(4), &budget))?,
             },
         ),
         "to_simple_table" => {
-            let table = call.required(0, "tbl", |v| {
+            let table = call.required(0, "tbl", |cx, v| {
                 let node = cx.sblock(v)?;
                 match Block::from(&node) {
                     Block::Table(table) => Ok(table),
@@ -312,7 +322,7 @@ pub(crate) fn call(call: &Call) -> Peek<Value> {
         },
         "from_simple_table" => {
             let table =
-                call.required(0, "simple_tbl", |v| retrieving("SimpleTable", read(cx, v)))?;
+                call.required(0, "simple_tbl", |cx, v| retrieving("SimpleTable", read(cx, v)))?;
             let block = from_simple(table);
             check_blocks(cx, std::slice::from_ref(&block))?;
             Ok(push::block(lua, &block)?)

@@ -24,7 +24,7 @@ fn filter_state(mode: Mode) -> LuaRuntime {
     new_state(&environment, globals, &Context::pure().limits).unwrap()
 }
 
-fn in_filter<T>(mode: Mode, body: impl FnOnce(&Lua) -> mlua::Result<T>) -> T {
+fn in_filter<T>(mode: Mode, body: impl Fn(&Lua) -> mlua::Result<T>) -> T {
     let runtime = filter_state(mode);
     let mut environment = environment();
     environment.mode = mode;

@@ -10,7 +10,7 @@ use weavon_core::shared::toc::{TocEntry, TocOptions, toc_entries, toc_list};
 use weavon_core::{Extensions, WriterOptions};
 
 use crate::construct::Call;
-use crate::peek::{Peek, PeekError, is_none, mismatch, retrieving, within};
+use crate::peek::{Peek, PeekError, is_none, mismatch, retrieving};
 use crate::push;
 use crate::show::{show_blocks, show_inlines, show_text};
 use crate::typed::{HostType, cache_of, ensure_cache, host, new_host};
@@ -61,7 +61,7 @@ fn core_error(error: weavon_core::Error) -> PeekError {
 
 fn sections(call: &Call) -> Peek<Value> {
     let cx = call.cx;
-    let mut blocks = call.required(0, "blocks", |v| document_blocks(cx, v))?;
+    let mut blocks = call.required(0, "blocks", document_blocks)?;
     let options = call.argument(1);
     let field = |name: &str| -> Peek<Value> {
         match &options {
@@ -101,7 +101,7 @@ fn split(call: &Call) -> Peek<Value> {
     let defaults = ChunkOptions::default();
     let mut path = defaults.path_template.to_owned();
     let mut options = defaults;
-    if let Some((level, template, number, base)) = call.optional(1, "opts", |v| {
+    if let Some((level, template, number, base)) = call.optional(1, "opts", |cx, v| {
         let Value::Table(table) = v else {
             return Err(mismatch(cx.lua, "table", v).thrown());
         };
@@ -110,20 +110,13 @@ fn split(call: &Call) -> Peek<Value> {
         let template = if matches!(template, Value::Nil) {
             None
         } else {
-            within(
-                || "retrieving raw field 'path_template'".into(),
-                cx.text(&template),
-            )
-            .map(Some)?
+            retrieving("raw field 'path_template'", cx.text(&template)).map(Some)?
         };
         let level = field("chunk_level")?;
         let level = if matches!(level, Value::Nil) {
-            defaults.level
+            ChunkOptions::default().level
         } else {
-            within(
-                || "retrieving raw field 'chunk_level'".into(),
-                cx.integral(&level),
-            )?
+            retrieving("raw field 'chunk_level'", cx.integral(&level))?
         };
         Ok((
             level,
@@ -194,7 +187,7 @@ fn table_of_contents(call: &Call) -> Peek<Value> {
     let source = call.argument(0);
     let chunked = host::<LuaChunkedDoc>(cx.lua, &source);
     let blocks = if chunked.is_none() {
-        call.required(0, "toc_source", |value| {
+        call.required(0, "toc_source", |cx, value| {
             document_blocks(cx, value).map_err(|error| {
                 if error.is_failure() {
                     mismatch(cx.lua, "ChunkedDoc", value)
@@ -208,7 +201,7 @@ fn table_of_contents(call: &Call) -> Peek<Value> {
     };
     let defaults = WriterOptions::default();
     let options = call
-        .optional(1, "opts", |v| {
+        .optional(1, "opts", |cx, v| {
             let result = crate::options::writer_options(cx, v);
             if matches!(v, Value::Table(_)) {
                 result.map_err(PeekError::thrown)

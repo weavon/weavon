@@ -17,8 +17,8 @@ fn peek_content(cx: &Cx, value: &Value) -> Peek<Field> {
         &|| cx.field(b'I', value),
         &|| cx.field(b'L', value),
         &|| cx.field(b'B', value),
-        &|| (cx.list(value, |item| cx.sblocks_fuzzy(item))).map(Field::Items),
-        &|| (cx.list(value, |item| cx.sdefinition_item(item))).map(Field::Definitions),
+        &|| (cx.list(value, Cx::sblocks_fuzzy)).map(Field::Items),
+        &|| (cx.list(value, Cx::sdefinition_item)).map(Field::Definitions),
     ];
     let mut result = Ok(Field::Nil);
     for form in forms {
@@ -98,7 +98,7 @@ pub(crate) fn set_property(cx: &Cx, node: Node, key: &str, value: &Value) -> Pee
         _ if is_content => peek_content(cx, value),
         (b'S', Value::Nil) => Ok(Field::Nil),
         // The constructor also takes one table body in the place of a list.
-        (b'b', _) => (cx.list(value, |item| cx.stable_body_fuzzy(item))).map(Field::Nodes),
+        (b'b', _) => (cx.list(value, Cx::stable_body_fuzzy)).map(Field::Nodes),
         (letter, _) => cx.field(letter, value),
     };
     // Pandoc raises the error of the value with `forcePeek`.

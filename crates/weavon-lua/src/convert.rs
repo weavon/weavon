@@ -22,7 +22,9 @@ use crate::runtime::Mode;
 use crate::construct::Call;
 use crate::filter::FilterEnvironment;
 use crate::options::{reader_options, writer_options};
-use crate::peek::{Cx, LuaText, Peek, PeekError, described_type, mismatch, retrieving, within};
+use crate::peek::{
+    Cx, LuaText, Peek, PeekError, described_type, is_none_or_nil, mismatch, retrieving,
+};
 use crate::push;
 
 /// Returns the reader for a format name without extension changes, as
@@ -297,17 +299,20 @@ pub(crate) fn read(call: &Call, lookup: ReaderLookup, context: &mut Context) -> 
         100_000u64.saturating_add(input_bytes.saturating_mul(16)),
     )?;
     let format = call
-        .optional(1, "formatspec", |value| flavored(cx, value))?
+        .optional(1, "formatspec", flavored)?
         .map_or_else(|| from_spec(DEFAULT_FORMAT), Ok)?;
     let mut options = call
-        .optional(2, "reader_options", |value| {
+        .optional(2, "reader_options", |cx, value| {
             retrieving("ReaderOptions", reader_options(cx, value))
         })?
         .unwrap_or_default();
     options.extensions = format.extensions;
     options.ipynb_output = weavon_core::IpynbOutput::Best;
     options.output_format = None;
-    let env_files = call.optional(3, "read_env", |value| read_env(cx, value, context))?;
+    let env_files = match call.value(3) {
+        value if is_none_or_nil(value) => None,
+        value => Some(call.named("read_env", read_env(cx, value, context))?),
+    };
     let Some(reader) = lookup(&format.name) else {
         return Err(thrown(&Error::UnknownReader(format.name)));
     };
@@ -374,10 +379,7 @@ fn build_text_sources(call: &Call, format_name: &str, markup: &[Vec<u8>]) -> Pee
     if let Value::Table(table) = call.argument(0)
         && crate::peek::metatable_name(&table).as_deref() == Some("Sources")
     {
-        let items = call.cx.list(&Value::Table(table), |value| {
-            crate::source::read(call.cx.lua, value)
-                .ok_or_else(|| mismatch(call.cx.lua, "Source", value))
-        })?;
+        let items = call.cx.list(&Value::Table(table), crate::source::expect)?;
         if items.len() <= 1 {
             return Ok(Sources(items));
         }
@@ -422,10 +424,10 @@ pub(crate) fn write(call: &Call, lookup: WriterLookup, context: &mut Context) ->
         100_000u64.saturating_add(stats.weigh(1_024, 16) as u64),
     )?;
     let format = call
-        .optional(1, "formatspec", |value| flavored(cx, value))?
+        .optional(1, "formatspec", flavored)?
         .map_or_else(|| from_spec(DEFAULT_FORMAT), Ok)?;
     let mut options = call
-        .optional(2, "writer_options", |value| {
+        .optional(2, "writer_options", |cx, value| {
             retrieving("WriterOptions", writer_options(cx, value))
         })?
         .unwrap_or_default();
@@ -515,7 +517,9 @@ fn markup(call: &Call, max_bytes: u64) -> Peek<Vec<Vec<u8>>> {
         Ok(bytes)
     };
     match call.argument(0) {
-        Value::Table(_) => call.required(0, "content", |value| cx.list(value, bounded_item)),
+        value @ Value::Table(_) => {
+            call.named("content", cx.list_with(&value, &mut |v| bounded_item(v)))
+        }
         value @ (Value::String(_) | Value::Integer(_) | Value::Number(_)) => {
             Ok(vec![bounded_item(&value)?])
         }
@@ -699,7 +703,7 @@ fn from_spec(spec: &str) -> Peek<Flavored> {
 /// extension for `true` or `"enable"` and disables it for each other value.
 fn from_table(cx: &Cx, table: &Table) -> Peek<Flavored> {
     let format = crate::push::raw_get_value(table, "format")?;
-    let name = within(|| "retrieving raw field 'format'".into(), cx.text(&format))?;
+    let name = retrieving("raw field 'format'", cx.text(&format))?;
     let defaults = crate::formats::default_extensions_of(&name);
     let supported = crate::formats::all(&name);
     let mut extensions = defaults;
@@ -707,10 +711,7 @@ fn from_table(cx: &Cx, table: &Table) -> Peek<Flavored> {
         Value::Nil => None,
         Value::Table(changes) => Some(changes),
         other => {
-            return within(
-                || "retrieving raw field 'extensions'".into(),
-                Err(mismatch(cx.lua, "table", &other)),
-            );
+            return Err(mismatch(cx.lua, "table", &other).with_retrieving("raw field 'extensions'"));
         }
     };
     if let Some(changes) = changes {

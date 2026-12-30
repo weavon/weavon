@@ -85,7 +85,7 @@ pub(crate) fn call(call: &Call, name: &str) -> Peek<Vec<Value>> {
             }
         },
         "fromencoding" => {
-            let bytes = call.required(0, "s", |v| cx.bytes(v))?;
+            let bytes = call.bytes(0, "s")?;
             let bytes = bytes.as_bytes();
             crate::runtime::charge_host_work(lua, (bytes.len() as u64).max(1))?;
             let encoding = call.opt_text(1, "encoding")?;

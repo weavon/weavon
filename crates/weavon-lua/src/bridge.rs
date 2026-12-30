@@ -204,6 +204,21 @@ pub(crate) extern "C" fn weavon_ctrl_drop_rs(ctrl: *mut c_void) {
     }));
 }
 
+/// Runs `step` in the protected call of `exec_raw`.
+///
+/// # Safety
+///
+/// `step` must leave the stack of the state as it was.
+#[allow(unsafe_code, reason = "calls `exec_raw`")]
+#[inline(never)]
+unsafe fn protected(
+    lua: &Lua,
+    step: &mut dyn FnMut(*mut mlua::ffi::lua_State),
+) -> mlua::Result<()> {
+    // SAFETY: the caller promises that `step` leaves the stack as it was.
+    unsafe { lua.exec_raw((), step) }
+}
+
 /// Gives `control` to the Lua state, so instrumented C loops in Lua and LPeg
 /// can poll deadlines, cancellation tokens, and instruction budgets.
 /// `LuaRuntime::build` calls this function one time for each state, because a
@@ -217,9 +232,8 @@ pub(crate) fn install_control(lua: &Lua, control: Rc<VmControl>) -> Peek<()> {
     // state. It raises no error and changes no stack slot. `close_state` in
     // `lstate.c` gives the pointer back to `weavon_ctrl_drop_rs`.
     unsafe {
-        lua.exec_raw::<()>((), |state| {
-            ffi::weavon_install_ctrl(state, Rc::into_raw(control).cast_mut().cast());
-        })
+        let control = Rc::into_raw(control).cast_mut().cast();
+        protected(lua, &mut |state| ffi::weavon_install_ctrl(state, control))
     }?;
     Ok(())
 }
@@ -234,7 +248,7 @@ pub(crate) fn set_host_hook(lua: &Lua, steps: std::ffi::c_int) -> Peek<()> {
     // SAFETY: `weavon_set_host_hook` stores `steps` in a field of the state
     // and calls `lua_sethook` for each thread that the collector owns. These
     // calls allocate no memory, raise no error and change no stack slot.
-    unsafe { lua.exec_raw::<()>((), |state| ffi::weavon_set_host_hook(state, steps)) }?;
+    unsafe { protected(lua, &mut |state| ffi::weavon_set_host_hook(state, steps)) }?;
     Ok(())
 }
 
@@ -266,7 +280,7 @@ pub(crate) fn close_finalizers(lua: &Lua) {
     // `exec_raw` and changes no stack slot of the caller. It runs each
     // finalizer in a protected call of its own, as `lua_close` does, so no
     // error leaves it.
-    let _ = unsafe { lua.exec_raw::<()>((), |state| ffi::weavon_close_finalizers(state)) };
+    let _ = unsafe { protected(lua, &mut |state| ffi::weavon_close_finalizers(state)) };
 }
 
 #[allow(
@@ -280,7 +294,7 @@ pub(crate) fn has_table_finalizers(lua: &Lua) -> bool {
     // triggers no GC, runs no metamethods, raises no error, and changes no
     // stack slot.
     let ok = unsafe {
-        lua.exec_raw::<()>((), |state| {
+        protected(lua, &mut |state| {
             found = ffi::weavon_has_table_finalizers(state) != 0;
         })
     }
@@ -366,7 +380,7 @@ pub(crate) fn hook_state(lua: &Lua) -> HookState {
     // `lua_gethook`, `lua_gethookmask` and `lua_gethookcount`. These calls
     // change no stack slot and raise no error.
     let _ = unsafe {
-        lua.exec_raw::<()>((), |state| {
+        protected(lua, &mut |state| {
             hook = HookState {
                 function: mlua::ffi::lua_gethook(state).map_or(0, |f| f as usize),
                 mask: mlua::ffi::lua_gethookmask(state),

@@ -3,7 +3,7 @@
 use mlua::{Function, Lua, MultiValue, Table, Value, Variadic};
 use weavon_ast::{Pandoc, Text};
 use weavon_core::{
-    CompatMode, Context, Error, LogMessage, ReaderOptions, SourcePos, StandardStream, WriterOptions,
+    Context, Error, LogMessage, ReaderOptions, SourcePos, StandardStream, WriterOptions,
 };
 
 use std::cell::{RefCell, RefMut};
@@ -16,10 +16,9 @@ use crate::options::{
     default_reader_options, default_writer_options, default_writer_options_sandboxed,
 };
 use crate::os::Os;
-use crate::peek::{Cx, LuaText, Peek, PeekError, mismatch, retrieving};
+use crate::peek::{Budget, Cx, LuaText, Peek, PeekError, mismatch, retrieving};
 use crate::push;
 use crate::runtime::{self, LuaRuntime, Mode, RuntimeLimits};
-use crate::simple_table::TableCellLimit;
 use crate::system;
 use crate::walk::{Filter, apply_fully, check_document};
 
@@ -115,13 +114,12 @@ impl FilterEnvironment {
     pub fn sandboxed(format: impl Into<Text>) -> Self {
         let format = format.into();
         let writer_options = default_writer_options_sandboxed(&format);
-        Self {
-            writer_options,
-            mode: Mode::Sandboxed,
-            limits: RuntimeLimits::for_mode(Mode::Sandboxed),
-            sandbox: true,
-            ..Self::new(format)
-        }
+        let mut environment = Self::new(format);
+        environment.writer_options = writer_options;
+        environment.mode = Mode::Sandboxed;
+        environment.limits = RuntimeLimits::for_mode(Mode::Sandboxed);
+        environment.sandbox = true;
+        environment
     }
 
     /// Returns the environment of a conversion to `format` with the
@@ -229,14 +227,8 @@ pub fn apply_filter(
 /// its default message: `expected version 3.15 or newer, got 3.14`.
 pub(crate) fn is_version_check(message: &str) -> bool {
     message
-        .lines()
-        .next()
-        .and_then(|line| line.find("expected version "))
-        .is_some_and(|at| {
-            message
-                .get(at..)
-                .is_some_and(|s| s.contains(" or newer, got "))
-        })
+        .split_once("expected version ")
+        .is_some_and(|(before, after)| !before.contains('\n') && after.contains(" or newer, got "))
 }
 
 /// The note that native mode adds to a failed version check.
@@ -292,7 +284,7 @@ pub(crate) fn with_state<T>(
     environment: &FilterEnvironment,
     globals: Globals,
     context: &mut Context,
-    body: impl FnOnce(&Cx) -> Peek<T>,
+    body: impl FnMut(&Cx) -> Peek<T>,
 ) -> Peek<T> {
     let runtime = new_state(environment, globals, &context.limits)?;
     in_scope(&runtime, environment, context, body)
@@ -566,14 +558,11 @@ pub(crate) fn in_scope<T>(
     runtime: &LuaRuntime,
     environment: &FilterEnvironment,
     context: &mut Context,
-    body: impl FnOnce(&Cx) -> Peek<T>,
+    mut body: impl FnMut(&Cx) -> Peek<T>,
 ) -> Peek<T> {
-    let mut body = Some(body);
     let mut out = None;
     in_scope_dyn(runtime, environment, context, &mut |cx| {
-        if let Some(body) = body.take() {
-            out = Some(body(cx)?);
-        }
+        out = Some(body(cx)?);
         Ok(())
     })?;
     out.ok_or_else(|| PeekError::throw("internal error: scope did not run".into()))
@@ -592,15 +581,8 @@ fn in_scope_dyn(
         .map_err(|error| PeekError::throw(lua_error_text(&error)))?;
     let lua = runtime.lua();
     let cx = Cx { lua, max_depth };
-    let previous_budget = lua.set_app_data(crate::peek::Budget::new(
-        environment.mode,
-        environment.limits,
-        &context.limits,
-    ));
-    let previous_limit = lua.set_app_data(TableCellLimit(context.limits.max_table_cells));
-    // Native-only option values, such as the `mathsvg` math method, need
-    // the compatibility mode of the run.
-    let previous_compat = lua.set_app_data(context.compat_mode());
+    let budget = Budget::new(environment.mode, environment.limits, context);
+    let previous_budget = lua.set_app_data(budget);
     // `warn`, `pandoc.read` and `pandoc.write` share the context. None of
     // them runs Lua code while it holds the context.
     let context = RefCell::new(context);
@@ -671,17 +653,7 @@ fn in_scope_dyn(
     if let Some(budget) = previous_budget {
         lua.set_app_data(budget);
     } else {
-        lua.remove_app_data::<crate::peek::Budget>();
-    }
-    if let Some(limit) = previous_limit {
-        lua.set_app_data(limit);
-    } else {
-        lua.remove_app_data::<TableCellLimit>();
-    }
-    if let Some(mode) = previous_compat {
-        lua.set_app_data(mode);
-    } else {
-        lua.remove_app_data::<CompatMode>();
+        lua.remove_app_data::<Budget>();
     }
     result?
 }

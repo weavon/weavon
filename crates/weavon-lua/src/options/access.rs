@@ -16,7 +16,7 @@ use weavon_highlight::{Color, Style};
 use weavon_templates::{Context as TemplateContext, Template, Val};
 
 use super::Options;
-use crate::peek::{Cx, LuaText as _, Peek, PeekError, mismatch};
+use crate::peek::{Budget, Cx, LuaText as _, Peek, PeekError, mismatch};
 use crate::push;
 
 /// Pandoc 3.14 library default abbreviations for `pandoc.ReaderOptions{}`.
@@ -297,18 +297,13 @@ impl Slot<'_> {
 
     fn set(self, cx: &Cx, value: &Value) -> Peek<()> {
         let text = || cx.text(value).map_err(PeekError::thrown);
-        let texts = || {
-            cx.list(value, |item| cx.text(item))
-                .map_err(PeekError::thrown)
-        };
+        let texts = || cx.list(value, Cx::text).map_err(PeekError::thrown);
         match self {
             Slot::Flag(flag) => *flag = truthy(value),
             Slot::Number(number) => *number = cx.integral(value).map_err(PeekError::thrown)?,
             Slot::OptionalNumber(number) => *number = cx.integral(value).ok(),
             Slot::Numbers(numbers) => {
-                *numbers = cx
-                    .list(value, |item| cx.integral(item))
-                    .map_err(PeekError::thrown)?;
+                *numbers = cx.list(value, Cx::integral).map_err(PeekError::thrown)?;
             }
             Slot::Text(slot) => *slot = text()?,
             Slot::JsonText(slot) => *slot = json_text(value)?,
@@ -325,8 +320,12 @@ impl Slot<'_> {
                 }
                 custom.sort_cold();
                 custom.dedup();
-                let standard_names = crate::formats::extension_names(standard).into_iter();
-                *names = Some(standard_names.map(Text::from).chain(custom).collect());
+                let mut all = Vec::new();
+                for name in crate::formats::extension_names(standard) {
+                    all.push(Text::from(name));
+                }
+                all.append(&mut custom);
+                *names = Some(all);
                 *extensions = standard;
             }
             Slot::Set(items) => *items = text_set(cx, value)?,
@@ -537,8 +536,8 @@ fn known_math_method(cx: &Cx, value: &Value) -> Peek<Option<HtmlMathMethod>> {
 /// counts as compatibility mode.
 fn is_native(cx: &Cx) -> bool {
     cx.lua
-        .app_data_ref::<weavon_core::CompatMode>()
-        .is_some_and(|mode| mode.is_native())
+        .app_data_ref::<Budget>()
+        .is_some_and(|budget| budget.compat.is_native())
 }
 
 /// A highlighting method in its Lua form: a name, or a table with the style.

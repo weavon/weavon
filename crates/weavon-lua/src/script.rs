@@ -279,10 +279,12 @@ impl CustomScript {
             Value::Nil => Ok(None),
             value => self.run(context, |cx| {
                 let text = match &value {
-                    Value::Function(function) => first(traced(cx, function, MultiValue::new())?),
-                    _ => value,
+                    Value::Function(function) => {
+                        cx.text(&first(traced(cx, function, MultiValue::new())?))
+                    }
+                    _ => cx.text(&value),
                 };
-                Ok(Some(cx.text(&text)?))
+                Ok(Some(text?))
             }),
         }
     }
@@ -375,7 +377,7 @@ impl CustomScript {
         extensions: &[Text],
         context: &mut Context,
         name: &str,
-        input: impl FnOnce(&Cx) -> Peek<Value>,
+        input: impl Fn(&Cx) -> Peek<Value>,
     ) -> Result<Pandoc, Error> {
         self.environment.reader_options = options.clone();
         self.run(context, |cx| {
@@ -386,7 +388,7 @@ impl CustomScript {
         })
     }
 
-    fn run<T>(&self, context: &mut Context, body: impl FnOnce(&Cx) -> Peek<T>) -> Result<T, Error> {
+    fn run<T>(&self, context: &mut Context, body: impl FnMut(&Cx) -> Peek<T>) -> Result<T, Error> {
         in_scope(&self.runtime, &self.environment, context, body).map_err(|error| {
             let failure = script_error(&self.runtime, &self.path, &error);
             fatal_or(&error, context, failure)

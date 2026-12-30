@@ -140,8 +140,8 @@ fn archive(host: &Host, call: &Call) -> Peek<Value> {
         let limits = host.context(|context| Ok(ArchiveLimits::from_limits(&context.limits)))?;
         from_bytes(call.cx, &bytes.as_bytes(), limits)?
     } else {
-        call.required(0, "bytestring_or_entries", |v| {
-            all_choices(call.cx.list(v, |entry| read_entry_value(call.cx, entry)))
+        call.required(0, "bytestring_or_entries", |cx, v| {
+            all_choices(cx.list(v, read_entry_value))
         })?
     };
     new_archive(lua, entries)
@@ -149,9 +149,9 @@ fn archive(host: &Host, call: &Call) -> Peek<Value> {
 
 fn entry(host: &Host, call: &Call) -> Peek<Value> {
     let cx = call.cx;
-    let path = call.required(0, "path", |v| cx.text(v))?;
-    let contents = call.required(1, "contents", |v| cx.bytes(v))?;
-    let time = match call.optional(2, "modtime", |v| cx.integral(v))? {
+    let path = call.text(0, "path")?;
+    let contents = call.bytes(1, "contents")?;
+    let time = match call.opt_integral(2, "modtime")? {
         Some(time) => time,
         None => host.system(|context| {
             Ok(context
@@ -193,9 +193,7 @@ fn read_entry_value(cx: &Cx, value: &Value) -> Peek<EntryContents> {
 }
 
 fn entries(cx: &Cx, archive: &Value) -> Peek<Vec<EntryContents>> {
-    cx.list(&archive_entries(cx.lua, archive)?, |item| {
-        read_entry_value(cx, item)
-    })
+    cx.list(&archive_entries(cx.lua, archive)?, read_entry_value)
 }
 
 fn bytestring(host: &Host, call: &Call) -> Peek<Value> {
@@ -325,15 +323,15 @@ fn read_file(context: &mut Context, source: &str, location: &str) -> Peek<FileEn
         .map_err(thrown)?
         .modified
         .unix_seconds;
-    let mut path = Path::new(source)
-        .components()
-        .filter(|component| !matches!(component, Component::CurDir))
-        .map(|component| match component {
-            Component::RootDir => std::borrow::Cow::Borrowed("/"),
-            other => other.as_os_str().to_string_lossy(),
-        })
-        .collect::<Vec<_>>()
-        .join("/");
+    let mut parts = Vec::new();
+    for component in Path::new(source).components() {
+        parts.push(match component {
+            Component::CurDir => continue,
+            Component::RootDir => "/".to_owned(),
+            other => other.as_os_str().to_string_lossy().into_owned(),
+        });
+    }
+    let mut path = parts.join("/");
     let is_abs = source.starts_with('/') || Path::new(source).is_absolute();
     if !location.is_empty() && !is_abs {
         path = weavon_ast::join_text!(location.trim_end_matches('/'), "/", path);
@@ -367,9 +365,9 @@ fn read_paths(host: &Host, call: &Call) -> Peek<Value> {
         "pandoc.zip.read_entry"
     })?;
     let paths = if zip {
-        call.required(0, "filepaths", |v| cx.list(v, |v| cx.text(v)))?
+        call.texts(0, "filepaths")?
     } else {
-        vec![call.required(0, "filepath", |v| cx.text(v))?]
+        vec![call.text(0, "filepath")?]
     };
     let opts = options(call, 1)?;
     let location = option_text(cx, opts.as_ref(), "location", "")?;
@@ -522,7 +520,7 @@ pub(crate) fn call(host: &Host, call: &Call) -> Peek<Vec<Value>> {
         "get" | "set" | "tostring" => return property(call),
         "contents" => {
             let entry = typed::<LuaEntry>(call.cx.lua, &call.argument(0))?;
-            call.optional(1, "password", |v| call.cx.bytes(v))?;
+            call.optional(1, "password", Cx::bytes)?;
             Value::String(entry.0.contents.clone())
         }
         "symlink" => Value::Nil,

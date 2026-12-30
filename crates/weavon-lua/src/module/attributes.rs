@@ -77,7 +77,7 @@ fn set_attribute(
         name: "",
         arguments: std::slice::from_ref(value),
     };
-    let new = call.optional(0, "value", |v| match cx.text(v) {
+    let new = call.optional(0, "value", |cx, v| match cx.text(v) {
         Ok(text) => Ok(Attribute::Value(text)),
         Err(err) if err.is_failure() => {
             let table = match v {

@@ -9,7 +9,7 @@ use weavon_ast::Pandoc;
 use crate::construct::Call;
 use crate::filter::{load_chunk, open_error, run_chunk};
 use crate::host::Host;
-use crate::peek::{Peek, PeekError, mismatch};
+use crate::peek::{Cx, Peek, PeekError, mismatch};
 use crate::push;
 use crate::tree::Node;
 use crate::walk::{apply_fully, check_document, check_node};
@@ -78,7 +78,7 @@ fn run_lua(host: &Host, call: &Call, doc: &mut Node, path: &str) -> Peek<()> {
     let cx = call.cx;
     let lua = cx.lua;
     let _guard = FilterGuard::enter(lua)?;
-    let env = call.optional(2, "env", |v| match v {
+    let env = call.optional(2, "env", |cx, v| match v {
         Value::Table(table) => Ok(table.clone()),
         _ => Err(mismatch(cx.lua, "table", v)),
     })?;
@@ -109,7 +109,7 @@ fn run_lua(host: &Host, call: &Call, doc: &mut Node, path: &str) -> Peek<()> {
 
 fn run_json(host: &Host, call: &Call, doc: &Pandoc, path: &str) -> Peek<Pandoc> {
     let cx = call.cx;
-    let args = call.optional(2, "args", |v| cx.list(v, |arg| cx.text(arg)))?;
+    let args = call.optional(2, "args", |cx, v| cx.list(v, Cx::text))?;
     let args = match args {
         Some(args) => args,
         None => vec![cx.text(&crate::push::raw_get_value(&cx.lua.globals(), "FORMAT")?)?],
