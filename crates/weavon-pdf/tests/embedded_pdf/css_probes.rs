@@ -17,6 +17,10 @@ struct Rendered {
     pages: Vec<String>,
     /// `/MediaBox` of each page, in page order.
     boxes: Vec<(f64, f64)>,
+    /// Diagnostic codes emitted during the render.
+    diagnostics: Vec<String>,
+    /// Decoded text objects with their page coordinates.
+    texts: Vec<Vec<(String, f64, f64)>>,
 }
 
 impl Rendered {
@@ -28,6 +32,14 @@ impl Rendered {
         self.pages
             .iter()
             .find_map(|page| find_text_xy(page, needle))
+    }
+
+    fn glyph_xy(&self, needle: &str) -> Option<(f64, f64)> {
+        self.texts
+            .iter()
+            .flatten()
+            .find(|(text, _, _)| text == needle)
+            .map(|(_, x, y)| (*x, *y))
     }
 
     fn page(&self, index: usize) -> &str {
@@ -64,12 +76,62 @@ fn render(css: &str, blocks: Vec<Block>) -> Rendered {
         codes(&context)
     );
 
-    let inflated = String::from_utf8_lossy(&inflate_streams(&pdf)).into_owned();
+    inspect(&pdf, &context)
+}
+
+fn inspect(pdf: &[u8], context: &Context) -> Rendered {
+    let inflated = String::from_utf8_lossy(&inflate_streams(pdf)).into_owned();
     let maps = unicode_maps(&inflated);
     let file = decode_with(&maps, &inflated);
     let pages = pages_of(&file);
-    let boxes = media_boxes(&pdf);
-    Rendered { file, pages, boxes }
+    let boxes = media_boxes(pdf);
+    let diagnostics = codes(context);
+    let texts = super::footnotes::read_pages(pdf, 0.0)
+        .into_iter()
+        .map(|page| {
+            page.texts
+                .into_iter()
+                .map(|glyphs| (glyphs.text, glyphs.x, glyphs.y))
+                .collect()
+        })
+        .collect();
+    Rendered {
+        file,
+        pages,
+        boxes,
+        diagnostics,
+        texts,
+    }
+}
+
+/// One diagnostic boundary of an opt-in mode.
+struct DiagnosticProbe {
+    /// Stable name that consumers refer to.
+    id: &'static str,
+    css: &'static str,
+    strict: bool,
+    observe: fn(&DiagnosticOutcome) -> String,
+    /// The boundary as recorded today. A change here is a deliberate update.
+    expected: &'static str,
+}
+
+struct DiagnosticOutcome {
+    ok: bool,
+    diagnostics: Vec<String>,
+}
+
+fn render_diagnostic(css: &str, strict: bool) -> DiagnosticOutcome {
+    let document = doc(&[("pdf-css", meta_text(css))], vec![para("Body")]);
+    let mut options = WriterOptions::default();
+    if strict {
+        options.variables.insert("pdf-css-strict", "true");
+    }
+    let mut context = Context::pure();
+    let ok = write_embedded_pdf_from_writer_options(&document, &options, &mut context).is_ok();
+    DiagnosticOutcome {
+        ok,
+        diagnostics: codes(&context),
+    }
 }
 
 /// The content stream of each page, in page order.
@@ -432,6 +494,43 @@ fn pseudo_string_doc() -> Vec<Block> {
     ]
 }
 
+fn column_div_doc() -> Vec<Block> {
+    vec![
+        Block::div(
+            Attr::new("", vec!["cols".into()], vec![]),
+            vec![
+                para("ColOne"),
+                para("ColTwo"),
+                para("ColThree"),
+                para("ColFour"),
+            ],
+        ),
+        para("AfterColumns"),
+    ]
+}
+
+fn column_paragraphs_doc() -> Vec<Block> {
+    vec![
+        para("ColOne"),
+        para("ColTwo"),
+        para("ColThree"),
+        para("ColFour"),
+    ]
+}
+
+fn six_column_doc() -> Vec<Block> {
+    let items = [
+        "SixOne", "SixTwo", "SixThree", "SixFour", "SixFive", "SixSix",
+    ]
+    .into_iter()
+    .map(para)
+    .collect();
+    vec![Block::div(
+        Attr::new("", vec!["cols".into()], vec![]),
+        items,
+    )]
+}
+
 // ── observations ───────────────────────────────────────────────────
 
 fn shifted_x(rendered: &Rendered) -> String {
@@ -736,6 +835,157 @@ fn named_page_margin_target_counter(rendered: &Rendered) -> String {
         "stable".into()
     } else {
         "shifted".into()
+    }
+}
+
+fn has_ignored_warning(rendered: &Rendered) -> bool {
+    rendered
+        .diagnostics
+        .iter()
+        .any(|code| code == "W_PDF_CSS_IGNORED")
+}
+
+fn column_x(rendered: &Rendered, label: &str) -> Option<f64> {
+    rendered.glyph_xy(label).map(|(x, _)| x)
+}
+
+fn scoped_two_columns(rendered: &Rendered) -> String {
+    let (Some(first), Some(last), Some(after)) = (
+        column_x(rendered, "ColOne"),
+        column_x(rendered, "ColFour"),
+        column_x(rendered, "AfterColumns"),
+    ) else {
+        return "missing".into();
+    };
+    if first < 100.0 && last > 250.0 && after < 100.0 {
+        "two-columns".into()
+    } else if last < 100.0 && after < 100.0 {
+        "one-column".into()
+    } else {
+        "other".into()
+    }
+}
+
+fn body_two_columns(rendered: &Rendered) -> String {
+    let (Some(first), Some(last)) = (column_x(rendered, "ColOne"), column_x(rendered, "ColFour"))
+    else {
+        return "missing".into();
+    };
+    if first < 100.0 && last > 250.0 {
+        "two-columns".into()
+    } else if last < 100.0 {
+        "one-column".into()
+    } else {
+        "other".into()
+    }
+}
+
+fn columns_width_ignored(rendered: &Rendered) -> String {
+    match scoped_two_columns(rendered).as_str() {
+        "two-columns" if has_ignored_warning(rendered) => "two-columns-warned".into(),
+        "two-columns" => "two-columns-unwarned".into(),
+        other => other.into(),
+    }
+}
+
+fn columns_width_only(rendered: &Rendered) -> String {
+    let all_left = ["ColOne", "ColTwo", "ColThree", "ColFour", "AfterColumns"]
+        .into_iter()
+        .all(|label| column_x(rendered, label).is_some_and(|x| x < 100.0));
+    if !all_left {
+        "columns".into()
+    } else if has_ignored_warning(rendered) {
+        "one-column-warned".into()
+    } else {
+        "one-column-unwarned".into()
+    }
+}
+
+fn columns_max_six(rendered: &Rendered) -> String {
+    let mut buckets: Vec<i64> = [
+        "SixOne", "SixTwo", "SixThree", "SixFour", "SixFive", "SixSix",
+    ]
+    .into_iter()
+    .filter_map(|label| column_x(rendered, label))
+    .map(|x| (x / 10.0).round() as i64)
+    .collect();
+    buckets.sort_unstable();
+    buckets.dedup();
+    if buckets.len() == 6 {
+        "six".into()
+    } else {
+        format!("columns={}", buckets.len())
+    }
+}
+
+fn columns_gap(rendered: &Rendered) -> String {
+    let (Some(left), Some(right)) = (column_x(rendered, "ColOne"), column_x(rendered, "ColThree"))
+    else {
+        return "missing".into();
+    };
+    if right - left > 260.0 {
+        "wide".into()
+    } else {
+        "default".into()
+    }
+}
+
+fn columns_fill(rendered: &Rendered) -> String {
+    let Some(last) = column_x(rendered, "ColFour") else {
+        return "missing".into();
+    };
+    if last > 250.0 {
+        "balanced".into()
+    } else {
+        "left-filled".into()
+    }
+}
+
+fn column_rule(rendered: &Rendered) -> String {
+    let page = rendered.page(0);
+    if page.contains("1 0 0 rg") || page.contains("1 0 0 RG") {
+        "drawn".into()
+    } else {
+        "missing".into()
+    }
+}
+
+fn outcome_warned(outcome: &DiagnosticOutcome) -> String {
+    if outcome.ok && outcome.diagnostics.len() == 1 && outcome.diagnostics[0] == "W_PDF_CSS_IGNORED"
+    {
+        "warned".into()
+    } else if outcome.ok && outcome.diagnostics.is_empty() {
+        "silent".into()
+    } else {
+        format!("ok={} codes={:?}", outcome.ok, outcome.diagnostics)
+    }
+}
+
+fn outcome_warned_once(outcome: &DiagnosticOutcome) -> String {
+    if outcome.ok && outcome.diagnostics.len() == 1 && outcome.diagnostics[0] == "W_PDF_CSS_IGNORED"
+    {
+        "once".into()
+    } else {
+        format!("ok={} codes={:?}", outcome.ok, outcome.diagnostics)
+    }
+}
+
+fn outcome_strict_failed(outcome: &DiagnosticOutcome) -> String {
+    if !outcome.ok
+        && outcome.diagnostics.len() == 1
+        && outcome.diagnostics[0] == "E_PDF_CSS_IGNORED"
+    {
+        "failed".into()
+    } else {
+        format!("ok={} codes={:?}", outcome.ok, outcome.diagnostics)
+    }
+}
+
+fn outcome_clean(outcome: &DiagnosticOutcome) -> String {
+    if outcome.ok && outcome.diagnostics.is_empty() {
+        "clean".into()
+    } else {
+        format!("ok={} codes={:?}", outcome.ok, outcome.diagnostics)
     }
 }
 
@@ -1223,6 +1473,109 @@ fn probes() -> Vec<Probe> {
             observe: margin_box_custom_counter,
             expected: "custom",
         },
+        Probe {
+            id: "div-columns-two",
+            css: ".cols { columns: 2; }",
+            blocks: column_div_doc,
+            observe: scoped_two_columns,
+            expected: "two-columns",
+        },
+        Probe {
+            id: "body-columns-two",
+            css: "body { columns: 2; column-fill: balance; }",
+            blocks: column_paragraphs_doc,
+            observe: body_two_columns,
+            expected: "two-columns",
+        },
+        Probe {
+            id: "columns-shorthand-width",
+            css: ".cols { columns: 2 100pt; }",
+            blocks: column_div_doc,
+            observe: columns_width_ignored,
+            expected: "two-columns-warned",
+        },
+        Probe {
+            id: "columns-width-only",
+            css: ".cols { columns: 100pt; }",
+            blocks: column_div_doc,
+            observe: columns_width_only,
+            expected: "one-column-warned",
+        },
+        Probe {
+            id: "columns-max-six",
+            css: ".cols { column-count: 99; }",
+            blocks: six_column_doc,
+            observe: columns_max_six,
+            expected: "six",
+        },
+        Probe {
+            id: "columns-gap",
+            css: ".cols { columns: 2; column-gap: 72pt; }",
+            blocks: column_div_doc,
+            observe: columns_gap,
+            expected: "wide",
+        },
+        Probe {
+            id: "columns-fill-auto",
+            css: ".cols { columns: 2; column-fill: auto; }",
+            blocks: column_div_doc,
+            observe: columns_fill,
+            expected: "left-filled",
+        },
+        Probe {
+            id: "columns-fill-balance",
+            css: ".cols { columns: 2; column-fill: balance; }",
+            blocks: column_div_doc,
+            observe: columns_fill,
+            expected: "balanced",
+        },
+        Probe {
+            id: "column-rule",
+            css: ".cols { columns: 2; column-rule: 2pt solid #ff0000; }",
+            blocks: column_div_doc,
+            observe: column_rule,
+            expected: "drawn",
+        },
+    ]
+}
+
+fn diagnostic_probes() -> Vec<DiagnosticProbe> {
+    vec![
+        DiagnosticProbe {
+            id: "css-ignored-warning",
+            css: "body { position: absolute; }",
+            strict: false,
+            observe: outcome_warned,
+            expected: "warned",
+        },
+        DiagnosticProbe {
+            id: "css-ignored-strict",
+            css: "body { position: absolute; }",
+            strict: true,
+            observe: outcome_strict_failed,
+            expected: "failed",
+        },
+        DiagnosticProbe {
+            id: "css-ignored-deduplicated",
+            css: "body { position: absolute; } p { position: static; }",
+            strict: false,
+            observe: outcome_warned_once,
+            expected: "once",
+        },
+        DiagnosticProbe {
+            id: "css-supported-clean",
+            css: "body { font-size: 12pt; }",
+            strict: true,
+            observe: outcome_clean,
+            expected: "clean",
+        },
+        DiagnosticProbe {
+            id: "css-columns-width-warning",
+            css: ".cols { columns: 2 100pt; }",
+            strict: false,
+            observe: outcome_warned,
+            expected: "warned",
+        },
     ]
 }
 
@@ -1232,6 +1585,16 @@ fn css_probes_match_the_recorded_boundaries() {
     for probe in probes() {
         let rendered = render(probe.css, (probe.blocks)());
         let got = (probe.observe)(&rendered);
+        if got != probe.expected {
+            changed.push(format!(
+                "- {}: expected {}, got {}",
+                probe.id, probe.expected, got
+            ));
+        }
+    }
+    for probe in diagnostic_probes() {
+        let outcome = render_diagnostic(probe.css, probe.strict);
+        let got = (probe.observe)(&outcome);
         if got != probe.expected {
             changed.push(format!(
                 "- {}: expected {}, got {}",
@@ -1258,13 +1621,7 @@ fn render_native(css: &str, blocks: Vec<Block>, ignored: usize) -> Rendered {
     let pdf = write_embedded_pdf(&document, &options, &mut context).unwrap();
     check_structure(&pdf);
     assert_eq!(codes(&context), vec!["W_PDF_CSS_IGNORED"; ignored], "{css}");
-
-    let inflated = String::from_utf8_lossy(&inflate_streams(&pdf)).into_owned();
-    let maps = unicode_maps(&inflated);
-    let file = decode_with(&maps, &inflated);
-    let pages = pages_of(&file);
-    let boxes = media_boxes(&pdf);
-    Rendered { file, pages, boxes }
+    inspect(&pdf, &context)
 }
 
 fn class_paragraph(class: &str, text: &str) -> Block {
