@@ -203,8 +203,7 @@ fn reader_rejects_unbounded_evaluation() {
                 read(input, &options(), &mut Context::pure()),
                 Err(Error::Parse(message)) if message.contains("evaluation limit")
             ),
-            "{:.60}",
-            input
+            "{input:.60}"
         );
     }
     assert!(read_text("#let s = [$x$]; $#s #s$").is_ok());

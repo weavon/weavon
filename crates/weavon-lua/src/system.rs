@@ -317,7 +317,7 @@ fn rename(call: &Call, host: &mut dyn Host) -> Peek<Vec<Value>> {
             };
             ghc_error(
                 None,
-                &format!("{}:renamePath:rename '{}' to '{}'", operation, old, new),
+                &format!("{operation}:renamePath:rename '{old}' to '{new}'"),
                 &mapped,
                 false,
             )
@@ -633,8 +633,7 @@ fn xdg(cx: &Cx, os: &Os, call: &Call) -> Peek<Vec<Value>> {
         weavon_ast::match_name! { key.as_str(),
             "config" | "data" | "cache" | "state" | "datadirs" | "configdirs" => Ok(key),
             _ => Err(PeekError::failure(format!(
-                "Expected 'cache', 'config', 'data', or 'state', got: {}",
-                key
+                "Expected 'cache', 'config', 'data', or 'state', got: {key}"
             ))),
         }
     })?;

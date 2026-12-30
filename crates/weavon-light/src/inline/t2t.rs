@@ -14,7 +14,7 @@ impl Parser<'_> {
             prev,
             ..
         } = *at;
-        if matches!(ch, '*' | '/' | '_' | '-') && !prev.is_some_and(|c| c == ch) {
+        if matches!(ch, '*' | '/' | '_' | '-') && prev != Some(ch) {
             let run = rest.bytes().take_while(|&c| c == ch as u8).count();
             if run >= 5 {
                 let mark = match ch {

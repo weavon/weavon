@@ -224,7 +224,7 @@ impl Merger<'_, '_> {
             return None;
         }
         let plain = grids.base.is_plain() && grids.ours.is_plain() && grids.theirs.is_plain();
-        if !plain && !(grids.base.same_shape(&grids.ours) && grids.base.same_shape(&grids.theirs)) {
+        if !(plain || grids.base.same_shape(&grids.ours) && grids.base.same_shape(&grids.theirs)) {
             return None;
         }
         let our_links = SideLinks::new(&grids.base, &grids.ours, plain, self.budget);
