@@ -127,13 +127,13 @@ impl<'a> Tokenizer<'a, '_> {
                 if read % BYTES_PER_DEADLINE_CHECK == 0 && self.must_stop() {
                     return;
                 }
-                self.line_last.insert(ch, body_start + offset);
+                self.line_last.insert(ch as usize, body_start + offset);
             }
         }
         if !crate::parse::plain_scans()
             && self
                 .line_last
-                .get(&delimiter)
+                .get(&(delimiter as usize))
                 .is_none_or(|&last| last < body_start)
         {
             return;

@@ -136,9 +136,9 @@ pub(super) struct Tokenizer<'a, 'p> {
     /// The end byte offset of the line that `line_last` describes.
     pub(super) line_end: usize,
     /// For the rest of the line before `line_end`: the last byte offset of
-    /// each character, so that a `\verb` without its end delimiter is
-    /// found in constant time.
-    pub(super) line_last: HashMap<char, usize>,
+    /// each character (keyed by scalar value), so that a `\verb` without its
+    /// end delimiter is found in constant time.
+    pub(super) line_last: HashMap<usize, usize>,
     pub(super) pool: &'p mut TextPool,
     /// `0` for source spans, or `base | ARENA_BIT` for arena spans (branchless).
     pub(super) base_start: u32,

@@ -47,12 +47,14 @@ struct Counter<'a> {
 }
 
 impl Counter<'_> {
+    #[inline(never)]
     fn take_id(&mut self, attr: &Attr) {
         if self.native && attr.id.starts_with("footnotes") {
             self.taken_note_ids.push(attr.id.clone());
         }
     }
 
+    #[inline(never)]
     fn ids_only_inlines(&mut self, inlines: &[Inline], depth: usize) {
         if !self.native || inlines.is_empty() {
             return;
@@ -63,6 +65,7 @@ impl Counter<'_> {
         self.collect_counts = prev;
     }
 
+    #[inline(never)]
     fn rows(&mut self, rows: &[Row], depth: usize) -> bool {
         for row in rows {
             for cell in &row.cells {
@@ -74,6 +77,7 @@ impl Counter<'_> {
         true
     }
 
+    #[inline(never)]
     fn block_lists(&mut self, lists: &[Vec<Block>], depth: usize) -> bool {
         for item in lists {
             if !self.blocks(item, depth) {
@@ -83,6 +87,7 @@ impl Counter<'_> {
         true
     }
 
+    #[inline(never)]
     fn blocks(&mut self, blocks: &[Block], depth: usize) -> bool {
         if self.collect_counts && depth >= COUNT_MAX_DEPTH {
             return false;
@@ -169,6 +174,7 @@ impl Counter<'_> {
         true
     }
 
+    #[inline(never)]
     fn inlines(&mut self, inlines: &[Inline], depth: usize) -> bool {
         if self.collect_counts && depth >= COUNT_MAX_DEPTH {
             return false;
