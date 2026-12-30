@@ -892,6 +892,10 @@ fn migrate_workflow_yaml_shell_wrappers_and_legacy_quoted_string_values() {
             "variables:\n  FOO: bar\nbuild:\n  script:\n    - pandoc --smart a.md\n",
         ),
         (
+            "gitlab_inline.yml",
+            "variables:\n  FOO: bar\nbuild:\n  script: [\"pandoc --smart a.md\"]\n",
+        ),
+        (
             "azure.yml",
             "variables:\n  FOO: bar\nsteps:\n  - script: pandoc --smart a.md\n",
         ),
@@ -905,6 +909,59 @@ fn migrate_workflow_yaml_shell_wrappers_and_legacy_quoted_string_values() {
         assert_eq!(out.0, Some(1), "{name}: {out:?}");
         assert!(out.1.contains("\"rule\":\"M01\""), "{name}: {out:?}");
         assert!(out.1.contains("\"complete\":true"), "{name}: {out:?}");
+    }
+
+    for (name, body, want_rc, want_complete) in [
+        (
+            "defaults_css.yaml",
+            "to: html\ncss:\n- styles/pandoc/a.css\n",
+            0,
+            true,
+        ),
+        (
+            "defaults_vars.yaml",
+            "to: latex\nvariables:\n  classoption: pandoc\n",
+            0,
+            true,
+        ),
+        (
+            "defaults_out.yaml",
+            "to: html\noutput-file: build/pandoc/x.html\n",
+            0,
+            true,
+        ),
+        (
+            "export_p.sh",
+            "export P=pandoc\n$P --smart a.md\n",
+            2,
+            false,
+        ),
+        (
+            "bash_and.sh",
+            "bash <<EOF && echo ok\npandoc --smart a.md\nEOF\n",
+            2,
+            false,
+        ),
+        (
+            "data_hd.sh",
+            "cat <<'END' && echo ok\npandoc --smart a.md\nEND\n",
+            0,
+            true,
+        ),
+        (
+            "benign_export.sh",
+            "export DOCS_DIR=/var/www/pandoc/out\necho \"$DOCS_DIR\"\n",
+            0,
+            true,
+        ),
+    ] {
+        std::fs::write(work.0.join(name), body).unwrap();
+        let out = work.run(&["doctor", "--migrate", "--json", name]);
+        assert_eq!(out.0, Some(want_rc), "{name}: {out:?}");
+        assert!(
+            out.1.contains(&format!("\"complete\":{want_complete}")),
+            "{name}: {out:?}"
+        );
     }
 
     std::fs::write(

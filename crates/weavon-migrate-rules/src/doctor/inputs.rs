@@ -1,4 +1,4 @@
-use super::shell::{self, Word, has_pandoc_word, scan_shell};
+use super::yaml_scripts::scan_yaml_scripts;
 use super::*;
 
 const JSON_KIND: &str = "json";
@@ -129,7 +129,7 @@ fn decode_double_quoted(
 }
 
 #[inline(never)]
-fn decode_yaml_scalar<'t>(s: &'t str, fuel: &mut Fuel) -> Result<Option<Cow<'t, str>>> {
+pub(super) fn decode_yaml_scalar<'t>(s: &'t str, fuel: &mut Fuel) -> Result<Option<Cow<'t, str>>> {
     let s = s.trim();
     let Some(&first) = s.as_bytes().first().filter(|&&b| b == b'\'' || b == b'"') else {
         return Ok(Some(Cow::Borrowed(s)));
@@ -175,7 +175,7 @@ fn decode_yaml_scalar<'t>(s: &'t str, fuel: &mut Fuel) -> Result<Option<Cow<'t, 
 }
 
 #[inline(never)]
-fn delimiter(s: &str, delim: u8) -> Option<usize> {
+pub(super) fn delimiter(s: &str, delim: u8) -> Option<usize> {
     let bytes = s.as_bytes();
     let mut quote = 0u8;
     let mut escaped = false;
@@ -205,7 +205,7 @@ fn delimiter(s: &str, delim: u8) -> Option<usize> {
     None
 }
 
-fn fields(s: &str) -> impl Iterator<Item = &str> {
+pub(super) fn fields(s: &str) -> impl Iterator<Item = &str> {
     let mut rest = s;
     core::iter::from_fn(move || {
         if rest.is_empty() {
@@ -218,15 +218,15 @@ fn fields(s: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-struct Cursor<'a> {
-    remaining: &'a str,
-    line: usize,
-    column: usize,
+pub(super) struct Cursor<'a> {
+    pub(super) remaining: &'a str,
+    pub(super) line: usize,
+    pub(super) column: usize,
 }
 
 impl<'a> Cursor<'a> {
     #[inline(never)]
-    fn advance(&mut self, part: &str) -> Result<(usize, usize)> {
+    pub(super) fn advance(&mut self, part: &str) -> Result<(usize, usize)> {
         let n = (part.as_ptr() as usize)
             .checked_sub(self.remaining.as_ptr() as usize)
             .ok_or(Error::InvalidInput)?;
@@ -468,8 +468,9 @@ fn push_flow_filter<'a>(
     Ok(())
 }
 
-fn is_pandoc_defaults_key(key: &str) -> bool {
+pub(super) fn is_pandoc_defaults_key(key: &str) -> bool {
     takes_value(key)
+        || key.starts_with("epub-")
         || RULES
             .iter()
             .any(|r| r.matcher != Matcher::VersionPipeline && r.variant(key).is_some())
@@ -511,7 +512,7 @@ impl<'t> DefaultsState<'t, '_, '_> {
         };
         let at = self.cursor.advance(if use_entry { entry } else { raw })?;
         let dynamic = literal.contains(['$', '\x60'])
-            || (!quoted && literal.starts_with(['*', '&', '{', '|', '>']));
+            || (!quoted && literal.starts_with(['*', '&', '{', '|', '>', '!']));
         if dynamic {
             self.report.complete = false;
         }
@@ -665,177 +666,4 @@ pub(crate) fn defaults_options<'t>(
         }
     }
     Ok((state.opts, state.has_pandoc_key))
-}
-
-fn is_block_header(val: &str) -> Option<bool> {
-    let first = val.as_bytes().first().copied()?;
-    (first == b'|' || first == b'>')
-        .then(|| {
-            val[1..]
-                .split('#')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .bytes()
-                .all(|b| matches!(b, b'-' | b'+' | b'1'..=b'9'))
-                .then_some(first == b'>')
-        })
-        .flatten()
-}
-
-#[inline(never)]
-fn scan_yaml_inline(
-    line: &str,
-    val: &str,
-    line_no: usize,
-    ctx: Context<'_>,
-    report: &mut Report<'_>,
-    fuel: &mut Fuel,
-) -> Result<()> {
-    let code = val[..delimiter(val, b'#').unwrap_or(val.len())].trim();
-    if let Some(inner) = code.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        let mut words = BoundedVec::new();
-        for entry in fields(inner).map(str::trim).filter(|s| !s.is_empty()) {
-            let Some(decoded) = decode_yaml_scalar(entry, fuel)? else {
-                report.complete = false;
-                return Ok(());
-            };
-            let col = line[..entry.as_ptr() as usize - line.as_ptr() as usize]
-                .chars()
-                .count()
-                + 1;
-            let dynamic = decoded.contains(['$', '\x60']);
-            words.push(
-                Word {
-                    text: join(&[&decoded], fuel)?,
-                    at: (line_no, col),
-                    dynamic,
-                },
-                fuel,
-            )?;
-        }
-        return shell::command(&words, false, ctx, report, fuel);
-    }
-    let col = line[..code.as_ptr() as usize - line.as_ptr() as usize]
-        .chars()
-        .count()
-        + 1;
-    if code.starts_with(['\'', '"']) {
-        if let Some(decoded) = decode_yaml_scalar(code, fuel)? {
-            scan_shell(&decoded, line_no, col, ctx, report, fuel)?;
-        } else {
-            report.complete = false;
-        }
-    } else {
-        scan_shell(val, line_no, col, ctx, report, fuel)?;
-    }
-    Ok(())
-}
-
-#[inline(never)]
-fn scan_yaml_scripts(
-    text: &str,
-    ctx: Context<'_>,
-    report: &mut Report<'_>,
-    fuel: &mut Fuel,
-) -> Result<()> {
-    let base_indent = text
-        .lines()
-        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
-        .map(|l| l.len() - l.trim_start().len())
-        .min()
-        .unwrap_or(0);
-    let mut top_pandoc = false;
-    let mut top_metadata = false;
-    let mut block: Option<(usize, usize, bool, BoundedBuf)> = None;
-    let mut list_indent: Option<usize> = None;
-    let flush = |block: &mut Option<(usize, usize, bool, BoundedBuf)>,
-                 report: &mut Report<'_>,
-                 fuel: &mut Fuel|
-     -> Result<()> {
-        if let Some((_, start_line, _, buf)) = block.take() {
-            scan_shell(&into_utf8(buf)?, start_line, 1, ctx, report, fuel)?;
-        }
-        Ok(())
-    };
-    for (idx, line) in text.lines().enumerate() {
-        let line_no = idx + 1;
-        let trimmed_start = line.trim_start();
-        let indent = line.len() - trimmed_start.len();
-        if let Some((base_indent, _, folded, ref mut buf)) = block {
-            if trimmed_start.is_empty() || indent > base_indent {
-                push_bytes(buf, line.as_bytes(), fuel)?;
-                push_bytes(buf, if folded { b" " } else { b"\n" }, fuel)?;
-                continue;
-            }
-            flush(&mut block, report, fuel)?;
-        }
-        if trimmed_start.is_empty() || trimmed_start.starts_with('#') {
-            continue;
-        }
-        if indent == base_indent {
-            let raw =
-                &trimmed_start[..delimiter(trimmed_start, b'#').unwrap_or(trimmed_start.len())];
-            if trimmed_start.starts_with("- ") {
-                top_pandoc = false;
-                top_metadata = false;
-            } else if let Some(i) = delimiter(raw, b':') {
-                let k = key_alias(scalar_plain(&raw[..i]));
-                let v = raw[i + 1..].trim();
-                top_metadata = k == "metadata";
-                top_pandoc = is_pandoc_defaults_key(k)
-                    && k != "variables"
-                    && (k != "defaults" || !v.is_empty());
-            } else {
-                top_pandoc = false;
-                top_metadata = false;
-            }
-        }
-        if top_metadata {
-            continue;
-        }
-        let body = trimmed_start
-            .strip_prefix("- ")
-            .map_or(trimmed_start, str::trim_start);
-        if let Some((key, after_colon)) = delimiter(body, b':').and_then(|i| {
-            let key = scalar_plain(&body[..i]);
-            in_pool_list(rules::LIST_YAML_SCRIPTS, key).then_some((key, &body[i + 1..]))
-        }) {
-            list_indent = None;
-            let val = after_colon.trim();
-            if val.is_empty() {
-                if key != "run" && key != "command" {
-                    list_indent = Some(indent);
-                }
-            } else if let Some(folded) = is_block_header(val) {
-                block = Some((indent, line_no + 1, folded, BoundedBuf::new()));
-            } else {
-                scan_yaml_inline(line, val, line_no, ctx, report, fuel)?;
-            }
-            continue;
-        }
-        if let Some(li) = list_indent {
-            if indent >= li
-                && let Some(item) = trimmed_start.strip_prefix("- ")
-            {
-                let val = item.trim();
-                if let Some(folded) = is_block_header(val) {
-                    block = Some((indent, line_no + 1, folded, BoundedBuf::new()));
-                } else {
-                    scan_yaml_inline(line, val, line_no, ctx, report, fuel)?;
-                }
-                continue;
-            }
-            if indent <= li {
-                list_indent = None;
-            }
-        }
-        if !top_pandoc {
-            let code = &line[..delimiter(line, b'#').unwrap_or(line.len())];
-            if has_pandoc_word(code) {
-                report.complete = false;
-            }
-        }
-    }
-    flush(&mut block, report, fuel)
 }

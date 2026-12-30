@@ -17,6 +17,7 @@ const GFM_READER: &str = "gfm";
 
 pub(crate) mod inputs;
 mod shell;
+mod yaml_scripts;
 pub use inputs::defaults;
 pub use shell::script;
 
@@ -460,9 +461,8 @@ fn needs_yaml_quote(value: &str) -> bool {
     let Some(&first) = bytes.first() else {
         return true;
     };
-    let last = bytes[bytes.len() - 1];
-    first.is_ascii_whitespace()
-        || last.is_ascii_whitespace()
+    value.starts_with(char::is_whitespace)
+        || value.ends_with(char::is_whitespace)
         || b"-?:,[]{}#&*!|>'\"%@`~+".contains(&first)
         || matches!(value, "=" | "<<" | "...")
         || (first == b'.'

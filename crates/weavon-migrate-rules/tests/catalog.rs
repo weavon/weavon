@@ -774,3 +774,111 @@ fn ci_compose_yaml_and_shell_indirection_never_report_false_clean() -> Result<()
     assert!(clean_heredoc.complete);
     Ok(())
 }
+
+#[test]
+fn defaults_column_zero_lists_variables_command_lists_and_shell_edge_cases() -> Result<()> {
+    let f = &mut fuel();
+    let ctx = Context::default();
+
+    for clean_defaults in [
+        "to: html\ncss:\n- styles/pandoc/a.css\n",
+        "to: latex\nvariables:\n  classoption: pandoc\n",
+        "to: latex\nvariables:\n  header-includes:\n    - \\sbox\\pandoc@box{x}\n",
+        "to: html\noutput-file: build/pandoc/x.html\n",
+        "css:\n- styles/pandoc/a.css\n",
+        "output-file: build/pandoc/x.html\n",
+        "log-file: build/pandoc/log.json\n",
+        "identifier-prefix: pandoc-\n",
+        "syntax-definitions:\n- syntax/pandoc/custom.xml\n",
+        "request-headers:\n- [\"X-Tool\", \"pandoc\"]\n",
+        "epub-cover-image: images/pandoc/cover.png\n",
+    ] {
+        let r = defaults("defaults.yaml", clean_defaults, ctx, f)?;
+        assert_eq!(r.exit_code(), 0, "{clean_defaults}: {r:?}");
+        assert!(r.complete, "{clean_defaults}: {r:?}");
+        assert!(r.findings.is_empty(), "{clean_defaults}: {r:?}");
+    }
+
+    for flow_list_ci in [
+        "variables:\n  FOO: bar\nbuild:\n  script: [\"pandoc --smart a.md\"]\n",
+        "build:\n  before_script: [\"echo hi\", \"pandoc --smart a.md\"]\n",
+        "tasks:\n  build:\n    cmds: [\"pandoc --smart a.md\"]\n",
+        "version: \"3\"\nservices:\n  docs:\n    command: [\"pandoc\",\n      \"--smart\",\n      \"a.md\"]\n",
+        "containers:\n  - name: docs\n    command: [\"pandoc\"]\n    args: [\"--smart\", \"a.md\"]\n",
+        "containers:\n  - command: [\"pandoc\"]\n    args: [\"--smart\", \"a.md\"]\n",
+    ] {
+        let r = defaults("ci.yml", flow_list_ci, ctx, f)?;
+        assert_eq!(r.exit_code(), 1, "{flow_list_ci}: {r:?}");
+        assert!(r.complete, "{flow_list_ci}: {r:?}");
+        assert!(
+            r.findings.iter().any(|hit| hit.rule == M01),
+            "{flow_list_ci}: {r:?}"
+        );
+    }
+
+    let filter_job = defaults(
+        "gitlab.yml",
+        "filter:\n  custom_step: pandoc --smart a.md\n",
+        ctx,
+        f,
+    )?;
+    assert_eq!(filter_job.exit_code(), 2, "{filter_job:?}");
+    assert!(!filter_job.complete);
+
+    let tagged = defaults("d.yaml", "reference-docx: !!str a.docx\n", ctx, f)?;
+    assert_eq!(tagged.exit_code(), 2, "{tagged:?}");
+    assert!(!tagged.complete);
+    assert_eq!(tagged.findings.len(), 1);
+    assert_eq!(tagged.findings[0].replacement, None);
+
+    let u3000 = defaults("d.yaml", "reference-docx: \"\u{3000}a.docx\"\n", ctx, f)?;
+    assert_eq!(u3000.exit_code(), 1, "{u3000:?}");
+    assert!(u3000.complete);
+    assert_eq!(
+        u3000.findings[0].replacement.as_deref(),
+        Some("reference-doc: \"\u{3000}a.docx\"")
+    );
+
+    for indirect in [
+        "export P=pandoc\n$P --smart a.md\n",
+        "f() {\n  local P=pandoc\n  $P --smart a.md\n}\n",
+        "readonly P=pandoc\n$P --smart a.md\n",
+        "declare P=pandoc\n$P --smart a.md\n",
+        "declare -x P=pandoc\n$P --smart a.md\n",
+        "P=\"$HOME/bin/pandoc\"\n$P --smart a.md\n",
+        "P=\"${P:-pandoc}\"\n$P --smart a.md\n",
+        "P=$(command -v pandoc)\n$P --smart a.md\n",
+        "bash <<EOF && echo ok\npandoc --smart a.md\nEOF\n",
+        "bash <<EOF | cat\npandoc --smart a.md\nEOF\n",
+        "bash <<EOF; echo ok\npandoc --smart a.md\nEOF\n",
+        "ssh host <<EOF\npandoc --smart a.md\nEOF\n",
+    ] {
+        let r = script("build.sh", indirect, ctx, f)?;
+        assert_eq!(r.exit_code(), 2, "{indirect}: {r:?}");
+        assert!(!r.complete, "{indirect}: {r:?}");
+    }
+
+    for benign in [
+        "cat <<'END' && echo ok\npandoc --smart a.md\nEND\n",
+        "cat <<'END' && bash -c 'echo hi'\npandoc --smart a.md\nEND\n",
+        "export DOCS_DIR=/var/www/pandoc/out\necho \"$DOCS_DIR\"\n",
+        "export MSG=\"built with pandoc\"\necho \"$MSG\"\n",
+        "if command -v pandoc >/dev/null; then pandoc -t html a.md; fi\n",
+    ] {
+        let r = script("build.sh", benign, ctx, f)?;
+        assert_eq!(r.exit_code(), 0, "{benign}: {r:?}");
+        assert!(r.complete, "{benign}: {r:?}");
+        assert!(r.findings.is_empty(), "{benign}: {r:?}");
+    }
+
+    let subst = script(
+        "build.sh",
+        "out=$(pandoc --smart a.md)\necho \"$out\"\n",
+        ctx,
+        f,
+    )?;
+    assert_eq!(subst.exit_code(), 1, "{subst:?}");
+    assert!(subst.complete);
+    assert!(subst.findings.iter().any(|hit| hit.rule == M01));
+    Ok(())
+}
