@@ -244,8 +244,8 @@ impl Template {
     /// final newline of a partial.
     ///
     /// `max_depth` limits the nesting of directives (`if`, `elseif`, `for`
-    /// and partials) and the number of `/pairs` pipes on a variable.
-    /// Exceeding either limit gives
+    /// and partials) and cumulative `/pairs` pipes across nested loops and
+    /// applied partials. Exceeding either limit gives
     /// [`CompileError::TooDeep`]. Compilation needs about 10 KB of stack for
     /// each level in a debug build, so the depth 128 runs on a thread with
     /// a 2 MB stack. Rendering, cloning and dropping need less.

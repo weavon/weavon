@@ -1264,3 +1264,71 @@ fn nested_pairs_respect_the_template_depth_limit() {
     let flat = format!("$x{}$", "/uppercase".repeat(DEPTH + 1));
     assert!(compile(&flat).is_ok());
 }
+
+#[test]
+fn cumulative_pairs_across_nested_loops_and_partials_stay_within_depth_on_small_stack() {
+    on_small_stack(|| {
+        let mut ctx = Context::new();
+        ctx.insert("x", Val::List(vec![Val::text("a")]));
+
+        let loops = 50usize;
+        let mut deep_loops = format!("$for(x{})$", "/pairs".repeat(DEPTH));
+        for _ in 1..loops {
+            deep_loops.push_str(&format!(
+                "$for(it/pairs/rest{})$",
+                "/pairs".repeat(DEPTH - 1)
+            ));
+        }
+        deep_loops.push_str("$it.key$");
+        deep_loops.push_str(&"$endfor$".repeat(loops));
+        assert!(matches!(compile(&deep_loops), Err(CompileError::TooDeep)));
+
+        let split_loops = format!(
+            "$for(x{})$$for(it{})$$it.key$$endfor$$endfor$",
+            "/pairs".repeat(65),
+            "/pairs".repeat(64)
+        );
+        assert!(matches!(compile(&split_loops), Err(CompileError::TooDeep)));
+
+        let partials =
+            BTreeMap::from([("p.txt".to_owned(), format!("$it{}$", "/pairs".repeat(64)))]);
+        let applied = format!("$x{}:p()$", "/pairs".repeat(65));
+        assert!(matches!(
+            compile_with("main.txt", &applied, &partials),
+            Err(CompileError::TooDeep)
+        ));
+
+        let cached_partials =
+            BTreeMap::from([("p.txt".to_owned(), format!("$x{}$", "/pairs".repeat(30)))]);
+        let cached_after_loop = format!("$p()$$for(x{})$$p()$$endfor$", "/pairs".repeat(100));
+        assert!(matches!(
+            compile_with("main.txt", &cached_after_loop, &cached_partials),
+            Err(CompileError::TooDeep)
+        ));
+
+        let mut safe_nested = "$for(x/pairs/pairs)$".to_owned();
+        for _ in 1..loops {
+            safe_nested.push_str("$for(it/pairs/rest/pairs)$");
+        }
+        safe_nested.push_str("$it.key$");
+        safe_nested.push_str(&"$endfor$".repeat(loops));
+        let tpl = compile(&safe_nested).expect("cumulative 100 pairs fits depth 128");
+        assert_eq!(tpl.render(&ctx).render(None), "1");
+        assert_eq!(
+            tpl.render_limited(&ctx, 64 * 1024 * 1024, 64 * 1024 * 1024),
+            Some("1".to_owned())
+        );
+
+        let siblings = format!(
+            "$for(x{})$$it.key$$endfor$|$for(x{})$$it.key$$endfor$",
+            "/pairs".repeat(DEPTH),
+            "/pairs".repeat(DEPTH)
+        );
+        let sibling_tpl = compile(&siblings).expect("sibling loops do not accumulate pairs");
+        assert_eq!(sibling_tpl.render(&ctx).render(None), "1|1");
+        assert_eq!(
+            sibling_tpl.render_limited(&ctx, 64 * 1024 * 1024, 64 * 1024 * 1024),
+            Some("1|1".to_owned())
+        );
+    });
+}

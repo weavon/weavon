@@ -107,13 +107,21 @@ impl<'a> Tape<'a> {
     ) -> Result<(Self, usize), super::JsonError> {
         let text = input.utf8_chunks().next().map_or("", |chunk| chunk.valid());
         let initial_cap = (text.len().min(32 * 1024) / 8).min(max_values.min(4096));
-        parse_with_options(text, BOUNDED_MAX_DEPTH, max_values, initial_cap).map_err(|error| {
-            if text.len() < input.len() {
-                super::JsonError::syntax(format!("invalid UTF-8 at byte {}", text.len()))
-            } else {
-                super::JsonError::from_bounded_parse(error)
-            }
-        })
+        parse_with_options_pos(text, BOUNDED_MAX_DEPTH, max_values, initial_cap).map_err(
+            |(error, pos)| {
+                let hit_utf8_boundary = text.len() < input.len()
+                    && matches!(error, ParseError::Syntax(_))
+                    && (pos >= text.len()
+                        || ["true", "false", "null"]
+                            .iter()
+                            .any(|keyword| keyword.starts_with(text.at(pos..))));
+                if hit_utf8_boundary {
+                    super::JsonError::syntax(format!("invalid UTF-8 at byte {}", text.len()))
+                } else {
+                    super::JsonError::from_bounded_parse(error)
+                }
+            },
+        )
     }
 }
 
@@ -376,6 +384,15 @@ fn parse_with_options(
     max_values: usize,
     initial_cap: usize,
 ) -> Result<(Tape<'_>, usize), ParseError> {
+    parse_with_options_pos(text, max_depth, max_values, initial_cap).map_err(|(error, _)| error)
+}
+
+fn parse_with_options_pos(
+    text: &str,
+    max_depth: usize,
+    max_values: usize,
+    initial_cap: usize,
+) -> Result<(Tape<'_>, usize), (ParseError, usize)> {
     let mut parser = Parser {
         text,
         bytes: text.as_bytes(),
@@ -385,7 +402,7 @@ fn parse_with_options(
         values: 0,
         max_values,
     };
-    let end = parser.run(max_depth)?;
+    let end = parser.run(max_depth).map_err(|error| (error, parser.pos))?;
     Ok((
         Tape {
             nodes: parser.nodes,
@@ -947,6 +964,42 @@ mod tests {
         assert_eq!(tape.root().items().next_item().as_str(), Some("one"));
         assert!(Tape::parse_prefix_with_max_values(&bytes[9..], 1).is_err());
         assert!(Tape::parse_with_max_values(bytes, 2).is_err());
+    }
+
+    #[test]
+    fn parse_prefix_preserves_earlier_errors_before_trailing_split_utf8() {
+        let too_many =
+            Tape::parse_prefix_with_max_values(b"[1, 2, 3, 4], \"\xf0\x9f", 2).unwrap_err();
+        assert!(too_many.is_too_many_values(), "{too_many}");
+
+        let deep: Vec<u8> = [b'['; 130].into_iter().chain(*b", \"\xf0\x9f").collect();
+        let too_deep = Tape::parse_prefix_with_max_values(&deep, 1000).unwrap_err();
+        assert!(too_deep.is_too_deep(), "{too_deep}");
+
+        let bad_escape =
+            Tape::parse_prefix_with_max_values(b"[\"\\q\"], \"\xf0\x9f", 10).unwrap_err();
+        assert_eq!(bad_escape.to_string(), "a JSON string has a bad escape");
+
+        let earlier_syntax =
+            Tape::parse_prefix_with_max_values(b"[1, ], \"\xf0\x9f", 10).unwrap_err();
+        assert!(
+            earlier_syntax.to_string().contains("expecting JSON value"),
+            "{earlier_syntax}"
+        );
+
+        let bad_exponent =
+            Tape::parse_prefix_with_max_values(b"1e9999999999999999999999, \"\xf0\x9f", 10)
+                .unwrap_err();
+        assert_eq!(
+            bad_exponent.to_string(),
+            "Scientific notation with exponent too large"
+        );
+
+        let split_in_string = Tape::parse_prefix_with_max_values(b"\"\xf0\x9f", 10).unwrap_err();
+        assert_eq!(split_in_string.to_string(), "invalid UTF-8 at byte 1");
+
+        let split_in_keyword = Tape::parse_prefix_with_max_values(b"tru\xf0\x9f", 10).unwrap_err();
+        assert_eq!(split_in_keyword.to_string(), "invalid UTF-8 at byte 3");
     }
 
     #[test]

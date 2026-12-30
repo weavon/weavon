@@ -502,7 +502,11 @@ impl Parser<'_> {
 
     fn p_for_loop_rest(&mut self, var: Variable) -> Option<Node> {
         let multiline = self.p_multiline()?;
-        let body = self.p_template()?;
+        let prev_pairs = self.pairs_depth;
+        self.pairs_depth = prev_pairs.saturating_add(count_pairs(&var.pipes));
+        let body = self.p_template();
+        self.pairs_depth = prev_pairs;
+        let body = body?;
         let sep = self.p_sep_part(multiline)?;
         self.p_keyword("endfor")?;
         self.p_optional_endline(multiline)?;
@@ -553,7 +557,11 @@ impl Parser<'_> {
     fn p_applied_partial(&mut self, var: &Variable) -> Option<Node> {
         self.char_(':')?;
         let name = self.p_partial_name()?;
-        self.p_partial(Some(var.clone()), &name)
+        let prev_pairs = self.pairs_depth;
+        self.pairs_depth = prev_pairs.saturating_add(count_pairs(&var.pipes));
+        let node = self.p_partial(Some(var.clone()), &name);
+        self.pairs_depth = prev_pairs;
+        node
     }
 
     fn handle_nesting(&mut self, eat_endline: bool, pos: Pos, node: Node) -> Option<Node> {
@@ -618,6 +626,7 @@ impl Parser<'_> {
             text,
             nesting: self.state.partial_nesting,
             depth: self.depth,
+            pairs_depth: self.pairs_depth,
             open_nests: self.open_nests,
             breaking_spaces: self.state.breaking_spaces,
             inside_directive: self.state.inside_directive,
@@ -709,7 +718,7 @@ impl Parser<'_> {
             parts.push(self.text_since(start));
         }
         let pipes = self.p_pipes(false)?;
-        if pipes.iter().filter(|p| matches!(p, Pipe::Pairs)).count() > self.max_depth {
+        if self.pairs_depth.saturating_add(count_pairs(&pipes)) > self.max_depth {
             return self.stop(Fatal::TooDeep);
         }
         Some(Variable { parts, pipes })
@@ -831,4 +840,8 @@ impl Parser<'_> {
         })?;
         Some(border)
     }
+}
+
+fn count_pairs(pipes: &[Pipe]) -> usize {
+    pipes.iter().filter(|p| matches!(p, Pipe::Pairs)).count()
 }

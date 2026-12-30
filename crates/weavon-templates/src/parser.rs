@@ -147,6 +147,7 @@ struct Parser<'a> {
     record_messages: bool,
     fatal: Option<Fatal>,
     depth: usize,
+    pairs_depth: usize,
     max_depth: usize,
     open_nests: usize,
     /// Parsed partials that did not load another partial.
@@ -164,6 +165,7 @@ struct PartialKey {
     text: String,
     nesting: usize,
     depth: usize,
+    pairs_depth: usize,
     open_nests: usize,
     breaking_spaces: bool,
     inside_directive: bool,
@@ -228,6 +230,7 @@ fn parse(
         record_messages,
         fatal: None,
         depth: 0,
+        pairs_depth: 0,
         max_depth,
         open_nests: 0,
         partials: Vec::new(),
