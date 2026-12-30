@@ -310,6 +310,28 @@ fn abbreviations_keep_nbsp_with_autolink_bare_uris() {
     );
 }
 
+/// The Pandoc oracle gave each expected link.
+#[test]
+fn each_known_scheme_starts_a_bare_uri() {
+    let mut options = ReaderOptions::default();
+    options.extensions = default_extensions("markdown");
+    options.extensions.enable(Extension::AutolinkBareUris);
+    for uri in [
+        "ssh://git@example.org/x.git",
+        "git://example.org/x.git",
+        "doi:10.1000/182",
+        "view-source:x",
+    ] {
+        let doc = read_markdown(uri, "", &options, &mut Context::pure()).unwrap();
+        let link = Inline::link(
+            Attr::new("", vec!["uri".into()], vec![]),
+            vec![Inline::Str(uri.into())],
+            Target::new(uri, ""),
+        );
+        assert_eq!(doc.blocks, [Block::Para(vec![link])], "{uri}");
+    }
+}
+
 #[test]
 fn custom_non_ascii_abbreviation_joins_after_ascii_prefix() {
     let mut options = ReaderOptions::default();

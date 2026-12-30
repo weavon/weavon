@@ -1,6 +1,11 @@
 //! Escapes of text for HTML and for a part of a URL.
 
+use std::borrow::Cow;
+
+use weavon_ast::Text;
 use weavon_ast::slicing::SliceExt as _;
+
+use super::{PushCold as _, text_from};
 
 /// The quotation marks that [`escape_html_into`] replaces with a character reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +60,44 @@ pub fn percent_encode(text: &str, keep: &[u8], out: &mut String) {
             weavon_data::push_hex(out, u64::from(byte), 2, true);
         }
     }
+}
+
+/// Escapes the characters of a URL that Pandoc escapes, borrowing when unchanged.
+pub fn escape_uri_cow(url: &str) -> Cow<'_, str> {
+    let needs_escape = url.chars().any(|c| {
+        c.is_whitespace() || matches!(c, '<' | '>' | '|' | '"' | '{' | '}' | '[' | ']' | '^' | '`')
+    });
+    if !needs_escape {
+        return Cow::Borrowed(url);
+    }
+    Cow::Owned(escape_uri(url).into_string())
+}
+
+/// Escapes the characters of a URL that Pandoc escapes.
+pub fn escape_uri(url: &str) -> Text {
+    let needs_escape = url.chars().any(|c| {
+        c.is_whitespace() || matches!(c, '<' | '>' | '|' | '"' | '{' | '}' | '[' | ']' | '^' | '`')
+    });
+    if !needs_escape {
+        return text_from(url);
+    }
+    let mut out = Text::with_capacity(url.len() + 8);
+    for c in url.chars() {
+        if c.is_whitespace()
+            || matches!(c, '<' | '>' | '|' | '"' | '{' | '}' | '[' | ']' | '^' | '`')
+        {
+            let mut buf = [0u8; 4];
+            for b in c.encode_utf8(&mut buf).bytes() {
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                out.push_cold('%');
+                out.push_cold(char::from(HEX[usize::from(b >> 4)]));
+                out.push_cold(char::from(HEX[usize::from(b & 0x0f)]));
+            }
+        } else {
+            out.push_cold(c);
+        }
+    }
+    out
 }
 
 /// Returns `text` with each `%XX` escape of two hex digits decoded, as the

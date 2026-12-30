@@ -6,12 +6,12 @@
 use super::*;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{
-    Attr, Block, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target, Text, ucd,
+    Attr, Block, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target, Text,
 };
 use weavon_core::Extension;
 use weavon_core::FormatId;
 use weavon_core::shared::is_haskell_alpha;
-use weavon_core::shared::{IntoText, text_from};
+use weavon_core::shared::{IntoText, bare_uri_len, text_from};
 use weavon_latex_reader::{CommandClass, RawKind};
 use weavon_markdown_core::block::lists::example_label_len;
 
@@ -270,18 +270,8 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
         let cur_i = self.i;
         let space = self.find(Find::Space, cur_i).unwrap_or(self.s.hi);
         let has_at = self.find(Find::Char('@'), cur_i).is_some_and(|k| k < space);
-        let mut scheme_end = self.i;
-        while scheme_end < space
-            && scheme_end - self.i < 12
-            && self
-                .s
-                .byte(scheme_end)
-                .is_some_and(|b| b.is_ascii_alphabetic())
-        {
-            scheme_end += 1;
-        }
-        let has_scheme = self.s.byte(scheme_end) == Some(b':');
-        if !has_at && !has_scheme {
+        let has_colon = self.find(Find::Char(':'), cur_i).is_some_and(|k| k < space);
+        if !has_at && !has_colon {
             return false;
         }
         let mut end = space;
@@ -305,21 +295,9 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
             out.push(Inline::link(attr, vec![Inline::Str(email)], target));
             return true;
         }
-        let scheme_len = scheme_end - cur_i;
-        let scheme = rest.get(..scheme_len).unwrap_or("");
-        if !has_scheme
-            || !weavon_ast::is_name!(
-                scheme.to_ascii_lowercase().as_str(),
-                "http" | "https" | "ftp" | "mailto" | "file" | "data" | "irc" | "tel"
-            )
-        {
+        let Some(end) = bare_uri_len(rest) else {
             return false;
-        }
-        let len = uri_len(rest.get(scheme_len + 1..).unwrap_or(""));
-        if len == 0 {
-            return false;
-        }
-        let end = scheme_len + 1 + len;
+        };
         let url_slice = rest.get(..end).unwrap_or("");
         let url = text_from(url_slice);
         self.i += end;
@@ -670,39 +648,4 @@ pub(crate) fn strip_comments(xs: Vec<Inline>) -> Vec<Inline> {
         }
     }
     joined
-}
-
-/// Returns the length of the part of a bare URI after `scheme:` in `text`.
-/// Oracle: that part does not start with `*`, `_` or `]`. A mark is a run of
-/// commas, one of the ASCII signs below, or a character past ASCII that is no
-/// letter and no number. It belongs to the URI when a character that is no
-/// mark comes next, or when it closes an ASCII bracket around such characters
-/// only.
-fn uri_len(text: &str) -> usize {
-    if text.starts_with(['*', '_', ']']) {
-        return 0;
-    }
-    let is_mark = |c: char| {
-        if c.is_ascii() {
-            ".,;:!?\"'()[]{}*^`|~".contains(c)
-        } else {
-            !ucd::general_category_15_1(c).is_alphanumeric()
-        }
-    };
-    let mut last_mark = None;
-    let mut chars = text.char_indices().peekable();
-    while let Some((start, c)) = chars.next() {
-        if !is_mark(c) {
-            continue;
-        }
-        while c == ',' && chars.next_if(|&(_, next)| next == c).is_some() {}
-        let closes = last_mark.is_some_and(|(at, open)| {
-            matches!((open, c), ('(', ')') | ('[', ']') | ('{', '}')) && start > at + 1
-        });
-        if !closes && chars.peek().is_none_or(|&(_, next)| is_mark(next)) {
-            return start;
-        }
-        last_mark = Some((start, c));
-    }
-    text.len()
 }

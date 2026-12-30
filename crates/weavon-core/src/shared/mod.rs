@@ -9,7 +9,7 @@
 //!   the CommonMark reader).
 //! - HTML character references: [`named_entity`], [`numeric_entity`].
 //! - HTML escapes and URL percent escapes: [`escape_html`], [`percent_encode`],
-//!   [`percent_decode`].
+//!   [`percent_decode`], [`escape_uri`].
 //! - The attribute names that HTML5 writes without a `data-` prefix: [`is_html5_attribute`].
 //! - Emoji: [`emoji_from_alias`], [`alias_from_emoji`], [`replace_emoji_with_aliases`].
 //! - The default abbreviations of the `smart` extension: [`default_abbreviations`].
@@ -20,6 +20,7 @@
 //!   [`drain_trimmed_exact`], [`block_kind_name`].
 //! - Text parsers: [`read_as_int`], [`normalize_line_endings`], [`parse_a1_range`].
 //! - URL tests: [`is_scheme_url`], [`is_data_uri`], [`is_non_local_url`].
+//! - The end of a bare URI in text: [`bare_uri_len`].
 //! - The time of archive formats: [`archive_timestamp`].
 //! - The length of an image attribute: [`Dimension`], [`Unit`], [`show_fixed`].
 //! - A hasher with a fixed seed and its maps: [`FxHasher`], [`FastHashMap`], [`FastHashSet`].
@@ -37,6 +38,7 @@ mod abbreviations;
 mod classes_reference;
 #[rustfmt::skip]
 mod abbreviation_table;
+mod bare_uri;
 pub mod chunks;
 mod date;
 mod digest;
@@ -77,13 +79,15 @@ pub mod xml_scan;
 
 pub use crate::context::fixed_timestamp;
 pub use abbreviations::default_abbreviations;
+pub use bare_uri::bare_uri_len;
 pub use date::{archive_timestamp, civil_date};
 pub use digest::{Sha256Hasher, sha256, sha256_hex, sha256_parts};
 pub use dimension::{Dimension, Unit, show_fixed};
 pub use emoji::{alias_from_emoji, emoji_from_alias, replace_emoji_with_aliases};
 pub use entities::{entity_name, named_entity, numeric_entity};
 pub use escape::{
-    Quotes, escape_html, escape_html_into, image_file_name, percent_decode, percent_encode,
+    Quotes, escape_html, escape_html_into, escape_uri, escape_uri_cow, image_file_name,
+    percent_decode, percent_encode,
 };
 pub use fast_identifiers::{FastIdentifierSet, ascii_auto_identifier_into};
 pub use flatten::{blocks_into_inlines, blocks_to_inlines};

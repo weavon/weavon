@@ -1,7 +1,7 @@
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
 use weavon_ast::{Attr, Citation, CitationMode, Format, Inline, MathType, QuoteType, Target};
-use weavon_core::shared::is_haskell_alphanum;
+use weavon_core::shared::{bare_uri_len, escape_uri, is_haskell_alphanum, text_from};
 use weavon_core::{Extension, SourcePos};
 
 use super::directives::field;
@@ -184,39 +184,6 @@ fn wide(c: char) -> bool {
     weavon_layout::real_length(c.encode_utf8(&mut [0; 4])) == 2
 }
 
-fn uri_end(text: &str) -> Option<usize> {
-    let scheme = text
-        .bytes()
-        .take(16)
-        .take_while(u8::is_ascii_alphabetic)
-        .count();
-    if text.as_bytes().get(scheme) != Some(&b':')
-        || !weavon_ast::is_name!(
-            text.get(..scheme)?,
-            "http" | "https" | "ftp" | "ftps" | "mailto" | "tel" | "news" | "irc" | "file"
-        )
-    {
-        return None;
-    }
-    let mut end = 0;
-    let mut balance = 0usize;
-    for (i, c) in text.char_indices() {
-        match c {
-            '(' => balance += 1,
-            ')' if balance == 0 => break,
-            ')' => balance -= 1,
-            _ if c.is_whitespace() || "<>`”\"".contains(c) => break,
-            _ => {}
-        }
-        end = i + c.len_utf8();
-    }
-    end = text
-        .get(..end)?
-        .trim_end_matches(['.', ',', ';', ':', '!', '?'])
-        .len();
-    (end > scheme + 1).then_some(end)
-}
-
 fn email_end(text: &str) -> (Option<usize>, usize) {
     let local = text
         .bytes()
@@ -246,9 +213,9 @@ fn email_end(text: &str) -> (Option<usize>, usize) {
 
 fn autolink(label: &str, email: bool) -> Inline {
     let url = if email {
-        weavon_ast::join_text!("mailto:", label)
+        text_from(&weavon_ast::join_text!("mailto:", label))
     } else {
-        label.to_owned()
+        escape_uri(label)
     };
     Inline::link(
         Attr::default(),
@@ -391,7 +358,7 @@ impl ScanState<'_> {
 
     #[inline(always)]
     fn standalone_uri(&mut self, rest: &str) -> Option<(usize, Inline)> {
-        if let Some(end) = uri_end(rest) {
+        if let Some(end) = bare_uri_len(rest) {
             return Some((end, autolink(weavon_core::shared::str_to(rest, end), false)));
         }
         if self.cursor >= self.email_end_offset {
