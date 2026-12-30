@@ -571,19 +571,32 @@ impl<'a> Document<'a> {
         &mut self,
         stream: &Stream,
     ) -> Result<std::result::Result<Vec<u8>, String>> {
+        let mut budget = self.decode_budget;
+        let result = self.decode_stream_with_budget(stream, MAX_STREAM, &mut budget);
+        self.decode_budget = budget;
+        result
+    }
+
+    pub(crate) fn decode_stream_with_budget(
+        &mut self,
+        stream: &Stream,
+        max_stream: usize,
+        budget: &mut usize,
+    ) -> Result<std::result::Result<Vec<u8>, String>> {
         self.check_deadline()?;
+        let max_stream = max_stream.min(MAX_STREAM);
         let Filters {
             names: filters,
             parms,
             crypt,
         } = self.stream_filters(&stream.dict)?;
-        if filters.is_empty() && stream.data.len() > self.decode_budget {
+        if filters.is_empty() && stream.data.len() > max_stream.min(*budget) {
             return Err(self.decode_limit());
         }
         let Some(raw) = self.decrypted(stream, crypt.as_deref())? else {
             return Ok(Err(cold!("the encrypted stream data is not valid").into()));
         };
-        match filters::decode(&raw, &filters, &parms, MAX_STREAM, &mut self.decode_budget) {
+        match filters::decode(&raw, &filters, &parms, max_stream, budget) {
             Ok(data) => Ok(Ok(data)),
             Err(FilterError::Limit) => Err(self.decode_limit()),
             Err(FilterError::Other(message)) => Ok(Err(message)),

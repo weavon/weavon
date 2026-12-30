@@ -1,5 +1,7 @@
 //! Local Word review and native conversion predicates.
 #![allow(clippy::unwrap_used, reason = "a broken fixture stops the test")]
+#[path = "review_exchange/regressions.rs"]
+mod regressions;
 use std::{
     fs,
     path::PathBuf,

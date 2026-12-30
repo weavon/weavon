@@ -24,7 +24,11 @@ fn authenticate(key: &rm::ReviewKey, data: &[u8]) -> [u8; 32] {
     mac.update(data);
     mac.finalize()
 }
-pub(super) fn save(record: &rm::LocalSidecarManifest, key: &rm::ReviewKey) -> Result<()> {
+pub(super) fn save(
+    record: &rm::LocalSidecarManifest,
+    key: &rm::ReviewKey,
+    sent_doc: &weavon::ast::Pandoc,
+) -> Result<()> {
     let folder = root(&record.record().review_id)?;
     if let Some(parent) = folder.parent() {
         fs::create_dir_all(parent).map_err(failed)?;
@@ -43,12 +47,21 @@ pub(super) fn save(record: &rm::LocalSidecarManifest, key: &rm::ReviewKey) -> Re
         f.sync_all()
     };
     let json = record.to_json();
+    let sent_json = weavon::ast::json::to_json(sent_doc);
     write("key", key.to_key_file().as_bytes()).map_err(failed)?;
     write("manifest.json", json.as_bytes()).map_err(failed)?;
     write("tag", &authenticate(key, json.as_bytes())).map_err(failed)?;
+    write("sent.json", sent_json.as_bytes()).map_err(failed)?;
+    write("sent.tag", &authenticate(key, sent_json.as_bytes())).map_err(failed)?;
     Ok(())
 }
-pub(super) fn load(id: &rm::ReviewId) -> Result<(rm::LocalSidecarManifest, rm::ReviewKey)> {
+pub(super) fn load(
+    id: &rm::ReviewId,
+) -> Result<(
+    rm::LocalSidecarManifest,
+    rm::ReviewKey,
+    Option<weavon::ast::Pandoc>,
+)> {
     let folder = root(id)?;
     let read = |name: &str, max: u64| -> Result<Vec<u8>> {
         let path = folder.join(name);
@@ -74,5 +87,25 @@ pub(super) fn load(id: &rm::ReviewId) -> Result<(rm::LocalSidecarManifest, rm::R
     if record.record().review_id != *id || !record.is_intact() {
         return Err(failed("The manifest is for another review."));
     }
-    Ok((record, key))
+    let has_sent = fs::symlink_metadata(folder.join("sent.json")).is_ok()
+        || fs::symlink_metadata(folder.join("sent.tag")).is_ok();
+    let sent_doc = if has_sent {
+        let sent_json = read("sent.json", 64 << 20)?;
+        let sent_tag = read("sent.tag", 32)?;
+        if !rm::constant_time_eq(
+            &authenticate(&key, &sent_json),
+            sent_tag.as_slice().try_into().map_err(failed)?,
+        ) {
+            return Err(failed("The local review snapshot was changed."));
+        }
+        let doc = weavon::ast::json::from_json_with_limit(
+            std::str::from_utf8(&sent_json).map_err(failed)?,
+            crate::CLI_MAX_NESTING_DEPTH,
+        )
+        .map_err(failed)?;
+        Some(doc)
+    } else {
+        None
+    };
+    Ok((record, key, sent_doc))
 }

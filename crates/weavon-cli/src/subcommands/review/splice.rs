@@ -171,14 +171,84 @@ fn coalesce_inlines(inlines: &[Inline]) -> Vec<Inline> {
     out
 }
 
+#[derive(PartialEq)]
+enum InlineAtom<'a> {
+    Char(char),
+    Space,
+    Other(&'a Inline),
+}
+
+struct InlineCursor<'a> {
+    inlines: &'a [Inline],
+    index: usize,
+    byte_offset: usize,
+}
+
+impl<'a> InlineCursor<'a> {
+    fn new(inlines: &'a [Inline]) -> Self {
+        Self {
+            inlines,
+            index: 0,
+            byte_offset: 0,
+        }
+    }
+
+    fn next_atom(&mut self) -> Option<InlineAtom<'a>> {
+        while let Some(inline) = self.inlines.get(self.index) {
+            match inline {
+                Inline::Str(s) => {
+                    if let Some(ch) = s[self.byte_offset..].chars().next() {
+                        self.byte_offset += ch.len_utf8();
+                        return Some(InlineAtom::Char(ch));
+                    }
+                    self.index += 1;
+                    self.byte_offset = 0;
+                }
+                Inline::Space => {
+                    self.index += 1;
+                    self.byte_offset = 0;
+                    return Some(InlineAtom::Space);
+                }
+                other => {
+                    self.index += 1;
+                    self.byte_offset = 0;
+                    return Some(InlineAtom::Other(other));
+                }
+            }
+        }
+        None
+    }
+}
+
+fn inlines_match(actual: &[Inline], expected: &[Inline]) -> bool {
+    let a = coalesce_inlines(actual);
+    let e = coalesce_inlines(expected);
+    if a == e {
+        return true;
+    }
+    let mut ac = InlineCursor::new(&a);
+    let mut ec = InlineCursor::new(&e);
+    let mut prev_was_dot = false;
+    loop {
+        match (ac.next_atom(), ec.next_atom()) {
+            (None, None) => return true,
+            (Some(InlineAtom::Char('\u{00a0}')), Some(InlineAtom::Space)) if prev_was_dot => {
+                prev_was_dot = false;
+            }
+            (Some(at), Some(et)) if at == et => {
+                prev_was_dot = at == InlineAtom::Char('.');
+            }
+            _ => return false,
+        }
+    }
+}
+
 fn block_ast_matches(actual: &Block, expected: &Block) -> bool {
     match (actual, expected) {
         (Block::Para(a), Block::Para(e)) | (Block::Plain(a), Block::Plain(e)) => {
-            coalesce_inlines(a) == coalesce_inlines(e)
+            inlines_match(a, e)
         }
-        (Block::Header(a), Block::Header(e)) => {
-            a.0 == e.0 && coalesce_inlines(&a.2) == coalesce_inlines(&e.2)
-        }
+        (Block::Header(a), Block::Header(e)) => a.0 == e.0 && inlines_match(&a.2, &e.2),
         _ => false,
     }
 }
@@ -227,19 +297,32 @@ fn escape_markdown_triggers(rendered: &str) -> String {
             }
         }
         let mut escaped = false;
+        let mut dot_run = 0u8;
         for ch in rest[start_idx..].chars() {
             if escaped {
                 out.push(ch);
                 escaped = false;
+                dot_run = 0;
                 continue;
             }
             if ch == '\\' {
                 out.push(ch);
                 escaped = true;
+                dot_run = 0;
             } else if ch == '@' {
                 out.push_str("\\@");
+                dot_run = 0;
+            } else if ch == '.' {
+                if dot_run >= 2 {
+                    out.push_str("\\.");
+                    dot_run = 0;
+                } else {
+                    out.push('.');
+                    dot_run += 1;
+                }
             } else {
                 out.push(ch);
+                dot_run = 0;
             }
         }
         lines.push(out);
@@ -328,9 +411,94 @@ fn unchanged_block_matches(actual: &Block, original: &Block) -> bool {
     false
 }
 
+#[derive(Clone)]
 enum ExpectedBlock<'a> {
     Original(&'a Block),
     Edited(Block),
+}
+
+fn render_replacement_block(
+    ast_block: &Block,
+    raw: &str,
+    content: &rm::BlockContent,
+    source_map: &SourceMap,
+) -> Result<(Block, String)> {
+    if has_inline_markup(ast_block) {
+        return Err(failed(
+            "The source has markup that cannot be replaced safely.",
+        ));
+    }
+    let raw_lf = normalize_lf(raw);
+    match ast_block {
+        Block::Para(_) | Block::Plain(_) => {
+            if !matches!(content.kind, BlockKind::Para | BlockKind::Plain) {
+                return Err(failed(
+                    "The block type changed and cannot be replaced safely.",
+                ));
+            }
+            let intended = Block::Para(text_to_inlines(&content.text));
+            let rendered = render_checked_markdown(&intended, None)?;
+            Ok((intended, source_map.with_eol(&rendered)))
+        }
+        Block::Header(h) => {
+            if content.kind != BlockKind::Heading {
+                return Err(failed(
+                    "The block type changed and cannot be replaced safely.",
+                ));
+            }
+            if content.text.contains('\n') || content.text.contains('\r') {
+                return Err(failed(
+                    "The source has markup that cannot be replaced safely.",
+                ));
+            }
+            let Some(prefix) = atx_prefix(&raw_lf) else {
+                return Err(failed(
+                    "The source has markup that cannot be replaced safely.",
+                ));
+            };
+            let intended = Block::Header(Box::new((
+                h.0,
+                Attr::default(),
+                text_to_inlines(&content.text),
+            )));
+            let rendered = render_checked_markdown(&intended, Some(prefix))?;
+            Ok((intended, rendered))
+        }
+        _ => Err(failed(
+            "The source has markup that cannot be replaced safely.",
+        )),
+    }
+}
+
+fn verify_spliced_markdown(
+    out: &[u8],
+    source_name: &str,
+    expected_blocks: &[ExpectedBlock<'_>],
+) -> Result<()> {
+    let reread_map = SourceMap::from_raw(out)?;
+    let mut cx = native_context();
+    let reread = load_bytes(
+        reread_map.normalized.as_bytes(),
+        source_name,
+        &LoadOptions::default(),
+        &mut cx,
+    )?
+    .doc;
+    if reread.blocks.len() != expected_blocks.len()
+        || !reread
+            .blocks
+            .iter()
+            .zip(expected_blocks)
+            .all(|(actual, expected)| match expected {
+                ExpectedBlock::Original(orig) => unchanged_block_matches(actual, orig),
+                ExpectedBlock::Edited(block) => block_ast_matches(actual, block),
+            })
+    {
+        return Err(failed(
+            "The edited text cannot be represented safely in Markdown.",
+        ));
+    }
+    Ok(())
 }
 
 #[inline(never)]
@@ -340,7 +508,7 @@ pub(super) fn splice(
     source_map: &SourceMap,
     ast_blocks: &[Block],
     ranges: &[Option<std::ops::Range<usize>>],
-    edits: Vec<&rm::EditProposal>,
+    outcomes: &[rm::BlockOutcome],
 ) -> Result<Vec<u8>> {
     let text = std::str::from_utf8(bytes).map_err(failed)?;
     let range_of = |index: usize| -> Result<std::ops::Range<usize>> {
@@ -353,67 +521,33 @@ pub(super) fn splice(
         }
         Ok(range)
     };
-    let mut replacements = Vec::with_capacity(edits.len());
+    let mut moved_sources: Vec<(&rm::BlockId, usize, usize)> = Vec::new();
+    for outcome in outcomes {
+        if let (Some(block_id), Some(returned_index), rm::PullbackOutcome::Unique(edit)) =
+            (&outcome.block_id, outcome.returned_index, &outcome.outcome)
+            && let rm::EditOp::DeleteBlock { target } = &edit.op
+        {
+            moved_sources.push((block_id, returned_index, target.index));
+        }
+    }
+    let mut replacements = Vec::with_capacity(outcomes.len());
     let mut slot_state: Vec<Option<ExpectedBlock<'_>>> = ast_blocks
         .iter()
         .map(|block| Some(ExpectedBlock::Original(block)))
         .collect();
-    let mut inserts: Vec<(usize, usize, Block)> = Vec::new();
-    for edit in edits {
+    let mut inserts: Vec<(usize, usize, ExpectedBlock<'_>)> = Vec::new();
+    for outcome in outcomes {
+        let rm::PullbackOutcome::Unique(edit) = &outcome.outcome else {
+            continue;
+        };
         match &edit.op {
             rm::EditOp::ReplaceBlock { target, content } => {
                 let range = range_of(target.index)?;
                 let ast_block = ast_blocks
                     .get(target.index)
                     .ok_or_else(|| failed("The source anchor is missing."))?;
-                if has_inline_markup(ast_block) {
-                    return Err(failed(
-                        "The source has markup that cannot be replaced safely.",
-                    ));
-                }
-                let raw = &text[range.clone()];
-                let raw_lf = normalize_lf(raw);
-                let (intended, value) = match ast_block {
-                    Block::Para(_) | Block::Plain(_) => {
-                        if !matches!(content.kind, BlockKind::Para | BlockKind::Plain) {
-                            return Err(failed(
-                                "The block type changed and cannot be replaced safely.",
-                            ));
-                        }
-                        let intended = Block::Para(text_to_inlines(&content.text));
-                        let rendered = render_checked_markdown(&intended, None)?;
-                        (intended, source_map.with_eol(&rendered))
-                    }
-                    Block::Header(h) => {
-                        if content.kind != BlockKind::Heading {
-                            return Err(failed(
-                                "The block type changed and cannot be replaced safely.",
-                            ));
-                        }
-                        if content.text.contains('\n') || content.text.contains('\r') {
-                            return Err(failed(
-                                "The source has markup that cannot be replaced safely.",
-                            ));
-                        }
-                        let Some(prefix) = atx_prefix(&raw_lf) else {
-                            return Err(failed(
-                                "The source has markup that cannot be replaced safely.",
-                            ));
-                        };
-                        let intended = Block::Header(Box::new((
-                            h.0,
-                            Attr::default(),
-                            text_to_inlines(&content.text),
-                        )));
-                        let rendered = render_checked_markdown(&intended, Some(prefix))?;
-                        (intended, rendered)
-                    }
-                    _ => {
-                        return Err(failed(
-                            "The source has markup that cannot be replaced safely.",
-                        ));
-                    }
-                };
+                let (intended, value) =
+                    render_replacement_block(ast_block, &text[range.clone()], content, source_map)?;
                 if let Some(slot) = slot_state.get_mut(target.index) {
                     *slot = Some(ExpectedBlock::Edited(intended));
                 }
@@ -427,13 +561,43 @@ pub(super) fn splice(
                 replacements.push((expand_delete_range(bytes, range), 0, String::new()));
             }
             rm::EditOp::InsertBlock { position, content } => {
-                if content.kind != BlockKind::Para {
-                    return Err(failed(
-                        "The inserted block type cannot be represented safely in Markdown.",
-                    ));
-                }
-                let intended = Block::Para(text_to_inlines(&content.text));
-                let rendered = source_map.with_eol(&render_checked_markdown(&intended, None)?);
+                let moved_source = outcome
+                    .block_id
+                    .as_ref()
+                    .zip(outcome.returned_index)
+                    .and_then(|(id, ret)| {
+                        moved_sources
+                            .iter()
+                            .find(|(mid, mret, _)| *mid == id && *mret == ret)
+                            .map(|(_, _, src_idx)| *src_idx)
+                    });
+                let (rendered, expected) = if let Some(src_idx) = moved_source
+                    && edit.base_digest.is_some()
+                    && edit.base_digest == edit.returned_digest
+                {
+                    let src_range = range_of(src_idx)?;
+                    let src_block = ast_blocks
+                        .get(src_idx)
+                        .ok_or_else(|| failed("The source anchor is missing."))?;
+                    let raw = text[src_range].trim_end_matches(['\r', '\n']);
+                    (raw.to_owned(), ExpectedBlock::Original(src_block))
+                } else {
+                    if let Some(src_idx) = moved_source
+                        && ast_blocks.get(src_idx).is_some_and(has_inline_markup)
+                    {
+                        return Err(failed(
+                            "The source has markup that cannot be replaced safely.",
+                        ));
+                    }
+                    if content.kind != BlockKind::Para {
+                        return Err(failed(
+                            "The inserted block type cannot be represented safely in Markdown.",
+                        ));
+                    }
+                    let intended = Block::Para(text_to_inlines(&content.text));
+                    let rendered = source_map.with_eol(&render_checked_markdown(&intended, None)?);
+                    (rendered, ExpectedBlock::Edited(intended))
+                };
                 let sep = format!("{}{}", source_map.eol, source_map.eol);
                 let (slot_pos, at, added) = match &position.after {
                     Some(b) => (
@@ -449,7 +613,7 @@ pub(super) fn splice(
                         (0, start, format!("{rendered}{sep}"))
                     }
                 };
-                inserts.push((slot_pos, position.sequence, intended));
+                inserts.push((slot_pos, position.sequence, expected));
                 replacements.push((at..at, position.sequence, added));
             }
         }
@@ -480,7 +644,7 @@ pub(super) fn splice(
     let mut insert_idx = 0;
     for (slot_idx, slot) in slot_state.into_iter().enumerate() {
         while insert_idx < inserts.len() && inserts[insert_idx].0 == slot_idx {
-            expected_blocks.push(ExpectedBlock::Edited(inserts[insert_idx].2.clone()));
+            expected_blocks.push(inserts[insert_idx].2.clone());
             insert_idx += 1;
         }
         if let Some(entry) = slot {
@@ -488,32 +652,10 @@ pub(super) fn splice(
         }
     }
     while insert_idx < inserts.len() {
-        expected_blocks.push(ExpectedBlock::Edited(inserts[insert_idx].2.clone()));
+        expected_blocks.push(inserts[insert_idx].2.clone());
         insert_idx += 1;
     }
 
-    let reread_map = SourceMap::from_raw(&out)?;
-    let mut cx = native_context();
-    let reread = load_bytes(
-        reread_map.normalized.as_bytes(),
-        source_name,
-        &LoadOptions::default(),
-        &mut cx,
-    )?
-    .doc;
-    if reread.blocks.len() != expected_blocks.len()
-        || !reread
-            .blocks
-            .iter()
-            .zip(&expected_blocks)
-            .all(|(actual, expected)| match expected {
-                ExpectedBlock::Original(orig) => unchanged_block_matches(actual, orig),
-                ExpectedBlock::Edited(block) => block_ast_matches(actual, block),
-            })
-    {
-        return Err(failed(
-            "The edited text cannot be represented safely in Markdown.",
-        ));
-    }
+    verify_spliced_markdown(&out, source_name, &expected_blocks)?;
     Ok(out)
 }

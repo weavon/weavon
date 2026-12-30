@@ -55,9 +55,22 @@ fn read_docx(bytes: &[u8], track_changes: TrackChanges) -> Result<Pandoc> {
     options.track_changes = track_changes;
     Ok(reader.read(bytes, &options, &mut native_context())?)
 }
+fn context_for_source(source: &str) -> weavon::Context {
+    let mut cx = native_context();
+    if let Some(parent) = std::path::Path::new(source).parent()
+        && !parent.as_os_str().is_empty()
+        && parent != std::path::Path::new(".")
+    {
+        cx.state
+            .resource_path
+            .insert(0, parent.to_string_lossy().as_ref().into());
+    }
+    cx
+}
+
 #[inline(never)]
 fn send(input: &str, source: &[u8], output: &str) -> Result<i32> {
-    let mut cx = native_context();
+    let mut cx = context_for_source(input);
     let normalized = (!source.starts_with(b"PK"))
         .then(|| SourceMap::from_raw(source).ok())
         .flatten();
@@ -82,12 +95,13 @@ fn send(input: &str, source: &[u8], output: &str) -> Result<i32> {
         written = writer.write(&loaded.doc, &WriterOptions::default(), &mut cx)?;
         &written
     };
-    let sent = package::read_annotated(candidate, TrackChanges::AcceptChanges)?.blocks;
+    let sent = package::read_annotated(candidate, TrackChanges::AcceptChanges)?;
     let path = std::fs::canonicalize(input).map_err(failed)?;
     let name = path
         .to_str()
         .ok_or_else(|| failed("The source path must be UTF-8."))?;
     let entries = sent
+        .blocks
         .into_iter()
         .enumerate()
         .map(|(index, b)| {
@@ -124,7 +138,7 @@ fn send(input: &str, source: &[u8], output: &str) -> Result<i32> {
     let bytes = package::embed(candidate, &embedded)?;
     let bound = manifest.with_exported_docx_digest(Sha256Digest::of(&bytes));
     write_new_output(output, &bytes)?;
-    if let Err(error) = store::save(&bound, &key) {
+    if let Err(error) = store::save(&bound, &key, &sent.doc) {
         let _ = std::fs::remove_file(output);
         return Err(error);
     }
@@ -144,6 +158,7 @@ fn sent_doc_for_review(
     format: rm::SourceFormat,
     original: &Pandoc,
     source_bytes: &[u8],
+    source_path: &str,
 ) -> Result<Pandoc> {
     let written;
     let candidate = if format == rm::SourceFormat::Docx {
@@ -152,7 +167,8 @@ fn sent_doc_for_review(
         let Some(Writer::Binary(writer)) = weavon_docx::writer("docx") else {
             return Err(failed("No Word writer."));
         };
-        written = writer.write(original, &WriterOptions::default(), &mut native_context())?;
+        let mut cx = context_for_source(source_path);
+        written = writer.write(original, &WriterOptions::default(), &mut cx)?;
         &written
     };
     Ok(package::read_annotated(candidate, TrackChanges::AcceptChanges)?.doc)
@@ -163,6 +179,40 @@ fn collect_footnotes(doc: &Pandoc) -> Vec<Vec<Block>> {
     weavon::ast::walk::query_inlines(doc, |inline| {
         if let Inline::Note(blocks) = inline {
             out.push(blocks.clone());
+        }
+    });
+    out
+}
+
+fn same_multiset<T: PartialEq>(left: &[T], right: &[T]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut used = vec![false; right.len()];
+    left.iter().all(|item| {
+        if let Some(pos) = right
+            .iter()
+            .enumerate()
+            .position(|(i, cand)| !used[i] && cand == item)
+        {
+            used[pos] = true;
+            true
+        } else {
+            false
+        }
+    })
+}
+
+fn collect_images(block: &Block) -> Vec<(Attr, Vec<Inline>, String, String)> {
+    let mut out = Vec::new();
+    weavon::ast::walk::query_inlines(block, |inline| {
+        if let Inline::Image(img) = inline {
+            out.push((
+                img.0.clone(),
+                img.1.clone(),
+                img.2.url.to_string(),
+                img.2.title.to_string(),
+            ));
         }
     });
     out
@@ -235,10 +285,10 @@ fn detect_unhandled_review_changes(
     if sent.meta != returned.meta {
         return Some("Metadata changed in the returned Word copy and requires manual review.");
     }
-    if collect_footnotes(sent) != collect_footnotes(returned) {
+    if !same_multiset(&collect_footnotes(sent), &collect_footnotes(returned)) {
         return Some("Footnote changed in the returned Word copy and requires manual review.");
     }
-    if collect_code_blocks(sent) != collect_code_blocks(returned) {
+    if !same_multiset(&collect_code_blocks(sent), &collect_code_blocks(returned)) {
         return Some("Code block changed in the returned Word copy and requires manual review.");
     }
     for outcome in changes.outcomes() {
@@ -264,6 +314,11 @@ fn detect_unhandled_review_changes(
                 if std::mem::discriminant(s_block) != std::mem::discriminant(r_block) {
                     return Some(
                         "Block type changed in the returned Word copy and requires manual review.",
+                    );
+                }
+                if collect_images(s_block) != collect_images(r_block) {
+                    return Some(
+                        "Image changed in the returned Word copy and requires manual review.",
                     );
                 }
                 if collect_link_targets(s_block) != collect_link_targets(r_block) {
@@ -311,7 +366,7 @@ fn detect_unhandled_review_changes(
 #[inline(never)]
 fn pull(docx: &[u8], output: Option<&str>) -> Result<i32> {
     let embedded = package::embedded(docx)?;
-    let (manifest, key) = store::load(embedded.review_id())?;
+    let (manifest, key, stored_sent) = store::load(embedded.review_id())?;
     let record = manifest.record();
     let version = env!("CARGO_PKG_VERSION").parse().map_err(failed)?;
     if record.export_options != options()
@@ -407,7 +462,10 @@ fn pull(docx: &[u8], output: Option<&str>) -> Result<i32> {
         super::document::note("unverified_binding");
         return Ok(2);
     }
-    let sent_doc = sent_doc_for_review(record.source_format, &original, &bytes)?;
+    let sent_doc = match stored_sent {
+        Some(doc) => doc,
+        None => sent_doc_for_review(record.source_format, &original, &bytes, source)?,
+    };
     if let Some(reason) =
         detect_unhandled_review_changes(&sent_doc, &annotations.doc, &manifest, &changes)
     {
@@ -451,7 +509,14 @@ fn pull(docx: &[u8], output: Option<&str>) -> Result<i32> {
         let map = source_map
             .as_ref()
             .ok_or_else(|| failed("Missing source map."))?;
-        splice(&bytes, source, map, &original.blocks, &ranges, edits)?
+        splice(
+            &bytes,
+            source,
+            map,
+            &original.blocks,
+            &ranges,
+            changes.outcomes(),
+        )?
     };
     super::document::write_regular_output(output, &edited, "-o takes")?;
     Ok(0)

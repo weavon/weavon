@@ -264,6 +264,91 @@ fn read_comments_part(archive: &mut Archive<'_>) -> Result<Vec<(String, rm::Comm
     Ok(out)
 }
 
+fn normalize_review_doc(doc: &mut weavon::ast::Pandoc, media: &weavon::MediaBag) {
+    use weavon::ast::walk::{VisitorMut, query_inlines, walk_mut};
+    use weavon::ast::{Block, ColWidth, Inline};
+
+    let mut referenced = BTreeSet::new();
+    query_inlines(doc, |inline| {
+        if let Inline::Link(link) = inline
+            && let Some(fragment) = link.2.url.strip_prefix('#')
+        {
+            referenced.insert(fragment.to_owned());
+        }
+    });
+
+    struct Normalizer<'a> {
+        media: &'a weavon::MediaBag,
+        referenced: &'a BTreeSet<String>,
+    }
+
+    impl VisitorMut for Normalizer<'_> {
+        fn block(&mut self, block: &mut Block) {
+            if let Block::Table(table) = block {
+                for colspec in &mut table.col_specs {
+                    colspec.width = ColWidth::ColWidthDefault;
+                }
+            }
+        }
+
+        fn inline(&mut self, inline: &mut Inline) {
+            if let Inline::Image(img) = inline
+                && let Some(item) = self.media.get(img.2.url.as_str())
+            {
+                img.2.url = format!("sha256:{}", rm::Sha256Digest::of(&item.contents)).into();
+            }
+        }
+
+        fn inlines(&mut self, inlines: &mut Vec<Inline>) {
+            let mut stripped = false;
+            inlines.retain(|inline| {
+                let is_word_bookmark = matches!(
+                    inline,
+                    Inline::Span(span)
+                        if span.1.is_empty()
+                            && span.0.attributes.is_empty()
+                            && span.0.classes.len() == 1
+                            && span.0.classes[0] == "anchor"
+                            && span.0.id.starts_with('_')
+                            && !self.referenced.contains(span.0.id.as_str())
+                );
+                if is_word_bookmark {
+                    stripped = true;
+                    false
+                } else {
+                    true
+                }
+            });
+            if !stripped {
+                return;
+            }
+            let mut merged: Vec<Inline> = Vec::with_capacity(inlines.len());
+            for inline in inlines.drain(..) {
+                match inline {
+                    Inline::Str(s) if s.is_empty() => {}
+                    Inline::Str(s) => {
+                        if let Some(Inline::Str(prev)) = merged.last_mut() {
+                            let mut combined = prev.to_string();
+                            combined.push_str(&s);
+                            *prev = combined.into();
+                        } else {
+                            merged.push(Inline::Str(s));
+                        }
+                    }
+                    other => merged.push(other),
+                }
+            }
+            *inlines = merged;
+        }
+    }
+
+    let mut normalizer = Normalizer {
+        media,
+        referenced: &referenced,
+    };
+    walk_mut(doc, &mut normalizer);
+}
+
 pub(super) struct AnnotatedDocx {
     pub(super) doc: weavon::ast::Pandoc,
     pub(super) blocks: Vec<rm::ReadBackBlock>,
@@ -274,7 +359,9 @@ pub(super) struct AnnotatedDocx {
 pub(super) fn read_annotated(bytes: &[u8], track_changes: TrackChanges) -> Result<AnnotatedDocx> {
     let mut options = ReaderOptions::default();
     options.track_changes = track_changes;
-    let reviewed = weavon_docx::read_for_review(bytes, &options, &mut native_context())?;
+    let mut cx = native_context();
+    let mut reviewed = weavon_docx::read_for_review(bytes, &options, &mut cx)?;
+    normalize_review_doc(&mut reviewed.doc, &cx.media);
     let mut archive = Archive::open(bytes, ArchiveLimits::default()).map_err(failed)?;
     let comments_map = read_comments_part(&mut archive)?;
 

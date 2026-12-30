@@ -200,3 +200,108 @@ fn internal_modification_dates_are_annotations_only() {
     fs::write(w.0.join("c.md"), "---\nmodified: unknown\n---\n\nHello").unwrap();
     assert!(w.json(&["a.md", "c.md"])["versions"][1]["modified"].is_null());
 }
+
+#[test]
+fn diff_matrix_and_pages_handle_25_distinct_large_lossless_images() {
+    use flate2::{Compression, write::ZlibEncoder};
+    use std::io::Write;
+
+    let build_pdf = |word: &str| -> Vec<u8> {
+        let count = 25usize;
+        let kids: String = (0..count)
+            .map(|i| format!("{} 0 R", 5 + 2 * i))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let p1_content_id = 5 + 2 * count;
+        let other_content = b"q 100 0 0 100 50 50 cm /I Do Q";
+        let p1_content =
+            format!("BT /F1 12 Tf 20 20 Td ({word}) Tj ET q 100 0 0 100 50 50 cm /I Do Q");
+        let mut objs: Vec<Vec<u8>> = vec![
+            b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+            format!("<</Type/Pages/Count {count}/Kids[{kids}]>>").into_bytes(),
+            b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_vec(),
+            [
+                format!("<</Length {}>>stream\n", other_content.len()).into_bytes(),
+                other_content.to_vec(),
+                b"\nendstream".to_vec(),
+            ]
+            .concat(),
+        ];
+        for i in 0..count {
+            let cid = if i == 0 { p1_content_id } else { 4 };
+            let img_id = 6 + 2 * i;
+            objs.push(
+                format!(
+                    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Contents {cid} 0 R/Resources<</Font<</F1 3 0 R>>/XObject<</I {img_id} 0 R>>>>>>"
+                )
+                .into_bytes(),
+            );
+            let mut raw = Vec::with_capacity(3 * 1_000_000);
+            let rgb = [i as u8, 0, 0];
+            for _ in 0..1_000_000 {
+                raw.extend_from_slice(&rgb);
+            }
+            let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
+            enc.write_all(&raw).unwrap();
+            let compressed = enc.finish().unwrap();
+            objs.push(
+                [
+                    format!(
+                        "<</Type/XObject/Subtype/Image/Width 1000/Height 1000/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode/Length {}>>stream\n",
+                        compressed.len()
+                    )
+                    .into_bytes(),
+                    compressed,
+                    b"\nendstream".to_vec(),
+                ]
+                .concat(),
+            );
+        }
+        objs.push(
+            [
+                format!("<</Length {}>>stream\n", p1_content.len()).into_bytes(),
+                p1_content.into_bytes(),
+                b"\nendstream".to_vec(),
+            ]
+            .concat(),
+        );
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offs = Vec::with_capacity(objs.len());
+        for (i, obj) in objs.iter().enumerate() {
+            offs.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+            out.extend_from_slice(obj);
+            out.extend_from_slice(b"\nendobj\n");
+        }
+        let xref = out.len();
+        out.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes(),
+        );
+        for off in offs {
+            out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!(
+                "trailer<</Size {}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n",
+                objs.len() + 1
+            )
+            .as_bytes(),
+        );
+        out
+    };
+
+    let work = Work::new("distinct-25-images");
+    fs::write(work.0.join("m25-a.pdf"), build_pdf("Hello")).unwrap();
+    fs::write(work.0.join("m25-b.pdf"), build_pdf("World")).unwrap();
+    for args in [
+        &["diff", "--matrix", "m25-a.pdf", "m25-a.pdf", "--exit-code"][..],
+        &["diff", "pages", "m25-a.pdf", "m25-a.pdf", "--exit-code"][..],
+    ] {
+        let (code, _, stderr) = work.run(args);
+        assert_eq!(code, 0, "{args:?}: {stderr}");
+    }
+    let (code, stdout, stderr) =
+        work.run(&["diff", "--matrix", "m25-a.pdf", "m25-b.pdf", "--exit-code"]);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stdout.contains("Page 1: 1 changed"), "{stdout}");
+}

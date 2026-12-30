@@ -12,6 +12,8 @@ use crate::{PdfResult, pdf_err};
 /// Content digests keyed by PDF image resource identifier.
 pub type ImageDigests = BTreeMap<String, [u8; 32]>;
 
+const MAX_IMAGE_DIGEST_DECODED: usize = 256 << 20;
+
 #[derive(Clone, Copy)]
 struct CachedImageDigest {
     base: [u8; 32],
@@ -27,7 +29,7 @@ impl PdfPages<'_> {
     /// Returns an error if the image exceeds the byte budget or the reader
     /// cannot resolve the stream.
     pub fn image_pixels(&mut self, image: &PageImage, max_bytes: usize) -> Result<Option<Rgba8>> {
-        Ok(self.pixels(image, max_bytes)?)
+        Ok(self.pixels(image, max_bytes, None)?)
     }
 
     /// Computes a SHA-256 content digest of an image on a page of this PDF.
@@ -45,8 +47,9 @@ impl PdfPages<'_> {
         image: &PageImage,
         max_bytes: usize,
     ) -> Result<Option<[u8; 32]>> {
+        let mut image_budget = MAX_IMAGE_DIGEST_DECODED;
         Ok(self
-            .base_digest(image, max_bytes)?
+            .base_digest(image, max_bytes, &mut image_budget)?
             .and_then(|cached| finalize_digest(cached, None)))
     }
 
@@ -59,8 +62,16 @@ impl PdfPages<'_> {
     ///
     /// Returns an error if page extraction fails.
     pub fn collect_with_image_digests(
+        self,
+        max_image_bytes: usize,
+    ) -> Result<(Vec<Page>, ImageDigests)> {
+        self.collect_with_image_digests_budget(max_image_bytes, MAX_IMAGE_DIGEST_DECODED)
+    }
+
+    fn collect_with_image_digests_budget(
         mut self,
         max_image_bytes: usize,
+        mut image_budget: usize,
     ) -> Result<(Vec<Page>, ImageDigests)> {
         let mut pages = Vec::new();
         let mut digests = BTreeMap::new();
@@ -75,7 +86,10 @@ impl PdfPages<'_> {
                     let cached = if let Some(&entry) = base_cache.get(&cache_key) {
                         entry
                     } else {
-                        let entry = self.base_digest(image, max_image_bytes).ok().flatten();
+                        let entry = self
+                            .base_digest(image, max_image_bytes, &mut image_budget)
+                            .ok()
+                            .flatten();
                         base_cache.insert(cache_key, entry);
                         entry
                     };
@@ -106,6 +120,7 @@ impl PdfPages<'_> {
         &mut self,
         image: &PageImage,
         max_bytes: usize,
+        image_budget: &mut usize,
     ) -> PdfResult<Option<CachedImageDigest>> {
         let Some(id) = image
             .key
@@ -118,26 +133,37 @@ impl PdfPages<'_> {
             return Ok(None);
         };
         let mut hasher = Sha256Hasher::new();
-        if let Ok(Some(rgba)) = self.pixels(image, max_bytes) {
-            hasher.update(b"rgba\0");
-            hasher.update(&rgba.width.to_le_bytes());
-            hasher.update(&rgba.height.to_le_bytes());
-            hasher.update(&rgba.data);
-        } else {
-            hasher.update(b"xobj\0");
-            hasher.update(&image.width.to_le_bytes());
-            hasher.update(&image.height.to_le_bytes());
-            if !self.hash_stream_bytes(&stream, max_bytes, &mut hasher)? {
-                return Ok(None);
+        match self.pixels(image, max_bytes, Some(image_budget)) {
+            Ok(Some(rgba)) => {
+                hasher.update(b"rgba\0");
+                hasher.update(&rgba.width.to_le_bytes());
+                hasher.update(&rgba.height.to_le_bytes());
+                hasher.update(&rgba.data);
             }
-            for key in ["ColorSpace", "BitsPerComponent", "Intent", "SMaskInData"] {
-                if !self.hash_dict_entry(&stream.dict, key, 8, max_bytes, &mut hasher)? {
+            Ok(None) => {
+                hasher.update(b"xobj\0");
+                hasher.update(&image.width.to_le_bytes());
+                hasher.update(&image.height.to_le_bytes());
+                if !self.hash_stream_bytes(&stream, max_bytes, image_budget, &mut hasher)? {
                     return Ok(None);
                 }
+                for key in ["ColorSpace", "BitsPerComponent", "Intent", "SMaskInData"] {
+                    if !self.hash_dict_entry(
+                        &stream.dict,
+                        key,
+                        8,
+                        max_bytes,
+                        image_budget,
+                        &mut hasher,
+                    )? {
+                        return Ok(None);
+                    }
+                }
             }
+            Err(_) => return Ok(None),
         }
         for key in ["Decode", "ImageMask", "Mask", "SMask", "Matte"] {
-            if !self.hash_dict_entry(&stream.dict, key, 8, max_bytes, &mut hasher)? {
+            if !self.hash_dict_entry(&stream.dict, key, 8, max_bytes, image_budget, &mut hasher)? {
                 return Ok(None);
             }
         }
@@ -157,6 +183,7 @@ impl PdfPages<'_> {
         key: &str,
         depth: u8,
         max_bytes: usize,
+        image_budget: &mut usize,
         hasher: &mut Sha256Hasher,
     ) -> PdfResult<bool> {
         hasher.update(key.as_bytes());
@@ -167,7 +194,7 @@ impl PdfPages<'_> {
             return Ok(false);
         }
         let value = self.document.lookup(dict, key)?;
-        if !self.hash_object(&value, depth, max_bytes, hasher)? {
+        if !self.hash_object(&value, depth, max_bytes, image_budget, hasher)? {
             return Ok(false);
         }
         hasher.update(b";");
@@ -191,9 +218,13 @@ impl PdfPages<'_> {
         &mut self,
         stream: &Stream,
         max_bytes: usize,
+        image_budget: &mut usize,
         hasher: &mut Sha256Hasher,
     ) -> PdfResult<bool> {
-        if let Ok(Ok(decoded)) = self.document.decode_stream(stream) {
+        if let Ok(Ok(decoded)) =
+            self.document
+                .decode_stream_with_budget(stream, max_bytes, image_budget)
+        {
             if decoded.len() > max_bytes {
                 return Ok(false);
             }
@@ -211,7 +242,7 @@ impl PdfPages<'_> {
             hasher.update(b"enc\0");
             for key in ["Filter", "DecodeParms"] {
                 let value = self.document.lookup(&stream.dict, key)?;
-                if !self.hash_object(&value, 6, max_bytes, hasher)? {
+                if !self.hash_object(&value, 6, max_bytes, image_budget, hasher)? {
                     return Ok(false);
                 }
             }
@@ -227,6 +258,7 @@ impl PdfPages<'_> {
         obj: &Object,
         depth: u8,
         max_bytes: usize,
+        image_budget: &mut usize,
         hasher: &mut Sha256Hasher,
     ) -> PdfResult<bool> {
         if depth == 0 {
@@ -257,7 +289,7 @@ impl PdfPages<'_> {
                 hasher.update(b"[");
                 hasher.update(&(items.len() as u64).to_le_bytes());
                 for item in items.iter() {
-                    if !self.hash_object(item, depth - 1, max_bytes, hasher)? {
+                    if !self.hash_object(item, depth - 1, max_bytes, image_budget, hasher)? {
                         return Ok(false);
                     }
                 }
@@ -269,7 +301,7 @@ impl PdfPages<'_> {
                 for (key, value) in dict.iter() {
                     hasher.update(&(key.len() as u64).to_le_bytes());
                     hasher.update(key.as_bytes());
-                    if !self.hash_object(value, depth - 1, max_bytes, hasher)? {
+                    if !self.hash_object(value, depth - 1, max_bytes, image_budget, hasher)? {
                         return Ok(false);
                     }
                 }
@@ -277,11 +309,11 @@ impl PdfPages<'_> {
             }
             Object::Ref(id, _) => {
                 let resolved = self.document.get(*id)?;
-                return self.hash_object(&resolved, depth - 1, max_bytes, hasher);
+                return self.hash_object(&resolved, depth - 1, max_bytes, image_budget, hasher);
             }
             Object::Stream(stream) => {
                 hasher.update(b"M");
-                if !self.hash_stream_bytes(stream, max_bytes, hasher)? {
+                if !self.hash_stream_bytes(stream, max_bytes, image_budget, hasher)? {
                     return Ok(false);
                 }
                 for key in [
@@ -297,7 +329,14 @@ impl PdfPages<'_> {
                     "N",
                     "Alternate",
                 ] {
-                    if !self.hash_dict_entry(&stream.dict, key, depth - 1, max_bytes, hasher)? {
+                    if !self.hash_dict_entry(
+                        &stream.dict,
+                        key,
+                        depth - 1,
+                        max_bytes,
+                        image_budget,
+                        hasher,
+                    )? {
                         return Ok(false);
                     }
                 }
@@ -306,7 +345,12 @@ impl PdfPages<'_> {
         Ok(true)
     }
 
-    fn pixels(&mut self, image: &PageImage, max_bytes: usize) -> PdfResult<Option<Rgba8>> {
+    fn pixels(
+        &mut self,
+        image: &PageImage,
+        max_bytes: usize,
+        mut image_budget: Option<&mut usize>,
+    ) -> PdfResult<Option<Rgba8>> {
         let Some(id) = image
             .key
             .split_once(' ')
@@ -319,6 +363,9 @@ impl PdfPages<'_> {
             return Ok(None);
         }
         if pixels > (max_bytes / 4) as u64 {
+            if image_budget.is_some() {
+                return Ok(None);
+            }
             return Err(pdf_err(say!("The page images exceed the size limit.")));
         }
         let Object::Stream(stream) = self.document.get(id)? else {
@@ -346,8 +393,13 @@ impl PdfPages<'_> {
                 Some("DeviceCMYK") => 4,
                 _ => return Ok(None),
             };
-            self.document
-                .decode_stream(&stream)?
+            let decoded = match image_budget.as_deref_mut() {
+                Some(budget) => self
+                    .document
+                    .decode_stream_with_budget(&stream, max_bytes, budget)?,
+                None => self.document.decode_stream(&stream)?,
+            };
+            decoded
                 .ok()
                 .filter(|bytes| bytes.len() == pixels as usize * channels)
         };
@@ -360,11 +412,15 @@ impl PdfPages<'_> {
             return Ok(None);
         }
         let mask = match self.document.lookup(dict, "SMask")? {
-            Object::Stream(mask) => self
-                .document
-                .decode_stream(&mask)?
-                .ok()
-                .filter(|bytes| bytes.len() == pixels),
+            Object::Stream(mask) => {
+                let decoded = match image_budget {
+                    Some(budget) => self
+                        .document
+                        .decode_stream_with_budget(&mask, max_bytes, budget)?,
+                    None => self.document.decode_stream(&mask)?,
+                };
+                decoded.ok().filter(|bytes| bytes.len() == pixels)
+            }
             _ => None,
         };
         let mut data = Vec::with_capacity(4 * pixels);
@@ -484,6 +540,101 @@ mod tests {
             .as_bytes(),
         );
         out
+    }
+
+    fn distinct_images_pdf(page_count: usize, width: u32, height: u32) -> Vec<u8> {
+        let kids: String = (0..page_count)
+            .map(|i| format!("{} 0 R", 5 + 2 * i))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let content = b"BT /F1 12 Tf 20 20 Td (PageText) Tj ET q 100 0 0 100 50 50 cm /I Do Q";
+        let mut objs: Vec<Vec<u8>> = vec![
+            b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+            format!("<</Type/Pages/Count {page_count}/Kids[{kids}]>>").into_bytes(),
+            b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_vec(),
+            [
+                format!("<</Length {}>>stream\n", content.len()).into_bytes(),
+                content.to_vec(),
+                b"\nendstream".to_vec(),
+            ]
+            .concat(),
+        ];
+        let pixel_count = (width as usize) * (height as usize);
+        for i in 0..page_count {
+            let img_id = 6 + 2 * i;
+            objs.push(
+                format!(
+                    "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]/Contents 4 0 R/Resources<</Font<</F1 3 0 R>>/XObject<</I {img_id} 0 R>>>>>>"
+                )
+                .into_bytes(),
+            );
+            let mut raw = Vec::with_capacity(3 * pixel_count);
+            let rgb = [i as u8, 0x20, 0x40];
+            for _ in 0..pixel_count {
+                raw.extend_from_slice(&rgb);
+            }
+            let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
+            enc.write_all(&raw).expect("compress image");
+            let compressed = enc.finish().expect("finish zlib");
+            objs.push(
+                [
+                    format!(
+                        "<</Type/XObject/Subtype/Image/Width {width}/Height {height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode/Length {}>>stream\n",
+                        compressed.len()
+                    )
+                    .into_bytes(),
+                    compressed,
+                    b"\nendstream".to_vec(),
+                ]
+                .concat(),
+            );
+        }
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offs = Vec::with_capacity(objs.len());
+        for (i, obj) in objs.iter().enumerate() {
+            offs.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+            out.extend_from_slice(obj);
+            out.extend_from_slice(b"\nendobj\n");
+        }
+        let xref = out.len();
+        out.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes(),
+        );
+        for off in offs {
+            out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!(
+                "trailer<</Size {}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n",
+                objs.len() + 1
+            )
+            .as_bytes(),
+        );
+        out
+    }
+
+    #[test]
+    fn collect_with_image_digests_handles_25_distinct_large_images_and_over_budget_fallback() {
+        let context = Context::pure();
+        let pdf_25 = distinct_images_pdf(25, 1000, 1000);
+        let (pages, digests) = crate::extract_pdf_pages(&pdf_25, &context)
+            .expect("open 25-image pdf")
+            .collect_with_image_digests(16 << 20)
+            .expect("collect 25 distinct images without decode-budget failure");
+        assert_eq!(pages.len(), 25);
+        assert_eq!(digests.len(), 25);
+
+        let pdf_small = distinct_images_pdf(6, 200, 200);
+        let (pages_cap, digests_cap) = crate::extract_pdf_pages(&pdf_small, &context)
+            .expect("open 6-image pdf")
+            .collect_with_image_digests_budget(16 << 20, 3 * 3 * 200 * 200)
+            .expect("over-budget images must not abort page text extraction");
+        assert_eq!(pages_cap.len(), 6);
+        assert_eq!(digests_cap.len(), 3);
+        assert!(pages_cap[5].items.iter().any(
+            |item| matches!(item, weavon_pages::PageItem::GlyphRun(run) if run.text == "PageText")
+        ));
     }
 
     #[test]
