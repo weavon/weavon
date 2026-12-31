@@ -1,3 +1,3 @@
 ### Fixed
 
-- Wake the `weavon-server` SSE listener accept and shutdown loop without polling on a fixed sleep interval.
+- On Unix, wake the SSE listener when a connection arrives. On all platforms, let the listener shut down without a new connection.
