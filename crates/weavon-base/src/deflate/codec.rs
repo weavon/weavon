@@ -43,18 +43,7 @@ const DISTANCE_BITS: [u8; 30] = [
     13,
 ];
 
-fn adler(data: &[u8]) -> [u8; 4] {
-    let (mut a, mut b) = (1u32, 0u32);
-    for chunk in data.chunks(5552) {
-        for &byte in chunk {
-            a += u32::from(byte);
-            b += a;
-        }
-        a %= 65521;
-        b %= 65521;
-    }
-    (b << 16 | a).to_be_bytes()
-}
+use crate::hash::adler32 as adler;
 
 struct Bits<'a> {
     data: &'a [u8],

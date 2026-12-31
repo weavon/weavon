@@ -28,6 +28,9 @@ pub fn is_worker_start(first: &str) -> bool {
 /// parent and the key that the child sends first.
 pub const CHANNEL_VARIABLE: &str = "WEAVON_WORKER_CHANNEL";
 
+/// Environment variable marking child processes spawned under an MCP session.
+pub const MCP_CONTEXT_VARIABLE: &str = "WEAVON_MCP_CONTEXT";
+
 const VERSION: &str = concat!("weavon ", env!("CARGO_PKG_VERSION"), " (worker protocol 1)");
 
 const MAX_VERSION: usize = 256;
@@ -272,13 +275,17 @@ impl Child {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let key = new_key();
         let port = listener.local_addr()?.port();
-        let mut process = Command::new(program)
+        let mut command = Command::new(program);
+        command
             .args([WORKER_ARGUMENT, kind, &limit.bytes().to_string()])
             .env(CHANNEL_VARIABLE, weavon_ast::join_text!(port, " ", key))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()?;
+            .stderr(Stdio::piped());
+        if kind == "mcp" {
+            command.env(MCP_CONTEXT_VARIABLE, "nested");
+        }
+        let mut process = command.spawn()?;
         let stderr = process.stderr.take();
         let mut child = Self {
             process,

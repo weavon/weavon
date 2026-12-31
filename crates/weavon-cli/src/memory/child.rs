@@ -19,6 +19,11 @@ use weavon::memory::{ALLOCATION_FAILURE, MEMORY_EXIT_CODE, MemoryLimit, STOP_MAR
 
 use super::OnStop;
 
+mod report_probe;
+pub(crate) use report_probe::{
+    PROBE_MAX_FORMAT_NAME, ReportProbeSpec, is_report_probe, run_report_probe, serve_report_probe,
+};
+
 const CHILD_ARGUMENT: &str = "__weavon-limited";
 
 const RECORD_VARIABLE: &str = "WEAVON_OUTPUT_RECORD";

@@ -1218,8 +1218,8 @@ class TestSingleSourceFacts(unittest.TestCase):
                 stale_lines,
                 [
                     ("crates/weavon-buildutil/src/cli_spec.tsv", 185),
-                    ("crates/weavon-buildutil/src/cli_spec.tsv", 193),
-                    ("crates/weavon-buildutil/src/cli_spec.tsv", 231),
+                    ("crates/weavon-buildutil/src/cli_spec.tsv", 194),
+                    ("crates/weavon-buildutil/src/cli_spec.tsv", 232),
                 ],
             )
 

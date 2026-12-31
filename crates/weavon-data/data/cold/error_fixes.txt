@@ -12,6 +12,7 @@ E_INPUT	weavon inspect FILE
 E_INPUT_NOT_TEXT	--from FORMAT
 E_IO	weavon inspect FILE
 E_LIMIT	--max-memory MIB
+E_LOCAL_ONLY	weavon report INPUT -o bug.zip
 E_NO_MATCH	weavon inspect FILE --json
 E_NO_TEMPLATE	--template FILE
 E_OCR_FAILED	weavon doctor
@@ -24,6 +25,10 @@ E_PARTIAL	weavon build DIR --keep-going
 E_PASSWORD	--password-env NAME
 E_PDF_PROGRAM_NOT_FOUND	--pdf-engine=embedded
 E_PERMISSION	weavon doctor
+E_REPORT_LIMIT	weavon report INPUT -o bug.zip --timeout 120
+E_REPORT_NEEDS_PRIVATE_TEXT	weavon report --help
+E_REPORT_NOT_REPRODUCIBLE	weavon report --help
+E_REPORT_UNSAFE	weavon report --help
 E_RESOURCE_NOT_FOUND	--resource-path DIR
 E_SANDBOX	weavon help convert
 E_TEMPLATE	--template FILE

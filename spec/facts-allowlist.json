@@ -25,6 +25,12 @@
       "reason": "Fixed input and record limits of the evidence format."
     },
     {
+      "path": "docs/NATIVE_FEATURES.md",
+      "text": "The command reads a local regular file up to 64 MiB without following symbolic links, runs the conversion in an isolated child process with no network access, rebuilds the structure from fixed synthetic tokens, shrinks the case by delta debugging, reopens the archive, and verifies every decoded string with the all-profile redactor before writing the ZIP atomically. Conversions that exit with code 0 or fail to reproduce one consistent failure signature are refused with `E_REPORT_NOT_REPRODUCIBLE` and exit code 4 without writing an archive.",
+      "class": "not-a-fact",
+      "reason": "Fixed MAX_INPUT size limit of weavon report."
+    },
+    {
       "path": "tools/check_ooxml_package.py",
       "text": "The tool reads no entry above 64 MiB and no entry above 1 MiB with a",
       "class": "not-a-fact",

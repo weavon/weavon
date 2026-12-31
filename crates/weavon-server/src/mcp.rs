@@ -458,6 +458,9 @@ impl McpServer {
         message_len: usize,
         version: ProtocolVersion,
     ) -> Result<String, Fail> {
+        if is_local_only_tool(params) {
+            return Ok(tools::failure(local_only_error(), version));
+        }
         match &self.config.isolation {
             Isolation::InProcess => self.call_tool(params, deadline, version),
             Isolation::Children(program) => {
@@ -476,6 +479,9 @@ impl McpServer {
         let name = param("name")
             .and_then(|name| name.as_str())
             .ok_or((INVALID_PARAMS, "missing tool name".to_owned()))?;
+        if name == "report" {
+            return Ok(tools::failure(local_only_error(), version));
+        }
         let tool = tools::find(name)
             .ok_or_else(|| (INVALID_PARAMS, weavon_data::concat2("unknown tool: ", name)))?;
         let raw_args = param("arguments");
@@ -487,6 +493,20 @@ impl McpServer {
         }
         Ok(result)
     }
+}
+
+fn is_local_only_tool(params: Option<JsonValue<'_>>) -> bool {
+    params
+        .and_then(|params| params.lookup("name"))
+        .and_then(|name| name.as_str())
+        == Some("report")
+}
+
+fn local_only_error() -> ToolError {
+    ToolError::new(
+        "E_LOCAL_ONLY",
+        cold!("report is local CLI only and cannot run over MCP."),
+    )
 }
 
 /// MCP permits a string or an integer as a request id.
@@ -913,5 +933,56 @@ mod tests {
             bad_mode.contains(r#""isError":true"#) && bad_mode.contains("invalid `mode`"),
             "{bad_mode}"
         );
+    }
+
+    #[test]
+    fn report_tool_is_refused_with_e_local_only_before_file_open_or_child_spawn() {
+        let dir = temp_root("report-local-only");
+        let missing_program = dir.join("never-spawned-weavon");
+        let missing_input = dir.join("never-opened.docx");
+        let out_zip = dir.join("never-written.zip");
+        for isolation in [Isolation::InProcess, Isolation::Children(missing_program)] {
+            let server = McpServer::new(McpConfig {
+                root: Some(dir.clone()),
+                allow_write: true,
+                isolation,
+                ..McpConfig::default()
+            })
+            .unwrap();
+            let list = server
+                .handle(br#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+                .unwrap();
+            assert_eq!(list.matches(r#""inputSchema""#).count(), 6);
+            assert!(!list.contains(r#""name":"report""#), "{list}");
+
+            let req = tool_call(
+                "report",
+                json!({
+                    "path": missing_input.to_string_lossy(),
+                    "output": out_zip.to_string_lossy()
+                }),
+            );
+            let reply_v2025 = session(&server, "2025-06-18", std::slice::from_ref(&req)).remove(0);
+            assert_eq!(reply_v2025["result"]["isError"], true, "{reply_v2025}");
+            assert_eq!(
+                reply_v2025["result"]["structuredContent"]["diagnostics"][0]["code"],
+                "E_LOCAL_ONLY",
+                "{reply_v2025}"
+            );
+
+            let reply_v2025_03 = session(&server, "2025-03-26", &[req]).remove(0);
+            assert_eq!(
+                reply_v2025_03["result"]["isError"], true,
+                "{reply_v2025_03}"
+            );
+            assert!(
+                reply_v2025_03["result"]["content"][0]["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("local CLI only")),
+                "{reply_v2025_03}"
+            );
+            assert!(!out_zip.exists(), "MCP refusal must write zero bytes");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

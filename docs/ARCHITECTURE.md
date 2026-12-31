@@ -8,7 +8,7 @@ Weavon converts a document in three steps, as Pandoc does.
 
 ## Workspace crates
 
-The <!-- fact:crates -->75<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->74 of 75<!-- /fact -->).
+The <!-- fact:crates -->76<!-- /fact --> workspace members are in [`Cargo.toml`](../Cargo.toml). Each crate link opens its manifest and dependency list. [`adr/0006-crates.md`](adr/0006-crates.md) gives the layer of each crate and the dependencies that each layer permits, and `tools/adr/check_crates.py` checks them. The publish workflow publishes each crate except `weavon-harness` to crates.io (<!-- fact:crates_published_of -->75 of 76<!-- /fact -->).
 
 ### Core and library
 
@@ -23,6 +23,7 @@ The <!-- fact:crates -->75<!-- /fact --> workspace members are in [`Cargo.toml`]
 | [`weavon-data`](../crates/weavon-data/Cargo.toml) | Embedded templates, document labels, language aliases, and citation data. |
 | [`weavon-layout`](../crates/weavon-layout/Cargo.toml) | Text layout, indentation, and line wrapping. |
 | [`weavon-opc-kernel`](../crates/weavon-opc-kernel/Cargo.toml) | ZIP archives, Office packages, exact XML edits, and part identities with no `std` and no system access. It copies each entry that an edit does not change byte for byte. |
+| [`weavon-report-shrink`](../crates/weavon-report-shrink/Cargo.toml) | Bounded, scrub-first synthetic reduction for local bug reports with no `std` and no system access. |
 | [`weavon`](../crates/weavon/Cargo.toml) | Public library, registry of document formats, Cargo format features, and batch cache. |
 | [`weavon-scene`](../crates/weavon-scene/Cargo.toml) | Format-neutral layout model of a source document, its link to the document tree, and the access to it through the conversion context. |
 | [`weavon-pages`](../crates/weavon-pages/Cargo.toml) | Positioned pages, page boxes, the binary page form, and a page list with a memory budget. |

@@ -118,6 +118,10 @@ pub(crate) fn failure(error: &Error, address: Option<&str>) -> String {
     write_error(&error.record(&message, address))
 }
 
+pub(crate) fn write_record(record: &weavon::error::ErrorRecord<'_>) -> String {
+    write_error(record)
+}
+
 fn write_error(record: &weavon::error::ErrorRecord<'_>) -> String {
     let json = record.json();
     let _ = stderr::text(&weavon_data::concat2(&json, "\n"));

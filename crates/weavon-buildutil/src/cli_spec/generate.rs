@@ -61,13 +61,18 @@ fn legacy(
 ) -> io::Result<()> {
     let mut all: Vec<_> = spec.rows("legacy").collect();
     all.sort_by_key(|r| r.id);
-    let commands = all
-        .get(..26)
-        .ok_or_else(|| invalid("missing legacy command"))?;
+    let commands: Vec<_> = all
+        .iter()
+        .copied()
+        .filter(|r| !matches!(r.words, "convert" | "server"))
+        .collect();
+    if commands.len() < 26 {
+        return Err(invalid("missing legacy command"));
+    }
     let mut spans = String::new();
     let mut variants = String::new();
     let mut aliases = String::new();
-    for row in commands {
+    for row in &commands {
         variants += &format!("#[doc={:?}] {},", row.summary, row.target);
         spans += &format!("{},", pool.span(row.words)?);
     }
@@ -101,7 +106,7 @@ fn legacy(
         }}
     "#,
         commands.len(),
-        names(commands)
+        names(&commands)
     );
     let mut visible = String::new();
     let enabled = |feature: &str| std::env::var_os(format!("CARGO_FEATURE_{feature}")).is_some();
