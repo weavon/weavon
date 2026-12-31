@@ -652,6 +652,28 @@ class WorkflowAuditTests(GateTestCase):
         workflow = gate.workflow_audit.workflow_yaml.loads((gate.ROOT / ".github/workflows/recipes.yml").read_text())
         self.assertIn("crates/weavon-cli/**", workflow["on"]["pull_request"]["paths"])
 
+    def test_non_rust_inputs_keep_their_ci_checks(self) -> None:
+        required = {
+            "tool-tests", "ecosystem-tests", "release-manifests", "licence-packs",
+            "record-labels", "adr-crates", "determinism-hygiene", "wallclock-tests", "docs-fmt",
+        }
+        for path in (
+            "tools/check_repo_hygiene.py", "tools/site/build_site.py", "scripts/ci_retry.py",
+            "scripts/test_ci_retry.py", "Dockerfile", "skills/weavon/SKILL.md",
+            "devcontainer-feature/weavon/devcontainer-feature.json", "packaging/homebrew/weavon.rb",
+            "packaging/scoop/weavon.json", "packaging/mcp/server.json", "docs/DATA_FILES_LICENCES.md",
+            "spec/pandoc-testsuite.json", "docs/adr/0006-crates.md", "README.md",
+            "tools/determinism-baseline.json", "tools/wallclock_tests.py",
+            ".github/workflows/docker.yml", "scripts/gen_inventory.py", "spec/commonmark-spec.json",
+            "spec/pandoc-testsuite-baseline.json", "spec/proof/a.json", "spec/facts-allowlist.json",
+            "site/index.html", "site/llms.txt", "site/feed.xml", "docs/guide.md", "CHANGELOG.md",
+            "AGENTS.md", ".claude/skills/verify/SKILL.md", "recipes/example.md",
+        ):
+            with self.subTest(path=path):
+                parts = ("1/3", "2/3", "3/3") if ci_changes.needs_rust([path]) else ("docs",)
+                checks = {check.name for part in parts for check in gate.ci_part(part)}
+                self.assertEqual(required - checks, set())
+
     def test_rust_job_paths(self) -> None:
         for paths in [
             ["docs/guide.md"], ["tools/site/build_site.py", "site/index.html"],

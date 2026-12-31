@@ -865,12 +865,17 @@ class LinuxPackageTest(unittest.TestCase):
         gate = next(index for index, step in enumerate(steps) if "--profile dist" in step.get("run", ""))
         self.assertLess(gate, names.index(CI_LINUX_PACKAGE_STEP))
         release = self.package_step["run"]
-        install = r"cargo install \S+ --version \S+ --locked"
-        self.assertEqual(len(re.findall(install, release)), 2)
+        pins = re.findall(r"^cargo install (\S+) --version (\S+) --locked$", release, re.M)
+        self.assertCountEqual(pins, [("cargo-deb", "3.8.0"), ("cargo-generate-rpm", "0.21.1")])
+        versions = dict(pins)
         package_tools, = [step for step in steps if step.get("uses", "").startswith("taiki-e/install-action@")]
-        self.assertRegex(package_tools["uses"], r"^taiki-e/install-action@[0-9a-f]{40}$")
-        pins = re.findall(r"cargo install (\S+) --version (\S+) --locked", release)
-        self.assertEqual(package_tools["with"]["tool"].split(","), [f"{name}@{version}" for name, version in pins])
+        self.assertLess(steps.index(package_tools), steps.index(ci))
+        self.assertEqual(package_tools["if"], ci["if"])
+        self.assertEqual(package_tools["uses"], "taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87")
+        self.assertEqual(package_tools["with"], {"tool": f"cargo-deb@{versions['cargo-deb']}", "fallback": "none"})
+        rpm = f"cargo install cargo-generate-rpm --version {versions['cargo-generate-rpm']} --locked"
+        self.assertEqual(re.findall(r"^cargo install .+$", ci["run"], re.M), [rpm])
+        self.assertLess(ci["run"].index(rpm), ci["run"].index("cargo generate-rpm "))
         self.assertEqual(set(re.findall(r'"\$dist/([^"]+)"', ci["run"])) - {"weavon"},
                          set(re.findall(r'"\$dist/([^"]+)"', release)) - {"weavon"})
         self.assertIn('cargo deb -p weavon-cli --profile dist --no-build --no-strip --output "$out/weavon.deb"', ci["run"])
