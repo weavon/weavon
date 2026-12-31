@@ -8,6 +8,7 @@ import re
 import shlex
 import tomllib
 from collections.abc import Iterator
+from html.parser import HTMLParser
 from pathlib import Path
 
 from hygiene_docs import public_page
@@ -33,9 +34,6 @@ LOSSLESS_NEXT_WORD = re.compile(r"^(DOCX|XLSX|PPTX|Office|Word|Excel|PowerPoint|
 FUTURE_TARGET = re.compile(r"\bby v?(\d+\.\d+\.\d+)\b", re.I)
 INLINE_MARKUP_RE = re.compile(r"[`*_]+")
 FACT_COMMENT_RE = re.compile(r"<!--\s*/?fact(?::[A-Za-z0-9_.-]+)?\s*-->")
-SCRIPT_RE = re.compile(r"<script\b([^>]*)>(.*?)</script>", re.S | re.I)
-STYLE_RE = re.compile(r"<style\b.*?</style>", re.S | re.I)
-JSONLD_TYPE_RE = re.compile(r"""\btype\s*=\s*(?:["']application/ld\+json["']|application/ld\+json(?=\s|$|>))""", re.I)
 JSONLD_SKIP_KEYS = frozenset({"@context", "@type"})
 SITE_RELEASE = re.compile(r"\brelease\s+v?(\d+\.\d+\.\d+)\b", re.I)
 HISTORICAL_RELEASE = re.compile(r'historical\s+release|preserves\s+the\s+release|id="bench-release|href="#release"', re.I)
@@ -202,11 +200,7 @@ def _jsonld_strings(value: object) -> list[str]:
     return []
 
 
-def _replace_script(match: re.Match[str]) -> str:
-    newlines = "\n" * match[0].count("\n")
-    attrs, body = match.group(1), match.group(2)
-    if not JSONLD_TYPE_RE.search(attrs):
-        return newlines
+def _format_jsonld(body: str, newlines: str) -> str:
     try:
         parsed = json.loads(body)
     except json.JSONDecodeError:
@@ -216,6 +210,77 @@ def _replace_script(match: re.Match[str]) -> str:
     return f"<!-- json-ld --> {extracted}{newlines}" if extracted else newlines
 
 
+class _HtmlScriptStyleParser(HTMLParser):
+    def __init__(self, text: str) -> None:
+        super().__init__(convert_charrefs=False)
+        self._text = text
+        self._line_starts = [0]
+        pos = text.find("\n")
+        while pos != -1:
+            self._line_starts.append(pos + 1)
+            pos = text.find("\n", pos + 1)
+        self._active_tag: str | None = None
+        self._active_start = 0
+        self._active_jsonld = False
+        self._active_body: list[str] = []
+        self.replacements: list[tuple[int, int, str]] = []
+
+    def _offset(self) -> int:
+        line, col = self.getpos()
+        return self._line_starts[line - 1] + col
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self._active_tag is None and tag in {"script", "style"}:
+            self._active_tag = tag
+            self._active_start = self._offset()
+            self._active_jsonld = tag == "script" and any(
+                key == "type" and value is not None and value.strip().lower() == "application/ld+json"
+                for key, value in attrs
+            )
+            self._active_body = []
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self._active_tag is None and tag in {"script", "style"}:
+            start = self._offset()
+            raw = self.get_starttag_text() or ""
+            self.replacements.append((start, start + len(raw), "\n" * raw.count("\n")))
+
+    def handle_data(self, data: str) -> None:
+        if self._active_tag is not None:
+            self._active_body.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._active_tag != tag:
+            return
+        end_tag_start = self._offset()
+        gt = self._text.find(">", end_tag_start)
+        end = gt + 1 if gt != -1 else len(self._text)
+        newlines = "\n" * self._text[self._active_start:end].count("\n")
+        if self._active_jsonld:
+            replacement = _format_jsonld("".join(self._active_body), newlines)
+        else:
+            replacement = newlines
+        self.replacements.append((self._active_start, end, replacement))
+        self._active_tag = None
+        self._active_body = []
+
+
+def _mask_html_scripts_and_styles(text: str) -> str:
+    parser = _HtmlScriptStyleParser(text)
+    parser.feed(text)
+    parser.close()
+    if not parser.replacements:
+        return text
+    out: list[str] = []
+    cursor = 0
+    for start, end, replacement in parser.replacements:
+        out.append(text[cursor:start])
+        out.append(replacement)
+        cursor = end
+    out.append(text[cursor:])
+    return "".join(out)
+
+
 def copy_lines(text: str, rel: str) -> Iterator[tuple[int, str]]:
     """Keep the original line number for each command and paragraph."""
 
@@ -223,8 +288,7 @@ def copy_lines(text: str, rel: str) -> Iterator[tuple[int, str]]:
         return "\n" * match[0].count("\n")
 
     if rel.endswith(".html"):
-        text = STYLE_RE.sub(blank, text)
-        text = SCRIPT_RE.sub(_replace_script, text)
+        text = _mask_html_scripts_and_styles(text)
     if rel == "site/feed.xml":
         text = text.partition("</entry>")[0]
     text = re.sub(r"<!-- facts:history-start -->.*?<!-- facts:history-end -->", blank, text, flags=re.S)

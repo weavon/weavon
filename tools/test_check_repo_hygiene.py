@@ -480,6 +480,38 @@ class RepoHygieneTests(unittest.TestCase):
             ],
         )
 
+    def test_whitespace_padded_script_and_style_end_tags_preserve_line_numbers(self) -> None:
+        root = make_clean_repo(self.tmp)
+        make_command_contract(root)
+        write(
+            root,
+            "site/clean.html",
+            "<script>\nconst ignored = 'Pandoc 3.13 ergonomics';\n</script >\n"
+            "<style>\n.hero { background: landscape; /* ergonomics */ }\n</style >\n"
+            '<script type="application/ld+json">\n{"@type":"WebPage","name":"Weavon 0.3.0","description":"Matches Pandoc 3.14."}\n</script >\n'
+            "<p>Weavon 0.3.0 targets Pandoc 3.14.</p>\n",
+        )
+        write(
+            root,
+            "site/planted.html",
+            "<script>\nconst ignored = 'Pandoc 3.13 ergonomics';\n</script >\n"
+            "<style>\n.hero { content: 'ergonomics'; }\n</style >\n"
+            '<script type="application/ld+json">\n'
+            '{"@type":"FAQPage","text":"Pandoc 3.13 with great ergonomics."}\n'
+            "</script >\n"
+            "<p>Line 10 stays clean.</p>\n"
+            "<p>Line 11 has stale Pandoc 3.13.</p>\n",
+        )
+        results = hygiene.run_checks(root, only=["public-copy"])["public-copy"]
+        self.assertEqual(
+            results,
+            [
+                "site/planted.html:7: replace 'ergonomics' with plain language",
+                "site/planted.html:7: stale Pandoc 3.13, expected 3.14",
+                "site/planted.html:11: stale Pandoc 3.13, expected 3.14",
+            ],
+        )
+
     def test_overclaims_lossless_office_and_expired_future_targets_fail(self) -> None:
         root = make_clean_repo(self.tmp)
         make_command_contract(root)
