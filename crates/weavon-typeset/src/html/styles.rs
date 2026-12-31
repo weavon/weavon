@@ -1,4 +1,5 @@
 use weavon_ast::{Block, Inline, Pandoc};
+use weavon_core::HtmlStyleEntry;
 use weavon_core::shared::css_media::{
     PrintMediaEval, evaluate_print_media_query_list, truncate_utf8,
 };
@@ -117,6 +118,43 @@ impl Collector {
         }
     }
 
+    fn push_captured(&mut self, media: Option<&str>, css: &str) {
+        if css.trim().is_empty() {
+            return;
+        }
+        let media = media.map(str::trim).filter(|m| !m.is_empty());
+        let eval = match media {
+            Some(query) => evaluate_print_media_query_list(query),
+            None => PrintMediaEval::Applies,
+        };
+        match eval {
+            PrintMediaEval::Skipped => {}
+            PrintMediaEval::Unsupported => {
+                if self.unsupported_count < MAX_UNSUPPORTED_MEDIA_BLOCKS {
+                    let preview = truncate_utf8(css, MAX_UNSUPPORTED_PREVIEW_BYTES);
+                    if !preview.trim().is_empty() {
+                        self.unsupported_count += 1;
+                        self.out
+                            .push((media.map(str::to_owned), preview.to_owned()));
+                    }
+                }
+            }
+            PrintMediaEval::Applies => {
+                let remaining = MAX_STYLE_BYTES.saturating_sub(self.bytes);
+                let slice = truncate_utf8(css, remaining);
+                self.bytes += slice.len();
+                if !slice.trim().is_empty() {
+                    self.out.push((media.map(str::to_owned), slice.to_owned()));
+                }
+                if let Some(tail) = css.get(slice.len()..)
+                    && !tail.trim().is_empty()
+                {
+                    self.truncated = true;
+                }
+            }
+        }
+    }
+
     fn finish_style(&mut self, mode: CaptureMode, media: &mut Option<String>, css: &mut String) {
         if mode != CaptureMode::Ignore && !css.trim().is_empty() {
             if mode == CaptureMode::Unsupported {
@@ -135,88 +173,115 @@ impl Collector {
 /// media queries. Returns `(blocks, truncated)` where `truncated` is `true`
 /// when applicable CSS exceeded the collection byte limit.
 pub fn extract_style_blocks(doc: &Pandoc) -> (Vec<(Option<String>, String)>, bool) {
-    let mut collector = Collector::default();
-    let mut blocks: Vec<&Block> = doc.blocks.iter().rev().collect();
+    extract_document_style_blocks(doc, &[], false)
+}
+
+/// Extracts `<style>` elements from `doc` and interleaves side-channel
+/// `head_styles` at their recorded top-level block indices, enforcing one
+/// shared collection byte budget in true document order.
+pub fn extract_document_style_blocks(
+    doc: &Pandoc,
+    head_styles: &[HtmlStyleEntry],
+    head_truncated: bool,
+) -> (Vec<(Option<String>, String)>, bool) {
+    let mut collector = Collector {
+        truncated: head_truncated,
+        ..Collector::default()
+    };
+    let mut blocks: Vec<&Block> = Vec::new();
     let mut inlines: Vec<&Inline> = Vec::new();
-    while let Some(block) = blocks.pop() {
-        match block {
-            Block::RawBlock(raw) => collector.scan_raw_html(&raw.0.0, &raw.1),
-            Block::Plain(xs) | Block::Para(xs) => inlines.extend(xs.iter().rev()),
-            Block::LineBlock(lines) => {
-                for line in lines.iter().rev() {
-                    inlines.extend(line.iter().rev());
-                }
-            }
-            Block::Header(h) => inlines.extend(h.2.iter().rev()),
-            Block::BlockQuote(children) => blocks.extend(children.iter().rev()),
-            Block::Div(d) => blocks.extend(d.1.iter().rev()),
-            Block::BulletList(items) => {
-                for item in items.iter().rev() {
-                    blocks.extend(item.iter().rev());
-                }
-            }
-            Block::OrderedList(o) => {
-                for item in o.1.iter().rev() {
-                    blocks.extend(item.iter().rev());
-                }
-            }
-            Block::DefinitionList(items) => {
-                for (term, defs) in items.iter().rev() {
-                    for def in defs.iter().rev() {
-                        blocks.extend(def.iter().rev());
-                    }
-                    inlines.extend(term.iter().rev());
-                }
-            }
-            Block::Figure(f) => {
-                blocks.extend(f.2.iter().rev());
-                blocks.extend(f.1.long.iter().rev());
-            }
-            Block::Table(t) => {
-                for row in t.foot.rows.iter().rev() {
-                    for cell in row.cells.iter().rev() {
-                        blocks.extend(cell.content.iter().rev());
+    let mut head_idx = 0usize;
+    for (block_idx, top_block) in doc.blocks.iter().enumerate() {
+        while let Some(entry) = head_styles.get(head_idx)
+            && entry.before_block <= block_idx
+        {
+            collector.push_captured(entry.media.as_deref(), entry.css.as_str());
+            head_idx += 1;
+        }
+        blocks.push(top_block);
+        while let Some(block) = blocks.pop() {
+            match block {
+                Block::RawBlock(raw) => collector.scan_raw_html(&raw.0.0, &raw.1),
+                Block::Plain(xs) | Block::Para(xs) => inlines.extend(xs.iter().rev()),
+                Block::LineBlock(lines) => {
+                    for line in lines.iter().rev() {
+                        inlines.extend(line.iter().rev());
                     }
                 }
-                for body in t.bodies.iter().rev() {
-                    for row in body.body.iter().rev().chain(body.head.iter().rev()) {
+                Block::Header(h) => inlines.extend(h.2.iter().rev()),
+                Block::BlockQuote(children) => blocks.extend(children.iter().rev()),
+                Block::Div(d) => blocks.extend(d.1.iter().rev()),
+                Block::BulletList(items) => {
+                    for item in items.iter().rev() {
+                        blocks.extend(item.iter().rev());
+                    }
+                }
+                Block::OrderedList(o) => {
+                    for item in o.1.iter().rev() {
+                        blocks.extend(item.iter().rev());
+                    }
+                }
+                Block::DefinitionList(items) => {
+                    for (term, defs) in items.iter().rev() {
+                        for def in defs.iter().rev() {
+                            blocks.extend(def.iter().rev());
+                        }
+                        inlines.extend(term.iter().rev());
+                    }
+                }
+                Block::Figure(f) => {
+                    blocks.extend(f.2.iter().rev());
+                    blocks.extend(f.1.long.iter().rev());
+                }
+                Block::Table(t) => {
+                    for row in t.foot.rows.iter().rev() {
                         for cell in row.cells.iter().rev() {
                             blocks.extend(cell.content.iter().rev());
                         }
                     }
-                }
-                for row in t.head.rows.iter().rev() {
-                    for cell in row.cells.iter().rev() {
-                        blocks.extend(cell.content.iter().rev());
+                    for body in t.bodies.iter().rev() {
+                        for row in body.body.iter().rev().chain(body.head.iter().rev()) {
+                            for cell in row.cells.iter().rev() {
+                                blocks.extend(cell.content.iter().rev());
+                            }
+                        }
                     }
+                    for row in t.head.rows.iter().rev() {
+                        for cell in row.cells.iter().rev() {
+                            blocks.extend(cell.content.iter().rev());
+                        }
+                    }
+                    blocks.extend(t.caption.long.iter().rev());
                 }
-                blocks.extend(t.caption.long.iter().rev());
+                Block::CodeBlock(_) | Block::HorizontalRule => {}
             }
-            Block::CodeBlock(_) | Block::HorizontalRule => {}
-        }
-        while let Some(inline) = inlines.pop() {
-            match inline {
-                Inline::RawInline(raw) => collector.scan_raw_html(&raw.0.0, &raw.1),
-                Inline::Emph(xs)
-                | Inline::Underline(xs)
-                | Inline::Strong(xs)
-                | Inline::Strikeout(xs)
-                | Inline::Superscript(xs)
-                | Inline::Subscript(xs)
-                | Inline::SmallCaps(xs) => inlines.extend(xs.iter().rev()),
-                Inline::Quoted(_, xs) => inlines.extend(xs.iter().rev()),
-                Inline::Cite(c) => inlines.extend(c.1.iter().rev()),
-                Inline::Link(l) | Inline::Image(l) => inlines.extend(l.1.iter().rev()),
-                Inline::Span(s) => inlines.extend(s.1.iter().rev()),
-                Inline::Note(note_blocks) => blocks.extend(note_blocks.iter().rev()),
-                Inline::Str(_)
-                | Inline::Space
-                | Inline::SoftBreak
-                | Inline::LineBreak
-                | Inline::Code(_)
-                | Inline::Math(..) => {}
+            while let Some(inline) = inlines.pop() {
+                match inline {
+                    Inline::RawInline(raw) => collector.scan_raw_html(&raw.0.0, &raw.1),
+                    Inline::Emph(xs)
+                    | Inline::Underline(xs)
+                    | Inline::Strong(xs)
+                    | Inline::Strikeout(xs)
+                    | Inline::Superscript(xs)
+                    | Inline::Subscript(xs)
+                    | Inline::SmallCaps(xs) => inlines.extend(xs.iter().rev()),
+                    Inline::Quoted(_, xs) => inlines.extend(xs.iter().rev()),
+                    Inline::Cite(c) => inlines.extend(c.1.iter().rev()),
+                    Inline::Link(l) | Inline::Image(l) => inlines.extend(l.1.iter().rev()),
+                    Inline::Span(s) => inlines.extend(s.1.iter().rev()),
+                    Inline::Note(note_blocks) => blocks.extend(note_blocks.iter().rev()),
+                    Inline::Str(_)
+                    | Inline::Space
+                    | Inline::SoftBreak
+                    | Inline::LineBreak
+                    | Inline::Code(_)
+                    | Inline::Math(..) => {}
+                }
             }
         }
+    }
+    for entry in head_styles.get(head_idx..).unwrap_or(&[]) {
+        collector.push_captured(entry.media.as_deref(), entry.css.as_str());
     }
     (collector.out, collector.truncated)
 }

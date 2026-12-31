@@ -8,7 +8,9 @@ use std::path::Path;
 use weavon::ast::walk::{Visitor, VisitorMut, query, walk_inlines_mut, walk_mut};
 use weavon::ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target, Text};
 use weavon::shared::{IntoText, is_scheme_url, percent_decode};
-use weavon::{Context, FormatId, FormatSpec, MediaBag, MediaItem, ReaderOptions, formats};
+use weavon::{
+    Context, FormatId, FormatSpec, HtmlStyleEntry, MediaBag, MediaItem, ReaderOptions, formats,
+};
 use weavon_archive::media::image_size_and_mime;
 
 use super::input::{self, InputReader, RawInput};
@@ -78,21 +80,24 @@ pub(in crate::convert) struct JoinedRead {
     parts: Vec<JoinedPart>,
     images: Vec<(Text, MediaItem)>,
     image_files: HashSet<Text>,
-    html_head_styles: Vec<(Option<Text>, Text)>,
-    html_head_styles_truncated: bool,
     reusable: bool,
 }
 
 #[derive(Default)]
 pub(super) struct HtmlStyleAccumulator {
-    styles: Vec<(Option<Text>, Text)>,
+    styles: Vec<HtmlStyleEntry>,
     bytes: usize,
     unsupported: usize,
     truncated: bool,
 }
 
 impl HtmlStyleAccumulator {
-    pub(super) fn push(&mut self, styles: Vec<(Option<Text>, Text)>, truncated: bool) {
+    pub(super) fn push(
+        &mut self,
+        styles: Vec<HtmlStyleEntry>,
+        truncated: bool,
+        block_offset: usize,
+    ) {
         use weavon::shared::css_media::{
             PrintMediaEval, evaluate_print_media_query_list, truncate_utf8,
         };
@@ -101,8 +106,9 @@ impl HtmlStyleAccumulator {
         const MAX_UNSUPPORTED_MEDIA_BLOCKS: usize = 64;
 
         self.truncated |= truncated;
-        for (media, css) in styles {
-            let eval = match media.as_deref() {
+        for mut entry in styles {
+            entry.before_block = entry.before_block.saturating_add(block_offset);
+            let eval = match entry.media.as_deref() {
                 Some(query) => evaluate_print_media_query_list(query),
                 None => PrintMediaEval::Applies,
             };
@@ -111,21 +117,25 @@ impl HtmlStyleAccumulator {
                 PrintMediaEval::Unsupported => {
                     if self.unsupported < MAX_UNSUPPORTED_MEDIA_BLOCKS {
                         self.unsupported += 1;
-                        self.styles.push((media, css));
+                        self.styles.push(entry);
                     }
                 }
                 PrintMediaEval::Applies => {
                     let remaining = MAX_JOINED_STYLE_BYTES.saturating_sub(self.bytes);
-                    if css.len() <= remaining {
-                        self.bytes += css.len();
-                        self.styles.push((media, css));
+                    if entry.css.len() <= remaining {
+                        self.bytes += entry.css.len();
+                        self.styles.push(entry);
                     } else {
-                        let slice = truncate_utf8(&css, remaining);
+                        let slice = truncate_utf8(&entry.css, remaining);
                         if !slice.trim().is_empty() {
                             self.bytes += slice.len();
-                            self.styles.push((media, Text::new(slice)));
+                            self.styles.push(HtmlStyleEntry {
+                                before_block: entry.before_block,
+                                media: entry.media,
+                                css: Text::new(slice),
+                            });
                         }
-                        if let Some(tail) = css.get(slice.len()..)
+                        if let Some(tail) = entry.css.get(slice.len()..)
                             && !tail.trim().is_empty()
                         {
                             self.truncated = true;
@@ -136,7 +146,7 @@ impl HtmlStyleAccumulator {
         }
     }
 
-    pub(super) fn finish(self) -> (Vec<(Option<Text>, Text)>, bool) {
+    pub(super) fn finish(self) -> (Vec<HtmlStyleEntry>, bool) {
         (self.styles, self.truncated)
     }
 }
@@ -147,6 +157,8 @@ struct JoinedPart {
     media: MediaBag,
     source: String,
     expand_charts: bool,
+    html_head_styles: Vec<HtmlStyleEntry>,
+    html_head_styles_truncated: bool,
 }
 
 impl JoinedRead {
@@ -192,13 +204,16 @@ impl JoinedRead {
             parts.push(Part {
                 doc: part.doc,
                 media: part.media,
+                html_head_styles: part.html_head_styles,
+                html_head_styles_truncated: part.html_head_styles_truncated,
             });
         }
-        let joined = join_parts(parts, &self.image_files, &mut context.media);
+        let (joined, html_head_styles, html_head_styles_truncated) =
+            join_parts(parts, &self.image_files, &mut context.media);
         for (path, item) in self.images {
             context.media.insert(path, item);
         }
-        context.set_html_head_styles(self.html_head_styles, self.html_head_styles_truncated);
+        context.set_html_head_styles(html_head_styles, html_head_styles_truncated);
         Ok(joined)
     }
 }
@@ -258,7 +273,6 @@ impl JoinReader {
         let mut parts = Vec::new();
         let mut images = Vec::new();
         let mut image_files = HashSet::new();
-        let mut html_styles = HtmlStyleAccumulator::default();
         for input in raw {
             let name = input.name.clone();
             let path = media_name(&name);
@@ -275,6 +289,8 @@ impl JoinReader {
                     media: MediaBag::default(),
                     source: name,
                     expand_charts: false,
+                    html_head_styles: Vec::new(),
+                    html_head_styles_truncated: false,
                 });
                 continue;
             }
@@ -296,8 +312,7 @@ impl JoinReader {
                 }
                 None => self.read_in_own_format(settings, input, options, context)?,
             };
-            let (part_styles, part_truncated) = context.take_html_head_styles();
-            html_styles.push(part_styles, part_truncated);
+            let (html_head_styles, html_head_styles_truncated) = context.take_html_head_styles();
             reusable &= part_reusable;
             let media = std::mem::replace(&mut context.media, earlier_media);
             if let Some(paths) = &file_scope
@@ -305,26 +320,30 @@ impl JoinReader {
             {
                 input::scope_file(&mut doc, &own_format, prefix, paths);
             }
-            let mut part = Part { doc, media };
+            let mut part = Part {
+                doc,
+                media,
+                html_head_styles,
+                html_head_styles_truncated,
+            };
             resolve_image_paths(&mut part, &name, &mut image_files, context);
             parts.push(JoinedPart {
                 doc: part.doc,
                 media: part.media,
                 source: name,
                 expand_charts,
+                html_head_styles: part.html_head_styles,
+                html_head_styles_truncated: part.html_head_styles_truncated,
             });
         }
         // The spans and the source package belong to one input, not to the
         // joined document.
         *context.span_table_mut() = weavon::SpanTable::default();
         context.set_office_shadow(None);
-        let (html_head_styles, html_head_styles_truncated) = html_styles.finish();
         Ok(JoinedRead {
             parts,
             images,
             image_files,
-            html_head_styles,
-            html_head_styles_truncated,
             reusable,
         })
     }
@@ -392,6 +411,8 @@ fn include(
 struct Part {
     doc: Pandoc,
     media: MediaBag,
+    html_head_styles: Vec<HtmlStyleEntry>,
+    html_head_styles_truncated: bool,
 }
 
 fn media_name(path: &str) -> &str {
@@ -409,7 +430,7 @@ fn resolve_image_paths(
         .and_then(Path::to_str)
         .filter(|folder| !folder.is_empty() && !super::is_http_url(input));
     let host = context.host();
-    let Part { doc, media } = part;
+    let Part { doc, media, .. } = part;
     walk_inlines_mut(doc, |inline| {
         let Inline::Image(b) = inline else {
             return;
@@ -439,10 +460,21 @@ fn resolve_image_paths(
 /// Joins the parts. An identifier that an earlier part has, and a media path
 /// that an earlier part or an image file has, get a new name in the later
 /// part.
-fn join_parts(parts: Vec<Part>, image_files: &HashSet<Text>, all_media: &mut MediaBag) -> Pandoc {
+fn join_parts(
+    parts: Vec<Part>,
+    image_files: &HashSet<Text>,
+    all_media: &mut MediaBag,
+) -> (Pandoc, Vec<HtmlStyleEntry>, bool) {
     let mut joined = Pandoc::default();
     let mut all_ids = HashSet::new();
-    for Part { mut doc, media } in parts {
+    let mut html_styles = HtmlStyleAccumulator::default();
+    for Part {
+        mut doc,
+        media,
+        html_head_styles,
+        html_head_styles_truncated,
+    } in parts
+    {
         let mut renames = Renames::default();
         for (path, item) in media.iter() {
             let is_used = |path: &str| {
@@ -473,9 +505,15 @@ fn join_parts(parts: Vec<Part>, image_files: &HashSet<Text>, all_media: &mut Med
         all_ids.extend(ids.0);
         walk_mut(&mut doc, &mut renames);
         join_meta(&mut joined.meta, doc.meta);
+        html_styles.push(
+            html_head_styles,
+            html_head_styles_truncated,
+            joined.blocks.len(),
+        );
         joined.blocks.extend(doc.blocks);
     }
-    joined
+    let (styles, truncated) = html_styles.finish();
+    (joined, styles, truncated)
 }
 
 fn join_meta(joined: &mut Meta, part: Meta) {

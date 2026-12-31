@@ -437,26 +437,20 @@ pub(super) fn document_css_blocks(
     native: bool,
     context: &mut Context,
 ) -> DocumentCss {
-    let mut document = Vec::new();
-    let mut document_truncated = false;
-    if native {
-        document_truncated |= context.html_head_styles_truncated();
-        for (media, css) in context.html_head_styles() {
-            if !css.trim().is_empty() {
-                document.push(OwnedStyleBlock {
-                    media: media.as_ref().map(|m| m.as_str().to_owned()),
-                    css: css.as_str().to_owned(),
-                });
-            }
-        }
-    }
-    let (raw_blocks, raw_truncated) = html::extract_style_blocks(doc);
-    document_truncated |= raw_truncated;
-    for (media, css) in raw_blocks {
-        if !css.trim().is_empty() {
-            document.push(OwnedStyleBlock { media, css });
-        }
-    }
+    let (head_styles, head_truncated) = if native {
+        (
+            context.html_head_styles(),
+            context.html_head_styles_truncated(),
+        )
+    } else {
+        (&[][..], false)
+    };
+    let (merged_blocks, document_truncated) =
+        html::extract_document_style_blocks(doc, head_styles, head_truncated);
+    let document: Vec<OwnedStyleBlock> = merged_blocks
+        .into_iter()
+        .map(|(media, css)| OwnedStyleBlock { media, css })
+        .collect();
     let mut explicit = options
         .css
         .clone()

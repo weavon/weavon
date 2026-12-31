@@ -292,11 +292,11 @@ pub(crate) struct Parser<'a> {
     pub(crate) note_ref_blocks: Vec<usize>,
     /// The metadata of the `head` element, in source order.
     pub(crate) meta: Vec<MetaField>,
-    /// Extracted `<style>` blocks from `<head>` in native mode, as `(media, css)`.
-    pub(crate) head_styles: Vec<(Option<Text>, Text)>,
+    pub(crate) head_styles: Vec<weavon_core::HtmlStyleEntry>,
     pub(crate) head_style_bytes: usize,
     pub(crate) head_style_truncated: bool,
     pub(crate) head_style_unsupported: usize,
+    pub(crate) top_block_len: usize,
     pub(crate) template_ranges: std::cell::OnceCell<Vec<(usize, usize)>>,
     /// The `href` of the `base` element.
     pub(crate) base: Option<BaseUri>,
@@ -386,6 +386,7 @@ impl<'a> Parser<'a> {
             head_style_bytes: 0,
             head_style_truncated: false,
             head_style_unsupported: 0,
+            top_block_len: 0,
             template_ranges: std::cell::OnceCell::new(),
             base: None,
             read_iframe: None,

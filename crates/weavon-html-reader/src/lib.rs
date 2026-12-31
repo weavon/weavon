@@ -222,7 +222,7 @@ type ReadDocumentOutput = (
     Pandoc,
     Vec<LogMessage>,
     Option<weavon_core::SpanRecorder>,
-    Vec<(Option<Text>, Text)>,
+    Vec<weavon_core::HtmlStyleEntry>,
     bool,
 );
 
@@ -1788,17 +1788,23 @@ mod gdocs_integration_tests {
 
         let mut native_ctx = Context::pure().with_compat(CompatMode::Native);
         read_html(html, "", &options, &mut native_ctx).expect("native read");
-        let styles: Vec<(Option<&str>, &str)> = native_ctx
+        let styles: Vec<(usize, Option<&str>, &str)> = native_ctx
             .html_head_styles()
             .iter()
-            .map(|(m, c)| (m.as_deref(), c.as_str()))
+            .map(|entry| {
+                (
+                    entry.before_block,
+                    entry.media.as_deref(),
+                    entry.css.as_str(),
+                )
+            })
             .collect();
         assert_eq!(
             styles,
             vec![
-                (None, "h1 { color: #0f4c81; }"),
-                (Some("print"), "h1 { font-size: 20pt; }"),
-                (None, "h1 { color: #008000; }"),
+                (0, None, "h1 { color: #0f4c81; }"),
+                (0, Some("print"), "h1 { font-size: 20pt; }"),
+                (0, None, "h1 { color: #008000; }"),
             ]
         );
         assert!(!native_ctx.html_head_styles_truncated());
@@ -1815,10 +1821,18 @@ mod gdocs_integration_tests {
             "<p>Body</p></body></html>",
         );
         read_html(template_html, "", &options, &mut native_ctx).expect("template read");
-        assert_eq!(
-            native_ctx.html_head_styles(),
-            &[(None, Text::new("h1 { color: #111111; }"))]
-        );
+        let template_styles: Vec<(usize, Option<&str>, &str)> = native_ctx
+            .html_head_styles()
+            .iter()
+            .map(|entry| {
+                (
+                    entry.before_block,
+                    entry.media.as_deref(),
+                    entry.css.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(template_styles, vec![(0, None, "h1 { color: #111111; }")]);
 
         let unclosed = "<html><head><style>p { color: #123456; }<body><p>Body</p></body></html>";
         let doc = read_html(unclosed, "", &options, &mut native_ctx).expect("unclosed style");

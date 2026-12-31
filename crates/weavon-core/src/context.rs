@@ -215,6 +215,17 @@ impl Term {
     }
 }
 
+/// One extracted HTML `<style>` entry anchored before a top-level AST block
+/// index so native PDF rendering preserves document order alongside raw AST
+/// `<style>` blocks.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct HtmlStyleEntry {
+    pub before_block: usize,
+    pub media: Option<Text>,
+    pub css: Text,
+}
+
 /// The settings that all steps of one conversion share.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CommonState {
@@ -357,9 +368,7 @@ struct ContextPrivate {
     /// populates this field.
     trusted_pdf_fallback: Option<Text>,
     allow_missing_pdf_glyphs: bool,
-    /// Extracted `<style>` blocks from an HTML `<head>` in native mode, in
-    /// document order as `(media_attr, css_text)`. Always empty in compat mode.
-    html_head_styles: Vec<(Option<Text>, Text)>,
+    html_head_styles: Vec<HtmlStyleEntry>,
     html_head_styles_truncated: bool,
 }
 
@@ -552,34 +561,34 @@ impl Context {
         }
     }
 
-    /// Replaces the extracted HTML `<style>` blocks and truncation flag for
+    /// Replaces the extracted HTML `<style>` entries and truncation flag for
     /// native PDF rendering.
     #[doc(hidden)]
-    pub fn set_html_head_styles(&mut self, styles: Vec<(Option<Text>, Text)>, truncated: bool) {
+    pub fn set_html_head_styles(&mut self, styles: Vec<HtmlStyleEntry>, truncated: bool) {
         self.inner.html_head_styles = styles;
         self.inner.html_head_styles_truncated = truncated;
     }
 
-    /// Clears the extracted HTML `<style>` blocks and truncation flag.
+    /// Clears the extracted HTML `<style>` entries and truncation flag.
     #[doc(hidden)]
     pub fn clear_html_head_styles(&mut self) {
         self.inner.html_head_styles.clear();
         self.inner.html_head_styles_truncated = false;
     }
 
-    /// Takes the extracted HTML `<style>` blocks and truncation flag, resetting
+    /// Takes the extracted HTML `<style>` entries and truncation flag, resetting
     /// the stored state on this context.
     #[doc(hidden)]
-    pub fn take_html_head_styles(&mut self) -> (Vec<(Option<Text>, Text)>, bool) {
+    pub fn take_html_head_styles(&mut self) -> (Vec<HtmlStyleEntry>, bool) {
         let styles = std::mem::take(&mut self.inner.html_head_styles);
         let truncated = std::mem::replace(&mut self.inner.html_head_styles_truncated, false);
         (styles, truncated)
     }
 
-    /// Returns the extracted HTML `<style>` blocks in document order.
+    /// Returns the extracted HTML `<style>` entries in document order.
     /// Always empty in compat mode.
     #[doc(hidden)]
-    pub fn html_head_styles(&self) -> &[(Option<Text>, Text)] {
+    pub fn html_head_styles(&self) -> &[HtmlStyleEntry] {
         if self.inner.compat.is_native() {
             &self.inner.html_head_styles
         } else {

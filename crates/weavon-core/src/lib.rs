@@ -71,7 +71,7 @@ pub use context::{
     write_real_media_file,
 };
 #[doc(hidden)]
-pub use context::{ScenePayload, ScenePayloadMismatch};
+pub use context::{HtmlStyleEntry, ScenePayload, ScenePayloadMismatch};
 pub use control::{CancelToken, ProgressEvent, ProgressSink, Stage};
 pub use diagnostics::{
     Diagnostic, DiagnosticEntry, DiagnosticFix, DiagnosticFormat, FixKind, LabeledSpan, Paint,

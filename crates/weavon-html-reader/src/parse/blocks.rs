@@ -9,6 +9,7 @@ impl<'a> Parser<'a> {
         while !self.at_end() {
             let before_len = out.len();
             let before_refs = self.note_refs;
+            self.top_block_len = before_len;
             self.block(&mut out)?;
             if self.note_refs != before_refs {
                 self.note_ref_blocks.extend(before_len..out.len());
@@ -769,7 +770,11 @@ impl<'a> Parser<'a> {
                 }
                 if !css.trim().is_empty() {
                     self.head_style_unsupported += 1;
-                    self.head_styles.push((media, Text::new(css)));
+                    self.head_styles.push(weavon_core::HtmlStyleEntry {
+                        before_block: self.top_block_len,
+                        media,
+                        css: Text::new(css),
+                    });
                 }
                 return;
             }
@@ -790,7 +795,11 @@ impl<'a> Parser<'a> {
             }
         }
         if !css.trim().is_empty() {
-            self.head_styles.push((media, Text::new(css)));
+            self.head_styles.push(weavon_core::HtmlStyleEntry {
+                before_block: self.top_block_len,
+                media,
+                css: Text::new(css),
+            });
         }
     }
 }
