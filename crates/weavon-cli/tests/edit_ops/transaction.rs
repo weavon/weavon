@@ -364,3 +364,157 @@ fn mcp_set_cell_accepts_nan_inf_as_text_and_empty_without_value() {
     assert!(!reply.contains("\"isError\":true"), "{reply}");
     assert!(work.exists("cleared.xlsx"));
 }
+
+fn xml_part(work: &Work, file: &str, part: &str) -> String {
+    let bytes = work.read(file);
+    let mut archive = weavon_archive::zip::Archive::open(&bytes, Default::default()).unwrap();
+    String::from_utf8(archive.read(part).unwrap().unwrap()).unwrap()
+}
+
+#[test]
+fn commit_keeps_word_review_ranges_and_refuses_intersections() {
+    let work = Work::new("review-ranges");
+    work.ok_with(
+        &["-f", "markdown", "-o", "pay.docx"],
+        b"Pay within 30 days.\n",
+    );
+    work.ok(&[
+        "edit",
+        "replace-text",
+        "pay.docx",
+        "--find",
+        "30 days",
+        "--replace",
+        "45 days",
+        "--track-changes",
+        "--author",
+        "QA",
+        "-o",
+        "track.docx",
+    ]);
+    work.ok(&[
+        "edit",
+        "comment",
+        "pay.docx",
+        "--find",
+        "30 days",
+        "--text",
+        "Check term",
+        "--author",
+        "QA",
+        "-o",
+        "note.docx",
+    ]);
+    for (source, output, term) in [
+        ("track.docx", "due.docx", "45 days"),
+        ("note.docx", "comment.docx", "30 days"),
+    ] {
+        let view = work.ok(&["edit", "checkout", source]);
+        work.ok_with(
+            &["edit", "commit", source, "-", "-o", output],
+            view.replace("Pay", "Due").as_bytes(),
+        );
+        assert_eq!(
+            xml_part(&work, output, "word/document.xml"),
+            xml_part(&work, source, "word/document.xml").replace("Pay", "Due")
+        );
+        let error = work.fails_with(
+            &["edit", "commit", source, "-", "-o", "refused.docx"],
+            view.replace(term, "today").as_bytes(),
+        );
+        assert!(
+            error.contains("revision") || error.contains("comment"),
+            "{error}"
+        );
+        assert!(!work.exists("refused.docx"));
+    }
+    for (mode, expected) in [
+        ("reject", "Due within 30 days."),
+        ("accept", "Due within 45 days."),
+    ] {
+        assert_eq!(
+            work.ok(&[
+                "due.docx",
+                &format!("--track-changes={mode}"),
+                "-t",
+                "plain"
+            ])
+            .trim(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn commit_changes_only_the_addressed_occurrence_in_rich_text() {
+    let work = Work::new("rich-suffix");
+    for (source, output, part) in [
+        ("rich.docx", "out.docx", "word/document.xml"),
+        ("rich.pptx", "out.pptx", "ppt/slides/slide1.xml"),
+    ] {
+        work.ok_with(
+            &["-f", "markdown", "-o", source],
+            b"## Heading\n\n**End** *italic* End\n",
+        );
+        let view = work.ok(&["edit", "checkout", source]);
+        let edited = view.replace("italic End", "italic Tail");
+        work.ok_with(
+            &["edit", "commit", source, "-", "-o", output],
+            edited.as_bytes(),
+        );
+        let before = xml_part(&work, source, part);
+        let (left, right) = before.rsplit_once("End</").unwrap();
+        assert_eq!(
+            xml_part(&work, output, part),
+            format!("{left}Tail</{right}")
+        );
+    }
+}
+
+#[test]
+fn checkout_translates_shared_formulas_outside_the_selection() {
+    let work = Work::with_rows(
+        "shared-view",
+        "Stock",
+        Some(concat!(
+            r#"<row r="4"><c r="B4"><f t="shared" ref="B4:B5" si="7">A4*$A$1</f><v>22</v></c></row>"#,
+            r#"<row r="5"><c r="B5"><f t="shared" si="7"/><v>30</v></c></row>"#,
+        )),
+    );
+    let view = work.ok(&["edit", "checkout", "book.xlsx", "--at", "Stock/B5"]);
+    assert_eq!(view.lines().last(), Some("#s01.B5 formula A5*$A$1"));
+}
+
+#[test]
+fn commit_calculates_all_changed_cells_together() {
+    use weavon::edit::{calculation::Calculation, checkout, commit_ops, execute_calculated};
+    let work = Work::with_rows(
+        "batch-view",
+        "Sales",
+        Some(r#"<row r="4"><c r="B4"><f>SUM(B2:B3)</f><v>31</v></c></row>"#),
+    );
+    let bytes = work.read("book.xlsx");
+    let view = checkout("book.xlsx", &bytes, None, 65536).unwrap();
+    let edited = view
+        .replace("number 12", "number 42")
+        .replace("number 19", "number 13")
+        .replace("text Region", "text Area");
+    let ops = commit_ops("book.xlsx", &bytes, None, &edited, 65536).unwrap();
+    let mut calculation = Calculation::default();
+    let result = execute_calculated(
+        &bytes,
+        "book.xlsx",
+        &ops,
+        &Default::default(),
+        "commit",
+        &mut calculation,
+    )
+    .unwrap();
+    assert_eq!(calculation.reports.len(), 1);
+    let weavon::edit::Decision::Complete(out) = result else {
+        unreachable!()
+    };
+    assert_eq!(out.receipt.changes.len(), 3);
+    let actual = checkout("book.xlsx", &out.bytes, None, 65536).unwrap();
+    assert!(actual.lines().skip(2).eq(edited.lines().skip(2)));
+}

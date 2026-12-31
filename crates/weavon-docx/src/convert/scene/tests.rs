@@ -752,7 +752,7 @@ fn reconstruction_preserves_schema_order_grid_before_links_and_rich_formatting()
             r#"<w:p><w:pPr><w:ind w:left="720" w:hanging="360"/><w:contextualSpacing/></w:pPr>"#,
             r#"<w:hyperlink r:id="rId2"><w:r><w:t>Spec</w:t></w:r></w:hyperlink>"#,
             r#"<w:r><w:rPr><w:u w:val="single" w:color="FF0000"/></w:rPr><w:tab/></w:r>"#,
-            r#"<w:hyperlink w:anchor="sec1"><w:r><w:t>Section</w:t></w:r></w:hyperlink></w:p>"#,
+            r#"<w:hyperlink w:anchor="dest"><w:r><w:t>Section</w:t></w:r></w:hyperlink></w:p>"#,
             r#"<w:p><w:r><w:rPr>"#,
             r#"<w:rFonts w:ascii="Calibri" w:hAnsi="Cambria" w:eastAsia="MS Mincho" w:cs="Arial"/>"#,
             r#"<w:emboss/><w:color w:val="2F5496" w:themeColor="accent1" w:themeShade="BF"/>"#,
@@ -760,6 +760,7 @@ fn reconstruction_preserves_schema_order_grid_before_links_and_rich_formatting()
             r#"<w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/>"#,
             r#"</w:rPr><w:t>Styled</w:t></w:r></w:p>"#,
             r#"<w:p><w:pPr><w:rPr><w:sz w:val="36"/></w:rPr></w:pPr></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:bookmarkStart w:id="15" w:name="dest"/><w:r><w:t>Target</w:t></w:r><w:bookmarkEnd w:id="15"/></w:p>"#,
             r#"<w:tbl><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>"#,
             r#"<w:tr><w:tc><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc></w:tr>"#,
             r#"<w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr><w:tc><w:p><w:r><w:t>B2</w:t></w:r></w:p></w:tc></w:tr>"#,
@@ -831,7 +832,7 @@ fn reconstruction_preserves_schema_order_grid_before_links_and_rich_formatting()
             &r.kind,
             RunKind::HyperlinkStart {
                 target: LinkTarget::Bookmark { name }
-            } if name.as_str() == "sec1"
+            } if name.as_str() == "dest"
         )),
         "bookmark link target lost: {:?}",
         p0.runs
@@ -874,6 +875,15 @@ fn reconstruction_preserves_schema_order_grid_before_links_and_rich_formatting()
         Length::half_points(36)
     );
 
+    let target = paras.next().unwrap();
+    assert!(
+        matches!(&target.runs[..], [start, text, end]
+            if matches!(&start.kind, RunKind::BookmarkStart { name } if name.as_str() == "dest")
+            && matches!(&text.kind, RunKind::Text { text } if text.as_str() == "Target")
+            && matches!(&end.kind, RunKind::BookmarkEnd { name } if name.as_str() == "dest")
+        ),
+        "{doc_xml}"
+    );
     let table_id = story
         .items()
         .iter()

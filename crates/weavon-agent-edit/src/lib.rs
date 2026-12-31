@@ -242,6 +242,8 @@ mod tests {
         let text = view().render();
         assert!(text.contains("a*b_ [raw]"));
         assert!(view().splices(&text).unwrap().is_empty());
+        let windows = text.replace('\n', "\r\n");
+        assert!(view().splices(&windows).unwrap().is_empty());
         let changes = view().splices(&text.replace("first", "new")).unwrap();
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].target, 1);
