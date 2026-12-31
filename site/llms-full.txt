@@ -53,14 +53,14 @@ The output formats are ansi, asciidoc, asciidoc_legacy, asciidoctor, bbcode, bbc
 - `weavon build` converts folders or multi-target `weavon.yaml` book projects (`pdf`, `epub`, `docx`, `html`, and `search.json`) in parallel with `-j N`, and supports live CSV, TSV, XLSX, and JSON tables via `x_include`.
 - `weavon preview FILE` serves a local hot-reload browser preview for HTML, slides, or PDF, updating automatically when inputs or includes change.
 - `weavon extract INPUT` extracts Office files, multi-column PDFs, HTML, or web URLs (`--allow-network`) to Markdown, JSON, or RAG chunks, and reads scanned PDF pages with your own OCR program through `--ocr CMD`. Check `complete` in JSON output for unread pages. Native PPTX exports omit notes and hidden slides unless you request them with `-f pptx+x_notes+x_hidden`.
-- `weavon redact INPUT` deterministically scrubs PII, API secrets, custom terms, glob patterns, and EXIF, PNG, or GIF image metadata, with text or JSON audit reports.
+- `weavon redact INPUT` removes personal data, API secrets, custom terms, glob patterns, and EXIF, PNG, or GIF image metadata, with text or JSON audit reports. Each literal term must match the input, and `--verify` reads the output back to check for remaining matches. Review the result before sharing it.
 - `weavon diff OLD NEW` compares blocks and words. It writes Word tracked changes, PDF redlines, CriticMarkup, HTML, Markdown or Pandoc JSON.
 - `weavon chunk` writes JSON Lines chunks for RAG, with `heading_path`, `markdown`, `token_estimate`, `char_count`, `block_start`, and `block_end`.
 - `weavon lint` checks 10 rules for accessibility and document structure and writes human text, JSON, or SARIF 2.1.0, and `weavon fmt` formats Markdown without changing the parsed AST.
 - `weavon mcp` runs the Model Context Protocol server over stdio or Streamable HTTP (`/mcp`) exposing `find`, `inspect`, `read`, `edit`, `check`, and `convert` with `--root` and `--sandbox` controls.
 - `weavon lsp` runs the Language Server Protocol server with diagnostics, outline, definitions, references, hover, completion, formatting, quick fixes, and optional `--preview`.
 - `weavon git-setup` configures Git textconv diffs for Office and PDF files.
-- `weavon merge` runs a mail merge from a template and rows of data, and `weavon audit` counts recorded loss events.
+- `weavon merge` runs a mail merge from a template and rows of data, and `weavon audit` counts recorded loss events without a numeric score. An empty report means no recorded events rather than lossless output.
 - Native mode imports Notion exports (`-f notion`) and Confluence exports (`-f confluence`), cleans Google Docs HTML (`-f html`), and draws data charts with `x_charts`.
 - `--filter FILE.wasm` executes pure-Rust sandboxed WebAssembly filters (`#![forbid(unsafe_code)]`) with fuel, memory, and table budgets.
 - `weavon server` is compatible with `pandoc-server`, supports sandboxed Lua 5.4 filters on `POST /v1/convert`, and serves `GET /healthz`, `GET /metrics`, raw-byte `POST /v1/convert`, `/v1/chunk`, and `/v1/lint`, and JSON-body `POST /v1/diff`.
@@ -77,8 +77,8 @@ Weavon reads born-digital PDFs in native mode. A tagged PDF gives its blocks fro
 
 - Rust uses the `weavon` crate, with Cargo features per format group. `PolicyHost` limits files, URL hosts, and external programs.
 - The C ABI is `weavon-c` with `include/weavon.h`, running sandboxed in-memory conversion, diff, chunk, lint, inspect, extract, and check with 64 MiB limits.
-- Python installs with `pip install weavon`, shipping `libweavon_c` via `ctypes` and a `pypandoc` compat module (the optional PyO3 extension builds from `bindings/python/native`).
-- Node.js installs with `npm install weavon`, shipping bundled `weavon_wasm.wasm`, TypeScript AST types, and a Vite plugin (the optional N-API native addon builds from `bindings/node/native`).
+- Python installs with `pip install weavon`, shipping prebuilt wheels with the native PyO3 extension `weavon._native`, `libweavon_c`, and a `pypandoc` compat module (plus sdist for unsupported platforms). PDF calls raise `WeavonConvertError` when loaded fonts lack a character. Use `convert_with_diagnostics` for a preview with `W_PDF_GLYPH_MISSING`.
+- Node.js installs with `npm install weavon`, shipping bundled `weavon_wasm.wasm`, TypeScript AST types, and a Vite plugin (the optional N-API native addon builds from `bindings/node/native`). PDF calls throw `WeavonError` when loaded fonts lack a character. Use `convertWithLog` or `convertBytesWithLog` for a preview with `W_PDF_GLYPH_MISSING`.
 
 ## WebAssembly
 

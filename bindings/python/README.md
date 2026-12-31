@@ -63,7 +63,7 @@ text = weavon.convert(page, "markdown", "html",
                       main_content=True, clean=True, base_url="https://example.com/")
 ```
 
-With no input format, Weavon finds the format from the input. For output that is byte-identical to <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact -->, pass `mode=CompatMode.PANDOC`. If you use a string, pass `compat="pandoc"`.
+With no input format, Weavon finds the format from the input. Pass `mode=CompatMode.PANDOC` (or `compat="pandoc"`) for <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> compatibility. Text formats match Pandoc output byte for byte where covered by the conformance suite, structured formats such as JSON match by parsed content regardless of key order, and packaged archive formats such as DOCX, ODT, PPTX, and EPUB match by archive contents rather than ZIP byte layout. See [docs/ISSUES.md](https://github.com/weavon/weavon/blob/main/docs/ISSUES.md) for known differences.
 
 ```python
 import weavon

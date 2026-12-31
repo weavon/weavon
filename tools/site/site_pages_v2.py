@@ -319,7 +319,7 @@ weavon extract paper.pdf --format chunks --max-tokens 512 -o paper.jsonl</code><
 <tr><th scope="row">RAG chunking</th><td>Built-in <code>weavon chunk</code> with heading paths</td><td>External chunker needed</td></tr>
 <tr><th scope="row">PII and secret redaction</th><td>Built-in deterministic <code>weavon redact</code> plus EXIF scrub</td><td>External redaction tool needed</td></tr>
 <tr><th scope="row">MCP server</th><td>Built-in <code>weavon mcp</code> (stdio and Streamable HTTP)</td><td>Separate <code>markitdown-mcp</code> Python package</td></tr>
-<tr><th scope="row">Bindings</th><td>CLI, Rust, C ABI, Python ctypes (optional PyO3), Node.js WASM (optional N-API), browser WASM</td><td>Python native</td></tr>
+<tr><th scope="row">Bindings</th><td>CLI, Rust, C ABI, Python native PyO3 wheels, Node.js WASM (optional N-API), browser WASM</td><td>Python native</td></tr>
 </tbody></table></div>
 </section>
 <section id="redact" aria-labelledby="redact-title">
@@ -327,7 +327,8 @@ weavon extract paper.pdf --format chunks --max-tokens 512 -o paper.jsonl</code><
 <pre><code>weavon extract https://example.com/post --allow-network --main-content -o post.md
 weavon redact contract.docx --profile all --typed-placeholders --report json -o safe.md
 weavon chunk safe.md --max-tokens 512 -o chunks.jsonl</code></pre>
-<p class="prose"><code>weavon redact</code> scrubs PII, API secrets, custom terms, and EXIF, PNG, or GIF image metadata deterministically with an audit report.</p>
+<p class="prose"><code>weavon redact</code> removes personal data, API secrets, custom terms, and image metadata with an audit report. Every literal term must match the input, and <code>--verify</code> checks the written output for remaining matches.</p>
+<p class="prose small muted">Native PPTX extraction omits speaker notes and hidden slides by default. Pass <code>-f pptx+x_notes</code> or <code>-f pptx+x_hidden</code> to include either one.</p>
 </section>
 <section id="where-markitdown-wins" aria-labelledby="where-markitdown-wins-title">
 <h2 id="where-markitdown-wins-title">Where MarkItDown is the better choice</h2>
@@ -360,7 +361,7 @@ weavon chunk safe.md --max-tokens 512 -o chunks.jsonl</code></pre>
         "faqs": [
             ("Can Weavon extract web URLs like MarkItDown?", "Yes. Run `weavon extract https://example.com --allow-network --main-content` to fetch a web page and write clean Markdown."),
             ("Does Weavon work from Python if my app is written in Python?", "Yes. Run `pip install weavon` for native in-process bindings without spawning a subprocess."),
-            ("What does weavon redact remove?", "`weavon redact` removes PII, API secrets, literal terms, glob patterns, and document or EXIF, PNG, and GIF metadata, and writes a text or JSON audit report."),
+            ("What does weavon redact remove?", "`weavon redact` removes personal data, API secrets, custom terms, glob patterns, and EXIF, PNG, or GIF metadata with an audit report. Every literal term must match the input, and `--verify` checks the output for remaining matches."),
             ("When should I keep MarkItDown instead?", "Keep MarkItDown if you need built-in audio transcription, image captioning via vision LLMs, or Azure Document Intelligence inside a Python stack."),
         ],
     }

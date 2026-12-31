@@ -52,10 +52,10 @@ The [changelog](CHANGELOG.md#033---2026-12-26) lists every item.
 | Embedded PDF engine | Croscore fonts, presets, SVG vectors, basic layout | Word to PDF with open substitutes for the Office fonts (`weavon setup --fonts office`), CSS Paged Media, Knuth-Plass line breaking, hyphenation, microtypography, `.ttc` font collections, CID CFF CJK fonts, RTL fixes, PDF merge (`--pdf-prepend`, `--pdf-append`), watermarks, Bates numbers, and built-in PDF/A-2u and PDF/UA-1 checks |
 | PDF reader and redaction | Tagged PDF and basic tables | Layout-aware academic multi-column PDF reader, encrypted PDF input, and `weavon redact --verify`. A redacted DOCX file keeps only the document body, and the report counts the headers, footers, comments, tracked changes, and custom XML parts that it omits |
 | Publishing and workflows | Batch build, watch, diff, chunk, MCP, LSP, HTML books | Persistent `.weavon-cache`, `weavon merge` mail merge, live Word citation fields (`--docx-live-fields`), CriticMarkup round-trips, Notion (`-f notion`), Confluence (`-f confluence`), and Google Docs HTML import, `x_charts`, expanded Mermaid diagrams, Pikchr diagrams, calendar, contact, subtitle, and OpenDocument spreadsheet and presentation input, `weavon audit` loss reports with one `W_PDF_MATH_FALLBACK` event for each formula that the PDF engine cannot typeset, bidirectional preview scroll sync, and terminal progress for long conversions, `weavon build`, and `weavon watch` |
-| Office and PDF editing | Lossless DOCX and PPTX round-trip | `weavon edit` replaces text, fills templates, and adds comments, tracked changes, rows, slides, and charts in DOCX, XLSX, and PPTX files. `weavon pdf` rotates, crops, merges, repairs, fills forms, stamps, signs, optimizes, and redacts PDF files. After `weavon setup git`, `git merge` merges Word files |
+| Office and PDF editing | DOCX and PPTX round-trip | `weavon edit` replaces text, fills templates, and adds comments, tracked changes, rows, slides, and charts in DOCX, XLSX, and PPTX files. `weavon pdf` rotates, crops, merges, repairs, fills forms, stamps, signs, optimizes, and redacts PDF files. After `weavon setup git`, `git merge` merges Word files |
 | Checks and search | `weavon lint`, `weavon diff`, and `weavon extract` | `weavon check --checks injection` finds hidden instructions to AI models in documents, PDF files, and mail. `weavon check --evidence` saves the input and findings in a signed ZIP file. `weavon check` also checks citations, PDF signatures, PDF/X profiles, and Factur-X invoices. `weavon diff --matrix` puts the clauses of many documents side by side. `weavon preflight` finds page layout problems. `weavon index`, `weavon grep`, and `weavon read` search a folder of documents and read one part in a token limit |
 | Filters and source spans | Lua 5.4, JSON 1.23, WebAssembly filters | Bidirectional `1.22` JSON filter support (`--filter-api=1.22`) and exact source spans in `weavon lint` and `weavon lsp` |
-| Command line, multilingual, and fixes | Single flat help list, basic script coverage | `--max-memory` for one native conversion, a memory limit for each `weavon server` conversion and `weavon mcp` tool call, `weavon mcp --max-input`, grouped `weavon --help` with typo suggestions, `weavon build` `dist/` defaults, proxy and `--from DIR` font setup, CJK, RTL, Thai, Devanagari, and emoji ZWJ fixes, stricter `--sandbox` for Typst and Org includes, LSP, MCP, and RST crash fixes, and a fix for macOS APFS `ENOATTR` errors |
+| Command line, multilingual, and fixes | Single flat help list, basic script coverage | `--max-memory` for one native conversion, a memory limit for each `weavon server` conversion and `weavon mcp` tool call, `weavon mcp --max-input`, grouped `weavon --help` with typo suggestions, `weavon build` `dist/` defaults, proxy and `--from DIR` font setup, CJK, RTL, and emoji ZWJ fixes (with opt-in `shaper-harfrust` for Thai and Devanagari), stricter `--sandbox` for Typst and Org includes, LSP, MCP, and RST crash fixes, and a fix for macOS APFS `ENOATTR` errors |
 | Bindings, packages, and Rust version | <!-- facts:history-start -->5 release targets, Rust 1.99<!-- facts:history-end -->, Python ctypes, Node.js WASM | <!-- fact:release_targets -->7<!-- /fact --> release targets with static Linux musl, Rust <!-- fact:msrv -->1.88<!-- /fact --> MSRV, `cargo install weavon-cli` on crates.io, prebuilt C ABI archives with cancel and timeout (`weavon_convert_ex`), Python and Node.js timeouts, and `weavon/ast` |
 
 On <!-- fact:bench_where -->a GitHub Actions macOS ARM64 runner<!-- /fact -->, `<!-- fact:measured_version_v -->v0.3.3<!-- /fact -->` is <!-- fact:speed_geomean_x -->28x<!-- /fact --> faster than
@@ -568,7 +568,7 @@ gives the design.
 - **Authoring and CI quality.** `x_crossref` numbers figures, tables,
   equations, listings and sections before `--citeproc` runs. `x_diagrams`
   draws Mermaid flowcharts, sequence, ER, class, state, and Gantt diagrams,
-  Graphviz DOT, and D2 as SVG in pure Rust, with no browser and no Graphviz
+  Graphviz DOT, D2, and Pikchr as SVG in pure Rust, with no browser and no Graphviz
   program. `x_charts` draws bar, stacked bar, line, scatter, area,
   pie, donut, histogram, and box charts from inline data or from a CSV, TSV,
   XLSX, or JSON file. `--resolve-citations=lockfile` resolves `doi:`, `arxiv:`, `pmid:`
@@ -619,8 +619,9 @@ gives the design.
   conversion can use.
 - **SVG math.** `--math-svg` converts TeX math to SVG during HTML
   conversion, so the page needs no MathJax. The server takes `math=svg`.
-- **PDF input.** The opt-in Cargo feature `reader-pdf` reads born-digital PDF
-  in native mode. A tagged PDF gives its blocks from the structure tree, and
+- **PDF input.** The `weavon` program reads born-digital PDF in native mode
+  by default. For the Rust library crate `weavon`, enable the opt-in Cargo
+  feature `reader-pdf`. A tagged PDF gives its blocks from the structure tree, and
   an untagged page gives headings, paragraphs, lists and tables from the
   layout, also for academic papers with columns. The reader has no OCR
   (optical character recognition) model. A page with images and no text goes
