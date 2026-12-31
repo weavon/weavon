@@ -421,10 +421,12 @@ def find_executable(explicit: str | None, candidates: list[Path | str], label: s
 
 
 def version_text(binary: Path) -> str:
+    env = {k: v for k, v in os.environ.items() if k.upper() != "WEAVON_COMPAT"}
     proc = subprocess.run(
         [str(binary), "--version"],
         capture_output=True,
         text=True,
+        env=env,
         check=False,
         timeout=15,
     )

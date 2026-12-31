@@ -414,6 +414,8 @@ def build_tool_metrics(
         entry["output_sha256"] = output_sha256
     if extra:
         entry.update(extra)
+    if not rss_ints:
+        entry["peak_memory_method"] = "unavailable"
     return entry
 
 
@@ -447,8 +449,9 @@ def compute_pair_comparison(
         "ratio_median": round(max(cand_med, eps) / max(base_med, eps), 5),
         "paired_ratio_median": compute_median(paired),
         "paired_ratio_spread": compute_spread(paired),
-        "rss_ratio": rss_ratio,
     }
+    if rss_ratio is not None:
+        comp["rss_ratio"] = rss_ratio
     if check_output_equal:
         comp["output_equal"] = (
             candidate.get("output_sha256") is not None
@@ -679,10 +682,12 @@ def clean_env(
     *,
     keep_ghcrts: bool = False,
 ) -> dict[str, str]:
-    """Build a child process environment with GHCRTS unset by default and tool dirs on PATH."""
-    env = dict(os.environ)
-    if not keep_ghcrts:
-        env.pop("GHCRTS", None)
+    """Build a child process environment with WEAVON_COMPAT and GHCRTS unset by default and tool dirs on PATH."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper() != "WEAVON_COMPAT" and (keep_ghcrts or k.upper() != "GHCRTS")
+    }
     if extra_dirs:
         dirs = [str(d) for d in dict.fromkeys(extra_dirs)]
         env["PATH"] = os.pathsep.join([*dirs, env.get("PATH", "")])
@@ -880,7 +885,7 @@ def run_cold_start_suite(
                     )
                 wall_ms[key].append(sample.wall * 1000.0)
                 cpu_ms[key].append(sample.cpu * 1000.0)
-                if not use_linux_time:
+                if not use_linux_time and sample.maxrss > 0:
                     rss_b[key].append(sample.maxrss)
 
         if use_linux_time:
@@ -888,7 +893,7 @@ def run_cold_start_suite(
                 order = tools_spec if r % 2 == 0 else list(reversed(tools_spec))
                 for key, argv, _, _ in order:
                     measured = _measure_linux_rss_bytes(argv, env, timeout)
-                    if measured is not None:
+                    if measured is not None and measured > 0:
                         rss_b[key].append(measured)
 
     tool_entries = {}
@@ -964,9 +969,9 @@ def summarize_target_100x(
         comp = wl.get("comparison") or {}
         if isinstance(comp.get("speedup_median"), (int, float)):
             compat_speedup = float(comp["speedup_median"])
-    busy = bool(machine.get("busy_host", False))
-    ghcrts_unset = bool(settings.get("ghcrts_unset", True))
-    arena_eligible_name = bool(settings.get("arena_eligible_name", True))
+    busy_host = machine.get("busy_host")
+    ghcrts_unset = settings.get("ghcrts_unset")
+    arena_eligible_name = settings.get("arena_eligible_name")
     missing_rss = any(
         isinstance(entry, dict) and entry.get("peak_memory_bytes") is None
         for entry in tools.values()
@@ -979,10 +984,15 @@ def summarize_target_100x(
         "native_speedup": native_speedup,
         "meets_target_compat": compat_speedup is not None and compat_speedup >= TARGET_100X_RATIO,
         "meets_target_native": native_speedup is not None and native_speedup >= TARGET_100X_RATIO,
-        "ghcrts_unset": ghcrts_unset,
-        "arena_eligible_name": arena_eligible_name,
-        "busy_host": busy,
-        "publishable": (not busy) and ghcrts_unset and arena_eligible_name and (not missing_rss),
+        "ghcrts_unset": ghcrts_unset is True,
+        "arena_eligible_name": arena_eligible_name is True,
+        "busy_host": busy_host is True,
+        "publishable": (
+            busy_host is False
+            and ghcrts_unset is True
+            and arena_eligible_name is True
+            and (not missing_rss)
+        ),
         "core_count": machine.get("core_count"),
         "cpu_model": machine.get("cpu_model"),
         "tools_present": sorted(tools),
@@ -1094,7 +1104,7 @@ def run_conversion_suite(
                         )
                     wall_ms[key].append(sample.wall * 1000.0)
                     cpu_ms[key].append(sample.cpu * 1000.0)
-                    if not use_linux_time:
+                    if not use_linux_time and sample.maxrss > 0:
                         rss_b[key].append(sample.maxrss)
 
             if use_linux_time:
@@ -1102,7 +1112,7 @@ def run_conversion_suite(
                     order = tools_spec[r % n_tools :] + tools_spec[: r % n_tools]
                     for key, argv, _, _, _ in order:
                         measured = _measure_linux_rss_bytes(argv, env, timeout)
-                        if measured is not None:
+                        if measured is not None and measured > 0:
                             rss_b[key].append(measured)
 
             tool_entries = {}
@@ -1320,6 +1330,15 @@ def run_pdf_suite(
                 return eng["cmd_fn"](src, out_path, outdir), eng["display_fn"](rel), dict(input_metas[kind]), out_path
 
             pdf_meta: dict[str, dict] = {}
+            cold_probe_meta: dict[str, tuple[int, str]] = {}
+
+            if wl["kind"] == "cold":
+                for eng in engines:
+                    argv, _, _, _ = prepare_call(eng)
+                    probe_out = tmp / f"{wl_id}-{eng['key']}-probe.out"
+                    probe_err = tmp / f"{wl_id}-{eng['key']}-probe.err"
+                    _run_checked(argv, env=env, stdout_path=probe_out, stderr_path=probe_err, timeout=timeout)
+                    cold_probe_meta[eng["key"]] = (probe_out.stat().st_size, bench_run.file_sha256(probe_out))
 
             def verify_pdf(eng_key: str, out_path: pathlib.Path | None) -> None:
                 if out_path is None:
@@ -1375,11 +1394,27 @@ def run_pdf_suite(
                     if out_path and out_path.exists():
                         out_path.unlink()
                     err_file = tmp / f"{wl_id}-{eng['key']}.err"
-                    sample = _run_checked(argv, env=env, stderr_path=err_file, timeout=timeout)
-                    verify_pdf(eng["key"], out_path)
+                    if wl["kind"] == "cold":
+                        run_out = tmp / f"{wl_id}-{eng['key']}.out"
+                        run_out.unlink(missing_ok=True)
+                        sample = _run_checked(
+                            argv, env=env, stdout_path=run_out, stderr_path=err_file, timeout=timeout
+                        )
+                        actual_size = run_out.stat().st_size if run_out.is_file() else 0
+                        actual_sha = bench_run.file_sha256(run_out) if run_out.is_file() else ""
+                        if (actual_size, actual_sha) != cold_probe_meta[eng["key"]]:
+                            exp_size, exp_sha = cold_probe_meta[eng["key"]]
+                            raise RuntimeError(
+                                f"Timed run {r + 1} output mismatch for {eng['key']} on {wl_id}: "
+                                f"expected {exp_size} B ({exp_sha[:12]}), "
+                                f"got {actual_size} B ({actual_sha[:12]})"
+                            )
+                    else:
+                        sample = _run_checked(argv, env=env, stderr_path=err_file, timeout=timeout)
+                        verify_pdf(eng["key"], out_path)
                     wall_ms[eng["key"]].append(sample.wall * 1000.0)
                     cpu_ms[eng["key"]].append(sample.cpu * 1000.0)
-                    if not use_linux_time:
+                    if not use_linux_time and sample.maxrss > 0:
                         rss_b[eng["key"]].append(sample.maxrss)
 
             if use_linux_time:
@@ -1391,7 +1426,7 @@ def run_pdf_suite(
                             out_path.unlink()
                         measured = _measure_linux_rss_bytes(argv, env, timeout)
                         verify_pdf(eng["key"], out_path)
-                        if measured is not None:
+                        if measured is not None and measured > 0:
                             rss_b[eng["key"]].append(measured)
 
             tool_entries: dict[str, dict] = {}
@@ -1406,6 +1441,8 @@ def run_pdf_suite(
                     out_sha = pdf_meta[ekey]["output_sha256"]
                     extra["pdf_bytes"] = pdf_meta[ekey]["pdf_bytes"]
                     extra["pdf_pages"] = pdf_meta[ekey]["pdf_pages"]
+                elif ekey in cold_probe_meta:
+                    out_bytes, out_sha = cold_probe_meta[ekey]
                 tool_entries[ekey] = build_tool_metrics(
                     tool=ekey,
                     version=eng["version"],
@@ -2040,9 +2077,9 @@ def main(argv: list[str] | None = None) -> int:
         for entry in (wl.get("tools") or {}).values()
     )
     publishable = (
-        (not machine["busy_host"])
-        and bool(settings_dict["ghcrts_unset"])
-        and bool(settings_dict["arena_eligible_name"])
+        (machine.get("busy_host") is False)
+        and (settings_dict.get("ghcrts_unset") is True)
+        and (settings_dict.get("arena_eligible_name") is True)
         and (not has_missing_rss)
     )
 

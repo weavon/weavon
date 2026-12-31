@@ -29,22 +29,39 @@ BENCH_DIR = pathlib.Path(__file__).resolve().parent
 ROOT = BENCH_DIR.parents[1]
 if str(BENCH_DIR) not in sys.path:
     sys.path.insert(0, str(BENCH_DIR))
+if str(ROOT / "tools") not in sys.path:
+    sys.path.insert(0, str(ROOT / "tools"))
 
+import oracle as repo_oracle  # noqa: E402
 import speed_probe  # noqa: E402
 import suite as bench_suite  # noqa: E402
 
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 ISO_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+_PATH_TAIL = (
+    r"(?:[^\r\n'\"<>:;()]*[\\/])*"
+    r"(?:[^\s'\"<>:;()]+(?:\s+[^\s'\"<>:;()/\\]+\.[A-Za-z0-9]{1,8})?|[^\s'\"<>:;()]*)"
+)
 LOCAL_PATH_RE = re.compile(
     r"(?:"
-    r"file://[^\s'\"<>]+"
-    r"|(?:[A-Za-z]:)?/(?:Users|home|Volumes|root|tmp|private/var|var/folders)(?:/[^\s'\"<>]*)"
-    r"|(?:[A-Za-z]:)?\\Users\\[^\s'\"<>]*"
-    r")",
+    r"file://" + _PATH_TAIL
+    + r"|(?<![A-Za-z0-9_])/(?:Users|home|Volumes|mnt|root|private/tmp|private/var|var/folders|tmp)/" + _PATH_TAIL
+    + r"|(?<![A-Za-z0-9_])[A-Za-z]:[\\/]" + _PATH_TAIL
+    + r"|(?:\\\\[^\\\s'\"<>]+\\[^\\\s'\"<>]+)"
+    + r")",
     re.IGNORECASE,
 )
 VALID_TOOL_MODES = frozenset({"compat", "native", "pandoc"})
+PANDOC_PROGRAM_NAMES = frozenset({"pandoc", "pandoc-lua", "pandoc-server", "pandoc-server.cgi"})
+_PANDOC_MAJOR, _PANDOC_MINOR = (int(part) for part in repo_oracle.declared_number().split(".")[:2])
+COMPAT_PANDOC_VALUES = frozenset(
+    {"pandoc", *(f"pandoc-{_PANDOC_MAJOR}.{minor}" for minor in range(max(_PANDOC_MINOR - 2, 0), _PANDOC_MINOR + 1))}
+)
+COMPAT_NATIVE_VALUES = frozenset({"native", "weavon"})
+_VALUE_TAKING_OPTS = frozenset(
+    {"-f", "-r", "--from", "--read", "-t", "-w", "--to", "--write", "-o", "--output", "-d", "--defaults"}
+)
 # A commit on main stays on main. A commit of a pull-request branch can be an ancestor
 # of the pull-request merge commit and not of main after a squash merge.
 MAIN_REF = "refs/remotes/origin/main"
@@ -82,7 +99,11 @@ def find_local_path_leaks(obj: object, prefix: str = "$") -> list[str]:
     leaks: list[str] = []
     if isinstance(obj, dict):
         for key, value in obj.items():
-            leaks.extend(find_local_path_leaks(value, f"{prefix}.{key}"))
+            key_has_leak = isinstance(key, str) and bool(LOCAL_PATH_RE.search(key))
+            if key_has_leak:
+                leaks.append(f"{prefix}[key]: contains a local machine path")
+            key_label = "<redacted-key>" if key_has_leak else str(key)
+            leaks.extend(find_local_path_leaks(value, f"{prefix}.{key_label}"))
     elif isinstance(obj, list):
         for idx, item in enumerate(obj):
             leaks.extend(find_local_path_leaks(item, f"{prefix}[{idx}]"))
@@ -92,35 +113,65 @@ def find_local_path_leaks(obj: object, prefix: str = "$") -> list[str]:
     return leaks
 
 
-def _has_compat_flag(cmd: list[str]) -> bool:
-    return any(arg == "--compat" or arg.startswith("--compat=") for arg in cmd)
+def _program_basename(argv0: str) -> str:
+    base = re.split(r"[/\\]", argv0)[-1]
+    if base.lower().endswith(".exe"):
+        base = base[:-4]
+    return base.lower()
+
+
+def _resolve_command_mode(cmd: list[str]) -> tuple[str | None, str | None, bool, bool, str | None]:
+    """Resolve effective conversion mode from command argv matching crates/weavon-cli/src/native.rs."""
+    is_pandoc_program = _program_basename(cmd[0]) in PANDOC_PROGRAM_NAMES
+    explicit_mode: str | None = None
+    has_compat_opt = False
+    i = 1
+    while i < len(cmd):
+        arg = cmd[i]
+        if arg == "--":
+            break
+        if arg in _VALUE_TAKING_OPTS:
+            i += 2
+            continue
+        value: str | None = None
+        if arg.startswith("--compat="):
+            value = arg[len("--compat=") :]
+            has_compat_opt = True
+        elif arg == "--compat":
+            has_compat_opt = True
+            if i + 1 >= len(cmd):
+                return None, None, True, is_pandoc_program, "option '--compat' requires an argument MODE"
+            i += 1
+            value = cmd[i]
+        if value is not None:
+            if value in COMPAT_PANDOC_VALUES:
+                explicit_mode = "compat"
+            elif value in COMPAT_NATIVE_VALUES:
+                explicit_mode = "native"
+            else:
+                return None, None, True, is_pandoc_program, f"unknown --compat value {value!r}"
+        i += 1
+    effective = explicit_mode if explicit_mode is not None else ("compat" if is_pandoc_program else "native")
+    return effective, explicit_mode, has_compat_opt, is_pandoc_program, None
 
 
 def _check_conversion_mode_integrity(
     tkey: str,
     trec: dict,
     conv_mode: str,
+    explicit_settings_mode: bool,
     where: str,
     errors: list[str],
 ) -> None:
     cmd = trec.get("command")
     if not isinstance(cmd, list) or not cmd or not all(isinstance(c, str) for c in cmd):
         return
-    has_compat = _has_compat_flag(cmd)
+    effective_mode, explicit_mode, has_compat_opt, is_pandoc_program, parse_err = _resolve_command_mode(cmd)
     declared_mode = trec.get("mode")
 
-    if declared_mode is not None:
-        if declared_mode not in VALID_TOOL_MODES:
-            errors.append(f"{where}.mode must be one of {sorted(VALID_TOOL_MODES)}, got {declared_mode!r}")
-        elif declared_mode == "compat" and not has_compat:
-            errors.append(f"{where}: mode 'compat' requires --compat flag in command")
-        elif declared_mode == "native":
-            if has_compat:
-                errors.append(f"{where}: mode 'native' must not include --compat flag in command")
-            if pathlib.PurePath(cmd[0]).stem.lower() == "pandoc":
-                errors.append(f"{where}: mode 'native' must not invoke executable named 'pandoc'")
-        elif declared_mode == "pandoc" and has_compat:
-            errors.append(f"{where}: mode 'pandoc' must not include --compat flag in command")
+    if parse_err is not None:
+        errors.append(f"{where}: invalid command --compat option: {parse_err}")
+        return
 
     expected_mode: str | None = None
     if tkey == "weavon":
@@ -130,15 +181,36 @@ def _check_conversion_mode_integrity(
     elif tkey == "pandoc":
         expected_mode = "pandoc"
 
+    if declared_mode is not None and declared_mode not in VALID_TOOL_MODES:
+        errors.append(f"{where}.mode must be one of {sorted(VALID_TOOL_MODES)}, got {declared_mode!r}")
+
     if expected_mode is None:
         return
-    if declared_mode is not None and declared_mode != expected_mode:
-        errors.append(f"{where}: mode ({declared_mode!r}) must be {expected_mode!r} for {tkey} under settings.mode={conv_mode!r}")
-    if expected_mode == "compat" and not has_compat:
-        errors.append(f"{where}: expected --compat flag in command for {tkey} under settings.mode={conv_mode!r}")
-    elif expected_mode == "native" and has_compat:
-        errors.append(f"{where}: unexpected --compat flag in command for {tkey} under settings.mode={conv_mode!r}")
-    elif expected_mode == "pandoc" and has_compat:
+
+    require_declared = expected_mode == "native" or (expected_mode == "compat" and explicit_settings_mode)
+    if require_declared and declared_mode is None:
+        errors.append(f"{where}: missing required mode {expected_mode!r} for {tkey}")
+    elif declared_mode is not None and declared_mode != expected_mode:
+        errors.append(
+            f"{where}: mode ({declared_mode!r}) must be {expected_mode!r} for {tkey} under settings.mode={conv_mode!r}"
+        )
+
+    if expected_mode == "compat":
+        if is_pandoc_program:
+            errors.append(f"{where}: compat slot {tkey} must not invoke executable {cmd[0]!r}")
+        if effective_mode != "compat" or explicit_mode != "compat":
+            errors.append(
+                f"{where}: effective command mode ({effective_mode!r}) must be 'compat' via --compat before '--' for {tkey}"
+            )
+    elif expected_mode == "native":
+        if is_pandoc_program:
+            errors.append(f"{where}: native slot {tkey} must not invoke executable {cmd[0]!r}")
+        if effective_mode != "native":
+            via = " from --compat" if has_compat_opt else ""
+            errors.append(
+                f"{where}: effective command mode ({effective_mode!r}){via} must be 'native' for {tkey} under settings.mode={conv_mode!r}"
+            )
+    elif expected_mode == "pandoc" and has_compat_opt:
         errors.append(f"{where}: unexpected --compat flag in command for pandoc")
 
 
@@ -235,6 +307,8 @@ def _check_pair_comparison(
                 errors.append(
                     f"{where}: output_equal ({actual_equal}) disagrees with participating output_sha256 hashes (expected {expected_equal})"
                 )
+    if "rss_ratio" in comp and comp["rss_ratio"] is None:
+        errors.append(f"{where}: omit rss_ratio instead of setting it to null")
     if not (_is_number(candidate.get("median_ms")) and _is_number(baseline.get("median_ms"))):
         return
     cand_med = max(float(candidate["median_ms"]), 1e-6)
@@ -347,6 +421,7 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
     settings = data.get("settings")
     suites_list: list[str] = []
     conv_mode = "compat"
+    explicit_settings_mode = False
     expected_conv_ids = EXPECTED_CONVERSION_IDS
     if not isinstance(settings, dict):
         errors.append("settings object is missing")
@@ -360,6 +435,7 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
             suites_list = [str(s) for s in raw_suites]
         if not _is_nonempty_str(settings.get("command")):
             errors.append("settings.command must be a non-empty string")
+        explicit_settings_mode = "mode" in settings
         raw_mode = settings.get("mode", "compat")
         if raw_mode not in bench_suite.CONVERSION_MODES:
             errors.append(f"settings.mode must be one of {bench_suite.CONVERSION_MODES}, got {raw_mode!r}")
@@ -375,22 +451,25 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
                 expected_conv_ids = tuple(raw_workloads)
         exec_name = settings.get("executable_name")
         if isinstance(exec_name, str) and conv_mode in ("native", "both"):
-            if pathlib.PurePath(exec_name).stem.lower() == "pandoc":
+            if _program_basename(exec_name) in PANDOC_PROGRAM_NAMES:
                 errors.append(
-                    f"settings.executable_name ({exec_name!r}) must not be 'pandoc' when settings.mode={conv_mode!r}"
+                    f"settings.executable_name ({exec_name!r}) must not be a pandoc name when settings.mode={conv_mode!r}"
                 )
 
+    pub_flag: bool | None = None
     if "publishable" in data:
         pub = data["publishable"]
         if not isinstance(pub, bool):
             errors.append(f"publishable must be a boolean, got {pub!r}")
         else:
-            if isinstance(machine, dict) and machine.get("busy_host") is True and pub is not False:
-                errors.append("publishable must be false when machine.busy_host is true")
-            if isinstance(settings, dict) and settings.get("ghcrts_unset") is False and pub is not False:
-                errors.append("publishable must be false when settings.ghcrts_unset is false")
-            if isinstance(settings, dict) and settings.get("arena_eligible_name") is False and pub is not False:
-                errors.append("publishable must be false when settings.arena_eligible_name is false")
+            pub_flag = pub
+            if pub is True:
+                if not isinstance(machine, dict) or machine.get("busy_host") is not False:
+                    errors.append("publishable cannot be true unless machine.busy_host is false")
+                if not isinstance(settings, dict) or settings.get("ghcrts_unset") is not True:
+                    errors.append("publishable cannot be true unless settings.ghcrts_unset is true")
+                if not isinstance(settings, dict) or settings.get("arena_eligible_name") is not True:
+                    errors.append("publishable cannot be true unless settings.arena_eligible_name is true")
 
     # 5. Workloads
     workloads = data.get("workloads")
@@ -443,7 +522,7 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
                 if not isinstance(cmd, list) or not cmd or not all(_is_nonempty_str(c) for c in cmd):
                     errors.append(f"{twhere}.command must be a non-empty list of strings")
                 if wl.get("suite") == "conversion":
-                    _check_conversion_mode_integrity(tkey, trec, conv_mode, twhere, errors)
+                    _check_conversion_mode_integrity(tkey, trec, conv_mode, explicit_settings_mode, twhere, errors)
                 if "input" not in trec:
                     errors.append(f"{twhere} missing required 'input' field")
                 else:
@@ -487,7 +566,21 @@ def validate_result(data: object, *, root: pathlib.Path = ROOT) -> list[str]:
 
                 rss_samples = trec.get("peak_memory_samples_bytes")
                 rss_method = trec.get("peak_memory_method", "wait4")
-                if not isinstance(rss_samples, list) or not rss_samples or not all(_is_pos_int(x) for x in rss_samples):
+                if rss_method == "unavailable":
+                    if pub_flag is not False:
+                        errors.append(
+                            f"{twhere}: peak_memory_method 'unavailable' requires publishable=false"
+                        )
+                    if rss_samples != []:
+                        errors.append(
+                            f"{twhere}.peak_memory_samples_bytes must be empty when peak_memory_method is 'unavailable'"
+                        )
+                    for field in ("peak_memory_bytes", "peak_memory_mib", "peak_memory_max_bytes"):
+                        if trec.get(field) is not None:
+                            errors.append(
+                                f"{twhere}.{field} must be null when peak_memory_method is 'unavailable'"
+                            )
+                elif not isinstance(rss_samples, list) or not rss_samples or not all(_is_pos_int(x) for x in rss_samples):
                     errors.append(f"{twhere}.peak_memory_samples_bytes must be a non-empty list of positive integers")
                 else:
                     if _is_pos_int(runs):

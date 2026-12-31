@@ -54,23 +54,30 @@ DEFAULT_WARMUP = 2
 
 MACOS_SOFFICE = pathlib.Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")
 WEAVON_SCAN_REFUSAL_MARKERS: tuple[str, ...] = (
-    "the scan needs an ocr model",
+    "the scan needs an ocr model.",
     "e_ocr_pack_missing",
+)
+WEAVON_SCAN_WARNING_MARKERS: tuple[str, ...] = (
     "w_pdf_scanned_page_needs_ocr",
     "scannedpageneedsocr",
 )
 PDF_WORKLOAD_IDS = frozenset({"docx-to-pdf", "md-to-pdf-report"})
 WEAVON_TOOL_KEYS = frozenset({"weavon", "weavon-native", "weavon-compat"})
+_QUOTED_TEXT_RE = re.compile(r"""(["'])([^"'\r\n]*)\1""")
 
 
 def sanitize_diagnostic_text(text: str) -> str:
     """Strip local host, repository, home, and temp filesystem paths from public diagnostics."""
     cleaned = text.replace(str(ROOT), "<repo>")
+    cleaned = _QUOTED_TEXT_RE.sub(
+        lambda m: f"{m.group(1)}<path>{m.group(1)}" if verify_results.LOCAL_PATH_RE.search(m.group(2)) else m.group(0),
+        cleaned,
+    )
+    cleaned = verify_results.LOCAL_PATH_RE.sub("<path>", cleaned)
     try:
         cleaned = cleaned.replace(str(pathlib.Path.home()), "<home>")
     except RuntimeError:
         pass
-    cleaned = verify_results.LOCAL_PATH_RE.sub("<path>", cleaned)
     return " ".join(cleaned.split())
 
 
@@ -341,14 +348,21 @@ def verify_scanned_extraction(
     weavon_ocr_refusal = (
         rival_id == "weavon"
         and exit_code == 4
-        and is_empty
+        and len(raw) == 0
         and any(marker in lower_err for marker in WEAVON_SCAN_REFUSAL_MARKERS)
     )
 
     if exit_code == 0:
         warned = any(
             marker in lower_err
-            for marker in (*WEAVON_SCAN_REFUSAL_MARKERS, "scanned", "no extractable text", "no text", "ocr")
+            for marker in (
+                *WEAVON_SCAN_REFUSAL_MARKERS,
+                *WEAVON_SCAN_WARNING_MARKERS,
+                "scanned",
+                "no extractable text",
+                "no text",
+                "ocr",
+            )
         )
         if is_empty and not warned:
             note = "returned empty text with exit 0 and no scan/OCR warning"
@@ -473,11 +487,10 @@ def compare_rival_entries(
     elif quality_verdict == "tradeoff" and overall == "win":
         overall = "tradeoff"
 
-    return {
+    result: dict[str, object] = {
         "candidate": candidate_key,
         "baseline": baseline_key,
         "speedup_median": speedup,
-        "rss_ratio": rss_ratio,
         "output_equal": output_equal,
         "speed_verdict": speed_verdict,
         "quality_verdict": quality_verdict,
@@ -485,6 +498,9 @@ def compare_rival_entries(
         "noise_floor_overlap": noise_overlap,
         "notes": notes,
     }
+    if rss_ratio is not None:
+        result["rss_ratio"] = rss_ratio
+    return result
 
 
 def _read_version_line(argv: list[str], env: dict[str, str]) -> str:
@@ -1224,7 +1240,7 @@ def run_workload(
                         continue
                     wall_ms[cmd.key].append(sample.wall * 1000.0)
                     cpu_ms[cmd.key].append(sample.cpu * 1000.0)
-                    if not use_linux_time:
+                    if not use_linux_time and sample.maxrss > 0:
                         rss_b[cmd.key].append(sample.maxrss)
 
             if use_linux_time:
@@ -1235,7 +1251,7 @@ def run_workload(
                             measured = bench_suite._measure_linux_rss_bytes(cmd.argv, env, timeout)
                         except RuntimeError:
                             measured = None
-                        if measured is not None:
+                        if measured is not None and measured > 0:
                             rss_b[cmd.key].append(measured)
 
         tools_out: dict[str, dict[str, object]] = {}
@@ -1409,18 +1425,18 @@ def summarize_results(record: dict[str, object]) -> dict[str, object]:
 
     machine = record["machine"]
     settings = record["settings"]
-    busy = bool(machine.get("busy_host", False))
-    ballpark = bool(settings.get("ballpark", False))
-    ghcrts_unset = bool(settings.get("ghcrts_unset", True))
-    arena_eligible = bool(settings.get("arena_eligible_name", True))
+    busy_host = machine.get("busy_host")
+    ballpark = settings.get("ballpark")
+    ghcrts_unset = settings.get("ghcrts_unset")
+    arena_eligible = settings.get("arena_eligible_name")
     publishable = (
-        (not busy)
-        and (not ballpark)
+        (busy_host is False)
+        and (ballpark is False)
         and errors == 0
         and external_comparisons > 0
         and (not missing_rss)
-        and ghcrts_unset
-        and arena_eligible
+        and (ghcrts_unset is True)
+        and (arena_eligible is True)
     )
     return {
         "installed_rivals": installed,
@@ -1434,7 +1450,7 @@ def summarize_results(record: dict[str, object]) -> dict[str, object]:
         "quality_tradeoffs": quality_tradeoffs,
         "errors": errors,
         "rss_complete": not missing_rss,
-        "busy_host": busy,
+        "busy_host": busy_host is True,
         "publishable": publishable,
     }
 
@@ -1531,7 +1547,8 @@ def render_markdown(record: dict[str, object]) -> str:
             )
             for ckey, comp in wl["comparisons"].items():
                 sp_str = f"{comp['speedup_median']:.2f}x" if comp["speedup_median"] is not None else "n/a"
-                rss_str = f"{comp['rss_ratio']:.2f}x" if comp["rss_ratio"] is not None else "n/a"
+                rss_val = comp.get("rss_ratio")
+                rss_str = f"{rss_val:.2f}x" if rss_val is not None else "n/a"
                 eq_str = "n/a" if comp["output_equal"] is None else ("yes" if comp["output_equal"] else "no")
                 note_str = "; ".join(comp["notes"]) if comp["notes"] else "none"
                 lines.append(
