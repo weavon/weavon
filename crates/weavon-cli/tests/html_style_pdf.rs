@@ -1675,50 +1675,139 @@ fn configured_book_build_enforces_strict_css_budget_across_cache_modes() {
 
 #[test]
 fn convert_bytes_and_x_include_preserve_html_head_styles_for_pdf() {
-    let styled_html =
-        "<html><head><style>@page{size:A4}</style></head><body><p>Styled</p></body></html>";
-    let mut ctx = weavon::Context::pure().with_compat(weavon::CompatMode::Native);
-    let mut steps = weavon::pipeline::PipelineOptions::new(weavon::CompatMode::Native, "plain");
-    steps.from = Some("html".to_owned());
-    let result = weavon::pipeline::convert_bytes(
-        styled_html.as_bytes(),
-        Some("styled.html"),
-        &steps,
-        &mut ctx,
-    )
-    .expect("convert_bytes plain");
-    let pdf = weavon_pdf::write_embedded_pdf_from_writer_options(
-        &result.document,
-        &weavon::WriterOptions::default(),
-        &mut ctx,
-    )
-    .expect("write embedded PDF after convert_bytes");
-    assert!(
-        String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 595."),
-        "convert_bytes followed by embedded PDF must preserve HTML <head><style>"
-    );
+    for from in ["html", "html+raw_html"] {
+        let styled_html =
+            "<html><head><style>@page{size:A4}</style></head><body><p>Styled</p></body></html>";
+        let same_body_plain = "<html><body><p>Styled</p></body></html>";
+        let mut ctx = weavon::Context::pure().with_compat(weavon::CompatMode::Native);
+        let mut steps = weavon::pipeline::PipelineOptions::new(weavon::CompatMode::Native, "plain");
+        steps.from = Some(from.to_owned());
+        let plain_opts = weavon::WriterOptions::default();
 
-    let over_html = format!(
-        "<html><head><style>{}@page{{size:A4}}</style></head><body><p>Over</p></body></html>",
-        " ".repeat(1 << 20)
-    );
-    let over_result =
-        weavon::pipeline::convert_bytes(over_html.as_bytes(), Some("over.html"), &steps, &mut ctx)
-            .expect("convert_bytes over-budget plain");
-    let mut strict_opts = weavon::WriterOptions::default();
-    strict_opts
-        .variables
-        .insert("pdf-css-strict", weavon_templates::Val::text("true"));
-    let strict_err = weavon_pdf::write_embedded_pdf_from_writer_options(
-        &over_result.document,
-        &strict_opts,
-        &mut ctx,
-    )
-    .expect_err("convert_bytes followed by strict embedded PDF must reject truncated CSS");
-    assert!(
-        strict_err.to_string().contains("style sheet byte"),
-        "expected style sheet byte error, got {strict_err}"
-    );
+        let (unrelated, unrelated_styles, unrelated_truncated) =
+            weavon::pipeline::convert_bytes_with_html_styles(
+                same_body_plain.as_bytes(),
+                Some("plain.html"),
+                &steps,
+                &mut ctx,
+            )
+            .expect("convert_bytes_with_html_styles plain");
+        assert!(unrelated_styles.is_empty() && !unrelated_truncated);
+
+        let clean = weavon_pdf::write_embedded_pdf_from_writer_options(
+            &unrelated.document,
+            &plain_opts,
+            &mut ctx,
+        )
+        .expect("write clean unrelated PDF");
+        assert!(
+            String::from_utf8_lossy(&clean).contains("/MediaBox [0 0 612 "),
+            "{from}: clean unrelated PDF must be Letter"
+        );
+
+        let (styled, styled_css, styled_truncated) =
+            weavon::pipeline::convert_bytes_with_html_styles(
+                styled_html.as_bytes(),
+                Some("styled.html"),
+                &steps,
+                &mut ctx,
+            )
+            .expect("convert_bytes_with_html_styles styled");
+        assert!(ctx.html_head_styles().is_empty() && !ctx.html_head_styles_truncated());
+
+        let before_styled = weavon_pdf::write_embedded_pdf_from_writer_options(
+            &unrelated.document,
+            &plain_opts,
+            &mut ctx,
+        )
+        .expect("write unrelated before styled");
+        assert!(
+            String::from_utf8_lossy(&before_styled).contains("/MediaBox [0 0 612 "),
+            "{from}: unrelated PDF before styled must stay Letter even with identical body"
+        );
+
+        let pdf = ctx
+            .with_html_head_styles(styled_css, styled_truncated, |ctx| {
+                weavon_pdf::write_embedded_pdf_from_writer_options(
+                    &styled.document,
+                    &plain_opts,
+                    ctx,
+                )
+            })
+            .expect("write embedded PDF with scoped styles");
+        assert!(
+            String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 595."),
+            "{from}: scoped styles must apply HTML <head><style>"
+        );
+        assert!(ctx.html_head_styles().is_empty() && !ctx.html_head_styles_truncated());
+
+        let after_styled = weavon_pdf::write_embedded_pdf_from_writer_options(
+            &unrelated.document,
+            &plain_opts,
+            &mut ctx,
+        )
+        .expect("write unrelated after styled");
+        assert!(
+            String::from_utf8_lossy(&after_styled).contains("/MediaBox [0 0 612 "),
+            "{from}: unrelated PDF after styled must stay Letter"
+        );
+
+        let over_html = format!(
+            "<html><head><style>{}@page{{size:A4}}</style></head><body><p>Over</p></body></html>",
+            " ".repeat(1 << 20)
+        );
+        let (over_result, over_css, over_truncated) =
+            weavon::pipeline::convert_bytes_with_html_styles(
+                over_html.as_bytes(),
+                Some("over.html"),
+                &steps,
+                &mut ctx,
+            )
+            .expect("convert_bytes_with_html_styles over-budget");
+        assert!(ctx.html_head_styles().is_empty() && !ctx.html_head_styles_truncated());
+
+        let mut strict_opts = weavon::WriterOptions::default();
+        strict_opts
+            .variables
+            .insert("pdf-css-strict", weavon_templates::Val::text("true"));
+
+        let strict_unrelated_before = weavon_pdf::write_embedded_pdf_from_writer_options(
+            &unrelated.document,
+            &strict_opts,
+            &mut ctx,
+        )
+        .expect("strict unrelated PDF after over-limit conversion must succeed");
+        assert!(
+            String::from_utf8_lossy(&strict_unrelated_before).contains("/MediaBox [0 0 612 "),
+            "{from}: strict unrelated PDF must stay Letter"
+        );
+
+        let strict_err = ctx
+            .with_html_head_styles(over_css, over_truncated, |ctx| {
+                weavon_pdf::write_embedded_pdf_from_writer_options(
+                    &over_result.document,
+                    &strict_opts,
+                    ctx,
+                )
+            })
+            .expect_err("scoped strict embedded PDF must reject truncated CSS");
+        assert!(
+            strict_err.to_string().contains("style sheet byte"),
+            "{from}: expected style sheet byte error, got {strict_err}"
+        );
+        assert!(ctx.html_head_styles().is_empty() && !ctx.html_head_styles_truncated());
+
+        let strict_unrelated_after = weavon_pdf::write_embedded_pdf_from_writer_options(
+            &unrelated.document,
+            &strict_opts,
+            &mut ctx,
+        )
+        .expect("strict unrelated PDF after failed strict render must succeed");
+        assert!(
+            String::from_utf8_lossy(&strict_unrelated_after).contains("/MediaBox [0 0 612 "),
+            "{from}: strict unrelated PDF after failed strict render must stay Letter"
+        );
+    }
 
     let work = Work::new("html-x-include");
     std::fs::create_dir_all(work.path(".git")).expect("create .git root marker");
@@ -1845,12 +1934,9 @@ fn convert_bytes_does_not_leak_html_styles_to_unrelated_pdf_writes() {
         strict_opts
             .variables
             .insert("pdf-css-strict", weavon_templates::Val::text("true"));
-        let strict_unrelated = weavon_pdf::write_embedded_pdf_from_writer_options(
-            &unrelated,
-            &strict_opts,
-            &mut ctx,
-        )
-        .expect("strict PDF on unrelated doc after over-limit convert_bytes must succeed");
+        let strict_unrelated =
+            weavon_pdf::write_embedded_pdf_from_writer_options(&unrelated, &strict_opts, &mut ctx)
+                .expect("strict PDF on unrelated doc after over-limit convert_bytes must succeed");
         assert!(
             String::from_utf8_lossy(&strict_unrelated).contains("/MediaBox [0 0 612 "),
             "{from}: strict unrelated PDF must stay Letter"
@@ -1864,12 +1950,9 @@ fn convert_bytes_does_not_leak_html_styles_to_unrelated_pdf_writes() {
         )
         .expect("reconvert unrelated HTML")
         .document;
-        let reset = weavon_pdf::write_embedded_pdf_from_writer_options(
-            &reset_doc,
-            &strict_opts,
-            &mut ctx,
-        )
-        .expect("strict PDF after new conversion");
+        let reset =
+            weavon_pdf::write_embedded_pdf_from_writer_options(&reset_doc, &strict_opts, &mut ctx)
+                .expect("strict PDF after new conversion");
         assert!(
             String::from_utf8_lossy(&reset).contains("/MediaBox [0 0 612 "),
             "{from}: reset unrelated PDF must stay Letter"

@@ -139,6 +139,20 @@ pub fn convert_bytes(
     options: &PipelineOptions,
     context: &mut Context,
 ) -> Result<PipelineResult> {
+    let (result, _, _) = convert_bytes_with_html_styles(bytes, source_name, options, context)?;
+    Ok(result)
+}
+
+/// Converts input bytes like [`convert_bytes`] and returns the captured native
+/// HTML `<style>` entries and truncation flag scoped to the converted document.
+/// HTML style state on `context` is cleared on both entry and exit.
+#[doc(hidden)]
+pub fn convert_bytes_with_html_styles(
+    bytes: &[u8],
+    source_name: Option<&str>,
+    options: &PipelineOptions,
+    context: &mut Context,
+) -> Result<(PipelineResult, Vec<weavon_core::HtmlStyleEntry>, bool)> {
     context.set_office_shadow(None);
     context.clear_html_head_styles();
     let mode = options.compat;
@@ -163,13 +177,11 @@ pub fn convert_bytes(
     }
     let result = convert_with_formats(bytes, source_name, options, context, from_spec, to_spec);
     context.set_office_shadow(None);
-    if result.is_err() {
-        context.clear_html_head_styles();
-    }
+    let (styles, truncated) = context.take_html_head_styles();
     if mode.is_native() {
         context.set_preserve_office_shadow(previous);
     }
-    result
+    Ok((result?, styles, truncated))
 }
 
 fn convert_with_formats(
@@ -712,6 +724,25 @@ mod crlf_tests {
             let mut failing = options.clone();
             failing.to = "no-such-writer".into();
             assert!(convert_bytes(styled, Some("styled.html"), &failing, &mut context).is_err());
+            assert!(context.html_head_styles().is_empty());
+            assert!(!context.html_head_styles_truncated());
+
+            let (_, styles, truncated) =
+                convert_bytes_with_html_styles(styled, Some("styled.html"), &options, &mut context)
+                    .unwrap();
+            assert_eq!(styles.len(), 1);
+            assert!(!truncated);
+            assert!(context.html_head_styles().is_empty());
+            assert!(!context.html_head_styles_truncated());
+
+            let (_, _, over_truncated) = convert_bytes_with_html_styles(
+                over.as_bytes(),
+                Some("over.html"),
+                &options,
+                &mut context,
+            )
+            .unwrap();
+            assert!(over_truncated);
             assert!(context.html_head_styles().is_empty());
             assert!(!context.html_head_styles_truncated());
         }

@@ -586,6 +586,37 @@ impl Context {
         (styles, truncated)
     }
 
+    /// Runs `f` with `styles` and `truncated` active on this context, restoring
+    /// the prior HTML style state on return or unwind.
+    #[doc(hidden)]
+    pub fn with_html_head_styles<R>(
+        &mut self,
+        styles: Vec<HtmlStyleEntry>,
+        truncated: bool,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        struct Guard<'a> {
+            context: &'a mut Context,
+            previous_styles: Vec<HtmlStyleEntry>,
+            previous_truncated: bool,
+        }
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                let styles = std::mem::take(&mut self.previous_styles);
+                self.context
+                    .set_html_head_styles(styles, self.previous_truncated);
+            }
+        }
+        let (previous_styles, previous_truncated) = self.take_html_head_styles();
+        self.set_html_head_styles(styles, truncated);
+        let guard = Guard {
+            context: self,
+            previous_styles,
+            previous_truncated,
+        };
+        f(guard.context)
+    }
+
     /// Returns the extracted HTML `<style>` entries in document order.
     /// Always empty in compat mode.
     #[doc(hidden)]

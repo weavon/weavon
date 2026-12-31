@@ -10,7 +10,9 @@ use weavon::citations_lock::{
 };
 use weavon::fmt::{FmtOptions, format_markdown};
 use weavon::lint::{LintOptions, lint_document};
-use weavon::pipeline::{PipelineOptions, convert_bytes, read_bytes};
+use weavon::pipeline::{
+    PipelineOptions, convert_bytes, convert_bytes_with_html_styles, read_bytes,
+};
 use weavon::rag::{ChunkOptions, chunk_document, chunks_to_jsonl};
 use weavon::{
     CompatMode, Context, HtmlMathMethod, Output, Result as WResult, WrapOption, WriterOptions,
@@ -514,12 +516,14 @@ pub(crate) fn pdf(
     steps.to = "plain".to_owned();
     steps.writer_options = WriterOptions::default();
     let source = (!name.is_empty()).then_some(name);
-    let result = convert_bytes(bytes, source, &steps, cx)?;
-    let pdf = weavon_pdf::write_embedded_pdf_from_writer_options(
-        &result.document,
-        &options.writer_options,
-        cx,
-    )?;
+    let (result, styles, truncated) = convert_bytes_with_html_styles(bytes, source, &steps, cx)?;
+    let pdf = cx.with_html_head_styles(styles, truncated, |cx| {
+        weavon_pdf::write_embedded_pdf_from_writer_options(
+            &result.document,
+            &options.writer_options,
+            cx,
+        )
+    })?;
     Ok((pdf, result.included_files))
 }
 
