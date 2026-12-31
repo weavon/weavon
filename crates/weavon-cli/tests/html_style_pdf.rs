@@ -1418,3 +1418,344 @@ fn html_stdin_supports_json_and_pdf_together_for_styled_and_unstyled_inputs() {
         );
     }
 }
+
+#[test]
+fn configured_book_build_preserves_html_styles_across_cache_modes_and_chapter_order() {
+    let work = Work::new("book-html-styles");
+    std::fs::create_dir_all(work.path(".git")).expect("create .git root marker");
+    work.write("plain.html", "<html><body><p>Plain</p></body></html>");
+    work.write("early.md", "<style>@page{size:A5}</style>\n\nFirst\n");
+    work.write(
+        "early.html",
+        "<html><body><style>@page{size:A5}</style><p>First</p></body></html>",
+    );
+    work.write(
+        "late.html",
+        "<html><head><style>@page{size:A4}</style></head><body><p>Last</p></body></html>",
+    );
+
+    let run_book_modes =
+        |label: &str, yaml: &str, pdf_name: &str, expected_box: &str, expected_order: &[&str]| {
+            let cfg = format!("{label}.yaml");
+            let cache = format!("cache-{label}");
+            work.write(&cfg, yaml);
+            let mut summaries = Vec::new();
+            for mode in ["cold", "warm", "off"] {
+                let out_dir = format!("{label}-{mode}");
+                let mut args = vec![
+                    "build",
+                    "--config",
+                    &cfg,
+                    "--cache-dir",
+                    &cache,
+                    "--output-dir",
+                    &out_dir,
+                    "--diagnostics=json",
+                ];
+                if mode == "off" {
+                    args.push("--no-cache");
+                }
+                let out = work.run(&args);
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                assert!(
+                    out.status.success(),
+                    "{label} ({mode}) failed: stdout={stdout}\nstderr={stderr}"
+                );
+                let summary: Value = serde_json::from_str(stdout.trim()).unwrap_or_else(|err| {
+                    panic!("{label} ({mode}): invalid JSON summary ({err}): {stdout}")
+                });
+                summaries.push(summary);
+
+                let pdf_rel = format!("{out_dir}/{pdf_name}");
+                let pdf = std::fs::read(work.path(&pdf_rel))
+                    .unwrap_or_else(|err| panic!("{label} ({mode}): missing {pdf_rel}: {err}"));
+                assert!(
+                    String::from_utf8_lossy(&pdf).contains(expected_box),
+                    "{label} ({mode}): expected {expected_box} in {pdf_rel}"
+                );
+                let plain = work.run(&[&pdf_rel, "-t", "plain"]);
+                assert!(
+                    plain.status.success(),
+                    "{label} ({mode}) -t plain failed: {}",
+                    String::from_utf8_lossy(&plain.stderr)
+                );
+                let extracted = String::from_utf8_lossy(&plain.stdout);
+                let mut prev = None;
+                for needle in expected_order {
+                    let pos = extracted.find(needle).unwrap_or_else(|| {
+                        panic!("{label} ({mode}): expected {needle:?} in:\n{extracted}")
+                    });
+                    if let Some(prev_pos) = prev {
+                        assert!(
+                            prev_pos < pos,
+                            "{label} ({mode}): wrong chapter order in:\n{extracted}"
+                        );
+                    }
+                    prev = Some(pos);
+                }
+            }
+            summaries
+        };
+
+    let plain_summaries = run_book_modes(
+        "plain-html",
+        "from: html\nchapters:\n  - plain.html\ntargets:\n  - pdf\n",
+        "plain.pdf",
+        "/MediaBox [0 0 612 ",
+        &["Plain"],
+    );
+    assert_eq!(
+        plain_summaries[1]["cache"]["ast"]["hits"].as_u64(),
+        Some(1),
+        "unstyled HTML chapter should still hit the persistent AST cache on warm runs"
+    );
+
+    for format in ["html", "html+raw_html"] {
+        let slug = format.replace('+', "_");
+        run_book_modes(
+            &format!("single-{slug}"),
+            &format!("from: {format}\nchapters:\n  - late.html\ntargets:\n  - pdf\n"),
+            "late.pdf",
+            "/MediaBox [0 0 595.",
+            &["Last"],
+        );
+        run_book_modes(
+            &format!("pair-fwd-{slug}"),
+            &format!(
+                "title: Pair\nfrom: {format}\nchapters:\n  - early.html\n  - late.html\ntargets:\n  - pdf\n"
+            ),
+            "book.pdf",
+            "/MediaBox [0 0 595.",
+            &["First", "Last"],
+        );
+        run_book_modes(
+            &format!("pair-rev-{slug}"),
+            &format!(
+                "title: Pair\nfrom: {format}\nchapters:\n  - late.html\n  - early.html\ntargets:\n  - pdf\n"
+            ),
+            "book.pdf",
+            "/MediaBox [0 0 419.",
+            &["Last", "First"],
+        );
+    }
+
+    run_book_modes(
+        "mixed-md-html-fwd",
+        "title: Mixed\nchapters:\n  - early.md\n  - late.html\ntargets:\n  - pdf\n",
+        "book.pdf",
+        "/MediaBox [0 0 595.",
+        &["First", "Last"],
+    );
+    run_book_modes(
+        "mixed-md-html-rev",
+        "title: Mixed\nchapters:\n  - late.html\n  - early.md\ntargets:\n  - pdf\n",
+        "book.pdf",
+        "/MediaBox [0 0 419.",
+        &["Last", "First"],
+    );
+}
+
+#[test]
+fn configured_book_build_enforces_strict_css_budget_across_cache_modes() {
+    let work = Work::new("book-html-strict-budget");
+    std::fs::create_dir_all(work.path(".git")).expect("create .git root marker");
+    let full_spaces = " ".repeat(1 << 20);
+    let full_comment = format!("/*{}*/", "x".repeat((1 << 20) - 4));
+    work.write(
+        "over.html",
+        format!(
+            "<html><head><style>{full_spaces}@page{{size:A4}}</style></head><body><p>Last</p></body></html>"
+        ),
+    );
+    work.write(
+        "fill.html",
+        format!("<html><head><style>{full_comment}</style></head><body><p>First</p></body></html>"),
+    );
+    work.write(
+        "late.html",
+        "<html><head><style>@page{size:A4}</style></head><body><p>Last</p></body></html>",
+    );
+
+    for format in ["html", "html+raw_html"] {
+        let slug = format.replace('+', "_");
+        for (case_label, yaml, pdf_name) in [
+            (
+                format!("single-strict-{slug}"),
+                format!(
+                    "from: {format}\nchapters:\n  - over.html\ntargets:\n  - pdf\nvariables:\n  pdf-css-strict: \"true\"\n"
+                ),
+                "over.pdf",
+            ),
+            (
+                format!("multi-strict-{slug}"),
+                format!(
+                    "title: Capped\nfrom: {format}\nchapters:\n  - fill.html\n  - late.html\ntargets:\n  - pdf\nvariables:\n  pdf-css-strict: \"true\"\n"
+                ),
+                "book.pdf",
+            ),
+        ] {
+            let cfg = format!("{case_label}.yaml");
+            let cache = format!("cache-{case_label}");
+            work.write(&cfg, yaml);
+            for mode in ["cold", "warm", "off"] {
+                let out_dir = format!("{case_label}-{mode}");
+                let mut args = vec![
+                    "build",
+                    "--config",
+                    &cfg,
+                    "--cache-dir",
+                    &cache,
+                    "--output-dir",
+                    &out_dir,
+                    "--diagnostics=json",
+                ];
+                if mode == "off" {
+                    args.push("--no-cache");
+                }
+                let out = work.run(&args);
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert!(
+                    !out.status.success(),
+                    "{case_label} ({mode}) must fail under pdf-css-strict=true; stderr={stderr}"
+                );
+                assert!(
+                    stderr.contains("style sheet byte"),
+                    "{case_label} ({mode}) missing style sheet byte error in stderr:\n{stderr}"
+                );
+                assert!(
+                    !work.path(&format!("{out_dir}/{pdf_name}")).exists(),
+                    "{case_label} ({mode}) must not write {pdf_name} on strict failure"
+                );
+            }
+        }
+
+        let warn_cfg = format!("multi-warn-{slug}.yaml");
+        let warn_cache = format!("cache-multi-warn-{slug}");
+        work.write(
+            &warn_cfg,
+            format!(
+                "title: Capped\nfrom: {format}\nchapters:\n  - fill.html\n  - late.html\ntargets:\n  - pdf\n"
+            ),
+        );
+        for mode in ["cold", "warm", "off"] {
+            let out_dir = format!("multi-warn-{slug}-{mode}");
+            let mut args = vec![
+                "build",
+                "--config",
+                &warn_cfg,
+                "--cache-dir",
+                &warn_cache,
+                "--output-dir",
+                &out_dir,
+                "--diagnostics=json",
+            ];
+            if mode == "off" {
+                args.push("--no-cache");
+            }
+            let out = work.run(&args);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success(),
+                "multi-warn-{slug} ({mode}) failed: {stderr}"
+            );
+            assert!(
+                stderr.contains("W_PDF_CSS_IGNORED") && stderr.contains("style sheet byte"),
+                "multi-warn-{slug} ({mode}) missing style sheet byte warning:\n{stderr}"
+            );
+            let pdf =
+                std::fs::read(work.path(&format!("{out_dir}/book.pdf"))).expect("read book.pdf");
+            assert!(
+                !String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 595."),
+                "multi-warn-{slug} ({mode}) must not apply late A4 past the shared 1 MiB budget"
+            );
+        }
+    }
+}
+
+#[test]
+fn convert_bytes_and_x_include_preserve_html_head_styles_for_pdf() {
+    let styled_html =
+        "<html><head><style>@page{size:A4}</style></head><body><p>Styled</p></body></html>";
+    let mut ctx = weavon::Context::pure().with_compat(weavon::CompatMode::Native);
+    let mut steps = weavon::pipeline::PipelineOptions::new(weavon::CompatMode::Native, "plain");
+    steps.from = Some("html".to_owned());
+    let result = weavon::pipeline::convert_bytes(
+        styled_html.as_bytes(),
+        Some("styled.html"),
+        &steps,
+        &mut ctx,
+    )
+    .expect("convert_bytes plain");
+    let pdf = weavon_pdf::write_embedded_pdf_from_writer_options(
+        &result.document,
+        &weavon::WriterOptions::default(),
+        &mut ctx,
+    )
+    .expect("write embedded PDF after convert_bytes");
+    assert!(
+        String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 595."),
+        "convert_bytes followed by embedded PDF must preserve HTML <head><style>"
+    );
+
+    let over_html = format!(
+        "<html><head><style>{}@page{{size:A4}}</style></head><body><p>Over</p></body></html>",
+        " ".repeat(1 << 20)
+    );
+    let over_result =
+        weavon::pipeline::convert_bytes(over_html.as_bytes(), Some("over.html"), &steps, &mut ctx)
+            .expect("convert_bytes over-budget plain");
+    let mut strict_opts = weavon::WriterOptions::default();
+    strict_opts
+        .variables
+        .insert("pdf-css-strict", weavon_templates::Val::text("true"));
+    let strict_err = weavon_pdf::write_embedded_pdf_from_writer_options(
+        &over_result.document,
+        &strict_opts,
+        &mut ctx,
+    )
+    .expect_err("convert_bytes followed by strict embedded PDF must reject truncated CSS");
+    assert!(
+        strict_err.to_string().contains("style sheet byte"),
+        "expected style sheet byte error, got {strict_err}"
+    );
+
+    let work = Work::new("html-x-include");
+    std::fs::create_dir_all(work.path(".git")).expect("create .git root marker");
+    work.write("snippet.html", "<html><body><p>Included</p></body></html>");
+    work.write(
+        "main.html",
+        "<html><head><style>@page{size:A4}</style></head><body><p>!include snippet.html</p><p>After</p></body></html>",
+    );
+    work.write(
+        "weavon.yaml",
+        "from: html\nchapters:\n  - main.html\ntargets:\n  - pdf\n",
+    );
+    let out = work.run(&[
+        "build",
+        "--config",
+        "weavon.yaml",
+        "--no-cache",
+        "--output-dir",
+        "out",
+        "--diagnostics=json",
+    ]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "x_include HTML book failed: {stderr}");
+    let pdf = std::fs::read(work.path("out/main.pdf")).expect("read out/main.pdf");
+    assert!(
+        String::from_utf8_lossy(&pdf).contains("/MediaBox [0 0 595."),
+        "x_include of an HTML snippet must not clear parent <head><style>"
+    );
+    let plain = work.run(&["out/main.pdf", "-t", "plain"]);
+    assert!(
+        plain.status.success(),
+        "out/main.pdf -t plain failed: {}",
+        String::from_utf8_lossy(&plain.stderr)
+    );
+    let extracted = String::from_utf8_lossy(&plain.stdout);
+    assert!(
+        extracted.contains("Included") && extracted.contains("After"),
+        "expected included snippet and following paragraph in PDF:\n{extracted}"
+    );
+}
