@@ -158,7 +158,7 @@ impl Index {
                 }
             }
             for (pattern, matches) in PATTERNS.iter().zip(&mut result.matches) {
-                if pattern.starts_with(c) && tail.starts_with(pattern) {
+                if pattern.as_bytes().first() == Some(&byte) && tail.starts_with(pattern) {
                     matches.push(pos);
                 }
             }

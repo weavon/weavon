@@ -72,8 +72,9 @@ pub(crate) fn apply(program: &str, args: &mut Vec<String>) -> Option<i32> {
     args.truncate(1);
     args.extend(options.args);
     let bytes = options.max_heap?;
-    let report = heap_message(program, bytes);
-    match super::child::limit(MemoryLimit::from_bytes(bytes), report) {
+    match super::child::limit(MemoryLimit::from_bytes(bytes), || {
+        heap_message(program, bytes)
+    }) {
         Ok(code) => code,
         Err(error) => {
             let _ = crate::stderr::text(&weavon::ast::join_text!(program, ": ", error, "\n"));

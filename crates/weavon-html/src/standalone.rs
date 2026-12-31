@@ -15,7 +15,7 @@ use weavon_ast::SortCold as _;
 use weavon_ast::slicing::CellExt as _;
 use weavon_core::shared::IntoText as _;
 
-use weavon_ast::{Attr, Block, Citation, Inline, Meta, MetaValue, Pandoc, Target};
+use weavon_ast::{Attr, Block, Inline, Meta, MetaValue, Pandoc, Target};
 use weavon_core::shared::meta_context::{meta_to_context, normalize_date};
 use weavon_core::shared::{stringify, stringify_blocks, stringify_meta};
 use weavon_core::{
@@ -326,53 +326,34 @@ impl Html<'_> {
     fn table_of_contents(&mut self) -> Result<Option<Doc>> {
         let entries = std::mem::take(&mut self.toc_entries);
         let depth = self.options.toc_depth;
-        // A heading with the class `unlisted` and no number leaves out its
-        // whole section.
-        let mut shown = vec![false; entries.len()];
-        let mut children: Vec<Vec<usize>> = vec![Vec::new(); entries.len()];
-        let mut roots = Vec::new();
-        for (index, entry) in entries.iter().enumerate() {
-            let parent_shown = entry.parent.is_none_or(|p| shown.get(p) == Some(&true));
-            let listed = !(entry.unlisted && entry.number.is_none());
-            if !(parent_shown && listed && entry.level <= depth) {
-                continue;
-            }
-            if let Some(flag) = shown.get_mut(index) {
-                *flag = true;
-            }
-            match entry.parent.and_then(|p| children.get_mut(p)) {
-                Some(list) => list.push(index),
-                None => roots.push(index),
-            }
+        let mut children: Vec<Option<Vec<Vec<Block>>>> = Vec::with_capacity(entries.len());
+        for entry in &entries {
+            let parent_shown = entry
+                .parent
+                .is_none_or(|p| children.get(p).is_some_and(Option::is_some));
+            let listed = !entry.unlisted || entry.number.is_some();
+            children.push((parent_shown && listed && entry.level <= depth).then(Vec::new));
         }
-        if roots.is_empty() {
-            return Ok(None);
-        }
-        // The items are built from the innermost entries outward, so no
-        // recursion is needed: each child has a larger index than its parent.
-        let mut items: Vec<Option<Vec<Block>>> = (0..entries.len()).map(|_| None).collect();
-        for index in (0..entries.len()).rev() {
-            let (Some(entry), Some(true)) = (entries.get(index), shown.get(index)) else {
+        let mut list = Vec::new();
+        for entry in entries.into_iter().rev() {
+            let Some(Some(mut nested)) = children.pop() else {
                 continue;
             };
-            let mut item = vec![Block::Plain(self.toc_text(entry)?)];
-            let nested: Vec<Vec<Block>> = children
-                .get(index)
-                .into_iter()
-                .flatten()
-                .filter_map(|c| items.get_mut(*c).and_then(Option::take))
-                .collect();
+            let parent = entry.parent;
+            let mut item = vec![Block::Plain(Self::toc_text(entry))];
             if !nested.is_empty() {
+                nested.reverse();
                 item.push(Block::BulletList(nested));
             }
-            if let Some(slot) = items.get_mut(index) {
-                *slot = Some(item);
+            match parent.and_then(|p| children.get_mut(p)) {
+                Some(Some(siblings)) => siblings.push(item),
+                _ => list.push(item),
             }
         }
-        let list: Vec<Vec<Block>> = roots
-            .iter()
-            .filter_map(|r| items.get_mut(*r).and_then(Option::take))
-            .collect();
+        if list.is_empty() {
+            return Ok(None);
+        }
+        list.reverse();
         self.writing_toc = true;
         let toc = self.record_doc(|w| w.blocks(&[Block::BulletList(list)], 0));
         self.writing_toc = false;
@@ -381,27 +362,29 @@ impl Html<'_> {
 
     /// The content of one item: a link to the section with the number and
     /// the heading text, without notes and links.
-    fn toc_text(&self, entry: &TocEntry) -> Result<Vec<Inline>> {
-        let mut text = Vec::new();
-        if let Some(number) = entry.number.as_ref().filter(|n| !n.is_empty()) {
-            text.push(Inline::span(
+    fn toc_text(entry: TocEntry) -> Vec<Inline> {
+        let mut text = entry.inlines;
+        if let Some(number) = entry.number.filter(|n| !n.is_empty()) {
+            let mut prefix = Vec::with_capacity(2 + text.len());
+            prefix.push(Inline::span(
                 Attr::new("", vec!["toc-section-number".into_text()], Vec::new()),
-                vec![Inline::Str(number.clone().into())],
+                vec![Inline::Str(number.into())],
             ));
-            text.push(Inline::Space);
+            prefix.push(Inline::Space);
+            prefix.extend(text);
+            text = prefix;
         }
-        text.extend(entry.inlines.iter().cloned());
         if entry.id.is_empty() {
-            return Ok(text);
+            return text;
         }
-        Ok(vec![Inline::link(
+        vec![Inline::link(
             Attr::new(format!("toc-{}", entry.id), Vec::new(), Vec::new()),
             text,
             Target {
                 url: format!("#{}", entry.id).into(),
                 title: weavon_ast::Text::default(),
             },
-        )])
+        )]
     }
 }
 
@@ -486,73 +469,10 @@ fn description_text(value: &MetaValue) -> Option<String> {
     }
 }
 
-/// Returns inlines with each note removed and each link replaced by its
-/// content, or the depth error. A citation keeps its identifiers, not its
-/// prefix and suffix, which the writer does not show.
 pub(crate) fn without_links_and_notes(inlines: &[Inline], max_depth: usize) -> Result<Vec<Inline>> {
-    let mut out = Vec::with_capacity(inlines.len());
-    for inline in inlines {
-        strip(inline, &mut out, max_depth)?;
-    }
-    Ok(out)
-}
-
-fn strip(inline: &Inline, out: &mut Vec<Inline>, depth: usize) -> Result<()> {
-    let Some(depth) = depth.checked_sub(1) else {
-        return Err(Error::App(
-            "The document is nested too deeply for the HTML writer.".into_text(),
-        )
-        .into());
-    };
-    let inner = |content: &[Inline]| -> Result<Vec<Inline>> {
-        let mut inner = Vec::with_capacity(content.len());
-        for inline in content {
-            strip(inline, &mut inner, depth)?;
-        }
-        Ok(inner)
-    };
-    let stripped = match inline {
-        Inline::Note(_) => return Ok(()),
-        Inline::Link(b) => {
-            let (_, content, _) = &**b;
-            out.extend(inner(content)?);
-            return Ok(());
-        }
-        Inline::Emph(c) => Inline::Emph(inner(c)?),
-        Inline::Underline(c) => Inline::Underline(inner(c)?),
-        Inline::Strong(c) => Inline::Strong(inner(c)?),
-        Inline::Strikeout(c) => Inline::Strikeout(inner(c)?),
-        Inline::Superscript(c) => Inline::Superscript(inner(c)?),
-        Inline::Subscript(c) => Inline::Subscript(inner(c)?),
-        Inline::SmallCaps(c) => Inline::SmallCaps(inner(c)?),
-        Inline::Quoted(kind, c) => Inline::Quoted(*kind, inner(c)?),
-        Inline::Cite(b) => {
-            let (citations, c) = &**b;
-            let citations = citations
-                .iter()
-                .map(|citation| Citation {
-                    id: citation.id.clone(),
-                    prefix: Vec::new(),
-                    suffix: Vec::new(),
-                    mode: citation.mode,
-                    note_num: citation.note_num,
-                    hash: citation.hash,
-                })
-                .collect();
-            Inline::cite(citations, inner(c)?)
-        }
-        Inline::Span(b) => {
-            let (attr, c) = &**b;
-            Inline::span(attr.clone(), inner(c)?)
-        }
-        Inline::Image(b) => {
-            let (attr, c, target) = &**b;
-            Inline::image(attr.clone(), inner(c)?, target.clone())
-        }
-        other => other.clone(),
-    };
-    out.push(stripped);
-    Ok(())
+    weavon_core::shared::toc::without_links_and_notes(inlines, max_depth).ok_or_else(|| {
+        Error::App("The document is nested too deeply for the HTML writer.".into_text()).into()
+    })
 }
 
 #[cfg(test)]

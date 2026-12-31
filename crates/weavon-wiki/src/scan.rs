@@ -855,6 +855,7 @@ fn opens_region(byte: u8) -> bool {
     matches!(byte, b'<' | b'[' | b'{' | b'(')
 }
 
+#[inline]
 fn find_byte(text: &str, start: usize, end: usize, found: impl Fn(u8) -> bool) -> usize {
     text.as_bytes()
         .get(start..end)

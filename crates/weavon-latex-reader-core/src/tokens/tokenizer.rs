@@ -136,9 +136,9 @@ pub(super) struct Tokenizer<'a, 'p> {
     /// The end byte offset of the line that `line_last` describes.
     pub(super) line_end: usize,
     /// For the rest of the line before `line_end`: the last byte offset of
-    /// each character, so that a `\verb` without its end delimiter is
-    /// found in constant time.
-    pub(super) line_last: HashMap<char, usize>,
+    /// each character (keyed by scalar value), so that a `\verb` without its
+    /// end delimiter is found in constant time.
+    pub(super) line_last: HashMap<usize, usize>,
     pub(super) pool: &'p mut TextPool,
     /// `0` for source spans, or `base | ARENA_BIT` for arena spans (branchless).
     pub(super) base_start: u32,
@@ -232,12 +232,36 @@ impl<'a> Tokenizer<'a, '_> {
                 break;
             }
             if !reserved_dense && pos >= BYTES_PER_DEADLINE_CHECK {
-                reserved_dense = true;
                 if !track_groups
                     && out.len() > pos / 2
                     && len <= isize::MAX as usize / size_of::<Tok>()
                 {
+                    reserved_dense = true;
                     out.reserve_exact(len - pos);
+                } else if !track_groups
+                    && out.len() >= 65_536
+                    && out.len() + BYTES_PER_DEADLINE_CHECK > out.capacity()
+                {
+                    reserved_dense = true;
+                    let remaining = len - pos;
+                    let est = ((remaining as u64).saturating_mul(out.len() as u64) / (pos as u64))
+                        .saturating_add(BYTES_PER_DEADLINE_CHECK as u64)
+                        as usize;
+                    let want = est.min(remaining);
+                    if out.len().saturating_add(want) <= isize::MAX as usize / size_of::<Tok>() {
+                        out.reserve_exact(want);
+                    }
+                }
+            } else if !track_groups
+                && out.capacity() >= 65_536
+                && out.len() + BYTES_PER_DEADLINE_CHECK > out.capacity()
+            {
+                let remaining = len - pos;
+                let want = remaining
+                    .min(out.capacity() / 2)
+                    .max(BYTES_PER_DEADLINE_CHECK);
+                if out.len().saturating_add(want) <= isize::MAX as usize / size_of::<Tok>() {
+                    out.reserve_exact(want);
                 }
             }
             let next_check = len.min(pos + BYTES_PER_DEADLINE_CHECK);
@@ -353,44 +377,28 @@ impl<'a> Tokenizer<'a, '_> {
         {
             let mut run_end = pos;
             let mut words = 1u32;
-            let mut scan = pos;
             let run_limit = len.min(start + MAX_TEXT_RUN);
-            let run_window = &bytes[..run_limit];
             let fast_window = &bytes[..run_limit.min(window.len())];
-            while scan + 1 < run_window.len()
-                && run_window[scan] == b' '
-                && BYTE_CLASS[usize::from(run_window[scan + 1])] == CLS_ALNUM
+            while run_end + 1 < run_limit
+                && bytes[run_end] == b' '
+                && BYTE_CLASS[usize::from(bytes[run_end + 1])] == CLS_ALNUM
             {
-                let mut w_end = scan + 2;
-                while w_end < fast_window.len()
-                    && BYTE_CLASS[usize::from(fast_window[w_end])] == CLS_ALNUM
+                let mut end = run_end + 2;
+                while end < fast_window.len()
+                    && BYTE_CLASS[usize::from(fast_window[end])] == CLS_ALNUM
                 {
-                    w_end += 1;
+                    end += 1;
                 }
-                if w_end < fast_window.len() {
-                    let b = fast_window[w_end];
-                    if b >= 0x80 {
-                        break;
-                    }
-                    run_end = w_end;
-                    words += 1;
-                    if b != b' ' {
-                        break;
-                    }
-                    scan = w_end;
-                    continue;
-                }
-                if w_end < len {
-                    w_end = self.run_end(w_end, |bytes, at| {
+                if end >= fast_window.len() && end < len {
+                    end = self.run_end(end, |bytes, at| {
                         BYTE_CLASS[usize::from(bytes[at])] == CLS_ALNUM
                     });
                 }
-                if w_end < len && bytes[w_end] >= 0x80 {
+                if end < len && bytes[end] >= 0x80 {
                     break;
                 }
-                run_end = w_end;
+                run_end = end;
                 words += 1;
-                scan = w_end;
             }
             if words >= 2 {
                 out.push(Tok::from_raw(

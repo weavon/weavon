@@ -8,6 +8,7 @@
 //! [`Context::set_track_source_spans`](crate::Context::set_track_source_spans).
 
 use std::fmt;
+use std::sync::OnceLock;
 use weavon_ast::slicing::SliceExt as _;
 
 pub use weavon_ast::source::{
@@ -65,35 +66,51 @@ pub struct IncludeOrigin {
     pub included_from: ByteSpan,
 }
 
-#[derive(Clone)]
 struct SourceFile {
     name: String,
     content: String,
-    lines: LineIndex,
+    lines: OnceLock<LineIndex>,
     line_offset: u32,
     origin: Option<IncludeOrigin>,
+}
+
+impl Clone for SourceFile {
+    fn clone(&self) -> Self {
+        SourceFile {
+            name: self.name.clone(),
+            content: self.content.clone(),
+            lines: OnceLock::new(),
+            line_offset: self.line_offset,
+            origin: self.origin.clone(),
+        }
+    }
 }
 
 impl SourceFile {
     fn new(name: String, content: String, origin: Option<IncludeOrigin>) -> Self {
         SourceFile {
             name,
-            lines: LineIndex::new(&content),
-            line_offset: 0,
             content,
+            lines: OnceLock::new(),
+            line_offset: 0,
             origin,
         }
     }
 
+    #[inline(never)]
+    fn line_index(&self) -> &LineIndex {
+        self.lines.get_or_init(|| LineIndex::new(&self.content))
+    }
+
     fn line_col(&self, offset: u32) -> Option<LineCol> {
-        let mut position = self.lines.line_col(&self.content, offset)?;
+        let mut position = self.line_index().line_col(&self.content, offset)?;
         position.line = position.line.checked_add(self.line_offset)?;
         Some(position)
     }
 
     fn line_text(&self, line: u32) -> Option<&str> {
         let index = usize::try_from(line.checked_sub(self.line_offset)?.checked_sub(1)?).ok()?;
-        let range = self.lines.line_range(&self.content, index)?;
+        let range = self.line_index().line_range(&self.content, index)?;
         self.content.get(range)
     }
 }
@@ -134,24 +151,50 @@ impl SourceMap {
         SourceMap::default()
     }
 
+    fn push_concat_source(&mut self, offset: &mut u64, index: usize, name: String, text: String) {
+        if index > 0 {
+            *offset += 1;
+        }
+        let len = text.len() as u64;
+        let ends_nl = text.ends_with('\n');
+        let file = self.add_file(name, text);
+        if let (Ok(start), Ok(len)) = (u32::try_from(*offset), u32::try_from(len)) {
+            self.segments.push(ConcatSegment { start, file, len });
+        }
+        *offset += len;
+        if len > 0 && !ends_nl {
+            *offset += 1;
+        }
+    }
+
     /// Makes a map with one file for each source, and records where each
     /// source starts in the text of [`Sources::concat`].
     pub fn from_sources(sources: &Sources) -> Self {
         let mut map = SourceMap::new();
         let mut offset: u64 = 0;
         for (index, source) in sources.0.iter().enumerate() {
-            if index > 0 {
-                offset += 1;
-            }
-            let file = map.add_file(source.name.as_str(), source.text.as_str());
-            let len = source.text.len() as u64;
-            if let (Ok(start), Ok(len)) = (u32::try_from(offset), u32::try_from(len)) {
-                map.segments.push(ConcatSegment { start, file, len });
-            }
-            offset += len;
-            if !source.text.is_empty() && !source.text.ends_with('\n') {
-                offset += 1;
-            }
+            map.push_concat_source(
+                &mut offset,
+                index,
+                source.name.as_str().to_owned(),
+                source.text.as_str().to_owned(),
+            );
+        }
+        map
+    }
+
+    /// Moves owned sources into a map without cloning their text buffers.
+    #[doc(hidden)]
+    pub fn from_owned_sources(sources: Sources) -> Self {
+        let mut map = SourceMap::new();
+        let mut offset: u64 = 0;
+        for (index, source) in sources.0.into_iter().enumerate() {
+            map.push_concat_source(
+                &mut offset,
+                index,
+                source.name.into_string(),
+                source.text.into_string(),
+            );
         }
         map
     }
@@ -405,6 +448,30 @@ mod tests {
         );
         assert_eq!(map.lookup_range(ByteSpan::new(file, 3, 2)), None);
         assert_eq!(map.lookup_range(ByteSpan::new(file, 0, 99)), None);
+    }
+
+    #[test]
+    fn line_index_is_built_lazily_and_reused_across_lookups() {
+        let mut map = SourceMap::new();
+        let text = "line text\n".repeat(4000);
+        let file = map.add_file("big.md", text);
+        let stored = map.file(file).expect("file exists");
+        assert!(stored.lines.get().is_none());
+
+        assert_eq!(map.lookup_line_col(file, 0), Some(lc(1, 1)));
+        let first_ptr: *const LineIndex = stored.lines.get().expect("index initialized");
+
+        assert_eq!(map.line_text(file, 2000), Some("line text"));
+        let second_ptr: *const LineIndex = stored.lines.get().expect("index cached");
+        assert_eq!(first_ptr, second_ptr);
+
+        let range = map
+            .lookup_range(ByteSpan::new(file, 10, 19))
+            .expect("valid range");
+        assert_eq!(range.start, lc(2, 1));
+        assert_eq!(range.end, lc(2, 10));
+        let third_ptr: *const LineIndex = stored.lines.get().expect("index still cached");
+        assert_eq!(first_ptr, third_ptr);
     }
 
     #[test]

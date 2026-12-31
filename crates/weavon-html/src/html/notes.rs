@@ -19,7 +19,7 @@ impl Html<'_> {
     }
 
     /// Writes the notes that are not yet in the output, as a notes section.
-    fn footnote_section(
+    pub(super) fn footnote_section(
         &mut self,
         kind: ReferenceLocation,
         trailing: &[(String, String)],

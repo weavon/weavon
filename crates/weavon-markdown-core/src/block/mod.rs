@@ -69,7 +69,7 @@ use weavon_core::{
     Error, Extension, Extensions, FormatId, LogMessage, ReaderOptions, Result, SourcePos,
 };
 
-use self::sections::{Fork, Section, ThreadExpansions, Threads};
+use self::sections::{ActiveThreads, Fork, Section, ThreadExpansions, Threads};
 use crate::tokens::{TokenRules, View};
 use weavon_core::shared::{
     FastIdentifierSet, ascii_auto_identifier_into, auto_identifier, parse_roman_numeral,
@@ -130,6 +130,9 @@ pub struct PendingHeader {
     pub line: u32,
     pub raw_text: HeaderRaw,
     pub label: Option<Text>,
+    pub precomputed_id: Option<Text>,
+    pub name_len: u32,
+    pub first_byte: u8,
     pub has_lbracket: bool,
 }
 
@@ -323,9 +326,11 @@ pub struct Parser {
     /// See [`Parser::leave_open`].
     open: bool,
     /// The levels of nesting that fit on the stack of a thread.
-    thread_depth: usize,
+    pub thread_depth: usize,
     /// Some text has more levels than `thread_depth`.
-    deep: bool,
+    pub deep: bool,
+    /// Stops parsing on the main parser as soon as `thread_depth` is reached.
+    pub stop_on_deep: bool,
     /// See [`Parser::note_ordered_tex`].
     ordered_tex: bool,
     /// Some citation took its note number from `note_number`.
@@ -482,6 +487,7 @@ impl Parser {
             open: false,
             thread_depth: sections::THREAD_DEPTH,
             deep: false,
+            stop_on_deep: false,
             ordered_tex: false,
             numbers_cites: false,
             finished_headers: 0,
@@ -559,12 +565,20 @@ impl Parser {
         false
     }
 
-    #[inline(always)]
+    #[inline]
     pub fn can_read(&mut self) -> bool {
-        if (self.deadline.is_some() || self.cancel.is_some()) && self.read_error.is_none() {
-            self.check_deadline_slow();
+        if self.read_error.is_some() {
+            return false;
         }
-        self.read_error.is_none()
+        if self.deadline.is_some() || self.cancel.is_some() {
+            let step = self.deadline_steps;
+            self.deadline_steps = step.wrapping_add(1);
+            if (step & 255) == 0 {
+                self.check_deadline_slow();
+                return self.read_error.is_none();
+            }
+        }
+        true
     }
 
     /// Stops the read with an error. `can_read` then returns `false`.
@@ -683,7 +697,7 @@ impl Parser {
     fn finish_document(
         &mut self,
         mut blocks: Vec<Block>,
-        threads: Option<&Threads<'_>>,
+        threads: Option<&mut ActiveThreads<'_, '_>>,
     ) -> Result<Pandoc> {
         let pending = std::mem::take(&mut self.pending);
         match self.defs.pending.first_mut() {

@@ -8,7 +8,6 @@
 //! a text stays linear in its size.
 
 use super::*;
-use std::collections::BTreeMap;
 use weavon_core::shared::text_from;
 use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
@@ -44,7 +43,7 @@ pub(crate) struct RawEnds {
     /// The TeX environment markers of the slices of lines that the searches
     /// read, by the address of the first line. The slices do not overlap
     /// in memory.
-    tex_indexes: BTreeMap<usize, Rc<TexIndex>>,
+    tex_indexes: Vec<(usize, Rc<TexIndex>)>,
 }
 
 impl RawEnds {
@@ -659,28 +658,21 @@ impl RawEnds {
             return None;
         }
         let start = lines.as_ptr() as usize;
-        if let Some((_, index)) = self.tex_indexes.range(..=start).next_back()
+        let pos = self.tex_indexes.partition_point(|(b, _)| *b <= start);
+        if pos > 0
+            && let Some((_, index)) = self.tex_indexes.get(pos - 1)
             && let Some(shift) = index.shift_of(lines)
         {
             return Some((Rc::clone(index), shift));
         }
         let size = std::mem::size_of::<Ln>().max(1);
         let end = start + lines.len() * size;
-        let mut stale: Vec<usize> = self
-            .tex_indexes
-            .range(start..end)
-            .map(|(&b, _)| b)
-            .collect();
-        if let Some((&b, index)) = self.tex_indexes.range(..start).next_back()
-            && b + index.len * size > start
-        {
-            stale.push(b);
-        }
-        for b in stale {
-            self.tex_indexes.remove(&b);
-        }
+        self.tex_indexes
+            .retain(|(b, index)| *b >= end || *b + index.len * size <= start);
         let index = Rc::new(TexIndex::build(lines));
-        self.tex_indexes.insert(start, Rc::clone(&index));
+        let insert_at = self.tex_indexes.partition_point(|(b, _)| *b < start);
+        self.tex_indexes
+            .insert(insert_at, (start, Rc::clone(&index)));
         Some((index, 0))
     }
 

@@ -2377,18 +2377,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-typeset/src/font.rs",
-      "text": "/// Helvetica widths for the bytes 32 to 126.",
-      "class": "not-a-fact",
-      "reason": "Rust code comment describing algorithm, limit, offset, or unit test (bytes 32)"
-    },
-    {
-      "path": "crates/weavon-typeset/src/font.rs",
-      "text": "/// Helvetica-Bold widths for the bytes 32 to 126.",
-      "class": "not-a-fact",
-      "reason": "Rust code comment describing algorithm, limit, offset, or unit test (bytes 32)"
-    },
-    {
       "path": "crates/weavon-pdf/src/embedded/image/png.rs",
       "text": "/// The largest compressed size: stored deflate blocks add 5 bytes for",
       "class": "not-a-fact",

@@ -4,7 +4,7 @@
 //! inputs. The crate keeps them compressed and inflates each blob on its first
 //! use.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::env;
 use std::fs;
 use std::io;
@@ -26,14 +26,6 @@ mod packed {
 #[rustfmt::skip]
 #[path = "data/nfc_tables.rs"]
 mod nfc_tables;
-
-#[rustfmt::skip]
-#[path = "data/emoji_tables.rs"]
-mod emoji_tables;
-
-#[rustfmt::skip]
-#[path = "data/entity_tables.rs"]
-mod entity_tables;
 
 #[rustfmt::skip]
 #[path = "data/schemes_table.rs"]
@@ -143,101 +135,84 @@ fn pack_nfc() -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Packs the emoji tables sorted by emoji code point sequence in two streams:
-/// delta-coded code points followed by comma-separated alias lines (primary
-/// alias first).
-fn pack_emoji() -> io::Result<Vec<u8>> {
-    use emoji_tables::{ALIAS_BY_EMOJI, EMOJI_BY_ALIAS, EMOJI_TEXT};
-    let mut rows = Vec::with_capacity(EMOJI_BY_ALIAS.len());
-    for &(alias, emoji) in &EMOJI_BY_ALIAS {
-        let alias = packed::text(EMOJI_TEXT, alias).ok_or_else(|| invalid("EMOJI_BY_ALIAS"))?;
-        let emoji = packed::text(EMOJI_TEXT, emoji).ok_or_else(|| invalid("EMOJI_BY_ALIAS"))?;
-        if alias.is_empty() || alias.contains([',', '\n']) || emoji.is_empty() {
-            return Err(invalid("EMOJI_BY_ALIAS"));
-        }
-        rows.push((alias, emoji));
-    }
-    let mut primary = vec![false; rows.len()];
-    for &index in &ALIAS_BY_EMOJI {
-        let slot = primary
-            .get_mut(usize::from(index))
-            .ok_or_else(|| invalid("ALIAS_BY_EMOJI"))?;
-        *slot = true;
-    }
-    let mut by_emoji: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for (index, &(alias, emoji)) in rows.iter().enumerate() {
-        let entry = by_emoji.entry(emoji).or_default();
-        if primary[index] {
-            entry.insert(0, alias);
-        } else {
-            entry.push(alias);
-        }
-    }
-    let mut expected_primary: Vec<(&str, &str)> = ALIAS_BY_EMOJI
-        .iter()
-        .map(|&index| {
-            let (alias, emoji) = rows[usize::from(index)];
-            (emoji, alias)
-        })
-        .collect();
-    let actual_primary: Vec<(&str, &str)> = by_emoji
-        .iter()
-        .map(|(&emoji, aliases)| (emoji, aliases[0]))
-        .collect();
-    if actual_primary != expected_primary {
-        expected_primary.clear();
-        return Err(invalid("ALIAS_BY_EMOJI: primary alias order differs"));
-    }
-
+/// One row holds hexadecimal code points and their comma-separated names.
+/// The first alias is primary. A leading + also admits the bare HTML name.
+fn write_lookup(out_dir: &Path, source: &str, emoji: bool) -> io::Result<()> {
+    let (name, bits, columns) = if emoji {
+        ("emoji", 3, 7)
+    } else {
+        ("entities", 1, 5)
+    };
     let mut out = Vec::new();
-    count(&mut out, by_emoji.len())?;
-    let mut aliases_out = String::new();
-    let mut prev_first = 0u32;
-    for (&emoji, aliases) in &by_emoji {
-        let mut chars = emoji.chars();
-        let first = u32::from(chars.next().ok_or_else(|| invalid("EMOJI_BY_ALIAS"))?);
-        let tail: Vec<u32> = chars.map(u32::from).collect();
-        if tail.len() >= 8 {
-            return Err(invalid("EMOJI_BY_ALIAS"));
+    count(&mut out, source.lines().count())?;
+    let mut aliases = BTreeSet::new();
+    let mut starts = BTreeSet::new();
+    let mut names = String::new();
+    let mut previous = 0;
+    for row in source.lines() {
+        let (codes, text) = row.split_once('\t').ok_or_else(|| invalid(name))?;
+        let points = codes
+            .split(' ')
+            .map(|code| {
+                u32::from_str_radix(code, 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .ok_or_else(|| invalid(name))
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let (&head, tail) = points.split_first().ok_or_else(|| invalid(name))?;
+        if tail.len() >= 1 << bits {
+            return Err(invalid(name));
         }
-        let delta = first
-            .checked_sub(prev_first)
-            .ok_or_else(|| invalid("EMOJI_BY_ALIAS"))?;
-        prev_first = first;
-        varint(&mut out, (delta << 3) | (tail.len() as u32));
-        for cp in tail {
-            varint(&mut out, cp);
+        let first = u32::from(head);
+        let delta = first.checked_sub(previous).ok_or_else(|| invalid(name))?;
+        previous = first;
+        varint(&mut out, (delta << bits) | tail.len() as u32);
+        for &cp in tail {
+            varint(&mut out, u32::from(cp));
         }
-        for (i, alias) in aliases.iter().enumerate() {
-            if i > 0 {
-                aliases_out.push(',');
+        if emoji && tail.first() != Some(&'\u{FE0F}') {
+            if !matches!(head, '\u{2300}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FAFF}') {
+                return Err(invalid("the starts of emoji"));
             }
-            aliases_out.push_str(alias);
+            starts.insert(first as u16);
         }
-        aliases_out.push('\n');
+        for alias in text.split(',') {
+            let key = if emoji {
+                alias.to_owned()
+            } else if let Some(stem) = alias.strip_prefix('+') {
+                if !aliases.insert(stem.to_owned()) {
+                    return Err(invalid(name));
+                }
+                format!("{stem};")
+            } else {
+                format!("{alias};")
+            };
+            if alias.is_empty() || !aliases.insert(key) {
+                return Err(invalid(name));
+            }
+        }
+        names.push_str(text);
+        names.push('\n');
     }
-    out.extend_from_slice(aliases_out.as_bytes());
-    Ok(out)
+    out.extend_from_slice(names.as_bytes());
+    fs::write(
+        out_dir.join(format!("{name}.lzma")),
+        weavon_buildutil::lzma_compress(&out)?,
+    )?;
+    fs::write(
+        out_dir.join(format!("{name}.filter")),
+        pack_names(&aliases, columns)?,
+    )?;
+    if emoji {
+        fs::write(out_dir.join("emoji.starts"), pack_emoji_starts(starts))?;
+    }
+    Ok(())
 }
 
 /// Packs the characters that start an emoji without U+FE0F after it as runs:
 /// the low 16 bits of the first character, and the number of characters after it.
-fn pack_emoji_starts() -> io::Result<Vec<u8>> {
-    use emoji_tables::{EMOJI_BY_ALIAS, EMOJI_TEXT};
-    let mut starts = BTreeSet::new();
-    for &(_, emoji) in &EMOJI_BY_ALIAS {
-        let mut chars = packed::text(EMOJI_TEXT, emoji)
-            .ok_or_else(|| invalid("EMOJI_BY_ALIAS"))?
-            .chars();
-        let first = chars.next().ok_or_else(|| invalid("EMOJI_BY_ALIAS"))?;
-        if chars.next() == Some('\u{FE0F}') {
-            continue;
-        }
-        if !matches!(first, '\u{2300}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FAFF}') {
-            return Err(invalid("the starts of emoji"));
-        }
-        starts.insert(first as u16);
-    }
+fn pack_emoji_starts(starts: BTreeSet<u16>) -> Vec<u8> {
     let mut runs: Vec<(u16, u8)> = Vec::new();
     for start in starts {
         match runs.last_mut() {
@@ -247,26 +222,22 @@ fn pack_emoji_starts() -> io::Result<Vec<u8>> {
             _ => runs.push((start, 0)),
         }
     }
-    Ok(runs
-        .iter()
+    runs.iter()
         .flat_map(|&(first, more)| {
             let [low, high] = first.to_le_bytes();
             [low, high, more]
         })
-        .collect())
+        .collect()
 }
 
 /// Solves the equations of `names` by elimination and returns the columns one
 /// after the other. See `src/shared/name_filter.rs`.
-fn pack_names<'a>(
-    names: impl ExactSizeIterator<Item = Option<&'a str>>,
-    columns: usize,
-) -> io::Result<Vec<u8>> {
+fn pack_names(names: &BTreeSet<String>, columns: usize) -> io::Result<Vec<u8>> {
     // Random equations with no spare rows have no solution in most cases.
     let size = (names.len() * 21 / 20).div_ceil(8);
     let mut rows = vec![(0_u64, 0_u64); size * 8];
     for name in names {
-        let key = Key::new(name.ok_or_else(|| invalid("names"))?, size);
+        let key = Key::new(name, size);
         let (mut mask, mut tag) = (key.mask, key.tag & ((1 << columns) - 1));
         let mut row = key.start * 8;
         while mask != 0 {
@@ -297,75 +268,6 @@ fn pack_names<'a>(
                 .fold(0, |value, &bit| value << 1 | u8::from(bit))
         }));
     }
-    Ok(out)
-}
-
-/// Packs the HTML named entity table sorted by Unicode value in two streams:
-/// delta-coded 1-or-2 code point values followed by comma-separated entity
-/// stems (trailing `;` implied, leading `+` means a legacy entry without `;`
-/// also exists).
-fn pack_entities() -> io::Result<Vec<u8>> {
-    use entity_tables::{ENTITIES, ENTITIES_TEXT};
-    let mut semi_values: HashMap<&str, &str> = HashMap::new();
-    let mut legacy_pairs: BTreeSet<(&str, &str)> = BTreeSet::new();
-    let mut raw_rows = Vec::with_capacity(ENTITIES.len());
-    for &(name, value) in &ENTITIES {
-        let name = packed::text(ENTITIES_TEXT, name).ok_or_else(|| invalid("ENTITIES"))?;
-        let value = packed::text(ENTITIES_TEXT, value).ok_or_else(|| invalid("ENTITIES"))?;
-        if name.is_empty() || name.contains([',', '\n', '+']) || value.is_empty() {
-            return Err(invalid("ENTITIES"));
-        }
-        if let Some(stem) = name.strip_suffix(';') {
-            semi_values.insert(stem, value);
-        } else {
-            legacy_pairs.insert((name, value));
-        }
-        raw_rows.push((name, value));
-    }
-
-    let mut by_value: BTreeMap<&str, Vec<(&str, bool)>> = BTreeMap::new();
-    for (name, value) in raw_rows {
-        let Some(stem) = name.strip_suffix(';') else {
-            if semi_values.get(name) == Some(&value) {
-                continue;
-            }
-            return Err(invalid("ENTITIES: legacy name without semicolon twin"));
-        };
-        let has_legacy = legacy_pairs.contains(&(stem, value));
-        by_value.entry(value).or_default().push((stem, has_legacy));
-    }
-
-    let mut out = Vec::new();
-    count(&mut out, by_value.len())?;
-    let mut names_out = String::new();
-    let mut prev_first = 0u32;
-    for (&value, names) in &by_value {
-        let mut chars = value.chars();
-        let first = u32::from(chars.next().ok_or_else(|| invalid("ENTITIES"))?);
-        let second = chars.next().map(u32::from);
-        if chars.next().is_some() {
-            return Err(invalid("ENTITIES"));
-        }
-        let delta = first
-            .checked_sub(prev_first)
-            .ok_or_else(|| invalid("ENTITIES"))?;
-        prev_first = first;
-        varint(&mut out, (delta << 1) | u32::from(second.is_some()));
-        if let Some(cp) = second {
-            varint(&mut out, cp);
-        }
-        for (i, &(stem, has_legacy)) in names.iter().enumerate() {
-            if i > 0 {
-                names_out.push(',');
-            }
-            if has_legacy {
-                names_out.push('+');
-            }
-            names_out.push_str(stem);
-        }
-        names_out.push('\n');
-    }
-    out.extend_from_slice(names_out.as_bytes());
     Ok(out)
 }
 
@@ -545,8 +447,8 @@ fn pack_html_attributes(manifest: &Path) -> io::Result<String> {
 fn main() -> io::Result<()> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=data/nfc_tables.rs");
-    println!("cargo:rerun-if-changed=data/emoji_tables.rs");
-    println!("cargo:rerun-if-changed=data/entity_tables.rs");
+    println!("cargo:rerun-if-changed=data/emoji.txt");
+    println!("cargo:rerun-if-changed=data/entities.txt");
     println!("cargo:rerun-if-changed=data/schemes_table.rs");
     println!("cargo:rerun-if-changed=src/shared/name_filter.rs");
     println!("cargo:rerun-if-changed=src/shared/tables.rs");
@@ -562,31 +464,8 @@ fn main() -> io::Result<()> {
         out_dir.join("nfc.lzma"),
         weavon_buildutil::lzma_compress(&pack_nfc()?)?,
     )?;
-    fs::write(
-        out_dir.join("emoji.lzma"),
-        weavon_buildutil::lzma_compress(&pack_emoji()?)?,
-    )?;
-    fs::write(out_dir.join("emoji.starts"), pack_emoji_starts()?)?;
-    let aliases = emoji_tables::EMOJI_BY_ALIAS.iter();
-    fs::write(
-        out_dir.join("emoji.filter"),
-        pack_names(
-            aliases.map(|&(alias, _)| packed::text(emoji_tables::EMOJI_TEXT, alias)),
-            7,
-        )?,
-    )?;
-    let entities = entity_tables::ENTITIES.iter();
-    fs::write(
-        out_dir.join("entities.filter"),
-        pack_names(
-            entities.map(|&(name, _)| packed::text(entity_tables::ENTITIES_TEXT, name)),
-            5,
-        )?,
-    )?;
-    fs::write(
-        out_dir.join("entities.lzma"),
-        weavon_buildutil::lzma_compress(&pack_entities()?)?,
-    )?;
+    write_lookup(&out_dir, include_str!("data/emoji.txt"), true)?;
+    write_lookup(&out_dir, include_str!("data/entities.txt"), false)?;
     fs::write(
         out_dir.join("pandoc_ascii.lzma"),
         weavon_buildutil::lzma_compress(&pack_pandoc_ascii()?)?,

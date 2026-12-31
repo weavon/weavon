@@ -94,7 +94,7 @@ fn step_without_fast_line<'a>(
                     continue;
                 }
                 let flags = text_flags(text) & TEXT_ONLY_MASK;
-                if flags != 0 && !(flags == 4 && !wraps) {
+                if flags != 0 && (wraps || flags != 4) {
                     InlineStep::Escape(text.as_str())
                 } else {
                     let followed_by_space = wraps
@@ -169,11 +169,19 @@ pub(super) fn fast_plain_inlines_loop_with_close<'a>(
     let mut closed = false;
 
     while *i < len {
+        if out.is_stopped() {
+            return (None, false);
+        }
         let step = if let Some(mut fast) = out.try_fast_line() {
             fast_line_steps(&mut fast, inlines, i, cfg, close_tag, &mut closed)
+        } else if out.is_stopped() {
+            return (None, false);
         } else {
             step_without_fast_line(inlines, i, cfg)
         };
+        if out.is_stopped() {
+            return (None, false);
+        }
         match step {
             InlineStep::Done => return (None, closed),
             InlineStep::Escape(text) => {

@@ -479,3 +479,66 @@ fn sources_without_trailing_newline_stop_when_cancelled() {
         vec![Block::Para(vec![Inline::Str("[a]".into())])]
     );
 }
+
+#[test]
+fn cancelled_tabular_and_open_conditional_option_stop_without_returning_ok() {
+    let tabular = format!(
+        "\\begin{{tabular}}{{l}}{}\\end{{tabular}}",
+        "a ".repeat(16_384)
+    );
+    let token = weavon_core::CancelToken::new();
+    token.cancel();
+    let mut context = Context::pure();
+    context.set_cancel_token(Some(token));
+    let err = crate::read(
+        &weavon_core::Sources::from_text(&tabular),
+        &options("latex"),
+        &mut context,
+    )
+    .expect_err("cancelled tabular");
+    assert_eq!(err, weavon_core::Error::Cancelled);
+
+    let mut expired = Context::pure();
+    expired.set_deadline(Some(std::time::Instant::now()));
+    let err = crate::read(
+        &weavon_core::Sources::from_text(&tabular),
+        &options("latex"),
+        &mut expired,
+    )
+    .expect_err("expired tabular");
+    assert_eq!(err, weavon_core::Error::Timeout);
+
+    let mut ok_ctx = Context::pure();
+    let doc = crate::read(
+        &weavon_core::Sources::from_text(format!(
+            "\\begin{{tabular}}{{l}}{}\\end{{tabular}}",
+            "a ".repeat(64)
+        )),
+        &options("latex"),
+        &mut ok_ctx,
+    )
+    .expect("tabular ok");
+    assert_eq!(doc.blocks.len(), 1);
+
+    let open_opt = format!("\\foo[{}]\\fi", "\\iftrue ".repeat(2_048));
+    let token = weavon_core::CancelToken::new();
+    token.cancel();
+    let mut opt_ctx = Context::pure();
+    opt_ctx.set_cancel_token(Some(token));
+    let err = crate::read(
+        &weavon_core::Sources::from_text(&open_opt),
+        &options("latex"),
+        &mut opt_ctx,
+    )
+    .expect_err("cancelled open option");
+    assert_eq!(err, weavon_core::Error::Cancelled);
+
+    let mut ok_opt_ctx = Context::pure();
+    let doc = crate::read(
+        &weavon_core::Sources::from_text(&open_opt),
+        &options("latex"),
+        &mut ok_opt_ctx,
+    )
+    .expect("open option ok");
+    assert!(doc.blocks.is_empty());
+}

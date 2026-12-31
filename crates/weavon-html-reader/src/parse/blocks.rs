@@ -207,8 +207,8 @@ impl<'a> Parser<'a> {
             self.skip_iframe(start, end);
             return Ok(());
         }
-        let outcome = match self.iframes.entry(start) {
-            Entry::Occupied(entry) => entry.into_mut(),
+        let slot = match self.iframes.entry(start) {
+            Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => {
                 let resolved = self
                     .base
@@ -218,9 +218,13 @@ impl<'a> Parser<'a> {
                     return self.plain_or_raw(out);
                 };
                 let depth = self.max_depth.saturating_sub(self.depth + 1);
-                entry.insert(read(resolved.as_deref().unwrap_or(src), depth))
+                let slot = self.iframe_values.len();
+                self.iframe_values
+                    .push(read(resolved.as_deref().unwrap_or(src), depth));
+                *entry.insert(slot)
             }
         };
+        let outcome = &self.iframe_values[slot];
         self.logs
             .extend(outcome.logs.iter().cloned().map(|log| (start, log)));
         if outcome.block.is_some() {
@@ -254,10 +258,8 @@ impl<'a> Parser<'a> {
             if let Block::RawBlock(b) = block
                 && b.0.0 == IFRAME_FORMAT
                 && let Ok(index) = b.1.parse::<usize>()
-                && let Some(child) = self
-                    .iframes
-                    .get(&index)
-                    .and_then(|entry| entry.block.as_ref())
+                && let Some(&slot) = self.iframes.get(&index)
+                && let Some(child) = self.iframe_values[slot].block.as_ref()
             {
                 *block = child.clone();
             }

@@ -26,8 +26,15 @@ impl CancelToken {
 
     /// Returns `true` after a call to [`CancelToken::cancel`] on this token
     /// or on a clone of it.
+    #[inline]
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::Acquire)
+    }
+
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.0)
     }
 }
 

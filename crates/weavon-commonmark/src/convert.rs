@@ -32,12 +32,15 @@ struct Converter<'a> {
     tables: &'a mut [TableData],
     code_blocks: &'a [CodeBlockData],
     implicit_refs: HashMap<Text, LinkDef>,
-    notes: HashMap<String, Vec<Block>>,
+    notes: HashMap<Text, usize>,
+    note_bodies: Vec<Vec<Block>>,
     /// The label of the footnote body that is converted.
     current_note: Option<String>,
-    heading_ids: FastHashMap<usize, String>,
+    heading_ids: FastHashMap<usize, usize>,
+    heading_id_values: Vec<String>,
     /// First-pass parsed heading inlines reused during conversion when proven identical.
-    heading_inlines: FastHashMap<usize, Vec<Inline>>,
+    heading_inlines: FastHashMap<usize, usize>,
+    heading_inline_values: Vec<Vec<Inline>>,
     tape: std::cell::RefCell<crate::inlines::Tape>,
     /// The source spans, for `Context::track_source_spans`.
     spans: Option<&'a Spans>,
@@ -58,9 +61,12 @@ pub(crate) fn convert(tree: &mut Tree<'_>, config: &Config, spans: Option<&Spans
         code_blocks: &tree.code_blocks,
         implicit_refs: HashMap::new(),
         notes: HashMap::new(),
+        note_bodies: Vec::new(),
         current_note: None,
         heading_ids: FastHashMap::default(),
+        heading_id_values: Vec::new(),
         heading_inlines: FastHashMap::default(),
+        heading_inline_values: Vec::new(),
         tape: std::cell::RefCell::default(),
         spans,
         list_end: None,
@@ -69,23 +75,25 @@ pub(crate) fn convert(tree: &mut Tree<'_>, config: &Config, spans: Option<&Spans
     // place of the note in the tree.
     let before_notes = spans.map(|s| s.recorder.read_ref().mark());
     if config.footnotes {
-        let mut labels: Vec<(String, usize)> = Vec::new();
+        let mut labels: Vec<(String, usize, usize)> = Vec::new();
         for index in note_indices {
             if let Some(node) = converter.nodes.get(index)
                 && let Kind::FootnoteDef(label) = &node.kind
-                && !converter.notes.contains_key(label)
+                && !converter.notes.contains_key(label.as_str())
             {
-                converter.notes.insert(label.clone(), Vec::new());
-                labels.push((label.clone(), index));
+                let slot = converter.note_bodies.len();
+                converter.note_bodies.push(Vec::new());
+                converter.notes.insert(text_from(label), slot);
+                labels.push((label.clone(), index, slot));
             }
         }
-        let mut notes = HashMap::new();
-        for (label, index) in &labels {
+        let mut bodies = vec![Vec::new(); converter.note_bodies.len()];
+        for (label, index, slot) in &labels {
             let depth = converter.nodes.at(*index).depth;
             converter.current_note = Some(label.clone());
-            notes.insert(label.clone(), converter.blocks(*index, depth));
+            bodies[*slot] = converter.blocks(*index, depth);
         }
-        converter.notes = notes;
+        converter.note_bodies = bodies;
         converter.current_note = None;
     }
     if let (Some(spans), Some(mark)) = (spans, before_notes) {
@@ -191,9 +199,13 @@ impl Converter<'_> {
                 let base = commonmark_auto_identifier(&inlines, extensions);
                 let id = set.unique(&base);
                 let id_str = id.to_string();
-                self.heading_ids.insert(index, id_str.clone());
+                let id_slot = self.heading_id_values.len();
+                self.heading_id_values.push(id_str.clone());
+                self.heading_ids.insert(index, id_slot);
                 if can_reuse_base && (!self.config.implicit_refs || !content.contains('[')) {
-                    self.heading_inlines.insert(index, inlines);
+                    let inlines_slot = self.heading_inline_values.len();
+                    self.heading_inline_values.push(inlines);
+                    self.heading_inlines.insert(index, inlines_slot);
                 }
                 id_str
             } else {
@@ -316,6 +328,7 @@ impl Converter<'_> {
             refs: self.refs,
             implicit_refs: &self.implicit_refs,
             notes: &self.notes,
+            note_bodies: &self.note_bodies,
             current_note: self.current_note.as_deref(),
             depth_budget: self.config.max_depth.saturating_sub(depth),
             dir,
@@ -482,9 +495,9 @@ impl Converter<'_> {
 
     #[inline]
     fn heading_block(&mut self, index: usize, depth: usize, level: i64) -> Block {
-        let inlines = if let Some(cached) = self.heading_inlines.remove(&index) {
+        let inlines = if let Some(slot) = self.heading_inlines.remove(&index) {
             self.nodes[index].content.clear();
-            cached
+            std::mem::take(&mut self.heading_inline_values[slot])
         } else {
             self.take_node_inlines(index, depth)
         };
@@ -492,8 +505,8 @@ impl Converter<'_> {
             .attr
             .take()
             .map_or_else(Attr::default, |b| *b);
-        if let Some(id) = self.heading_ids.get(&index) {
-            attr.id = text_from(id);
+        if let Some(&slot) = self.heading_ids.get(&index) {
+            attr.id = text_from(&self.heading_id_values[slot]);
         }
         Block::header(level, attr, inlines)
     }

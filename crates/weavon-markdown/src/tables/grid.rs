@@ -1,4 +1,6 @@
 use super::*;
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use weavon_ast::SortCold as _;
 
 /// The marker for the second display column of a wide character in the grid.
@@ -589,32 +591,57 @@ pub(super) fn span(end: usize, start: usize) -> i64 {
 /// Also returns the sorted row border lines and column border columns. These come from each `+` on a traced cell border, also where no cell starts or ends.
 /// Stops when the trace work runs out or the parser deadline or cancel token trips.
 fn grid_cells(grid: &Grid, work: &mut Work) -> Result<GridCells, Stop> {
-    let mut corners: BTreeSet<(usize, usize)> = BTreeSet::new();
-    let mut row_borders: BTreeSet<usize> = BTreeSet::from([0]);
-    let mut col_borders: BTreeSet<usize> = BTreeSet::from([0]);
+    let mut corners: BinaryHeap<Reverse<(usize, usize)>> = BinaryHeap::new();
+    corners.push(Reverse((0, 0)));
+    let mut has_row_border = vec![false; grid.rows.len()];
+    if let Some(first) = has_row_border.first_mut() {
+        *first = true;
+    }
+    let mut has_col_border = vec![false; grid.marks.len() + 1];
+    if let Some(first) = has_col_border.first_mut() {
+        *first = true;
+    }
     // For each display column, the line above which cells already cover the column.
     let mut done: Vec<usize> = vec![0; grid.marks.len() + 1];
-    // The corners where a scan found no cell. A later cell can add the same corner again.
-    let mut failed: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut last_corner: Option<(usize, usize)> = None;
     let mut cells = Vec::new();
-    corners.insert((0, 0));
-    while let Some((top, left)) = corners.pop_first() {
+    let push_corner = |corners: &mut BinaryHeap<Reverse<(usize, usize)>>, item: (usize, usize)| {
+        if corners.peek() == Some(&Reverse(item)) {
+            crate::step(1);
+            return;
+        }
+        crate::step((usize::BITS - corners.len().leading_zeros()).max(1) as usize);
+        corners.push(Reverse(item));
+    };
+    while let Some(Reverse((top, left))) = corners.pop() {
+        crate::step((usize::BITS - corners.len().leading_zeros()).max(1) as usize);
+        if last_corner == Some((top, left)) {
+            continue;
+        }
+        last_corner = Some((top, left));
         work.trace(1)?;
-        if done.get(left).is_none_or(|covered| top < *covered) || failed.contains(&(top, left)) {
+        if done.get(left).is_none_or(|covered| top < *covered) {
             continue;
         }
         let Some(trace) = grid.scan_cell(top, left, work)? else {
-            failed.insert((top, left));
             continue;
         };
-        row_borders.extend(trace.row_borders);
-        col_borders.extend(trace.col_borders);
+        for y in trace.row_borders {
+            if let Some(flag) = has_row_border.get_mut(y) {
+                *flag = true;
+            }
+        }
+        for x in trace.col_borders {
+            if let Some(flag) = has_col_border.get_mut(x) {
+                *flag = true;
+            }
+        }
         work.trace(trace.right - left)?;
         for covered in done.iter_mut().take(trace.right).skip(left) {
             *covered = trace.bottom;
         }
-        corners.insert((top, trace.right));
-        corners.insert((trace.bottom, left));
+        push_corner(&mut corners, (top, trace.right));
+        push_corner(&mut corners, (trace.bottom, left));
         cells.push(GridCell {
             top,
             left,
@@ -622,12 +649,18 @@ fn grid_cells(grid: &Grid, work: &mut Work) -> Result<GridCells, Stop> {
             right: trace.right,
         });
     }
-    cells.sort_cold_by_key(|cell| (cell.top, cell.left));
-    Ok((
-        cells,
-        row_borders.into_iter().collect(),
-        col_borders.into_iter().collect(),
-    ))
+    debug_assert!(cells.is_sorted_by_key(|cell| (cell.top, cell.left)));
+    let row_borders: Vec<usize> = has_row_border
+        .into_iter()
+        .enumerate()
+        .filter_map(|(y, present)| present.then_some(y))
+        .collect();
+    let col_borders: Vec<usize> = has_col_border
+        .into_iter()
+        .enumerate()
+        .filter_map(|(x, present)| present.then_some(x))
+        .collect();
+    Ok((cells, row_borders, col_borders))
 }
 
 /// Builds the column specifications of a grid table from the column borders and the alignment line.

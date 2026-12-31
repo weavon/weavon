@@ -4,10 +4,8 @@
 //! the kinds of the chart. Each table in it holds the series that share one
 //! column of categories.
 
-use std::collections::BTreeMap;
-
 use weavon_archive::xml::XmlElement;
-use weavon_ast::{Attr, Block, Caption, Cell, Inline, Row};
+use weavon_ast::{Attr, Block, Caption, Cell, Inline, Row, SortCold as _};
 use weavon_core::shared::{ascii_words_to_inlines, text_from, text_owned};
 
 use crate::CrateResult as Result;
@@ -17,11 +15,56 @@ use crate::xlsx::text_inlines;
 
 pub(crate) const CHART: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 
+#[cfg(test)]
+thread_local! {
+    static WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn record_work(n: usize) {
+    WORK.with(|work| work.set(work.get().saturating_add(n as u64)));
+}
+
+#[cfg(not(test))]
+#[inline(always)]
+fn record_work(_n: usize) {}
+
 /// The points of a chart cache by their index.
 #[derive(Default)]
 struct Points {
-    text: BTreeMap<usize, String>,
+    text: Vec<(usize, String)>,
     count: usize,
+}
+
+impl Points {
+    fn get(&self, index: usize) -> Option<&str> {
+        self.text
+            .binary_search_by_key(&index, |(k, _)| {
+                record_work(1);
+                *k
+            })
+            .ok()
+            .and_then(|pos| self.text.get(pos))
+            .map(|(_, text)| text.as_str())
+    }
+
+    fn push(&mut self, index: usize, value: String) {
+        record_work(1);
+        self.text.push((index, value));
+    }
+
+    fn finish(&mut self) {
+        record_work(self.text.len());
+        self.text.reverse();
+        self.text.sort_cold_by_key(|(k, _)| {
+            record_work(1);
+            *k
+        });
+        self.text.dedup_by_key(|(k, _)| {
+            record_work(1);
+            *k
+        });
+    }
 }
 
 struct Series {
@@ -58,8 +101,8 @@ pub(crate) fn chart_block(
             let values = points(series, ns, "val", "yVal");
             let rows = categories.count.max(values.count);
             charge(rows.saturating_add(1).saturating_mul(2))?;
-            let label = |row| match categories.text.get(&row) {
-                Some(text) => text.clone(),
+            let label = |row| match categories.get(row) {
+                Some(text) => text.to_owned(),
                 None => weavon_data::u64_str(row as u64 + 1),
             };
             all.push(Series {
@@ -70,7 +113,7 @@ pub(crate) fn chart_block(
             });
         }
     }
-    let has_value = |series: &Series| series.values.text.values().any(|text| !text.is_empty());
+    let has_value = |series: &Series| series.values.text.iter().any(|(_, text)| !text.is_empty());
     if !all.iter().any(has_value) {
         return Ok(None);
     }
@@ -99,7 +142,7 @@ fn series_table(series: &[Series], caption: &[Inline]) -> Block {
     let head = row("", &|series| cell(&series.name));
     let body = labels.iter().enumerate().map(|(index, label)| {
         row(label, &|series| {
-            cell(series.values.text.get(&index).map_or("", String::as_str))
+            cell(series.values.get(index).unwrap_or(""))
         })
     });
     let mut block = table(series.len() + 1, std::iter::once(head).chain(body));
@@ -141,9 +184,10 @@ fn cache(data: &XmlElement, ns: &str) -> Points {
     for point in level.children_ns(ns, "pt") {
         if let (Some(index), Some(value)) = (number(point, "idx"), point.child(ns, "v")) {
             found.count = found.count.max(index.saturating_add(1));
-            found.text.insert(index, value.text().to_string());
+            found.push(index, value.text().to_string());
         }
     }
+    found.finish();
     let count = holder
         .child(ns, "ptCount")
         .and_then(|count| number(count, "val"));
@@ -165,7 +209,7 @@ fn series_name(series: &XmlElement, ns: &str) -> Option<String> {
 }
 
 fn joined(points: Points) -> Option<String> {
-    let parts: Vec<String> = points.text.into_values().gather();
+    let parts: Vec<String> = points.text.into_iter().map(|(_, v)| v).gather();
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
@@ -205,4 +249,87 @@ pub(crate) fn paragraph_text(para: &XmlElement) -> String {
         }
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use weavon_archive::xml::{XmlBudget, XmlOptions};
+
+    fn falling_chart_xml(count: usize) -> String {
+        let mut categories = String::new();
+        let mut values = String::new();
+        for index in (0..count).rev() {
+            categories.push_str(&format!(
+                r#"<c:pt idx="{index}"><c:v>c{index}</c:v></c:pt>"#
+            ));
+            values.push_str(&format!(
+                r#"<c:pt idx="{index}"><c:v>old{index}</c:v></c:pt>"#
+            ));
+        }
+        values.push_str(r#"<c:pt idx="0"><c:v>final0</c:v></c:pt>"#);
+        let last = count.saturating_sub(1);
+        values.push_str(&format!(
+            r#"<c:pt idx="{last}"><c:v>final{last}</c:v></c:pt>"#
+        ));
+        format!(
+            r#"<c:chartSpace xmlns:c="{CHART}" xmlns:a="{A}"><c:chart><c:plotArea><c:barChart><c:ser><c:cat><c:strRef><c:strCache>{categories}</c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache>{values}</c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#
+        )
+    }
+
+    fn measure_chart_work(count: usize) -> (u64, Option<Block>) {
+        let xml = falling_chart_xml(count);
+        let Ok(doc) = XmlBudget::default().parse(&xml, XmlOptions::default()) else {
+            return (0, None);
+        };
+        WORK.with(|work| work.set(0));
+        let Ok(block) = chart_block(&doc.root, |_| Ok(())) else {
+            return (0, None);
+        };
+        (WORK.with(std::cell::Cell::get), block)
+    }
+
+    #[test]
+    fn falling_order_chart_points_scale_linearly_and_keep_last_write() {
+        let (small, small_block) = measure_chart_work(500);
+        let (large, large_block) = measure_chart_work(2000);
+        assert!(small > 0, "expected work steps for small chart");
+        assert!(large_block.is_some(), "expected parsed large chart");
+        assert!(
+            matches!(small_block, Some(Block::Div(_))),
+            "expected chart Div"
+        );
+        let Some(Block::Div(div)) = small_block else {
+            return;
+        };
+        assert!(
+            matches!(div.1.first(), Some(Block::Table(_))),
+            "expected chart Table"
+        );
+        let Some(Block::Table(table)) = div.1.first() else {
+            return;
+        };
+        let rows = &table.bodies[0].body;
+        assert_eq!(rows.len(), 500);
+        assert_eq!(
+            weavon_core::shared::stringify_blocks(&rows[0].cells[0].content),
+            "c0"
+        );
+        assert_eq!(
+            weavon_core::shared::stringify_blocks(&rows[0].cells[1].content),
+            "final0"
+        );
+        assert_eq!(
+            weavon_core::shared::stringify_blocks(&rows[499].cells[0].content),
+            "c499"
+        );
+        assert_eq!(
+            weavon_core::shared::stringify_blocks(&rows[499].cells[1].content),
+            "final499"
+        );
+        assert!(
+            large <= small.saturating_mul(6),
+            "falling-order chart points grew faster than linear: {small} then {large}"
+        );
+    }
 }

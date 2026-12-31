@@ -183,7 +183,14 @@ impl<'a> Stream<'a> {
         self.count(NODE_BYTES + name.len())?;
         self.open.push(name);
         loop {
-            let spaces = self.until(|byte| !xml_scan::is_space(byte))?;
+            let has_space = self
+                .rest
+                .as_bytes()
+                .first()
+                .is_some_and(|b| xml_scan::is_space(*b));
+            if has_space {
+                self.until(|byte| !xml_scan::is_space(byte))?;
+            }
             match self.rest.as_bytes() {
                 [b'>', ..] => {
                     self.take(1)?;
@@ -194,7 +201,7 @@ impl<'a> Stream<'a> {
                     self.self_closing = true;
                     return Ok(name);
                 }
-                _ if spaces.is_empty() || self.attrs.len() == MAX_ATTRS => return Err(NeedsTree),
+                _ if !has_space || self.attrs.len() == MAX_ATTRS => return Err(NeedsTree),
                 _ => self.attribute()?,
             }
         }
@@ -232,6 +239,7 @@ impl<'a> Stream<'a> {
         self.count(ATTR_BYTES + key.len() + value.len())
     }
 
+    #[inline]
     fn name(&mut self) -> Plain<&'a str> {
         let name = self
             .until(|byte| !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')))?;
@@ -241,11 +249,13 @@ impl<'a> Stream<'a> {
         }
     }
 
+    #[inline]
     fn until(&mut self, stop: impl Fn(u8) -> bool) -> Plain<&'a str> {
         let length = self.rest.bytes().position(stop).ok_or(NeedsTree)?;
         self.take(length)
     }
 
+    #[inline]
     fn byte(&mut self, byte: u8) -> Plain<()> {
         if self.take(1)?.as_bytes() == [byte] {
             Ok(())
@@ -254,12 +264,14 @@ impl<'a> Stream<'a> {
         }
     }
 
+    #[inline]
     fn take(&mut self, length: usize) -> Plain<&'a str> {
         let (taken, rest) = self.rest.split_at_checked(length).ok_or(NeedsTree)?;
         self.rest = rest;
         Ok(taken)
     }
 
+    #[inline]
     fn count(&mut self, bytes: usize) -> Plain<()> {
         self.tree_bytes = self.tree_bytes.saturating_add(bytes);
         if self.tree_bytes > self.left {

@@ -12,99 +12,88 @@ use weavon_ast::Text;
 const SMALL_LIMIT: usize = 8;
 
 #[derive(Debug, Clone)]
-enum Store<V> {
-    Small(Vec<(Text, (V, u32))>),
-    Map(HashMap<Text, (V, u32)>),
+struct Store<V> {
+    entries: Vec<(Text, (V, u32))>,
+    index: Option<HashMap<Text, usize>>,
 }
 
 impl<V> Default for Store<V> {
     fn default() -> Self {
-        Self::Small(Vec::new())
+        Self {
+            entries: Vec::new(),
+            index: None,
+        }
     }
 }
 
 impl<V> Store<V> {
     #[inline]
     fn len(&self) -> usize {
-        match self {
-            Self::Small(entries) => entries.len(),
-            Self::Map(map) => map.len(),
+        self.entries.len()
+    }
+
+    #[inline]
+    fn find_slot(&self, name: &str) -> Option<usize> {
+        if let Some(map) = &self.index {
+            return map.get(name).copied();
         }
+        let len = name.len();
+        self.entries
+            .iter()
+            .position(|(key, _)| key.len() == len && key == name)
     }
 
     #[inline]
     fn get(&self, name: &str) -> Option<&(V, u32)> {
-        match self {
-            Self::Small(entries) => {
-                let len = name.len();
-                for (key, val) in entries {
-                    if key.len() == len && key == name {
-                        return Some(val);
-                    }
-                }
-                None
-            }
-            Self::Map(map) => map.get(name),
-        }
+        self.find_slot(name).map(|slot| &self.entries[slot].1)
     }
 
     #[inline]
     fn contains_key(&self, name: &str) -> bool {
-        self.get(name).is_some()
+        self.find_slot(name).is_some()
     }
 
     #[inline(never)]
     fn insert(&mut self, name: Text, value: (V, u32)) -> Option<(V, u32)> {
-        match self {
-            Self::Small(entries) => {
-                let len = name.len();
-                for (key, slot) in entries.iter_mut() {
-                    if key.len() == len && *key == name {
-                        return Some(std::mem::replace(slot, value));
-                    }
-                }
-                if entries.len() < SMALL_LIMIT {
-                    entries.push((name, value));
-                    return None;
-                }
-                let mut map = HashMap::with_capacity(entries.len() + 1);
-                for (k, v) in std::mem::take(entries) {
-                    map.insert(k, v);
-                }
-                let old = map.insert(name, value);
-                *self = Self::Map(map);
-                old
-            }
-            Self::Map(map) => map.insert(name, value),
+        if let Some(slot) = self.find_slot(&name) {
+            return Some(std::mem::replace(&mut self.entries[slot].1, value));
         }
+        let slot = self.entries.len();
+        if let Some(map) = &mut self.index {
+            map.insert(name.clone(), slot);
+        } else if slot >= SMALL_LIMIT {
+            let mut map = HashMap::with_capacity(slot + 1);
+            for (i, (key, _)) in self.entries.iter().enumerate() {
+                map.insert(key.clone(), i);
+            }
+            map.insert(name.clone(), slot);
+            self.index = Some(map);
+        }
+        self.entries.push((name, value));
+        None
     }
 
     #[inline(never)]
     fn remove(&mut self, name: &str) {
-        match self {
-            Self::Small(entries) => {
-                if let Some(pos) = entries.iter().position(|(k, _)| k == name) {
-                    entries.swap_remove(pos);
-                }
+        let Some(slot) = self.find_slot(name) else {
+            return;
+        };
+        if let Some(map) = &mut self.index {
+            map.remove(name);
+            self.entries.swap_remove(slot);
+            if let Some((moved, _)) = self.entries.get(slot)
+                && let Some(entry) = map.get_mut(moved)
+            {
+                *entry = slot;
             }
-            Self::Map(map) => {
-                map.remove(name);
-            }
+        } else {
+            self.entries.swap_remove(slot);
         }
     }
 
     fn for_each_mut(&mut self, mut f: impl FnMut(&mut V)) {
-        match self {
-            Self::Small(entries) => {
-                for (_, (value, _)) in entries {
-                    f(value);
-                }
-            }
-            Self::Map(map) => {
-                for (value, _) in map.values_mut() {
-                    f(value);
-                }
-            }
+        for (_, (value, _)) in &mut self.entries {
+            f(value);
         }
     }
 }

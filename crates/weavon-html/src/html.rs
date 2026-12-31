@@ -61,7 +61,34 @@ pub(crate) fn write(
     write_with_slides(doc, options, context, version, None)
 }
 
+pub(crate) use sections::parallel::write_chunks;
+
 pub(crate) fn write_with_slides(
+    doc: &Pandoc,
+    options: &WriterOptions,
+    context: &mut Context,
+    version: Version,
+    format: Option<SlideFormat>,
+) -> Result<Text> {
+    if options.template.is_none()
+        && format.is_none()
+        && let Some(chunks) =
+            sections::parallel::try_write_parallel_chunks(doc, options, context, version)?
+    {
+        let total = chunks.iter().map(String::len).sum::<usize>() + chunks.len().saturating_sub(1);
+        let mut joined = String::with_capacity(total);
+        for (idx, chunk) in chunks.iter().enumerate() {
+            if idx > 0 {
+                joined.push('\n');
+            }
+            joined.push_str(chunk);
+        }
+        return Ok(joined.into());
+    }
+    write_with_slides_serial(doc, options, context, version, format)
+}
+
+fn write_with_slides_serial(
     doc: &Pandoc,
     options: &WriterOptions,
     context: &mut Context,
@@ -255,39 +282,7 @@ pub(crate) fn write_epub_chapter(
 /// `footnotes` and the identifiers that start with it. A heading with the
 /// text "Footnotes" has the identifier `footnotes`.
 fn footnote_like_ids(blocks: &[Block]) -> Vec<Text> {
-    struct Taken(Vec<Text>);
-    impl Taken {
-        fn take(&mut self, attr: &Attr) {
-            if attr.id.starts_with("footnotes") {
-                self.0.push(attr.id.clone());
-            }
-        }
-    }
-    impl weavon_ast::walk::Visitor for Taken {
-        fn block(&mut self, block: &Block) {
-            match block {
-                Block::CodeBlock(b) => self.take(&b.0),
-                Block::Header(b) => self.take(&b.1),
-                Block::Table(table) => self.take(&table.attr),
-                Block::Figure(b) => self.take(&b.0),
-                Block::Div(b) => self.take(&b.0),
-                _ => {}
-            }
-        }
-        fn inline(&mut self, inline: &Inline) {
-            match inline {
-                Inline::Code(b) => self.take(&b.0),
-                Inline::Link(b) | Inline::Image(b) => self.take(&b.0),
-                Inline::Span(b) => self.take(&b.0),
-                _ => {}
-            }
-        }
-    }
-    let mut taken = Taken(Vec::new());
-    for block in blocks {
-        weavon_ast::walk::query(block, &mut taken);
-    }
-    taken.0
+    sections::parallel::collect_footnote_like_ids(blocks)
 }
 
 fn render_fragment(
@@ -513,8 +508,8 @@ pub(crate) struct Html<'a> {
     pub(crate) code_buf: String,
     /// Reusable tokenizer session for the embedded syntax registry.
     pub(crate) highlight_session: Option<weavon_highlight::SliceSession<'static>>,
-    /// One-entry cache for single-class embedded syntax lookups.
-    pub(crate) last_highlight_syntax: Option<(Text, Option<&'static weavon_highlight::Syntax>)>,
+    pub(crate) last_highlight_syntax: Option<(Text, &'static weavon_highlight::Syntax)>,
+    pub(crate) last_unknown_class: Option<Text>,
 }
 
 impl<'a> Html<'a> {
@@ -524,59 +519,12 @@ impl<'a> Html<'a> {
         context: &Context,
         min_level: i64,
     ) -> Html<'a> {
-        Html {
+        Self::new_with_limits(
             options,
             version,
-            max_depth: context.limits.max_nesting_depth,
-            max_table_cells: context.limits.max_table_cells,
-            deadline: context.deadline(),
-            cancel: context.cancel_token().cloned(),
-            slides: None,
-            slide_group_depth: 0,
-            group_ends: None,
-            incremental_flags: Vec::new(),
-            out: Sink::recorder(),
-            notes: Vec::new(),
-            pending_from: 0,
-            section_numbers: SectionCounters::new(
-                if matches!(version, Version::Epub2 | Version::Epub3) {
-                    &[]
-                } else {
-                    &options.number_offset
-                },
-                usize::try_from(context.limits.max_output_size).unwrap_or(usize::MAX),
-            ),
-            flushed: 0,
-            note_groups: 0,
-            block_level: 0,
-            plain_paragraphs: false,
-            trailing: Attrs::new(),
-            incremental: options.incremental,
-            in_link: false,
-            in_cite: false,
-            obfuscating: false,
-            may_be_indented: false,
+            sections::parallel::WorkerLimits::from_context(context),
             min_level,
-            warnings: RefCell::new(Vec::new()),
-            leading_levels: RefCell::new(HashMap::new()),
-            toc_entries: Vec::new(),
-            writing_toc: false,
-            toc_hidden: false,
-            toc_open: Vec::new(),
-            wrote_q_tags: false,
-            wrote_math: false,
-            wrote_bibliography: false,
-            registry: None,
-            code_blocks: 0,
-            wrote_highlighting: false,
-            native: options.native_features,
-            note_source: &[],
-            taken_note_ids: None,
-            math_buf: String::new(),
-            code_buf: String::new(),
-            highlight_session: None,
-            last_highlight_syntax: None,
-        }
+        )
     }
 }
 

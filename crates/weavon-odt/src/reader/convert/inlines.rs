@@ -115,154 +115,161 @@ impl<'a, 'b> Converter<'a, 'b> {
         self.check_depth(depth)?;
         self.charge_repeated_element(el)?;
 
-        if is_el(el, TEXT, "span") {
-            let style_name = el.attr(TEXT, "style-name");
-            if style_name.is_some_and(|sn| self.styles.is_inline_code(sn)) {
-                let code = self.convert_code_text(el, depth + 1)?;
-                out.push(Inline::code(Attr::default(), code.into_text()));
-                return Ok(());
-            }
-            let props = style_name
-                .map(|sn| self.styles.direct_text_props(sn))
-                .unwrap_or_default();
-            let custom_style = if self
-                .options
-                .extensions
-                .contains(weavon_core::Extension::Styles)
-            {
-                style_name.and_then(|sn| self.styles.custom_style_name(sn))
-            } else {
-                None
-            };
-            let language = style_name
-                .filter(|_| self.context.compat_mode().is_native())
-                .and_then(|name| self.styles.latin_language(name))
-                .filter(|_| has_only_latin_text(el))
-                .map(text_from);
-            if has_any_text_prop(props) || custom_style.is_some() || language.is_some() {
-                let inner = self.convert_inlines(el, depth + 1)?;
-                let styled = if has_any_text_prop(props) {
-                    apply_text_props(inner, props)
+        let namespace = el.name.ns.as_deref();
+        match (namespace, el.name.local.as_str()) {
+            (Some(TEXT), "span") => {
+                let style_name = el.attr(TEXT, "style-name");
+                if style_name.is_some_and(|sn| self.styles.is_inline_code(sn)) {
+                    let code = self.convert_code_text(el, depth + 1)?;
+                    out.push(Inline::code(Attr::default(), code.into_text()));
+                    return Ok(());
+                }
+                let props = style_name
+                    .map(|sn| self.styles.direct_text_props(sn))
+                    .unwrap_or_default();
+                let custom_style = if self
+                    .options
+                    .extensions
+                    .contains(weavon_core::Extension::Styles)
+                {
+                    style_name.and_then(|sn| self.styles.custom_style_name(sn))
                 } else {
-                    inner
+                    None
                 };
-                let mut attr = Attr::default();
-                if let Some(custom) = custom_style {
-                    attr.attributes.push(("custom-style".into(), custom.into()));
-                }
-                if let Some(lang) = language {
-                    attr.attributes.push(("lang".into(), lang));
-                }
-                if attr.attributes.is_empty() {
-                    out.extend(styled);
-                } else {
-                    out.push(Inline::span(attr, styled));
-                }
-            } else {
-                self.convert_inline_children(el, depth + 1, out)?;
-            }
-        } else if is_el(el, TEXT, "ruby") {
-            self.convert_ruby(el, depth + 1, out)?;
-        } else if is_el(el, TEXT, "s") {
-            let count = space_count(el);
-            self.charge_spaces(count)?;
-            // Pandoc joins the first space with a space or a break before it.
-            if count > 0 {
-                let joined = match out.last() {
-                    Some(Inline::Space) => {
-                        out.pop();
-                        0
+                let language = style_name
+                    .filter(|_| self.context.compat_mode().is_native())
+                    .and_then(|name| self.styles.latin_language(name))
+                    .filter(|_| has_only_latin_text(el))
+                    .map(text_from);
+                if has_any_text_prop(props) || custom_style.is_some() || language.is_some() {
+                    let inner = self.convert_inlines(el, depth + 1)?;
+                    let styled = if has_any_text_prop(props) {
+                        apply_text_props(inner, props)
+                    } else {
+                        inner
+                    };
+                    let mut attr = Attr::default();
+                    if let Some(custom) = custom_style {
+                        attr.attributes.push(("custom-style".into(), custom.into()));
                     }
-                    Some(Inline::SoftBreak | Inline::LineBreak) => 1,
-                    _ => 0,
-                };
-                out.put_all(std::iter::repeat_n(Inline::Space, count - joined));
+                    if let Some(lang) = language {
+                        attr.attributes.push(("lang".into(), lang));
+                    }
+                    if attr.attributes.is_empty() {
+                        out.extend(styled);
+                    } else {
+                        out.push(Inline::span(attr, styled));
+                    }
+                } else {
+                    self.convert_inline_children(el, depth + 1, out)?;
+                }
             }
-        } else if is_el(el, TEXT, "tab") {
-            // Multiple consecutive tabs/spaces collapse to one Space (verified in `tab.native`).
-            if !matches!(
-                out.last(),
-                Some(Inline::Space | Inline::SoftBreak | Inline::LineBreak)
-            ) {
-                out.push(Inline::Space);
+            (Some(TEXT), "ruby") => self.convert_ruby(el, depth + 1, out)?,
+            (Some(TEXT), "s") => {
+                let count = space_count(el);
+                self.charge_spaces(count)?;
+                // Pandoc joins the first space with a space or a break before it.
+                if count > 0 {
+                    let joined = match out.last() {
+                        Some(Inline::Space) => {
+                            out.pop();
+                            0
+                        }
+                        Some(Inline::SoftBreak | Inline::LineBreak) => 1,
+                        _ => 0,
+                    };
+                    out.put_all(std::iter::repeat_n(Inline::Space, count - joined));
+                }
             }
-        } else if is_el(el, TEXT, "line-break") {
-            // A line break takes the place of a space or a soft break next to it.
-            if matches!(out.last(), Some(Inline::Space | Inline::SoftBreak)) {
-                out.pop();
+            (Some(TEXT), "tab") => {
+                // Multiple consecutive tabs/spaces collapse to one Space (verified in `tab.native`).
+                if !matches!(
+                    out.last(),
+                    Some(Inline::Space | Inline::SoftBreak | Inline::LineBreak)
+                ) {
+                    out.push(Inline::Space);
+                }
             }
-            out.push(Inline::LineBreak);
-        } else if is_el(el, TEXT, "soft-page-break") {
-            // Transparent; does not split Str tokens.
-        } else if is_el(el, TEXT, "a")
-            || (self.context.compat_mode().is_native() && is_el(el, DRAW, "a"))
-        {
-            let href = el.attr(XLINK, "href").unwrap_or("");
-            let url = self.hyperlink_url(href);
-            let title = weavon_ast::Text::new(el.attr(OFFICE, "title").unwrap_or(""));
-            let inner = self.convert_inlines(el, depth + 1)?;
-            if !inner.is_empty() || is_el(el, TEXT, "a") {
-                out.push(Inline::link(Attr::default(), inner, Target { url, title }));
+            (Some(TEXT), "line-break") => {
+                // A line break takes the place of a space or a soft break next to it.
+                if matches!(out.last(), Some(Inline::Space | Inline::SoftBreak)) {
+                    out.pop();
+                }
+                out.push(Inline::LineBreak);
             }
-        } else if is_el(el, TEXT, "bookmark") || is_el(el, TEXT, "bookmark-start") {
-            if let Some(name) = el.attr(TEXT, "name")
-                && let Some(id) = self.bookmark_ids.get(name)
+            (Some(TEXT), "soft-page-break") => {}
+            (Some(TEXT | DRAW), "a")
+                if namespace == Some(TEXT) || self.context.compat_mode().is_native() =>
             {
-                out.push(Inline::span(
-                    Attr::new(id.clone(), Vec::new(), Vec::new()),
-                    Vec::new(),
-                ));
+                let href = el.attr(XLINK, "href").unwrap_or("");
+                let url = self.hyperlink_url(href);
+                let title = weavon_ast::Text::new(el.attr(OFFICE, "title").unwrap_or(""));
+                let inner = self.convert_inlines(el, depth + 1)?;
+                if !inner.is_empty() || namespace == Some(TEXT) {
+                    out.push(Inline::link(Attr::default(), inner, Target { url, title }));
+                }
             }
-        } else if is_el(el, TEXT, "bookmark-end") || is_el(el, TEXT, "reference-mark-end") {
-            // End markers emit nothing.
-        } else if is_el(el, TEXT, "bookmark-ref") || is_el(el, TEXT, "reference-ref") {
-            let inner = self.convert_inlines(el, depth + 1)?;
-            let mut target = el.attr(TEXT, "ref-name");
-            if is_el(el, TEXT, "bookmark-ref") {
-                target = target
-                    .and_then(|name| self.bookmark_ids.get(name))
-                    .map(|id| id.as_str());
+            (Some(TEXT), "bookmark" | "bookmark-start") => {
+                if let Some(name) = el.attr(TEXT, "name")
+                    && let Some(id) = self.bookmark_ids.get(name)
+                {
+                    out.push(Inline::span(
+                        Attr::new(id.clone(), Vec::new(), Vec::new()),
+                        Vec::new(),
+                    ));
+                }
             }
-            if let Some(id) = target {
-                let target = Target::new(concat2("#", id), "");
-                out.push(Inline::link(Attr::default(), inner, target));
-            } else {
-                out.extend(inner);
+            (Some(TEXT), "bookmark-end" | "reference-mark-end") => {}
+            (Some(TEXT), "bookmark-ref" | "reference-ref") => {
+                let inner = self.convert_inlines(el, depth + 1)?;
+                let mut target = el.attr(TEXT, "ref-name");
+                if el.name.local == "bookmark-ref" {
+                    target = target
+                        .and_then(|name| self.bookmark_ids.get(name))
+                        .map(|id| id.as_str());
+                }
+                if let Some(id) = target {
+                    let target = Target::new(concat2("#", id), "");
+                    out.push(Inline::link(Attr::default(), inner, target));
+                } else {
+                    out.extend(inner);
+                }
             }
-        } else if is_el(el, TEXT, "reference-mark") || is_el(el, TEXT, "reference-mark-start") {
-            if let Some(name) = el.attr(TEXT, "name") {
-                out.push(Inline::span(
-                    Attr::new(name.to_owned(), Vec::new(), Vec::new()),
-                    Vec::new(),
-                ));
+            (Some(TEXT), "reference-mark" | "reference-mark-start") => {
+                if let Some(name) = el.attr(TEXT, "name") {
+                    out.push(Inline::span(
+                        Attr::new(name.to_owned(), Vec::new(), Vec::new()),
+                        Vec::new(),
+                    ));
+                }
             }
-        } else if is_el(el, TEXT, "note") {
-            if let Some(body) = el.child(TEXT, "note-body") {
-                let blocks = self.convert_blocks(body, depth + 1)?;
-                out.push(Inline::Note(blocks));
+            (Some(TEXT), "note") => {
+                if let Some(body) = el.child(TEXT, "note-body") {
+                    let blocks = self.convert_blocks(body, depth + 1)?;
+                    out.push(Inline::Note(blocks));
+                }
             }
-        } else if is_el(el, TEXT, "bibliography-mark") {
-            let id = weavon_ast::Text::new(el.attr(TEXT, "identifier").unwrap_or(""));
-            let inner = self.convert_inlines(el, depth + 1)?;
-            let citation = Citation {
-                id,
-                prefix: Vec::new(),
-                suffix: Vec::new(),
-                mode: CitationMode::NormalCitation,
-                note_num: 0,
-                hash: 0,
-            };
-            out.put(Inline::cite(one(citation), inner));
-        } else if is_el(el, DRAW, "frame") {
-            self.convert_frame(el, depth + 1, out)?;
-        } else if is_el(el, OFFICE, "annotation")
-            || is_name!(text_name(el), "change-start" | "change-end" | "change")
-            || el.name.ns.as_deref() == Some(DRAW)
-            || (is_field(el) && is_hidden(el))
-        {
-            // Comments, change marks, shapes and hidden fields have no inline representation.
-        } else {
-            self.convert_inline_children(el, depth + 1, out)?;
+            (Some(TEXT), "bibliography-mark") => {
+                let id = weavon_ast::Text::new(el.attr(TEXT, "identifier").unwrap_or(""));
+                let inner = self.convert_inlines(el, depth + 1)?;
+                let citation = Citation {
+                    id,
+                    prefix: Vec::new(),
+                    suffix: Vec::new(),
+                    mode: CitationMode::NormalCitation,
+                    note_num: 0,
+                    hash: 0,
+                };
+                out.put(Inline::cite(one(citation), inner));
+            }
+            (Some(DRAW), "frame") => {
+                self.convert_frame(el, depth + 1, out)?;
+            }
+            (Some(OFFICE), "annotation")
+            | (Some(TEXT), "change-start" | "change-end" | "change")
+            | (Some(DRAW), _) => {}
+            (Some(TEXT), _) if is_field(el) && is_hidden(el) => {}
+            _ => self.convert_inline_children(el, depth + 1, out)?,
         }
         Ok(())
     }

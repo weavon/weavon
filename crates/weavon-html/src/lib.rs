@@ -138,6 +138,26 @@ pub fn writer(format: &str) -> Option<Writer> {
     ))))
 }
 
+/// Renders a standalone-free HTML4 or HTML5 document into ordered line-separated
+/// output chunks so callers can write them directly without an extra join copy.
+#[doc(hidden)]
+pub fn render_html_chunks(
+    format: &str,
+    doc: &weavon_ast::Pandoc,
+    options: &weavon_core::WriterOptions,
+    context: &mut weavon_core::Context,
+) -> Option<weavon_core::Result<Vec<String>>> {
+    if options.template.is_some() {
+        return None;
+    }
+    let version = match FormatId::from_name(format) {
+        Some(FormatId::Html | FormatId::Html5) => Version::Html5,
+        Some(FormatId::Html4) => Version::Html4,
+        _ => return None,
+    };
+    Some(html::write_chunks(doc, options, context, version).map_err(Into::into))
+}
+
 /// Renders blocks as an HTML5 fragment without a final newline, as the
 /// writer `html` does for a document of these blocks. A writer of a
 /// different format calls it for content that its syntax cannot show, for

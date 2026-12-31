@@ -256,13 +256,19 @@ impl DecodeError {
     #[cold]
     #[inline(never)]
     pub fn mismatch_in(parser: &str, expected: &str, value: &Json) -> DecodeError {
+        Self::mismatch_type(parser, expected, value.type_name())
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn mismatch_type(parser: &str, expected: &str, actual: &str) -> DecodeError {
         DecodeError::new_string(concat_slices(&[
             "parsing ",
             parser,
             " failed, expected ",
             expected,
             ", but encountered ",
-            value.type_name(),
+            actual,
         ]))
     }
 

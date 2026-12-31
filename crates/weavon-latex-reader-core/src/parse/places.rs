@@ -518,10 +518,6 @@ impl<'a, 'c> Parser<'a, 'c> {
         let first_input = self.input_place(self.raw_position());
         let mut input = table.input.borrow_mut();
         let wanted = if place > inputs { first_input } else { place };
-        if wanted >= input.capacity() {
-            let additional = wanted + 1 - input.len();
-            input.reserve(additional);
-        }
         while input.len() <= wanted {
             let at = input.len();
             if self.count_scan() {
@@ -537,7 +533,7 @@ impl<'a, 'c> Parser<'a, 'c> {
                 // The evaluation can borrow this table.
                 drop(input);
                 next = (self.cold.after_conditional_word)(self, index);
-                if self.late.get() || self.is_late() {
+                if self.late.get() || (at & 255 == 255 && self.is_late()) {
                     return Closes::default();
                 }
                 input = table.input.borrow_mut();

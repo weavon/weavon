@@ -41,6 +41,7 @@ mod selftest;
 #[cfg(feature = "server")]
 mod server;
 pub mod settings;
+mod shallow;
 mod staged;
 mod stderr;
 mod steps;
@@ -173,7 +174,10 @@ fn main_impl(mut args: Vec<String>, process: bool) -> i32 {
         && weavon_server::worker::is_worker_start(first)
     {
         let arguments = arguments.to_vec();
-        return on_conversion_thread(false, move || memory::serve_child(&arguments));
+        return termination::run_on_thread(
+            false,
+            Box::new(move || memory::serve_child(&arguments)),
+        );
     }
     if let Some(code) = memory::rts::apply(&program, &mut args) {
         return code;
@@ -194,36 +198,17 @@ fn main_impl(mut args: Vec<String>, process: bool) -> i32 {
     if let Some(code) = server::try_run(&program, rest) {
         return code;
     }
-    on_conversion_thread(process, move || run(&args))
-}
-
-fn on_conversion_thread(process: bool, work: impl FnOnce() -> i32 + Send + 'static) -> i32 {
-    if process && let Err(error) = termination::install() {
-        let _ = stderr::text(&format!(
-            "weavon: cannot install the interrupt handler. {error}\n"
-        ));
+    if process && cfg!(unix) && shallow::can_run_on_main_thread(&program, rest) {
+        return shallow::run_or_escalate(args);
+    }
+    if process && !termination::install_or_report() {
         return 62;
     }
-    let caller = std::thread::current();
-    let worker = std::thread::Builder::new()
-        .stack_size(CONVERSION_STACK_BYTES)
-        .spawn(move || {
-            let code = work();
-            if process {
-                termination::complete(caller);
-            }
-            code
-        });
-    match worker {
-        Ok(handle) if process => termination::join(handle),
-        Ok(handle) => handle.join().unwrap_or(62),
-        Err(error) => {
-            let _ = stderr::text(&format!(
-                "weavon: cannot start the conversion thread. {error}\n"
-            ));
-            62
-        }
-    }
+    run_on_conversion_thread_installed(process, args)
+}
+
+pub(crate) fn run_on_conversion_thread_installed(process: bool, args: Vec<String>) -> i32 {
+    termination::run_on_thread(process, Box::new(move || run(&args)))
 }
 
 fn is_main_thread_info_request(program: &str, rest: &[String]) -> bool {
@@ -280,10 +265,11 @@ fn run(args: &[String]) -> i32 {
             Err(error) => return exit_code(Err(error.into()), None),
         };
     if !mode.is_native() {
-        return exit_code(
-            run_checked(program, mode, compat_explicit, &rest, JsonMode::Off),
-            None,
-        );
+        let result = run_checked(program, mode, compat_explicit, &rest, JsonMode::Off);
+        if shallow::large_stack_requested() {
+            return 0;
+        }
+        return exit_code(result, None);
     }
     let json = match JsonMode::take(&mut rest) {
         Ok(mode) => mode,
@@ -310,6 +296,9 @@ fn run(args: &[String]) -> i32 {
                 e
             }
         });
+    if shallow::large_stack_requested() {
+        return 0;
+    }
     if json.enabled() {
         result.unwrap_or_else(|e| report::exit(&e))
     } else {
@@ -971,6 +960,7 @@ fn stdout_result(written: std::io::Result<()>) -> Result<()> {
     match written {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        Err(error) if termination::was_interrupted(&error) => Err(weavon::Error::Cancelled.into()),
         #[cfg(unix)]
         Err(error) if error.raw_os_error() == Some(nix::errno::Errno::EBADF as i32) => Ok(()),
         Err(error) => Err(crate::io_err(&weavon::ast::join_text!("<stdout>: ", error))),

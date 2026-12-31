@@ -380,13 +380,17 @@ impl<'a> Parser<'a> {
             self.pos = close + 1;
             self.note_refs += 1;
             let id = text_from(id);
-            self.note_ref_uses
-                .entry(id.clone())
-                .and_modify(|uses| uses.count = uses.count.saturating_add(1))
-                .or_insert(NoteRefUses {
+            if let Some(&slot) = self.note_ref_uses.get(&id) {
+                let uses = &mut self.note_ref_use_values[slot];
+                uses.count = uses.count.saturating_add(1);
+            } else {
+                let slot = self.note_ref_use_values.len();
+                self.note_ref_use_values.push(NoteRefUses {
                     count: 1,
                     first_token: start,
                 });
+                self.note_ref_uses.insert(id.clone(), slot);
+            }
             out.push(Inline::raw_inline(Format::new(NOTE_REF_FORMAT), id));
             return Ok(());
         }

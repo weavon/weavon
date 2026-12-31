@@ -1,8 +1,7 @@
-use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 use weavon_archive::gather::{Put as _, one};
-use weavon_ast::{SortCold as _, is_name, match_name, slicing::SliceExt as _};
+use weavon_ast::{OrderedMap, SortCold as _, is_name, match_name, slicing::SliceExt as _};
 use weavon_core::shared::{str_from, str_range, text_from};
 
 use crate::CrateResult as Result;
@@ -10,57 +9,7 @@ use weavon_core::{Context, Error, Limits};
 
 use crate::{EndOfInput, Locations, charge, depth_error, diagnostic};
 
-const SEARCH_LIMIT: usize = 32;
-
-#[derive(Clone, Default)]
-pub(crate) struct Values {
-    items: Vec<(String, Arc<str>)>,
-    places: HashMap<String, usize>,
-}
-
-impl Values {
-    fn place(&self, key: &str) -> Option<usize> {
-        if self.places.is_empty() {
-            self.items.iter().position(|(k, _)| k == key)
-        } else {
-            self.places.get(key).copied()
-        }
-    }
-
-    pub(crate) fn get(&self, key: &str) -> Option<&Arc<str>> {
-        Some(&self.items.get(self.place(key)?)?.1)
-    }
-
-    fn insert(&mut self, key: String, value: Arc<str>) {
-        let place = self.place(&key);
-        if let Some((_, existing)) = place.and_then(|place| self.items.get_mut(place)) {
-            *existing = value;
-            return;
-        }
-        self.items.put((key, value));
-        if self.items.len() > SEARCH_LIMIT {
-            let indexed = self.places.len();
-            for (place, (key, _)) in self.items.iter().enumerate().skip(indexed) {
-                self.places.insert(key.clone(), place);
-            }
-        }
-    }
-
-    pub(crate) fn values(&self) -> impl Iterator<Item = &Arc<str>> {
-        self.items.iter().map(|(_, v)| v)
-    }
-}
-
-impl<'a> IntoIterator for &'a Values {
-    type Item = (&'a String, &'a Arc<str>);
-    type IntoIter = std::iter::Map<
-        std::slice::Iter<'a, (String, Arc<str>)>,
-        fn(&'a (String, Arc<str>)) -> (&'a String, &'a Arc<str>),
-    >;
-    fn into_iter(self) -> Self::IntoIter {
-        self.items.iter().map(|(k, v)| (k, v))
-    }
-}
+type Values = OrderedMap<Arc<str>, String>;
 
 pub(crate) struct Entry {
     pub kind: String,

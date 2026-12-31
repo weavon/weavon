@@ -429,14 +429,15 @@ impl Context {
     /// that the context has at this call.
     #[doc(hidden)]
     pub fn layout_stop(&self) -> Option<weavon_layout::Stop> {
-        let token = self.inner.cancel_token.clone();
-        let deadline = self.inner.deadline;
-        (token.is_some() || deadline.is_some()).then(|| {
-            weavon_layout::Stop::new(move || {
-                token.as_ref().is_some_and(CancelToken::is_cancelled)
-                    || Self::check_deadline_at(deadline).is_err()
-            })
-        })
+        match (self.inner.cancel_token.as_ref(), self.inner.deadline) {
+            (Some(token), Some(deadline)) => Some(weavon_layout::Stop::flag_and_deadline(
+                token.flag(),
+                deadline,
+            )),
+            (Some(token), None) => Some(weavon_layout::Stop::flag(token.flag())),
+            (None, Some(deadline)) => Some(weavon_layout::Stop::at(deadline)),
+            (None, None) => None,
+        }
     }
 
     /// Checks a saved conversion deadline without borrowing the context.

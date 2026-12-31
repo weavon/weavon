@@ -125,7 +125,7 @@
       "The linter receives an ordered list of inputs."
     ],
     "crates/weavon-cli/src/subcommands/output_record.rs": [
-      12,
+      11,
       "Output records sort paths before publication. Other passes retain independent entries or copy distinct keys."
     ],
     "crates/weavon-cli/src/subcommands/pdf/edit.rs": [
@@ -195,10 +195,6 @@
     "crates/weavon-index/src/schema/scan.rs": [
       4,
       "Each node holds an ordered list of labels."
-    ],
-    "crates/weavon-latex-reader-core/src/scope.rs": [
-      1,
-      "Each scope value changes independently. Token pool positions stay internal."
     ],
     "crates/weavon-markdown-core/src/inline/delimiters.rs": [
       1,

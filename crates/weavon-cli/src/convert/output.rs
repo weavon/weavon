@@ -78,21 +78,127 @@ fn create_dir_if_missing(dir: &str) -> Result<()> {
     }
 }
 
+/// Joins line-separated HTML chunks with a final newline into a single byte vector.
+pub(super) fn chunks_to_bytes(chunks: &[String]) -> Vec<u8> {
+    let total = chunks.iter().map(String::len).sum::<usize>() + chunks.len().max(1);
+    let mut out = Vec::with_capacity(total);
+    for (idx, chunk) in chunks.iter().enumerate() {
+        if idx > 0 {
+            out.push(b'\n');
+        }
+        out.extend_from_slice(chunk.as_bytes());
+    }
+    if !out.ends_with(b"\n") {
+        out.push(b'\n');
+    }
+    out
+}
+
+fn flush_iov(
+    writer: &mut dyn std::io::Write,
+    mut slices: &mut [std::io::IoSlice<'_>],
+) -> std::io::Result<()> {
+    while !slices.is_empty() {
+        match writer.write_vectored(slices) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WriteZero,
+                    "failed to write whole buffer",
+                ));
+            }
+            Ok(n) => std::io::IoSlice::advance_slices(&mut slices, n),
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {
+                if crate::termination::interrupted() {
+                    return Err(err);
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
+fn push_iov<'a>(
+    writer: &mut dyn std::io::Write,
+    iov: &mut [std::io::IoSlice<'a>; 32],
+    count: &mut usize,
+    bytes: &'a [u8],
+) -> std::io::Result<()> {
+    if *count == iov.len() {
+        flush_iov(writer, &mut iov[..*count])?;
+        *count = 0;
+    }
+    iov[*count] = std::io::IoSlice::new(bytes);
+    *count += 1;
+    Ok(())
+}
+
+fn write_chunks_vectored(
+    writer: &mut dyn std::io::Write,
+    chunks: &[String],
+) -> std::io::Result<()> {
+    if chunks.is_empty() {
+        return writer.write_all(b"\n");
+    }
+    let mut iov = [std::io::IoSlice::new(&[]); 32];
+    let mut count = 0usize;
+    for (idx, chunk) in chunks.iter().enumerate() {
+        if idx > 0 {
+            push_iov(writer, &mut iov, &mut count, b"\n")?;
+        }
+        if !chunk.is_empty() {
+            push_iov(writer, &mut iov, &mut count, chunk.as_bytes())?;
+        }
+    }
+    if chunks.last().is_none_or(|last| !last.ends_with('\n')) {
+        push_iov(writer, &mut iov, &mut count, b"\n")?;
+    }
+    flush_iov(writer, &mut iov[..count])
+}
+
+/// Writes line-separated HTML chunks to a file or to standard output using vectored I/O.
+pub(super) fn write_output_chunks(
+    mode: weavon::CompatMode,
+    output: Option<&str>,
+    chunks: &[String],
+) -> Result<()> {
+    crate::termination::check()?;
+    if let Some(path) = output {
+        return write_file(path, &|file| write_chunks_vectored(file, chunks));
+    }
+    if mode.is_native() && std::io::stdout().is_terminal() {
+        return crate::write_output(&chunks_to_bytes(chunks));
+    }
+    crate::memory::check_peak();
+    let total_len: usize = chunks.iter().map(String::len).sum::<usize>() + chunks.len().max(1);
+    let mut stream = match stdout_stream() {
+        Ok(stream) => stream,
+        Err(error) => return crate::stdout_result(Err(error)),
+    };
+    let written = write_chunks_vectored(&mut stream, chunks).and_then(|()| stream.flush());
+    crate::memory::finish_staging();
+    stdout_result(mode, written, total_len)
+}
+
 /// Writes the output to a file or to standard output.
 pub(super) fn write_output(
     mode: weavon::CompatMode,
     output: Option<&str>,
     bytes: &[u8],
 ) -> Result<()> {
+    crate::termination::check()?;
     match output {
         Some(path) => write_file(path, &|file| file.write_all(bytes)),
-        None if mode.is_native() => crate::write_output(bytes),
         None => {
-            crate::memory::check_peak();
-            let mut stdout = std::io::stdout().lock();
-            let written = stdout.write_all(bytes).and_then(|()| stdout.flush());
-            crate::memory::finish_staging();
-            stdout_result(mode, written, bytes.len())
+            if mode.is_native() {
+                crate::write_output(bytes)
+            } else {
+                crate::memory::check_peak();
+                let mut stdout = std::io::stdout().lock();
+                let written = stdout.write_all(bytes).and_then(|()| stdout.flush());
+                crate::memory::finish_staging();
+                stdout_result(mode, written, bytes.len())
+            }
         }
     }
 }
@@ -112,8 +218,15 @@ fn write_file(path: &str, write: &FileWriter<'_>) -> Result<()> {
     let target = decode(path);
     crate::memory::child::record_output(&target);
     create_parent_dirs(path)?;
-    let failed = |error| write_error(path, "withFile", &error);
+    let failed = |error: std::io::Error| {
+        if crate::termination::was_interrupted(&error) {
+            Error::Cancelled.into()
+        } else {
+            write_error(path, "withFile", &error)
+        }
+    };
     if std::fs::symlink_metadata(&target).is_ok_and(|m| !m.is_file()) {
+        crate::termination::check()?;
         if crate::memory::limited() {
             let (_stage, mut source) = spool(write).map_err(failed)?;
             let mut output = std::fs::File::create(target).map_err(failed)?;
@@ -410,6 +523,7 @@ pub(super) fn envelope(
     let wrap = |converted| {
         let text = match converted {
             Converted::Bytes(bytes) | Converted::Ansi(bytes) => String::from_utf8(bytes).ok(),
+            Converted::Chunks(chunks) => String::from_utf8(chunks_to_bytes(&chunks)).ok(),
             _ => None,
         };
         let text = text.ok_or_else(|| {
@@ -446,6 +560,10 @@ pub(super) fn commit(
             Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes) => {
                 staged.push(stage(&target, &bytes)?);
             }
+            Converted::Chunks(chunks) => {
+                let bytes = chunks_to_bytes(&chunks);
+                staged.push(stage(&target, &bytes)?);
+            }
             Converted::Streamed | Converted::Targets { .. } => {}
         }
     }
@@ -454,6 +572,99 @@ pub(super) fn commit(
             .map_err(|error| write_error(&path, "withBinaryFile", &error))?;
     }
     publish(&mut staged)
+}
+
+pub(super) fn deliver(
+    converted: Converted,
+    output: Option<&mut Option<Vec<u8>>>,
+    path: Option<&str>,
+    mode: weavon::CompatMode,
+    context: &mut Context,
+) -> Result<()> {
+    if let Some(slot) = output {
+        match converted {
+            Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes) => {
+                *slot = Some(bytes);
+            }
+            Converted::Chunks(chunks) => {
+                *slot = Some(chunks_to_bytes(&chunks));
+            }
+            Converted::Streamed | Converted::Targets { .. } => {}
+        }
+        return Ok(());
+    }
+    match (path, converted) {
+        (_, Converted::Targets { outputs, media }) => commit(outputs, media, context),
+        (Some(dir), Converted::ChunkedHtml(bytes)) if !is_zip_path(dir) => {
+            write_chunked_html_dir(dir, &bytes)
+        }
+        (None, Converted::Ansi(bytes)) => crate::write_exact_stdout(&bytes),
+        (path, Converted::Chunks(chunks)) => write_output_chunks(mode, path, &chunks),
+        (
+            path,
+            Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes),
+        ) => write_output(mode, path, &bytes),
+        (_, Converted::Streamed) => Ok(()),
+    }
+}
+
+pub(super) fn check_shallow(
+    format: &pipeline::FormatPlan<'_>,
+    settings: &Settings,
+    reader_setup: &pipeline::ReaderSetup,
+    inputs: &[String],
+) -> Result<()> {
+    crate::shallow::check_formats(
+        &format.from_spec.name,
+        &format.to_spec.name,
+        format.standalone,
+        settings,
+        reader_setup.reader.is_builtin(),
+        inputs,
+    )
+}
+
+pub(super) fn try_write_stream_json(
+    doc: Pandoc,
+    settings: &Settings,
+    format: &pipeline::FormatPlan<'_>,
+    process_exits: bool,
+    context: &mut Context,
+) -> Result<Converted> {
+    finalize_log_and_warnings(settings, context)?;
+    stream_json_output(
+        format.mode,
+        &doc,
+        format.output,
+        format.standalone,
+        settings.eol,
+    )?;
+    if format.mode.is_native() {
+        native_steps::print_diagnostics(&settings.native, context, None);
+    }
+    if process_exits {
+        std::mem::forget(doc);
+    }
+    Ok(Converted::Streamed)
+}
+
+pub(super) fn try_write_html_chunks(
+    writer: &OutputWriter,
+    format: &pipeline::FormatPlan<'_>,
+    doc: &Pandoc,
+    writer_options: &WriterOptions,
+    settings: &Settings,
+    context: &mut Context,
+) -> Option<Result<Vec<String>>> {
+    if !matches!(writer, OutputWriter::Builtin(_))
+        || format.standalone
+        || settings.embed_resources
+        || settings.eol.is_crlf()
+    {
+        return None;
+    }
+    weavon::formats::write_html_chunks(&format.to_spec.name, doc, writer_options, context)
+        .map(|written| written.map_err(Into::into))
 }
 
 #[cfg(test)]

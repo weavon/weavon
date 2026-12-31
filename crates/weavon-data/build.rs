@@ -127,9 +127,30 @@ fn pack_cold_tables(data: &Path, texts: &mut Texts) -> io::Result<String> {
     let dir = data.join("cold");
     let mut names = file_names(&dir)?;
     names.retain(|name| name.ends_with(".txt"));
+    let mut ids = String::new();
     let mut tables = Vec::with_capacity(names.len() + 1);
     for name in names {
         let text = read(&dir.join(&name))?;
+        if name == "citeproc_var_types.txt" {
+            let mut index = Vec::new();
+            let mut offset = 0;
+            for row in text.split_inclusive('\n') {
+                let Some((key, kind)) = row.trim_end().split_once('\t') else {
+                    return Err(io::Error::other("invalid CSL variable"));
+                };
+                let [kind] = kind.as_bytes() else {
+                    return Err(io::Error::other("invalid CSL variable type"));
+                };
+                index.push((key, offset, key.len(), *kind));
+                offset += row.len();
+            }
+            index.sort_unstable();
+            ids += "const VARIABLE_INDEX: &[(u16, u8, u8)] = &[";
+            for (_, start, len, kind) in index {
+                ids += &format!("({start},{len},{kind}),");
+            }
+            ids += "];\n";
+        }
         tables.push((name, text));
     }
     let (actions, redirects) = weavon_buildutil::cli_spec::shared()?;
@@ -137,7 +158,7 @@ fn pack_cold_tables(data: &Path, texts: &mut Texts) -> io::Result<String> {
     let (ordered, tables) = similar_together(tables);
     let first = texts.add(&tables)?;
     texts.number("COLD", first);
-    let mut ids = format!("pub const COMMAND_ACTIONS: &str = {actions:?};\n");
+    ids += &format!("pub const COMMAND_ACTIONS: &str = {actions:?};\n");
     for (id, name) in ordered.iter().enumerate() {
         let name = name.trim_end_matches(".txt").to_ascii_uppercase();
         ids += &format!("pub const {name}: usize = {id};\n");

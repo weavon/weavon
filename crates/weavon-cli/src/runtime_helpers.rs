@@ -54,6 +54,19 @@ pub(crate) fn start_thread(
         .spawn(work)
 }
 
+#[inline(never)]
+pub(crate) fn spawn_scoped<'scope, 'env>(
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+    stack_bytes: Option<usize>,
+    work: Box<dyn FnOnce() + Send + 'scope>,
+) -> std::io::Result<std::thread::ScopedJoinHandle<'scope, ()>> {
+    let mut builder = std::thread::Builder::new();
+    if let Some(stack) = stack_bytes {
+        builder = builder.stack_size(stack);
+    }
+    builder.spawn_scoped(scope, work)
+}
+
 pub(crate) fn cached_host(
     inner: Box<dyn weavon::Host>,
     cache: std::sync::Arc<weavon::cache::BatchCache>,

@@ -18,14 +18,29 @@ pub struct Clock {
 impl Clock {
     /// Returns `false` after the deadline or a cancel. The first call reads
     /// the time, and after it each 256th call.
+    #[inline]
     pub fn can_read(&self) -> bool {
-        let steps = self.steps.get();
-        self.steps.set(steps.wrapping_add(1));
-        if steps.is_multiple_of(256) && !self.stopped.get() {
-            self.stopped
-                .set(stop_reason(self.deadline, self.cancel.as_ref()).is_some());
+        if self.stopped.get() {
+            return false;
         }
-        !self.stopped.get()
+        if self.deadline.is_some() || self.cancel.is_some() {
+            let steps = self.steps.get();
+            self.steps.set(steps.wrapping_add(1));
+            if (steps & 255) == 0 {
+                return self.check_slow();
+            }
+        }
+        true
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn check_slow(&self) -> bool {
+        if stop_reason(self.deadline, self.cancel.as_ref()).is_some() {
+            self.stopped.set(true);
+            return false;
+        }
+        true
     }
 
     /// Does the work of `can_read`, but does not wait for the 256th call.
@@ -56,10 +71,7 @@ impl Parser {
     #[cold]
     #[inline(never)]
     pub(super) fn check_deadline_slow(&mut self) {
-        if self.deadline_steps.is_multiple_of(256) {
-            self.read_error = stop_reason(self.deadline, self.cancel.as_ref());
-        }
-        self.deadline_steps = self.deadline_steps.wrapping_add(1);
+        self.read_error = stop_reason(self.deadline, self.cancel.as_ref());
     }
 }
 

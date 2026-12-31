@@ -117,6 +117,35 @@ pub fn read_markdown(
     parse(text, source_name, None, options, context)
 }
 
+/// Reads Markdown text into a document while aborting cleanly if nesting
+/// exceeds `max_shallow_depth`, returning `Ok(None)` so the caller can retry
+/// on a larger stack.
+#[doc(hidden)]
+pub fn read_markdown_shallow(
+    sources: &Sources,
+    options: &ReaderOptions,
+    context: &mut Context,
+    max_shallow_depth: usize,
+) -> Result<Option<Pandoc>> {
+    let name = sources
+        .0
+        .first()
+        .map(|source| source.name.clone())
+        .unwrap_or_default();
+    let rebase = options
+        .extensions
+        .contains(weavon_core::Extension::RebaseRelativePaths);
+    let text = sources.as_cow();
+    parse_guarded(
+        &text,
+        &name,
+        rebase.then_some(sources),
+        options,
+        context,
+        Some(max_shallow_depth),
+    )
+}
+
 /// With `sources`, relative paths get the folder of their file.
 fn parse(
     text: &str,
@@ -125,6 +154,19 @@ fn parse(
     options: &ReaderOptions,
     context: &mut Context,
 ) -> Result<Pandoc> {
+    parse_guarded(text, name, sources, options, context, None)?.ok_or_else(|| {
+        weavon_core::Error::ShouldNeverHappen("shallow markdown guard fired without limit".into())
+    })
+}
+
+fn parse_guarded(
+    text: &str,
+    name: &str,
+    sources: Option<&Sources>,
+    options: &ReaderOptions,
+    context: &mut Context,
+    shallow_depth: Option<usize>,
+) -> Result<Option<Pandoc>> {
     let limits = context.limits;
     let deadline = context.deadline();
     let cancel = context.cancel_token().cloned();
@@ -153,6 +195,10 @@ fn parse(
         parser
     };
     let mut parser = new_parser(&[]);
+    if let Some(depth) = shallow_depth {
+        parser.thread_depth = depth;
+        parser.stop_on_deep = true;
+    }
     if let Some(sources) = sources {
         parser.set_sources(sources);
     }
@@ -160,6 +206,12 @@ fn parse(
     let source_lines = parser.source_lines.clone();
     let fork = || new_parser(&source_lines);
     let mut result = parser.parse_document(text, &fork);
+    if shallow_depth.is_some() {
+        context.check_deadline()?;
+        if parser.deep || result.is_err() {
+            return Ok(None);
+        }
+    }
     let texts = std::mem::take(&mut parser.graphicspath_texts);
     if result.is_ok() && !texts.is_empty() {
         let folders = weavon_latex_reader::graphicspath_folders_within(
@@ -185,7 +237,7 @@ fn parse(
     for message in parser.take_log() {
         context.report(message);
     }
-    result
+    result.map(Some)
 }
 
 #[cfg(test)]

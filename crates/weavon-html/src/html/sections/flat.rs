@@ -2,8 +2,7 @@ use super::*;
 
 impl Html<'_> {
     pub(super) fn can_render_flat_sections(&self, blocks: &[Block]) -> bool {
-        if self.deadline.is_some()
-            || self.slides.is_some()
+        if self.slides.is_some()
             || self.section_divs()
             || self.options.number_sections
             || (self.options.table_of_contents && self.options.template.is_some())
@@ -15,22 +14,13 @@ impl Html<'_> {
             return false;
         }
         blocks.iter().enumerate().all(|(index, block)| {
-            if self.cancel.is_some() && index.is_multiple_of(256) && self.check_deadline().is_err()
+            if (self.cancel.is_some() || self.deadline.is_some())
+                && index.is_multiple_of(256)
+                && self.check_deadline().is_err()
             {
                 return false;
             }
-            match block {
-                Block::Header(b) => {
-                    heading_tag(b.0).is_some()
-                        && b.1.classes.is_empty()
-                        && b.1.attributes.is_empty()
-                }
-                Block::Para(xs) | Block::Plain(xs) => xs
-                    .first()
-                    .is_some_and(|x| matches!(x, Inline::Str(s) if !s.is_empty())),
-                Block::Div(_) | Block::RawBlock(_) => false,
-                _ => true,
-            }
+            parallel::is_flat_block(block)
         })
     }
 
@@ -46,6 +36,9 @@ impl Html<'_> {
         if let Some((tag, next_i)) =
             weavon_html_core::render_simple_header_fast(&mut self.out, level, id, inlines, cfg)
         {
+            if self.out.is_stopped() {
+                self.check_deadline()?;
+            }
             self.inlines_from(inlines, next_i, heading_depth)?;
             self.close(tag);
         }
@@ -57,6 +50,9 @@ impl Html<'_> {
         let cfg = self.inline_config(para_depth);
         if let Some(next_i) = weavon_html_core::render_simple_para_fast(&mut self.out, inlines, cfg)
         {
+            if self.out.is_stopped() {
+                self.check_deadline()?;
+            }
             self.inlines_from(inlines, next_i, para_depth)?;
             self.out.text_sized("</p>", 4);
         }
@@ -64,13 +60,23 @@ impl Html<'_> {
     }
 
     pub(super) fn render_flat_sections(&mut self, blocks: &[Block], depth: usize) -> Result<()> {
+        self.render_flat_sections_with_open(blocks, depth, [0i64; 8], 0)
+    }
+
+    pub(super) fn render_flat_sections_with_open(
+        &mut self,
+        blocks: &[Block],
+        depth: usize,
+        mut open_levels: [i64; 8],
+        mut open_len: usize,
+    ) -> Result<()> {
         let base_depth = self.enter(depth)?;
-        let mut open_levels = [0i64; 8];
-        let mut open_len = 0usize;
         let fast_ok =
             !self.obfuscating && !self.plain_paragraphs && base_depth + 10 < self.max_depth;
+        let has_stop = self.cancel.is_some() || self.deadline.is_some();
+        let live_stop_ok = !self.out.is_recording() || !has_stop;
         for (index, block) in blocks.iter().enumerate() {
-            if self.cancel.is_some() {
+            if has_stop && (index.is_multiple_of(64) || self.out.is_stopped()) {
                 self.check_deadline()?;
             }
             if index > 0 {
@@ -84,7 +90,7 @@ impl Html<'_> {
                 let heading_depth = base_depth + open_len;
                 if fast_ok
                     && heading_depth + 2 < self.max_depth
-                    && (self.cancel.is_none() || inlines.len() <= 256)
+                    && (live_stop_ok || inlines.len() <= 256)
                 {
                     self.render_flat_header_fast(*level, attr.id.as_str(), inlines, heading_depth)?;
                 } else {
@@ -104,7 +110,7 @@ impl Html<'_> {
                 }
             } else if fast_ok
                 && let Block::Para(inlines) = block
-                && (self.cancel.is_none() || inlines.len() <= 256)
+                && (live_stop_ok || inlines.len() <= 256)
                 && base_depth + open_len + 3 < self.max_depth
             {
                 self.render_flat_para_fast(inlines, base_depth + open_len + 1)?;
@@ -114,7 +120,7 @@ impl Html<'_> {
                 && inlines
                     .first()
                     .is_some_and(|x| matches!(x, Inline::Str(s) if !s.is_empty()))
-                && (self.cancel.is_none() || inlines.len() <= 256)
+                && (live_stop_ok || inlines.len() <= 256)
                 && base_depth + open_len + 5 < self.max_depth
             {
                 self.out.text_sized("<blockquote>", 12);
@@ -125,6 +131,9 @@ impl Html<'_> {
             } else {
                 self.block_with(block, base_depth + open_len, Vec::new())?;
             }
+        }
+        if has_stop && self.out.is_stopped() {
+            self.check_deadline()?;
         }
         Ok(())
     }

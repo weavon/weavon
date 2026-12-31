@@ -136,12 +136,43 @@ impl Parser {
         } else {
             text.as_bytes().contains(&b'[')
         };
+        let precomputed_id = if attr.id.is_empty()
+            && self.ext(Extension::AutoIdentifiers)
+            && !has_lbracket
+            && !inlines.iter().any(|x| matches!(x, Inline::RawInline(..)))
+        {
+            let mut id_buf = std::mem::take(&mut self.id_buf);
+            let id = if ascii_auto_identifier_into(&inlines, self.exts, &mut id_buf) {
+                text_from(&id_buf)
+            } else {
+                auto_identifier(&inlines, self.exts)
+            };
+            self.id_buf = id_buf;
+            Some(id)
+        } else {
+            None
+        };
+        let (first_byte, name_len) = if label.is_none() {
+            let trimmed = text.trim_start();
+            match (
+                trimmed.as_bytes().first(),
+                u32::try_from(trimmed.len()).ok(),
+            ) {
+                (Some(&b), Some(len)) if b.is_ascii() && b != 0 => (b.to_ascii_lowercase(), len),
+                _ => (0, 0),
+            }
+        } else {
+            (0, 0)
+        };
         let pending_idx = self.pending_base + self.pending.headers.len();
         self.pending.headers.push(PendingHeader {
             level,
             line: next_line,
             raw_text,
             label,
+            precomputed_id,
+            name_len,
+            first_byte,
             has_lbracket,
         });
         let encoded_level = -(i64::try_from(pending_idx).unwrap_or(0) + 1);
@@ -180,6 +211,18 @@ impl Parser {
         (Cow::Borrowed(content), Attr::default(), None)
     }
 
+    fn unique_auto_id(&mut self, inlines: &[Inline]) -> Text {
+        let mut id_buf = std::mem::take(&mut self.id_buf);
+        let id = if ascii_auto_identifier_into(inlines, self.exts, &mut id_buf) {
+            self.idset.unique(&id_buf)
+        } else {
+            let base = auto_identifier(inlines, self.exts);
+            self.idset.unique(&base)
+        };
+        self.id_buf = id_buf;
+        id
+    }
+
     /// Gives a heading its identifier and restores its true level from its [`PendingHeader`].
     pub fn finish_header(&mut self, level: &mut i64, attr: &mut Attr, inlines: &[Inline]) {
         if *level >= 0 {
@@ -195,26 +238,18 @@ impl Parser {
         };
         *level = pending.level;
         let line = pending.line;
-        let has_bracket = pending.has_lbracket && pending.raw_text.as_str().contains('[');
         if attr.id.is_empty() {
-            if self.ext(Extension::AutoIdentifiers) {
-                let mut id_buf = std::mem::take(&mut self.id_buf);
+            if let Some(base) = pending.precomputed_id.as_deref() {
+                attr.id = self.idset.unique(base);
+            } else if self.ext(Extension::AutoIdentifiers) {
+                let has_bracket = pending.has_lbracket && pending.raw_text.as_str().contains('[');
                 if has_bracket {
                     let raw = pending.raw_text.as_str().to_string();
                     let first = self.first_pass_inlines(&raw);
-                    if ascii_auto_identifier_into(&first, self.exts, &mut id_buf) {
-                        attr.id = self.idset.unique(&id_buf);
-                    } else {
-                        let base = auto_identifier(&first, self.exts);
-                        attr.id = self.idset.unique(&base);
-                    }
-                } else if ascii_auto_identifier_into(inlines, self.exts, &mut id_buf) {
-                    attr.id = self.idset.unique(&id_buf);
+                    attr.id = self.unique_auto_id(&first);
                 } else {
-                    let base = auto_identifier(inlines, self.exts);
-                    attr.id = self.idset.unique(&base);
+                    attr.id = self.unique_auto_id(inlines);
                 }
-                self.id_buf = id_buf;
             }
         } else if !self.idset.register(&attr.id) {
             let pos = self.pos(line);
@@ -239,8 +274,13 @@ impl Parser {
     /// Returns `false` when the document has no heading.
     fn reserve_header_ids(&mut self) -> bool {
         let count = self.defs.header_count();
-        if self.idset.is_empty() && count > 16 {
-            self.idset.reserve(count);
+        if count > 16 {
+            if self.idset.is_empty() {
+                self.idset.reserve(count);
+            }
+            if self.ext(Extension::ImplicitHeaderReferences) {
+                self.defs.reserve_header_ids(count);
+            }
         }
         count > 0
     }
@@ -272,6 +312,21 @@ impl Parser {
                     let (level, attr, inlines) = &mut **b;
                     if *level < 0 {
                         self.finished_headers += 1;
+                        if attr.id.is_empty()
+                            && let Ok(idx) = usize::try_from(-(*level) - 1)
+                            && let Some((pending_level, id)) =
+                                self.defs.pending_header(idx).and_then(|pending| {
+                                    let base = pending.precomputed_id.as_deref()?;
+                                    Some((pending.level, self.idset.unique(base)))
+                                })
+                        {
+                            *level = pending_level;
+                            attr.id = id;
+                            if self.ext(Extension::ImplicitHeaderReferences) {
+                                self.defs.add_header_ref(idx, &attr.id);
+                            }
+                            continue;
+                        }
                         let has_raw = inlines.iter().any(|x| matches!(x, Inline::RawInline(..)));
                         if has_raw {
                             let resolved =

@@ -77,9 +77,7 @@ pub enum VariableType {
 /// The type of a variable from its lower-case name (`variableType`).
 #[inline(never)]
 fn variable_type(folded: &str) -> VariableType {
-    let mut lines = weavon_data::cold::get(weavon_data::cold::CITEPROC_VAR_TYPES).lines();
-    let kind = lines.find_map(|line| line.strip_prefix(folded)?.strip_prefix('\t'));
-    match kind.and_then(|kind| kind.bytes().next()) {
+    match weavon_data::cold::lookup_byte(weavon_data::cold::CITEPROC_VAR_TYPES, folded) {
         Some(b'D') => VariableType::Date,
         Some(b'N') => VariableType::Name,
         Some(b'U') => VariableType::Number,

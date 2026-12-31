@@ -43,6 +43,12 @@ pub(crate) fn load_style(
         })
 }
 
+fn number_lines(attr: &Attr) -> bool {
+    attr.classes
+        .iter()
+        .any(|c| c == "numberLines" || c == "number-lines")
+}
+
 impl Html<'_> {
     /// Highlights code with the classes of `attr`. A highlighter error
     /// gives a warning and `None`, as Pandoc gives plain code then.
@@ -67,7 +73,6 @@ impl Html<'_> {
         if self.options.highlight_style.is_none() {
             return Ok(None);
         }
-        let use_embedded = self.registry.is_none();
         // The slice tokenizer has no deadline parameter.
         let result = if self.deadline.is_some() {
             let registry = self
@@ -82,42 +87,22 @@ impl Html<'_> {
                         owned(&opts, &highlighted.lines)
                     })
                 })
-        } else if use_embedded {
-            let registry = Registry::embedded();
+        } else if let Some(registry) = &self.registry {
             let syntax = registry.lookup_classes_lazy(&attr.classes);
-            if syntax.is_none()
-                && !attr
-                    .classes
-                    .iter()
-                    .any(|c| c == "numberLines" || c == "number-lines")
-            {
+            let Some(opts) = self.syntax_options(attr, id, syntax) else {
                 return Ok(None);
-            }
-            let language =
-                syntax.map_or_else(String::new, |syntax| syntax.short_name().to_lowercase());
-            let opts = self.format_options(attr, id, &language);
+            };
+            Some(streamed(&opts, registry, syntax, None).map_err(HighlightError::Failed))
+        } else {
+            let registry = Registry::embedded();
+            let syntax = self.embedded_syntax(&attr.classes);
+            let Some(opts) = self.syntax_options(attr, id, syntax) else {
+                return Ok(None);
+            };
             let session = self
                 .highlight_session
                 .get_or_insert_with(|| SliceSession::new(registry));
             Some(streamed(&opts, registry, syntax, Some(session)).map_err(HighlightError::Failed))
-        } else {
-            let registry = self
-                .registry
-                .as_ref()
-                .unwrap_or_else(|| Registry::embedded());
-            let syntax = registry.lookup_classes_lazy(&attr.classes);
-            if syntax.is_none()
-                && !attr
-                    .classes
-                    .iter()
-                    .any(|c| c == "numberLines" || c == "number-lines")
-            {
-                return Ok(None);
-            }
-            let language =
-                syntax.map_or_else(String::new, |syntax| syntax.short_name().to_lowercase());
-            let opts = self.format_options(attr, id, &language);
-            Some(streamed(&opts, registry, syntax, None).map_err(HighlightError::Failed))
         };
         match result {
             None => Ok(None),
@@ -140,6 +125,41 @@ impl Html<'_> {
         }
     }
 
+    fn embedded_syntax(&mut self, classes: &[Text]) -> Option<&'static Syntax> {
+        let [class] = classes else {
+            return Registry::embedded().lookup_classes_lazy(classes);
+        };
+        if self.last_unknown_class.as_ref() == Some(class) {
+            return None;
+        }
+        if let Some((name, syntax)) = &self.last_highlight_syntax
+            && name == class
+        {
+            return Some(syntax);
+        }
+        let found = Registry::embedded().lookup_classes_lazy(classes);
+        if !class.is_heap_allocated() {
+            match found {
+                Some(syntax) => self.last_highlight_syntax = Some((class.clone(), syntax)),
+                None => self.last_unknown_class = Some(class.clone()),
+            }
+        }
+        found
+    }
+
+    fn syntax_options(
+        &self,
+        attr: &Attr,
+        id: &str,
+        syntax: Option<&Syntax>,
+    ) -> Option<FormatOptions> {
+        if syntax.is_none() && !number_lines(attr) {
+            return None;
+        }
+        let language = syntax.map_or_else(String::new, |s| s.short_name().to_lowercase());
+        Some(self.format_options(attr, id, &language))
+    }
+
     fn format_options(&self, attr: &Attr, id: &str, language: &str) -> FormatOptions {
         let start_from = attr
             .attributes
@@ -149,10 +169,7 @@ impl Html<'_> {
         let key_values = start_from.as_ref().map_or(&[][..], |pair| pair.as_slice());
         let mut opts = FormatOptions::from_attr(id, &[], key_values, language);
         if !attr.classes.is_empty() {
-            opts.number_lines = attr
-                .classes
-                .iter()
-                .any(|c| c == "numberLines" || c == "number-lines");
+            opts.number_lines = number_lines(attr);
             opts.container_classes = attr.classes.iter().map(|c| c.to_string()).collect();
         }
         opts
@@ -189,16 +206,7 @@ impl Html<'_> {
             && class != "number-lines"
         {
             let registry = Registry::embedded();
-            let syntax = if let Some((cached_class, cached_syntax)) = &self.last_highlight_syntax
-                && cached_class.as_str() == class.as_str()
-            {
-                *cached_syntax
-            } else {
-                let found = registry.lookup_classes_lazy(&attr.classes);
-                self.last_highlight_syntax = Some((class.clone(), found));
-                found
-            };
-            let Some(syntax) = syntax else {
+            let Some(syntax) = self.embedded_syntax(&attr.classes) else {
                 return Ok(false);
             };
             if !syntax.short_name().is_empty()
@@ -510,7 +518,14 @@ mod tests {
     fn streaming_matches_the_deadline_path() {
         let options = WriterOptions::default();
         for version in [Version::Html4, Version::Html5] {
-            for classes in [&["rust"][..], &["rust", "number-lines"], &["numberLines"]] {
+            for classes in [
+                &["rust"][..],
+                &["rust", "number-lines"],
+                &["numberLines"],
+                &["verbatim"],
+                &["verbatim", "rust"],
+                &["VERBATIM", "numberLines"],
+            ] {
                 for start in ["-2", "9223372036854775807"] {
                     let attr = weavon_ast::Attr::new(
                         "quote'\"&",
@@ -521,6 +536,9 @@ mod tests {
                         let input = doc(vec![
                             Block::code_block(attr.clone(), code.into()),
                             Block::Para(vec![Inline::code(attr.clone(), code.into())]),
+                            code_block("", &["rust"], code),
+                            code_block("", &["verbatim"], code),
+                            code_block("", &["rust"], code),
                         ]);
                         let mut context = Context::pure();
                         let streamed = write(&input, &options, &mut context, version).unwrap();

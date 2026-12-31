@@ -294,6 +294,7 @@ fn read_document(
             &mut blocks,
             notes,
             &parser.note_ref_uses,
+            &parser.note_ref_use_values,
             &parser.note_ref_blocks,
             parser.note_refs,
             &mut missing_notes,
@@ -307,7 +308,7 @@ fn read_document(
                 let first = parser
                     .note_ref_uses
                     .get(&id)
-                    .map_or(0, |uses| uses.first_token);
+                    .map_or(0, |&slot| parser.note_ref_use_values[slot].first_token);
                 LogMessage::ReferenceNotFound(id, position(first))
             }));
     let mut blocks = if parser.has_main_div {
@@ -349,16 +350,24 @@ use weavon_html_reader_cold::post::{canonicalize_compact, main_content};
 /// notes that contain no nested note references, moves single-use notes instead
 /// of deep-cloning them, and stops walking once all references have been
 /// resolved. Uses randomized `HashMap` because note IDs come from untrusted HTML.
+struct NoteTable {
+    by_id: std::collections::HashMap<Text, usize>,
+    entries: Vec<(Vec<Block>, bool)>,
+}
+
 fn resolve_notes_fast(
     blocks: &mut [Block],
     notes: Vec<parse::Note>,
-    uses: &std::collections::HashMap<Text, parse::NoteRefUses>,
+    uses: &std::collections::HashMap<Text, usize>,
+    use_values: &[parse::NoteRefUses],
     note_ref_blocks: &[usize],
     total_refs: usize,
     missing: &mut Vec<Text>,
 ) {
-    let mut table: std::collections::HashMap<Text, (Vec<Block>, bool)> =
-        std::collections::HashMap::with_capacity(notes.len());
+    let mut table = NoteTable {
+        by_id: std::collections::HashMap::with_capacity(notes.len()),
+        entries: Vec::with_capacity(notes.len()),
+    };
     for parse::Note {
         id,
         mut content,
@@ -376,9 +385,17 @@ fn resolve_notes_fast(
                 }
             });
         }
-        let single_use = uses.get(id.as_str()).is_none_or(|uses| uses.count <= 1);
+        let single_use = uses
+            .get(id.as_str())
+            .is_none_or(|&slot| use_values[slot].count <= 1);
         // The last note with an identifier wins.
-        table.insert(id, (content, single_use));
+        if let Some(&slot) = table.by_id.get(&id) {
+            table.entries[slot] = (content, single_use);
+        } else {
+            let slot = table.entries.len();
+            table.entries.push((content, single_use));
+            table.by_id.insert(id, slot);
+        }
     }
     let mut remaining = total_refs;
     for &idx in note_ref_blocks {
@@ -398,7 +415,7 @@ fn resolve_notes_fast(
 
 fn replace_note_refs_in_blocks(
     blocks: &mut [Block],
-    table: &mut std::collections::HashMap<Text, (Vec<Block>, bool)>,
+    table: &mut NoteTable,
     remaining: &mut usize,
     missing: &mut Vec<Text>,
 ) {
@@ -484,7 +501,7 @@ fn replace_note_refs_in_blocks(
 
 fn replace_note_refs_in_inlines(
     inlines: &mut [Inline],
-    table: &mut std::collections::HashMap<Text, (Vec<Block>, bool)>,
+    table: &mut NoteTable,
     remaining: &mut usize,
     missing: &mut Vec<Text>,
 ) {
@@ -501,9 +518,11 @@ fn replace_note_refs_in_inlines(
             | Inline::Math(..) => {}
             Inline::RawInline(b) if b.0.0 == parse::NOTE_REF_FORMAT => {
                 *remaining -= 1;
-                let content = match table.get_mut(&b.1) {
-                    Some((blocks, single_use)) if *single_use => std::mem::take(blocks),
-                    Some((blocks, _)) => blocks.clone(),
+                let content = match table.by_id.get(&b.1).copied() {
+                    Some(slot) if table.entries[slot].1 => {
+                        std::mem::take(&mut table.entries[slot].0)
+                    }
+                    Some(slot) => table.entries[slot].0.clone(),
                     None => {
                         missing.push(b.1.clone());
                         Vec::new()

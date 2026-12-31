@@ -1,8 +1,6 @@
 //! The pipeline of one conversion. It resolves the formats, prepares the
 //! writer, reads the document, changes it and writes it.
 
-use std::fs::File;
-use std::io::{Seek as _, SeekFrom};
 use weavon::parts::SceneContext as _;
 
 use super::*;
@@ -12,7 +10,9 @@ mod read;
 mod transform;
 
 pub(super) use read::SharedRead;
-use read::{LoadedDocument, ReadHooks, ReadRequest, expand_document, load_document};
+use read::{
+    DescriptorInputs, LoadedDocument, ReadHooks, ReadRequest, expand_document, load_document,
+};
 pub(crate) use transform::apply_filters;
 use transform::{audit_loss, finish_document, run_filters, set_writer_options};
 
@@ -29,15 +29,15 @@ struct Job<'a> {
 }
 
 /// The formats and the PDF route of one conversion.
-struct FormatPlan<'a> {
-    output: Option<&'a str>,
+pub(super) struct FormatPlan<'a> {
+    pub(super) output: Option<&'a str>,
     pdf_output: bool,
-    standalone: bool,
-    mode: weavon::CompatMode,
+    pub(super) standalone: bool,
+    pub(super) mode: weavon::CompatMode,
     embedded_pdf: bool,
-    from_spec: weavon::FormatSpec,
+    pub(super) from_spec: weavon::FormatSpec,
     /// For PDF output, the intermediate writer of the engine.
-    to_spec: weavon::FormatSpec,
+    pub(super) to_spec: weavon::FormatSpec,
     pdf_plan: Option<weavon_pdf::PdfPlan>,
     east_asian_line_breaks: bool,
     /// The embedded engine lays out a Word or a workbook source with its
@@ -60,9 +60,9 @@ impl FormatPlan<'_> {
 
 /// The reader of one conversion and the input that `resolve_formats` read
 /// before the reader phase.
-struct ReaderSetup {
+pub(super) struct ReaderSetup {
     from: String,
-    reader: InputReader,
+    pub(super) reader: InputReader,
     reader_options: ReaderOptions,
     clipped_page: Option<clipper::ClippedPage>,
     preloaded: Option<RawInput>,
@@ -81,40 +81,6 @@ struct WriterSetup {
     file_metadata: Option<weavon::ast::Meta>,
     word_pages: Option<u32>,
     citeproc_enabled: bool,
-}
-
-/// The inputs that name an open descriptor of a regular file, with the read
-/// position of each one.
-///
-/// On macOS, an open of `/dev/stdin` or `/dev/fd/N` shares the read position of
-/// the descriptor. A second read of the input then starts at the end of the
-/// first one, so the pipeline restores the position between two reads.
-struct DescriptorInputs(Vec<(File, u64)>);
-
-impl DescriptorInputs {
-    fn new(inputs: &[String]) -> Self {
-        let position = |path: &String| {
-            let mut file = File::open(path).ok()?;
-            let position = file.stream_position().ok()?;
-            Some((file, position))
-        };
-        Self(
-            inputs
-                .iter()
-                .filter(|path| *path == "/dev/stdin" || path.starts_with("/dev/fd/"))
-                .filter(|path| weavon::os_path::decode(path).is_file())
-                .filter_map(position)
-                .collect_vec(),
-        )
-    }
-
-    fn restore(&mut self) -> Result<()> {
-        for (file, position) in &mut self.0 {
-            file.seek(SeekFrom::Start(*position))
-                .map_err(|error| io_err!("{}", display: error))?;
-        }
-        Ok(())
-    }
 }
 
 /// Returns `true` for a pipe, a socket or a terminal. The program can read its
@@ -199,76 +165,89 @@ pub(super) fn convert_with_cache(
         build_dep_hash,
     };
     let mut descriptors = DescriptorInputs::new(inputs);
-    let (format, reader_setup) = resolve_formats(&job, context, preloaded)?;
-    descriptors.restore()?;
-    let ReaderSetup {
-        from,
-        mut reader,
-        mut reader_options,
-        clipped_page,
-        preloaded,
-    } = reader_setup;
-    let warned_deprecated = shared
-        .as_deref()
-        .is_some_and(|shared| shared.warned_deprecated_reader);
-    let mut setup = prepare_writer(
-        &job,
-        &format,
-        &mut reader_options,
-        warned_deprecated,
-        context,
-    )?;
-    if let Some(shared) = shared.as_deref_mut()
-        && format.from_spec.name == FormatId::MarkdownGithub
-    {
-        shared.warned_deprecated_reader = true;
+    let held_shallow = crate::shallow::in_shallow_main_thread();
+    if held_shallow {
+        context.hold_messages();
     }
-    configure_run(settings, &format, loss.as_deref_mut(), context)?;
-    let apply_east_asian = format.east_asian_line_breaks
-        && !(setup
-            .writer_options
-            .extensions
-            .contains(Extension::EastAsianLineBreaks)
-            && settings.wrap == WrapOption::WrapPreserve);
-    let request = ReadRequest {
-        reader: &mut reader,
-        reader_options: &reader_options,
-        setup: &mut setup,
-        clipped_page,
-        preloaded,
-        apply_east_asian,
-        json_passthrough: true,
-        envelope_facts: envelope_facts.as_deref_mut(),
-    };
-    let hooks = ReadHooks {
-        capture: &capture,
-        loss: &loss,
-        post_process: &post_process,
-    };
-    let is_later_output = shared
-        .as_deref()
-        .is_some_and(|shared| shared.from.is_some());
-    let has_later_output = shared.as_deref().is_some_and(|shared| !shared.last);
-    // `load_document` refuses a second read of `-`, and a pipe is the same.
-    let stream_names = is_later_output.then(|| {
-        inputs
-            .iter()
-            .map(|input| if is_stream(input) { "-" } else { input }.to_owned())
-            .collect_vec()
-    });
-    let read_job = Job {
-        inputs: stream_names.as_deref().unwrap_or(inputs),
-        ..job
-    };
-    let (mut doc, read_blocks, include_deps, audit) = match load_document(
-        &read_job,
-        &format,
-        from,
-        shared.as_deref_mut(),
-        request,
-        hooks,
-        context,
-    )? {
+    let loaded_phase = (|| -> Result<_> {
+        let (format, reader_setup) = resolve_formats(&job, context, preloaded)?;
+        output::check_shallow(&format, settings, &reader_setup, inputs)?;
+        descriptors.restore()?;
+        let ReaderSetup {
+            from,
+            mut reader,
+            mut reader_options,
+            clipped_page,
+            preloaded,
+        } = reader_setup;
+        let warned_deprecated = shared
+            .as_deref()
+            .is_some_and(|shared| shared.warned_deprecated_reader);
+        let mut setup = prepare_writer(
+            &job,
+            &format,
+            &mut reader_options,
+            warned_deprecated,
+            context,
+        )?;
+        if let Some(shared) = shared.as_deref_mut()
+            && format.from_spec.name == FormatId::MarkdownGithub
+        {
+            shared.warned_deprecated_reader = true;
+        }
+        configure_run(settings, &format, loss.as_deref_mut(), context)?;
+        let apply_east_asian = format.east_asian_line_breaks
+            && !(setup
+                .writer_options
+                .extensions
+                .contains(Extension::EastAsianLineBreaks)
+                && settings.wrap == WrapOption::WrapPreserve);
+        let request = ReadRequest {
+            reader: &mut reader,
+            reader_options: &reader_options,
+            setup: &mut setup,
+            clipped_page,
+            preloaded,
+            apply_east_asian,
+            json_passthrough: true,
+            envelope_facts: envelope_facts.as_deref_mut(),
+        };
+        let hooks = ReadHooks {
+            capture: &capture,
+            loss: &loss,
+            post_process: &post_process,
+        };
+        let is_later_output = shared
+            .as_deref()
+            .is_some_and(|shared| shared.from.is_some());
+        let has_later_output = shared.as_deref().is_some_and(|shared| !shared.last);
+        // `load_document` refuses a second read of `-`, and a pipe is the same.
+        let stream_names = is_later_output.then(|| {
+            inputs
+                .iter()
+                .map(|input| if is_stream(input) { "-" } else { input }.to_owned())
+                .collect_vec()
+        });
+        let read_job = Job {
+            inputs: stream_names.as_deref().unwrap_or(inputs),
+            ..job
+        };
+        let loaded = load_document(
+            &read_job,
+            &format,
+            from,
+            shared.as_deref_mut(),
+            request,
+            hooks,
+            context,
+        )?;
+        Ok((format, setup, reader_options, has_later_output, loaded))
+    })();
+    if held_shallow {
+        crate::shallow::flush_held_messages(context, mode);
+    }
+    let (format, mut setup, mut reader_options, has_later_output, loaded) = loaded_phase?;
+    let (mut doc, read_blocks, include_deps, audit) = match loaded {
         LoadedDocument::Ready {
             doc,
             read_blocks,
@@ -922,15 +901,7 @@ fn write_document(
     // Stream built-in `-t json` directly into a 64 KiB BufWriter so peak RSS
     // does not double while the Pandoc AST is still live.
     if stream_json {
-        finalize_log_and_warnings(settings, context)?;
-        stream_json_output(mode, &doc, output, standalone, settings.eol)?;
-        if mode.is_native() {
-            native_steps::print_diagnostics(&settings.native, context, None);
-        }
-        if process_exits {
-            std::mem::forget(doc);
-        }
-        return Ok(Converted::Streamed);
+        return output::try_write_stream_json(doc, settings, format, process_exits, context);
     }
     if process_exits && writer.lays_out_what_it_drops() {
         weavon_layout::keep_dropped_documents(KEPT_LAYOUT_BYTES);
@@ -944,6 +915,16 @@ fn write_document(
     }
     if mode.is_compat() && !settings.sandbox && is_epub(&to_spec.name) {
         check_epub_cover(&doc, writer_options, context)?;
+    }
+    if let Some(res) =
+        output::try_write_html_chunks(writer, format, &doc, writer_options, settings, context)
+    {
+        report_template_messages(context);
+        let chunks = res?;
+        if process_exits {
+            std::mem::forget(doc);
+        }
+        return Ok(Converted::Chunks(chunks));
     }
     let written = writer.write(&doc, writer_options, context);
     report_template_messages(context);

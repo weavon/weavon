@@ -82,9 +82,10 @@ use metadata::{
     Phase, add_citation_metadata, apply_metadata, document_language, load_translations,
     metadata_options, read_metadata_files, reader_language, run_citeproc,
 };
+#[cfg(test)]
+use output::stream_json_output;
 use output::{
-    OutputWriter, StagedMedia, create_parent_dirs, finalize_log_and_warnings, is_zip_path,
-    stream_json_output, write_chunked_html_dir, write_output,
+    OutputWriter, StagedMedia, create_parent_dirs, finalize_log_and_warnings, write_output,
 };
 use pdf_output::{
     apply_embedded_pdf_css, has_pdf_assembly_options, pdf_assembly_requires_embedded_err,
@@ -350,16 +351,28 @@ fn terminal_output_error(format: &str) -> BoxError {
 /// line. The conversion runs on its own thread with the stack that the
 /// nesting limit of the program needs, so the stack of the caller is safe.
 pub fn run(settings: Settings, positional: Vec<String>) -> weavon::Result<()> {
-    std::thread::Builder::new()
-        .stack_size(crate::CONVERSION_STACK_BYTES)
-        .spawn(move || run_with(settings, positional, RunHooks::default()))
+    let mut outcome = None;
+    let joined = std::thread::scope(|scope| -> weavon::Result<bool> {
+        let handle = crate::runtime_helpers::spawn_scoped(
+            scope,
+            Some(crate::CONVERSION_STACK_BYTES),
+            Box::new(|| {
+                outcome = Some(run_with(settings, positional, RunHooks::default()));
+            }),
+        )
         .map_err(|error| {
             Error::ShouldNeverHappen(say!("The conversion thread: {}", display: error).into())
-        })?
-        .join()
-        .unwrap_or_else(|_| {
-            Err(Error::ShouldNeverHappen(cold!("The conversion thread stopped.").into()).into())
         })?;
+        Ok(handle.join().is_ok())
+    })?;
+    if !joined {
+        return Err(Error::ShouldNeverHappen(
+            cold!("The conversion thread stopped.").into(),
+        ));
+    }
+    outcome.unwrap_or_else(|| {
+        Err(Error::ShouldNeverHappen(cold!("The conversion thread stopped.").into()).into())
+    })?;
     Ok(())
 }
 
@@ -627,38 +640,19 @@ pub(crate) fn run_with(
                 slot.extend(context.diagnostics().iter().cloned());
                 *sources = std::mem::take(context.source_map_mut());
             }
-            if let Some(slot) = output {
-                if let Converted::Bytes(bytes)
-                | Converted::Ansi(bytes)
-                | Converted::ChunkedHtml(bytes) = converted
-                {
-                    *slot = Some(bytes);
-                }
-                return Ok(());
-            }
             let path = settings.output_file.as_deref().filter(|path| *path != "-");
-            if let Some(rule) = rule {
+            if output.is_none()
+                && let Some(rule) = rule
+            {
                 converted = rule.into_targets(converted, path, single.staged);
             }
-            match (path, converted) {
-                (_, Converted::Targets { outputs, media }) => {
-                    output::commit(outputs, media, &mut context)
-                }
-                (Some(dir), Converted::ChunkedHtml(bytes)) if !is_zip_path(dir) => {
-                    write_chunked_html_dir(dir, &bytes)
-                }
-                (None, Converted::Ansi(bytes)) => crate::write_exact_stdout(&bytes),
-                (
-                    path,
-                    Converted::Bytes(bytes)
-                    | Converted::Ansi(bytes)
-                    | Converted::ChunkedHtml(bytes),
-                ) => write_output(settings.native.mode, path, &bytes),
-                (_, Converted::Streamed) => Ok(()),
-            }
+            output::deliver(converted, output, path, settings.native.mode, &mut context)
         }
         Err(error) => {
-            if settings.native.mode.is_native() && !settings.native.json.enabled() {
+            if !crate::shallow::large_stack_requested()
+                && settings.native.mode.is_native()
+                && !settings.native.json.enabled()
+            {
                 native_steps::print_diagnostics(&settings.native, &context, Some(&error));
             }
             Err(error)
@@ -902,6 +896,7 @@ fn emit_loss_report(
 /// the output sink.
 enum Converted {
     Bytes(Vec<u8>),
+    Chunks(Vec<String>),
     Ansi(Vec<u8>),
     /// The ZIP archive of `chunkedhtml`. As in Pandoc, an output path
     /// without the `.zip` extension gets a folder with the files.
@@ -920,6 +915,7 @@ impl Converted {
             Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes) => {
                 bytes
             }
+            Converted::Chunks(chunks) => output::chunks_to_bytes(&chunks),
             Converted::Streamed | Converted::Targets { .. } => Vec::new(),
         }
     }

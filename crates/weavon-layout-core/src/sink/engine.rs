@@ -245,11 +245,37 @@ impl Engine {
         }
     }
 
+    #[inline(always)]
     pub(super) fn stopped(&mut self) -> bool {
-        if !self.exceeded && self.stop.as_mut().is_some_and(Stop::step) {
-            self.exceeded = true;
+        if self.exceeded {
+            return true;
         }
-        self.exceeded
+        if let Some(stop) = &mut self.stop
+            && stop.step()
+        {
+            self.exceeded = true;
+            return true;
+        }
+        false
+    }
+
+    #[inline]
+    pub(super) fn stopped_for(&mut self, bytes: usize) -> bool {
+        if self.exceeded {
+            return true;
+        }
+        if let Some(stop) = &mut self.stop {
+            let tripped = if bytes >= 16_384 {
+                stop.check_now()
+            } else {
+                stop.step()
+            };
+            if tripped {
+                self.exceeded = true;
+                return true;
+            }
+        }
+        false
     }
 
     /// Executes or buffers one event.

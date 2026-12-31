@@ -385,6 +385,7 @@ pub(super) fn assemble(
         resource_dict.push_str(" >> /ProcSet [/PDF /Text /ImageB /ImageC] >>");
     }
     file.object(resources, &resource_dict)?;
+    drop(resource_dict);
 
     for (image, &(id, alpha_id)) in images.iter().zip(image_ids) {
         context.check_deadline()?;
@@ -412,6 +413,7 @@ pub(super) fn assemble(
         context,
     )?;
 
+    drop(fonts);
     if let Some(root) = outline_root {
         write_outlines(
             &mut file,
@@ -432,8 +434,9 @@ pub(super) fn assemble(
         &page_objects,
         &annot_refs,
     );
-    for (id, body) in &tree.objects {
-        file.object(*id, body)?;
+    drop((page_objects, annot_refs));
+    for (id, body) in tree.objects {
+        file.object(id, &body)?;
     }
 
     let date = pdf_date(stamp.seconds);

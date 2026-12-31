@@ -308,7 +308,7 @@ impl<'a> Archive<'a> {
         if entry.method == STORED {
             return self.read_stored(name, data, expected, declared, read_cap);
         }
-        self.inflate_entry(name, data, expected, read_cap)
+        self.inflate_entry(&entry, data, expected, read_cap)
     }
 
     fn read_stored(
@@ -342,18 +342,24 @@ impl<'a> Archive<'a> {
     #[inline(always)]
     fn inflate_entry(
         &mut self,
-        name: &str,
+        entry: &Entry<'_>,
         data: &[u8],
         expected: Option<(u64, u32)>,
         read_cap: u64,
     ) -> Result<Vec<u8>, ArchiveError> {
+        let name = entry.name.unwrap_or("");
         let compressed = data.len() as u64;
         let ratio_cap = self.budget.ratio_cap(compressed);
         // Maximum valid output bytes that can satisfy declared, entry/total,
         // and compression-ratio limits before a 1-byte overflow probe.
         let target = expected.map_or(u64::MAX, |(size, _)| size);
         let safe_target = target.min(read_cap).min(ratio_cap);
-        let initial_cap = usize::try_from(safe_target.min(MAX_PREALLOC_BYTES)).unwrap_or(0);
+        // In compat mode the central size is a hint, never a bound on the stream.
+        let hint = expected.map_or_else(
+            || u64::from(super::le_u32(entry.central_header, 24).unwrap_or(0)) + 1,
+            |(size, _)| size,
+        );
+        let initial_cap = safe_target.min(MAX_PREALLOC_BYTES).min(hint) as usize;
         let mut buf = Vec::with_capacity(initial_cap);
         let mut actual: u64 = 0;
         let mut crc = flate2::Crc::new();
@@ -383,7 +389,7 @@ impl<'a> Archive<'a> {
             // Charge inflated bytes immediately so failed reads (CRC/ratio/limit)
             // cannot escape the cumulative archive budget.
             self.budget.charge(produced);
-            if buf.len() > prev_len {
+            if expected.is_some() && buf.len() > prev_len {
                 crc.update(buf.at(prev_len..));
             }
             match status {
