@@ -169,6 +169,49 @@ mod tests {
             convert::read_docx(&bad_doc, &opts, &mut ctx),
             Err(Error::Some(msg)) if msg == "couldn't parse docx file: DocxError"
         ));
+
+        // In native mode, renamed prefixes bound to the real WordprocessingML
+        // namespace URI are read normally, including in comments.xml.
+        let mut native_ctx = Context::pure().with_compat(weavon_core::CompatMode::Native);
+        let native_doc = convert::read_docx(&bad_doc, &opts, &mut native_ctx).expect("native ns");
+        assert_eq!(
+            native_doc.blocks,
+            vec![Block::Para(vec![Inline::Str("bad".into())])]
+        );
+
+        let comment_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>
+</Relationships>"#;
+        let doc_with_comment = build_docx(&[
+            ("_rels/.rels", ROOT_RELS),
+            ("word/_rels/document.xml.rels", comment_rels),
+            (
+                "word/document.xml",
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body><w:p><w:commentRangeStart w:id="0"/><w:r><w:t>body</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p></w:body>
+</w:document>"#,
+            ),
+            (
+                "word/comments.xml",
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<foo:comments xmlns:foo="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <foo:comment foo:id="0" foo:author="A"><foo:p><foo:r><foo:t>renamed note</foo:t></foo:r></foo:p></foo:comment>
+</foo:comments>"#,
+            ),
+        ]);
+        let mut all_opts = ReaderOptions::default();
+        all_opts.track_changes = TrackChanges::AllChanges;
+        let commented =
+            convert::read_docx(&doc_with_comment, &all_opts, &mut native_ctx).expect("comment");
+        let rendered = format!("{:?}", commented.blocks);
+        assert!(
+            rendered.contains("comment-start")
+                && rendered.contains("\"renamed\"")
+                && rendered.contains("\"note\""),
+            "{rendered}"
+        );
     }
 
     #[test]

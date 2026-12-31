@@ -6,6 +6,12 @@ use crate::xml::{
     WP_STRICT_ID, WP_TRANS_ID, WPS_NS_ID,
 };
 
+/// Standard Transitional WordprocessingML namespace URI.
+pub(crate) const W_NS_TRANSITIONAL: &str =
+    "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+/// Strict WordprocessingML namespace URI.
+pub(crate) const W_NS_STRICT: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+
 /// Standard Transitional OOXML relationship namespace URI.
 pub(crate) const R_NS_TRANSITIONAL: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -53,7 +59,8 @@ pub(crate) struct DocxNs {
 }
 
 impl DocxNs {
-    /// Extracts dynamic root prefix bindings from an [`Arena`].
+    /// Extracts dynamic root prefix bindings from an [`Arena`], falling back
+    /// to standard OOXML namespace URIs when a part renames the prefix.
     pub(crate) fn from_arena(arena: &Arena) -> Self {
         let mut w_uri = 0;
         let mut r_uri = 0;
@@ -67,6 +74,18 @@ impl DocxNs {
                 "r" => r_uri = uri_id,
                 "m" => m_uri = uri_id,
                 _ => {}
+            }
+        }
+        if w_uri == 0 || r_uri == 0 || m_uri == 0 {
+            for &(_, uri_id) in arena.root_ns_decls() {
+                let uri = arena.sym_str(uri_id);
+                if w_uri == 0 && (uri == W_NS_TRANSITIONAL || uri == W_NS_STRICT) {
+                    w_uri = uri_id;
+                } else if r_uri == 0 && (uri == R_NS_TRANSITIONAL || uri == R_NS_STRICT) {
+                    r_uri = uri_id;
+                } else if m_uri == 0 && (uri == M_NS_TRANSITIONAL || uri == M_NS_STRICT) {
+                    m_uri = uri_id;
+                }
             }
         }
         Self {
