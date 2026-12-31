@@ -9,8 +9,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import collect_proof
-from site_proof import GATES, Receipts, gate_row, schema_problems
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import collect_proof  # noqa: E402
+from site_proof import GATES, Receipts, gate_row, schema_problems  # noqa: E402
 
 ROOT = collect_proof.ROOT
 EVALS = ROOT / "tools/evals"
@@ -304,6 +306,24 @@ class CollectProofTest(unittest.TestCase):
         code, out = self.check()
         self.assertEqual(code, 1, out)
         self.assertIn("eval-office-edits command must run office_edit_corpus.py run --weavon", out)
+
+    def test_office_receipt_preserves_and_enforces_producer_weavon(self):
+        self.write(*self.all_reports())
+        self.assertEqual(self.receipt("eval-office-edits").get("producer"), "weavon")
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+
+        stripped = {k: v for k, v in self.receipt("eval-office-edits").items() if k != "producer"}
+        (self.dir / "eval-office-edits.json").write_text(json.dumps(stripped), encoding="utf-8")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("$.producer is required for eval-office-edits", out)
+
+        self.write(*self.all_reports())
+        self.plant("eval-office-edits", producer="verify")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("$.producer must be 'weavon'", out)
 
     def test_eval_reports_need_the_commit_and_the_time(self):
         code, out = collect("--write", self.report("pdf.json"), "--dir", str(self.dir))

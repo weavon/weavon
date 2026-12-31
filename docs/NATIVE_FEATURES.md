@@ -938,7 +938,7 @@ Keep the seed private. The bundle contains the complete input, including hidden 
 The ZIP file contains three uncompressed entries in this order.
 
 - `source/NAME` contains the original bytes. Weavon uses the file name without its directory, or `input` for standard input and for an unsafe name.
-- `record.json` contains the schema `weavon.check.evidence`, version 1, `checker_version`, `binary_sha256`, the source name, `input_sha256` (and `sha256`), `output_sha256`, a Unix timestamp, and the JSON findings. An audit adds the loss report. If you set `SOURCE_DATE_EPOCH`, the timestamp uses that Unix epoch value.
+- `record.json` contains the schema `weavon.check.evidence`, version 1, `tool_version`, `checker_version`, `binary_sha256`, the source name, `input_sha256` (and `sha256`), `output_sha256`, a Unix timestamp, and the JSON findings. An audit adds the loss report. If you set `SOURCE_DATE_EPOCH`, the timestamp uses that Unix epoch value.
 - `signature.txt` contains the Base64 encoding of the 32-byte public key followed by the 64-byte signature. Ed25519 signs the UTF-8 text `weavon.check.evidence.v1`, one zero byte, and the exact record bytes. The signed name and digests bind the source, output, and binary to the record.
 
 The input limit is 64 MiB. The record limit is 8 MiB and 1,048,576 JSON values.

@@ -120,6 +120,7 @@ RECEIPT_SCHEMA = {
         "commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$", "description": "The Weavon commit that the check ran on."},
         "measured_utc": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?Z$", "description": "The time of the run, ISO 8601 in UTC."},
         "tool": {"type": "string", "minLength": 1, "description": "The checking tool and its version."},
+        "producer": {"type": "string", "minLength": 1, "description": "Producer that generated the verified outputs."},
         "binary_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 digest of the tested Weavon binary."},
         "input_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 digest of the verified corpus inputs."},
         "output_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 digest of the verified outputs."},

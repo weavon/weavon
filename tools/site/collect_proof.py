@@ -107,6 +107,7 @@ def edit_receipts(report: dict, run: dict) -> dict[str, dict]:
         )
         item.update(
             {
+                "producer": report["producer"],
                 "binary_sha256": report["binary_sha256"],
                 "input_sha256": report["inputs_sha256"],
                 "output_sha256": report["outputs_sha256"],
@@ -180,6 +181,7 @@ def suite_drift(name: str, value: dict) -> list[str]:
 
 
 OFFICE_PROVENANCE_FIELDS = (
+    "producer",
     "binary_sha256",
     "input_sha256",
     "output_sha256",
@@ -201,6 +203,8 @@ def corpus_drift(gate: EditGate, value: dict) -> list[str]:
         for field in OFFICE_PROVENANCE_FIELDS:
             if field not in value:
                 found.append(f"missing provenance: $.{field} is required for eval-office-edits")
+        if "producer" in value and value["producer"] != "weavon":
+            found.append(f"invalid provenance: $.producer must be 'weavon' for eval-office-edits, got {value['producer']!r}")
     return found
 
 

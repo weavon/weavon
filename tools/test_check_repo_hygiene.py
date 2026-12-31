@@ -772,7 +772,7 @@ class RepoHygieneTests(unittest.TestCase):
         write(root, "docs/GUIDE.md",
               "`weavon scan --format=json` `weavon find words` `weavon serve` `weavon setup git --local`\n"
               "`weavon check --citations` `weavon help exit-codes` `weavon help --all`\n"
-              "`weavon verify evidence proof.zip --verify-key key` `weavon a.md -o a.pdf`\n"
+              "`weavon verify evidence proof.zip --verify-key key --expected-binary-sha256 deadbeef` `weavon a.md -o a.pdf`\n"
               "```sh\nweavon chunk --max-tokens 5 --overlap 2 -- --input\n"
               "$ weavon chunk a.md \\\n    --overlap-tokens=2 --format json\n```\n"
               "`weavon gone` `weavon help removed` `weavon verify archive`\n")

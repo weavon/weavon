@@ -382,7 +382,8 @@ fn verify_structure_inner(bytes: &[u8]) -> Option<StructureOutcome> {
             .then_some(StructureOutcome::MissingBinaryBinding);
     }
     let checker_version = checker_opt?.as_str()?;
-    if checker_version.is_empty() || tool_str.is_some_and(|t| t != checker_version) {
+    let tool_version = tool_str?;
+    if checker_version.is_empty() || tool_version != checker_version {
         return None;
     }
     let recorded_binary = binary_opt?.as_str()?;
@@ -781,6 +782,35 @@ mod tests {
         assert_eq!(
             verify_bytes(&mismatched_zip, TEST_BINARY_SHA),
             VerifyOutcome::Invalid
+        );
+    }
+
+    #[test]
+    fn check_evidence_rejects_binary_bound_bundle_without_tool_version() {
+        let key = SigningKey::from_seed([12; 32]);
+        let source = b"Bound note.\n";
+        let full = record("a.md", source, &empty_report(), &[], 0, TEST_BINARY_SHA);
+        let without_tool_version = full.replacen(
+            &format!(r#","tool_version":"{}""#, weavon::WEAVON_VERSION),
+            "",
+            1,
+        );
+        assert_ne!(without_tool_version, full);
+        assert!(!without_tool_version.contains("tool_version"));
+        let without_tool_zip = signed("a.md", source, without_tool_version.as_bytes(), &key);
+        assert_eq!(
+            verify_bytes(&without_tool_zip, TEST_BINARY_SHA),
+            VerifyOutcome::Invalid
+        );
+
+        let sha = weavon::shared::sha256_hex(source);
+        let legacy_without_tool = format!(
+            r#"{{"schema":"{SCHEMA}","version":1,"source":"a.md","sha256":"{sha}","timestamp":0,"checks":["injection"],"findings":[]}}"#
+        );
+        let legacy_zip = signed("a.md", source, legacy_without_tool.as_bytes(), &key);
+        assert_eq!(
+            verify_bytes(&legacy_zip, TEST_BINARY_SHA),
+            VerifyOutcome::MissingBinaryBinding
         );
     }
 }

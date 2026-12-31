@@ -12,6 +12,7 @@ Each JSON file in this folder is the receipt of one check on weavon.org/proof. F
 | `commit` | The Weavon commit that the check measured, as 7 to 40 hexadecimal digits |
 | `measured_utc` | The time of the run in UTC, for example `2026-12-17T10:00:00Z` |
 | `tool` | The tool that ran the check. For an edit gate or for `eval-agents`, it also names the SHA-256 of the corpus or of the task file. |
+| `producer` | Required for `eval-office-edits`. Must be `weavon`, from `office_edit_corpus.py run --weavon`. |
 | `binary_sha256` | Required for `eval-office-edits`. SHA-256 digest of the tested Weavon binary. |
 | `input_sha256` | Required for `eval-office-edits`. SHA-256 digest of the verified corpus inputs. |
 | `output_sha256` | Required for `eval-office-edits`. SHA-256 digest of the verified outputs. |
