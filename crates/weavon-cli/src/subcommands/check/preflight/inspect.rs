@@ -178,9 +178,10 @@ pub(super) fn page(page: &Page, substitutes: &[usize], out: &mut Vec<Finding>) -
         )?;
     }
     regions.sort_cold_by(|a, b| a.0.y0().total_cmp(&b.0.y0()));
+    let mut masks = super::raster::Ink::new();
     let mut comparisons = 0;
     for (i, &(rect, index, paint)) in regions.iter().enumerate() {
-        for &(other, _, other_paint) in &regions[i + 1..] {
+        for &(other, other_index, other_paint) in &regions[i + 1..] {
             if other.y0() >= rect.y1() {
                 break;
             }
@@ -188,7 +189,9 @@ pub(super) fn page(page: &Page, substitutes: &[usize], out: &mut Vec<Finding>) -
             if comparisons > 4_000_000 {
                 return Err(limit());
             }
-            if let Some(shared) = overlap(rect, paint, other, other_paint) {
+            if let Some(shared) = overlap(rect, paint, other, other_paint)
+                && masks.intersects(&page.items[index], &page.items[other_index], shared)?
+            {
                 mark(
                     page,
                     index,

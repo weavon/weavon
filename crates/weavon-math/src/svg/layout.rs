@@ -141,6 +141,13 @@ fn attach(
     // A subscript tucks under the slant of an integral sign.
     let sub_x = if integral { x - 0.3 * base.width } else { x };
     let after = 0.05 * s;
+    let italic = matches!(
+        base.elems.last(),
+        Some(Elem::Text {
+            math_font: MathFont::Italic | MathFont::BoldItalic,
+            ..
+        })
+    );
     let mut out = LayoutBox {
         width: base.width,
         ascent: base.ascent,
@@ -152,7 +159,7 @@ fn attach(
         out.width = out.width.max(x + sup.width + after);
         out.ascent = out.ascent.max(sup_shift + sup.ascent);
         out.descent = out.descent.max(sup.descent - sup_shift);
-        out.put(sup, x, -sup_shift);
+        out.put(sup, if italic { x + after } else { x }, -sup_shift);
     }
     if let Some(sub) = sub {
         out.width = out.width.max(sub_x + sub.width + after);

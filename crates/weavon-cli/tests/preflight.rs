@@ -713,3 +713,41 @@ fn preflight_writes_no_page_when_a_later_page_has_no_area() -> Result {
     }
     Ok(())
 }
+
+#[test]
+fn formula_ink_is_clear_until_a_label_covers_it() -> Result {
+    let work = Work::new("formula")?;
+    fs::write(
+        work.0.join("math.md"),
+        r#"---
+title: T
+---
+
+$$E=\frac{mc^2}{\sqrt{1-v^2}}$$
+
+Text $x_i^2$ and $\sum_{i=1}^n x_i$.
+"#,
+    )?;
+    work.run(&["math.md", "-o", "math.pdf"])?;
+    let report: Value = serde_json::from_slice(&work.run(&["preflight", "math.pdf", "--json"])?)?;
+    assert_eq!(report, serde_json::json!([]));
+    #[cfg(feature = "pdf-edit")]
+    {
+        work.run(&[
+            "pdf",
+            "stamp",
+            "math.pdf",
+            "--text",
+            "LABEL",
+            "--position",
+            "306,642",
+            "--size",
+            "11",
+            "-o",
+            "label.pdf",
+        ])?;
+        let report = serde_json::from_slice(&work.run(&["preflight", "label.pdf", "--json"])?)?;
+        finding(&report, "W_LAYOUT_OVERLAP")?;
+    }
+    Ok(())
+}

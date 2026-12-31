@@ -2,7 +2,7 @@ use crate::Result;
 use crate::lists::CollectVec as _;
 use weavon::ast::slicing::{CopyExt as _, SliceExt as _};
 use weavon_font::{Face, FontLimits};
-use weavon_pages::{Color, Page, PageItem, PathOp, VectorPath};
+use weavon_pages::{Color, GlyphRun, Page, PageItem, PathOp, Rect, VectorPath};
 use weavon_vector::{self as v, Item, Paint, PathSeg, Rgba8, Scene, Transform};
 
 use super::{DPI, Finding, UNSUPPORTED, limit};
@@ -90,6 +90,140 @@ fn ink(f: &Finding) -> [u8; 4] {
     }
 }
 
+fn glyphs(
+    scene: &mut Scene,
+    run: &GlyphRun,
+    crop: Option<Rect>,
+    max_elements: usize,
+) -> Result<()> {
+    if run.font_size == 0. {
+        return Ok(());
+    }
+    let [a, b, c, d, ..] = run.transform.coefficients().map(f64::from);
+    let length = c.hypot(d);
+    if length == 0. {
+        return Ok(());
+    }
+    for glyph in &run.glyphs {
+        if crop.is_some_and(|rect| rect.intersect(glyph.bbox).is_none()) {
+            continue;
+        }
+        let range = glyph.text_range.start as usize..glyph.text_range.end as usize;
+        let Some(s) = run.text.get(range).filter(|s| !s.trim().is_empty()) else {
+            continue;
+        };
+        if scene.items.len() >= max_elements {
+            return Err(limit());
+        }
+        let at = glyph.origin;
+        let transform = Transform([
+            a / length,
+            b / length,
+            -c / length,
+            -d / length,
+            at.x().into(),
+            at.y().into(),
+        ]);
+        scene.items.push(text(
+            s,
+            run.font_size.into(),
+            transform,
+            paint(run.color),
+            if crop.is_some() {
+                1.
+            } else {
+                run.opacity.into()
+            },
+        ));
+    }
+    Ok(())
+}
+
+pub(super) struct Ink {
+    remaining: usize,
+    fonts: [Option<v::FontOutliner<'static>>; 3],
+}
+
+impl Ink {
+    pub(super) fn new() -> Self {
+        Self {
+            remaining: 64 << 20,
+            fonts: [None, None, None],
+        }
+    }
+
+    fn mask(&mut self, item: &PageItem, rect: Rect, scale: f64) -> Result<Option<Rgba8>> {
+        let width = f64::from(rect.width());
+        let height = f64::from(rect.height());
+        let mut scene = Scene {
+            width,
+            height,
+            view_box: Some([rect.x0().into(), rect.y0().into(), width, height]),
+            ..Default::default()
+        };
+        let limits = v::SvgLimits::default();
+        let font = match item {
+            PageItem::GlyphRun(run) => {
+                self.remaining = self
+                    .remaining
+                    .checked_sub(run.glyphs.len())
+                    .ok_or_else(limit)?;
+                glyphs(&mut scene, run, Some(rect), limits.max_elements)?;
+                let (slot, bytes) = if run.font.contains("Cousine") || run.font.contains("Courier")
+                {
+                    (2, weavon_data::fonts::cousine_regular())
+                } else if run.font.contains("Bold") {
+                    (1, weavon_data::fonts::arimo_bold())
+                } else {
+                    (0, weavon_data::fonts::arimo_regular())
+                };
+                if self.fonts[slot].is_none() {
+                    let face = Face::parse(bytes, &FontLimits::default()).map_err(|_| limit())?;
+                    self.fonts[slot] = Some(v::FontOutliner::from_face(face));
+                }
+                self.fonts[slot]
+                    .as_ref()
+                    .map(|f| f as &dyn v::GlyphOutliner)
+            }
+            PageItem::Path(p) => {
+                self.remaining = self.remaining.checked_sub(p.ops.len()).ok_or_else(limit)?;
+                scene.items.push(path(p));
+                None
+            }
+            _ => return Ok(None),
+        };
+        v::render(&scene, scale, &limits, font)
+            .map(Some)
+            .map_err(|_| limit())
+    }
+
+    pub(super) fn intersects(&mut self, a: &PageItem, b: &PageItem, rect: Rect) -> Result<bool> {
+        if !matches!(a, PageItem::GlyphRun(_)) && !matches!(b, PageItem::GlyphRun(_)) {
+            return Ok(true);
+        }
+        let scale = 8f64.min(1024. / f64::from(rect.width().max(rect.height())));
+        let pixels =
+            (f64::from(rect.width()) * scale).ceil() * (f64::from(rect.height()) * scale).ceil();
+        self.remaining = self
+            .remaining
+            .checked_sub(pixels as usize)
+            .ok_or_else(limit)?;
+        let Some(left) = self.mask(a, rect, scale)? else {
+            return Ok(true);
+        };
+        let Some(right) = self.mask(b, rect, scale)? else {
+            return Ok(true);
+        };
+        Ok(left
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(right.data.as_chunks::<4>().0)
+            .any(|(x, y)| x[3] >= 128 && y[3] >= 128))
+    }
+}
+
 pub(super) fn scene(
     page: &Page,
     pages: &mut weavon_pdf::PdfPages<'_>,
@@ -114,39 +248,7 @@ pub(super) fn scene(
         match item {
             PageItem::Path(p) if render => scene.items.push(path(p)),
             PageItem::GlyphRun(run) if render => {
-                if run.font_size == 0. {
-                    continue;
-                }
-                let [a, b, c, d, ..] = run.transform.coefficients().map(f64::from);
-                let length = c.hypot(d);
-                if length == 0. {
-                    continue;
-                }
-                for glyph in &run.glyphs {
-                    let range = glyph.text_range.start as usize..glyph.text_range.end as usize;
-                    let Some(s) = run.text.get(range).filter(|s| !s.trim().is_empty()) else {
-                        continue;
-                    };
-                    if scene.items.len() >= limits.max_elements {
-                        return Err(limit());
-                    }
-                    let at = glyph.origin;
-                    let transform = Transform([
-                        a / length,
-                        b / length,
-                        -c / length,
-                        -d / length,
-                        at.x().into(),
-                        at.y().into(),
-                    ]);
-                    scene.items.push(text(
-                        s,
-                        run.font_size.into(),
-                        transform,
-                        paint(run.color),
-                        run.opacity.into(),
-                    ));
-                }
+                glyphs(&mut scene, run, None, limits.max_elements)?;
             }
             PageItem::Image(image) => {
                 let pixels = pages.image_pixels(image, remaining)?;
