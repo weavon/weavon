@@ -285,12 +285,11 @@ impl<'a, 's> ColdInl<'_, 'a, 's> {
     }
 
     fn bare_uri(&mut self, out: &mut Vec<Inline>) -> bool {
-        if !self.ext(Extension::AutolinkBareUris) || is_alnum(self.prev()) {
+        if !self.ext(Extension::AutolinkBareUris) || !is_alnum(self.cur()) {
             return false;
         }
-        // A URI starts with a scheme and an e-mail address with a user name.
-        // Both start with a letter or a digit, so other characters fail at once.
-        if !is_alnum(self.cur()) {
+        let prev = self.prev();
+        if is_alnum(prev) || (prev == Some('.') && self.after_word()) {
             return false;
         }
         let cur_i = self.i;

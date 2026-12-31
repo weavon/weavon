@@ -692,3 +692,38 @@ fn unclosed_raw_tex_brace_keeps_command_and_remainder_as_text() {
         ])]
     );
 }
+
+#[test]
+fn bare_links_respect_word_boundaries() {
+    for input in [
+        "foo.ssh://host",
+        "word.doi:10.1000/182",
+        "foo.git://x",
+        "a.sftp://host",
+        "x.http://a",
+        "word.https://x",
+        "..ssh://host",
+        ".me@example.org",
+    ] {
+        assert_eq!(
+            bare_uri_paragraph(input),
+            [Inline::Str(input.into())],
+            "{input}"
+        );
+    }
+    for (input, uri) in [
+        ("...ssh://host", "ssh://host"),
+        (r"\.ssh://host", "ssh://host"),
+        ("(ssh://host)", "ssh://host"),
+        ("go. ssh://host", "ssh://host"),
+        ("[http://example.org/x]", "http://example.org/x"),
+        ("*x*http://a", "http://a"),
+    ] {
+        let link = Inline::link(
+            Attr::new("", vec!["uri".into()], vec![]),
+            vec![Inline::Str(uri.into())],
+            Target::new(uri, ""),
+        );
+        assert!(bare_uri_paragraph(input).contains(&link), "{input}");
+    }
+}
