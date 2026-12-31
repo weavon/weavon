@@ -16,31 +16,40 @@ struct GridRow<'r> {
     cells: Vec<Option<GridCell<'r>>>,
 }
 
-/// Keep repeated tracks together until the cell scanner can assign empty cells.
-pub(crate) fn aligned_rows(lines: &[Line<'_>], body: f64) -> Vec<bool> {
-    let short = |line: &Line<'_>| {
-        line.spans.iter().all(|span| {
+fn cell_row(line: &Line<'_>) -> bool {
+    line.spans.len() >= 2
+        && !line
+            .runs
+            .iter()
+            .all(|r| r.text.trim_end().ends_with(['.', '?', '!']))
+        && line.spans.iter().all(|span| {
             line.runs[span.clone()]
                 .iter()
                 .flat_map(|r| r.text.split_whitespace())
-                .nth(4)
-                .is_none()
+                .try_fold(0, |n, word| {
+                    let n = n + word
+                        .chars()
+                        .filter(|&c| weavon_pages::layout::is_unspaced_script(c))
+                        .count()
+                        .max(1);
+                    (n <= 5).then_some(n)
+                })
+                .is_some()
         })
-    };
+}
+
+pub(crate) fn aligned_rows(lines: &[Line<'_>], body: f64) -> Vec<bool> {
     let mut rows = vec![false; lines.len()];
     for (index, pair) in lines.windows(2).enumerate() {
         let [a, b] = pair else { continue };
-        if a.y - b.y > 2.5 * body || a.spans.len().min(b.spans.len()) < 3 {
+        if a.y - b.y > 3.0 * body || !cell_row(a) || !cell_row(b) {
             continue;
         }
         let (mut i, mut j, mut matches) = (0, 0, 0);
-        let mut narrow = false;
         while i < a.spans.len() && j < b.spans.len() {
             let dx = a.span_start(i) - b.span_start(j);
             if dx.abs() < 0.5 * body {
                 matches += 1;
-                narrow |= (a.span_end(i) - a.span_start(i)).max(b.span_end(j) - b.span_start(j))
-                    < 6.0 * body;
                 i += 1;
                 j += 1;
             } else if dx < 0.0 {
@@ -49,7 +58,7 @@ pub(crate) fn aligned_rows(lines: &[Line<'_>], body: f64) -> Vec<bool> {
                 j += 1;
             }
         }
-        if matches >= 3 && narrow && short(a) && short(b) {
+        if matches >= 2 {
             rows[index] = true;
             rows[index + 1] = true;
         }
@@ -84,7 +93,17 @@ pub(crate) fn scan_whitespace_table(
         .iter()
         .filter(|&&(line_idx, _)| lines.get(line_idx).is_some_and(|l| l.spans.len() >= 2))
         .count();
-    if count < 2 || multi_span_rows < 2 {
+    let first = &lines[anchor];
+    if count < 2
+        || multi_span_rows < 2
+        || (k == 2
+            && first.spans.len() == 2
+            && first
+                .runs
+                .first()
+                .is_some_and(|run| run.font_size < 0.9 * first.size)
+            && !cell_row(first))
+    {
         return TableScan::None;
     }
     let Some(budget_cells) = count.checked_mul(k) else {
@@ -174,7 +193,7 @@ fn column_tracks(lines: &[Line<'_>], anchor: usize, body: f64) -> Option<(Vec<Tr
         let [prev, line] = pair else {
             continue;
         };
-        if prev.y - line.y > 2.5 * line.size.max(prev.size)
+        if prev.y - line.y > 3.0 * line.size.max(prev.size)
             || line.size >= 1.18 * body
             || is_caption_text(&line.text())
         {
@@ -184,21 +203,9 @@ fn column_tracks(lines: &[Line<'_>], anchor: usize, body: f64) -> Option<(Vec<Tr
     }
 
     let window = lines.get(anchor..window_end)?;
-    let max_spans = window.iter().map(|l| l.spans.len()).max().unwrap_or(0);
-    if max_spans < 2 {
+    let target_cols = window.iter().map(|l| l.spans.len()).max().unwrap_or(0);
+    if target_cols < 2 {
         return None;
-    }
-
-    // Prefer the highest span count that appears on at least 2 aligned lines,
-    // falling back to `lines[anchor].spans.len()`.
-    let anchor_line = window.first()?;
-    let mut target_cols = anchor_line.spans.len();
-    for cand in (2..=max_spans).rev() {
-        let matching: Vec<&Line<'_>> = window.iter().filter(|l| l.spans.len() == cand).gather();
-        if matching.len() >= 2 {
-            target_cols = cand;
-            break;
-        }
     }
 
     // Build column tracks from lines in the window with `target_cols` spans.
@@ -269,7 +276,7 @@ fn map_lines_to_tracks(
     let mut previous: Option<&Line<'_>> = None;
     for (line_index, line) in lines.iter().enumerate().skip(start) {
         if previous.is_some_and(|prev| {
-            prev.y - line.y > 2.5 * line.size.max(prev.size)
+            prev.y - line.y > 3.0 * line.size.max(prev.size)
                 || line.size >= 1.18 * body
                 || is_caption_text(&line.text())
         }) {
@@ -614,7 +621,7 @@ fn expand_first_column_spans(
             && collapsed
                 .get(r + rs)
                 .and_then(|row| row.cells.get(1..))
-                .is_some_and(|s| s.iter().any(Option::is_some))
+                .is_some_and(|s| s.iter().all(Option::is_some))
             && !has_h_rule_between(
                 rules,
                 row_y(collapsed, r + rs - 1),

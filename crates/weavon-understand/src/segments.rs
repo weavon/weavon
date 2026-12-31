@@ -1,5 +1,6 @@
 use crate::Result;
 use weavon_ast::SortCold as _;
+use weavon_pages::layout::{COLUMN_EM, is_unspaced_script};
 
 use weavon_pages::Rect;
 
@@ -7,8 +8,6 @@ use crate::runs::{FontStyle, TextRun, modal_size, union};
 
 const WORD_GAP_EM: f32 = 0.15;
 pub(crate) const SEGMENT_GAP_EM: f32 = weavon_pages::layout::GUTTER_EM;
-const SAME_LINE_OVERLAP: f32 = 0.5;
-const MIN_HEIGHT: f32 = 0.1;
 
 #[derive(Clone, Debug)]
 pub(crate) struct TextLine<'p> {
@@ -36,14 +35,6 @@ impl<'p> TextLine<'p> {
             size,
             style,
         }))
-    }
-
-    pub(crate) fn join(lines: Vec<Self>) -> Result<Option<Self>> {
-        let mut runs = Vec::new();
-        for mut line in lines {
-            runs.append(&mut line.runs);
-        }
-        Self::new(runs)
     }
 
     pub(crate) fn text(&self) -> String {
@@ -110,18 +101,14 @@ impl<'p> TextLine<'p> {
         words
     }
 
-    pub(crate) fn baseline(&self) -> f32 {
-        let mut baselines: Vec<f32> = Vec::with_capacity(self.runs.len());
+    pub(crate) fn anchor(&self) -> (f32, f32) {
+        let mut anchor = (0.0, self.bbox.y1());
         for run in &self.runs {
-            if (run.size - self.size).abs() <= 0.5 {
-                baselines.push(run.baseline);
+            if run.size > anchor.0 {
+                anchor = (run.size, run.baseline);
             }
         }
-        baselines.sort_cold_by(f32::total_cmp);
-        baselines
-            .get(baselines.len() / 2)
-            .copied()
-            .unwrap_or(self.bbox.y1())
+        anchor
     }
 }
 
@@ -149,34 +136,6 @@ pub(crate) fn needs_space(left: &TextRun<'_>, right: &TextRun<'_>) -> bool {
         && !right.text.starts_with(char::is_whitespace)
 }
 
-pub(crate) fn cluster_lines<T>(mut items: Vec<T>, bbox: fn(&T) -> Rect) -> Vec<Vec<T>> {
-    items.sort_cold_by(|a, b| {
-        let (a, b) = (bbox(a), bbox(b));
-        a.center()
-            .y()
-            .total_cmp(&b.center().y())
-            .then(a.x0().total_cmp(&b.x0()))
-    });
-    let mut lines: Vec<(f32, f32, f32, Vec<T>)> = Vec::new();
-    for item in items {
-        let rect = bbox(&item);
-        let height = rect.height().max(MIN_HEIGHT);
-        match lines.last_mut() {
-            Some((top, bottom, line_height, line))
-                if rect.y1().min(*bottom) - rect.y0().max(*top)
-                    >= SAME_LINE_OVERLAP * height.min(*line_height) =>
-            {
-                *top = top.min(rect.y0());
-                *bottom = bottom.max(rect.y1());
-                *line_height = line_height.min(height);
-                line.push(item);
-            }
-            _ => lines.push((rect.y0(), rect.y1(), height, vec![item])),
-        }
-    }
-    lines.into_iter().map(|(_, _, _, line)| line).collect()
-}
-
 pub(crate) fn split_at_gaps<'p>(mut runs: Vec<TextRun<'p>>) -> Vec<Vec<TextRun<'p>>> {
     runs.sort_cold_by(|a, b| a.bbox.x0().total_cmp(&b.bbox.x0()));
     let mut pieces: Vec<Vec<TextRun<'p>>> = Vec::new();
@@ -186,7 +145,10 @@ pub(crate) fn split_at_gaps<'p>(mut runs: Vec<TextRun<'p>>) -> Vec<Vec<TextRun<'
             .last()
             .and_then(|piece| piece.last())
             .is_some_and(|last| {
-                run.bbox.x0() - right_edge > SEGMENT_GAP_EM * last.size.max(run.size)
+                let size = last.size.max(run.size);
+                let gap = run.bbox.x0() - right_edge;
+                let columns = last.bbox.width().min(run.bbox.width()) >= COLUMN_EM * size;
+                gap > size || (columns && gap > SEGMENT_GAP_EM * size)
             });
         match pieces.last_mut() {
             Some(piece) if !wide => piece.push(run),
@@ -197,23 +159,39 @@ pub(crate) fn split_at_gaps<'p>(mut runs: Vec<TextRun<'p>>) -> Vec<Vec<TextRun<'
     pieces
 }
 
-pub(crate) fn segments(mut runs: Vec<TextRun<'_>>) -> Result<Vec<TextLine<'_>>> {
+pub(crate) fn cluster_lines(mut runs: Vec<TextRun<'_>>) -> Vec<Vec<TextRun<'_>>> {
     runs.sort_cold_by(|a, b| a.baseline.total_cmp(&b.baseline));
-    let mut segments = Vec::new();
+    let mut lines = Vec::new();
     let mut runs = runs.into_iter().peekable();
     while let Some(first) = runs.next() {
         let mut baseline = first.baseline;
         let mut size = first.size;
+        let mut left = first.bbox.x0();
         let mut line = vec![first];
-        while let Some(run) =
-            runs.next_if(|run| run.baseline - baseline <= 0.45 * size.max(run.size))
-        {
-            if run.size > size {
+        while let Some(run) = runs.next_if(|run| {
+            let body = size.max(run.size);
+            let tolerance = if size.min(run.size) < 0.88 * body {
+                0.65
+            } else {
+                0.45
+            };
+            run.baseline - baseline <= tolerance * body
+        }) {
+            if run.size > size || (run.size == size && run.bbox.x0() < left) {
+                left = run.bbox.x0();
                 size = run.size;
                 baseline = run.baseline;
             }
             line.push(run);
         }
+        lines.push(line);
+    }
+    lines
+}
+
+pub(crate) fn segments(runs: Vec<TextRun<'_>>) -> Result<Vec<TextLine<'_>>> {
+    let mut segments = Vec::new();
+    for line in cluster_lines(runs) {
         for piece in split_at_gaps(line) {
             if let Some(segment) = TextLine::new(piece)? {
                 segments.push(segment);
@@ -221,22 +199,4 @@ pub(crate) fn segments(mut runs: Vec<TextRun<'_>>) -> Result<Vec<TextLine<'_>>> 
         }
     }
     Ok(segments)
-}
-
-pub(crate) fn is_unspaced_script(c: char) -> bool {
-    matches!(
-        c,
-        '\u{2E80}'..='\u{2FDF}'
-            | '\u{2FF0}'..='\u{303F}'
-            | '\u{3040}'..='\u{312F}'
-            | '\u{3190}'..='\u{4DBF}'
-            | '\u{4E00}'..='\u{9FFF}'
-            | '\u{F900}'..='\u{FAFF}'
-            | '\u{FE10}'..='\u{FE1F}'
-            | '\u{FE30}'..='\u{FE4F}'
-            | '\u{FF00}'..='\u{FF9F}'
-            | '\u{FFE0}'..='\u{FFE6}'
-            | '\u{1B000}'..='\u{1B16F}'
-            | '\u{20000}'..='\u{3134F}'
-    )
 }

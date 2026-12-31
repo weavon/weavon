@@ -315,3 +315,73 @@ fn a_running_title_in_touching_runs_leaves_each_page() {
         assert_eq!(texts(&understood), ["Body text."], "page {number}");
     }
 }
+
+#[test]
+fn staggered_section_numbers_belong_to_the_column_below_them() {
+    let mut page = page(1);
+    for (x, y, number, title) in [
+        (54., 100., "C.1", "Introduction"),
+        (318., 107., "C.4", "Method"),
+    ] {
+        text(&mut page, SERIF_BOLD, 10., x, y, number);
+        text(&mut page, SERIF_BOLD, 10., x + 28., y, title);
+    }
+    lines(&mut page, 54., 122., &LEFT);
+    lines(&mut page, 318., 122., &RIGHT_FIRST);
+    let result = texts(&understand(&page, None)).join(" ");
+    assert_eq!(
+        result,
+        format!(
+            "C.1 Introduction {} C.4 Method {}",
+            LEFT.join(" "),
+            RIGHT_FIRST.join(" ")
+        )
+    );
+}
+
+#[test]
+fn projecting_chart_rules_do_not_capture_the_paragraph_below() {
+    let mut page = page(1);
+    for x in [54., 130., 210.] {
+        crate::common::rule(&mut page, x, 100., x, 590.);
+    }
+    for y in [100., 120., 140.] {
+        crate::common::rule(&mut page, 54., y, 210., y);
+    }
+    crate::common::rule(&mut page, 54., 590., 130., 590.);
+    text(&mut page, SERIF, 10., 60., 114., "Series");
+    lines(&mut page, 54., 220., &LEFT);
+    lines(&mut page, 318., 220., &RIGHT_FIRST);
+    let result = understand(&page, None);
+    assert!(
+        !result
+            .blocks
+            .iter()
+            .any(|b| matches!(b.block, Block::Table(_)))
+    );
+    assert_eq!(
+        texts(&result).join(" "),
+        format!("Series {} {}", LEFT.join(" "), RIGHT_FIRST.join(" "))
+    );
+}
+
+#[test]
+fn a_top_aligned_radical_belongs_to_the_expression_below() {
+    let mut page = page(1);
+    text(
+        &mut page,
+        SERIF,
+        10.,
+        54.,
+        100.,
+        "First paragraph showing the proof.",
+    );
+    text(&mut page, SERIF, 10., 54., 112., "Next comes the");
+    text(&mut page, "ABCDEF+CMEX10", 10., 127., 104., "√");
+    text(&mut page, SERIF, 10., 132., 112., "x term.");
+    let result = texts(&understand(&page, None)).join(" ");
+    assert_eq!(
+        result,
+        "First paragraph showing the proof. Next comes the √x term."
+    );
+}

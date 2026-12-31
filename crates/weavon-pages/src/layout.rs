@@ -4,9 +4,43 @@ use crate::Rect;
 use crate::sort::{sort_by_keys, total_cmp_key};
 
 pub const GUTTER_EM: f32 = 0.85;
-const COLUMN_EM: f32 = 6.0;
+pub const COLUMN_EM: f32 = 6.0;
 const CLOSE_STRIP_EM: f32 = 0.8;
 type Gap = (f32, f32);
+
+/// True for East Asian characters that can form a word without surrounding spaces.
+pub fn is_unspaced_script(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2E80}'..='\u{2FDF}'
+            | '\u{2FF0}'..='\u{303F}'
+            | '\u{3040}'..='\u{312F}'
+            | '\u{3190}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FE10}'..='\u{FE1F}'
+            | '\u{FE30}'..='\u{FE4F}'
+            | '\u{FF00}'..='\u{FF9F}'
+            | '\u{FFE0}'..='\u{FFE6}'
+            | '\u{1B000}'..='\u{1B16F}'
+            | '\u{20000}'..='\u{3134F}'
+    )
+}
+
+/// TeX extension symbols hang below their origin. Use the top of the
+/// surrounding text to recover the baseline of an inline delimiter.
+pub fn math_baseline_offset(font: &str, text: &str) -> f32 {
+    let family = font.split_once('+').map_or(font, |(_, name)| name);
+    if family
+        .get(..4)
+        .is_some_and(|name| name.eq_ignore_ascii_case("cmex"))
+        && !text.starts_with(['ˆ', '˜'])
+    {
+        0.8
+    } else {
+        0.0
+    }
+}
 
 /// Vertical position of a run relative to the body of its line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,7 +53,9 @@ pub enum Script {
 impl Script {
     /// The rise is positive above the baseline, in the same units as the font sizes.
     pub fn from_rise(size: f32, body: f32, rise: f32) -> Self {
-        if size > 0.88 * body || rise.abs() > 0.9 * body {
+        if rise.abs() > 0.9 * body
+            || (size > 0.88 * body && (size > 1.05 * body || rise.abs() <= 0.22 * size))
+        {
             Self::Normal
         } else if rise > 0.12 * body {
             Self::Super
@@ -229,7 +265,11 @@ fn grow_span(
     while span.start > floor {
         let start = span.start;
         let joined = intersect(&span.gutters, &gaps[start - 1].free, em);
-        if joined.is_empty() || !close(&strips[start - 1], &strips[start], em) {
+        if joined.is_empty()
+            || (!close(&strips[start - 1], &strips[start], em)
+                && (strips[start - 1].spans.len() < 2
+                    || strips[start].bbox.y0() - strips[start - 1].bbox.y1() >= 4.0 * em))
+        {
             break;
         }
         span.gutters = joined;

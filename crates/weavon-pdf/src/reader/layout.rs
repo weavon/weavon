@@ -667,6 +667,7 @@ mod tests {
             mcid: None,
             is_artifact: false,
             rtl_ordered: false,
+            vertical: false,
         }
     }
 

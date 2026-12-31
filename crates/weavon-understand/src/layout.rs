@@ -99,7 +99,8 @@ fn strips(mut elements: Vec<Element<'_>>) -> Result<Vec<Strip<'_>>> {
         let rect = element.bbox();
         match strips.last_mut() {
             Some(strip)
-                if rect.y0() < strip.bbox.y1() - 0.5 * rect.height().min(strip.bbox.height()) =>
+                if rect.y0() < strip.bbox.y1() - 0.5 * rect.height().min(strip.bbox.height())
+                    && (rect.y0() - strip.bbox.y0()) < rect.height() =>
             {
                 strip.bbox = union(strip.bbox, rect)?;
                 strip.elements.push(element);

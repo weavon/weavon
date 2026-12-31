@@ -128,7 +128,7 @@ impl Interpreter<'_, '_> {
         });
         stop?;
         self.advance(pen);
-        let (end_x, _) = self.point();
+        let (end_x, end_y) = self.point();
         if full_budget {
             // The text budget is for the whole document.
             self.budget.exhausted = true;
@@ -167,10 +167,12 @@ impl Interpreter<'_, '_> {
         if text.is_empty() {
             return Ok(());
         }
+        let offset = weavon_pages::layout::math_baseline_offset(&font.name, &text);
         let run = TextRun {
             text,
             x: x.min(end_x),
-            y,
+            y: y - f64::from(offset) * font_size,
+            vertical: (end_y - y).abs() > (end_x - x).abs(),
             end_x: x.max(end_x),
             font_size,
             bold: font.bold,
@@ -207,7 +209,8 @@ impl Interpreter<'_, '_> {
                 && !run_has_rtl
                 && !run.text.ends_with(char::is_whitespace)
                 && run.text.chars().any(is_digit_char);
-            if last.mcid == run.mcid
+            if last.vertical == run.vertical
+                && last.mcid == run.mcid
                 && last.is_artifact == run.is_artifact
                 && last_has_rtl == run_has_rtl
                 && !split_trailing_digit

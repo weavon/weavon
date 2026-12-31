@@ -377,7 +377,7 @@ fn grid_table<'p>(
                 span += 1;
             }
             let mut lines = Vec::new();
-            for line in cluster_lines(runs, TextRun::bbox) {
+            for line in cluster_lines(runs) {
                 if let Some(line) = TextLine::new(line)? {
                     lines.push(line);
                 }
@@ -462,7 +462,17 @@ pub(crate) fn grids(page: &Page, frame: &ReadingFrame, context: &Context) -> Res
             xs.extend_from_slice(&[rule.from, rule.to]);
         }
         let (xs, ys) = (distinct(xs), distinct(ys));
-        if xs.len() >= 3 && ys.len() >= 3 {
+        if xs.len() < 3 || ys.len() < 3 || down.len() < 2 {
+            continue;
+        }
+        let border = |y: f32| {
+            across.iter().any(|r| {
+                (r.at - y).abs() <= CROSS
+                    && r.from <= xs[0] + CROSS
+                    && r.to >= xs[xs.len() - 1] - CROSS
+            })
+        };
+        if border(ys[0]) && border(ys[ys.len() - 1]) {
             grids.push(Grid {
                 xs,
                 ys,
@@ -664,7 +674,11 @@ fn row_spans(strip: &Strip<'_>, em: f32) -> Option<Vec<Gap>> {
         {
             return None;
         }
-        words += line.words();
+        let count = line.words();
+        if count > PROSE_WORDS {
+            return None;
+        }
+        words += count;
         tallest = tallest.max(line.bbox.height());
         spans.push((line.bbox.x0(), line.bbox.x1()));
     }
@@ -708,6 +722,7 @@ fn finish<'p>(
     let accepted = bands.filter(|bands| {
         rows.len() >= 2
             && bands.len() >= 2
+            && bands.len() < rows.iter().map(|row| row.elements.len()).sum::<usize>()
             && !marker_column(&rows, bands)
             && !two_columns_of_prose(&rows, bands)
             && budget.take(rows.len(), bands.len())

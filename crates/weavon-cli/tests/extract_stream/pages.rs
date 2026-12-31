@@ -776,3 +776,22 @@ fn tagged_scripts_stay_together_across_changes_of_font() {
         }
     }
 }
+
+#[test]
+fn raised_and_lowered_digits_share_the_body_baseline() {
+    let (default, stream) = read_both(
+        "BT /F1 10 Tf 72 700 Td (x) Tj 4 Ts (2) Tj 0 Ts ( + y) Tj -3 Ts (0) Tj 0 Ts ( = z) Tj ET",
+    );
+    for blocks in [default, stream] {
+        assert_eq!(blocks.len(), 1, "{blocks:?}");
+        let items = blocks[0]["c"].as_array().unwrap();
+        for (kind, digit) in [("Superscript", "2"), ("Subscript", "0")] {
+            assert!(
+                items
+                    .iter()
+                    .any(|item| item["t"] == kind && text(item) == digit),
+                "{blocks:?}"
+            );
+        }
+    }
+}

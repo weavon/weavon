@@ -35,8 +35,11 @@ pub(crate) fn lines_of_refs<'r>(runs: &[&'r TextRun]) -> Vec<Line<'r>> {
         match lines.last_mut() {
             Some(line) if (line.y - run.y).abs() <= 0.4 * line.size.max(run.font_size).max(0.1) => {
                 line.runs.push(run);
-                if run.font_size > line.size * 1.12 {
+                if run.font_size > line.size * 1.12
+                    || (run.font_size == line.size && run.x < line.x0)
+                {
                     // Dominant body run arrived after a raised superscript run.
+                    line.x0 = run.x;
                     line.y = run.y;
                     line.size = run.font_size;
                 } else {
@@ -121,6 +124,7 @@ pub(crate) fn lines_of_refs<'r>(runs: &[&'r TextRun]) -> Vec<Line<'r>> {
             }
         }
         line.x0 = line.runs.first().map_or(0.0, |r| r.x);
+        let column_gap = if line.bold() { 1.2 } else { COLUMN_GAP };
         let mut start = 0;
         for (offset, pair) in line.runs.windows(2).enumerate() {
             let [prev, cur] = *pair else {
@@ -128,7 +132,7 @@ pub(crate) fn lines_of_refs<'r>(runs: &[&'r TextRun]) -> Vec<Line<'r>> {
             };
             let index = offset + 1;
             let gap = cur.x - prev.end_x;
-            if gap >= COLUMN_GAP * line.size {
+            if gap >= column_gap * line.size {
                 line.spans.push(start..index);
                 start = index;
             }
@@ -189,8 +193,31 @@ pub(crate) fn segment_regions_with_layout<'r>(
         layout::{LayoutRow, reading_bands},
     };
     let tables = ruled_table_bboxes(rules, body, context)?;
-    let lines = lines_of_refs(runs);
+    let mut horizontal = Vec::new();
+    let mut vertical = Vec::new();
+    for &run in runs {
+        if run.vertical {
+            vertical.push(run);
+        } else if [run.x, run.end_x, run.y, run.y + run.font_size]
+            .iter()
+            .all(|&v| (v as f32).is_finite())
+        {
+            horizontal.push(run);
+        }
+    }
+    let mut lines = lines_of_refs(&horizontal);
     let mut rows = Vec::with_capacity(lines.len());
+    lines.retain(|line| {
+        let [x0, y0, x1, y1] = line.bbox();
+        let Some(bbox) = Rect::new(x0 as f32, -(y1 as f32), x1 as f32, -(y0 as f32)) else {
+            return false;
+        };
+        rows.push(LayoutRow {
+            bbox,
+            spans: Vec::new(),
+        });
+        true
+    });
     let mut barriers = vec![false; lines.len()];
     for graphic in graphics {
         let [left, bottom, right, top] = graphic.bbox;
@@ -206,11 +233,7 @@ pub(crate) fn segment_regions_with_layout<'r>(
         }
     }
     let aligned = super::super::tables::aligned_rows(&lines, body);
-    for (line, keep_row) in lines.iter().zip(aligned) {
-        let [x0, y0, x1, y1] = line.bbox();
-        let Some(bbox) = Rect::new(x0 as f32, -(y1 as f32), x1 as f32, -(y0 as f32)) else {
-            return Ok(vec![runs.to_vec()]);
-        };
+    for ((line, keep_row), row) in lines.iter().zip(aligned).zip(&mut rows) {
         let mut spans: Vec<_> = line
             .runs
             .iter()
@@ -222,9 +245,9 @@ pub(crate) fn segment_regions_with_layout<'r>(
             }
         }
         if keep_row {
-            spans.push((x0 as f32, x1 as f32));
+            spans.push((row.bbox.x0(), row.bbox.x1()));
         }
-        rows.push(LayoutRow { bbox, spans });
+        row.spans = spans;
     }
     let mut lines = lines.into_iter();
     let mut regions = Vec::new();
@@ -253,6 +276,9 @@ pub(crate) fn segment_regions_with_layout<'r>(
             columns.reverse();
         }
         regions.extend(columns.into_iter().filter(|v| !v.is_empty()));
+    }
+    if !vertical.is_empty() {
+        regions.push(vertical);
     }
     Ok(regions)
 }

@@ -46,7 +46,7 @@ use std::collections::HashMap;
 use weavon_archive::gather::Gather as _;
 use weavon_core::shared::{stringify_blocks, text_from};
 
-use weavon_ast::{Block, Meta, MetaValue, Pandoc, is_name};
+use weavon_ast::{Block, Meta, MetaValue, Pandoc, SortCold as _, is_name};
 use weavon_core::{Context, Diagnostic, ReaderOptions, Result, byte_source::ByteSource};
 
 use budget::Budget;
@@ -309,20 +309,45 @@ fn read_input(
     Ok(Pandoc { meta, blocks })
 }
 
+fn overlapping_runs(content: &PageContent) -> Option<(&content::TextRun, &content::TextRun)> {
+    const MIN_OVERLAP: f64 = 1.25;
+    let mut runs: Vec<_> = content
+        .runs
+        .iter()
+        .filter(|r| {
+            !r.is_artifact
+                && !r.vertical
+                && r.end_x - r.x > MIN_OVERLAP * r.font_size
+                && r.text.contains(char::is_alphanumeric)
+        })
+        .gather();
+    runs.sort_cold_by(|a, b| a.y.total_cmp(&b.y));
+    let mut rest = runs.as_mut_slice();
+    while let Some(&first) = rest.first() {
+        let count = rest
+            .partition_point(|run| run.y - first.y <= 0.25 * first.font_size)
+            .max(1);
+        let (line, remaining) = rest.split_at_mut(count);
+        rest = remaining;
+        line.sort_cold_by(|a, b| a.x.total_cmp(&b.x));
+        let mut left = line[0];
+        for &right in &line[1..] {
+            let size = left.font_size.max(right.font_size);
+            if left.end_x.min(right.end_x) - right.x > MIN_OVERLAP * size
+                && left.text.trim() != right.text.trim()
+            {
+                return Some((left, right));
+            }
+            if right.end_x > left.end_x {
+                left = right;
+            }
+        }
+    }
+    None
+}
+
 fn report_page_diagnostics(index: usize, content: &PageContent, diagnostics: &mut Vec<Diagnostic>) {
-    if let Some([a, b]) = content.runs.windows(2).find(|pair| {
-        let [a, b] = *pair else {
-            return false;
-        };
-        let size = a.font_size.max(b.font_size);
-        !a.is_artifact
-            && !b.is_artifact
-            && (a.y - b.y).abs() < size * 0.05
-            && a.end_x.min(b.end_x) - a.x.max(b.x) > size
-            && a.text != b.text
-            && a.text.contains(char::is_alphabetic)
-            && b.text.contains(char::is_alphabetic)
-    }) {
+    if let Some((a, b)) = overlapping_runs(content) {
         diagnostics.push(Diagnostic::warning(
             "W_PDF_LAYOUT_UNCERTAIN",
             say!(

@@ -122,6 +122,7 @@ pub(crate) struct TextRun {
     /// `true` once RTL visual-to-logical normalization has ordered this run
     /// within its baseline segment, preventing double reversal in layout.
     pub(crate) rtl_ordered: bool,
+    pub(crate) vertical: bool,
 }
 
 /// A horizontal or vertical vector rule in page space.
@@ -867,6 +868,7 @@ impl Interpreter<'_, '_> {
             mcid: frame.mcid.or_else(|| self.mcid()),
             is_artifact: frame.artifact || self.is_artifact(),
             rtl_ordered: false,
+            vertical: false,
         };
         self.push_run(run, true);
     }
@@ -1134,6 +1136,7 @@ mod tests {
                 mcid: Some(0),
                 is_artifact: false,
                 rtl_ordered: false,
+                vertical: false,
             },
             TextRun {
                 text: "ابحرم".into(),
@@ -1147,6 +1150,7 @@ mod tests {
                 mcid: Some(0),
                 is_artifact: false,
                 rtl_ordered: false,
+                vertical: false,
             },
         ];
         normalize_rtl_runs(
@@ -1194,6 +1198,7 @@ mod tests {
             mcid: Some(0),
             is_artifact: false,
             rtl_ordered: false,
+            vertical: false,
         }];
         normalize_rtl_runs(
             &mut raw_runs,
@@ -1219,6 +1224,7 @@ mod tests {
             mcid: Some(0),
             is_artifact: false,
             rtl_ordered: false,
+            vertical: false,
         }];
         normalize_rtl_runs(
             &mut actual_runs,
@@ -1245,6 +1251,7 @@ mod tests {
             mcid: Some(1),
             is_artifact: false,
             rtl_ordered: false,
+            vertical: false,
         };
         let mut mcid_dirs = HashMap::new();
         mcid_dirs.insert((0, 1), false);

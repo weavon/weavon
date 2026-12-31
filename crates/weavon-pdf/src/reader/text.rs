@@ -142,26 +142,20 @@ struct Style {
 /// Joins runs in reading order into inlines. Bold runs become `Strong`,
 /// italic runs `Emph` and monospace runs `Code`.
 pub(crate) fn assemble(runs: &[&TextRun], ignore: Ignore) -> Vec<Inline> {
-    let tagged: Vec<(&TextRun, Script)> = runs
-        .iter()
-        .copied()
-        .enumerate()
-        .map(|(i, run)| {
-            let shift = i
-                .checked_sub(1)
-                .and_then(|j| runs.get(j))
-                .into_iter()
-                .chain(runs.get(i + 1))
-                .filter(|other| {
-                    (run.x - other.end_x).abs().min((other.x - run.end_x).abs())
-                        <= other.font_size * 0.5
-                })
-                .map(|other| script(run, other.font_size, other.y))
-                .find(|&shift| shift != Script::Normal)
-                .unwrap_or(Script::Normal);
-            (run, shift)
-        })
-        .gather();
+    let mut tagged = Vec::with_capacity(runs.len());
+    for line in runs.chunk_by(|a, b| {
+        same_line(a, b) && (a.end_x - b.x).abs() <= 0.5 * a.font_size.max(b.font_size)
+    }) {
+        let mut anchor = line[0];
+        for &run in line {
+            if run.font_size > anchor.font_size {
+                anchor = run;
+            }
+        }
+        for &run in line {
+            tagged.push((run, script(run, anchor.font_size, anchor.y)));
+        }
+    }
     assemble_with_scripts(&tagged, ignore)
 }
 
@@ -202,7 +196,14 @@ pub(crate) fn assemble_with_scripts(runs: &[(&TextRun, Script)], ignore: Ignore)
             }
         }
         match segments.last_mut() {
-            Some((last, text)) if *last == style => text.push_str(&run.text),
+            Some((last, text))
+                if *last == style || (script != Script::Normal && last.script == script) =>
+            {
+                last.bold &= style.bold;
+                last.italic &= style.italic;
+                last.monospace &= style.monospace;
+                text.push_str(&run.text);
+            }
             _ => segments.push((style, run.text.clone())),
         }
         previous = Some((run, script));
@@ -348,6 +349,7 @@ mod tests {
             mcid: None,
             is_artifact: false,
             rtl_ordered: false,
+            vertical: false,
         }
     }
 
