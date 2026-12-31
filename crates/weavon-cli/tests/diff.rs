@@ -1865,3 +1865,6 @@ fn redact_deep_scrub_refuses_unchecked_custom_xml_parts() {
     let msg = err.to_string();
     assert!(msg.contains("customXml/item1.xml"), "{msg}");
 }
+
+#[path = "diff/xml_and_comments.rs"]
+mod xml_and_comments;
