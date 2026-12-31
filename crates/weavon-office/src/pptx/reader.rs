@@ -6,7 +6,7 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::IntoText as _;
 
 use crate::CrateResult as Result;
-use crate::chart_table::{CHART, chart_block, paragraph_text};
+use crate::chart_table::{CHART, chart_block};
 use crate::gather::Gather as _;
 use weavon_archive::media::{image_size_and_mime, sanitize_media_path};
 use weavon_archive::xml::XmlElement;
@@ -26,10 +26,15 @@ use weavon_scene::{DocSettings, Family, SceneBuilder, SceneContext as _};
 mod bullets;
 mod from_xml;
 mod rich;
+mod shapes;
 mod to_scene;
 
 use bullets::{Bullets, Design};
 use rich::RichText;
+use shapes::{
+    body_slot, body_words, cell_alignment, cell_span, is_auxiliary_placeholder,
+    is_body_placeholder, is_title, notes_slide_has_text, placeholder,
+};
 
 const DGM: &str = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
 const TABLE: &str = "http://schemas.openxmlformats.org/drawingml/2006/table";
@@ -932,103 +937,4 @@ impl SlideReader<'_, '_> {
             blocks,
         )))
     }
-}
-
-fn body_words(body: &XmlElement) -> Vec<Inline> {
-    let text = body
-        .children_ns(A, "p")
-        .map(paragraph_text)
-        .gather()
-        .join(" ");
-    weavon_core::shared::ascii_words_to_inlines(&text)
-}
-
-fn cell_alignment(body: &XmlElement) -> Alignment {
-    let alignment = |paragraph: &XmlElement| match paragraph
-        .child(A, "pPr")
-        .and_then(|props| props.attr_unqualified("algn"))
-    {
-        Some("l") => Alignment::AlignLeft,
-        Some("ctr") => Alignment::AlignCenter,
-        Some("r") => Alignment::AlignRight,
-        _ => Alignment::AlignDefault,
-    };
-    let mut paragraphs = body.children_ns(A, "p");
-    let first = paragraphs.next().map_or(Alignment::AlignDefault, alignment);
-    // The document tree can only hold one alignment per cell.
-    if first != Alignment::AlignDefault && paragraphs.all(|para| alignment(para) == first) {
-        first
-    } else {
-        Alignment::AlignDefault
-    }
-}
-
-fn cell_span(cell: &XmlElement, name: &str, limit: usize) -> i64 {
-    let limit = i64::try_from(limit).unwrap_or(i64::MAX).max(1);
-    cell.attr_unqualified(name)
-        .and_then(weavon_data::parse_i64)
-        .unwrap_or(1)
-        .clamp(1, limit)
-}
-
-fn placeholder(shape: &XmlElement) -> Option<&XmlElement> {
-    let properties = weavon_ast::match_name! { shape.name.local.as_str(),
-        "sp" => "nvSpPr",
-        "pic" => "nvPicPr",
-        "graphicFrame" => "nvGraphicFramePr",
-        _ => return None,
-    };
-    shape.child(P, properties)?.child(P, "nvPr")?.child(P, "ph")
-}
-
-fn body_slot(shape: &XmlElement) -> Option<&str> {
-    let ph = placeholder(shape)?;
-    match ph.attr_unqualified("type") {
-        Some("body" | "obj" | "pic" | "tbl") => Some(ph.attr_unqualified("idx").unwrap_or("0")),
-        None => ph.attr_unqualified("idx"),
-        _ => None,
-    }
-}
-
-/// Returns `true` for a body placeholder: its paragraphs inherit the bullets
-/// of the layout.
-fn is_body_placeholder(shape: &XmlElement) -> bool {
-    placeholder(shape)
-        .is_some_and(|ph| matches!(ph.attr_unqualified("type"), None | Some("body" | "obj")))
-}
-
-/// Returns `true` for a placeholder that is not part of the content of the
-/// slide. Pandoc reads the text of a header, footer and date.
-fn is_auxiliary_placeholder(shape: &XmlElement, native: bool) -> bool {
-    match placeholder(shape).and_then(|ph| ph.attr_unqualified("type")) {
-        Some("sldNum") => true,
-        Some("ftr" | "hdr" | "dt") => native,
-        _ => false,
-    }
-}
-
-fn is_title(shape: &XmlElement) -> bool {
-    matches!(
-        shape
-            .child(P, "nvSpPr")
-            .and_then(|props| props.child(P, "nvPr"))
-            .and_then(|props| props.child(P, "ph"))
-            .and_then(|ph| ph.attr_unqualified("type")),
-        Some("title" | "ctrTitle")
-    )
-}
-
-#[cold]
-#[inline(never)]
-fn notes_slide_has_text(root: &XmlElement) -> bool {
-    root.child(P, "cSld")
-        .and_then(|slide| slide.child(P, "spTree"))
-        .is_some_and(|tree| {
-            tree.children_ns(P, "sp")
-                .filter(|shape| {
-                    placeholder(shape).and_then(|ph| ph.attr_unqualified("type")) == Some("body")
-                })
-                .filter_map(|shape| shape.child(P, "txBody"))
-                .any(|body| !body.all_text().trim().is_empty())
-        })
 }
