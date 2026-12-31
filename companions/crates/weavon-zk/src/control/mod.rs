@@ -191,7 +191,7 @@ impl Streams<'_> {
         for _ in [left, right].into_iter().flatten() {
             let mut mask = [0; 64];
             mask[55..].fill(255);
-            reveal.push(Reveal::new(&mask, &bridge([0; 8], [0; 23])));
+            reveal.push(Reveal::new(&mask, &bridge_padding()));
         }
         reveal.resize(
             reveal.len().next_power_of_two().max(2 * sum::TILE),
@@ -206,12 +206,16 @@ impl Streams<'_> {
         }
     }
 }
-fn bridge(s: [u32; 8], salt: [u8; 23]) -> [u8; 64] {
+fn bridge_padding() -> [u8; 64] {
     let mut b = [0; 64];
-    b[..32].copy_from_slice(&hash::bytes(s));
-    b[32..55].copy_from_slice(&salt);
     b[55] = 128;
     b[56..].copy_from_slice(&440u64.to_be_bytes());
+    b
+}
+fn bridge(s: [u32; 8], salt: [u8; 23]) -> [u8; 64] {
+    let mut b = bridge_padding();
+    b[..32].copy_from_slice(&hash::bytes(s));
+    b[32..55].copy_from_slice(&salt);
     b
 }
 fn bind(seed: Hash, start: usize, c: &Chunk, root: Hash) -> Hash {
