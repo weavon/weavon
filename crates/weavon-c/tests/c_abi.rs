@@ -765,8 +765,13 @@ fn convert_ex_stops_when_pre_cancelled_or_with_active_token() {
 #[test]
 #[allow(unsafe_code, reason = "calls the C ABI of `weavon-c`")]
 fn progress_observes_timeout_and_cross_thread_cancel() {
-    // Keep the conversion worker waiting at the first progress callback so
-    // that a 1 ms timeout and a cross-thread cancel trigger reliably.
+    use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+
+    struct Cancel {
+        start: SyncSender<()>,
+        done: Receiver<()>,
+    }
+
     unsafe extern "C" fn stop(
         _: *const weavon_c::WeavonProgressEvent,
         data: *mut std::ffi::c_void,
@@ -777,15 +782,15 @@ fn progress_observes_timeout_and_cross_thread_cancel() {
                 std::thread::park_timeout(left);
             }
         } else {
-            // SAFETY: the caller passes a live token and releases it after this call.
-            unsafe { weavon_cancel_token_cancel(data.cast()) };
+            // SAFETY: the caller owns the channels until the conversion returns.
+            let cancel = unsafe { &*data.cast::<Cancel>() };
+            if cancel.start.send(()).is_ok() {
+                let _ = cancel.done.recv();
+            }
         }
     }
 
-    let input = b"# Chapter\n";
-    let (from, to_pdf) = (c("markdown"), c("pdf"));
-
-    let convert = |timeout_ms, token: *mut weavon_c::WeavonCancelToken| {
+    let convert = |input: &[u8], from: &CStr, to: &CStr, timeout_ms, token, data| {
         let mut opts = weavon_convert_options_default();
         opts.timeout_ms = timeout_ms;
         opts.cancel_token = token;
@@ -795,17 +800,24 @@ fn progress_observes_timeout_and_cross_thread_cancel() {
                 input.as_ptr(),
                 input.len(),
                 from.as_ptr(),
-                to_pdf.as_ptr(),
+                to.as_ptr(),
                 &opts,
                 ptr::null(),
                 0,
                 Some(stop),
-                token.cast(),
+                data,
                 ptr::null_mut(),
             )
         })
     };
-    let timed_out = convert(1, ptr::null_mut());
+    let timed_out = convert(
+        b"# Chapter\n",
+        c"markdown",
+        c"pdf",
+        1,
+        ptr::null_mut(),
+        ptr::null_mut(),
+    );
     assert_eq!(
         timed_out.status, WEAVON_ERR_TIMEOUT,
         "{:?}",
@@ -813,16 +825,35 @@ fn progress_observes_timeout_and_cross_thread_cancel() {
     );
     assert!(timed_out.error.unwrap().contains("deadline"));
 
-    let token = weavon_cancel_token_new();
-    assert!(!token.is_null());
-    let cancelled = convert(0, token);
-    // SAFETY: the worker and callback have both returned.
-    unsafe { weavon_cancel_token_free(token) };
-    assert_eq!(
-        cancelled.status, WEAVON_ERR_CANCELLED,
-        "{:?}",
-        cancelled.error
-    );
+    for (input, from, to) in [
+        (&b"# Chapter\n"[..], c"markdown", c"pdf"),
+        (&b"name,value\n"[..], c"csv", c"html"),
+    ] {
+        let token = weavon_cancel_token_new();
+        assert!(!token.is_null());
+        // SAFETY: the token stays live until both threads have returned.
+        let shared = unsafe { &*token };
+        let cancelled = std::thread::scope(|scope| {
+            let (start, ready) = sync_channel(0);
+            let (finished, done) = sync_channel(0);
+            scope.spawn(move || {
+                if ready.recv().is_ok() {
+                    // SAFETY: cancellation only uses the shared token's atomic flag.
+                    unsafe { weavon_cancel_token_cancel(ptr::from_ref(shared).cast_mut()) };
+                    let _ = finished.send(());
+                }
+            });
+            let mut cancel = Cancel { start, done };
+            convert(input, from, to, 0, token, ptr::from_mut(&mut cancel).cast())
+        });
+        // SAFETY: the conversion and the cancelling thread have returned.
+        unsafe { weavon_cancel_token_free(token) };
+        assert_eq!(
+            cancelled.status, WEAVON_ERR_CANCELLED,
+            "{:?}",
+            cancelled.error
+        );
+    }
 }
 
 #[test]

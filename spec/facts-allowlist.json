@@ -805,12 +805,6 @@
       "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
     },
     {
-      "path": "crates/weavon-c/tests/c_abi.rs",
-      "text": "// that a 1 ms timeout and a cross-thread cancel trigger reliably.",
-      "class": "not-a-fact",
-      "reason": "code comment describing format spec, buffer size, limit, or algorithm constant"
-    },
-    {
       "path": "crates/weavon-citeproc/src/loader.rs",
       "text": "/// `context.limits.max_nesting_depth`. A debug build uses about 5 KB of",
       "class": "not-a-fact",

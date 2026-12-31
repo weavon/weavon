@@ -7,7 +7,7 @@ The audit reads each workflow with `workflow_yaml` and checks its structure:
 - required gates reject conditions except for the CI path filter on Rust jobs
   and reject `continue-on-error:`;
 - a workflow with a pull_request trigger has the exact concurrency setting
-  below, so a push to main never shares a group with a different push;
+  below, so only CI groups pushes to main together;
 - each workflow gives its token only read access at the top level, pins each
   action and container to a hash, checks out without a stored token, keeps
   event values out of `run:` scripts, and never uses `pull_request_target`.

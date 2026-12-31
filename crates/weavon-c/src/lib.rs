@@ -968,40 +968,6 @@ mod tests {
     }
 
     #[test]
-    fn the_caller_can_cancel_a_csv_conversion_at_the_first_stage() {
-        unsafe extern "C" fn cancel(_: *const WeavonProgressEvent, data: *mut c_void) {
-            // SAFETY: the caller keeps the token alive until the conversion returns.
-            unsafe { weavon_cancel_token_cancel(data.cast()) };
-        }
-        let mut token = WeavonCancelToken {
-            inner: CancelToken::new(),
-        };
-        let mut opts = weavon_convert_options_default();
-        let data = ptr::from_mut(&mut token);
-        opts.cancel_token = data;
-        let input = b"name,value\n";
-        // SAFETY: The input, options and token outlive the conversion.
-        let mut result = unsafe {
-            weavon_convert_with_diagnostics(
-                input.as_ptr(),
-                input.len(),
-                c"csv".as_ptr(),
-                c"html".as_ptr(),
-                &opts,
-                ptr::null(),
-                0,
-                Some(cancel),
-                data.cast(),
-                ptr::null_mut(),
-            )
-        };
-        assert_eq!(result.status, WEAVON_ERR_CANCELLED);
-        assert!(result.data.is_null());
-        // SAFETY: The conversion returned this result and the test frees it once.
-        unsafe { weavon_result_free(&raw mut result) };
-    }
-
-    #[test]
     fn control_checks_map_cancel_and_timeout_with_cancel_precedence() {
         let mut context = sandboxed_context(CompatMode::Native);
         assert!(check_control(&context).is_ok());

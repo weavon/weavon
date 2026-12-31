@@ -659,14 +659,7 @@ mod tests {
 
     #[test]
     fn a_stop_ends_the_text_of_a_long_option() {
-        struct CancelAtWarning(CancelToken);
-        impl weavon_core::Host for CancelAtWarning {
-            fn show_log_message(&mut self, message: &weavon_core::LogMessage) {
-                if matches!(message, weavon_core::LogMessage::UndefinedToggle(..)) {
-                    self.0.cancel();
-                }
-            }
-        }
+        use weavon_latex_reader_core::parse::{DEADLINE_ROUNDS, options::OPTION_TEXT_STEP};
 
         let body = "a ".repeat(119);
         let prefix = format!("\\def\\big{{{body}\\iftrue}}\n\\foo[");
@@ -683,15 +676,20 @@ mod tests {
             &[(&prefix, "\\big ", "]\n")],
         );
 
-        let expanded = format!(
-            "\\toggletrue{{missing}}\n{prefix}{}]\n",
-            "\\big ".repeat(120_000)
-        );
-        let token = CancelToken::new();
+        let expanded = format!("{prefix}{}]\n", "\\big ".repeat(120_000));
+        OPTION_TEXT_STEP.set(Some(|read, context| {
+            if read == 1 {
+                context.cancel_token().expect("cancel token").cancel();
+            }
+            assert!(
+                read <= DEADLINE_ROUNDS,
+                "still reading option at step {read}"
+            );
+        }));
         let cancelled = read_with(&expanded, |context| {
-            *context = Context::new(Box::new(CancelAtWarning(token.clone())));
-            context.set_cancel_token(Some(token));
+            context.set_cancel_token(Some(CancelToken::new()));
         });
+        OPTION_TEXT_STEP.set(None);
         assert_eq!(cancelled, Err(Error::Cancelled));
     }
 

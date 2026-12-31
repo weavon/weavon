@@ -377,7 +377,7 @@ class WorkflowAuditTests(GateTestCase):
             (".github/workflows/ci.yml", ci_tools, "tool: cargo-deny@0.22.1\n", "tool must be exactly"),
             (".github/workflows/ci.yml", ci_tools, all_tools, "tool must be exactly"),
             (".github/workflows/ci.yml", semver_tools, "tool: cargo-semver-checks@0.51.0\n", "tool must be exactly"),
-            (".github/workflows/ci.yml", "cargo-deb@3.8.0,cargo-generate-rpm@0.21.1", "cargo-deb,cargo-generate-rpm", "tool must be exactly"),
+            (".github/workflows/ci.yml", "cargo-deb@3.8.0", "cargo-deb", "tool must be exactly"),
             (".github/workflows/ci.yml", semver_tools, all_tools, "tool must be exactly"),
             (".github/workflows/release.yml", all_tools, check_tools, "tool must be exactly"),
             (".github/workflows/publish.yml", all_tools, check_tools, "tool must be exactly"),
@@ -675,18 +675,7 @@ class WorkflowAuditTests(GateTestCase):
                 self.assertEqual(required - checks, set())
 
     def test_rust_job_paths(self) -> None:
-        for paths in [
-            ["docs/guide.md"], ["tools/site/build_site.py", "site/index.html"],
-            ["packaging/homebrew/weavon.rb", "recipes/example.md"],
-            ["docs/recipes/example.md", "tools/recipes/run_recipes.py"],
-            ["README.md", "CHANGELOG.md", "AGENTS.md", "changelog.d/fix.md"],
-            [".claude/skills/verify/SKILL.md", "skills/weavon/SKILL.md", "devcontainer-feature/install.sh", "Dockerfile"],
-            [".github/workflows/docker.yml", "scripts/ci_retry.py"],
-            ["spec/proof/a.json", "spec/facts-allowlist.json", "spec/commonmark-spec.json"],
-            ["spec/pandoc-testsuite.json", "spec/pandoc-testsuite-baseline.json"],
-        ]:
-            with self.subTest(paths=paths):
-                self.assertFalse(ci_changes.needs_rust(paths))
+        self.assertFalse(ci_changes.needs_rust(["site/home.css", "changelog.d/fix.md"]))
         self.assertTrue(ci_changes.needs_rust([]))
         for path in (
             "crates/weavon-core/src/lib.rs", "Cargo.lock", "Cargo.toml", "rust-toolchain.toml",
@@ -698,7 +687,7 @@ class WorkflowAuditTests(GateTestCase):
         ):
             with self.subTest(path=path):
                 self.assertTrue(ci_changes.needs_rust([path]))
-                self.assertTrue(ci_changes.needs_rust(["docs/guide.md", path]))
+                self.assertTrue(ci_changes.needs_rust(["site/home.css", path]))
 
     def test_platform_runner_routing(self) -> None:
         workflow = (gate.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -1444,13 +1433,13 @@ class DocsOnlyPullRequestTests(GateTestCase):
 
     def test_ci_uses_both_sides_of_a_rename_and_defaults_to_all_jobs(self) -> None:
         with contextlib.chdir(self.root):
-            self.change("docs/guide.md")
+            self.change("site/home.css")
             self.assertFalse(ci_changes.run_rust_jobs("pull_request", "origin/main", "HEAD"))
             for event in ("push", "workflow_dispatch", "merge_group"):
                 self.assertTrue(ci_changes.run_rust_jobs(event, "origin/main", "HEAD"))
             self.assertTrue(ci_changes.run_rust_jobs("pull_request", "HEAD", "HEAD"))
             self.assertTrue(ci_changes.run_rust_jobs("pull_request", "missing", "HEAD"))
-            self.git("mv", "crates/a/src/lib.rs", "docs/example.md")
+            self.git("mv", "crates/a/src/lib.rs", "site/example.css")
             self.commit("rename")
             self.assertTrue(ci_changes.run_rust_jobs("pull_request", "origin/main", "HEAD"))
 

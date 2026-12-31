@@ -735,7 +735,7 @@ def pinned_tool_input(gate_calls: list[str]) -> str:
     if ci_setup and "rust-tests" in names:
         return "${{ steps.tools.outputs.cargo }}"
     if "dist-smoke" in names:
-        return "cargo-deb@3.8.0,cargo-generate-rpm@0.21.1"
+        return "cargo-deb@3.8.0"
     return pinned_tools(names)
 
 
