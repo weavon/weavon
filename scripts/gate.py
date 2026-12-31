@@ -3070,10 +3070,15 @@ def ci_part(value: str) -> list[Check]:
 def ci_tools(part: str) -> dict[str, str]:
     """Derive runner setup from the selected checks, even when their weights change."""
     names = {check.name for check in ci_part(part)}
-    packages = {"rust-tests": "fonts-noto-cjk poppler-utils", "neovim-plugin": "luajit", "vim-plugin": "vim"}
+    packages = (
+        ("fonts-noto-cjk", {"rust-tests"}),
+        ("poppler-utils", {"rust-tests", "tool-tests"}),
+        ("luajit", {"neovim-plugin"}),
+        ("vim", {"vim-plugin"}),
+    )
     return {
         "cargo": pinned_tools(names),
-        "packages": " ".join(package for check, package in packages.items() if check in names),
+        "packages": " ".join(package for package, checks in packages if names & checks),
         "node": str(bool(names & {"site-assets", "wasm-node", "vscode-extension"})).lower(),
         "wasm": str("wasm-node" in names).lower(),
         "asciidoctor": str("asciidoc-grid" in names).lower(),

@@ -181,13 +181,30 @@ class PartTests(GateTestCase):
             ("docs", "", "", {"node"}),
             ("1/3", "", "fonts-noto-cjk poppler-utils", {"oracle"}),
             ("2/3", "cargo-deny@0.22.1", "luajit", {"node", "wasm"}),
-            ("3/3", "cargo-audit@0.23.0", "vim", {"node", "oracle", "asciidoctor"}),
+            ("3/3", "cargo-audit@0.23.0", "poppler-utils vim", {"node", "oracle", "asciidoctor"}),
         ):
             with self.subTest(part=part):
                 tools = gate.ci_tools(part)
                 self.assertEqual(tools.pop("cargo"), cargo)
                 self.assertEqual(tools.pop("packages"), packages)
                 self.assertEqual({tool for tool, install in tools.items() if install == "true"}, enabled)
+
+    def test_ci_tools_provides_poppler_for_tool_tests_without_duplicates(self) -> None:
+        required_packages = {
+            "rust-tests": ("fonts-noto-cjk", "poppler-utils"),
+            "tool-tests": ("poppler-utils",),
+            "neovim-plugin": ("luajit",),
+            "vim-plugin": ("vim",),
+        }
+        for part in ("1/1", "1/2", "2/2", "1/3", "2/3", "3/3", "docs"):
+            with self.subTest(part=part):
+                checks = {check.name for check in gate.ci_part(part)}
+                packages = gate.ci_tools(part)["packages"].split()
+                self.assertEqual(len(packages), len(set(packages)), packages)
+                for check, needed in required_packages.items():
+                    if check in checks:
+                        for package in needed:
+                            self.assertIn(package, packages)
 
     def test_runner_setup_exports_tools_and_selects_the_declared_msrv(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
