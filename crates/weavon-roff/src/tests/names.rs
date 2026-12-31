@@ -1,7 +1,7 @@
 use weavon_ast::{Block, Inline, Pandoc};
-use weavon_core::{Context, WriterOptions};
+use weavon_core::{CompatMode, Context, Error, Sources, WriterOptions};
 
-use super::{parse, render};
+use super::{parse, read, render};
 
 fn text(format: &str, source: &str) -> String {
     let doc = parse(format, source);
@@ -77,4 +77,55 @@ fn the_reader_knows_the_names_that_the_writer_uses() {
     let source = render("man", &doc, &options, &mut Context::pure()).unwrap();
     assert!(source.is_ascii(), "{source}");
     assert_eq!(text("man", &source), words);
+}
+
+const MDOC: &str = ".Dd January 1, 2026\n.Dt A 1\n.Os\n.Sh A\n";
+
+#[test]
+fn malformed_character_names_report_the_offending_character_in_compat() {
+    for (input, column, unexpected) in [
+        (r"a\C'alpha b", 12, '\n'),
+        (r"a\C!em!b", 4, '!'),
+        (r"a\C'' rest", 5, '\''),
+        (r"é\C", 4, '\n'),
+    ] {
+        for (format, prefix, line, column, ch) in [
+            ("man", "", 1, 3, 'C'),
+            ("mdoc", MDOC, 5, column, unexpected),
+        ] {
+            let source = Sources::from_text(format!("{prefix}{input}\n"));
+            let err = read(format, &source, &mut Context::pure()).unwrap_err();
+            let caret = " ".repeat(column - 1);
+            let expected = format!(
+                "Error at (line {line}, column {column}):\nunexpected {ch:?}\n{input}\n{caret}^"
+            );
+            assert!(
+                matches!(&err, Error::Parse(message) if message == expected),
+                "{err}"
+            );
+        }
+    }
+}
+
+#[test]
+fn native_keeps_malformed_character_names_and_the_following_text() {
+    for input in [r"a\C'alpha b", r"a\C!em!b", r"a\C'' rest", r"é\C"] {
+        for (format, prefix) in [("man", ""), ("mdoc", MDOC)] {
+            let source = Sources::from_text(format!("{prefix}{input}\n"));
+            let mut ctx = Context::pure().with_compat(CompatMode::Native);
+            let doc = read(format, &source, &mut ctx).unwrap();
+            let Some(Block::Para(inlines)) = doc.blocks.last() else {
+                panic!("Expected a paragraph for {input:?}.");
+            };
+            assert_eq!(weavon_core::shared::stringify(inlines), input, "{format}");
+        }
+    }
+}
+
+#[test]
+fn quoted_character_names_leave_the_next_escape_intact() {
+    for (format, prefix) in [("man", ""), ("mdoc", MDOC)] {
+        let source = format!(r"{prefix}a\C'em'\C'integral'\C'u00e9'b\\C!em!");
+        assert_eq!(text(format, &source), "a—∫éb\\C!em!");
+    }
 }

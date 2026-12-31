@@ -307,14 +307,10 @@ pub(crate) fn escape(rest: &str, man: bool) -> (&str, Action<'_>) {
             let (symbol, tail) = name(rest);
             (tail, Char(glyph(symbol)))
         }
-        'C' => {
-            let mut chars = tail.chars();
-            let (symbol, tail) = chars
-                .next()
-                .and_then(|delimiter| chars.as_str().split_once(delimiter))
-                .unwrap_or(("", ""));
-            (tail, Char(glyph(symbol)))
-        }
+        'C' => match quoted_name(tail) {
+            Ok((symbol, rest)) => (rest, Char(glyph(symbol))),
+            Err(_) => (rest, Char('\\')),
+        },
         '*' if !man => (tail, Skip),
         'f' | 'm' | 'M' | '*' | 'n' => {
             let (arg, tail) = name(tail);
@@ -353,8 +349,52 @@ pub(crate) fn escape(rest: &str, man: bool) -> (&str, Action<'_>) {
     }
 }
 
-pub(crate) fn strip_number_registers(lines: &mut [Line<'_>], man: bool, ctx: &mut Context) {
+fn quoted_name(tail: &str) -> std::result::Result<(&str, &str), &str> {
+    let name = tail.strip_prefix('\'').ok_or(tail)?;
+    match name.split_once('\'') {
+        Some(("", _)) => Err(name),
+        Some(pair) => Ok(pair),
+        None => Err(""),
+    }
+}
+
+#[cold]
+fn character_error(line: &Line<'_>, at: &str) -> Error {
+    let prefix = weavon_core::shared::str_to(&line.text, line.text.len() - at.len());
+    let column = prefix.chars().count() + 1;
+    let ch = at.chars().next().unwrap_or('\n');
+    let source = if line.source.is_empty() {
+        String::new()
+    } else {
+        weavon_data::debug_str_suffix(&line.source, " ")
+    };
+    let excerpt = if line.source.is_empty() {
+        weavon_data::concat5("\n", &line.text, "\n", &" ".repeat(column - 1), "^")
+    } else {
+        String::new()
+    };
+    crate::parse_err_fmt(format_args!(
+        "Error at {source}(line {}, column {column}):\nunexpected {ch:?}{excerpt}",
+        line.number
+    ))
+}
+
+pub(crate) fn prepare_lines(lines: &mut [Line<'_>], man: bool, ctx: &mut Context) -> Result<()> {
     for line in lines {
+        if ctx.compat_mode().is_compat() && line.text.contains("\\C") {
+            let mut rest = &*line.text;
+            while let Some((_, escape)) = rest.split_once('\\') {
+                if let Some(tail) = escape.strip_prefix('C') {
+                    let (_, after) = quoted_name(tail)
+                        .map_err(|at| character_error(line, if man { escape } else { at }))?;
+                    rest = after;
+                } else {
+                    let mut chars = escape.chars();
+                    chars.next();
+                    rest = chars.as_str();
+                }
+            }
+        }
         if !line.text.contains("\\n") {
             continue;
         }
@@ -403,6 +443,7 @@ pub(crate) fn strip_number_registers(lines: &mut [Line<'_>], man: bool, ctx: &mu
             line.expand(out);
         }
     }
+    Ok(())
 }
 
 fn conditional_groff_register_end(line: &Line<'_>) -> usize {
