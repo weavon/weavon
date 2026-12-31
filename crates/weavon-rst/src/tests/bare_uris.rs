@@ -71,3 +71,38 @@ fn the_target_of_a_bare_uri_has_percent_escapes() {
         "",
     );
 }
+
+#[test]
+fn bare_links_respect_word_boundaries() {
+    for input in [
+        "foo.ssh://host",
+        "word.doi:10.1000/182",
+        "foo.git://x",
+        "a.sftp://host",
+        "x.http://a",
+        "word.https://x",
+        "...ssh://host",
+    ] {
+        let doc = read(input, &mut Context::pure()).unwrap();
+        assert_eq!(
+            doc.blocks,
+            [Block::Para(vec![Inline::Str(input.into())])],
+            "{input}"
+        );
+    }
+    let uri = "ssh://host";
+    check("(ssh://host)", "(", (uri, uri), ")");
+    let doc = read("go. ssh://host", &mut Context::pure()).unwrap();
+    assert_eq!(
+        doc.blocks,
+        [Block::Para(vec![
+            Inline::Str("go.".into()),
+            Inline::Space,
+            Inline::link(
+                Attr::default(),
+                vec![Inline::Str(uri.into())],
+                Target::new(uri, "")
+            ),
+        ])]
+    );
+}
