@@ -179,6 +179,14 @@ impl Runs {
         })
     }
 
+    pub(super) fn xml_range(&self, cut: &Cut<'_>) -> Option<Range<usize>> {
+        let pieces = self.run_text.pieces();
+        let first = pieces.partition_point(|p| p.text.end <= cut.range.start);
+        let end = pieces.partition_point(|p| p.text.start < cut.range.end);
+        let touched = pieces.get(first..end)?;
+        Some(touched.first()?.xml_bytes.start..touched.last()?.xml_bytes.end)
+    }
+
     pub(super) fn edited_texts(&self, cuts: &Cuts<'_>) -> Vec<String> {
         let cuts = cuts.0.as_slice();
         let text = self.run_text.text();

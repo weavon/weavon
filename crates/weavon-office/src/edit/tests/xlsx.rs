@@ -599,6 +599,7 @@ mod calculate {
     use weavon_xlsx_adapter::{CellContent, Number};
 
     struct Sum {
+        changes: usize,
         calls: Count<usize>,
         stale: bool,
     }
@@ -606,7 +607,7 @@ mod calculate {
         fn calculate(&self, request: Request<'_>) -> Option<Response> {
             self.calls.set(self.calls.get() + 1);
             assert_eq!(request.revision, Sha256Digest::of(request.package));
-            assert_eq!(request.changes.len(), 1);
+            assert_eq!(request.changes.len(), self.changes);
             assert!(request.changes[0].before.is_some());
             let at = CellAddress::new("Report", "C3".parse().unwrap());
             let mut evaluation = Evaluation::default();
@@ -651,8 +652,47 @@ mod calculate {
     }
 
     #[test]
+    fn sparse_writes_on_two_sheets_share_one_calculation_and_refuse_a_locked_cell() {
+        let input = with_formula("SUM('Data Sheet'!B2:B3)");
+        let service = Sum {
+            changes: 3,
+            calls: Count::new(0),
+            stale: false,
+        };
+        let mut calc = Calculation::new(Some(&service), true, 3);
+        let mut changes = vec![
+            (range("Sales/A2"), text("North")),
+            (range("Data Sheet/B2"), CellValue::Number(7.0)),
+            (range("Data Sheet/B3"), CellValue::Number(11.0)),
+        ];
+        let result = edit_xlsx_calculated(
+            &input,
+            &XlsxEdit::PatchCells(changes.clone()),
+            &options(),
+            &mut calc,
+        )
+        .unwrap();
+        assert!(part(result.bytes(), REPORT).contains("</f><v>18</v>"));
+        assert!(part(result.bytes(), SALES).contains("North"));
+        assert_eq!(result.receipt().changes.len(), 3);
+        assert_eq!(service.calls.get(), 1);
+        changes.push((range("Data Sheet/A1"), text("Locked")));
+        let error = edit_xlsx_calculated(
+            &input,
+            &XlsxEdit::PatchCells(changes),
+            &options(),
+            &mut calc,
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "E_UNSUPPORTED_EDIT");
+        assert!(error.loc().unwrap().to_string().contains("A1"));
+        assert_eq!(service.calls.get(), 1);
+    }
+
+    #[test]
     fn sum_reopens_each_revision_and_preserves_unrelated_parts() {
         let service = Sum {
+            changes: 1,
             calls: Count::new(0),
             stale: false,
         };
@@ -692,6 +732,7 @@ mod calculate {
             "E_CAPABILITY_MISSING"
         );
         let service = Sum {
+            changes: 1,
             calls: Count::new(0),
             stale: true,
         };
@@ -703,6 +744,7 @@ mod calculate {
             "E_VERIFY_FAILED"
         );
         let service = Sum {
+            changes: 1,
             calls: Count::new(0),
             stale: false,
         };

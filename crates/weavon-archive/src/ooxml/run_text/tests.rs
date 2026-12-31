@@ -50,6 +50,24 @@ fn word(body: &str, old: &str, new: &str) -> (String, String) {
 }
 
 #[test]
+fn setting_text_inserts_at_unicode_run_boundaries_and_removes_only_the_changed_span() {
+    let xml = part(r#"<a:p><a:r><a:rPr b="1"/><a:t>α</a:t></a:r><a:r><a:t>β🙂</a:t></a:r></a:p>"#);
+    let text = run_text(&xml, Dialect::Drawing);
+    for (after, from, to) in [
+        ("→αβ🙂", "α", "→α"),
+        ("α!β🙂", "α", "α!"),
+        ("αβ🙂é", "β🙂", "β🙂é"),
+        ("α🙂", "β🙂", "🙂"),
+    ] {
+        let plan = text.plan_set(xml.as_bytes(), after).unwrap();
+        assert_eq!(
+            plan.splices.apply(xml.as_bytes()).unwrap(),
+            xml.replace(from, to).as_bytes()
+        );
+    }
+}
+
+#[test]
 fn text_split_across_three_runs_is_one_match() {
     let body = concat!(
         "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Hel</w:t></w:r>",

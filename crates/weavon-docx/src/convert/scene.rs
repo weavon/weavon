@@ -70,6 +70,7 @@ pub(super) struct SceneFill {
     theme: ThemeFonts,
     lists: Lists,
     items: Vec<Option<SourceItem>>,
+    bookmarks: std::collections::HashMap<(StoryId, i64), Text>,
     keeps_inserted_runs: bool,
     keeps_deleted_runs: bool,
     previous_headers: HeaderSet,
@@ -129,6 +130,7 @@ impl SceneFill {
             theme,
             lists,
             items: Vec::new(),
+            bookmarks: Default::default(),
             keeps_inserted_runs: track_changes != TrackChanges::RejectChanges,
             keeps_deleted_runs: track_changes != TrackChanges::AcceptChanges,
             previous_headers: HeaderSet::default(),
@@ -610,6 +612,29 @@ impl SceneFill {
                         return;
                     };
                     out.runs.push(Run::new(break_run(ns, child), format));
+                }
+                "bookmarkStart" | "bookmarkEnd" => {
+                    let Some(id) = child.attr_w(ns.w_uri, "id").and_then(|s| s.parse().ok()) else {
+                        continue;
+                    };
+                    let key = (out.story, id);
+                    let kind = if child.local() == "bookmarkStart" {
+                        let Some(name) = child.attr_w(ns.w_uri, "name").filter(|s| !s.is_empty())
+                        else {
+                            continue;
+                        };
+                        let name = name.into_text();
+                        self.bookmarks.insert(key, name.clone());
+                        RunKind::BookmarkStart { name }
+                    } else if let Some(name) = self.bookmarks.remove(&key) {
+                        RunKind::BookmarkEnd { name }
+                    } else {
+                        continue;
+                    };
+                    let Some(format) = self.run_format(base) else {
+                        return;
+                    };
+                    out.runs.push(Run::new(kind, format));
                 }
                 "hyperlink" => {
                     let target = (!out.in_link)

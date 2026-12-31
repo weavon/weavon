@@ -517,4 +517,14 @@ fn commit_calculates_all_changed_cells_together() {
     assert_eq!(out.receipt.changes.len(), 3);
     let actual = checkout("book.xlsx", &out.bytes, None, 65536).unwrap();
     assert!(actual.lines().skip(2).eq(edited.lines().skip(2)));
+    let invalid = edited.replace("number 13", "number NaN");
+    let error = work.fails_with(
+        &["edit", "commit", "book.xlsx", "-", "-o", "invalid.xlsx"],
+        invalid.as_bytes(),
+    );
+    assert!(
+        error.contains("Sales/B3") && error.contains("E_INVALID_VALUE"),
+        "{error}"
+    );
+    assert!(!work.exists("invalid.xlsx"));
 }

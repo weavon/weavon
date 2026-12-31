@@ -237,7 +237,8 @@ weavon review.docx --track-changes=all -t markdown+x_criticmarkup -o draft-revie
 
 To rebuild a Word document from its layout, run
 `weavon source.docx -V docx-reconstruct -o rebuilt.docx`. This recreates
-the sections, tables, paragraphs and fields. It reports changes to style
+the sections, tables, paragraphs, fields and bookmark destinations for
+internal links. It reports changes to style
 definitions and refuses content it cannot rebuild. Omit the variable to
 preserve the original package when the document is unchanged.
 
@@ -1168,6 +1169,13 @@ with a space. In a cell, keep the value type or change it to `text`,
 `weavon edit commit report.docx view.txt -o revised.docx` checks the file,
 revision and selection before writing a copy. A missing, repeated or
 reordered anchor stops the edit. An unchanged view creates no copy.
+The view accepts LF and CRLF line endings.
+
+In Word and PowerPoint, text before and after the changed span keeps its
+formatting. The commit stops if the span overlaps a Word revision or
+comment range. In a workbook, checkout shows the formula for each cell,
+including shared formulas. Commit applies all changed cells together and
+checks the resulting workbook once.
 
 In MCP, use `read` with `path`, `checkout` set to true and an optional
 `address`. Pass the edited text as `value` to `edit` with the same `path`

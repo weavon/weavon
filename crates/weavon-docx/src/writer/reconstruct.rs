@@ -55,6 +55,8 @@ pub(super) fn write(doc: &Pandoc, context: &mut Context) -> Result<Vec<u8>> {
         headers: Vec::new(),
         fonts: Vec::new(),
         style_loss: false,
+        bookmark_ids: Default::default(),
+        targets: Vec::new(),
     };
     let entries = emitter.build(context)?;
     if emitter.style_loss {
@@ -243,6 +245,8 @@ pub(super) struct Emitter<'a> {
     headers: Vec<HeaderCache>,
     fonts: Vec<&'a str>,
     pub(super) style_loss: bool,
+    bookmark_ids: std::collections::BTreeMap<String, Option<u64>>,
+    targets: Vec<String>,
 }
 
 struct TableCtx<'a> {
@@ -393,6 +397,14 @@ impl<'a> Emitter<'a> {
             } else {
                 body.fill("<w:p><w:pPr>\0</w:pPr></w:p>", &[Arg::Raw(&sect_str)]);
             }
+        }
+        if self.bookmark_ids.values().any(Option::is_some)
+            || self
+                .targets
+                .iter()
+                .any(|name| !self.bookmark_ids.contains_key(name))
+        {
+            return Err(unsupported().into());
         }
         body.raw("</w:body></w:document>");
         let doc_bytes = body.into_string()?.into_bytes();

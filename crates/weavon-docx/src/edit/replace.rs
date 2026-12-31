@@ -440,6 +440,47 @@ fn find<'p, 'e>(
     Ok(())
 }
 
+pub(super) fn set_paragraph<'p>(
+    package: &'p Package<'_>,
+    part: &'p PackagePart,
+    at: usize,
+    text: &str,
+    budget: &mut Budget,
+) -> EditResult<PartEdit<'p>> {
+    let ranges: Vec<_> = package
+        .paragraphs(part)
+        .iter()
+        .map(|p| p.xml_range.clone())
+        .collect();
+    let group = groups(&ranges)
+        .into_iter()
+        .find(|g| g.paragraphs.contains(&at))
+        .ok_or_else(|| Box::new(DocxEditError::NoMatch))?;
+    let runs = Runs::read(&part.bytes, &part.path, &part.tree, &group)?;
+    let own = at - group.paragraphs.start;
+    let (range, replacement) = weavon_archive::ooxml::changed_span(runs.text(own), text);
+    let cut = runs
+        .cut(own, range, replacement)
+        .ok_or_else(|| Box::new(DocxEditError::NoMatch))?;
+    let xml = runs
+        .xml_range(&cut)
+        .ok_or_else(|| Box::new(DocxEditError::NoMatch))?;
+    part.tree.check_review(xml, &part.path)?;
+    let edit = GroupEdit {
+        paragraphs: group.paragraphs,
+        runs,
+        cuts: vec![cut].into(),
+    };
+    write_part(
+        package,
+        part,
+        &[edit],
+        None,
+        &mut package.fresh_ids(),
+        budget,
+    )
+}
+
 pub(super) fn write_part<'p>(
     package: &'p Package<'_>,
     part: &'p PackagePart,

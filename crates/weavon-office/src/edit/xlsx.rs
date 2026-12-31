@@ -1,17 +1,18 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
+use weavon_archive::xml::Splice;
 use weavon_core::locator::{Cell, FormatFamily, Locator, Part, RowNo};
 
 use super::fill::Tally;
 use super::session::{Parts, Session};
+use super::tree::XmlPart;
 use super::types::{CellValue, EditError, EditOptions, EditOutcome, EditResult, FillMode};
 use crate::gather::Gather as _;
 use crate::xlsx::read_without_tables;
 
 mod book;
 pub mod calculation;
-use calculation::Calculation;
 mod cell_text;
 pub(crate) mod chart;
 mod rows;
@@ -19,8 +20,11 @@ mod sheet;
 mod template;
 
 use book::{Book, SheetRef};
+use calculation::Calculation;
 use rows::RowEdit;
 use sheet::{Area, Grid, Locks, Shown, cell_at, show};
+
+type Writes<'a> = BTreeMap<&'a str, Vec<(Cell, &'a CellValue)>>;
 
 /// The cells that [`XlsxEdit::SetCells`] writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +43,8 @@ pub enum CellTarget {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum XlsxEdit {
+    /// Write distinct single-cell ranges across worksheets in one calculation.
+    PatchCells(Vec<(Part, CellValue)>),
     /// Writes `values` into the cells of `target`, one inner vector for
     /// each row. The values must have the shape of the range. A cell keeps
     /// its style. A text goes into the cell as an inline string, so the
@@ -162,6 +168,7 @@ pub fn cell_spans(
         .transpose()?;
     let strings = book.strings(&mut session.parts)?;
     let mut result = Vec::new();
+    let mut budget = options.limits().max_archive_size;
     for sheet in book.sheets.iter().filter(|s| s.worksheet) {
         if selected.is_some_and(|(other, _)| sheet.path != other.path) {
             continue;
@@ -169,6 +176,7 @@ pub fn cell_spans(
         let part = session.parts.xml(&sheet.path)?;
         let tree = &part.tree;
         let grid = Grid::read(tree)?;
+        let mut formulas = calculation::shared_formulas(tree, &grid, &mut budget)?;
         for row in grid.rows {
             for cell in row.cells {
                 let at = cell_at(cell.col, row.number)
@@ -181,7 +189,9 @@ pub fn cell_spans(
                 }
                 let value = match show(tree, Some(cell.node), &strings)? {
                     Shown::Text(text) => CellValue::Text(text),
-                    Shown::Formula(expr) => CellValue::Formula(expr),
+                    Shown::Formula(expr) => {
+                        CellValue::Formula(formulas.remove(&at).unwrap_or(expr))
+                    }
                     Shown::Bool(b) => CellValue::Bool(b),
                     Shown::Number(n) => CellValue::Number(
                         n.parse().map_err(|_| edit_err!(Parse, "Invalid number"))?,
@@ -203,12 +213,12 @@ pub fn cell_spans(
 fn finish_cells(
     session: Session<'_>,
     bytes: &[u8],
-    written: &Written,
+    written: &[Written],
     plan: Option<calculation::Plan>,
     calculation: &mut Calculation<'_>,
 ) -> EditResult<EditOutcome> {
     let output = session.finish(read_without_tables, bytes, &|output, limits| {
-        check_cells(output, limits, std::slice::from_ref(written))?;
+        check_cells(output, limits, written)?;
         if let Some(plan) = &plan {
             let mut parts = Parts::open(output, limits)?;
             let book = Book::open(&mut parts)?;
@@ -244,7 +254,12 @@ fn apply_replace_text(
         |session, writes| {
             let refs: Vec<(Cell, &CellValue)> =
                 writes.iter().map(|(cell, value)| (*cell, value)).gather();
-            plan = calculation.prepare(session, book, &sheet, &refs, bytes)?;
+            plan = calculation.prepare(
+                session,
+                book,
+                &Writes::from([(sheet.name.as_str(), refs)]),
+                bytes,
+            )?;
             Ok(())
         },
     )
@@ -255,7 +270,7 @@ fn apply_replace_text(
     } else {
         book::values_changed(&mut session, book, false)?;
     }
-    finish_cells(session, bytes, &written, plan, calculation)
+    finish_cells(session, bytes, &[written], plan, calculation)
 }
 
 #[inline(never)]
@@ -275,6 +290,17 @@ fn apply(
     let mut session = Session::open(bytes, options, target)?;
     let book = Book::open(&mut session.parts)?;
     let (sheet, row_edit) = match edit {
+        XlsxEdit::PatchCells(cells) => {
+            let writes = patch_writes(&session, &book, cells)?;
+            let (written, plan) = apply_writes(&mut session, &book, &writes, bytes, calculation)?;
+            for sheet in &written {
+                for change in &sheet.cells {
+                    let locator = session.locate(Area::cell(change.cell).part(&sheet.name))?;
+                    session.replaced(locator, &change.before.text(), &change.after.text());
+                }
+            }
+            return finish_cells(session, bytes, &written, plan, calculation);
+        }
         XlsxEdit::SetCells { target, values } => {
             let located = match target {
                 CellTarget::Part(part) => session.locator(part.clone()).ok(),
@@ -298,7 +324,7 @@ fn apply(
                 calculation,
             )
             .map_err(|error| at(error, &located))?;
-            return finish_cells(session, bytes, &written, plan, calculation);
+            return finish_cells(session, bytes, &[written], plan, calculation);
         }
         XlsxEdit::ReplaceText {
             target,
@@ -369,7 +395,8 @@ fn fill(
     for (sheet, writes) in plans {
         let refs: Vec<(Cell, &CellValue)> =
             writes.iter().map(|(cell, value)| (*cell, value)).gather();
-        let cells = write_cells(&mut session, &book, &sheet, &refs, |_| Ok(()))?;
+        let (cells, part, edits) = plan_cells(&mut session, &book, &sheet, &refs)?;
+        session.parts.splice(&part, edits)?;
         for change in &cells.cells {
             let locator = session.locate(Area::cell(change.cell).part(&sheet.name))?;
             session.replaced(locator, &change.before.text(), &change.after.text());
@@ -448,15 +475,11 @@ fn set_cells(
             writes.push((cell, value));
         }
     }
-    let mut plan = None;
-    let written = write_cells(session, book, sheet, &writes, |session| {
-        plan = calculation.prepare(session, book, sheet, &writes, bytes)?;
-        Ok(())
-    })?;
-    if let Some(plan) = &plan {
-        plan.apply(&mut session.parts, book, false)?;
-    }
-    book::recalculate(session, book, written.formulas)?;
+    let writes = Writes::from([(sheet.name.as_str(), writes)]);
+    let (mut sheets, plan) = apply_writes(session, book, &writes, bytes, calculation)?;
+    let written = sheets
+        .pop()
+        .ok_or_else(|| edit_err!(NotFound, "No such cell"))?;
     let grid_text = |pick: fn(&CellChange) -> &Shown| {
         let lines: Vec<String> = written
             .cells
@@ -479,7 +502,75 @@ fn set_cells(
     Ok((written, plan))
 }
 
+fn patch_writes<'a>(
+    session: &Session<'_>,
+    book: &'a Book,
+    cells: &'a [(Part, CellValue)],
+) -> EditResult<Writes<'a>> {
+    let limit = session.options.limits().max_table_cells;
+    if cells.len() > limit {
+        return Err(edit_err!(
+            Limit,
+            "The edit writes more than {} cells",
+            limit
+        ));
+    }
+    let mut writes = Writes::new();
+    let mut seen = std::collections::HashSet::with_capacity(cells.len());
+    for (part, value) in cells {
+        let Part::Range { range } = part else {
+            return Err(edit_err!(InvalidLocator, "Expected one cell at {}", part));
+        };
+        let name = range.sheet().as_str();
+        let name = match writes.get_key_value(name) {
+            Some((&known, _)) => known,
+            None => book
+                .sheet(session, name, Some(Area::of(range)))?
+                .name
+                .as_str(),
+        };
+        let cell = range.from();
+        if cell != range.to() || !seen.insert((name, cell)) {
+            return Err(edit_err!(
+                InvalidLocator,
+                "Expected one distinct cell at {}",
+                part
+            ));
+        }
+        writes.entry(name).or_default().push((cell, value));
+    }
+    Ok(writes)
+}
+
+fn apply_writes(
+    session: &mut Session<'_>,
+    book: &Book,
+    writes: &Writes<'_>,
+    bytes: &[u8],
+    calculation: &mut Calculation<'_>,
+) -> EditResult<(Vec<Written>, Option<calculation::Plan>)> {
+    let mut written = Vec::with_capacity(writes.len());
+    let mut pending = Vec::with_capacity(writes.len());
+    for sheet in &book.sheets {
+        if let Some(cells) = writes.get(sheet.name.as_str()) {
+            let (changes, part, edits) = plan_cells(session, book, sheet, cells)?;
+            pending.push((part, edits));
+            written.push(changes);
+        }
+    }
+    let plan = calculation.prepare(session, book, writes, bytes)?;
+    for (part, edits) in pending {
+        session.parts.splice(&part, edits)?;
+    }
+    if let Some(plan) = &plan {
+        plan.apply(&mut session.parts, book, false)?;
+    }
+    book::recalculate(session, book, written.iter().any(|w| w.formulas))?;
+    Ok((written, plan))
+}
+
 struct Written {
+    name: String,
     path: String,
     cells: Vec<CellChange>,
     formulas: bool,
@@ -491,13 +582,12 @@ struct CellChange {
     after: Shown,
 }
 
-fn write_cells(
+fn plan_cells(
     session: &mut Session<'_>,
     book: &Book,
     sheet: &SheetRef,
     writes: &[(Cell, &CellValue)],
-    prepare: impl FnOnce(&mut Session<'_>) -> EditResult<()>,
-) -> EditResult<Written> {
+) -> EditResult<(Written, XmlPart, Vec<Splice>)> {
     let part = session.parts.xml(&sheet.path)?;
     let tree = &part.tree;
     let grid = Grid::read(tree)?;
@@ -514,25 +604,34 @@ fn write_cells(
     let mut cells = Vec::with_capacity(writes.len());
     let mut formulas = false;
     for &(cell, value) in writes {
-        locks.check(cell)?;
+        let located = |error: EditError| match session.locate(Area::cell(cell).part(&sheet.name)) {
+            Ok(loc) => error.at(loc),
+            Err(error) => error,
+        };
+        locks.check(cell).map_err(located)?;
         let node = grid.cell(cell);
-        let before = show(tree, node, &strings)?;
+        let before = show(tree, node, &strings).map_err(located)?;
+        if let CellValue::Text(text) = value {
+            sheet::check_cell_text(text).map_err(located)?;
+        }
         formulas |= matches!(before, Shown::Formula(_)) || matches!(value, CellValue::Formula(_));
         cells.push(CellChange {
             cell,
             before,
-            after: Shown::of(value)?,
+            after: Shown::of(value).map_err(located)?,
         });
     }
     let edits = sheet::plan(tree, &grid, writes)?;
-    drop(grid);
-    prepare(session)?;
-    session.parts.splice(&part, edits)?;
-    Ok(Written {
-        path: sheet.path.clone(),
-        cells,
-        formulas,
-    })
+    Ok((
+        Written {
+            name: sheet.name.clone(),
+            path: sheet.path.clone(),
+            cells,
+            formulas,
+        },
+        part,
+        edits,
+    ))
 }
 
 fn table_headers(parts: &mut Parts<'_>, path: &str) -> EditResult<Vec<Area>> {

@@ -182,8 +182,12 @@ impl<T> Checkout<T> {
         if edited.len() > self.limit {
             return Err(Refusal::Limit);
         }
-        let body = edited.strip_prefix(&self.header).ok_or(Refusal::Stale)?;
-        let mut lines = body.lines().peekable();
+        let mut lines = edited.lines().peekable();
+        for expected in self.header.lines() {
+            if lines.next() != Some(expected) {
+                return Err(Refusal::Stale);
+            }
+        }
         let mut changes = Vec::new();
         for span in self.spans {
             let (anchor, value) = lines

@@ -166,30 +166,29 @@ pub fn commit_ops(
     let spans = resolve(source, bytes, selection, limit)?
         .splices(text)
         .map_err(app)?;
-    let mut ops = Vec::with_capacity(spans.len());
+    let mut ops = Vec::new();
+    let mut cells = Vec::new();
     for span in spans {
         let op = match span.target {
-            Target::Word(n) if span.before.is_empty() => Op::DocxSetText {
+            Target::Word(n) => Op::DocxSetText {
                 target: Paragraph::Block(n),
                 text: span.after,
             },
-            Target::Word(n) => Op::DocxReplace {
-                target: DocxTarget::Paragraph(Paragraph::Block(n)),
-                find: span.before,
-                replace: span.after,
-                all: false,
-                track: None,
-            },
-            Target::Slide(part) => Op::Pptx(PptxEdit::SetText {
+            Target::Slide(part) => Op::Pptx(PptxEdit::PatchText {
                 target: TextTarget::Part(part),
                 text: span.after,
             }),
-            Target::Cell(part) => Op::Xlsx(XlsxEdit::SetCells {
-                target: CellTarget::Part(part),
-                values: vec![vec![typed(&span.after)?]],
-            }),
+            Target::Cell(part) => {
+                let value =
+                    typed(&span.after).map_err(|error| app(format_args!("{part}: {error}")))?;
+                cells.push((part, value));
+                continue;
+            }
         };
         ops.push(op);
+    }
+    if !cells.is_empty() {
+        ops.push(Op::Xlsx(XlsxEdit::PatchCells(cells)));
     }
     Ok(ops)
 }

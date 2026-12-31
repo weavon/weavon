@@ -10,7 +10,7 @@ use super::error::{DocxEditError, EditResult};
 use super::index::{DocxParagraph, FreshParaIds, Package, PackagePart};
 use super::output::{Budget, Sink, concat_parts, push_hex8, push_parts, push_u64};
 use super::publish::{DocxEditOutput, Origin, PartEdit, publish};
-use super::replace::{EditTarget, TextEdit, check_new_text, edit_docx_text, resolve};
+use super::replace::{EditTarget, check_new_text, resolve, set_paragraph};
 use super::scan::{Node, NodeKind};
 
 const PARAGRAPH_DROPS: [&str; 8] = [
@@ -163,8 +163,8 @@ fn set_docx_paragraph_text_inner(
         return publish(package.source, &package.index.revision, Vec::new(), limits);
     }
     if !current.text.is_empty() {
-        let edit = TextEdit::new(target, current.text.as_str(), text);
-        return edit_docx_text(bytes, source_id, &edit, limits).map_err(Box::new);
+        let edit = set_paragraph(&package, part, at, text, &mut Budget::new(limits))?;
+        return publish(package.source, &package.index.revision, vec![edit], limits);
     }
     let node = part
         .tree
@@ -173,6 +173,8 @@ fn set_docx_paragraph_text_inner(
         .ok_or_else(|| DocxEditError::verify_cold(None, crate::cold::VER_NO_PARA_ANCHOR))?;
     let source = Source::of(part)?;
     let mut xml = String::new();
+    part.tree
+        .check_review(node.content.end..node.content.end, &part.path)?;
     let run_xml = source.empty_para_run(node, text)?;
     let mut budget = Budget::new(limits);
     let mut out = budget.part(&part.path, &part.bytes);

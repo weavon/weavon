@@ -1,13 +1,13 @@
 //! The host owns the calculator. An edit owns the input, overlay and output.
 mod groups;
+pub(super) use groups::shared_formulas;
 use weavon_archive::xml::Splice;
 use weavon_core::revision::Sha256Digest;
 use weavon_core::shared::Sha256Hasher;
 use weavon_xlsx_adapter as model;
 
 use super::{
-    Area, Book, Cell, CellValue, EditError, EditResult, Grid, Parts, Session, SheetRef, Shown,
-    sheet,
+    Area, Book, Cell, CellValue, EditError, EditResult, Grid, Parts, Session, Shown, Writes, sheet,
 };
 use crate::edit::{markup, tree::Vocab};
 pub use model::{CellAddress, CellContent, CellPos, FormulaState};
@@ -214,12 +214,12 @@ impl Calculation<'_> {
         &mut self,
         session: &mut Session<'_>,
         book: &Book,
-        target: &SheetRef,
-        writes: &[(Cell, &CellValue)],
+        writes: &Writes<'_>,
         bytes: &[u8],
     ) -> EditResult<Option<Plan>> {
         if !writes
-            .iter()
+            .values()
+            .flatten()
             .any(|(_, v)| matches!(v, CellValue::Formula(_)))
             && !book.has_formulas(&mut session.parts)?
         {
@@ -239,10 +239,8 @@ impl Calculation<'_> {
         hash.update(&(max_cells as u64).to_le_bytes());
         hash.update(&self.remaining.to_le_bytes());
         hash.update(&[u8::from(date_1904)]);
-        hash.update(&(target.name.len() as u64).to_le_bytes());
-        hash.update(target.name.as_bytes());
         let mut workbook = Workbook::default();
-        let mut changes = Vec::with_capacity(writes.len());
+        let mut changes = Vec::new();
         let strings = book.strings(&mut session.parts)?;
         let mut count = 0usize;
         let mut arrays = Vec::new();
@@ -277,7 +275,10 @@ impl Calculation<'_> {
                 }
             }
             groups.expand(&mut model, &mut arrays, &mut budget)?;
-            if sheet.path == target.path {
+            if let Some(writes) = writes.get(sheet.name.as_str()) {
+                hash.update(&(sheet.name.len() as u64).to_le_bytes());
+                hash.update(sheet.name.as_bytes());
+                hash.update(&(writes.len() as u64).to_le_bytes());
                 for &(at, new) in writes {
                     let at = pos(at)?;
                     let shown = Shown::of(new)?;
@@ -309,7 +310,7 @@ impl Calculation<'_> {
                         }
                     };
                     changes.push(Change {
-                        address: CellAddress::new(&target.name, at),
+                        address: CellAddress::new(&sheet.name, at),
                         before,
                     });
                 }

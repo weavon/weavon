@@ -14,6 +14,7 @@ use crate::gather::Gather as _;
 
 pub(super) enum TextOp<'a> {
     Set(&'a str),
+    Patch(&'a str),
     Replace { find: &'a str, replace: &'a str },
     Fill(&'a BTreeMap<String, String>),
 }
@@ -21,7 +22,7 @@ pub(super) enum TextOp<'a> {
 impl TextOp<'_> {
     pub(super) fn expected(&self, before: &str, budget: &mut Budget) -> EditResult<String> {
         match self {
-            TextOp::Set(text) => {
+            TextOp::Set(text) | TextOp::Patch(text) => {
                 budget.take(text.len())?;
                 Ok((*text).to_owned())
             }
@@ -125,13 +126,13 @@ fn edit_paragraph(
             .children(node)
             .filter(|&child| tree.is(child, Vocab::Drawing, "fld"))
             .gather(),
-        TextOp::Replace { .. } | TextOp::Fill(_) => Vec::new(),
+        TextOp::Replace { .. } | TextOp::Fill(_) | TextOp::Patch(_) => Vec::new(),
     };
     if old == new && fields.is_empty() {
         return Ok(None);
     }
     let mut bytes = match op {
-        TextOp::Set(text) => {
+        TextOp::Set(text) | TextOp::Patch(text) => {
             let mut edits: Vec<Splice> = fields
                 .into_iter()
                 .map(|field| markup::remove(tree, field))
@@ -144,13 +145,14 @@ fn edit_paragraph(
         TextOp::Replace { .. } | TextOp::Fill(_) => tree.slice(outer).to_vec(),
     };
     match op {
-        TextOp::Set(text) => {
+        TextOp::Set(text) | TextOp::Patch(text) => {
             if !old.is_empty() {
-                replace_in(&mut bytes, &bindings, old, text)?;
+                let find = matches!(op, TextOp::Set(_)).then_some(old);
+                replace_in(&mut bytes, &bindings, find, text)?;
             }
         }
         TextOp::Replace { find, replace } => {
-            replace_in(&mut bytes, &bindings, find, replace)?;
+            replace_in(&mut bytes, &bindings, Some(find), replace)?;
         }
         TextOp::Fill(values) => {
             let mut found: Vec<(&str, &String)> = Vec::new();
@@ -165,10 +167,10 @@ fn edit_paragraph(
             let texts = std::iter::once(old).chain(found.iter().map(|(_, value)| value.as_str()));
             let ch = fill::marker_char(texts)?;
             for (idx, (exact, _)) in found.iter().enumerate() {
-                replace_in(&mut bytes, &bindings, exact, &fill::marker(ch, idx))?;
+                replace_in(&mut bytes, &bindings, Some(exact), &fill::marker(ch, idx))?;
             }
             for (idx, (_, value)) in found.iter().enumerate() {
-                replace_in(&mut bytes, &bindings, &fill::marker(ch, idx), value)?;
+                replace_in(&mut bytes, &bindings, Some(&fill::marker(ch, idx)), value)?;
             }
         }
     }
@@ -178,12 +180,16 @@ fn edit_paragraph(
 fn replace_in(
     bytes: &mut Vec<u8>,
     bindings: &[(&str, &str)],
-    old: &str,
+    old: Option<&str>,
     new: &str,
 ) -> EditResult<()> {
     let text = extract_run_text_with_namespaces(bytes, 0..bytes.len(), Dialect::Drawing, bindings)
         .map_err(|error| edit_err!(Parse, "A paragraph is not valid: {}", error))?;
-    let plan = match text.plan_replace(bytes, old, new, true) {
+    let result = match old {
+        Some(old) => text.plan_replace(bytes, old, new, true),
+        None => text.plan_set(bytes, new),
+    };
+    let plan = match result {
         Ok(plan) => plan,
         Err(ReplaceError::NoMatch) => return Ok(()),
         Err(error @ (ReplaceError::EmptyOld | ReplaceError::InvalidChar { .. })) => {

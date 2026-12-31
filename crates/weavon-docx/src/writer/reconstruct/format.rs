@@ -214,6 +214,28 @@ impl Emitter<'_> {
                         _ => xml.raw("<w:r><w:br/></w:r>"),
                     }
                 }
+                src::RunKind::BookmarkStart { name } => {
+                    let id = self.bookmark_ids.len() as u64 + 1;
+                    if self
+                        .bookmark_ids
+                        .insert(name.to_string(), Some(id))
+                        .is_some()
+                    {
+                        return Err(unsupported().into());
+                    }
+                    xml.fill(
+                        "<w:bookmarkStart w:id=\"\0\" w:name=\"\0\" />",
+                        &[Arg::U64(id), Arg::Esc(name)],
+                    );
+                }
+                src::RunKind::BookmarkEnd { name } => {
+                    let id = self
+                        .bookmark_ids
+                        .get_mut(name.as_str())
+                        .and_then(Option::take)
+                        .ok_or_else(unsupported)?;
+                    super::super::xml::bookmark_end(xml, Some(id));
+                }
                 src::RunKind::HyperlinkStart { target } if !in_link && !in_field => {
                     match target {
                         src::LinkTarget::External { url } => {
@@ -223,6 +245,7 @@ impl Emitter<'_> {
                             xml.raw(" w:history=\"1\">");
                         }
                         src::LinkTarget::Bookmark { name } => {
+                            self.targets.push(name.to_string());
                             xml.raw("<w:hyperlink");
                             attr(xml, "w:anchor", Arg::Esc(name));
                             xml.raw(" w:history=\"1\">");

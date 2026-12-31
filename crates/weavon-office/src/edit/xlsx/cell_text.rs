@@ -123,6 +123,7 @@ pub(super) fn apply(
     }
     session.parts.splice(&part, splices)?;
     Ok(Written {
+        name: sheet.name.clone(),
         path: sheet.path.clone(),
         cells,
         formulas: false,

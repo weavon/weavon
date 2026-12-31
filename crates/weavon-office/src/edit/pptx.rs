@@ -63,6 +63,13 @@ pub enum PptxEdit {
         /// The new text. It cannot hold a carriage return.
         text: String,
     },
+    /// Change the text of one paragraph, keeping the runs outside the changed span.
+    PatchText {
+        /// The paragraph.
+        target: TextTarget,
+        /// The new paragraph text.
+        text: String,
+    },
     /// Replaces `find` with `replace` in the paragraphs of `target`. A
     /// match can cross runs but not paragraphs. With `all` false, `find`
     /// must occur exactly once.
@@ -195,9 +202,13 @@ fn apply(bytes: &[u8], edit: &PptxEdit, options: &EditOptions) -> EditResult<Edi
     let deck = Deck::open(&mut session.parts)?;
     let mut budget = Budget::new(options.limits());
     match edit {
-        PptxEdit::SetText { target, text } => {
+        PptxEdit::SetText { target, text } | PptxEdit::PatchText { target, text } => {
             let (page, targets) = resolve(&mut session, &deck, target, Reach::One)?;
-            let op = TextOp::Set(text);
+            let op = if matches!(edit, PptxEdit::PatchText { .. }) {
+                TextOp::Patch(text)
+            } else {
+                TextOp::Set(text)
+            };
             let change = text::edit_slide(&mut session, &deck, page, &targets, &op, &mut budget)?;
             finish_text(session, bytes, vec![change])
         }
@@ -302,6 +313,10 @@ fn target_part(edit: &PptxEdit) -> Option<&Part> {
             target: TextTarget::Part(part),
             ..
         }
+        | PptxEdit::PatchText {
+            target: TextTarget::Part(part),
+            ..
+        }
         | PptxEdit::ReplaceText {
             target: TextTarget::Part(part),
             ..
@@ -309,9 +324,10 @@ fn target_part(edit: &PptxEdit) -> Option<&Part> {
         | PptxEdit::DuplicateSlide { slide: part, .. }
         | PptxEdit::DeleteSlide { slide: part }
         | PptxEdit::MoveSlide { slide: part, .. } => Some(part),
-        PptxEdit::SetText { .. } | PptxEdit::ReplaceText { .. } | PptxEdit::InsertSlide { .. } => {
-            None
-        }
+        PptxEdit::SetText { .. }
+        | PptxEdit::PatchText { .. }
+        | PptxEdit::ReplaceText { .. }
+        | PptxEdit::InsertSlide { .. } => None,
     }
 }
 

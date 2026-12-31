@@ -79,6 +79,7 @@ pub(super) struct Node {
 pub(super) struct PartTree {
     pub(super) nodes: Vec<Node>,
     pub(super) annotation_ids: Vec<u32>,
+    review: Vec<Range<usize>>,
     pub(super) strict: bool,
     scopes: Vec<Scope>,
 }
@@ -97,6 +98,24 @@ pub(super) struct WordPrefix {
 }
 
 impl PartTree {
+    pub(super) fn check_review(
+        &self,
+        range: Range<usize>,
+        path: &str,
+    ) -> super::error::EditResult<()> {
+        if self
+            .review
+            .iter()
+            .any(|r| range.start < r.end && r.start < range.end)
+        {
+            return Err(super::error::DocxEditError::verify_box(
+                Some(path),
+                "The edit overlaps a tracked revision or comment range",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn word_prefix(&self, at: usize, preferred: &str) -> WordPrefix {
         let bindings = self.bindings(at);
         let resolve = |prefix: &str| {
@@ -200,6 +219,7 @@ struct Open<'s> {
     scope: Option<usize>,
     node: Option<usize>,
     skipped: bool,
+    revision: bool,
 }
 
 pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
@@ -215,6 +235,7 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
     let mut bindings: Vec<(&str, Cow<'_, str>)> = Vec::new();
     let mut skip_depth = 0usize;
     let mut root_seen = false;
+    let mut comments = Vec::new();
     let mut scanner = Scanner::new(part);
     loop {
         let start = scanner.position();
@@ -267,6 +288,21 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                         .filter(|&id| id <= MAX_ANNOTATION_ID),
                 );
                 let (namespace, local) = resolve(&bindings, qname);
+                if namespace == Namespace::Word && skip_depth == 0 {
+                    match local {
+                        "commentRangeStart" => {
+                            comments.push(tree.review.len());
+                            tree.review.push(start..part.len());
+                        }
+                        "commentRangeEnd" => {
+                            if let Some(range) = comments.pop().and_then(|i| tree.review.get_mut(i))
+                            {
+                                range.end = end;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 let skipped = matches!(
                     (namespace, local),
                     (Namespace::Word, "del" | "moveFrom") | (Namespace::Compatibility, "Fallback")
@@ -305,6 +341,8 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                     scope,
                     node,
                     skipped,
+                    revision: namespace == Namespace::Word
+                        && matches!(local, "ins" | "del" | "moveFrom" | "moveTo"),
                 };
                 if token.kind == Kind::Start {
                     stack.push(open);
@@ -369,6 +407,9 @@ fn close(
         && let Some(scope) = open.scope.and_then(|idx| tree.scopes.get_mut(idx))
     {
         scope.end = end_tag.end;
+    }
+    if open.revision {
+        tree.review.push(open.start..end_tag.end);
     }
     bindings.truncate(open.bindings);
     *skip_depth = skip_depth.saturating_sub(usize::from(open.skipped));

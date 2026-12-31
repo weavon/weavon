@@ -346,6 +346,35 @@ pub struct ReplacePlan {
     pub matches: Vec<Range<usize>>,
 }
 
+/// Return the changed byte range and its replacement, aligned to Unicode characters.
+/// A pure insertion includes one adjacent character to select its formatting run.
+pub fn changed_span<'a>(before: &str, after: &'a str) -> (Range<usize>, &'a str) {
+    let mut start = before
+        .chars()
+        .zip(after.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(ch, _)| ch.len_utf8())
+        .sum::<usize>();
+    let mut suffix = before[start..]
+        .chars()
+        .rev()
+        .zip(after[start..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(ch, _)| ch.len_utf8())
+        .sum::<usize>();
+    if start + suffix == before.len() && before != after {
+        if let Some(ch) = before[..start].chars().next_back() {
+            start -= ch.len_utf8();
+        } else if let Some(ch) = before.chars().next() {
+            suffix -= ch.len_utf8();
+        }
+    }
+    (
+        start..before.len() - suffix,
+        &after[start..after.len() - suffix],
+    )
+}
+
 impl RunText {
     /// Returns the logical text. A `\n` separates the text of two paragraphs.
     pub fn text(&self) -> &str {
@@ -381,17 +410,7 @@ impl RunText {
         if old.is_empty() {
             return Err(ReplaceError::EmptyOld);
         }
-        let invalid = first_invalid_xml_char(new)
-            .map(|(offset, _)| offset)
-            .into_iter()
-            .chain(new.find('\r'))
-            .min();
-        if let Some(offset) = invalid {
-            return Err(ReplaceError::InvalidChar { offset });
-        }
-        if part.get(self.scope.clone()).map(crc32_bytes) != Some(self.checksum) {
-            return Err(ReplaceError::PartChanged);
-        }
+        self.validate_replacement(part, new)?;
         let matches = self.find(old);
         match matches.len() {
             0 => return Err(ReplaceError::NoMatch),
@@ -404,6 +423,46 @@ impl RunText {
             }
             _ => {}
         }
+        self.plan(part, matches, new)
+    }
+
+    /// Change one paragraph, keeping the runs of its common prefix and suffix.
+    pub fn plan_set(&self, part: &[u8], new: &str) -> Result<ReplacePlan, ReplaceError> {
+        self.validate_replacement(part, new)?;
+        let (range, replacement) = changed_span(&self.text, new);
+        if range.is_empty() {
+            return Err(ReplaceError::NoMatch);
+        }
+        let first = self.pieces.partition_point(|p| p.text.end <= range.start);
+        let last = self.pieces.partition_point(|p| p.text.start < range.end);
+        let pieces = self.pieces.get(first..last).ok_or(ReplaceError::NoMatch)?;
+        if pieces.first().map(|p| p.segment) != pieces.last().map(|p| p.segment) {
+            return Err(ReplaceError::NoMatch);
+        }
+        self.plan(part, vec![range], replacement)
+    }
+
+    fn validate_replacement(&self, part: &[u8], new: &str) -> Result<(), ReplaceError> {
+        let invalid = first_invalid_xml_char(new)
+            .map(|(offset, _)| offset)
+            .into_iter()
+            .chain(new.find('\r'))
+            .min();
+        if let Some(offset) = invalid {
+            return Err(ReplaceError::InvalidChar { offset });
+        }
+        if part.get(self.scope.clone()).map(crc32_bytes) != Some(self.checksum) {
+            return Err(ReplaceError::PartChanged);
+        }
+        Ok(())
+    }
+
+    fn plan(
+        &self,
+        part: &[u8],
+        matches: Vec<Range<usize>>,
+        new: &str,
+    ) -> Result<ReplacePlan, ReplaceError> {
         let splices = self
             .splices(part, &matches, new)
             .map_err(ReplaceError::Conflict)?;

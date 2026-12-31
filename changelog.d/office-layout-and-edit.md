@@ -4,9 +4,13 @@
 - PowerPoint theme, placeholder, table, and DrawingML geometry scene resolution (`weavon-pptx-scene`) with bounded guide evaluation.
 - Spreadsheet formula dependency tracking and host calculation hooks (`weavon-xlsx-adapter`), plus `--recalculate` on `weavon edit` and `Number` re-exported from `weavon::edit::calculation`.
 - Revision-bound document selection and patch commands `weavon edit checkout` and `weavon edit commit` (`weavon-agent-edit`).
-- DOCX scene reconstruction behind `-V docx-reconstruct=true`, preserving hyperlinks, tab formatting, run borders and shading, themed RGB links, four-slot font sets, section columns, page numbering formats, vertical alignment, and offset table rows.
+- DOCX scene reconstruction behind `-V docx-reconstruct=true`, preserving hyperlinks and their bookmark destinations, tab formatting, run borders and shading, themed RGB links, four-slot font sets, section columns, page numbering formats, vertical alignment, and offset table rows.
 
 ### Fixed
+
+- Keep unchanged Word and PowerPoint text formatting and Word review ranges when committing a checkout.
+- Accept CRLF line endings in checkout files.
+- Show each shared formula at its own cell address and commit all workbook changes in one transaction.
 
 - Preserve carriage returns in cached XLSX formula string results during recalculation.
 - Strip paragraph mark revision tags from the generated run properties when filling an empty tracked Word paragraph.

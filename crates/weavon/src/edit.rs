@@ -375,7 +375,16 @@ fn apply(
             let fill = FillOptions::default().with_missing(*missing);
             docx(fill_docx_template(bytes, source, data, &fill, limits))
         }
-        Op::Xlsx(edit) => office(edit_xlsx_calculated(bytes, edit, &options, calculation)),
+        Op::Xlsx(edit) => {
+            let result = edit_xlsx_calculated(bytes, edit, &options, calculation);
+            if matches!(edit, XlsxEdit::PatchCells(_))
+                && let Err(error) = &result
+                && let Some(crate::locator::Loc::Locator(loc)) = error.loc()
+            {
+                return Err(app(format_args!("{loc}: {error}")));
+            }
+            office(result)
+        }
         Op::XlsxChart { range, spec } => {
             office(embed_xlsx_range_chart(bytes, range, spec, &options))
         }
