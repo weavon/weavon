@@ -16,6 +16,7 @@ pub(super) struct Snapshot {
     pub(super) pending: Vec<Tok>,
     pub(super) pending_origins: Vec<(usize, Origin)>,
     pub(super) last_origin: Option<Origin>,
+    last_popped_included: bool,
     pub(super) recorders: RecordMark,
     pub(super) quote_kinds: usize,
     numbers: NumberMark,
@@ -37,6 +38,7 @@ impl Cold<'_, '_, '_> {
             pending: self.pending.clone(),
             pending_origins: self.pending_origins.clone(),
             last_origin: self.last_origin,
+            last_popped_included: self.last_popped_included,
             recorders: self.recorders.mark(),
             quote_kinds: self.quote_kinds.len(),
             numbers: self.number_mark(),
@@ -49,6 +51,7 @@ impl Cold<'_, '_, '_> {
         self.pending = snapshot.pending;
         self.pending_origins = snapshot.pending_origins;
         self.last_origin = snapshot.last_origin;
+        self.last_popped_included = snapshot.last_popped_included;
         self.expansion_call = None;
         self.truncate_pending_tables(0);
         self.math_failed = false;

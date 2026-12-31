@@ -210,8 +210,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             let depth = self.next_depth();
             let call = self.take_call_origin();
             self.bump();
+            let mut ended_include = self.last_popped_included;
             self.skip_word_spaces();
-            self.push_macro(&name, depth, &definition, &[], call)?;
+            ended_include |= self.last_popped_included;
+            self.push_macro(&name, depth, &definition, &[], call, ended_include)?;
         }
         Ok(())
     }

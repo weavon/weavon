@@ -807,3 +807,227 @@ fn completeness_states_and_mixed_pdf_missing_pages() {
     assert!(!partial_strict.status.success(), "{partial_strict:?}");
     assert!(!work.0.join("partial.txt").exists());
 }
+
+#[cfg(feature = "index")]
+#[test]
+fn missing_include_and_pdf_skipped_stream_report_missing_content() {
+    let work = Work::new();
+    let run = |args: &[&str]| {
+        Command::new(WEAVON)
+            .current_dir(&work.0)
+            .args(args)
+            .output()
+            .expect("run weavon")
+    };
+
+    let tex_dir = work.0.join("missing_inc");
+    fs::create_dir_all(&tex_dir).unwrap();
+    fs::write(
+        tex_dir.join("main.tex"),
+        "\\documentclass{article}\n\\begin{document}\nOpen.\n\n\\input{missingChapter}\n\nAfter.\n\\end{document}\n",
+    )
+    .unwrap();
+
+    for args in [
+        ["extract", "missing_inc/main.tex", "--format=json"],
+        ["read", "missing_inc/main.tex", "--json"],
+    ] {
+        let out = run(&args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let v: Value = serde_json::from_slice(&out.stdout).expect("json");
+        assert_eq!(v["complete"], false, "{args:?} {v}");
+        assert_eq!(v["completeness"], "missing_content", "{args:?} {v}");
+        assert!(
+            v["missing_sections"]
+                .as_array()
+                .expect("missing_sections")
+                .iter()
+                .any(|s| s.as_str().is_some_and(|m| m.contains("missingChapter"))),
+            "{args:?} expected missingChapter in missing_sections: {v}"
+        );
+    }
+    let idx_tex = run(&["index", "missing_inc", "--json"]);
+    assert!(idx_tex.status.success(), "{idx_tex:?}");
+    let itv: Value = serde_json::from_slice(&idx_tex.stdout).expect("index tex json");
+    assert_eq!(itv["complete"], false, "{itv}");
+    assert!(
+        itv["failed"][0]["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("missingChapter")),
+        "expected missingChapter in index failure: {itv}"
+    );
+
+    let pdf_dir = work.0.join("damaged");
+    fs::create_dir_all(&pdf_dir).unwrap();
+    let objs: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /Contents [4 0 R 5 0 R] /Resources << /Font << /F1 6 0 R >> >> >>".to_vec(),
+        stream("/Filter /BadA ", b"bad"),
+        stream("", b"BT /F1 12 Tf 72 720 Td (Kept) Tj ET"),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+    ];
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (idx, body) in objs.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n", idx + 1).as_bytes());
+        pdf.extend_from_slice(body);
+        pdf.extend_from_slice(b"\nendobj\n");
+    }
+    let start = pdf.len();
+    pdf.extend_from_slice(b"xref\n0 7\n0000000000 65535 f \n");
+    for off in offsets {
+        pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!("trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n").as_bytes(),
+    );
+    fs::write(pdf_dir.join("bad.pdf"), &pdf).unwrap();
+
+    for args in [
+        ["extract", "damaged/bad.pdf", "--format=json"],
+        ["read", "damaged/bad.pdf", "--json"],
+    ] {
+        let out = run(&args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let v: Value = serde_json::from_slice(&out.stdout).expect("json");
+        assert_eq!(v["complete"], false, "{args:?} {v}");
+        assert_eq!(v["completeness"], "missing_content", "{args:?} {v}");
+        assert_eq!(v["missing_pages"], json!([1]), "{args:?} {v}");
+    }
+    let idx_pdf = run(&["index", "damaged", "--json"]);
+    assert!(idx_pdf.status.success(), "{idx_pdf:?}");
+    let ipv: Value = serde_json::from_slice(&idx_pdf.stdout).expect("index pdf json");
+    assert_eq!(ipv["complete"], false, "{ipv}");
+    assert!(
+        ipv["failed"][0]["error"]
+            .as_str()
+            .is_some_and(|e| e.contains('1')),
+        "expected page 1 in index failure: {ipv}"
+    );
+}
+
+#[cfg(feature = "index")]
+#[test]
+fn selected_pptx_slide_scopes_intentional_omissions() {
+    let work = Work::new();
+    let run = |args: &[&str]| {
+        Command::new(WEAVON)
+            .current_dir(&work.0)
+            .args(args)
+            .output()
+            .expect("run weavon")
+    };
+    work.put(
+        "deck.md",
+        "# First slide\n\nVisible body.\n\n::: notes\nPrivate speaker note.\n:::\n\n# Second slide\n\nVisible ending.\n",
+    );
+    assert!(run(&["deck.md", "-o", "deck.pptx"]).status.success());
+
+    let slide2 = run(&["read", "deck.pptx#p2", "--json"]);
+    assert!(slide2.status.success(), "{slide2:?}");
+    let s2: Value = serde_json::from_slice(&slide2.stdout).expect("slide 2 json");
+    assert_eq!(s2["complete"], true, "{s2}");
+    assert_eq!(s2["completeness"], "complete", "{s2}");
+    assert_eq!(s2["intentional_omissions"], json!([]), "{s2}");
+
+    let slide1 = run(&["read", "deck.pptx#p1", "--json"]);
+    assert!(slide1.status.success(), "{slide1:?}");
+    let s1: Value = serde_json::from_slice(&slide1.stdout).expect("slide 1 json");
+    assert_eq!(s1["complete"], true, "{s1}");
+    assert_eq!(s1["completeness"], "intentionally_omitted", "{s1}");
+    assert!(
+        s1["intentional_omissions"]
+            .as_array()
+            .expect("intentional_omissions")
+            .iter()
+            .any(|m| m.as_str().is_some_and(|s| s.contains("Slide 1"))),
+        "{s1}"
+    );
+}
+
+#[cfg(feature = "index")]
+#[test]
+fn older_index_version_reextracts_under_completeness_policy() {
+    use std::time::SystemTime;
+    use weavon_index::{
+        BlockKind, BlockLocator, DocPath, DocumentText, FileStamp, IndexBuilder, IndexConfig,
+        Interrupt, SourceDocument, TextBlock,
+    };
+
+    fn crc32(bytes: &[u8]) -> [u8; 4] {
+        let mut crc = 0xffff_ffffu32;
+        for (idx, &byte) in bytes.iter().enumerate() {
+            let b = if (24..28).contains(&idx) { 0 } else { byte };
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+            }
+        }
+        (!crc).to_le_bytes()
+    }
+
+    let work = Work::new();
+    let dir = work.0.join("before");
+    fs::create_dir_all(dir.join(".weavon/index")).unwrap();
+    let chapter = dir.join("chapter.tex");
+    let content = b"Opening.\n\n\\customsection{This entire section carries real substantive prose that must not vanish without a warning.}\n\nClosing.\n";
+    fs::write(&chapter, content).unwrap();
+    let meta = fs::metadata(&chapter).unwrap();
+    let since_epoch = meta
+        .modified()
+        .unwrap()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap();
+    let stamp = FileStamp {
+        mtime_secs: i64::try_from(since_epoch.as_secs()).unwrap(),
+        mtime_nanos: since_epoch.subsec_nanos(),
+        size: meta.len(),
+    };
+    let mut builder = IndexBuilder::new(IndexConfig::default());
+    builder
+        .insert(SourceDocument {
+            path: DocPath::new("chapter.tex").unwrap(),
+            stamp,
+            content_hash: weavon::shared::sha256(content),
+            text: DocumentText {
+                format: "latex".to_owned(),
+                title: "Opening.".to_owned(),
+                ids: String::new(),
+                blocks: vec![TextBlock {
+                    kind: BlockKind::Body,
+                    locator: BlockLocator::new("b1").unwrap(),
+                    text: "Opening.".to_owned(),
+                    source_span: None,
+                }],
+            },
+        })
+        .unwrap();
+    let mut v3 = builder.encode(&Interrupt::none()).unwrap();
+    v3[8..10].copy_from_slice(&3u16.to_le_bytes());
+    let checksum = crc32(&v3);
+    v3[24..28].copy_from_slice(&checksum);
+    fs::write(dir.join(".weavon/index/index.wvidx"), &v3).unwrap();
+
+    let out = Command::new(WEAVON)
+        .current_dir(&work.0)
+        .args(["index", "before", "--json"])
+        .output()
+        .expect("run weavon index");
+    assert!(out.status.success(), "{out:?}");
+    let v: Value = serde_json::from_slice(&out.stdout).expect("index json");
+    assert_eq!(v["complete"], false, "{v}");
+    assert_eq!(v["unchanged"], 0, "{v}");
+    assert!(
+        v["failed"]
+            .as_array()
+            .expect("failed")
+            .iter()
+            .any(|row| row["path"]
+                .as_str()
+                .is_some_and(|p| p.contains("chapter.tex"))),
+        "expected chapter.tex in failed list: {v}"
+    );
+}

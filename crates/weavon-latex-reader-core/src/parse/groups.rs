@@ -21,54 +21,81 @@ impl Parser<'_, '_> {
         if self.late.get() || self.is_late() {
             return GroupEnds(Vec::new());
         }
-        let mut open: Vec<OpenGroup> = Vec::new();
-        let mut ends = vec![None; tokens.len()];
-        let mut env_depth = 0isize;
-        let mut index = 0u32;
-        let compat = !self.native_features;
-        for part in tokens.chunks(DEADLINE_STEPS) {
-            if self.is_late() {
-                break;
-            }
-            for tok in part {
-                match tok.tag() {
-                    KindTag::Open => open.push(OpenGroup {
-                        index: index as usize,
-                        env_depth,
-                        min_env_depth: env_depth,
-                    }),
-                    KindTag::Close => {
-                        if let Some(frame) = open.pop() {
-                            let unmatched = frame.min_env_depth < frame.env_depth;
-                            if let Some(parent) = open.last_mut() {
-                                parent.min_env_depth =
-                                    parent.min_env_depth.min(frame.min_env_depth);
-                            }
-                            if let Some(end) = ends.get_mut(frame.index) {
-                                let encoded = index | if unmatched { UNMATCHED_END_BIT } else { 0 };
-                                *end = NonZeroU32::new(encoded);
-                            }
+        match_groups_inner(tokens, !self.native_features, self.context, Some(self)).unwrap_or_else(
+            |_| {
+                self.late.set(true);
+                GroupEnds(Vec::new())
+            },
+        )
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn match_literal_groups(tokens: &[Tok], context: &Context) -> R<GroupEnds> {
+    match_groups_inner(tokens, false, context, None)
+}
+
+#[inline(never)]
+fn match_groups_inner(
+    tokens: &[Tok],
+    compat: bool,
+    context: &Context,
+    parser: Option<&Parser<'_, '_>>,
+) -> R<GroupEnds> {
+    let literal_only = parser.is_none();
+    let mut open: Vec<OpenGroup> = Vec::new();
+    let mut ends = vec![None; tokens.len()];
+    let mut env_depth = 0isize;
+    let mut index = 0u32;
+    for part in tokens.chunks(DEADLINE_STEPS) {
+        if context.check_deadline().is_err() {
+            return Err(Stop::Late);
+        }
+        for tok in part {
+            let tag = if literal_only {
+                tok.literal_tag()
+            } else {
+                tok.tag()
+            };
+            match tag {
+                KindTag::Open => open.push(OpenGroup {
+                    index: index as usize,
+                    env_depth,
+                    min_env_depth: env_depth,
+                }),
+                KindTag::Close => {
+                    if let Some(frame) = open.pop() {
+                        let unmatched = !literal_only && frame.min_env_depth < frame.env_depth;
+                        if !literal_only && let Some(parent) = open.last_mut() {
+                            parent.min_env_depth = parent.min_env_depth.min(frame.min_env_depth);
+                        }
+                        if let Some(end) = ends.get_mut(frame.index) {
+                            let encoded = index | if unmatched { UNMATCHED_END_BIT } else { 0 };
+                            *end = NonZeroU32::new(encoded);
                         }
                     }
-                    KindTag::Word => {
+                }
+                KindTag::Word => {
+                    if let Some(p) = parser {
                         let len = tok.span.len();
-                        if len == 4 && self.is_word(tok, "end") {
+                        if len == 4 && p.is_word(tok, "end") {
                             env_depth -= 1;
                             if let Some(top) = open.last_mut()
                                 && env_depth < top.min_env_depth
                             {
                                 top.min_env_depth = env_depth;
                             }
-                        } else if len == 6 && self.is_word(tok, "begin") {
+                        } else if len == 6 && p.is_word(tok, "begin") {
                             env_depth += 1;
                         } else if compat && len == 7 {
-                            if self.is_word(tok, "bgroup") {
+                            if p.is_word(tok, "bgroup") {
                                 open.push(OpenGroup {
                                     index: index as usize,
                                     env_depth,
                                     min_env_depth: env_depth,
                                 });
-                            } else if self.is_word(tok, "egroup")
+                            } else if p.is_word(tok, "egroup")
                                 && let Some(frame) = open.pop()
                             {
                                 let unmatched = frame.min_env_depth < frame.env_depth;
@@ -84,13 +111,13 @@ impl Parser<'_, '_> {
                             }
                         }
                     }
-                    _ => {}
                 }
-                index += 1;
+                _ => {}
             }
+            index += 1;
         }
-        GroupEnds(ends)
     }
+    Ok(GroupEnds(ends))
 }
 
 /// The group depth before each input token, in one pass. With it, a scan

@@ -158,6 +158,17 @@ impl SlideReader<'_, '_> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
+    fn emit_omitted(&mut self, number: usize, suffix: &str) {
+        let mut msg = String::with_capacity(12 + suffix.len());
+        msg.push_str("Slide ");
+        weavon_data::push_u64(&mut msg, number as u64);
+        msg.push_str(suffix);
+        self.context
+            .emit_diagnostic(weavon_core::Diagnostic::info("I_OMITTED_BY_OPTION", msg));
+    }
+
     fn slide(
         &mut self,
         path: &str,
@@ -169,10 +180,7 @@ impl SlideReader<'_, '_> {
         let hidden = show == Some("0") || (self.native && show == Some("false"));
         if hidden && !self.include_hidden {
             if self.native && !self.preserve_shadow {
-                self.context.emit_diagnostic(weavon_core::Diagnostic::info(
-                    "I_OMITTED_BY_OPTION",
-                    format!("Slide {number} was omitted because it is hidden."),
-                ));
+                self.emit_omitted(number, " was omitted because it is hidden.");
             }
             return Ok(None);
         }
@@ -258,10 +266,7 @@ impl SlideReader<'_, '_> {
             && let Ok(parsed) = self.package.xml(path)
             && notes_slide_has_text(&parsed.root)
         {
-            self.context.emit_diagnostic(weavon_core::Diagnostic::info(
-                "I_OMITTED_BY_OPTION",
-                format!("Slide {number} speaker notes were omitted by default."),
-            ));
+            self.emit_omitted(number, " speaker notes were omitted by default.");
         }
         if self.include_notes
             && let Some(path) = &notes_path

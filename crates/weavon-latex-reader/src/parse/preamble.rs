@@ -57,14 +57,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 .peek_raw()
                 .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
             {
+                if self.native_features && !self.literal_group_closes_ahead()? {
+                    self.bump();
+                    return Ok(Item::Read);
+                }
                 self.bump();
-                let snap = self.native_features.then(|| self.snapshot()).flatten();
                 if !self.skip_until_close_or_end_checked()? {
-                    if let Some(snap) = snap {
-                        self.restore(snap);
-                    } else {
-                        self.ends_inside("unexpected end of input")?;
-                    }
+                    self.ends_inside("unexpected end of input")?;
                 }
                 return Ok(Item::Read);
             }

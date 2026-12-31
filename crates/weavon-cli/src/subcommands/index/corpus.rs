@@ -282,7 +282,7 @@ impl Source {
         let loaded = load_bytes(bytes, name, &options, &mut context)?;
         let parts = block_parts(&loaded.format, &loaded.doc.blocks);
         Ok(Source {
-            coverage: ExtractionCoverage::from_diagnostics(context.diagnostics()),
+            coverage: ExtractionCoverage::from_context(&context),
             about: DocumentText {
                 title: title(&loaded.doc),
                 ids: ids(&loaded.doc),

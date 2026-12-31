@@ -10,271 +10,10 @@ use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 /// document body skips substantive prose or structural commands.
 pub const CONTENT_SKIPPED_DIAGNOSTIC_CODE: &str = "W_LATEX_CONTENT_SKIPPED";
 
-/// Emits [`CONTENT_SKIPPED_DIAGNOSTIC_CODE`] when `raw` skips substantive body
-/// content rather than a benign layout or metadata command.
-pub fn warn_substantive_skipped_latex(raw: &str, pos: &SourcePos, context: &mut Context) {
-    let Some(command) = substantive_skipped_latex(raw) else {
-        return;
-    };
-    let location = if pos.source.is_empty() {
-        format!("line {}, column {}", pos.line, pos.column)
-    } else {
-        format!("{}, line {}, column {}", pos.source, pos.line, pos.column)
-    };
-    context.emit_diagnostic(weavon_core::Diagnostic::warning(
-        CONTENT_SKIPPED_DIAGNOSTIC_CODE,
-        format!("Skipped substantive LaTeX content in \\{command} at {location}."),
-    ));
-}
-
-/// Returns the leading command name when `raw` contains substantive body prose
-/// or structural LaTeX commands inside its braced arguments.
-pub fn substantive_skipped_latex(raw: &str) -> Option<&str> {
-    let rest = raw.strip_prefix('\\')?;
-    let name_len = rest
-        .bytes()
-        .take_while(|b| b.is_ascii_alphabetic() || *b == b'@')
-        .count();
-    let command = rest.get(..name_len)?;
-    if command.is_empty() || is_non_prose_skipped_command(command) {
-        return None;
-    }
-    let after_name = &rest[name_len..];
-    if !after_name.as_bytes().contains(&b'{') {
-        return None;
-    }
-    let content_command = matches!(
-        command,
-        "abstract"
-            | "keywords"
-            | "acknowledgments"
-            | "acknowledgements"
-            | "summary"
-            | "epigraph"
-            | "dedication"
-    );
-    let mut brace_depth = 0usize;
-    let mut bracket_depth = 0usize;
-    let mut in_comment = false;
-    let mut prose_words = 0usize;
-    let mut prose_chars = 0usize;
-    let mut seen_non_ws_in_group = false;
-    let mut blank_line_seen = false;
-    let bytes = after_name.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_comment {
-            if b == b'\n' {
-                in_comment = false;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'%' {
-            in_comment = true;
-            i += 1;
-            continue;
-        }
-        if b == b'\\' {
-            i += 1;
-            if i < bytes.len() {
-                if bytes[i].is_ascii_alphabetic() || bytes[i] == b'@' {
-                    let start = i;
-                    while i < bytes.len() && (bytes[i].is_ascii_alphabetic() || bytes[i] == b'@') {
-                        i += 1;
-                    }
-                    if brace_depth > 0 {
-                        let inner = &after_name[start..i];
-                        if matches!(
-                            inner,
-                            "section"
-                                | "subsection"
-                                | "subsubsection"
-                                | "chapter"
-                                | "part"
-                                | "paragraph"
-                                | "subparagraph"
-                                | "input"
-                                | "include"
-                        ) {
-                            return Some(command);
-                        }
-                        if matches!(inner, "begin" | "end")
-                            && after_name[i..].starts_with("{document}")
-                        {
-                            return Some(command);
-                        }
-                    }
-                } else {
-                    i += 1;
-                }
-            }
-            continue;
-        }
-        if brace_depth == 0 {
-            if b == b'[' {
-                bracket_depth += 1;
-            } else if b == b']' {
-                bracket_depth = bracket_depth.saturating_sub(1);
-            } else if b == b'{' && bracket_depth == 0 {
-                brace_depth = 1;
-                seen_non_ws_in_group = false;
-                blank_line_seen = false;
-            }
-            i += 1;
-            continue;
-        }
-        match b {
-            b'{' => {
-                brace_depth += 1;
-                i += 1;
-            }
-            b'}' => {
-                brace_depth -= 1;
-                i += 1;
-            }
-            b'\n' => {
-                let mut j = i + 1;
-                while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
-                    j += 1;
-                }
-                if seen_non_ws_in_group && j < bytes.len() && bytes[j] == b'\n' {
-                    blank_line_seen = true;
-                }
-                i += 1;
-            }
-            b' ' | b'\t' | b'\r' => {
-                i += 1;
-            }
-            _ => {
-                if blank_line_seen {
-                    return Some(command);
-                }
-                seen_non_ws_in_group = true;
-                let ch_start = i;
-                let Some(ch) = after_name[ch_start..].chars().next() else {
-                    break;
-                };
-                if is_haskell_alpha(ch) {
-                    let mut end = ch_start + ch.len_utf8();
-                    let mut letter_count = 1usize;
-                    while let Some(next_ch) = after_name[end..].chars().next() {
-                        if is_haskell_alpha(next_ch) {
-                            end += next_ch.len_utf8();
-                            letter_count += 1;
-                        } else {
-                            break;
-                        }
-                    }
-                    let mut after_word = end;
-                    while after_word < bytes.len() && matches!(bytes[after_word], b' ' | b'\t') {
-                        after_word += 1;
-                    }
-                    let is_kv_key = after_word < bytes.len() && bytes[after_word] == b'=';
-                    if letter_count >= 2 && !is_kv_key {
-                        prose_words += 1;
-                        prose_chars += letter_count;
-                    }
-                    i = end;
-                } else {
-                    i += ch.len_utf8();
-                }
-            }
-        }
-    }
-    if (content_command && prose_words >= 3) || (prose_words >= 6 && prose_chars >= 35) {
-        Some(command)
-    } else {
-        None
-    }
-}
-
-fn is_non_prose_skipped_command(name: &str) -> bool {
-    weavon_ast::is_name!(
-        name,
-        "setcounter"
-            | "setlength"
-            | "addtolength"
-            | "pagenumbering"
-            | "thispagestyle"
-            | "pagestyle"
-            | "bibliographystyle"
-            | "bibliography"
-            | "addbibresource"
-            | "typeout"
-            | "message"
-            | "ClassWarning"
-            | "PackageWarning"
-            | "hypersetup"
-            | "geometry"
-            | "captionsetup"
-            | "lstset"
-            | "tikzset"
-            | "pgfplotsset"
-            | "usetikzlibrary"
-            | "definecolor"
-            | "colorlet"
-            | "label"
-            | "index"
-            | "phantomsection"
-            | "addcontentsline"
-            | "markboth"
-            | "markright"
-            | "fancyhead"
-            | "fancyfoot"
-            | "vspace"
-            | "hspace"
-            | "vskip"
-            | "hskip"
-            | "rule"
-            | "raisebox"
-            | "makebox"
-            | "pdfbookmark"
-            | "DeclareMathOperator"
-            | "newtheorem"
-            | "theoremstyle"
-            | "numberwithin"
-            | "counterwithin"
-            | "maketitle"
-            | "listoffigures"
-            | "listoftables"
-            | "tableofcontents"
-            | "newcommand"
-            | "renewcommand"
-            | "providecommand"
-            | "def"
-            | "edef"
-            | "gdef"
-            | "xdef"
-            | "let"
-            | "catcode"
-            | "makeatletter"
-            | "makeatother"
-            | "graphicspath"
-            | "selectlanguage"
-            | "setmainlanguage"
-            | "setdefaultlanguage"
-            | "setstretch"
-            | "linespread"
-            | "printbibliography"
-            | "nocite"
-            | "tikz"
-            | "draw"
-            | "node"
-            | "path"
-            | "fill"
-            | "shade"
-            | "clip"
-            | "coordinate"
-            | "pgfdeclarelayer"
-            | "pgfsetlayers"
-    )
-}
-
 impl<'a, 'c> Parser<'a, 'c> {
     #[inline(never)]
     pub fn unknown_inline(&mut self, source: &str, out: &mut Inlines) -> R<()> {
+        let start_origin = self.last_word_origin;
         let after_overlay = self.bumps == self.overlay_end;
         // Pandoc drops the overlay but keeps the spaces before it.
         let with_spaces;
@@ -356,18 +95,18 @@ impl<'a, 'c> Parser<'a, 'c> {
                         s.push_str(&rest);
                         s
                     };
-                    let pos = if let Some(&next) = self.tokens.get(end_pos)
-                        && next.span.is_source()
-                    {
-                        let (line, column) = self.offset_line_column(next.span.byte_start());
-                        SourcePos::new(self.source_name.clone(), line, column)
-                    } else {
-                        self.position_of_next()
-                    };
                     if warn_native {
-                        warn_substantive_skipped_latex(&raw, &pos, self.context);
+                        self.maybe_warn_substantive(&raw, start_origin);
                     }
                     if self.context.records_info() {
+                        let pos = if let Some(&next) = self.tokens.get(end_pos)
+                            && next.span.is_source()
+                        {
+                            let (line, column) = self.offset_line_column(next.span.byte_start());
+                            SourcePos::new(self.source_name.clone(), line, column)
+                        } else {
+                            self.position_of_next()
+                        };
                         self.context.report(LogMessage::SkippedContent(raw, pos));
                     }
                 }
@@ -400,16 +139,27 @@ impl<'a, 'c> Parser<'a, 'c> {
             if self.raw_tex() {
                 out.push(Inline::raw_inline(Format::new("latex"), raw));
             } else if self.field.is_none() && (self.context.records_info() || warn_native) {
-                let pos = self.position_of_next();
                 if warn_native {
-                    warn_substantive_skipped_latex(&raw, &pos, self.context);
+                    self.maybe_warn_substantive(&raw, start_origin);
                 }
                 if self.context.records_info() {
+                    let pos = self.position_of_next();
                     self.context.report(LogMessage::SkippedContent(raw, pos));
                 }
             }
         }
         Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn maybe_warn_substantive(&mut self, raw: &str, start_origin: Option<Origin>) {
+        if let Some(cmd) = (self.cold.substantive_skipped_latex)(raw) {
+            let warn_pos = start_origin
+                .map(|origin| self.origin_pos(origin))
+                .unwrap_or_else(|| self.position_of_next());
+            (self.cold.emit_substantive_skipped_latex)(cmd, &warn_pos, self.context);
+        }
     }
 
     /// Runs `read`, and keeps the tokens that it reads out of the raw text.
@@ -494,6 +244,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         let (after_groups, closed) = skip_raw_brace_groups(
             &self.tokens,
             pos,
+            &self.literal_group_ends,
             self.context,
             &mut extra_bumps,
             &mut steps,
@@ -538,12 +289,45 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 }
 
+const LOCAL_BRACE_SCAN_LIMIT: usize = 64;
+
+#[inline(never)]
+pub fn literal_group_close_in(
+    tokens: &[Tok],
+    pos: usize,
+    cache: &std::cell::OnceCell<GroupEnds>,
+    context: &Context,
+) -> R<Option<usize>> {
+    if let Some(ends) = cache.get() {
+        return Ok(ends.of(pos));
+    }
+    let limit = tokens.len().min(pos + 1 + LOCAL_BRACE_SCAN_LIMIT);
+    let mut nesting = 0usize;
+    let mut scan = pos + 1;
+    while scan < limit {
+        match tokens[scan].literal_tag() {
+            KindTag::Open => nesting += 1,
+            KindTag::Close if nesting == 0 => return Ok(Some(scan)),
+            KindTag::Close => nesting -= 1,
+            _ => {}
+        }
+        scan += 1;
+    }
+    if scan == tokens.len() {
+        return Ok(None);
+    }
+    let built = super::groups::match_literal_groups(tokens, context)?;
+    let ends = cache.get_or_init(|| built);
+    Ok(ends.of(pos))
+}
+
 /// Skips zero or more consecutive balanced `{...}` groups starting at `pos`.
 /// Returns `(new_pos, all_closed)`.
 #[inline(never)]
 pub fn skip_raw_brace_groups(
     tokens: &[Tok],
     mut pos: usize,
+    literal_group_ends: &std::cell::OnceCell<GroupEnds>,
     context: &Context,
     extra_bumps: &mut usize,
     steps: &mut usize,
@@ -552,34 +336,19 @@ pub fn skip_raw_brace_groups(
         if tok.literal_tag() != KindTag::Open {
             break;
         }
-        let group_start = pos;
-        let bumps_before = *extra_bumps;
-        pos += 1;
-        let mut nesting = 0usize;
-        let mut closed = false;
-        while let Some(&inner) = tokens.get(pos) {
-            pos += 1;
+        let Some(close) = literal_group_close_in(tokens, pos, literal_group_ends, context)? else {
+            return Ok((pos, false));
+        };
+        for inner in &tokens[pos + 1..close] {
             *steps += 1;
             if *steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
                 return Err(Stop::Late);
             }
-            match inner.literal_tag() {
-                KindTag::Open => nesting += 1,
-                KindTag::Close if nesting == 0 => {
-                    closed = true;
-                    break;
-                }
-                KindTag::Close => nesting -= 1,
-                KindTag::TextRun => {
-                    *extra_bumps += inner.raw_payload() as usize * 2 - 2;
-                }
-                _ => {}
+            if inner.literal_tag() == KindTag::TextRun {
+                *extra_bumps += inner.raw_payload() as usize * 2 - 2;
             }
         }
-        if !closed {
-            *extra_bumps = bumps_before;
-            return Ok((group_start, false));
-        }
+        pos = close + 1;
     }
     Ok((pos, true))
 }

@@ -48,6 +48,7 @@ mod preamble;
 mod quantities;
 mod raw_content;
 mod references;
+mod skipped_prose;
 mod tables;
 mod theorem;
 pub(crate) mod translations;
@@ -306,6 +307,8 @@ pub(crate) static COLD_HOOKS: ColdHooks = ColdHooks {
     block_command: |p, name, blocks| Cold(p).block_command(name, blocks),
     raw_block_command: |p, blocks| Cold(p).unknown_block_command(blocks),
     begin_environment: |p, env, blocks| Cold(p).begin_environment_entry(env, blocks),
+    substantive_skipped_latex: skipped_prose::substantive_skipped_latex,
+    emit_substantive_skipped_latex: skipped_prose::emit_substantive_skipped_latex,
 };
 
 pub(crate) fn new_parser<'a, 'c>(

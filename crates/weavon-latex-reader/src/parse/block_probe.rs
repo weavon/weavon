@@ -115,7 +115,11 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                         }
                     }
                     None if self.native_features => {
-                        self.tokens_group_mode(self.ahead(), is_group_word)
+                        if next_block != usize::MAX {
+                            GroupMode::Block
+                        } else {
+                            GroupMode::Inline
+                        }
                     }
                     None if !is_group_word => {
                         if self.group_close_in_expansion().is_some() {
@@ -478,8 +482,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
     /// For each input token, `index + 1` of the first token at or after it
     /// that is a block for [`Self::group_mode`], or `0` when none follows,
     /// plus whether any conditional or include command appears in the input.
-    /// Storing `0` for "none" keeps the buffer zero-initialized so OS pages
-    /// are only touched when a block token actually precedes them.
+    /// Entries after the last block token stay zero and are not written.
     fn next_block_tokens(&self) -> (Vec<u32>, bool) {
         if self.late.get() || self.is_late() {
             return (Vec::new(), false);
@@ -500,7 +503,9 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                 {
                     has_conditionals = true;
                 }
-                if let Some(end) = self.box_end(at) {
+                if self.native_features && tok.tag() == KindTag::Word && self.is_word(tok, "end") {
+                    after = 0;
+                } else if let Some(end) = self.box_end(at) {
                     after = next.get(end).copied().unwrap_or(0);
                 } else if self
                     .is_block_token(tok, self.tokens.get(at + 1..).unwrap_or_default().iter())

@@ -743,39 +743,15 @@ fn markdown(doc: &Pandoc, writer_name: &str, clean: bool, context: &mut Context)
 }
 
 fn extraction_json(doc: &Pandoc, format: &str, markdown: &str, context: &Context) -> String {
-    let coverage = super::document::ExtractionCoverage::from_diagnostics(context.diagnostics());
+    let coverage = super::document::ExtractionCoverage::from_context(context);
     let empty_source = doc.blocks.is_empty() && markdown.trim().is_empty();
     let completeness = coverage.completeness_str(empty_source, false);
     let mut json = JsonWriter::new();
     json.object(|w| {
         w.field_str("schema", "weavon.extract")
             .field_str("schema_version", "1.0")
-            .field_str("format", format)
-            .field_bool("complete", !coverage.has_missing())
-            .field_str("completeness", completeness)
-            .field("missing_pages", |w| {
-                w.array(|w| {
-                    for &page in &coverage.missing_pages {
-                        w.item(|w| {
-                            w.u64(u64::from(page));
-                        });
-                    }
-                });
-            })
-            .field("missing_sections", |w| {
-                w.array(|w| {
-                    for section in &coverage.missing_sections {
-                        w.item_str(section);
-                    }
-                });
-            })
-            .field("intentional_omissions", |w| {
-                w.array(|w| {
-                    for item in &coverage.intentional_omissions {
-                        w.item_str(item);
-                    }
-                });
-            });
+            .field_str("format", format);
+        coverage.write_json_fields(w, !coverage.has_missing(), completeness);
         w.field_raw("metadata", &value_to_json(&doc.meta));
         w.field_str("markdown", markdown);
         w.field("headings", |w| {

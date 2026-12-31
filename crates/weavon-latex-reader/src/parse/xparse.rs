@@ -503,11 +503,16 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let recorded = self.recorders.mark();
         let call = self.take_call_origin();
         self.bump();
+        let mut ended_include = self.last_popped_included;
         self.skip_word_spaces();
+        ended_include |= self.last_popped_included;
         let arguments = self.document_arguments(signature, None)?;
+        if !signature.0.is_empty() {
+            ended_include = self.last_popped_included;
+        }
         self.recorders.truncate(recorded);
         if let Some(arguments) = arguments {
-            self.push_macro(name, depth, definition, &arguments, call)?;
+            self.push_macro(name, depth, definition, &arguments, call, ended_include)?;
         }
         Ok(())
     }

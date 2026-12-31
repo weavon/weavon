@@ -4,6 +4,37 @@ use weavon_core::shared::is_haskell_alpha;
 use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
+    /// True when the literal `{` at the cursor has a matching literal `}` before
+    /// the end of the current stream.
+    pub(super) fn literal_group_closes_ahead(&self) -> R<bool> {
+        if !self.finished && self.pending.is_empty() && self.skips.is_empty() {
+            return Ok(
+                weavon_latex_reader_core::parse::raw_fast::literal_group_close_in(
+                    &self.tokens,
+                    self.position,
+                    &self.literal_group_ends,
+                    self.context,
+                )?
+                .is_some(),
+            );
+        }
+        let mut nesting = 0usize;
+        let mut steps = 0usize;
+        for tok in self.ahead().skip(1) {
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                return Err(Stop::Late);
+            }
+            match tok.literal_tag() {
+                KindTag::Open => nesting += 1,
+                KindTag::Close if nesting == 0 => return Ok(true),
+                KindTag::Close => nesting -= 1,
+                _ => {}
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn verbatim(&mut self, name: &str) -> R<Option<Block>> {
         let body = match self.peek_raw().copied() {
             Some(tok) if tok.tag() == KindTag::Verbatim => {
@@ -119,9 +150,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .peek_raw()
             .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
         {
-            let group_start = consumed.len();
-            let rec_mark = self.recorders.mark();
-            let origins_before = self.pending_origins.clone();
+            if !self.literal_group_closes_ahead()? {
+                break;
+            }
             let mut nesting = 0usize;
             while let Some(tok) = self.peek_raw() {
                 group_steps += 1;
@@ -140,13 +171,6 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 if tag == KindTag::Close && nesting == 0 {
                     break;
                 }
-            }
-            if nesting != 0 {
-                let unclosed: Vec<Tok> = consumed.drain(group_start..).collect();
-                self.unread(unclosed);
-                self.pending_origins = origins_before;
-                self.recorders.truncate(rec_mark);
-                break;
             }
         }
         Ok(())
@@ -273,35 +297,24 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         self.consume_raw_dimension(None);
         let mut group_rounds = Rounds::default();
+        let fragment_eof_errors =
+            !self.native_features && (self.copies > 0 || self.package_end.is_some());
         loop {
             self.round(&mut group_rounds)?;
             if self
                 .peek_raw()
                 .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
             {
-                let group_snap = self.snapshot();
-                let rec_mark = self.recorders.mark();
-                let origins_before = group_snap.is_none().then(|| self.pending_origins.clone());
-                let open = self.bump();
+                if !fragment_eof_errors && !self.literal_group_closes_ahead()? {
+                    break;
+                }
+                self.bump();
                 if raw_tex {
                     let recorded = self.recorders.mark();
                     let (body, closed) = self.tokens_until_close_or_end_checked()?;
                     if !closed {
-                        if !self.native_features && self.package_end.is_some() {
+                        if fragment_eof_errors {
                             self.ends_inside("unexpected end of input")?;
-                        } else if let Some(snap) = group_snap {
-                            self.restore(snap);
-                        } else {
-                            let mut unclosed = Vec::with_capacity(body.len() + 1);
-                            if let Some(tok) = open {
-                                unclosed.push(tok);
-                            }
-                            unclosed.extend(body);
-                            self.unread(unclosed);
-                            if let Some(origins) = origins_before {
-                                self.pending_origins = origins;
-                            }
-                            self.recorders.truncate(rec_mark);
                         }
                         break;
                     }
@@ -312,32 +325,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         self.recorders.push_str(&body);
                         self.recorders.push_str("}");
                     }
-                } else if !self.native_features && self.package_end.is_some() {
-                    if !self.skip_until_close_or_end_checked()? {
-                        self.ends_inside("unexpected end of input")?;
-                    }
-                } else if group_snap.is_some() {
-                    if !self.skip_until_close_or_end_checked()? {
-                        if let Some(snap) = group_snap {
-                            self.restore(snap);
-                        }
-                        break;
-                    }
-                } else {
-                    let (body, closed) = self.tokens_until_close_or_end_checked()?;
-                    if !closed {
-                        let mut unclosed = Vec::with_capacity(body.len() + 1);
-                        if let Some(tok) = open {
-                            unclosed.push(tok);
-                        }
-                        unclosed.extend(body);
-                        self.unread(unclosed);
-                        if let Some(origins) = origins_before {
-                            self.pending_origins = origins;
-                        }
-                        self.recorders.truncate(rec_mark);
-                        break;
-                    }
+                } else if !self.skip_until_close_or_end_checked()? && fragment_eof_errors {
+                    self.ends_inside("unexpected end of input")?;
                 }
             } else {
                 break;
@@ -398,6 +387,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         })
                 });
             let first = consumed.len();
+            let warn_pos = warn_native.then(|| self.position_of_next());
             if raw_tex || report || warn_native {
                 self.start_record();
             }
@@ -470,11 +460,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 raw_blocks.push(Block::raw_block(Format::new("latex"), raw));
             } else if report || warn_native {
                 let raw = self.stop_record();
-                let pos = self.position_of_next();
                 if warn_native {
-                    skipped_for_warn.push((raw.clone(), pos.clone()));
+                    let pos = warn_pos.unwrap_or_else(|| self.position_of_next());
+                    skipped_for_warn.push((raw.clone(), pos));
                 }
                 if report {
+                    let pos = self.position_of_next();
                     self.context.report(LogMessage::SkippedContent(raw, pos));
                 }
             }
@@ -497,11 +488,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         self.restore_flags(flags, conditional_state);
         if is_block_alone || self.raw_blocks_end_ahead() {
             for (raw, pos) in &skipped_for_warn {
-                weavon_latex_reader_core::parse::warn_substantive_skipped_latex(
-                    raw,
-                    pos,
-                    self.context,
-                );
+                skipped_prose::warn_substantive_skipped_latex(raw, pos, self.context);
             }
             blocks.append(&mut raw_blocks);
             return Ok(true);

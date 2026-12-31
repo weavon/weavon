@@ -31,10 +31,7 @@ pub use options::{flag_word, is_tex_conditional};
 pub use places::{
     Ahead, ByIndex, Closes, ClosesTables, ConditionalState, Conditionals, DivRule, NO_LIST, Skips,
 };
-pub use raw_fast::{
-    CONTENT_SKIPPED_DIAGNOSTIC_CODE, is_option_space, substantive_skipped_latex,
-    warn_substantive_skipped_latex,
-};
+pub use raw_fast::{CONTENT_SKIPPED_DIAGNOSTIC_CODE, is_option_space};
 pub use recorders::{RecordMark, Recorders};
 pub use sections::{
     Identifiers, NumberMark, SectionCounter, SectionUnit, Sectioning, Series, SeriesCounts,
@@ -451,6 +448,8 @@ pub struct ColdHooks {
     pub block_command: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, &mut Vec<Block>) -> R<bool>,
     pub raw_block_command: for<'a, 'c> fn(&mut Parser<'a, 'c>, &mut Vec<Block>) -> R<bool>,
     pub begin_environment: for<'a, 'c> fn(&mut Parser<'a, 'c>, &str, &mut Vec<Block>) -> R<bool>,
+    pub substantive_skipped_latex: fn(&str) -> Option<&str>,
+    pub emit_substantive_skipped_latex: fn(&str, &SourcePos, &mut Context),
 }
 
 /// Returns `true` if a control word starting with `(b0, b1)` (with length `len >= 5`)
@@ -491,6 +490,8 @@ pub struct Parser<'a, 'c> {
     pub pending: Vec<Tok>,
     pub pending_origins: Vec<(usize, Origin)>,
     pub last_origin: Option<Origin>,
+    pub last_popped_included: bool,
+    pub last_word_origin: Option<Origin>,
     pub expansion_call: Option<(Tok, Origin, bool)>,
     /// The expansion depth of the last consumed token.
     pub last_depth: u8,
@@ -560,10 +561,11 @@ pub struct Parser<'a, 'c> {
     pub div_rule: DivRule,
     pub environment_marks: std::cell::OnceCell<EnvironmentMarks>,
     pub group_ends: std::cell::OnceCell<GroupEnds>,
+    pub literal_group_ends: std::cell::OnceCell<GroupEnds>,
     /// The [`GroupDepths`] of the input tokens.
     pub group_depths: std::cell::OnceCell<GroupDepths>,
     pub closes: ClosesTables,
-    /// For each input token, the index of the next token that starts a block,
+    /// For each input token, `index + 1` of the next token that starts a block,
     /// plus whether any conditional or include command appears in the input.
     pub next_block_tokens: std::cell::OnceCell<(Vec<u32>, bool)>,
     /// Budget for bounded local block-group scans before building `next_block_tokens`.
@@ -657,6 +659,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             pending: Vec::new(),
             pending_origins: Vec::new(),
             last_origin: None,
+            last_popped_included: false,
+            last_word_origin: None,
             expansion_call: None,
             last_depth: 0,
             after_newcommand_at: None,
@@ -716,6 +720,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             div_rule: DivRule::default(),
             environment_marks: std::cell::OnceCell::new(),
             group_ends: std::cell::OnceCell::new(),
+            literal_group_ends: std::cell::OnceCell::new(),
             group_depths: std::cell::OnceCell::new(),
             closes: ClosesTables::default(),
             next_block_tokens: std::cell::OnceCell::new(),

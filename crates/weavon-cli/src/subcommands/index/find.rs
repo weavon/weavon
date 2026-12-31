@@ -564,43 +564,19 @@ fn read_json(
         if let Some(max_tokens) = max_tokens {
             w.field_usize("max_tokens", max_tokens);
         }
-        w.field_bool("complete", completeness.is_complete())
-            .field_str("completeness", completeness.as_str())
-            .field("missing_pages", |w| {
-                w.array(|w| {
-                    for &page in &coverage.missing_pages {
-                        w.item(|w| {
-                            w.u64(u64::from(page));
+        coverage.write_json_fields(w, completeness.is_complete(), completeness.as_str());
+        w.field("omitted", |w| {
+            w.array(|w| {
+                for omission in &read.omissions {
+                    w.item(|w| {
+                        w.object(|w| {
+                            w.field_str("kind", omission_name(omission.kind))
+                                .field_usize("count", omission.count)
+                                .field_str("address", &omission.retry);
                         });
-                    }
-                });
-            })
-            .field("missing_sections", |w| {
-                w.array(|w| {
-                    for section in &coverage.missing_sections {
-                        w.item_str(section);
-                    }
-                });
-            })
-            .field("intentional_omissions", |w| {
-                w.array(|w| {
-                    for item in &coverage.intentional_omissions {
-                        w.item_str(item);
-                    }
-                });
-            })
-            .field("omitted", |w| {
-                w.array(|w| {
-                    for omission in &read.omissions {
-                        w.item(|w| {
-                            w.object(|w| {
-                                w.field_str("kind", omission_name(omission.kind))
-                                    .field_usize("count", omission.count)
-                                    .field_str("address", &omission.retry);
-                            });
-                        });
-                    }
-                });
+                    });
+                }
             });
+        });
     })
 }

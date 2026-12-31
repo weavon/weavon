@@ -284,7 +284,9 @@ impl<'a, 'c> Parser<'a, 'c> {
         let context = &mut *self.context;
         let records_info = context.records_info();
         let mut run = FastRun {
+            cold: self.cold,
             tokens: &self.tokens,
+            literal_group_ends: &self.literal_group_ends,
             input: self.input,
             code_text: self.code_text > 0,
             fast_symbols,

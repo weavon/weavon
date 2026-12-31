@@ -237,17 +237,22 @@ impl<'a, 'c> Parser<'a, 'c> {
             Some(tok) => {
                 self.truncate_pending_tables(self.pending.len());
                 self.last_origin = self.pending_origins.last().map(|&(_, pos)| pos);
+                let mut popped_included = false;
                 while self
                     .pending_origins
                     .last()
                     .is_some_and(|&(floor, _)| self.pending.len() <= floor)
                 {
-                    self.pending_origins.pop();
+                    if matches!(self.pending_origins.pop(), Some((_, Origin::Included))) {
+                        popped_included = true;
+                    }
                 }
+                self.last_popped_included = popped_included;
                 tok
             }
             None => {
                 self.last_origin = None;
+                self.last_popped_included = false;
                 let pos = self.raw_position();
                 let tok = *self.tokens.get(pos)?;
                 self.position = pos + 1;
@@ -685,6 +690,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             pending: std::mem::take(&mut self.pending),
             origins: std::mem::take(&mut self.pending_origins),
             last_origin: self.last_origin.take(),
+            last_popped_included: std::mem::replace(&mut self.last_popped_included, false),
+            last_word_origin: self.last_word_origin.take(),
             expansion_call: self.expansion_call.take(),
             profile: std::mem::take(&mut self.fi_profile),
             finished: std::mem::replace(&mut self.finished, false),
@@ -693,6 +700,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             branches: std::mem::take(&mut self.branches),
             marks: std::mem::take(&mut self.environment_marks),
             groups: std::mem::take(&mut self.group_ends),
+            literal_groups: std::mem::take(&mut self.literal_group_ends),
             depths: std::mem::take(&mut self.group_depths),
             closes: std::mem::take(&mut self.closes),
             state: self.conditional_state(),
@@ -713,6 +721,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.branches = saved.branches;
         self.environment_marks = saved.marks;
         self.group_ends = saved.groups;
+        self.literal_group_ends = saved.literal_groups;
         self.group_depths = saved.depths;
         self.closes = saved.closes;
         self.next_block_tokens = saved.block_tokens;
@@ -725,6 +734,8 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.pending = saved.pending;
         self.pending_origins = saved.origins;
         self.last_origin = saved.last_origin;
+        self.last_popped_included = saved.last_popped_included;
+        self.last_word_origin = saved.last_word_origin;
         self.expansion_call = saved.expansion_call;
         self.fi_profile = saved.profile;
         self.finished = saved.finished;
@@ -782,6 +793,8 @@ struct SavedStream {
     pending: Vec<Tok>,
     origins: Vec<(usize, Origin)>,
     last_origin: Option<Origin>,
+    last_popped_included: bool,
+    last_word_origin: Option<Origin>,
     expansion_call: Option<(Tok, Origin, bool)>,
     profile: FiProfile,
     finished: bool,
@@ -790,6 +803,7 @@ struct SavedStream {
     branches: ByIndex<Branch>,
     marks: std::cell::OnceCell<EnvironmentMarks>,
     groups: std::cell::OnceCell<GroupEnds>,
+    literal_groups: std::cell::OnceCell<GroupEnds>,
     depths: std::cell::OnceCell<GroupDepths>,
     closes: ClosesTables,
     state: ConditionalState,

@@ -300,28 +300,56 @@ pub(crate) struct ExtractionCoverage {
 }
 
 impl ExtractionCoverage {
+    pub(crate) fn from_context(context: &Context) -> Self {
+        Self::from_diagnostics_and_log(context.diagnostics(), context.log())
+    }
+
     pub(crate) fn from_diagnostics(diagnostics: &[weavon::Diagnostic]) -> Self {
+        Self::from_diagnostics_and_log(diagnostics, &[])
+    }
+
+    #[inline(never)]
+    pub(crate) fn from_diagnostics_and_log(
+        diagnostics: &[weavon::Diagnostic],
+        log: &[weavon::LogMessage],
+    ) -> Self {
         let mut coverage = Self::default();
         for d in diagnostics {
             match d.code.as_str() {
                 EMPTY_EXTRACTION => coverage.empty_extraction = true,
                 weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE
-                | weavon_pdf::PAGE_TRUNCATED_DIAGNOSTIC_CODE => {
+                | weavon_pdf::PAGE_TRUNCATED_DIAGNOSTIC_CODE
+                | weavon_pdf::STREAM_SKIPPED_DIAGNOSTIC_CODE => {
                     if let Some(page) = parse_diagnostic_page(&d.message) {
                         if !coverage.missing_pages.contains(&page) {
                             coverage.missing_pages.push(page);
                         }
-                    } else if !coverage.missing_sections.contains(&d.message) {
-                        coverage.missing_sections.push(d.message.clone());
+                    } else {
+                        push_unique(&mut coverage.missing_sections, d.message.clone());
                     }
                 }
-                LATEX_CONTENT_SKIPPED if !coverage.missing_sections.contains(&d.message) => {
-                    coverage.missing_sections.push(d.message.clone());
+                LATEX_CONTENT_SKIPPED => {
+                    push_unique(&mut coverage.missing_sections, d.message.clone());
                 }
-                OMITTED_BY_OPTION if !coverage.intentional_omissions.contains(&d.message) => {
-                    coverage.intentional_omissions.push(d.message.clone());
+                OMITTED_BY_OPTION => {
+                    push_unique(&mut coverage.intentional_omissions, d.message.clone());
                 }
                 _ => {}
+            }
+        }
+        for entry in log {
+            let pair = match entry {
+                weavon::LogMessage::CouldNotLoadIncludeFile(path, pos) => Some(("load", path, pos)),
+                weavon::LogMessage::CouldNotParseIncludeFile(path, pos) => {
+                    Some(("parse", path, pos))
+                }
+                _ => None,
+            };
+            if let Some((action, path, pos)) = pair {
+                push_unique(
+                    &mut coverage.missing_sections,
+                    include_failure_message(action, path, pos),
+                );
             }
         }
         coverage.missing_pages.sort_unstable();
@@ -355,6 +383,7 @@ impl ExtractionCoverage {
     }
 
     #[cfg(feature = "index")]
+    #[inline(never)]
     pub(crate) fn for_selected_page(&self, page: u32) -> Self {
         Self {
             missing_pages: self
@@ -363,21 +392,47 @@ impl ExtractionCoverage {
                 .copied()
                 .filter(|&p| p == page)
                 .collect(),
-            missing_sections: self.missing_sections.clone(),
-            intentional_omissions: self.intentional_omissions.clone(),
+            missing_sections: filter_page_messages(&self.missing_sections, page),
+            intentional_omissions: filter_page_messages(&self.intentional_omissions, page),
             empty_extraction: self.empty_extraction,
         }
     }
 
+    #[inline(never)]
+    pub(crate) fn write_json_fields(
+        &self,
+        w: &mut weavon::ast::json::JsonWriter,
+        complete: bool,
+        completeness: &str,
+    ) {
+        w.field_bool("complete", complete)
+            .field_str("completeness", completeness)
+            .field("missing_pages", |w| {
+                w.array(|w| {
+                    for &page in &self.missing_pages {
+                        w.item(|w| {
+                            w.u64(u64::from(page));
+                        });
+                    }
+                });
+            });
+        write_str_array(w, "missing_sections", &self.missing_sections);
+        write_str_array(w, "intentional_omissions", &self.intentional_omissions);
+    }
+
     #[cfg(feature = "index")]
+    #[inline(never)]
     pub(crate) fn summary(&self) -> String {
         if !self.missing_pages.is_empty() {
-            let pages: Vec<String> = self
-                .missing_pages
-                .iter()
-                .map(std::string::ToString::to_string)
-                .collect();
-            return format!("Missing or unreadable pages: {}.", pages.join(", "));
+            let mut out = String::from("Missing or unreadable pages: ");
+            for (i, &page) in self.missing_pages.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                weavon_data::push_u64(&mut out, u64::from(page));
+            }
+            out.push('.');
+            return out;
         }
         if let Some(first) = self.missing_sections.first() {
             return first.clone();
@@ -386,10 +441,59 @@ impl ExtractionCoverage {
     }
 }
 
+fn push_unique(items: &mut Vec<String>, item: String) {
+    if !items.contains(&item) {
+        items.push(item);
+    }
+}
+
+#[inline(never)]
+fn write_str_array(w: &mut weavon::ast::json::JsonWriter, field: &str, items: &[String]) {
+    w.field(field, |w| {
+        w.array(|w| {
+            for item in items {
+                w.item_str(item);
+            }
+        });
+    });
+}
+
+#[cfg(feature = "index")]
+fn filter_page_messages(items: &[String], page: u32) -> Vec<String> {
+    items
+        .iter()
+        .filter(|msg| parse_diagnostic_page(msg).is_none_or(|p| p == page))
+        .cloned()
+        .collect()
+}
+
+#[cold]
+#[inline(never)]
+fn include_failure_message(action: &str, path: &str, pos: &weavon::SourcePos) -> String {
+    let mut msg = String::with_capacity(48 + path.len() + pos.source.len());
+    msg.push_str("Could not ");
+    msg.push_str(action);
+    msg.push_str(" include file ");
+    msg.push_str(path);
+    if pos.line > 0 {
+        msg.push_str(" at ");
+        if !pos.source.is_empty() {
+            msg.push_str(&pos.source);
+            msg.push_str(", ");
+        }
+        msg.push_str("line ");
+        weavon_data::push_u64(&mut msg, u64::from(pos.line));
+        msg.push_str(", column ");
+        weavon_data::push_u64(&mut msg, u64::from(pos.column));
+    }
+    msg.push('.');
+    msg
+}
+
 fn parse_diagnostic_page(message: &str) -> Option<u32> {
     let mut words = message.split_ascii_whitespace();
     while let Some(word) = words.next() {
-        if word.eq_ignore_ascii_case("page") {
+        if word.eq_ignore_ascii_case("page") || word.eq_ignore_ascii_case("slide") {
             let next = words.next()?;
             let digits = next.trim_end_matches(|c: char| !c.is_ascii_digit());
             if let Ok(page) = digits.parse::<u32>()
