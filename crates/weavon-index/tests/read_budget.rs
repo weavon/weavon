@@ -361,7 +361,6 @@ fn completeness_separates_empty_omitted_budget_and_missing_states() {
         ReadCompleteness::MissingContent
     );
     assert!(!full.completeness(false, true, false).is_complete());
-    // Missing content outranks budget truncation and intentional omission.
     assert_eq!(
         truncated.completeness(false, true, true),
         ReadCompleteness::MissingContent

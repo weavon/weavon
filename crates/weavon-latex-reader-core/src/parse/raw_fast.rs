@@ -156,11 +156,11 @@ pub fn substantive_skipped_latex(raw: &str) -> Option<&str> {
                 let Some(ch) = after_name[ch_start..].chars().next() else {
                     break;
                 };
-                if ch.is_alphabetic() {
+                if is_haskell_alpha(ch) {
                     let mut end = ch_start + ch.len_utf8();
                     let mut letter_count = 1usize;
                     while let Some(next_ch) = after_name[end..].chars().next() {
-                        if next_ch.is_alphabetic() {
+                        if is_haskell_alpha(next_ch) {
                             end += next_ch.len_utf8();
                             letter_count += 1;
                         } else {

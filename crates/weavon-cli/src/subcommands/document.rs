@@ -315,15 +315,11 @@ impl ExtractionCoverage {
                         coverage.missing_sections.push(d.message.clone());
                     }
                 }
-                LATEX_CONTENT_SKIPPED => {
-                    if !coverage.missing_sections.contains(&d.message) {
-                        coverage.missing_sections.push(d.message.clone());
-                    }
+                LATEX_CONTENT_SKIPPED if !coverage.missing_sections.contains(&d.message) => {
+                    coverage.missing_sections.push(d.message.clone());
                 }
-                OMITTED_BY_OPTION => {
-                    if !coverage.intentional_omissions.contains(&d.message) {
-                        coverage.intentional_omissions.push(d.message.clone());
-                    }
+                OMITTED_BY_OPTION if !coverage.intentional_omissions.contains(&d.message) => {
+                    coverage.intentional_omissions.push(d.message.clone());
                 }
                 _ => {}
             }

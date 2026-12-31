@@ -687,7 +687,6 @@ fn completeness_states_and_mixed_pdf_missing_pages() {
     );
     assert!(run(&["deck.md", "-o", "deck.pptx"]).status.success());
 
-    // (a) Genuinely empty / comment-only documents: complete=true, completeness=empty.
     for file in ["empty.tex", "empty.html"] {
         for args in [["extract", file, "--format=json"], ["read", file, "--json"]] {
             let out = run(&args);
@@ -702,7 +701,6 @@ fn completeness_states_and_mixed_pdf_missing_pages() {
         assert!(strict.status.success(), "{file}: {strict:?}");
     }
 
-    // (b) Intentional omission (PPTX speaker notes excluded by default).
     for args in [
         ["extract", "deck.pptx", "--format=json"],
         ["read", "deck.pptx", "--json"],
@@ -731,7 +729,6 @@ fn completeness_states_and_mixed_pdf_missing_pages() {
     ]);
     assert!(pptx_strict.status.success(), "{pptx_strict:?}");
 
-    // (c) Token-budget truncation: complete=false, completeness=budget_truncated.
     let budgeted = run(&["read", "long.md", "--max-tokens", "12", "--json"]);
     assert!(budgeted.status.success());
     let bv: Value = serde_json::from_slice(&budgeted.stdout).expect("budget json");
@@ -743,7 +740,6 @@ fn completeness_states_and_mixed_pdf_missing_pages() {
     );
     assert_eq!(bv["missing_pages"], json!([]), "{bv}");
 
-    // (d1) Pure scanned PDF (page 1) and mixed PDF (page 2 scanned, pages 1 & 3 text).
     for (file, expected_pages) in [("scan.pdf", json!([1])), ("mixed.pdf", json!([2]))] {
         for args in [["extract", file, "--format=json"], ["read", file, "--json"]] {
             let out = run(&args);
@@ -762,7 +758,6 @@ fn completeness_states_and_mixed_pdf_missing_pages() {
         );
     }
 
-    // Selecting a readable page from mixed.pdf stays complete for that page.
     let p1_read = run(&["read", "mixed.pdf#p1", "--json"]);
     assert!(p1_read.status.success());
     let p1v: Value = serde_json::from_slice(&p1_read.stdout).expect("p1 json");
@@ -770,7 +765,6 @@ fn completeness_states_and_mixed_pdf_missing_pages() {
     assert_eq!(p1v["completeness"], "complete", "{p1v}");
     assert_eq!(p1v["missing_pages"], json!([]), "{p1v}");
 
-    // Indexing a folder with mixed.pdf reports incomplete and names page 2.
     let idx_dir = work.0.join("idx");
     fs::create_dir_all(&idx_dir).unwrap();
     fs::copy(work.0.join("mixed.pdf"), idx_dir.join("mixed.pdf")).unwrap();
@@ -785,7 +779,6 @@ fn completeness_states_and_mixed_pdf_missing_pages() {
         "expected missing page 2 in index failure: {iv}"
     );
 
-    // (d2) Partial LaTeX loss (non-empty body + substantive skipped section).
     for args in [
         ["extract", "partial.tex", "--format=json"],
         ["read", "partial.tex", "--json"],
