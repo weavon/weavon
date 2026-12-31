@@ -1452,6 +1452,12 @@ fn retries_and_undo_are_bound_to_the_input_and_result() {
 fn predicates_distinguish_incomplete_input_from_a_negative_result() {
     let work = Work::new("predicates");
     work.write("empty.md", b"");
+    for command in ["grep", "find"] {
+        work.ok(&[command, "revenue", "."]);
+        let absent = work.run_with(&[command, "absent", "."], b"");
+        assert_eq!(absent.status.code(), Some(1), "{command}");
+    }
+    work.write("broken.docx", b"Invalid document");
     for args in [
         &["check", "empty.md"][..],
         &["check", "-"],

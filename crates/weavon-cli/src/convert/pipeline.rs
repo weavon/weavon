@@ -277,6 +277,7 @@ pub(super) fn convert_with_cache(
         } => (doc, read_blocks, include_deps, audit),
         LoadedDocument::Finished(converted) => return Ok(converted),
     };
+    crate::subcommands::document::warn_if_skipped(&doc, context);
     if let Some(slot) = pure_scan
         && doc.blocks.is_empty()
         && context
@@ -967,6 +968,9 @@ fn write_document(
                     FormatId::from_name(to_spec.name.as_str()),
                     Some(FormatId::Bibtex | FormatId::Biblatex)
                 );
+            if !empty_bibliography && text.trim().is_empty() {
+                crate::subcommands::document::warn_if_empty(&doc, context);
+            }
             let wants_nl = !standalone || to_spec.name == FormatId::Xml;
             if wants_nl && !empty_bibliography && !text.ends_with('\n') {
                 text.push('\n');

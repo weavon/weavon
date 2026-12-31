@@ -287,6 +287,47 @@ pub(super) fn open_beneath(
     opened.map(std::fs::File::from).ok_or(Errno::EISDIR)
 }
 
+const EMPTY_EXTRACTION: &str = "W_EMPTY_EXTRACTION";
+
+pub(crate) fn warn_if_skipped(doc: &Pandoc, context: &mut Context) {
+    if context.compat_mode().is_native()
+        && doc.blocks.is_empty()
+        && context
+            .log()
+            .iter()
+            .any(|entry| matches!(entry, weavon::LogMessage::SkippedContent(..)))
+    {
+        context.emit_diagnostic(weavon::Diagnostic::warning(
+            EMPTY_EXTRACTION,
+            "The reader skipped content and recovered no document body.",
+        ));
+    }
+}
+
+pub(crate) fn warn_if_empty(doc: &Pandoc, context: &mut Context) {
+    if context.compat_mode().is_native()
+        && !weavon::shared::stringify_blocks(&doc.blocks)
+            .trim()
+            .is_empty()
+    {
+        context.emit_diagnostic(weavon::Diagnostic::warning(
+            EMPTY_EXTRACTION,
+            "The document contains text but the writer produced no output.",
+        ));
+    }
+}
+
+pub(crate) fn incomplete(diagnostics: &[weavon::Diagnostic]) -> bool {
+    diagnostics.iter().any(|d| {
+        matches!(
+            d.code.as_str(),
+            EMPTY_EXTRACTION
+                | weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE
+                | weavon_pdf::PAGE_TRUNCATED_DIAGNOSTIC_CODE
+        )
+    })
+}
+
 /// Reads a document from bytes. `name` is the file name, or empty for
 /// standard input.
 pub(super) fn load_bytes(
@@ -342,6 +383,7 @@ pub(super) fn load_bytes(
             }
         }
     };
+    warn_if_skipped(&doc, context);
     if reader_options.extensions.contains(Extension::XInclude) {
         let include = IncludeOptions {
             source_file: (!name.is_empty()).then(|| name.to_owned()),

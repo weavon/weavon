@@ -248,6 +248,9 @@ pub(super) fn load_document(
     hooks: ReadHooks<'_, '_, '_>,
     context: &mut Context,
 ) -> Result<LoadedDocument> {
+    if format.mode.is_native() && format.from_spec.name == FormatId::Latex {
+        context.set_record_info(true);
+    }
     let key = shared.as_ref().and_then(|_| {
         read_key(
             format,

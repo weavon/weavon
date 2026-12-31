@@ -153,7 +153,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         json.enabled(),
         &mut context,
     )?;
-    if needs_ocr && has_scanned_page(context.diagnostics()) {
+    if needs_ocr && format != FormatId::Json && has_scanned_page(context.diagnostics()) {
         return Err(Error::ocr_pack_missing().into());
     }
     let mut result = match (FormatId::from_name(format), format) {
@@ -745,7 +745,13 @@ fn markdown(doc: &Pandoc, writer_name: &str, clean: bool, context: &mut Context)
 fn extraction_json(doc: &Pandoc, format: &str, markdown: &str, context: &Context) -> String {
     let mut json = JsonWriter::new();
     json.object(|w| {
-        w.field_str("format", format);
+        w.field_str("schema", "weavon.extract")
+            .field_str("schema_version", "1.0")
+            .field_str("format", format);
+        w.field_bool(
+            "complete",
+            !super::document::incomplete(context.diagnostics()),
+        );
         w.field_raw("metadata", &value_to_json(&doc.meta));
         w.field_str("markdown", markdown);
         w.field("headings", |w| {

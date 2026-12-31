@@ -590,6 +590,9 @@ gives the design.
   PDF/UA-1 (not an external veraPDF certification). `weavon redact --verify`
   reads the output again and checks for matches. Every literal term must
   match the input. Review the result before sharing it.
+- **Slide handouts.** Native PPTX exports omit speaker notes and hidden
+  slides. Use `-f pptx+x_notes` or `-f pptx+x_hidden` to include either one.
+  A PPTX round trip keeps both.
 - **Editor services.** `weavon lsp` gives editor diagnostics with exact
   source ranges, `weavon preview` shows a live preview that scrolls together
   with the editor, and `weavon mcp` connects tools through the Model Context
@@ -623,7 +626,8 @@ gives the design.
   (optical character recognition) model. A page with images and no text goes
   to a `PdfPageFallback` hook, or gives the warning
   `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `weavon extract` reads such pages with
-  your own OCR program through `--ocr CMD`, or with a signed OCR pack. This
+  your own OCR program through `--ocr CMD`, or with a signed OCR pack.
+  Check `complete` in `weavon extract --format json` for unread pages. This
   build has no official root key for packs, so `weavon setup ocr` needs
   `--from DIR` and `--root-key FILE` from a source that you trust.
 

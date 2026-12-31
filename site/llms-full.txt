@@ -52,7 +52,7 @@ The output formats are ansi, asciidoc, asciidoc_legacy, asciidoctor, bbcode, bbc
 - `weavon init --template NAME` creates a project from a template (`paper`, `resume`, `book`, `slides`, `invoice`, `report`).
 - `weavon build` converts folders or multi-target `weavon.yaml` book projects (`pdf`, `epub`, `docx`, `html`, and `search.json`) in parallel with `-j N`, and supports live CSV, TSV, XLSX, and JSON tables via `x_include`.
 - `weavon preview FILE` serves a local hot-reload browser preview for HTML, slides, or PDF, updating automatically when inputs or includes change.
-- `weavon extract INPUT` extracts Office files, multi-column PDFs, HTML, or web URLs (`--allow-network`) to Markdown, JSON, or RAG chunks, and reads scanned PDF pages with your own OCR program through `--ocr CMD`.
+- `weavon extract INPUT` extracts Office files, multi-column PDFs, HTML, or web URLs (`--allow-network`) to Markdown, JSON, or RAG chunks, and reads scanned PDF pages with your own OCR program through `--ocr CMD`. Check `complete` in JSON output for unread pages. Native PPTX exports omit notes and hidden slides unless you request them with `-f pptx+x_notes+x_hidden`.
 - `weavon redact INPUT` deterministically scrubs PII, API secrets, custom terms, glob patterns, and EXIF, PNG, or GIF image metadata, with text or JSON audit reports.
 - `weavon diff OLD NEW` compares blocks and words. It writes Word tracked changes, PDF redlines, CriticMarkup, HTML, Markdown or Pandoc JSON.
 - `weavon chunk` writes JSON Lines chunks for RAG, with `heading_path`, `markdown`, `token_estimate`, `char_count`, `block_start`, and `block_end`.
@@ -60,7 +60,7 @@ The output formats are ansi, asciidoc, asciidoc_legacy, asciidoctor, bbcode, bbc
 - `weavon mcp` runs the Model Context Protocol server over stdio or Streamable HTTP (`/mcp`) exposing `find`, `inspect`, `read`, `edit`, `check`, and `convert` with `--root` and `--sandbox` controls.
 - `weavon lsp` runs the Language Server Protocol server with diagnostics, outline, definitions, references, hover, completion, formatting, quick fixes, and optional `--preview`.
 - `weavon git-setup` configures Git textconv diffs for Office and PDF files.
-- `weavon merge` runs a mail merge from a template and rows of data, and `weavon audit` writes structured loss reports.
+- `weavon merge` runs a mail merge from a template and rows of data, and `weavon audit` counts recorded loss events.
 - Native mode imports Notion exports (`-f notion`) and Confluence exports (`-f confluence`), cleans Google Docs HTML (`-f html`), and draws data charts with `x_charts`.
 - `--filter FILE.wasm` executes pure-Rust sandboxed WebAssembly filters (`#![forbid(unsafe_code)]`) with fuel, memory, and table budgets.
 - `weavon server` is compatible with `pandoc-server`, supports sandboxed Lua 5.4 filters on `POST /v1/convert`, and serves `GET /healthz`, `GET /metrics`, raw-byte `POST /v1/convert`, `/v1/chunk`, and `/v1/lint`, and JSON-body `POST /v1/diff`.

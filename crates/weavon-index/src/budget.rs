@@ -74,7 +74,7 @@ pub struct BudgetedRead {
 }
 
 impl BudgetedRead {
-    /// Returns `true` when the text holds the whole document.
+    /// Returns `true` when the budget kept all the text supplied by the reader.
     pub fn is_complete(&self) -> bool {
         self.omissions.is_empty()
     }

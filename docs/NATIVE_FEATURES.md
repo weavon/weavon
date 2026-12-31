@@ -1034,7 +1034,7 @@ Text in an equation stays text. Weavon does not change an equation to LaTeX. A t
 
 The PDF reader has no optical character recognition (OCR) model. A page with images and no text is a scanned page, and the reader gives it the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `weavon extract` reads scanned pages in two ways:
 
-- When you give no `--ocr`, `weavon extract` uses the installed [signed OCR pack](#signed-plugins-and-the-ocr-pack). If a scanned page needs OCR and the pack is missing or refused, extraction exits with code 4. `weavon read`, `inspect`, `index`, `grep`, `mcp` and a conversion also read scanned pages with the installed pack.
+- When you give no `--ocr`, `weavon extract` uses the installed [signed OCR pack](#signed-plugins-and-the-ocr-pack). If a scanned page needs OCR and the pack is missing, `--format json` returns `complete: false` with page diagnostics. Other output formats exit with code 4. A refused pack stops extraction. `weavon read`, `inspect`, `index`, `grep`, `mcp` and a conversion also read scanned pages with the installed pack.
 - `weavon extract --ocr CMD` uses the output of `CMD` as the content of each scanned page.
 
 ```sh
@@ -1108,6 +1108,12 @@ print(text)
 ```
 
 ### Search a folder with `weavon index`, `weavon grep`, and `weavon read`
+
+Check `complete` in the JSON from `read`, `index`, and `extract --format json`.
+A page that needs OCR or a skipped document body makes the result incomplete.
+The index lists affected files in `failed`. A token limit can also make `read`
+incomplete. Only the token limit adds entries to `omitted`. An empty file
+or a file with only comments can be complete. A search still finds text on readable pages.
 
 These commands and the three modes after them need the `index` feature, which the default build has. A build without the feature prints the install command for each command and exits with code 6.
 

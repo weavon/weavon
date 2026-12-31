@@ -18,7 +18,7 @@ use weavon_index::{
     IndexBuilder, IndexConfig, IndexError, IndexLimits, IndexStore, Interrupt, TextBlock,
 };
 
-use super::super::document::{LoadOptions, load_bytes, native_context, note};
+use super::super::document::{LoadOptions, incomplete, load_bytes, native_context, note};
 
 const STORE: &str = ".weavon/index";
 const DOCUMENT_TIME: Duration = Duration::from_secs(30);
@@ -132,12 +132,14 @@ impl Corpus for Folder {
         path: &DocPath,
         bytes: &[u8],
     ) -> std::result::Result<DocumentText, IndexError> {
-        if bytes.is_empty() {
-            self.fail(path.as_str(), "Empty input.");
-            return Ok(DocumentText::default());
-        }
         let name = self.root.join(path.as_str());
-        match Source::read(&name.to_string_lossy(), bytes).and_then(Source::for_index) {
+        match Source::read(&name.to_string_lossy(), bytes).and_then(|mut source| {
+            if source.incomplete {
+                self.fail(path.as_str(), "Text extraction was incomplete.");
+                source.about.format.clear();
+            }
+            source.for_index()
+        }) {
             Ok(text) => Ok(text),
             Err(error) => {
                 self.fail(path.as_str(), error);
@@ -226,6 +228,7 @@ pub(super) fn current_index(root: &Path, config: &IndexConfig) -> Result<(Corpus
 }
 
 pub(super) struct Source {
+    pub(super) incomplete: bool,
     about: DocumentText,
     body: Body,
 }
@@ -251,6 +254,7 @@ impl Source {
         if is_ods_file(name) || id == Some(FormatId::Xlsx) {
             return Ok(Source {
                 about: about(format),
+                incomplete: false,
                 body: Body::Sheets {
                     sheets: sheets::read(format, bytes, &context)?,
                     max_empty: context.limits.max_table_cells,
@@ -265,6 +269,7 @@ impl Source {
             }
             return Ok(Source {
                 about: about(format),
+                incomplete: incomplete(&warnings),
                 body: Body::Pieces(Pieces::of_blocks(&blocks, &parts)),
             });
         }
@@ -277,6 +282,7 @@ impl Source {
         let loaded = load_bytes(bytes, name, &options, &mut context)?;
         let parts = block_parts(&loaded.format, &loaded.doc.blocks);
         Ok(Source {
+            incomplete: incomplete(context.diagnostics()),
             about: DocumentText {
                 title: title(&loaded.doc),
                 ids: ids(&loaded.doc),
