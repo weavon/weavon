@@ -63,6 +63,15 @@ fn box_groups(name: &str) -> Option<usize> {
     }
 }
 
+#[inline]
+fn next_block_at(next_blocks: &[u32], base: usize) -> usize {
+    next_blocks
+        .get(base)
+        .copied()
+        .and_then(|value| value.checked_sub(1))
+        .map_or(usize::MAX, |value| value as usize)
+}
+
 impl<'a, 'c> ColdRef<'_, 'a, 'c> {
     pub(super) fn group_mode(&self) -> GroupMode {
         let is_group_word = self.peek_raw().is_some_and(Tok::is_group_word);
@@ -89,11 +98,17 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                 let (next_blocks, _) = self
                     .next_block_tokens
                     .get_or_init(|| self.next_block_tokens());
-                let next_block = next_blocks.get(base).copied().unwrap_or(u32::MAX);
+                if self.late.get() {
+                    return GroupMode::Inline;
+                }
+                let next_block = next_block_at(next_blocks, base);
                 let ends = self.group_ends();
+                if self.late.get() {
+                    return GroupMode::Inline;
+                }
                 return match ends.entry(base) {
                     Some((end, unmatched_end)) => {
-                        if (next_block as usize) < end || (!self.native_features && unmatched_end) {
+                        if next_block < end || (!self.native_features && unmatched_end) {
                             GroupMode::Block
                         } else {
                             GroupMode::Inline
@@ -105,14 +120,14 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     None if !is_group_word => {
                         if self.group_close_in_expansion().is_some() {
                             GroupMode::Inline
-                        } else if next_block != u32::MAX {
+                        } else if next_block != usize::MAX {
                             GroupMode::Block
                         } else {
                             GroupMode::UnclosedNoBlock
                         }
                     }
                     None => {
-                        if next_block != u32::MAX {
+                        if next_block != usize::MAX {
                             GroupMode::Block
                         } else {
                             GroupMode::Inline
@@ -222,11 +237,14 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                 let (next_blocks, has_dynamic) = self
                     .next_block_tokens
                     .get_or_init(|| self.next_block_tokens());
+                if self.late.get() {
+                    return ArgBlockProbe::Inline;
+                }
                 if !*has_dynamic {
-                    let next_block = next_blocks.get(base).copied().unwrap_or(u32::MAX);
+                    let next_block = next_block_at(next_blocks, base);
                     let holds = match self.group_ends().of(base) {
-                        Some(end) => (next_block as usize) < end,
-                        None => next_block != u32::MAX,
+                        Some(end) => next_block < end,
+                        None => next_block != usize::MAX,
                     };
                     return if holds {
                         ArgBlockProbe::Block
@@ -240,7 +258,12 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         let mut chosen = self.chosen(&after_open, usize::MAX, Conditionals::Evaluated);
         let mut nesting = 1usize;
         let mut saw_include = false;
+        let mut steps = 0usize;
         while let Some((_, tok)) = chosen.next() {
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                return ArgBlockProbe::Inline;
+            }
             if let Some(len) = self.box_len(tok, chosen.clone().map(|(_, tok)| tok)) {
                 chosen.nth(len - 1);
                 continue;
@@ -452,12 +475,17 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         None
     }
 
-    /// For each input token, the index of the first token at or after it
-    /// that is a block for [`Self::group_mode`], or `u32::MAX`, plus whether
-    /// any conditional or include command appears in the input.
+    /// For each input token, `index + 1` of the first token at or after it
+    /// that is a block for [`Self::group_mode`], or `0` when none follows,
+    /// plus whether any conditional or include command appears in the input.
+    /// Storing `0` for "none" keeps the buffer zero-initialized so OS pages
+    /// are only touched when a block token actually precedes them.
     fn next_block_tokens(&self) -> (Vec<u32>, bool) {
-        let mut next = vec![u32::MAX; self.tokens.len()];
-        let mut after = u32::MAX;
+        if self.late.get() || self.is_late() {
+            return (Vec::new(), false);
+        }
+        let mut next = vec![0u32; self.tokens.len()];
+        let mut after = 0u32;
         let mut at = next.len();
         let mut has_conditionals = false;
         for part in self.tokens.rchunks(DEADLINE_STEPS) {
@@ -473,13 +501,15 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                     has_conditionals = true;
                 }
                 if let Some(end) = self.box_end(at) {
-                    after = next.get(end).copied().unwrap_or(u32::MAX);
+                    after = next.get(end).copied().unwrap_or(0);
                 } else if self
                     .is_block_token(tok, self.tokens.get(at + 1..).unwrap_or_default().iter())
                 {
-                    after = u32::try_from(at).unwrap_or(u32::MAX);
+                    after = u32::try_from(at + 1).unwrap_or(0);
                 }
-                *next.at_mut(at) = after;
+                if after != 0 {
+                    *next.at_mut(at) = after;
+                }
             }
         }
         (next, has_conditionals)

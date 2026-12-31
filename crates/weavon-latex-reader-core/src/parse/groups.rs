@@ -18,6 +18,9 @@ impl Parser<'_, '_> {
     }
 
     pub fn match_groups(&self, tokens: &[Tok]) -> GroupEnds {
+        if self.late.get() || self.is_late() {
+            return GroupEnds(Vec::new());
+        }
         let mut open: Vec<OpenGroup> = Vec::new();
         let mut ends = vec![None; tokens.len()];
         let mut env_depth = 0isize;
@@ -122,6 +125,9 @@ impl GroupDepths {
         let mut depth = 0i64;
         let mut last_end = None;
         for (at, (kind, is_end)) in items.enumerate() {
+            if at & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && !keep_going() {
+                return Self::default();
+            }
             before.push(depth);
             if is_end {
                 last_end = Some(at);

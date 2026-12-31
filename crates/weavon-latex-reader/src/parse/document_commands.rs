@@ -81,11 +81,20 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             },
             "emph" | "textit" | "textsl" | "textbf" | "underline" | "textsc" | "textsf"
             | "textrm" | "textup" | "textmd" | "textnormal" | "texttt" | "mbox" | "hbox"
-            | "vbox" => match self.as_ref().probe_inline_cmd_block(name) {
-                block_probe::ArgBlockProbe::Inline => None,
-                block_probe::ArgBlockProbe::Block => Some(self.block_inline_command(name, blocks)),
-                block_probe::ArgBlockProbe::HasInclude => {
-                    Some(self.try_block_inline_with_include(name, blocks))
+            | "vbox" => {
+                let probe = self.as_ref().probe_inline_cmd_block(name);
+                if self.late.get() {
+                    Some(Err(Stop::Late))
+                } else {
+                    match probe {
+                        block_probe::ArgBlockProbe::Inline => None,
+                        block_probe::ArgBlockProbe::Block => {
+                            Some(self.block_inline_command(name, blocks))
+                        }
+                        block_probe::ArgBlockProbe::HasInclude => {
+                            Some(self.try_block_inline_with_include(name, blocks))
+                        }
+                    }
                 }
             },
             _ => None,
