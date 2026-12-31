@@ -107,6 +107,37 @@ impl Work {
         );
         Ok(())
     }
+
+    fn make_form_pdf(&self, name: &str) -> Result {
+        let objects = [
+            "<</Type /Catalog /Pages 2 0 R /AcroForm <</Fields [5 0 R] /DA (/Helv 0 Tf 0 g) /DR <</Font <</Helv 6 0 R>>>>>>>>",
+            "<</Type /Pages /Kids [3 0 R] /Count 1>>",
+            "<</Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Annots [5 0 R]>>",
+            "<</Length 0>>\nstream\n\nendstream",
+            "<</Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [72 700 272 720] /DA (/Helv 12 Tf 0 g) /P 3 0 R>>",
+            "<</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>",
+        ];
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (num, body) in (1..).zip(objects) {
+            offsets.push(pdf.len());
+            pdf.extend(format!("{num} 0 obj\n{body}\nendobj\n").as_bytes());
+        }
+        let xref = pdf.len();
+        pdf.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+        for offset in offsets {
+            pdf.extend(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend(
+            format!(
+                "trailer\n<</Size {} /Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n",
+                objects.len() + 1
+            )
+            .as_bytes(),
+        );
+        std::fs::write(self.0.join(name), pdf)?;
+        Ok(())
+    }
 }
 
 impl Drop for Work {
@@ -556,6 +587,9 @@ fn older_client_parsers_read_all_json_responses_without_breaking() -> Result {
 fn native_features_guide_names_match_live_json_schemas() -> Result {
     let guide = include_str!("../../../docs/NATIVE_FEATURES.md");
     let work = Work::new("guide-sync")?;
+    work.make_form_pdf("form.pdf")?;
+    work.make_docx("letter.docx", "Hello {{name}}\n")?;
+    std::fs::write(work.0.join("answers.json"), r#"{"name":"Ann"}"#)?;
     let cases: &[(&[&str], &str)] = &[
         (&["inspect", "notes.md", "--json"], "weavon.inspect"),
         (&["doctor", "--json"], "weavon.doctor"),
@@ -607,6 +641,28 @@ fn native_features_guide_names_match_live_json_schemas() -> Result {
         (
             &["pdf", "forms", "report.pdf", "--format", "json"],
             "weavon.pdf.forms",
+        ),
+        (
+            &[
+                "fill",
+                "form.pdf",
+                "answers.json",
+                "-o",
+                "guide-filled.pdf",
+                "--json",
+            ],
+            "weavon.fill",
+        ),
+        (
+            &[
+                "fill",
+                "letter.docx",
+                "answers.json",
+                "-o",
+                "guide-filled.docx",
+                "--json",
+            ],
+            "weavon.edit",
         ),
     ];
     for (args, expected) in cases {
@@ -804,6 +860,9 @@ fn json_responses_cover_config_verify_redaction_compliance_help_and_selftest() -
 fn help_json_advertised_schemas_match_live_command_output() -> Result {
     let work = Work::new("help-schema-parity")?;
     work.make_docx("body.docx", "Hello world.\n")?;
+    work.make_docx("letter.docx", "Hello {{name}}\n")?;
+    work.make_form_pdf("form.pdf")?;
+    std::fs::write(work.0.join("answers.json"), r#"{"name":"Ann"}"#)?;
     std::fs::write(
         work.0.join("fields.json"),
         r#"{"type":"object","properties":{"amount":{"type":"string"}},"required":["amount"]}"#,
@@ -845,6 +904,7 @@ fn help_json_advertised_schemas_match_live_command_output() -> Result {
             "edit text body.docx Hello Hi -o e1.docx --json",
         ),
         ("edit format", "edit format notes.md --check --json"),
+        ("fill", "fill form.pdf answers.json -o filled.pdf --json"),
         (
             "redact",
             "redact notes.md --profile pii --dry-run --report json",
@@ -923,6 +983,29 @@ fn help_json_advertised_schemas_match_live_command_output() -> Result {
             json["schema"]
         );
     }
+
+    let (docx_fill_out, docx_fill) = work.stdout_json(&[
+        "fill",
+        "letter.docx",
+        "answers.json",
+        "-o",
+        "filled.docx",
+        "--json",
+    ])?;
+    assert!(docx_fill_out.status.success(), "{docx_fill}");
+    assert_eq!(docx_fill["schema"], "weavon.edit");
+    assert_eq!(docx_fill["schema_version"], "1.0");
+    let plain = work.run(&["filled.docx", "-t", "plain"])?;
+    assert!(plain.status.success());
+    assert_eq!(String::from_utf8(plain.stdout)?.trim(), "Hello Ann");
+
+    let fill_help = work.run(&["help", "fill"])?;
+    assert!(fill_help.status.success());
+    let fill_help_text = String::from_utf8(fill_help.stdout)?;
+    assert!(
+        fill_help_text.contains("weavon.fill") && fill_help_text.contains("weavon.edit"),
+        "help fill must document both PDF and DOCX schemas: {fill_help_text}"
+    );
     Ok(())
 }
 

@@ -104,30 +104,130 @@ pub fn unresolved(address: &str, reason: &str) -> Error {
     )
 }
 
+pub(super) fn take_prefix(text: &str) -> Option<(&str, &str)> {
+    text.strip_prefix("\0prefix\0")?.split_once('\0')
+}
+
+fn unprefixed(text: &str) -> &str {
+    take_prefix(text).map_or(text, |(_, body)| body)
+}
+
 /// Prepends `prefix` to the human message while keeping the error variant,
 /// machine code, exit status, address, and fix intact.
+///
+/// Unit variants without a message payload (`FailOnWarning`,
+/// `NoScriptingEngine`, `Cancelled`, and `Timeout`) are returned unchanged
+/// with their original variant, code, exit status, and fix intact.
 #[cold]
-pub fn with_prefix(error: Error, prefix: &str) -> Error {
-    let prepend = |text: Text| -> Text {
-        if let Some((tag, rest)) = text.strip_prefix('\0').and_then(|s| s.split_once('\0'))
+pub fn with_prefix(mut error: Error, prefix: &str) -> Error {
+    let clean;
+    let prefix = if prefix.contains('\0') {
+        clean = prefix.replace('\0', "");
+        clean.as_str()
+    } else {
+        prefix
+    };
+    if prefix.is_empty() {
+        return error;
+    }
+    if error.details().is_some() {
+        if let Some(text) = error.payload_mut()
+            && let Some((tag, rest)) = text.strip_prefix('\0').and_then(|s| s.split_once('\0'))
             && let Some((address, rest)) = rest.split_once('\0')
             && let Some((fix, message)) = rest.split_once('\0')
         {
-            return format!("\0{tag}\0{address}\0{fix}\0{prefix}{message}").into();
+            *text = format!("\0{tag}\0{address}\0{fix}\0{prefix}{message}").into();
         }
-        format!("{prefix}{text}").into()
-    };
-    match error {
-        Error::Io(text) => Error::Io(prepend(text)),
-        Error::App(text) => Error::App(prepend(text)),
-        Error::Option(text) => Error::Option(prepend(text)),
-        Error::Parse(text) => Error::Parse(prepend(text)),
-        Error::Cancelled | Error::Timeout => error,
-        other => Error::App(format!("{prefix}{other}").into()),
+        return error;
     }
+    if let Some(text) = error.payload_mut() {
+        let (existing, body) = take_prefix(text.as_str()).unwrap_or(("", text.as_str()));
+        *text = format!("\0prefix\0{prefix}{existing}\0{body}").into();
+    }
+    error
 }
 
 impl Error {
+    pub(super) fn payload_ref(&self) -> Option<&str> {
+        match self {
+            Self::Io(text)
+            | Self::App(text)
+            | Self::Template(text)
+            | Self::Option(text)
+            | Self::Format(text)
+            | Self::UnknownReader(text)
+            | Self::UnknownWriter(text)
+            | Self::UnsupportedExtension {
+                extension: text, ..
+            }
+            | Self::Citeproc(text)
+            | Self::Bibliography { message: text, .. }
+            | Self::EpubSubdirectory(text)
+            | Self::Pdf(text)
+            | Self::Xml { message: text, .. }
+            | Self::PdfProgramNotFound(text)
+            | Self::Http { message: text, .. }
+            | Self::ShouldNeverHappen(text)
+            | Self::Some(text)
+            | Self::Parse(text)
+            | Self::MakePdf(text)
+            | Self::SyntaxMap(text)
+            | Self::Filter { message: text, .. }
+            | Self::Lua(text)
+            | Self::MacroLoop(text)
+            | Self::Utf8Decoding { source: text, .. }
+            | Self::IpynbDecoding(text)
+            | Self::UnsupportedCharset(text)
+            | Self::InputNotText(text)
+            | Self::CouldNotFindDataFile(text)
+            | Self::CouldNotFindMetadataFile(text)
+            | Self::ResourceNotFound(text)
+            | Self::NoTemplate(text)
+            | Self::Fatal(text) => Some(text.as_str()),
+            Self::FailOnWarning | Self::NoScriptingEngine | Self::Cancelled | Self::Timeout => None,
+        }
+    }
+
+    pub(super) fn payload_mut(&mut self) -> Option<&mut Text> {
+        match self {
+            Self::Io(text)
+            | Self::App(text)
+            | Self::Template(text)
+            | Self::Option(text)
+            | Self::Format(text)
+            | Self::UnknownReader(text)
+            | Self::UnknownWriter(text)
+            | Self::UnsupportedExtension {
+                extension: text, ..
+            }
+            | Self::Citeproc(text)
+            | Self::Bibliography { message: text, .. }
+            | Self::EpubSubdirectory(text)
+            | Self::Pdf(text)
+            | Self::Xml { message: text, .. }
+            | Self::PdfProgramNotFound(text)
+            | Self::Http { message: text, .. }
+            | Self::ShouldNeverHappen(text)
+            | Self::Some(text)
+            | Self::Parse(text)
+            | Self::MakePdf(text)
+            | Self::SyntaxMap(text)
+            | Self::Filter { message: text, .. }
+            | Self::Lua(text)
+            | Self::MacroLoop(text)
+            | Self::Utf8Decoding { source: text, .. }
+            | Self::IpynbDecoding(text)
+            | Self::UnsupportedCharset(text)
+            | Self::InputNotText(text)
+            | Self::CouldNotFindDataFile(text)
+            | Self::CouldNotFindMetadataFile(text)
+            | Self::ResourceNotFound(text)
+            | Self::NoTemplate(text)
+            | Self::Fatal(text) => Some(text),
+            Self::FailOnWarning | Self::NoScriptingEngine | Self::Cancelled | Self::Timeout => None,
+        }
+    }
+
     pub(super) fn details(&self) -> Option<Details<'_>> {
         let text = match self {
             Self::Io(text) | Self::App(text) | Self::Option(text) => text,
@@ -224,28 +324,41 @@ impl Error {
             Self::Option(_) => "E_USAGE",
             Self::ShouldNeverHappen(_) => "E_INTERNAL",
             Self::PdfProgramNotFound(_) => "E_TOOL_MISSING",
-            Self::Filter { message, .. } if message.starts_with("Could not find executable ") => {
+            Self::Filter { message, .. }
+                if unprefixed(message).starts_with("Could not find executable ") =>
+            {
                 "E_TOOL_MISSING"
             }
-            Self::Io(text) if text.starts_with("<stdout>:") => "E_OUTPUT",
+            Self::Io(text) if unprefixed(text).starts_with("<stdout>:") => "E_OUTPUT",
             Self::Parse(text)
-                if text.starts_with("PDF: the file is encrypted")
-                    || text.starts_with("PDF: the password does not open")
-                    || text.contains("is encrypted with a password") =>
+                if {
+                    let text = unprefixed(text);
+                    text.starts_with("PDF: the file is encrypted")
+                        || text.starts_with("PDF: the password does not open")
+                        || text.contains("is encrypted with a password")
+                } =>
             {
                 "E_PASSWORD"
             }
             Self::App(text) | Self::Io(text)
-                if text.ends_with("in sandbox") || text.contains("sandbox mode") =>
+                if {
+                    let text = unprefixed(text);
+                    text.ends_with("in sandbox") || text.contains("sandbox mode")
+                } =>
             {
                 "E_SANDBOX"
             }
-            Self::Http { message, .. } if message.ends_with("in sandbox mode") => "E_SANDBOX",
+            Self::Http { message, .. } if unprefixed(message).ends_with("in sandbox mode") => {
+                "E_SANDBOX"
+            }
             Self::App(text) | Self::Io(text) | Self::Parse(text)
-                if text.contains(" limit of ")
-                    || text.contains(" limit exceeded")
-                    || text.contains("-byte limit")
-                    || text.contains(" exceeds the limit") =>
+                if {
+                    let text = unprefixed(text);
+                    text.contains(" limit of ")
+                        || text.contains(" limit exceeded")
+                        || text.contains("-byte limit")
+                        || text.contains(" exceeds the limit")
+                } =>
             {
                 "E_LIMIT"
             }

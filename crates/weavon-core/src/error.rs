@@ -347,6 +347,22 @@ impl fmt::Display for Error {
     #[cold]
     #[inline(never)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some((prefix, body)) = self.payload_ref().and_then(record::take_prefix) {
+            f.write_str(prefix)?;
+            let mut inner = self.clone();
+            if let Some(slot) = inner.payload_mut() {
+                *slot = Text::from(body);
+            }
+            return inner.fmt_body(f);
+        }
+        self.fmt_body(f)
+    }
+}
+
+impl Error {
+    #[cold]
+    #[inline(never)]
+    fn fmt_body(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Io(message) | Error::Option(message) | Error::App(message) => {
                 f.write_str(self.details().map_or(message.as_str(), |d| d.message))
@@ -822,5 +838,75 @@ mod tests {
             assert!(error.native_code().starts_with("E_"));
             assert!(error.native_code().len() > 2);
         }
+    }
+
+    #[test]
+    fn with_prefix_preserves_variant_code_exit_address_and_fix() {
+        let prefix = "Operation 2: ";
+        let cases: Vec<(Error, bool)> = vec![
+            (no_match_with("doc#b2", "absent"), true),
+            (ambiguous("doc#b2", "multiple"), true),
+            (stale_address_with("doc#b2", "stale"), true),
+            (Error::address("doc#b3", Some("doc#b2")), true),
+            (Error::tool_missing("7z"), true),
+            (Error::UnknownReader("xyz".into()), true),
+            (Error::FailOnWarning, false),
+            (Error::Template("bad".into()), true),
+            (Error::PdfProgramNotFound("x".into()), true),
+            (Error::Io("<stdout>: err".into()), true),
+            (Error::Parse("PDF: the file is encrypted".into()), true),
+            (Error::Cancelled, false),
+            (Error::Timeout, false),
+            (Error::NoScriptingEngine, false),
+            (
+                Error::Filter {
+                    filter: "bad.lua".into(),
+                    message: "Could not find executable bad.lua".into(),
+                },
+                true,
+            ),
+            (Error::UnknownReader("pdf".into()), true),
+        ];
+
+        for (error, expects_prefix) in cases {
+            let prefixed = with_prefix(error.clone(), prefix);
+            let before_msg = error.to_string();
+            let after_msg = prefixed.to_string();
+            let before = error.record(&before_msg, None);
+            let after = prefixed.record(&after_msg, None);
+            assert_eq!(
+                std::mem::discriminant(&error),
+                std::mem::discriminant(&prefixed),
+                "variant changed for {before_msg}"
+            );
+            assert_eq!(before.code, after.code, "code changed for {before_msg}");
+            assert_eq!(
+                error.exit_code(),
+                prefixed.exit_code(),
+                "exit code changed for {before_msg}"
+            );
+            assert_eq!(
+                before.address, after.address,
+                "address changed for {before_msg}"
+            );
+            assert_eq!(before.fix, after.fix, "fix changed for {before_msg}");
+            if expects_prefix {
+                assert_eq!(
+                    after_msg,
+                    format!("{prefix}{before_msg}"),
+                    "display mismatch for {before_msg}"
+                );
+            } else {
+                assert_eq!(after_msg, before_msg, "unit variant changed");
+            }
+        }
+
+        let nested = with_prefix(
+            with_prefix(Error::Io("<stdout>: err".into()), "Operation 2: "),
+            "Batch 1: ",
+        );
+        assert_eq!(nested.to_string(), "Batch 1: Operation 2: <stdout>: err");
+        assert_eq!(nested.native_code(), "E_OUTPUT");
+        assert_eq!(nested.exit_code(), 1);
     }
 }

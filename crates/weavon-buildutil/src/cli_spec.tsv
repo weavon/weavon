@@ -40,7 +40,7 @@ action	132	edit	changing	edit apply	edit	office-edit	1	FILE --ops SPEC	-	write	d
 action	133	edit	changing	edit checkout	-	reserved	1	FILE	-	write	document	weavon.edit.checkout	edit	Edit checkout	-	-	-
 action	134	edit	changing	edit commit	-	reserved	1	FILE	-	write	document	weavon.edit.commit	edit	Edit commit	-	-	-
 action	135	edit	changing	edit undo	edit undo	office-edit	1	FILE	-	write	local	weavon.edit	E_LOCAL_ONLY	Restore an Office file from an undo copy	-	-	-
-action	136	-	changing	fill	fill	pdf-edit|office-edit	2	FILE DATA	--output --expect-sha256 --in-place --set --data --flatten	write	document	weavon.fill	edit	Fill a PDF form or Word template	-	-	-
+action	136	-	changing	fill	fill	pdf-edit|office-edit	2	FILE DATA	--output --expect-sha256 --in-place --set --data --flatten	write	document	weavon.fill	edit	Fill a PDF form or Word template	"Usage: weavon fill FILE DATA [OPTIONS]\n       weavon fill FILE --set NAME=VALUE [--set NAME=VALUE]... [OPTIONS]\n\nFill a PDF form or Word template. With --json, PDF forms emit schema\nweavon.fill and DOCX documents emit schema weavon.edit.\n"	-	-
 action	137	-	changing	redact	redact	-	1	INPUT	-	write	document	weavon.redact	edit	Redact PII, secrets and metadata deterministically	-	-	-
 action	138	-	changing	disarm	-	reserved	1	FILE	-	write	document	weavon.disarm	edit	Disarm	-	-	-
 action	139	pdf	changing	pdf info	pdf info	-	1	FILE	--expect-sha256	read	document	weavon.pdf.info	inspect	Show pages, size, hash and metadata of a PDF	-	-	-

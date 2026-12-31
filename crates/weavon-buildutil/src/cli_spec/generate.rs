@@ -164,6 +164,9 @@ fn legacy(
 }
 
 fn path_help(row: &Row<'_>) -> String {
+    if !row.usage.is_empty() {
+        return row.usage.clone();
+    }
     let suffix = if row.operands.is_empty() {
         String::new()
     } else {
