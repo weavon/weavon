@@ -138,3 +138,92 @@ fn unclosed_comment_start_reports_sorted_warnings() {
         ]
     );
 }
+
+fn read_math(body: &str) -> Vec<String> {
+    read(body, &Parts::default())
+        .into_iter()
+        .filter_map(|block| match block {
+            Block::Para(inlines) => inlines.into_iter().find_map(|inline| match inline {
+                Inline::Math(_, tex) => Some(tex.into_string()),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn omml_equations_preserve_roman_plain_runs_and_decimal_bases() {
+    let body = concat!(
+        r#"<w:p><m:oMath><m:r><m:t>m</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>=1</m:t></m:r></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>rad</m:t></m:r></m:oMath></w:p>"#,
+        r#"<w:p><m:oMathPara><m:oMath>"#,
+        r#"<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin&#x2061;</m:t></m:r><m:r><m:t>θ</m:t></m:r>"#,
+        r#"<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>=</m:t></m:r>"#,
+        r#"<m:f><m:num><m:d><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>550×</m:t></m:r>"#,
+        r#"<m:sSup><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>10</m:t></m:r></m:e>"#,
+        r#"<m:sup><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>-6</m:t></m:r></m:sup></m:sSup>"#,
+        r#"<m:r><m:rPr><m:nor/></m:rPr><m:t xml:space="preserve"> </m:t></m:r>"#,
+        r#"<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>mm</m:t></m:r></m:e></m:d></m:num>"#,
+        r#"<m:den><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>2.5</m:t></m:r>"#,
+        r#"<m:r><m:rPr><m:nor/></m:rPr><m:t xml:space="preserve"> </m:t></m:r>"#,
+        r#"<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>mm</m:t></m:r></m:den></m:f>"#,
+        r#"</m:oMath></m:oMathPara></w:p>"#,
+        r#"<w:p><m:oMathPara><m:oMath>"#,
+        r#"<m:f><m:num><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>1</m:t></m:r></m:num>"#,
+        r#"<m:den><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin&#x2061;</m:t></m:r>"#,
+        r#"<m:sSup><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>45.0</m:t></m:r></m:e>"#,
+        r#"<m:sup><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>∘</m:t></m:r></m:sup></m:sSup></m:den></m:f>"#,
+        r#"</m:oMath></m:oMathPara></w:p>"#,
+    );
+    assert_eq!(
+        read_math(body),
+        vec![
+            "m = 1",
+            "\\mathrm{rad}",
+            "\\mathrm{sin}\\theta = \\frac{\\left( 550 \\times 10^{- 6}\\text{ }\\mathrm{m}\\mathrm{m} \\right)}{2.5\\text{ }\\mathrm{mm}}",
+            "\\frac{1}{\\mathrm{sin}45.0^{\\circ}}",
+        ]
+    );
+}
+
+#[test]
+fn omml_equations_match_pandoc_315_structures_and_styles() {
+    let body = concat!(
+        r#"<w:p><m:oMath><m:sPre><m:sub><m:r><m:t>1</m:t></m:r></m:sub><m:sup><m:r><m:t>2</m:t></m:r></m:sup><m:e><m:r><m:t>X</m:t></m:r></m:e></m:sPre></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:d><m:dPr><m:begChr m:val="{"/><m:endChr m:val=""/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:d><m:dPr><m:begChr m:val=""/><m:endChr m:val=""/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:d><m:dPr><m:begChr m:val="/"/><m:endChr m:val="\"/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:d></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:d><m:dPr><m:sepChr m:val=""/></m:dPr><m:e><m:r><m:t>x</m:t></m:r></m:e><m:e><m:r><m:t>a</m:t></m:r></m:e></m:d></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:nary><m:naryPr><m:chr m:val="∮"/><m:subHide m:val="1"/><m:supHide m:val="1"/></m:naryPr><m:sub/><m:sup/><m:e><m:r><m:t>F</m:t></m:r></m:e></m:nary></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:nary><m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:rad><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:groupChr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:groupChr><m:groupChrPr><m:pos m:val="top"/></m:groupChrPr><m:e><m:r><m:t>a+b</m:t></m:r></m:e></m:groupChr></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>x</m:t></m:r></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>x</m:t></m:r></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:r><m:rPr><m:nor/></m:rPr><m:t>~x</m:t></m:r></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:sSup><m:e><m:r><m:t>&#x2061;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:eqArr><m:e><m:r><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>&amp;</m:t></m:r><m:r><m:t>b</m:t></m:r></m:e></m:eqArr></m:oMath></w:p>"#,
+    );
+    assert_eq!(
+        read_math(body),
+        vec![
+            "{}_{1}^{2}X",
+            "\\left\\{ x \\right.",
+            "x",
+            "\\left/ x \\right\\backslash",
+            "(xa)",
+            "\\oint F",
+            "\\int x",
+            "\\sqrt{x}",
+            "\\underbrace{a + b}",
+            "\\overbrace{a + b}",
+            "\\mathcal{x}",
+            "\\mathbb{x}",
+            "\\text{\\textasciitilde{}x}",
+            "{}^{2}",
+            "\\begin{aligned}\na & b\n\\end{aligned}",
+        ]
+    );
+}

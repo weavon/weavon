@@ -160,6 +160,7 @@ enum Exp {
 /// command, for example `\mathbf{ab}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Style {
+    Roman,
     Bold,
     Italic,
     BoldItalic,
@@ -179,24 +180,23 @@ impl Style {
     /// The alphabet of `m:scr` and `m:sty`. `None` is the plain alphabet.
     fn of(scr: Option<&str>, sty: Option<&str>) -> Option<Style> {
         let sty = match sty {
-            Some(sty @ ("b" | "i" | "bi")) => Some(sty),
+            Some(sty @ ("p" | "b" | "i" | "bi")) => Some(sty),
             _ => None,
         };
         Some(match (scr, sty) {
-            (Some("script"), Some("b")) => Style::BoldScript,
-            (Some("fraktur"), Some("b")) => Style::BoldFraktur,
+            (Some("script"), Some("b" | "bi")) => Style::BoldScript,
+            (Some("script"), _) => Style::Script,
+            (Some("fraktur"), Some("b" | "bi")) => Style::BoldFraktur,
+            (Some("fraktur"), _) => Style::Fraktur,
+            (Some("double-struck"), _) => Style::DoubleStruck,
+            (Some("monospace"), _) => Style::Monospace,
             (Some("sans-serif"), Some("b")) => Style::SansSerifBold,
             (Some("sans-serif"), Some("i")) => Style::SansSerifItalic,
             (Some("sans-serif"), Some("bi")) => Style::SansSerifBoldItalic,
-            (Some("sans-serif"), None) => Style::SansSerif,
-            (_, Some("i")) => Style::Italic,
-            (Some("script"), _) => Style::Script,
-            (Some("fraktur"), _) => Style::Fraktur,
-            (Some("double-struck"), Some("b")) => Style::Bold,
-            (Some("double-struck"), _) => Style::DoubleStruck,
-            (Some("monospace"), Some("b")) => Style::Bold,
-            (Some("monospace"), _) => Style::Monospace,
+            (Some("sans-serif"), _) => Style::SansSerif,
+            (_, Some("p")) => Style::Roman,
             (_, Some("b")) => Style::Bold,
+            (_, Some("i")) => Style::Italic,
             (_, Some("bi")) => Style::BoldItalic,
             _ => return None,
         })
@@ -204,6 +204,7 @@ impl Style {
 
     fn command(self) -> &'static str {
         match self {
+            Style::Roman => "\\mathrm",
             Style::Bold | Style::BoldItalic | Style::SansSerifBold | Style::SansSerifBoldItalic => {
                 "\\mathbf"
             }
@@ -215,6 +216,70 @@ impl Style {
             Style::Monospace => "\\mathtt",
         }
     }
+}
+
+fn is_roman_ident(ch: char) -> bool {
+    matches!(
+        ch,
+        'A'..='Z'
+            | 'a'..='z'
+            | '\u{00B5}'
+            | '\u{00F0}'
+            | '\u{0131}'
+            | '\u{0237}'
+            | '\u{02C6}'..='\u{02C7}'
+            | '\u{03B1}'..='\u{03C9}'
+            | '\u{03D0}'..='\u{03D2}'
+            | '\u{03D5}'..='\u{03D6}'
+            | '\u{03DA}'..='\u{03E1}'
+            | '\u{03F0}'..='\u{03F1}'
+            | '\u{03F4}'..='\u{03F5}'
+            | '\u{0428}'
+            | '\u{2102}'
+            | '\u{210A}'..='\u{210D}'
+            | '\u{210F}'..='\u{2113}'
+            | '\u{2115}'
+            | '\u{2119}'..='\u{211D}'
+            | '\u{2124}'
+            | '\u{2126}'
+            | '\u{2128}'
+            | '\u{212B}'..='\u{212D}'
+            | '\u{212F}'..='\u{2131}'
+            | '\u{2133}'..='\u{2138}'
+            | '\u{213D}'..='\u{213F}'
+    ) || ('\u{1D400}'..='\u{1D7CB}').contains(&ch)
+        && !matches!(
+            ch,
+            '\u{1D455}'
+                | '\u{1D49D}'
+                | '\u{1D4A0}'..='\u{1D4A1}'
+                | '\u{1D4A3}'..='\u{1D4A4}'
+                | '\u{1D4A7}'..='\u{1D4A8}'
+                | '\u{1D4AD}'
+                | '\u{1D4BA}'
+                | '\u{1D4BC}'
+                | '\u{1D4C4}'
+                | '\u{1D506}'
+                | '\u{1D50B}'..='\u{1D50C}'
+                | '\u{1D515}'
+                | '\u{1D51D}'
+                | '\u{1D53A}'
+                | '\u{1D53F}'
+                | '\u{1D545}'
+                | '\u{1D547}'..='\u{1D549}'
+                | '\u{1D551}'
+                | '\u{1D6A6}'..='\u{1D6A7}'
+                | '\u{1D6C1}'
+                | '\u{1D6DB}'
+                | '\u{1D6FB}'
+                | '\u{1D715}'
+                | '\u{1D735}'
+                | '\u{1D74F}'
+                | '\u{1D76F}'
+                | '\u{1D789}'
+                | '\u{1D7A9}'
+                | '\u{1D7C3}'
+        )
 }
 
 /// How the text of a run is read.
@@ -233,6 +298,16 @@ fn push_run(out: &mut Vec<Exp>, text: &str, style: RunStyle) {
     match style {
         RunStyle::Text => out.push(Exp::Text(text.to_owned())),
         RunStyle::Math(None) => out.extend(run_items(text)),
+        RunStyle::Math(Some(Style::Roman)) => {
+            for item in run_items(text) {
+                match item {
+                    Exp::Char(ch) if is_roman_ident(ch) => {
+                        out.push(Exp::Styled(Style::Roman, one(Exp::Char(ch))));
+                    }
+                    other => out.push(other),
+                }
+            }
+        }
         RunStyle::Math(Some(style)) => out.push(Exp::Styled(style, run_items(text))),
     }
 }
@@ -265,19 +340,34 @@ fn run_items(text: &str) -> Vec<Exp> {
         return one(Exp::Operator(text.to_owned()));
     }
     let mut items = Vec::new();
-    let mut digits = String::new();
-    for ch in text.chars() {
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
         if ch.is_ascii_digit() {
-            digits.push(ch);
-            continue;
+            let mut number = String::new();
+            number.push(ch);
+            let mut has_dot = false;
+            while let Some(&next) = chars.peek() {
+                if next.is_ascii_digit() {
+                    number.push(next);
+                    chars.next();
+                } else if next == '.' && !has_dot {
+                    let mut look = chars.clone();
+                    look.next();
+                    if look.peek().is_some_and(char::is_ascii_digit) {
+                        has_dot = true;
+                        number.push('.');
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+            items.push(Exp::Number(number));
+        } else {
+            items.push(Exp::Char(ch));
         }
-        if !digits.is_empty() {
-            items.push(Exp::Number(std::mem::take(&mut digits)));
-        }
-        items.push(Exp::Char(ch));
-    }
-    if !digits.is_empty() {
-        items.push(Exp::Number(digits));
     }
     items
 }
@@ -441,17 +531,17 @@ impl Reader {
             "sSup" => out.push(Exp::Scripts {
                 base: part("e")?,
                 sub: None,
-                sup: Some(part("sup")?),
+                sup: Some(part("sup").unwrap_or_default()),
             }),
             "sSub" => out.push(Exp::Scripts {
                 base: part("e")?,
-                sub: Some(part("sub")?),
+                sub: Some(part("sub").unwrap_or_default()),
                 sup: None,
             }),
             "sSubSup" => out.push(Exp::Scripts {
                 base: part("e")?,
-                sub: Some(part("sub")?),
-                sup: Some(part("sup")?),
+                sub: Some(part("sub").unwrap_or_default()),
+                sup: Some(part("sup").unwrap_or_default()),
             }),
             "sPre" => {
                 let (sub, sup, base) = (part("sub")?, part("sup")?, part("e")?);
@@ -459,11 +549,14 @@ impl Reader {
                 out.push(Exp::Arg(base));
             }
             "rad" => out.push(Exp::Root {
-                degree: part("deg")?,
+                degree: part("deg").unwrap_or_default(),
                 body: part("e")?,
             }),
             "nary" => {
-                let (sub, sup) = (part("sub")?, part("sup")?);
+                let (sub, sup) = (
+                    part("sub").unwrap_or_default(),
+                    part("sup").unwrap_or_default(),
+                );
                 let chr = self.property(el, "naryPr", "chr").unwrap_or("∫");
                 out.push(Exp::Nary {
                     chr: chr.to_owned(),
@@ -496,7 +589,7 @@ impl Reader {
                 let top = self.property(el, "groupChrPr", "pos") == Some("top");
                 let mark = self
                     .property(el, "groupChrPr", "chr")
-                    .unwrap_or(if top { "\u{FE37}" } else { "\u{FE38}" })
+                    .unwrap_or(if top { "⏞" } else { "⏟" })
                     .to_owned();
                 out.push(if top {
                     Exp::Over { mark, body }
