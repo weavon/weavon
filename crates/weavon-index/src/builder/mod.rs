@@ -206,7 +206,11 @@ impl IndexBuilder {
         stats.removed = gone.len() as u32;
         for entry in entries {
             interrupt.poll()?;
-            let place = self.places.get(entry.path.as_str()).copied();
+            let place = self
+                .places
+                .get(entry.path.as_str())
+                .copied()
+                .filter(|&place| !self.docs[place].1.format.is_empty());
             if place.is_some_and(|place| self.docs[place].1.stamp == entry.stamp) {
                 stats.unchanged += 1;
                 continue;

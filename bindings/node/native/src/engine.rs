@@ -14,7 +14,9 @@ use weavon_core::{
     Output, SourceMap, WriterOptions, is_safe_media_segment, render_human, render_sarif,
 };
 use weavon_pdf::{EmbeddedPdfOptions, PdfPreset, PdfStandard, write_embedded_pdf};
-use weavon_wasm::api::{CODE_INVALID_ARG, CODE_UTF8, WasmOutput, set_default_template};
+use weavon_wasm::api::{
+    CODE_INVALID_ARG, CODE_UTF8, WasmOutput, check_pdf_glyphs, set_default_template,
+};
 use weavon_wasm::session::Session;
 
 /// Maximum nesting depth safe on default host and libuv worker thread stacks
@@ -132,6 +134,11 @@ fn check_output_size(bytes: &[u8]) -> Result<(), EngineError> {
     Ok(())
 }
 
+fn check_pdf_output(bytes: &[u8], context: &Context) -> Result<(), EngineError> {
+    check_pdf_glyphs(context).map_err(EngineError::Convert)?;
+    check_output_size(bytes)
+}
+
 /// Renders an in-memory `Pandoc` AST directly to `to` format.
 pub fn render_document(
     doc: &Pandoc,
@@ -154,7 +161,7 @@ pub fn render_document(
         let mut options = WriterOptions::default();
         options.native_features = true;
         let bytes = weavon_pdf::write_embedded_pdf_from_writer_options(doc, &options, context)?;
-        check_output_size(&bytes)?;
+        check_pdf_output(&bytes, context)?;
         return Ok(Output::Binary(bytes));
     }
 
@@ -227,7 +234,7 @@ pub fn render_pdf(
         ..EmbeddedPdfOptions::default()
     };
     let bytes = write_embedded_pdf(doc, &options, context)?;
-    check_output_size(&bytes)?;
+    check_pdf_output(&bytes, context)?;
     Ok(bytes)
 }
 

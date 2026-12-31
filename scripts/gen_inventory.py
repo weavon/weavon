@@ -91,6 +91,8 @@ NATIVE_EXTENSIONS = [
     ("x_charts", "data chart code blocks to SVG"),
     ("x_criticmarkup", "CriticMarkup changes"),
     ("x_mdx_safe", "MDX-safe escapes"),
+    ("x_hidden", "include hidden PPTX slides"),
+    ("x_notes", "include PPTX speaker notes"),
 ]
 
 

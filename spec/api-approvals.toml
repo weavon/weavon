@@ -666,3 +666,13 @@ migrate = "Import weavon::cache::verify_deps."
 change = "weavon: removed weavon::citeproc"
 reason = "The facade exposes the document filter and its hooks."
 migrate = "Use weavon::citeproc::filter or depend on weavon-citeproc for the CSL parser."
+
+[[break]]
+change = "weavon-core: changed weavon_core::Extension [7f8f7b42df85]"
+reason = "PPTX readers need separate choices for speaker notes and hidden slides."
+migrate = "Handle XNotes and XHidden in exhaustive matches."
+
+[[break]]
+change = "weavon: changed weavon::audit::LossSummary [61b673e4effe]"
+reason = "Event counts cannot measure the share of content that a conversion preserved."
+migrate = "Read status and the event counts instead of fidelity_score."

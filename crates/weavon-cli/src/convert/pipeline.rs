@@ -277,6 +277,7 @@ pub(super) fn convert_with_cache(
         } => (doc, read_blocks, include_deps, audit),
         LoadedDocument::Finished(converted) => return Ok(converted),
     };
+    crate::subcommands::document::warn_if_skipped(&doc, context);
     if let Some(slot) = pure_scan
         && doc.blocks.is_empty()
         && context
@@ -488,7 +489,7 @@ fn resolve_formats<'a>(
     }
     // Pandoc loads a custom reader script before it checks the extensions.
     // The script gets the options of each read when it reads.
-    let (reader, reader_extensions) = match plugin {
+    let (reader, extensions) = match plugin {
         Some(plugin) => {
             from_spec = weavon::FormatSpec {
                 name: plugin.format().into_text(),
@@ -498,7 +499,7 @@ fn resolve_formats<'a>(
         }
         None => InputReader::select(&from_spec, settings, data_dir, context)?,
     };
-    let mut reader_options = reader_options(settings, reader_extensions, standalone);
+    let mut reader_options = reader_options(settings, &from_spec.name, extensions, standalone);
     // The program applies `east_asian_line_breaks` after the reader; the
     // readers of Pandoc do not look at it.
     let east_asian_line_breaks = reader_options
@@ -967,6 +968,9 @@ fn write_document(
                     FormatId::from_name(to_spec.name.as_str()),
                     Some(FormatId::Bibtex | FormatId::Biblatex)
                 );
+            if !empty_bibliography && text.trim().is_empty() {
+                crate::subcommands::document::warn_if_empty(&doc, context);
+            }
             let wants_nl = !standalone || to_spec.name == FormatId::Xml;
             if wants_nl && !empty_bibliography && !text.ends_with('\n') {
                 text.push('\n');

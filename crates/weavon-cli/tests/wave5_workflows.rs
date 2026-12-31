@@ -156,7 +156,7 @@ fn extract_calls_ocr_for_scanned_pdf() {
 
     let w = Work::new();
     w.put("scan.pdf", scanned_pdf());
-    let unavailable = w.command(&["extract", "scan.pdf", "--format=json"]);
+    let unavailable = w.command(&["extract", "scan.pdf", "--format=markdown"]);
     assert_eq!(unavailable.status.code(), Some(4));
     assert!(unavailable.stdout.is_empty());
     assert!(String::from_utf8_lossy(&unavailable.stderr).contains("The scan needs an OCR model."));
@@ -193,6 +193,7 @@ printf 'Recognized text from the scan.\n'
         "--format=json",
     ]);
     let data: Value = from_slice(&result).expect("OCR result");
+    assert_eq!(data["complete"], true);
     assert_eq!(data["diagnostics"], serde_json::json!([]));
     assert!(
         data["markdown"]

@@ -1340,8 +1340,6 @@ fn latex_skipped_content_logs_preserved_for_verbose_and_log_and_byte_identical_d
     );
     std::fs::write(&input, tex).unwrap();
 
-    // Default mode (record_info disabled): byte-identical output, no Info shown,
-    // and --fail-if-warnings is not triggered by SkippedContent (Info).
     let default_shown = Arc::new(Mutex::new(Vec::new()));
     let mut default_out = None;
     let default_settings = Settings {

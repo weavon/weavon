@@ -241,6 +241,19 @@ To preserve citations and cross-references as updatable Word fields (`REF`, `SEQ
 weavon -f markdown+x_crossref paper.md --docx-live-fields --citeproc -o paper.docx
 ```
 
+## Exporting slides
+
+Native PPTX exports omit speaker notes and hidden slides. Add `+x_notes` or
+`+x_hidden` to the input format to include either one. Use `--map notes`
+to export just the speaker notes. A PPTX round trip and
+Pandoc compatibility mode keep both.
+
+```sh
+weavon slides.pptx -o handout.pdf
+weavon -f pptx+x_notes slides.pptx -o speaker.pdf
+weavon -f pptx+x_notes+x_hidden slides.pptx -o review.pdf
+```
+
 ## Embedded PDF and CSS Paged Media
 
 In native mode, writing a `.pdf` output file uses Weavon's built-in PDF 1.7 engine (`--pdf-engine=embedded`). Local rendering runs inside the `weavon` process with no TeX installation, no browser, and no external helper program, so it works under `--sandbox` and with an empty `PATH`. When network access is allowed, fetching remote `https://` images uses `curl` from a folder of the `PATH` with an absolute path. Passing `--offline` disables all remote fetches; passing `--sandbox` blocks remote image and secondary resource fetches while still allowing command-line input URLs, as in Pandoc.
@@ -930,6 +943,8 @@ You cannot combine `--evidence` with `--compat`.
 
 ### `weavon audit`
 
+Version 2 of the JSON report gives event counts and the highest recorded severity in `summary`. The status `no_recorded_events` means that the checks found no losses. They cannot detect every change.
+
 `weavon audit` reports elements that a target format drops, degrades, or flattens, with optional source locations (exact when the input reader records spans, approximate when inferred, or absent when no span is available). You can also emit the same report during a normal conversion with `--loss-report` (`human`, `json`, or `sarif`) and `--loss-report-file=PATH`.
 
 When a filter, an include, or another step adds, removes, or moves nodes, each node keeps the location of its own source text. A node that a step adds has no location of its own, and a node that replaces a node of the same kind gets the location of that node. When Weavon cannot trace a moved node, the node has no location of its own.
@@ -947,6 +962,8 @@ Options are `-t` (`--to`, required), `-f` (`--from`), `--format` (`human`, `json
 For PDF output with the embedded engine, each formula that the engine cannot typeset gives one `W_PDF_MATH_FALLBACK` event in the `math` category. The `subject` of the event is the full TeX of the formula, and `node_path` is the path of the formula in the document tree. When the reader records the span of the formula, the `location` is the exact source range of that occurrence. When the reader records only the span of a node that holds the formula, for example a table, the `location` is the range of that node with the precision `approximate`. With no recorded span, for example for Pandoc JSON input, the `location` is `null`. Two copies of one formula give two events. A raw HTML node that the engine shows in full gives no event. A node that it shows in part gives `raw-block-degraded` or `raw-inline-degraded`, and a node that it drops keeps its drop event.
 
 ### `weavon redact`
+
+Each literal term must match the input. A missing term stops the command with exit code 4 before it writes a file. By default, `weavon redact` and `weavon pdf redact` name unmatched `--term` arguments in text errors. JSON errors and errors with `--report` omit term values. Errors never show terms read from `--terms-file`.
 
 `weavon redact` removes personally identifiable information, API secrets, custom terms, regular expressions, document metadata, and embedded image metadata (EXIF, PNG text chunks, GIF comments).
 
@@ -1017,7 +1034,7 @@ Text in an equation stays text. Weavon does not change an equation to LaTeX. A t
 
 The PDF reader has no optical character recognition (OCR) model. A page with images and no text is a scanned page, and the reader gives it the warning `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `weavon extract` reads scanned pages in two ways:
 
-- When you give no `--ocr`, `weavon extract` uses the installed [signed OCR pack](#signed-plugins-and-the-ocr-pack). If a scanned page needs OCR and the pack is missing or refused, extraction exits with code 4. `weavon read`, `inspect`, `index`, `grep`, `mcp` and a conversion also read scanned pages with the installed pack.
+- When you give no `--ocr`, `weavon extract` uses the installed [signed OCR pack](#signed-plugins-and-the-ocr-pack). If a scanned page needs OCR and the pack is missing, `--format json` returns `complete: false` with page diagnostics. Other output formats exit with code 4. A refused pack stops extraction. `weavon read`, `inspect`, `index`, `grep`, `mcp` and a conversion also read scanned pages with the installed pack.
 - `weavon extract --ocr CMD` uses the output of `CMD` as the content of each scanned page.
 
 ```sh
@@ -1091,6 +1108,12 @@ print(text)
 ```
 
 ### Search a folder with `weavon index`, `weavon grep`, and `weavon read`
+
+Check `complete` in the JSON from `read`, `index`, and `extract --format json`.
+A page that needs OCR or a skipped document body makes the result incomplete.
+The index lists affected files in `failed`. A token limit can also make `read`
+incomplete. Only the token limit adds entries to `omitted`. An empty file
+or a file with only comments can be complete. A search still finds text on readable pages.
 
 These commands and the three modes after them need the `index` feature, which the default build has. A build without the feature prints the install command for each command and exits with code 6.
 

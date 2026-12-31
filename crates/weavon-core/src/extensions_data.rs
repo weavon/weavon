@@ -210,6 +210,10 @@ pub enum Extension {
     XCriticmarkup,
     /// The native `x_mdx_safe` extension: MDX-safe escapes.
     XMdxSafe,
+    /// The native `x_hidden` extension: include hidden PPTX slides.
+    XHidden,
+    /// The native `x_notes` extension: include PPTX speaker notes.
+    XNotes,
 }
 
 /// Each extension with its Pandoc name, in name order.

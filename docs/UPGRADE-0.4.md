@@ -1,8 +1,14 @@
 # Upgrading Rust code from Weavon 0.3.x to 0.4.0
 
 Start with your imports. Then update the code that creates file IDs, reads
-Office documents or builds templates. None of these changes affects the
-command line, the C mode numbers or the document JSON.
+Office documents or builds templates. The C mode numbers and the Pandoc
+document JSON stay the same.
+
+## Loss reports
+
+Use the event counts and `status` in `weavon::audit::LossSummary`.
+Version 2 of the JSON report removes `fidelity_score`. An empty report has
+the status `no_recorded_events`. It says only what the converter recorded.
 
 ## Imports and compatibility
 
@@ -47,6 +53,11 @@ Pass the input ID to `ShieldFinding::to_diagnostic_entry` or
 when a conversion has several inputs.
 
 ## Office documents
+
+Handle `weavon_core::Extension::XNotes` and `Extension::XHidden` in exhaustive
+matches. Enable them on the PPTX reader to include speaker notes and hidden
+slides, respectively. Native PPTX exports omit both by default. A PPTX
+round trip keeps both.
 
 `weavon_docx::word_fonts` and `weavon_docx::WordFonts` are gone. For the page
 count that a DOCX file records, call `weavon_docx::stored_page_count`. For the

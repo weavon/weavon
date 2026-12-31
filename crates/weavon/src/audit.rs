@@ -1,4 +1,4 @@
-//! Conversion loss and fidelity reports (`--loss-report` and `weavon audit`).
+//! Conversion loss reports (`--loss-report` and `weavon audit`).
 //!
 //! A conversion can lose content that the target format cannot hold. This
 //! module finds these losses and puts them in a [`LossReport`]:
@@ -81,16 +81,6 @@ impl LossSeverity {
             LossSeverity::Dropped => "error",
             LossSeverity::Degraded => "warning",
             LossSeverity::Flattened => "note",
-        }
-    }
-
-    /// Returns the points that one event of this severity removes from the
-    /// fidelity score.
-    fn penalty(self) -> u32 {
-        match self {
-            LossSeverity::Dropped => 10,
-            LossSeverity::Degraded => 4,
-            LossSeverity::Flattened => 1,
         }
     }
 }
@@ -317,12 +307,7 @@ pub struct LossSummary {
     pub flattened: usize,
     /// The number of events of each category.
     pub categories: BTreeMap<LossCategory, usize>,
-    /// The fidelity score from 0 to 100: 100 minus 10 points for each drop,
-    /// 4 points for each degradation and 1 point for each flattened
-    /// structure, and not less than 0.
-    pub fidelity_score: u32,
-    /// `lossless` when there is no event, else the name of the largest
-    /// severity.
+    /// The highest recorded severity, or `no_recorded_events` for an empty report.
     pub status: &'static str,
 }
 
@@ -400,7 +385,6 @@ impl LossReport {
             degraded: self.count(LossSeverity::Degraded),
             flattened: self.count(LossSeverity::Flattened),
             categories: self.categories().into_iter().collect(),
-            fidelity_score: self.fidelity_score(),
             status: self.status(),
         }
     }
@@ -421,13 +405,9 @@ impl LossReport {
         counts
     }
 
-    fn fidelity_score(&self) -> u32 {
-        let penalties = self.events.iter().map(|event| event.severity.penalty());
-        100u32.saturating_sub(penalties.fold(0, u32::saturating_add))
-    }
-
     fn status(&self) -> &'static str {
-        self.worst().map_or("lossless", LossSeverity::as_str)
+        self.worst()
+            .map_or("no_recorded_events", LossSeverity::as_str)
     }
 
     /// Writes the report in one of the three forms. `color` adds terminal

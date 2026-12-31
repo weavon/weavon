@@ -1,4 +1,4 @@
-//! `weavon audit`: the conversion loss and fidelity report of a document.
+//! `weavon audit` reports conversion loss.
 
 use crate::BoxError;
 use crate::Result;

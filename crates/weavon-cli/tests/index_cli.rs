@@ -159,6 +159,40 @@ mod with_index {
         }
     }
 
+    #[test]
+    fn empty_html_distinguishes_comments_from_skipped_content() {
+        for (html, complete) in [
+            ("<!-- only a comment -->\n", true),
+            ("<html><body><script>alert(1)</script></body></html>", false),
+            ("<!-- header --><script>0</script><!-- end -->", false),
+        ] {
+            let work = Work::new();
+            work.put("input.html", html);
+            for verbose in [false, true] {
+                let mut args = vec!["input.html", "-t", "plain", "--fail-if-warnings"];
+                if verbose {
+                    args.push("--verbose");
+                }
+                let out = work.run(&args);
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert_eq!(
+                    out.status.code(),
+                    Some(if complete { 0 } else { 3 }),
+                    "{html} {args:?} {stderr}"
+                );
+                assert_eq!(stderr.contains("W_EMPTY_EXTRACTION"), !complete, "{stderr}");
+            }
+            for args in [
+                ["extract", "input.html", "--format=json"],
+                ["read", "input.html", "--json"],
+                ["index", ".", "--json"],
+            ] {
+                let report = work.json(&args);
+                assert_eq!(report["complete"], complete, "{html} {args:?} {report}");
+            }
+        }
+    }
+
     fn docs(work: &Work) {
         work.put(
             "docs/terms.md",

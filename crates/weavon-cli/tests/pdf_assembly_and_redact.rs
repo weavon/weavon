@@ -587,7 +587,6 @@ fn cli_redact_verify_markdown_docx_and_pdf_and_catches_injected_leaks() {
     assert!(cats.contains(&"DOCX_METADATA"), "cats={cats:?}");
     assert!(cats.contains(&"IMAGE_METADATA"), "cats={cats:?}");
 
-    // 4. PDF redaction with --verify passes cleanly (zero leaks in text, streams, /ActualText, /Alt, /Info, XMP, URIs, images)
     let r_pdf = w.run(&[
         "redact",
         "memo.md",
@@ -1281,5 +1280,119 @@ fn cli_pdf_assembly_config_dedup_validation_fifo_and_single_diagnostics() {
             "unexpected FIFO error: {}",
             r_fifo.stderr
         );
+    }
+}
+
+#[test]
+fn pptx_pdf_includes_only_requested_slide_content() {
+    let w = Work::new("slide-content");
+    w.write("deck.md", b"# Public\n\nVisible\n\n::: notes\nDo not circulate before close.\n:::\n\n# Private {.hidden}\n\nConfidential\n");
+    let deck = w.run(&["deck.md", "-o", "deck.pptx"]);
+    assert_eq!(deck.code, 0, "{}", deck.stderr);
+    for (format, notes, hidden) in [
+        ("pptx", false, false),
+        ("pptx+x_notes", true, false),
+        ("pptx+x_hidden", false, true),
+        ("pptx+x_notes+x_hidden", true, true),
+    ] {
+        let out = w.run(&["deck.pptx", "-f", format, "-o", "out.pdf"]);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        let text = w.run(&["out.pdf", "-t", "plain"]);
+        assert_eq!(text.code, 0, "{}", text.stderr);
+        assert!(text.stdout.contains("Visible"), "{}", text.stdout);
+        assert_eq!(
+            text.stdout.contains("Do not circulate before close."),
+            notes,
+            "{}",
+            text.stdout
+        );
+        for word in ["Private", "Confidential"] {
+            assert_eq!(text.stdout.contains(word), hidden, "{}", text.stdout);
+        }
+    }
+}
+
+#[test]
+fn verification_names_only_unmatched_command_line_terms() {
+    let w = Work::new("unmatched");
+    w.write("in.md", b"Alice has a book.");
+    w.write("terms.txt", b"PrivateTerm\n");
+    assert_eq!(w.run(&["in.md", "-o", "in.pdf"]).code, 0);
+    for (input, output) in [("in.md", "out.md"), ("in.pdf", "out.pdf")] {
+        let out = w.run(&[
+            "redact",
+            input,
+            "--verify",
+            "--term",
+            "Alice",
+            "--term",
+            "Alcie",
+            "--terms-file",
+            "terms.txt",
+            "--term",
+            "Bob",
+            "-o",
+            output,
+        ]);
+        assert_eq!(out.code, 4, "{}", out.stderr);
+        assert!(!w.path(output).exists());
+        assert!(
+            out.stderr.contains("Alcie") && out.stderr.contains("Bob"),
+            "{}",
+            out.stderr
+        );
+        assert!(!out.stderr.contains("Alice") && !out.stderr.contains("PrivateTerm"));
+        assert!(!out.stderr.to_lowercase().contains("zero leaks"));
+    }
+}
+
+#[cfg(feature = "pdf-edit")]
+#[test]
+fn pdf_redact_names_only_unmatched_terms_in_text_errors() {
+    let w = Work::new("pdf-unmatched");
+    w.write("in.md", b"Alice has a book.");
+    assert_eq!(w.run(&["in.md", "-o", "in.pdf"]).code, 0);
+    w.write("terms.txt", b"PrivateTerm\n");
+    for mode in [
+        "--report=json",
+        "--report=text",
+        "--error-format=json",
+        "--json",
+    ] {
+        let out = w.run(&[
+            "redact",
+            "in.pdf",
+            "--term",
+            "Alcie",
+            "--terms-file",
+            "terms.txt",
+            mode,
+            "-o",
+            "out.pdf",
+        ]);
+        assert_eq!(out.code, 4, "{out:?}");
+        assert!(!w.path("out.pdf").exists());
+        for text in [out.stdout, out.stderr] {
+            assert!(
+                !text.contains("Alcie") && !text.contains("PrivateTerm"),
+                "{mode} {text}"
+            );
+        }
+    }
+    for mode in [Some("--json"), Some("--error-format=json"), None] {
+        let mut args = vec![
+            "pdf", "redact", "in.pdf", "--term", "Alice", "--term", "Alcie", "-o", "out.pdf",
+        ];
+        args.extend(mode);
+        let out = w.run(&args);
+        assert_eq!(out.code, 4, "{out:?}");
+        assert!(!w.path("out.pdf").exists());
+        assert!(!out.stderr.contains("Alice") && !out.stdout.contains("Alice"));
+        assert!(!out.stdout.contains("Alcie"));
+        if mode.is_some() {
+            assert!(!out.stderr.contains("Alcie"), "{out:?}");
+        } else {
+            assert!(out.stderr.contains(r#"--term "Alcie""#), "{out:?}");
+        }
     }
 }

@@ -31,13 +31,15 @@ pub const NATIVE_EXTENSIONS: &[Extension] = &[
     Extension::XCrossref,
     Extension::XDiagrams,
     Extension::XEmbeds,
+    Extension::XHidden,
     Extension::XInclude,
     Extension::XMdxSafe,
+    Extension::XNotes,
     Extension::XTags,
 ];
 
 /// Returns `true` for the formats of the Markdown family, which accept every
-/// native extension in native mode.
+/// Markdown extension in native mode.
 fn is_markdown_format(format: &str) -> bool {
     matches!(
         FormatId::from_name(format),
@@ -76,6 +78,8 @@ impl Extension {
 
     fn native_name(self) -> Option<&'static str> {
         Some(match self {
+            Extension::XHidden => "x_hidden",
+            Extension::XNotes => "x_notes",
             Extension::XInclude => "x_include",
             Extension::XCallouts => "x_callouts",
             Extension::XAlerts => "x_alerts",
@@ -225,8 +229,8 @@ pub fn supported_extensions(format: &str) -> Extensions {
 ///
 /// Compat mode gives [`supported_extensions`]. Native mode adds
 /// [`Extension::XCharts`], [`Extension::XCrossref`] and [`Extension::XDiagrams`]
-/// for each known format, each native extension for a Markdown format, and
-/// [`Extension::XCriticmarkup`] for `docx`. The result is empty for a format
+/// for each known format. Markdown accepts all but the two PPTX extensions.
+/// DOCX also accepts [`Extension::XCriticmarkup`]. The result is empty for a format
 /// that Pandoc does not know.
 pub fn supported_extensions_for_mode(format: &str, mode: CompatMode) -> Extensions {
     let Some((_, mut extensions)) = format_extensions(format) else {
@@ -235,20 +239,20 @@ pub fn supported_extensions_for_mode(format: &str, mode: CompatMode) -> Extensio
     if mode.is_compat() {
         return extensions;
     }
-    let native: &[Extension] = if is_markdown_format(format) {
-        NATIVE_EXTENSIONS
-    } else if format == FormatId::Docx {
-        &[
-            Extension::XCharts,
-            Extension::XCrossref,
-            Extension::XDiagrams,
-            Extension::XCriticmarkup,
-        ]
-    } else {
-        TREE_NATIVE_EXTENSIONS
-    };
-    for extension in native {
+    for extension in TREE_NATIVE_EXTENSIONS {
         extensions.enable(*extension);
+    }
+    if format == FormatId::Pptx {
+        extensions.enable(Extension::XHidden);
+        extensions.enable(Extension::XNotes);
+    } else if format == FormatId::Docx {
+        extensions.enable(Extension::XCriticmarkup);
+    } else if is_markdown_format(format) {
+        for extension in NATIVE_EXTENSIONS {
+            if !matches!(extension, Extension::XHidden | Extension::XNotes) {
+                extensions.enable(*extension);
+            }
+        }
     }
     extensions
 }
@@ -576,7 +580,7 @@ mod tests {
 
     #[test]
     fn native_extensions_have_x_names_and_own_bits() {
-        assert_eq!(NATIVE_EXTENSIONS.len(), 11);
+        assert_eq!(NATIVE_EXTENSIONS.len(), 13);
         let names: Vec<&str> = NATIVE_EXTENSIONS.iter().map(|ext| ext.name()).collect();
         assert_eq!(
             names,
@@ -589,8 +593,10 @@ mod tests {
                 "x_crossref",
                 "x_diagrams",
                 "x_embeds",
+                "x_hidden",
                 "x_include",
                 "x_mdx_safe",
+                "x_notes",
                 "x_tags",
             ]
         );
@@ -609,7 +615,7 @@ mod tests {
                 Some(*extension)
             );
         }
-        assert_eq!(all.iter().count(), 101);
+        assert_eq!(all.iter().count(), 103);
         assert_eq!(
             Extension::from_name_with_mode("smart", CompatMode::Pandoc),
             Some(Extension::Smart)
@@ -665,7 +671,12 @@ mod tests {
         );
 
         let markdown = supported_extensions_for_mode("gfm", CompatMode::Native);
-        assert!(NATIVE_EXTENSIONS.iter().all(|ext| markdown.contains(*ext)));
+        for ext in NATIVE_EXTENSIONS {
+            assert_eq!(
+                markdown.contains(*ext),
+                !matches!(ext, Extension::XHidden | Extension::XNotes)
+            );
+        }
         let html = supported_extensions_for_mode("html", CompatMode::Native);
         assert!(html.contains(Extension::XCharts));
         assert!(html.contains(Extension::XCrossref));

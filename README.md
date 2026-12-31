@@ -576,7 +576,8 @@ gives the design.
   request. `weavon lint` runs 10 accessibility and document checks in each
   input format and writes SARIF 2.1.0. `weavon audit` and `--loss-report`
   show the content that a conversion drops, degrades or flattens, with the
-  source line and column of each element, as text, JSON or SARIF 2.1.0.
+  source line and column when available, as text, JSON or SARIF 2.1.0.
+  The summary counts recorded events.
   `weavon fmt` formats Markdown and refuses output whose document tree
   differs from the input. `weavon inspect` prints the format, the extensions
   and the tree, and `weavon doctor` checks the environment. With
@@ -587,7 +588,11 @@ gives the design.
   `--pdf-watermark` adds a watermark, and `--pdf-bates` adds Bates numbers.
   `--pdf-check` runs built-in structural compliance checks for PDF/A-2u and
   PDF/UA-1 (not an external veraPDF certification). `weavon redact --verify`
-  reads the output again and checks for matches. Review the result before sharing it.
+  reads the output again and checks for matches. Every literal term must
+  match the input. Review the result before sharing it.
+- **Slide handouts.** Native PPTX exports omit speaker notes and hidden
+  slides. Use `-f pptx+x_notes` or `-f pptx+x_hidden` to include either one.
+  A PPTX round trip keeps both.
 - **Editor services.** `weavon lsp` gives editor diagnostics with exact
   source ranges, `weavon preview` shows a live preview that scrolls together
   with the editor, and `weavon mcp` connects tools through the Model Context
@@ -621,7 +626,8 @@ gives the design.
   (optical character recognition) model. A page with images and no text goes
   to a `PdfPageFallback` hook, or gives the warning
   `W_PDF_SCANNED_PAGE_NEEDS_OCR`. `weavon extract` reads such pages with
-  your own OCR program through `--ocr CMD`, or with a signed OCR pack. This
+  your own OCR program through `--ocr CMD`, or with a signed OCR pack.
+  Check `complete` in `weavon extract --format json` for unread pages. This
   build has no official root key for packs, so `weavon setup ocr` needs
   `--from DIR` and `--root-key FILE` from a source that you trust.
 

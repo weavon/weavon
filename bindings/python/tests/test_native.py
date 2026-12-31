@@ -58,6 +58,35 @@ print("hi")
 """
 
 
+class PdfGlyphTest(unittest.TestCase):
+    def test_document_rejects_missing_pdf_glyphs(self) -> None:
+        doc = Document.parse("漢")
+        with self.subTest(method="to_pdf"):
+            with self.assertRaisesRegex(WeavonConvertError, r"U\+6F22"):
+                doc.to_pdf()
+        for to in ("pdf", "PDF", "pdf+smart", "pdf-smart"):
+            with self.subTest(to=to, method="convert_bytes"):
+                with self.assertRaisesRegex(WeavonConvertError, r"U\+6F22"):
+                    weavon.convert_bytes("漢", to, "markdown")
+            with self.subTest(to=to, method="to_format"):
+                with self.assertRaisesRegex(WeavonConvertError, r"U\+6F22"):
+                    doc.to_format(to)
+            with self.subTest(to=to, method="render_bytes"):
+                with self.assertRaisesRegex(WeavonConvertError, r"U\+6F22"):
+                    weavon.render_bytes(doc, to)
+
+    def test_missing_glyph_requires_diagnostics(self) -> None:
+        for convert in (weavon.convert_bytes, weavon.convert):
+            with self.subTest(convert=convert.__name__):
+                with self.assertRaises(WeavonConvertError) as error:
+                    convert("漢", "pdf", "markdown")
+                self.assertIn("U+6F22", str(error.exception))
+                self.assertIn("font", str(error.exception).lower())
+        preview = weavon.convert_with_diagnostics("漢", "pdf", "markdown")
+        self.assertTrue(preview["output"].startswith(b"%PDF"))
+        self.assertIn("W_PDF_GLYPH_MISSING", [item["code"] for item in preview["diagnostics"]])
+
+
 class BackendDetectionTest(unittest.TestCase):
     def test_backend_name(self) -> None:
         name = weavon.backend()

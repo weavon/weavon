@@ -582,7 +582,7 @@ fn extract_without_an_ocr_pack_needs_no_root_key() {
     fs::write(work.path("not-a-folder"), "").unwrap();
     for packs in [None, Some("missing"), Some("from")] {
         let mut command = work.command();
-        command.args(["extract", "scan.pdf", "--json"]);
+        command.args(["extract", "scan.pdf", "--error-format=json"]);
         if let Some(packs) = packs {
             command.env("WEAVON_PACK_PATH", work.path(packs));
         }

@@ -28,7 +28,7 @@ from typing import Any, Callable, Iterable, List, Optional, Sequence, Tuple, Uni
 from urllib.parse import unquote, urlparse
 
 from ._errors import CompatError, WeavonError, WeavonLibraryNotFoundError
-from ._ffi import CompatMode, default_client
+from ._ffi import CompatMode, _base_format, default_client
 from ._pandoc_args import MAX_FILE_BYTES, SUPPORTED_EXTRA_ARGS, PandocArgs
 from ._request import _native_mod
 from .ast import Document, Inline, Target, walk
@@ -176,14 +176,6 @@ def _normalize(name: str) -> str:
     """Replaces a short format name, so ``md+smart`` gives ``markdown+smart``."""
     base = _base_format(name)
     return _ALIASES[base] + name[len(base):] if base in _ALIASES else name
-
-
-def _base_format(name: str) -> str:
-    """Returns the format name without its extensions, so ``markdown+smart`` gives ``markdown``."""
-    for index, char in enumerate(name):
-        if char in "+-" and index > 0:
-            return name[:index]
-    return name
 
 
 def _resolve_local_image(url: str, search_dirs: Sequence[Path]) -> Optional[Path]:

@@ -23,8 +23,8 @@ mod verify;
 
 const MAX_BYTES: usize = 256 << 20;
 
-pub(super) fn run(args: &[String], json: crate::JsonMode) -> Result<i32> {
-    let json = json == crate::JsonMode::Output;
+pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
+    let json = mode == crate::JsonMode::Output;
     #[cfg(feature = "pdf-edit")]
     match args.first().map(String::as_str) {
         None | Some("info") => {}
@@ -32,7 +32,7 @@ pub(super) fn run(args: &[String], json: crate::JsonMode) -> Result<i32> {
         Some("verify-redaction") => return redact::check(&args[1..]),
         Some("redact") => {
             let job = super::redact::job_id()?;
-            edit::run(args).map_err(|e| super::redact::private_error(e, json))?;
+            edit::run(args).map_err(|e| super::redact::private_error(e, mode.enabled()))?;
             return if json {
                 super::redact::receipt(&job, "written")
             } else {

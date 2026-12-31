@@ -511,11 +511,15 @@ pub(super) fn keeps_tabs(reader: &str) -> bool {
 /// Builds the reader options from the settings.
 pub(super) fn reader_options(
     settings: &Settings,
+    from: &str,
     extensions: weavon::Extensions,
     standalone: bool,
 ) -> ReaderOptions {
     let mut options = ReaderOptions::default();
     options.extensions = extensions;
+    if from == FormatId::Pptx && settings.native.map.iter().any(super::Step::requests_notes) {
+        options.extensions.enable(Extension::XNotes);
+    }
     // With `--toc`, the `pandoc` command turns on `auto_identifiers`. `pandoc-server` does not.
     if settings.toc {
         options.extensions.enable(Extension::AutoIdentifiers);

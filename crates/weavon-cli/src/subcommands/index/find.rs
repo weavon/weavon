@@ -131,7 +131,7 @@ fn index_text(dir: &str, stats: &UpdateStats, failed: usize) -> String {
         stats.unchanged
     );
     if failed > 0 {
-        text.push_str(&say!("{} files gave no text.\n", display: failed));
+        text.push_str(&say!("{} files could not be read in full.\n", display: failed));
     }
     text
 }
@@ -140,6 +140,7 @@ fn index_json(dir: &str, stats: &UpdateStats, failed: &[(String, String)]) -> St
     json_line(|w| {
         w.field_str("schema", "weavon.index")
             .field_str("schema_version", "1.0")
+            .field_bool("complete", failed.is_empty())
             .field_str("folder", dir)
             .field_str("index", &in_folder(dir, ".weavon/index"))
             .field_u64("documents", u64::from(documents(stats)))
@@ -267,9 +268,7 @@ pub(super) fn grep(arguments: &[String]) -> Result<i32> {
         note_failed("grep", dir, &folder.failed);
         index
     };
-    incomplete |= index
-        .documents()
-        .any(|d| d.stamp().size == 0 || d.format().is_empty());
+    incomplete |= index.documents().any(|d| d.format().is_empty());
     let dir = if root.is_file() {
         root.parent()
             .and_then(Path::to_str)
@@ -431,6 +430,7 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
         .map_err(|error| weavon::error::unresolved(input, &error.to_string()))?;
     let bytes = read_bytes(Some(&path), &mut native_context())?;
     let source = Source::read(&path, &bytes)?;
+    let extracted = !source.incomplete;
     let text = match &part {
         Some(part) => source.select(&path, part)?,
         None => {
@@ -470,7 +470,8 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
             false,
             &mut cx,
         )?;
-        let editable = if read.is_complete() {
+        let complete = extracted && read.is_complete();
+        let editable = if complete {
             Some(
                 doc.editable_text(part.as_ref(), &cx)
                     .map_err(|error| match error {
@@ -508,6 +509,7 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
             address.as_deref().unwrap_or(input),
             max_tokens,
             &read,
+            complete,
             editable.as_deref(),
             &revision,
         )
@@ -534,6 +536,7 @@ fn read_json(
     input: &str,
     max_tokens: Option<usize>,
     read: &BudgetedRead,
+    complete: bool,
     editable: Option<&str>,
     revision: &weavon::revision::Revision,
 ) -> String {
@@ -548,19 +551,18 @@ fn read_json(
         if let Some(max_tokens) = max_tokens {
             w.field_usize("max_tokens", max_tokens);
         }
-        w.field_bool("complete", read.is_complete())
-            .field("omitted", |w| {
-                w.array(|w| {
-                    for omission in &read.omissions {
-                        w.item(|w| {
-                            w.object(|w| {
-                                w.field_str("kind", omission_name(omission.kind))
-                                    .field_usize("count", omission.count)
-                                    .field_str("address", &omission.retry);
-                            });
+        w.field_bool("complete", complete).field("omitted", |w| {
+            w.array(|w| {
+                for omission in &read.omissions {
+                    w.item(|w| {
+                        w.object(|w| {
+                            w.field_str("kind", omission_name(omission.kind))
+                                .field_usize("count", omission.count)
+                                .field_str("address", &omission.retry);
                         });
-                    }
-                });
+                    });
+                }
             });
+        });
     })
 }

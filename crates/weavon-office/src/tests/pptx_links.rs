@@ -81,7 +81,7 @@ fn a_speaker_note_link_resolves_in_the_notes_part() {
         ),
         (&linked_run("Sources", "rId3"), &hyperlink("rId3", NOTE_URL)),
     );
-    let doc = read("pptx", &reused_id, &mut native()).unwrap();
+    let doc = read_with_notes(&reused_id, &mut native()).unwrap();
     assert_eq!(
         doc.blocks[1..],
         [
@@ -94,7 +94,7 @@ fn a_speaker_note_link_resolves_in_the_notes_part() {
         (&run("Handout"), ""),
         (&linked_run("Sources", "rId3"), &hyperlink("rId3", NOTE_URL)),
     );
-    let doc = read("pptx", &only_in_notes, &mut native()).unwrap();
+    let doc = read_with_notes(&only_in_notes, &mut native()).unwrap();
     assert_eq!(
         doc.blocks[1..],
         [para("Handout"), notes(vec![link("Sources", NOTE_URL)])]
@@ -107,7 +107,7 @@ fn a_speaker_note_link_resolves_in_the_notes_part() {
         ),
         (&linked_run("Sources", "rId3"), ""),
     );
-    let doc = read("pptx", &only_in_slide, &mut native()).unwrap();
+    let doc = read_with_notes(&only_in_slide, &mut native()).unwrap();
     assert_eq!(doc.blocks[2], notes(words("Sources")));
 }
 
@@ -115,7 +115,7 @@ fn a_speaker_note_link_resolves_in_the_notes_part() {
 fn speaker_notes_without_links_read_alike_in_both_modes() {
     let deck = deck_with_notes((&run("Handout"), ""), (&run("Sources"), ""));
     for mut context in [Context::pure(), native()] {
-        let doc = read("pptx", &deck, &mut context).unwrap();
+        let doc = read_with_notes(&deck, &mut context).unwrap();
         assert_eq!(doc.blocks[1..], [para("Handout"), notes(words("Sources"))]);
     }
 }
@@ -131,7 +131,7 @@ fn compat_mode_keeps_the_relationship_id_of_a_speaker_note_link() {
         ),
         (&runs, &hyperlink("rId3", NOTE_URL)),
     );
-    let doc = read("pptx", &deck, &mut Context::pure()).unwrap();
+    let doc = read_with_notes(&deck, &mut Context::pure()).unwrap();
     let unresolved = Inline::link(
         Attr::new(
             "",
@@ -189,7 +189,7 @@ fn with_part(deck: &[u8], path: &str, xml: &str) -> Vec<u8> {
 
 /// Returns the title and the blocks of the slide, without the speaker notes.
 fn slide_blocks(deck: &[u8], context: &mut Context) -> Vec<Block> {
-    let mut doc = read("pptx", deck, context).unwrap();
+    let mut doc = read_with_notes(deck, context).unwrap();
     assert_eq!(doc.blocks.pop(), Some(notes(words("Note"))));
     doc.blocks
 }
@@ -327,7 +327,7 @@ fn a_linked_notes_shape_resolves_in_the_notes_part() {
         (native(), vec![link("Sources", NOTE_URL)]),
         (Context::pure(), words("Sources")),
     ] {
-        let doc = read("pptx", &deck, &mut context).unwrap();
+        let doc = read_with_notes(&deck, &mut context).unwrap();
         assert_eq!(doc.blocks.last(), Some(&notes(inlines)));
     }
 }

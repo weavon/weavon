@@ -5,7 +5,7 @@ import json
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from ._errors import WeavonConvertError, WeavonInvalidArgError, native_only
-from ._ffi import CompatMode, Source, _c_string, _size, _source_bytes, default_client, mode_name, resolve_mode
+from ._ffi import CompatMode, Source, _base_format, _c_string, _size, _source_bytes, default_client, mode_name, resolve_mode
 from ._host import HostCalls
 from ._request import _native_mod, check_not_cancelled
 from .ast import Block, Document, Inline, MetaValue, Node, _ManagedDocument, stringify, walk
@@ -48,8 +48,7 @@ def _without_stage(
 
 
 def _output_value(data: bytes, to: str) -> Union[str, bytes]:
-    base = to.split("+", 1)[0].split("-", 1)[0].lower()
-    if base in _BINARY_OUTPUT_FORMATS:
+    if _base_format(to) in _BINARY_OUTPUT_FORMATS:
         return data
     try:
         return data.decode("utf-8")

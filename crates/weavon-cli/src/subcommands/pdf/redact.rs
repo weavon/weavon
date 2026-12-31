@@ -78,7 +78,7 @@ pub(crate) fn add_hidden_matches(
     input: &[u8],
     rule: &Rule,
     outcome: &mut RedactOutcome,
-) -> Result<()> {
+) -> Result<Vec<usize>> {
     let source = SliceSource(input);
     let doc = CosDoc::open(&source, limits(false)).map_err(damaged)?;
     let known = text_targets(&outcome.redacted_tokens, rule.case_insensitive);
@@ -94,7 +94,7 @@ pub(crate) fn add_hidden_matches(
         *outcome.report.counts.entry(name).or_default() += count;
     }
     let terms = text_targets(&rule.terms, rule.case_insensitive);
-    weavon::pdf_tools::require_terms(&doc, &terms)
+    weavon::pdf_tools::unmatched_terms(&doc, &terms)
 }
 
 pub(crate) fn redact_in_place(

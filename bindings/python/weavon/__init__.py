@@ -41,6 +41,7 @@ from ._ffi import (
     WeavonTimeoutError,
     WeavonUtf8Error,
     _CtypesCancelToken,
+    _base_format,
     _c_string,
     _decode_text,
     _size,
@@ -158,7 +159,7 @@ def _convert_fields(
     _c_string(from_format, "from_format")
     mode = resolve_mode(fields.pop("mode", CompatMode.NATIVE), fields.pop("compat", None))
     if mode != CompatMode.NATIVE:
-        if to_format.split("+")[0].lower() == "pdf":
+        if _base_format(to_format) == "pdf":
             raise WeavonConvertError(f"Unknown output format '{to_format}'", 2)
         for name in ("main_content", "clean", "base_url"):
             fields.pop(name, None)

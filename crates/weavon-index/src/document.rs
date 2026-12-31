@@ -169,6 +169,7 @@ pub struct TextBlock {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DocumentText {
     /// The format of the source, for example `markdown` or `pdf`.
+    /// Leave it empty for incomplete text that the next sync should retry.
     pub format: String,
     /// The title of the document. It counts for the title field.
     pub title: String,

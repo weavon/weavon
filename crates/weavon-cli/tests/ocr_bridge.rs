@@ -348,6 +348,16 @@ fn error_codes_for_a_scan_without_ocr() {
                 .args([command, "scan.pdf", flag])
                 .output()
                 .expect("run weavon");
+            if command == "extract" && flag == "--json" {
+                let report: Value = serde_json::from_slice(&output.stdout).expect("extraction");
+                assert_eq!(report["complete"], false);
+                assert_eq!(
+                    report["diagnostics"][0]["code"],
+                    SCANNED_PAGE_DIAGNOSTIC_CODE
+                );
+                assert!(output.status.success());
+                continue;
+            }
             assert!(!output.status.success(), "{command} {output:?}");
             assert!(output.stdout.is_empty());
             let error: Value = serde_json::from_slice(&output.stderr).expect("JSON error");
@@ -537,6 +547,17 @@ fn mixed_pdf_converts_and_warns_while_pure_scan_exits_4() {
         "{diags}"
     );
 
+    #[cfg(feature = "index")]
+    {
+        let search = Command::new(WEAVON)
+            .current_dir(&work.0)
+            .args(["grep", "Real", "joined.pdf"])
+            .output()
+            .expect("search the readable page");
+        let hits = String::from_utf8_lossy(&search.stdout);
+        assert!(hits.contains("Real text on page one."), "{search:?}");
+    }
+
     for (out_name, extra) in [("s1.md", None), ("s2.md", Some("--json"))] {
         let mut args = vec!["scan.pdf", "-o", out_name];
         if let Some(flag) = extra {
@@ -557,4 +578,63 @@ fn mixed_pdf_converts_and_warns_while_pure_scan_exits_4() {
             assert!(stderr.contains("OCR"), "{stderr}");
         }
     }
+}
+
+#[cfg(feature = "index")]
+#[test]
+fn extraction_distinguishes_unread_pages_from_a_token_limit() {
+    let work = Work::new();
+    work.put("scan.pdf", scanned_pdf(1));
+    work.put("empty.tex", "% A comment.\n");
+    work.put("empty.md", "");
+    let run = |args: &[&str]| {
+        Command::new(WEAVON)
+            .current_dir(&work.0)
+            .env("WEAVON_PACK_PATH", work.0.join("packs"))
+            .args(args)
+            .output()
+            .expect("run weavon")
+    };
+    for (file, complete) in [("scan.pdf", false), ("empty.tex", true), ("empty.md", true)] {
+        for args in [["read", file, "--json"], ["extract", file, "--format=json"]] {
+            let out = run(&args);
+            let value: Value = serde_json::from_slice(&out.stdout).expect("document JSON");
+            assert_eq!(value["complete"], complete, "{args:?} {value}");
+            if args[0] == "read" {
+                assert_eq!(value["omitted"], json!([]));
+            }
+        }
+        let strict = run(&[file, "-t", "plain", "--fail-if-warnings"]);
+        assert_eq!(strict.status.success(), complete, "{strict:?}");
+    }
+    for _ in 0..2 {
+        let index = run(&["index", ".", "--json"]);
+        let report: Value = serde_json::from_slice(&index.stdout).expect("index JSON");
+        assert_eq!(report["complete"], false, "{report}");
+        assert_eq!(report["failed"].as_array().expect("failures").len(), 1);
+    }
+}
+
+#[test]
+fn skipped_latex_body_warns_before_publication() {
+    let work = Work::new();
+    work.put(
+        "body.tex",
+        r"\begin{document}\unknown{Contents}\end{document}",
+    );
+    let output = Command::new(WEAVON)
+        .current_dir(&work.0)
+        .args([
+            "body.tex",
+            "-t",
+            "plain",
+            "--fail-if-warnings",
+            "-o",
+            "body.txt",
+        ])
+        .output()
+        .expect("run weavon");
+    assert!(!output.status.success(), "{output:?}");
+    assert!(!work.0.join("body.txt").exists());
+    assert_eq!(work.json(&["body.tex"])["complete"], false);
 }
