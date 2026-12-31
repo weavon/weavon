@@ -221,6 +221,39 @@ class VerifyVersionsTests(unittest.TestCase):
                     for label in ("workspace.dependencies.core", "dependencies.facade", "dev-dependencies.weavon-core", "build-dependencies.ast"):
                         self.assertTrue(any(label in e and "expected '=9.9.9'" in e for e in errors), errors)
 
+    def test_planted_wrong_companions_workspace_pin_fails(self) -> None:
+        root = make_workspace(self.tmp)
+        companions = root / "companions"
+        (companions / "press").mkdir(parents=True)
+        manifest = companions / "Cargo.toml"
+        member = companions / "press/Cargo.toml"
+        manifest.write_text(
+            '[workspace]\nmembers = ["press"]\n\n'
+            '[workspace.dependencies]\n'
+            'weavon-press-service = { path = "press" }\n'
+            'weavon-base = { path = "../crates/weavon-base", version = "=8.8.8" }\n',
+            encoding="utf-8",
+        )
+        member.write_text(
+            '[package]\nname = "weavon-press-service"\nversion = "1.0.0"\n\n'
+            '[dependencies]\nweavon-base.workspace = true\n'
+            '[dev-dependencies]\ncore = { package = "weavon-core", version = "=8.8.8" }\n',
+            encoding="utf-8",
+        )
+        _, errors = verify_versions.check_manifests_and_pins(root, tag=FIXTURE_TAG)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn("companions/Cargo.toml [workspace.dependencies.weavon-base]", errors[0])
+        self.assertIn("companions/press/Cargo.toml [dev-dependencies.core (weavon-core)]", errors[1])
+        for path in (manifest, member):
+            text = path.read_text(encoding="utf-8").replace("=8.8.8", f"={FIXTURE_VERSION}")
+            path.write_text(text, encoding="utf-8")
+        self.assertEqual(verify_versions.check_manifests_and_pins(root, tag=FIXTURE_TAG)[1], [])
+        text = manifest.read_text(encoding="utf-8").replace(f', version = "={FIXTURE_VERSION}"', "")
+        manifest.write_text(text, encoding="utf-8")
+        _, errors = verify_versions.check_manifests_and_pins(root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("workspace.dependencies.weavon-base", errors[0])
+
     def test_real_repository_passes(self) -> None:
         tag = api_breaks.baseline_tag(verify_versions.ROOT, "0.3.3")
         self.assertEqual(verify_versions.main(["--root", str(verify_versions.ROOT), "--tag", tag]), 0)

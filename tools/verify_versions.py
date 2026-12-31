@@ -48,7 +48,7 @@ def pin_errors(manifest: str, section: str, table: dict, target: str, *, tag: st
                 f"expected '{expected}', found '{version}'."
             )
     if workspace and not found:
-        errors.append("Cargo.toml [workspace.dependencies] has no internal weavon dependencies.")
+        errors.append(f"{manifest} [workspace.dependencies] has no internal weavon dependencies.")
     return errors
 
 
@@ -97,7 +97,7 @@ def check_manifests_and_pins(
     dependencies = cargo["workspace"].get("dependencies", {})
     errors.extend(pin_errors("Cargo.toml", "workspace.dependencies", dependencies, target, tag=tag))
 
-    def check_crate_manifest(manifest_rel: str) -> None:
+    def check_crate_manifest(manifest_rel: str, pin_tag: str = tag) -> None:
         manifest_path = root / manifest_rel
         if not manifest_path.is_file():
             return
@@ -105,13 +105,28 @@ def check_manifests_and_pins(
         sections = [("", data), *((f"target.{cfg}.", table) for cfg, table in data.get("target", {}).items())]
         for prefix, section in sections:
             for table in ("dependencies", "dev-dependencies", "build-dependencies"):
-                errors.extend(pin_errors(manifest_rel, prefix + table, section.get(table, {}), target, tag=tag))
+                errors.extend(pin_errors(manifest_rel, prefix + table, section.get(table, {}), target, tag=pin_tag))
 
     # Check member and native binding manifests for hardcoded internal dependency versions.
     for member in cargo.get("workspace", {}).get("members", []):
         check_crate_manifest(f"{member}/Cargo.toml")
     check_crate_manifest("bindings/python/native/Cargo.toml")
     check_crate_manifest("bindings/node/native/Cargo.toml")
+
+    companions = root / "companions/Cargo.toml"
+    if companions.is_file():
+        workspace = tomllib.loads(companions.read_text(encoding="utf-8"))["workspace"]
+        members = workspace.get("members", [])
+        private = {(companions.parent / member).resolve() for member in members}
+        # Only dependencies between members of the excluded workspace can omit a pin.
+        pins = {
+            name: spec for name, spec in workspace.get("dependencies", {}).items()
+            if not (isinstance(spec, dict) and "path" in spec
+                    and (companions.parent / spec["path"]).resolve() in private)
+        }
+        errors.extend(pin_errors("companions/Cargo.toml", "workspace.dependencies", pins, target))
+        for member in members:
+            check_crate_manifest(f"companions/{member}/Cargo.toml", pin_tag="")
 
     return target, errors
 
