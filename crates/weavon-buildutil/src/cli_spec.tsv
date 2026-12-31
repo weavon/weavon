@@ -225,7 +225,7 @@ screen	617	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	"\n"
 screen	618	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	"More commands   weavon help reading | changing | checking\n"
 screen	619	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	"                weavon help building | connecting | installing\n"
 screen	620	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	"One command     weavon help edit cell\n"
-screen	621	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	"Everything      weavon help all\n"
+screen	621	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	"Everything      weavon help all           Turn off animation  WEAVON_MOTION=off\n"
 screen	622	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	"For AI agents   weavon help agent\n"
 screen	623	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-	"Pandoc scripts  weavon setup pandoc\n"
 option	701	*	-	--compat	native pandoc-3.15 pandoc-3.14 pandoc-3.13	-	1	-	-	-	single	-	-	-	-	-	-

@@ -1,7 +1,7 @@
 //! The art and the progress drawing of the native program on a pseudo
 //! terminal. A small screen model replays the bytes that the terminal gets,
 //! so each test reads the screen that a person sees.
-#![cfg(unix)]
+#![cfg(all(unix, feature = "folio"))]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,

@@ -131,7 +131,7 @@ A command that changes a document writes a copy, such as a.edited.docx.
 More commands   weavon help reading | changing | checking
                 weavon help building | connecting | installing
 One command     weavon help edit cell
-Everything      weavon help all
+Everything      weavon help all           Turn off animation  WEAVON_MOTION=off
 For AI agents   weavon help agent
 Pandoc scripts  weavon setup pandoc
 "#;

@@ -74,7 +74,7 @@ PROCESS_START_ALLOW = {
 }
 STDERR_WRITE_ALLOW = {
     ("crates/weavon-core/src/context/native.rs", "write_stream"): "NativeHost writes a log message through terminal_text, the standard error of a child program unchanged as Pandoc does, and the standard error of a script through terminal_bytes, or gives them to the stream writer of the program",
-    ("crates/weavon-cli/src/terminal/live.rs", "write_stderr"): "the one writer of the program to standard error writes the text of stderr.rs, the stream writer of the native host and the drawing above the drawing",
+    ("crates/weavon-cli/src/terminal.rs", "write_stderr"): "the one writer of the program to standard error writes the text of stderr.rs, the stream writer of the native host and the drawing above the drawing",
     ("crates/weavon-cli/src/terminal/canvas.rs", "write"): "the drawing writes its frames of printable characters, line breaks, cursor moves up and erases (ADR 42)",
     ("crates/weavon-cli/src/terminal.rs", "size"): "the program reads the size of the terminal of standard error and writes nothing",
     ("crates/weavon-cli/src/memory/child.rs", "send_stage"): "the child of a memory limit sends a stage line to its parent, which takes the line out of the stream",

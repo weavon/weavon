@@ -718,6 +718,7 @@ fn tally_book_targets(
 fn steps_status(verb: &str, total: usize, noun: &str) -> crate::terminal::Status {
     crate::terminal::Status {
         label: format!("{verb} {}", crate::terminal::count_of(total, noun)),
+        #[cfg(any(feature = "folio", test))]
         count: Some((0, total)),
         ..crate::terminal::Status::default()
     }

@@ -4,18 +4,16 @@
 //! [`write_stderr`] or the stream writer of the native host, which clear
 //! the drawing, write the bytes above it and draw it again.
 
-use std::io::{self, IsTerminal, Write};
+use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use weavon::{ProgressEvent, ProgressSink, StandardStream};
-
-use super::Surface;
 use super::canvas::{Canvas, screen};
 use super::line::{BOLD, FAINT, Line, NORMAL, SPIN, WAIT, elapsed};
-use super::reader::{Event, Reader};
+use super::reader::Reader;
+use super::{Event, Kind, Status, Surface, write_stderr};
 
 const FRAME: Duration = Duration::from_millis(70);
 /// A job that ends sooner shows nothing.
@@ -24,30 +22,6 @@ const QUIET: f32 = 0.5;
 const SCENE: f32 = 2.5;
 /// The widest mark of a job: a larger one takes too many rows.
 const SCENE_MARK: usize = 20;
-
-/// What the drawing follows.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
-    /// A job with steps, for example the files of a build.
-    Steps,
-    /// One conversion. Each stage of the conversion names the line.
-    Convert { input: String, output: String },
-    /// `weavon watch`: the drawing shows at once and stays.
-    Watch,
-}
-
-/// The facts of the status line.
-#[derive(Debug, Default)]
-pub(crate) struct Status {
-    /// The work, for example `Building 24 files`.
-    pub label: String,
-    /// The steps that are done and all the steps. The line shows a bar.
-    pub count: Option<(usize, usize)>,
-    /// The item in work, for example a file name.
-    pub detail: String,
-    /// The job waits for a change, so the line shows no time.
-    pub waiting: bool,
-}
 
 struct Board {
     kind: Kind,
@@ -261,37 +235,9 @@ impl Drop for Progress {
     }
 }
 
-pub(crate) fn install_stream_writer() {
-    let _ = weavon::set_stream_writer(|stream, bytes| {
-        let _ = match stream {
-            StandardStream::Output => write_stdout(bytes),
-            _ => write_stderr(bytes),
-        };
-    });
-}
-
-/// Writes `bytes` to standard error above the drawing. Text that does not
-/// end a line stops the drawing until a later write ends the line.
-///
-/// # Errors
-///
-/// The write to standard error fails.
-pub(crate) fn write_stderr(bytes: &[u8]) -> io::Result<()> {
-    write_above(bytes, true, |bytes| io::stderr().lock().write_all(bytes))
-}
-
-/// Writes `bytes` to standard output, above the drawing when standard
-/// output is a terminal, for example the output of `print` in a Lua filter.
-fn write_stdout(bytes: &[u8]) -> io::Result<()> {
-    write_above(bytes, io::stdout().is_terminal(), |bytes| {
-        let mut stdout = super::TextStdout;
-        stdout.write_all(bytes).and_then(|()| stdout.flush())
-    })
-}
-
 /// Writes `bytes` with `write`. When the bytes go to the terminal of the
 /// drawing, the drawing moves below them.
-fn write_above(
+pub(super) fn write_above(
     bytes: &[u8],
     on_terminal: bool,
     write: impl FnOnce(&[u8]) -> io::Result<()>,
@@ -310,22 +256,6 @@ fn write_above(
 /// Returns `true` when a drawing follows the stages of one conversion.
 pub(crate) fn draws_stages() -> bool {
     matches!(board().as_ref(), Some(board) if matches!(board.kind, Kind::Convert { .. }))
-}
-
-/// Returns the receiver of the stages of a conversion when a drawing follows
-/// them: the drawing of this process, or the drawing of the parent of a
-/// memory limit.
-pub(crate) fn stage_sink() -> Option<Arc<dyn ProgressSink>> {
-    if crate::memory::child::sends_stages() {
-        return Some(Arc::new(|event: &ProgressEvent| {
-            crate::memory::child::send_stage(event.stage.as_str(), event.message.as_deref());
-        }));
-    }
-    draws_stages().then(|| {
-        Arc::new(|event: &ProgressEvent| {
-            relay_stage(event.stage.as_str(), event.message.as_deref());
-        }) as Arc<dyn ProgressSink>
-    })
 }
 
 /// Names the line of a conversion after the stage that starts, for example
