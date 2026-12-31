@@ -99,16 +99,17 @@ jobs:
             tags+=(--tag "$IMAGE:latest")
           fi
           docker buildx create --name weavon --driver docker-container --use
+          metadata_file="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/buildx-metadata.json"
           docker buildx build \
             --platform linux/amd64,linux/arm64 \
             --build-arg "WEAVON_VERSION=$TAG" \
             --annotation "index,manifest:io.modelcontextprotocol.server.name=io.github.weavon/weavon" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             "${tags[@]}" \
-            --metadata-file "$RUNNER_TEMP/buildx-metadata.json" \
+            --metadata-file "$metadata_file" \
             --push \
             .
-          digest=$(jq -r '."containerimage.digest" // empty' "$RUNNER_TEMP/buildx-metadata.json")
+          digest=$(jq -r '."containerimage.digest" // empty' "$metadata_file")
           if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "::error::expected a sha256 container image digest in buildx metadata, got '$digest'."
             exit 1
