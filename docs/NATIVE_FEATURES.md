@@ -930,6 +930,8 @@ You cannot combine `--evidence` with `--compat`.
 
 ### `weavon audit`
 
+Version 2 of the JSON report gives event counts and the highest recorded severity in `summary`. The status `no_recorded_events` means that the checks found no losses. They cannot detect every change.
+
 `weavon audit` reports elements that a target format drops, degrades, or flattens, with optional source locations (exact when the input reader records spans, approximate when inferred, or absent when no span is available). You can also emit the same report during a normal conversion with `--loss-report` (`human`, `json`, or `sarif`) and `--loss-report-file=PATH`.
 
 When a filter, an include, or another step adds, removes, or moves nodes, each node keeps the location of its own source text. A node that a step adds has no location of its own, and a node that replaces a node of the same kind gets the location of that node. When Weavon cannot trace a moved node, the node has no location of its own.

@@ -432,7 +432,7 @@ fn a_raw_node_without_a_span_is_found_by_a_text_search() {
 }
 
 #[test]
-fn a_clean_document_is_lossless() {
+fn a_clean_document_has_no_recorded_events() {
     let events = audit(
         "# Title\n\nSome *text* and a [link](https://x.test).\n",
         "html",
@@ -440,8 +440,7 @@ fn a_clean_document_is_lossless() {
     let report = LossReport::new("markdown", "html", events);
     let summary = report.summary();
     assert_eq!(summary.events, 0);
-    assert_eq!(summary.fidelity_score, 100);
-    assert_eq!(summary.status, "lossless");
+    assert_eq!(summary.status, "no_recorded_events");
     assert!(!FailOn::Any.fails(&report));
 }
 
@@ -463,10 +462,7 @@ fn the_summary_counts_each_severity_and_category() {
         (1, 1, 2)
     );
     assert_eq!(summary.categories.get(&LossCategory::Other), Some(&4));
-    assert_eq!(summary.fidelity_score, 100 - 10 - 4 - 2);
     assert_eq!(summary.status, "dropped");
-    let many = LossReport::new("a", "b", vec![event(LossSeverity::Dropped); 20]);
-    assert_eq!(many.summary().fidelity_score, 0);
 }
 
 #[test]
@@ -852,14 +848,16 @@ fn the_json_form_has_the_documented_keys() {
     let json: serde_json::Value =
         serde_json::from_str(&sample_report().render(DiagnosticFormat::Json, false, "1.0.0"))
             .unwrap();
-    assert_eq!(json["version"], 1);
+    assert_eq!(json["schema"], "weavon.audit");
+    assert_eq!(json["schema_version"], "2.0");
+    assert_eq!(json["version"], 2);
     assert_eq!(json["source_format"], "markdown");
     assert_eq!(json["target_format"], "plain");
     assert_eq!(json["summary"]["events"], 3);
     assert_eq!(json["summary"]["dropped"], 2);
     assert_eq!(json["summary"]["degraded"], 1);
     assert_eq!(json["summary"]["categories"]["raw-content"], 2);
-    assert_eq!(json["summary"]["fidelity_score"], 76);
+    assert!(json["summary"].get("fidelity_score").is_none());
     assert_eq!(json["summary"]["status"], "dropped");
     let first = &json["events"][0];
     assert_eq!(first["code"], "raw-inline-dropped");
@@ -928,7 +926,6 @@ fn the_text_form_has_one_line_per_event_and_a_summary() {
             "Loss report markdown -> plain: 3 event(s): 2 dropped, 1 degraded, 0 flattened"
         )
     );
-    assert!(text.contains("Fidelity: 76/100 (dropped)"));
     assert!(!text.contains('\u{1b}'));
     let colored = sample_report().render(DiagnosticFormat::Human, true, "1.0.0");
     assert!(colored.contains('\u{1b}'));
@@ -978,8 +975,7 @@ Release item
     assert!(found.contains(&"definition-list-degraded"), "{found:?}");
     assert!(found.contains(&"table-degraded"), "{found:?}");
     let report = LossReport::new("markdown", "plain", events);
-    assert_ne!(report.summary().status, "lossless");
-    assert!(report.summary().fidelity_score < 100);
+    assert_ne!(report.summary().status, "no_recorded_events");
 
     let html_events = audit(md, "html");
     assert!(

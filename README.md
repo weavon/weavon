@@ -576,7 +576,8 @@ gives the design.
   request. `weavon lint` runs 10 accessibility and document checks in each
   input format and writes SARIF 2.1.0. `weavon audit` and `--loss-report`
   show the content that a conversion drops, degrades or flattens, with the
-  source line and column of each element, as text, JSON or SARIF 2.1.0.
+  source line and column when available, as text, JSON or SARIF 2.1.0.
+  The summary counts recorded events.
   `weavon fmt` formats Markdown and refuses output whose document tree
   differs from the input. `weavon inspect` prints the format, the extensions
   and the tree, and `weavon doctor` checks the environment. With

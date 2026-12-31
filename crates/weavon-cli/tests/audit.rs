@@ -266,11 +266,10 @@ fn the_three_forms_of_audit() {
             "Loss report markdown -> plain: 3 event(s): 2 dropped, 1 degraded, 0 flattened"
         )
     );
-    assert!(human_text.contains("Fidelity: 76/100 (dropped)"));
 
     let (report, _) = audit_json(&work, &["doc.md", "--to", "plain"]);
-    assert_eq!(report["version"], 1);
-    assert_eq!(report["summary"]["fidelity_score"], 76);
+    assert_eq!(report["version"], 2);
+    assert_eq!(report["summary"]["status"], "dropped");
     let first = &report["events"][0];
     for key in [
         "code",
@@ -350,10 +349,10 @@ fn a_clean_conversion_has_no_events() {
     let out = work.run(&["audit", "doc.md", "--to", "html", "--fail-on", "any"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(text(&out.stdout).contains("0 event(s)"));
-    assert!(text(&out.stdout).contains("Fidelity: 100/100 (lossless)"));
+    assert!(text(&out.stdout).contains("No loss events recorded."));
     let (report, _) = audit_json(&work, &["doc.md", "--to", "html"]);
     assert_eq!(report["summary"]["events"], 0);
-    assert_eq!(report["summary"]["status"], "lossless");
+    assert_eq!(report["summary"]["status"], "no_recorded_events");
     assert_eq!(report["events"], Value::Array(Vec::new()));
 }
 
@@ -388,7 +387,7 @@ fn loss_report_writes_the_output_and_the_report_to_standard_error() {
         stderr.contains("doc.md:1:3: dropped[raw-inline-dropped]"),
         "{stderr}"
     );
-    assert!(stderr.contains("Fidelity: 76/100 (dropped)"));
+    assert!(stderr.contains("2 dropped, 1 degraded, 0 flattened"));
 
     let out = work.run(&[
         "doc.md",
@@ -426,7 +425,7 @@ fn the_human_loss_report_shows_a_format_name_with_no_control_character() {
     let name = "\u{1b}[1m\u{9b}\u{7f}.lua";
     work.write(
         &format!("w{name}"),
-        "function Writer(doc, opts) return '' end\n",
+        "function Writer(doc, opts) return 'x' end\n",
     );
     work.write(
         &format!("r{name}"),
@@ -488,7 +487,7 @@ fn the_colored_loss_report_on_a_terminal_shows_a_format_name_with_no_control_cha
     let name = "\u{1b}[1m\u{9b}\u{7f}.lua";
     work.write(
         &format!("w{name}"),
-        "function Writer(doc, opts) return '' end\n",
+        "function Writer(doc, opts) return 'x' end\n",
     );
     work.write(
         &format!("r{name}"),
@@ -1146,4 +1145,29 @@ fn a_filter_that_moves_the_blocks_keeps_each_location_on_its_own_node() {
             event("attributes-flattened", "/1/4", Value::Null),
         ]
     );
+}
+
+#[test]
+fn loss_reports_describe_only_recorded_events() {
+    let work = Work::new("recorded");
+    for source in ["Plain text.", "A <b>word</b>."] {
+        work.write("doc.md", source);
+        for form in ["human", "json", "sarif"] {
+            let out = work.run(&[
+                "audit",
+                "doc.md",
+                "-t",
+                "plain",
+                "--format",
+                form,
+                "--fail-on",
+                "never",
+            ]);
+            assert!(out.status.success(), "{}", text(&out.stderr));
+            let report = text(&out.stdout).to_lowercase();
+            for claim in ["fidelity", "/100", "lossless"] {
+                assert!(!report.contains(claim), "{report}");
+            }
+        }
+    }
 }

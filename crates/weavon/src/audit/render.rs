@@ -13,7 +13,7 @@ use super::{LossEvent, LossReport, LossSeverity};
 
 /// The version of the JSON form. A change that removes or renames a key
 /// adds 1.
-pub(super) const JSON_VERSION: u64 = 1;
+pub(super) const JSON_VERSION: u64 = 2;
 
 // ---------------------------------------------------------------------------
 // Text form
@@ -71,12 +71,9 @@ pub(super) fn human(report: &LossReport, color: bool) -> TerminalText {
             .collect();
         let _ = writeln!(out, "Categories: {}", categories.join(", "));
     }
-    let _ = writeln!(
-        out,
-        "Fidelity: {}/100 ({})",
-        report.fidelity_score(),
-        report.status()
-    );
+    if report.events.is_empty() {
+        let _ = writeln!(out, "No loss events recorded.");
+    }
     out
 }
 
@@ -142,7 +139,6 @@ fn write_summary(json: &mut Json, report: &LossReport) {
         json.number(category.as_str(), count as u64);
     }
     json.end("}");
-    json.number("fidelity_score", u64::from(report.fidelity_score()));
     json.string("status", report.status());
     json.end("}");
 }
@@ -183,9 +179,9 @@ fn write_event(json: &mut Json, event: &LossEvent) {
 
 /// Writes the report as one JSON object on one line with a final newline.
 ///
-/// The keys are `version`, `source_format`, `target_format`, `summary` and
+/// The keys are `schema`, `schema_version`, `version`, `source_format`, `target_format`, `summary` and
 /// `events`. The `summary` has `events`, `dropped`, `degraded`,
-/// `flattened`, `categories` (an object of counts), `fidelity_score` and
+/// `flattened`, `categories` (an object of counts) and
 /// `status`. Each event has `code`, `severity`, `category`, `origin`,
 /// `message`, `subject`, `node_path` (for example `/0/1`), `node_kind`,
 /// `location` and `count`. A `location` has `file`, `start_line`,
@@ -194,6 +190,8 @@ fn write_event(json: &mut Json, event: &LossEvent) {
 pub(super) fn json(report: &LossReport) -> String {
     let mut json = Json::default();
     json.object();
+    json.string("schema", "weavon.audit");
+    json.string("schema_version", "2.0");
     json.number("version", JSON_VERSION);
     json.string("source_format", &report.source_format);
     json.string("target_format", &report.target_format);
