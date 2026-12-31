@@ -1,0 +1,25 @@
+[package]
+name = "weavon-living"
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Replay document dependencies and publish one verified project generation"
+
+[dependencies]
+weavon-base = { workspace = true, features = ["deflate"] }
+weavon-ixbrl.workspace = true
+weavon-office-io.workspace = true
+weavon-opc-kernel.workspace = true
+weavon-resolve.workspace = true
+weavon-truth-checker.workspace = true
+weavon-unplot.workspace = true
+weavon-xlsx-adapter.workspace = true
+weavon-xlsx-calc-core.workspace = true
+
+[dev-dependencies]
+weavon-change-set = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

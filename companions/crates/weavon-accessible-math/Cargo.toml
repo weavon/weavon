@@ -1,0 +1,11 @@
+[package]
+name = "weavon-accessible-math"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Presentation MathML, structural comparison of formulas, and spoken text for math in documents"
+
+[lints]
+workspace = true

@@ -1,0 +1,146 @@
+safe.font.v1
+disarm.font.strict
+Standalone TrueType or OTTO. At most 32 sorted directory tags and contiguous, zero-padded tables.
+Check directory parameters, table sums with zero head adjustment and whole-file sum B1B0AFBA.
+Use matching outline tables. Reject TrueType glyph instruction programs. No suffix.
+A glyph ends after its last coordinate or component and at most three zero bytes. Its box matches
+its points and stays inside the head box. Points, contours, components and depth stay within maxp.
+Component graphs have no cycle. Component arguments are offsets. The obsolete component
+bit 4 stays clear after the first component without it.
+Use direct Type 2 outlines without subroutines or hints. CFF uses a single name and Top DICT.
+CFF2 uses one font dictionary with an empty Private DICT. CharStrings cover the complete glyph set.
+Compare one specimen by glyph ID, mapping, metrics and layout.
+Each production below reads big-endian fields. A table or a referenced structure starts with the
+literals of its production. The structures of a table cover all its bytes once. Terms are
+  u         any 16-bit value
+  12 1-9    a literal and an inclusive range, with alternatives after a vertical bar
+  &00ff     a value with no bit outside the hexadecimal mask
+  n= n=1-9  a field stored under a name. Uppercase names keep their value for the later tables.
+  <n @n     a value less than or equal to a stored field
+  n*( )     a repeated group. The count can subtract a field or test one bit of a field.
+  >G ]G     the ascending first and last glyph of a range. Fields t and k hold the running totals.
+  >c b      an ascending 24-bit character and the length of its range
+  %f        a positioning value with the format in field f
+  Name:n    a 16-bit offset from this structure, with arguments x and y for the target.
+  Name^     a 32-bit offset. A question mark permits a zero offset.
+  sum:n     the number of covered glyphs equals argument x
+  ~ tag     the 32-bit length through the end of the table and four printable or zero bytes
+  record    an ascending platform and encoding pair with its character map
+  segments group  a complete format 4 map with zero range offsets and a format 12 group
+  string    a name record with 1 through 512 bytes of text without controls
+  index labels    a glyph name index in order of first use and the referenced names
+  deltas    packed device adjustments for sizes s through e in format f
+G counts glyphs, H and V count long metrics, M counts mark sets, F and L count features and lookups.
+
+productions
+maxp 0 20480 G=1-65535
+maxp 1 0 G=1-65535 P= C= Q= D= 0-2 0 0 0 0 0 0 N= E=
+head 1 0 u u u u 24335 15605 &7fff 16-16384 0 0-1 u u 0 0-1 u u A= B= X= Y= &007f u 0-2|65534|65535 O=0-1 0
+hhea 1 0 u u u u u u u u u u 0 0 0 0 0 H=1-65535
+hmtx H*( u u ) G-H*( u )
+vhea 1 0|1|4096 u u u u u u u u u u 0 0 0 0 0 V=1-65535
+vmtx V*( u u ) G-V*( u )
+OS/2 0 u 1-1000 1-9 &030e 10*( u ) u 5*( u ) 8*( u ) tag &03ff u u u u u u u
+OS/2 1 u 1-1000 1-9 &030e 10*( u ) u 5*( u ) 8*( u ) tag &03ff u u u u u u u 4*( u )
+OS/2 2 u 1-1000 1-9 &030e 10*( u ) u 5*( u ) 8*( u ) tag &03ff u u u u u u u 9*( u )
+OS/2 3 u 1-1000 1-9 &030e 10*( u ) u 5*( u ) 8*( u ) tag &03ff u u u u u u u 9*( u )
+OS/2 4 u 1-1000 1-9 &030e 10*( u ) u 5*( u ) 8*( u ) tag &03ff u u u u u u u 9*( u )
+OS/2 5 u 1-1000 1-9 &030e 10*( u ) u 5*( u ) 8*( u ) tag &03ff u u u u u u u 11*( u )
+post 2 0 u u u u u u u u u u u u u u @G G*( index ) labels
+post 3 0 u u u u u u u u u u u u u u
+name 0 n= s= n*( string )
+cmap 0 0 0 0 0 0
+cmap 0 n=1-5 n*( record )
+Bmp 4 segments
+Full 12 0 ~ 0 0 0 n= n*( group )
+Variations 14 ~ 0 n= n*( >c Ranges^? Mapped^? )
+Ranges 0 n= n*( >c b )
+Mapped 0 n= n*( >c <G )
+Coverage 1 n= n*( >G ) sum:n
+Coverage 2 n= n*( >G ]G @k ) sum:t
+Classes 2 n= n*( >G ]G <x )
+Device s= e= f=1-3 deltas
+GDEF 1 0 Classes?:5 Attach? Carets? Classes?:256
+GDEF 1 2 Classes?:5 Attach? Carets? Classes?:256 MarkSets?
+Attach Coverage:n n= n*( Points )
+Points n= n*( u )
+Carets Coverage:n n= n*( Ligature )
+Ligature n= n*( Caret )
+Caret 1 u
+Caret 2 u
+Caret 3 u Device
+MarkSets 1 M= M*( Coverage^ )
+GSUB 1 0 Scripts Features Substitutions
+GPOS 1 0 Scripts Features Positions
+Scripts n= n*( tag Script )
+Script Language? n= n*( tag Language )
+Language 0 <F|65535 n= n*( <F )
+Features F= F*( tag Feature )
+Feature 0 n= n*( <L )
+Substitutions L= L*( Substitution )
+Substitution 1 f=&ff1f n= n*( Single ) f&16*( <M )
+Substitution 2 f=&ff1f n= n*( Multiple ) f&16*( <M )
+Substitution 3 f=&ff1f n= n*( Multiple ) f&16*( <M )
+Substitution 4 f=&ff1f n= n*( Joined ) f&16*( <M )
+Substitution 5 f=&ff1f n= n*( Context ) f&16*( <M )
+Substitution 6 f=&ff1f n= n*( Chain ) f&16*( <M )
+Substitution 7 f=&ff1f n= n*( FarSubstitution ) f&16*( <M )
+Substitution 8 f=&ff1f n= n*( Reverse ) f&16*( <M )
+FarSubstitution 1 1 Single^
+FarSubstitution 1 2 Multiple^
+FarSubstitution 1 3 Multiple^
+FarSubstitution 1 4 Joined^
+FarSubstitution 1 5 Context^
+FarSubstitution 1 6 Chain^
+FarSubstitution 1 8 Reverse^
+Single 2 Coverage:n n= n*( <G )
+Multiple 1 Coverage:n n= n*( Glyphs )
+Glyphs n= n*( <G )
+Joined 1 Coverage:n n= n*( Joins )
+Joins n= n*( Join )
+Join <G n= n-1*( <G )
+Context 3 n= c= n*( Coverage ) c*( <n <L )
+Chain 3 b= b*( Coverage ) n= n*( Coverage ) a= a*( Coverage ) c= c*( <n <L )
+Reverse 1 Coverage:n b= b*( Coverage ) a= a*( Coverage ) n= n*( <G )
+Positions L= L*( Position )
+Position 1 f=&ff1f n= n*( Adjust ) f&16*( <M )
+Position 2 f=&ff1f n= n*( Pair ) f&16*( <M )
+Position 3 f=&ff1f n= n*( Cursive ) f&16*( <M )
+Position 4 f=&ff1f n= n*( MarkBase ) f&16*( <M )
+Position 5 f=&ff1f n= n*( MarkJoined ) f&16*( <M )
+Position 6 f=&ff1f n= n*( MarkBase ) f&16*( <M )
+Position 7 f=&ff1f n= n*( Context ) f&16*( <M )
+Position 8 f=&ff1f n= n*( Chain ) f&16*( <M )
+Position 9 f=&ff1f n= n*( FarPosition ) f&16*( <M )
+FarPosition 1 1 Adjust^
+FarPosition 1 2 Pair^
+FarPosition 1 3 Cursive^
+FarPosition 1 4 MarkBase^
+FarPosition 1 5 MarkJoined^
+FarPosition 1 6 MarkBase^
+FarPosition 1 7 Context^
+FarPosition 1 8 Chain^
+Adjust 1 Coverage f= %f
+Adjust 2 Coverage:n f= n= n*( %f )
+Pair 1 Coverage:n f= h= n= n*( Pairs:f:h )
+Pairs n= n*( >G %x %y )
+Pair 2 Coverage f= h= Classes:c Classes:d c= d= c*( d*( %f %h ) )
+Cursive 1 Coverage:n n= n*( Anchor? Anchor? )
+MarkBase 1 Coverage Coverage c= Marks:c Bases:c
+MarkJoined 1 Coverage Coverage c= Marks:c Parts:c
+Marks n= n*( <x Anchor )
+Bases n= n*( x*( Anchor? ) )
+Parts n= n*( Bases:x )
+Anchor 1 u u
+Anchor 2 u u u
+Anchor 3 u u Device? Device?
+MATH 1 0 MathConstants MathGlyphs MathVariants
+MathConstants u u u u 51*( u Device? ) u
+MathGlyphs MathValues? MathValues? Coverage? MathKerns?
+MathValues Coverage:n n= n*( u Device? )
+MathKerns Coverage:n n= n*( Kern? Kern? Kern? Kern? )
+Kern n= n*( u Device? ) n*( u Device? ) u Device?
+MathVariants u Coverage?:v Coverage?:h v= h= v*( MathShapes ) h*( MathShapes )
+MathShapes MathParts? n= n*( <G u )
+MathParts u Device? n= n*( <G u u u 0-1 )
+rules-sha256 1bdc0aa243de624dde8e89443ea0381ce0d0df7901c7959872967e4a72450793

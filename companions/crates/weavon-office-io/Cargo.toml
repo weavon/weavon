@@ -1,0 +1,15 @@
+[package]
+name = "weavon-office-io"
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Budgeted Office package I/O for Weavon companions"
+
+[dependencies]
+weavon-base = { workspace = true, features = ["deflate"] }
+weavon-opc-kernel.workspace = true
+
+[lints]
+workspace = true

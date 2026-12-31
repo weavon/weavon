@@ -1,0 +1,11 @@
+[package]
+name = "weavon-resolve"
+version = "0.3.3"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Resolved edits, form-field binding and exact number checks that refuse instead of guessing"
+
+[lints]
+workspace = true

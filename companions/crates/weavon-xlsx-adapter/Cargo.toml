@@ -1,0 +1,11 @@
+[package]
+name = "weavon-xlsx-adapter"
+version = "0.3.3"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Excel formula states, calculation refusals and worksheet XML for Weavon"
+
+[lints]
+workspace = true

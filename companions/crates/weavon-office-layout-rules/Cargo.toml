@@ -1,0 +1,11 @@
+[package]
+name = "weavon-office-layout-rules"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The layout rules of Microsoft Word for tables, drawings, tab stops, lists, sections, headers and fields"
+
+[lints]
+workspace = true

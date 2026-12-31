@@ -1,0 +1,8 @@
+13. Amend § 107.830 by: (a) Revising the section heading; (b) Revising paragraph (a); (c) Redesignating paragraphs (b) through (c) as paragraphs (c) through (d); and (d) Adding a new paragraph (b) to read as follows:
+§ 107.830 Duration/term of financing.
+(a) General rule. The duration/term of all your Financings must be for a minimum period of one year, and the maximum term of any Loan or Debt Security Financing must be no longer than 20 years. The principal of any Loan (or the loan portion of any Debt Security) with a term of one year or less cannot be amortized faster than straight line. If the term is greater than one year, the principal cannot be amortized faster than straight line for the first year.
+(b) Exceptions. You may make a Short-term Financing for a term less than one year if the Financing is:
+(1) An interim Financing in contemplation of long-term Financing. The contemplated long-term Financing must be in an amount at least equal to the short-term Financing, and must be made by you alone or in participation with other investors;
+(2) For protection of your prior investment(s);
+(3) For the purpose of Financing a change of ownership under § 107.750. The total amount of such Short-term Financings may not exceed 20 percent of your Loans and Investments (at cost) at the end of any fiscal year; or
+(4) For the purposes of aiding a Disadvantaged Business certified to perform a contract awarded under a Federal, State, or local government set-aside program.

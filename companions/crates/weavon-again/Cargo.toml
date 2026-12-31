@@ -1,0 +1,11 @@
+[package]
+name = "weavon-again"
+version = "0.3.3"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Resolve recurring report numbers and identify changes in narrative direction"
+
+[lints]
+workspace = true

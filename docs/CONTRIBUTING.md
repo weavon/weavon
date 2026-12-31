@@ -197,9 +197,9 @@ To run `publish.yml` manually, select the release tag and the registries to publ
    - `devcontainer-feature/weavon/devcontainer-feature.json` and `devcontainer-feature/weavon/install.sh`
    - `packaging/mcp/server.json` and `packaging/mcp/docker-catalog.yaml`
 
-   Set the `weavon-cos` dependency in `crates/weavon-cli/Cargo.toml` and the `weavon` dependency in `crates/weavon-wasm/Cargo.toml` to the new version. `tools/verify_versions.py` checks these pins when `release-manifests` runs.
+   Set the `weavon-cos` dependency in `crates/weavon-cli/Cargo.toml` and the `weavon` dependency in `crates/weavon-wasm/Cargo.toml` to the new version. Update the exact pins for root crates in `companions/Cargo.toml`. `tools/verify_versions.py` checks these pins when `release-manifests` runs.
 
-   Refresh and commit all five lock files. Run `cargo metadata --format-version 1` in the repository root, `bindings/python/native`, `bindings/node/native`, `plugins/ocr`, and `plugins/packs`. Check the changes in each `Cargo.lock`.
+   Refresh and commit all six lock files. Run `cargo metadata --format-version 1` in the repository root, `bindings/python/native`, `bindings/node/native`, `plugins/ocr`, `plugins/packs`, and `companions`. Check the changes in each `Cargo.lock`.
 2. Do not change the other manifests of `packaging/` or the release badge in `README.md`. They name the previous release until the new release exists.
 3. Run `python3 tools/changelog/join.py --release X.Y.Z`. The tool writes the fragments of `changelog.d/` and the `[Unreleased]` lines of `CHANGELOG.md` as the section of the new version, and deletes the fragments. Then add the link reference for the version.
 4. Run `python3 -B tools/site/build_site.py --update-facts` to update the fact spans of the documents, then run `python3 -B tools/site/build_site.py` to refresh the generated site files. Then run `python3 -B tools/site/build_site.py --check` to confirm every manifest, document, and site page agrees with the new version and facts.

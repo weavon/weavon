@@ -1,0 +1,100 @@
+safe.pdf.v1
+disarm.pdf.strict
+One classic xref, offsets in file order, generation 0, one Catalog and a flat Pages tree.
+PDF 1.4 through 1.7 or 2.0. LF or CRLF. An optional binary marker has four high bytes.
+Only direct stream lengths, raw or strict Flate content and fonts, raw or Flate samples and DCT JPEG.
+FontFile2 uses TrueType. FontFile3 uses OpenType with CFF. Nested safe.image.v1 and safe.font.v1 apply.
+Use inline resource dictionaries, numbered resource names and the static operator set.
+Allow at most one LF or CRLF after %%EOF. Compare page occurrences in reading order.
+Each object has one role that the Catalog reaches. A page or its Pages parent has a MediaBox.
+Content invokes every declared resource, and every invoked name is a resource. A form draws images only.
+A JPEG frame matches the image fields. Raw samples have the exact size and zero spare bits.
+A dictionary production lists the keys and their values. A question mark is an optional key. Values are
+  names, integers, inclusive ranges and alternatives after a bar. A [ is an array of the value
+  @role *role    a reference to an object that has one owner, or that owners share. ^role is the owner
+  {role          a direct dictionary with that production
+  <k:P:*role     a dictionary of names with prefix P and a decimal number, used as operand k
+  %rect          four numbers with a positive width and height
+  %alpha         a number above 0 and up to 1
+  %size          the number of cross-reference rows
+  %items         the number of elements in the array before it, at least 1
+  %from %upto    character codes up to 255 that bound that number of elements
+  %font %base    a font name of letters, digits, hyphen, plus and underscore, and the name of the owner
+  %uint %number  a decimal integer and a number of up to 20 characters
+An operator production lists the states before it, the state after it or an equals sign, and operands.
+  n u z p e      any number, 0 through 1, not 0, not below 0, and 0, 1 or 2
+  s a f i g      a string, an array of strings and numbers, a font, a picture or form, a graphics state
+The matrix of cm and of Tm has an inverse.
+The content of a stream starts and ends in the state page. The operator q nests up to 28 levels.
+
+productions
+Trailer Root=@Catalog Size=%size
+Catalog Pages=@Pages Type=/Catalog
+Pages Kids=[@Page Count=%items MediaBox=?%rect Resources=?{Resources Type=/Pages
+Page Contents=?@Contents|[@Contents CropBox=?%rect MediaBox=?%rect Parent=^Pages Resources=?{Resources Rotate=?0|90|180|270 Type=/Page
+Resources ExtGState=?<g:GS:*ExtGState Font=?<f:F:*Font XObject=?<i:Im,X:*XObject
+Contents Filter=?/FlateDecode Length=%uint
+ExtGState BM=?/Normal CA=?%alpha Type=?/ExtGState ca=?%alpha
+XObject BitsPerComponent=1|2|4|8|16 ColorSpace=/DeviceGray|/DeviceRGB|/DeviceCMYK Filter=?/FlateDecode Height=1-65535 Length=%uint Subtype=/Image Type=/XObject Width=1-65535
+XObject BitsPerComponent=8 ColorSpace=/DeviceGray|/DeviceRGB|/DeviceCMYK Filter=/DCTDecode Height=1-65535 Length=%uint Subtype=/Image Type=/XObject Width=1-65535
+XObject BBox=%rect Filter=?/FlateDecode FormType=?1 Length=%uint Resources=?{Resources Subtype=/Form Type=/XObject
+Font BaseFont=/Courier|/Courier-Bold|/Courier-Oblique|/Courier-BoldOblique Encoding=?/WinAnsiEncoding Subtype=/Type1 Type=/Font
+Font BaseFont=/Helvetica|/Helvetica-Bold|/Helvetica-Oblique|/Helvetica-BoldOblique Encoding=?/WinAnsiEncoding Subtype=/Type1 Type=/Font
+Font BaseFont=/Times-Roman|/Times-Bold|/Times-Italic|/Times-BoldItalic Encoding=?/WinAnsiEncoding Subtype=/Type1 Type=/Font
+Font BaseFont=/Symbol|/ZapfDingbats Subtype=/Type1 Type=/Font
+Font BaseFont=%font Encoding=?/WinAnsiEncoding FontDescriptor=@TrueType Subtype=/TrueType Type=/Font Widths=[%number FirstChar=%from LastChar=%upto
+Font BaseFont=%font Encoding=?/WinAnsiEncoding FontDescriptor=@Type1 Subtype=/Type1 Type=/Font Widths=[%number FirstChar=%from LastChar=%upto
+TrueType Ascent=%number CapHeight=?%number Descent=%number Flags=%uint FontBBox=%rect FontFile2=*FontFile2 FontName=%base ItalicAngle=%number StemV=%number Type=/FontDescriptor
+Type1 Ascent=%number CapHeight=?%number Descent=%number Flags=%uint FontBBox=%rect FontFile3=*FontFile3 FontName=%base ItalicAngle=%number StemV=%number Type=/FontDescriptor
+FontFile2 Filter=?/FlateDecode Length=%uint Length1=%uint
+FontFile3 Filter=?/FlateDecode Length=%uint Subtype=/OpenType
+q page =
+Q page =
+cm page = nnnnnn
+Do page = i
+gs page|text|font = g
+g page|text|font = u
+G page|text|font = u
+rg page|text|font = uuu
+RG page|text|font = uuu
+k page|text|font = uuuu
+K page|text|font = uuuu
+w page|text|font = p
+J page|text|font = e
+j page|text|font = e
+M page|text|font = p
+BT page text
+Tf text|font font fz
+Td text|font = nn
+TD text|font = nn
+Tm text|font = nnnnnn
+T* text|font =
+Tc text|font = n
+Tw text|font = n
+Tz text|font = z
+TL text|font = n
+Tr text|font = e
+Ts text|font = n
+Tj font = s
+' font = s
+TJ font = a
+ET text|font page
+m page|path path nn
+re page|path path nnnn
+l path = nn
+c path = nnnnnn
+v path = nnnn
+y path = nnnn
+h path =
+W path clip
+W* path clip
+S path|clip page
+s path|clip page
+f path|clip page
+f* path|clip page
+B path|clip page
+B* path|clip page
+b path|clip page
+b* path|clip page
+n path|clip page
+rules-sha256 2b9db7a64b6cb1234caec36186a571440f6ee6c3313cdf3e239ea0c4a1206665

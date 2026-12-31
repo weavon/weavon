@@ -1,0 +1,46 @@
+[package]
+name = "weavon-zk"
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+experimental-d2 = []
+
+[dependencies]
+weavon-base.workspace = true
+weavon-disclose.workspace = true
+
+[dev-dependencies]
+weavon-alloc.workspace = true
+weavon-proof-check.workspace = true
+
+[[example]]
+name = "bench_zk"
+required-features = ["experimental-d2"]
+
+[[example]]
+name = "multipage_vectors"
+required-features = ["experimental-d2"]
+
+[[example]]
+name = "origin_vectors"
+required-features = ["experimental-d2"]
+
+[[test]]
+name = "heap"
+required-features = ["experimental-d2"]
+
+[[test]]
+name = "multipage"
+required-features = ["experimental-d2"]
+
+[[test]]
+name = "origin"
+required-features = ["experimental-d2"]
+
+[lints]
+workspace = true

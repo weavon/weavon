@@ -1,0 +1,11 @@
+[package]
+name = "weavon-xlsx-calc-core"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Excel formula evaluator that computes a value or refuses, and never returns a cached one"
+
+[lints]
+workspace = true

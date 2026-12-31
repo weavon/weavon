@@ -1,0 +1,11 @@
+[package]
+name = "weavon-ixbrl"
+version = "0.3.3"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Reads the numeric facts of an Inline XBRL filing and checks them against the calculations that the filer declared"
+
+[lints]
+workspace = true

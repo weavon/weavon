@@ -1,0 +1,17 @@
+[package]
+name = "weavon-norm"
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+weavon-base.workspace = true
+weavon-current-engine.workspace = true
+weavon-proof-check.workspace = true
+weavon-resolve.workspace = true
+weavon-smt.workspace = true
+
+[lints]
+workspace = true

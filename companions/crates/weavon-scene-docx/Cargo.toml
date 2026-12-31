@@ -1,0 +1,11 @@
+[package]
+name = "weavon-scene-docx"
+version = "0.3.3"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Writes a laid-out document as Word parts, and takes the house style of a reference DOCX"
+
+[lints]
+workspace = true

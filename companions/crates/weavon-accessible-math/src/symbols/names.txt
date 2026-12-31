@@ -1,0 +1,452 @@
+A1:inverted exclamation mark,cent sign,pound sign,currency sign,yen sign,broken bar,section sign
+A8:diaeresis,copyright sign,feminine ordinal indicator,left-pointing double angle quotation mark
+AC:not sign,,registered sign,macron,degree sign,plus-minus sign,superscript two
+B3:superscript three,acute accent,micro sign,pilcrow sign,middle dot,cedilla,superscript one
+BA:masculine ordinal indicator,right-pointing double angle quotation mark
+BC:vulgar fraction one quarter,vulgar fraction one half,vulgar fraction three quarters
+BF:inverted question mark
+2010:hyphen,non-breaking hyphen,figure dash,en dash,em dash,horizontal bar,double vertical line
+2017:double low line,left single quotation mark,right single quotation mark
+201A:single low-9 quotation mark,single high-reversed-9 quotation mark
+201C:left double quotation mark,right double quotation mark,double low-9 quotation mark
+201F:double high-reversed-9 quotation mark,dagger,double dagger,bullet,triangular bullet
+2024:one dot leader,two dot leader,horizontal ellipsis,hyphenation point,line separator
+2029:paragraph separator,,,,,,narrow no-break space,per mille sign,per ten thousand sign,prime
+2033:double prime,triple prime,reversed prime,reversed double prime,reversed triple prime,caret
+2039:single left-pointing angle quotation mark,single right-pointing angle quotation mark
+203B:reference mark,double exclamation mark,interrobang,overline,undertie,character tie
+2041:caret insertion point,asterism,hyphen bullet,fraction slash,left square bracket with quill
+2046:right square bracket with quill,double question mark,question exclamation mark
+2049:exclamation question mark,tironian sign et,reversed pilcrow sign,black leftwards bullet
+204D:black rightwards bullet,low asterisk,reversed semicolon,close up
+2051:two asterisks aligned vertically,commercial minus sign,swung dash,inverted undertie
+2055:flower punctuation mark,three dot punctuation,quadruple prime,four dot punctuation
+2059:five dot punctuation,two dot punctuation,four dot mark,dotted cross,tricolon
+205E:vertical four dots
+2100:account of,addressed to the subject,double-struck capital c,degree celsius
+2104:centre line symbol,care of,cada una,euler constant,scruple,degree fahrenheit,script small g
+210B:script capital h,black-letter capital h,double-struck capital h,planck constant
+210F:planck constant over two pi,script capital i,black-letter capital i,script capital l
+2113:script small l,l b bar symbol,double-struck capital n,numero sign,sound recording copyright
+2118:script capital p,double-struck capital p,double-struck capital q,script capital r
+211C:black-letter capital r,double-struck capital r,prescription take,response,service mark
+2121:telephone sign,trade mark sign,versicle,double-struck capital z,ounce sign,ohm sign
+2127:inverted ohm sign,black-letter capital z,turned greek small letter iota,kelvin sign
+212B:angstrom sign,script capital b,black-letter capital c,estimated symbol,script small e
+2130:script capital e,script capital f,turned capital f,script capital m,script small o
+2135:alef symbol,bet symbol,gimel symbol,dalet symbol,information source,rotated capital q
+213B:facsimile sign,double-struck small pi,double-struck small gamma,double-struck capital gamma
+213F:double-struck capital pi,double-struck n-ary summation,turned sans-serif capital g
+2142:turned sans-serif capital l,reversed sans-serif capital l,turned sans-serif capital y
+2145:double-struck italic capital d,double-struck italic small d,double-struck italic small e
+2148:double-struck italic small i,double-struck italic small j,property line,turned ampersand
+214C:per sign,aktieselskab,turned small f,symbol for samaritan source
+2190:leftwards arrow,upwards arrow,rightwards arrow,downwards arrow,left right arrow
+2195:up down arrow,north west arrow,north east arrow,south east arrow,south west arrow
+219A:leftwards arrow with stroke,rightwards arrow with stroke,leftwards wave arrow
+219D:rightwards wave arrow,leftwards two headed arrow,upwards two headed arrow
+21A0:rightwards two headed arrow,downwards two headed arrow,leftwards arrow with tail
+21A3:rightwards arrow with tail,leftwards arrow from bar,upwards arrow from bar
+21A6:rightwards arrow from bar,downwards arrow from bar,up down arrow with base
+21A9:leftwards arrow with hook,rightwards arrow with hook,leftwards arrow with loop
+21AC:rightwards arrow with loop,left right wave arrow,left right arrow with stroke
+21AF:downwards zigzag arrow,upwards arrow with tip leftwards,upwards arrow with tip rightwards
+21B2:downwards arrow with tip leftwards,downwards arrow with tip rightwards
+21B4:rightwards arrow with corner downwards,downwards arrow with corner leftwards
+21B6:anticlockwise top semicircle arrow,clockwise top semicircle arrow
+21B8:north west arrow to long bar,leftwards arrow to bar over rightwards arrow to bar
+21BA:anticlockwise open circle arrow,clockwise open circle arrow
+21BC:leftwards harpoon with barb upwards,leftwards harpoon with barb downwards
+21BE:upwards harpoon with barb rightwards,upwards harpoon with barb leftwards
+21C0:rightwards harpoon with barb upwards,rightwards harpoon with barb downwards
+21C2:downwards harpoon with barb rightwards,downwards harpoon with barb leftwards
+21C4:rightwards arrow over leftwards arrow,upwards arrow leftwards of downwards arrow
+21C6:leftwards arrow over rightwards arrow,leftwards paired arrows,upwards paired arrows
+21C9:rightwards paired arrows,downwards paired arrows,leftwards harpoon over rightwards harpoon
+21CC:rightwards harpoon over leftwards harpoon,leftwards double arrow with stroke
+21CE:left right double arrow with stroke,rightwards double arrow with stroke
+21D0:leftwards double arrow,upwards double arrow,rightwards double arrow,downwards double arrow
+21D4:left right double arrow,up down double arrow,north west double arrow
+21D7:north east double arrow,south east double arrow,south west double arrow
+21DA:leftwards triple arrow,rightwards triple arrow,leftwards squiggle arrow
+21DD:rightwards squiggle arrow,upwards arrow with double stroke
+21DF:downwards arrow with double stroke,leftwards dashed arrow,upwards dashed arrow
+21E2:rightwards dashed arrow,downwards dashed arrow,leftwards arrow to bar
+21E5:rightwards arrow to bar,leftwards white arrow,upwards white arrow,rightwards white arrow
+21E9:downwards white arrow,upwards white arrow from bar,upwards white arrow on pedestal
+21EC:upwards white arrow on pedestal with horizontal bar
+21ED:upwards white arrow on pedestal with vertical bar,upwards white double arrow
+21EF:upwards white double arrow on pedestal,rightwards white arrow from wall
+21F1:north west arrow to corner,south east arrow to corner,up down white arrow
+21F4:right arrow with small circle,downwards arrow leftwards of upwards arrow
+21F6:three rightwards arrows,leftwards arrow with vertical stroke
+21F8:rightwards arrow with vertical stroke,left right arrow with vertical stroke
+21FA:leftwards arrow with double vertical stroke,rightwards arrow with double vertical stroke
+21FC:left right arrow with double vertical stroke,leftwards open-headed arrow
+21FE:rightwards open-headed arrow,left right open-headed arrow,for all,complement
+2202:partial differential,there exists,there does not exist,empty set,increment,nabla,element of
+2209:not an element of,small element of,contains as member,does not contain as member
+220D:small contains as member,end of proof,n-ary product,n-ary coproduct,n-ary summation
+2212:minus sign,minus-or-plus sign,dot plus,division slash,set minus,asterisk operator
+2218:ring operator,bullet operator,square root,cube root,fourth root,proportional to,infinity
+221F:right angle,angle,measured angle,spherical angle,divides,does not divide,parallel to
+2226:not parallel to,logical and,logical or,intersection,union,integral,double integral
+222D:triple integral,contour integral,surface integral,volume integral,clockwise integral
+2232:clockwise contour integral,anticlockwise contour integral,therefore,because,ratio
+2237:proportion,dot minus,excess,geometric proportion,homothetic,tilde operator,reversed tilde
+223E:inverted lazy s,sine wave,wreath product,not tilde,minus tilde,asymptotically equal to
+2244:not asymptotically equal to,approximately equal to,approximately but not actually equal to
+2247:neither approximately nor actually equal to,almost equal to,not almost equal to
+224A:almost equal or equal to,triple tilde,all equal to,equivalent to
+224E:geometrically equivalent to,difference between,approaches the limit,geometrically equal to
+2252:approximately equal to or the image of,image of or approximately equal to,colon equals
+2255:equals colon,ring in equal to,ring equal to,corresponds to,estimates,equiangular to
+225B:star equals,delta equal to,equal to by definition,measured by,questioned equal to
+2260:not equal to,identical to,not identical to,strictly equivalent to,less-than or equal to
+2265:greater-than or equal to,less-than over equal to,greater-than over equal to
+2268:less-than but not equal to,greater-than but not equal to,much less-than,much greater-than
+226C:between,not equivalent to,not less-than,not greater-than,neither less-than nor equal to
+2271:neither greater-than nor equal to,less-than or equivalent to,greater-than or equivalent to
+2274:neither less-than nor equivalent to,neither greater-than nor equivalent to
+2276:less-than or greater-than,greater-than or less-than,neither less-than nor greater-than
+2279:neither greater-than nor less-than,precedes,succeeds,precedes or equal to
+227D:succeeds or equal to,precedes or equivalent to,succeeds or equivalent to,does not precede
+2281:does not succeed,subset of,superset of,not a subset of,not a superset of
+2286:subset of or equal to,superset of or equal to,neither a subset of nor equal to
+2289:neither a superset of nor equal to,subset of with not equal to
+228B:superset of with not equal to,multiset,multiset multiplication,multiset union
+228F:square image of,square original of,square image of or equal to
+2292:square original of or equal to,square cap,square cup,circled plus,circled minus
+2297:circled times,circled division slash,circled dot operator,circled ring operator
+229B:circled asterisk operator,circled equals,circled dash,squared plus,squared minus
+22A0:squared times,squared dot operator,right tack,left tack,down tack,up tack,assertion,models
+22A8:true,forces,triple vertical bar right turnstile,double vertical bar double right turnstile
+22AC:does not prove,not true,does not force,negated double vertical bar double right turnstile
+22B0:precedes under relation,succeeds under relation,normal subgroup of
+22B3:contains as normal subgroup,normal subgroup of or equal to
+22B5:contains as normal subgroup or equal to,original of,image of,multimap
+22B9:hermitian conjugate matrix,intercalate,xor,nand,nor,right angle with arc,right triangle
+22C0:n-ary logical and,n-ary logical or,n-ary intersection,n-ary union,diamond operator
+22C5:dot operator,star operator,division times,bowtie,left normal factor semidirect product
+22CA:right normal factor semidirect product,left semidirect product,right semidirect product
+22CD:reversed tilde equals,curly logical or,curly logical and,double subset,double superset
+22D2:double intersection,double union,pitchfork,equal and parallel to,less-than with dot
+22D7:greater-than with dot,very much less-than,very much greater-than
+22DA:less-than equal to or greater-than,greater-than equal to or less-than,equal to or less-than
+22DD:equal to or greater-than,equal to or precedes,equal to or succeeds
+22E0:does not precede or equal,does not succeed or equal,not square image of or equal to
+22E3:not square original of or equal to,square image of or not equal to
+22E5:square original of or not equal to,less-than but not equivalent to
+22E7:greater-than but not equivalent to,precedes but not equivalent to
+22E9:succeeds but not equivalent to,not normal subgroup of,does not contain as normal subgroup
+22EC:not normal subgroup of or equal to,does not contain as normal subgroup or equal
+22EE:vertical ellipsis,midline horizontal ellipsis,up right diagonal ellipsis
+22F1:down right diagonal ellipsis,element of with long horizontal stroke
+22F3:element of with vertical bar at end of horizontal stroke
+22F4:small element of with vertical bar at end of horizontal stroke,element of with dot above
+22F6:element of with overbar,small element of with overbar,element of with underbar
+22F9:element of with two horizontal strokes,contains with long horizontal stroke
+22FB:contains with vertical bar at end of horizontal stroke
+22FC:small contains with vertical bar at end of horizontal stroke,contains with overbar
+22FE:small contains with overbar,z notation bag membership,diameter sign,electric arrow,house
+2303:up arrowhead,down arrowhead,projective,perspective,wavy line,left ceiling,right ceiling
+230A:left floor,right floor,bottom right crop,bottom left crop,top right crop,top left crop
+2310:reversed not sign,square lozenge,arc,segment,sector,telephone recorder,position indicator
+2317:viewdata square,place of interest sign,turned not sign,watch,hourglass,top left corner
+231D:top right corner,bottom left corner,bottom right corner,top half integral
+2321:bottom half integral,frown,smile,up arrowhead between two horizontal bars,option key
+2326:erase to the right,x in a rectangle box,keyboard,left-pointing angle bracket
+232A:right-pointing angle bracket,erase to the left,benzene ring,cylindricity,all around-profile
+232F:symmetry,total runout,dimension origin,conical taper,slope,counterbore,countersink
+2336:apl functional symbol i-beam,apl functional symbol squish quad
+2338:apl functional symbol quad equal,apl functional symbol quad divide
+233A:apl functional symbol quad diamond,apl functional symbol quad jot
+233C:apl functional symbol quad circle,apl functional symbol circle stile
+233E:apl functional symbol circle jot,apl functional symbol slash bar
+25A0:black square,white square,white square with rounded corners
+25A3:white square containing black small square,square with horizontal fill
+25A5:square with vertical fill,square with orthogonal crosshatch fill
+25A7:square with upper left to lower right fill,square with upper right to lower left fill
+25A9:square with diagonal crosshatch fill,black small square,white small square,black rectangle
+25AD:white rectangle,black vertical rectangle,white vertical rectangle,black parallelogram
+25B1:white parallelogram,black up-pointing triangle,white up-pointing triangle
+25B4:black up-pointing small triangle,white up-pointing small triangle
+25B6:black right-pointing triangle,white right-pointing triangle
+25B8:black right-pointing small triangle,white right-pointing small triangle
+25BA:black right-pointing pointer,white right-pointing pointer,black down-pointing triangle
+25BD:white down-pointing triangle,black down-pointing small triangle
+25BF:white down-pointing small triangle,black left-pointing triangle
+25C1:white left-pointing triangle,black left-pointing small triangle
+25C3:white left-pointing small triangle,black left-pointing pointer,white left-pointing pointer
+25C6:black diamond,white diamond,white diamond containing black small diamond,fisheye,lozenge
+25CB:white circle,dotted circle,circle with vertical fill,bullseye,black circle
+25D0:circle with left half black,circle with right half black,circle with lower half black
+25D3:circle with upper half black,circle with upper right quadrant black
+25D5:circle with all but upper left quadrant black,left half black circle
+25D7:right half black circle,inverse bullet,inverse white circle,upper half inverse white circle
+25DB:lower half inverse white circle,upper left quadrant circular arc
+25DD:upper right quadrant circular arc,lower right quadrant circular arc
+25DF:lower left quadrant circular arc,upper half circle,lower half circle
+25E2:black lower right triangle,black lower left triangle,black upper left triangle
+25E5:black upper right triangle,white bullet,square with left half black
+25E8:square with right half black,square with upper left diagonal half black
+25EA:square with lower right diagonal half black,white square with vertical bisecting line
+25EC:white up-pointing triangle with dot,up-pointing triangle with left half black
+25EE:up-pointing triangle with right half black,large circle
+25F0:white square with upper left quadrant,white square with lower left quadrant
+25F2:white square with lower right quadrant,white square with upper right quadrant
+25F4:white circle with upper left quadrant,white circle with lower left quadrant
+25F6:white circle with lower right quadrant,white circle with upper right quadrant
+25F8:upper left triangle,upper right triangle,lower left triangle,white medium square
+25FC:black medium square,white medium small square,black medium small square
+25FF:lower right triangle
+27C0:three dimensional angle,white triangle containing small white triangle,perpendicular
+27C3:open subset,open superset,left s-shaped bag delimiter,right s-shaped bag delimiter
+27C7:or with dot inside,reverse solidus preceding subset,superset preceding solidus
+27CA:vertical bar with horizontal stroke,mathematical rising diagonal,long division
+27CD:mathematical falling diagonal,squared logical and,squared logical or
+27D0:white diamond with centred dot,and with dot,element of opening upwards
+27D3:lower right corner with dot,upper left corner with dot,left outer join,right outer join
+27D7:full outer join,large up tack,large down tack,left and right double turnstile
+27DB:left and right tack,left multimap,long right tack,long left tack,up tack with circle above
+27E0:lozenge divided by horizontal rule,white concave-sided diamond
+27E2:white concave-sided diamond with leftwards tick
+27E3:white concave-sided diamond with rightwards tick,white square with leftwards tick
+27E5:white square with rightwards tick,mathematical left white square bracket
+27E7:mathematical right white square bracket,mathematical left angle bracket
+27E9:mathematical right angle bracket,mathematical left double angle bracket
+27EB:mathematical right double angle bracket,mathematical left white tortoise shell bracket
+27ED:mathematical right white tortoise shell bracket,mathematical left flattened parenthesis
+27EF:mathematical right flattened parenthesis,upwards quadruple arrow,downwards quadruple arrow
+27F2:anticlockwise gapped circle arrow,clockwise gapped circle arrow
+27F4:right arrow with circled plus,long leftwards arrow,long rightwards arrow
+27F7:long left right arrow,long leftwards double arrow,long rightwards double arrow
+27FA:long left right double arrow,long leftwards arrow from bar,long rightwards arrow from bar
+27FD:long leftwards double arrow from bar,long rightwards double arrow from bar
+27FF:long rightwards squiggle arrow
+2900:rightwards two-headed arrow with vertical stroke
+2901:rightwards two-headed arrow with double vertical stroke
+2902:leftwards double arrow with vertical stroke,rightwards double arrow with vertical stroke
+2904:left right double arrow with vertical stroke,rightwards two-headed arrow from bar
+2906:leftwards double arrow from bar,rightwards double arrow from bar
+2908:downwards arrow with horizontal stroke,upwards arrow with horizontal stroke
+290A:upwards triple arrow,downwards triple arrow,leftwards double dash arrow
+290D:rightwards double dash arrow,leftwards triple dash arrow,rightwards triple dash arrow
+2910:rightwards two-headed triple dash arrow,rightwards arrow with dotted stem
+2912:upwards arrow to bar,downwards arrow to bar,rightwards arrow with tail with vertical stroke
+2915:rightwards arrow with tail with double vertical stroke
+2916:rightwards two-headed arrow with tail
+2917:rightwards two-headed arrow with tail with vertical stroke
+2918:rightwards two-headed arrow with tail with double vertical stroke,leftwards arrow-tail
+291A:rightwards arrow-tail,leftwards double arrow-tail,rightwards double arrow-tail
+291D:leftwards arrow to black diamond,rightwards arrow to black diamond
+291F:leftwards arrow from bar to black diamond,rightwards arrow from bar to black diamond
+2921:north west and south east arrow,north east and south west arrow,north west arrow with hook
+2924:north east arrow with hook,south east arrow with hook,south west arrow with hook
+2927:north west arrow and north east arrow,north east arrow and south east arrow
+2929:south east arrow and south west arrow,south west arrow and north west arrow
+292B:rising diagonal crossing falling diagonal,falling diagonal crossing rising diagonal
+292D:south east arrow crossing north east arrow,north east arrow crossing south east arrow
+292F:falling diagonal crossing north east arrow,rising diagonal crossing south east arrow
+2931:north east arrow crossing north west arrow,north west arrow crossing north east arrow
+2933:wave arrow pointing directly right,arrow pointing rightwards then curving upwards
+2935:arrow pointing rightwards then curving downwards
+2936:arrow pointing downwards then curving leftwards
+2937:arrow pointing downwards then curving rightwards,right-side arc clockwise arrow
+2939:left-side arc anticlockwise arrow,top arc anticlockwise arrow
+293B:bottom arc anticlockwise arrow,top arc clockwise arrow with minus
+293D:top arc anticlockwise arrow with plus,lower right semicircular clockwise arrow
+293F:lower left semicircular anticlockwise arrow,anticlockwise closed circle arrow
+2941:clockwise closed circle arrow,rightwards arrow above short leftwards arrow
+2943:leftwards arrow above short rightwards arrow,short rightwards arrow above leftwards arrow
+2945:rightwards arrow with plus below,leftwards arrow with plus below,rightwards arrow through x
+2948:left right arrow through small circle,upwards two-headed arrow from small circle
+294A:left barb up right barb down harpoon,left barb down right barb up harpoon
+294C:up barb right down barb left harpoon,up barb left down barb right harpoon
+294E:left barb up right barb up harpoon,up barb right down barb right harpoon
+2950:left barb down right barb down harpoon,up barb left down barb left harpoon
+2952:leftwards harpoon with barb up to bar,rightwards harpoon with barb up to bar
+2954:upwards harpoon with barb right to bar,downwards harpoon with barb right to bar
+2956:leftwards harpoon with barb down to bar,rightwards harpoon with barb down to bar
+2958:upwards harpoon with barb left to bar,downwards harpoon with barb left to bar
+295A:leftwards harpoon with barb up from bar,rightwards harpoon with barb up from bar
+295C:upwards harpoon with barb right from bar,downwards harpoon with barb right from bar
+295E:leftwards harpoon with barb down from bar,rightwards harpoon with barb down from bar
+2960:upwards harpoon with barb left from bar,downwards harpoon with barb left from bar
+2962:leftwards harpoon with barb up above leftwards harpoon with barb down
+2963:upwards harpoon with barb left beside upwards harpoon with barb right
+2964:rightwards harpoon with barb up above rightwards harpoon with barb down
+2965:downwards harpoon with barb left beside downwards harpoon with barb right
+2966:leftwards harpoon with barb up above rightwards harpoon with barb up
+2967:leftwards harpoon with barb down above rightwards harpoon with barb down
+2968:rightwards harpoon with barb up above leftwards harpoon with barb up
+2969:rightwards harpoon with barb down above leftwards harpoon with barb down
+296A:leftwards harpoon with barb up above long dash
+296B:leftwards harpoon with barb down below long dash
+296C:rightwards harpoon with barb up above long dash
+296D:rightwards harpoon with barb down below long dash
+296E:upwards harpoon with barb left beside downwards harpoon with barb right
+296F:downwards harpoon with barb left beside upwards harpoon with barb right
+2970:right double arrow with rounded head,equals sign above rightwards arrow
+2972:tilde operator above rightwards arrow,leftwards arrow above tilde operator
+2974:rightwards arrow above tilde operator,rightwards arrow above almost equal to
+2976:less-than above leftwards arrow,leftwards arrow through less-than
+2978:greater-than above rightwards arrow,subset above rightwards arrow
+297A:leftwards arrow through subset,superset above leftwards arrow,left fish tail
+297D:right fish tail,up fish tail,down fish tail,triple vertical bar delimiter,z notation spot
+2982:z notation type colon,left white curly bracket,right white curly bracket
+2985:left white parenthesis,right white parenthesis,z notation left image bracket
+2988:z notation right image bracket,z notation left binding bracket
+298A:z notation right binding bracket,left square bracket with underbar
+298C:right square bracket with underbar,left square bracket with tick in top corner
+298E:right square bracket with tick in bottom corner
+298F:left square bracket with tick in bottom corner,right square bracket with tick in top corner
+2991:left angle bracket with dot,right angle bracket with dot,left arc less-than bracket
+2994:right arc greater-than bracket,double left arc greater-than bracket
+2996:double right arc less-than bracket,left black tortoise shell bracket
+2998:right black tortoise shell bracket,dotted fence,vertical zigzag line
+299B:measured angle opening left,right angle variant with square,measured right angle with dot
+299E:angle with s inside,acute angle,spherical angle opening left,spherical angle opening up
+29A2:turned angle,reversed angle,angle with underbar,reversed angle with underbar
+29A6:oblique angle opening up,oblique angle opening down
+29A8:measured angle with open arm ending in arrow pointing up and right
+29A9:measured angle with open arm ending in arrow pointing up and left
+29AA:measured angle with open arm ending in arrow pointing down and right
+29AB:measured angle with open arm ending in arrow pointing down and left
+29AC:measured angle with open arm ending in arrow pointing right and up
+29AD:measured angle with open arm ending in arrow pointing left and up
+29AE:measured angle with open arm ending in arrow pointing right and down
+29AF:measured angle with open arm ending in arrow pointing left and down,reversed empty set
+29B1:empty set with overbar,empty set with small circle above,empty set with right arrow above
+29B4:empty set with left arrow above,circle with horizontal bar,circled vertical bar
+29B7:circled parallel,circled reverse solidus,circled perpendicular
+29BA:circle divided by horizontal bar and top half divided by vertical bar
+29BB:circle with superimposed x,circled anticlockwise-rotated division sign
+29BD:up arrow through circle,circled white bullet,circled bullet,circled less-than
+29C1:circled greater-than,circle with small circle to the right
+29C3:circle with two horizontal strokes to the right,squared rising diagonal slash
+29C5:squared falling diagonal slash,squared asterisk,squared small circle,squared square
+29C9:two joined squares,triangle with dot above,triangle with underbar,s in triangle
+29CD:triangle with serifs at bottom,right triangle above left triangle
+29CF:left triangle beside vertical bar,vertical bar beside right triangle
+29D1:bowtie with left half black,bowtie with right half black,black bowtie
+29D4:times with left half black,times with right half black,white hourglass,black hourglass
+29D8:left wiggly fence,right wiggly fence,left double wiggly fence,right double wiggly fence
+29DC:incomplete infinity,tie over infinity,infinity negated with vertical bar
+29DF:double-ended multimap,square with contoured outline,increases as,shuffle product
+29E3:equals sign and slanted parallel,equals sign and slanted parallel with tilde above
+29E5:identical to and slanted parallel,gleich stark,thermodynamic
+29E8:down-pointing triangle with left half black,down-pointing triangle with right half black
+29EA:black diamond with down arrow,black lozenge,white circle with down arrow
+29ED:black circle with down arrow,error-barred white square,error-barred black square
+29F0:error-barred white diamond,error-barred black diamond,error-barred white circle
+29F3:error-barred black circle,rule-delayed,reverse solidus operator,solidus with overbar
+29F7:reverse solidus with horizontal stroke,big solidus,big reverse solidus,double plus
+29FB:triple plus,left-pointing curved angle bracket,right-pointing curved angle bracket,tiny
+29FF:miny,n-ary circled dot operator,n-ary circled plus operator,n-ary circled times operator
+2A03:n-ary union operator with dot,n-ary union operator with plus
+2A05:n-ary square intersection operator,n-ary square union operator,two logical and operator
+2A08:two logical or operator,n-ary times operator,modulo two sum,summation with integral
+2A0C:quadruple integral operator,finite part integral,integral with double stroke
+2A0F:integral average with slash,circulation function,anticlockwise integration
+2A12:line integration with rectangular path around pole
+2A13:line integration with semicircular path around pole,line integration not including the pole
+2A15:integral around a point operator,quaternion integral operator
+2A17:integral with leftwards arrow with hook,integral with times sign,integral with intersection
+2A1A:integral with union,integral with overbar,integral with underbar,join
+2A1E:large left triangle operator,z notation schema composition,z notation schema piping
+2A21:z notation schema projection,plus sign with small circle above
+2A23:plus sign with circumflex accent above,plus sign with tilde above,plus sign with dot below
+2A26:plus sign with tilde below,plus sign with subscript two,plus sign with black triangle
+2A29:minus sign with comma above,minus sign with dot below,minus sign with falling dots
+2A2C:minus sign with rising dots,plus sign in left half circle,plus sign in right half circle
+2A2F:vector or cross product,multiplication sign with dot above
+2A31:multiplication sign with underbar,semidirect product with bottom closed,smash product
+2A34:multiplication sign in left half circle,multiplication sign in right half circle
+2A36:circled multiplication sign with circumflex accent,multiplication sign in double circle
+2A38:circled division sign,plus sign in triangle,minus sign in triangle
+2A3B:multiplication sign in triangle,interior product,righthand interior product
+2A3E:z notation relational composition,amalgamation or coproduct,intersection with dot
+2A41:union with minus sign,union with overbar,intersection with overbar
+2A44:intersection with logical and,union with logical or,union above intersection
+2A47:intersection above union,union above bar above intersection
+2A49:intersection above bar above union,union beside and joined with union
+2A4B:intersection beside and joined with intersection,closed union with serifs
+2A4D:closed intersection with serifs,double square intersection,double square union
+2A50:closed union with serifs and smash product,logical and with dot above
+2A52:logical or with dot above,double logical and,double logical or,two intersecting logical and
+2A56:two intersecting logical or,sloping large or,sloping large and
+2A59:logical or overlapping logical and,logical and with middle stem,logical or with middle stem
+2A5C:logical and with horizontal dash,logical or with horizontal dash
+2A5E:logical and with double overbar,logical and with underbar,logical and with double underbar
+2A61:small vee with underbar,logical or with double overbar,logical or with double underbar
+2A64:z notation domain antirestriction,z notation range antirestriction
+2A66:equals sign with dot below,identical with dot above
+2A68:triple horizontal bar with double vertical stroke
+2A69:triple horizontal bar with triple vertical stroke,tilde operator with dot above
+2A6B:tilde operator with rising dots,similar minus similar,congruent with dot above
+2A6E:equals with asterisk,almost equal to with circumflex accent,approximately equal or equal to
+2A71:equals sign above plus sign,plus sign above equals sign,equals sign above tilde operator
+2A74:double colon equal,two consecutive equals signs,three consecutive equals signs
+2A77:equals sign with two dots above and two dots below,equivalent with four dots above
+2A79:less-than with circle inside,greater-than with circle inside
+2A7B:less-than with question mark above,greater-than with question mark above
+2A7D:less-than or slanted equal to,greater-than or slanted equal to
+2A7F:less-than or slanted equal to with dot inside
+2A80:greater-than or slanted equal to with dot inside
+2A81:less-than or slanted equal to with dot above
+2A82:greater-than or slanted equal to with dot above
+2A83:less-than or slanted equal to with dot above right
+2A84:greater-than or slanted equal to with dot above left,less-than or approximate
+2A86:greater-than or approximate,less-than and single-line not equal to
+2A88:greater-than and single-line not equal to,less-than and not approximate
+2A8A:greater-than and not approximate,less-than above double-line equal above greater-than
+2A8C:greater-than above double-line equal above less-than,less-than above similar or equal
+2A8E:greater-than above similar or equal,less-than above similar above greater-than
+2A90:greater-than above similar above less-than
+2A91:less-than above greater-than above double-line equal
+2A92:greater-than above less-than above double-line equal
+2A93:less-than above slanted equal above greater-than above slanted equal
+2A94:greater-than above slanted equal above less-than above slanted equal
+2A95:slanted equal to or less-than,slanted equal to or greater-than
+2A97:slanted equal to or less-than with dot inside
+2A98:slanted equal to or greater-than with dot inside,double-line equal to or less-than
+2A9A:double-line equal to or greater-than,double-line slanted equal to or less-than
+2A9C:double-line slanted equal to or greater-than,similar or less-than,similar or greater-than
+2A9F:similar above less-than above equals sign,similar above greater-than above equals sign
+2AA1:double nested less-than,double nested greater-than,double nested less-than with underbar
+2AA4:greater-than overlapping less-than,greater-than beside less-than,less-than closed by curve
+2AA7:greater-than closed by curve,less-than closed by curve above slanted equal
+2AA9:greater-than closed by curve above slanted equal,smaller than,larger than
+2AAC:smaller than or equal to,larger than or equal to,equals sign with bumpy above
+2AAF:precedes above single-line equals sign,succeeds above single-line equals sign
+2AB1:precedes above single-line not equal to,succeeds above single-line not equal to
+2AB3:precedes above equals sign,succeeds above equals sign,precedes above not equal to
+2AB6:succeeds above not equal to,precedes above almost equal to,succeeds above almost equal to
+2AB9:precedes above not almost equal to,succeeds above not almost equal to,double precedes
+2ABC:double succeeds,subset with dot,superset with dot,subset with plus sign below
+2AC0:superset with plus sign below,subset with multiplication sign below
+2AC2:superset with multiplication sign below,subset of or equal to with dot above
+2AC4:superset of or equal to with dot above,subset of above equals sign
+2AC6:superset of above equals sign,subset of above tilde operator
+2AC8:superset of above tilde operator,subset of above almost equal to
+2ACA:superset of above almost equal to,subset of above not equal to
+2ACC:superset of above not equal to,square left open box operator,square right open box operator
+2ACF:closed subset,closed superset,closed subset or equal to,closed superset or equal to
+2AD3:subset above superset,superset above subset,subset above subset,superset above superset
+2AD7:superset beside subset,superset beside and joined by dash with subset
+2AD9:element of opening downwards,pitchfork with tee top,transversal intersection,forking
+2ADD:nonforking,short left tack,short down tack,short up tack,perpendicular with s
+2AE2:vertical bar triple right turnstile,double vertical bar left turnstile
+2AE4:vertical bar double left turnstile,double vertical bar double left turnstile
+2AE6:long dash from left member of double vertical,short down tack with overbar
+2AE8:short up tack with underbar,short up tack above short down tack,double down tack
+2AEB:double up tack,double stroke not sign,reversed double stroke not sign
+2AEE:does not divide with reversed negation slash,vertical line with circle above
+2AF0:vertical line with circle below,down tack with circle below,parallel with horizontal stroke
+2AF3:parallel with tilde operator,triple vertical bar binary relation
+2AF5:triple vertical bar with horizontal stroke,triple colon operator,triple nested less-than
+2AF8:triple nested greater-than,double-line slanted less-than or equal to
+2AFA:double-line slanted greater-than or equal to,triple solidus binary relation
+2AFC:large triple vertical bar operator,double solidus operator,white vertical bar
+2AFF:n-ary white vertical bar

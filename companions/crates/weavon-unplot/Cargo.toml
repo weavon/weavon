@@ -1,0 +1,11 @@
+[package]
+name = "weavon-unplot"
+version = "0.3.3"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Extracts chart data and accessible descriptions from vector PDF figures"
+
+[lints]
+workspace = true
