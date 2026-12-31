@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::VecDeque;
 use weavon_ast::SortCold as _;
 
 /// The marker for the second display column of a wide character in the grid.
@@ -589,7 +590,8 @@ pub(super) fn span(end: usize, start: usize) -> i64 {
 /// Also returns the sorted row border lines and column border columns. These come from each `+` on a traced cell border, also where no cell starts or ends.
 /// Stops when the trace work runs out or the parser deadline or cancel token trips.
 fn grid_cells(grid: &Grid, work: &mut Work) -> Result<GridCells, Stop> {
-    let mut corners: Vec<(usize, usize)> = vec![(0, 0)];
+    let mut corners: VecDeque<(usize, usize)> = VecDeque::new();
+    corners.push_back((0, 0));
     let mut row_borders: Vec<usize> = vec![0];
     let mut col_borders: Vec<usize> = vec![0];
     // For each display column, the line above which cells already cover the column.
@@ -597,12 +599,13 @@ fn grid_cells(grid: &Grid, work: &mut Work) -> Result<GridCells, Stop> {
     // The corners where a scan found no cell. A later cell can add the same corner again.
     let mut failed: Vec<(usize, usize)> = Vec::new();
     let mut cells = Vec::new();
-    let push_corner = |corners: &mut Vec<(usize, usize)>, item: (usize, usize)| {
-        if let Err(pos) = corners.binary_search_by(|probe| item.cmp(probe)) {
+    let push_corner = |corners: &mut VecDeque<(usize, usize)>, item: (usize, usize)| {
+        if let Err(pos) = corners.binary_search(&item) {
+            crate::step(pos.min(corners.len() - pos));
             corners.insert(pos, item);
         }
     };
-    while let Some((top, left)) = corners.pop() {
+    while let Some((top, left)) = corners.pop_front() {
         work.trace(1)?;
         if done.get(left).is_none_or(|covered| top < *covered)
             || failed.binary_search(&(top, left)).is_ok()
@@ -611,6 +614,7 @@ fn grid_cells(grid: &Grid, work: &mut Work) -> Result<GridCells, Stop> {
         }
         let Some(trace) = grid.scan_cell(top, left, work)? else {
             if let Err(pos) = failed.binary_search(&(top, left)) {
+                crate::step(failed.len() - pos);
                 failed.insert(pos, (top, left));
             }
             continue;

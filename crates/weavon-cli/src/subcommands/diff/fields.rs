@@ -7,6 +7,20 @@ use weavon::ast::{Block, Inline, MetaValue, Pandoc, SortCold as _, Text};
 use weavon::shared::{IntoText, stringify_meta};
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlNode};
 
+#[cfg(test)]
+thread_local! {
+    static WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn record_work(n: usize) {
+    WORK.with(|work| work.set(work.get().saturating_add(n as u64)));
+}
+
+#[cfg(not(test))]
+#[inline(always)]
+fn record_work(_n: usize) {}
+
 pub(super) type Parts = Vec<(String, String, String)>;
 
 fn unique_keys<'a>(keys: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
@@ -44,15 +58,31 @@ pub(super) fn docx_parts(bytes: &[u8], context: &Context) -> Result<Parts> {
             } else {
                 name
             };
-            if let Some(existing) = parts.iter_mut().find(|(k, _, _)| *k == key) {
-                existing.1 = label;
-                existing.2 = text;
-            } else {
-                parts.push((key, label, text));
-            }
+            record_work(1);
+            parts.push((key, label, text));
         }
     }
+    record_work(parts.len());
+    parts.reverse();
+    parts.sort_cold_by(|a, b| {
+        record_work(1);
+        a.0.cmp(&b.0)
+    });
+    parts.dedup_by(|a, b| {
+        record_work(1);
+        a.0 == b.0
+    });
     Ok(parts)
+}
+
+fn find_part<'a>(parts: &'a Parts, key: &str) -> Option<&'a (String, String, String)> {
+    parts
+        .binary_search_by(|(k, _, _)| {
+            record_work(1);
+            k.as_str().cmp(key)
+        })
+        .ok()
+        .and_then(|pos| parts.get(pos))
 }
 
 fn part_text(root: &XmlElement, boxes_only: bool) -> String {
@@ -224,8 +254,8 @@ pub(super) fn append_changes(
                 .map(|(k, _, _)| k.as_str()),
         );
         for key in keys {
-            let a = before.iter().find(|(k, _, _)| k == key);
-            let b = after.iter().find(|(k, _, _)| k == key);
+            let a = find_part(&before, key);
+            let b = find_part(&after, key);
             let [left, right] = [a, b].map(|part| part.map(|(_, _, text)| text.as_str()));
             if left != right
                 && let Some((_, name, _)) = b.or(a)
@@ -235,4 +265,63 @@ pub(super) fn append_changes(
         }
     }
     labels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use weavon_archive::zip::ArchiveWriter;
+
+    fn docx_with_headers(count: usize, changed_value: &str, dup_value: &str) -> Vec<u8> {
+        let mut zip = ArchiveWriter::new();
+        for index in 0..count {
+            let text = if index == count - 1 {
+                changed_value.to_owned()
+            } else {
+                format!("Header {index}")
+            };
+            let xml = format!(
+                r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:hdr>"#
+            );
+            let _ = zip.write_stored(&format!("word/header{index:05}.xml"), xml.as_bytes());
+        }
+        let dup_xml = format!(
+            r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>{dup_value}</w:t></w:r></w:p></w:hdr>"#
+        );
+        let _ = zip.write_stored("word/Header00000.xml", dup_xml.as_bytes());
+        zip.finish().unwrap_or_default()
+    }
+
+    fn measure_diff_parts_work(count: usize) -> (u64, Vec<String>, Pandoc, Pandoc) {
+        let old_bytes = docx_with_headers(count, "Before", "DupOld");
+        let new_bytes = docx_with_headers(count, "After", "DupNew");
+        let context = Context::pure();
+        WORK.with(|work| work.set(0));
+        let old_parts = docx_parts(&old_bytes, &context).ok();
+        let new_parts = docx_parts(&new_bytes, &context).ok();
+        let mut old = Pandoc::default();
+        let mut new = Pandoc::default();
+        let labels = append_changes(&mut old, &mut new, old_parts, new_parts);
+        (WORK.with(std::cell::Cell::get), labels, old, new)
+    }
+
+    #[test]
+    fn many_docx_header_parts_scale_linearly_and_keep_last_write() {
+        let (small, labels, old_doc, new_doc) = measure_diff_parts_work(250);
+        let (large, _, _, _) = measure_diff_parts_work(1000);
+        assert!(small > 0, "expected work steps for small header set");
+        assert_eq!(labels, ["word/Header00000.xml", "word/header00249.xml"]);
+        assert_eq!(
+            weavon::shared::stringify_blocks(&old_doc.blocks),
+            "word/Header00000.xml DupOldword/header00249.xml Before"
+        );
+        assert_eq!(
+            weavon::shared::stringify_blocks(&new_doc.blocks),
+            "word/Header00000.xml DupNewword/header00249.xml After"
+        );
+        assert!(
+            large <= small.saturating_mul(6),
+            "docx header part diff grew faster than linear: {small} then {large}"
+        );
+    }
 }
