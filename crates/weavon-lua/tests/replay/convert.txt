@@ -5,19 +5,14 @@
 # known I-DJOT-01 convert-read-djot read djot+sourcepos
 # known I-LUA-31 convert-read-markdown read markdown {tab_stop = 2}
 # known I-LUA-31 convert-read-markdown read markdown {tab_stop = 8}
-# known I-LUA-31 convert-read-markdown read markdown {default_image_extension = 'png'}
 # known I-LUA-31 convert-read-markdown_github read markdown_github {tab_stop = 2}
 # known I-LUA-31 convert-read-markdown_github read markdown_github {tab_stop = 8}
-# known I-LUA-31 convert-read-markdown_github read markdown_github {default_image_extension = 'png'}
 # known I-LUA-31 convert-read-markdown_mmd read markdown_mmd {tab_stop = 2}
 # known I-LUA-31 convert-read-markdown_mmd read markdown_mmd {tab_stop = 8}
-# known I-LUA-31 convert-read-markdown_mmd read markdown_mmd {default_image_extension = 'png'}
 # known I-LUA-31 convert-read-markdown_phpextra read markdown_phpextra {tab_stop = 2}
 # known I-LUA-31 convert-read-markdown_phpextra read markdown_phpextra {tab_stop = 8}
-# known I-LUA-31 convert-read-markdown_phpextra read markdown_phpextra {default_image_extension = 'png'}
 # known I-LUA-31 convert-read-markdown_strict read markdown_strict {tab_stop = 2}
 # known I-LUA-31 convert-read-markdown_strict read markdown_strict {tab_stop = 8}
-# known I-LUA-31 convert-read-markdown_strict read markdown_strict {default_image_extension = 'png'}
 @@@ doc empty
 {"pandoc-api-version":[1,23,1,2],"meta":{},"blocks":[]}
 @@@ doc small

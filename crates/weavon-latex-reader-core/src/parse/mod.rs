@@ -50,9 +50,7 @@ use crate::FieldOptions;
 use crate::inlines::Inlines;
 use crate::scope::Scoped;
 pub use crate::tokens::BYTES_PER_DEADLINE_CHECK;
-use crate::tokens::{
-    Kind, KindTag, MAX_SPAN_BYTES, SpanLimit, TextPool, Tok, tokenize, tokenize_into_arena,
-};
+use crate::tokens::{Kind, KindTag, MAX_SPAN_BYTES, SpanLimit, TextPool, Tok, tokenize};
 
 /// The expansion depth at which Weavon stops a macro as a loop.
 /// The deepest macro expansion chain Pandoc 3.14 permits before reporting a loop.
@@ -507,6 +505,8 @@ pub struct Parser<'a, 'c> {
     pub math_mode: Option<bool>,
     pub extensions: Extensions,
     pub native_features: bool,
+    pub image_suffix: Text,
+    pub image_suffix_bytes_left: u64,
     pub depth: usize,
     pub max_depth: usize,
     pub expanded: usize,
@@ -669,6 +669,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             math_mode: None,
             extensions,
             native_features: false,
+            image_suffix: Text::default(),
+            image_suffix_bytes_left: context.limits.max_output_size,
             depth: 0,
             max_depth: context.limits.max_nesting_depth,
             expanded: 0,
@@ -747,15 +749,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             body: None,
             conditionals: std::cell::OnceCell::new(),
         })
-    }
-
-    pub fn tokenize(&mut self, text: &str, literate_haskell: bool) -> R<Vec<Tok>> {
-        tokenize_into_arena(text, &mut self.pool, literate_haskell, self.context)
-    }
-
-    #[cfg(any(test, feature = "test-hooks"))]
-    pub fn pool_arena_len(&self) -> usize {
-        self.pool.arena_len()
     }
 
     #[inline]

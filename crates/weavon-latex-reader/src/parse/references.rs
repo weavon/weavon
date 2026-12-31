@@ -1,5 +1,5 @@
 use super::*;
-use weavon_core::shared::{IntoText, text_from};
+use weavon_core::shared::{IntoText, has_image_extension, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
     #[inline(never)]
@@ -134,18 +134,20 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     None
                 };
                 let mut path = self.argument_text_with(without_comments())?;
-                if !path.is_empty()
-                    && std::path::Path::new(&path).extension().is_none()
-                    && !self.context.host().file_exists(&path)
-                {
-                    for extension in [
-                        "pdf", "png", "jpg", "jpeg", "mps", "jbig2", "jb2", "svg", "eps",
-                    ] {
-                        let candidate = weavon_ast::join_text!(path, ".", extension);
-                        if self.context.host().file_exists(&candidate) {
-                            path = candidate.into();
-                            break;
+                if !has_image_extension(&path) {
+                    if self.image_suffix.is_empty() {
+                        for extension in ["pdf", "png", "jpg", "mps", "jpeg", "jbig2", "jb2"] {
+                            let candidate = weavon_ast::join_text!(path, ".", extension);
+                            if self.context.host().file_exists(&candidate) {
+                                path = candidate.into();
+                                break;
+                            }
                         }
+                    } else {
+                        self.image_suffix_bytes_left = self.image_suffix_bytes_left
+                            .checked_sub(self.image_suffix.len() as u64)
+                            .ok_or(Stop::InputLimit)?;
+                        path.push_str(&self.image_suffix);
                     }
                 }
                 let mut attr = Attr::default();

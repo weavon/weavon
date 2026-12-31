@@ -702,7 +702,7 @@ KNOWN = (
     [("I-DJOT-01", "convert-read-djot", "read djot+sourcepos")]
     + [("I-LUA-31", f"convert-read-{name}", f"read {name} {options}")
        for name in _MARKDOWN_READERS
-       for options in ["{tab_stop = 2}", "{tab_stop = 8}", "{default_image_extension = 'png'}"]]
+       for options in ["{tab_stop = 2}", "{tab_stop = 8}"]]
 )
 
 

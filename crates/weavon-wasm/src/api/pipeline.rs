@@ -6,8 +6,8 @@ use weavon::diagrams::{DiagramOptions, DiagramOutput, expand_diagrams};
 use weavon::formats;
 use weavon::include::{IncludeOptions, expand_includes};
 use weavon::rag::{clean_ast_for_llm, resolve_relative_urls};
-use weavon_ast::walk::{walk_blocks_mut, walk_inlines_mut};
-use weavon_ast::{Block, Inline, MetaValue, Pandoc, Text, drop_deep};
+use weavon_ast::walk::walk_blocks_mut;
+use weavon_ast::{Block, MetaValue, Pandoc, Text, drop_deep};
 use weavon_core::shared::normalize_line_endings;
 use weavon_core::templates::Val;
 use weavon_core::{
@@ -219,11 +219,6 @@ impl Conversion {
         let native = self.mode.is_native();
         let context = &mut self.context;
         let reader_options = &self.reader_options;
-        if !reader_options.default_image_extension.is_empty()
-            && is_markdown_reader(self.from.name.as_str())
-        {
-            apply_default_image_extension(doc, &reader_options.default_image_extension);
-        }
         for (key, value) in std::mem::take(&mut self.metadata) {
             doc.meta.insert(key, value);
         }
@@ -336,42 +331,6 @@ fn keeps_tabs(reader: &str) -> bool {
         FormatId::from_name(reader),
         Some(FormatId::T2t | FormatId::Man | FormatId::Tsv | FormatId::Mdoc)
     )
-}
-
-fn is_markdown_reader(reader: &str) -> bool {
-    matches!(
-        FormatId::from_name(reader),
-        Some(
-            FormatId::Markdown
-                | FormatId::MarkdownStrict
-                | FormatId::MarkdownPhpextra
-                | FormatId::MarkdownGithub
-                | FormatId::MarkdownMmd
-                | FormatId::Commonmark
-                | FormatId::CommonmarkX
-                | FormatId::Gfm
-        )
-    )
-}
-
-fn apply_default_image_extension(doc: &mut Pandoc, extension: &str) {
-    walk_inlines_mut(doc, |inline| {
-        if let Inline::Image(b) = inline
-            && !b.2.url.starts_with("data:")
-            && !b
-                .2
-                .url
-                .rsplit('/')
-                .next()
-                .is_some_and(|name| name.contains('.'))
-        {
-            let (_, _, target) = &mut **b;
-            if !extension.starts_with('.') {
-                target.url.push('.');
-            }
-            target.url.push_str(extension);
-        }
-    });
 }
 
 fn expand_tabs_owned(text: String, tab_stop: usize, max_len: usize) -> Option<String> {

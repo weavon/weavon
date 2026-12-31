@@ -1248,3 +1248,17 @@ fn latex_reader_language_survives_to_writer_unless_overridden_by_metadata() {
     }));
     assert_eq!(text(&second), "Abstract <p>Body.</p>");
 }
+
+#[test]
+fn default_image_extension_leaves_commonmark_images_alone() {
+    for from in ["commonmark", "commonmark_x", "gfm"] {
+        let out = convert(
+            json!({"input":"![](pic)","from":from,"to":"html","default_image_extension":"png"}),
+        );
+        assert!(
+            out.is_ok() && text(&out).contains("src=\"pic\""),
+            "{from} {}",
+            text(&out)
+        );
+    }
+}

@@ -661,3 +661,46 @@ fn check_caps_dev_stdin_stream_at_64_mib() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn default_image_extension_is_independent_of_the_resource_path() -> io::Result<()> {
+    let work = Work::new("image-extension")?;
+    fs::create_dir(work.0.join("sub"))?;
+    fs::write(work.0.join("here-img.png"), [])?;
+    fs::write(work.0.join("sub/sub-img.png"), [])?;
+    fs::write(
+        work.0.join("mwe.md"),
+        "![a](missing-img)\n![b](here-img)\n![c](sub-img)\n",
+    )?;
+    fs::write(
+        work.0.join("mwe.tex"),
+        "\\includegraphics{missing-img}\n\\includegraphics{here-img}\n\\includegraphics{sub-img}\n",
+    )?;
+    let resources = if cfg!(windows) {
+        "--resource-path=.;sub"
+    } else {
+        "--resource-path=.:sub"
+    };
+    for mode in ["--compat=native", "--compat=pandoc"] {
+        for (file, [a, b, c]) in [("mwe.md", ["a", "b", "c"]), ("mwe.tex", ["image"; 3])] {
+            let out = work.run(&[
+                mode,
+                file,
+                "--default-image-extension=png",
+                resources,
+                "-t",
+                "typst",
+            ])?;
+            assert!(out.status.success(), "{out:?}");
+            let expected = format!(
+                "#box(image(\"missing-img.png\", alt: \"{a}\"))\n#box(image(\"here-img.png\", alt: \"{b}\"))\n#box(image(\"sub-img.png\", alt: \"{c}\"))\n"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                expected,
+                "{mode} {file}"
+            );
+        }
+    }
+    Ok(())
+}

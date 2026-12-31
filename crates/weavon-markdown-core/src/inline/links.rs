@@ -1,7 +1,7 @@
 use super::*;
 use weavon_ast::slicing::EditExt as _;
 use weavon_ast::slicing::SliceExt as _;
-use weavon_core::shared::text_from;
+use weavon_core::shared::{has_image_extension, text_from};
 
 mod citations;
 
@@ -180,10 +180,17 @@ impl Inl<'_, '_> {
         &mut self,
         image: bool,
         label: Range<usize>,
-        target: Target,
+        mut target: Target,
         attr: Attr,
     ) -> Inline {
         if image {
+            if !self.p.image_suffix.is_empty()
+                && !target.url.starts_with("data:")
+                && !has_image_extension(&target.url)
+                && self.p.charge_expansion(self.p.image_suffix.len() as u64)
+            {
+                target.url.push_str(&self.p.image_suffix);
+            }
             let alt = self.sub_window(label, false, Window::Label);
             Inline::image(attr, alt, target)
         } else {

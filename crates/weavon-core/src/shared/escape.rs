@@ -84,6 +84,13 @@ pub fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// A dot anywhere after the last slash counts, even in a hidden file or a URL query.
+pub fn has_image_extension(path: &str) -> bool {
+    path.rsplit('/')
+        .next()
+        .is_some_and(|name| name.contains('.'))
+}
+
 /// The image source that the LaTeX, ConTeXt and Texinfo writers print, as
 /// TeX reads a file name: `url` with its escapes decoded, or `url` as it is
 /// when it starts with a known URI scheme such as `https:` or `file:`.
