@@ -27,6 +27,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.tag.outputs.image }}
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,6 +85,7 @@ jobs:
       # The Dockerfile runs no program of the target platform, so the build
       # needs no QEMU emulator.
       - name: Build and push the image
+        id: build
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
@@ -95,17 +99,46 @@ jobs:
             tags+=(--tag "$IMAGE:latest")
           fi
           docker buildx create --name weavon --driver docker-container --use
+          metadata_file="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/buildx-metadata.json"
           docker buildx build \
             --platform linux/amd64,linux/arm64 \
             --build-arg "WEAVON_VERSION=$TAG" \
             --annotation "index,manifest:io.modelcontextprotocol.server.name=io.github.weavon/weavon" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             "${tags[@]}" \
+            --metadata-file "$metadata_file" \
             --push \
             .
+          digest=$(jq -r '."containerimage.digest" // empty' "$metadata_file")
+          if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::expected a sha256 container image digest in buildx metadata, got '$digest'."
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Run the unified container gate
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           IMAGE_REF: ${{ steps.tag.outputs.image }}:${{ steps.tag.outputs.tag }}
         run: python3 -B scripts/gate.py --check container-image --image "$IMAGE_REF"
+
+  attest:
+    needs: [image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Log in to the GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Attest build provenance for container image
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ needs.image.outputs.image }}
+          subject-digest: ${{ needs.image.outputs.digest }}
+          push-to-registry: true

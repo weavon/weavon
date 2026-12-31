@@ -12,6 +12,12 @@ Each JSON file in this folder is the receipt of one check on weavon.org/proof. F
 | `commit` | The Weavon commit that the check measured, as 7 to 40 hexadecimal digits |
 | `measured_utc` | The time of the run in UTC, for example `2026-12-17T10:00:00Z` |
 | `tool` | The tool that ran the check. For an edit gate or for `eval-agents`, it also names the SHA-256 of the corpus or of the task file. |
+| `producer` | Required for `eval-office-edits`. Must be `weavon`, from `office_edit_corpus.py run --weavon`. |
+| `binary_sha256` | Required for `eval-office-edits`. SHA-256 digest of the tested Weavon binary. |
+| `input_sha256` | Required for `eval-office-edits`. SHA-256 digest of the verified corpus inputs. |
+| `output_sha256` | Required for `eval-office-edits`. SHA-256 digest of the verified outputs. |
+| `checker_sha256` | Required for `eval-office-edits`. SHA-256 digest of the checking scripts. |
+| `checker_version` | Required for `eval-office-edits`. Version reported by the tested binary or checker. |
 | `passed` | The number of cases that pass |
 | `total` | The number of cases |
 | `threshold` | Optional. The lowest score that passes, when the check has a score. |
@@ -23,7 +29,7 @@ Each JSON file in this folder is the receipt of one check on weavon.org/proof. F
 | Report | Receipts |
 | --- | --- |
 | `python3 -B tools/compat/server.py --selftest --weavon PATH --report FILE` | `compat-gotenberg`, `compat-tika`, `compat-docling`, `compat-unstructured` |
-| `python3 tools/evals/office_edit_corpus.py verify CORPUS OUTPUTS --report FILE` | `eval-office-edits` |
+| `python3 tools/evals/office_edit_corpus.py run CORPUS OUTPUTS --weavon PATH --report FILE` | `eval-office-edits` |
 | `python3 tools/evals/pdf_edit_corpus.py verify CORPUS OUTPUTS --report FILE` | `eval-pdf-edits` |
 | `python3 tools/evals/agent_eval.py score LOG... --json FILE` | `eval-agents` |
 | `python3 -B tools/evals/shield/runner.py --weavon PATH --json FILE` | `eval-shield` |
@@ -45,6 +51,7 @@ The collector refuses a report that proves nothing about Weavon:
 
 - a compat report from the mock backend, because the mock backend is not the `weavon` program
 - an edit gate report with an input fault, because the run changed an input file
+- an Office edit report that did not come from `office_edit_corpus.py run --weavon`, or that has missing provenance digests or receipt mismatches, so reference-generator outputs cannot produce a Weavon proof receipt
 - an edit gate report from a corpus other than the corpus of `tools/evals/office_corpus.lock` or `tools/evals/pdf_corpus.lock`
 - an agent score that is inconclusive, because it has too few models or a missing run
 - a shield scorecard from `tools/evals/shield/reference.py`, because the reference detector knows the payloads

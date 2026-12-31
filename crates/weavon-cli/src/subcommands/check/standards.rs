@@ -132,6 +132,7 @@ fn rows<R: Display>(findings: &[CheckFinding<R>]) -> Vec<Row<'_>> {
         .collect_vec()
 }
 
+#[inline(never)]
 fn detail(
     name: &'static str,
     fields: &[(&str, Option<&str>)],
@@ -161,10 +162,11 @@ fn detail(
     Detail {
         name,
         json: json.into_string(),
-        text: format!("{title}: {result}\n"),
+        text: weavon_data::concat4(title, ": ", &result, "\n"),
     }
 }
 
+#[inline(never)]
 fn diagnostic(name: &str, row: &Row<'_>) -> Diagnostic {
     let rule = &row.rule;
     let severity = if row.is_error {
@@ -174,18 +176,28 @@ fn diagnostic(name: &str, row: &Row<'_>) -> Diagnostic {
     };
     let mut at = String::new();
     if let Some(page) = row.page {
-        at.push_str(&format!(", page {page}"));
+        at.push_str(", page ");
+        at.push_str(&page.to_string());
     }
     if let Some(object) = row.object {
-        at.push_str(&format!(", object {}", object.num));
+        at.push_str(", object ");
+        at.push_str(&object.num.to_string());
     }
+    let msg = line_text(row.message);
     Diagnostic::new(
         weavon_data::concat2("W_", &rule.to_ascii_uppercase().replace('.', "_")),
         severity,
-        format!("{name} ({rule}{at}): {}", line_text(row.message)),
+        say!(
+            "{} ({}{}): {}",
+            name,
+            rule.as_str(),
+            at.as_str(),
+            msg.as_str()
+        ),
     )
 }
 
+#[inline(never)]
 fn write_row(out: &mut JsonWriter, row: &Row<'_>) {
     out.object(|out| {
         let severity = if row.is_error { "error" } else { "warning" };

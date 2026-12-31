@@ -96,6 +96,41 @@ pub(super) fn analysis(target: &Path) -> AnalysisInputs {
     }
 }
 
+#[inline(never)]
+fn write_edit_receipt(
+    flags: (bool, bool, bool),
+    name: &str,
+    status: &str,
+    before: &str,
+    result: &weavon::revision::Revision,
+    changes: &str,
+) -> Result<i32> {
+    let (json, quiet, dry) = flags;
+    if json {
+        let binary_sha256 = super::check::current_binary_sha256()?;
+        let output_sha256 = result.digest.to_string();
+        let mut w = JsonWriter::new();
+        w.object(|w| {
+            w.field_str("schema", "weavon.edit")
+                .field_str("schema_version", "1.0")
+                .field_str("destination", name)
+                .field_str("status", status)
+                .field_bool("dry_run", dry)
+                .field_str("checker_version", weavon::WEAVON_VERSION)
+                .field_str("binary_sha256", &binary_sha256)
+                .field_str("input_sha256", before)
+                .field_str("output_sha256", &output_sha256)
+                .field_raw("revision", &revision_json(result))
+                .field_raw("changes", changes.trim());
+        });
+        crate::write_output(w.into_string().as_bytes())?;
+    } else if !quiet {
+        super::document::note(&weavon::ast::join_text!(status, " ", name));
+    }
+    Ok(0)
+}
+
+#[inline(never)]
 pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     let json = mode == crate::JsonMode::Output;
     if let Some((command, rest)) = args.split_first()
@@ -146,22 +181,14 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     let original = bound.bind(revision(&job.file, &source));
     let report =
         |status: &str, result: &weavon::revision::Revision, changes: &str| -> Result<i32> {
-            if json {
-                let mut w = JsonWriter::new();
-                w.object(|w| {
-                    w.field_str("schema", "weavon.edit")
-                        .field_str("schema_version", "1.0")
-                        .field_str("destination", &name)
-                        .field_str("status", status)
-                        .field_bool("dry_run", job.dry)
-                        .field_raw("revision", &revision_json(result))
-                        .field_raw("changes", changes.trim());
-                });
-                crate::write_output(w.into_string().as_bytes())?;
-            } else if !job.quiet {
-                super::document::note(&format!("{status} {name}"));
-            }
-            Ok(0)
+            write_edit_receipt(
+                (json, job.quiet, job.dry),
+                &name,
+                status,
+                &before,
+                result,
+                changes,
+            )
         };
     if let Some(request) = &request
         && let Some(saved) = request.replay(&before, target, replacing)?
@@ -223,6 +250,11 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     )
 }
 
+#[inline(never)]
+fn app_str(message: &str) -> BoxError {
+    crate::app_err(message)
+}
+
 fn app(message: impl fmt::Display) -> BoxError {
-    crate::app_err(&message.to_string())
+    app_str(&message.to_string())
 }

@@ -16,6 +16,7 @@ use super::corpus::{Folder, Source, current_index, index_error, store};
 
 const DEFAULT_HITS: usize = 20;
 
+#[inline(never)]
 pub(super) fn existing_folder<'a>(command: &str, dir: Option<&'a str>) -> Result<&'a str> {
     let dir = dir.unwrap_or(".");
     if Path::new(dir).is_dir() {
@@ -33,6 +34,7 @@ pub(super) fn in_folder(dir: &str, path: &str) -> String {
     }
 }
 
+#[inline(never)]
 pub(super) fn note_failed(command: &str, dir: &str, failed: &[(String, String)]) {
     for (path, cause) in failed {
         note(&say!(
@@ -120,6 +122,7 @@ fn documents(stats: &UpdateStats) -> u32 {
     stats.added + stats.updated + stats.unchanged
 }
 
+#[inline(never)]
 fn index_text(dir: &str, stats: &UpdateStats, failed: usize) -> String {
     let mut text = say!(
         "The index of {} has {} documents. {} added, {} changed, {} removed, {} unchanged.\n",
@@ -136,6 +139,7 @@ fn index_text(dir: &str, stats: &UpdateStats, failed: usize) -> String {
     text
 }
 
+#[inline(never)]
 fn index_json(dir: &str, stats: &UpdateStats, failed: &[(String, String)]) -> String {
     json_line(|w| {
         w.field_str("schema", "weavon.index")
@@ -174,6 +178,7 @@ struct GrepOptions<'a> {
     json: bool,
 }
 
+#[inline(never)]
 fn grep_options(arguments: &[String]) -> Result<GrepOptions<'_>> {
     let mut args = Args::new("grep", arguments);
     let mut options = GrepOptions {
@@ -351,6 +356,7 @@ fn hit_address(dir: &str, hit: &SearchHit<'_>) -> String {
     }
 }
 
+#[inline(never)]
 fn grep_text(dir: &str, hits: &[SearchHit<'_>]) -> String {
     let mut text = String::new();
     for hit in hits {

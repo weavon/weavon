@@ -176,6 +176,7 @@ fn pages_json(changes: &[PageChanges<'_>]) -> String {
     json.into_string()
 }
 
+#[inline(never)]
 fn write_page(out: &mut JsonWriter, page: &PagePair) {
     out.object(|out| {
         for (name, side) in [("old", &page.old), ("new", &page.new)] {
@@ -205,6 +206,7 @@ fn write_page_side(out: &mut JsonWriter, side: &PageSide) {
     });
 }
 
+#[inline(never)]
 fn write_box(out: &mut JsonWriter, found: &BoxDiff) {
     let kind = match found.kind {
         BoxKind::Text => "text",

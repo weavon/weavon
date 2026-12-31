@@ -427,11 +427,35 @@ class ContainerTest(unittest.TestCase):
         """Runs the push step against stubs. Returns the result and the image tags of the build."""
         steps = self.workflow["jobs"]["image"]["steps"]
         push = next(step["run"] for step in steps if step.get("name") == "Build and push the image")
-        stub = ('gh() { echo "$RELEASES"; return "$STATUS"; }\n'
-                'docker() { [ "$2" = create ] || printf "arg %s\\n" "$@"; }\n')
-        env = dict(os.environ, TAG=tag, IMAGE="ghcr.io/weavon/weavon", RELEASES="\n".join(releases), STATUS=str(status),
-                   GITHUB_REPOSITORY="weavon/weavon", GITHUB_SHA="0" * 40)
-        result = subprocess.run(["bash", "-c", stub + push], capture_output=True, text=True, env=env)
+        digest = "sha256:" + "0" * 64
+        stub = (
+            'gh() { echo "$RELEASES"; return "$STATUS"; }\n'
+            'docker() {\n'
+            '  [ "$2" = create ] && return 0\n'
+            '  printf "arg %s\\n" "$@"\n'
+            '  local prev=""\n'
+            '  for arg in "$@"; do\n'
+            '    if [ "$prev" = "--metadata-file" ]; then\n'
+            f'      printf \'{{"containerimage.digest":"{digest}"}}\\n\' > "$arg"\n'
+            '    fi\n'
+            '    prev="$arg"\n'
+            '  done\n'
+            '}\n'
+        )
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            env = dict(
+                os.environ,
+                TAG=tag,
+                IMAGE="ghcr.io/weavon/weavon",
+                RELEASES="\n".join(releases),
+                STATUS=str(status),
+                GITHUB_REPOSITORY="weavon/weavon",
+                GITHUB_SHA="0" * 40,
+                RUNNER_TEMP=str(root),
+                GITHUB_OUTPUT=str(root / "github-output"),
+            )
+            result = subprocess.run(["bash", "-c", stub + push], capture_output=True, text=True, env=env)
         return result, re.findall(r"^arg --tag\narg ghcr\.io/weavon/weavon:(\S+)$", result.stdout, re.M)
 
     def test_latest_moves_only_for_the_newest_release(self):
@@ -768,6 +792,7 @@ class LinuxPackageTest(unittest.TestCase):
         cls.rpm = cls.crate["metadata"]["generate-rpm"]
         jobs = load_yaml(RELEASE_WORKFLOW)["jobs"]
         cls.build_steps = jobs["build"]["steps"]
+        cls.verify_assets_steps = jobs["verify-assets"]["steps"]
         cls.release_steps = jobs["release"]["steps"]
         names = [step.get("name") for step in cls.build_steps]
         cls.package_index = names.index(LINUX_PACKAGE_STEP)
@@ -904,7 +929,7 @@ class LinuxPackageTest(unittest.TestCase):
                 self.assertIn(f'--output "artifacts/$name.{extension}"', run)
                 self.assertIn(f'sha256sum "$name.{extension}" > "$name.{extension}.sha256"', run)
         self.assertIn('name="weavon-${GITHUB_REF_NAME}-$TARGET"', run)
-        combine = next(step["run"] for step in self.release_steps if step.get("name") == "Combine the checksums")
+        combine = next(step["run"] for step in self.verify_assets_steps if step.get("name") == "Combine the checksums")
         self.assertIn("cat ./*.sha256", combine)
         publish = next(step["run"] for step in self.release_steps if step.get("name") == "Publish the GitHub Release")
         self.assertIn('gh release create "$GITHUB_REF_NAME" artifacts/*', publish)

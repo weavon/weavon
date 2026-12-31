@@ -579,3 +579,217 @@ fn check_evidence_names_a_symlink_bundle() {
     assert!(stderr.contains("symbolic link"), "{stderr}");
     assert!(!stderr.contains("Too many levels"), "{stderr}");
 }
+
+#[test]
+fn check_evidence_binds_binary_input_output_and_checker_version() {
+    use weavon::pack::SigningKey;
+    use weavon_archive::media::base64_encode;
+    use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
+
+    let work = Work::new("evidence-binary-binding");
+    let args = [
+        "check",
+        "--checks",
+        "injection",
+        "--format",
+        "json",
+        "--evidence",
+        "bound.zip",
+        "injected.html",
+    ];
+    let ran = work.run(&args);
+    assert_eq!(ran.status.code(), Some(1));
+
+    let binary_bytes = std::fs::read(super::WEAVON).expect("running binary");
+    let binary_sha256 = weavon::shared::sha256_hex(&binary_bytes);
+    let source = std::fs::read(work.0.join("injected.html")).expect("source");
+    let source_sha256 = weavon::shared::sha256_hex(&source);
+
+    let bundle_bytes = std::fs::read(work.0.join("bound.zip")).expect("bundle");
+    let mut zip = Archive::open(&bundle_bytes, ArchiveLimits::default()).expect("zip");
+    let record_bytes = zip.read_index(1).expect("record");
+    let record: Value = serde_json::from_slice(&record_bytes).expect("json");
+    assert_eq!(record["binary_sha256"], binary_sha256);
+    assert_eq!(record["input_sha256"], source_sha256);
+    assert_eq!(record["checker_version"], env!("CARGO_PKG_VERSION"));
+    let output_sha = record["output_sha256"]
+        .as_str()
+        .expect("output_sha256 string");
+    assert!(
+        output_sha.len() == 64 && output_sha.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{record}"
+    );
+
+    let ok = work.run(&["verify", "evidence", "bound.zip"]);
+    assert_eq!(ok.status.code(), Some(0), "{}", text(&ok.stderr));
+    let ok_msg = text(&ok.stderr);
+    assert!(
+        ok_msg.contains("self-signed") && ok_msg.contains("matched running binary"),
+        "{ok_msg}"
+    );
+
+    let ok_pinned = work.run(&[
+        "verify",
+        "evidence",
+        "bound.zip",
+        "--expected-binary-sha256",
+        &binary_sha256,
+    ]);
+    assert_eq!(
+        ok_pinned.status.code(),
+        Some(0),
+        "{}",
+        text(&ok_pinned.stderr)
+    );
+    assert!(
+        text(&ok_pinned.stderr).contains("matched --expected-binary-sha256"),
+        "{}",
+        text(&ok_pinned.stderr)
+    );
+
+    let wrong_key = SigningKey::from_seed([99; 32]).public_key().to_string();
+    work.write("wrong-pin.pub", &wrong_key);
+    let wrong_pin_and_bin = work.run(&[
+        "verify",
+        "evidence",
+        "bound.zip",
+        "--verify-key",
+        "wrong-pin.pub",
+        "--expected-binary-sha256",
+        &"0".repeat(64),
+    ]);
+    assert_eq!(wrong_pin_and_bin.status.code(), Some(1));
+    assert!(
+        text(&wrong_pin_and_bin.stderr).contains("--verify-key"),
+        "{}",
+        text(&wrong_pin_and_bin.stderr)
+    );
+
+    let legacy_key = SigningKey::from_seed([77; 32]);
+    let legacy_record = format!(
+        r#"{{"schema":"weavon.check.evidence","version":1,"tool_version":"0.3.3","source":"injected.html","sha256":"{source_sha256}","timestamp":0,"checks":["injection"],"findings":[]}}"#
+    );
+    let legacy_sig =
+        legacy_key.sign_with_domain(b"weavon.check.evidence.v1\0", legacy_record.as_bytes());
+    let mut legacy_seal = [0u8; 96];
+    legacy_seal[..32].copy_from_slice(legacy_key.public_key().as_bytes());
+    legacy_seal[32..].copy_from_slice(&legacy_sig.to_bytes());
+    let mut legacy_writer = ArchiveWriter::new();
+    legacy_writer
+        .write_stored("source/injected.html", &source)
+        .expect("source");
+    legacy_writer
+        .write_stored("record.json", legacy_record.as_bytes())
+        .expect("record");
+    legacy_writer
+        .write_stored("signature.txt", base64_encode(&legacy_seal).as_bytes())
+        .expect("seal");
+    std::fs::write(
+        work.0.join("legacy-v1.zip"),
+        legacy_writer.finish().expect("zip"),
+    )
+    .expect("write");
+    let legacy_out = work.run(&["verify", "evidence", "legacy-v1.zip"]);
+    assert_eq!(legacy_out.status.code(), Some(1));
+    assert!(
+        text(&legacy_out.stderr).contains("missing required binary binding"),
+        "{}",
+        text(&legacy_out.stderr)
+    );
+
+    let other_binary_sha = "0".repeat(64);
+    let mismatch = work.run(&[
+        "verify",
+        "evidence",
+        "bound.zip",
+        "--expected-binary-sha256",
+        &other_binary_sha,
+    ]);
+    assert_eq!(
+        mismatch.status.code(),
+        Some(1),
+        "{}",
+        text(&mismatch.stderr)
+    );
+    let mismatch_err = text(&mismatch.stderr);
+    assert!(
+        mismatch_err.contains(&binary_sha256) && mismatch_err.contains(&other_binary_sha),
+        "{mismatch_err}"
+    );
+
+    let bad_flag = work.run(&[
+        "verify",
+        "evidence",
+        "bound.zip",
+        "--expected-binary-sha256",
+        "not-a-sha256",
+    ]);
+    assert_eq!(bad_flag.status.code(), Some(6));
+
+    let key = SigningKey::from_seed([55; 32]);
+    let record_text = String::from_utf8(record_bytes).expect("utf8 record");
+    let other_record_text = record_text.replacen(&binary_sha256, &other_binary_sha, 1);
+    assert_ne!(other_record_text, record_text);
+    let other_record_bytes = other_record_text.as_bytes();
+    let sig = key.sign_with_domain(b"weavon.check.evidence.v1\0", other_record_bytes);
+    let mut seal = [0u8; 96];
+    seal[..32].copy_from_slice(key.public_key().as_bytes());
+    seal[32..].copy_from_slice(&sig.to_bytes());
+    let mut writer = ArchiveWriter::new();
+    writer
+        .write_stored("source/injected.html", &source)
+        .expect("source");
+    writer
+        .write_stored("record.json", other_record_bytes)
+        .expect("record");
+    writer
+        .write_stored("signature.txt", base64_encode(&seal).as_bytes())
+        .expect("seal");
+    std::fs::write(work.0.join("other-bin.zip"), writer.finish().expect("zip")).expect("write");
+
+    let rejected_other = work.run(&["verify", "evidence", "other-bin.zip"]);
+    assert_eq!(
+        rejected_other.status.code(),
+        Some(1),
+        "{}",
+        text(&rejected_other.stderr)
+    );
+    assert!(
+        text(&rejected_other.stderr).contains(&other_binary_sha),
+        "{}",
+        text(&rejected_other.stderr)
+    );
+
+    let accepted_remote = work.run(&[
+        "verify",
+        "evidence",
+        "other-bin.zip",
+        "--expected-binary-sha256",
+        &other_binary_sha,
+    ]);
+    assert_eq!(
+        accepted_remote.status.code(),
+        Some(0),
+        "{}",
+        text(&accepted_remote.stderr)
+    );
+
+    let bad_out_text = record_text.replacen(output_sha, &"f".repeat(64), 1);
+    assert_ne!(bad_out_text, record_text);
+    let bad_out_bytes = bad_out_text.as_bytes();
+    let sig = key.sign_with_domain(b"weavon.check.evidence.v1\0", bad_out_bytes);
+    seal[32..].copy_from_slice(&sig.to_bytes());
+    let mut writer = ArchiveWriter::new();
+    writer
+        .write_stored("source/injected.html", &source)
+        .expect("source");
+    writer
+        .write_stored("record.json", bad_out_bytes)
+        .expect("record");
+    writer
+        .write_stored("signature.txt", base64_encode(&seal).as_bytes())
+        .expect("seal");
+    std::fs::write(work.0.join("bad-out.zip"), writer.finish().expect("zip")).expect("write");
+
+    assert_eq!(work.code(&["verify", "evidence", "bad-out.zip"]), 1);
+}

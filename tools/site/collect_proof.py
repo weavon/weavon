@@ -84,6 +84,38 @@ def edit_receipts(report: dict, run: dict) -> dict[str, dict]:
     if report["input_faults"]:
         faults = len(report["input_faults"])
         raise Refused(f"the run changed {faults} input file{'s' if faults > 1 else ''}")
+    if report["gate"] == "office":
+        if report.get("producer") != "weavon":
+            raise Refused(
+                "the office edit report did not come from office_edit_corpus.py run --weavon; reference and bare verify outputs cannot produce a Weavon proof receipt"
+            )
+        if report.get("receipt_faults"):
+            faults = len(report["receipt_faults"])
+            raise Refused(f"the office edit run had {faults} receipt mismatch{'es' if faults > 1 else ''}")
+        for field in ("binary_sha256", "inputs_sha256", "outputs_sha256", "checker_sha256", "checker_version", "weavon_version"):
+            value = report.get(field)
+            if not isinstance(value, str) or not value:
+                raise Refused(f"the office edit report is missing required provenance field {field}")
+        item = receipt(
+            gate.key,
+            f"python3 tools/evals/{gate.script} run CORPUS OUTPUTS --weavon WEAVON --report REPORT",
+            run["commit"],
+            run["measured_utc"],
+            f"tools/evals/{gate.script} with corpus {report['corpus_sha256']} using {report['weavon_version']}",
+            report["passed"],
+            report["cases"],
+        )
+        item.update(
+            {
+                "producer": report["producer"],
+                "binary_sha256": report["binary_sha256"],
+                "input_sha256": report["inputs_sha256"],
+                "output_sha256": report["outputs_sha256"],
+                "checker_sha256": report["checker_sha256"],
+                "checker_version": report["checker_version"],
+            }
+        )
+        return {gate.key: item}
     return {
         gate.key: receipt(
             gate.key, f"python3 tools/evals/{gate.script} verify CORPUS OUTPUTS --report REPORT", run["commit"],
@@ -148,6 +180,16 @@ def suite_drift(name: str, value: dict) -> list[str]:
     return [] if value["total"] == checks else [f"stale: the suite has {checks} checks now, the receipt counts {value['total']}"]
 
 
+OFFICE_PROVENANCE_FIELDS = (
+    "producer",
+    "binary_sha256",
+    "input_sha256",
+    "output_sha256",
+    "checker_sha256",
+    "checker_version",
+)
+
+
 def corpus_drift(gate: EditGate, value: dict) -> list[str]:
     lock = load(gate.lock)
     found = []
@@ -155,6 +197,14 @@ def corpus_drift(gate: EditGate, value: dict) -> list[str]:
         found.append(f"stale: the receipt names no corpus {lock['corpus_sha256'][:12]} of {gate.lock.name}")
     if value["total"] != lock["cases"]:
         found.append(f"stale: {gate.lock.name} has {lock['cases']} cases, the receipt counts {value['total']}")
+    if gate.key == "eval-office-edits":
+        if f"{gate.script} run " not in value["command"] or "--weavon" not in value["command"]:
+            found.append("missing provenance: eval-office-edits command must run office_edit_corpus.py run --weavon")
+        for field in OFFICE_PROVENANCE_FIELDS:
+            if field not in value:
+                found.append(f"missing provenance: $.{field} is required for eval-office-edits")
+        if "producer" in value and value["producer"] != "weavon":
+            found.append(f"invalid provenance: $.producer must be 'weavon' for eval-office-edits, got {value['producer']!r}")
     return found
 
 
@@ -233,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.weavon_version:
         for gate, value in made.items():
-            if gate.startswith("eval-"):
+            if gate.startswith("eval-") and " using " not in value["tool"]:
                 value["tool"] += f" using {args.weavon_version}"
     if args.write:
         results += [(f"{gate}.json", problems(gate, value, schema)) for gate, value in made.items()]

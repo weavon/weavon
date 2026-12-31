@@ -39,6 +39,7 @@ pub(super) fn run(_arguments: &[String]) -> Result<i32> {
 }
 
 #[cfg(feature = "server")]
+#[inline(never)]
 pub(super) fn run(arguments: &[String]) -> Result<i32> {
     use std::net::TcpListener;
     use std::path::PathBuf;

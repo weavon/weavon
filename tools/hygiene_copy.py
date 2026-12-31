@@ -134,7 +134,7 @@ def command_errors(example: str, commands: dict[str, set[str]], topics: set[str]
     if name == "verify":
         if words[1:2] != ["evidence"]:
             return ["expected 'weavon verify evidence BUNDLE'"]
-        allowed = {"--format", "--verify-key", "--json", "--error-format"}
+        allowed = {"--format", "--verify-key", "--expected-binary-sha256", "--json", "--error-format"}
         arg_start = 2
     elif name in {"version", "selftest", "licenses", "licences", "lua"}:
         return []

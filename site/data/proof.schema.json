@@ -55,6 +55,36 @@
       "minLength": 1,
       "description": "The checking tool and its version."
     },
+    "producer": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Producer that generated the verified outputs."
+    },
+    "binary_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 digest of the tested Weavon binary."
+    },
+    "input_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 digest of the verified corpus inputs."
+    },
+    "output_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 digest of the verified outputs."
+    },
+    "checker_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 digest of the checking scripts."
+    },
+    "checker_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Version reported by the tested binary or checker."
+    },
     "passed": {
       "type": "integer",
       "minimum": 0

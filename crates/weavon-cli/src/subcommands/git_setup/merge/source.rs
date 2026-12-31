@@ -155,6 +155,7 @@ impl Side {
     }
 }
 
+#[inline(never)]
 fn read_docx(bytes: &[u8], extensions: Extensions, context: &mut Context) -> Result<Pandoc> {
     let mut options = ReaderOptions::default();
     options.extensions = extensions;
@@ -215,6 +216,7 @@ impl Unseen {
     }
 }
 
+#[inline(never)]
 fn header_text(xml: &[u8]) -> String {
     let Ok(runs) = extract_run_text(xml, 0..xml.len(), Dialect::Word) else {
         return sha1_hex(xml);
@@ -305,6 +307,7 @@ fn delete_comments(package: &mut SourcePackage, ids: &HashSet<String>) {
     delete_elements(package, EXTENDED_COMMENTS, state, &paragraphs);
 }
 
+#[inline(never)]
 fn delete_elements(
     package: &mut SourcePackage,
     path: &str,
@@ -344,6 +347,7 @@ fn attributes<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> 
 /// Gives the XML of `side` to each block that has no XML. The place of a block
 /// decides between equal blocks, because an empty paragraph can have a page
 /// break or a section break that the document does not show.
+#[inline(never)]
 fn add_sources(
     blocks: &mut [(BlockHash, Option<Arc<str>>)],
     side: &[SourceBlock<'_>],
@@ -396,6 +400,7 @@ fn hash_without_start(block: &Block) -> BlockHash {
     }
 }
 
+#[inline(never)]
 fn same_format(ours: &SourcePackage, theirs: &SourcePackage) -> bool {
     let namespaces = |package: &SourcePackage| {
         let xml = std::str::from_utf8(package.get("word/document.xml")?).ok()?;
@@ -470,6 +475,7 @@ impl Paragraph {
     }
 }
 
+#[inline(never)]
 fn paragraphs(doc: &Pandoc, by: &Attribution) -> Vec<Paragraph> {
     let mut paragraphs = Vec::new();
     query_blocks(doc, |block| match block {

@@ -51,6 +51,7 @@ pub(super) enum Spelling {
 }
 
 /// Runs `weavon setup pandoc` or `weavon setup --as-pandoc`.
+#[inline(never)]
 pub(super) fn make(dir: Option<PathBuf>, spelling: Spelling) -> Result<String> {
     let path_var = std::env::var_os("PATH").unwrap_or_default();
     let program = weavon_program(&path_var)?;
@@ -68,6 +69,7 @@ pub(super) fn make(dir: Option<PathBuf>, spelling: Spelling) -> Result<String> {
 }
 
 /// Runs `weavon setup pandoc --undo` or `weavon setup --unlink`.
+#[inline(never)]
 pub(super) fn undo(dir: Option<PathBuf>, spelling: Spelling) -> Result<String> {
     let path_var = std::env::var_os("PATH").unwrap_or_default();
     let mut out = match (dir, spelling) {
@@ -89,6 +91,7 @@ pub(super) fn undo(dir: Option<PathBuf>, spelling: Spelling) -> Result<String> {
 /// as Homebrew keeps that path across upgrades, while the file it points to
 /// changes with each version. A copy with the same bytes does not count,
 /// because anyone who can write a folder of the PATH can change a copy.
+#[inline(never)]
 pub(super) fn weavon_program(path_var: &OsStr) -> Result<PathBuf> {
     if let Some(found) = find_program("weavon", path_var)
         && is_this_file(&found)
@@ -127,6 +130,7 @@ fn own_dir(program: &Path) -> Option<PathBuf> {
 
 /// Returns the folder of a new link, and makes the per-user program folder
 /// when the link goes there.
+#[inline(never)]
 fn link_dir(program: &Path, path_var: &OsStr) -> Result<PathBuf> {
     let own = known_own_dir(program)?;
     let dir = match Pandoc::find(path_var) {
@@ -160,6 +164,7 @@ fn made(dir: PathBuf) -> Result<PathBuf> {
 }
 
 /// Returns the folders that hold a link to weavon or a saved pandoc.
+#[inline(never)]
 fn undo_dirs(program: &Path, path_var: &OsStr) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let candidates = path_dirs(path_var).chain(own_dir(program));

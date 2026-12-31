@@ -29,6 +29,7 @@ mod source;
 
 const LISTED: usize = 20;
 
+#[inline(never)]
 fn shortest_edits(
     old_len: usize,
     new_len: usize,
@@ -202,6 +203,7 @@ fn write_docx(
     Ok(writer.write(merged, &options, &mut context)?.into_bytes())
 }
 
+#[inline(never)]
 fn list_numbers(doc: &Pandoc) -> Vec<ListAttributes> {
     let mut numbers = Vec::new();
     query_blocks(doc, |block| {
@@ -246,6 +248,7 @@ fn conflict_text(conflicts: &[Conflict]) -> String {
 
 /// A Word file cannot show both sides of a value that is not text, so the
 /// value of ours stays. Returns `true` when there is such a value.
+#[inline(never)]
 fn keep_ours(fields: &mut OrderedMap<MetaValue>) -> bool {
     let mut kept = false;
     fields.retain(|_, value| {

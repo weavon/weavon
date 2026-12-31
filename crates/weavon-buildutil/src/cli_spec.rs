@@ -260,9 +260,23 @@ impl<'a> Registry<'a> {
                 return Err(invalid("bad option scope or duplicate spelling"));
             }
         }
+        let reserved: BTreeSet<_> = spec
+            .rows("action")
+            .filter(|r| r.feature == "reserved")
+            .map(|r| r.words)
+            .collect();
         for row in spec.rows("redirect") {
-            if !roots.contains(row.target.split(' ').next().unwrap_or_default()) {
-                return Err(invalid("unknown redirect"));
+            let mut parts = row.target.split(' ');
+            let first = parts.next().unwrap_or_default();
+            let second = parts.next();
+            let two_word = second.map(|s| format!("{first} {s}"));
+            if !roots.contains(first)
+                || reserved.contains(first)
+                || two_word
+                    .as_deref()
+                    .is_some_and(|pair| reserved.contains(pair))
+            {
+                return Err(invalid("unknown or reserved redirect"));
             }
         }
         let mut examples = 0;
@@ -348,6 +362,14 @@ mod tests {
             (
                 "Give these commands to an AI agent",
                 "Give these commands to an AI agent.",
+            ),
+            (
+                "redirect\t552\t-\t-\tunplot\thelp all",
+                "redirect\t552\t-\t-\tunplot\textract chart FILE",
+            ),
+            (
+                "redirect\t553\t-\t-\tagain\thelp all",
+                "redirect\t553\t-\t-\tagain\tupdate FILE",
             ),
         ] {
             let bad = TABLE.replacen(before, after, 1);

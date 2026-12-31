@@ -60,6 +60,7 @@ fn asks_for_vault<'a>(mut options: impl Iterator<Item = &'a String>) -> bool {
     false
 }
 
+#[inline(never)]
 pub(super) fn run(job: Job, arguments: &[String]) -> Result<i32> {
     #[cfg(feature = "index")]
     return match job {

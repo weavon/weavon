@@ -10,12 +10,19 @@ fn record(backup: &Path) -> PathBuf {
     backup.with_file_name(name)
 }
 
+#[inline(never)]
 fn association(input: &Path, hash: &str, result: &str) -> Result<String> {
     let path = at(input, input.canonicalize())?;
     let digest = sha256_hex(path.as_os_str().as_encoded_bytes());
-    Ok(format!("{digest}\n{hash}\n{result}\n"))
+    let mut out = String::with_capacity(digest.len() + hash.len() + result.len() + 3);
+    for line in [digest.as_str(), hash, result] {
+        out.push_str(line);
+        out.push('\n');
+    }
+    Ok(out)
 }
 
+#[inline(never)]
 fn verified_result(input: &Path, backup: &Path, hash: &str) -> Result<String> {
     let data = stable_read(&record(backup), 256).ok_or_else(error::conflict)?;
     let result = std::str::from_utf8(&data)
@@ -140,7 +147,7 @@ pub(in crate::subcommands) fn run(wording: &Wording, args: &[String], json: bool
         };
         if hash.parse::<weavon::revision::Sha256Digest>().is_err()
             || selector.is_some_and(|id| id != hash)
-            || backup.file_name() != path.with_extension(format!("{hash}.undo")).file_name()
+            || backup.file_name() != path.with_extension(join_text!(hash, ".undo")).file_name()
         {
             continue;
         }
@@ -154,6 +161,7 @@ pub(in crate::subcommands) fn run(wording: &Wording, args: &[String], json: bool
         }
     }
     found.sort_cold();
+    let mut restored_sha = None;
     if !list {
         let [(hash, backup)] = found.as_slice() else {
             return Err(error::conflict().into());
@@ -178,6 +186,7 @@ pub(in crate::subcommands) fn run(wording: &Wording, args: &[String], json: bool
                 return Err(error::conflict().into());
             }
             at(path, fs::rename(&temp.0, path))?;
+            restored_sha = Some(hash.clone());
         }
         wording.sync_parent(path)?;
     }
@@ -189,12 +198,18 @@ pub(in crate::subcommands) fn run(wording: &Wording, args: &[String], json: bool
         "restored"
     };
     if json {
+        let binary_sha256 = super::super::check::current_binary_sha256()?;
+        let output_sha256 = restored_sha.as_deref().unwrap_or(&current);
         let mut w = weavon::ast::json::JsonWriter::new();
         w.object(|w| {
             w.field_str("schema", "weavon.edit")
                 .field_str("schema_version", "1.0")
                 .field_str("destination", file)
-                .field_str("status", status);
+                .field_str("status", status)
+                .field_str("checker_version", weavon::WEAVON_VERSION)
+                .field_str("binary_sha256", &binary_sha256)
+                .field_str("input_sha256", &current)
+                .field_str("output_sha256", output_sha256);
             w.field("backups", |w| {
                 w.array(|w| {
                     for (hash, _) in &found {
@@ -206,10 +221,10 @@ pub(in crate::subcommands) fn run(wording: &Wording, args: &[String], json: bool
         crate::write_output(w.into_string().as_bytes())?;
     } else if list {
         for (hash, _) in found {
-            crate::write_output(format!("{hash}\n").as_bytes())?;
+            crate::write_output(join_text!(hash, "\n").as_bytes())?;
         }
     } else {
-        super::super::document::note(&format!("{status} {file}"));
+        super::super::document::note(&join_text!(status, " ", file));
     }
     Ok(0)
 }

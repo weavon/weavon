@@ -52,8 +52,8 @@ struct Job<'a> {
     expected: Option<&'a str>,
 }
 
-fn sentence(text: impl std::fmt::Display) -> String {
-    let text = text.to_string();
+#[inline(never)]
+fn sentence_str(text: &str) -> String {
     let mut chars = text.chars();
     let head: String = chars
         .next()
@@ -61,18 +61,32 @@ fn sentence(text: impl std::fmt::Display) -> String {
         .flat_map(char::to_uppercase)
         .collect();
     let stop = if text.ends_with('.') { "" } else { "." };
-    format!("{head}{}{stop}", chars.as_str())
+    weavon_data::concat3(&head, chars.as_str(), stop)
+}
+
+fn sentence(text: impl std::fmt::Display) -> String {
+    sentence_str(&text.to_string())
+}
+
+#[inline(never)]
+fn failed_str(text: &str) -> BoxError {
+    crate::app_err(&sentence_str(text))
 }
 
 pub(super) fn failed(error: impl std::fmt::Display) -> BoxError {
-    crate::app_err(&sentence(error))
+    failed_str(&error.to_string())
+}
+
+#[inline(never)]
+fn font_advice_str(problem: &str) -> BoxError {
+    failed_str(&say!(
+        "{}. Install the font pack of its script with `weavon setup --fonts`, or a system font that has it",
+        problem
+    ))
 }
 
 fn font_advice(problem: impl std::fmt::Display) -> BoxError {
-    failed(say!(
-        "{}. Install the font pack of its script with `weavon setup --fonts`, or a system font that has it",
-        display: problem
-    ))
+    font_advice_str(&problem.to_string())
 }
 
 pub(super) fn unopened(file: &str, error: CosError) -> BoxError {
@@ -240,6 +254,7 @@ pub(super) fn limits(repair: bool) -> CosLimits {
     }
 }
 
+#[inline(never)]
 pub(super) fn run(args: &[String]) -> Result<i32> {
     let job = parse(args)?;
     let mut sources = Vec::new();

@@ -1582,22 +1582,37 @@ class InlinePandocRewriteTests(unittest.TestCase):
             check=False,
         )
 
+    def _unique_line_number(self, path: Path, needle: str) -> int:
+        matches = [
+            idx
+            for idx, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+            if needle in line
+        ]
+        self.assertEqual(len(matches), 1, f"expected 1 line containing {needle!r} in {path}, found {matches}")
+        return matches[0]
+
     def test_update_facts_repairs_drifted_inline_pandoc_versions_and_passes_check(self) -> None:
         fixture = self._make_fixture()
         pver = D.PANDOC_VERSION
 
         readme = fixture / "README.md"
+        readme_ln = self._unique_line_number(readme, f"`pandoc {pver}`")
         readme.write_text(readme.read_text(encoding="utf-8").replace(f"`pandoc {pver}`", "`pandoc 3.10`"), encoding="utf-8")
         node_readme = fixture / "bindings/node/README.md"
+        node_ln = self._unique_line_number(node_readme, f'"pandoc-{pver}"')
         node_readme.write_text(node_readme.read_text(encoding="utf-8").replace(f'"pandoc-{pver}"', '"pandoc-3.10"'), encoding="utf-8")
         cli_guide = fixture / ".claude/skills/verify/features/cli-conversion-and-workflows.md"
+        cli_ln = self._unique_line_number(cli_guide, f"`pandoc {pver}`")
         cli_guide.write_text(cli_guide.read_text(encoding="utf-8").replace(f"`pandoc {pver}`", "`pandoc 3.10`"), encoding="utf-8")
 
         before = self._run_build_site("--check-facts", "--root", str(fixture))
         self.assertEqual(before.returncode, 1)
-        self.assertIn("STALE [pandoc_version] README.md:311:", before.stderr)
-        self.assertIn("STALE [pandoc_version] bindings/node/README.md:47:", before.stderr)
-        self.assertIn("STALE [pandoc_version] .claude/skills/verify/features/cli-conversion-and-workflows.md:34:", before.stderr)
+        self.assertIn(f"STALE [pandoc_version] README.md:{readme_ln}:", before.stderr)
+        self.assertIn(f"STALE [pandoc_version] bindings/node/README.md:{node_ln}:", before.stderr)
+        self.assertIn(
+            f"STALE [pandoc_version] .claude/skills/verify/features/cli-conversion-and-workflows.md:{cli_ln}:",
+            before.stderr,
+        )
 
         upd = self._run_build_site("--update-facts", "--root", str(fixture))
         self.assertEqual(upd.returncode, 0, msg=upd.stderr)
@@ -1606,16 +1621,25 @@ class InlinePandocRewriteTests(unittest.TestCase):
         after = self._run_build_site("--check-facts", "--root", str(fixture))
         self.assertEqual(after.returncode, 0, msg=f"stdout:\n{after.stdout}\nstderr:\n{after.stderr}")
         self.assertIn("stale=0", after.stdout)
-        self.assertIn(f"`pandoc {pver}`", readme.read_text(encoding="utf-8").splitlines()[310])
-        node_line = node_readme.read_text(encoding="utf-8").splitlines()[46]
+        self.assertIn(f"`pandoc {pver}`", readme.read_text(encoding="utf-8").splitlines()[readme_ln - 1])
+        node_line = node_readme.read_text(encoding="utf-8").splitlines()[node_ln - 1]
         self.assertEqual(node_line.count(f'"pandoc-{pver}"'), 2, node_line)
         self.assertIn('"pandoc-3.13"', node_line)
-        self.assertIn(f"`pandoc {pver}`", cli_guide.read_text(encoding="utf-8").splitlines()[33])
+        self.assertIn(f"`pandoc {pver}`", cli_guide.read_text(encoding="utf-8").splitlines()[cli_ln - 1])
 
     def test_update_facts_rewrites_inline_versions_badge_and_allowlist_for_oracle_bump(self) -> None:
         fixture = self._make_fixture()
         old = D.PANDOC_VERSION
         new = "3.16"
+
+        readme = fixture / "README.md"
+        node_readme = fixture / "bindings/node/README.md"
+        cli_guide = fixture / ".claude/skills/verify/features/cli-conversion-and-workflows.md"
+        badge_ln = self._unique_line_number(readme, f"Pandoc%20{old}%20conformance%20tests-")
+        readme_ln = self._unique_line_number(readme, f"`pandoc {old}`")
+        older_ln = self._unique_line_number(readme, "Pandoc 3.10 or older")
+        node_ln = self._unique_line_number(node_readme, f'"pandoc-{old}"')
+        cli_ln = self._unique_line_number(cli_guide, f"`pandoc {old}`")
 
         def mut(rel: str, fn) -> None:
             path = fixture / rel
@@ -1627,19 +1651,19 @@ class InlinePandocRewriteTests(unittest.TestCase):
         upd = self._run_build_site("--update-facts", "--root", str(fixture))
         self.assertEqual(upd.returncode, 0, msg=upd.stderr)
 
-        readme_lines = (fixture / "README.md").read_text(encoding="utf-8").splitlines()
-        self.assertIn(f"Pandoc%20{new}%20conformance%20tests-", readme_lines[12])
-        self.assertIn(f"of stored Pandoc {new} conformance tests pass", readme_lines[12])
-        self.assertNotIn(f"Pandoc%20{old}", readme_lines[12])
-        self.assertIn(f"`pandoc {new}`", readme_lines[310])
-        self.assertIn("Pandoc 3.10 or older", readme_lines[313])
+        readme_lines = readme.read_text(encoding="utf-8").splitlines()
+        self.assertIn(f"Pandoc%20{new}%20conformance%20tests-", readme_lines[badge_ln - 1])
+        self.assertIn(f"of stored Pandoc {new} conformance tests pass", readme_lines[badge_ln - 1])
+        self.assertNotIn(f"Pandoc%20{old}", readme_lines[badge_ln - 1])
+        self.assertIn(f"`pandoc {new}`", readme_lines[readme_ln - 1])
+        self.assertIn("Pandoc 3.10 or older", readme_lines[older_ln - 1])
 
-        node_line = (fixture / "bindings/node/README.md").read_text(encoding="utf-8").splitlines()[46]
+        node_line = node_readme.read_text(encoding="utf-8").splitlines()[node_ln - 1]
         self.assertEqual(node_line.count(f'"pandoc-{new}"'), 2, node_line)
         self.assertIn('"pandoc-3.13"', node_line)
         self.assertNotIn(f'"pandoc-{old}"', node_line)
 
-        cli_line = (fixture / ".claude/skills/verify/features/cli-conversion-and-workflows.md").read_text(encoding="utf-8").splitlines()[33]
+        cli_line = cli_guide.read_text(encoding="utf-8").splitlines()[cli_ln - 1]
         self.assertIn(f"`pandoc {new}`", cli_line)
 
         allow_entries = json.loads((fixture / check_facts.ALLOWLIST_REL).read_text(encoding="utf-8"))["entries"]

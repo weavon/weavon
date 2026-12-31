@@ -20,8 +20,8 @@ GATE = ROOT / "scripts/gate.py"
 TAG = "v0.3.1"
 
 
-def release_step(name: str) -> str:
-    steps = workflow_yaml.loads(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["release"]["steps"]
+def release_step(name: str, job: str = "verify-assets") -> str:
+    steps = workflow_yaml.loads(WORKFLOW.read_text(encoding="utf-8"))["jobs"][job]["steps"]
     return next(step["run"] for step in steps if step.get("name") == name)
 
 
@@ -149,14 +149,70 @@ class ReleaseAssetsTest(unittest.TestCase):
 
 
 class ReleaseJobOrderTest(unittest.TestCase):
-    def test_the_check_runs_after_the_combine_step_and_before_the_upload(self):
-        steps = workflow_yaml.loads(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["release"]["steps"]
-        names = [step.get("name") for step in steps]
+    def test_verify_assets_runs_before_attest_and_release_upload(self):
+        jobs = workflow_yaml.loads(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        verify_steps = jobs["verify-assets"]["steps"]
+        names = [step.get("name") for step in verify_steps]
         check = names.index("Check each release file against the checksums")
         self.assertLess(names.index("Combine the checksums"), check)
-        self.assertLess(check, names.index("Publish the GitHub Release"))
-        self.assertIn("--profile release-assets", steps[check]["run"])
-        self.assertIn("--assets artifacts", steps[check]["run"])
+        self.assertIn("--profile release-assets", verify_steps[check]["run"])
+        self.assertIn("--assets artifacts", verify_steps[check]["run"])
+        self.assertIn("verify-assets", jobs["attest"]["needs"])
+        attest_step = next(
+            step
+            for step in jobs["attest"]["steps"]
+            if str(step.get("uses", "")).startswith("actions/attest-build-provenance@")
+        )
+        self.assertIn("artifacts/SHA256SUMS.txt", attest_step["with"]["subject-path"])
+        self.assertIn("verify-assets", jobs["release"]["needs"])
+        self.assertIn("attest", jobs["release"]["needs"])
+        release_names = [step.get("name") for step in jobs["release"]["steps"]]
+        self.assertIn("Publish the GitHub Release", release_names)
+
+    def test_verify_release_download_checks_checksums_and_builds_attestation_command(self):
+        import verify_release_download
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            archive = folder / f"weavon-{TAG}-aarch64-apple-darwin.tar.gz"
+            archive.write_bytes(b"release bytes\n")
+            digest = hashlib.sha256(b"release bytes\n").hexdigest()
+            sums = folder / "SHA256SUMS.txt"
+            sums.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+            self.assertEqual(verify_release_download.verify_checksum(archive, sums), [])
+            archive.write_bytes(b"tampered\n")
+            problems = verify_release_download.verify_checksum(archive, sums)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("SHA256SUMS.txt gives", problems[0])
+            self.assertEqual(
+                verify_release_download.attestation_command(archive),
+                [
+                    "gh",
+                    "attestation",
+                    "verify",
+                    "--repo",
+                    "weavon/weavon",
+                    "--signer-workflow",
+                    "weavon/weavon/.github/workflows/release.yml",
+                    "--",
+                    str(archive),
+                ],
+            )
+            dash_archive = Path("-leading-dash.tar.gz")
+            self.assertEqual(
+                verify_release_download.attestation_command(dash_archive, repo="org/fork"),
+                [
+                    "gh",
+                    "attestation",
+                    "verify",
+                    "--repo",
+                    "org/fork",
+                    "--signer-workflow",
+                    "org/fork/.github/workflows/release.yml",
+                    "--",
+                    "-leading-dash.tar.gz",
+                ],
+            )
 
 
 if __name__ == "__main__":

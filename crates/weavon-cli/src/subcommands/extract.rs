@@ -202,6 +202,7 @@ fn has_scanned_page(diagnostics: &[weavon::Diagnostic]) -> bool {
         .any(|d| d.code == weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE)
 }
 
+#[inline(never)]
 fn installed_ocr(json: bool) -> Result<Option<Vec<Text>>> {
     let (command, refused) = crate::pack_loader::ocr::installed_command();
     if command.is_none() && !refused.is_empty() {
@@ -216,6 +217,7 @@ fn installed_ocr(json: bool) -> Result<Option<Vec<Text>>> {
     Ok(command)
 }
 
+#[inline(never)]
 fn require_tool(program: &str) -> Result<()> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     if !std::path::Path::new(program).is_file()
@@ -379,6 +381,7 @@ fn read_document(
     })
 }
 
+#[inline(never)]
 pub(super) fn load_scanned(
     bytes: &[u8],
     name: &str,
@@ -437,6 +440,7 @@ impl Host for RemoteHost {
 
 /// Reads the scanned pages of each later PDF read with the installed OCR
 /// pack, but not in the sandbox. `extract` runs OCR itself, with its options.
+#[inline(never)]
 pub(crate) fn use_installed_ocr() {
     weavon::formats::set_pdf_source_ocr(|source, options, context| {
         Box::new(InstalledOcr {

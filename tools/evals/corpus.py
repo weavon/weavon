@@ -144,6 +144,10 @@ def build_cases(gate: Gate) -> list[Case]:
     return cases
 
 
+def inputs_digest(cases: Iterable[Case]) -> str:
+    return sha256_hex(canonical_json([(case.id, [sha256_hex(data) for data in case.inputs]) for case in cases]))
+
+
 def corpus_digest(cases: Iterable[Case]) -> str:
     return sha256_hex(canonical_json([case.record() for case in cases]))
 
@@ -168,7 +172,12 @@ def verify_case(gate: Gate, case: Case, output: bytes | None) -> list[str]:
 
 
 def run_report(gate: Gate, cases: list[Case], outputs: Callable[[Case], bytes | None]) -> dict[str, Any]:
-    results = [(case, verify_case(gate, case, outputs(case))) for case in cases]
+    results: list[tuple[Case, list[str]]] = []
+    output_digests: list[tuple[str, str | None]] = []
+    for case in cases:
+        output = outputs(case)
+        output_digests.append((case.id, sha256_hex(output) if output is not None else None))
+        results.append((case, verify_case(gate, case, output)))
     groups: dict[str, dict[str, dict[str, int]]] = {}
     for case, faults in results:
         for key, value in case.tags.items():
@@ -180,6 +189,8 @@ def run_report(gate: Gate, cases: list[Case], outputs: Callable[[Case], bytes | 
         "schema_version": SCHEMA_VERSION,
         "gate": gate.name,
         "corpus_sha256": corpus_digest(cases),
+        "inputs_sha256": inputs_digest(cases),
+        "outputs_sha256": sha256_hex(canonical_json(output_digests)),
         "cases": len(cases),
         "passed": passed,
         "failed": len(cases) - passed,
@@ -274,6 +285,7 @@ def main(gate: Gate, argv: list[str] | None = None) -> int:
         fault_lines = []
     else:
         report = run_report(gate, cases, load_output(args.outputs))
+        report["producer"] = "verify"
         fault_lines = read_inputs_unchanged(args.corpus, cases)
         report["input_faults"] = fault_lines
         if args.report:

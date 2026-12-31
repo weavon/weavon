@@ -13,6 +13,7 @@ pub(super) struct Request {
 }
 
 impl Request {
+    #[inline(never)]
     pub(super) fn new(id: &str, intent: String) -> Result<Self> {
         let root = std::env::current_dir()
             .map_err(app)?
@@ -34,13 +35,14 @@ impl Request {
         let principal = std::env::var("USERPROFILE").map_err(app)?;
         let key = sha256_hex(format!("{principal}\0{}\0{id}", root.display()).as_bytes());
         Ok(Self {
-            path: root.join(format!(".weavon-request-{key}")),
+            path: root.join(weavon_data::concat2(".weavon-request-", &key)),
             intent,
             #[cfg(unix)]
             _root: handle,
         })
     }
 
+    #[inline(never)]
     pub(super) fn replay(
         &self,
         source: &str,
@@ -86,8 +88,13 @@ impl Request {
         Ok(None)
     }
 
+    #[inline(never)]
     pub(super) fn reserve(&self, before: &str, after: &str) -> Result<()> {
-        let data = format!("{}\n{before}\n{after}\n", self.intent);
+        let mut data = String::with_capacity(self.intent.len() + before.len() + after.len() + 3);
+        for line in [self.intent.as_str(), before, after] {
+            data.push_str(line);
+            data.push('\n');
+        }
         let temp = WORDING.stage(&self.path, data.as_bytes())?;
         if let Err(error) = fs::hard_link(&temp.0, &self.path)
             && (error.kind() != std::io::ErrorKind::AlreadyExists
@@ -98,6 +105,7 @@ impl Request {
         WORDING.sync_parent(&self.path)
     }
 
+    #[inline(never)]
     pub(super) fn commit(&self) -> Result<()> {
         let done = self.path.with_extension("done");
         if !done.try_exists().map_err(app)? {

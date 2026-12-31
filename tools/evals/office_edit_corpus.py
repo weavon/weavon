@@ -21,17 +21,33 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import corpus
 import office_charts as charts
 import office_structure as structure
 import office_text as text
 from corpus import Gate, Op, main
 
 HERE = Path(__file__).resolve().parent
+CHECKER_FILES = (
+    "corpus.py",
+    "office_charts.py",
+    "office_edit_corpus.py",
+    "office_structure.py",
+    "office_text.py",
+    "ooxml.py",
+)
+
+
+def checker_digest() -> str:
+    return corpus.sha256_hex(
+        corpus.canonical_json([(name, corpus.sha256_hex((HERE / name).read_bytes())) for name in CHECKER_FILES])
+    )
 
 GATE = Gate(
     "office",
@@ -107,6 +123,23 @@ def edit_spec(op: str, p: dict) -> list[dict]:
     raise ValueError(f"no weavon edit operation for {op}")
 
 
+def _resolve_program(weavon: str) -> Path:
+    found = shutil.which(weavon)
+    path = Path(found if found is not None else weavon)
+    if not path.is_file():
+        raise FileNotFoundError(f"weavon binary not found: {weavon}")
+    return path.resolve()
+
+
+def _program_version(program: Path) -> str:
+    done = subprocess.run([str(program), "--version"], capture_output=True, text=True, check=False)
+    lines = [line.strip() for line in done.stdout.splitlines() if line.strip()]
+    if done.returncode != 0 or not lines:
+        message = done.stderr.strip() or f"exit {done.returncode}"
+        raise RuntimeError(f"{program} --version failed: {message}")
+    return lines[0]
+
+
 def run_weavon(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="office_edit_corpus.py run", description="Run weavon edit on each case, then verify the outputs.")
     parser.add_argument("corpus", type=Path)
@@ -114,23 +147,72 @@ def run_weavon(argv: list[str]) -> int:
     parser.add_argument("--weavon", required=True, help="the weavon program, a default build or a build that has the office-edit feature")
     parser.add_argument("--report", type=Path, help="write the JSON report to this file")
     args = parser.parse_args(argv)
+    program = _resolve_program(args.weavon)
+    binary_sha256 = corpus.sha256_hex(program.read_bytes())
+    weavon_version = _program_version(program)
     records = json.loads((args.corpus / "cases.json").read_text(encoding="utf-8"))["records"]
     args.outputs.mkdir(parents=True, exist_ok=True)
 
-    def edit(record: dict) -> str | None:
+    def edit(record: dict) -> tuple[str | None, str | None, str | None]:
         output = args.outputs / Path(record["output"]).name
         output.unlink(missing_ok=True)
-        command = [args.weavon, "edit", str(args.corpus / record["inputs"][0]["path"]), "--ops", "-", "-o", str(output)]
+        command = [str(program), "edit", str(args.corpus / record["inputs"][0]["path"]), "--ops", "-", "-o", str(output), "--json"]
         spec = json.dumps(edit_spec(record["op"], record["params"])).encode()
         done = subprocess.run(command, input=spec, capture_output=True, check=False)
         message = done.stderr.decode(errors="replace").strip()
-        return None if done.returncode == 0 else f"{record['id']} ({record['op']}): weavon edit exited with {done.returncode}: {message}"
+        if done.returncode != 0:
+            return f"{record['id']} ({record['op']}): weavon edit exited with {done.returncode}: {message}", None, None
+        try:
+            receipt = json.loads(done.stdout.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as error:
+            return None, f"{record['id']} ({record['op']}): invalid edit receipt JSON: {error}", None
+        if not isinstance(receipt, dict) or receipt.get("schema") != "weavon.edit":
+            return None, f"{record['id']} ({record['op']}): unexpected edit receipt schema", None
+        if receipt.get("binary_sha256") != binary_sha256:
+            return None, f"{record['id']} ({record['op']}): receipt binary_sha256 disagrees with {program}", None
+        if receipt.get("input_sha256") != record["inputs"][0]["sha256"]:
+            return None, f"{record['id']} ({record['op']}): receipt input_sha256 disagrees with corpus input", None
+        if not output.is_file() or receipt.get("output_sha256") != corpus.sha256_hex(output.read_bytes()):
+            return None, f"{record['id']} ({record['op']}): receipt output_sha256 disagrees with written output", None
+        checker_version = receipt.get("checker_version")
+        if not isinstance(checker_version, str) or not checker_version:
+            return None, f"{record['id']} ({record['op']}): receipt missing checker_version", None
+        return None, None, checker_version
 
     with ThreadPoolExecutor() as pool:
-        refusals = [line for line in pool.map(edit, records) if line]
+        outcomes = list(pool.map(edit, records))
+    refusals = [line for line, _, _ in outcomes if line]
+    receipt_faults = [fault for _, fault, _ in outcomes if fault]
+    versions = sorted({version for _, _, version in outcomes if version})
+    if len(versions) > 1:
+        receipt_faults.append(f"inconsistent checker_version across receipts: {', '.join(versions)}")
+    checker_version = versions[0] if len(versions) == 1 else ""
     print("\n".join(refusals) or f"weavon edit wrote {len(records)} outputs")
-    verify = ["verify", str(args.corpus), str(args.outputs)] + (["--report", str(args.report)] if args.report else [])
-    return main(GATE, verify)
+    cases = corpus.build_cases(GATE)
+    report = corpus.run_report(GATE, cases, corpus.load_output(args.outputs))
+    fault_lines = corpus.read_inputs_unchanged(args.corpus, cases)
+    report.update(
+        {
+            "producer": "weavon",
+            "binary_sha256": binary_sha256,
+            "weavon_version": weavon_version,
+            "checker_version": checker_version,
+            "checker_sha256": checker_digest(),
+            "input_faults": fault_lines,
+            "receipt_faults": receipt_faults,
+        }
+    )
+    if args.report:
+        corpus.write_json(args.report, report)
+    for failure in report["failures"]:
+        for fault in failure["faults"]:
+            print(f"{failure['id']} ({failure['op']}): {fault}")
+    for fault in fault_lines:
+        print(fault)
+    for fault in receipt_faults:
+        print(fault)
+    print(corpus.summary_line(report))
+    return 0 if not refusals and not receipt_faults and report["failed"] == 0 and not fault_lines else 1
 
 
 if __name__ == "__main__":

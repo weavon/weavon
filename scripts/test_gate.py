@@ -554,6 +554,54 @@ class WorkflowAuditTests(GateTestCase):
                 reason = self._audit_with(rel, lambda t: t.replace("Fetch the annotated release tag", "Fetch the tag"))
                 self.assertIn("must run the step 'Fetch the annotated release tag' before the gate step", reason)
 
+    def test_release_and_publish_workflows_attest_build_provenance(self) -> None:
+        for rel in (gate.workflow_audit.RELEASE, gate.workflow_audit.PUBLISH, gate.workflow_audit.DOCKER):
+            with self.subTest(workflow=rel):
+                text = (gate.ROOT / rel).read_text(encoding="utf-8")
+                self.assertRegex(text, r"actions/attest-build-provenance@[0-9a-f]{40}\b")
+                mutated = re.sub(
+                    r"actions/attest-build-provenance@[0-9a-f]{40}",
+                    "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+                    text,
+                )
+                with tempfile.TemporaryDirectory() as tmp:
+                    wf = Path(tmp) / rel
+                    wf.parent.mkdir(parents=True, exist_ok=True)
+                    wf.write_text(mutated, encoding="utf-8")
+                    problems = gate.workflow_audit.audit_workflow(Path(tmp), rel, gate.GATE_WORKFLOWS[rel])
+                self.assertTrue(
+                    any("actions/attest-build-provenance" in p for p in problems),
+                    problems,
+                )
+        reason = self._audit_with(
+            gate.workflow_audit.RELEASE,
+            lambda t: t.replace("            artifacts/SHA256SUMS.txt\n", "", 1),
+        )
+        self.assertIn("must include SHA256SUMS.txt", reason)
+        reason = self._audit_with(
+            gate.workflow_audit.RELEASE,
+            lambda t: t.replace("  attest:\n    needs: [verify-assets]\n", "  attest:\n    needs: [build]\n", 1),
+        )
+        self.assertIn("must run after `verify-assets`", reason)
+        reason = self._audit_with(
+            gate.workflow_audit.PUBLISH,
+            lambda t: t.replace("needs: [check-python-dist, publish-pypi]", "needs: [check-python-dist]", 1),
+        )
+        self.assertIn("attest-python-dist must depend on publish-pypi", reason)
+        reason = self._audit_with(
+            gate.workflow_audit.DOCKER,
+            lambda t: t.replace("push-to-registry: true", "push-to-registry: false", 1),
+        )
+        self.assertIn("container attestation needs `packages: write` and `push-to-registry: true`", reason)
+        proc = subprocess.run(
+            [sys.executable, "-B", str(gate.ROOT / "scripts/workflow_audit.py")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("workflow_audit: ok", proc.stdout)
+
     def test_ci_filters_only_rust_jobs(self) -> None:
         workflow = (gate.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         data = gate.workflow_audit.workflow_yaml.loads(workflow)
@@ -1845,6 +1893,19 @@ class SiteAssetsAndSizeLedgerTests(GateTestCase):
             script.write_text("import sys\nprint('fail eval-shield.json: stale')\nsys.exit(1)\n", encoding="utf-8")
             reason = self.assertFails(check.run(gate.GateContext(root=root, profile="ci", log_path=root / "log")))
             self.assertIn("exit code 1", reason)
+            office_only = root / "office-only"
+            office_only.mkdir()
+            old_office = json.loads((gate.ROOT / "spec/proof/eval-office-edits.json").read_text(encoding="utf-8"))
+            old_office.pop("binary_sha256", None)
+            (office_only / "eval-office-edits.json").write_text(json.dumps(old_office), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, "-B", str(gate.ROOT / "tools/site/collect_proof.py"), "--check", "--dir", str(office_only)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("$.binary_sha256 is required for eval-office-edits", proc.stdout)
 
     @planted_fault("docs-fmt")
     def test_docs_fmt_fails_on_unformatted_canonical_doc(self) -> None:

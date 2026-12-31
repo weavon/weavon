@@ -26,6 +26,7 @@ fn font_pack_choices() -> String {
 /// Returns the packs that `spec` names: pack names, group names such as
 /// `cjk`, `office`, or `all`, separated by commas. Each pack comes once, in
 /// the order of [`FONT_PACKS`], then the files of [`OFFICE_FONTS`].
+#[inline(never)]
 pub(super) fn select_font_packs(spec: &str) -> Result<Vec<&'static FontPackSpec>> {
     let mut wanted: Vec<&str> = Vec::new();
     let mut office = false;
@@ -76,6 +77,7 @@ pub(super) enum FontSource<'a> {
     Folder(&'a Path),
 }
 
+#[inline(never)]
 pub(super) fn install_font_packs(
     spec: &str,
     fonts_dir: &Path,
@@ -103,6 +105,7 @@ pub(super) fn is_installed(pack: &FontPackSpec, path: &Path) -> bool {
         .is_ok_and(|bytes| sha256_hex(&bytes) == pack.sha256)
 }
 
+#[inline(never)]
 pub(super) fn list_font_packs(fonts_dir: &Path) -> String {
     let mut out = list_packs(FONT_PACKS, fonts_dir);
     let files: Vec<&FontPackSpec> = OFFICE_FONTS
@@ -126,6 +129,7 @@ pub(super) fn list_font_packs(fonts_dir: &Path) -> String {
     out
 }
 
+#[inline(never)]
 pub(super) fn list_packs(packs: &[FontPackSpec], fonts_dir: &Path) -> String {
     let mut out = say!("Font pack folder: {}\n", display: fonts_dir.display());
     for pack in packs {
@@ -149,6 +153,7 @@ pub(super) fn list_packs(packs: &[FontPackSpec], fonts_dir: &Path) -> String {
     out
 }
 
+#[inline(never)]
 pub(super) fn install_packs(
     packs: &[&FontPackSpec],
     fonts_dir: &Path,
@@ -205,6 +210,7 @@ pub(super) fn install_packs(
 
 /// Returns the font file `member` of the archive at `pack.url`. Each archive
 /// downloads once for all of its files.
+#[inline(never)]
 fn archive_member<'a>(
     pack: &'a FontPackSpec,
     member: &str,
@@ -246,6 +252,7 @@ fn is_github_asset_url(url: &str) -> bool {
     })
 }
 
+#[inline(never)]
 pub(super) fn download(
     url: &str,
     what: &str,
@@ -276,6 +283,7 @@ pub(super) fn download(
 /// of GitHub gets one more request. The fetch uses [`AddressPolicy::Any`],
 /// so `curl` uses the proxy of `HTTPS_PROXY` or `ALL_PROXY` and accepts the
 /// addresses of a fake-IP DNS proxy, for example `198.18.0.0/15`.
+#[inline(never)]
 pub(super) fn open_download(
     url: &str,
     what: &str,
@@ -339,6 +347,7 @@ fn download_pack(pack: &FontPackSpec, host: &mut dyn Host) -> Result<Vec<u8>> {
 
 /// Reads the file of `pack` from `folder` (`--from DIR`), at most
 /// [`MAX_FONT_PACK_BYTES`] bytes.
+#[inline(never)]
 fn read_local_pack(pack: &FontPackSpec, folder: &Path) -> Result<Vec<u8>> {
     let path = folder.join(pack.filename);
     weavon::read_regular_nofollow_file(&path, Some(MAX_FONT_PACK_BYTES as usize)).map_err(|error| {
@@ -383,6 +392,7 @@ pub(super) fn create_private_file(path: &Path) -> std::io::Result<std::fs::File>
 /// Writes `bytes` to a new private file in `dir` with a name that no other
 /// process or call uses (`.NAME.part-PID-COUNTER`), and returns its path.
 /// A write error removes the file.
+#[inline(never)]
 pub(super) fn write_private_temp(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     use std::io::Write as _;
     use std::sync::atomic::{AtomicU64, Ordering};

@@ -268,6 +268,7 @@ fn locator_part(text: &str) -> Found<Part> {
 struct Fields<'t>(JsonValue<'t>);
 
 impl<'t> Fields<'t> {
+    #[inline(never)]
     fn only(&self, keys: &[&str]) -> Found<()> {
         match self
             .0
@@ -283,29 +284,33 @@ impl<'t> Fields<'t> {
         }
     }
 
+    #[inline(never)]
     fn one(&self, key: &str) -> Found<Option<JsonValue<'t>>> {
         let mut found = self.0.entries().filter(|(name, _)| *name == key);
         let first = found.next().map(|(_, value)| value);
         match found.next() {
             None => Ok(first),
-            Some(_) => Err(format!("Give {key} once.")),
+            Some(_) => Err(say!("Give {} once.", key)),
         }
     }
 
+    #[inline(never)]
     fn text(&self, key: &str) -> Found<Option<&'t str>> {
         self.one(key)?
             .map(|value| value.as_str().ok_or_else(|| say!("{} is not text.", key)))
             .transpose()
     }
 
+    #[inline(never)]
     fn need(&self, key: &str) -> Found<&'t str> {
-        self.text(key)?.ok_or_else(|| format!("Give {key}."))
+        self.text(key)?.ok_or_else(|| say!("Give {}.", key))
     }
 
     fn owned(&self, key: &str) -> Found<String> {
         self.need(key).map(str::to_owned)
     }
 
+    #[inline(never)]
     fn number(&self, key: &str) -> Found<Option<u32>> {
         let Some(value) = self.one(key)? else {
             return Ok(None);
@@ -318,7 +323,7 @@ impl<'t> Fields<'t> {
     }
 
     fn positive(&self, key: &str) -> Found<NonZeroU32> {
-        let number = self.number(key)?.ok_or_else(|| format!("Give {key}."))?;
+        let number = self.number(key)?.ok_or_else(|| say!("Give {}.", key))?;
         NonZeroU32::new(number).ok_or_else(|| say!("{} is 0, and it counts from 1.", key))
     }
 
@@ -383,15 +388,16 @@ impl<'t> Fields<'t> {
         }
     }
 
+    #[inline(never)]
     fn cells(&self) -> Found<CellTarget> {
         let at = self.need("at")?;
         let range = match at.rsplit_once('/') {
             Some((sheet, cells)) => {
                 let sheet = sheet.replace('#', "%23");
                 if cells.contains(':') {
-                    format!("{sheet}/{cells}")
+                    weavon_data::concat3(&sheet, "/", cells)
                 } else {
-                    format!("{sheet}/{cells}:{cells}")
+                    weavon_data::concat4(&sheet, "/", cells, &weavon_data::concat2(":", cells))
                 }
             }
             None => at.to_owned(),

@@ -266,7 +266,10 @@ fn read_source(
 }
 
 fn cited<'k>(keys: impl IntoIterator<Item = &'k String>) -> String {
-    let keys: Vec<String> = keys.into_iter().map(|key| format!("@{key}")).collect_vec();
+    let keys: Vec<String> = keys
+        .into_iter()
+        .map(|key| weavon_data::concat2("@", key))
+        .collect_vec();
     line_text(&keys.join(", "))
 }
 

@@ -128,7 +128,7 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (RELEASE, "build", "Package the Debian and RPM packages"): "package: .deb and .rpm files and checksums",
     (SIZE, "measure", "Install musl toolchain"): "setup: installs musl-gcc for the musl targets",
     (SIZE, "measure", "Build and measure the base and the candidate"): "build: the release build of two commits, and a size record that size_ledger.py reads",
-    (RELEASE, "release", "Combine the checksums"): "package: joins the checksum files of the archives",
+    (RELEASE, "verify-assets", "Combine the checksums"): "package: joins the checksum files of the archives",
     (RELEASE, "release", "Publish the GitHub Release"): "publish: uploads the archives and the checked notes",
     (PUBLISH, "verify-version", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (PUBLISH, "verify-version", "Require a release tag"): "setup: rejects a branch before checkout",
@@ -165,6 +165,7 @@ NON_CHECK_STEPS: dict[tuple[str, str, str], str] = {
     (DOCKER, "image", "Wait for the Linux release archives"): "setup: waits for the release archives that the image uses",
     (DOCKER, "image", "Log in to the GitHub Container Registry"): "setup: registry login",
     (DOCKER, "image", "Build and push the image"): "publish: the container gate checks the pushed image",
+    (DOCKER, "attest", "Log in to the GitHub Container Registry"): "setup: registry login so attest-build-provenance pushes OCI referrers",
     (VALIDATE, "validate", "Install the Rust toolchain from rust-toolchain.toml"): _RUST,
     (VALIDATE, "validate", "Install fonts and Poppler for the validation corpus"): "setup: installs the Noto fonts and pdftoppm and pdftotext for the visual-gate check",
     (VALIDATE, "validate", "Install veraPDF 1.30.4 and EPUBCheck 5.4.0 with SHA-256 checks"): "setup: installs the checkers of the pdf-epub-compliance check",
@@ -469,6 +470,28 @@ def audit_supply_chain(rel: str, data: dict, steps: list[Step], problems: list[s
                 problems.append(f"{step.label}: set `save-if: {SAVE_IF}` so a manual run cannot save the cache")
 
 
+ATTEST_ACTION = "actions/attest-build-provenance@"
+
+
+def is_attestation_only_job(job: object, job_steps: list[Step]) -> bool:
+    if not isinstance(job, dict) or "environment" in job or not job_steps:
+        return False
+    permissions = job_permissions(job)
+    write_scopes = {scope for scope, access in permissions.items() if access == "write"}
+    if write_scopes != {"id-token", "attestations"}:
+        return False
+    has_attest = False
+    for step in job_steps:
+        if "run" in step.data:
+            return False
+        uses = str(step.data.get("uses", ""))
+        if uses.startswith(ATTEST_ACTION):
+            has_attest = True
+        elif not uses.startswith("actions/download-artifact@"):
+            return False
+    return has_attest
+
+
 def audit_id_token_jobs(rel: str, data: dict, steps: list[Step], problems: list[str]) -> None:
     if rel != PUBLISH:
         return
@@ -476,9 +499,12 @@ def audit_id_token_jobs(rel: str, data: dict, steps: list[Step], problems: list[
         permissions = job_permissions(job)
         if permissions.get("id-token") != "write":
             continue
+        job_steps = [step for step in steps if step.job == job_id]
+        if is_attestation_only_job(job, job_steps):
+            continue
         if any(access == "write" for scope, access in permissions.items() if scope != "id-token"):
             problems.append(f"{rel} job {job_id!r}: a job with `id-token: write` must have no other write access")
-        for step in (step for step in steps if step.job == job_id):
+        for step in job_steps:
             if str(step.data.get("uses", "")).startswith("actions/checkout@") or is_gate_step(step):
                 problems.append(
                     f"{step.label}: a job with `id-token: write` must not check out or build the repository; "
@@ -487,6 +513,58 @@ def audit_id_token_jobs(rel: str, data: dict, steps: list[Step], problems: list[
             run = step.data.get("run")
             if isinstance(run, str) and any(PACKAGE_INSTALL.search(command) for command in run_commands(run)):
                 problems.append(f"{step.label}: a job with `id-token: write` must not install packages; use the tools of the runner image")
+
+
+def _needs_set(job: dict) -> set[str]:
+    raw = job.get("needs")
+    if isinstance(raw, str):
+        return {raw}
+    if isinstance(raw, list):
+        return {str(item) for item in raw}
+    return set()
+
+
+def audit_attestations(rel: str, data: dict, steps: list[Step], problems: list[str]) -> None:
+    if rel not in (RELEASE, PUBLISH, DOCKER):
+        return
+    attested = False
+    for step in steps:
+        uses = str(step.data.get("uses", ""))
+        if not uses.startswith(ATTEST_ACTION):
+            continue
+        attested = True
+        job = data["jobs"][step.job]
+        permissions = job_permissions(job)
+        if permissions.get("id-token") != "write" or permissions.get("attestations") != "write":
+            problems.append(
+                f"{step.label}: a job using `actions/attest-build-provenance` needs `id-token: write` and `attestations: write`"
+            )
+        needs = _needs_set(job)
+        opts = step.data.get("with") or {}
+        if rel == RELEASE:
+            if "verify-assets" not in needs:
+                problems.append(f"{step.label}: release attestation must run after `verify-assets`")
+            if "SHA256SUMS.txt" not in str(opts.get("subject-path") or ""):
+                problems.append(f"{step.label}: release attestation subject-path must include SHA256SUMS.txt")
+            if step.job not in _needs_set(data["jobs"].get("release") or {}):
+                problems.append(f"{rel}: job 'release' must depend on attestation job {step.job!r}")
+        elif rel == DOCKER:
+            if "image" not in needs:
+                problems.append(f"{step.label}: container attestation must run after `image`")
+            if permissions.get("packages") != "write" or str(opts.get("push-to-registry")) != "true":
+                problems.append(f"{step.label}: container attestation needs `packages: write` and `push-to-registry: true`")
+        elif rel == PUBLISH:
+            expected_pub = {
+                "attest-python-dist": "publish-pypi",
+                "attest-npm-package": "publish-npm",
+                "attest-vscode": "publish-vscode",
+            }.get(step.job)
+            if expected_pub and expected_pub not in needs:
+                problems.append(f"{step.label}: {step.job} must depend on {expected_pub}")
+    if not attested:
+        problems.append(
+            f"{rel}: add a pinned `actions/attest-build-provenance` step with `id-token: write` and `attestations: write`"
+        )
 
 
 def audit_workflow(root: Path, rel: str, required: dict[str, bool]) -> list[str]:
@@ -502,4 +580,39 @@ def audit_workflow(root: Path, rel: str, required: dict[str, bool]) -> list[str]
     audit_windows_shell(data, steps, problems)
     audit_supply_chain(rel, data, steps, problems)
     audit_id_token_jobs(rel, data, steps, problems)
+    audit_attestations(rel, data, steps, problems)
     return problems
+
+
+def main() -> int:
+    import sys
+
+    root = Path(__file__).resolve().parent.parent
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import gate
+
+    problems: list[str] = []
+    for rel_path, calls in gate.GATE_WORKFLOWS.items():
+        if not (root / rel_path).is_file():
+            problems.append(f"{rel_path}: file missing")
+            continue
+        problems.extend(audit_workflow(root, rel_path, calls))
+    problems.extend(stale_non_check_steps(root))
+    problems.extend(tool_pins(root, "taiki-e/install-action@", gate.pinned_tool_input))
+    wf_dir = root / ".github/workflows"
+    if wf_dir.is_dir():
+        for wf in sorted(wf_dir.iterdir()):
+            rel = wf.relative_to(root).as_posix()
+            if wf.name.startswith("._") or wf.suffix not in {".yml", ".yaml"} or rel in gate.GATE_WORKFLOWS:
+                continue
+            problems.extend(audit_workflow(root, rel, {}))
+    if problems:
+        for item in problems:
+            print(f"FAIL {item}")
+        return 1
+    print("workflow_audit: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

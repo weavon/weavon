@@ -83,6 +83,7 @@ pub(crate) fn candidates(path: &str, data_dir: &str, path_variable: &str) -> Vec
     candidates_with_extra(path, data_dir, &[], path_variable)
 }
 
+#[inline(never)]
 pub(crate) fn candidates_with_extra(
     path: &str,
     data_dir: &str,
@@ -99,6 +100,7 @@ pub(crate) fn candidates_with_extra(
     out
 }
 
+#[inline(never)]
 pub(crate) fn script_candidates(
     kind: ScriptKind,
     path: &str,
@@ -120,6 +122,7 @@ pub(crate) fn script_candidates(
         .collect()
 }
 
+#[inline(never)]
 pub(crate) fn locate_script(
     kind: ScriptKind,
     path: &str,
@@ -151,6 +154,7 @@ struct Found {
     file: String,
 }
 
+#[inline(never)]
 fn find(path: &str, data_dir: &str, context: &mut Context) -> Option<Found> {
     let path_variable = context
         .host()
@@ -369,6 +373,7 @@ to send pandoc-api-version 1.22.2.1 JSON to legacy filters."
 /// 1.22 changes to the current version (see [`weavon::ast::json::from_json_compat`]).
 /// A document of another version gives an error that names the version of
 /// the filter and the versions of Weavon.
+#[inline(never)]
 fn read_output(label: &str, text: &str, use_v1_22: bool, context: &mut Context) -> Result<Pandoc> {
     use weavon::ast::json::{
         ApiCompatibility, LEGACY_API_VERSION_1_22, api_compatibility, from_json_compat,
@@ -442,6 +447,7 @@ fn read_output(label: &str, text: &str, use_v1_22: bool, context: &mut Context) 
 }
 
 /// Starts the filter program with the filter variables in its environment.
+#[inline(never)]
 fn start_with_variables(
     found: &Found,
     args: &[Text],
@@ -661,6 +667,7 @@ mod wasm {
 }
 
 /// Starts the filter program or its interpreter.
+#[inline(never)]
 fn start(
     found: &Found,
     args: &[Text],
@@ -694,6 +701,7 @@ fn start(
     .map_err(|error| failure(label, error.to_string()))
 }
 
+#[inline(never)]
 fn start_script(
     found: &Found,
     program: &str,
@@ -708,6 +716,7 @@ fn start_script(
     run_program(context, program, &arguments, input)
 }
 
+#[inline(never)]
 fn run_program(
     context: &mut Context,
     program: &str,
@@ -752,6 +761,7 @@ fn failure(label: &str, message: String) -> BoxError {
 /// The JSON form of the reader options that a filter gets in
 /// `PANDOC_READER_OPTIONS`, with the fields in the order of Pandoc. The
 /// `--typst-input` pairs come last first, as in Pandoc.
+#[inline(never)]
 fn reader_options_json(options: &ReaderOptions, typst_inputs: &[(Text, Text)]) -> String {
     let mut extensions: Vec<&str> = options.extensions.iter().map(|e| e.name()).collect_vec();
     crate::info::sort_extensions(&mut extensions);

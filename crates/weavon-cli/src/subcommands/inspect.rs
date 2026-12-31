@@ -219,6 +219,7 @@ fn confidence(level: SniffConfidence) -> &'static str {
     }
 }
 
+#[inline(never)]
 fn report_text(loaded: &Loaded, config: Option<&str>, sections: &Sections) -> String {
     let mut out = String::new();
     if sections.summary {
@@ -250,6 +251,7 @@ fn report_text(loaded: &Loaded, config: Option<&str>, sections: &Sections) -> St
     weavon::terminal_text(&out).into_owned()
 }
 
+#[inline(never)]
 fn report_json(
     loaded: &Loaded,
     config: Option<&str>,
@@ -357,6 +359,7 @@ fn report_json(
 }
 
 /// Returns the level and the text of each heading in document order.
+#[inline(never)]
 fn headings(doc: &Pandoc) -> Vec<(i64, String)> {
     struct Headings(Vec<(i64, String)>);
     impl Visitor for Headings {
@@ -397,6 +400,7 @@ fn children(block: &Block) -> Vec<&Block> {
     }
 }
 
+#[inline(never)]
 fn block_tree(blocks: &[&Block], depth: usize, out: &mut String) {
     for block in blocks {
         let _ = writeln!(out, "{}{}", "  ".repeat(depth), block_kind(block));
@@ -404,6 +408,7 @@ fn block_tree(blocks: &[&Block], depth: usize, out: &mut String) {
     }
 }
 
+#[inline(never)]
 fn write_block_json(block: &Block, writer: &mut JsonWriter) {
     let inner = children(block);
     writer.object(|w| {

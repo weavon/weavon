@@ -110,6 +110,7 @@ impl PackSource<'_> {
     }
 }
 
+#[inline(never)]
 fn network_url() -> Result<String> {
     let url = std::env::var(PACK_URL_VARIABLE).unwrap_or_else(|_| OFFICIAL_PACK_URL.to_owned());
     let has_host = url.strip_prefix("https://").is_some_and(|rest| {
@@ -161,6 +162,7 @@ fn pack_file(entry: &IndexPackEntry) -> String {
     weavon_data::concat2(entry.name.as_str(), ".wvpk")
 }
 
+#[inline(never)]
 pub(super) fn run(
     packs: &Packs,
     from: Option<&Path>,
@@ -209,6 +211,7 @@ pub(super) fn run(
     Ok(text)
 }
 
+#[inline(never)]
 fn install(
     packs: &Packs,
     mut source: PackSource<'_>,
@@ -289,6 +292,7 @@ fn install(
     Ok(out)
 }
 
+#[inline(never)]
 fn load_settings_note(packs_dir: &Path) {
     let mut note = String::new();
     if packs_dir != pack_loader::packs_dir() {
