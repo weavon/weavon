@@ -43,9 +43,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ["1/2", "2/2"]
+        part: ["1/3", "2/3", "3/3"]
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,14 +68,10 @@ jobs:
         with:
           # The pins are PINNED_TOOLS in scripts/gate.py.
           tool: cargo-deny@0.22.1,cargo-audit@0.23.0
-      - name: Install open CJK fonts for embedded PDF tests
+      - name: Install system packages for editor, PDF, and CJK font tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-      - name: Install LuaJIT, Vim and Poppler for the editor and PDF tests
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends luajit vim poppler-utils
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk luajit vim poppler-utils
       - name: Install Asciidoctor 2.0.26 with a SHA-256 check
         run: |
           gem fetch asciidoctor -v 2.0.26
@@ -110,14 +106,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-22.04, macos-15, windows-latest]
+        include:
+          - runner: ubuntu-22.04
+            part: "1/1"
+          - runner: macos-15
+            part: "1/2"
+          - runner: macos-15
+            part: "2/2"
+          - runner: windows-latest
+            part: "1/1"
     runs-on: >-
       ${{ matrix.runner == 'macos-15' &&
       github.repository == 'weavon/weavon' &&
       vars.USE_M5MAX_MACOS_RUNNER == 'true' &&
       (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == 'weavon/weavon') &&
       fromJSON('["self-hosted","m5max-tart"]') || matrix.runner }}
-    timeout-minutes: 75
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,6 +133,8 @@ jobs:
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup show
       - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+        with:
+          key: ${{ matrix.runner }}-${{ strategy.job-index }}
       - name: Install open CJK fonts for embedded PDF tests
         if: runner.os == 'Linux'
         run: |
@@ -136,10 +142,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       # The gate selects the checks of this operating system (scripts/gate.py --list).
       - name: Run the unified platform gate
+        shell: bash
         env:
           WEAVON_FULL_PLATFORM: "1"
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python -B scripts/gate.py --profile platform --keep-going
+          PART: ${{ matrix.part }}
+        run: python -B scripts/gate.py --profile platform --part "$PART" --keep-going
 
   musl:
     needs: changes

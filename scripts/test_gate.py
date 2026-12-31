@@ -355,7 +355,7 @@ class WorkflowAuditTests(GateTestCase):
         self.assertIn("job 'semver': the gate calls need a taiki-e/install-action@ step", reason)
 
     def test_planted_fault_job_without_a_time_limit_fails(self) -> None:
-        reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("    timeout-minutes: 75\n", "", 1))
+        reason = self._audit_with(".github/workflows/ci.yml", lambda t: t.replace("    timeout-minutes: 45\n", "", 1))
         self.assertIn("job 'check': set `timeout-minutes`", reason)
         reason = self._audit_with(".github/workflows/pages.yml", lambda t: t.replace("    timeout-minutes: 10\n", "    timeout-minutes: 600\n", 1))
         self.assertIn("job 'build': set `timeout-minutes`", reason)
@@ -415,10 +415,11 @@ class WorkflowAuditTests(GateTestCase):
             root = Path(tmp)
             self._seed_workflows(root)
             ci = root / ".github/workflows/ci.yml"
-            ci.write_text(ci.read_text(encoding="utf-8").replace("Install LuaJIT, Vim and Poppler for the editor and PDF tests", "Install LuaJIT"), encoding="utf-8")
+            step = "Install system packages for editor, PDF, and CJK font tests"
+            ci.write_text(ci.read_text(encoding="utf-8").replace(step, "Install LuaJIT"), encoding="utf-8")
             stale = gate.workflow_audit.stale_non_check_steps(root)
             self.assertEqual(len(stale), 1, stale)
-            self.assertIn("'Install LuaJIT, Vim and Poppler for the editor and PDF tests': NON_CHECK_STEPS names a step that does not exist", stale[0])
+            self.assertIn(f"'{step}': NON_CHECK_STEPS names a step that does not exist", stale[0])
             self.assertFails(gate.check_workflow_gate_audit(gate.GateContext(root=root, profile="ci")))
 
     def test_each_non_check_step_has_a_reason(self) -> None:
@@ -635,7 +636,19 @@ class WorkflowAuditTests(GateTestCase):
         workflow = (gate.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         job = gate.workflow_audit.workflow_yaml.loads(workflow)["jobs"]["platform"]
         self.assertNotIn("name", job)
-        self.assertEqual(job["strategy"]["matrix"], {"runner": ["ubuntu-22.04", "macos-15", "windows-latest"]})
+        self.assertEqual(
+            job["strategy"]["matrix"],
+            {
+                "include": [
+                    {"runner": "ubuntu-22.04", "part": "1/1"},
+                    {"runner": "macos-15", "part": "1/2"},
+                    {"runner": "macos-15", "part": "2/2"},
+                    {"runner": "windows-latest", "part": "1/1"},
+                ]
+            },
+        )
+        macos_entries = [row for row in job["strategy"]["matrix"]["include"] if row["runner"] == "macos-15"]
+        self.assertLessEqual(len(macos_entries), 2)
         repo = "weavon/weavon"
         mac = "macos-15"
         labels = ["self-hosted", "m5max-tart"]
@@ -1330,7 +1343,7 @@ class ChangelogTests(GateTestCase):
 
 
 class DocsOnlyPullRequestTests(GateTestCase):
-    RUST_CHECKS = {"rust-clippy", "rust-doc", "c-abi-build", "rust-tests", "trust-check-cost", "install-ps1", "c-abi-rpath"}
+    RUST_CHECKS = {"rust-clippy", "c-abi-build", "rust-tests", "conformance", "trust-check-cost", "install-ps1", "c-abi-rpath"}
 
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory(prefix="weavon-docs-only-")
@@ -2240,6 +2253,68 @@ class CargoPlantedFaultTests(GateTestCase):
             self._run("rust-tests", "#[cfg(test)]\nmod tests {\n    #[test]\n    fn planted() {\n        assert_eq!(1 + 1, 3);\n    }\n}\n")
         )
         self.assertIn("cargo test --workspace failed", reason)
+
+    @planted_fault("conformance")
+    def test_conformance_uses_optimized_binary_in_ci_and_platform_and_fails_on_error(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-conf-") as tmp:
+            root = Path(tmp)
+            release_bin = gate.repo_paths.cargo_binary("weavon", "release", root=root)
+            release_bin.parent.mkdir(parents=True, exist_ok=True)
+            release_bin.write_bytes(b"")
+            for profile in ("ci", "platform"):
+                ctx = gate.GateContext(root=root, profile=profile)
+                with mock.patch.dict(os.environ, {"WEAVON_CONFORMANCE_BIN": ""}, clear=False), \
+                        mock.patch.object(gate, "run_cmd", side_effect=[(0, ""), (1, "")]) as run:
+                    reason = self.assertFails(gate.check_conformance(ctx))
+                self.assertIn("conformance failed", reason)
+                self.assertEqual(
+                    run.call_args_list[0].args[0],
+                    ["cargo", "build", "--locked", "--release", "-p", "weavon-cli", "--bin", "weavon"],
+                )
+                self.assertEqual(
+                    run.call_args_list[1].kwargs["env"]["WEAVON_CONFORMANCE_BIN"],
+                    str(release_bin.resolve()),
+                )
+
+    def test_parallel_rust_tests_isolate_exclusive_binaries_and_skip_duplicate_conformance(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weavon-par-") as tmp:
+            root = Path(tmp)
+            bins = [
+                gate.TestBinary("weavon-a", "a", root / "a", root, False),
+                gate.TestBinary("weavon-b", "b", root / "b", root, False),
+                gate.TestBinary("weavon-cli", "pdf_check_memory", root / "mem", root, True),
+                gate.TestBinary("weavon-cli", "companion", root / "comp", root, True),
+                gate.TestBinary("weavon-cli", "conformance", root / "conf", root, True),
+            ]
+            seen: list[str] = []
+
+            def fake_run(ctx, binary, threads, *, capture, extra_env=None):
+                seen.append(binary.name)
+                return binary, 0, ""
+
+            ctx = gate.GateContext(root=root, profile="platform")
+            with mock.patch.object(gate, "discover_workspace_test_binaries", return_value=(bins, 0)), \
+                    mock.patch.object(gate, "_run_test_binary", side_effect=fake_run), \
+                    mock.patch.object(gate, "run_cmd", return_value=(0, "")):
+                self.assertPasses(gate.check_rust_tests(ctx))
+            self.assertNotIn("conformance", seen)
+            self.assertEqual(set(seen[:2]), {"a", "b"})
+            self.assertEqual(set(seen[2:]), {"pdf_check_memory", "companion"})
+
+    def test_platform_profile_excludes_os_independent_checks_and_splits_macos_into_two_parts(self) -> None:
+        for host in ("macos", "windows"):
+            names = [c.name for c in gate.checks_for_profile("platform", host)]
+            for os_independent in ("rust-fmt", "repo-hygiene", "site-build", "wallclock-tests", "rust-doc", "workflow-gate-audit"):
+                self.assertNotIn(os_independent, names)
+            for required in ("rust-clippy", "c-abi-build", "rust-tests", "conformance"):
+                self.assertIn(required, names)
+        macos = gate.checks_for_profile("platform", "macos")
+        p1 = [c.name for c in gate.select_part(macos, "1/2")]
+        p2 = [c.name for c in gate.select_part(macos, "2/2")]
+        self.assertCountEqual(p1 + p2, [c.name for c in macos])
+        self.assertEqual("c-abi-build" in p1, "rust-tests" in p1)
+        self.assertEqual("c-abi-rpath" in p1, "rust-tests" in p1)
+        self.assertNotEqual("conformance" in p1, "rust-tests" in p1)
 
     @planted_fault("c-abi-build")
     def test_planted_fault_c_abi_compile_error_fails(self) -> None:
