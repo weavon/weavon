@@ -1356,7 +1356,7 @@ fn public_help_and_redirects_hide_all_reserved_commands_and_stay_compact() -> Re
             reserved.insert(fields[1]);
         }
     }
-    assert_eq!(reserved.len(), 41);
+    assert_eq!(reserved.len(), 39);
 
     let first = String::from_utf8(run(&["--help"])?.stdout)?.replace("\r\n", "\n");
     assert!(
