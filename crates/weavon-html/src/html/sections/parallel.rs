@@ -1,26 +1,37 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::num::NonZeroUsize;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use weavon_ast::{Block, Inline, Pandoc};
+#[cfg(not(target_arch = "wasm32"))]
 use weavon_core::parallel::ThreadSlot;
-use weavon_core::{
-    CancelToken, Context, Error, LogMessage, ObfuscationMethod, ReferenceLocation, WrapOption,
-    WriterOptions,
-};
-use weavon_layout::{Sink, Stop, Tape};
+use weavon_core::{CancelToken, Context, WriterOptions};
+#[cfg(not(target_arch = "wasm32"))]
+use weavon_core::{Error, LogMessage, ObfuscationMethod, ReferenceLocation, WrapOption};
+use weavon_layout::Sink;
+#[cfg(not(target_arch = "wasm32"))]
+use weavon_layout::{Stop, Tape};
 
 use super::*;
 
 mod count;
 pub(crate) use count::collect_footnote_like_ids;
+#[cfg(not(target_arch = "wasm32"))]
 use count::count_slice_state;
 
+#[cfg(not(target_arch = "wasm32"))]
 const PARALLEL_MIN_BLOCKS: usize = 96;
+#[cfg(not(target_arch = "wasm32"))]
 const PARALLEL_MIN_WEIGHT: usize = 2_048;
+#[cfg(not(target_arch = "wasm32"))]
 const WORK_PER_THREAD: usize = 1_500;
+#[cfg(not(target_arch = "wasm32"))]
 const MOST_THREADS: usize = 8;
 const COUNT_MAX_DEPTH: usize = 128;
+#[cfg(not(target_arch = "wasm32"))]
 const STACK: usize = if cfg!(debug_assertions) {
     8 << 20
 } else {
@@ -47,6 +58,7 @@ impl WorkerLimits {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn stop(&self) -> Option<Stop> {
         match (self.cancel.as_ref(), self.deadline) {
             (Some(token), Some(deadline)) => Some(Stop::flag_and_deadline(token.flag(), deadline)),
@@ -139,6 +151,20 @@ pub(crate) fn write_chunks(
     }
 }
 
+pub(super) fn is_flat_block(block: &Block) -> bool {
+    match block {
+        Block::Header(b) => {
+            heading_tag(b.0).is_some() && b.1.classes.is_empty() && b.1.attributes.is_empty()
+        }
+        Block::Para(xs) | Block::Plain(xs) => xs
+            .first()
+            .is_some_and(|x| matches!(x, Inline::Str(s) if !s.is_empty())),
+        Block::Div(_) | Block::RawBlock(_) => false,
+        _ => true,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy)]
 struct SlicePlan {
     start: usize,
@@ -149,6 +175,7 @@ struct SlicePlan {
     all_flat: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct SliceCounts {
     notes: usize,
@@ -157,6 +184,7 @@ struct SliceCounts {
     ok: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct SliceResult {
     html: String,
     notes: Vec<(usize, Tape)>,
@@ -164,6 +192,7 @@ struct SliceResult {
     actual_code_blocks: usize,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[inline]
 fn block_weight(block: &Block) -> usize {
     match block {
@@ -189,28 +218,18 @@ fn block_weight(block: &Block) -> usize {
     }
 }
 
-pub(super) fn is_flat_block(block: &Block) -> bool {
-    match block {
-        Block::Header(b) => {
-            heading_tag(b.0).is_some() && b.1.classes.is_empty() && b.1.attributes.is_empty()
-        }
-        Block::Para(xs) | Block::Plain(xs) => xs
-            .first()
-            .is_some_and(|x| matches!(x, Inline::Str(s) if !s.is_empty())),
-        Block::Div(_) | Block::RawBlock(_) => false,
-        _ => true,
-    }
-}
-
+#[cfg(not(target_arch = "wasm32"))]
 fn is_safe_cut_block(writer: &Html<'_>, block: &Block) -> bool {
     !matches!(block, Block::RawBlock(_) | Block::Div(_) | Block::Plain(_))
         && writer.block_present(block)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn is_safe_cut(writer: &Html<'_>, prev: &Block, next: &Block) -> bool {
     is_safe_cut_block(writer, prev) && is_safe_cut_block(writer, next)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[inline(never)]
 fn plan_slices(
     probe: &Html<'_>,

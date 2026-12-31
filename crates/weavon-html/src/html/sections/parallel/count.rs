@@ -1,8 +1,11 @@
 use weavon_ast::{Attr, Block, Inline, Row};
 use weavon_core::Text;
 
-use super::{COUNT_MAX_DEPTH, Html, SliceCounts};
+#[cfg(not(target_arch = "wasm32"))]
+use super::SliceCounts;
+use super::{COUNT_MAX_DEPTH, Html};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn count_slice_state(writer: &Html<'_>, blocks: &[Block]) -> SliceCounts {
     let mut counter = Counter {
         writer: Some(writer),

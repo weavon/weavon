@@ -174,7 +174,10 @@ fn main_impl(mut args: Vec<String>, process: bool) -> i32 {
         && weavon_server::worker::is_worker_start(first)
     {
         let arguments = arguments.to_vec();
-        return on_conversion_thread(false, move || memory::serve_child(&arguments));
+        return termination::run_on_thread(
+            false,
+            Box::new(move || memory::serve_child(&arguments)),
+        );
     }
     if let Some(code) = memory::rts::apply(&program, &mut args) {
         return code;
@@ -206,13 +209,6 @@ fn main_impl(mut args: Vec<String>, process: bool) -> i32 {
 
 pub(crate) fn run_on_conversion_thread_installed(process: bool, args: Vec<String>) -> i32 {
     termination::run_on_thread(process, Box::new(move || run(&args)))
-}
-
-fn on_conversion_thread(process: bool, work: impl FnOnce() -> i32 + Send + 'static) -> i32 {
-    if process && !termination::install_or_report() {
-        return 62;
-    }
-    termination::run_on_thread(process, Box::new(work))
 }
 
 fn is_main_thread_info_request(program: &str, rest: &[String]) -> bool {
