@@ -15,16 +15,8 @@
         "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)",
         "moved_from": "site/data/benchmarks-0.3.2.json"
       },
-      "site/faster-pandoc.html": {
-        "count": 1,
-        "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)"
-      },
       "site/feed.xml": {
         "count": 1,
-        "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)"
-      },
-      "site/pandoc-lua-filters-rust.html": {
-        "count": 3,
         "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)"
       },
       "tools/bench/test_pdf_engines.py": {
@@ -54,10 +46,6 @@
       "tools/site/check_facts.py": {
         "count": 1,
         "reason": "facts check grammar: example forms of an unbound Pandoc version"
-      },
-      "tools/site/site_copy.py": {
-        "count": 4,
-        "reason": "stored result of an old release, labelled with that release (0.1.0, 0.2.0 or 0.3.0)"
       }
     },
     "local-paths": {},

@@ -37,7 +37,7 @@ compares each stated number with it.
 
 The table gives the median wall time in milliseconds and the median peak
 resident set size (RSS) in mebibytes on <!-- fact:bench_machine -->a GitHub Actions macos15 runner with Apple M1 (Virtual), 3 cores, and Darwin 24.6.0<!-- /fact -->,
-measured on <!-- fact:wall_date -->2026-12-27<!-- /fact --> for commit `<!-- fact:bench_commit -->3960483<!-- /fact -->`. Each number is the median of
+measured on <!-- fact:wall_date -->2026-12-27<!-- /fact --> for commit <!-- fact:bench_commit -->3960483<!-- /fact -->. Each number is the median of
 <!-- fact:wall_runs -->15<!-- /fact --> interleaved runs. The 10 text and JSON workloads use <!-- fact:wall_input_text -->1 MB<!-- /fact --> inputs, and
 `docx-json` uses a <!-- fact:wall_input_docx -->106 KB<!-- /fact --> compressed DOCX file. `-nohl` disables syntax
 highlighting.
@@ -91,11 +91,11 @@ Three changes keep the binary small.
   builds use smaller linker settings.
 
 The release workflow builds binaries for all <!-- fact:release_targets -->7<!-- /fact --> targets alongside five C ABI
-shared library archives for the `<!-- fact:release_binary_version_v -->v0.3.3<!-- /fact -->` GitHub Release assets.
+shared library archives for the <!-- fact:release_binary_version_v -->v0.3.3<!-- /fact --> GitHub Release assets.
 
 #### Published <!-- fact:release_binary_version_v -->v0.3.3<!-- /fact --> release binaries across platforms
 
-Measured directly from the published `<!-- fact:release_binary_version_v -->v0.3.3<!-- /fact -->` GitHub Release archives.
+Measured directly from the published <!-- fact:release_binary_version_v -->v0.3.3<!-- /fact --> GitHub Release archives.
 
 | Platform | Target | Binary | Binary size | Archive | Archive size |
 | --- | --- | --- | ---: | --- | ---: |

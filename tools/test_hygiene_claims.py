@@ -156,6 +156,128 @@ class InventoryClaimsTests(ClaimTestCase):
         self.assertEqual(len(findings), 1, findings)
         self.assertTrue(findings[0].startswith("docs/NATIVE_FEATURES.md:3: 'have no address yet' is stale."), findings[0])
 
+    def test_pypi_wheel_claims_match_publish_workflow(self) -> None:
+        self.write(".github/workflows/publish.yml", 'env:\n  WEAVON_PYTHON_NATIVE: "1"\n')
+        self.write("site/install.html", "<p>Prebuilt wheels bundle libweavon_c via ctypes and optional PyO3.</p>\n")
+        findings = self.findings("inventory-claims")
+        self.assertEqual(
+            findings,
+            ["site/install.html:1: 'optional PyO3' contradicts .github/workflows/publish.yml which builds native PyO3 wheels"],
+        )
+        self.write("site/install.html", "<p>Prebuilt wheels bundle the native PyO3 extension and libweavon_c.</p>\n")
+        self.assertEqual(self.findings("inventory-claims"), [])
+
+    def test_pypi_wheel_claims_check_both_jobs_disabled_workflow_and_inline_markup(self) -> None:
+        disabled = (
+            "jobs:\n"
+            "  build-python-wheels:\n"
+            "    steps:\n"
+            "      - name: Build\n"
+            "        env:\n"
+            '          WEAVON_PYTHON_NATIVE: "0"\n'
+            "  build-python-wheels-linux:\n"
+            "    steps:\n"
+            "      - name: Build\n"
+            "        env:\n"
+            '          WEAVON_PYTHON_NATIVE: "0"\n'
+        )
+        self.write(".github/workflows/publish.yml", disabled)
+        self.write(
+            "bindings/python/README.md",
+            "The wheels for macOS, Linux and Windows have the native extension `weavon._native`.\n",
+        )
+        self.write("tools/site/site_copy.py", 'COPY = "Prebuilt Python PyO3 wheels on PyPI."\n')
+        self.assertEqual(
+            self.findings("inventory-claims"),
+            [
+                "bindings/python/README.md:1: 'wheels for macOS, Linux and Windows have the native extension' contradicts .github/workflows/publish.yml which disables native PyO3 wheels",
+                "tools/site/site_copy.py:1: 'Prebuilt Python PyO3 wheels' contradicts .github/workflows/publish.yml which disables native PyO3 wheels",
+            ],
+        )
+
+        self.write("bindings/python/README.md", "PyPI ships `ctypes` wheels with `libweavon_c`.\n")
+        self.write("tools/site/site_copy.py", 'COPY = "Prebuilt Python ctypes wheels."\n')
+        self.assertEqual(self.findings("inventory-claims"), [])
+
+        mixed = disabled.replace('WEAVON_PYTHON_NATIVE: "0"', 'WEAVON_PYTHON_NATIVE: "1"', 1)
+        self.write(".github/workflows/publish.yml", mixed)
+        self.write("bindings/python/README.md", "PyPI ships Prebuilt Python PyO3 wheels.\n")
+        self.write("tools/site/site_copy.py", 'COPY = "Weavon Python package."\n')
+        mixed_findings = self.findings("inventory-claims")
+        self.assertEqual(len(mixed_findings), 2, mixed_findings)
+        self.assertTrue(mixed_findings[0].startswith(".github/workflows/publish.yml:"), mixed_findings)
+        self.assertTrue(mixed_findings[1].startswith("bindings/python/README.md:1:"), mixed_findings)
+
+        enabled = disabled.replace('WEAVON_PYTHON_NATIVE: "0"', 'WEAVON_PYTHON_NATIVE: "1"')
+        self.write(".github/workflows/publish.yml", enabled)
+        self.write("bindings/python/README.md", "The wheels bundle `weavon._native`.\n")
+        self.write("README.md", "PyPI ships only `ctypes` wheels.\n")
+        self.write("site/install.html", "<p>PyPI ships only <code>ctypes</code> wheels.</p>\n")
+        self.assertEqual(
+            self.findings("inventory-claims"),
+            [
+                "README.md:1: 'ctypes wheels' contradicts .github/workflows/publish.yml which builds native PyO3 wheels",
+                "site/install.html:1: 'ctypes wheels' contradicts .github/workflows/publish.yml which builds native PyO3 wheels",
+            ],
+        )
+
+    def test_unqualified_byte_identical_sdk_claim_fails(self) -> None:
+        self.write("site/pandoc-wasm-browser.html", "<p>Pass compat for byte-identical Pandoc output.</p>\n")
+        findings = self.findings("inventory-claims")
+        self.assertEqual(
+            findings,
+            ["site/pandoc-wasm-browser.html:1: unqualified 'byte-identical' SDK claim; qualify text, structured data, and archive parity and cite docs/ISSUES.md"],
+        )
+        self.write(
+            "site/pandoc-wasm-browser.html",
+            "<p>Text matches exact bytes, data matches independent of key order, and archives match by content (docs/ISSUES.md).</p>\n",
+        )
+        self.assertEqual(self.findings("inventory-claims"), [])
+
+    def test_sdk_byte_identical_isolated_per_block_and_requires_real_qualification(self) -> None:
+        self.write(
+            "site/pandoc-wasm-browser.html",
+            '<main><dl><dd>Text formats match exact bytes, structured data matches independent of key order, and archives match by content (<a href="https://github.com/weavon/weavon/blob/main/docs/ISSUES.md"><code>docs/ISSUES.md</code></a>).</dd></dl>\n'
+            "<p>All outputs are byte-identical.</p>\n"
+            "<p>All outputs are byte-identical. See docs/ISSUES.md.</p></main>\n",
+        )
+        self.write(
+            "bindings/node/README.md",
+            "- Text output is byte-identical; archives match by content (docs/ISSUES.md).\n"
+            "- All outputs are byte-identical.\n",
+        )
+        self.assertEqual(
+            self.findings("inventory-claims"),
+            [
+                "bindings/node/README.md:2: unqualified 'byte-identical' SDK claim; qualify text, structured data, and archive parity and cite docs/ISSUES.md",
+                "site/pandoc-wasm-browser.html:2: unqualified 'byte-identical' SDK claim; qualify text, structured data, and archive parity and cite docs/ISSUES.md",
+                "site/pandoc-wasm-browser.html:3: unqualified 'byte-identical' SDK claim; qualify text, structured data, and archive parity and cite docs/ISSUES.md",
+            ],
+        )
+
+    def test_sdk_blanket_archive_and_zip_claims_are_rejected(self) -> None:
+        self.write(
+            "site/pandoc-wasm-browser.html",
+            '<main><dl><dd>Text formats match exact bytes, structured data matches independent of key order, and archives match by content (<a href="https://github.com/weavon/weavon/blob/main/docs/ISSUES.md"><code>docs/ISSUES.md</code></a>).</dd></dl>\n'
+            "<p>All outputs, including archives, are byte-identical. See docs/ISSUES.md.</p>\n"
+            "<p>All outputs are byte-identical. For ZIP support, see docs/ISSUES.md.</p></main>\n",
+        )
+        self.write(
+            "bindings/node/README.md",
+            "Text formats match Pandoc output byte for byte where covered by the conformance suite, structured formats such as JSON match by parsed content regardless of key order, and packaged archive formats match by archive contents rather than ZIP byte layout. See docs/ISSUES.md.\n\n"
+            "All outputs, including archives, are byte-identical. See docs/ISSUES.md.\n\n"
+            "All outputs are byte-identical. For ZIP support, see docs/ISSUES.md.\n",
+        )
+        self.assertEqual(
+            self.findings("inventory-claims"),
+            [
+                "bindings/node/README.md:3: unqualified 'byte-identical' SDK claim; qualify text, structured data, and archive parity and cite docs/ISSUES.md",
+                "bindings/node/README.md:5: unqualified 'byte-identical' SDK claim; qualify text, structured data, and archive parity and cite docs/ISSUES.md",
+                "site/pandoc-wasm-browser.html:2: unqualified 'byte-identical' SDK claim; qualify text, structured data, and archive parity and cite docs/ISSUES.md",
+                "site/pandoc-wasm-browser.html:3: unqualified 'byte-identical' SDK claim; qualify text, structured data, and archive parity and cite docs/ISSUES.md",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

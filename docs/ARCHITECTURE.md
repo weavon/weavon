@@ -349,7 +349,7 @@ default feature `all-formats` turns on all of them.
 | `format-wiki` | Wiki formats |
 | `format-markup` | Native, roff, POD, AsciiDoc, Djot, light formats, and the additional writers |
 | `citeproc` | CSL citation processing |
-| `reader-pdf` | Born-digital PDF reader (opt-in; not included in `all-formats`) |
+| `reader-pdf` | Born-digital PDF reader (opt-in on the `weavon` library crate; enabled by default in `weavon-cli` and native bindings) |
 | `next` | The code of the next release (opt-in; not included in `all-formats`) |
 
 `cargo check -p weavon --no-default-features` builds the library with no
@@ -449,7 +449,8 @@ With the `dist` profile, the module with the `pdf` feature is <!-- fact:wasm.pdf
 
 ## PDF reader
 
-The opt-in Cargo feature `reader-pdf` adds `weavon_pdf::read_pdf` and
+The `reader-pdf` Cargo feature (opt-in on the `weavon` library crate, enabled
+by default in `weavon-cli`) adds `weavon_pdf::read_pdf` and
 `read_pdf_with_fallback` (ADR 34 item 6). Native mode only uses it.
 
 1. `reader/document.rs` reads the cross-reference data, the objects, the

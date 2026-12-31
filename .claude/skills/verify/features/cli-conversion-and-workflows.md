@@ -31,7 +31,7 @@ Preconditions:
 
 - **Run full CLI suite.** Execute `.claude/skills/verify/scripts/verify-weavon drive cli`. All 11 checks report `PASS` and exit code is 0.
 - **Standalone HTML conversion.** `weavon sample.md -s -o sample.html` exits 0 and writes `<title>Verification Sample</title>`, `<em>Markdown</em>`, and `<math` tags into `<evidence-dir>/cli/sample.html`.
-- **Pandoc drop-in mode.** Symlinking the binary as `pandoc` and running `pandoc --version` prints `pandoc <!-- fact:pandoc_version_num -->3.15<!-- /fact -->` on line 1, and converting `*compat*` writes `<p><em>compat</em></p>`.
+- **Pandoc drop-in mode.** Symlinking the binary as `pandoc` and running `pandoc --version` prints `pandoc 3.15` on line 1, and converting `*compat*` writes `<p><em>compat</em></p>`.
 - **Lint positive and negative paths.** Clean input exits 0 with `[]`. Input with an H1-to-H3 jump and empty image alt text exits 1 and emits JSON findings containing `W001` and `W002`.
 - **Check positive and negative paths.** `weavon check sample.md --checks lint,injection --fail-on any` exits 0. `weavon check skipped.md --checks lint --fail-on any --format json` exits 1 on an H1-to-H3 jump and reports `W001`.
 - **Format, audit, chunk, and extract.** `weavon fmt` normalizes spacing and list markers, `weavon audit sample.md -t plain` reports `math-degraded`, `weavon chunk --max-tokens 64` emits 2 JSONL chunks with nested `heading_path`, and `weavon extract sample.html --clean` recovers title and table content.

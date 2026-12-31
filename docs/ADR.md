@@ -1153,12 +1153,12 @@ and the [local licence](../third_party/licences/typst-codex.txt).
       no network request, and reports a key that is not in the lockfile as an
       error with its span.
   11. **Diagram code blocks.** `x_diagrams` renders code blocks with the
-      classes `mermaid`, `dot`/`graphviz`, and `d2` to SVG with pure-Rust
-      renderers (`crates/weavon/src/diagrams.rs`). A cache keys each result by
-      a content hash of the source, the renderer version, and the options.
-      Unsupported diagram classes (including `pikchr`) and unsupported Mermaid
-      diagram types emit `W_DIAGRAM_UNSUPPORTED` and leave the code block
-      unchanged. An external renderer runs only when the user selects it.
+      classes `mermaid`, `dot`/`graphviz`, `d2`, and `pikchr` to SVG with
+      pure-Rust renderers (`crates/weavon/src/diagrams.rs`). A cache keys each
+      result by a content hash of the source, the renderer version, and the
+      options. Unsupported diagram classes and unsupported Mermaid diagram
+      types emit `W_DIAGRAM_UNSUPPORTED` and leave the code block unchanged.
+      An external renderer runs only when the user selects it.
   12. **Bidirectional DOCX collaboration.** `x_criticmarkup` reads and writes
       CriticMarkup insertions, deletions, substitutions, highlights, and
       comments. The DOCX writer maps them to `<w:ins>`, `<w:del>`, and comment

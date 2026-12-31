@@ -315,6 +315,15 @@ class TestSingleSourceFacts(unittest.TestCase):
         self.assertIn("no_such_key", facts, msg=stale)
         self.assertIn("bound_span", facts, msg=stale)
 
+    def test_planted_fact_comment_inside_markdown_code_span_fails(self) -> None:
+        self._mutate_file(
+            "README.md",
+            lambda text: text + '\nPass `compat: "pandoc-<!-- fact:pandoc_version_num -->3.15<!-- /fact -->"`.\n',
+        )
+        _, findings = check_facts.check_repo(self.tmp_root)
+        hits = [f for f in findings if f.status == "stale" and f.fact == "bound_span_in_code"]
+        self.assertTrue(hits, findings)
+
     def test_point1_changing_wall_rows_and_rebuilding_site_fails_bound_spans_in_readme_and_benchmarks(self) -> None:
         """Point 1 + Item 3: mutating WALL_ROWS and rebuilding site JSON fails bound spans in README.md and docs/BENCHMARKS.md."""
         def mutate_wall(text: str) -> str:
@@ -1536,6 +1545,128 @@ class ReleasedChangelogSectionTests(unittest.TestCase):
         text = self.TEXT.replace("66,073 of 66,119", "<!-- fact:conformance_of -->66,997 of 67,022<!-- /fact -->")
         _, errors = check_facts._history_ranges("CHANGELOG.md", text)
         self.assertEqual([(e.fact, e.line, e.status) for e in errors], [("released_changelog_fact", 9, "stale")])
+
+
+class InlinePandocRewriteTests(unittest.TestCase):
+    """`--update-facts` rewrites inline Markdown Pandoc versions, the README badge, and synced allowlist lines."""
+
+    EXTRA_DOCS = (
+        "bindings/node/README.md",
+        ".claude/skills/verify/features/cli-conversion-and-workflows.md",
+    )
+
+    def _make_fixture(self) -> Path:
+        root = Path(tempfile.mkdtemp(prefix="weavon-inline-pandoc-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        _build_minimal_repo_copy(root)
+        for rel in self.EXTRA_DOCS:
+            _copy_file(ROOT, root, rel)
+        full_allow = json.loads((ROOT / check_facts.ALLOWLIST_REL).read_text(encoding="utf-8"))["entries"]
+        cur_allow = json.loads((root / check_facts.ALLOWLIST_REL).read_text(encoding="utf-8"))["entries"]
+        existing = {(e["path"], e["text"]) for e in cur_allow}
+        for entry in full_allow:
+            if entry["path"] in self.EXTRA_DOCS and (entry["path"], entry["text"]) not in existing:
+                cur_allow.append(entry)
+        (root / check_facts.ALLOWLIST_REL).write_text(
+            json.dumps({"entries": cur_allow}, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        return root
+
+    def _run_build_site(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-B", str(ROOT / "tools/site/build_site.py"), *args],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+    def test_update_facts_repairs_drifted_inline_pandoc_versions_and_passes_check(self) -> None:
+        fixture = self._make_fixture()
+        pver = D.PANDOC_VERSION
+
+        readme = fixture / "README.md"
+        readme.write_text(readme.read_text(encoding="utf-8").replace(f"`pandoc {pver}`", "`pandoc 3.10`"), encoding="utf-8")
+        node_readme = fixture / "bindings/node/README.md"
+        node_readme.write_text(node_readme.read_text(encoding="utf-8").replace(f'"pandoc-{pver}"', '"pandoc-3.10"'), encoding="utf-8")
+        cli_guide = fixture / ".claude/skills/verify/features/cli-conversion-and-workflows.md"
+        cli_guide.write_text(cli_guide.read_text(encoding="utf-8").replace(f"`pandoc {pver}`", "`pandoc 3.10`"), encoding="utf-8")
+
+        before = self._run_build_site("--check-facts", "--root", str(fixture))
+        self.assertEqual(before.returncode, 1)
+        self.assertIn("STALE [pandoc_version] README.md:311:", before.stderr)
+        self.assertIn("STALE [pandoc_version] bindings/node/README.md:47:", before.stderr)
+        self.assertIn("STALE [pandoc_version] .claude/skills/verify/features/cli-conversion-and-workflows.md:34:", before.stderr)
+
+        upd = self._run_build_site("--update-facts", "--root", str(fixture))
+        self.assertEqual(upd.returncode, 0, msg=upd.stderr)
+        self.assertIn("updated 3 file(s)", upd.stdout)
+
+        after = self._run_build_site("--check-facts", "--root", str(fixture))
+        self.assertEqual(after.returncode, 0, msg=f"stdout:\n{after.stdout}\nstderr:\n{after.stderr}")
+        self.assertIn("stale=0", after.stdout)
+        self.assertIn(f"`pandoc {pver}`", readme.read_text(encoding="utf-8").splitlines()[310])
+        node_line = node_readme.read_text(encoding="utf-8").splitlines()[46]
+        self.assertEqual(node_line.count(f'"pandoc-{pver}"'), 2, node_line)
+        self.assertIn('"pandoc-3.13"', node_line)
+        self.assertIn(f"`pandoc {pver}`", cli_guide.read_text(encoding="utf-8").splitlines()[33])
+
+    def test_update_facts_rewrites_inline_versions_badge_and_allowlist_for_oracle_bump(self) -> None:
+        fixture = self._make_fixture()
+        old = D.PANDOC_VERSION
+        new = "3.16"
+
+        def mut(rel: str, fn) -> None:
+            path = fixture / rel
+            path.write_text(fn(path.read_text(encoding="utf-8")), encoding="utf-8")
+
+        mut("spec/inventory/oracle.json", lambda s: s.replace(old, new))
+        _record_server_matrix_against(mut, old, new)
+
+        upd = self._run_build_site("--update-facts", "--root", str(fixture))
+        self.assertEqual(upd.returncode, 0, msg=upd.stderr)
+
+        readme_lines = (fixture / "README.md").read_text(encoding="utf-8").splitlines()
+        self.assertIn(f"Pandoc%20{new}%20conformance%20tests-", readme_lines[12])
+        self.assertIn(f"of stored Pandoc {new} conformance tests pass", readme_lines[12])
+        self.assertNotIn(f"Pandoc%20{old}", readme_lines[12])
+        self.assertIn(f"`pandoc {new}`", readme_lines[310])
+        self.assertIn("Pandoc 3.10 or older", readme_lines[313])
+
+        node_line = (fixture / "bindings/node/README.md").read_text(encoding="utf-8").splitlines()[46]
+        self.assertEqual(node_line.count(f'"pandoc-{new}"'), 2, node_line)
+        self.assertIn('"pandoc-3.13"', node_line)
+        self.assertNotIn(f'"pandoc-{old}"', node_line)
+
+        cli_line = (fixture / ".claude/skills/verify/features/cli-conversion-and-workflows.md").read_text(encoding="utf-8").splitlines()[33]
+        self.assertIn(f"`pandoc {new}`", cli_line)
+
+        allow_entries = json.loads((fixture / check_facts.ALLOWLIST_REL).read_text(encoding="utf-8"))["entries"]
+        node_allow = [e for e in allow_entries if e["path"] == "bindings/node/README.md" and "pandoc-3.13" in e["text"]]
+        self.assertEqual(len(node_allow), 1, node_allow)
+        self.assertEqual(node_allow[0]["text"], node_line.strip())
+        self.assertIn(f"Pandoc {new}", node_allow[0]["reason"])
+        self.assertIn("pandoc-3.13", node_allow[0]["reason"])
+
+        _, findings = check_facts.check_repo(fixture)
+        checked_paths = {
+            "README.md",
+            "bindings/node/README.md",
+            ".claude/skills/verify/features/cli-conversion-and-workflows.md",
+            check_facts.ALLOWLIST_REL,
+        }
+        stale = [
+            f for f in findings
+            if f.status == "stale"
+            and f.path in checked_paths
+            and f.fact in {"pandoc_version", "allowlist", "allowlist_oracle_version", "allowlist_present_fact"}
+        ]
+        self.assertEqual(stale, [], stale)
+
+        second = self._run_build_site("--update-facts", "--root", str(fixture))
+        self.assertEqual(second.returncode, 0, msg=second.stderr)
+        self.assertIn("updated 0 file(s)", second.stdout)
 
 
 if __name__ == "__main__":

@@ -47,9 +47,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
+TOOLS_DIR = HERE.parent
+for _p in (str(HERE), str(TOOLS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
+import markdown_code  # noqa: E402
 import published_release as PR  # noqa: E402
 import site_data as D  # noqa: E402
 
@@ -400,6 +403,7 @@ _BOUND_SPAN_RE = re.compile(
 )
 _BOUND_OPEN_RE = re.compile(r"<!--\s*fact:[A-Za-z0-9_.-]+\s*-->|/\*\s*fact:[A-Za-z0-9_.-]+\s*\*/")
 _BOUND_CLOSE_RE = re.compile(r"<!--\s*/fact\s*-->|/\*\s*/fact\s*\*/")
+_BOUND_MARKER_RE = re.compile(r"<!--\s*/?fact(?::[A-Za-z0-9_.-]+)?\s*-->|/\*\s*/?fact(?::[A-Za-z0-9_.-]+)?\s*\*/")
 
 # Explicit history block markers
 _HIST_TOKEN_RE = re.compile(
@@ -563,6 +567,39 @@ def _extract_rust_comments(text: str) -> list[tuple[int, str, str]]:
 # =============================================================================
 
 
+def _fact_markers_in_markdown_code(rel: str, text: str) -> list[Finding]:
+    """Reject `<!-- fact:... -->` markers inside Markdown inline code spans or fenced code blocks."""
+    if not rel.endswith(".md") or ("<!-- fact:" not in text and "<!-- /fact" not in text):
+        return []
+    findings: list[Finding] = []
+    ranges, _ = markdown_code.scan_markdown_code(text)
+    seen: set[tuple[int, str]] = set()
+    for code_range in ranges:
+        segment = text[code_range.start : code_range.end]
+        for match in _BOUND_MARKER_RE.finditer(segment):
+            ln = _line_number_at(text, code_range.start + match.start())
+            key = (ln, code_range.kind)
+            if key in seen:
+                continue
+            seen.add(key)
+            expected = (
+                "no <!-- fact:... --> marker inside a Markdown code block"
+                if code_range.kind == "fence"
+                else "no <!-- fact:... --> marker inside a Markdown inline code span"
+            )
+            findings.append(
+                Finding(
+                    fact="bound_span_in_code",
+                    path=rel,
+                    line=ln,
+                    status="stale",
+                    found=segment.strip(),
+                    expected=expected,
+                )
+            )
+    return findings
+
+
 def process_bound_spans(
     rel: str,
     text: str,
@@ -576,7 +613,7 @@ def process_bound_spans(
     """
     if "fact:" not in text and "/fact" not in text:
         return text, [], []
-    findings: list[Finding] = []
+    findings: list[Finding] = _fact_markers_in_markdown_code(rel, text)
     span_ranges: list[tuple[int, int]] = []
     parts: list[str] = []
     cursor = 0
@@ -1399,6 +1436,7 @@ _USER_HELP_PANDOC_FILES: tuple[str, ...] = (
 # live against `oracle.json`.
 _STRUCTURED_PANDOC_FILES: tuple[str, ...] = (
     *_USER_HELP_PANDOC_FILES,
+    ".claude/skills/verify/features/cli-conversion-and-workflows.md",
     ".claude/skills/verify/scripts/suites_cli.py",
     ".github/ISSUE_TEMPLATE/difference.yml",
     ".github/workflows/benchmarks.yml",
@@ -1407,9 +1445,11 @@ _STRUCTURED_PANDOC_FILES: tuple[str, ...] = (
     ".github/workflows/speed-probe.yml",
     "CITATION.cff",
     "Dockerfile",
+    "README.md",
     "bindings/node/core.d.ts",
     "bindings/node/index.d.ts",
     "bindings/node/package.json",
+    "bindings/node/README.md",
     "bindings/node/tests/test_node.mjs",
     "bindings/python/pyproject.toml",
     "bindings/python/tests/test_compat.py",
@@ -1449,6 +1489,8 @@ _STRUCTURED_PANDOC_FILES: tuple[str, ...] = (
 # The old names that `--compat` accepts as aliases of the declared oracle.
 _PANDOC_ALIASES = ("pandoc-3.13", "pandoc-3.14")
 _STRUCTURED_PANDOC_RE = re.compile(r"(?<![A-Za-z0-9_.-])(?i:pandoc)([\s/-]+)v?(\d+\.\d+(?:\.\d+)?)\b")
+_README_BADGE_SRC_RE = re.compile(r"Pandoc%20(\d+\.\d+(?:\.\d+)?)%20conformance%20tests-([0-9.]+)%25")
+_README_BADGE_ALT_RE = re.compile(r'alt="([0-9.]+)% of stored Pandoc (\d+\.\d+(?:\.\d+)?) conformance tests pass"')
 
 # Files whose Weavon release version strings cannot use Markdown `<!-- fact:... -->`
 # spans (manifests, installers, workflows, packaging templates, fenced code blocks,
@@ -1820,13 +1862,17 @@ def _check_structured_manifests(
     # 7. README badge parity and GitHub Action tag example (5b checks the badge release)
     readme_path = root / "README.md"
     if readme_path.is_file():
+        exp_pct = f"{100 * repo['conformance']['passing'] / repo['conformance']['total']:.2f}"
         for ln, line in enumerate(readme_path.read_text(encoding="utf-8").splitlines(), 1):
             if PR.BADGE_MARK in line:
-                pm = re.search(r"Pandoc%20(\d+\.\d+)%20conformance%20tests-([0-9.]+)%25", line)
+                pm = _README_BADGE_SRC_RE.search(line)
                 if pm:
                     check_val("pandoc_version", "README.md", ln, pm.group(1), pandoc_ver)
-                    exp_pct = f"{100 * repo['conformance']['passing'] / repo['conformance']['total']:.2f}"
                     check_val("conformance_units", "README.md", ln, pm.group(2), exp_pct)
+                pa = _README_BADGE_ALT_RE.search(line)
+                if pa:
+                    check_val("conformance_units", "README.md", ln, pa.group(1), exp_pct)
+                    check_val("pandoc_version", "README.md", ln, pa.group(2), pandoc_ver)
             am = re.search(r"uses:\s+weavon/weavon@(v\d+\.\d+\.\d+)", line)
             if am:
                 check_val("weavon_version", "README.md", ln, am.group(1), vtag)
@@ -1836,15 +1882,36 @@ def _check_structured_manifests(
         p = root / rel
         if not p.is_file():
             continue
-        is_md = rel.endswith(".md")
-        in_fence = False
-        for ln, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
-            if is_md:
-                if line.strip().startswith("```"):
-                    in_fence = not in_fence
-                    continue
-                if not in_fence:
-                    continue
+        raw_text = p.read_text(encoding="utf-8")
+        raw_lines = raw_text.splitlines()
+        if rel.endswith(".md"):
+            hist_ranges, _ = _history_ranges(rel, raw_text)
+            scan_text = _mask_ranges(raw_text, hist_ranges, sentinel=" ") if hist_ranges else raw_text
+            code_ranges, _ = markdown_code.scan_markdown_code(scan_text)
+            line_matches: dict[int, list[tuple[str, str]]] = {}
+            for code_range in code_ranges:
+                segment = scan_text[code_range.start : code_range.end]
+                unbound_seg = _BOUND_SPAN_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), segment)
+                for m in _STRUCTURED_PANDOC_RE.finditer(unbound_seg):
+                    ln = _line_number_at(scan_text, code_range.start + m.start())
+                    line_matches.setdefault(ln, []).append((m.group(1), m.group(2)))
+            for ln, found_pairs in sorted(line_matches.items()):
+                line = raw_lines[ln - 1]
+                matched_current = False
+                has_313_alias = False
+                for sep, found_ver in found_pairs:
+                    if _is_alias(sep, found_ver) or found_ver == "3.13" and ("alias" in line.lower() or "3.14" in line or "pandoc-3.13" in line):
+                        if "pandoc-3.13 alias" in line.lower():
+                            has_313_alias = True
+                        continue
+                    check_val("pandoc_version", rel, ln, found_ver, pandoc_ver)
+                    matched_current = True
+                if matched_current:
+                    mark_checked(rel, ln, re.compile(rf"(?<![A-Za-z0-9_.-])(?i:pandoc)[\s-]+v?{re.escape(pandoc_ver)}\b"))
+                    if has_313_alias:
+                        mark_checked(rel, ln, re.compile(r"\bpandoc-3\.13\s+alias\b", re.I))
+            continue
+        for ln, line in enumerate(raw_lines, 1):
             unbound_line = _BOUND_SPAN_RE.sub("«FACT»", line)
             matched_current = False
             has_313_alias = False
@@ -2219,15 +2286,116 @@ def _rewrite_help_pandoc_versions(text: str, pandoc_ver: str) -> str:
     return "".join(out_lines)
 
 
+def _in_ranges(start: int, end: int, ranges: list[tuple[int, int]]) -> bool:
+    return any(r_start < end and start < r_end for r_start, r_end in ranges)
+
+
+def _rewrite_readme_badge(text: str, repo: dict) -> str:
+    pandoc_ver = repo["pandocVersion"]
+    exp_pct = f"{100 * repo['conformance']['passing'] / repo['conformance']['total']:.2f}"
+    out_lines: list[str] = []
+    for line in text.splitlines(keepends=True):
+        if PR.BADGE_MARK in line:
+            line = _README_BADGE_SRC_RE.sub(
+                f"Pandoc%20{pandoc_ver}%20conformance%20tests-{exp_pct}%25",
+                line,
+            )
+            line = _README_BADGE_ALT_RE.sub(
+                f'alt="{exp_pct}% of stored Pandoc {pandoc_ver} conformance tests pass"',
+                line,
+            )
+        out_lines.append(line)
+    return "".join(out_lines)
+
+
+def _rewrite_markdown_code_pandoc_versions(rel: str, text: str, pandoc_ver: str) -> str:
+    hist_ranges, _ = _history_ranges(rel, text)
+    code_ranges, _ = markdown_code.scan_markdown_code(text)
+    if not code_ranges:
+        return text
+    raw_lines = text.splitlines()
+    parts: list[str] = []
+    cursor = 0
+    for code_range in code_ranges:
+        if code_range.start < cursor:
+            continue
+        if _in_ranges(code_range.start, code_range.end, hist_ranges):
+            continue
+        segment = text[code_range.start : code_range.end]
+        bound_spans = [(m.start(), m.end()) for m in _BOUND_SPAN_RE.finditer(segment)]
+
+        def repl(m: re.Match[str]) -> str:
+            if _in_ranges(m.start(), m.end(), bound_spans):
+                return m.group(0)
+            full = m.group(0)
+            sep, found_ver = m.group(1), m.group(2)
+            ln = _line_number_at(text, code_range.start + m.start())
+            line = raw_lines[ln - 1]
+            if _is_alias(sep, found_ver) or (found_ver == "3.13" and "alias" in line.lower()):
+                return full
+            prefix = full[: full.rfind(found_ver)]
+            return f"{prefix}{pandoc_ver}"
+
+        updated = _STRUCTURED_PANDOC_RE.sub(repl, segment)
+        if updated != segment:
+            parts.append(text[cursor : code_range.start])
+            parts.append(updated)
+            cursor = code_range.end
+    if cursor == 0:
+        return text
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
+def _sync_allowlist_entries(
+    root: Path,
+    rewritten_lines: dict[tuple[str, str], str],
+    pandoc_ver: str,
+) -> bool:
+    allow_path = root / ALLOWLIST_REL
+    if not rewritten_lines or not allow_path.is_file():
+        return False
+    data = json.loads(allow_path.read_text(encoding="utf-8"))
+    changed = False
+    for entry in data.get("entries", ()):
+        if entry.get("class") not in ("not-a-fact", "pending"):
+            continue
+        key = (str(entry.get("path", "")), str(entry.get("text", "")))
+        new_text = rewritten_lines.get(key)
+        if new_text is None or new_text == entry.get("text"):
+            continue
+        entry["text"] = new_text
+        changed = True
+        reason = entry.get("reason", "")
+        if reason:
+            def _update_reason(m: re.Match[str]) -> str:
+                full = m.group(0)
+                found_ver = m.group(2)
+                if found_ver == pandoc_ver or re.search(rf"(?<![\d.]){re.escape(found_ver)}(?!\.?\d)", new_text):
+                    return full
+                prefix = full[: full.rfind(found_ver)]
+                return f"{prefix}{pandoc_ver}"
+
+            updated_reason = _STRUCTURED_PANDOC_RE.sub(_update_reason, reason)
+            if updated_reason != reason:
+                entry["reason"] = updated_reason
+    if not changed:
+        return False
+    allow_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return True
+
+
 def rewrite_repo(root: Path = ROOT) -> tuple[int, int]:
-    """Rewrites all bound fact spans and user-visible CLI help files from their sources. Returns (files_rewritten, spans_total)."""
+    """Rewrites bound fact spans, user-visible CLI help files, README badge, and structured Markdown Pandoc versions. Returns (files_rewritten, spans_total)."""
     repo = D.load_repo_facts(root)
     tokens = build_fact_tokens(repo)
     gen_paths = _generated_site_paths()
     files_changed = 0
     spans_total = 0
     help_set = set(_USER_HELP_PANDOC_FILES)
+    md_pandoc_set = {rel for rel in _STRUCTURED_PANDOC_FILES if rel.endswith(".md")}
     pandoc_ver = repo["pandocVersion"]
+    rewritten_lines: dict[tuple[str, str], str] = {}
 
     for rel in _tracked_files(root):
         if _is_skipped(rel, gen_paths):
@@ -2241,9 +2409,21 @@ def rewrite_repo(root: Path = ROOT) -> tuple[int, int]:
         spans_total += len(span_ranges)
         if rel in help_set:
             new_text = _rewrite_help_pandoc_versions(new_text, pandoc_ver)
+        if rel == "README.md":
+            new_text = _rewrite_readme_badge(new_text, repo)
+        if rel in md_pandoc_set:
+            new_text = _rewrite_markdown_code_pandoc_versions(rel, new_text, pandoc_ver)
         if new_text != raw_text:
+            old_lines = raw_text.splitlines()
+            new_lines = new_text.splitlines()
+            if len(old_lines) == len(new_lines):
+                for old_ln, new_ln in zip(old_lines, new_lines):
+                    if old_ln != new_ln:
+                        rewritten_lines[(allowlist_path(rel), old_ln.strip())] = new_ln.strip()
             path.write_text(new_text, encoding="utf-8")
             files_changed += 1
+    if _sync_allowlist_entries(root, rewritten_lines, pandoc_ver):
+        files_changed += 1
     return files_changed, spans_total
 
 

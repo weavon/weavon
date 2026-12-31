@@ -149,7 +149,7 @@ Group related cases in one TOML file in `conformance/cases/`. Take edge cases fr
 - **Fix root causes, not symptoms.** Reproduce bugs first and trace them to the first place the state went wrong. Do not silence broken invariants with defensive checks unless the state is genuinely valid.
 - **Redesign cleanly when requirements shift.** Integrate new capabilities as first-class parts of the design rather than bolting special-case branches onto unrelated flows.
 - **Make operations idempotent and isolate shared state.** Commands, caches, and batch writes should converge cleanly on retry or crash. Keep concurrent workers on separate files or branches rather than sharing mutable state.
-- **Optimize for the reader and the user.** Choose clear user and developer ergonomics over implementation convenience. Keep call hierarchies flat, keep mutable scope small, and write comments only when a non-obvious reason cannot be shown in code.
+- **Optimize for the reader and the user.** Choose a clear user and developer experience over implementation convenience. Keep call hierarchies flat, keep mutable scope small, and write comments only when a non-obvious reason cannot be shown in code.
 
 ## Verification and performance discipline
 

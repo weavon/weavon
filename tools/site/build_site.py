@@ -1265,7 +1265,7 @@ def software(repo: dict | None = None) -> dict:
             "DOCX and PPTX editing and Word tracked changes",
             "Native MCP server (weavon mcp), LSP server (weavon lsp), and hot-reload preview",
             "Native weavon extract, deterministic weavon redact, and weavon git-setup",
-            "Python ctypes wheels (optional PyO3), Node.js WebAssembly (optional N-API), and client-side WebAssembly bindings",
+            "Prebuilt Python wheels with the native PyO3 extension and libweavon_c, Node.js WebAssembly (optional N-API), and client-side WebAssembly bindings",
             "Notion (-f notion), Confluence (-f confluence), and Google Docs (-f html) import, x_charts data charts, weavon merge, and weavon audit",
         ],
         "sameAs": [REPO],
