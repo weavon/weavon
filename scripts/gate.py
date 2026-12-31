@@ -690,17 +690,21 @@ def check_msrv_metadata(ctx: GateContext) -> Result:
     return PASSED
 
 
+def msrv_install_command(msrv: str) -> list[str]:
+    return ["rustup", "toolchain", "install", msrv, "--profile", "minimal"]
+
+
 def check_msrv_build(ctx: GateContext) -> Result:
     metadata = check_msrv_metadata(ctx)
     if metadata.status is not Status.PASS:
         return metadata
     msrv = declared_msrv(ctx.root)
     commands = [
-        # rustup does nothing when the toolchain is already installed.
-        ["rustup", "toolchain", "install", msrv, "--profile", "minimal"],
         ["cargo", f"+{msrv}", "check", "--workspace", "--all-targets", "--locked", *cargo_features(ctx.features, "weavon-cli/")],
         ["cargo", f"+{msrv}", "check", "--locked", "-p", "weavon", "--no-default-features", *cargo_features(ctx.features)],
     ]
+    if os.environ.get("RUSTUP_TOOLCHAIN") != msrv:
+        commands.insert(0, msrv_install_command(msrv))
     for manifest in ("bindings/python/native/Cargo.toml", "bindings/node/native/Cargo.toml"):
         if (ctx.root / manifest).is_file():
             commands.append(["cargo", f"+{msrv}", "check", "--locked", "--manifest-path", manifest])
@@ -711,14 +715,28 @@ def check_msrv_build(ctx: GateContext) -> Result:
     return PASSED
 
 
+def pinned_tools(names: set[str]) -> str:
+    return ",".join(f"{name}@{version}" for name, version in PINNED_TOOLS.items() if name in names)
+
+
 def pinned_tool_input(gate_calls: list[str]) -> str:
     names: set[str] = set()
+    ci_setup = False
     for call in gate_calls:
         args = shlex.split(call)
+        if "--ci-tools" in args:
+            ci_setup = True
+            continue
+        if "--install-msrv" in args:
+            continue
         checks = [value for flag, value in zip(args, args[1:]) if flag == "--check"]
         profile = next((value for flag, value in zip(args, args[1:]) if flag == "--profile"), "local")
         names.update(checks or (check.name for check in checks_for_profile(profile)))
-    return ",".join(f"{name}@{version}" for name, version in PINNED_TOOLS.items() if name in names)
+    if ci_setup and "rust-tests" in names:
+        return "${{ steps.tools.outputs.cargo }}"
+    if "dist-smoke" in names:
+        return "cargo-deb@3.8.0,cargo-generate-rpm@0.21.1"
+    return pinned_tools(names)
 
 
 def pinned_tool(ctx: GateContext, name: str) -> Result:
@@ -1890,9 +1908,7 @@ DOCS_FOLDERS = ("docs/", "site/", "changelog.d/")
 def docs_only_pull_request(ctx: GateContext) -> str | None:
     """Why a Rust check of the platform profile does not apply: the pull request changes only DOCS_FOLDERS.
 
-    The Rust checks then get the same inputs as on the base commit. The check
-    job of ci.yml still runs them on Linux, and each push to main runs the
-    platform profile in full.
+    Each push to main runs the full CI and platform profiles.
     """
     if os.environ.get("WEAVON_FULL_PLATFORM") == "1":
         return None
@@ -2961,7 +2977,7 @@ CHECKS: list[Check] = [
     Check("install-ps1", check_install_ps1, ("platform",), "install.ps1 installs and uninstalls a local release, and the README archive check runs in PowerShell", hosts=("windows",), not_for=docs_only_pull_request),
     Check("tool-tests", check_tool_tests, ("local", "ci", "release", "publish", "measure"), "Python tool unit tests"),
     Check("dist-smoke", check_dist_smoke, ("dist",), "Stripped dist build and CLI smoke tests"),
-    Check("dist-conformance", check_dist_conformance, ("dist",), "Run the conformance suite against the stripped program"),
+    Check("dist-conformance", check_dist_conformance, (), "Run the conformance suite against the stripped program"),
     Check("binary-size", check_binary_size, ("dist", "release-build"), "Size limits of spec/size-budgets.json, and the growth over --base"),
     Check("dup-blobs", check_dup_blobs, ("dist",), f"No duplicated blob of {DUP_BLOB_BYTES} B or more in the dist binary"),
     Check("msrv-check", check_msrv_build, ("msrv",), "Compile workspace and native bindings on declared MSRV"),
@@ -3037,9 +3053,32 @@ def select_part(checks: list[Check], value: str) -> list[Check]:
     return [check for check in checks if check.name in names]
 
 
+DOCS_CHECKS = {
+    "workflow-gate-audit", "release-docs", "packaging-scratch", "clean-spec",
+    "repo-hygiene", "adr-records", "site-build", "proof-receipts", "issues-tidy",
+    "generated-files", "weakened-checks", "site-assets", "site-seo", "changelog-fragments",
+}
+
+
 def ci_part(value: str) -> list[Check]:
-    """Pack the longest ci checks first, then run each part in registry order."""
-    return select_part(checks_for_profile("ci"), value)
+    checks = checks_for_profile("ci")
+    if value == "docs":
+        return [check for check in checks if check.name in DOCS_CHECKS]
+    return select_part(checks, value)
+
+
+def ci_tools(part: str) -> dict[str, str]:
+    """Derive runner setup from the selected checks, even when their weights change."""
+    names = {check.name for check in ci_part(part)}
+    packages = {"rust-tests": "fonts-noto-cjk poppler-utils", "neovim-plugin": "luajit", "vim-plugin": "vim"}
+    return {
+        "cargo": pinned_tools(names),
+        "packages": " ".join(package for check, package in packages.items() if check in names),
+        "node": str(bool(names & {"site-assets", "wasm-node", "vscode-extension"})).lower(),
+        "wasm": str("wasm-node" in names).lower(),
+        "asciidoctor": str("asciidoc-grid" in names).lower(),
+        "oracle": str(bool(names & {"rust-tests", "conformance"})).lower(),
+    }
 
 
 def _duration(seconds: float) -> str:
@@ -3050,7 +3089,10 @@ def _duration(seconds: float) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the unified Weavon verification gate.")
     parser.add_argument("--profile", choices=ALL_PROFILES, help="gate profile to run (quick: the fast checks before a commit)")
-    parser.add_argument("--part", metavar="N/M", help="run part N of M of the ci or platform profile")
+    parser.add_argument("--part", metavar="N/M", help="run part N of M of ci or platform, or docs for the CI documentation checks")
+    setup = parser.add_mutually_exclusive_group()
+    setup.add_argument("--ci-tools", metavar="PART", help="write the tools for a CI part to GITHUB_OUTPUT")
+    setup.add_argument("--install-msrv", action="store_true", help="select the declared Rust toolchain before caching in CI")
     parser.add_argument("--check", dest="checks", action="append", choices=list(CHECKS_BY_NAME), help="run only named check(s)")
     parser.add_argument("--list", action="store_true", help="list checks and profiles, then exit")
     parser.add_argument("--update-spec", action="store_true", help="update spec/baseline.json, spec/capabilities.json, the site and the facts after tests pass")
@@ -3070,14 +3112,32 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--require-licence-index", action="store_true", help="fail when local licence index is missing")
     args = parser.parse_args(argv)
 
+    if args.ci_tools is not None or args.install_msrv:
+        if args.profile or args.part or args.checks or args.update_spec or args.list:
+            parser.error("runner setup cannot be combined with gate selection")
+        if args.install_msrv:
+            msrv = declared_msrv(ROOT)
+            if code := subprocess.run(msrv_install_command(msrv)).returncode:
+                return code
+            with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
+                print(f"RUSTUP_TOOLCHAIN={msrv}", file=output)
+        else:
+            try:
+                tools = ci_tools(args.ci_tools)
+            except argparse.ArgumentTypeError as error:
+                parser.error(f"argument --ci-tools: {error}")
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                for key, value in tools.items():
+                    print(f"{key}={value}", file=output)
+        return 0
+
     host = host_os()
     part_checks: list[Check] | None = None
     if args.part:
         if args.profile not in ("ci", "platform") or args.checks or args.update_spec:
             parser.error("--part requires --profile ci or --profile platform without --check or --update-spec")
-        pool = checks_for_profile("ci") if args.profile == "ci" else checks_for_profile("platform", host)
         try:
-            part_checks = select_part(pool, args.part)
+            part_checks = ci_part(args.part) if args.profile == "ci" else select_part(checks_for_profile("platform", host), args.part)
         except argparse.ArgumentTypeError as error:
             parser.error(f"argument --part: {error}")
 

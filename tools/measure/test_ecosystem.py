@@ -867,7 +867,10 @@ class LinuxPackageTest(unittest.TestCase):
         release = self.package_step["run"]
         install = r"cargo install \S+ --version \S+ --locked"
         self.assertEqual(len(re.findall(install, release)), 2)
-        self.assertEqual(re.findall(install, ci["run"]), re.findall(install, release))
+        package_tools, = [step for step in steps if step.get("uses", "").startswith("taiki-e/install-action@")]
+        self.assertRegex(package_tools["uses"], r"^taiki-e/install-action@[0-9a-f]{40}$")
+        pins = re.findall(r"cargo install (\S+) --version (\S+) --locked", release)
+        self.assertEqual(package_tools["with"]["tool"].split(","), [f"{name}@{version}" for name, version in pins])
         self.assertEqual(set(re.findall(r'"\$dist/([^"]+)"', ci["run"])) - {"weavon"},
                          set(re.findall(r'"\$dist/([^"]+)"', release)) - {"weavon"})
         self.assertIn('cargo deb -p weavon-cli --profile dist --no-build --no-strip --output "$out/weavon.deb"', ci["run"])
