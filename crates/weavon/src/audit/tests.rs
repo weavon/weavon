@@ -1170,3 +1170,96 @@ fn mediawiki_keeps_table_captions_and_gfm_respects_definition_lists_extension() 
         "markdown-definition_lists degrades definition lists"
     );
 }
+
+#[test]
+fn audit_rules_have_no_trailing_whitespace_and_keep_terminal_placeholders() {
+    let table = weavon_data::cold::get(weavon_data::cold::AUDIT_RULES);
+    for (idx, line) in table.lines().enumerate() {
+        assert!(
+            !line.ends_with([' ', '\t']),
+            "audit_rules line {} has trailing whitespace: {:?}",
+            idx + 1,
+            line
+        );
+    }
+    let html = audit("```{=latex}\n\\newpage\n```\n", "html");
+    assert_eq!(
+        html[0].message,
+        "the html writer drops a raw latex block: \\newpage"
+    );
+    let inline = audit("A <b>x</b>.\n", "latex");
+    assert_eq!(
+        inline[0].message,
+        "the latex writer drops raw html text: <b>"
+    );
+    let table_ev = audit("| A |\n|---|\n| 1 |\n\n: Cap\n", "gfm");
+    assert_eq!(
+        table_ev[0].message,
+        "the gfm writer has only simple tables, so the table structure degrades: a table caption"
+    );
+}
+
+#[test]
+fn inventory_checks_all_units_order_multiplicity_boundaries_and_json_key_order() {
+    let ctx = native(&[]);
+    let check = |format: &str, src: &[u8], out_fmt: &str, out: &[u8]| {
+        let source = SourceInput {
+            name: "doc",
+            format,
+            bytes: src,
+        };
+        let artifact = OutputArtifact {
+            format: out_fmt,
+            bytes: out,
+            replayed_package: false,
+            layout_verified: false,
+        };
+        inspect_conversion(&[source], &artifact, &ReaderOptions::default(), &[], &ctx).unwrap()
+    };
+
+    let (items, _) = check(
+        "markdown",
+        b"The customer may cancel this agreement immediately.\n\nPenalty applies.\n",
+        "plain",
+        b"The customer may cancel this agreement immediately.\n",
+    );
+    assert_eq!(items[0].state, InventoryState::Lost);
+
+    let words_40 = (1..=40)
+        .map(|n| format!("word{n}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let first_35 = (1..=35)
+        .map(|n| format!("word{n}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let (items, _) = check(
+        "markdown",
+        words_40.as_bytes(),
+        "plain",
+        first_35.as_bytes(),
+    );
+    assert_eq!(items[0].state, InventoryState::Lost);
+
+    let (items, _) = check(
+        "markdown",
+        b"Repeat clause.\n\nRepeat clause.\n",
+        "plain",
+        b"Repeat clause.\n",
+    );
+    assert_eq!(items[0].state, InventoryState::Lost);
+
+    let (items, _) = check(
+        "markdown",
+        b"Debit 4500 dollars.\n",
+        "plain",
+        b"dollars 45000 debited.\n",
+    );
+    assert_eq!(items[0].state, InventoryState::Lost);
+
+    let c_first =
+        br#"{"pandoc-api-version":[1,24],"meta":{},"blocks":[{"t":"Para","c":[{"c":"LostAlpha","t":"Str"}]}]}"#;
+    let (items, events) = check("json", c_first, "plain", b"stub");
+    assert_eq!(items[0].state, InventoryState::Lost);
+    assert!(events.iter().any(|e| e.code == "source-body-lost"));
+}

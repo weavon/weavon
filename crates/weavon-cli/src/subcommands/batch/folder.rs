@@ -555,6 +555,7 @@ fn convert_one(
         Ok(())
     };
     let mut bytes = None;
+    let mut loss_failed = false;
     let hooks = crate::convert::RunHooks {
         preloaded: None,
         capture,
@@ -566,7 +567,7 @@ fn convert_one(
         host: Some(host(None)),
         process_exits: false,
         loss_report: None,
-        loss_failed: None,
+        loss_failed: Some(&mut loss_failed),
         diagnostics: receipt.map(|_| (&mut diagnostics, &mut sources)),
         persistent_cache: persistent_cache
             .filter(|_| {
@@ -585,7 +586,8 @@ fn convert_one(
     result?;
     if let Some(bytes) = bytes {
         journal.write(&output_path, Some(&input_path), &bytes)?;
-        if let Some(((pc, key), settings_key)) = receipt
+        if !loss_failed
+            && let Some(((pc, key), settings_key)) = receipt
             && let Some(mut files) = files
         {
             files.product(&output_path, Some(weavon::shared::sha256_hex(&bytes)), None);
@@ -602,6 +604,11 @@ fn convert_one(
                 let _ = pc.put_receipt(key, &data);
             }
         }
+    }
+    if loss_failed {
+        return Err(
+            Error::App(cold!("Failing because the loss report matched --fail-on.").into()).into(),
+        );
     }
     document
         .map(|doc| llms_entry(settings, job, output, doc))

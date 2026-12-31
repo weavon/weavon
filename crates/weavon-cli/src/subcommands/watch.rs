@@ -410,6 +410,7 @@ fn build(rest: &[String], previous: &Snapshot, progress: &mut Option<Progress>) 
         );
     }
     let mut bytes = None;
+    let mut loss_failed = false;
     // The options give the network policy of the conversion.
     *host.inner_mut() = crate::native_host(&settings, &inputs);
     let hooks = RunHooks {
@@ -418,14 +419,21 @@ fn build(rest: &[String], previous: &Snapshot, progress: &mut Option<Progress>) 
         output: Some(&mut bytes),
         host: Some(Box::new(host)),
         process_exits: false,
+        loss_failed: Some(&mut loss_failed),
         ..RunHooks::default()
     };
     let mut error = crate::convert::run_with(settings, positional, hooks).err();
-    let snapshot = tracked(&inputs, Some(&output), error.is_some());
+    let snapshot = tracked(&inputs, Some(&output), error.is_some() || loss_failed);
     if error.is_none()
         && let Some(bytes) = bytes
     {
         error = crate::convert::replace_atomically(Path::new(&output), &bytes).err();
+    }
+    if error.is_none() && loss_failed {
+        error = Some(
+            weavon::Error::App(cold!("Failing because the loss report matched --fail-on.").into())
+                .into(),
+        );
     }
     Step::Pass(Pass {
         output: Some(output),

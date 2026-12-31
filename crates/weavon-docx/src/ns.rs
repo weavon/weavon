@@ -59,32 +59,33 @@ pub(crate) struct DocxNs {
 }
 
 impl DocxNs {
-    /// Extracts dynamic root prefix bindings from an [`Arena`], falling back
-    /// to standard OOXML namespace URIs when a part renames the prefix.
+    /// Resolves `w`, `r`, and `m` namespaces by standard OOXML namespace URI
+    /// first, falling back to conventional prefix bindings only for slots not
+    /// matched by URI.
     pub(crate) fn from_arena(arena: &Arena) -> Self {
         let mut w_uri = 0;
         let mut r_uri = 0;
         let mut m_uri = 0;
-        for &(prefix_id, uri_id) in arena.root_ns_decls() {
-            if prefix_id == 0 {
-                continue;
-            }
-            weavon_ast::match_name! { arena.sym_str(prefix_id),
-                "w" => w_uri = uri_id,
-                "r" => r_uri = uri_id,
-                "m" => m_uri = uri_id,
-                _ => {}
+        for &(_, uri_id) in arena.root_ns_decls() {
+            let uri = arena.sym_str(uri_id);
+            if w_uri == 0 && (uri == W_NS_TRANSITIONAL || uri == W_NS_STRICT) {
+                w_uri = uri_id;
+            } else if r_uri == 0 && (uri == R_NS_TRANSITIONAL || uri == R_NS_STRICT) {
+                r_uri = uri_id;
+            } else if m_uri == 0 && (uri == M_NS_TRANSITIONAL || uri == M_NS_STRICT) {
+                m_uri = uri_id;
             }
         }
         if w_uri == 0 || r_uri == 0 || m_uri == 0 {
-            for &(_, uri_id) in arena.root_ns_decls() {
-                let uri = arena.sym_str(uri_id);
-                if w_uri == 0 && (uri == W_NS_TRANSITIONAL || uri == W_NS_STRICT) {
-                    w_uri = uri_id;
-                } else if r_uri == 0 && (uri == R_NS_TRANSITIONAL || uri == R_NS_STRICT) {
-                    r_uri = uri_id;
-                } else if m_uri == 0 && (uri == M_NS_TRANSITIONAL || uri == M_NS_STRICT) {
-                    m_uri = uri_id;
+            for &(prefix_id, uri_id) in arena.root_ns_decls() {
+                if prefix_id == 0 {
+                    continue;
+                }
+                weavon_ast::match_name! { arena.sym_str(prefix_id),
+                    "w" => if w_uri == 0 { w_uri = uri_id; },
+                    "r" => if r_uri == 0 { r_uri = uri_id; },
+                    "m" => if m_uri == 0 { m_uri = uri_id; },
+                    _ => {}
                 }
             }
         }

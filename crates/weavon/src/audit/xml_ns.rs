@@ -141,10 +141,26 @@ impl<'a> StartTag<'_, 'a> {
             .or_else(|| self.attr(NsKind::None, local))
     }
 
+    #[cfg(any(feature = "format-office", feature = "format-html"))]
     #[cold]
     #[inline(never)]
     pub(crate) fn attr_unqualified(&self, local: &str) -> Option<&'a str> {
         self.attr(NsKind::None, local)
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn attr_ci(&self, target_local: &str) -> Option<&'a str> {
+        let mut rest = self.attrs_tail;
+        while let Some((aname, aval)) = next_attr(&mut rest) {
+            if aname == "xmlns" || aname.starts_with("xmlns:") {
+                continue;
+            }
+            if split_qname(aname).1.eq_ignore_ascii_case(target_local) {
+                return Some(aval);
+            }
+        }
+        None
     }
 }
 
@@ -258,9 +274,10 @@ pub(crate) fn decode_xml_text(raw: &str, out: &mut String) {
             "gt" => Some('>'),
             "quot" => Some('"'),
             "apos" => Some('\''),
-            "nbsp" => Some(' '),
             "pound" => Some('£'),
             "euro" => Some('€'),
+            "yen" => Some('¥'),
+            _ if !entity.is_empty() && entity.bytes().all(|b| b.is_ascii_alphabetic()) => Some(' '),
             _ => None,
         };
         let ch = named.or_else(|| {
@@ -317,6 +334,9 @@ pub(crate) fn walk_xml<'a>(
     run_check(check)?;
     while at < xml.len() {
         let Some(offset) = xml[at..].find('<') else {
+            if fallback_depth == 0 && at < xml.len() {
+                visit(XmlEvent::Text(&stack, &xml[at..]));
+            }
             break;
         };
         tags += 1;
@@ -355,7 +375,9 @@ pub(crate) fn walk_xml<'a>(
         if let Some(close_name) = inner.strip_prefix('/') {
             let (cp, cl) = split_qname(close_name.trim());
             let cns = lookup_ns(&bindings, cp, false);
-            if let Some(pos) = stack.iter().rposition(|&(ns, l, _)| l == cl && ns == cns) {
+            if let Some(pos) = stack.iter().rposition(|&(ns, l, _)| {
+                ns == cns && (l == cl || (ns == NsKind::None && l.eq_ignore_ascii_case(cl)))
+            }) {
                 for &(ns, l, _) in &stack[pos..] {
                     if ns == NsKind::MarkupCompat && l == "Fallback" {
                         fallback_depth = fallback_depth.saturating_sub(1);

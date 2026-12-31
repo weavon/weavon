@@ -731,6 +731,7 @@ fn configure_run(
 ) -> Result<()> {
     let FormatPlan {
         pdf_output,
+        standalone,
         mode,
         embedded_pdf,
         needs_source_layout,
@@ -760,6 +761,7 @@ fn configure_run(
         } else {
             to_spec.name.to_string()
         };
+        loss.standalone = standalone;
         // For PDF output, `to_spec` is the intermediate writer of the engine.
         loss.writer = if embedded_pdf {
             "embedded".to_owned()

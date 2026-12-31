@@ -3,7 +3,6 @@
 use weavon_core::{Context, FormatId, Result};
 
 use super::super::SourceInput;
-#[cfg(any(feature = "format-office", feature = "format-html"))]
 use super::super::xml_ns::{Check, NsKind, XmlEvent, decode_xml_text, walk_xml};
 #[cfg(feature = "format-office")]
 use super::super::xml_ns::{
@@ -13,8 +12,21 @@ use super::super::xml_ns::{
 #[cfg(any(feature = "format-office", feature = "format-html"))]
 use super::super::{InventoryState, LossCategory};
 use super::InspectCtx;
+use super::TextScan;
 #[cfg(feature = "format-office")]
-use super::{DETAIL_EXCLUDED, DETAIL_NOT_VERIFIED, DETAIL_VERIFIED, detail_text};
+use super::{DETAIL_EXCLUDED, DETAIL_NOT_VERIFIED, DETAIL_VERIFIED, cap_u32, detail_text};
+
+#[derive(Default)]
+pub(super) struct ZipOutput {
+    pub(super) text: String,
+    pub(super) links: Vec<String>,
+    pub(super) image_count: usize,
+    pub(super) math_count: usize,
+    pub(super) table_count: usize,
+    pub(super) tracked_change_markers: usize,
+    pub(super) comment_markers: usize,
+    pub(super) attr_values: Vec<String>,
+}
 
 #[cfg(any(feature = "format-office", feature = "format-html"))]
 #[cold]
@@ -45,11 +57,6 @@ pub(in crate::audit) fn read_utf8(
 ) -> Option<String> {
     let bytes = archive.read(name).ok()??;
     Some(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-#[cfg(feature = "format-office")]
-fn cap_u32(n: usize) -> u32 {
-    n.min(u32::MAX as usize) as u32
 }
 
 #[cfg(feature = "format-office")]
@@ -119,13 +126,11 @@ fn push_unverified_parts(
     }
 }
 
-#[cfg(any(feature = "format-office", feature = "format-html"))]
 #[derive(Default)]
 struct XmlScan {
     text: String,
-    #[cfg(feature = "format-office")]
+    meta_text: String,
     tracked_changes: usize,
-    #[cfg(feature = "format-office")]
     comments: usize,
     #[cfg(feature = "format-office")]
     notes: usize,
@@ -133,6 +138,56 @@ struct XmlScan {
     has_media: bool,
     #[cfg(feature = "format-office")]
     hidden_slide: bool,
+    math_count: usize,
+    table_count: usize,
+    image_count: usize,
+    links: Vec<String>,
+    revision_attrs: Vec<String>,
+    comment_attrs: Vec<String>,
+}
+
+#[cold]
+#[inline(never)]
+fn push_html_attr_keys(tag: &super::super::xml_ns::StartTag<'_, '_>, out: &mut Vec<String>) {
+    for key in "data-author\0author\0data-date\0date".split('\0') {
+        push_decoded_attr(tag.attr_ci(key), out);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn push_decoded_attr(raw: Option<&str>, out: &mut Vec<String>) {
+    if let Some(val) = raw
+        && !val.trim().is_empty()
+    {
+        let mut decoded = String::new();
+        decode_xml_text(val, &mut decoded);
+        out.push(decoded);
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn scan_html_text(html: &str, context: &Context) -> Result<TextScan> {
+    #[cfg(not(test))]
+    let check = context;
+    #[cfg(test)]
+    let check_fn = || context.check_deadline();
+    #[cfg(test)]
+    let check: Check<'_> = &check_fn;
+    let x = scan_xml(html, 0, check)?;
+    Ok(TextScan {
+        body_text: x.text,
+        meta_text: x.meta_text,
+        links: x.links,
+        image_count: x.image_count,
+        math_count: x.math_count,
+        math_text: String::new(),
+        table_count: x.table_count,
+        tracked_change_markers: x.tracked_changes,
+        comment_markers: x.comments,
+        attr_values: x.revision_attrs,
+    })
 }
 
 #[cfg(any(feature = "format-office", feature = "format-html"))]
@@ -151,8 +206,7 @@ fn read_scan(
 }
 
 /// `mode`: 0 = all, 1 = Word footnotes, 2 = Word endnotes, 3 = ODF headers,
-/// 4 = ODF footers, 5 = skip `w:del`, 6 = skip `w:ins`.
-#[cfg(any(feature = "format-office", feature = "format-html"))]
+/// 4 = ODF footers, 5 = skip `w:del`, 6 = skip `w:ins`, 7 = metadata part.
 #[cold]
 #[inline(never)]
 fn scan_xml(xml: &str, mode: u8, check: Check<'_>) -> Result<XmlScan> {
@@ -172,30 +226,121 @@ fn scan_xml(xml: &str, mode: u8, check: Check<'_>) -> Result<XmlScan> {
             {
                 out.notes += 1;
             }
-            if weavon_ast::is_name!(tag.local, "p" | "br" | "cr" | "tab" | "tr" | "tc" | "li") {
+            if matches!(tag.ns, NsKind::Xhtml | NsKind::None)
+                || weavon_ast::is_name!(
+                    tag.local,
+                    "p" | "br" | "cr" | "tab" | "tr" | "tc" | "li" | "c" | "row" | "si"
+                )
+            {
                 out.text.push(' ');
             }
-            #[cfg(feature = "format-office")]
             match (tag.ns, tag.local) {
                 (NsKind::Word, l)
                     if weavon_ast::is_name!(l, "ins" | "del" | "moveFrom" | "moveTo") =>
                 {
                     out.tracked_changes += 1;
+                    push_decoded_attr(
+                        tag.attr_or_unqualified(NsKind::Word, "author"),
+                        &mut out.revision_attrs,
+                    );
+                    push_decoded_attr(
+                        tag.attr_or_unqualified(NsKind::Word, "date"),
+                        &mut out.revision_attrs,
+                    );
                 }
-                (NsKind::Word, "comment") | (NsKind::Presentation, "cm") => out.comments += 1,
+                (NsKind::Word, "comment") => {
+                    out.comments += 1;
+                    push_decoded_attr(
+                        tag.attr_or_unqualified(NsKind::Word, "author"),
+                        &mut out.comment_attrs,
+                    );
+                    push_decoded_attr(
+                        tag.attr_or_unqualified(NsKind::Word, "date"),
+                        &mut out.comment_attrs,
+                    );
+                }
+                (NsKind::Presentation, "cm") | (NsKind::OdfOffice, "annotation") => {
+                    out.comments += 1;
+                }
+                (NsKind::OdfText, "changed-region") => {
+                    out.tracked_changes += 1;
+                }
+                (NsKind::Math, "oMath") => out.math_count += 1,
+                (_, l) if l.eq_ignore_ascii_case("math") => out.math_count += 1,
+                (NsKind::Word, "tbl") | (NsKind::OdfTable, "table") | (NsKind::Drawing, "tbl") => {
+                    out.table_count += 1
+                }
                 (NsKind::Word, "drawing")
                 | (NsKind::Drawing, "blip")
-                | (NsKind::Vml, "imagedata") => out.has_media = true,
+                | (NsKind::Vml, "imagedata") => {
+                    #[cfg(feature = "format-office")]
+                    {
+                        out.has_media = true;
+                    }
+                }
                 (NsKind::Presentation, "sld") => {
-                    out.hidden_slide = matches!(tag.attr_unqualified("show"), Some("0" | "false"));
+                    #[cfg(feature = "format-office")]
+                    {
+                        out.hidden_slide =
+                            matches!(tag.attr_unqualified("show"), Some("0" | "false"));
+                    }
+                }
+                (NsKind::OdfText, "a") => {
+                    push_decoded_attr(tag.attr_ci("href"), &mut out.links);
+                }
+                (NsKind::Xhtml | NsKind::None, l) => {
+                    if l.eq_ignore_ascii_case("img") || l.eq_ignore_ascii_case("svg") {
+                        out.image_count += 1;
+                        if let Some(alt) = tag.attr_ci("alt") {
+                            out.text.push(' ');
+                            decode_xml_text(alt, &mut out.text);
+                            out.text.push(' ');
+                        }
+                    } else if l.eq_ignore_ascii_case("a") {
+                        push_decoded_attr(tag.attr_ci("href"), &mut out.links);
+                    } else if l.eq_ignore_ascii_case("table") {
+                        out.table_count += 1;
+                    } else if l.eq_ignore_ascii_case("ins") || l.eq_ignore_ascii_case("del") {
+                        out.tracked_changes += 1;
+                        push_html_attr_keys(&tag, &mut out.revision_attrs);
+                    } else if l.eq_ignore_ascii_case("meta") {
+                        if tag
+                            .attr_ci("name")
+                            .is_some_and(|n| n.eq_ignore_ascii_case("author"))
+                            && let Some(c) = tag.attr_ci("content")
+                        {
+                            decode_xml_text(c, &mut out.meta_text);
+                            out.meta_text.push(' ');
+                        }
+                    } else if l.eq_ignore_ascii_case("span") || l.eq_ignore_ascii_case("div") {
+                        if let Some(class) = tag.attr_ci("class") {
+                            for word in class.split_ascii_whitespace() {
+                                if word == "math" {
+                                    out.math_count += 1;
+                                } else if word == "insertion" || word == "deletion" {
+                                    out.tracked_changes += 1;
+                                } else if word == "comment-start" {
+                                    out.comments += 1;
+                                }
+                            }
+                        }
+                        push_html_attr_keys(&tag, &mut out.revision_attrs);
+                    }
                 }
                 _ => {}
             }
         }
         XmlEvent::Text(ancestors, text) => {
-            let Some(&(ns, local, _)) = ancestors.last() else {
+            let (ns, local) = ancestors
+                .last()
+                .map_or((NsKind::None, ""), |&(ns, l, _)| (ns, l));
+            if mode == 7 {
+                if matches!(local, "title" | "creator" | "subject" | "description") {
+                    decode_xml_text(text, &mut out.text);
+                    out.text.push(' ');
+                }
                 return;
-            };
+            }
             let odf_want = match mode {
                 3 => Some("header"),
                 4 => Some("footer"),
@@ -217,7 +362,8 @@ fn scan_xml(xml: &str, mode: u8, check: Check<'_>) -> Result<XmlScan> {
                     && ((mode == 5 && l == "del")
                         || (mode == 6 && l == "ins")
                         || weavon_ast::is_name!(l, "instrText" | "delInstrText" | "fldSimple")))
-                    || matches!(l, "script" | "style")
+                    || l.eq_ignore_ascii_case("script")
+                    || l.eq_ignore_ascii_case("style")
                 {
                     return;
                 }
@@ -238,10 +384,17 @@ fn scan_xml(xml: &str, mode: u8, check: Check<'_>) -> Result<XmlScan> {
                 NsKind::Spreadsheet => matches!(local, "t" | "v"),
                 NsKind::OdfText => weavon_ast::is_name!(local, "p" | "h" | "span" | "a" | "s"),
                 NsKind::Xhtml | NsKind::None => true,
+                NsKind::Other => matches!(local, "mi" | "mn" | "mtext"),
                 _ => false,
             };
             if keep {
+                if ns == NsKind::Other {
+                    out.text.push(' ');
+                }
                 decode_xml_text(text, &mut out.text);
+                if matches!(ns, NsKind::Xhtml | NsKind::None) {
+                    out.text.push(' ');
+                }
             }
         }
     })?;
@@ -254,51 +407,38 @@ fn ends_ci(name: &str, suf: &str) -> bool {
     nb.len() >= sb.len() && nb[nb.len() - sb.len()..].eq_ignore_ascii_case(sb)
 }
 
-/// `mode`: 0 = any readable zip output XML/HTML, 1 = XLSX sheets/strings, 2 = EPUB HTML/XHTML.
 #[cfg(any(feature = "format-office", feature = "format-html"))]
-#[cold]
-#[inline(never)]
-fn collect_zip_xml(
-    archive: &mut weavon_archive::zip::Archive<'_>,
-    names: &[String],
-    mode: u8,
-    check: Check<'_>,
-) -> Result<(u32, String)> {
-    let mut count = 0u32;
-    let mut out = String::new();
-    for name in names {
-        let want = if mode == 1 {
-            name == "xl/sharedStrings.xml"
-                || (name.starts_with("xl/worksheets/sheet") && name.ends_with(".xml"))
-        } else {
-            let html = ends_ci(name, ".xhtml") || ends_ci(name, ".html") || ends_ci(name, ".htm");
-            if mode == 2 {
-                html
-            } else {
-                (html || ends_ci(name, ".xml"))
-                    && !ends_ci(name, ".rels")
-                    && !name.eq_ignore_ascii_case("[Content_Types].xml")
-            }
-        };
-        if want && let Some(scan) = read_scan(archive, name, 0, check)? {
-            count += 1;
-            out.push_str(&scan.text);
-            out.push(' ');
-        }
-    }
-    Ok((count, out))
+fn is_html_ext(name: &str) -> bool {
+    ends_ci(name, ".xhtml") || ends_ci(name, ".html") || ends_ci(name, ".htm")
 }
 
 #[cfg(any(feature = "format-office", feature = "format-html"))]
 #[cold]
 #[inline(never)]
-pub(super) fn extract_zip_output_text(
+fn scan_external_rel_links(xml: &str, check: Check<'_>, out: &mut Vec<String>) -> Result<()> {
+    walk_xml(xml, check, &mut |event| {
+        if let XmlEvent::Start(tag) = event
+            && tag.local == "Relationship"
+            && tag
+                .attr_unqualified("TargetMode")
+                .is_some_and(|m| m.eq_ignore_ascii_case("External"))
+        {
+            push_decoded_attr(tag.attr_unqualified("Target"), out);
+        }
+    })
+}
+
+#[cfg(any(feature = "format-office", feature = "format-html"))]
+#[cold]
+#[inline(never)]
+pub(super) fn extract_zip_output(
     bytes: &[u8],
     entries: &mut Vec<String>,
     context: &Context,
-) -> Result<String> {
+) -> Result<ZipOutput> {
+    let mut out = ZipOutput::default();
     let Some((mut archive, names)) = open_zip_sorted(bytes, context) else {
-        return Ok(String::new());
+        return Ok(out);
     };
     entries.extend(names.iter().cloned());
     #[cfg(not(test))]
@@ -307,16 +447,50 @@ pub(super) fn extract_zip_output_text(
     let check_fn = || context.check_deadline();
     #[cfg(test)]
     let check: Check<'_> = &check_fn;
-    Ok(collect_zip_xml(&mut archive, &names, 0, check)?.1)
+
+    for name in &names {
+        if !name.ends_with('/')
+            && (name.starts_with("word/media/")
+                || name.starts_with("ppt/media/")
+                || name.starts_with("Pictures/"))
+        {
+            out.image_count += 1;
+            continue;
+        }
+        if ends_ci(name, ".rels") {
+            if let Some(xml) = read_utf8(&mut archive, name) {
+                scan_external_rel_links(&xml, check, &mut out.links)?;
+            }
+            continue;
+        }
+        if name.eq_ignore_ascii_case("[Content_Types].xml") {
+            continue;
+        }
+        let html = is_html_ext(name);
+        let meta = name == "docProps/core.xml" || name == "meta.xml" || ends_ci(name, ".opf");
+        if !(html || ends_ci(name, ".xml") || meta) {
+            continue;
+        }
+        let mode = if meta { 7 } else { 0 };
+        if let Some(scan) = read_scan(&mut archive, name, mode, check)? {
+            out.text.push_str(&scan.text);
+            out.text.push(' ');
+            out.links.extend(scan.links);
+            out.image_count += scan.image_count;
+            out.math_count += scan.math_count;
+            out.table_count += scan.table_count;
+            out.tracked_change_markers += scan.tracked_changes;
+            out.comment_markers += scan.comments;
+            out.attr_values.extend(scan.revision_attrs);
+            out.attr_values.extend(scan.comment_attrs);
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(not(any(feature = "format-office", feature = "format-html")))]
-pub(super) fn extract_zip_output_text(
-    _: &[u8],
-    _: &mut Vec<String>,
-    _: &Context,
-) -> Result<String> {
-    Ok(String::new())
+pub(super) fn extract_zip_output(_: &[u8], _: &mut Vec<String>, _: &Context) -> Result<ZipOutput> {
+    Ok(ZipOutput::default())
 }
 
 #[cfg(any(feature = "format-office", feature = "format-html"))]
@@ -354,16 +528,7 @@ pub(super) fn inspect_archive(
         }
         #[cfg(feature = "format-office")]
         FormatId::Xlsx => {
-            let (count, text) = collect_zip_xml(&mut archive, &names, 1, check)?;
-            if count > 0 {
-                ctx.record_text_part(
-                    "worksheets",
-                    Some("xl/worksheets"),
-                    count,
-                    &text,
-                    "source-body-lost",
-                );
-            }
+            super::xlsx::inspect_xlsx(&mut archive, &names, check, ctx)?;
             unverified = Some((PLUMB_XLSX, "opc-part"));
         }
         #[cfg(feature = "format-office")]
@@ -372,7 +537,17 @@ pub(super) fn inspect_archive(
             unverified = Some((PLUMB_ODT, "archive-part"));
         }
         FormatId::Epub | FormatId::Epub2 | FormatId::Epub3 => {
-            let (chapters, text) = collect_zip_xml(&mut archive, &names, 2, check)?;
+            let mut chapters = 0u32;
+            let mut text = String::new();
+            for name in &names {
+                if is_html_ext(name)
+                    && let Some(scan) = read_scan(&mut archive, name, 0, check)?
+                {
+                    chapters += 1;
+                    text.push_str(&scan.text);
+                    text.push(' ');
+                }
+            }
             if chapters > 0 {
                 ctx.record_text_part(
                     "body",
@@ -410,6 +585,37 @@ fn is_docx_hf(rels: &[(u8, String)], tag: u8, name: &str, prefix: &str) -> bool 
 #[cfg(feature = "format-office")]
 #[cold]
 #[inline(never)]
+fn record_docx_annotation(
+    target: (&str, &str),
+    count: u32,
+    ok: (bool, bool),
+    attrs: &[String],
+    drop: (&str, LossCategory),
+    ctx: &mut InspectCtx<'_>,
+) {
+    let (kind, part) = target;
+    let (text_ok, markers_ok) = ok;
+    let (drop_code, drop_cat) = drop;
+    let attrs_ok = attrs.iter().all(|val| ctx.view.has_attr_value(val));
+    if text_ok && markers_ok && attrs_ok {
+        ctx.record_checked(kind, Some(part), count, true, None);
+    } else if text_ok && ctx.has_event("attributes-flattened") {
+        ctx.push_item(
+            kind,
+            Some(part),
+            InventoryState::Changed,
+            count,
+            detail_text(DETAIL_VERIFIED),
+        );
+    } else {
+        let ev = (!ctx.has_event(drop_code)).then_some((drop_code, drop_cat));
+        ctx.record_checked(kind, Some(part), count, false, ev);
+    }
+}
+
+#[cfg(feature = "format-office")]
+#[cold]
+#[inline(never)]
 fn inspect_docx(
     archive: &mut weavon_archive::zip::Archive<'_>,
     names: &[String],
@@ -425,27 +631,23 @@ fn inspect_docx(
         weavon_core::TrackChanges::AllChanges => 0,
     };
     if let Some(scan) = read_scan(archive, main, main_mode, check)? {
-        ctx.record_text_part("body", Some(main), 1, &scan.text, "source-body-lost");
+        let body_kept = ctx.record_text_part("body", Some(main), 1, &scan.text, "source-body-lost");
         if scan.tracked_changes > 0 {
             let count = cap_u32(scan.tracked_changes);
             if ctx.replayed {
                 ctx.record_checked("tracked-changes", Some(main), count, true, None);
             } else if ctx.track_changes == weavon_core::TrackChanges::AllChanges {
-                let text_kept =
-                    scan.text.trim().is_empty() || ctx.view.contains_source_text(&scan.text);
-                if text_kept && ctx.has_event("attributes-flattened") {
-                    ctx.push_item(
-                        "tracked-changes",
-                        Some(main),
-                        InventoryState::Changed,
-                        count,
-                        detail_text(DETAIL_VERIFIED),
-                    );
-                } else {
-                    let ev = (!ctx.has_event("office-tracked-change-dropped"))
-                        .then_some(("office-tracked-change-dropped", LossCategory::TrackedChange));
-                    ctx.record_checked("tracked-changes", Some(main), count, text_kept, ev);
-                }
+                record_docx_annotation(
+                    ("tracked-changes", main),
+                    count,
+                    (
+                        body_kept,
+                        ctx.view.tracked_change_markers >= scan.tracked_changes,
+                    ),
+                    &scan.revision_attrs,
+                    ("office-tracked-change-dropped", LossCategory::TrackedChange),
+                    ctx,
+                );
             } else {
                 ctx.record_checked("tracked-changes", Some(main), count, false, None);
             }
@@ -454,7 +656,7 @@ fn inspect_docx(
 
     let mut media_count = 0usize;
     for name in names {
-        if name.starts_with("word/media/") {
+        if name.starts_with("word/media/") && !name.ends_with('/') {
             media_count += 1;
             continue;
         }
@@ -498,45 +700,43 @@ fn inspect_docx(
     if let Some(scan) = read_scan(archive, comments, 0, check)?
         && scan.comments > 0
     {
-        let kept = (ctx.replayed && ctx.view.has_zip_entry(comments))
-            || (ctx.track_changes == weavon_core::TrackChanges::AllChanges
-                && ctx.part_kept(comments, &scan.text));
-        let ev = (!ctx.has_event("office-comment-dropped"))
-            .then_some(("office-comment-dropped", LossCategory::Comment));
-        ctx.record_checked("comments", Some(comments), cap_u32(scan.comments), kept, ev);
+        let count = cap_u32(scan.comments);
+        if ctx.replayed && ctx.view.has_zip_entry(comments) {
+            ctx.record_checked("comments", Some(comments), count, true, None);
+        } else if ctx.track_changes == weavon_core::TrackChanges::AllChanges {
+            let text_ok = ctx.part_kept(comments, &scan.text);
+            record_docx_annotation(
+                ("comments", comments),
+                count,
+                (text_ok, ctx.view.comment_markers >= scan.comments),
+                &scan.comment_attrs,
+                ("office-comment-dropped", LossCategory::Comment),
+                ctx,
+            );
+        } else {
+            let ev = (!ctx.has_event("office-comment-dropped"))
+                .then_some(("office-comment-dropped", LossCategory::Comment));
+            ctx.record_checked("comments", Some(comments), count, false, ev);
+        }
     }
 
     inspect_docx_notes(
         archive,
         &rels,
-        REL_FOOTNOTES,
-        "word/footnotes.xml",
-        1,
-        "footnotes",
+        (REL_FOOTNOTES, "word/footnotes.xml", 1, "footnotes"),
         check,
         ctx,
     )?;
     inspect_docx_notes(
         archive,
         &rels,
-        REL_ENDNOTES,
-        "word/endnotes.xml",
-        2,
-        "endnotes",
+        (REL_ENDNOTES, "word/endnotes.xml", 2, "endnotes"),
         check,
         ctx,
     )?;
 
     if media_count > 0 {
-        let kept =
-            ctx.replayed || (!ctx.has_event("image-dropped") && !ctx.has_event("media-missing"));
-        ctx.record_checked(
-            "media",
-            Some("word/media"),
-            cap_u32(media_count),
-            kept,
-            None,
-        );
+        ctx.record_media("media", Some("word/media"), media_count, ctx.replayed);
     }
 
     Ok(rels)
@@ -545,17 +745,14 @@ fn inspect_docx(
 #[cfg(feature = "format-office")]
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments, reason = "internal docx note helper")]
 fn inspect_docx_notes(
     archive: &mut weavon_archive::zip::Archive<'_>,
     rels: &[(u8, String)],
-    tag: u8,
-    default: &str,
-    mode: u8,
-    kind: &str,
+    note: (u8, &str, u8, &str),
     check: Check<'_>,
     ctx: &mut InspectCtx<'_>,
 ) -> Result<()> {
+    let (tag, default, mode, kind) = note;
     let part_name = rel_part(rels, tag, default);
     let Some(scan) = read_scan(archive, part_name, mode, check)? else {
         return Ok(());
@@ -608,7 +805,7 @@ fn record_pptx_optional(
             detail_text(DETAIL_EXCLUDED),
         );
     } else {
-        let kept = ctx.replayed || text.trim().is_empty() || ctx.view.contains_source_text(text);
+        let kept = ctx.replayed || ctx.view.consume_source_text(text);
         ctx.record_checked(kind, Some(source), *count, kept, None);
     }
 }
@@ -703,25 +900,16 @@ fn inspect_odt(
         );
     }
     if let Some(xml) = read_utf8(archive, "styles.xml") {
-        let h_text = scan_xml(&xml, 3, check)?.text;
-        if !h_text.trim().is_empty() {
-            ctx.record_text_part(
-                "header",
-                Some("styles.xml"),
-                1,
-                &h_text,
-                "office-header-lost",
-            );
-        }
-        let f_text = scan_xml(&xml, 4, check)?.text;
-        if !f_text.trim().is_empty() {
-            ctx.record_text_part(
-                "footer",
-                Some("styles.xml"),
-                1,
-                &f_text,
-                "office-footer-lost",
-            );
+        for mode in 3..=4u8 {
+            let (kind, code) = if mode == 3 {
+                ("header", "office-header-lost")
+            } else {
+                ("footer", "office-footer-lost")
+            };
+            let text = scan_xml(&xml, mode, check)?.text;
+            if !text.trim().is_empty() {
+                ctx.record_text_part(kind, Some("styles.xml"), 1, &text, code);
+            }
         }
     }
     Ok(())

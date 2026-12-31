@@ -16,6 +16,7 @@ pub(super) fn settings_key(
         || native.diagnostics.is_some()
         || native.json.enabled()
         || native.loss_report.is_some()
+        || native.fail_on.is_some()
         || native.password.is_some()
         || settings.extract_media.is_some()
         || settings.log_file.is_some()

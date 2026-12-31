@@ -1,16 +1,23 @@
 //! Independent source inventory and written-output verification.
 
 mod office;
+mod scan;
+#[cfg(feature = "format-office")]
+mod xlsx;
 
 #[cfg(feature = "format-office")]
 pub(super) use office::{open_zip_sorted, read_utf8};
 
+use weavon_ast::SortCold as _;
 use weavon_core::{Context, FormatId, ReaderOptions, Result, TrackChanges};
 
-use super::xml_ns::decode_xml_text;
 use super::{
     InventoryItem, InventoryState, LossCategory, LossEvent, LossOrigin, LossSeverity,
     OutputArtifact, SourceInput, cold_word,
+};
+use scan::{
+    TextScan, is_html_format, parse_text_doc, scan_combined_text, scan_pandoc_doc,
+    scan_plain_output,
 };
 
 pub(super) fn detail_text(idx: usize) -> &'static str {
@@ -22,8 +29,84 @@ pub(super) const DETAIL_NOT_VERIFIED: usize = 2;
 #[cfg(feature = "format-office")]
 pub(super) const DETAIL_EXCLUDED: usize = 3;
 
+pub(super) fn cap_u32(n: usize) -> u32 {
+    n.min(u32::MAX as usize) as u32
+}
+
+#[derive(Default)]
+pub(super) struct TokenBag {
+    tokens: Vec<String>,
+}
+
+fn is_cjk_or_kana(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x3040..=0x30FF | 0x3400..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FFFF
+    )
+}
+
+#[cold]
+#[inline(never)]
+fn push_tokens(text: &str, out: &mut Vec<String>) {
+    let mut current = String::new();
+    for ch in text.chars() {
+        if is_cjk_or_kana(ch) {
+            if !current.is_empty() {
+                out.push(std::mem::take(&mut current));
+            }
+            out.push(ch.to_string());
+        } else if ch.is_alphanumeric() || matches!(ch, '£' | '€' | '¥' | '%') {
+            for lc in ch.to_lowercase() {
+                current.push(lc);
+            }
+        } else if !current.is_empty() {
+            out.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+}
+
+impl TokenBag {
+    #[cold]
+    #[inline(never)]
+    pub(super) fn from_text(text: &str) -> Self {
+        let mut tokens = Vec::new();
+        push_tokens(text, &mut tokens);
+        tokens.sort_cold();
+        Self { tokens }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.tokens.is_empty()
+    }
+
+    /// Consumes every token in `needed` from `self`, preserving exact token
+    /// boundaries and multiplicity. Returns `true` only when every token had
+    /// sufficient remaining count.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn consume(&mut self, needed: &TokenBag) -> bool {
+        let mut ok = true;
+        let mut i = 0usize;
+        for tok in &needed.tokens {
+            while i < self.tokens.len() && self.tokens[i].as_str() < tok.as_str() {
+                i += 1;
+            }
+            if i < self.tokens.len() && self.tokens[i] == *tok {
+                self.tokens[i].clear();
+                i += 1;
+            } else {
+                ok = false;
+            }
+        }
+        ok
+    }
+}
+
 pub(super) struct InspectCtx<'a> {
-    pub(super) view: &'a OutputView,
+    pub(super) view: &'a mut OutputView,
     #[cfg_attr(
         not(feature = "format-office"),
         allow(dead_code, reason = "used by Office inventory")
@@ -44,11 +127,8 @@ pub(super) struct InspectCtx<'a> {
         allow(dead_code, reason = "used by Office inventory")
     )]
     pub(super) include_notes: bool,
+    pub(super) standalone: bool,
     pub(super) existing_events: &'a [LossEvent],
-    #[cfg_attr(
-        not(any(feature = "format-office", feature = "format-html")),
-        allow(dead_code, reason = "used by archive inventory")
-    )]
     pub(super) context: &'a Context,
     pub(super) items: Vec<InventoryItem>,
     pub(super) extra_events: Vec<LossEvent>,
@@ -102,20 +182,56 @@ impl InspectCtx<'_> {
         }
     }
 
-    #[cfg(feature = "format-office")]
     #[cold]
     #[inline(never)]
     pub(super) fn has_event(&self, code: &str) -> bool {
         self.existing_events.iter().any(|e| e.code == code)
     }
 
+    #[cold]
+    #[inline(never)]
+    pub(super) fn has_dropped_event(&self, code: &str) -> bool {
+        self.existing_events
+            .iter()
+            .any(|e| e.code == code && e.severity == LossSeverity::Dropped)
+    }
+
     #[cfg(feature = "format-office")]
     #[cold]
     #[inline(never)]
-    pub(super) fn part_kept(&self, part: &str, text: &str) -> bool {
-        (self.replayed && self.view.has_zip_entry(part))
-            || text.trim().is_empty()
-            || self.view.contains_source_text(text)
+    pub(super) fn part_kept(&mut self, part: &str, text: &str) -> bool {
+        if self.replayed && self.view.has_zip_entry(part) {
+            return true;
+        }
+        self.view.consume_source_text(text)
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn record_media(
+        &mut self,
+        kind: &str,
+        source: Option<&str>,
+        expected: usize,
+        replayed: bool,
+    ) {
+        let count = cap_u32(expected);
+        let ref_kept = self.view.image_count >= expected
+            && (replayed
+                || (!self.has_event("image-dropped") && !self.has_dropped_event("media-missing")));
+        if ref_kept && !replayed && self.has_event("media-missing") {
+            self.push_item(
+                kind,
+                source,
+                InventoryState::Changed,
+                count,
+                detail_text(DETAIL_VERIFIED),
+            );
+        } else {
+            let ev = (!self.has_event("image-dropped") && !self.has_event("media-missing"))
+                .then_some(("image-dropped", LossCategory::Image));
+            self.record_checked(kind, source, count, ref_kept, ev);
+        }
     }
 
     #[cfg(any(feature = "format-office", feature = "format-html"))]
@@ -128,8 +244,8 @@ impl InspectCtx<'_> {
         count: u32,
         text: &str,
         lost_code: &str,
-    ) {
-        let kept = self.replayed || text.trim().is_empty() || self.view.contains_source_text(text);
+    ) -> bool {
+        let kept = self.replayed || self.view.consume_source_text(text);
         self.record_checked(
             kind,
             source,
@@ -137,6 +253,7 @@ impl InspectCtx<'_> {
             kept,
             Some((lost_code, LossCategory::Element)),
         );
+        kept
     }
 }
 
@@ -174,6 +291,7 @@ pub fn inspect_conversion(
         reader_options
             .extensions
             .contains(weavon_core::Extension::XNotes),
+        reader_options.standalone,
         existing_events,
         context,
     )
@@ -182,23 +300,29 @@ pub fn inspect_conversion(
 /// Lightweight entry point avoiding `ReaderOptions` cloning in the CLI pipeline.
 #[cold]
 #[inline(never)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "CLI pipeline forwards reader flags without cloning ReaderOptions"
+)]
 pub fn inspect_conversion_flags(
     sources: &[SourceInput<'_>],
     output: &OutputArtifact<'_>,
     track_changes: TrackChanges,
     include_hidden: bool,
     include_notes: bool,
+    standalone: bool,
     existing_events: &[LossEvent],
     context: &Context,
 ) -> Result<(Vec<InventoryItem>, Vec<LossEvent>)> {
     let target_fmt = parse_format(output.format);
-    let view = OutputView::from_artifact(output, target_fmt, context)?;
+    let mut view = OutputView::from_artifact(output, target_fmt, context)?;
     let mut ctx = InspectCtx {
-        view: &view,
+        view: &mut view,
         replayed: output.replayed_package,
         track_changes,
         include_hidden,
         include_notes,
+        standalone,
         existing_events,
         context,
         items: Vec::new(),
@@ -217,7 +341,7 @@ pub fn inspect_conversion_flags(
                 saw_pdf_layout = true;
                 inspect_pdf(source, output.layout_verified, &mut ctx);
             }
-            _ => inspect_text_source(source, src_fmt, &mut ctx),
+            _ => inspect_text_source(source, src_fmt, &mut ctx)?,
         }
     }
 
@@ -249,9 +373,31 @@ fn parse_format(format: &str) -> Option<FormatId> {
 }
 
 pub(super) struct OutputView {
-    normalized_text: String,
+    tokens: TokenBag,
     zip_entries: Vec<String>,
     non_empty: bool,
+    format: Option<FormatId>,
+    strict_links: bool,
+    links: Vec<String>,
+    pub(super) image_count: usize,
+    pub(super) math_count: usize,
+    pub(super) table_count: usize,
+    #[cfg_attr(
+        not(feature = "format-office"),
+        allow(dead_code, reason = "used by Office inventory")
+    )]
+    pub(super) tracked_change_markers: usize,
+    #[cfg_attr(
+        not(feature = "format-office"),
+        allow(dead_code, reason = "used by Office inventory")
+    )]
+    pub(super) comment_markers: usize,
+    #[cfg_attr(
+        not(feature = "format-office"),
+        allow(dead_code, reason = "used by Office inventory")
+    )]
+    attr_values: Vec<String>,
+    raw_text: String,
 }
 
 impl OutputView {
@@ -263,59 +409,105 @@ impl OutputView {
         context: &Context,
     ) -> Result<Self> {
         let mut zip_entries = Vec::new();
-        let raw_text = match fmt {
+        let mut links = Vec::new();
+        let mut attr_values = Vec::new();
+        let mut raw_text = String::new();
+        let image_count;
+        let mut math_count = 0usize;
+        let mut table_count = 0usize;
+        let mut tracked_change_markers = 0usize;
+        let mut comment_markers = 0usize;
+        let mut strict_links = false;
+
+        let token_text = match fmt {
             Some(f) if is_zip_format(f) => {
-                office::extract_zip_output_text(output.bytes, &mut zip_entries, context)?
+                let z = office::extract_zip_output(output.bytes, &mut zip_entries, context)?;
+                links = z.links;
+                image_count = z.image_count;
+                math_count = z.math_count;
+                table_count = z.table_count;
+                tracked_change_markers = z.tracked_change_markers;
+                comment_markers = z.comment_markers;
+                attr_values = z.attr_values;
+                strict_links = true;
+                z.text
             }
-            Some(FormatId::Pdf) => extract_pdf_output_text(output.bytes, context),
+            Some(FormatId::Pdf) => {
+                image_count = count_bytes(output.bytes, b"/Subtype /Image")
+                    + count_bytes(output.bytes, b"/Subtype/Image");
+                extract_pdf_uris(output.bytes, &mut links);
+                extract_pdf_text(output.bytes, context, true).unwrap_or_default()
+            }
             _ => {
                 let s = String::from_utf8_lossy(output.bytes);
-                if s.trim_start().starts_with('<') {
-                    strip_tags(&s)
+                let scan = if is_html_format(fmt) || s.trim_start().starts_with('<') {
+                    strict_links = true;
+                    office::scan_html_text(&s, context)?
+                } else if let Some(doc) = parse_text_doc(output.format, &s, context) {
+                    strict_links = true;
+                    scan_pandoc_doc(&doc, true)
                 } else {
-                    plain_source_text(&s, 0)
-                }
+                    scan_plain_output(&s)
+                };
+                raw_text = s.into_owned();
+                links = scan.links;
+                image_count = scan.image_count;
+                math_count = scan.math_count;
+                table_count = scan.table_count;
+                tracked_change_markers = scan.tracked_change_markers;
+                comment_markers = scan.comment_markers;
+                attr_values = scan.attr_values;
+                scan_combined_text(scan.body_text, &scan.meta_text, &scan.math_text)
             }
         };
-        let normalized_text = normalize_searchable(&raw_text);
-        let non_empty = !normalized_text.is_empty() || !zip_entries.is_empty();
+        let tokens = TokenBag::from_text(&token_text);
+        let non_empty = !tokens.is_empty() || !zip_entries.is_empty() || image_count > 0;
         Ok(Self {
-            normalized_text,
+            tokens,
             zip_entries,
             non_empty,
+            format: fmt,
+            strict_links,
+            links,
+            image_count,
+            math_count,
+            table_count,
+            tracked_change_markers,
+            comment_markers,
+            attr_values,
+            raw_text,
         })
     }
 
     #[cold]
     #[inline(never)]
-    pub(super) fn contains_source_text(&self, source_text: &str) -> bool {
-        let norm = normalize_searchable(source_text);
-        if norm.is_empty() {
+    pub(super) fn consume_source_text(&mut self, source_text: &str) -> bool {
+        let needed = TokenBag::from_text(source_text);
+        self.tokens.consume(&needed)
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn consume_link(&mut self, url: &str) -> bool {
+        if let Some(pos) = self.links.iter().position(|candidate| {
+            candidate == url
+                || (url.ends_with(".md")
+                    && candidate.strip_suffix(".html") == url.strip_suffix(".md"))
+        }) {
+            self.links.swap_remove(pos);
             return true;
         }
-        let (mut checked, mut matched) = (0usize, 0usize);
-        let mut any_token = false;
-        for w in norm.split(' ') {
-            if w.len() >= 2 || w.bytes().any(|b| b.is_ascii_digit()) {
-                any_token = true;
-                if self.normalized_text.is_empty() {
-                    return false;
-                }
-                checked += 1;
-                matched += usize::from(self.normalized_text.contains(w));
-                if checked >= 32 {
-                    break;
-                }
-            }
-        }
-        if !any_token || self.normalized_text.contains(&norm) {
+        if !self.strict_links && self.raw_text.contains(url) {
             return true;
         }
-        if checked <= 6 {
-            matched == checked
-        } else {
-            matched * 4 >= checked * 3
-        }
+        false
+    }
+
+    #[cfg(feature = "format-office")]
+    #[cold]
+    #[inline(never)]
+    pub(super) fn has_attr_value(&self, val: &str) -> bool {
+        self.attr_values.iter().any(|candidate| candidate == val)
     }
 
     #[cfg_attr(
@@ -329,163 +521,79 @@ impl OutputView {
 
 #[cold]
 #[inline(never)]
-fn normalize_searchable(text: &str) -> String {
-    let lower = text.to_lowercase();
-    let mut out = String::with_capacity(lower.len().min(4096));
-    let mut space = true;
-    for ch in lower.chars() {
-        if ch.is_alphanumeric() || matches!(ch, '£' | '€' | '¥' | '%') {
-            out.push(ch);
-            space = false;
-        } else if !space {
-            out.push(' ');
-            space = true;
-        }
-    }
-    if out.ends_with(' ') {
-        out.pop();
-    }
-    out
-}
-
-#[cold]
-#[inline(never)]
-fn strip_tags(text: &str) -> String {
-    let mut plain = String::with_capacity(text.len().min(4096));
-    let mut rest = text;
-    while let Some(lt) = rest.find('<') {
-        decode_xml_text(&rest[..lt], &mut plain);
-        plain.push(' ');
-        let Some(gt) = rest[lt + 1..].find('>') else {
-            break;
-        };
-        rest = &rest[lt + 2 + gt..];
-    }
-    decode_xml_text(rest, &mut plain);
-    plain
-}
-
-#[cold]
-#[inline(never)]
 fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-fn skip_to(b: &[u8], mut i: usize, ch: u8) -> usize {
-    while i < b.len() && b[i] != ch {
-        i += 1;
-    }
-    i
-}
-
-/// Extracts searchable words from `text` (`mode`: 0 = plain, 1 = Markdown, 2 = LaTeX).
 #[cold]
 #[inline(never)]
-fn plain_source_text(text: &str, mode: u8) -> String {
-    let body = if mode == 1 {
-        if let Some(rest) = text
-            .strip_prefix("---\n")
-            .or_else(|| text.strip_prefix("---\r\n"))
-        {
-            rest.find("\n---")
-                .or_else(|| rest.find("\n..."))
-                .map_or(text, |end| {
-                    let after = &rest[end + 4..];
-                    after.find('\n').map_or("", |nl| &after[nl + 1..])
-                })
-        } else {
-            text
-        }
-    } else if mode == 2 {
-        let s = text
-            .split_once("\\begin{document}")
-            .map_or(text, |(_, b)| b);
-        s.split_once("\\end{document}").map_or(s, |(b, _)| b)
-    } else {
-        text
-    };
-    let b = body.as_bytes();
-    let mut out = Vec::with_capacity(b.len().min(4096));
-    let mut i = 0;
-    while i < b.len() {
-        let c = b[i];
-        if c == b'\\' && i + 1 < b.len() {
-            i += 1;
-            if mode == 2 {
-                let cmd_start = i;
-                while i < b.len() && b[i].is_ascii_alphabetic() {
-                    i += 1;
-                }
-                let cmd = &b[cmd_start..i];
-                if (cmd == b"begin" || cmd == b"end") && b.get(i) == Some(&b'{') {
-                    let end = skip_to(b, i + 1, b'}');
-                    let env = &b[i + 1..end];
-                    i = (end + 1).min(b.len());
-                    if cmd == b"begin"
-                        && (env == b"tabular" || env == b"array")
-                        && b.get(i) == Some(&b'{')
-                    {
-                        i = (skip_to(b, i + 1, b'}') + 1).min(b.len());
-                    }
-                }
-                out.push(b' ');
-            } else {
-                out.push(if matches!(b[i], b'n' | b'r' | b't') {
-                    b' '
-                } else {
-                    b[i]
-                });
-                i += 1;
-            }
-        } else if mode == 2 && c == b'%' {
-            i = skip_to(b, i, b'\n');
-        } else if mode == 1
-            && (c == b'`' || c == b'~')
-            && (i == 0 || b[i - 1] == b'\n')
-            && i + 2 < b.len()
-            && b[i + 1] == c
-            && b[i + 2] == c
-        {
-            let nl = skip_to(b, i, b'\n');
-            let is_raw = find_bytes(&b[i..nl], b"{=").is_some();
-            i = (nl + 1).min(b.len());
-            if is_raw {
-                let needle: &[u8] = if c == b'`' { b"\n```" } else { b"\n~~~" };
-                i = find_bytes(&b[i..], needle).map_or(b.len(), |p| (i + p + 4).min(b.len()));
-            }
-        } else if mode == 1
-            && ((c == b']' && i + 1 < b.len() && b[i + 1] == b'(') || c == b'{' || c == b'<')
-        {
-            let close = match c {
-                b']' => b')',
-                b'{' => b'}',
-                _ => b'>',
-            };
-            i = (skip_to(b, i + 1, close) + 1).min(b.len());
-            out.push(b' ');
-        } else {
-            out.push(c);
-            i += 1;
-        }
+fn count_bytes(mut hay: &[u8], needle: &[u8]) -> usize {
+    let mut count = 0;
+    while let Some(pos) = find_bytes(hay, needle) {
+        count += 1;
+        hay = &hay[pos + needle.len()..];
     }
-    String::from_utf8(out).unwrap_or_default()
+    count
+}
+
+#[cold]
+#[inline(never)]
+fn extract_pdf_uris(bytes: &[u8], out: &mut Vec<String>) {
+    let mut i = 0;
+    while let Some(rel) = find_bytes(&bytes[i..], b"/URI") {
+        let mut p = i + rel + 4;
+        while p < bytes.len() && bytes[p].is_ascii_whitespace() {
+            p += 1;
+        }
+        if bytes.get(p) == Some(&b'(') {
+            p += 1;
+            let mut uri = Vec::new();
+            let mut depth = 1usize;
+            while p < bytes.len() && depth > 0 {
+                let c = bytes[p];
+                if c == b'\\' && p + 1 < bytes.len() {
+                    uri.push(bytes[p + 1]);
+                    p += 2;
+                    continue;
+                }
+                depth = match c {
+                    b'(' => depth + 1,
+                    b')' => depth - 1,
+                    _ => depth,
+                };
+                if depth > 0 {
+                    uri.push(c);
+                }
+                p += 1;
+            }
+            if let Ok(s) = String::from_utf8(uri)
+                && !s.is_empty()
+            {
+                out.push(s);
+            }
+        }
+        i = p.max(i + rel + 4);
+    }
 }
 
 #[cfg(feature = "reader-pdf")]
 #[cold]
 #[inline(never)]
-fn extract_pdf_output_text(bytes: &[u8], context: &Context) -> String {
+fn extract_pdf_text(bytes: &[u8], context: &Context, include_meta: bool) -> Option<String> {
     let mut scratch = Context::pure();
     scratch.limits = context.limits;
-    let Ok(doc) = weavon_pdf::read_pdf(bytes, &ReaderOptions::default(), &mut scratch) else {
-        return String::new();
-    };
-    crate::shared::stringify_blocks(&doc.blocks).into_string()
+    let doc = weavon_pdf::read_pdf(bytes, &ReaderOptions::default(), &mut scratch).ok()?;
+    let scan = scan_pandoc_doc(&doc, include_meta);
+    Some(scan_combined_text(
+        scan.body_text,
+        &scan.meta_text,
+        &scan.math_text,
+    ))
 }
 
 #[cfg(not(feature = "reader-pdf"))]
-fn extract_pdf_output_text(_: &[u8], _: &Context) -> String {
-    String::new()
+fn extract_pdf_text(_: &[u8], _: &Context, _: bool) -> Option<String> {
+    None
 }
 
 #[cold]
@@ -500,7 +608,31 @@ fn inspect_pdf(source: &SourceInput<'_>, layout_verified: bool, ctx: &mut Inspec
 
     let has_pages = find_bytes(source.bytes, b"/Type /Page").is_some()
         || find_bytes(source.bytes, b"/Type/Page").is_some();
-    if has_pages && !ctx.view.non_empty {
+    if let Some(src_text) = extract_pdf_text(source.bytes, ctx.context, false)
+        && !src_text.trim().is_empty()
+    {
+        let kept = ctx.view.consume_source_text(&src_text);
+        if kept {
+            let state = if ctx
+                .existing_events
+                .iter()
+                .any(|e| e.category == LossCategory::Font)
+            {
+                InventoryState::Changed
+            } else {
+                InventoryState::Kept
+            };
+            ctx.push_item("body", Some(label), state, 1, detail_text(DETAIL_VERIFIED));
+        } else {
+            ctx.record_checked(
+                "body",
+                Some(label),
+                1,
+                false,
+                Some(("source-body-lost", LossCategory::Element)),
+            );
+        }
+    } else if has_pages && !ctx.view.non_empty {
         ctx.record_checked(
             "body",
             Some(label),
@@ -508,17 +640,14 @@ fn inspect_pdf(source: &SourceInput<'_>, layout_verified: bool, ctx: &mut Inspec
             false,
             Some(("source-body-lost", LossCategory::Element)),
         );
-    } else if ctx.view.non_empty {
-        let state = if ctx
-            .existing_events
-            .iter()
-            .any(|e| e.category == LossCategory::Font)
-        {
-            InventoryState::Changed
-        } else {
-            InventoryState::Kept
-        };
-        ctx.push_item("body", Some(label), state, 1, detail_text(DETAIL_VERIFIED));
+    } else if has_pages {
+        ctx.push_item(
+            "body",
+            Some(label),
+            InventoryState::NotChecked,
+            1,
+            detail_text(DETAIL_NOT_VERIFIED),
+        );
     }
     if find_bytes(source.bytes, b"/Subtype /Image").is_some()
         || find_bytes(source.bytes, b"/Subtype/Image").is_some()
@@ -542,38 +671,36 @@ fn inspect_pdf(source: &SourceInput<'_>, layout_verified: bool, ctx: &mut Inspec
     }
 }
 
-#[cold]
-#[inline(never)]
-fn json_str_text(raw: &str) -> String {
-    let mut out = String::new();
-    let mut rest = raw;
-    while let Some(pos) = rest.find("\"Str\"") {
-        rest = &rest[pos + 5..];
-        let Some(c_pos) = rest.find("\"c\"") else {
-            break;
-        };
-        if rest[..c_pos].contains('}') {
-            continue;
-        }
-        rest = &rest[c_pos + 3..];
-        let Some(q) = rest.find('"') else {
-            break;
-        };
-        rest = &rest[q + 1..];
-        let b = rest.as_bytes();
-        let mut i = 0;
-        while i < b.len() && b[i] != b'"' {
-            if b[i] == b'\\' && i + 1 < b.len() {
-                i += 2;
-            } else {
-                i += 1;
-            }
-        }
-        out.push_str(&rest[..i]);
-        out.push(' ');
-        rest = &rest[(i + 1).min(rest.len())..];
-    }
-    out
+fn expects_table_markup(fmt: Option<FormatId>) -> bool {
+    is_html_format(fmt)
+        || matches!(
+            fmt,
+            Some(
+                FormatId::Latex
+                    | FormatId::Beamer
+                    | FormatId::Context
+                    | FormatId::Docx
+                    | FormatId::Odt
+                    | FormatId::Json
+                    | FormatId::Typst
+            )
+        )
+}
+
+fn expects_meta_output(standalone: bool, fmt: Option<FormatId>) -> bool {
+    standalone
+        || matches!(
+            fmt,
+            Some(
+                FormatId::Json
+                    | FormatId::Docx
+                    | FormatId::Odt
+                    | FormatId::Epub
+                    | FormatId::Epub2
+                    | FormatId::Epub3
+                    | FormatId::Pdf
+            )
+        )
 }
 
 #[cold]
@@ -582,25 +709,108 @@ fn inspect_text_source(
     source: &SourceInput<'_>,
     src_fmt: Option<FormatId>,
     ctx: &mut InspectCtx<'_>,
-) {
+) -> Result<()> {
     let raw = String::from_utf8_lossy(source.bytes);
-    let plain = match src_fmt {
-        Some(FormatId::Html | FormatId::Html4 | FormatId::Html5 | FormatId::Xml) => {
-            strip_tags(&raw)
+    let scan = if is_html_format(src_fmt) {
+        office::scan_html_text(&raw, ctx.context)?
+    } else if src_fmt != Some(FormatId::Plain)
+        && let Some(doc) = parse_text_doc(source.format, &raw, ctx.context)
+    {
+        scan_pandoc_doc(&doc, true)
+    } else {
+        TextScan {
+            body_text: raw.into_owned(),
+            ..TextScan::default()
         }
-        Some(FormatId::Json) => json_str_text(&raw),
-        Some(FormatId::Latex | FormatId::Beamer) => plain_source_text(&raw, 2),
-        _ => plain_source_text(&raw, 1),
     };
     let label = (!source.name.is_empty()).then_some(source.name);
-    let kept = ctx.view.contains_source_text(&plain);
-    ctx.record_checked(
-        "body",
-        label,
-        1,
-        kept,
-        Some(("source-body-lost", LossCategory::Element)),
-    );
+    let has_structure = scan.image_count > 0
+        || scan.math_count > 0
+        || scan.table_count > 0
+        || !scan.links.is_empty();
+
+    if !TokenBag::from_text(&scan.body_text).is_empty() || !has_structure {
+        let kept = ctx.view.consume_source_text(&scan.body_text);
+        ctx.record_checked(
+            "body",
+            label,
+            1,
+            kept,
+            Some(("source-body-lost", LossCategory::Element)),
+        );
+    }
+
+    if !scan.meta_text.trim().is_empty() && expects_meta_output(ctx.standalone, ctx.view.format) {
+        let kept = ctx.view.consume_source_text(&scan.meta_text);
+        let ev = (!ctx.has_event("metadata-dropped"))
+            .then_some(("metadata-dropped", LossCategory::Element));
+        ctx.record_checked("metadata", label, 1, kept, ev);
+    }
+
+    if !scan.links.is_empty() {
+        let mut all_kept = true;
+        for url in &scan.links {
+            if !ctx.view.consume_link(url) {
+                all_kept = false;
+            }
+        }
+        let ev = (!ctx.has_event("link-destination-dropped"))
+            .then_some(("link-destination-dropped", LossCategory::Element));
+        ctx.record_checked("links", label, cap_u32(scan.links.len()), all_kept, ev);
+    }
+
+    if scan.image_count > 0 {
+        ctx.record_media("images", label, scan.image_count, false);
+    }
+
+    if scan.math_count > 0 {
+        let count = cap_u32(scan.math_count);
+        let degraded = ctx.has_event("math-degraded") || ctx.has_event("W_PDF_MATH_FALLBACK");
+        let text_ok = ctx.view.consume_source_text(&scan.math_text);
+        let expects_markup = ctx.view.format != Some(FormatId::Pdf);
+        let markup_ok = !expects_markup || ctx.view.math_count >= scan.math_count;
+        if degraded && (text_ok || ctx.view.non_empty) {
+            ctx.push_item(
+                "math",
+                label,
+                InventoryState::Changed,
+                count,
+                detail_text(DETAIL_VERIFIED),
+            );
+        } else {
+            let kept = text_ok && markup_ok;
+            ctx.record_checked(
+                "math",
+                label,
+                count,
+                kept,
+                Some(("source-math-lost", LossCategory::Math)),
+            );
+        }
+    }
+
+    if scan.table_count > 0 && expects_table_markup(ctx.view.format) {
+        let count = cap_u32(scan.table_count);
+        let kept = ctx.view.table_count >= scan.table_count;
+        if kept && ctx.has_event("table-degraded") {
+            ctx.push_item(
+                "tables",
+                label,
+                InventoryState::Changed,
+                count,
+                detail_text(DETAIL_VERIFIED),
+            );
+        } else {
+            ctx.record_checked(
+                "tables",
+                label,
+                count,
+                kept,
+                Some(("source-table-lost", LossCategory::Table)),
+            );
+        }
+    }
+    Ok(())
 }
 
 #[cold]
@@ -622,7 +832,13 @@ fn add_event_inventory(items: &mut Vec<InventoryItem>, events: &[LossEvent]) {
                     || (event.category == LossCategory::TrackedChange
                         && item.kind == "tracked-changes")
                     || (event.category == LossCategory::Note
-                        && matches!(item.kind.as_str(), "footnotes" | "endnotes")))
+                        && matches!(item.kind.as_str(), "footnotes" | "endnotes"))
+                    || (event.category == LossCategory::Image
+                        && matches!(item.kind.as_str(), "images" | "media"))
+                    || (event.category == LossCategory::Math && item.kind == "math")
+                    || (event.category == LossCategory::Table && item.kind == "tables")
+                    || (event.code == "link-destination-dropped" && item.kind == "links")
+                    || (event.code == "metadata-dropped" && item.kind == "metadata"))
             {
                 seen = true;
                 break;

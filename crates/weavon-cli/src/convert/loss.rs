@@ -26,6 +26,8 @@ pub(super) struct LossCapture {
     pub(super) reader_flags: (TrackChanges, bool, bool),
     /// `true` when the writer replayed the source Office package verbatim.
     pub(super) replayed: bool,
+    /// `true` when standalone output was requested (or implied by target).
+    pub(super) standalone: bool,
     /// The document that the embedded PDF engine wrote. Its warnings name
     /// a node of it (see [`weavon::audit::fold_context_messages`]).
     pub(super) doc: Option<Pandoc>,
@@ -48,6 +50,7 @@ pub(super) fn loss_report_of(
         sources,
         reader_flags: (track_changes, include_hidden, include_notes),
         replayed,
+        standalone,
         doc,
         ..
     } = loss;
@@ -81,6 +84,7 @@ pub(super) fn loss_report_of(
         track_changes,
         include_hidden,
         include_notes,
+        standalone,
         &events,
         context,
     )?;

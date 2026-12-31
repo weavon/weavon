@@ -210,6 +210,23 @@ mod tests {
                 && rendered.contains("\"note\""),
             "{rendered}"
         );
+
+        let unrelated_w_doc = build_docx(&[
+            ("_rels/.rels", ROOT_RELS),
+            (
+                "word/document.xml",
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<q:document xmlns:w="urn:unrelated" xmlns:r="urn:unrelated-rel" xmlns:q="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <q:body><q:p><q:r><q:t>ValidBody</q:t></q:r></q:p></q:body>
+</q:document>"#,
+            ),
+        ]);
+        let parsed = convert::read_docx(&unrelated_w_doc, &opts, &mut native_ctx)
+            .expect("standard URI must beat unrelated w prefix");
+        assert_eq!(
+            parsed.blocks,
+            vec![Block::Para(vec![Inline::Str("ValidBody".into())])]
+        );
     }
 
     #[test]

@@ -31,14 +31,6 @@ mod render;
 mod target;
 #[cfg(test)]
 mod tests;
-#[cfg_attr(
-    not(any(
-        feature = "format-office",
-        feature = "format-html",
-        all(test, feature = "format-markdown")
-    )),
-    allow(dead_code, reason = "shared XML helpers for office/html features")
-)]
 mod xml_ns;
 
 use std::collections::BTreeMap;
@@ -379,7 +371,7 @@ impl Rule {
         let (code, message) = line.split_once('\t').unwrap_or((line, ""));
         let mut out = String::new();
         let mut values = values.iter();
-        for (index, part) in message.split('\t').enumerate() {
+        for (index, part) in message.split('$').enumerate() {
             if index > 0 {
                 out.push_str(values.next().unwrap_or(&""));
             }
