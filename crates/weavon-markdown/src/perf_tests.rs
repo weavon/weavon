@@ -1244,6 +1244,38 @@ fn multi_row_wide_grid_tables_grow_linearly() {
     ));
 }
 
+fn alternating_row_span_grid_table(columns: usize) -> String {
+    let border = format!("+{}\n", "-+".repeat(columns));
+    let row = format!("|{}\n", "a|".repeat(columns));
+    let middle = format!("+{}\n", "-+ +".repeat(columns / 2));
+    format!("{border}{row}{middle}{row}{border}")
+}
+
+#[test]
+fn alternating_row_span_grid_tables_grow_linearly() {
+    let small_text = alternating_row_span_grid_table(500);
+    let large_text = alternating_row_span_grid_table(2000);
+    let small = read_steps(&small_text).max(1);
+    let large = read_steps(&large_text);
+    assert!(
+        large <= small.saturating_mul(6),
+        "alternating row-span grid tables grew faster than linear: {small} then {large}"
+    );
+    let mut options = ReaderOptions::default();
+    options.extensions = default_extensions("markdown");
+    let parsed = crate::read_markdown(&small_text, "", &options, &mut Context::pure());
+    assert!(matches!(
+        parsed.as_ref().map(|doc| doc.blocks.as_slice()),
+        Ok([weavon_ast::Block::Table(table)])
+            if table.col_specs.len() == 500
+                && table.bodies.first().is_some_and(|body| {
+                    body.body.len() == 2
+                        && body.body.first().is_some_and(|r| r.cells.len() == 500)
+                        && body.body.get(1).is_some_and(|r| r.cells.len() == 250)
+                })
+    ));
+}
+
 /// Returns the degenerate grid table of the review: a wide border, a wide
 /// row, the same border and row again, and a final border of one cell. Each
 /// corner of the middle border passes the next-line check.
