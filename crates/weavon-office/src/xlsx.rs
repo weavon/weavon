@@ -30,6 +30,7 @@ mod worksheet;
 
 pub use book::sheet_cells;
 pub use calc::XLSX_FORMULA_UNCACHED_CODE;
+pub(crate) use inspect::parse_range_coords;
 pub use inspect::{
     XlsxCellDiff, XlsxCellState, XlsxDefinedNameDiff, XlsxWorkbookDiff, diff_xlsx,
     diff_xlsx_workbook,
@@ -479,8 +480,19 @@ fn index(element: &XmlElement, name: &str) -> Option<usize> {
     weavon_data::parse_usize(element.attr_unqualified(name)?)
 }
 
-fn coordinate(value: &str) -> Option<CellPos> {
+pub(crate) fn coordinate(value: &str) -> Option<CellPos> {
     coordinate_in(value, true)
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn parse_ref_coordinate(value: &str) -> Option<CellPos> {
+    let value = value.trim();
+    let value = value.strip_prefix('$').unwrap_or(value);
+    let split = value.bytes().position(|byte| !byte.is_ascii_alphabetic())?;
+    let (column, row) = value.split_at(split);
+    let row = row.strip_prefix('$').unwrap_or(row);
+    parse_col_row(column, row, true)
 }
 
 /// Pandoc takes the number of a column letter from its character code, so a
@@ -490,6 +502,10 @@ fn coordinate(value: &str) -> Option<CellPos> {
 fn coordinate_in(value: &str, native: bool) -> Option<CellPos> {
     let split = value.bytes().position(|byte| !byte.is_ascii_alphabetic())?;
     let (column, row) = value.split_at(split);
+    parse_col_row(column, row, native)
+}
+
+fn parse_col_row(column: &str, row: &str, native: bool) -> Option<CellPos> {
     if column.is_empty() || row.is_empty() || !row.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }

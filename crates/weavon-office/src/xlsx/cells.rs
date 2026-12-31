@@ -102,6 +102,17 @@ impl StringItem<'_> {
     }
 }
 
+fn next_row_num(explicit: Option<&str>, last_row: &mut usize) -> Option<usize> {
+    let num = match explicit {
+        Some(raw) => weavon_data::parse_u32(raw.trim())? as usize,
+        None => last_row.checked_add(1)?,
+    };
+    (num > 0 && num <= calc::MAX_ROW).then(|| {
+        *last_row = num;
+        num
+    })
+}
+
 #[cold]
 #[inline(never)]
 pub(super) fn read_sheet<'a>(
@@ -126,12 +137,16 @@ pub(super) fn read_sheet<'a>(
         return Ok((part, None));
     };
     let mut cells = Vec::new();
-    let mut row_num = 0usize;
+    let mut last_row = 0usize;
     for row in data.children_ns(ns, "row") {
-        row_num = row
-            .attr_unqualified("r")
-            .and_then(weavon_data::parse_usize)
-            .unwrap_or_else(|| row_num.saturating_add(1));
+        let row_num = if native {
+            let Some(num) = next_row_num(row.attr_unqualified("r"), &mut last_row) else {
+                continue;
+            };
+            num
+        } else {
+            0
+        };
         let mut col_num = 0usize;
         for cell in row.children_ns(ns, "c") {
             match cell.attr_unqualified("r") {
@@ -143,7 +158,7 @@ pub(super) fn read_sheet<'a>(
                 }
                 None if native => {
                     let next_col = col_num.saturating_add(1);
-                    if row_num > 0 && row_num <= calc::MAX_ROW && next_col <= calc::MAX_COL {
+                    if next_col <= calc::MAX_COL {
                         col_num = next_col;
                         let parsed = tree_cell(cell, ns, (row_num, col_num));
                         if parsed.has_value || parsed.formula.is_some() || parsed.item.is_some() {
@@ -217,16 +232,21 @@ fn plain_rows<'a>(
     place: impl Fn(&str) -> Option<CellPos>,
 ) -> std::result::Result<Vec<SheetCell<'a>>, NeedsTree> {
     let mut cells = Vec::new();
-    let mut row_num = 0usize;
+    let mut last_row = 0usize;
     while let Some(name) = stream.next_child()? {
         if name != "row" {
             stream.skip()?;
             continue;
         }
-        row_num = stream
-            .attr("r")
-            .and_then(weavon_data::parse_usize)
-            .unwrap_or_else(|| row_num.saturating_add(1));
+        let row_num = if native {
+            let Some(num) = next_row_num(stream.attr("r"), &mut last_row) else {
+                stream.skip()?;
+                continue;
+            };
+            num
+        } else {
+            0
+        };
         let mut col_num = 0usize;
         while let Some(name) = stream.next_child()? {
             if name != "c" {
@@ -244,7 +264,7 @@ fn plain_rows<'a>(
                 }
                 None if native => {
                     let next_col = col_num.saturating_add(1);
-                    if row_num > 0 && row_num <= calc::MAX_ROW && next_col <= calc::MAX_COL {
+                    if next_col <= calc::MAX_COL {
                         col_num = next_col;
                         let parsed = plain_cell(stream, (row_num, col_num))?;
                         if parsed.has_value || parsed.formula.is_some() || parsed.item.is_some() {
@@ -536,5 +556,60 @@ mod tests {
                 .collect();
             assert_eq!(shown, ["1,1 2", "1,2 5", "1,3 7"], "{bad}");
         }
+    }
+
+    #[test]
+    fn native_mode_skips_invalid_explicit_rows_without_corrupting_cursor() {
+        let ctx = Context::pure().with_compat(weavon_core::CompatMode::Native);
+        for bad in ["0", "1048577", "-1", "BAD", "18446744073709551616"] {
+            for malformed_row in [
+                format!(r#"<row r="{bad}"/>"#),
+                format!(r#"<row r="{bad}"><c><v>99</v></c></row>"#),
+                format!(r#"<row r="{bad}"><c r="A1"><v>99</v></c></row>"#),
+            ] {
+                let stream_rows = format!(
+                    r#"<row r="1"><c r="A1"><v>2</v></c></row>{malformed_row}<row><c><v>5</v></c></row>"#
+                );
+                let tree_rows = stream_rows.replacen("</row>", "</row >", 1);
+                for (label, rows) in [("stream", stream_rows), ("tree", tree_rows)] {
+                    let bytes = workbook(&rows);
+                    let sheets = sheet_cells(&bytes, &ctx).unwrap();
+                    let shown: Vec<String> = sheets[0]
+                        .1
+                        .iter()
+                        .map(|(cell, text)| format!("{},{} {text}", cell.row.get(), cell.col.get()))
+                        .collect();
+                    assert_eq!(shown, ["1,1 2", "2,1 5"], "{label} {malformed_row}");
+                }
+            }
+        }
+
+        let stream_tail = concat!(
+            r#"<row r="1048575"><c r="A1048575"><v>3</v></c></row>"#,
+            r#"<row><c><v>5</v></c></row>"#,
+            r#"<row><c><v>99</v></c></row>"#,
+            r#"<row><c r="A1048576"><v>88</v></c></row>"#,
+        );
+        let tree_tail = stream_tail.replacen("</row>", "</row >", 1);
+        for (label, rows) in [("stream", stream_tail), ("tree", tree_tail.as_str())] {
+            let bytes = workbook(rows);
+            let sheets = sheet_cells(&bytes, &ctx).unwrap();
+            let shown: Vec<String> = sheets[0]
+                .1
+                .iter()
+                .map(|(cell, text)| format!("{},{} {text}", cell.row.get(), cell.col.get()))
+                .collect();
+            assert_eq!(shown, ["1048575,1 3", "1048576,1 5"], "{label}");
+        }
+
+        let dollar_ref =
+            r#"<row r="1"><c r="A1"><v>2</v></c><c r="$B$1"><v>99</v></c><c><v>5</v></c></row>"#;
+        let sheets = sheet_cells(&workbook(dollar_ref), &ctx).unwrap();
+        let shown: Vec<String> = sheets[0]
+            .1
+            .iter()
+            .map(|(cell, text)| format!("{},{} {text}", cell.row.get(), cell.col.get()))
+            .collect();
+        assert_eq!(shown, ["1,1 2", "1,2 5"]);
     }
 }

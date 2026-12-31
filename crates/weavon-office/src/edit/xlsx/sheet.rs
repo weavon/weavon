@@ -40,8 +40,11 @@ impl Area {
     }
 
     pub(super) fn parse(text: &str) -> Option<Area> {
-        let (from, to) = text.split_once(':').unwrap_or((text, text));
-        Area::new(parse_cell(from)?, parse_cell(to)?)
+        let (r1, c1, r2, c2) = crate::xlsx::parse_range_coords(text)?;
+        Area::new(
+            cell_at(c1 as u16, r1 as u32)?,
+            cell_at(c2 as u16, r2 as u32)?,
+        )
     }
 
     pub(super) fn from(&self) -> Cell {
@@ -99,22 +102,8 @@ impl fmt::Display for Area {
 #[cold]
 #[inline(never)]
 pub(super) fn parse_cell(text: &str) -> Option<Cell> {
-    let text = text.trim();
-    let text = text.strip_prefix('$').unwrap_or(text);
-    let split = text.find(|ch: char| !ch.is_ascii_alphabetic())?;
-    let (letters, digits) = text.split_at(split);
-    let digits = digits.strip_prefix('$').unwrap_or(digits);
-    if letters.is_empty() || letters.len() > 3 || !digits.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return None;
-    }
-    let col = letters.bytes().fold(0_u32, |col, letter| {
-        col * 26 + u32::from(letter.to_ascii_uppercase() - b'A' + 1)
-    });
-    Some(Cell {
-        col: ColNo::new(u16::try_from(col).ok()?)?,
-        row: RowNo::new(weavon_data::parse_u32(digits)?)?,
-    })
+    let (row, col) = crate::xlsx::parse_ref_coordinate(text)?;
+    cell_at(col as u16, row as u32)
 }
 
 pub(super) fn cell_at(col: u16, row: u32) -> Option<Cell> {
@@ -198,10 +187,10 @@ impl Grid {
             let explicit = tree.attr(node, "r");
             let col = match explicit {
                 Some(r) => {
-                    let Some(cell) = parse_cell(r) else {
+                    let Some((row, col)) = crate::xlsx::coordinate(r) else {
                         continue;
                     };
-                    (cell.row.get() == number && cell.col.get() > last).then_some(cell.col.get())
+                    (row == number as usize && col > usize::from(last)).then_some(col as u16)
                 }
                 None => last.checked_add(1).filter(|&col| ColNo::new(col).is_some()),
             }

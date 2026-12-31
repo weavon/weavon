@@ -7,8 +7,8 @@ use super::calc::{
 use super::cells::{CellFormula, CellKind, FormulaKind, SheetCell, read_sheet};
 use super::worksheet::{lookup_shared_string, parse_excel_bool};
 use super::{
-    Book, CellPos, SheetRef, SheetValue, TextForm, coordinate, is_shortest_decimal, read_double,
-    sort_keep_last,
+    Book, CellPos, SheetRef, SheetValue, TextForm, is_shortest_decimal, parse_ref_coordinate,
+    read_double, sort_keep_last,
 };
 use crate::CrateResult as Result;
 use crate::gather::Gather as _;
@@ -342,11 +342,11 @@ struct RangeFormula {
     defined_names: Vec<(String, String)>,
 }
 
-pub(super) fn parse_range_coords(text: &str) -> Option<(usize, usize, usize, usize)> {
+pub(crate) fn parse_range_coords(text: &str) -> Option<(usize, usize, usize, usize)> {
     let text = text.trim();
     let (a, b) = text.split_once(':').unwrap_or((text, text));
-    let (r1, c1) = coordinate(a.trim())?;
-    let (r2, c2) = coordinate(b.trim())?;
+    let (r1, c1) = parse_ref_coordinate(a)?;
+    let (r2, c2) = parse_ref_coordinate(b)?;
     Some((r1.min(r2), c1.min(c2), r1.max(r2), c1.max(c2)))
 }
 
@@ -397,13 +397,29 @@ fn data_table_formula(f: &CellFormula<'_>) -> String {
         out.push(',');
         out.push_str(r1);
     }
-    if !f.dt2d && !r2.is_empty() {
-        out.push_str(";r2=");
-        out.push_str(r2);
-    }
     out.push(')');
-    if f.dt2d && (r2.is_empty() || f.dtr) {
-        out.push_str(if f.dtr { "[dt2D,dtr]" } else { "[dt2D]" });
+    let mut open = false;
+    let mut tag = |out: &mut String, part: &str| {
+        out.push(if open { ',' } else { '[' });
+        open = true;
+        out.push_str(part);
+    };
+    if f.dt2d && (r1.is_empty() || r2.is_empty() || f.dtr) {
+        tag(&mut out, "dt2D");
+        if f.dtr {
+            tag(&mut out, "dtr");
+        }
+    } else if !f.dt2d {
+        if f.dtr && (r1.is_empty() || !r2.is_empty()) {
+            tag(&mut out, "dtr");
+        }
+        if !r2.is_empty() {
+            tag(&mut out, "r2=");
+            out.push_str(r2);
+        }
+    }
+    if open {
+        out.push(']');
     }
     out
 }
@@ -820,5 +836,116 @@ mod tests {
             assert_eq!(diffs[1].cell, "B3");
             assert!(diffs[1].formula_changed(), "{diffs:?}");
         }
+    }
+
+    #[test]
+    fn parse_range_coords_handles_absolute_mixed_single_reversed_and_bounds() {
+        assert_eq!(parse_range_coords("$B$2:$B$3"), Some((2, 2, 3, 2)));
+        assert_eq!(parse_range_coords("B2:B$3"), Some((2, 2, 3, 2)));
+        assert_eq!(parse_range_coords("$B$2"), Some((2, 2, 2, 2)));
+        assert_eq!(parse_range_coords("$B$3:$B$2"), Some((2, 2, 3, 2)));
+        assert_eq!(parse_range_coords("$C$4:$A$2"), Some((2, 1, 4, 3)));
+        assert_eq!(
+            parse_range_coords("$XFD$1048576"),
+            Some((1_048_576, 16_384, 1_048_576, 16_384))
+        );
+        for invalid in [
+            "$XFE$1",
+            "$A$1048577",
+            "$A$0",
+            "$$B$2",
+            "B$$2",
+            "B2:B3:B4",
+            "",
+            "$B$2:",
+        ] {
+            assert_eq!(parse_range_coords(invalid), None, "{invalid}");
+        }
+        assert_eq!(super::super::coordinate("$B$2"), None);
+        assert_eq!(super::super::coordinate("B$2"), None);
+    }
+
+    #[test]
+    fn diff_xlsx_distinguishes_all_data_table_mode_and_missing_input_combinations() {
+        let make = |ref_attr: &str, attrs: &str| {
+            sheet(&format!(
+                concat!(
+                    r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>D1*2+E1*3</f><v>10</v></c><c r="D1"><v>2</v></c><c r="E1"><v>2</v></c></row>"#,
+                    r#"<row r="2"><c r="A2"><v>2</v></c><c r="B2"><f t="dataTable" ref="{ref_attr}" {attrs}/><v>10</v></c></row>"#,
+                    r#"<row r="3"><c r="A3"><v>2</v></c><c r="B3"><v>10</v></c></row>"#,
+                ),
+                ref_attr = ref_attr,
+                attrs = attrs,
+            ))
+        };
+
+        let mut forms: Vec<(String, Vec<u8>)> = Vec::new();
+        for dt2d in [false, true] {
+            for dtr in [false, true] {
+                for r1 in ["", "D1"] {
+                    for r2 in ["", "D1"] {
+                        let mut attrs = String::new();
+                        if dt2d {
+                            attrs.push_str(r#" dt2D="1""#);
+                        }
+                        if dtr {
+                            attrs.push_str(r#" dtr="1""#);
+                        }
+                        if !r1.is_empty() {
+                            attrs.push_str(&format!(r#" r1="{r1}""#));
+                        }
+                        if !r2.is_empty() {
+                            attrs.push_str(&format!(r#" r2="{r2}""#));
+                        }
+                        forms.push((attrs.trim().to_owned(), make("B2:B3", attrs.trim())));
+                    }
+                }
+            }
+        }
+        for i in 0..forms.len() {
+            for j in (i + 1)..forms.len() {
+                let diffs = diff_xlsx(&forms[i].1, &forms[j].1, &Context::pure()).unwrap();
+                assert_eq!(
+                    diffs.len(),
+                    2,
+                    "collision between '{}' and '{}': {diffs:?}",
+                    forms[i].0,
+                    forms[j].0
+                );
+                assert!(diffs[0].formula_changed(), "{diffs:?}");
+                assert!(diffs[1].formula_changed(), "{diffs:?}");
+            }
+        }
+
+        assert!(
+            diff_xlsx(
+                &make("B2:B3", r#"r1="D1""#),
+                &make("B2:B3", r#"r1="D1" dtr="false" dt2D="0""#),
+                &Context::pure()
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert!(
+            diff_xlsx(
+                &make("B2:B3", r#"dt2D="1" r1="D1" r2="E1""#),
+                &make("B2:B3", r#"dt2D="true" r1="D1" r2="E1" dtr="0""#),
+                &Context::pure()
+            )
+            .unwrap()
+            .is_empty()
+        );
+
+        let abs_diffs = diff_xlsx(
+            &make("$B$2:$B$3", r#"r1="D1""#),
+            &make("$B$2:$B$3", r#"dt2D="1" r2="D1""#),
+            &Context::pure(),
+        )
+        .unwrap();
+        assert_eq!(abs_diffs.len(), 2, "{abs_diffs:?}");
+        assert_eq!(abs_diffs[0].cell, "B2");
+        assert_eq!(abs_diffs[1].cell, "B3");
+        assert!(abs_diffs[0].formula_changed());
+        assert!(abs_diffs[1].formula_changed());
     }
 }

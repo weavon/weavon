@@ -852,3 +852,65 @@ fn edit_skips_invalid_explicit_cell_refs_without_shifting_omitted_coords() {
         );
     }
 }
+
+#[test]
+fn edit_and_reopen_keep_absolute_mixed_and_reversed_range_formulas_uncached() {
+    let ctx = weavon_core::Context::pure().with_compat(weavon_core::CompatMode::Native);
+    for (kind, extra_attrs, body) in [("array", "", "A2:A3*2"), ("dataTable", r#" r1="$D$1""#, "")]
+    {
+        for range_ref in ["$B$2:$B$3", "B2:B$3", "$B$3:$B$2"] {
+            let rows = format!(
+                concat!(
+                    r#"<row r="1"><c r="B1"><f>D1*2</f><v>4</v></c><c r="D1"><v>2</v></c></row>"#,
+                    r#"<row r="2"><c r="A2"><v>3</v></c><c r="B2"><f t="{kind}" ref="{range_ref}"{extra_attrs}>{body}</f><v>6</v></c><c r="C2"><f>B3+1</f><v>9</v></c></row>"#,
+                    r#"<row r="3"><c r="A3"><v>4</v></c><c r="B3"><v>8</v></c></row>"#,
+                ),
+                kind = kind,
+                range_ref = range_ref,
+                extra_attrs = extra_attrs,
+                body = body,
+            );
+            let other = r#"<row r="1"><c r="A1"><f>Sales!B3+1</f><v>9</v></c></row>"#;
+            let book = custom_three_sheet_book(&rows, other);
+            let target = if kind == "dataTable" {
+                "Sales/D1:D1"
+            } else {
+                "Sales/A3:A3"
+            };
+            let out = edit(&book, &one(target, CellValue::Number(10.0)));
+            let sales_xml = part(out.bytes(), SALES);
+            assert!(
+                sales_xml.contains(r#"<c r="C2"><f>B3+1</f></c>"#),
+                "{kind} {range_ref}: {sales_xml}"
+            );
+            let sheets = crate::sheet_cells(out.bytes(), &ctx).unwrap();
+            let sales_cells: Vec<(String, String)> = sheets[0]
+                .1
+                .iter()
+                .map(|(c, t)| (c.to_string(), t.clone()))
+                .collect();
+            let other_cells: Vec<(String, String)> = sheets[1]
+                .1
+                .iter()
+                .map(|(c, t)| (c.to_string(), t.clone()))
+                .collect();
+            assert!(
+                sales_cells.contains(&("C2".into(), "[uncached: =B3+1]".into())),
+                "{kind} {range_ref}: {sales_cells:?}"
+            );
+            assert!(
+                other_cells.contains(&("A1".into(), "[uncached: =Sales!B3+1]".into())),
+                "{kind} {range_ref}: {other_cells:?}"
+            );
+        }
+    }
+
+    let dollar_cell_rows = r#"<row r="1"><c r="A1"><v>2</v></c><c r="$B$1"><v>99</v></c><c><v>5</v></c><c r="C1"><f>A1+B1</f><v>7</v></c></row>"#;
+    let book = custom_three_sheet_book(dollar_cell_rows, "");
+    let out = edit(&book, &one("Sales/A1:A1", CellValue::Number(10.0)));
+    let xml = part(out.bytes(), SALES);
+    assert!(
+        xml.contains(r#"<c r="C1"><f>A1+B1</f><v>15</v></c>"#),
+        "{xml}"
+    );
+}
