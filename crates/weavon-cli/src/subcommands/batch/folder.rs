@@ -566,6 +566,7 @@ fn convert_one(
         host: Some(host(None)),
         process_exits: false,
         loss_report: None,
+        loss_failed: None,
         diagnostics: receipt.map(|_| (&mut diagnostics, &mut sources)),
         persistent_cache: persistent_cache
             .filter(|_| {

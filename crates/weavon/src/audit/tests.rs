@@ -800,6 +800,71 @@ fn odt_annotations_and_shapes() {
 }
 
 #[test]
+fn xml_namespace_uris_match_renamed_prefixes_and_reject_unrelated_uris() {
+    let document = r#"<foo:document xmlns:foo="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:alt="http://schemas.openxmlformats.org/markup-compatibility/2006">
+        <foo:body>
+            <foo:p><foo:ins foo:id="1"><foo:r><foo:t>added</foo:t></foo:r></foo:ins></foo:p>
+            <alt:AlternateContent><alt:Fallback><foo:del foo:id="2"/></alt:Fallback></alt:AlternateContent>
+        </foo:body>
+    </foo:document>"#;
+    let comments = r#"<word:comments xmlns:word="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <word:comment word:id="0"><word:p><word:r><word:t>hi</word:t></word:r></word:p></word:comment>
+    </word:comments>"#;
+    let mut part = |name: &str| match name {
+        "word/document.xml" => Some(document.to_owned()),
+        "word/comments.xml" => Some(comments.to_owned()),
+        _ => None,
+    };
+    let events = docx(&mut part, &ReaderOptions::default(), &ok).unwrap();
+    assert_eq!(
+        codes(&events),
+        ["office-tracked-change-dropped", "office-comment-dropped"]
+    );
+    assert_eq!(events[0].count, 1);
+    assert_eq!(events[1].count, 1);
+
+    let fake_prefix = r#"<w:comments xmlns:w="urn:unrelated"><w:comment w:id="0"/></w:comments>"#;
+    assert_eq!(
+        count_elements(fake_prefix, &ok).unwrap().get("w:comment"),
+        0
+    );
+}
+
+#[test]
+fn inventory_states_and_strict_fail_on_rules() {
+    let item = |kind: &str, state: InventoryState| InventoryItem {
+        kind: kind.to_owned(),
+        source: None,
+        state,
+        count: 1,
+        detail: "d".to_owned(),
+    };
+    let kept_only = LossReport::new("markdown", "html", Vec::new()).with_inventory(vec![
+        item("body", InventoryState::Kept),
+        item("speaker-notes", InventoryState::OmittedOnPurpose),
+    ]);
+    assert_eq!(kept_only.summary().status, "no_recorded_events");
+    assert!(!FailOn::Any.fails(&kept_only));
+
+    let unverified = LossReport::new("pdf", "markdown", Vec::new()).with_inventory(vec![
+        item("body", InventoryState::Kept),
+        item("page-layout", InventoryState::NotChecked),
+    ]);
+    assert_eq!(unverified.summary().status, "not_checked");
+    assert!(!FailOn::Dropped.fails(&unverified));
+    assert!(!FailOn::Degraded.fails(&unverified));
+    assert!(FailOn::Any.fails(&unverified));
+    assert!(!FailOn::Never.fails(&unverified));
+
+    let lost = LossReport::new("docx", "markdown", Vec::new())
+        .with_inventory(vec![item("header", InventoryState::Lost)]);
+    assert_eq!(lost.summary().status, "dropped");
+    assert!(FailOn::Dropped.fails(&lost));
+    assert!(FailOn::Degraded.fails(&lost));
+    assert!(FailOn::Any.fails(&lost));
+}
+
+#[test]
 fn pptx_slide_charts_shapes_and_comments() {
     let slide =
         "<p:sld><p:graphicFrame><c:chart r:id=\"rId2\"/></p:graphicFrame><p:cxnSp/></p:sld>";

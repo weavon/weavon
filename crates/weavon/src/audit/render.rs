@@ -9,7 +9,7 @@ use weavon_core::{Paint, TerminalText};
 
 use crate::util::{push_json_str, push_u64};
 
-use super::{LossEvent, LossReport, LossSeverity};
+use super::{InventoryItem, InventoryState, LossEvent, LossReport, LossSeverity};
 
 /// The version of the JSON form. A change that removes or renames a key
 /// adds 1.
@@ -71,8 +71,49 @@ pub(super) fn human(report: &LossReport, color: bool) -> TerminalText {
             .collect();
         let _ = writeln!(out, "Categories: {}", categories.join(", "));
     }
+    let inv = report.inventory_counts();
+    if !report.inventory.is_empty() {
+        let _ = writeln!(
+            out,
+            "Inventory: {} kept, {} changed, {} omitted_on_purpose, {} lost, {} not_checked",
+            inv.kept, inv.changed, inv.omitted_on_purpose, inv.lost, inv.not_checked
+        );
+        for item in &report.inventory {
+            if matches!(
+                item.state,
+                InventoryState::Lost | InventoryState::NotChecked
+            ) {
+                if let Some(source) = &item.source {
+                    let _ = writeln!(
+                        out,
+                        "  {} [{} {}]: {}",
+                        item.state.as_str(),
+                        item.kind,
+                        source,
+                        item.detail
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "  {} [{}]: {}",
+                        item.state.as_str(),
+                        item.kind,
+                        item.detail
+                    );
+                }
+            }
+        }
+    }
     if report.events.is_empty() {
-        let _ = writeln!(out, "No loss events recorded.");
+        if inv.lost == 0 && inv.changed == 0 && inv.not_checked == 0 {
+            let _ = writeln!(out, "No loss events recorded.");
+        } else if inv.not_checked > 0 && inv.lost == 0 && inv.changed == 0 {
+            let _ = writeln!(
+                out,
+                "No loss events recorded; {} inventory item(s) not checked.",
+                inv.not_checked
+            );
+        }
     }
     out
 }
@@ -129,6 +170,7 @@ impl Json {
 }
 
 fn write_summary(json: &mut Json, report: &LossReport) {
+    let inv = report.inventory_counts();
     json.raw("summary", "{");
     json.number("events", report.events.len() as u64);
     json.number("dropped", report.count(LossSeverity::Dropped) as u64);
@@ -139,7 +181,24 @@ fn write_summary(json: &mut Json, report: &LossReport) {
         json.number(category.as_str(), count as u64);
     }
     json.end("}");
+    json.raw("inventory", "{");
+    json.number("kept", inv.kept as u64);
+    json.number("changed", inv.changed as u64);
+    json.number("omitted_on_purpose", inv.omitted_on_purpose as u64);
+    json.number("lost", inv.lost as u64);
+    json.number("not_checked", inv.not_checked as u64);
+    json.end("}");
     json.string("status", report.status());
+    json.end("}");
+}
+
+fn write_inventory_item(json: &mut Json, item: &InventoryItem) {
+    json.object();
+    json.string("kind", &item.kind);
+    json.optional("source", item.source.as_deref());
+    json.string("state", item.state.as_str());
+    json.number("count", item.count.into());
+    json.string("detail", &item.detail);
     json.end("}");
 }
 
@@ -199,6 +258,11 @@ pub(super) fn json(report: &LossReport) -> String {
     json.raw("events", "[");
     for event in &report.events {
         write_event(&mut json, event);
+    }
+    json.end("]");
+    json.raw("inventory", "[");
+    for item in &report.inventory {
+        write_inventory_item(&mut json, item);
     }
     json.end("]}\n");
     json.0
@@ -300,6 +364,10 @@ pub(super) fn sarif(report: &LossReport, tool_version: &str) -> String {
     json.string("sourceFormat", &report.source_format);
     json.string("targetFormat", &report.target_format);
     write_summary(&mut json, report);
-    json.end("}}]}\n");
+    json.raw("inventory", "[");
+    for item in &report.inventory {
+        write_inventory_item(&mut json, item);
+    }
+    json.end("]}}]}\n");
     json.0
 }

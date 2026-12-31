@@ -11,6 +11,7 @@ pub(crate) mod clipper;
 mod depfile;
 mod input;
 mod join;
+mod loss;
 mod metadata;
 pub(crate) mod native_steps;
 mod output;
@@ -78,15 +79,14 @@ use input::{
     InputReader, RawInput, format_spec, guess_format, guess_output_format, input_path, read_inputs,
     reader_options,
 };
+use loss::{LossCapture, converted_bytes, emit_loss_report, loss_report_of};
 use metadata::{
     Phase, add_citation_metadata, apply_metadata, document_language, load_translations,
     metadata_options, read_metadata_files, reader_language, run_citeproc,
 };
+use output::{OutputWriter, StagedMedia, finalize_log_and_warnings, write_output};
 #[cfg(test)]
-use output::stream_json_output;
-use output::{
-    OutputWriter, StagedMedia, create_parent_dirs, finalize_log_and_warnings, write_output,
-};
+use output::{create_parent_dirs, stream_json_output};
 use pdf_output::{
     apply_embedded_pdf_css, has_pdf_assembly_options, pdf_assembly_requires_embedded_err,
     run_standalone_pdf_check, write_embedded_pdf_output, write_external_pdf_output,
@@ -387,12 +387,23 @@ pub(crate) fn run_native(settings: Box<Settings>, positional: Vec<String>) -> Re
             None if crate::subcommands::check::preflight::wants_png(&settings) => {
                 crate::subcommands::check::preflight::png(*settings, positional)
             }
-            None => run_once(*settings, positional).map(|()| 0),
+            None => run_once_status(*settings, positional),
         };
     if let Some(progress) = progress {
         progress.finish(matches!(result, Ok(0)));
     }
     result
+}
+
+fn run_once_status(settings: Settings, positional: Vec<String>) -> Result<i32> {
+    let mut loss_failed = false;
+    let hooks = RunHooks {
+        process_exits: true,
+        loss_failed: Some(&mut loss_failed),
+        ..RunHooks::default()
+    };
+    run_with(settings, positional, hooks)?;
+    Ok(if loss_failed { 1 } else { 0 })
 }
 
 /// Returns `true` when the conversion runs a Lua script, which is a Lua
@@ -444,6 +455,8 @@ pub(crate) struct RunHooks<'a> {
     /// Gets the loss report of `--loss-report` (`weavon audit`). The run
     /// then writes no report.
     pub loss_report: Option<&'a mut Option<weavon::audit::LossReport>>,
+    /// Set to `true` when `--fail-on` matched the emitted loss report.
+    pub loss_failed: Option<&'a mut bool>,
     /// Collects all structured diagnostics emitted during conversion (used by
     /// `weavon check`).
     pub diagnostics: Option<(&'a mut Vec<weavon::Diagnostic>, &'a mut weavon::SourceMap)>,
@@ -468,21 +481,6 @@ struct Captures<'a> {
     pure_scan: Option<&'a mut bool>,
 }
 
-/// The loss events that [`convert`] finds before the writer runs.
-#[derive(Default)]
-struct LossCapture {
-    source: String,
-    target: String,
-    /// The writer that makes the output: the target, or for PDF output
-    /// the intermediate writer of the PDF engine (`embedded` for the
-    /// embedded engine).
-    writer: String,
-    events: Vec<weavon::audit::LossEvent>,
-    /// The document that the embedded PDF engine wrote. Its warnings name
-    /// a node of it (see [`weavon::audit::fold_context_messages`]).
-    doc: Option<Pandoc>,
-}
-
 /// Runs the conversion on the thread of the caller, with the hooks.
 pub(crate) fn run_with(
     settings: Settings,
@@ -497,6 +495,7 @@ pub(crate) fn run_with(
         host,
         process_exits,
         loss_report,
+        loss_failed,
         diagnostics,
         persistent_cache,
         build_dep_hash,
@@ -514,8 +513,22 @@ pub(crate) fn run_with(
 
     let mut context = new_context(&settings, &inputs, &data_dir, host);
 
+    // `--loss-report` is a native option, so compat mode never sets it.
+    let loss_format = settings
+        .native
+        .loss_report
+        .filter(|_| settings.native.mode.is_native());
+    if settings.native.mode.is_native()
+        && settings.native.fail_on.is_some()
+        && loss_format.is_none()
+    {
+        return Err(opt_err!(
+            "weavon: --fail-on requires --loss-report or --loss-report-file."
+        ));
+    }
     let can_stream_json = !settings.native.json.enabled()
         && output.is_none()
+        && loss_format.is_none()
         && settings.native.outputs.is_empty()
         && rule.is_none()
         && !settings.native.envelope
@@ -525,11 +538,6 @@ pub(crate) fn run_with(
                 .as_deref()
                 .is_none_or(|path| path == "-")
             && std::io::stdout().is_terminal());
-    // `--loss-report` is a native option, so compat mode never sets it.
-    let loss_format = settings
-        .native
-        .loss_report
-        .filter(|_| settings.native.mode.is_native());
     let needs_info_log = settings.native.mode.is_native()
         || settings.verbosity >= Verbosity::Info
         || settings.log_file.is_some()
@@ -588,10 +596,17 @@ pub(crate) fn run_with(
     if result.is_ok() && context.compat_mode().is_native() && pure_scan {
         return Err(weavon::Error::ocr_pack_missing().into());
     }
-    if result.is_ok()
+    if let Ok(converted) = &result
         && let Some(format) = loss_format
     {
-        let report = loss_report_of(loss, &context);
+        let output_bytes = converted_bytes(converted);
+        let report = loss_report_of(loss, &output_bytes, &context)?;
+        if let Some(fail_on) = settings.native.fail_on
+            && fail_on.fails(&report)
+            && let Some(slot) = loss_failed
+        {
+            *slot = true;
+        }
         match loss_report {
             Some(slot) => *slot = Some(report),
             None => emit_loss_report(&report, format, &settings.native)?,
@@ -735,22 +750,6 @@ fn dump_args(settings: &Settings, positional: Vec<String>) -> Result<()> {
     write_output(settings.native.mode, None, text.as_bytes())
 }
 
-/// Makes the loss report of a conversion: the events of the reader and the
-/// document tree, then the events of the log and the diagnostics.
-#[cold]
-#[inline(never)]
-fn loss_report_of(loss: LossCapture, context: &Context) -> weavon::audit::LossReport {
-    let LossCapture {
-        source,
-        target,
-        mut events,
-        doc,
-        ..
-    } = loss;
-    events.extend(weavon::audit::fold_context_messages(context, doc.as_ref()));
-    weavon::audit::LossReport::new(source, target, events)
-}
-
 /// Returns an error when `file`, which the option `flag` names, is an input,
 /// an output, the `--log` file or the `--loss-report-file`, because the file
 /// of `flag` would overwrite that file.
@@ -860,35 +859,6 @@ fn follow_links(path: &Path, links: &mut u8) -> std::path::PathBuf {
         }
     }
     real
-}
-
-/// Writes the loss report to the file of `--loss-report-file`, else to
-/// standard error.
-#[cold]
-#[inline(never)]
-fn emit_loss_report(
-    report: &weavon::audit::LossReport,
-    format: weavon::DiagnosticFormat,
-    native: &crate::native::NativeSettings,
-) -> Result<()> {
-    match &native.loss_report_file {
-        Some(path) => {
-            let text = report.render(format, false, weavon::WEAVON_VERSION);
-            crate::memory::child::record_output(Path::new(path));
-            create_parent_dirs(path)?;
-            std::fs::write(path, text).map_err(|error| write_error(path, "withFile", &error))
-        }
-        None => {
-            let _ = if format == weavon::DiagnosticFormat::Human {
-                crate::stderr::styled(
-                    &report.render_terminal(crate::terminal::stderr_surface().styled()),
-                )
-            } else {
-                crate::stderr::text(&report.render(format, false, weavon::WEAVON_VERSION))
-            };
-            Ok(())
-        }
-    }
 }
 
 /// The output of [`convert`]: buffered bytes, or a streaming write that

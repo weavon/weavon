@@ -25,11 +25,28 @@
 //! The rules of the target formats are a model of the writers. They tell
 //! the author where to look. They do not replace a check of the output.
 
+mod inventory;
 mod office;
 mod render;
 mod target;
 #[cfg(test)]
 mod tests;
+#[cfg(any(
+    feature = "format-office",
+    feature = "format-html",
+    all(test, feature = "format-markdown")
+))]
+mod xml_ns;
+#[cfg(not(any(
+    feature = "format-office",
+    feature = "format-html",
+    all(test, feature = "format-markdown")
+)))]
+#[allow(
+    dead_code,
+    reason = "shared XML helpers used when office/html features are enabled"
+)]
+mod xml_ns;
 
 use std::collections::BTreeMap;
 use weavon_ast::slicing::{EditExt as _, SliceExt as _};
@@ -41,7 +58,99 @@ use weavon_core::{
     SourceMap, SpanTable, TerminalText,
 };
 
+pub use inventory::inspect_conversion;
 pub use target::analyze_document;
+
+/// Outcome state of one independently inventoried source item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum InventoryState {
+    /// Verified present in the written output.
+    Kept,
+    /// Present in the written output in altered, degraded, or flattened form.
+    Changed,
+    /// Excluded deliberately by default policy or an explicit option.
+    OmittedOnPurpose,
+    /// Absent from the written output or dropped during conversion.
+    Lost,
+    /// Recognized or unrecognized source part not verified against the written output.
+    NotChecked,
+}
+
+impl InventoryState {
+    /// All five inventory states.
+    pub const ALL: [InventoryState; 5] = [
+        InventoryState::Kept,
+        InventoryState::Changed,
+        InventoryState::OmittedOnPurpose,
+        InventoryState::Lost,
+        InventoryState::NotChecked,
+    ];
+
+    /// Returns the canonical snake_case name of this state.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            InventoryState::Kept => "kept",
+            InventoryState::Changed => "changed",
+            InventoryState::OmittedOnPurpose => "omitted_on_purpose",
+            InventoryState::Lost => "lost",
+            InventoryState::NotChecked => "not_checked",
+        }
+    }
+}
+
+/// One independently inventoried item or aspect of a source document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InventoryItem {
+    /// The item kind, for example `body`, `header`, `comments`, `opc-part`, or `page-layout`.
+    pub kind: String,
+    /// The source part or file name when known.
+    pub source: Option<String>,
+    /// The verified outcome state in the written output.
+    pub state: InventoryState,
+    /// The number of matching source elements.
+    pub count: u32,
+    /// A short explanation of what was verified or missed.
+    pub detail: String,
+}
+
+/// Totals of each [`InventoryState`] in a [`LossReport`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InventoryCounts {
+    /// Items verified as kept.
+    pub kept: usize,
+    /// Items present in changed, degraded, or flattened form.
+    pub changed: usize,
+    /// Items omitted deliberately by policy or option.
+    pub omitted_on_purpose: usize,
+    /// Items verified absent or dropped.
+    pub lost: usize,
+    /// Items not verified against the written output.
+    pub not_checked: usize,
+}
+
+/// One raw source input passed to [`inspect_conversion`].
+#[derive(Debug, Clone, Copy)]
+pub struct SourceInput<'a> {
+    /// File name, or empty for standard input.
+    pub name: &'a str,
+    /// Input format name, for example `docx` or `pdf`.
+    pub format: &'a str,
+    /// Raw input bytes as read before conversion.
+    pub bytes: &'a [u8],
+}
+
+/// The written output passed to [`inspect_conversion`] for verification.
+#[derive(Debug, Clone, Copy)]
+pub struct OutputArtifact<'a> {
+    /// Target format name, for example `markdown`, `html`, `docx`, or `pdf`.
+    pub format: &'a str,
+    /// Exact bytes produced by the writer.
+    pub bytes: &'a [u8],
+    /// `true` when the writer replayed the source Office package verbatim.
+    pub replayed_package: bool,
+    /// `true` when an independent tool or visual comparison verified page layout.
+    pub layout_verified: bool,
+}
 
 /// How much of the source content a conversion loses. The order is from
 /// the smallest loss to the largest loss.
@@ -307,11 +416,14 @@ pub struct LossSummary {
     pub flattened: usize,
     /// The number of events of each category.
     pub categories: BTreeMap<LossCategory, usize>,
-    /// The highest recorded severity, or `no_recorded_events` for an empty report.
+    /// The counts of each inventory state.
+    pub inventory: InventoryCounts,
+    /// The highest recorded severity, `not_checked` when unverified items remain,
+    /// or `no_recorded_events` for a clean report.
     pub status: &'static str,
 }
 
-/// The loss events of one conversion, with the source and target formats.
+/// The loss events and independent source inventory of one conversion.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LossReport {
     /// The input format, for example `markdown`.
@@ -321,6 +433,8 @@ pub struct LossReport {
     /// The events: reader events, then events of the document tree in
     /// document order, then writer events.
     pub events: Vec<LossEvent>,
+    /// Independently inventoried source items and their verified output states.
+    pub inventory: Vec<InventoryItem>,
 }
 
 impl LossReport {
@@ -369,7 +483,30 @@ impl LossReport {
             source_format: source_format.into(),
             target_format: target_format.into(),
             events,
+            inventory: Vec::new(),
         }
+    }
+
+    /// Attaches the independently collected source inventory items.
+    #[must_use]
+    pub fn with_inventory(mut self, inventory: Vec<InventoryItem>) -> Self {
+        self.inventory = inventory;
+        self
+    }
+
+    /// Returns counts for each [`InventoryState`] across [`Self::inventory`].
+    pub fn inventory_counts(&self) -> InventoryCounts {
+        let mut counts = InventoryCounts::default();
+        for item in &self.inventory {
+            match item.state {
+                InventoryState::Kept => counts.kept += 1,
+                InventoryState::Changed => counts.changed += 1,
+                InventoryState::OmittedOnPurpose => counts.omitted_on_purpose += 1,
+                InventoryState::Lost => counts.lost += 1,
+                InventoryState::NotChecked => counts.not_checked += 1,
+            }
+        }
+        counts
     }
 
     /// Returns the largest severity, or `None` for a report with no event.
@@ -385,6 +522,7 @@ impl LossReport {
             degraded: self.count(LossSeverity::Degraded),
             flattened: self.count(LossSeverity::Flattened),
             categories: self.categories().into_iter().collect(),
+            inventory: self.inventory_counts(),
             status: self.status(),
         }
     }
@@ -406,8 +544,20 @@ impl LossReport {
     }
 
     fn status(&self) -> &'static str {
-        self.worst()
-            .map_or("no_recorded_events", LossSeverity::as_str)
+        let inv = self.inventory_counts();
+        if self.worst() == Some(LossSeverity::Dropped) || inv.lost > 0 {
+            return "dropped";
+        }
+        if let Some(worst) = self.worst() {
+            return worst.as_str();
+        }
+        if inv.changed > 0 {
+            return "changed";
+        }
+        if inv.not_checked > 0 {
+            return "not_checked";
+        }
+        "no_recorded_events"
     }
 
     /// Writes the report in one of the three forms. `color` adds terminal
@@ -463,16 +613,18 @@ impl FailOn {
         }
     }
 
-    /// Returns `true` when the report has an event at the threshold or
-    /// above it.
+    /// Returns `true` when the report has an event or inventory item at or
+    /// above this threshold. Under [`FailOn::Any`], any `lost`, `changed`, or
+    /// `not_checked` inventory item also fails.
     pub fn fails(self, report: &LossReport) -> bool {
-        let Some(worst) = report.worst() else {
-            return false;
-        };
+        let worst = report.worst();
+        let inv = report.inventory_counts();
         match self {
-            FailOn::Dropped => worst >= LossSeverity::Dropped,
-            FailOn::Degraded => worst >= LossSeverity::Degraded,
-            FailOn::Any => true,
+            FailOn::Dropped => worst >= Some(LossSeverity::Dropped) || inv.lost > 0,
+            FailOn::Degraded => worst >= Some(LossSeverity::Degraded) || inv.lost > 0,
+            FailOn::Any => {
+                worst.is_some() || inv.lost > 0 || inv.changed > 0 || inv.not_checked > 0
+            }
             FailOn::Never => false,
         }
     }

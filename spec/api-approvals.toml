@@ -673,6 +673,11 @@ reason = "PPTX readers need separate choices for speaker notes and hidden slides
 migrate = "Handle XNotes and XHidden in exhaustive matches."
 
 [[break]]
-change = "weavon: changed weavon::audit::LossSummary [61b673e4effe]"
-reason = "Event counts cannot measure the share of content that a conversion preserved."
-migrate = "Read status and the event counts instead of fidelity_score."
+change = "weavon: changed weavon::audit::LossReport [58f75e636f9e]"
+reason = "Loss reports include an independent source inventory alongside recorded events."
+migrate = "Construct reports with LossReport::new and attach inventory with with_inventory."
+
+[[break]]
+change = "weavon: changed weavon::audit::LossSummary [db8eb798c8a4]"
+reason = "Event counts cannot measure the share of content that a conversion preserved, and summaries report inventory state counts."
+migrate = "Read status, event counts, and inventory counts instead of fidelity_score."

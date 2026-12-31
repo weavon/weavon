@@ -30,7 +30,7 @@ use std::io::IsTerminal as _;
 use self::citations::CitationCheck;
 use self::pdf_file::PdfChecks;
 use weavon::ast::json::JsonWriter;
-use weavon::audit::{LossReport, LossSeverity};
+use weavon::audit::{InventoryState, LossReport, LossSeverity};
 use weavon::formats::is_lua_script;
 use weavon::lint::render_lint_sarif;
 use weavon::shared::IntoText;
@@ -78,6 +78,7 @@ const NOTE: u8 = 4;
 const DROPPED: u8 = 8;
 const DEGRADED: u8 = 16;
 const FLATTENED: u8 = 32;
+const NOT_CHECKED: u8 = 64;
 
 const FAIL_ON: [(&str, u8); 6] = [
     ("error", ERROR),
@@ -128,6 +129,14 @@ impl FailOn {
                     LossSeverity::Dropped => DROPPED,
                     LossSeverity::Degraded => DEGRADED,
                     LossSeverity::Flattened => FLATTENED,
+                };
+            }
+            for item in &loss.inventory {
+                kinds |= match item.state {
+                    InventoryState::Lost => DROPPED,
+                    InventoryState::Changed => FLATTENED,
+                    InventoryState::NotChecked => NOT_CHECKED,
+                    InventoryState::Kept | InventoryState::OmittedOnPurpose => 0,
                 };
             }
         }

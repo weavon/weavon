@@ -103,6 +103,9 @@ pub struct NativeSettings {
     /// `--loss-report-file=PATH`: the file of the loss report. `None`
     /// writes the report to standard error.
     pub loss_report_file: Option<String>,
+    /// `--fail-on=dropped|degraded|any|never`: fail a conversion when the loss
+    /// report meets or exceeds this threshold.
+    pub fail_on: Option<weavon::audit::FailOn>,
     /// The dependency file of `--depfile=FILE` and the files that the run
     /// read.
     pub depfile: Option<crate::convert::Depfile>,
@@ -450,6 +453,14 @@ pub fn apply(native: &mut NativeSettings, action: &NativeAction) -> weavon::Resu
             };
             native.loss_report.get_or_insert(format);
             native.loss_report_file = Some(value);
+        },
+        "fail-on" => {
+            native.fail_on = Some(weavon::audit::FailOn::parse(&value).ok_or_else(|| {
+                opt_err!(
+                    "Unknown --fail-on value '{}'. The values are dropped, degraded, any and never.",
+                    value
+                )
+            })?);
         },
         "depfile" => {
             if value.is_empty()

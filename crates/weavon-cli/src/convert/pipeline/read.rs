@@ -256,6 +256,8 @@ pub(super) struct CachedSteps {
 pub(super) struct ReadAudit {
     pub(super) office_events: Vec<weavon::audit::LossEvent>,
     pub(super) read_state: Option<(weavon::BlockHash, weavon::ast::Meta)>,
+    pub(super) sources: Vec<(String, String, Vec<u8>)>,
+    pub(super) reader_options: Option<Box<ReaderOptions>>,
 }
 
 pub(super) enum LoadedDocument {
@@ -466,7 +468,7 @@ fn read_document(
         word_pages,
         ..
     } = setup;
-    let mut office_events = Vec::new();
+    let mut audit = ReadAudit::default();
     let mut cached = CachedSteps::default();
     let mut reusable = true;
     let doc = if let Some(page) = clipped_page {
@@ -545,14 +547,14 @@ fn read_document(
             *word_pages = weavon_docx::stored_page_count(&input.bytes, context);
         }
         if loss.is_some() {
-            for item in &raw {
-                office_events.extend(weavon::audit::scan_office_package(
-                    &item.bytes,
-                    &reader.format_of(item, &from_spec.name)?,
-                    reader_options,
-                    context,
-                )?);
-            }
+            collect_loss_audit(
+                &raw,
+                reader,
+                &from_spec.name,
+                reader_options,
+                context,
+                &mut audit,
+            )?;
         }
         prepare_read(job, context)?;
         if json_passthrough
@@ -582,13 +584,7 @@ fn read_document(
                 joined.remove_east_asian_line_breaks();
             }
             if joined.has_charts() {
-                return Ok(ReadOutcome::Joined(
-                    joined,
-                    ReadAudit {
-                        office_events,
-                        read_state: None,
-                    },
-                ));
+                return Ok(ReadOutcome::Joined(joined, audit));
             }
             reusable = joined.is_reusable();
             joined.finish(&to_spec.name, settings, None, context)?
@@ -604,7 +600,7 @@ fn read_document(
     // A native DOCX to DOCX or PPTX to PPTX run of one file keeps the source
     // package when the reader saved it. The state of the document after the
     // read tells later whether the writer can replay the package.
-    let read_state = (loss.is_some() && inputs.len() <= 1 && context.office_shadow().is_some())
+    audit.read_state = (loss.is_some() && inputs.len() <= 1 && context.office_shadow().is_some())
         .then(|| {
             (
                 weavon::OfficeShadow::hash_blocks(&doc.blocks),
@@ -615,11 +611,36 @@ fn read_document(
         doc,
         cached,
         reusable,
-        audit: ReadAudit {
-            office_events,
-            read_state,
-        },
+        audit,
     }))
+}
+
+fn collect_loss_audit(
+    raw: &[RawInput],
+    reader: &InputReader,
+    from_name: &weavon::Text,
+    reader_options: &ReaderOptions,
+    context: &Context,
+    audit: &mut ReadAudit,
+) -> Result<()> {
+    for item in raw {
+        let item_format = reader.format_of(item, from_name)?;
+        audit
+            .office_events
+            .extend(weavon::audit::scan_office_package(
+                &item.bytes,
+                &item_format,
+                reader_options,
+                context,
+            )?);
+        audit.sources.push((
+            item.name.clone(),
+            item_format.to_string(),
+            item.bytes.clone(),
+        ));
+    }
+    audit.reader_options = Some(Box::new(reader_options.clone()));
+    Ok(())
 }
 
 fn finish_joined_read(
