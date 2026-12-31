@@ -314,7 +314,7 @@ pub(super) fn audit_loss(
         mut office_events,
         read_state,
         sources,
-        reader_options,
+        reader_flags,
     } = audit;
     if let Some(loss) = loss {
         // When no step changed the document, the writer replays the source
@@ -329,7 +329,7 @@ pub(super) fn audit_loss(
                 hash == weavon::OfficeShadow::hash_blocks(&doc.blocks) && meta == doc.meta
             });
         loss.sources = sources;
-        loss.reader_options = reader_options;
+        loss.reader_flags = reader_flags;
         loss.replayed = replayed;
         if !replayed {
             loss.events.append(&mut office_events);

@@ -170,8 +170,6 @@ mod tests {
             Err(Error::Some(msg)) if msg == "couldn't parse docx file: DocxError"
         ));
 
-        // In native mode, renamed prefixes bound to the real WordprocessingML
-        // namespace URI are read normally, including in comments.xml.
         let mut native_ctx = Context::pure().with_compat(weavon_core::CompatMode::Native);
         let native_doc = convert::read_docx(&bad_doc, &opts, &mut native_ctx).expect("native ns");
         assert_eq!(

@@ -1583,3 +1583,133 @@ fn clean_markdown_to_html_passes_strict_fail_on_any_with_all_kept() {
         "{report}"
     );
 }
+
+#[test]
+fn docx_renamed_q_prefix_on_document_and_header_is_resolved_by_namespace_uri() {
+    let work = Work::new("docx-renamed-q");
+    let doc_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>
+</Relationships>"#;
+    let document = br#"<?xml version="1.0" encoding="UTF-8"?>
+<q:document xmlns:q="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <q:body>
+    <q:p>
+      <q:r><q:t>Primary clause text. </q:t></q:r>
+      <q:ins q:id="1" q:author="Reviewer"><q:r><q:t>Added obligation.</q:t></q:r></q:ins>
+    </q:p>
+    <q:sectPr><q:headerReference q:type="default" rel:id="rId1"/></q:sectPr>
+  </q:body>
+</q:document>"#;
+    let header = br#"<?xml version="1.0" encoding="UTF-8"?>
+<q:hdr xmlns:q="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <q:p><q:r><q:t>Header cap GBP 10M</q:t></q:r></q:p>
+</q:hdr>"#;
+    write_zip(
+        &work,
+        "renamed_q.docx",
+        &[
+            ("[Content_Types].xml", DOCX_CONTENT_TYPES),
+            ("_rels/.rels", DOCX_ROOT_RELS),
+            ("word/_rels/document.xml.rels", doc_rels),
+            ("word/document.xml", document),
+            ("word/header1.xml", header),
+        ],
+    );
+
+    let out = work.run(&[
+        "audit",
+        "renamed_q.docx",
+        "--to",
+        "markdown",
+        "--format",
+        "json",
+        "--fail-on",
+        "any",
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    let report = json(&out.stdout);
+    let codes: Vec<&str> = report["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .filter_map(|e| e["code"].as_str())
+        .collect();
+    assert!(codes.contains(&"office-tracked-change-dropped"), "{report}");
+    assert!(codes.contains(&"office-header-lost"), "{report}");
+    assert_eq!(
+        find_inventory(&report, "body", Some("word/document.xml")).expect("body")["state"],
+        "kept",
+        "{report}"
+    );
+    assert_eq!(
+        find_inventory(&report, "header", Some("word/header1.xml")).expect("header")["state"],
+        "lost",
+        "{report}"
+    );
+    assert_eq!(
+        find_inventory(&report, "tracked-changes", Some("word/document.xml")).expect("changes")["state"],
+        "lost",
+        "{report}"
+    );
+}
+
+#[cfg(feature = "lua")]
+#[test]
+fn output_check_detects_dropped_body_even_when_other_loss_events_exist() {
+    let work = Work::new("dropped-body-output-check");
+    work.write(
+        "doc.md",
+        "# Contract\n\nLiability cap is twenty five million pounds.\n\n```{=latex}\n\\newpage\n```\n",
+    );
+    work.write(
+        "drop_writer.lua",
+        "function Writer(doc, opts) return 'stub' end\n",
+    );
+    let out = work.run(&[
+        "doc.md",
+        "-t",
+        "./drop_writer.lua",
+        "--loss-report=json",
+        "--fail-on",
+        "any",
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let report = json(&out.stderr);
+    assert_eq!(
+        find_inventory(&report, "body", Some("doc.md")).expect("body")["state"],
+        "lost",
+        "{report}"
+    );
+    let codes: Vec<&str> = report["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .filter_map(|e| e["code"].as_str())
+        .collect();
+    assert!(codes.contains(&"source-body-lost"), "{report}");
+}
+
+#[test]
+fn pdf_output_marks_page_layout_not_checked_and_fails_strict_audit() {
+    let work = Work::new("pdf-target-layout");
+    work.write("doc.md", "# Brief\n\nSimple body paragraph.\n");
+    let out = work.run(&[
+        "audit",
+        "doc.md",
+        "--to",
+        "pdf",
+        "--format",
+        "json",
+        "--fail-on",
+        "any",
+    ]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    let report = json(&out.stdout);
+    assert_eq!(
+        find_inventory(&report, "page-layout", None).expect("page-layout")["state"],
+        "not_checked",
+        "{report}"
+    );
+    assert_eq!(report["summary"]["status"], "not_checked", "{report}");
+}

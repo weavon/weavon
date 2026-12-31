@@ -862,6 +862,51 @@ fn inventory_states_and_strict_fail_on_rules() {
     assert!(FailOn::Dropped.fails(&lost));
     assert!(FailOn::Degraded.fails(&lost));
     assert!(FailOn::Any.fails(&lost));
+
+    for kind in [
+        NodeKind::Plain,
+        NodeKind::Para,
+        NodeKind::LineBlock,
+        NodeKind::CodeBlock,
+        NodeKind::RawBlock,
+        NodeKind::BlockQuote,
+        NodeKind::OrderedList,
+        NodeKind::BulletList,
+        NodeKind::DefinitionList,
+        NodeKind::Header,
+        NodeKind::HorizontalRule,
+        NodeKind::Table,
+        NodeKind::Figure,
+        NodeKind::Div,
+        NodeKind::Str,
+        NodeKind::Emph,
+        NodeKind::Underline,
+        NodeKind::Strong,
+        NodeKind::Strikeout,
+        NodeKind::Superscript,
+        NodeKind::Subscript,
+        NodeKind::SmallCaps,
+        NodeKind::Quoted,
+        NodeKind::Cite,
+        NodeKind::Code,
+        NodeKind::Space,
+        NodeKind::SoftBreak,
+        NodeKind::LineBreak,
+        NodeKind::Math,
+        NodeKind::RawInline,
+        NodeKind::Link,
+        NodeKind::Image,
+        NodeKind::Note,
+        NodeKind::Span,
+        NodeKind::Item,
+        NodeKind::DefItem,
+        NodeKind::Term,
+        NodeKind::Cell,
+        NodeKind::Caption,
+        NodeKind::Line,
+    ] {
+        assert_eq!(cold_word(41, kind as usize), format!("{kind:?}"));
+    }
 }
 
 #[test]

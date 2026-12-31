@@ -24,7 +24,7 @@ pub(super) mod x509;
 use super::Predicate;
 use crate::BoxError;
 use crate::Result;
-use crate::lists::{CollectVec as _, PushAll as _};
+use crate::lists::PushAll as _;
 use std::io::IsTerminal as _;
 
 use self::citations::CitationCheck;
@@ -54,22 +54,40 @@ const AUDIT: u8 = 2;
 const FONTS: u8 = 4;
 const PDF: u8 = 8;
 const INJECTION: u8 = 16;
-const CHECKS: [(&str, u8); 6] = [
-    ("audit", AUDIT),
-    ("fonts", FONTS),
-    ("injection", INJECTION),
-    ("lint", LINT),
-    ("pdf", PDF),
-    ("all", LINT | AUDIT | FONTS | PDF | INJECTION),
-];
+
+fn check_bit(name: &str) -> Option<u8> {
+    if name == FormatId::Pdf {
+        return Some(PDF);
+    }
+    weavon::ast::match_name! { name,
+        "audit" => Some(AUDIT),
+        "fonts" => Some(FONTS),
+        "injection" => Some(INJECTION),
+        "lint" => Some(LINT),
+        "all" => Some(LINT | AUDIT | FONTS | PDF | INJECTION),
+        _ => None,
+    }
+}
 
 /// The names of the checks in `checks`, in alphabetical order.
 fn check_names(checks: u8) -> Vec<&'static str> {
-    CHECKS
-        .iter()
-        .filter(|(_, bit)| bit.count_ones() == 1 && checks & bit != 0)
-        .map(|(name, _)| *name)
-        .collect_vec()
+    let mut out = Vec::new();
+    if checks & AUDIT != 0 {
+        out.push("audit");
+    }
+    if checks & FONTS != 0 {
+        out.push("fonts");
+    }
+    if checks & INJECTION != 0 {
+        out.push("injection");
+    }
+    if checks & LINT != 0 {
+        out.push("lint");
+    }
+    if checks & PDF != 0 {
+        out.push("pdf");
+    }
+    out
 }
 
 const ERROR: u8 = 1;
@@ -80,14 +98,17 @@ const DEGRADED: u8 = 16;
 const FLATTENED: u8 = 32;
 const NOT_CHECKED: u8 = 64;
 
-const FAIL_ON: [(&str, u8); 6] = [
-    ("error", ERROR),
-    ("warning", ERROR | WARNING),
-    ("dropped", DROPPED),
-    ("degraded", DROPPED | DEGRADED),
-    ("any", u8::MAX),
-    ("never", 0),
-];
+fn fail_on_bit(name: &str) -> Option<u8> {
+    weavon::ast::match_name! { name,
+        "error" => Some(ERROR),
+        "warning" => Some(ERROR | WARNING),
+        "dropped" => Some(DROPPED),
+        "degraded" => Some(DROPPED | DEGRADED),
+        "any" => Some(u8::MAX),
+        "never" => Some(0),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FailOn(u8);
@@ -100,7 +121,7 @@ impl FailOn {
     #[inline(never)]
     pub(super) fn parse(command: &str, value: &str) -> Result<FailOn> {
         let never_alone = value == "never" || value.split(',').all(|item| item != "never");
-        bits(&FAIL_ON, value)
+        bits(fail_on_bit, value)
             .filter(|_| never_alone)
             .map(FailOn)
             .ok_or_else(|| {
@@ -271,17 +292,14 @@ fn option_error(text: String) -> BoxError {
     crate::opt_err(&text)
 }
 
-fn bits(table: &[(&str, u8)], value: &str) -> Option<u8> {
-    value.split(',').try_fold(0, |bits, item| {
-        table
-            .iter()
-            .find(|(name, _)| *name == item)
-            .map(|(_, more)| bits | more)
-    })
+fn bits(lookup: fn(&str) -> Option<u8>, value: &str) -> Option<u8> {
+    value
+        .split(',')
+        .try_fold(0, |bits, item| lookup(item).map(|more| bits | more))
 }
 
 fn parse_checks(value: &str) -> Result<u8> {
-    bits(&CHECKS, value).ok_or_else(|| {
+    bits(check_bit, value).ok_or_else(|| {
         option_error(say!("weavon check: unknown --checks value '{}'. Give a comma list of lint, audit, fonts, pdf and injection, or all.", value))
     })
 }

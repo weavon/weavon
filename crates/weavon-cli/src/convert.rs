@@ -79,7 +79,7 @@ use input::{
     InputReader, RawInput, format_spec, guess_format, guess_output_format, input_path, read_inputs,
     reader_options,
 };
-use loss::{LossCapture, converted_bytes, emit_loss_report, loss_report_of};
+use loss::{LossCapture, emit_loss_report, loss_report_of};
 use metadata::{
     Phase, add_citation_metadata, apply_metadata, document_language, load_translations,
     metadata_options, read_metadata_files, reader_language, run_citeproc,
@@ -599,8 +599,7 @@ pub(crate) fn run_with(
     if let Ok(converted) = &result
         && let Some(format) = loss_format
     {
-        let output_bytes = converted_bytes(converted);
-        let report = loss_report_of(loss, &output_bytes, &context)?;
+        let report = loss_report_of(loss, converted, &context)?;
         if let Some(fail_on) = settings.native.fail_on
             && fail_on.fails(&report)
             && let Some(slot) = loss_failed

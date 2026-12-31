@@ -164,29 +164,6 @@ pub(crate) fn read_text_or_fallback(
     result
 }
 
-const FLAGS: &[&str] = &[
-    "-f",
-    "-r",
-    "--from",
-    "--read",
-    "-t",
-    "-w",
-    "--to",
-    "--write",
-    "-o",
-    "--output",
-    "--compat",
-    "--syntax-highlighting",
-    "--wrap",
-    "--columns",
-    "--id-prefix",
-    "--eol",
-    "--ascii",
-    "--no-config",
-];
-
-const VALUE_FLAG_COUNT: usize = 16;
-
 #[inline(never)]
 pub(crate) fn can_run_on_main_thread(program: &str, rest: &[String]) -> bool {
     if rest.is_empty() || program == "pandoc-lua" {
@@ -210,12 +187,18 @@ pub(crate) fn can_run_on_main_thread(program: &str, rest: &[String]) -> bool {
                     Some((k, _)) => (k, true),
                     None => (arg.as_str(), false),
                 };
-                match FLAGS.iter().position(|&known| known == flag) {
-                    Some(idx) if idx < VALUE_FLAG_COUNT => {
+                match weavon::ast::match_name! { flag,
+                    "-f" | "-r" | "--from" | "--read" | "-t" | "-w" | "--to" | "--write"
+                    | "-o" | "--output" | "--compat" | "--syntax-highlighting" | "--wrap"
+                    | "--columns" | "--id-prefix" | "--eol" => 1u8,
+                    "--ascii" | "--no-config" => 2u8,
+                    _ => 0u8,
+                } {
+                    1 => {
                         expect_value = !has_eq;
                         continue;
                     }
-                    Some(_) if !has_eq => continue,
+                    2 if !has_eq => continue,
                     _ => return false,
                 }
             }

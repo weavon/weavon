@@ -257,7 +257,7 @@ pub(super) struct ReadAudit {
     pub(super) office_events: Vec<weavon::audit::LossEvent>,
     pub(super) read_state: Option<(weavon::BlockHash, weavon::ast::Meta)>,
     pub(super) sources: Vec<(String, String, Vec<u8>)>,
-    pub(super) reader_options: Option<Box<ReaderOptions>>,
+    pub(super) reader_flags: (weavon::TrackChanges, bool, bool),
 }
 
 pub(super) enum LoadedDocument {
@@ -615,6 +615,8 @@ fn read_document(
     }))
 }
 
+#[cold]
+#[inline(never)]
 fn collect_loss_audit(
     raw: &[RawInput],
     reader: &InputReader,
@@ -639,7 +641,15 @@ fn collect_loss_audit(
             item.bytes.clone(),
         ));
     }
-    audit.reader_options = Some(Box::new(reader_options.clone()));
+    audit.reader_flags = (
+        reader_options.track_changes,
+        reader_options
+            .extensions
+            .contains(weavon::Extension::XHidden),
+        reader_options
+            .extensions
+            .contains(weavon::Extension::XNotes),
+    );
     Ok(())
 }
 

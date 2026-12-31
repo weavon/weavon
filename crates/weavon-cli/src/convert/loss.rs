@@ -1,10 +1,9 @@
 //! Loss report assembly and output for `weavon` conversions.
 
-use std::borrow::Cow;
 use std::path::Path;
 
 use weavon::ast::Pandoc;
-use weavon::{Context, DiagnosticFormat, ReaderOptions};
+use weavon::{Context, DiagnosticFormat, TrackChanges};
 
 use super::output::{self, create_parent_dirs};
 use super::{Converted, write_error};
@@ -23,23 +22,13 @@ pub(super) struct LossCapture {
     pub(super) events: Vec<weavon::audit::LossEvent>,
     /// Raw source snapshots `(name, format, bytes)` for independent inventory.
     pub(super) sources: Vec<(String, String, Vec<u8>)>,
-    /// Reader options active for this run.
-    pub(super) reader_options: Option<Box<ReaderOptions>>,
+    /// Reader flags relevant to inventory (`track_changes`, `x_hidden`, `x_notes`).
+    pub(super) reader_flags: (TrackChanges, bool, bool),
     /// `true` when the writer replayed the source Office package verbatim.
     pub(super) replayed: bool,
     /// The document that the embedded PDF engine wrote. Its warnings name
     /// a node of it (see [`weavon::audit::fold_context_messages`]).
     pub(super) doc: Option<Pandoc>,
-}
-
-pub(super) fn converted_bytes(converted: &Converted) -> Cow<'_, [u8]> {
-    match converted {
-        Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes) => {
-            Cow::Borrowed(bytes)
-        }
-        Converted::Chunks(chunks) => Cow::Owned(output::chunks_to_bytes(chunks)),
-        Converted::Streamed | Converted::Targets { .. } => Cow::Borrowed(&[]),
-    }
 }
 
 /// Makes the loss report of a conversion: the events of the reader and the
@@ -49,7 +38,7 @@ pub(super) fn converted_bytes(converted: &Converted) -> Cow<'_, [u8]> {
 #[inline(never)]
 pub(super) fn loss_report_of(
     loss: LossCapture,
-    output_bytes: &[u8],
+    converted: &Converted,
     context: &Context,
 ) -> Result<weavon::audit::LossReport> {
     let LossCapture {
@@ -57,29 +46,44 @@ pub(super) fn loss_report_of(
         target,
         mut events,
         sources,
-        reader_options,
+        reader_flags: (track_changes, include_hidden, include_notes),
         replayed,
         doc,
         ..
     } = loss;
     events.extend(weavon::audit::fold_context_messages(context, doc.as_ref()));
-    let source_inputs: Vec<weavon::audit::SourceInput<'_>> = sources
-        .iter()
-        .map(|(name, format, bytes)| weavon::audit::SourceInput {
+    let owned_chunks;
+    let output_bytes: &[u8] = match converted {
+        Converted::Bytes(bytes) | Converted::Ansi(bytes) | Converted::ChunkedHtml(bytes) => bytes,
+        Converted::Chunks(chunks) => {
+            owned_chunks = output::chunks_to_bytes(chunks);
+            &owned_chunks
+        }
+        Converted::Streamed | Converted::Targets { .. } => &[],
+    };
+    let mut source_inputs = Vec::with_capacity(sources.len());
+    for (name, format, bytes) in &sources {
+        source_inputs.push(weavon::audit::SourceInput {
             name,
             format,
             bytes,
-        })
-        .collect();
+        });
+    }
     let artifact = weavon::audit::OutputArtifact {
         format: &target,
         bytes: output_bytes,
         replayed_package: replayed,
         layout_verified: false,
     };
-    let opts = reader_options.map(|b| *b).unwrap_or_default();
-    let (inventory, extra_events) =
-        weavon::audit::inspect_conversion(&source_inputs, &artifact, &opts, &events, context)?;
+    let (inventory, extra_events) = weavon::audit::inspect_conversion_flags(
+        &source_inputs,
+        &artifact,
+        track_changes,
+        include_hidden,
+        include_notes,
+        &events,
+        context,
+    )?;
     events.extend(extra_events);
     Ok(weavon::audit::LossReport::new(source, target, events).with_inventory(inventory))
 }

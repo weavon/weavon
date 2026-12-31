@@ -31,20 +31,13 @@ mod render;
 mod target;
 #[cfg(test)]
 mod tests;
-#[cfg(any(
-    feature = "format-office",
-    feature = "format-html",
-    all(test, feature = "format-markdown")
-))]
-mod xml_ns;
-#[cfg(not(any(
-    feature = "format-office",
-    feature = "format-html",
-    all(test, feature = "format-markdown")
-)))]
-#[allow(
-    dead_code,
-    reason = "shared XML helpers used when office/html features are enabled"
+#[cfg_attr(
+    not(any(
+        feature = "format-office",
+        feature = "format-html",
+        all(test, feature = "format-markdown")
+    )),
+    allow(dead_code, reason = "shared XML helpers for office/html features")
 )]
 mod xml_ns;
 
@@ -59,7 +52,19 @@ use weavon_core::{
 };
 
 pub use inventory::inspect_conversion;
+#[doc(hidden)]
+pub use inventory::inspect_conversion_flags;
 pub use target::analyze_document;
+
+#[cold]
+#[inline(never)]
+pub(super) fn cold_word(row: usize, idx: usize) -> &'static str {
+    weavon_data::cold::get(weavon_data::cold::AUDIT_RULES)
+        .lines()
+        .nth(row)
+        .and_then(|line| line.split('\t').nth(idx))
+        .unwrap_or_default()
+}
 
 /// Outcome state of one independently inventoried source item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -88,13 +93,7 @@ impl InventoryState {
 
     /// Returns the canonical snake_case name of this state.
     pub fn as_str(self) -> &'static str {
-        match self {
-            InventoryState::Kept => "kept",
-            InventoryState::Changed => "changed",
-            InventoryState::OmittedOnPurpose => "omitted_on_purpose",
-            InventoryState::Lost => "lost",
-            InventoryState::NotChecked => "not_checked",
-        }
+        cold_word(34, self as usize)
     }
 }
 
@@ -176,21 +175,13 @@ impl LossSeverity {
 
     /// Returns the lowercase name: `flattened`, `degraded` or `dropped`.
     pub fn as_str(self) -> &'static str {
-        match self {
-            LossSeverity::Flattened => "flattened",
-            LossSeverity::Degraded => "degraded",
-            LossSeverity::Dropped => "dropped",
-        }
+        cold_word(35, self as usize)
     }
 
     /// Returns the SARIF 2.1.0 `level`: `error` for a drop, `warning` for
     /// a degradation and `note` for a flattened structure.
     pub fn sarif_level(self) -> &'static str {
-        match self {
-            LossSeverity::Dropped => "error",
-            LossSeverity::Degraded => "warning",
-            LossSeverity::Flattened => "note",
-        }
+        cold_word(36, self as usize)
     }
 }
 
@@ -238,25 +229,7 @@ pub enum LossCategory {
 impl LossCategory {
     /// Returns the kebab-case name, for example `raw-content`.
     pub fn as_str(self) -> &'static str {
-        match self {
-            LossCategory::RawContent => "raw-content",
-            LossCategory::Attributes => "attributes",
-            LossCategory::Table => "table",
-            LossCategory::Math => "math",
-            LossCategory::Note => "note",
-            LossCategory::Citation => "citation",
-            LossCategory::Figure => "figure",
-            LossCategory::Image => "image",
-            LossCategory::Formatting => "formatting",
-            LossCategory::Media => "media",
-            LossCategory::OfficeElement => "office-element",
-            LossCategory::TrackedChange => "tracked-change",
-            LossCategory::Comment => "comment",
-            LossCategory::Style => "style",
-            LossCategory::Font => "font",
-            LossCategory::Element => "element",
-            LossCategory::Other => "other",
-        }
+        cold_word(33, self as usize)
     }
 }
 
@@ -274,11 +247,7 @@ pub enum LossOrigin {
 impl LossOrigin {
     /// Returns the lowercase name: `reader`, `target` or `writer`.
     pub fn as_str(self) -> &'static str {
-        match self {
-            LossOrigin::Reader => "reader",
-            LossOrigin::Target => "target",
-            LossOrigin::Writer => "writer",
-        }
+        cold_word(37, self as usize)
     }
 }
 
@@ -337,12 +306,24 @@ impl LossEvent {
         origin: LossOrigin,
         message: impl Into<String>,
     ) -> Self {
+        Self::new_inner(code.into(), severity, category, origin, message.into())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn new_inner(
+        code: String,
+        severity: LossSeverity,
+        category: LossCategory,
+        origin: LossOrigin,
+        message: String,
+    ) -> Self {
         LossEvent {
-            code: code.into(),
+            code,
             severity,
             category,
             origin,
-            message: message.into(),
+            message,
             subject: None,
             node_path: None,
             node_kind: None,
@@ -376,24 +357,29 @@ impl LossEvent {
 struct Rule {
     severity: LossSeverity,
     category: LossCategory,
-    text: &'static str,
+    id: u8,
 }
 
 impl Rule {
-    const fn new(severity: LossSeverity, category: LossCategory, text: &'static str) -> Rule {
+    const fn new(severity: LossSeverity, category: LossCategory, id: u8) -> Rule {
         Rule {
             severity,
             category,
-            text,
+            id,
         }
     }
 
+    #[cold]
     #[inline(never)]
     fn event(&self, origin: LossOrigin, values: &[&str]) -> LossEvent {
-        let (code, message) = self.text.split_once('\0').unwrap_or((self.text, ""));
+        let line = weavon_data::cold::get(weavon_data::cold::AUDIT_RULES)
+            .lines()
+            .nth(self.id as usize)
+            .unwrap_or_default();
+        let (code, message) = line.split_once('\t').unwrap_or((line, ""));
         let mut out = String::new();
         let mut values = values.iter();
-        for (index, part) in message.split('\0').enumerate() {
+        for (index, part) in message.split('\t').enumerate() {
             if index > 0 {
                 out.push_str(values.next().unwrap_or(&""));
             }
@@ -449,39 +435,50 @@ impl LossReport {
         target_format: impl Into<String>,
         events: Vec<LossEvent>,
     ) -> Self {
-        let media = |event: &LossEvent| event.category == LossCategory::Media;
-        let writer = |event: &LossEvent| event.origin == LossOrigin::Writer;
-        let mut dropped_by_writer = Vec::new();
-        let mut missing = Vec::new();
-        for event in events.iter().filter(|event| media(event)) {
-            let Some(subject) = event.subject.clone() else {
+        Self::new_inner(source_format.into(), target_format.into(), events)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn new_inner(source_format: String, target_format: String, mut events: Vec<LossEvent>) -> Self {
+        let mut media: Vec<(bool, String)> = Vec::new();
+        for event in &events {
+            if event.category != LossCategory::Media {
+                continue;
+            }
+            let Some(subject) = event.subject.as_ref() else {
                 continue;
             };
-            if !writer(event) {
-                missing.push(subject);
+            if event.origin != LossOrigin::Writer {
+                media.push((false, subject.clone()));
             } else if event.severity == LossSeverity::Dropped {
-                dropped_by_writer.push(subject);
+                media.push((true, subject.clone()));
             }
         }
-        let has_subject = |event: &LossEvent, subjects: &[String]| {
-            let subject = event.subject.as_ref();
-            media(event) && subject.is_some_and(|subject| subjects.contains(subject))
-        };
-        let repeated: Vec<bool> = events
-            .iter()
-            .map(|event| writer(event) && has_subject(event, &missing))
-            .collect();
-        let mut events = without(events, repeated);
+        events.retain(|event| {
+            !(event.category == LossCategory::Media
+                && event.origin == LossOrigin::Writer
+                && event
+                    .subject
+                    .as_ref()
+                    .is_some_and(|s| media.iter().any(|(w, m)| !*w && m == s)))
+        });
         for event in &mut events {
-            if !writer(event) && has_subject(event, &dropped_by_writer) {
+            if event.category == LossCategory::Media
+                && event.origin != LossOrigin::Writer
+                && event
+                    .subject
+                    .as_ref()
+                    .is_some_and(|s| media.iter().any(|(w, m)| *w && m == s))
+            {
                 event.severity = LossSeverity::Dropped;
             }
         }
         let events = drop_paired_raw_events(events);
         let events = drop_paired_math_events(events);
         LossReport {
-            source_format: source_format.into(),
-            target_format: target_format.into(),
+            source_format,
+            target_format,
             events,
             inventory: Vec::new(),
         }
@@ -495,6 +492,8 @@ impl LossReport {
     }
 
     /// Returns counts for each [`InventoryState`] across [`Self::inventory`].
+    #[cold]
+    #[inline(never)]
     pub fn inventory_counts(&self) -> InventoryCounts {
         let mut counts = InventoryCounts::default();
         for item in &self.inventory {
@@ -515,23 +514,42 @@ impl LossReport {
     }
 
     /// Returns the totals.
+    #[cold]
+    #[inline(never)]
     pub fn summary(&self) -> LossSummary {
+        let [dropped, degraded, flattened] = self.counts();
+        let mut categories = BTreeMap::new();
+        for (cat, count) in self.categories() {
+            categories.insert(cat, count);
+        }
         LossSummary {
             events: self.events.len(),
-            dropped: self.count(LossSeverity::Dropped),
-            degraded: self.count(LossSeverity::Degraded),
-            flattened: self.count(LossSeverity::Flattened),
-            categories: self.categories().into_iter().collect(),
+            dropped,
+            degraded,
+            flattened,
+            categories,
             inventory: self.inventory_counts(),
             status: self.status(),
         }
     }
 
-    fn count(&self, severity: LossSeverity) -> usize {
-        let events = self.events.iter();
-        events.filter(|event| event.severity == severity).count()
+    #[cold]
+    #[inline(never)]
+    pub(super) fn counts(&self) -> [usize; 3] {
+        let mut counts = [0; 3];
+        for event in &self.events {
+            let i = match event.severity {
+                LossSeverity::Dropped => 0,
+                LossSeverity::Degraded => 1,
+                LossSeverity::Flattened => 2,
+            };
+            counts[i] += 1;
+        }
+        counts
     }
 
+    #[cold]
+    #[inline(never)]
     fn categories(&self) -> Vec<(LossCategory, usize)> {
         let mut counts: Vec<(LossCategory, usize)> = Vec::new();
         for event in &self.events {
@@ -543,12 +561,15 @@ impl LossReport {
         counts
     }
 
+    #[cold]
+    #[inline(never)]
     fn status(&self) -> &'static str {
+        let worst = self.worst();
         let inv = self.inventory_counts();
-        if self.worst() == Some(LossSeverity::Dropped) || inv.lost > 0 {
+        if worst == Some(LossSeverity::Dropped) || inv.lost > 0 {
             return "dropped";
         }
-        if let Some(worst) = self.worst() {
+        if let Some(worst) = worst {
             return worst.as_str();
         }
         if inv.changed > 0 {
@@ -616,6 +637,8 @@ impl FailOn {
     /// Returns `true` when the report has an event or inventory item at or
     /// above this threshold. Under [`FailOn::Any`], any `lost`, `changed`, or
     /// `not_checked` inventory item also fails.
+    #[cold]
+    #[inline(never)]
     pub fn fails(self, report: &LossReport) -> bool {
         let worst = report.worst();
         let inv = report.inventory_counts();
@@ -676,18 +699,24 @@ pub fn scan_office_package(
 /// `W_PDF_GLYPH_MISSING`) give one event each. A raw block that the writer
 /// does not render is not folded: [`analyze_document`] reports it with its
 /// source range.
+#[cold]
+#[inline(never)]
 pub fn fold_conversion_messages(
     log: &[LogMessage],
     diagnostics: &[Diagnostic],
     sources: &SourceMap,
 ) -> Vec<LossEvent> {
-    let mut events: Vec<LossEvent> = log.iter().filter_map(fold_log_message).collect();
-    events.extend(
-        diagnostics
-            .iter()
-            .filter(|diagnostic| is_loss(diagnostic))
-            .map(|diagnostic| fold_diagnostic(diagnostic, sources)),
-    );
+    let mut events = Vec::new();
+    for msg in log {
+        if let Some(ev) = fold_log_message(msg) {
+            events.push(ev);
+        }
+    }
+    for diagnostic in diagnostics {
+        if is_loss(diagnostic) {
+            events.push(fold_diagnostic(diagnostic, sources));
+        }
+    }
     events
 }
 
@@ -699,8 +728,15 @@ pub fn fold_conversion_messages(
 /// subject. When the diagnostic has no source span, the event gets the
 /// approximate location of the nearest ancestor of the node with a recorded
 /// span.
+#[cold]
+#[inline(never)]
 pub fn fold_context_messages(context: &Context, doc: Option<&Pandoc>) -> Vec<LossEvent> {
-    let mut events: Vec<LossEvent> = context.log().iter().filter_map(fold_log_message).collect();
+    let mut events = Vec::new();
+    for msg in context.log() {
+        if let Some(ev) = fold_log_message(msg) {
+            events.push(ev);
+        }
+    }
     for (index, diagnostic) in context.diagnostics().iter().enumerate() {
         if !is_loss(diagnostic) {
             continue;
@@ -758,56 +794,33 @@ fn loss_location(sources: &SourceMap, span: ByteSpan, exact: bool) -> Option<Los
     })
 }
 
+#[cold]
+#[inline(never)]
 fn fold_log_message(message: &LogMessage) -> Option<LossEvent> {
-    use LossOrigin::{Reader, Writer};
-    let dropped = |category, text| Rule::new(LossSeverity::Dropped, category, text);
-    let degraded = |category, text| Rule::new(LossSeverity::Degraded, category, text);
-    let (rule, origin, subject) = match message {
-        LogMessage::SkippedContent(skipped, _) => (
-            dropped(LossCategory::RawContent, "skipped-content\0\0"),
-            Reader,
-            Some(skipped.as_str()),
-        ),
-        LogMessage::IgnoredElement(name) => (
-            dropped(LossCategory::Element, "ignored-element\0\0"),
-            Reader,
-            Some(name.as_str()),
-        ),
-        LogMessage::UnexpectedXmlElement(name, _) => (
-            dropped(LossCategory::Element, "unexpected-element\0\0"),
-            Reader,
-            Some(name.as_str()),
-        ),
-        LogMessage::DocxParserWarning(_) => (
-            degraded(LossCategory::OfficeElement, "docx-parser-warning\0\0"),
-            Reader,
-            None,
-        ),
-        LogMessage::CouldNotFetchResource(url, _) => (
-            dropped(LossCategory::Media, "resource-not-fetched\0\0"),
-            Writer,
-            Some(url.as_str()),
-        ),
-        LogMessage::CouldNotDetermineImageSize(url, _)
-        | LogMessage::CouldNotConvertImage(url, _) => (
-            degraded(LossCategory::Media, "image-not-converted\0\0"),
-            Writer,
-            Some(url.as_str()),
-        ),
-        LogMessage::CouldNotConvertTexMath(tex, _) => (
-            degraded(LossCategory::Math, "tex-math-not-converted\0\0"),
-            Writer,
-            Some(tex.as_str()),
-        ),
-        LogMessage::MissingCharacter(character) => (
-            degraded(LossCategory::Font, "missing-character\0\0"),
-            Writer,
-            Some(character.as_str()),
-        ),
+    use LossCategory as C;
+    use LossOrigin::{Reader as R, Writer as W};
+    use LossSeverity::{Degraded as Deg, Dropped as Drp};
+    let (code, sev, cat, origin, subject) = match message {
+        LogMessage::SkippedContent(s, _) => ("skipped-content", Drp, C::RawContent, R, Some(s)),
+        LogMessage::IgnoredElement(s) => ("ignored-element", Drp, C::Element, R, Some(s)),
+        LogMessage::UnexpectedXmlElement(s, _) => {
+            ("unexpected-element", Drp, C::Element, R, Some(s))
+        }
+        LogMessage::DocxParserWarning(_) => ("docx-parser-warning", Deg, C::OfficeElement, R, None),
+        LogMessage::CouldNotFetchResource(s, _) => {
+            ("resource-not-fetched", Drp, C::Media, W, Some(s))
+        }
+        LogMessage::CouldNotDetermineImageSize(s, _) | LogMessage::CouldNotConvertImage(s, _) => {
+            ("image-not-converted", Deg, C::Media, W, Some(s))
+        }
+        LogMessage::CouldNotConvertTexMath(s, _) => {
+            ("tex-math-not-converted", Deg, C::Math, W, Some(s))
+        }
+        LogMessage::MissingCharacter(s) => ("missing-character", Deg, C::Font, W, Some(s)),
         _ => return None,
     };
-    let mut event = rule.event(origin, &[&message.text()]);
-    event.subject = subject.map(str::to_owned);
+    let mut event = LossEvent::new(code, sev, cat, origin, message.text());
+    event.subject = subject.map(ToString::to_string);
     if let LogMessage::SkippedContent(_, pos) = message {
         event.location = Some(LossLocation {
             file: pos.source.to_string(),
@@ -819,6 +832,15 @@ fn fold_log_message(message: &LogMessage) -> Option<LossEvent> {
         });
     }
     Some(event)
+}
+
+#[inline(never)]
+fn ascii_contains_ci(haystack: &str, needle: &str) -> bool {
+    !needle.is_empty()
+        && haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
 /// Removes each writer event about dropped raw content that pairs with a
@@ -841,14 +863,13 @@ fn drop_paired_raw_events(events: Vec<LossEvent>) -> Vec<LossEvent> {
         },
         |target, writers| {
             let format = target.subject.as_deref().unwrap_or_default();
-            let format = format.to_ascii_uppercase();
-            let names = |event: &LossEvent, format: &str| {
-                !format.is_empty() && event.code.to_ascii_uppercase().contains(format)
-            };
-            let named = writers.iter().find(|(_, event)| names(event, &format));
+            let named = writers
+                .iter()
+                .find(|(_, event)| ascii_contains_ci(&event.code, format));
             let other = || {
-                let mut others = writers.iter();
-                others.find(|(_, event)| format != "HTML" && !names(event, "HTML"))
+                writers.iter().find(|(_, event)| {
+                    !format.eq_ignore_ascii_case("HTML") && !ascii_contains_ci(&event.code, "HTML")
+                })
             };
             named.or_else(other).map(|&(index, _)| index)
         },
@@ -874,6 +895,8 @@ fn drop_paired_math_events(events: Vec<LossEvent>) -> Vec<LossEvent> {
 
 type PickPair = fn(&LossEvent, &[(usize, &LossEvent)]) -> Option<usize>;
 
+#[cold]
+#[inline(never)]
 fn drop_pairs(
     events: Vec<LossEvent>,
     is_tree: fn(&LossEvent) -> bool,
@@ -881,39 +904,42 @@ fn drop_pairs(
     pick: PickPair,
 ) -> Vec<LossEvent> {
     let mut drop = vec![false; events.len()];
-    let mut writers: Vec<(usize, &LossEvent)> = events
-        .iter()
-        .enumerate()
-        .filter(|(_, event)| is_writer(event))
-        .collect();
-    for target in events.iter().filter(|event| is_tree(event)) {
-        if let Some(index) = pick(target, &writers) {
+    let mut writers: Vec<(usize, &LossEvent)> = Vec::new();
+    for (idx, event) in events.iter().enumerate() {
+        if is_writer(event) {
+            writers.push((idx, event));
+        }
+    }
+    for target in &events {
+        if is_tree(target)
+            && let Some(index) = pick(target, &writers)
+        {
             *drop.at_mut(index) = true;
             writers.retain(|&(at, _)| at != index);
         }
     }
-    without(events, drop)
+    let mut kept = Vec::with_capacity(events.len());
+    for (idx, event) in events.into_iter().enumerate() {
+        if !drop[idx] {
+            kept.push(event);
+        }
+    }
+    kept
 }
 
-fn without(events: Vec<LossEvent>, drop: Vec<bool>) -> Vec<LossEvent> {
-    events
-        .into_iter()
-        .zip(drop)
-        .filter_map(|(event, drop)| (!drop).then_some(event))
-        .collect()
-}
-
+#[cold]
+#[inline(never)]
 fn fold_diagnostic(diagnostic: &Diagnostic, sources: &SourceMap) -> LossEvent {
-    let code = diagnostic.code.to_ascii_uppercase();
-    let (severity, category) = if code == "W_PDF_MATH_FALLBACK" {
+    let code = diagnostic.code.as_str();
+    let (severity, category) = if code.eq_ignore_ascii_case("W_PDF_MATH_FALLBACK") {
         (LossSeverity::Degraded, LossCategory::Math)
-    } else if code.contains("GLYPH") || code.contains("FONT") {
+    } else if ascii_contains_ci(code, "GLYPH") || ascii_contains_ci(code, "FONT") {
         (LossSeverity::Degraded, LossCategory::Font)
-    } else if code.contains("RAW") {
+    } else if ascii_contains_ci(code, "RAW") {
         (LossSeverity::Dropped, LossCategory::RawContent)
-    } else if ["IMAGE", "MEDIA", "RESOURCE"]
-        .iter()
-        .any(|word| code.contains(word))
+    } else if ascii_contains_ci(code, "IMAGE")
+        || ascii_contains_ci(code, "MEDIA")
+        || ascii_contains_ci(code, "RESOURCE")
     {
         (LossSeverity::Dropped, LossCategory::Media)
     } else if diagnostic.severity == Severity::Error {

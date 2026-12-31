@@ -15,13 +15,6 @@ enum Shell {
     Powershell,
 }
 
-const SHELLS: [(&str, Shell); 4] = [
-    ("bash", Shell::Bash),
-    ("zsh", Shell::Zsh),
-    ("fish", Shell::Fish),
-    ("powershell", Shell::Powershell),
-];
-
 pub(super) const INSTALL: [(&str, MessageId); 4] = [
     (
         "bash",
@@ -63,17 +56,20 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
 }
 
 fn parse_shell(word: &str) -> Result<Shell> {
-    SHELLS
-        .iter()
-        .find(|(name, _)| *name == word)
-        .map(|(_, shell)| *shell)
-        .ok_or_else(|| {
-            opt_err!(
-                "weavon completions: unknown shell '{}'. Use bash, zsh, fish or powershell.\n\
-                 Try weavon completions --help for more information.",
-                word
-            )
-        })
+    let shell = weavon::ast::match_name! { word,
+        "bash" => Some(Shell::Bash),
+        "zsh" => Some(Shell::Zsh),
+        "fish" => Some(Shell::Fish),
+        "powershell" => Some(Shell::Powershell),
+        _ => None,
+    };
+    shell.ok_or_else(|| {
+        opt_err!(
+            "weavon completions: unknown shell '{}'. Use bash, zsh, fish or powershell.\n\
+             Try weavon completions --help for more information.",
+            word
+        )
+    })
 }
 
 fn script(shell: Shell) -> &'static str {
@@ -207,7 +203,7 @@ pub(crate) fn complete(args: &[String]) -> Result<i32> {
             add(s);
         }
     } else if prev == "completions" {
-        for (name, _) in SHELLS {
+        for name in "bash zsh fish powershell".split(' ') {
             add(name);
         }
     } else {

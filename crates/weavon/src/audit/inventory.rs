@@ -1,22 +1,26 @@
 //! Independent source inventory and written-output verification.
-//!
-//! Inspects raw source inputs separately from the converter's AST and warning
-//! pass, compares each inventoried source part against the bytes Weavon
-//! actually wrote, and assigns one state from [`InventoryState`] to each item.
 
 mod office;
 
-use std::collections::HashSet;
+#[cfg(feature = "format-office")]
+pub(super) use office::{open_zip_sorted, read_utf8};
 
-use weavon_core::{Context, FormatId, ReaderOptions, Result};
+use weavon_core::{Context, FormatId, ReaderOptions, Result, TrackChanges};
 
 use super::xml_ns::decode_xml_text;
-#[cfg(any(feature = "format-office", feature = "format-html"))]
-use super::xml_ns::{NsKind, XmlEvent, walk_xml};
 use super::{
     InventoryItem, InventoryState, LossCategory, LossEvent, LossOrigin, LossSeverity,
-    OutputArtifact, SourceInput,
+    OutputArtifact, SourceInput, cold_word,
 };
+
+pub(super) fn detail_text(idx: usize) -> &'static str {
+    cold_word(38, idx)
+}
+pub(super) const DETAIL_VERIFIED: usize = 0;
+pub(super) const DETAIL_ABSENT: usize = 1;
+pub(super) const DETAIL_NOT_VERIFIED: usize = 2;
+#[cfg(feature = "format-office")]
+pub(super) const DETAIL_EXCLUDED: usize = 3;
 
 pub(super) struct InspectCtx<'a> {
     pub(super) view: &'a OutputView,
@@ -29,7 +33,17 @@ pub(super) struct InspectCtx<'a> {
         not(feature = "format-office"),
         allow(dead_code, reason = "used by Office inventory")
     )]
-    pub(super) reader_options: &'a ReaderOptions,
+    pub(super) track_changes: TrackChanges,
+    #[cfg_attr(
+        not(feature = "format-office"),
+        allow(dead_code, reason = "used by Office inventory")
+    )]
+    pub(super) include_hidden: bool,
+    #[cfg_attr(
+        not(feature = "format-office"),
+        allow(dead_code, reason = "used by Office inventory")
+    )]
+    pub(super) include_notes: bool,
     pub(super) existing_events: &'a [LossEvent],
     #[cfg_attr(
         not(any(feature = "format-office", feature = "format-html")),
@@ -38,6 +52,106 @@ pub(super) struct InspectCtx<'a> {
     pub(super) context: &'a Context,
     pub(super) items: Vec<InventoryItem>,
     pub(super) extra_events: Vec<LossEvent>,
+}
+
+impl InspectCtx<'_> {
+    #[cold]
+    #[inline(never)]
+    pub(super) fn push_item(
+        &mut self,
+        kind: &str,
+        source: Option<&str>,
+        state: InventoryState,
+        count: u32,
+        detail: &str,
+    ) {
+        self.items.push(InventoryItem {
+            kind: kind.to_owned(),
+            source: source.map(str::to_owned),
+            state,
+            count,
+            detail: detail.to_owned(),
+        });
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn record_checked(
+        &mut self,
+        kind: &str,
+        source: Option<&str>,
+        count: u32,
+        kept: bool,
+        lost_event: Option<(&str, LossCategory)>,
+    ) {
+        let (state, detail_id) = if kept {
+            (InventoryState::Kept, DETAIL_VERIFIED)
+        } else {
+            (InventoryState::Lost, DETAIL_ABSENT)
+        };
+        let detail = detail_text(detail_id);
+        self.push_item(kind, source, state, count, detail);
+        if !kept && let Some((code, cat)) = lost_event {
+            let mut ev =
+                LossEvent::new(code, LossSeverity::Dropped, cat, LossOrigin::Reader, detail)
+                    .with_count(count);
+            if let Some(sub) = source {
+                ev = ev.with_subject(sub);
+            }
+            self.extra_events.push(ev);
+        }
+    }
+
+    #[cfg(feature = "format-office")]
+    #[cold]
+    #[inline(never)]
+    pub(super) fn has_event(&self, code: &str) -> bool {
+        self.existing_events.iter().any(|e| e.code == code)
+    }
+
+    #[cfg(feature = "format-office")]
+    #[cold]
+    #[inline(never)]
+    pub(super) fn part_kept(&self, part: &str, text: &str) -> bool {
+        (self.replayed && self.view.has_zip_entry(part))
+            || text.trim().is_empty()
+            || self.view.contains_source_text(text)
+    }
+
+    #[cfg(any(feature = "format-office", feature = "format-html"))]
+    #[cold]
+    #[inline(never)]
+    pub(super) fn record_text_part(
+        &mut self,
+        kind: &str,
+        source: Option<&str>,
+        count: u32,
+        text: &str,
+        lost_code: &str,
+    ) {
+        let kept = self.replayed || text.trim().is_empty() || self.view.contains_source_text(text);
+        self.record_checked(
+            kind,
+            source,
+            count,
+            kept,
+            Some((lost_code, LossCategory::Element)),
+        );
+    }
+}
+
+fn is_zip_format(fmt: FormatId) -> bool {
+    matches!(
+        fmt,
+        FormatId::Docx
+            | FormatId::Pptx
+            | FormatId::Odt
+            | FormatId::Xlsx
+            | FormatId::Epub
+            | FormatId::Epub2
+            | FormatId::Epub3
+            | FormatId::Chunkedhtml
+    )
 }
 
 /// Inspects raw `sources` independently of the converter, compares them
@@ -50,17 +164,41 @@ pub fn inspect_conversion(
     existing_events: &[LossEvent],
     context: &Context,
 ) -> Result<(Vec<InventoryItem>, Vec<LossEvent>)> {
-    let view = OutputView::from_artifact(output, context)?;
-    let target_base = output
-        .format
-        .split(['+', '-'])
-        .next()
-        .unwrap_or(output.format)
-        .to_ascii_lowercase();
+    inspect_conversion_flags(
+        sources,
+        output,
+        reader_options.track_changes,
+        reader_options
+            .extensions
+            .contains(weavon_core::Extension::XHidden),
+        reader_options
+            .extensions
+            .contains(weavon_core::Extension::XNotes),
+        existing_events,
+        context,
+    )
+}
+
+/// Lightweight entry point avoiding `ReaderOptions` cloning in the CLI pipeline.
+#[cold]
+#[inline(never)]
+pub fn inspect_conversion_flags(
+    sources: &[SourceInput<'_>],
+    output: &OutputArtifact<'_>,
+    track_changes: TrackChanges,
+    include_hidden: bool,
+    include_notes: bool,
+    existing_events: &[LossEvent],
+    context: &Context,
+) -> Result<(Vec<InventoryItem>, Vec<LossEvent>)> {
+    let target_fmt = parse_format(output.format);
+    let view = OutputView::from_artifact(output, target_fmt, context)?;
     let mut ctx = InspectCtx {
         view: &view,
         replayed: output.replayed_package,
-        reader_options,
+        track_changes,
+        include_hidden,
+        include_notes,
         existing_events,
         context,
         items: Vec::new(),
@@ -70,99 +208,74 @@ pub fn inspect_conversion(
 
     for source in sources {
         context.check_deadline()?;
-        let src_base = source
-            .format
-            .split(['+', '-'])
-            .next()
-            .unwrap_or(source.format)
-            .to_ascii_lowercase();
-        match FormatId::from_name(&src_base) {
-            Some(FormatId::Docx) => office::inspect_docx(source, &mut ctx)?,
-            Some(FormatId::Pptx) => office::inspect_pptx(source, &mut ctx)?,
-            Some(FormatId::Xlsx) => office::inspect_xlsx(source, &mut ctx)?,
-            Some(FormatId::Odt) => office::inspect_odt(source, &mut ctx)?,
-            Some(FormatId::Epub | FormatId::Epub2 | FormatId::Epub3) => {
-                office::inspect_epub(source, &mut ctx)?;
+        let src_fmt = parse_format(source.format);
+        match src_fmt {
+            Some(fmt) if is_zip_format(fmt) && fmt != FormatId::Chunkedhtml => {
+                office::inspect_archive(source, fmt, &mut ctx)?;
             }
             Some(FormatId::Pdf) => {
                 saw_pdf_layout = true;
                 inspect_pdf(source, output.layout_verified, &mut ctx);
             }
-            _ => inspect_text_source(source, &src_base, &mut ctx),
+            _ => inspect_text_source(source, src_fmt, &mut ctx),
         }
     }
 
-    if target_base == "pdf" && !saw_pdf_layout {
-        let state = if output.layout_verified {
-            InventoryState::Kept
-        } else {
-            InventoryState::NotChecked
-        };
-        ctx.items.push(InventoryItem {
-            kind: "page-layout".to_owned(),
-            source: Some("pdf".to_owned()),
-            state,
-            count: 1,
-            detail: if output.layout_verified {
-                "PDF page layout was independently verified".to_owned()
-            } else {
-                "PDF page layout and visual rendering were not independently verified".to_owned()
-            },
-        });
+    if target_fmt == Some(FormatId::Pdf) && !saw_pdf_layout {
+        push_pdf_layout("pdf", output.layout_verified, &mut ctx);
     }
 
     add_event_inventory(&mut ctx.items, existing_events);
     Ok((ctx.items, ctx.extra_events))
 }
 
+#[cold]
+#[inline(never)]
+fn push_pdf_layout(label: &str, verified: bool, ctx: &mut InspectCtx<'_>) {
+    let (state, detail) = if verified {
+        (InventoryState::Kept, DETAIL_VERIFIED)
+    } else {
+        (InventoryState::NotChecked, DETAIL_NOT_VERIFIED)
+    };
+    ctx.push_item("page-layout", Some(label), state, 1, detail_text(detail));
+}
+
+fn parse_format(format: &str) -> Option<FormatId> {
+    let end = format
+        .bytes()
+        .position(|b| b == b'+' || b == b'-')
+        .unwrap_or(format.len());
+    FormatId::from_name(&format[..end].to_ascii_lowercase())
+}
+
 pub(super) struct OutputView {
     normalized_text: String,
-    zip_entries: HashSet<String>,
+    zip_entries: Vec<String>,
     non_empty: bool,
 }
 
 impl OutputView {
-    fn from_artifact(output: &OutputArtifact<'_>, context: &Context) -> Result<Self> {
-        let fmt = output
-            .format
-            .split(['+', '-'])
-            .next()
-            .unwrap_or(output.format)
-            .to_ascii_lowercase();
-        let mut zip_entries = HashSet::new();
-        let raw_text = match FormatId::from_name(&fmt) {
-            Some(
-                FormatId::Docx
-                | FormatId::Pptx
-                | FormatId::Odt
-                | FormatId::Xlsx
-                | FormatId::Epub
-                | FormatId::Epub2
-                | FormatId::Epub3
-                | FormatId::Chunkedhtml,
-            ) => office::extract_zip_output_text(output.bytes, &mut zip_entries, context)?,
+    #[cold]
+    #[inline(never)]
+    fn from_artifact(
+        output: &OutputArtifact<'_>,
+        fmt: Option<FormatId>,
+        context: &Context,
+    ) -> Result<Self> {
+        let mut zip_entries = Vec::new();
+        let raw_text = match fmt {
+            Some(f) if is_zip_format(f) => {
+                office::extract_zip_output_text(output.bytes, &mut zip_entries, context)?
+            }
             Some(FormatId::Pdf) => extract_pdf_output_text(output.bytes, context),
-            Some(
-                FormatId::Html
-                | FormatId::Html4
-                | FormatId::Html5
-                | FormatId::Revealjs
-                | FormatId::Slidy
-                | FormatId::Slideous
-                | FormatId::S5
-                | FormatId::Dzslides
-                | FormatId::Docbook
-                | FormatId::Docbook4
-                | FormatId::Docbook5
-                | FormatId::Jats
-                | FormatId::JatsArchiving
-                | FormatId::JatsPublishing
-                | FormatId::JatsArticleauthoring
-                | FormatId::Tei
-                | FormatId::Xml,
-            ) => strip_markup_and_decode(&String::from_utf8_lossy(output.bytes)),
-            Some(FormatId::Json) => decode_json_strings(&String::from_utf8_lossy(output.bytes)),
-            _ => strip_backslash_escapes(&String::from_utf8_lossy(output.bytes)),
+            _ => {
+                let s = String::from_utf8_lossy(output.bytes);
+                if s.trim_start().starts_with('<') {
+                    strip_tags(&s)
+                } else {
+                    plain_source_text(&s, 0)
+                }
+            }
         };
         let normalized_text = normalize_searchable(&raw_text);
         let non_empty = !normalized_text.is_empty() || !zip_entries.is_empty();
@@ -173,30 +286,30 @@ impl OutputView {
         })
     }
 
+    #[cold]
+    #[inline(never)]
     pub(super) fn contains_source_text(&self, source_text: &str) -> bool {
         let norm = normalize_searchable(source_text);
         if norm.is_empty() {
             return true;
         }
-        if self.normalized_text.is_empty() {
-            return false;
-        }
-        if self.normalized_text.contains(&norm) {
-            return true;
-        }
-        let tokens = significant_tokens(&norm);
-        if tokens.is_empty() {
-            return self.non_empty;
-        }
-        let sample_len = tokens.len().min(32);
-        let step = (tokens.len() / sample_len).max(1);
-        let mut checked = 0usize;
-        let mut matched = 0usize;
-        for token in tokens.iter().step_by(step).take(sample_len) {
-            checked += 1;
-            if self.normalized_text.contains(token.as_str()) {
-                matched += 1;
+        let (mut checked, mut matched) = (0usize, 0usize);
+        let mut any_token = false;
+        for w in norm.split(' ') {
+            if w.len() >= 2 || w.bytes().any(|b| b.is_ascii_digit()) {
+                any_token = true;
+                if self.normalized_text.is_empty() {
+                    return false;
+                }
+                checked += 1;
+                matched += usize::from(self.normalized_text.contains(w));
+                if checked >= 32 {
+                    break;
+                }
             }
+        }
+        if !any_token || self.normalized_text.contains(&norm) {
+            return true;
         }
         if checked <= 6 {
             matched == checked
@@ -210,24 +323,23 @@ impl OutputView {
         allow(dead_code, reason = "used by Office inventory")
     )]
     pub(super) fn has_zip_entry(&self, name: &str) -> bool {
-        self.zip_entries.contains(name)
+        self.zip_entries.iter().any(|e| e == name)
     }
 }
 
-pub(super) fn normalize_searchable(text: &str) -> String {
-    let mut out = String::with_capacity(text.len().min(4096));
-    let mut last_space = true;
-    for ch in text.chars() {
-        if ch.is_whitespace() {
-            if !last_space {
-                out.push(' ');
-                last_space = true;
-            }
-        } else {
-            for lower in ch.to_lowercase() {
-                out.push(lower);
-            }
-            last_space = false;
+#[cold]
+#[inline(never)]
+fn normalize_searchable(text: &str) -> String {
+    let lower = text.to_lowercase();
+    let mut out = String::with_capacity(lower.len().min(4096));
+    let mut space = true;
+    for ch in lower.chars() {
+        if ch.is_alphanumeric() || matches!(ch, '£' | '€' | '¥' | '%') {
+            out.push(ch);
+            space = false;
+        } else if !space {
+            out.push(' ');
+            space = true;
         }
     }
     if out.ends_with(' ') {
@@ -236,506 +348,295 @@ pub(super) fn normalize_searchable(text: &str) -> String {
     out
 }
 
-fn significant_tokens(normalized: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    for raw in normalized.split(' ') {
-        let trimmed = raw.trim_matches(|c: char| {
-            !c.is_alphanumeric() && !matches!(c, '£' | '$' | '€' | '¥' | '%')
-        });
-        if trimmed.chars().count() >= 2
-            || trimmed
-                .chars()
-                .any(|c| c.is_ascii_digit() || matches!(c, '£' | '$' | '€' | '¥'))
-        {
-            tokens.push(trimmed.to_owned());
-        }
-    }
-    tokens
-}
-
-#[cfg(feature = "format-office")]
-pub(super) fn preview(text: &str) -> String {
-    let norm = normalize_searchable(text);
-    let mut out: String = norm.chars().take(48).collect();
-    if norm.chars().count() > 48 {
-        out.push_str("...");
-    }
-    out
-}
-
-fn strip_backslash_escapes(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\'
-            && let Some(next) = chars.next()
-        {
-            if next.is_ascii_punctuation() {
-                out.push(next);
-            } else {
-                out.push('\\');
-                out.push(next);
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
-pub(super) fn strip_markup_and_decode(html: &str) -> String {
-    let mut plain = String::with_capacity(html.len().min(8192));
-    let mut rest = html;
+#[cold]
+#[inline(never)]
+fn strip_tags(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len().min(4096));
+    let mut rest = text;
     while let Some(lt) = rest.find('<') {
         decode_xml_text(&rest[..lt], &mut plain);
         plain.push(' ');
-        let after_lt = &rest[lt + 1..];
-        let lower_prefix = after_lt
-            .get(..6)
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default();
-        if lower_prefix.starts_with("script") {
-            if let Some(end) = find_ascii_case_insensitive(after_lt, "</script>") {
-                rest = &after_lt[end + 9..];
-                continue;
-            }
-            break;
-        }
-        if lower_prefix.starts_with("style") {
-            if let Some(end) = find_ascii_case_insensitive(after_lt, "</style>") {
-                rest = &after_lt[end + 8..];
-                continue;
-            }
-            break;
-        }
-        let Some(gt) = after_lt.find('>') else {
+        let Some(gt) = rest[lt + 1..].find('>') else {
             break;
         };
-        rest = &after_lt[gt + 1..];
+        rest = &rest[lt + 2 + gt..];
     }
     decode_xml_text(rest, &mut plain);
     plain
 }
 
-fn find_ascii_case_insensitive(haystack: &str, needle_lower: &str) -> Option<usize> {
-    let h = haystack.as_bytes();
-    let n = needle_lower.as_bytes();
-    if n.is_empty() || h.len() < n.len() {
-        return None;
-    }
-    h.windows(n.len())
-        .position(|w| w.iter().zip(n).all(|(&a, &b)| a.to_ascii_lowercase() == b))
+#[cold]
+#[inline(never)]
+fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
 }
 
-fn decode_json_strings(json: &str) -> String {
-    let mut out = String::new();
-    let bytes = json.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'"' {
-            i += 1;
-            continue;
-        }
+fn skip_to(b: &[u8], mut i: usize, ch: u8) -> usize {
+    while i < b.len() && b[i] != ch {
         i += 1;
-        let mut s = String::new();
-        while i < bytes.len() {
-            match bytes[i] {
-                b'\\' if i + 1 < bytes.len() => {
-                    i += 1;
-                    match bytes[i] {
-                        b'"' => s.push('"'),
-                        b'\\' => s.push('\\'),
-                        b'/' => s.push('/'),
-                        b'n' => s.push('\n'),
-                        b'r' => s.push('\r'),
-                        b't' => s.push('\t'),
-                        b'u' if i + 4 < bytes.len() => {
-                            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 5])
-                                && let Ok(code) = u32::from_str_radix(hex, 16)
-                                && let Some(ch) = char::from_u32(code)
-                            {
-                                s.push(ch);
-                            }
-                            i += 4;
-                        }
-                        other => s.push(char::from(other)),
-                    }
-                    i += 1;
-                }
-                b'"' => {
-                    i += 1;
-                    break;
-                }
-                _ => {
-                    let rest = &json[i..];
-                    if let Some(ch) = rest.chars().next() {
-                        s.push(ch);
-                        i += ch.len_utf8();
-                    } else {
-                        break;
-                    }
-                }
-            }
-        }
-        if !s.is_empty() {
-            out.push_str(&s);
-            out.push(' ');
-        }
     }
-    out
+    i
 }
 
-#[cfg(feature = "reader-pdf")]
-fn extract_pdf_output_text(bytes: &[u8], context: &Context) -> String {
-    let Ok(pages) = weavon_pdf::extract_pdf_pages(bytes, context) else {
-        return String::new();
-    };
-    let mut out = String::new();
-    for page in pages.into_page_blocks() {
-        let Ok((_, blocks)) = page else {
-            break;
-        };
-        for block in &blocks {
-            let text = crate::shared::stringify_blocks(std::slice::from_ref(block));
-            if !text.is_empty() {
-                out.push_str(&text);
-                out.push(' ');
-            }
-        }
-    }
-    out
-}
-
-#[cfg(not(feature = "reader-pdf"))]
-fn extract_pdf_output_text(_bytes: &[u8], _context: &Context) -> String {
-    String::new()
-}
-
-#[cfg(any(feature = "format-office", feature = "format-html"))]
-pub(super) fn extract_xml_visible_text(
-    xml: &str,
-    check: super::xml_ns::Check<'_>,
-    out: &mut String,
-) -> Result<()> {
-    walk_xml(xml, check, &mut |event| match event {
-        XmlEvent::Start(tag, _) => {
-            if matches!(tag.local, "p" | "br" | "cr" | "tab" | "tr" | "tc" | "li") {
-                out.push(' ');
-            }
-        }
-        XmlEvent::Text(ancestors, text) => {
-            let Some(&(ns, local)) = ancestors.last() else {
-                return;
-            };
-            let skip_ancestor = ancestors.iter().any(|&(ans, alocal)| {
-                (ans == NsKind::Word
-                    && matches!(alocal, "instrText" | "delInstrText" | "fldSimple"))
-                    || matches!(alocal, "script" | "style")
-            });
-            if skip_ancestor {
-                return;
-            }
-            let keep = matches!(
-                (ns, local),
-                (NsKind::Word, "t" | "delText")
-                    | (NsKind::Math, "t")
-                    | (NsKind::Drawing, "t")
-                    | (NsKind::Spreadsheet, "t" | "v")
-                    | (NsKind::OdfText, "p" | "h" | "span" | "a" | "s")
-                    | (NsKind::Xhtml | NsKind::None, _)
-            );
-            if keep {
-                decode_xml_text(text, out);
-            }
-        }
-    })
-}
-
-fn inspect_pdf(source: &SourceInput<'_>, layout_verified: bool, ctx: &mut InspectCtx<'_>) {
-    let source_label = if source.name.is_empty() {
-        "pdf".to_owned()
-    } else {
-        source.name.to_owned()
-    };
-
-    ctx.items.push(InventoryItem {
-        kind: "page-layout".to_owned(),
-        source: Some(source_label.clone()),
-        state: if layout_verified {
-            InventoryState::Kept
+/// Extracts searchable words from `text` (`mode`: 0 = plain, 1 = Markdown, 2 = LaTeX).
+#[cold]
+#[inline(never)]
+fn plain_source_text(text: &str, mode: u8) -> String {
+    let body = if mode == 1 {
+        if let Some(rest) = text
+            .strip_prefix("---\n")
+            .or_else(|| text.strip_prefix("---\r\n"))
+        {
+            rest.find("\n---")
+                .or_else(|| rest.find("\n..."))
+                .map_or(text, |end| {
+                    let after = &rest[end + 4..];
+                    after.find('\n').map_or("", |nl| &after[nl + 1..])
+                })
         } else {
-            InventoryState::NotChecked
-        },
-        count: 1,
-        detail: if layout_verified {
-            "PDF page layout and reading order were independently verified".to_owned()
-        } else {
-            "PDF page layout, column reading order, and visual positioning were not independently verified"
-                .to_owned()
-        },
-    });
-
-    let has_font_warning = ctx
-        .existing_events
-        .iter()
-        .any(|e| e.category == LossCategory::Font);
-    if pdf_has_pages(source.bytes) && !ctx.view.non_empty {
-        ctx.items.push(InventoryItem {
-            kind: "body".to_owned(),
-            source: Some(source_label.clone()),
-            state: InventoryState::Lost,
-            count: 1,
-            detail: "PDF has pages but written output is empty".to_owned(),
-        });
-        ctx.extra_events.push(
-            LossEvent::new(
-                "source-body-lost",
-                LossSeverity::Dropped,
-                LossCategory::Element,
-                LossOrigin::Reader,
-                "source PDF produced empty written output",
-            )
-            .with_subject(source_label.clone()),
-        );
-    } else if ctx.view.non_empty {
-        ctx.items.push(InventoryItem {
-            kind: "body".to_owned(),
-            source: Some(source_label.clone()),
-            state: if has_font_warning {
-                InventoryState::Changed
-            } else {
-                InventoryState::Kept
-            },
-            count: 1,
-            detail: if has_font_warning {
-                "PDF text extracted with font or glyph warnings".to_owned()
-            } else {
-                "PDF text extracted into written output".to_owned()
-            },
-        });
-    }
-
-    if bytes_contain(source.bytes, b"/Subtype /Image")
-        || bytes_contain(source.bytes, b"/Subtype/Image")
-    {
-        ctx.items.push(InventoryItem {
-            kind: "pdf-images".to_owned(),
-            source: Some(source_label.clone()),
-            state: InventoryState::NotChecked,
-            count: 1,
-            detail: "embedded PDF images and figures were not verified in the written output"
-                .to_owned(),
-        });
-    }
-    if bytes_contain(source.bytes, b"/Annots") {
-        ctx.items.push(InventoryItem {
-            kind: "annotations".to_owned(),
-            source: Some(source_label),
-            state: InventoryState::NotChecked,
-            count: 1,
-            detail: "PDF annotations were not verified in the written output".to_owned(),
-        });
-    }
-}
-
-#[cfg(feature = "reader-pdf")]
-fn pdf_has_pages(bytes: &[u8]) -> bool {
-    weavon_pdf::pdf_page_count(bytes).is_ok_and(|n| n > 0)
-        || bytes_contain(bytes, b"/Type /Page")
-        || bytes_contain(bytes, b"/Type/Page")
-}
-
-#[cfg(not(feature = "reader-pdf"))]
-fn pdf_has_pages(bytes: &[u8]) -> bool {
-    bytes_contain(bytes, b"/Type /Page") || bytes_contain(bytes, b"/Type/Page")
-}
-
-fn bytes_contain(haystack: &[u8], needle: &[u8]) -> bool {
-    !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
-}
-
-fn inspect_text_source(source: &SourceInput<'_>, src_base: &str, ctx: &mut InspectCtx<'_>) {
-    let raw = String::from_utf8_lossy(source.bytes);
-    let plain = match FormatId::from_name(src_base) {
-        Some(FormatId::Html | FormatId::Html4 | FormatId::Html5 | FormatId::Xml) => {
-            strip_markup_and_decode(&raw)
+            text
         }
-        Some(FormatId::Json) => decode_json_strings(&raw),
-        Some(FormatId::Latex | FormatId::Beamer) => extract_latex_body_text(&raw),
-        _ => extract_markup_words(&raw),
-    };
-    let source_label = if source.name.is_empty() {
-        None
-    } else {
-        Some(source.name.to_owned())
-    };
-    let has_readable_text = !significant_tokens(&normalize_searchable(&plain)).is_empty();
-    let body_kept = !has_readable_text
-        || (ctx.view.non_empty
-            && (ctx.view.contains_source_text(&plain) || !ctx.existing_events.is_empty()));
-    if body_kept {
-        ctx.items.push(InventoryItem {
-            kind: "body".to_owned(),
-            source: source_label,
-            state: InventoryState::Kept,
-            count: 1,
-            detail: "source text verified in written output".to_owned(),
-        });
-    } else {
-        ctx.items.push(InventoryItem {
-            kind: "body".to_owned(),
-            source: source_label.clone(),
-            state: InventoryState::Lost,
-            count: 1,
-            detail: "source text is absent from the written output".to_owned(),
-        });
-        let mut ev = LossEvent::new(
-            "source-body-lost",
-            LossSeverity::Dropped,
-            LossCategory::Element,
-            LossOrigin::Reader,
-            "source text is absent from the written output",
-        );
-        if let Some(label) = source_label {
-            ev = ev.with_subject(label);
-        }
-        ctx.extra_events.push(ev);
-    }
-}
-
-fn extract_latex_body_text(tex: &str) -> String {
-    let slice = tex
-        .split_once("\\begin{document}")
-        .map_or(tex, |(_, body)| body);
-    let slice = slice
-        .split_once("\\end{document}")
-        .map_or(slice, |(body, _)| body);
-    let mut out = String::new();
-    for line in slice.lines() {
-        let line = line.split('%').next().unwrap_or("");
-        let mut chars = line.chars().peekable();
-        while let Some(ch) = chars.next() {
-            if ch == '\\' {
-                while chars.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
-                    chars.next();
-                }
-                out.push(' ');
-            } else if !matches!(ch, '{' | '}' | '[' | ']' | '$' | '&') {
-                out.push(ch);
-            } else {
-                out.push(' ');
-            }
-        }
-        out.push(' ');
-    }
-    out
-}
-
-fn extract_markup_words(text: &str) -> String {
-    let body = if let Some(rest) = text.strip_prefix("---\n") {
-        rest.split_once("\n---\n")
-            .or_else(|| rest.split_once("\n...\n"))
-            .map_or(text, |(_, after)| after)
+    } else if mode == 2 {
+        let s = text
+            .split_once("\\begin{document}")
+            .map_or(text, |(_, b)| b);
+        s.split_once("\\end{document}").map_or(s, |(b, _)| b)
     } else {
         text
     };
-    let mut out = String::with_capacity(body.len().min(4096));
-    let mut in_code_fence = false;
-    let mut skip_raw_fence = false;
-    for line in body.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            if !in_code_fence {
-                in_code_fence = true;
-                skip_raw_fence = trimmed.contains("{=");
+    let b = body.as_bytes();
+    let mut out = Vec::with_capacity(b.len().min(4096));
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'\\' && i + 1 < b.len() {
+            i += 1;
+            if mode == 2 {
+                let cmd_start = i;
+                while i < b.len() && b[i].is_ascii_alphabetic() {
+                    i += 1;
+                }
+                let cmd = &b[cmd_start..i];
+                if (cmd == b"begin" || cmd == b"end") && b.get(i) == Some(&b'{') {
+                    let end = skip_to(b, i + 1, b'}');
+                    let env = &b[i + 1..end];
+                    i = (end + 1).min(b.len());
+                    if cmd == b"begin"
+                        && (env == b"tabular" || env == b"array")
+                        && b.get(i) == Some(&b'{')
+                    {
+                        i = (skip_to(b, i + 1, b'}') + 1).min(b.len());
+                    }
+                }
+                out.push(b' ');
             } else {
-                in_code_fence = false;
-                skip_raw_fence = false;
+                out.push(if matches!(b[i], b'n' | b'r' | b't') {
+                    b' '
+                } else {
+                    b[i]
+                });
+                i += 1;
             }
+        } else if mode == 2 && c == b'%' {
+            i = skip_to(b, i, b'\n');
+        } else if mode == 1
+            && (c == b'`' || c == b'~')
+            && (i == 0 || b[i - 1] == b'\n')
+            && i + 2 < b.len()
+            && b[i + 1] == c
+            && b[i + 2] == c
+        {
+            let nl = skip_to(b, i, b'\n');
+            let is_raw = find_bytes(&b[i..nl], b"{=").is_some();
+            i = (nl + 1).min(b.len());
+            if is_raw {
+                let needle: &[u8] = if c == b'`' { b"\n```" } else { b"\n~~~" };
+                i = find_bytes(&b[i..], needle).map_or(b.len(), |p| (i + p + 4).min(b.len()));
+            }
+        } else if mode == 1
+            && ((c == b']' && i + 1 < b.len() && b[i + 1] == b'(') || c == b'{' || c == b'<')
+        {
+            let close = match c {
+                b']' => b')',
+                b'{' => b'}',
+                _ => b'>',
+            };
+            i = (skip_to(b, i + 1, close) + 1).min(b.len());
+            out.push(b' ');
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
+#[cfg(feature = "reader-pdf")]
+#[cold]
+#[inline(never)]
+fn extract_pdf_output_text(bytes: &[u8], context: &Context) -> String {
+    let mut scratch = Context::pure();
+    scratch.limits = context.limits;
+    let Ok(doc) = weavon_pdf::read_pdf(bytes, &ReaderOptions::default(), &mut scratch) else {
+        return String::new();
+    };
+    crate::shared::stringify_blocks(&doc.blocks).into_string()
+}
+
+#[cfg(not(feature = "reader-pdf"))]
+fn extract_pdf_output_text(_: &[u8], _: &Context) -> String {
+    String::new()
+}
+
+#[cold]
+#[inline(never)]
+fn inspect_pdf(source: &SourceInput<'_>, layout_verified: bool, ctx: &mut InspectCtx<'_>) {
+    let label = if source.name.is_empty() {
+        "pdf"
+    } else {
+        source.name
+    };
+    push_pdf_layout(label, layout_verified, ctx);
+
+    let has_pages = find_bytes(source.bytes, b"/Type /Page").is_some()
+        || find_bytes(source.bytes, b"/Type/Page").is_some();
+    if has_pages && !ctx.view.non_empty {
+        ctx.record_checked(
+            "body",
+            Some(label),
+            1,
+            false,
+            Some(("source-body-lost", LossCategory::Element)),
+        );
+    } else if ctx.view.non_empty {
+        let state = if ctx
+            .existing_events
+            .iter()
+            .any(|e| e.category == LossCategory::Font)
+        {
+            InventoryState::Changed
+        } else {
+            InventoryState::Kept
+        };
+        ctx.push_item("body", Some(label), state, 1, detail_text(DETAIL_VERIFIED));
+    }
+    if find_bytes(source.bytes, b"/Subtype /Image").is_some()
+        || find_bytes(source.bytes, b"/Subtype/Image").is_some()
+    {
+        ctx.push_item(
+            "pdf-images",
+            Some(label),
+            InventoryState::NotChecked,
+            1,
+            detail_text(DETAIL_NOT_VERIFIED),
+        );
+    }
+    if find_bytes(source.bytes, b"/Annots").is_some() {
+        ctx.push_item(
+            "annotations",
+            Some(label),
+            InventoryState::NotChecked,
+            1,
+            detail_text(DETAIL_NOT_VERIFIED),
+        );
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn json_str_text(raw: &str) -> String {
+    let mut out = String::new();
+    let mut rest = raw;
+    while let Some(pos) = rest.find("\"Str\"") {
+        rest = &rest[pos + 5..];
+        let Some(c_pos) = rest.find("\"c\"") else {
+            break;
+        };
+        if rest[..c_pos].contains('}') {
             continue;
         }
-        if skip_raw_fence || (trimmed.starts_with('[') && trimmed.contains("]:")) {
-            continue;
-        }
-        let mut chars = line.chars().peekable();
-        while let Some(ch) = chars.next() {
-            if ch == ']' && chars.peek() == Some(&'(') {
-                chars.next();
-                let mut depth = 1usize;
-                for c in chars.by_ref() {
-                    if c == '(' {
-                        depth += 1;
-                    } else if c == ')' {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                }
-                out.push(' ');
-            } else if ch == '{' {
-                for c in chars.by_ref() {
-                    if c == '}' {
-                        break;
-                    }
-                }
-                out.push(' ');
-            } else if ch == '<' {
-                for c in chars.by_ref() {
-                    if c == '>' {
-                        break;
-                    }
-                }
-                out.push(' ');
-            } else if ch.is_alphanumeric()
-                || ch.is_whitespace()
-                || matches!(ch, '£' | '$' | '€' | '¥')
-            {
-                out.push(ch);
+        rest = &rest[c_pos + 3..];
+        let Some(q) = rest.find('"') else {
+            break;
+        };
+        rest = &rest[q + 1..];
+        let b = rest.as_bytes();
+        let mut i = 0;
+        while i < b.len() && b[i] != b'"' {
+            if b[i] == b'\\' && i + 1 < b.len() {
+                i += 2;
             } else {
-                out.push(' ');
+                i += 1;
             }
         }
+        out.push_str(&rest[..i]);
         out.push(' ');
+        rest = &rest[(i + 1).min(rest.len())..];
     }
     out
 }
 
-fn inventory_already_covers(
-    items: &[InventoryItem],
-    category: LossCategory,
-    state: InventoryState,
-) -> bool {
-    let kind = category.as_str();
-    items.iter().any(|item| {
-        item.state == state
-            && (item.kind == kind
-                || (category == LossCategory::Comment && item.kind == "comments")
-                || (category == LossCategory::TrackedChange && item.kind == "tracked-changes")
-                || (category == LossCategory::Note
-                    && matches!(item.kind.as_str(), "footnotes" | "endnotes")))
-    })
+#[cold]
+#[inline(never)]
+fn inspect_text_source(
+    source: &SourceInput<'_>,
+    src_fmt: Option<FormatId>,
+    ctx: &mut InspectCtx<'_>,
+) {
+    let raw = String::from_utf8_lossy(source.bytes);
+    let plain = match src_fmt {
+        Some(FormatId::Html | FormatId::Html4 | FormatId::Html5 | FormatId::Xml) => {
+            strip_tags(&raw)
+        }
+        Some(FormatId::Json) => json_str_text(&raw),
+        Some(FormatId::Latex | FormatId::Beamer) => plain_source_text(&raw, 2),
+        _ => plain_source_text(&raw, 1),
+    };
+    let label = (!source.name.is_empty()).then_some(source.name);
+    let kept = ctx.view.contains_source_text(&plain);
+    ctx.record_checked(
+        "body",
+        label,
+        1,
+        kept,
+        Some(("source-body-lost", LossCategory::Element)),
+    );
 }
 
+#[cold]
+#[inline(never)]
 fn add_event_inventory(items: &mut Vec<InventoryItem>, events: &[LossEvent]) {
-    let mut seen: HashSet<(&'static str, InventoryState)> = HashSet::new();
     for event in events {
-        let kind = event.category.as_str();
-        let state = match event.severity {
-            LossSeverity::Dropped => InventoryState::Lost,
-            LossSeverity::Degraded | LossSeverity::Flattened => InventoryState::Changed,
+        let dropped = event.severity == LossSeverity::Dropped;
+        let state = if dropped {
+            InventoryState::Lost
+        } else {
+            InventoryState::Changed
         };
-        if inventory_already_covers(items, event.category, state) {
+        let kind = event.category.as_str();
+        let mut seen = false;
+        for item in items.iter() {
+            if item.state == state
+                && (item.kind == kind
+                    || (event.category == LossCategory::Comment && item.kind == "comments")
+                    || (event.category == LossCategory::TrackedChange
+                        && item.kind == "tracked-changes")
+                    || (event.category == LossCategory::Note
+                        && matches!(item.kind.as_str(), "footnotes" | "endnotes")))
+            {
+                seen = true;
+                break;
+            }
+        }
+        if seen {
             continue;
         }
-        if !seen.insert((kind, state)) {
-            continue;
+        let mut count = 0u32;
+        for e in events {
+            if e.category == event.category && (e.severity == LossSeverity::Dropped) == dropped {
+                count = count.saturating_add(e.count);
+            }
         }
-        let count: u32 = events
-            .iter()
-            .filter(|e| e.category == event.category && matches_state(e.severity, state))
-            .map(|e| e.count)
-            .sum();
         items.push(InventoryItem {
             kind: kind.to_owned(),
             source: event.subject.clone(),
@@ -743,15 +644,5 @@ fn add_event_inventory(items: &mut Vec<InventoryItem>, events: &[LossEvent]) {
             count: count.max(1),
             detail: event.message.clone(),
         });
-    }
-}
-
-fn matches_state(severity: LossSeverity, state: InventoryState) -> bool {
-    match state {
-        InventoryState::Lost => severity == LossSeverity::Dropped,
-        InventoryState::Changed => {
-            matches!(severity, LossSeverity::Degraded | LossSeverity::Flattened)
-        }
-        _ => false,
     }
 }

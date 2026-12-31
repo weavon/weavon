@@ -24,14 +24,12 @@ pub struct JoinInputs {
     pub default_from: Option<String>,
 }
 
-const IMAGE_EXTENSIONS: [&str; 5] = ["svg", "png", "jpg", "jpeg", "gif"];
-
 /// The document of an image file, which is one paragraph with the image.
 /// The text of the image is the file name without its extension.
 pub(crate) fn image_document(path: &str, url: &str) -> Option<Pandoc> {
     let (stem, extension) = Path::new(path).file_name()?.to_str()?.rsplit_once('.')?;
-    IMAGE_EXTENSIONS
-        .iter()
+    "svg\tpng\tjpg\tjpeg\tgif"
+        .split('\t')
         .any(|known| extension.eq_ignore_ascii_case(known))
         .then(|| Pandoc {
             blocks: vec![Block::Para(vec![Inline::image(

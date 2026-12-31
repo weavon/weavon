@@ -1,0 +1,42 @@
+link-destination-dropped	the 	 writer drops the link destination 	 and keeps only its text
+raw-block-degraded	the 	 writer shows only a part of a raw 	 block: 	
+raw-inline-degraded	the 	 writer shows only a part of raw 	 text: 	
+raw-block-dropped	the 	 writer drops a raw 	 block: 	
+raw-inline-dropped	the 	 writer drops raw 	 text: 	
+metadata-dropped	the 	 writer drops the metadata field '	'
+formatting-flattened	the 	 writer flattens a code block to plain text
+definition-list-degraded	the 	 writer has no definition lists: terms and definitions degrade to plain blocks
+figure-flattened	the 	 writer has no figures: the caption becomes plain text and the figure attributes go
+math-degraded	the 	 writer writes the TeX math 	 as text
+note-flattened	the 	 writer has no footnotes: the note becomes text
+citation-flattened	 as its source text in 	 (use --citeproc to format it)
+image-dropped	the 	 writer drops the image 	 and keeps only its alternative text
+formatting-flattened	the 	 writer has no 	 style: the text stays plain
+attributes-flattened	the 	 writer drops the attributes {	} of a 	; its content stays
+table-degraded	the 	 writer has only simple tables, so the table structure degrades: 	
+nested-table-dropped	the 	 writer drops the nested table and its contents
+media-missing	the image file 	 is missing, so the output cannot show the image
+media-missing	the local image file 	 was not found, though the 	 output keeps the image reference
+office-text-box-flattened		 text box(es) in 	: the text stays, but the box, its position and its frame go
+office-smartart-dropped		 SmartArt diagram(s) in 	 are not in the output
+office-chart-dropped		 chart(s) in 	 are not in the output
+office-shape-dropped		 drawing shape(s) in 	 are not in the output
+office-tracked-change-dropped		 tracked change(s): the output keeps only 	, without the authors and dates (use --track-changes=all to keep them)
+office-comment-dropped		 comment(s) are not in the output (use --track-changes=all to keep them)
+office-custom-style-flattened		 custom style(s) go: 	 (use -f docx+styles to keep them as custom-style attributes)
+office-comment-dropped		 slide comment(s) are not in the output
+office-comment-dropped		 comment(s) are not in the output
+office-tracked-change-dropped		 tracked change(s) are not in the output
+word/	document.xml	comments.xml	footnotes.xml	endnotes.xml	styles.xml	stylesWithEffects.xml	numbering.xml	settings.xml	webSettings.xml	fontTable.xml	theme/	media/
+ppt/	presentation.xml	presProps.xml	viewProps.xml	tableStyles.xml	slideLayouts/	slideMasters/	notesMasters/	handoutMasters/	theme/	media/	slides/	notesSlides/	comments/
+xl/	workbook.xml	sharedStrings.xml	styles.xml	calcChain.xml	worksheets/	theme/
+	mimetype	content.xml	styles.xml	meta.xml	settings.xml	manifest.rdf	META-INF/	Pictures/	Thumbnails/	Configurations2/
+raw-content	attributes	table	math	note	citation	figure	image	formatting	media	office-element	tracked-change	comment	style	font	element	other
+kept	changed	omitted_on_purpose	lost	not_checked
+flattened	degraded	dropped
+note	warning	error
+reader	target	writer
+verified in written output	absent from written output	not verified in written output	excluded by default
+emphasis	strong emphasis	inline code	strikeout	underline	superscript	subscript	small caps
+		html,html4,html5	latex,tex	context,tex	typst	openxml	opendocument	rtf	man,ms,roff	jira	mediawiki,html,html5	jats
+Plain	Para	LineBlock	CodeBlock	RawBlock	BlockQuote	OrderedList	BulletList	DefinitionList	Header	HorizontalRule	Table	Figure	Div	Str	Emph	Underline	Strong	Strikeout	Superscript	Subscript	SmallCaps	Quoted	Cite	Code	Space	SoftBreak	LineBreak	Math	RawInline	Link	Image	Note	Span	Item	DefItem	Term	Cell	Caption	Line

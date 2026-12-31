@@ -1,172 +1,194 @@
 //! Namespace-URI aware single-pass XML scanner for conversion auditing.
-//!
-//! Tracks active `xmlns` and `xmlns:prefix` bindings across start and end
-//! tags so elements and attributes match by their resolved namespace URI and
-//! local name rather than by prefix spelling.
 
+#[cfg(any(feature = "format-office", all(test, feature = "format-markdown")))]
+use weavon_ast::match_name;
 use weavon_core::Result;
 
 /// Checks the conversion deadline.
+#[cfg(not(test))]
+pub(crate) type Check<'a> = &'a weavon_core::Context;
+#[cfg(test)]
 pub(crate) type Check<'a> = &'a dyn Fn() -> Result<()>;
+
+#[inline]
+fn run_check(check: Check<'_>) -> Result<()> {
+    #[cfg(not(test))]
+    {
+        check.check_deadline()
+    }
+    #[cfg(test)]
+    {
+        check()
+    }
+}
 
 const TAGS_PER_CHECK: usize = 4096;
 
-pub(crate) const W_TRANS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-pub(crate) const W_STRICT: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
-pub(crate) const R_TRANS: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-pub(crate) const R_STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
-pub(crate) const M_TRANS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
-pub(crate) const M_STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/math";
-pub(crate) const P_TRANS: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
-pub(crate) const P_STRICT: &str = "http://purl.oclc.org/ooxml/presentationml/main";
-pub(crate) const A_TRANS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
-pub(crate) const A_STRICT: &str = "http://purl.oclc.org/ooxml/drawingml/main";
-pub(crate) const DGM_TRANS: &str = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
-pub(crate) const DGM_STRICT: &str = "http://purl.oclc.org/ooxml/drawingml/diagram";
-pub(crate) const C_TRANS: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
-pub(crate) const C_STRICT: &str = "http://purl.oclc.org/ooxml/drawingml/chart";
-pub(crate) const S_TRANS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-pub(crate) const S_STRICT: &str = "http://purl.oclc.org/ooxml/spreadsheetml/main";
-pub(crate) const WPS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
-pub(crate) const VML: &str = "urn:schemas-microsoft-com:vml";
-pub(crate) const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
-pub(crate) const ODF_OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
-pub(crate) const ODF_TEXT: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
-pub(crate) const ODF_DRAW: &str = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
-pub(crate) const ODF_STYLE: &str = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
-pub(crate) const ODF_TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
-pub(crate) const PKG_RELS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
-pub(crate) const XHTML: &str = "http://www.w3.org/1999/xhtml";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub(crate) enum NsKind {
-    None,
-    Word,
-    Relationships,
-    Math,
-    Presentation,
-    Drawing,
-    Diagram,
-    Chart,
-    Spreadsheet,
-    WordShape,
-    Vml,
-    MarkupCompat,
-    OdfOffice,
-    OdfText,
-    OdfDraw,
-    OdfStyle,
-    OdfTable,
-    PkgRels,
-    Xhtml,
-    Other,
+    None = 0,
+    Word = 1,
+    Relationships = 2,
+    Math = 3,
+    Presentation = 4,
+    Drawing = 5,
+    Diagram = 6,
+    Chart = 7,
+    Spreadsheet = 8,
+    WordShape = 9,
+    Vml = 10,
+    MarkupCompat = 11,
+    OdfOffice = 12,
+    OdfText = 13,
+    OdfDraw = 14,
+    OdfStyle = 15,
+    OdfTable = 16,
+    PkgRels = 17,
+    Xhtml = 18,
+    Other = 19,
 }
 
 impl NsKind {
-    pub(crate) fn from_uri(uri: &str) -> Self {
-        match uri {
-            "" => Self::None,
-            W_TRANS | W_STRICT => Self::Word,
-            R_TRANS | R_STRICT => Self::Relationships,
-            M_TRANS | M_STRICT => Self::Math,
-            P_TRANS | P_STRICT => Self::Presentation,
-            A_TRANS | A_STRICT => Self::Drawing,
-            DGM_TRANS | DGM_STRICT => Self::Diagram,
-            C_TRANS | C_STRICT => Self::Chart,
-            S_TRANS | S_STRICT => Self::Spreadsheet,
-            WPS => Self::WordShape,
-            VML => Self::Vml,
-            MC => Self::MarkupCompat,
-            ODF_OFFICE => Self::OdfOffice,
-            ODF_TEXT => Self::OdfText,
-            ODF_DRAW => Self::OdfDraw,
-            ODF_STYLE => Self::OdfStyle,
-            ODF_TABLE => Self::OdfTable,
-            PKG_RELS => Self::PkgRels,
-            XHTML => Self::Xhtml,
-            _ => Self::Other,
-        }
+    const ALL: [Self; 20] = [
+        Self::None,
+        Self::Word,
+        Self::Relationships,
+        Self::Math,
+        Self::Presentation,
+        Self::Drawing,
+        Self::Diagram,
+        Self::Chart,
+        Self::Spreadsheet,
+        Self::WordShape,
+        Self::Vml,
+        Self::MarkupCompat,
+        Self::OdfOffice,
+        Self::OdfText,
+        Self::OdfDraw,
+        Self::OdfStyle,
+        Self::OdfTable,
+        Self::PkgRels,
+        Self::Xhtml,
+        Self::Other,
+    ];
+
+    fn from_code(code: Option<u8>) -> Self {
+        code.and_then(|b| b.checked_sub(b'a'))
+            .and_then(|i| Self::ALL.get(i as usize).copied())
+            .unwrap_or(Self::Other)
     }
 
-    fn from_undeclared_prefix(prefix: &str) -> Self {
-        match prefix {
-            "w" => Self::Word,
-            "r" => Self::Relationships,
-            "m" => Self::Math,
-            "p" => Self::Presentation,
-            "a" => Self::Drawing,
-            "dgm" => Self::Diagram,
-            "c" => Self::Chart,
-            "wps" => Self::WordShape,
-            "v" => Self::Vml,
-            "mc" => Self::MarkupCompat,
-            "office" => Self::OdfOffice,
-            "text" => Self::OdfText,
-            "draw" => Self::OdfDraw,
-            "style" => Self::OdfStyle,
-            "table" => Self::OdfTable,
-            _ => Self::Other,
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn from_uri(uri: &str) -> Self {
+        if uri.is_empty() {
+            return Self::None;
         }
+        if !uri.contains(':') {
+            return Self::Other;
+        }
+        Self::from_code(weavon_data::cold::lookup_byte(
+            weavon_data::cold::AUDIT_NS,
+            uri,
+        ))
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn from_undeclared_prefix(prefix: &str) -> Self {
+        if prefix.is_empty() {
+            return Self::None;
+        }
+        if prefix.contains(':') {
+            return Self::Other;
+        }
+        Self::from_code(weavon_data::cold::lookup_byte(
+            weavon_data::cold::AUDIT_NS,
+            prefix,
+        ))
     }
 }
 
 pub(crate) struct StartTag<'s, 'a> {
     pub(crate) ns: NsKind,
     pub(crate) local: &'a str,
-    attrs: &'s [(NsKind, &'a str, &'a str)],
+    attrs_tail: &'a str,
+    bindings: &'s [(&'a str, NsKind)],
 }
 
 impl<'a> StartTag<'_, 'a> {
-    pub(crate) fn attr(&self, ns: NsKind, local: &str) -> Option<&'a str> {
-        self.attrs
-            .iter()
-            .find(|&&(ans, alocal, _)| ans == ns && alocal == local)
-            .map(|&(_, _, val)| val)
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn attr(&self, target_ns: NsKind, target_local: &str) -> Option<&'a str> {
+        let mut rest = self.attrs_tail;
+        while let Some((aname, aval)) = next_attr(&mut rest) {
+            if aname == "xmlns" || aname.starts_with("xmlns:") {
+                continue;
+            }
+            let (aprefix, alocal) = split_qname(aname);
+            if alocal == target_local && lookup_ns(self.bindings, aprefix, true) == target_ns {
+                return Some(aval);
+            }
+        }
+        None
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn attr_or_unqualified(&self, ns: NsKind, local: &str) -> Option<&'a str> {
         self.attr(ns, local)
             .or_else(|| self.attr(NsKind::None, local))
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn attr_unqualified(&self, local: &str) -> Option<&'a str> {
         self.attr(NsKind::None, local)
     }
 }
 
+pub(crate) type Ancestor<'a> = (NsKind, &'a str, usize);
+
 pub(crate) enum XmlEvent<'s, 'a> {
-    Start(StartTag<'s, 'a>, &'s [(NsKind, &'a str)]),
-    Text(&'s [(NsKind, &'a str)], &'a str),
+    Start(StartTag<'s, 'a>),
+    Text(&'s [Ancestor<'a>], &'a str),
 }
 
 fn find_from(text: &str, from: usize, needle: &str) -> usize {
-    text.get(from..)
-        .and_then(|rest| rest.find(needle))
-        .map_or(text.len(), |at| from + at)
+    if from >= text.len() {
+        text.len()
+    } else {
+        text[from..].find(needle).map_or(text.len(), |at| from + at)
+    }
 }
 
 fn tag_end(xml: &[u8], from: usize) -> usize {
-    let mut quote = None;
-    let rest = xml.get(from..).unwrap_or_default();
-    for (offset, &byte) in rest.iter().enumerate() {
-        match (quote, byte) {
-            (None, b'>') => return from + offset,
-            (None, b'"' | b'\'') => quote = Some(byte),
-            (Some(open), _) if byte == open => quote = None,
-            _ => {}
+    let mut quote = 0u8;
+    let mut i = from;
+    while i < xml.len() {
+        let byte = xml[i];
+        if quote == 0 {
+            if byte == b'>' {
+                return i;
+            }
+            if byte == b'"' || byte == b'\'' {
+                quote = byte;
+            }
+        } else if byte == quote {
+            quote = 0;
         }
+        i += 1;
     }
     xml.len()
 }
 
 fn split_qname(name: &str) -> (&str, &str) {
-    match name.split_once(':') {
-        Some((prefix, local)) => (prefix, local),
-        None => ("", name),
-    }
+    name.split_once(':').unwrap_or(("", name))
 }
 
+#[cold]
+#[inline(never)]
 fn lookup_ns(bindings: &[(&str, NsKind)], prefix: &str, is_attr: bool) -> NsKind {
     if prefix.is_empty() && is_attr {
         return NsKind::None;
@@ -176,39 +198,50 @@ fn lookup_ns(bindings: &[(&str, NsKind)], prefix: &str, is_attr: bool) -> NsKind
             return kind;
         }
     }
-    if prefix.is_empty() {
-        NsKind::None
-    } else {
-        NsKind::from_undeclared_prefix(prefix)
-    }
+    NsKind::from_undeclared_prefix(prefix)
 }
 
-fn parse_raw_attrs<'a>(mut rest: &'a str, out: &mut Vec<(&'a str, &'a str)>) {
-    out.clear();
-    loop {
-        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
-        let Some(name_end) = rest.find(|c: char| c == '=' || c.is_ascii_whitespace()) else {
-            break;
-        };
-        let Some((name, after_name)) = rest.split_at_checked(name_end) else {
-            break;
-        };
-        let Some(after_eq) = after_name.trim_start().strip_prefix('=') else {
-            break;
-        };
-        let after_eq = after_eq.trim_start();
-        let Some(quote) = after_eq.chars().next().filter(|c| matches!(c, '"' | '\'')) else {
-            break;
-        };
-        let Some((value, tail)) = after_eq.get(1..).and_then(|s| s.split_once(quote)) else {
-            break;
-        };
-        out.push((name, value));
-        rest = tail;
+#[cold]
+#[inline(never)]
+fn next_attr<'a>(rest: &mut &'a str) -> Option<(&'a str, &'a str)> {
+    let bytes = rest.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+        i += 1;
     }
+    let name_start = i;
+    while i < bytes.len() && bytes[i] != b'=' && !bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if i == name_start {
+        return None;
+    }
+    let name = &rest[name_start..i];
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'=') {
+        return None;
+    }
+    i += 1;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let quote = *bytes.get(i)?;
+    if quote != b'"' && quote != b'\'' {
+        return None;
+    }
+    let val_start = i + 1;
+    let rel_end = bytes[val_start..].iter().position(|&b| b == quote)?;
+    let val_end = val_start + rel_end;
+    let value = &rest[val_start..val_end];
+    *rest = &rest[val_end + 1..];
+    Some((name, value))
 }
 
 /// Decodes common XML character and entity references into `out`.
+#[cold]
+#[inline(never)]
 pub(crate) fn decode_xml_text(raw: &str, out: &mut String) {
     let mut rest = raw;
     while let Some(amp) = rest.find('&') {
@@ -219,50 +252,56 @@ pub(crate) fn decode_xml_text(raw: &str, out: &mut String) {
             break;
         };
         let entity = &rest[..semi];
-        match entity {
-            "amp" => out.push('&'),
-            "lt" => out.push('<'),
-            "gt" => out.push('>'),
-            "quot" => out.push('"'),
-            "apos" => out.push('\''),
-            "nbsp" => out.push(' '),
-            "pound" => out.push('£'),
-            "euro" => out.push('€'),
-            _ if entity.starts_with("#x") || entity.starts_with("#X") => {
-                if let Some(ch) = u32::from_str_radix(&entity[2..], 16)
-                    .ok()
-                    .and_then(char::from_u32)
-                {
-                    out.push(ch);
-                }
+        let named = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "nbsp" => Some(' '),
+            "pound" => Some('£'),
+            "euro" => Some('€'),
+            _ => None,
+        };
+        let ch = named.or_else(|| {
+            let b = entity.strip_prefix('#')?.as_bytes();
+            let (digits, base) = match b.first() {
+                Some(b'x' | b'X') => (&b[1..], 16u32),
+                _ => (b, 10u32),
+            };
+            if digits.is_empty() {
+                return None;
             }
-            _ if entity.starts_with('#') => {
-                if let Some(ch) = entity[1..].parse::<u32>().ok().and_then(char::from_u32) {
-                    out.push(ch);
-                }
+            let mut v = 0u32;
+            for &d in digits {
+                let n = match d {
+                    b'0'..=b'9' => u32::from(d - b'0'),
+                    b'a'..=b'f' if base == 16 => u32::from(d - b'a' + 10),
+                    b'A'..=b'F' if base == 16 => u32::from(d - b'A' + 10),
+                    _ => return None,
+                };
+                v = v.checked_mul(base)?.checked_add(n)?;
             }
-            _ => {
-                out.push('&');
-                out.push_str(entity);
-                out.push(';');
-            }
+            char::from_u32(v)
+        });
+        if let Some(c) = ch {
+            out.push(c);
+        } else {
+            out.push('&');
+            out.push_str(entity);
+            out.push(';');
         }
         rest = &rest[semi + 1..];
     }
     out.push_str(rest);
 }
 
-struct Frame<'a> {
-    ns: NsKind,
-    local: &'a str,
-    prev_bindings: usize,
-    is_fallback: bool,
-}
-
 /// Walks `xml` in a single pass with active XML namespace scope resolution.
 ///
 /// Skips comments, processing instructions, declarations, and the contents of
 /// Markup Compatibility `Fallback` subtrees regardless of prefix spelling.
+#[cold]
+#[inline(never)]
 pub(crate) fn walk_xml<'a>(
     xml: &'a str,
     check: Check<'_>,
@@ -273,81 +312,72 @@ pub(crate) fn walk_xml<'a>(
     let mut tags = 0usize;
     let mut fallback_depth = 0usize;
     let mut bindings: Vec<(&'a str, NsKind)> = Vec::new();
-    let mut frames: Vec<Frame<'a>> = Vec::new();
-    let mut ancestors: Vec<(NsKind, &'a str)> = Vec::new();
-    let mut raw_attrs: Vec<(&'a str, &'a str)> = Vec::new();
-    let mut resolved_attrs: Vec<(NsKind, &'a str, &'a str)> = Vec::new();
+    let mut stack: Vec<Ancestor<'a>> = Vec::new();
 
-    check()?;
-    while let Some(offset) = xml.get(at..).and_then(|rest| rest.find('<')) {
+    run_check(check)?;
+    while at < xml.len() {
+        let Some(offset) = xml[at..].find('<') else {
+            break;
+        };
         tags += 1;
         if tags.is_multiple_of(TAGS_PER_CHECK) {
-            check()?;
+            run_check(check)?;
         }
         let start = at + offset;
-        if fallback_depth == 0
-            && start > at
-            && let Some(text) = xml.get(at..start)
-        {
-            visit(XmlEvent::Text(&ancestors, text));
+        if fallback_depth == 0 && start > at {
+            visit(XmlEvent::Text(&stack, &xml[at..start]));
         }
-        let rest = xml.get(start..).unwrap_or("");
-        if rest.starts_with("<!--") {
-            at = find_from(xml, start + 4, "-->").saturating_add(3);
+        let rest = &xml[start..];
+        if let Some((open_len, close)) = if rest.starts_with("<!--") {
+            Some((4, "-->"))
+        } else if rest.starts_with("<?") {
+            Some((2, "?>"))
+        } else {
+            None
+        } {
+            at = find_from(xml, start + open_len, close).saturating_add(close.len());
             continue;
         }
         if rest.starts_with("<![CDATA[") {
             let cdata_end = find_from(xml, start + 9, "]]>");
-            if fallback_depth == 0
-                && let Some(text) = xml.get(start + 9..cdata_end)
-            {
-                visit(XmlEvent::Text(&ancestors, text));
+            if fallback_depth == 0 && cdata_end > start + 9 {
+                visit(XmlEvent::Text(&stack, &xml[start + 9..cdata_end]));
             }
             at = cdata_end.saturating_add(3);
             continue;
         }
-        if rest.starts_with("<?") {
-            at = find_from(xml, start + 2, "?>").saturating_add(2);
-            continue;
-        }
         let end = tag_end(bytes, start + 1);
         at = end.saturating_add(1);
-        let inner = xml.get(start + 1..end.min(xml.len())).unwrap_or("");
+        let inner = &xml[start + 1..end];
         if inner.starts_with('!') || inner.is_empty() {
             continue;
         }
         if let Some(close_name) = inner.strip_prefix('/') {
-            let close_name = close_name.trim();
-            let (close_prefix, close_local) = split_qname(close_name);
-            let close_ns = lookup_ns(&bindings, close_prefix, false);
-            if let Some(pos) = frames
-                .iter()
-                .rposition(|f| f.local == close_local && f.ns == close_ns)
-            {
-                while frames.len() > pos {
-                    if let Some(frame) = frames.pop() {
-                        bindings.truncate(frame.prev_bindings);
-                        ancestors.pop();
-                        if frame.is_fallback {
-                            fallback_depth = fallback_depth.saturating_sub(1);
-                        }
+            let (cp, cl) = split_qname(close_name.trim());
+            let cns = lookup_ns(&bindings, cp, false);
+            if let Some(pos) = stack.iter().rposition(|&(ns, l, _)| l == cl && ns == cns) {
+                for &(ns, l, _) in &stack[pos..] {
+                    if ns == NsKind::MarkupCompat && l == "Fallback" {
+                        fallback_depth = fallback_depth.saturating_sub(1);
                     }
                 }
+                bindings.truncate(stack[pos].2);
+                stack.truncate(pos);
             }
             continue;
         }
         let self_closing = inner.trim_end().ends_with('/');
         let name_end = inner
-            .find(|c: char| c.is_ascii_whitespace() || c == '/')
+            .bytes()
+            .position(|b| b.is_ascii_whitespace() || b == b'/')
             .unwrap_or(inner.len());
-        let (qname, attrs_tail) = inner.split_at_checked(name_end).unwrap_or((inner, ""));
+        let (qname, attrs_tail) = (&inner[..name_end], &inner[name_end..]);
         if qname.is_empty() {
             continue;
         }
-
         let prev_bindings = bindings.len();
-        parse_raw_attrs(attrs_tail, &mut raw_attrs);
-        for &(aname, aval) in &raw_attrs {
+        let mut scan_attrs = attrs_tail;
+        while let Some((aname, aval)) = next_attr(&mut scan_attrs) {
             if aname == "xmlns" {
                 bindings.push(("", NsKind::from_uri(aval)));
             } else if let Some(prefix) = aname.strip_prefix("xmlns:") {
@@ -357,53 +387,146 @@ pub(crate) fn walk_xml<'a>(
         let (prefix, local) = split_qname(qname);
         let ns = lookup_ns(&bindings, prefix, false);
         let is_fallback = ns == NsKind::MarkupCompat && local == "Fallback";
-
         if is_fallback {
             if !self_closing {
                 fallback_depth += 1;
-                frames.push(Frame {
-                    ns,
-                    local,
-                    prev_bindings,
-                    is_fallback: true,
-                });
-                ancestors.push((ns, local));
-            } else {
-                bindings.truncate(prev_bindings);
             }
-            continue;
-        }
-
-        if fallback_depth == 0 {
-            resolved_attrs.clear();
-            for &(aname, aval) in &raw_attrs {
-                if aname == "xmlns" || aname.starts_with("xmlns:") {
-                    continue;
-                }
-                let (aprefix, alocal) = split_qname(aname);
-                let ans = lookup_ns(&bindings, aprefix, true);
-                resolved_attrs.push((ans, alocal, aval));
-            }
-            let tag = StartTag {
+        } else if fallback_depth == 0 {
+            visit(XmlEvent::Start(StartTag {
                 ns,
                 local,
-                attrs: &resolved_attrs,
-            };
-            visit(XmlEvent::Start(tag, &ancestors));
+                attrs_tail,
+                bindings: &bindings,
+            }));
         }
-
         if self_closing {
             bindings.truncate(prev_bindings);
         } else {
-            frames.push(Frame {
-                ns,
-                local,
-                prev_bindings,
-                is_fallback: false,
-            });
-            ancestors.push((ns, local));
+            stack.push((ns, local, prev_bindings));
         }
     }
-    check()?;
+    run_check(check)?;
     Ok(())
+}
+
+/// Relationship kind tags recognized by [`scan_rels`].
+#[cfg(any(feature = "format-office", all(test, feature = "format-markdown")))]
+pub(crate) const REL_MAIN: u8 = 0;
+#[cfg(any(feature = "format-office", all(test, feature = "format-markdown")))]
+pub(crate) const REL_COMMENTS: u8 = 1;
+#[cfg(any(feature = "format-office", all(test, feature = "format-markdown")))]
+pub(crate) const REL_FOOTNOTES: u8 = 2;
+#[cfg(any(feature = "format-office", all(test, feature = "format-markdown")))]
+pub(crate) const REL_ENDNOTES: u8 = 3;
+#[cfg(any(feature = "format-office", all(test, feature = "format-markdown")))]
+pub(crate) const REL_HEADER: u8 = 4;
+#[cfg(any(feature = "format-office", all(test, feature = "format-markdown")))]
+pub(crate) const REL_FOOTER: u8 = 5;
+#[cfg(any(feature = "format-office", all(test, feature = "format-markdown")))]
+pub(crate) const REL_STYLES: u8 = 6;
+
+/// Walks internal OPC `<Relationship>` entries in `rels_xml`, appending
+/// `(REL_*, resolved_target)` pairs to `out`.
+#[cfg(any(feature = "format-office", all(test, feature = "format-markdown")))]
+#[cold]
+#[inline(never)]
+pub(crate) fn scan_rels(
+    rels_xml: &str,
+    base_dir: &str,
+    check: Check<'_>,
+    out: &mut Vec<(u8, String)>,
+) -> Result<()> {
+    walk_xml(rels_xml, check, &mut |event| {
+        let XmlEvent::Start(tag) = event else {
+            return;
+        };
+        if tag.local != "Relationship"
+            || tag
+                .attr_unqualified("TargetMode")
+                .is_some_and(|m| m.eq_ignore_ascii_case("External"))
+        {
+            return;
+        }
+        if let (Some(ty), Some(target)) =
+            (tag.attr_unqualified("Type"), tag.attr_unqualified("Target"))
+            && let Some(kind) = match_name! {
+                ty.rsplit_once('/').map_or("", |(_, s)| s),
+                "officeDocument" => Some(REL_MAIN),
+                "comments" => Some(REL_COMMENTS),
+                "footnotes" => Some(REL_FOOTNOTES),
+                "endnotes" => Some(REL_ENDNOTES),
+                "header" => Some(REL_HEADER),
+                "footer" => Some(REL_FOOTER),
+                "styles" => Some(REL_STYLES),
+                _ => None,
+            }
+        {
+            out.push((kind, resolve_rel_path(base_dir, target)));
+        }
+    })
+}
+
+#[cfg(any(feature = "format-office", all(test, feature = "format-markdown")))]
+#[cold]
+#[inline(never)]
+pub(crate) fn resolve_docx_rels(
+    part: &mut dyn FnMut(&str) -> Option<String>,
+    check: Check<'_>,
+) -> Result<Vec<(u8, String)>> {
+    let mut rels: Vec<(u8, String)> = Vec::new();
+    if let Some(xml) = part("_rels/.rels") {
+        scan_rels(&xml, "", check, &mut rels)?;
+    }
+    let main = rel_part(&rels, REL_MAIN, "word/document.xml").to_owned();
+    let (base_dir, file) = main.rsplit_once('/').unwrap_or(("", &main));
+    let mut main_rels = String::new();
+    if !base_dir.is_empty() {
+        main_rels.push_str(base_dir);
+        main_rels.push('/');
+    }
+    main_rels.push_str("_rels/");
+    main_rels.push_str(file);
+    main_rels.push_str(".rels");
+    if let Some(xml) = part(&main_rels) {
+        scan_rels(&xml, base_dir, check, &mut rels)?;
+    }
+    Ok(rels)
+}
+
+#[cfg(any(feature = "format-office", all(test, feature = "format-markdown")))]
+#[cold]
+#[inline(never)]
+pub(crate) fn rel_part<'a>(rels: &'a [(u8, String)], tag: u8, default: &'a str) -> &'a str {
+    rels.iter()
+        .find(|(t, _)| *t == tag)
+        .map_or(default, |(_, p)| p.as_str())
+}
+
+#[cfg(any(feature = "format-office", all(test, feature = "format-markdown")))]
+#[cold]
+#[inline(never)]
+fn resolve_rel_path(base_dir: &str, target: &str) -> String {
+    if let Some(abs) = target.strip_prefix('/') {
+        return abs.to_owned();
+    }
+    let mut out = base_dir.to_owned();
+    for seg in target.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if let Some(slash) = out.rfind('/') {
+                    out.truncate(slash);
+                } else {
+                    out.clear();
+                }
+            }
+            other => {
+                if !out.is_empty() {
+                    out.push('/');
+                }
+                out.push_str(other);
+            }
+        }
+    }
+    out
 }

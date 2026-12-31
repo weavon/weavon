@@ -28,9 +28,9 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
     }
     if matches!(topic, "exit-codes" | "codes" | "exits") {
         let mut out = String::new();
-        for &(name, code) in EXIT_CODES {
+        for_each_exit_code(|name, code| {
             let _ = writeln!(out, "{code} {name}");
-        }
+        });
         out.push_str(&say!(
             "\nOther errors give the code of their kind in Pandoc {}, as with --compat=pandoc.\n",
             weavon::PANDOC_VERSION
@@ -74,19 +74,18 @@ fn unknown(topic: &str) -> BoxError {
     opt_err!("error: unknown command '{}'{}", topic, hint)
 }
 
-const EXIT_CODES: &[(&str, i32)] = &[
-    ("ok", 0),
-    ("usage", 6),
-    ("input", 1),
-    ("output", 1),
-    ("permission", 1),
-    ("check", 1),
-    ("partial", 1),
-    ("cancelled", 4),
-    ("refused", 4),
-    ("limit", weavon::memory::MEMORY_EXIT_CODE),
-    ("internal", 62),
-];
+const EXIT_CODES_TABLE: &str =
+    "ok:0\tusage:6\tinput:1\toutput:1\tpermission:1\tcheck:1\tpartial:1\tcancelled:4\trefused:4";
+
+fn for_each_exit_code(mut emit: impl FnMut(&str, i32)) {
+    for entry in EXIT_CODES_TABLE.split('\t') {
+        if let Some((name, code)) = entry.split_once(':') {
+            emit(name, code.parse().unwrap_or(0));
+        }
+    }
+    emit("limit", weavon::memory::MEMORY_EXIT_CODE);
+    emit("internal", 62);
+}
 
 pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
     let mut w = JsonWriter::new();
@@ -190,9 +189,9 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
         });
         w.field("exit_codes", |w| {
             w.object(|w| {
-                for &(name, code) in EXIT_CODES {
+                for_each_exit_code(|name, code| {
                     w.field_i64(name, code.into());
-                }
+                });
                 w.field_str("pandoc_version", weavon::PANDOC_VERSION);
                 w.field("pandoc", |w| {
                     w.object(|w| {
@@ -214,11 +213,9 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
 }
 
 fn page(name: &str) -> Option<&'static str> {
-    if [
-        "args ", "example ", "summary ", "flags ", "schema ", "receipt ", "allowed ",
-    ]
-    .iter()
-    .any(|s| name.starts_with(s))
+    if "args \texample \tsummary \tflags \tschema \treceipt \tallowed "
+        .split('\t')
+        .any(|s| name.starts_with(s))
         || weavon::ast::is_name!(
             name,
             "legacy"
