@@ -371,6 +371,7 @@ impl CitationGraph {
     /// `cross_references` and `unresolved`. A document with no DOI or no
     /// arXiv identifier has no `doi` or `arxiv` key. The same graph gives
     /// the same bytes.
+    #[inline(never)]
     pub fn to_json(&self) -> String {
         let mut out = JsonWriter::new();
         out.object(|out| {
@@ -383,6 +384,7 @@ impl CitationGraph {
 
     /// Writes `documents`, `citations`, `cross_references`, and `unresolved`
     /// into an open JSON object.
+    #[inline(never)]
     pub fn write_body_fields(&self, out: &mut JsonWriter) {
         out.field("documents", |out| {
             out.array(|out| {
@@ -456,6 +458,7 @@ impl CitationGraph {
     /// node with its title as the label, and each citation is an edge with
     /// its match as the label. The cross-references of a document are
     /// edges between block nodes in a cluster of that document.
+    #[inline(never)]
     pub fn to_dot(&self) -> String {
         let mut out = String::from("digraph citations {\n  rankdir=LR;\n  node [shape=box];\n");
         for document in &self.documents {
@@ -484,6 +487,7 @@ impl CitationGraph {
     }
 }
 
+#[inline(never)]
 fn write_place(out: &mut JsonWriter, place: &Place) {
     out.object(|out| {
         out.field_str("locator", &place.locator);

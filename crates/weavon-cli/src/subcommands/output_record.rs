@@ -26,7 +26,6 @@ use crate::BoxError;
 use crate::Result;
 use crate::lists::{CollectVec as _, PushAll as _};
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
@@ -87,12 +86,14 @@ struct Entry {
 
 impl Entry {
     fn line(&self) -> String {
-        format!(
-            "{}\t{}\t{}\n",
-            self.hash,
-            escape(&self.path),
-            escape(self.source.as_deref().unwrap_or_default())
-        )
+        weavon_data::concat_slices(&[
+            &self.hash,
+            "\t",
+            &escape(&self.path),
+            "\t",
+            &escape(self.source.as_deref().unwrap_or_default()),
+            "\n",
+        ])
     }
 }
 
@@ -109,6 +110,7 @@ pub(super) struct OutputRecord {
 
 impl OutputRecord {
     /// Reads the record of `root`. A missing record gives an empty record.
+    #[inline(never)]
     pub(super) fn load(root: &Path) -> Self {
         let mut record = Self {
             root: root.to_path_buf(),
@@ -164,6 +166,7 @@ impl OutputRecord {
     }
 
     /// Returns the state of `path`, which must be in the output folder.
+    #[inline(never)]
     pub(super) fn state_of(&self, path: &Path) -> Result<Existing> {
         let meta = match std::fs::symlink_metadata(path) {
             Ok(meta) => meta,
@@ -199,6 +202,7 @@ impl OutputRecord {
     /// Weavon did not write or that changed after Weavon wrote it. With
     /// `force`, only a folder or a symbolic link stops the build, because a
     /// write through a link would change the file that the link points to.
+    #[inline(never)]
     pub(super) fn check_planned(
         &self,
         planned: &[PathBuf],
@@ -238,32 +242,40 @@ impl OutputRecord {
             ));
         }
         if adopted {
-            note(&format!(
-                "adopting existing weavon output folder '{}' and recording generated files in {RECORD_FILE}",
-                self.root.display()
+            note(&say!(
+                "adopting existing weavon output folder '{}' and recording generated files in {}",
+                display: self.root.display(),
+                RECORD_FILE
             ));
         }
         Ok(())
     }
 
+    #[inline(never)]
     fn refusal(&self, refused: &[(&Path, Existing)]) -> BoxError {
         let mut text = String::from(cold!("weavon build: refusing to overwrite "));
         if let [(path, state)] = refused {
-            let _ = write!(text, "'{}': {}.", path.display(), reason(*state));
+            weavon_data::push_slices(
+                &mut text,
+                &["'", &path.to_string_lossy(), "': ", reason(*state), "."],
+            );
         } else {
-            let _ = write!(text, "{} files:", refused.len());
+            weavon_data::push_usize(&mut text, refused.len());
+            text.push_str(" files:");
             for (path, state) in refused {
-                let _ = write!(text, "\n  '{}': {}", path.display(), reason(*state));
+                weavon_data::push_slices(
+                    &mut text,
+                    &["\n  '", &path.to_string_lossy(), "': ", reason(*state)],
+                );
             }
         }
         let untracked = refused.iter().any(|(_, s)| *s == Existing::Untracked);
         if untracked && self.damaged_lines > 0 {
-            let _ = write!(
-                text,
+            text.push_str(&say!(
                 "\nnote: Weavon cannot read {} line(s) of '{}'.",
-                self.damaged_lines,
+                display: self.damaged_lines,
                 self.root.join(RECORD_FILE).display()
-            );
+            ));
         }
         if refused.iter().any(|(_, s)| *s == Existing::Changed) {
             text.push_str(
@@ -292,6 +304,7 @@ impl OutputRecord {
     /// that `rule` selects. A file that changed after Weavon wrote it stays,
     /// and the record stops listing it. A folder that the removal empties is
     /// removed.
+    #[inline(never)]
     pub(super) fn prune(&mut self, planned: &[PathBuf], rule: Prune) -> Result<()> {
         let planned: HashSet<String> = planned
             .iter()
@@ -360,6 +373,7 @@ impl OutputRecord {
 
     /// Lists the planned outputs in the pending file before the first write,
     /// and opens the file for the hash lines of the writes.
+    #[inline(never)]
     pub(super) fn begin(&self, planned: &[PathBuf]) -> Result<Journal> {
         let mut body = String::new();
         for path in planned {
@@ -384,6 +398,7 @@ impl OutputRecord {
     /// cannot be written, the pending file stays so the next build can
     /// recover. The planned outputs of an interrupted build that this build
     /// did not write stay in the pending file.
+    #[inline(never)]
     pub(super) fn finish(&mut self) {
         let pending = self.root.join(PENDING_FILE);
         if self.dirty {
@@ -410,6 +425,7 @@ impl OutputRecord {
         let _ = write_state(&pending, body.as_bytes());
     }
 
+    #[inline(never)]
     fn save(&self) -> Result<()> {
         let record = self.root.join(RECORD_FILE);
         if std::fs::symlink_metadata(&record).is_ok_and(|meta| meta.file_type().is_symlink()) {
@@ -455,6 +471,7 @@ pub(super) struct Journal {
 }
 
 impl Journal {
+    #[inline(never)]
     pub(super) fn write(&self, path: &Path, source: Option<&Path>, bytes: &[u8]) -> Result<()> {
         let staged = stage_output(path, bytes)?;
         let entry = relative_in(&self.root, path).map(|rel| Entry {
@@ -476,6 +493,7 @@ impl Journal {
         self.add(&entry.line(), Some(entry), |_| Ok(()))
     }
 
+    #[inline(never)]
     fn add(
         &self,
         line: &str,
@@ -496,6 +514,7 @@ impl Journal {
             })
     }
 
+    #[inline(never)]
     pub(super) fn finish(self, record: &mut OutputRecord) {
         let (_, entries) = self
             .writes
@@ -568,6 +587,7 @@ fn read_pending(root: &Path) -> String {
 /// record, so a file that the user changed after the stop is refused as a
 /// changed file. An intent line goes into the record when the output has its
 /// hash. Each other planned output stays in the pending file as interrupted.
+#[inline(never)]
 pub(super) fn recover_interrupted_build(root: &Path, lock: LockState) {
     let is_stopped = std::fs::symlink_metadata(root.join(PENDING_FILE)).is_ok();
     remove_temporary_files(root, is_stopped, lock);
@@ -661,7 +681,9 @@ fn list_names(names: &[String]) -> String {
         .collect_vec()
         .join(", ");
     if names.len() > LISTED_NAMES {
-        let _ = write!(text, " and {} more", names.len() - LISTED_NAMES);
+        text.push_str(" and ");
+        weavon_data::push_usize(&mut text, names.len() - LISTED_NAMES);
+        text.push_str(" more");
     }
     text
 }
@@ -678,6 +700,7 @@ fn hash_output(path: &Path) -> Option<String> {
         .map(|bytes| weavon::shared::sha256_hex(&bytes))
 }
 
+#[inline(never)]
 fn parse_line(line: &str) -> Option<Entry> {
     let mut fields = line.split('\t');
     let hash = fields.next()?;
@@ -717,6 +740,7 @@ fn lookup_key(path: &str) -> String {
 }
 
 /// Gives the path of `target` from `root`, for example `../docs/a.md`.
+#[inline(never)]
 pub(crate) fn relative_from(root: &Path, target: &Path) -> String {
     let root_parts: Vec<Component<'_>> = root.components().collect_vec();
     let target_parts: Vec<Component<'_>> = target.components().collect_vec();
@@ -738,6 +762,7 @@ pub(crate) fn relative_from(root: &Path, target: &Path) -> String {
     parts.join("/")
 }
 
+#[inline(never)]
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -753,6 +778,7 @@ fn escape(text: &str) -> String {
     out
 }
 
+#[inline(never)]
 fn unescape(text: &str) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;

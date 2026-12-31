@@ -58,6 +58,12 @@ pub(super) struct Details<'a> {
     fix: Option<&'a str>,
 }
 
+#[cold]
+#[inline(never)]
+fn record_text(tag: &str, address: &str, fix: &str, message: &str) -> Text {
+    weavon_data::concat_slices(&["\0", tag, "\0", address, "\0", fix, "\0", message]).into()
+}
+
 /// An edit request or its result no longer matches the saved state.
 pub fn conflict() -> Error {
     Error::App("\0conflict\0\0\0The request conflicts with a previous edit.".into())
@@ -65,7 +71,14 @@ pub fn conflict() -> Error {
 
 /// A different file already occupies the destination.
 pub fn exists(path: &str) -> Error {
-    Error::App(format!("\0exists\0\0\0{path} exists. Use -o with a new file name.").into())
+    Error::App(
+        weavon_data::concat3(
+            "\0exists\0\0\0",
+            path,
+            " exists. Use -o with a new file name.",
+        )
+        .into(),
+    )
 }
 
 /// At least one required term did not match.
@@ -75,7 +88,7 @@ pub fn no_match() -> Error {
 
 /// A required target or search text did not match at `address`.
 pub fn no_match_with(address: &str, message: &str) -> Error {
-    Error::App(format!("\0no-match\0{address}\0\0{message}").into())
+    Error::App(record_text("no-match", address, "", message))
 }
 
 /// The document or its layout changed after the selection.
@@ -85,41 +98,41 @@ pub fn stale_address() -> Error {
 
 /// The document at `address` changed or no longer matches the expected state.
 pub fn stale_address_with(address: &str, message: &str) -> Error {
-    Error::App(format!("\0stale\0{address}\0\0{message}").into())
+    Error::App(record_text("stale", address, "", message))
 }
 
 /// The locator or target matched more than one candidate and requires disambiguation.
 pub fn ambiguous(address: &str, message: &str) -> Error {
     Error::Option(
-        format!("\0ambiguous\0{address}\0\0{message} Run weavon inspect to list nearby addresses.")
-            .into(),
+        weavon_data::concat_slices(&[
+            "\0ambiguous\0",
+            address,
+            "\0\0",
+            message,
+            " Run weavon inspect to list nearby addresses.",
+        ])
+        .into(),
     )
 }
 
 /// The address failed to resolve. No alternative is safe to apply.
 pub fn unresolved(address: &str, reason: &str) -> Error {
     Error::Option(
-        format!("\0address\0{address}\0\0{reason} Run weavon inspect to list nearby addresses.")
-            .into(),
+        weavon_data::concat_slices(&[
+            "\0address\0",
+            address,
+            "\0\0",
+            reason,
+            " Run weavon inspect to list nearby addresses.",
+        ])
+        .into(),
     )
 }
 
-pub(super) fn take_prefix(text: &str) -> Option<(&str, &str)> {
-    text.strip_prefix("\0prefix\0")?.split_once('\0')
-}
-
-fn unprefixed(text: &str) -> &str {
-    take_prefix(text).map_or(text, |(_, body)| body)
-}
-
-/// Prepends `prefix` to the human message while keeping the error variant,
-/// machine code, exit status, address, and fix intact.
-///
-/// Unit variants without a message payload (`FailOnWarning`,
-/// `NoScriptingEngine`, `Cancelled`, and `Timeout`) are returned unchanged
-/// with their original variant, code, exit status, and fix intact.
+#[doc(hidden)]
 #[cold]
-pub fn with_prefix(mut error: Error, prefix: &str) -> Error {
+#[inline(never)]
+pub fn prefix_message(mut error: Error, prefix: &str) -> Error {
     let clean;
     let prefix = if prefix.contains('\0') {
         clean = prefix.replace('\0', "");
@@ -131,103 +144,28 @@ pub fn with_prefix(mut error: Error, prefix: &str) -> Error {
         return error;
     }
     if error.details().is_some() {
-        if let Some(text) = error.payload_mut()
-            && let Some((tag, rest)) = text.strip_prefix('\0').and_then(|s| s.split_once('\0'))
+        let text = match &mut error {
+            Error::Io(text) | Error::App(text) | Error::Option(text) => text,
+            _ => return error,
+        };
+        if let Some((tag, rest)) = text.strip_prefix('\0').and_then(|s| s.split_once('\0'))
             && let Some((address, rest)) = rest.split_once('\0')
             && let Some((fix, message)) = rest.split_once('\0')
         {
-            *text = format!("\0{tag}\0{address}\0{fix}\0{prefix}{message}").into();
+            *text = weavon_data::concat_slices(&[
+                "\0", tag, "\0", address, "\0", fix, "\0", prefix, message,
+            ])
+            .into();
         }
         return error;
     }
-    if let Some(text) = error.payload_mut() {
-        let (existing, body) = take_prefix(text.as_str()).unwrap_or(("", text.as_str()));
-        *text = format!("\0prefix\0{prefix}{existing}\0{body}").into();
+    if let Error::App(text) | Error::Option(text) = &mut error {
+        *text = weavon_data::concat2(prefix, text.as_str()).into();
     }
     error
 }
 
 impl Error {
-    pub(super) fn payload_ref(&self) -> Option<&str> {
-        match self {
-            Self::Io(text)
-            | Self::App(text)
-            | Self::Template(text)
-            | Self::Option(text)
-            | Self::Format(text)
-            | Self::UnknownReader(text)
-            | Self::UnknownWriter(text)
-            | Self::UnsupportedExtension {
-                extension: text, ..
-            }
-            | Self::Citeproc(text)
-            | Self::Bibliography { message: text, .. }
-            | Self::EpubSubdirectory(text)
-            | Self::Pdf(text)
-            | Self::Xml { message: text, .. }
-            | Self::PdfProgramNotFound(text)
-            | Self::Http { message: text, .. }
-            | Self::ShouldNeverHappen(text)
-            | Self::Some(text)
-            | Self::Parse(text)
-            | Self::MakePdf(text)
-            | Self::SyntaxMap(text)
-            | Self::Filter { message: text, .. }
-            | Self::Lua(text)
-            | Self::MacroLoop(text)
-            | Self::Utf8Decoding { source: text, .. }
-            | Self::IpynbDecoding(text)
-            | Self::UnsupportedCharset(text)
-            | Self::InputNotText(text)
-            | Self::CouldNotFindDataFile(text)
-            | Self::CouldNotFindMetadataFile(text)
-            | Self::ResourceNotFound(text)
-            | Self::NoTemplate(text)
-            | Self::Fatal(text) => Some(text.as_str()),
-            Self::FailOnWarning | Self::NoScriptingEngine | Self::Cancelled | Self::Timeout => None,
-        }
-    }
-
-    pub(super) fn payload_mut(&mut self) -> Option<&mut Text> {
-        match self {
-            Self::Io(text)
-            | Self::App(text)
-            | Self::Template(text)
-            | Self::Option(text)
-            | Self::Format(text)
-            | Self::UnknownReader(text)
-            | Self::UnknownWriter(text)
-            | Self::UnsupportedExtension {
-                extension: text, ..
-            }
-            | Self::Citeproc(text)
-            | Self::Bibliography { message: text, .. }
-            | Self::EpubSubdirectory(text)
-            | Self::Pdf(text)
-            | Self::Xml { message: text, .. }
-            | Self::PdfProgramNotFound(text)
-            | Self::Http { message: text, .. }
-            | Self::ShouldNeverHappen(text)
-            | Self::Some(text)
-            | Self::Parse(text)
-            | Self::MakePdf(text)
-            | Self::SyntaxMap(text)
-            | Self::Filter { message: text, .. }
-            | Self::Lua(text)
-            | Self::MacroLoop(text)
-            | Self::Utf8Decoding { source: text, .. }
-            | Self::IpynbDecoding(text)
-            | Self::UnsupportedCharset(text)
-            | Self::InputNotText(text)
-            | Self::CouldNotFindDataFile(text)
-            | Self::CouldNotFindMetadataFile(text)
-            | Self::ResourceNotFound(text)
-            | Self::NoTemplate(text)
-            | Self::Fatal(text) => Some(text),
-            Self::FailOnWarning | Self::NoScriptingEngine | Self::Cancelled | Self::Timeout => None,
-        }
-    }
-
     pub(super) fn details(&self) -> Option<Details<'_>> {
         let text = match self {
             Self::Io(text) | Self::App(text) | Self::Option(text) => text,
@@ -281,7 +219,7 @@ impl Error {
             }
             _ => "",
         };
-        Self::Io(format!("\0{tag}\0{path}\0{fix}\0{message}").into())
+        Self::Io(record_text(tag, path, fix, message.as_str()))
     }
 
     /// The scan needs an OCR model.
@@ -291,12 +229,12 @@ impl Error {
 
     /// The installed OCR pack does not pass its checks.
     pub fn ocr_pack_refused(message: &str) -> Self {
-        Self::App(format!("\0ocr-refused\0\0\0{message}").into())
+        Self::App(record_text("ocr-refused", "", "", message))
     }
 
     /// The OCR program did not give the text of a page.
     pub fn ocr_failed(message: &str) -> Self {
-        Self::App(format!("\0ocr-failed\0\0\0{message}").into())
+        Self::App(record_text("ocr-failed", "", "", message))
     }
 
     /// The command needs an external program.
@@ -306,13 +244,33 @@ impl Error {
         } else {
             "--ocr PROGRAM"
         };
-        Self::App(format!("\0tool\0\0{fix}\0Cannot find the program '{name}'.").into())
+        Self::App(
+            weavon_data::concat_slices(&[
+                "\0tool\0\0",
+                fix,
+                "\0Cannot find the program '",
+                name,
+                "'.",
+            ])
+            .into(),
+        )
     }
 
     /// The locator did not match a document part.
     pub fn address(address: &str, nearest: Option<&str>) -> Self {
         let near = nearest.unwrap_or_default();
-        Self::Option(format!("\0address\0{address}\0{near}\0No part matches '{address}'.").into())
+        Self::Option(
+            weavon_data::concat_slices(&[
+                "\0address\0",
+                address,
+                "\0",
+                near,
+                "\0No part matches '",
+                address,
+                "'.",
+            ])
+            .into(),
+        )
     }
 
     /// Returns the native code or the original [`Error::code`] for other errors.
@@ -324,41 +282,28 @@ impl Error {
             Self::Option(_) => "E_USAGE",
             Self::ShouldNeverHappen(_) => "E_INTERNAL",
             Self::PdfProgramNotFound(_) => "E_TOOL_MISSING",
-            Self::Filter { message, .. }
-                if unprefixed(message).starts_with("Could not find executable ") =>
-            {
+            Self::Filter { message, .. } if message.starts_with("Could not find executable ") => {
                 "E_TOOL_MISSING"
             }
-            Self::Io(text) if unprefixed(text).starts_with("<stdout>:") => "E_OUTPUT",
+            Self::Io(text) if text.starts_with("<stdout>:") => "E_OUTPUT",
             Self::Parse(text)
-                if {
-                    let text = unprefixed(text);
-                    text.starts_with("PDF: the file is encrypted")
-                        || text.starts_with("PDF: the password does not open")
-                        || text.contains("is encrypted with a password")
-                } =>
+                if text.starts_with("PDF: the file is encrypted")
+                    || text.starts_with("PDF: the password does not open")
+                    || text.contains("is encrypted with a password") =>
             {
                 "E_PASSWORD"
             }
             Self::App(text) | Self::Io(text)
-                if {
-                    let text = unprefixed(text);
-                    text.ends_with("in sandbox") || text.contains("sandbox mode")
-                } =>
+                if text.ends_with("in sandbox") || text.contains("sandbox mode") =>
             {
                 "E_SANDBOX"
             }
-            Self::Http { message, .. } if unprefixed(message).ends_with("in sandbox mode") => {
-                "E_SANDBOX"
-            }
+            Self::Http { message, .. } if message.ends_with("in sandbox mode") => "E_SANDBOX",
             Self::App(text) | Self::Io(text) | Self::Parse(text)
-                if {
-                    let text = unprefixed(text);
-                    text.contains(" limit of ")
-                        || text.contains(" limit exceeded")
-                        || text.contains("-byte limit")
-                        || text.contains(" exceeds the limit")
-                } =>
+                if text.contains(" limit of ")
+                    || text.contains(" limit exceeded")
+                    || text.contains("-byte limit")
+                    || text.contains(" exceeds the limit") =>
             {
                 "E_LIMIT"
             }

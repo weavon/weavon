@@ -464,7 +464,9 @@ impl<'a> Index<'a> {
             order.push(i, &mut s.fuel)?;
         }
         charge_sort(count, count, &mut s.fuel)?;
-        order.sort_unstable_by_key(|&i| records[i].local.start);
+        crate::sort_by(&mut order, |&a, &b| {
+            records[a].local.start.cmp(&records[b].local.start)
+        });
         let start = |i: usize| records[i].local.start;
         if order.windows(2).any(|p| start(p[0]) == start(p[1])) {
             return Err(EntryRange);
@@ -483,7 +485,7 @@ impl<'a> Index<'a> {
             charge_sort(count, record.name.len(), &mut s.fuel)?;
         }
         let name = |i: usize| &names[records[i].name.clone()];
-        order.sort_unstable_by(|&a, &b| cmp(name(a), name(b)));
+        crate::sort_by(&mut order, |&a, &b| cmp(name(a), name(b)));
         if order
             .windows(2)
             .any(|p| cmp(name(p[0]), name(p[1])).is_eq())

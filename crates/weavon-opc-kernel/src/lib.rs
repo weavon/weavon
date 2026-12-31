@@ -140,3 +140,86 @@ fn charge_sort(n: usize, width: usize, fuel: &mut Fuel) -> Result<()> {
     fuel.step(width.checked_mul(rounds).ok_or(BudgetError::Overflow)?)?;
     Ok(())
 }
+
+trait SortItems {
+    fn lt(&mut self, a: usize, b: usize) -> bool;
+    fn swap(&mut self, a: usize, b: usize);
+}
+
+struct SortSlice<'a, T, F> {
+    values: &'a mut [T],
+    compare: F,
+}
+
+impl<T, F: FnMut(&T, &T) -> core::cmp::Ordering> SortItems for SortSlice<'_, T, F> {
+    fn lt(&mut self, a: usize, b: usize) -> bool {
+        (self.compare)(&self.values[a], &self.values[b]).is_lt()
+    }
+
+    fn swap(&mut self, a: usize, b: usize) {
+        self.values.swap(a, b);
+    }
+}
+
+pub(crate) fn sort_by<T, F: FnMut(&T, &T) -> core::cmp::Ordering>(values: &mut [T], compare: F) {
+    heapsort(values.len(), &mut SortSlice { values, compare });
+}
+
+#[inline(never)]
+fn heapsort(len: usize, items: &mut dyn SortItems) {
+    if len < 2 {
+        return;
+    }
+    for start in (0..len / 2).rev() {
+        sift_down(items, start, len);
+    }
+    for end in (1..len).rev() {
+        items.swap(0, end);
+        sift_down(items, 0, end);
+    }
+}
+
+fn sift_down(items: &mut dyn SortItems, mut root: usize, end: usize) {
+    loop {
+        let child = root * 2 + 1;
+        if child >= end {
+            break;
+        }
+        let next = if child + 1 < end && items.lt(child, child + 1) {
+            child + 1
+        } else {
+            child
+        };
+        if items.lt(root, next) {
+            items.swap(root, next);
+            root = next;
+        } else {
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod sort_tests {
+    use super::sort_by;
+    use alloc::vec::Vec;
+
+    #[test]
+    fn sort_by_matches_standard_sort() {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        for len in 0..200 {
+            let mut items: Vec<u32> = (0..len)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    (seed % 23) as u32
+                })
+                .collect();
+            let mut expected = items.clone();
+            expected.sort_unstable();
+            sort_by(&mut items, Ord::cmp);
+            assert_eq!(items, expected);
+        }
+    }
+}

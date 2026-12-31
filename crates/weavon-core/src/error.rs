@@ -330,9 +330,11 @@ error_codes! {
 }
 
 mod record;
+#[doc(hidden)]
+pub use record::prefix_message;
 pub use record::{
     ErrorRecord, ambiguous, conflict, exists, no_match, no_match_with, stale_address,
-    stale_address_with, unresolved, with_prefix,
+    stale_address_with, unresolved,
 };
 
 struct HexByte2(u8);
@@ -347,22 +349,6 @@ impl fmt::Display for Error {
     #[cold]
     #[inline(never)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some((prefix, body)) = self.payload_ref().and_then(record::take_prefix) {
-            f.write_str(prefix)?;
-            let mut inner = self.clone();
-            if let Some(slot) = inner.payload_mut() {
-                *slot = Text::from(body);
-            }
-            return inner.fmt_body(f);
-        }
-        self.fmt_body(f)
-    }
-}
-
-impl Error {
-    #[cold]
-    #[inline(never)]
-    fn fmt_body(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Io(message) | Error::Option(message) | Error::App(message) => {
                 f.write_str(self.details().map_or(message.as_str(), |d| d.message))
@@ -841,38 +827,41 @@ mod tests {
     }
 
     #[test]
-    fn with_prefix_preserves_variant_code_exit_address_and_fix() {
+    fn fake_prefix_marker_in_io_error_is_not_decoded() {
+        let raw = "\0prefix\0note: \0<stdout>: untouched";
+        let error = Error::Io(raw.into());
+        assert_eq!(error.native_code(), "E_IO");
+        assert_eq!(error.to_string(), raw);
+        assert_eq!(error.record(&error.message(), None).code, "E_IO");
+    }
+
+    #[test]
+    fn prefix_message_updates_structured_and_plain_app_option_without_corrupting_other_variants() {
         let prefix = "Operation 2: ";
-        let cases: Vec<(Error, bool)> = vec![
-            (no_match_with("doc#b2", "absent"), true),
-            (ambiguous("doc#b2", "multiple"), true),
-            (stale_address_with("doc#b2", "stale"), true),
-            (Error::address("doc#b3", Some("doc#b2")), true),
-            (Error::tool_missing("7z"), true),
-            (Error::UnknownReader("xyz".into()), true),
-            (Error::FailOnWarning, false),
-            (Error::Template("bad".into()), true),
-            (Error::PdfProgramNotFound("x".into()), true),
-            (Error::Io("<stdout>: err".into()), true),
-            (Error::Parse("PDF: the file is encrypted".into()), true),
-            (Error::Cancelled, false),
-            (Error::Timeout, false),
-            (Error::NoScriptingEngine, false),
-            (
-                Error::Filter {
-                    filter: "bad.lua".into(),
-                    message: "Could not find executable bad.lua".into(),
-                },
-                true,
+        let structured_and_plain = vec![
+            no_match_with("doc#b2", "absent"),
+            ambiguous("doc#b2", "multiple"),
+            stale_address_with("doc#b2", "stale"),
+            Error::address("doc#b3", Some("doc#b2")),
+            Error::tool_missing("7z"),
+            Error::file(
+                "doc.docx",
+                FileFailure::Input,
+                &std::io::ErrorKind::NotFound.into(),
+                "Cannot read doc.docx.".into(),
             ),
-            (Error::UnknownReader("pdf".into()), true),
+            Error::App("bad template".into()),
+            Error::App("blocked in sandbox".into()),
+            Error::App("exceeded 10-byte limit".into()),
+            Error::Option("unknown flag".into()),
         ];
 
-        for (error, expects_prefix) in cases {
-            let prefixed = with_prefix(error.clone(), prefix);
+        for error in structured_and_plain {
+            let had_details = error.details().is_some();
             let before_msg = error.to_string();
-            let after_msg = prefixed.to_string();
             let before = error.record(&before_msg, None);
+            let prefixed = prefix_message(error.clone(), prefix);
+            let after_msg = prefixed.to_string();
             let after = prefixed.record(&after_msg, None);
             assert_eq!(
                 std::mem::discriminant(&error),
@@ -890,23 +879,55 @@ mod tests {
                 "address changed for {before_msg}"
             );
             assert_eq!(before.fix, after.fix, "fix changed for {before_msg}");
-            if expects_prefix {
-                assert_eq!(
-                    after_msg,
-                    format!("{prefix}{before_msg}"),
-                    "display mismatch for {before_msg}"
-                );
-            } else {
-                assert_eq!(after_msg, before_msg, "unit variant changed");
+            assert_eq!(after_msg, format!("{prefix}{before_msg}"));
+            let debug = format!("{prefixed:?}");
+            assert!(!debug.contains("\\0prefix\\0"), "{debug}");
+            if !had_details {
+                assert!(!debug.contains("\\0"), "{debug}");
+                match &prefixed {
+                    Error::App(text) | Error::Option(text) => {
+                        assert!(!text.contains('\0'), "{text:?}");
+                    }
+                    other => panic!("unexpected variant {other:?}"),
+                }
             }
         }
 
-        let nested = with_prefix(
-            with_prefix(Error::Io("<stdout>: err".into()), "Operation 2: "),
-            "Batch 1: ",
-        );
-        assert_eq!(nested.to_string(), "Batch 1: Operation 2: <stdout>: err");
-        assert_eq!(nested.native_code(), "E_OUTPUT");
-        assert_eq!(nested.exit_code(), 1);
+        let untouched = vec![
+            Error::UnknownReader("pdf".into()),
+            Error::UnknownWriter("xyz".into()),
+            Error::Io("<stdout>: err".into()),
+            Error::Parse("PDF: the file is encrypted".into()),
+            Error::Template("bad".into()),
+            Error::PdfProgramNotFound("x".into()),
+            Error::Filter {
+                filter: "bad.lua".into(),
+                message: "Could not find executable bad.lua".into(),
+            },
+            Error::FailOnWarning,
+            Error::NoScriptingEngine,
+            Error::Cancelled,
+            Error::Timeout,
+        ];
+
+        for error in untouched {
+            let before_debug = format!("{error:?}");
+            let before_msg = error.to_string();
+            let before_code = error.native_code();
+            let before_exit = error.exit_code();
+            let prefixed = prefix_message(error.clone(), prefix);
+            assert_eq!(prefixed, error);
+            assert_eq!(format!("{prefixed:?}"), before_debug);
+            assert_eq!(prefixed.to_string(), before_msg);
+            assert_eq!(prefixed.native_code(), before_code);
+            assert_eq!(prefixed.exit_code(), before_exit);
+            assert!(!before_debug.contains("\\0"));
+        }
+
+        let reader = prefix_message(Error::UnknownReader("pdf".into()), prefix);
+        assert!(matches!(reader, Error::UnknownReader(ref name) if name == "pdf"));
+        if let Error::UnknownReader(name) = reader {
+            assert!(std::ffi::CString::new(name.as_str()).is_ok());
+        }
     }
 }

@@ -142,6 +142,7 @@ fn app(error: impl std::fmt::Display) -> Error {
     Error::App(error.to_string().into())
 }
 
+#[inline(never)]
 fn docx(source: &str, result: Result<DocxEditOutput, DocxEditError>) -> Result<Edited, Error> {
     result
         .map(|out| Edited {
@@ -158,6 +159,7 @@ fn docx(source: &str, result: Result<DocxEditOutput, DocxEditError>) -> Result<E
         })
 }
 
+#[inline(never)]
 fn office(source: &str, result: Result<EditOutcome, EditError>) -> Result<Edited, Error> {
     let (bytes, receipt) = result
         .map_err(|error| {
@@ -176,6 +178,7 @@ fn office(source: &str, result: Result<EditOutcome, EditError>) -> Result<Edited
     Ok(Edited { bytes, receipt })
 }
 
+#[inline(never)]
 fn paragraph(id: u32, bytes: &[u8], source: &str) -> Result<Sha256Digest, Error> {
     let index = index_docx(bytes, source, ArchiveLimits::default()).map_err(app)?;
     match index.para_id(id) {
@@ -184,6 +187,7 @@ fn paragraph(id: u32, bytes: &[u8], source: &str) -> Result<Sha256Digest, Error>
     }
 }
 
+#[inline(never)]
 fn anchor(p: &Paragraph, bytes: &[u8], source: &str) -> Result<ParagraphAnchor, Error> {
     match *p {
         Paragraph::Block(block) => Ok(ParagraphAnchor::Block(block)),
@@ -195,6 +199,7 @@ fn anchor(p: &Paragraph, bytes: &[u8], source: &str) -> Result<ParagraphAnchor, 
     }
 }
 
+#[inline(never)]
 fn target(t: &DocxTarget, bytes: &[u8], source: &str) -> Result<EditTarget, Error> {
     Ok(match t {
         DocxTarget::Body => EditTarget::WholeDocument(EditScope::Body),
@@ -208,10 +213,16 @@ fn target(t: &DocxTarget, bytes: &[u8], source: &str) -> Result<EditTarget, Erro
     })
 }
 
+#[inline(never)]
 fn spans(bytes: &[u8], source: &str, part: Option<&Part>) -> Result<Vec<TextSpan>, Error> {
     let mut cx = Context::native();
     let doc = AddressedDocument::read(bytes, Some(source), Some("docx"), false, false, &mut cx)?;
-    let addr = || part.map_or_else(|| source.to_owned(), |p| format!("{source}#{p}"));
+    let addr = || {
+        part.map_or_else(
+            || source.to_owned(),
+            |p| weavon_ast::join_text!(source, "#", p),
+        )
+    };
     doc.word_spans(part, &cx).map_err(|e| match e {
         SelectionError::Ambiguous(reason) => crate::error::ambiguous(&addr(), &reason),
         SelectionError::Address(reason) => crate::error::unresolved(&addr(), &reason),
@@ -353,6 +364,7 @@ fn apply(
 }
 
 /// Resolves all questions against the same revision before applying any edit.
+#[inline(never)]
 pub fn execute(
     bytes: &[u8],
     source: &str,
@@ -364,7 +376,10 @@ pub fn execute(
         if ops.len() == 1 {
             error
         } else {
-            crate::error::with_prefix(error, &format!("Operation {}: ", index + 1))
+            crate::error::prefix_message(
+                error,
+                &weavon_ast::join_text!("Operation ", index + 1, ": "),
+            )
         }
     };
     let mut choices = Vec::new();
@@ -378,14 +393,24 @@ pub fn execute(
         };
         if !all && found.len() > 1 {
             let expected_revision = Sha256Digest::of(bytes);
-            let id = Sha256Digest::of(format!("{expected_revision}/{i}/{intent}").as_bytes())
-                .to_string();
+            let id = Sha256Digest::of(
+                weavon_data::concat_slices(&[
+                    &expected_revision.to_string(),
+                    "/",
+                    &i.to_string(),
+                    "/",
+                    intent,
+                ])
+                .as_bytes(),
+            )
+            .to_string();
             let candidates: Vec<_> = found
                 .iter()
                 .map(|s| {
-                    let address = format!("b{}", s.block + 1);
+                    let address = weavon_ast::join_text!("b", s.block + 1);
                     (
-                        Sha256Digest::of(format!("{id}/{address}").as_bytes()).to_string(),
+                        Sha256Digest::of(weavon_ast::join_text!(id, "/", address).as_bytes())
+                            .to_string(),
                         address,
                     )
                 })
@@ -432,4 +457,122 @@ pub fn execute(
         .map(Box::new)
         .map(Decision::Complete)
         .ok_or_else(|| app("No operations."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_docx(paragraphs: &[&str]) -> Vec<u8> {
+        let mut cx = Context::native();
+        let blocks = paragraphs
+            .iter()
+            .map(|text| weavon_ast::Block::Para(vec![weavon_ast::Inline::Str((*text).into())]))
+            .collect();
+        let doc = weavon_ast::Pandoc {
+            meta: weavon_ast::Meta::default(),
+            blocks,
+        };
+        let Some(weavon_core::Writer::Binary(writer)) = weavon_docx::writer("docx") else {
+            panic!("docx writer missing");
+        };
+        writer
+            .write(&doc, &weavon_core::WriterOptions::default(), &mut cx)
+            .unwrap()
+    }
+
+    fn replace(target: DocxTarget, find: &str, replace: &str) -> Op {
+        Op::DocxReplace {
+            target,
+            find: find.to_owned(),
+            replace: replace.to_owned(),
+            all: false,
+            track: None,
+        }
+    }
+
+    #[test]
+    fn multi_op_execute_preserves_structured_and_plain_errors_without_nul_markers() {
+        let bytes = sample_docx(&["Alpha beta.", "Gamma gamma."]);
+        let answers = BTreeMap::new();
+
+        let no_match_ops = [
+            replace(DocxTarget::Body, "Alpha", "One"),
+            replace(DocxTarget::Body, "Missing", "Two"),
+        ];
+        let err = execute(&bytes, "doc.docx", &no_match_ops, &answers, "test")
+            .err()
+            .unwrap();
+        let msg = err.message();
+        let rec = err.record(&msg, None);
+        assert_eq!(rec.code, "E_NO_MATCH");
+        assert_eq!(rec.address, Some("doc.docx"));
+        assert!(rec.fix.is_some());
+        assert_eq!(err.exit_code(), 4);
+        assert!(msg.starts_with("Operation 2: "), "{msg}");
+
+        let ambiguous_ops = [
+            replace(DocxTarget::Body, "Alpha", "One"),
+            replace(
+                DocxTarget::Paragraph(Paragraph::Block(NonZeroU32::new(2).unwrap())),
+                "gamma",
+                "delta",
+            ),
+        ];
+        let bytes_dup = sample_docx(&["Alpha beta.", "gamma and gamma."]);
+        let err = execute(&bytes_dup, "doc.docx", &ambiguous_ops, &answers, "test")
+            .err()
+            .unwrap();
+        let msg = err.message();
+        let rec = err.record(&msg, None);
+        assert_eq!(rec.code, "E_AMBIGUOUS");
+        assert_eq!(rec.address, Some("doc.docx"));
+        assert!(rec.fix.is_some());
+        assert_eq!(err.exit_code(), 6);
+        assert!(msg.starts_with("Operation 2: "), "{msg}");
+
+        let stale_ops = [
+            replace(DocxTarget::Body, "Alpha", "One"),
+            replace(
+                DocxTarget::Paragraph(Paragraph::ParaId(999_999)),
+                "One",
+                "Two",
+            ),
+        ];
+        let err = execute(&bytes, "doc.docx", &stale_ops, &answers, "test")
+            .err()
+            .unwrap();
+        let msg = err.message();
+        let rec = err.record(&msg, None);
+        assert_eq!(rec.code, "E_ADDRESS_STALE");
+        assert!(rec.fix.is_some());
+        assert_eq!(err.exit_code(), 4);
+        assert!(msg.starts_with("Operation 2: "), "{msg}");
+
+        let plain_ops = [
+            replace(DocxTarget::Body, "Alpha", "One"),
+            Op::DocxFill {
+                data: BTreeMap::new(),
+                missing: MissingKeyPolicy::Error,
+            },
+        ];
+        let tpl_bytes = sample_docx(&["Alpha {{missing}}."]);
+        let err = execute(&tpl_bytes, "doc.docx", &plain_ops, &answers, "test")
+            .err()
+            .unwrap();
+        let msg = err.message();
+        let rec = err.record(&msg, None);
+        assert_eq!(rec.code, "E_APP");
+        assert_eq!(err.exit_code(), 4);
+        assert!(msg.starts_with("Operation 2: "), "{msg}");
+        let debug = format!("{err:?}");
+        assert!(!debug.contains("\\0"), "{debug}");
+        match err {
+            Error::App(text) => {
+                assert!(text.starts_with("Operation 2: "), "{text}");
+                assert!(!text.contains('\0'), "{text:?}");
+            }
+            other => panic!("expected Error::App, got {other:?}"),
+        }
+    }
 }

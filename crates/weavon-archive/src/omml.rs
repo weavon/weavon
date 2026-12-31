@@ -218,68 +218,49 @@ impl Style {
     }
 }
 
+#[inline(never)]
 fn is_roman_ident(ch: char) -> bool {
-    matches!(
-        ch,
-        'A'..='Z'
-            | 'a'..='z'
-            | '\u{00B5}'
-            | '\u{00F0}'
-            | '\u{0131}'
-            | '\u{0237}'
-            | '\u{02C6}'..='\u{02C7}'
-            | '\u{03B1}'..='\u{03C9}'
-            | '\u{03D0}'..='\u{03D2}'
-            | '\u{03D5}'..='\u{03D6}'
-            | '\u{03DA}'..='\u{03E1}'
-            | '\u{03F0}'..='\u{03F1}'
-            | '\u{03F4}'..='\u{03F5}'
-            | '\u{0428}'
-            | '\u{2102}'
-            | '\u{210A}'..='\u{210D}'
-            | '\u{210F}'..='\u{2113}'
-            | '\u{2115}'
-            | '\u{2119}'..='\u{211D}'
-            | '\u{2124}'
-            | '\u{2126}'
-            | '\u{2128}'
-            | '\u{212B}'..='\u{212D}'
-            | '\u{212F}'..='\u{2131}'
-            | '\u{2133}'..='\u{2138}'
-            | '\u{213D}'..='\u{213F}'
-    ) || ('\u{1D400}'..='\u{1D7CB}').contains(&ch)
-        && !matches!(
-            ch,
-            '\u{1D455}'
-                | '\u{1D49D}'
-                | '\u{1D4A0}'..='\u{1D4A1}'
-                | '\u{1D4A3}'..='\u{1D4A4}'
-                | '\u{1D4A7}'..='\u{1D4A8}'
-                | '\u{1D4AD}'
-                | '\u{1D4BA}'
-                | '\u{1D4BC}'
-                | '\u{1D4C4}'
-                | '\u{1D506}'
-                | '\u{1D50B}'..='\u{1D50C}'
-                | '\u{1D515}'
-                | '\u{1D51D}'
-                | '\u{1D53A}'
-                | '\u{1D53F}'
-                | '\u{1D545}'
-                | '\u{1D547}'..='\u{1D549}'
-                | '\u{1D551}'
-                | '\u{1D6A6}'..='\u{1D6A7}'
-                | '\u{1D6C1}'
-                | '\u{1D6DB}'
-                | '\u{1D6FB}'
-                | '\u{1D715}'
-                | '\u{1D735}'
-                | '\u{1D74F}'
-                | '\u{1D76F}'
-                | '\u{1D789}'
-                | '\u{1D7A9}'
-                | '\u{1D7C3}'
-        )
+    const BMP: &[(u16, u16)] = &[
+        (0x0041, 0x005A),
+        (0x0061, 0x007A),
+        (0x00B5, 0x00B5),
+        (0x00F0, 0x00F0),
+        (0x0131, 0x0131),
+        (0x0237, 0x0237),
+        (0x02C6, 0x02C7),
+        (0x03B1, 0x03C9),
+        (0x03D0, 0x03D2),
+        (0x03D5, 0x03D6),
+        (0x03DA, 0x03E1),
+        (0x03F0, 0x03F1),
+        (0x03F4, 0x03F5),
+        (0x0428, 0x0428),
+        (0x2102, 0x2102),
+        (0x210A, 0x210D),
+        (0x210F, 0x2113),
+        (0x2115, 0x2115),
+        (0x2119, 0x211D),
+        (0x2124, 0x2124),
+        (0x2126, 0x2126),
+        (0x2128, 0x2128),
+        (0x212B, 0x212D),
+        (0x212F, 0x2131),
+        (0x2133, 0x2138),
+        (0x213D, 0x213F),
+    ];
+    const MATH_HOLES: &[u16] = &[
+        0x055, 0x09D, 0x0A0, 0x0A1, 0x0A3, 0x0A4, 0x0A7, 0x0A8, 0x0AD, 0x0BA, 0x0BC, 0x0C4, 0x106,
+        0x10B, 0x10C, 0x115, 0x11D, 0x13A, 0x13F, 0x145, 0x147, 0x148, 0x149, 0x151, 0x2A6, 0x2A7,
+        0x2C1, 0x2DB, 0x2FB, 0x315, 0x335, 0x34F, 0x36F, 0x389, 0x3A9, 0x3C3,
+    ];
+    let code = ch as u32;
+    if let Ok(bmp) = u16::try_from(code) {
+        BMP.iter().any(|&(lo, hi)| bmp >= lo && bmp <= hi)
+    } else if (0x1D400..=0x1D7CB).contains(&code) {
+        !MATH_HOLES.contains(&((code - 0x1D400) as u16))
+    } else {
+        false
+    }
 }
 
 /// How the text of a run is read.
@@ -291,6 +272,7 @@ enum RunStyle {
     Math(Option<Style>),
 }
 
+#[inline(never)]
 fn push_run(out: &mut Vec<Exp>, text: &str, style: RunStyle) {
     if text.is_empty() {
         return;
@@ -316,6 +298,7 @@ fn push_run(out: &mut Vec<Exp>, text: &str, style: RunStyle) {
 /// `m:sub`, `m:sup`, `m:lim` and `m:deg`. The items of a group join the
 /// list, and adjacent runs in one alphabet, or adjacent text runs, become
 /// one item. An `m:e` or an `m:fName` keeps its items as they are.
+#[inline(never)]
 fn joined(items: Vec<Exp>) -> Vec<Exp> {
     let mut out: Vec<Exp> = Vec::with_capacity(items.len());
     let mut pending = items;
@@ -335,6 +318,7 @@ fn joined(items: Vec<Exp>) -> Vec<Exp> {
     out
 }
 
+#[inline(never)]
 fn run_items(text: &str) -> Vec<Exp> {
     if is_known_func(text) {
         return one(Exp::Operator(text.to_owned()));
@@ -513,6 +497,7 @@ impl Reader {
         }
     }
 
+    #[inline(never)]
     fn element(
         &self,
         local: &str,
@@ -643,6 +628,7 @@ impl Reader {
             .gather()
     }
 
+    #[inline(never)]
     fn delimiter(&self, el: Element<'_, '_>, depth: usize) -> Exp {
         let chr = |local, default: &str| {
             self.property(el, "dPr", local)
@@ -657,6 +643,7 @@ impl Reader {
         }
     }
 
+    #[inline(never)]
     fn run(&self, el: Element<'_, '_>, out: &mut Vec<Exp>) {
         let mut text = String::new();
         for child in children(el).filter_map(<[_]>::first) {
@@ -720,6 +707,7 @@ impl<'a> OmmlNode<'a> for XmlMath<'a> {
     }
 }
 
+#[inline(never)]
 fn root_binding<'a>(math: &'a XmlElement, prefix: &str) -> Option<&'a str> {
     if let Some((_, uri)) = math
         .ns_decls

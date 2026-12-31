@@ -984,6 +984,54 @@ fn help_json_advertised_schemas_match_live_command_output() -> Result {
         );
     }
 
+    let expected_fill_schemas = serde_json::json!({
+        "docx": "weavon.edit",
+        "pdf": "weavon.fill",
+    });
+    for help_args in [
+        &["help", "--json"][..],
+        &["help", "fill", "--json"][..],
+        &["fill", "--help", "--json"][..],
+    ] {
+        let (out, help_doc) = work.stdout_json(help_args)?;
+        assert!(out.status.success(), "{help_args:?}: {help_doc}");
+        let fill_entry = help_doc["tree"]
+            .as_array()
+            .ok_or("tree array")?
+            .iter()
+            .find(|item| item["path"] == "fill")
+            .ok_or("missing fill tree entry")?;
+        assert_eq!(fill_entry["json_schema"], "weavon.fill", "{help_args:?}");
+        assert_eq!(
+            fill_entry["json_schemas"], expected_fill_schemas,
+            "{help_args:?}"
+        );
+    }
+
+    let fill_schemas = help["tree"]
+        .as_array()
+        .ok_or("tree array")?
+        .iter()
+        .find(|item| item["path"] == "fill")
+        .and_then(|item| item["json_schemas"].as_object())
+        .ok_or("fill json_schemas object")?;
+    assert_eq!(fill_schemas.len(), 2);
+
+    let (pdf_fill_out, pdf_fill) = work.stdout_json(&[
+        "fill",
+        "form.pdf",
+        "answers.json",
+        "-o",
+        "filled-mapped.pdf",
+        "--json",
+    ])?;
+    assert!(pdf_fill_out.status.success(), "{pdf_fill}");
+    assert_eq!(
+        pdf_fill["schema"].as_str(),
+        fill_schemas.get("pdf").and_then(Value::as_str)
+    );
+    assert_eq!(pdf_fill["schema_version"], "1.0");
+
     let (docx_fill_out, docx_fill) = work.stdout_json(&[
         "fill",
         "letter.docx",
@@ -993,19 +1041,30 @@ fn help_json_advertised_schemas_match_live_command_output() -> Result {
         "--json",
     ])?;
     assert!(docx_fill_out.status.success(), "{docx_fill}");
-    assert_eq!(docx_fill["schema"], "weavon.edit");
+    assert_eq!(
+        docx_fill["schema"].as_str(),
+        fill_schemas.get("docx").and_then(Value::as_str)
+    );
     assert_eq!(docx_fill["schema_version"], "1.0");
     let plain = work.run(&["filled.docx", "-t", "plain"])?;
     assert!(plain.status.success());
     assert_eq!(String::from_utf8(plain.stdout)?.trim(), "Hello Ann");
 
-    let fill_help = work.run(&["help", "fill"])?;
-    assert!(fill_help.status.success());
-    let fill_help_text = String::from_utf8(fill_help.stdout)?;
-    assert!(
-        fill_help_text.contains("weavon.fill") && fill_help_text.contains("weavon.edit"),
-        "help fill must document both PDF and DOCX schemas: {fill_help_text}"
-    );
+    for help_args in [&["help", "fill"][..], &["fill", "--help"][..]] {
+        let fill_help = work.run(help_args)?;
+        assert!(fill_help.status.success(), "{help_args:?}");
+        let fill_help_text = String::from_utf8(fill_help.stdout)?;
+        let normalized = fill_help_text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            normalized.contains(
+                "PDF forms emit schema weavon.fill and DOCX documents emit schema weavon.edit."
+            ),
+            "{help_args:?} must pair PDF->weavon.fill and DOCX->weavon.edit: {fill_help_text}"
+        );
+    }
     Ok(())
 }
 

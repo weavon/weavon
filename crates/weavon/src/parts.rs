@@ -94,10 +94,16 @@ pub fn check_family(path: &str, format: &str, part: &Part) -> Result<(), PartErr
         _ => FormatFamily::Flow,
     };
     part.check_family(family).map_err(|error| {
-        PartError::Address(format!(
-            "{} is a {format} file, and {part} is not an address in it. {error}.",
-            shown(path)
-        ))
+        PartError::Address(weavon_data::concat_slices(&[
+            shown(path),
+            " is a ",
+            format,
+            " file, and ",
+            &part.to_string(),
+            " is not an address in it. ",
+            &error.to_string(),
+            ".",
+        ]))
     })
 }
 
@@ -343,19 +349,27 @@ impl Pieces {
         let &[start] = found.as_slice() else {
             let name = shown(path);
             if found.is_empty() {
-                return Err(PartErrorKind::Address(format!(
-                    "{name} has no heading or clause with the number {number}."
+                return Err(PartErrorKind::Address(weavon_ast::join_text!(
+                    name,
+                    " has no heading or clause with the number ",
+                    number,
+                    "."
                 )));
             }
             let candidates: Vec<String> = found
                 .iter()
                 .map(|&at| address(path, &self.0[at].part))
                 .collect();
-            return Err(PartErrorKind::Ambiguous(format!(
-                "{name} has {} headings or clauses with the number {number}. Read {}.",
-                candidates.len(),
-                candidates.join(" or ")
-            )));
+            return Err(PartErrorKind::Ambiguous(weavon_data::concat_slices(&[
+                name,
+                " has ",
+                &candidates.len().to_string(),
+                " headings or clauses with the number ",
+                &number.to_string(),
+                ". Read ",
+                &candidates.join(" or "),
+                ".",
+            ])));
         };
         Ok(start..start + clause::section_len(&self.0[start..]))
     }
@@ -369,8 +383,10 @@ impl Pieces {
     ) -> Result<std::ops::Range<usize>, PartErrorKind> {
         let range = self.section_range_checked(path, number)?;
         let stale = || {
-            PartErrorKind::Address(format!(
-                "Cannot align h{number} with the document paragraphs."
+            PartErrorKind::Address(weavon_ast::join_text!(
+                "Cannot align h",
+                number,
+                " with the document paragraphs."
             ))
         };
         let boundary = |at: usize| {
@@ -437,13 +453,22 @@ pub fn holds(wanted: &Part, part: &Part) -> bool {
 /// the first and the last part of the document.
 pub fn no_part(path: &str, part: &Part, ends: Option<(&Part, &Part)>) -> PartError {
     let ends = match ends {
-        Some((first, last)) => format!("Its parts are {first} to {last}."),
+        Some((first, last)) => weavon_data::concat_slices(&[
+            "Its parts are ",
+            &first.to_string(),
+            " to ",
+            &last.to_string(),
+            ".",
+        ]),
         None => "It has no text.".to_owned(),
     };
-    PartError::Address(format!(
-        "{} has no part {part} with text. {ends}",
-        shown(path)
-    ))
+    PartError::Address(weavon_data::concat_slices(&[
+        shown(path),
+        " has no part ",
+        &part.to_string(),
+        " with text. ",
+        &ends,
+    ]))
 }
 
 fn texts(pieces: &[Piece]) -> Vec<PartText> {

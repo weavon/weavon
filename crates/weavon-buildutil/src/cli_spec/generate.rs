@@ -329,7 +329,7 @@ pub(super) fn emit(spec: &Registry<'_>, out: &Path) -> io::Result<super::Topics>
                 format!("+{}", r.words)
             };
             tree += &format!(
-                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 r.id,
                 r.words,
                 r.group,
@@ -338,7 +338,8 @@ pub(super) fn emit(spec: &Registry<'_>, out: &Path) -> io::Result<super::Topics>
                 r.schema,
                 r.mcp,
                 r.effect,
-                flags_key
+                flags_key,
+                r.payload
             );
             topics.entry(r.words.into()).or_insert_with(|| path_help(r));
         }

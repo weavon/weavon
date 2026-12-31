@@ -366,8 +366,10 @@ fn run_cached_citeproc(
         } else {
             "native"
         };
-        let settings = format!(
-            "yaml-bib:compat={mode_str}:depth={}",
+        let settings = weavon::ast::join_text!(
+            "yaml-bib:compat=",
+            mode_str,
+            ":depth=",
             ctx.limits.max_nesting_depth
         );
         if Path::new(path).is_file() {

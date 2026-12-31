@@ -3,6 +3,7 @@ use std::path::Path;
 
 #[cfg(feature = "office-edit")]
 use weavon::FormatId;
+use weavon::ast::SortCold as _;
 use weavon::ast::json::JsonWriter;
 use weavon::locator::parse_locator;
 use weavon_index::{
@@ -94,7 +95,7 @@ pub(super) fn index(arguments: &[String]) -> Result<i32> {
         stats = store.rebuild(&mut folder, &config, &none);
     }
     let stats = stats.map_err(index_error)?;
-    folder.failed.sort_unstable();
+    folder.failed.sort_cold();
     note_failed("index", dir, &folder.failed);
     let report = if json {
         index_json(dir, &stats, &folder.failed)
@@ -139,6 +140,7 @@ fn index_text(dir: &str, stats: &UpdateStats, failed: usize) -> String {
     text
 }
 
+#[inline(never)]
 pub(super) fn collect_failures(
     index: &CorpusIndex,
     mut failed: Vec<(String, String)>,
@@ -151,10 +153,11 @@ pub(super) fn collect_failures(
             ));
         }
     }
-    failed.sort_unstable();
+    failed.sort_cold();
     failed
 }
 
+#[inline(never)]
 pub(super) fn write_failed_array(w: &mut JsonWriter, dir: &str, failed: &[(String, String)]) {
     w.field("failed", |w| {
         w.array(|w| {

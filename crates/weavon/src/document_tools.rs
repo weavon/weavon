@@ -305,6 +305,7 @@ impl AddressedDocument {
     /// [`SelectionError::Ambiguous`] when `address` matches more than one block,
     /// [`SelectionError::Address`] when invalid or unmatched, or
     /// [`SelectionError::Write`] on a reader failure.
+    #[inline(never)]
     pub fn resolve_block_checked(&self, address: &str) -> Result<usize, SelectionError> {
         let part = self.part(address)?;
         let cx = self.again.context();
@@ -405,6 +406,7 @@ impl AddressedDocument {
         self.find_checked(part, cx).map_err(Into::into)
     }
 
+    #[inline(never)]
     fn find_checked(&self, part: &Part, cx: &Context) -> Result<Found, SelectionError> {
         let path = self.revision.source_id.as_str();
         parts::check_family(path, &self.family, part)?;

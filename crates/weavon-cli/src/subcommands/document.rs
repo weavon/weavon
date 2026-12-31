@@ -8,7 +8,7 @@ use crate::BoxError;
 use crate::Result;
 use std::path::{Component, Path, PathBuf};
 
-use weavon::ast::Pandoc;
+use weavon::ast::{Pandoc, SortCold as _};
 use weavon::crossref::{CrossrefOptions, chapters_from_meta, resolve_crossrefs};
 use weavon::include::{IncludeOptions, expand_includes};
 use weavon::rag::{clean_ast_for_llm, resolve_relative_urls};
@@ -354,7 +354,7 @@ impl ExtractionCoverage {
                 );
             }
         }
-        coverage.missing_pages.sort_unstable();
+        coverage.missing_pages.sort_cold();
         coverage
     }
 

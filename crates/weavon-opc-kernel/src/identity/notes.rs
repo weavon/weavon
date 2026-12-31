@@ -58,7 +58,7 @@ pub(super) fn references(
             }
         }
         charge_sort(paragraphs.len(), paragraphs.len(), fuel)?;
-        paragraphs.sort_unstable();
+        crate::sort_by(&mut paragraphs, Ord::cmp);
         for n in tree.nodes() {
             let Some(e) = n
                 .element()

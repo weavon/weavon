@@ -18,6 +18,7 @@ const OWNED_FOLDERS: [&str; 2] = ["docs", "data/s"];
 const VAULT_FILES: [&str; 3] = ["index.html", "vault.js", "data/meta.js"];
 const NEEDS: &str = "The vault needs";
 
+#[inline(never)]
 pub(super) fn vault(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("build", arguments);
     let (mut dir, mut output, mut options) = (None, None, VaultOptions::default());
@@ -138,6 +139,7 @@ fn remove_old_files(folder: &Path, files: &[VaultFile]) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn citations(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("inspect", arguments);
     let (mut dir, mut output, mut dot) = (None, None, false);
@@ -198,6 +200,7 @@ fn citations_json(dir: &str, graph: &CitationGraph, failed: &[(String, String)])
     out.into_string()
 }
 
+#[inline(never)]
 pub(super) fn schema(arguments: &[String]) -> Result<i32> {
     let mut args = Args::new("extract", arguments);
     let (mut input, mut schema, mut output) = (None, None, None);

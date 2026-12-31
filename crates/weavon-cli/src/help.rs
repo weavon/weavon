@@ -2,7 +2,6 @@
 
 use crate::BoxError;
 use crate::Result;
-use std::fmt::Write as _;
 use weavon::ast::json::JsonWriter;
 use weavon::ast::slicing::SliceExt as _;
 use weavon::error::pandoc_exit_codes;
@@ -12,6 +11,7 @@ use crate::cold_text::{LOCAL_AGENT_HELP, local};
 use crate::write_native_server_help;
 use crate::{info, licenses, native, subcommands, write_output, write_stdout_text};
 
+#[inline(never)]
 pub(crate) fn run(arguments: &[String]) -> Result<i32> {
     let Some(first) = arguments.first().map(String::as_str) else {
         write_stdout_text(&info::native_help())?;
@@ -29,14 +29,16 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
     if matches!(topic, "exit-codes" | "codes" | "exits") {
         let mut out = String::new();
         for &(name, code) in EXIT_CODES {
-            let _ = writeln!(out, "{code} {name}");
+            weavon_data::push_i64(&mut out, i64::from(code));
+            weavon_data::push_slices(&mut out, &[" ", name, "\n"]);
         }
         out.push_str(&say!(
             "\nOther errors give the code of their kind in Pandoc {}, as with --compat=pandoc.\n",
             weavon::PANDOC_VERSION
         ));
         for (name, code) in pandoc_exit_codes() {
-            let _ = writeln!(out, "{code} {name}");
+            weavon_data::push_i64(&mut out, i64::from(code));
+            weavon_data::push_slices(&mut out, &[" ", name, "\n"]);
         }
         write_stdout_text(&out)?;
         return Ok(0);
@@ -65,6 +67,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<i32> {
     Err(unknown(topic))
 }
 
+#[inline(never)]
 fn unknown(topic: &str) -> BoxError {
     let hint = native::hints::subcommand_hint(topic)
         .map(|near| say!("\nhint: did you mean 'weavon help {}'?", near))
@@ -88,6 +91,7 @@ const EXIT_CODES: &[(&str, i32)] = &[
     ("internal", 62),
 ];
 
+#[inline(never)]
 pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
     let mut w = JsonWriter::new();
     let requested = topic.map(subcommands::legacy_name);
@@ -161,14 +165,26 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
                     else {
                         continue;
                     };
+                    let schemas = fields.next().unwrap_or_default();
                     w.item(|w| {
                         w.object(|w| {
                             w.field_str("arguments", arguments)
                                 .field_str("effect", effect)
                                 .field_str("group", group)
                                 .field_i64("id", id.parse().unwrap_or(0))
-                                .field_str("json_schema", schema)
-                                .field_str("mcp", mcp)
+                                .field_str("json_schema", schema);
+                            if !schemas.is_empty() {
+                                w.field("json_schemas", |w| {
+                                    w.object(|w| {
+                                        for entry in schemas.split(' ') {
+                                            if let Some((format, name)) = entry.split_once('=') {
+                                                w.field_str(format, name);
+                                            }
+                                        }
+                                    });
+                                });
+                            }
+                            w.field_str("mcp", mcp)
                                 .field_i64("min_args", min_args.parse().unwrap_or(0))
                                 .field("options", |w| {
                                     w.array(|w| {
@@ -214,6 +230,7 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
     Ok(0)
 }
 
+#[inline(never)]
 fn page(name: &str) -> Option<&'static str> {
     if [
         "args ", "example ", "summary ", "flags ", "schema ", "receipt ", "allowed ",

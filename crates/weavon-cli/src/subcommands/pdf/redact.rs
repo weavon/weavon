@@ -18,6 +18,7 @@ use super::{MAX_BYTES, claims};
 use crate::subcommands::document::note;
 use crate::subcommands::publish::read;
 
+#[inline(never)]
 pub(super) fn targets(flags: &Flags<'_>) -> Result<Vec<RedactTarget>> {
     let mut targets: Vec<RedactTarget> = flags
         .all("--term")
@@ -74,6 +75,7 @@ fn text_targets(terms: &[String], ignore_case: bool) -> Vec<RedactTarget> {
         .collect_vec()
 }
 
+#[inline(never)]
 pub(crate) fn add_hidden_matches(
     input: &[u8],
     rule: &Rule,
@@ -97,6 +99,7 @@ pub(crate) fn add_hidden_matches(
     weavon::pdf_tools::unmatched_terms(&doc, &terms)
 }
 
+#[inline(never)]
 pub(crate) fn redact_in_place(
     input: Vec<u8>,
     terms: &[String],
@@ -146,6 +149,7 @@ pub(crate) fn redact_in_place(
     Ok((out, messages))
 }
 
+#[inline(never)]
 pub(super) fn check(args: &[String], json: bool) -> Result<i32> {
     let flags = Flags::parse(args, "verify-redaction")?;
     let [file] = flags.files[..] else {
@@ -159,45 +163,7 @@ pub(super) fn check(args: &[String], json: bool) -> Result<i32> {
         .iter()
         .any(|target| matches!(target, RedactTarget::Text { .. }));
     if json {
-        let mut w = weavon::ast::json::JsonWriter::new();
-        w.object(|w| {
-            w.field_str("schema", "weavon.verify.redaction")
-                .field_str("schema_version", "1.0")
-                .field_bool("passed", report.clean)
-                .field_str("status", if report.clean { "clean" } else { "failed" })
-                .field("leaks", |w| {
-                    w.array(|w| {
-                        for leak in &report.leaks {
-                            w.item(|w| {
-                                w.object(|w| write_leak_json(w, leak, &targets));
-                            });
-                        }
-                    });
-                })
-                .field("unchecked", |w| {
-                    w.array(|w| {
-                        for r in &report.unchecked {
-                            w.item_str(&object_name(r));
-                        }
-                    });
-                })
-                .field("warnings", |w| {
-                    w.array(|w| {
-                        if has_text && report.shows_text {
-                            w.item_str(cold!(
-                                "The space of a removed text can keep its width. The width can show which text it was."
-                            ));
-                        }
-                        if has_text && report.draws_images {
-                            w.item_str(cold!(
-                                "The check does not read text in the pixels of an image."
-                            ));
-                        }
-                    });
-                });
-        });
-        crate::write_output(weavon_data::concat2(&w.into_string(), "\n").as_bytes())?;
-        return Ok(i32::from(!report.clean));
+        return check_json(&report, &targets, has_text);
     }
     if !report.clean {
         let lines = lines_by_number(&report, &targets);
@@ -230,6 +196,51 @@ pub(super) fn check(args: &[String], json: bool) -> Result<i32> {
     Ok(0)
 }
 
+#[cold]
+#[inline(never)]
+fn check_json(report: &RedactionReport, targets: &[RedactTarget], has_text: bool) -> Result<i32> {
+    let mut w = weavon::ast::json::JsonWriter::new();
+    w.object(|w| {
+        w.field_str("schema", "weavon.verify.redaction")
+            .field_str("schema_version", "1.0")
+            .field_bool("passed", report.clean)
+            .field_str("status", if report.clean { "clean" } else { "failed" })
+            .field("leaks", |w| {
+                w.array(|w| {
+                    for leak in &report.leaks {
+                        w.item(|w| {
+                            w.object(|w| write_leak_json(w, leak, targets));
+                        });
+                    }
+                });
+            })
+            .field("unchecked", |w| {
+                w.array(|w| {
+                    for r in &report.unchecked {
+                        w.item_str(&object_name(r));
+                    }
+                });
+            })
+            .field("warnings", |w| {
+                w.array(|w| {
+                    if has_text && report.shows_text {
+                        w.item_str(cold!(
+                            "The space of a removed text can keep its width. The width can show which text it was."
+                        ));
+                    }
+                    if has_text && report.draws_images {
+                        w.item_str(cold!(
+                            "The check does not read text in the pixels of an image."
+                        ));
+                    }
+                });
+            });
+    });
+    crate::write_output(weavon_data::concat2(&w.into_string(), "\n").as_bytes())?;
+    Ok(i32::from(!report.clean))
+}
+
+#[inline(never)]
 fn target_number(targets: &[RedactTarget], index: usize) -> usize {
     let kind = std::mem::discriminant(&targets[index]);
     targets[..=index]
@@ -238,6 +249,7 @@ fn target_number(targets: &[RedactTarget], index: usize) -> usize {
         .count()
 }
 
+#[inline(never)]
 fn leak_message(leak: &weavon_cos::RedactionLeak, targets: &[RedactTarget]) -> String {
     let n = target_number(targets, leak.target);
     match leak.place {
@@ -300,6 +312,7 @@ fn write_leak_json(
     w.field_str("message", &leak_message(leak, targets));
 }
 
+#[inline(never)]
 pub(super) fn findings(
     source: &dyn ByteSource,
     targets: &[RedactTarget],
@@ -312,6 +325,7 @@ fn object_name(r: &ObjRef) -> String {
     weavon::ast::join_text!(r.num, " ", r.generation)
 }
 
+#[inline(never)]
 fn lines_by_number(report: &RedactionReport, targets: &[RedactTarget]) -> String {
     let mut lines: Vec<String> = report
         .leaks

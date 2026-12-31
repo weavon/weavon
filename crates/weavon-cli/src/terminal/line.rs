@@ -158,7 +158,7 @@ impl Line<'_> {
             .seconds
             .map(|seconds| {
                 let separator = if count.is_some() { " · " } else { "  " };
-                format!("{separator}{}", elapsed(seconds))
+                weavon_data::concat2(separator, &elapsed(seconds))
             })
             .filter(|text| take(&mut free, columns(text)));
         if let Some((done, total, _)) = count

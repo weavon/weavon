@@ -206,7 +206,7 @@ impl Installed {
             if ocr::is_reserved_name(name) {
                 "ocr".to_owned()
             } else {
-                format!("plugin {name}")
+                weavon_data::concat2("plugin ", name.as_str())
             }
         )
     }
@@ -333,7 +333,13 @@ pub(crate) fn generations() -> Vec<String> {
             .iter()
             .find(|entry| entry.name == *name)
         {
-            result.push(format!("{}={}@{}", name, entry.version, entry.sha256));
+            result.push(weavon_data::concat_slices(&[
+                name.as_str(),
+                "=",
+                &entry.version,
+                "@",
+                &entry.sha256.to_string(),
+            ]));
         }
     }
     result
@@ -422,9 +428,14 @@ impl Plugin {
             return Ok((None, warnings));
         };
         warnings.push_all(chosen.map(|(_, other, _)| {
-            format!(
-                "The plugins {0} and {1} read the same input. Weavon uses {0}. To use {1}, remove {0} with weavon setup plugin {0} --undo.",
-                plugin.name, other.name
+            say!(
+                "The plugins {} and {} read the same input. Weavon uses {}. To use {}, remove {} with weavon setup plugin {} --undo.",
+                plugin.name.as_str(),
+                other.name.as_str(),
+                plugin.name.as_str(),
+                other.name.as_str(),
+                plugin.name.as_str(),
+                plugin.name.as_str()
             )
         }));
         let limit = PluginLimits::default().max_module_bytes;
