@@ -545,5 +545,682 @@ class InputReproducibilityTests(unittest.TestCase):
             )
 
 
+class ModeAndDesktopPresetTests(unittest.TestCase):
+    def test_clean_env_unsets_ghcrts_by_default_and_can_keep_it(self) -> None:
+        old = os.environ.get("GHCRTS")
+        try:
+            os.environ["GHCRTS"] = "-M3g"
+            self.assertNotIn("GHCRTS", bench_suite.clean_env())
+            self.assertEqual(bench_suite.clean_env(keep_ghcrts=True).get("GHCRTS"), "-M3g")
+        finally:
+            if old is None:
+                os.environ.pop("GHCRTS", None)
+            else:
+                os.environ["GHCRTS"] = old
+
+    def test_staged_weavon_binary_renames_non_weavon_stem_to_weavon(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            renamed = pathlib.Path(tmp_str) / "weavon-v04-candidate"
+            renamed.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+            renamed.chmod(0o755)
+            with bench_suite.staged_weavon_binary(renamed) as (exec_path, meta):
+                self.assertEqual(exec_path.stem, "weavon")
+                self.assertTrue(meta["arena_eligible_name"])
+                self.assertTrue(meta["staged_symlink"])
+            with bench_suite.staged_weavon_binary(renamed, keep_binary_name=True) as (exec_path, meta):
+                self.assertEqual(exec_path, renamed)
+                self.assertFalse(meta["arena_eligible_name"])
+                self.assertFalse(meta["staged_symlink"])
+
+    def test_presets_resolve_desktop_and_target_100x_configs(self) -> None:
+        ns_desktop = type(
+            "Args",
+            (),
+            {
+                "preset": "desktop",
+                "suites": None,
+                "mode": None,
+                "workloads": None,
+                "conversion_runs": None,
+                "conversion_warmup": None,
+                "pdf_runs": 11,
+                "wasm_runs": 20,
+            },
+        )()
+        cfg_desktop = bench_suite.resolve_run_config(ns_desktop)
+        self.assertEqual(cfg_desktop["suites"], ("cold-start", "conversion"))
+        self.assertEqual(cfg_desktop["mode"], "both")
+        self.assertEqual(cfg_desktop["runner_class"], "desktop")
+
+        ns_100x = type(
+            "Args",
+            (),
+            {
+                "preset": "target-100x",
+                "suites": None,
+                "mode": None,
+                "workloads": None,
+                "conversion_runs": None,
+                "conversion_warmup": None,
+                "pdf_runs": 11,
+                "wasm_runs": 20,
+            },
+        )()
+        cfg_100x = bench_suite.resolve_run_config(ns_100x)
+        self.assertEqual(cfg_100x["suites"], ("conversion",))
+        self.assertEqual(cfg_100x["mode"], "both")
+        self.assertEqual(cfg_100x["workloads"], ("md-html",))
+
+    def test_run_conversion_suite_both_and_native_modes_with_fake_binaries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = pathlib.Path(tmp_str)
+            fake_weavon = tmp / "weavon"
+            fake_pandoc = tmp / "pandoc"
+            fake_weavon.write_text(
+                "#!/bin/sh\n"
+                "case \"$*\" in\n"
+                "  *--compat=pandoc*) printf 'COMPAT_OUT\\n' ;;\n"
+                "  *) printf 'NATIVE_OUT\\n' ;;\n"
+                "esac\n",
+                encoding="utf-8",
+            )
+            fake_pandoc.write_text("#!/bin/sh\nprintf 'COMPAT_OUT\\n'\n", encoding="utf-8")
+            fake_weavon.chmod(0o755)
+            fake_pandoc.chmod(0o755)
+            w_info = {"version": FIXTURE_WEAVON}
+            p_info = {"version": "pandoc 3.15"}
+
+            both_wls = bench_suite.run_conversion_suite(
+                fake_weavon,
+                fake_pandoc,
+                w_info,
+                p_info,
+                runs=2,
+                warmup=1,
+                timeout=30.0,
+                env=bench_suite.clean_env(),
+                expect_equal=True,
+                mode="both",
+                workload_ids=("md-html",),
+                root=ROOT,
+            )
+            self.assertEqual(len(both_wls), 1)
+            wl = both_wls[0]
+            self.assertEqual(sorted(wl["tools"]), ["pandoc", "weavon", "weavon-native"])
+            self.assertTrue(wl["comparison"]["output_equal"])
+            self.assertFalse(wl["native_comparison"]["output_equal"])
+            self.assertEqual(wl["tools"]["weavon"]["mode"], "compat")
+            self.assertEqual(wl["tools"]["weavon-native"]["mode"], "native")
+
+            native_wls = bench_suite.run_conversion_suite(
+                fake_weavon,
+                fake_pandoc,
+                w_info,
+                p_info,
+                runs=2,
+                warmup=1,
+                timeout=30.0,
+                env=bench_suite.clean_env(),
+                expect_equal=True,
+                mode="native",
+                workload_ids=("md-html",),
+                root=ROOT,
+            )
+            self.assertEqual(sorted(native_wls[0]["tools"]), ["pandoc", "weavon"])
+            self.assertFalse(native_wls[0]["comparison"]["output_equal"])
+
+    def test_verify_results_accepts_both_and_native_modes_and_catches_tampered_target_100x(self) -> None:
+        data = _make_valid_result()
+        md_wl = next(w for w in data["workloads"] if w["id"] == "md-html")
+        md_wl["tools"]["weavon"]["mode"] = "compat"
+        md_wl["tools"]["weavon-native"] = copy.deepcopy(md_wl["tools"]["weavon"])
+        md_wl["tools"]["weavon-native"]["tool"] = "weavon-native"
+        md_wl["tools"]["weavon-native"]["mode"] = "native"
+        md_wl["tools"]["weavon-native"]["command"] = ["weavon", "-f", "markdown", "-t", "html", "benchmarks/inputs/suite-1m.md"]
+        md_wl["native_comparison"] = bench_suite.compute_pair_comparison(
+            md_wl["tools"]["weavon-native"],
+            md_wl["tools"]["pandoc"],
+            candidate_key="weavon-native",
+            baseline_key="pandoc",
+            check_output_equal=True,
+        )
+        md_wl["mode_comparison"] = bench_suite.compute_pair_comparison(
+            md_wl["tools"]["weavon-native"],
+            md_wl["tools"]["weavon"],
+            candidate_key="weavon-native",
+            baseline_key="weavon",
+            check_output_equal=True,
+        )
+        data["workloads"] = [md_wl]
+        data["settings"]["suites"] = ["conversion"]
+        data["settings"]["mode"] = "both"
+        data["settings"]["workloads"] = ["md-html"]
+        data["target_100x"] = bench_suite.summarize_target_100x(data["workloads"], data["machine"], data["settings"])
+        self.assertEqual(verify_results.validate_result(data, root=ROOT), [])
+
+        data["target_100x"]["meets_target_native"] = True
+        errors = verify_results.validate_result(data, root=ROOT)
+        self.assertTrue(any("target_100x.meets_target_native" in e for e in errors), errors)
+
+    def test_conversion_suite_rejects_timed_output_divergence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = pathlib.Path(tmp_str)
+            fake_weavon = tmp / "weavon"
+            fake_pandoc = tmp / "pandoc"
+            fake_weavon.write_text(
+                "#!/bin/sh\n"
+                'case "$*" in *--compat*) mode=compat;; *) mode=native;; esac\n'
+                f'if [ -e "{tmp}/$mode.seen" ]; then printf x; else touch "{tmp}/$mode.seen"; printf "<h1>ok</h1><table></table>"; fi\n',
+                encoding="utf-8",
+            )
+            fake_pandoc.write_text("#!/bin/sh\nprintf '<h1>ok</h1><table></table>'\n", encoding="utf-8")
+            fake_weavon.chmod(0o755)
+            fake_pandoc.chmod(0o755)
+
+            with self.assertRaisesRegex(RuntimeError, "Timed run .* output mismatch"):
+                bench_suite.run_conversion_suite(
+                    fake_weavon,
+                    fake_pandoc,
+                    {"version": FIXTURE_WEAVON},
+                    {"version": "pandoc 3.15"},
+                    runs=3,
+                    warmup=0,
+                    timeout=30.0,
+                    env=bench_suite.clean_env(),
+                    expect_equal=True,
+                    mode="both",
+                    workload_ids=("md-html",),
+                    root=ROOT,
+                )
+
+    def test_cold_start_suite_rejects_timed_output_divergence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = pathlib.Path(tmp_str)
+            fake_weavon = tmp / "weavon"
+            fake_pandoc = tmp / "pandoc"
+            fake_weavon.write_text(
+                "#!/bin/sh\n"
+                f'if [ -e "{tmp}/seen" ]; then printf x; else touch "{tmp}/seen"; printf "{FIXTURE_WEAVON}\\n"; fi\n',
+                encoding="utf-8",
+            )
+            fake_pandoc.write_text("#!/bin/sh\nprintf 'pandoc 3.15\\n'\n", encoding="utf-8")
+            fake_weavon.chmod(0o755)
+            fake_pandoc.chmod(0o755)
+
+            with self.assertRaisesRegex(RuntimeError, "Timed run .* output mismatch"):
+                bench_suite.run_cold_start_suite(
+                    fake_weavon,
+                    fake_pandoc,
+                    {"version": FIXTURE_WEAVON},
+                    {"version": "pandoc 3.15"},
+                    runs=2,
+                    warmup=0,
+                    timeout=30.0,
+                    env=bench_suite.clean_env(),
+                )
+
+    def test_suite_main_records_explicit_publishable_and_stages_pandoc_named_candidate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = pathlib.Path(tmp_str)
+            trace = tmp / "trace"
+            fake_candidate = tmp / "pandoc"
+            fake_oracle = tmp / "oracle"
+            fake_candidate.write_text(
+                "#!/bin/sh\n"
+                'if [ "$1" = "--version" ]; then\n'
+                f'  if [ "${{0##*/}}" = "pandoc" ]; then echo "upstream-pandoc 0.0"; else echo "{FIXTURE_WEAVON}"; fi\n'
+                "  exit 0\n"
+                "fi\n"
+                f'echo "${{0##*/}} ${{GHCRTS-unset}} $1" >> "{trace}"\n'
+                "printf '<h1>ok</h1><table></table>'\n",
+                encoding="utf-8",
+            )
+            fake_oracle.write_text(
+                "#!/bin/sh\n"
+                'if [ "$1" = "--version" ]; then echo "upstream-pandoc 0.0"; exit 0; fi\n'
+                "printf '<h1>ok</h1><table></table>'\n",
+                encoding="utf-8",
+            )
+            fake_candidate.chmod(0o755)
+            fake_oracle.chmod(0o755)
+
+            with bench_suite.staged_weavon_binary(fake_candidate) as (exec_path, meta):
+                self.assertEqual(exec_path.stem, "weavon")
+                self.assertTrue(meta["staged_symlink"])
+                self.assertTrue(meta["arena_eligible_name"])
+            with bench_suite.staged_weavon_binary(fake_candidate, keep_binary_name=True) as (exec_path, meta):
+                self.assertEqual(exec_path.stem, "weavon")
+                self.assertTrue(meta["staged_symlink"])
+
+            orig_loadavg = getattr(os, "getloadavg", None)
+            try:
+                os.getloadavg = lambda: (999.0, 999.0, 999.0)
+                busy_out = tmp / "busy.json"
+                rc = bench_suite.main(
+                    [
+                        "--preset",
+                        "target-100x",
+                        "--conversion-runs",
+                        "2",
+                        "--conversion-warmup",
+                        "0",
+                        "--weavon",
+                        str(fake_candidate),
+                        "--pandoc",
+                        str(fake_oracle),
+                        "--out",
+                        str(busy_out),
+                    ]
+                )
+                self.assertEqual(rc, 0)
+                busy_rec = json.loads(busy_out.read_text(encoding="utf-8"))
+                self.assertTrue(busy_rec["machine"]["busy_host"])
+                self.assertIs(busy_rec.get("publishable"), False)
+                self.assertIs(busy_rec["target_100x"].get("publishable"), False)
+                self.assertEqual(busy_rec["settings"]["executable_name"], "weavon")
+                self.assertTrue(busy_rec["settings"]["staged_symlink"])
+                self.assertEqual(busy_rec["weavon"]["version"], FIXTURE_WEAVON)
+                traced = sorted(set(trace.read_text(encoding="utf-8").splitlines()))
+                self.assertTrue(all(line.startswith("weavon unset ") for line in traced), traced)
+
+                os.getloadavg = lambda: (0.0, 0.0, 0.0)
+                quiet_out = tmp / "quiet.json"
+                rc = bench_suite.main(
+                    [
+                        "--preset",
+                        "target-100x",
+                        "--conversion-runs",
+                        "2",
+                        "--conversion-warmup",
+                        "0",
+                        "--weavon",
+                        str(fake_candidate),
+                        "--pandoc",
+                        str(fake_oracle),
+                        "--out",
+                        str(quiet_out),
+                    ]
+                )
+                self.assertEqual(rc, 0)
+                quiet_rec = json.loads(quiet_out.read_text(encoding="utf-8"))
+                self.assertFalse(quiet_rec["machine"]["busy_host"])
+                self.assertIs(quiet_rec.get("publishable"), True)
+                self.assertIs(quiet_rec["target_100x"].get("publishable"), True)
+            finally:
+                if orig_loadavg is not None:
+                    os.getloadavg = orig_loadavg
+
+    def test_verify_results_rejects_contradictory_output_equal_and_mode_mismatches(self) -> None:
+        data = _make_valid_result()
+        md_wl = next(w for w in data["workloads"] if w["id"] == "md-html")
+        md_wl["tools"]["weavon"]["mode"] = "compat"
+        md_wl["tools"]["weavon-native"] = copy.deepcopy(md_wl["tools"]["weavon"])
+        md_wl["tools"]["weavon-native"]["tool"] = "weavon-native"
+        md_wl["tools"]["weavon-native"]["mode"] = "native"
+        md_wl["tools"]["weavon-native"]["command"] = [
+            "weavon",
+            "-f",
+            "markdown",
+            "-t",
+            "html",
+            "benchmarks/inputs/suite-1m.md",
+        ]
+        md_wl["native_comparison"] = bench_suite.compute_pair_comparison(
+            md_wl["tools"]["weavon-native"],
+            md_wl["tools"]["pandoc"],
+            candidate_key="weavon-native",
+            baseline_key="pandoc",
+            check_output_equal=True,
+        )
+        md_wl["mode_comparison"] = bench_suite.compute_pair_comparison(
+            md_wl["tools"]["weavon-native"],
+            md_wl["tools"]["weavon"],
+            candidate_key="weavon-native",
+            baseline_key="weavon",
+            check_output_equal=True,
+        )
+        data["workloads"] = [md_wl]
+        data["settings"]["suites"] = ["conversion"]
+        data["settings"]["mode"] = "both"
+        data["settings"]["workloads"] = ["md-html"]
+        self.assertEqual(verify_results.validate_result(data, root=ROOT), [])
+
+        bad_hash = copy.deepcopy(data)
+        bad_hash["workloads"][0]["tools"]["weavon-native"]["output_sha256"] = "0" * 64
+        errs = verify_results.validate_result(bad_hash, root=ROOT)
+        self.assertTrue(any("native_comparison" in e and "output_equal" in e for e in errs), errs)
+        self.assertTrue(any("mode_comparison" in e and "output_equal" in e for e in errs), errs)
+
+        compat_as_native = copy.deepcopy(data)
+        compat_as_native["workloads"][0]["tools"]["weavon-native"]["command"] = list(
+            compat_as_native["workloads"][0]["tools"]["weavon"]["command"]
+        )
+        compat_as_native["workloads"][0]["tools"]["weavon-native"]["mode"] = "compat"
+        errs = verify_results.validate_result(compat_as_native, root=ROOT)
+        self.assertTrue(any("weavon-native" in e and ("mode" in e or "--compat" in e) for e in errs), errs)
+
+        flag_mismatch = copy.deepcopy(data)
+        flag_mismatch["workloads"][0]["tools"]["weavon-native"]["command"] = list(
+            flag_mismatch["workloads"][0]["tools"]["weavon"]["command"]
+        )
+        errs = verify_results.validate_result(flag_mismatch, root=ROOT)
+        self.assertTrue(any("weavon-native" in e and "--compat" in e for e in errs), errs)
+
+        missing_compat_flag = copy.deepcopy(data)
+        missing_compat_flag["workloads"][0]["tools"]["weavon"]["command"] = [
+            "weavon",
+            "-f",
+            "markdown",
+            "-t",
+            "html",
+            "benchmarks/inputs/suite-1m.md",
+        ]
+        errs = verify_results.validate_result(missing_compat_flag, root=ROOT)
+        self.assertTrue(any("tools[weavon]" in e and "--compat" in e for e in errs), errs)
+
+        leaked_path = copy.deepcopy(data)
+        leaked_path["tools"]["weavon"]["version"] = "weavon from /Users/NAME/bin/weavon"
+        errs = verify_results.validate_result(leaked_path, root=ROOT)
+        self.assertTrue(any("local machine path" in e for e in errs), errs)
+
+        busy_pub = copy.deepcopy(data)
+        busy_pub["machine"]["busy_host"] = True
+        busy_pub["publishable"] = True
+        errs = verify_results.validate_result(busy_pub, root=ROOT)
+        self.assertTrue(any("publishable" in e for e in errs), errs)
+
+    def test_pdf_cold_start_rejects_timed_output_divergence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = pathlib.Path(tmp_str)
+            fake_weavon = tmp / "weavon"
+            fake_pandoc = tmp / "pandoc"
+            counter = tmp / "count"
+            fake_weavon.write_text(
+                "#!/bin/sh\n"
+                'if [ "$1" = "--version" ]; then\n'
+                f'  n=$(cat "{counter}" 2>/dev/null || echo 0)\n'
+                '  n=$((n + 1))\n'
+                f'  printf "%s" "$n" > "{counter}"\n'
+                f'  if [ "$n" -eq 1 ]; then printf "{FIXTURE_WEAVON}\\n"; '
+                'elif [ "$n" -eq 2 ]; then printf "OK\\n"; '
+                'else printf "XX\\n"; fi\n'
+                "  exit 0\n"
+                "fi\n"
+                'out=""\n'
+                'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; shift 2; else shift; fi; done\n'
+                'printf "%%PDF-1.4\\n1 0 obj\\n<< /Type /Page >>\\nendobj\\n%%%%EOF\\n" > "$out"\n',
+                encoding="utf-8",
+            )
+            fake_pandoc.write_text("#!/bin/sh\nprintf 'pandoc 3.15\\n'\n", encoding="utf-8")
+            fake_weavon.chmod(0o755)
+            fake_pandoc.chmod(0o755)
+
+            with self.assertRaisesRegex(RuntimeError, "Timed run .* output mismatch.*pdf-cold-start"):
+                bench_suite.run_pdf_suite(
+                    fake_weavon,
+                    fake_pandoc,
+                    None,
+                    None,
+                    runs=2,
+                    warmup=0,
+                    timeout=30.0,
+                    env=bench_suite.clean_env(),
+                    allow_missing=True,
+                    root=ROOT,
+                )
+
+    def test_publication_requires_positive_evidence_when_flags_deleted(self) -> None:
+        data = _make_valid_result()
+        md_wl = next(w for w in data["workloads"] if w["id"] == "md-html")
+        md_wl["tools"]["weavon"]["mode"] = "compat"
+        data["workloads"] = [md_wl]
+        data["settings"]["suites"] = ["conversion"]
+        data["settings"]["mode"] = "compat"
+        data["settings"]["workloads"] = ["md-html"]
+        data["machine"]["busy_host"] = False
+        data["settings"]["ghcrts_unset"] = True
+        data["settings"]["arena_eligible_name"] = True
+        data["publishable"] = True
+        data["target_100x"] = bench_suite.summarize_target_100x(
+            data["workloads"], data["machine"], data["settings"]
+        )
+        self.assertIs(data["target_100x"]["publishable"], True)
+        self.assertEqual(verify_results.validate_result(data, root=ROOT), [])
+
+        for label, mutator in (
+            ("missing machine.busy_host", lambda d: d["machine"].pop("busy_host")),
+            ("missing settings.ghcrts_unset", lambda d: d["settings"].pop("ghcrts_unset")),
+            ("missing settings.arena_eligible_name", lambda d: d["settings"].pop("arena_eligible_name")),
+        ):
+            with self.subTest(label=label):
+                mutated = copy.deepcopy(data)
+                mutator(mutated)
+                summary = bench_suite.summarize_target_100x(
+                    mutated["workloads"], mutated["machine"], mutated["settings"]
+                )
+                self.assertIs(summary["publishable"], False)
+                errs = verify_results.validate_result(mutated, root=ROOT)
+                self.assertTrue(any("publishable" in e for e in errs), errs)
+
+    def test_rss_omits_ratio_filters_zero_samples_and_validates_unavailable_when_unpublishable(self) -> None:
+        zero_entry = bench_suite.build_tool_metrics(
+            tool="weavon",
+            version=FIXTURE_WEAVON,
+            command=["weavon", "--compat=pandoc-3.15", "-f", "markdown", "-t", "html", "benchmarks/inputs/suite-1m.md"],
+            input_record=bench_suite.input_metadata("benchmarks/inputs/suite-1m.md", ROOT),
+            warmup=0,
+            samples_ms=[10.0, 11.0, 12.0],
+            peak_memory_samples_bytes=[0],
+            output_bytes=100,
+            output_sha256="e" * 64,
+            extra={"peak_memory_method": "gnu-time", "mode": "compat"},
+        )
+        self.assertEqual(zero_entry["peak_memory_method"], "unavailable")
+        self.assertIsNone(zero_entry["peak_memory_bytes"])
+        self.assertEqual(zero_entry["peak_memory_samples_bytes"], [])
+
+        base_entry = bench_suite.build_tool_metrics(
+            tool="pandoc",
+            version="pandoc 3.15",
+            command=["pandoc", "-f", "markdown", "-t", "html", "benchmarks/inputs/suite-1m.md"],
+            input_record=bench_suite.input_metadata("benchmarks/inputs/suite-1m.md", ROOT),
+            warmup=0,
+            samples_ms=[100.0, 110.0, 120.0],
+            peak_memory_samples_bytes=[10_000_000, 10_000_000, 10_000_000],
+            output_bytes=100,
+            output_sha256="e" * 64,
+        )
+        comp = bench_suite.compute_pair_comparison(
+            zero_entry,
+            base_entry,
+            candidate_key="weavon",
+            baseline_key="pandoc",
+            check_output_equal=True,
+        )
+        self.assertNotIn("rss_ratio", comp)
+
+        data = _make_valid_result()
+        md_wl = next(w for w in data["workloads"] if w["id"] == "md-html")
+        md_wl["tools"]["weavon"] = zero_entry
+        md_wl["tools"]["pandoc"] = base_entry
+        md_wl["comparison"] = comp
+        data["workloads"] = [md_wl]
+        data["settings"]["suites"] = ["conversion"]
+        data["settings"]["mode"] = "compat"
+        data["settings"]["workloads"] = ["md-html"]
+        data["machine"]["busy_host"] = False
+        data["settings"]["ghcrts_unset"] = True
+        data["settings"]["arena_eligible_name"] = True
+        data["publishable"] = False
+        self.assertEqual(verify_results.validate_result(data, root=ROOT), [])
+
+        bad_pub = copy.deepcopy(data)
+        bad_pub["publishable"] = True
+        errs = verify_results.validate_result(bad_pub, root=ROOT)
+        self.assertTrue(errs, "expected publishable=True with unavailable RSS to fail validation")
+
+    def test_clean_env_and_suite_unset_weavon_compat(self) -> None:
+        old = os.environ.get("WEAVON_COMPAT")
+        try:
+            os.environ["WEAVON_COMPAT"] = "pandoc"
+            self.assertNotIn("WEAVON_COMPAT", bench_suite.clean_env())
+
+            with tempfile.TemporaryDirectory() as tmp_str:
+                tmp = pathlib.Path(tmp_str)
+                trace = tmp / "compat.trace"
+                fake_weavon = tmp / "weavon"
+                fake_pandoc = tmp / "pandoc"
+                fake_weavon.write_text(
+                    "#!/bin/sh\n"
+                    f'echo "${{WEAVON_COMPAT-unset}} $1" >> "{trace}"\n'
+                    f'if [ "$1" = "--version" ]; then echo "{FIXTURE_WEAVON}"; exit 0; fi\n'
+                    "printf '<h1>ok</h1><table></table>'\n",
+                    encoding="utf-8",
+                )
+                fake_pandoc.write_text(
+                    "#!/bin/sh\n"
+                    'if [ "$1" = "--version" ]; then echo "upstream-pandoc 0.0"; exit 0; fi\n'
+                    "printf '<h1>ok</h1><table></table>'\n",
+                    encoding="utf-8",
+                )
+                fake_weavon.chmod(0o755)
+                fake_pandoc.chmod(0o755)
+                out_json = tmp / "out.json"
+                rc = bench_suite.main(
+                    [
+                        "--preset",
+                        "target-100x",
+                        "--conversion-runs",
+                        "2",
+                        "--conversion-warmup",
+                        "0",
+                        "--weavon",
+                        str(fake_weavon),
+                        "--pandoc",
+                        str(fake_pandoc),
+                        "--out",
+                        str(out_json),
+                    ]
+                )
+                self.assertEqual(rc, 0)
+                lines = trace.read_text(encoding="utf-8").splitlines()
+                self.assertTrue(lines)
+                self.assertTrue(all(line.startswith("unset ") for line in lines), lines)
+        finally:
+            if old is None:
+                os.environ.pop("WEAVON_COMPAT", None)
+            else:
+                os.environ["WEAVON_COMPAT"] = old
+
+    def test_find_local_path_leaks_checks_keys_and_unix_windows_paths(self) -> None:
+        vol_path = "/" + "Volumes/External Drive/Private Project/input.pdf"
+        samples = [
+            ("dict key home path", {"/Users/NAME/secret": "clean"}),
+            ("windows drive path", {"note": r"failed at D:\Private\job.pdf"}),
+            ("mnt path", {"note": "failed at /mnt/work/private/file.pdf"}),
+            ("private tmp path", {"note": "failed at /private/tmp/work/out.pdf"}),
+            ("volume path with spaces", {"note": f"failed at {vol_path}"}),
+        ]
+        for label, payload in samples:
+            with self.subTest(label=label):
+                leaks = verify_results.find_local_path_leaks(payload)
+                self.assertTrue(leaks, f"expected leak detection for {label}")
+
+    def test_verify_results_enforces_effective_compat_mode_and_native_executable(self) -> None:
+        data = _make_valid_result()
+        md_wl = next(w for w in data["workloads"] if w["id"] == "md-html")
+        md_wl["tools"]["weavon"]["mode"] = "compat"
+        md_wl["tools"]["weavon-native"] = copy.deepcopy(md_wl["tools"]["weavon"])
+        md_wl["tools"]["weavon-native"]["tool"] = "weavon-native"
+        md_wl["tools"]["weavon-native"]["mode"] = "native"
+        md_wl["tools"]["weavon-native"]["command"] = [
+            "weavon",
+            "-f",
+            "markdown",
+            "-t",
+            "html",
+            "benchmarks/inputs/suite-1m.md",
+        ]
+        md_wl["native_comparison"] = bench_suite.compute_pair_comparison(
+            md_wl["tools"]["weavon-native"],
+            md_wl["tools"]["pandoc"],
+            candidate_key="weavon-native",
+            baseline_key="pandoc",
+            check_output_equal=True,
+        )
+        md_wl["mode_comparison"] = bench_suite.compute_pair_comparison(
+            md_wl["tools"]["weavon-native"],
+            md_wl["tools"]["weavon"],
+            candidate_key="weavon-native",
+            baseline_key="weavon",
+            check_output_equal=True,
+        )
+        data["workloads"] = [md_wl]
+        data["settings"]["suites"] = ["conversion"]
+        data["settings"]["mode"] = "both"
+        data["settings"]["workloads"] = ["md-html"]
+        self.assertEqual(verify_results.validate_result(data, root=ROOT), [])
+
+        after_ddash = copy.deepcopy(data)
+        after_ddash["workloads"][0]["tools"]["weavon"]["command"] = [
+            "weavon",
+            "--compat=pandoc-3.15",
+            "-f",
+            "markdown",
+            "-t",
+            "html",
+            "--",
+            "--compat=native",
+            "benchmarks/inputs/suite-1m.md",
+        ]
+        self.assertEqual(verify_results.validate_result(after_ddash, root=ROOT), [])
+
+        bad_cases = [
+            (
+                "compat slot with --compat=native",
+                lambda d: d["workloads"][0]["tools"]["weavon"].__setitem__(
+                    "command", ["weavon", "--compat=native", "-f", "markdown", "-t", "html", "benchmarks/inputs/suite-1m.md"]
+                ),
+            ),
+            (
+                "compat slot with split --compat native",
+                lambda d: d["workloads"][0]["tools"]["weavon"].__setitem__(
+                    "command", ["weavon", "--compat", "native", "-f", "markdown", "-t", "html", "benchmarks/inputs/suite-1m.md"]
+                ),
+            ),
+            (
+                "compat slot overridden by trailing --compat=native",
+                lambda d: d["workloads"][0]["tools"]["weavon"].__setitem__(
+                    "command",
+                    ["weavon", "--compat=pandoc-3.15", "--compat=native", "-f", "markdown", "-t", "html", "benchmarks/inputs/suite-1m.md"],
+                ),
+            ),
+            (
+                "compat slot with --compat after --",
+                lambda d: d["workloads"][0]["tools"]["weavon"].__setitem__(
+                    "command",
+                    ["weavon", "-f", "markdown", "-t", "html", "--", "--compat=pandoc-3.15", "benchmarks/inputs/suite-1m.md"],
+                ),
+            ),
+            (
+                "native slot missing mode and invoking pandoc",
+                lambda d: (
+                    d["workloads"][0]["tools"]["weavon-native"].pop("mode"),
+                    d["workloads"][0]["tools"]["weavon-native"]["command"].__setitem__(0, "pandoc"),
+                ),
+            ),
+            (
+                "native slot missing mode with weavon executable",
+                lambda d: d["workloads"][0]["tools"]["weavon-native"].pop("mode"),
+            ),
+        ]
+        for label, mutator in bad_cases:
+            with self.subTest(label=label):
+                mutated = copy.deepcopy(data)
+                mutator(mutated)
+                errs = verify_results.validate_result(mutated, root=ROOT)
+                self.assertTrue(errs, f"expected validation failure for: {label}")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -206,6 +206,64 @@ printf '%%PDF-1.7\\n1 0 obj << /Type /Page >> endobj\\n%%%%EOF\\n' > "$out"
             self.assertGreater(short["pdf_bytes"], 10)
             self.assertEqual(short["pdf_pages"], 1)
 
+    def test_run_benchmark_strips_weavon_compat_and_ghcrts(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            trace_file = td_path / "env.trace"
+            fake_weavon = _make_script(
+                td_path / "weavon",
+                f"""printf '%s|%s|%s|%s|%s\\n' "${{WEAVON_COMPAT-unset}}" "${{weavon_compat-unset}}" "${{GHCRTS-unset}}" "${{ghcrts-unset}}" "$1" >> "{trace_file}"
+if [ "$1" = "--version" ]; then
+  echo "weavon 0.2.0"
+  exit 0
+fi
+if [ -n "${{WEAVON_COMPAT:-}}" ] || [ -n "${{weavon_compat:-}}" ]; then
+  echo "pandoc compat mode rejects --pdf-engine=embedded" >&2
+  exit 6
+fi
+out=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then
+    shift
+    out="$1"
+  fi
+  shift
+done
+printf '%%PDF-1.7\\n1 0 obj << /Type /Page >> endobj\\n%%%%EOF\\n' > "$out"
+""",
+            )
+            args = argparse.Namespace(
+                weavon=str(fake_weavon),
+                pandoc=None,
+                typst=None,
+                tectonic=None,
+                runs=1,
+                warmup=0,
+                rss_runs=1,
+                timeout=10,
+                json_out=None,
+            )
+            patched_env = {
+                "WEAVON_COMPAT": "pandoc",
+                "weavon_compat": "pandoc",
+                "GHCRTS": "-M3g",
+                "ghcrts": "-M3g",
+                "WEAVON_ORACLE_PANDOC": "",
+                "PATH": "/usr/bin:/bin",
+            }
+            with mock.patch.dict(os.environ, patched_env, clear=False):
+                report = pdf_engines.run_benchmark(args)
+            self.assertEqual(report["results"]["short-note"]["weavon-embedded"]["pdf_pages"], 1)
+            self.assertEqual(report["results"]["tech-report"]["weavon-embedded"]["pdf_pages"], 1)
+            lines = trace_file.read_text(encoding="utf-8").splitlines()
+            expected_doc_calls = 2 if Path("/usr/bin/time").is_file() else 1
+            short_calls = [line for line in lines if line.endswith("short-note.md")]
+            tech_calls = [line for line in lines if line.endswith("tech-report.md")]
+            self.assertEqual(len(short_calls), expected_doc_calls, lines)
+            self.assertEqual(len(tech_calls), expected_doc_calls, lines)
+            for line in lines:
+                self.assertTrue(line.startswith("unset|unset|unset|unset|"), line)
+
     def test_cli_validation_rejects_bad_timeout_and_rss_runs(self) -> None:
         for flag in (["--timeout", "0"], ["--rss-runs", "0"], ["--warmup", "-1"], ["--runs", "0"]):
             with self.assertRaises(SystemExit) as ctx:

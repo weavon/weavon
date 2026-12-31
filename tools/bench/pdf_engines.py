@@ -420,11 +420,24 @@ def find_executable(explicit: str | None, candidates: list[Path | str], label: s
     return None
 
 
+def clean_env(extra_dirs: list[Path] | None = None) -> dict[str, str]:
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper() not in {"GHCRTS", "WEAVON_COMPAT"}
+    }
+    if extra_dirs:
+        dirs = [str(d) for d in dict.fromkeys(extra_dirs)]
+        env["PATH"] = os.pathsep.join([*dirs, env.get("PATH", "")])
+    return env
+
+
 def version_text(binary: Path) -> str:
     proc = subprocess.run(
         [str(binary), "--version"],
         capture_output=True,
         text=True,
+        env=clean_env(),
         check=False,
         timeout=15,
     )
@@ -843,10 +856,8 @@ def run_benchmark(args: argparse.Namespace) -> dict:
 
     load_start = round(os.getloadavg()[0], 2) if hasattr(os, "getloadavg") else None
 
-    env = dict(os.environ)
-    env.pop("GHCRTS", None)
-    extra_dirs = [str(bin_path.parent) for eng in active for bin_path in eng["binaries"]]
-    env["PATH"] = os.pathsep.join([*dict.fromkeys(extra_dirs), env.get("PATH", "")])
+    extra_dirs = [bin_path.parent for eng in active for bin_path in eng["binaries"]]
+    env = clean_env(extra_dirs)
 
     workloads = [
         {"key": "cold-start", "label": "Cold start (`--version`)", "kind": "cold"},

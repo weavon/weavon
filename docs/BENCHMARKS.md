@@ -264,7 +264,8 @@ because `--expect-equal` finds the deliberate differences above.
 
 | Path | Purpose |
 | --- | --- |
-| `tools/bench/suite.py` | Runs the full benchmark suite (12 Weavon vs <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> workloads, which are the cold start and <!-- fact:wall_count -->11<!-- /fact --> conversions, 5-engine PDF comparison, <!-- fact:release_targets -->7<!-- /fact -->-target release asset sizes, and WASM bundle sizes and speed) and writes one schema-v2 JSON result file. |
+| `tools/bench/suite.py` | Runs the full benchmark suite (12 Weavon vs <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> workloads, which are the cold start and <!-- fact:wall_count -->11<!-- /fact --> conversions, 5-engine PDF comparison, <!-- fact:release_targets -->7<!-- /fact -->-target release asset sizes, and WASM bundle sizes and speed) and writes one schema-v2 JSON result file. Supports `--mode` (`compat`, `native`, or `both`) and `--preset` (`default`, `desktop`, or `target-100x`). |
+| `tools/bench/rival_bench.py` | Discovers locally installed rival tools (`pandoc`, `soffice`, `pdftotext`, `typst`, `tectonic`, `markitdown`, `docling`), runs interleaved workloads with output checks and honest tradeoff notes, and renders a Markdown comparison report. |
 | `tools/bench/verify_results.py` | Validates schema-v2 result files: required fields, sample-to-median and spread arithmetic, and repository input SHA-256 digests. |
 | `tools/bench/run.py` | Runs the benchmarks, writes the raw data, compares two programs. |
 | `tools/bench/make_inputs.py` | Writes the files in `benchmarks/inputs/`. |
@@ -627,6 +628,24 @@ passes on `main` after the squash merge.
 ```sh
 python3 tools/bench/suite.py --out benchmarks/results/<commit>-<platform>.json
 python3 tools/bench/verify_results.py
+```
+
+To compare both normal mode and Pandoc-compatible mode on a local workstation
+with `GHCRTS` unset and the executable named `weavon`, use the desktop or
+100x target preset.
+
+```sh
+python3 tools/bench/suite.py --preset desktop --out "$TMPDIR/desktop.json"
+python3 tools/bench/suite.py --preset target-100x --out "$TMPDIR/target-100x.json"
+```
+
+To run the cross-rival comparison against locally installed Office, PDF, and
+extraction tools without downloading external files, run `rival_bench.py`.
+
+```sh
+python3 tools/bench/rival_bench.py discover
+python3 tools/bench/rival_bench.py run --runs 7 --warmup 2 \
+    --out "$TMPDIR/rivals.json" --markdown-out "$TMPDIR/rivals.md"
 ```
 
 Each result file uses `schema_version: 2` and `kind: "weavon-benchmark-result"`,
