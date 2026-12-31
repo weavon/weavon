@@ -528,3 +528,88 @@ fn commit_calculates_all_changed_cells_together() {
     );
     assert!(!work.exists("invalid.xlsx"));
 }
+
+#[test]
+fn commit_refuses_crossing_enclosing_comment_when_inner_comment_starts_in_deletion() {
+    use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
+
+    let work = Work::new("del-comment-start");
+    work.ok_with(
+        &["-f", "markdown", "-o", "orig.docx"],
+        b"Pay within 30 days.\n",
+    );
+    work.ok(&[
+        "edit",
+        "comment",
+        "orig.docx",
+        "--find",
+        "30 days",
+        "--text",
+        "Check",
+        "--author",
+        "QA",
+        "-o",
+        "note.docx",
+    ]);
+    let raw = work.read("note.docx");
+    let mut archive = Archive::open(&raw, ArchiveLimits::default()).unwrap();
+    let names: Vec<String> = archive
+        .entry_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let mut out = ArchiveWriter::new();
+    for name in names {
+        let mut data = archive.read(&name).unwrap().unwrap();
+        if name == "word/document.xml" {
+            let xml = String::from_utf8(data).unwrap();
+            let start = xml.find("<w:p").unwrap();
+            let end = xml[start..].find("</w:p>").unwrap() + start + "</w:p>".len();
+            let para = concat!(
+                r#"<w:p>"#,
+                r#"<w:commentRangeStart w:id="1"/><w:r><w:t xml:space="preserve">alpha </w:t></w:r>"#,
+                r#"<w:del w:id="9" w:author="QA" w:date="2026-01-01T00:00:00Z">"#,
+                r#"<w:commentRangeStart w:id="2"/><w:r><w:delText>old </w:delText></w:r>"#,
+                r#"</w:del>"#,
+                r#"<w:commentRangeEnd w:id="2"/><w:r><w:commentReference w:id="2"/></w:r>"#,
+                r#"<w:r><w:t xml:space="preserve">beta </w:t></w:r>"#,
+                r#"<w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r>"#,
+                r#"<w:r><w:t>tail</w:t></w:r>"#,
+                r#"</w:p>"#
+            );
+            data = format!("{}{}{}", &xml[..start], para, &xml[end..]).into_bytes();
+        }
+        out.write_deflated(&name, &data).unwrap();
+    }
+    work.write("del_comment.docx", &out.finish().unwrap());
+
+    let view = work.ok(&["edit", "checkout", "del_comment.docx"]);
+    let crossing = view.replace("beta tail", "BETA TAIL");
+    let err = work.fails_with(
+        &[
+            "edit",
+            "commit",
+            "del_comment.docx",
+            "-",
+            "-o",
+            "cross.docx",
+        ],
+        crossing.as_bytes(),
+    );
+    assert!(
+        err.contains("tracked revision or comment range"),
+        "expected review-range refusal, got: {err}"
+    );
+    assert!(!work.exists("cross.docx"));
+
+    let outside = view.replace("beta tail", "beta TAIL");
+    work.ok_with(
+        &["edit", "commit", "del_comment.docx", "-", "-o", "safe.docx"],
+        outside.as_bytes(),
+    );
+    let doc = xml_part(&work, "safe.docx", "word/document.xml");
+    assert!(
+        doc.contains(r#"<w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r><w:r><w:t>TAIL</w:t></w:r>"#),
+        "{doc}"
+    );
+}

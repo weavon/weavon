@@ -153,3 +153,57 @@ fn a_para_id_value_has_its_byte_range() {
     assert_eq!(&part[value], "0000000A");
     assert_eq!(tree.nodes[0].para_id, Some(0xA));
 }
+
+#[test]
+fn comment_range_matches_by_id_across_deleted_start_and_interleaved_comments() {
+    let part = format!(
+        concat!(
+            r#"<w:body xmlns:w="{}"><w:p>"#,
+            r#"<w:commentRangeStart w:id="1"/><w:r><w:t xml:space="preserve">alpha </w:t></w:r>"#,
+            r#"<w:del w:id="9" w:author="QA" w:date="2026-01-01T00:00:00Z">"#,
+            r#"<w:commentRangeStart w:id="2"/><w:r><w:delText>old </w:delText></w:r>"#,
+            r#"</w:del>"#,
+            r#"<w:commentRangeEnd w:id="2"/><w:r><w:commentReference w:id="2"/></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve">beta </w:t></w:r>"#,
+            r#"<w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r>"#,
+            r#"<w:r><w:t>tail</w:t></w:r>"#,
+            r#"</w:p></w:body>"#
+        ),
+        W
+    );
+    let tree = scan_part(part.as_bytes()).unwrap();
+    let beta = part.find("beta ").unwrap();
+    assert!(
+        tree.check_review(beta..beta + 4, "word/document.xml")
+            .is_err(),
+        "beta is still inside enclosing comment 1"
+    );
+    let tail = part.find("tail").unwrap();
+    assert!(
+        tree.check_review(tail..tail + 4, "word/document.xml")
+            .is_ok(),
+        "tail is outside comment 1"
+    );
+
+    let interleaved = format!(
+        concat!(
+            r#"<w:body xmlns:w="{}"><w:p>"#,
+            r#"<w:commentRangeStart w:id="1"/><w:r><w:t>a</w:t></w:r>"#,
+            r#"<w:commentRangeStart w:id="2"/><w:r><w:t>b</w:t></w:r>"#,
+            r#"<w:commentRangeEnd w:id="1"/><w:r><w:t>c</w:t></w:r>"#,
+            r#"<w:commentRangeEnd w:id="2"/><w:r><w:t>d</w:t></w:r>"#,
+            r#"</w:p></w:body>"#
+        ),
+        W
+    );
+    let tree = scan_part(interleaved.as_bytes()).unwrap();
+    for needle in [">a<", ">b<", ">c<"] {
+        let at = interleaved.find(needle).unwrap() + 1;
+        assert!(
+            tree.check_review(at..at + 1, "word/document.xml").is_err(),
+            "{needle} must be protected"
+        );
+    }
+    let d = interleaved.find(">d<").unwrap() + 1;
+    assert!(tree.check_review(d..d + 1, "word/document.xml").is_ok());
+}

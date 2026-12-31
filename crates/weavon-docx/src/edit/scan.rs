@@ -219,6 +219,7 @@ struct Open<'s> {
     scope: Option<usize>,
     node: Option<usize>,
     skipped: bool,
+    fallback: bool,
     revision: bool,
 }
 
@@ -234,8 +235,9 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
     let mut stack: Vec<Open<'_>> = Vec::new();
     let mut bindings: Vec<(&str, Cow<'_, str>)> = Vec::new();
     let mut skip_depth = 0usize;
+    let mut fallback_depth = 0usize;
     let mut root_seen = false;
-    let mut comments = Vec::new();
+    let mut comments: Vec<(Option<String>, usize)> = Vec::new();
     let mut scanner = Scanner::new(part);
     loop {
         let start = scanner.position();
@@ -288,25 +290,39 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                         .filter(|&id| id <= MAX_ANNOTATION_ID),
                 );
                 let (namespace, local) = resolve(&bindings, qname);
-                if namespace == Namespace::Word && skip_depth == 0 {
+                if namespace == Namespace::Word && fallback_depth == 0 {
+                    let comment_id = || {
+                        attributes
+                            .iter()
+                            .find(|attribute| {
+                                attribute.name.contains(':')
+                                    && resolve(&bindings, attribute.name) == (Namespace::Word, "id")
+                            })
+                            .map(|attribute| attribute.value.as_ref())
+                    };
                     match local {
                         "commentRangeStart" => {
-                            comments.push(tree.review.len());
+                            comments.push((comment_id().map(str::to_owned), tree.review.len()));
                             tree.review.push(start..part.len());
                         }
                         "commentRangeEnd" => {
-                            if let Some(range) = comments.pop().and_then(|i| tree.review.get_mut(i))
+                            let id = comment_id();
+                            if let Some(pos) = comments
+                                .iter()
+                                .rposition(|(open_id, _)| open_id.as_deref() == id)
                             {
-                                range.end = end;
+                                let (_, index) = comments.remove(pos);
+                                if let Some(range) = tree.review.get_mut(index) {
+                                    range.end = end;
+                                }
                             }
                         }
                         _ => {}
                     }
                 }
-                let skipped = matches!(
-                    (namespace, local),
-                    (Namespace::Word, "del" | "moveFrom") | (Namespace::Compatibility, "Fallback")
-                );
+                let fallback = (namespace, local) == (Namespace::Compatibility, "Fallback");
+                let skipped =
+                    fallback || matches!((namespace, local), (Namespace::Word, "del" | "moveFrom"));
                 let kind = (skip_depth == 0 && !skipped && namespace == Namespace::Word)
                     .then(|| NodeKind::of_local(local))
                     .flatten();
@@ -333,6 +349,7 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                     tree.nodes.len() - 1
                 });
                 skip_depth += usize::from(skipped);
+                fallback_depth += usize::from(fallback);
                 let open = Open {
                     name: qname,
                     start,
@@ -341,13 +358,21 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                     scope,
                     node,
                     skipped,
+                    fallback,
                     revision: namespace == Namespace::Word
                         && matches!(local, "ins" | "del" | "moveFrom" | "moveTo"),
                 };
                 if token.kind == Kind::Start {
                     stack.push(open);
                 } else {
-                    close(&mut tree, &mut bindings, &mut skip_depth, open, end..end);
+                    close(
+                        &mut tree,
+                        &mut bindings,
+                        &mut skip_depth,
+                        &mut fallback_depth,
+                        open,
+                        end..end,
+                    );
                 }
             }
             Kind::End => {
@@ -359,7 +384,14 @@ pub(super) fn scan_part(part: &[u8]) -> Result<PartTree, ScanError> {
                     }
                     None => return Err(fault_cold(start, crate::cold::SCAN_END_NO_START)),
                 };
-                close(&mut tree, &mut bindings, &mut skip_depth, open, start..end);
+                close(
+                    &mut tree,
+                    &mut bindings,
+                    &mut skip_depth,
+                    &mut fallback_depth,
+                    open,
+                    start..end,
+                );
             }
             Kind::Text => check_text(body, start, outside)?,
             Kind::Reference if outside || reference(body).is_none() => {
@@ -400,6 +432,7 @@ fn close(
     tree: &mut PartTree,
     bindings: &mut Vec<(&str, Cow<'_, str>)>,
     skip_depth: &mut usize,
+    fallback_depth: &mut usize,
     open: Open<'_>,
     end_tag: Range<usize>,
 ) {
@@ -413,6 +446,7 @@ fn close(
     }
     bindings.truncate(open.bindings);
     *skip_depth = skip_depth.saturating_sub(usize::from(open.skipped));
+    *fallback_depth = fallback_depth.saturating_sub(usize::from(open.fallback));
     if let Some(node) = open.node.and_then(|node| tree.nodes.get_mut(node)) {
         node.range = open.start..end_tag.end;
         node.content = open.start_tag_end..end_tag.start;
