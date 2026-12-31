@@ -774,6 +774,7 @@ impl<'a> Parser<'a> {
                         before_block: self.top_block_len,
                         media,
                         css: Text::new(css),
+                        bytes: 0,
                     });
                 }
                 return;
@@ -781,12 +782,15 @@ impl<'a> Parser<'a> {
             PrintMediaEval::Applies => {}
         }
         let mut css = String::new();
+        let mut consumed = 0usize;
         for index in start..end {
             if let Some(Node::Text(text)) = self.node(index) {
                 let remaining = MAX_HEAD_STYLE_BYTES.saturating_sub(self.head_style_bytes);
                 let slice = truncate_utf8(text, remaining);
+                let take = text.len().min(remaining);
                 css.push_str(slice);
-                self.head_style_bytes += slice.len();
+                self.head_style_bytes += take;
+                consumed += take;
                 if let Some(tail) = text.get(slice.len()..)
                     && !tail.trim().is_empty()
                 {
@@ -794,11 +798,17 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        if !css.trim().is_empty() {
+        if consumed > 0 {
+            let css = if css.trim().is_empty() {
+                Text::default()
+            } else {
+                Text::new(css)
+            };
             self.head_styles.push(weavon_core::HtmlStyleEntry {
                 before_block: self.top_block_len,
                 media,
-                css: Text::new(css),
+                css,
+                bytes: consumed,
             });
         }
     }

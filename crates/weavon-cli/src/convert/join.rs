@@ -121,18 +121,25 @@ impl HtmlStyleAccumulator {
                     }
                 }
                 PrintMediaEval::Applies => {
+                    let entry_bytes = entry.bytes.max(entry.css.len());
                     let remaining = MAX_JOINED_STYLE_BYTES.saturating_sub(self.bytes);
-                    if entry.css.len() <= remaining {
-                        self.bytes += entry.css.len();
+                    if entry_bytes <= remaining {
+                        self.bytes += entry_bytes;
                         self.styles.push(entry);
                     } else {
                         let slice = truncate_utf8(&entry.css, remaining);
-                        if !slice.trim().is_empty() {
-                            self.bytes += slice.len();
+                        self.bytes = MAX_JOINED_STYLE_BYTES;
+                        if remaining > 0 {
+                            let css = if slice.trim().is_empty() {
+                                Text::default()
+                            } else {
+                                Text::new(slice)
+                            };
                             self.styles.push(HtmlStyleEntry {
                                 before_block: entry.before_block,
                                 media: entry.media,
-                                css: Text::new(slice),
+                                css,
+                                bytes: remaining,
                             });
                         }
                         if let Some(tail) = entry.css.get(slice.len()..)

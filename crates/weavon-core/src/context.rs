@@ -224,6 +224,7 @@ pub struct HtmlStyleEntry {
     pub before_block: usize,
     pub media: Option<Text>,
     pub css: Text,
+    pub bytes: usize,
 }
 
 /// The settings that all steps of one conversion share.

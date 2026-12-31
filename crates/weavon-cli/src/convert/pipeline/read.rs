@@ -53,10 +53,7 @@ pub(super) fn read_key(
     east_asian_line_breaks: bool,
 ) -> Option<ReadKey> {
     let from = FormatId::from_name(&format.from_spec.name);
-    if format.needs_source_layout
-        || format.preserves_office_shadow()
-        || from == Some(FormatId::T2t)
-        || (format.embedded_pdf && format.mode.is_native() && from == Some(FormatId::Html))
+    if format.needs_source_layout || format.preserves_office_shadow() || from == Some(FormatId::T2t)
     {
         return None;
     }
@@ -82,6 +79,8 @@ enum KeptDoc {
         doc: Pandoc,
         media: weavon::MediaBag,
         reader_translations: Option<std::collections::BTreeMap<weavon::Text, weavon::Text>>,
+        html_head_styles: Vec<weavon::HtmlStyleEntry>,
+        html_head_styles_truncated: bool,
     },
     Joined(join::JoinedRead),
 }
@@ -150,8 +149,11 @@ impl SharedRead {
                 doc,
                 media,
                 reader_translations,
+                html_head_styles,
+                html_head_styles_truncated,
             } => {
                 context.media = media;
+                context.set_html_head_styles(html_head_styles, html_head_styles_truncated);
                 Some(ReusedRead::Document(doc, reader_translations))
             }
             KeptDoc::Joined(joined) => Some(ReusedRead::Joined(joined)),
@@ -178,6 +180,8 @@ impl SharedRead {
                     doc: doc.clone(),
                     media: context.media.clone(),
                     reader_translations,
+                    html_head_styles: context.html_head_styles().to_vec(),
+                    html_head_styles_truncated: context.html_head_styles_truncated(),
                 },
                 log: context.log().at(read_start..).to_vec(),
             });
@@ -510,9 +514,9 @@ fn read_document(
         preloaded.is_none()
             && reader.is_builtin()
             && !needs_source_layout
-            && !(format.embedded_pdf
-                && mode.is_native()
-                && FormatId::from_name(&from_spec.name) == Some(FormatId::Html))
+            && !(mode.is_native()
+                && FormatId::from_name(&from_spec.name) == Some(FormatId::Html)
+                && (format.embedded_pdf || !json_passthrough))
             && !inputs.iter().any(|p| is_http_url(p))
             && envelope_facts.is_none()
             && reader_options.password.as_bytes().is_empty()

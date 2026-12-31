@@ -99,7 +99,7 @@ impl Collector {
                     let remaining = MAX_STYLE_BYTES.saturating_sub(self.bytes);
                     let slice = truncate_utf8(text, remaining);
                     css.push_str(slice);
-                    self.bytes += slice.len();
+                    self.bytes = self.bytes.saturating_add(text.len()).min(MAX_STYLE_BYTES);
                     if let Some(tail) = text.get(slice.len()..)
                         && !tail.trim().is_empty()
                     {
@@ -118,15 +118,17 @@ impl Collector {
         }
     }
 
-    fn push_captured(&mut self, media: Option<&str>, css: &str) {
-        if css.trim().is_empty() {
-            return;
-        }
-        let media = media.map(str::trim).filter(|m| !m.is_empty());
+    fn push_captured(&mut self, entry: &HtmlStyleEntry) {
+        let media = entry
+            .media
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty());
         let eval = match media {
             Some(query) => evaluate_print_media_query_list(query),
             None => PrintMediaEval::Applies,
         };
+        let css = entry.css.as_str();
         match eval {
             PrintMediaEval::Skipped => {}
             PrintMediaEval::Unsupported => {
@@ -140,9 +142,10 @@ impl Collector {
                 }
             }
             PrintMediaEval::Applies => {
+                let entry_bytes = entry.bytes.max(css.len());
                 let remaining = MAX_STYLE_BYTES.saturating_sub(self.bytes);
                 let slice = truncate_utf8(css, remaining);
-                self.bytes += slice.len();
+                self.bytes = self.bytes.saturating_add(entry_bytes).min(MAX_STYLE_BYTES);
                 if !slice.trim().is_empty() {
                     self.out.push((media.map(str::to_owned), slice.to_owned()));
                 }
@@ -195,7 +198,7 @@ pub fn extract_document_style_blocks(
         while let Some(entry) = head_styles.get(head_idx)
             && entry.before_block <= block_idx
         {
-            collector.push_captured(entry.media.as_deref(), entry.css.as_str());
+            collector.push_captured(entry);
             head_idx += 1;
         }
         blocks.push(top_block);
@@ -281,7 +284,7 @@ pub fn extract_document_style_blocks(
         }
     }
     for entry in head_styles.get(head_idx..).unwrap_or(&[]) {
-        collector.push_captured(entry.media.as_deref(), entry.css.as_str());
+        collector.push_captured(entry);
     }
     (collector.out, collector.truncated)
 }
