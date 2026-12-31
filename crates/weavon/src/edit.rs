@@ -41,10 +41,13 @@ pub fn cell_target(at: &str) -> Result<CellTarget, Error> {
         }
         None => at.to_owned(),
     };
-    let (_, Some(part @ Part::Range { .. })) =
-        crate::locator::parse_locator("-", Some(&range)).map_err(app)?
+    let (_, Some(part @ Part::Range { .. })) = crate::locator::parse_locator("-", Some(&range))
+        .map_err(|error| crate::error::unresolved(at, &error.to_string()))?
     else {
-        return Err(app("Give a sheet and cell such as Sales/B2."));
+        return Err(crate::error::unresolved(
+            at,
+            "Give a sheet and cell such as Sales/B2.",
+        ));
     };
     Ok(CellTarget::Part(part))
 }
@@ -192,26 +195,50 @@ fn app(error: impl std::fmt::Display) -> Error {
     Error::App(error.to_string().into())
 }
 
+fn docx_err(error: DocxEditError) -> Error {
+    match error {
+        DocxEditError::Stale(stale) => {
+            crate::error::coded_app("E_ADDRESS_STALE", &stale.to_string(), None)
+        }
+        DocxEditError::NoMatch => crate::error::coded_app("E_NO_MATCH", &error.to_string(), None),
+        DocxEditError::ManyMatches { .. } => {
+            crate::error::coded_app("E_AMBIGUOUS", &error.to_string(), None)
+        }
+        DocxEditError::Verify { .. } => {
+            crate::error::coded_app("E_VERIFY_FAILED", &error.to_string(), None)
+        }
+        DocxEditError::Archive(
+            weavon_archive::zip::ArchiveError::InputTooLarge { .. }
+            | weavon_archive::zip::ArchiveError::TooManyEntries { .. }
+            | weavon_archive::zip::ArchiveError::EntryTooLarge { .. }
+            | weavon_archive::zip::ArchiveError::TotalTooLarge { .. }
+            | weavon_archive::zip::ArchiveError::CompressionRatioExceeded { .. },
+        ) => crate::error::coded_app("E_LIMIT", &error.to_string(), None),
+        other => app(other),
+    }
+}
+
 fn docx(result: Result<DocxEditOutput, DocxEditError>) -> Result<Edited, Error> {
     result
         .map(|out| Edited {
             bytes: out.bytes,
             receipt: out.receipt,
         })
-        .map_err(|error| match error {
-            DocxEditError::Stale(_) => crate::error::stale_address(),
-            DocxEditError::NoMatch => crate::error::no_match(),
-            other => app(other),
-        })
+        .map_err(docx_err)
+}
+
+fn office_err(error: EditError) -> Error {
+    let address = error.loc().map(ToString::to_string);
+    crate::error::coded_app(error.code(), &error.to_string(), address.as_deref())
 }
 
 fn office(result: Result<EditOutcome, EditError>) -> Result<Edited, Error> {
-    let (bytes, receipt) = result.map_err(app)?.into_bytes_and_receipt();
+    let (bytes, receipt) = result.map_err(office_err)?.into_bytes_and_receipt();
     Ok(Edited { bytes, receipt })
 }
 
 fn paragraph(id: u32, bytes: &[u8], source: &str) -> Result<Sha256Digest, Error> {
-    let index = index_docx(bytes, source, ArchiveLimits::default()).map_err(app)?;
+    let index = index_docx(bytes, source, ArchiveLimits::default()).map_err(docx_err)?;
     match index.para_id(id) {
         ParaIdMatch::Unique(p) => Ok(p.text_sha256),
         _ => Err(crate::error::stale_address()),
@@ -288,7 +315,11 @@ fn candidates(op: &Op, bytes: &[u8], source: &str) -> Result<Option<(Vec<TextSpa
         found.retain(|s| s.text.contains(find.as_str()));
     }
     if found.is_empty() {
-        return Err(app(DocxEditError::NoMatch));
+        return Err(crate::error::coded_app(
+            "E_NO_MATCH",
+            &DocxEditError::NoMatch.to_string(),
+            None,
+        ));
     }
     Ok(Some((found, all)))
 }
@@ -309,7 +340,7 @@ fn apply(
                 .ok()
                 .and_then(NonZeroU32::new)
                 .ok_or_else(crate::error::stale_address)?;
-            let index = index_docx(bytes, source, limits).map_err(app)?;
+            let index = index_docx(bytes, source, limits).map_err(docx_err)?;
             if !index.paragraphs.get(s.block).is_some_and(|p| {
                 p.text_sha256 == s.text_sha256
                     && p.para_id == s.paragraph_id
@@ -381,7 +412,12 @@ fn apply(
                 && let Err(error) = &result
                 && let Some(crate::locator::Loc::Locator(loc)) = error.loc()
             {
-                return Err(app(format_args!("{loc}: {error}")));
+                let loc_str = loc.to_string();
+                return Err(crate::error::coded_app(
+                    error.code(),
+                    &format!("{loc}: {error}"),
+                    Some(&loc_str),
+                ));
             }
             office(result)
         }
@@ -430,7 +466,11 @@ pub fn execute_calculated(
         if ops.len() == 1 {
             error
         } else {
-            app(format_args!("Operation {}: {error}", index + 1))
+            crate::error::coded_app(
+                error.native_code(),
+                &format!("Operation {}: {error}", index + 1),
+                None,
+            )
         }
     };
     let mut choices = Vec::new();

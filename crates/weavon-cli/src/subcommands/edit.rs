@@ -288,7 +288,12 @@ pub(super) fn run_calculated(
         .expected
         .is_some_and(|hash| !before.eq_ignore_ascii_case(hash))
     {
-        return Err(app(cold!("The SHA-256 digest does not match the file.")));
+        return Err(error::coded_app(
+            "E_ADDRESS_STALE",
+            cold!("The SHA-256 digest does not match the file."),
+            None,
+        )
+        .into());
     }
     if job.analysis.is_some_and(|id| id != analysis_id(&original)) {
         return Err(error::stale_address().into());
@@ -326,7 +331,12 @@ pub(super) fn run_calculated(
     let changed = WORDING.publish(path, &source, edited.bytes.into(), &job.dest, &|saved| {
         package::check(&source, &saved).map_err(app)?;
         if read(path, source.len())? != source {
-            return Err(app(cold!("The input file changed during the edit.")));
+            return Err(error::coded_app(
+                "E_ADDRESS_STALE",
+                cold!("The input file changed during the edit."),
+                None,
+            )
+            .into());
         }
         if analysis(target).bind(revision(&job.file, &source)).analysis != original.analysis {
             return Err(error::stale_address().into());

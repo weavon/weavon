@@ -13,10 +13,21 @@ struct Source<'a> {
     bytes: &'a [u8],
     format: FormatId,
 }
+fn refusal(reason: view::Refusal) -> Error {
+    let code = match reason {
+        view::Refusal::Stale => "E_ADDRESS_STALE",
+        view::Refusal::Missing => "E_NOT_FOUND",
+        view::Refusal::Ambiguous => "E_AMBIGUOUS_LOCATOR",
+        view::Refusal::Malformed => "E_INVALID_LOCATOR",
+        view::Refusal::Limit => "E_LIMIT",
+    };
+    crate::error::coded_app(code, &reason.to_string(), None)
+}
+
 impl view::Resolver for Source<'_> {
     type Error = Error;
     fn refuse(reason: view::Refusal) -> Error {
-        app(reason)
+        refusal(reason)
     }
     type Target = Target;
     #[inline(never)]
@@ -26,7 +37,7 @@ impl view::Resolver for Source<'_> {
         let part = || {
             at.map(|at| {
                 crate::locator::parse_locator("-", Some(at))
-                    .map_err(app)?
+                    .map_err(|error| crate::error::unresolved(at, &error.to_string()))?
                     .1
                     .ok_or_else(crate::error::stale_address)
             })
@@ -47,7 +58,7 @@ impl view::Resolver for Source<'_> {
             }
             FormatId::Pptx => {
                 for (part, text) in
-                    slide_spans(self.bytes, part()?.as_ref(), &options).map_err(app)?
+                    slide_spans(self.bytes, part()?.as_ref(), &options).map_err(office_err)?
                 {
                     entries.push(view::Span {
                         anchor: format!("#{part}"),
@@ -61,7 +72,7 @@ impl view::Resolver for Source<'_> {
                 let mut previous = String::new();
                 let mut sheet = 0;
                 for (part, value) in
-                    cell_spans(self.bytes, target.as_ref(), &options).map_err(app)?
+                    cell_spans(self.bytes, target.as_ref(), &options).map_err(office_err)?
                 {
                     let Part::Range { range } = &part else {
                         return Err(crate::error::stale_address());
@@ -130,7 +141,13 @@ pub fn checkout(
 }
 
 fn typed(text: &str) -> Result<CellValue, Error> {
-    let invalid = || app("Use a typed cell value in the checkout.");
+    let invalid = || {
+        crate::error::coded_app(
+            "E_INVALID_VALUE",
+            "Use a typed cell value in the checkout.",
+            None,
+        )
+    };
     if text == "empty" {
         return Ok(CellValue::Empty);
     }
@@ -157,15 +174,15 @@ pub fn commit_ops(
     limit: usize,
 ) -> Result<Vec<Op>, Error> {
     if text.len() > limit {
-        return Err(app(view::Refusal::Limit));
+        return Err(refusal(view::Refusal::Limit));
     }
-    let selection = view::selection(text).map_err(app)?;
+    let selection = view::selection(text).map_err(refusal)?;
     if at.is_some_and(|at| at != selection) {
-        return Err(app(view::Refusal::Stale));
+        return Err(refusal(view::Refusal::Stale));
     }
     let spans = resolve(source, bytes, selection, limit)?
         .splices(text)
-        .map_err(app)?;
+        .map_err(refusal)?;
     let mut ops = Vec::new();
     let mut cells = Vec::new();
     for span in spans {
@@ -179,8 +196,14 @@ pub fn commit_ops(
                 text: span.after,
             }),
             Target::Cell(part) => {
-                let value =
-                    typed(&span.after).map_err(|error| app(format_args!("{part}: {error}")))?;
+                let value = typed(&span.after).map_err(|error| {
+                    let loc = part.to_string();
+                    crate::error::coded_app(
+                        error.native_code(),
+                        &format!("{part}: {error}"),
+                        Some(&loc),
+                    )
+                })?;
                 cells.push((part, value));
                 continue;
             }

@@ -1,8 +1,10 @@
 E_ADDRESS	weavon inspect FILE --json
 E_ADDRESS_STALE	weavon inspect FILE --json
 E_AMBIGUOUS	weavon inspect FILE --json
+E_AMBIGUOUS_LOCATOR	weavon inspect FILE --json
 E_BIBLIOGRAPHY	--bibliography FILE
 E_CANCELLED	weavon convert FILE
+E_CAPABILITY_MISSING	weavon pack install press
 E_CHECK	weavon check FILE
 E_COULD_NOT_FIND_DATA_FILE	--data-dir DIR
 E_COULD_NOT_FIND_METADATA_FILE	--metadata-file FILE
@@ -10,10 +12,13 @@ E_FILTER	--filter PROGRAM
 E_FORMAT	weavon help convert
 E_INPUT	weavon inspect FILE
 E_INPUT_NOT_TEXT	--from FORMAT
+E_INVALID_LOCATOR	weavon inspect FILE --json
+E_INVALID_VALUE	weavon help edit
 E_IO	weavon inspect FILE
 E_LIMIT	--max-memory MIB
 E_NO_MATCH	weavon inspect FILE --json
 E_NO_TEMPLATE	--template FILE
+E_NOT_FOUND	weavon inspect FILE --json
 E_OCR_FAILED	weavon doctor
 E_OCR_PACK_MISSING	weavon setup --models ocr
 E_OCR_PACK_REFUSED	weavon setup --models ocr
@@ -29,7 +34,10 @@ E_SANDBOX	weavon help convert
 E_TEMPLATE	--template FILE
 E_TIMEOUT	--timeout SECONDS
 E_TOOL_MISSING	weavon doctor
+E_UNFILLED_PLACEHOLDER	weavon edit fill FILE --missing keep
 E_UNKNOWN_READER	weavon --list-input-formats
 E_UNKNOWN_WRITER	weavon --list-output-formats
+E_UNSUPPORTED_EDIT	weavon help edit
 E_UNSUPPORTED_EXTENSION	weavon --list-extensions=FORMAT
 E_USAGE	weavon --help
+E_VERIFY_FAILED	weavon inspect FILE --json

@@ -85,6 +85,42 @@ pub fn unresolved(address: &str, reason: &str) -> Error {
     )
 }
 
+/// An application error that carries a registered native error code.
+pub fn coded_app(code: &str, message: &str, address: Option<&str>) -> Error {
+    let tag = match code {
+        "E_CONFLICT" => "conflict",
+        "E_EXISTS" => "exists",
+        "E_NO_MATCH" => "no-match",
+        "E_ADDRESS_STALE" => "stale",
+        "E_AMBIGUOUS" => "ambiguous",
+        "E_AMBIGUOUS_LOCATOR" => "ambiguous-locator",
+        "E_INVALID_LOCATOR" => "invalid-locator",
+        "E_NOT_FOUND" => "not-found",
+        "E_INVALID_VALUE" => "invalid-value",
+        "E_UNSUPPORTED_EDIT" => "unsupported-edit",
+        "E_UNFILLED_PLACEHOLDER" => "unfilled-placeholder",
+        "E_VERIFY_FAILED" => "verify-failed",
+        "E_CAPABILITY_MISSING" => "capability-missing",
+        "E_LIMIT" => "limit",
+        "E_PARSE" => "parse",
+        "E_OCR_PACK_MISSING" => "ocr",
+        "E_OCR_PACK_REFUSED" => "ocr-refused",
+        "E_OCR_FAILED" => "ocr-failed",
+        "E_TOOL_MISSING" => "tool",
+        _ => return Error::App(message.into()),
+    };
+    fn clean(s: &str) -> std::borrow::Cow<'_, str> {
+        if s.contains('\0') {
+            std::borrow::Cow::Owned(s.replace('\0', ""))
+        } else {
+            std::borrow::Cow::Borrowed(s)
+        }
+    }
+    let addr = clean(address.unwrap_or_default());
+    let msg = clean(message);
+    Error::App(format!("\0{tag}\0{addr}\0\0{msg}").into())
+}
+
 impl Error {
     pub(super) fn details(&self) -> Option<Details<'_>> {
         let text = match self {
@@ -101,6 +137,17 @@ impl Error {
             (Self::App(_), "exists") => "E_EXISTS",
             (Self::App(_), "no-match") => "E_NO_MATCH",
             (Self::App(_), "stale") => "E_ADDRESS_STALE",
+            (Self::App(_), "ambiguous") => "E_AMBIGUOUS",
+            (Self::App(_), "ambiguous-locator") => "E_AMBIGUOUS_LOCATOR",
+            (Self::App(_), "invalid-locator") => "E_INVALID_LOCATOR",
+            (Self::App(_), "not-found") => "E_NOT_FOUND",
+            (Self::App(_), "invalid-value") => "E_INVALID_VALUE",
+            (Self::App(_), "unsupported-edit") => "E_UNSUPPORTED_EDIT",
+            (Self::App(_), "unfilled-placeholder") => "E_UNFILLED_PLACEHOLDER",
+            (Self::App(_), "verify-failed") => "E_VERIFY_FAILED",
+            (Self::App(_), "capability-missing") => "E_CAPABILITY_MISSING",
+            (Self::App(_), "limit") => "E_LIMIT",
+            (Self::App(_), "parse") => "E_PARSE",
             (Self::App(_), "ocr") => "E_OCR_PACK_MISSING",
             (Self::App(_), "ocr-refused") => "E_OCR_PACK_REFUSED",
             (Self::App(_), "ocr-failed") => "E_OCR_FAILED",
@@ -112,7 +159,8 @@ impl Error {
         Some(Details {
             code,
             message,
-            address: matches!(self, Self::Io(_) | Self::Option(_)).then_some(address),
+            address: (matches!(self, Self::Io(_) | Self::Option(_)) || !address.is_empty())
+                .then_some(address),
             fix: (!fix.is_empty()).then_some(fix),
         })
     }

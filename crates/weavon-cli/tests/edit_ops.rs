@@ -211,6 +211,7 @@ impl Drop for Work {
     }
 }
 
+#[cfg(feature = "office-edit")]
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack
         .windows(needle.len())

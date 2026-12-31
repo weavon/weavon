@@ -613,3 +613,226 @@ fn commit_refuses_crossing_enclosing_comment_when_inner_comment_starts_in_deleti
         "{doc}"
     );
 }
+
+#[test]
+fn office_edit_refusals_preserve_structured_codes_in_cli_json_and_mcp() {
+    let work = Work::with_rows(
+        "err-codes",
+        "Sales",
+        Some(r#"<row r="4"><c r="B4"><f>SUM(B2:B3)</f><v>31</v></c></row>"#),
+    );
+    let view = work.ok(&["edit", "checkout", "book.xlsx", "--at", "Sales/B2"]);
+    let edited = view.replace("number 12", "number 14");
+    work.write("view.txt", edited.as_bytes());
+
+    let parse_code = |args: &[&str]| -> (i32, String) {
+        let out = work.run_with(args, b"");
+        let status = out.status.code().unwrap_or(-1);
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        let val: serde_json::Value = serde_json::from_str(stderr.trim()).unwrap_or_else(|e| {
+            panic!("expected JSON diagnostic for {args:?}, got {stderr:?} ({e})")
+        });
+        (status, val["code"].as_str().unwrap().to_owned())
+    };
+
+    let (status, code) = parse_code(&[
+        "edit",
+        "commit",
+        "book.xlsx",
+        "view.txt",
+        "--at",
+        "Sales/A2",
+        "--error-format=json",
+        "-o",
+        "wrong.xlsx",
+    ]);
+    assert_eq!((status, code.as_str()), (4, "E_ADDRESS_STALE"));
+    assert!(!work.exists("wrong.xlsx"));
+
+    work.ok(&[
+        "edit",
+        "cell",
+        "book.xlsx",
+        "Sales/B2",
+        "17",
+        "-o",
+        "revised.xlsx",
+    ]);
+    work.write("book.xlsx", &work.read("revised.xlsx"));
+
+    let (status, code) = parse_code(&[
+        "edit",
+        "commit",
+        "book.xlsx",
+        "view.txt",
+        "--error-format=json",
+        "-o",
+        "stale.xlsx",
+    ]);
+    assert_eq!((status, code.as_str()), (4, "E_ADDRESS_STALE"));
+    assert!(!work.exists("stale.xlsx"));
+
+    let (status, code) = parse_code(&[
+        "edit",
+        "cell",
+        "book.xlsx",
+        "Sales/B2",
+        "18",
+        "--recalculate",
+        "--error-format=json",
+        "-o",
+        "recalc.xlsx",
+    ]);
+    assert_eq!((status, code.as_str()), (4, "E_CAPABILITY_MISSING"));
+    assert!(!work.exists("recalc.xlsx"));
+
+    let (status, code) = parse_code(&[
+        "edit",
+        "cell",
+        "book.xlsx",
+        "Sales/B2",
+        "18",
+        "--expect-sha256",
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "--error-format=json",
+        "-o",
+        "bad-sha.xlsx",
+    ]);
+    assert_eq!((status, code.as_str()), (4, "E_ADDRESS_STALE"));
+    assert!(!work.exists("bad-sha.xlsx"));
+
+    let (status, code) = parse_code(&[
+        "edit",
+        "cell",
+        "book.xlsx",
+        "MissingSheet/A1",
+        "1",
+        "--error-format=json",
+        "-o",
+        "missing.xlsx",
+    ]);
+    assert_eq!((status, code.as_str()), (4, "E_NOT_FOUND"));
+    assert!(!work.exists("missing.xlsx"));
+
+    let (status, code) = parse_code(&[
+        "edit",
+        "replace-text",
+        "doc.docx",
+        "--find",
+        "absent phrase",
+        "--replace",
+        "new",
+        "--error-format=json",
+        "-o",
+        "nomatch.docx",
+    ]);
+    assert_eq!((status, code.as_str()), (4, "E_NO_MATCH"));
+    assert!(!work.exists("nomatch.docx"));
+
+    #[cfg(feature = "server")]
+    {
+        use std::io::Cursor;
+        use weavon_server::mcp::serve_stream;
+        use weavon_server::{McpConfig, McpServer};
+        let server = McpServer::new(McpConfig {
+            root: Some(work.0.clone()),
+            allow_write: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let requests = [
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "test", "version": "1"}
+                }
+            }),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized"
+            }),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "edit",
+                    "arguments": {
+                        "path": "book.xlsx",
+                        "address": "Sales/B2",
+                        "operation": "commit",
+                        "value": edited,
+                        "output": "mcp-stale.xlsx"
+                    }
+                }
+            }),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "edit",
+                    "arguments": {
+                        "path": "book.xlsx",
+                        "address": "Sales/B2",
+                        "operation": "cell",
+                        "value": "19",
+                        "recalculate": true,
+                        "output": "mcp-calc.xlsx"
+                    }
+                }
+            }),
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "edit",
+                    "arguments": {
+                        "path": "book.xlsx",
+                        "address": "not-a-cell",
+                        "operation": "cell",
+                        "value": "19",
+                        "output": "mcp-addr.xlsx"
+                    }
+                }
+            }),
+        ];
+        let mut wire = String::new();
+        for req in &requests {
+            wire.push_str(&req.to_string());
+            wire.push('\n');
+        }
+        let mut out = Vec::new();
+        serve_stream(&server, &mut Cursor::new(wire.as_bytes()), &mut out).unwrap();
+        let replies: Vec<serde_json::Value> = String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(replies.len(), 4, "{replies:?}");
+
+        let diag_code = |reply: &serde_json::Value| -> String {
+            let result = &reply["result"];
+            assert_eq!(result["isError"], true, "{reply}");
+            let sc = &result["structuredContent"];
+            let text_val: serde_json::Value =
+                serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(&text_val, sc);
+            sc["diagnostics"][0]["code"].as_str().unwrap().to_owned()
+        };
+
+        assert_eq!(diag_code(&replies[1]), "E_ADDRESS_STALE");
+        assert!(!work.exists("mcp-stale.xlsx"));
+
+        assert_eq!(diag_code(&replies[2]), "E_CAPABILITY_MISSING");
+        assert!(!work.exists("mcp-calc.xlsx"));
+
+        assert_eq!(diag_code(&replies[3]), "E_ADDRESS");
+        assert!(!work.exists("mcp-addr.xlsx"));
+    }
+}

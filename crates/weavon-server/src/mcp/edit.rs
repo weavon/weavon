@@ -423,7 +423,7 @@ fn write_office(
         &mut calc,
     )?
     else {
-        return Err(ToolError::option("Ambiguous selection."));
+        return Err(ToolError::new("E_AMBIGUOUS", "Ambiguous selection."));
     };
     cx.check_deadline()?;
     if !fits(result.bytes.len(), cx) {
