@@ -5,11 +5,13 @@ from __future__ import annotations
 import html
 import json
 import re
+import shlex
 import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 
 from hygiene_docs import public_page
+from markdown_code import scan_markdown_code
 
 BANNED = re.compile(
     r"\b(?:print-grade|hardened|ergonomics?|fidelity|world-class|battle-tested|leverage|"
@@ -17,13 +19,26 @@ BANNED = re.compile(
     r"paradigm|substrate|flywheel)\b", re.I,
 )
 OVERCLAIM = re.compile(r"\b(?:100/100|fidelity_score|zero leaks|0 leaks|leak-free|no leaks)\b", re.I)
-LOSSLESS_OFFICE = re.compile(r"\blossless\s+(?:DOCX|PPTX|Office|round-trip|conversion)\b", re.I)
+OVERCLAIM_DENIAL = re.compile(
+    r"\b(?:not|never|no|without|cannot|can't|rather than|instead of)\s+"
+    r"(?:(?:promise|guarantee|claim|assure|ensure|mean|imply)s?\s+)?$",
+    re.I,
+)
+LOSSLESS_OFFICE = re.compile(
+    r"\blossless\s+(?:DOCX|XLSX|PPTX|Office|Word|Excel|PowerPoint|round-trip|"
+    r"conversion\s+(?:of|to|for|from)\s+(?:DOCX|XLSX|PPTX|Office|Word|Excel|PowerPoint))\b",
+    re.I,
+)
+LOSSLESS_NEXT_WORD = re.compile(r"^(DOCX|XLSX|PPTX|Office|Word|Excel|PowerPoint|round-trip)\b", re.I)
 FUTURE_TARGET = re.compile(r"\bby v?(\d+\.\d+\.\d+)\b", re.I)
-QUOTED = re.compile(r'"[^"]*"|\'[^\']*\'')
+INLINE_MARKUP_RE = re.compile(r"[`*_]+")
+FACT_COMMENT_RE = re.compile(r"<!--\s*/?fact(?::[A-Za-z0-9_.-]+)?\s*-->")
 SCRIPT_RE = re.compile(r"<script\b([^>]*)>(.*?)</script>", re.S | re.I)
 STYLE_RE = re.compile(r"<style\b.*?</style>", re.S | re.I)
-JSONLD_TYPE_RE = re.compile(r"""\btype\s*=\s*["']application/ld\+json["']""", re.I)
+JSONLD_TYPE_RE = re.compile(r"""\btype\s*=\s*(?:["']application/ld\+json["']|application/ld\+json(?=\s|$|>))""", re.I)
 JSONLD_SKIP_KEYS = frozenset({"@context", "@type"})
+SITE_RELEASE = re.compile(r"\brelease\s+v?(\d+\.\d+\.\d+)\b", re.I)
+HISTORICAL_RELEASE = re.compile(r'historical\s+release|preserves\s+the\s+release|id="bench-release|href="#release"', re.I)
 RELEASE = re.compile(
     r"\b(?:Weavon (?:version )?v?|weavon(?:==|@)|weavon/weavon@v|ghcr\.io/weavon/weavon:v?|"
     r"weavon/weavon/releases/(?:tag|download)/v|rev:\s*v|gh release download v|"
@@ -31,7 +46,7 @@ RELEASE = re.compile(
 )
 ORACLE = re.compile(r"\bPandoc ([1-9]\.\d+(?:\.\d+)?)\b(?! (?:ms|s|and later|or (?:earlier|older)))", re.I)
 CRATES = re.compile(r"\b(\d+) workspace crates\b|\b(?:workspace|Weavon) (?:has|contains) (\d+) crates\b", re.I)
-FLAG = re.compile(r"(?<!\S)(--[a-z][a-z0-9-]*|-[a-zA-Z])(?=[\s=]|$)")
+FLAG_TOKEN = re.compile(r"^(--[a-z][a-z0-9-]*|-[a-zA-Z])(?:=|$)")
 EXAMPLE = re.compile(r"(?:^\s*(?:\$ )?|`|<code(?:\s[^>]*)?>)weavon\s+([^`<>|;\n]+)")
 SITE_OPTION = re.compile(r"(?:<code(?:\s[^>]*)?>|`)(--[a-z][a-z0-9-]*)(?=\s|=|`|</code>)")
 HELP = "crates/weavon-cli/cold_texts.txt"
@@ -101,32 +116,69 @@ def command_options(root: Path) -> dict[str, set[str]]:
     return commands
 
 
+def _shell_tokens(example: str) -> list[str]:
+    try:
+        return shlex.split(example)
+    except ValueError:
+        return example.split()
+
+
 def command_errors(example: str, commands: dict[str, set[str]], topics: set[str] | None = None) -> list[str]:
-    words = example.split()
+    words = _shell_tokens(example)
     name = words[0] if words else "convert"
+    arg_start = 1
     if name == "help":
         valid_topics = BUILTIN_HELP_TOPICS if topics is None else topics
         if len(words) == 1 or words[1] in valid_topics:
             return []
         name = words[1]
+        arg_start = 2
     if name == "verify":
         if words[1:2] != ["evidence"]:
             return ["expected 'weavon verify evidence BUNDLE'"]
         allowed = {"--format", "--verify-key", "--json", "--error-format"}
+        arg_start = 2
     elif name in {"version", "selftest", "licenses", "licences", "lua"}:
         return []
     else:
         if not re.fullmatch("[a-z][a-z0-9-]*", name):
             name = "convert"
+            arg_start = 0
         if words[:2] == ["setup", "git"]:
             name = "git-setup"
+            arg_start = 2
         if name not in commands:
             if words[0] == "help":
                 return [f"unknown help topic 'weavon help {name}'"]
             return [f"unknown command 'weavon {name}'"]
         allowed = commands[name]
-    flags = FLAG.findall(QUOTED.sub("", example.partition(" -- ")[0]))
+    flags: list[str] = []
+    for token in words[arg_start:]:
+        if token == "--":
+            break
+        match = FLAG_TOKEN.match(token)
+        if match:
+            flags.append(match.group(1))
     return [f"unknown option '{flag}' for 'weavon {name}'" for flag in flags if flag not in allowed]
+
+
+def _mask_markdown_history(text: str, rel: str) -> str:
+    def blank(match: re.Match[str]) -> str:
+        return "\n" * match[0].count("\n")
+
+    masked = re.sub(r"<!-- facts:history-start -->.*?<!-- facts:history-end -->", blank, text, flags=re.S)
+    history = False
+    out: list[str] = []
+    for line in masked.splitlines(keepends=True):
+        if line.startswith("## "):
+            history = (rel == "docs/ISSUES.md" and line.startswith("## Closed rows")) or (
+                rel == "docs/BENCHMARKS.md" and line.startswith("## First ")
+            )
+        if history or "<!-- history -->" in line:
+            out.append("\n" if line.endswith("\n") else "")
+        else:
+            out.append(line)
+    return "".join(out)
 
 
 def _jsonld_strings(value: object) -> list[str]:
@@ -141,6 +193,9 @@ def _jsonld_strings(value: object) -> list[str]:
         out = []
         for key, item in value.items():
             if key in JSONLD_SKIP_KEYS:
+                continue
+            if key == "softwareVersion" and isinstance(item, str):
+                out.append(f"Weavon {item}")
                 continue
             out.extend(_jsonld_strings(item))
         return out
@@ -204,19 +259,59 @@ def check_public_copy(root: Path, tracked: list[str]) -> list[str]:
         if not (public_page(rel) or rel in {"site/feed.xml", HELP, REGISTRY}) or not (root / rel).is_file():
             continue
         text = (root / rel).read_text(encoding="utf-8")
+        is_md = rel.endswith(".md")
+        fence_line_set: set[int] = set()
+        if is_md:
+            masked_md = _mask_markdown_history(text, rel)
+            code_ranges, fence_line_set = scan_markdown_code(masked_md)
+            if "fact" in masked_md:
+                reported_md_fact_lines: set[tuple[int, str]] = set()
+                for code_range in code_ranges:
+                    segment = masked_md[code_range.start : code_range.end]
+                    for match in FACT_COMMENT_RE.finditer(segment):
+                        ln = masked_md.count("\n", 0, code_range.start + match.start()) + 1
+                        key = (ln, code_range.kind)
+                        if key in reported_md_fact_lines:
+                            continue
+                        reported_md_fact_lines.add(key)
+                        where = "Markdown fenced code block" if code_range.kind == "fence" else "Markdown code span"
+                        findings.append(
+                            f"{rel}:{ln}: move fact comment out of {where} so it does not render literally"
+                        )
+        prev_lossless: tuple[int, str] | None = None
         for number, line in copy_lines(text, rel):
             prefix = f"{rel}:{number}: "
+            in_fence = is_md and number in fence_line_set
+            if in_fence:
+                prev_lossless = None
             is_jsonld = line.startswith("<!-- json-ld --> ")
             visible = html.unescape(re.sub(r"<[^>]+>", " ", line))
             visible = " ".join(visible.split())
             prose = re.sub(r"\b\d+ by \d+ landscape\b|`landscape`, `portrait`", "", visible)
             for term in BANNED.findall(prose):
                 findings.append(prefix + f"replace '{term}' with plain language")
-            if rel != "docs/UPGRADE-0.4.md":
-                for term in OVERCLAIM.findall(prose):
-                    findings.append(prefix + f"replace '{term}' with factual check or event wording")
+            for match in OVERCLAIM.finditer(prose):
+                term = match.group(0)
+                if rel == "docs/UPGRADE-0.4.md" and term.lower() == "fidelity_score":
+                    continue
+                before = prose[: match.start()]
+                clause = before.rsplit(".", 1)[-1].rsplit(";", 1)[-1]
+                if OVERCLAIM_DENIAL.search(clause):
+                    continue
+                findings.append(prefix + f"replace '{term}' with factual check or event wording")
             for term in LOSSLESS_OFFICE.findall(prose):
                 findings.append(prefix + f"replace '{term}' because Office conversion is not lossless")
+            if prev_lossless is not None and visible:
+                next_match = LOSSLESS_NEXT_WORD.match(visible)
+                if next_match:
+                    findings.append(
+                        f"{rel}:{prev_lossless[0]}: replace '{prev_lossless[1]} {next_match.group(1)}' because Office conversion is not lossless"
+                    )
+            if not visible or in_fence:
+                prev_lossless = None
+            else:
+                tail = re.search(r"\b(lossless)$", visible, re.I)
+                prev_lossless = (number, tail.group(1)) if tail else None
             measured = rel.startswith("site/") and 'id="bench-v02-v03-changes"' in line
             if not measured:
                 for pattern, expected, label in facts:
@@ -224,7 +319,13 @@ def check_public_copy(root: Path, tracked: list[str]) -> list[str]:
                         actual = next(value for value in match.groups() if value)
                         if actual != expected:
                             findings.append(prefix + f"stale {label} {actual}, expected {expected}")
-                for match in FUTURE_TARGET.finditer(visible):
+                if rel.startswith("site/") and not HISTORICAL_RELEASE.search(line):
+                    for match in SITE_RELEASE.finditer(visible):
+                        actual = match.group(1)
+                        if actual != version:
+                            findings.append(prefix + f"stale Weavon {actual}, expected {version}")
+                plain_visible = INLINE_MARKUP_RE.sub("", visible)
+                for match in FUTURE_TARGET.finditer(plain_visible):
                     target = tuple(int(part) for part in match.group(1).split("."))
                     if target <= version_tuple:
                         findings.append(prefix + f"stale future target '{match.group(0)}' at version {version}")

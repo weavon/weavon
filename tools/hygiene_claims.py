@@ -43,12 +43,22 @@ VSCODE_LSP_RE = re.compile(r"""["']lsp["']""")
 C_NAME_RE = re.compile(r"`(weavon_[a-z0-9_]+)`")
 CODE_NAME_RE = re.compile(r"`(\w+)`")
 PUBLISH_WORKFLOW = ".github/workflows/publish.yml"
-PYO3_PUBLISH_RE = re.compile(r"""WEAVON_PYTHON_NATIVE\s*:\s*["']?1["']?|\bmaturin\b""")
+WHEEL_JOBS = ("build-python-wheels", "build-python-wheels-linux")
+PYO3_ENV_RE = re.compile(r"""WEAVON_PYTHON_NATIVE\s*:\s*["']?([^"'#\s]+)["']?""")
+PYO3_PUBLISH_RE = re.compile(r"""WEAVON_PYTHON_NATIVE\s*:\s*["']?(?:1|true|yes)["']?|\bmaturin\b""", re.I)
 PYPI_STALE_WHEEL_RE = re.compile(
     r"\bctypes\s+wheels?\b|\boptional\s+(?:source\s+)?PyO3\b"
     r"|\bPyO3\s+(?:bindings?|module|extension)\s+(?:build|builds)\s+from\s+source\b"
-    r"|\blibweavon_c`?\s+wheel\s*\(`?ctypes`?\)"
-    r"|\bPyPI\s+wheel\s+calls\s+`?libweavon_c`?\s+through\s+`?ctypes`?",
+    r"|\blibweavon_c\s+wheel\s*\(ctypes\)"
+    r"|\bPyPI\s+wheel\s+calls\s+libweavon_c\s+through\s+ctypes\b",
+    re.IGNORECASE,
+)
+PYPI_NATIVE_WHEEL_RE = re.compile(
+    r"\bwheels\s+for\s+macOS,\s*Linux\s+and\s+Windows\s+have\s+the\s+native\s+extension\b"
+    r"|\bPrebuilt\s+Python\s+PyO3\s+wheels?\b"
+    r"|\bprebuilt\s+(?:Python\s+)?wheels\s+(?:bundle|with)\s+the\s+native\s+PyO3\s+extension\b"
+    r"|\bnative\s+PyO3\s+wheels?\b"
+    r"|\bwheels\s+bundle\s+weavon\._native\b",
     re.IGNORECASE,
 )
 PYPI_WHEEL_FILES = (
@@ -65,7 +75,37 @@ SDK_PARITY_FILES = (
     "site/pandoc-python-node-bindings.html",
     "site/pandoc-wasm-browser.html",
 )
-BYTE_IDENTICAL_RE = re.compile(r"\bbyte-identical\b", re.IGNORECASE)
+BYTE_IDENTICAL_RE = re.compile(
+    r"\b(?:byte[- ]identical|byte[- ]for[- ]byte|exact bytes)\b",
+    re.IGNORECASE,
+)
+SDK_TEXT_SCOPE_RE = re.compile(r"\btext\b", re.IGNORECASE)
+SDK_BLANKET_PARITY_RE = re.compile(
+    r"\b(?:all|every)\s+(?:outputs?|formats?|conversions?)\b"
+    r"|\bincluding\s+(?:(?:text|structured|packaged)\s+and\s+)?(?:packaged\s+)?(?:archives?|zips?)\b"
+    r"|\b(?:text\s+and\s+(?:packaged\s+)?archives?|archives?\s+and\s+text)\b[^.;]*\b(?:byte[- ]identical|byte[- ]for[- ]byte|exact bytes)\b"
+    r"|\b(?:archives?|zips?)\s+(?:are|is|match(?:es)?)\s+(?:byte[- ]identical|byte[- ]for[- ]byte|exact bytes)\b",
+    re.IGNORECASE,
+)
+SDK_QUALIFICATION_RE = re.compile(
+    r"\b(?:"
+    r"(?:by|match(?:es)?\s+by|compar(?:e|ed|ing)\s+by)\s+(?:parsed\s+|archive\s+)?contents?"
+    r"|archive\s+(?:contents?|differences?|entries|members)"
+    r"|(?:independent\s+of|regardless\s+of)\s+key\s+order"
+    r"|parsed\s+content"
+    r"|rather\s+than\s+(?:raw\s+)?zip\s+byte"
+    r"|not\s+(?:raw\s+)?zip\s+bytes?"
+    r"|except\s+(?:for\s+)?(?:structured|archives?|zip)"
+    r")\b",
+    re.IGNORECASE,
+)
+SDK_CLAUSE_SPLIT_RE = re.compile(r"[;!?]+|\.(?:\s+|$)")
+HTML_BLOCK_RE = re.compile(
+    r"<(p|dd|li|td|th|h[1-6]|figcaption)\b[^>]*>.*?</\1>",
+    re.IGNORECASE | re.DOTALL,
+)
+MD_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s+")
+INLINE_STRIP_RE = re.compile(r"[`*_]+")
 
 STALE_CLAIMS = (
     ("docs/NATIVE_FEATURES.md", "have no address yet", "slides have `pN/bM` addresses and spreadsheets have `SHEET/CELL:CELL`"),
@@ -142,18 +182,65 @@ def _non_history_lines(text: str) -> Iterator[tuple[int, str]]:
             in_history = False
 
 
+def _wheel_job_states(workflow_text: str) -> tuple[dict[str, tuple[bool, int]], list[str]]:
+    job_states: dict[str, tuple[bool, int]] = {}
+    current_job: str | None = None
+    for lineno, line in enumerate(workflow_text.splitlines(), 1):
+        job_match = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+        if job_match:
+            name = job_match.group(1)
+            current_job = name if name in WHEEL_JOBS else None
+            if current_job is not None:
+                job_states.setdefault(current_job, (False, lineno))
+            continue
+        if current_job is not None:
+            env_match = PYO3_ENV_RE.search(line)
+            if env_match:
+                val = env_match.group(1).strip().lower()
+                enabled = val in {"1", "true", "yes"}
+                job_states[current_job] = (enabled, lineno)
+            elif re.search(r"\bmaturin\b", line):
+                job_states[current_job] = (True, lineno)
+    if not job_states:
+        env_match = PYO3_ENV_RE.search(workflow_text)
+        if env_match:
+            enabled = env_match.group(1).strip().lower() in {"1", "true", "yes"}
+            line = workflow_text.count("\n", 0, env_match.start()) + 1
+            return {"default": (enabled, line)}, []
+        if PYO3_PUBLISH_RE.search(workflow_text):
+            return {"default": (True, 1)}, []
+        return {}, []
+    problems: list[str] = []
+    values = {state for state, _ in job_states.values()}
+    if len(values) > 1:
+        line = min(lineno for _, lineno in job_states.values())
+        problems.append(
+            f"{PUBLISH_WORKFLOW}:{line}: Python wheel jobs disagree on WEAVON_PYTHON_NATIVE"
+        )
+    return job_states, problems
+
+
 def check_pypi_wheel_claims(root: Path) -> list[str]:
     workflow = root / PUBLISH_WORKFLOW
-    if not workflow.is_file() or not PYO3_PUBLISH_RE.search(workflow.read_text(encoding="utf-8")):
+    if not workflow.is_file():
         return []
-    findings: list[str] = []
+    job_states, findings = _wheel_job_states(workflow.read_text(encoding="utf-8"))
+    if not job_states:
+        return []
+    native_enabled = all(state for state, _ in job_states.values())
+    pattern = PYPI_STALE_WHEEL_RE if native_enabled else PYPI_NATIVE_WHEEL_RE
+    reason = (
+        f"contradicts {PUBLISH_WORKFLOW} which builds native PyO3 wheels"
+        if native_enabled
+        else f"contradicts {PUBLISH_WORKFLOW} which disables native PyO3 wheels"
+    )
     candidates: list[str] = []
-    for pattern in PYPI_WHEEL_FILES:
-        if "*" not in pattern:
-            if (root / pattern).is_file():
-                candidates.append(pattern)
+    for file_pattern in PYPI_WHEEL_FILES:
+        if "*" not in file_pattern:
+            if (root / file_pattern).is_file():
+                candidates.append(file_pattern)
         else:
-            parent_str, suffix = pattern.split("/*", 1)
+            parent_str, suffix = file_pattern.split("/*", 1)
             parent = root / parent_str
             if parent.is_dir():
                 for path in sorted(parent.rglob(f"*{suffix}")):
@@ -162,12 +249,58 @@ def check_pypi_wheel_claims(root: Path) -> list[str]:
     for rel in sorted(set(candidates)):
         text = (root / rel).read_text(encoding="utf-8", errors="replace")
         for lineno, line in _non_history_lines(text):
-            match = PYPI_STALE_WHEEL_RE.search(line)
+            plain = html.unescape(TAG_RE.sub("", line))
+            plain = INLINE_STRIP_RE.sub("", plain)
+            match = pattern.search(plain)
             if match:
-                findings.append(
-                    f"{rel}:{lineno}: '{match.group(0)}' contradicts {PUBLISH_WORKFLOW} which builds native PyO3 wheels"
-                )
+                findings.append(f"{rel}:{lineno}: '{match.group(0)}' {reason}")
     return findings
+
+
+def _sdk_blocks(rel: str, text: str) -> Iterator[tuple[int, str]]:
+    if rel.endswith(".html"):
+        matches = list(HTML_BLOCK_RE.finditer(text))
+        if matches:
+            for block in matches:
+                line = text.count("\n", 0, block.start()) + 1
+                flat = html.unescape(" ".join(TAG_RE.sub(" ", block.group(0)).split()))
+                yield line, flat
+            return
+    for paragraph in PARAGRAPH_RE.finditer(text):
+        start_line = text.count("\n", 0, paragraph.start()) + 1
+        lines = paragraph.group(0).splitlines()
+        if rel.endswith(".md") and any(MD_LIST_ITEM_RE.match(item) for item in lines):
+            buf_start = start_line
+            buf: list[str] = []
+            for idx, item in enumerate(lines):
+                if MD_LIST_ITEM_RE.match(item) and buf:
+                    flat = html.unescape(" ".join(TAG_RE.sub(" ", " ".join(buf)).split()))
+                    yield buf_start, flat
+                    buf_start = start_line + idx
+                    buf = [item]
+                else:
+                    if not buf:
+                        buf_start = start_line + idx
+                    buf.append(item)
+            if buf:
+                flat = html.unescape(" ".join(TAG_RE.sub(" ", " ".join(buf)).split()))
+                yield buf_start, flat
+            continue
+        flat = html.unescape(" ".join(TAG_RE.sub(" ", paragraph.group(0)).split()))
+        yield start_line, flat
+
+
+def _sdk_parity_is_qualified(flat: str) -> bool:
+    if "docs/ISSUES.md" not in flat:
+        return False
+    if SDK_BLANKET_PARITY_RE.search(flat):
+        return False
+    if not SDK_QUALIFICATION_RE.search(flat):
+        return False
+    for clause in SDK_CLAUSE_SPLIT_RE.split(flat):
+        if BYTE_IDENTICAL_RE.search(clause) and not SDK_TEXT_SCOPE_RE.search(clause):
+            return False
+    return True
 
 
 def check_sdk_parity_claims(root: Path) -> list[str]:
@@ -177,10 +310,8 @@ def check_sdk_parity_claims(root: Path) -> list[str]:
         if not path.is_file():
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
-        for paragraph in PARAGRAPH_RE.finditer(text):
-            flat = html.unescape(" ".join(TAG_RE.sub(" ", paragraph.group(0)).split()))
-            if BYTE_IDENTICAL_RE.search(flat) and "docs/ISSUES.md" not in flat:
-                line = text.count("\n", 0, paragraph.start()) + 1
+        for line, flat in _sdk_blocks(rel, text):
+            if BYTE_IDENTICAL_RE.search(flat) and not _sdk_parity_is_qualified(flat):
                 findings.append(
                     f"{rel}:{line}: unqualified 'byte-identical' SDK claim; qualify text, structured data, and archive parity and cite docs/ISSUES.md"
                 )

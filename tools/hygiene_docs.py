@@ -138,7 +138,7 @@ def check_architecture_crates(root: Path) -> list[str]:
     if not manifest.is_file() or not arch.is_file():
         return []
     members = tomllib.loads(manifest.read_text(encoding="utf-8")).get("workspace", {}).get("members", [])
-    workspace_crates = {Path(member).name for member in members if member.startswith("crates/")}
+    workspace_crates = {Path(member).name for member in members}
     if not workspace_crates:
         return []
     text = arch.read_text(encoding="utf-8")
@@ -150,6 +150,7 @@ def check_architecture_crates(root: Path) -> list[str]:
     end = text.find("\n## ", start + len(heading))
     section = text[start : end if end >= 0 else len(text)]
     documented: dict[str, int] = {}
+    findings: list[str] = []
     for offset, line in enumerate(section.splitlines()):
         match = FIRST_CELL_RE.match(line)
         if not match:
@@ -158,8 +159,11 @@ def check_architecture_crates(root: Path) -> list[str]:
         if not names:
             continue
         crate = names[0]
-        documented.setdefault(crate, section_line + offset)
-    findings = [
+        if crate in documented:
+            findings.append(f"docs/ARCHITECTURE.md:{section_line + offset}: duplicate crate '{crate}' in docs/ARCHITECTURE.md")
+        else:
+            documented[crate] = section_line + offset
+    findings += [
         f"docs/ARCHITECTURE.md:{section_line}: workspace crate '{crate}' in Cargo.toml is missing from docs/ARCHITECTURE.md"
         for crate in sorted(workspace_crates - set(documented))
     ]

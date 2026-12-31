@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -66,6 +68,94 @@ class TestSuiteResultScopeTests(unittest.TestCase):
             "## [0.1.0] - 2026-12-01\n\n- Fix a reader.\n"
         )
         self.assertEqual(self.unscoped_lines(text), [5])
+
+
+class StructuredMarkdownCodeSpanTests(unittest.TestCase):
+    def test_inline_code_spans_check_pandoc_version_and_keep_aliases(self) -> None:
+        root = Path(tempfile.mkdtemp(prefix="weavon-facts-span-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        repo = site_data._REPO
+        ver = repo["weavonVersion"]
+        msrv = repo["msrv"]
+        tc = repo["rustToolchain"]
+        pver = repo["pandocVersion"]
+        (root / "Cargo.toml").write_text(
+            f'[workspace.package]\nversion = "{ver}"\nrust-version = "{msrv}"\n',
+            encoding="utf-8",
+        )
+        (root / "rust-toolchain.toml").write_text(
+            f'[toolchain]\nchannel = "{tc}"\n',
+            encoding="utf-8",
+        )
+        for rel in check_facts.PR.MANIFESTS:
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("", encoding="utf-8")
+        (root / "bindings/node").mkdir(parents=True)
+        readme = root / "bindings/node/README.md"
+        open_tag = "<!-- " + "fact:pandoc_version -->"
+        close_tag = "<!-- " + "/fact -->"
+        alias = check_facts._PANDOC_ALIASES[0]
+        readme.write_text(
+            f'Pass `compat: "pandoc"` or `compat: "pandoc-{OTHER}"` for {open_tag}Pandoc {pver}{close_tag}. '
+            f'`"{alias}"` stays as an alias of `"pandoc-{pver}"`.\n',
+            encoding="utf-8",
+        )
+        findings, _ = check_facts._check_structured_manifests(root, repo)
+        node_findings = [
+            (f.fact, f.path, f.line, f.status, f.found, f.expected)
+            for f in findings
+            if f.path == "bindings/node/README.md"
+        ]
+        self.assertEqual(
+            node_findings,
+            [
+                ("pandoc_version", "bindings/node/README.md", 1, "stale", OTHER, pver),
+                ("pandoc_version", "bindings/node/README.md", 1, "ok", pver, pver),
+            ],
+        )
+        readme.write_text(
+            f'Pass `compat: "pandoc"` or `compat: "pandoc-{pver}"` for {open_tag}Pandoc {pver}{close_tag}. '
+            f'`"{alias}"` stays as an alias of `"pandoc-{pver}"`.\n',
+            encoding="utf-8",
+        )
+        findings, _ = check_facts._check_structured_manifests(root, repo)
+        node_findings = [
+            (f.fact, f.path, f.line, f.status, f.found, f.expected)
+            for f in findings
+            if f.path == "bindings/node/README.md"
+        ]
+        self.assertEqual(
+            node_findings,
+            [
+                ("pandoc_version", "bindings/node/README.md", 1, "ok", pver, pver),
+                ("pandoc_version", "bindings/node/README.md", 1, "ok", pver, pver),
+            ],
+        )
+
+    def test_fact_markers_in_multiline_code_span_and_blockquoted_fences_fail(self) -> None:
+        open_tag = "<!-- " + "fact:pandoc_version_num -->"
+        close_tag = "<!-- " + "/fact -->"
+        pver = site_data._REPO["pandocVersion"]
+
+        multiline = f"Pass `version\npandoc {open_tag}{pver}{close_tag}`.\n"
+        findings_ml = check_facts._fact_markers_in_markdown_code("README.md", multiline)
+        self.assertEqual([(f.fact, f.line, f.status) for f in findings_ml], [("bound_span_in_code", 2, "stale")])
+
+        quoted_fence = f"> ```text\n> {open_tag}{pver}{close_tag}\n> ```\n"
+        findings_qf = check_facts._fact_markers_in_markdown_code("README.md", quoted_fence)
+        self.assertEqual([(f.fact, f.line, f.status) for f in findings_qf], [("bound_span_in_code", 2, "stale")])
+
+        nested_tilde = f"> > ~~~\n> > {open_tag}{pver}{close_tag}\n> > ~~~\n"
+        findings_nt = check_facts._fact_markers_in_markdown_code("README.md", nested_tilde)
+        self.assertEqual([(f.fact, f.line, f.status) for f in findings_nt], [("bound_span_in_code", 2, "stale")])
+
+        clean_prose = (
+            f"Weavon targets {open_tag}{pver}{close_tag} in `compat` mode.\n\n"
+            f"> ```text\n> plain code\n> ```\n\n"
+            f"Version {open_tag}{pver}{close_tag} stays clean outside code.\n"
+        )
+        self.assertEqual(check_facts._fact_markers_in_markdown_code("README.md", clean_prose), [])
 
 
 if __name__ == "__main__":

@@ -327,8 +327,8 @@ weavon extract paper.pdf --format chunks --max-tokens 512 -o paper.jsonl</code><
 <pre><code>weavon extract https://example.com/post --allow-network --main-content -o post.md
 weavon redact contract.docx --profile all --typed-placeholders --report json -o safe.md
 weavon chunk safe.md --max-tokens 512 -o chunks.jsonl</code></pre>
-<p class="prose"><code>weavon redact</code> removes personal data, API secrets, custom terms, and image metadata with an audit report. Every literal term must match the input, and <code>--verify</code> checks the written output for remaining matches.</p>
-<p class="prose small muted">Native PPTX extraction omits speaker notes and hidden slides by default. Pass <code>-f pptx+x_notes</code> or <code>-f pptx+x_hidden</code> to include either one.</p>
+<p class="prose"><code>weavon redact</code> removes personal data, secrets, custom terms, and image metadata with an audit report. <code>--verify</code> checks the redacted result before writing it, and development builds require every literal term to match.</p>
+<p class="prose small muted">In development builds on <code>main</code>, native PPTX extraction omits speaker notes and hidden slides by default. Pass <code>-f pptx+x_notes</code> or <code>-f pptx+x_hidden</code> to include either one.</p>
 </section>
 <section id="where-markitdown-wins" aria-labelledby="where-markitdown-wins-title">
 <h2 id="where-markitdown-wins-title">Where MarkItDown is the better choice</h2>
@@ -361,7 +361,7 @@ weavon chunk safe.md --max-tokens 512 -o chunks.jsonl</code></pre>
         "faqs": [
             ("Can Weavon extract web URLs like MarkItDown?", "Yes. Run `weavon extract https://example.com --allow-network --main-content` to fetch a web page and write clean Markdown."),
             ("Does Weavon work from Python if my app is written in Python?", "Yes. Run `pip install weavon` for native in-process bindings without spawning a subprocess."),
-            ("What does weavon redact remove?", "`weavon redact` removes personal data, API secrets, custom terms, glob patterns, and EXIF, PNG, or GIF metadata with an audit report. Every literal term must match the input, and `--verify` checks the output for remaining matches."),
+            ("What does weavon redact remove?", "`weavon redact` removes personal data, secrets, custom terms, glob patterns, and EXIF, PNG, or GIF metadata with an audit report. `--verify` checks the redacted result before writing it."),
             ("When should I keep MarkItDown instead?", "Keep MarkItDown if you need built-in audio transcription, image captioning via vision LLMs, or Azure Document Intelligence inside a Python stack."),
         ],
     }

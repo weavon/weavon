@@ -58,7 +58,7 @@ The [changelog](CHANGELOG.md#033---2026-12-26) lists every item.
 | Command line, multilingual, and fixes | Single flat help list, basic script coverage | `--max-memory` for one native conversion, a memory limit for each `weavon server` conversion and `weavon mcp` tool call, `weavon mcp --max-input`, grouped `weavon --help` with typo suggestions, `weavon build` `dist/` defaults, proxy and `--from DIR` font setup, CJK, RTL, and emoji ZWJ fixes (with opt-in `shaper-harfrust` for Thai and Devanagari), stricter `--sandbox` for Typst and Org includes, LSP, MCP, and RST crash fixes, and a fix for macOS APFS `ENOATTR` errors |
 | Bindings, packages, and Rust version | <!-- facts:history-start -->5 release targets, Rust 1.99<!-- facts:history-end -->, Python ctypes, Node.js WASM | <!-- fact:release_targets -->7<!-- /fact --> release targets with static Linux musl, Rust <!-- fact:msrv -->1.88<!-- /fact --> MSRV, `cargo install weavon-cli` on crates.io, prebuilt C ABI archives with cancel and timeout (`weavon_convert_ex`), Python and Node.js timeouts, and `weavon/ast` |
 
-On <!-- fact:bench_where -->a GitHub Actions macOS ARM64 runner<!-- /fact -->, `<!-- fact:measured_version_v -->v0.3.3<!-- /fact -->` is <!-- fact:speed_geomean_x -->28x<!-- /fact --> faster than
+On <!-- fact:bench_where -->a GitHub Actions macOS ARM64 runner<!-- /fact -->, <!-- fact:measured_version_v -->v0.3.3<!-- /fact --> is <!-- fact:speed_geomean_x -->28x<!-- /fact --> faster than
 <!-- fact:measured_pandoc -->Pandoc 3.15<!-- /fact --> as the geometric mean of <!-- fact:wall_count -->11<!-- /fact --> workloads, with a range of
 <!-- fact:speed_range -->17x to 43x<!-- /fact -->. Markdown to HTML takes
 <!-- fact:wall.md-html.weavon_ms -->52.29 ms<!-- /fact -->, and DOCX to JSON takes <!-- fact:wall.docx-json.weavon_ms -->34.19 ms<!-- /fact -->. The shipped macOS ARM64 binary is
@@ -308,7 +308,7 @@ select the mode.
 
 Versioned `--compat` aliases from earlier releases also remain accepted, so
 scripts from <!-- facts:history-start -->v0.2.0<!-- facts:history-end --> keep working. In compatibility mode, the first line of
-`pandoc --version` is `pandoc <!-- fact:pandoc_version_num -->3.15<!-- /fact -->`, and the second line names Weavon.
+`pandoc --version` is `pandoc 3.15`, and the second line names Weavon.
 Compatibility mode makes no network request that Pandoc does not make.
 
 If you compare output with Pandoc 3.10 or older, add
@@ -588,11 +588,11 @@ gives the design.
   `--pdf-watermark` adds a watermark, and `--pdf-bates` adds Bates numbers.
   `--pdf-check` runs built-in structural compliance checks for PDF/A-2u and
   PDF/UA-1 (not an external veraPDF certification). `weavon redact --verify`
-  reads the output again and checks for matches. Every literal term must
+  checks the redacted result before writing it. Every literal term must
   match the input. Review the result before sharing it.
-- **Slide handouts.** Native PPTX exports omit speaker notes and hidden
-  slides. Use `-f pptx+x_notes` or `-f pptx+x_hidden` to include either one.
-  A PPTX round trip keeps both.
+- **Slide handouts.** In development builds on `main`, native PPTX exports
+  omit speaker notes and hidden slides. Use `-f pptx+x_notes` or
+  `-f pptx+x_hidden` to include either one. A PPTX round trip keeps both.
 - **Editor services.** `weavon lsp` gives editor diagnostics with exact
   source ranges, `weavon preview` shows a live preview that scrolls together
   with the editor, and `weavon mcp` connects tools through the Model Context

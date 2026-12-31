@@ -76,7 +76,7 @@
 html = pypandoc.convert_text("# Hello", "html", format="md")
 pypandoc.convert_file("report.md", "pdf", outputfile="report.pdf")</code></pre>
 <p class="prose">Need native operations? Import <code>weavon</code> directly for <code>diff</code>, <code>chunk</code>, <code>lint</code>, and typed bottom-up AST filters with <code>parse</code>, <code>walk</code>, and <code>render</code>.</p>
-<p class="prose small muted">PDF calls fail when loaded fonts lack a character and list missing code points, while diagnostic previews report <code>W_PDF_GLYPH_MISSING</code>. PPTX input omits speaker notes and hidden slides unless you pass <code>pptx+x_notes+x_hidden</code>.</p>
+<p class="prose small muted">In development builds on <code>main</code>, PDF calls fail when loaded fonts lack a character and list missing code points (diagnostic previews report <code>W_PDF_GLYPH_MISSING</code>), and native PPTX input omits speaker notes and hidden slides unless you pass <code>pptx+x_notes+x_hidden</code>.</p>
 </section>
 <section id="node" aria-labelledby="node-title">
 <h2 id="node-title">Node.js with WebAssembly, optional N-API, and Vite</h2>
