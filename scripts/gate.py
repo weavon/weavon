@@ -1354,6 +1354,23 @@ def _package_name_from_artifact(message: dict, manifest_dir: Path) -> str:
     return manifest_dir.name
 
 
+def _rendered_compiler_messages(stdout: str) -> str:
+    rendered: list[str] = []
+    for line in stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if record.get("reason") != "compiler-message":
+            continue
+        text = (record.get("message") or {}).get("rendered")
+        if text:
+            rendered.append(text)
+    return "".join(rendered)
+
+
 def discover_workspace_test_binaries(ctx: GateContext) -> tuple[list[TestBinary], int]:
     """Compile all workspace tests once and return the test executables from Cargo's JSON stream."""
     argv = ["cargo", "test", "--workspace", "--locked", "--no-run", "--message-format=json"]
@@ -1366,10 +1383,18 @@ def discover_workspace_test_binaries(ctx: GateContext) -> tuple[list[TestBinary]
         stderr=subprocess.PIPE if ctx.log_path is not None else None,
         text=True,
     )
-    if ctx.log_path is not None and proc.stderr:
+    diagnostics = _rendered_compiler_messages(proc.stdout or "") if proc.returncode != 0 else ""
+    if ctx.log_path is not None and (proc.stderr or diagnostics):
         with _LOG_LOCK, open(ctx.log_path, "a", encoding="utf-8") as stream:
             stream.write(f"$ {' '.join(argv)}\n")
-            stream.write(proc.stderr)
+            if proc.stderr:
+                stream.write(proc.stderr)
+            if diagnostics:
+                stream.write(diagnostics)
+    elif diagnostics:
+        with _LOG_LOCK:
+            sys.stderr.write(diagnostics)
+            sys.stderr.flush()
     if proc.returncode != 0:
         return [], proc.returncode
     seen: set[str] = set()
@@ -1454,14 +1479,21 @@ def _run_test_binary(
             with _LOG_LOCK:
                 sys.stdout.write(f"--- FAIL {binary.package}/{binary.name} (exit {proc.returncode}) ---\n{out}")
                 sys.stdout.flush()
+        if proc.returncode == 0:
+            return binary, 0, ""
         return binary, proc.returncode, out
     proc = subprocess.run(argv, cwd=binary.manifest_dir, env=env)
     return binary, proc.returncode, ""
 
 
+def _parallel_test_schedule(budget: int, binary_count: int) -> tuple[int, int]:
+    budget = max(1, budget)
+    workers = min(budget, 4, max(1, binary_count))
+    per_bin_threads = max(1, budget // workers)
+    return workers, per_bin_threads
+
+
 def _conformance_env(ctx: GateContext) -> tuple[dict[str, str], Result | None]:
-    if existing := os.environ.get("WEAVON_CONFORMANCE_BIN"):
-        return {"WEAVON_CONFORMANCE_BIN": existing}, None
     if ctx.profile in ("ci", "platform") and not ctx.update_spec:
         build = ["cargo", "build", "--locked", "--release", "-p", "weavon-cli", "--bin", "weavon"]
         code, _ = run_cmd(build, ctx)
@@ -1471,6 +1503,8 @@ def _conformance_env(ctx: GateContext) -> tuple[dict[str, str], Result | None]:
         if not binary.is_file():
             return {}, failed(f"optimized weavon binary missing at {binary}")
         return {"WEAVON_CONFORMANCE_BIN": str(binary.resolve())}, None
+    if existing := os.environ.get("WEAVON_CONFORMANCE_BIN"):
+        return {"WEAVON_CONFORMANCE_BIN": existing}, None
     return {}, None
 
 
@@ -1510,8 +1544,7 @@ def check_rust_tests(ctx: GateContext) -> Result:
     )
 
     budget = _test_thread_budget()
-    workers = max(1, min(budget, 4))
-    per_bin_threads = 2 if budget >= 2 else 1
+    workers, per_bin_threads = _parallel_test_schedule(budget, len(parallel_bins))
     failures: list[str] = []
 
     if parallel_bins:
@@ -1522,12 +1555,15 @@ def check_rust_tests(ctx: GateContext) -> Result:
                     failures.append(f"{binary.package}/{binary.name}")
         else:
             with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-                results = list(
-                    pool.map(lambda b: _run_test_binary(ctx, b, per_bin_threads, capture=True), parallel_bins)
-                )
-            for binary, code, _ in results:
-                if code != 0:
-                    failures.append(f"{binary.package}/{binary.name}")
+                pending = {
+                    pool.submit(_run_test_binary, ctx, binary, per_bin_threads, capture=True): binary
+                    for binary in parallel_bins
+                }
+                for future in concurrent.futures.as_completed(pending):
+                    pending.pop(future)
+                    binary, code, _ = future.result()
+                    if code != 0:
+                        failures.append(f"{binary.package}/{binary.name}")
 
     for binary in exclusive_bins:
         extra_env: dict[str, str] | None = None
