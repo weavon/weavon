@@ -705,6 +705,9 @@ test("PDF output requires glyph coverage unless the caller requests diagnostics"
   const missing = (error) => error instanceof WeavonError && /U\+6F22/.test(error.message) && /font/i.test(error.message);
   assert.throws(() => convert(options), missing);
   await assert.rejects(convertAsync(options), missing);
+  const doc = Document.parse("漢", { from: "markdown" });
+  assert.throws(() => doc.toPdf(), missing);
+  assert.throws(() => doc.toFormat("pdf"), missing);
   const preview = getDefaultCore().convertBytesWithLog(options);
   assert.equal(latin1(preview.output.slice(0, 4)), "%PDF");
   assert.ok(preview.diagnostics.some(({ code }) => code === "W_PDF_GLYPH_MISSING"));

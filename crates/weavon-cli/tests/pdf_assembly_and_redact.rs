@@ -1345,3 +1345,54 @@ fn verification_names_only_unmatched_command_line_terms() {
         assert!(!out.stderr.to_lowercase().contains("zero leaks"));
     }
 }
+
+#[cfg(feature = "pdf-edit")]
+#[test]
+fn pdf_redact_names_only_unmatched_terms_in_text_errors() {
+    let w = Work::new("pdf-unmatched");
+    w.write("in.md", b"Alice has a book.");
+    assert_eq!(w.run(&["in.md", "-o", "in.pdf"]).code, 0);
+    w.write("terms.txt", b"PrivateTerm\n");
+    for mode in [
+        "--report=json",
+        "--report=text",
+        "--error-format=json",
+        "--json",
+    ] {
+        let out = w.run(&[
+            "redact",
+            "in.pdf",
+            "--term",
+            "Alcie",
+            "--terms-file",
+            "terms.txt",
+            mode,
+            "-o",
+            "out.pdf",
+        ]);
+        assert_eq!(out.code, 4, "{out:?}");
+        assert!(!w.path("out.pdf").exists());
+        for text in [out.stdout, out.stderr] {
+            assert!(
+                !text.contains("Alcie") && !text.contains("PrivateTerm"),
+                "{mode} {text}"
+            );
+        }
+    }
+    for mode in [Some("--json"), Some("--error-format=json"), None] {
+        let mut args = vec![
+            "pdf", "redact", "in.pdf", "--term", "Alice", "--term", "Alcie", "-o", "out.pdf",
+        ];
+        args.extend(mode);
+        let out = w.run(&args);
+        assert_eq!(out.code, 4, "{out:?}");
+        assert!(!w.path("out.pdf").exists());
+        assert!(!out.stderr.contains("Alice") && !out.stdout.contains("Alice"));
+        assert!(!out.stdout.contains("Alcie"));
+        if mode.is_some() {
+            assert!(!out.stderr.contains("Alcie"), "{out:?}");
+        } else {
+            assert!(out.stderr.contains(r#"--term "Alcie""#), "{out:?}");
+        }
+    }
+}
