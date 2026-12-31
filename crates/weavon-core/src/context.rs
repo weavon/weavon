@@ -360,6 +360,7 @@ struct ContextPrivate {
     /// Extracted `<style>` blocks from an HTML `<head>` in native mode, in
     /// document order as `(media_attr, css_text)`. Always empty in compat mode.
     html_head_styles: Vec<(Option<Text>, Text)>,
+    html_head_styles_truncated: bool,
 }
 
 impl Drop for ContextPrivate {
@@ -487,6 +488,7 @@ impl Context {
                 trusted_pdf_fallback: None,
                 allow_missing_pdf_glyphs: false,
                 html_head_styles: Vec::new(),
+                html_head_styles_truncated: false,
             }),
         }
     }
@@ -550,13 +552,31 @@ impl Context {
         }
     }
 
-    /// Replaces the extracted HTML `<head>` `<style>` blocks for native PDF rendering.
+    /// Replaces the extracted HTML `<style>` blocks and truncation flag for
+    /// native PDF rendering.
     #[doc(hidden)]
-    pub fn set_html_head_styles(&mut self, styles: Vec<(Option<Text>, Text)>) {
+    pub fn set_html_head_styles(&mut self, styles: Vec<(Option<Text>, Text)>, truncated: bool) {
         self.inner.html_head_styles = styles;
+        self.inner.html_head_styles_truncated = truncated;
     }
 
-    /// Returns the extracted HTML `<head>` `<style>` blocks in document order.
+    /// Clears the extracted HTML `<style>` blocks and truncation flag.
+    #[doc(hidden)]
+    pub fn clear_html_head_styles(&mut self) {
+        self.inner.html_head_styles.clear();
+        self.inner.html_head_styles_truncated = false;
+    }
+
+    /// Takes the extracted HTML `<style>` blocks and truncation flag, resetting
+    /// the stored state on this context.
+    #[doc(hidden)]
+    pub fn take_html_head_styles(&mut self) -> (Vec<(Option<Text>, Text)>, bool) {
+        let styles = std::mem::take(&mut self.inner.html_head_styles);
+        let truncated = std::mem::replace(&mut self.inner.html_head_styles_truncated, false);
+        (styles, truncated)
+    }
+
+    /// Returns the extracted HTML `<style>` blocks in document order.
     /// Always empty in compat mode.
     #[doc(hidden)]
     pub fn html_head_styles(&self) -> &[(Option<Text>, Text)] {
@@ -565,6 +585,13 @@ impl Context {
         } else {
             &[]
         }
+    }
+
+    /// Returns `true` when applicable HTML `<style>` content exceeded the
+    /// collection byte limit. Always `false` in compat mode.
+    #[doc(hidden)]
+    pub fn html_head_styles_truncated(&self) -> bool {
+        self.inner.compat.is_native() && self.inner.html_head_styles_truncated
     }
 
     /// Returns the context with the given conversion mode.

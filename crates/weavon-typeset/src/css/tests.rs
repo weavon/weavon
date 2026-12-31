@@ -1531,3 +1531,67 @@ fn parse_sheets_with_warnings_applies_media_blocks_in_cascade_order() {
         warnings[0]
     );
 }
+
+#[test]
+fn parse_sheets_reports_discarded_later_blocks_and_preserves_explicit_override() {
+    let full = format!("/*{}*/", "x".repeat(MAX_CSS_BYTES - 4));
+    let blocks = [
+        StyleBlock {
+            media: Some("screen"),
+            css: &full,
+        },
+        StyleBlock {
+            media: None,
+            css: "@page { size: A5; }",
+        },
+    ];
+    let (sheet, warnings) = parse_sheets_with_warnings(&blocks);
+    assert_eq!(sheet.page_size, PageSize::parse("A5"));
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let capped = [
+        StyleBlock {
+            media: None,
+            css: &full,
+        },
+        StyleBlock {
+            media: None,
+            css: "@page { size: A5; }",
+        },
+    ];
+    let (sheet, warnings) = parse_sheets_with_warnings(&capped);
+    assert_eq!(sheet.page_size, None);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.summary.contains("style sheet byte")),
+        "expected style sheet byte warning for dropped block, got {warnings:?}"
+    );
+
+    let (sheet, warnings) = parse_sheets_with_override_warnings(
+        &[StyleBlock {
+            media: None,
+            css: &full,
+        }],
+        false,
+        Some("@page { size: A4; }"),
+    );
+    assert_eq!(sheet.page_size, Some(PageSize::A4));
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let (sheet, warnings) = parse_sheets_with_override_warnings(
+        &[StyleBlock {
+            media: None,
+            css: &full,
+        }],
+        true,
+        Some("@page { size: A4; }"),
+    );
+    assert_eq!(sheet.page_size, Some(PageSize::A4));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.summary.contains("style sheet byte")),
+        "expected style sheet byte warning when document_truncated=true, got {warnings:?}"
+    );
+}

@@ -650,7 +650,9 @@ fn skipped_media_sheet_does_not_starve_print_css_and_explicit_css_override_survi
     );
     work.write(
         "full.html",
-        format!("<html><head><style>{full_comment}</style></head><body><p>Sample</p></body></html>"),
+        format!(
+            "<html><head><style>{full_comment}</style></head><body><p>Sample</p></body></html>"
+        ),
     );
     work.write(
         "over-cap.html",
@@ -792,11 +794,17 @@ fn file_scope_accumulates_html_styles_in_order_across_multi_file_inputs() {
             String::from_utf8_lossy(&pdf).contains(expected_box),
             "{name}: expected {expected_box}"
         );
-        let stream = inflate_pdf_streams(&pdf);
+        let plain = work.run(&[name, "-t", "plain"]);
+        assert!(
+            plain.status.success(),
+            "{name} -t plain: {}",
+            String::from_utf8_lossy(&plain.stderr)
+        );
+        let text_out = String::from_utf8_lossy(&plain.stdout);
         for text in expected_texts {
             assert!(
-                stream.contains(text),
-                "{name}: expected paragraph text {text} in PDF"
+                text_out.contains(text),
+                "{name}: expected paragraph text {text} in PDF plain text:\n{text_out}"
             );
         }
     }

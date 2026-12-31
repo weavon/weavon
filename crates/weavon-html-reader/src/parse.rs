@@ -226,6 +226,8 @@ struct Snapshot {
     meta: usize,
     head_styles: usize,
     head_style_bytes: usize,
+    head_style_truncated: bool,
+    head_style_unsupported: usize,
     in_endnotes: bool,
     in_note_list: bool,
 }
@@ -292,8 +294,10 @@ pub(crate) struct Parser<'a> {
     pub(crate) meta: Vec<MetaField>,
     /// Extracted `<style>` blocks from `<head>` in native mode, as `(media, css)`.
     pub(crate) head_styles: Vec<(Option<Text>, Text)>,
-    /// Cumulative bytes captured in `head_styles`.
     pub(crate) head_style_bytes: usize,
+    pub(crate) head_style_truncated: bool,
+    pub(crate) head_style_unsupported: usize,
+    pub(crate) template_ranges: std::cell::OnceCell<Vec<(usize, usize)>>,
     /// The `href` of the `base` element.
     pub(crate) base: Option<BaseUri>,
     pub(crate) read_iframe: Option<&'a mut ReadIframe<'a>>,
@@ -380,6 +384,9 @@ impl<'a> Parser<'a> {
             meta: Vec::new(),
             head_styles: Vec::new(),
             head_style_bytes: 0,
+            head_style_truncated: false,
+            head_style_unsupported: 0,
+            template_ranges: std::cell::OnceCell::new(),
             base: None,
             read_iframe: None,
             iframes: std::collections::HashMap::new(),
@@ -669,6 +676,8 @@ impl<'a> Parser<'a> {
             meta: self.meta.len(),
             head_styles: self.head_styles.len(),
             head_style_bytes: self.head_style_bytes,
+            head_style_truncated: self.head_style_truncated,
+            head_style_unsupported: self.head_style_unsupported,
             in_endnotes: self.in_endnotes,
             in_note_list: self.in_note_list,
         }
@@ -687,6 +696,8 @@ impl<'a> Parser<'a> {
         self.meta.truncate(snapshot.meta);
         self.head_styles.truncate(snapshot.head_styles);
         self.head_style_bytes = snapshot.head_style_bytes;
+        self.head_style_truncated = snapshot.head_style_truncated;
+        self.head_style_unsupported = snapshot.head_style_unsupported;
         self.in_endnotes = snapshot.in_endnotes;
         self.in_note_list = snapshot.in_note_list;
     }

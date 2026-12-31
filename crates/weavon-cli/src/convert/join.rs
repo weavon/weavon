@@ -78,7 +78,67 @@ pub(in crate::convert) struct JoinedRead {
     parts: Vec<JoinedPart>,
     images: Vec<(Text, MediaItem)>,
     image_files: HashSet<Text>,
+    html_head_styles: Vec<(Option<Text>, Text)>,
+    html_head_styles_truncated: bool,
     reusable: bool,
+}
+
+#[derive(Default)]
+pub(super) struct HtmlStyleAccumulator {
+    styles: Vec<(Option<Text>, Text)>,
+    bytes: usize,
+    unsupported: usize,
+    truncated: bool,
+}
+
+impl HtmlStyleAccumulator {
+    pub(super) fn push(&mut self, styles: Vec<(Option<Text>, Text)>, truncated: bool) {
+        use weavon::shared::css_media::{
+            PrintMediaEval, evaluate_print_media_query_list, truncate_utf8,
+        };
+
+        const MAX_JOINED_STYLE_BYTES: usize = 1 << 20;
+        const MAX_UNSUPPORTED_MEDIA_BLOCKS: usize = 64;
+
+        self.truncated |= truncated;
+        for (media, css) in styles {
+            let eval = match media.as_deref() {
+                Some(query) => evaluate_print_media_query_list(query),
+                None => PrintMediaEval::Applies,
+            };
+            match eval {
+                PrintMediaEval::Skipped => {}
+                PrintMediaEval::Unsupported => {
+                    if self.unsupported < MAX_UNSUPPORTED_MEDIA_BLOCKS {
+                        self.unsupported += 1;
+                        self.styles.push((media, css));
+                    }
+                }
+                PrintMediaEval::Applies => {
+                    let remaining = MAX_JOINED_STYLE_BYTES.saturating_sub(self.bytes);
+                    if css.len() <= remaining {
+                        self.bytes += css.len();
+                        self.styles.push((media, css));
+                    } else {
+                        let slice = truncate_utf8(&css, remaining);
+                        if !slice.trim().is_empty() {
+                            self.bytes += slice.len();
+                            self.styles.push((media, Text::new(slice)));
+                        }
+                        if let Some(tail) = css.get(slice.len()..)
+                            && !tail.trim().is_empty()
+                        {
+                            self.truncated = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn finish(self) -> (Vec<(Option<Text>, Text)>, bool) {
+        (self.styles, self.truncated)
+    }
 }
 
 #[derive(Clone)]
@@ -138,6 +198,7 @@ impl JoinedRead {
         for (path, item) in self.images {
             context.media.insert(path, item);
         }
+        context.set_html_head_styles(self.html_head_styles, self.html_head_styles_truncated);
         Ok(joined)
     }
 }
@@ -197,6 +258,7 @@ impl JoinReader {
         let mut parts = Vec::new();
         let mut images = Vec::new();
         let mut image_files = HashSet::new();
+        let mut html_styles = HtmlStyleAccumulator::default();
         for input in raw {
             let name = input.name.clone();
             let path = media_name(&name);
@@ -221,6 +283,7 @@ impl JoinReader {
                 None => format.clone(),
             };
             let earlier_media = std::mem::take(&mut context.media);
+            context.clear_html_head_styles();
             let (mut doc, expand_charts, part_reusable) = match &mut self.given {
                 Some(reader) => {
                     let mut doc = reader.read(&format, settings, vec![input], options, context)?;
@@ -233,6 +296,8 @@ impl JoinReader {
                 }
                 None => self.read_in_own_format(settings, input, options, context)?,
             };
+            let (part_styles, part_truncated) = context.take_html_head_styles();
+            html_styles.push(part_styles, part_truncated);
             reusable &= part_reusable;
             let media = std::mem::replace(&mut context.media, earlier_media);
             if let Some(paths) = &file_scope
@@ -253,10 +318,13 @@ impl JoinReader {
         // joined document.
         *context.span_table_mut() = weavon::SpanTable::default();
         context.set_office_shadow(None);
+        let (html_head_styles, html_head_styles_truncated) = html_styles.finish();
         Ok(JoinedRead {
             parts,
             images,
             image_files,
+            html_head_styles,
+            html_head_styles_truncated,
             reusable,
         })
     }

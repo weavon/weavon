@@ -416,6 +416,19 @@ pub(super) struct OwnedStyleBlock {
     pub(super) css: String,
 }
 
+/// Collected document CSS blocks and optional explicit caller CSS override.
+pub(super) struct DocumentCss {
+    pub(super) document: Vec<OwnedStyleBlock>,
+    pub(super) document_truncated: bool,
+    pub(super) explicit: Option<String>,
+}
+
+impl DocumentCss {
+    pub(super) fn has_any(&self) -> bool {
+        !self.document.is_empty() || self.explicit.is_some()
+    }
+}
+
 #[inline(never)]
 pub(super) fn document_css_blocks(
     options: &EmbeddedPdfOptions,
@@ -423,21 +436,25 @@ pub(super) fn document_css_blocks(
     doc: &Pandoc,
     native: bool,
     context: &mut Context,
-) -> Vec<OwnedStyleBlock> {
-    let mut blocks = Vec::new();
+) -> DocumentCss {
+    let mut document = Vec::new();
+    let mut document_truncated = false;
     if native {
+        document_truncated |= context.html_head_styles_truncated();
         for (media, css) in context.html_head_styles() {
             if !css.trim().is_empty() {
-                blocks.push(OwnedStyleBlock {
+                document.push(OwnedStyleBlock {
                     media: media.as_ref().map(|m| m.as_str().to_owned()),
                     css: css.as_str().to_owned(),
                 });
             }
         }
     }
-    for (media, css) in html::extract_style_blocks(doc) {
+    let (raw_blocks, raw_truncated) = html::extract_style_blocks(doc);
+    document_truncated |= raw_truncated;
+    for (media, css) in raw_blocks {
         if !css.trim().is_empty() {
-            blocks.push(OwnedStyleBlock { media, css });
+            document.push(OwnedStyleBlock { media, css });
         }
     }
     let mut explicit = options
@@ -461,13 +478,12 @@ pub(super) fn document_css_blocks(
             }
         };
     }
-    if !explicit.trim().is_empty() {
-        blocks.push(OwnedStyleBlock {
-            media: None,
-            css: explicit,
-        });
+    let explicit = (!explicit.trim().is_empty()).then_some(explicit);
+    DocumentCss {
+        document,
+        document_truncated,
+        explicit,
     }
-    blocks
 }
 
 #[inline(never)]
@@ -630,18 +646,23 @@ pub(super) fn apply_running_texts(
 }
 
 pub(super) fn parse_css_sheet(
-    blocks: &[OwnedStyleBlock],
+    blocks: &DocumentCss,
     flag: &dyn Fn(&str) -> Option<String>,
     context: &mut Context,
 ) -> PdfResult<css::Sheet> {
     let borrowed: Vec<css::StyleBlock<'_>> = blocks
+        .document
         .iter()
         .map(|block| css::StyleBlock {
             media: block.media.as_deref(),
             css: &block.css,
         })
         .collect();
-    let (sheet, warnings) = css::parse_sheets_with_warnings(&borrowed);
+    let (sheet, warnings) = css::parse_sheets_with_override_warnings(
+        &borrowed,
+        blocks.document_truncated,
+        blocks.explicit.as_deref(),
+    );
     let Some(first) = warnings.first() else {
         return Ok(sheet);
     };

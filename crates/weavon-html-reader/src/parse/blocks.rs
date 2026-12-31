@@ -689,10 +689,53 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    fn is_in_template(&self, style_pos: usize) -> bool {
+        let ranges = self.template_ranges.get_or_init(|| {
+            let mut ranges = Vec::new();
+            let mut depth = 0usize;
+            let mut open_start = 0usize;
+            for (index, mark) in self.marks.iter().enumerate() {
+                if mark.tag == Tag::Other
+                    && matches!(mark.kind, CompactKind::Open | CompactKind::Close)
+                    && self.token_text(index).eq_ignore_ascii_case("template")
+                {
+                    if mark.kind == CompactKind::Open {
+                        if depth == 0 {
+                            open_start = index;
+                        }
+                        depth += 1;
+                    } else if depth > 0 {
+                        depth -= 1;
+                        if depth == 0 {
+                            ranges.push((open_start, index));
+                        }
+                    }
+                }
+            }
+            if depth > 0 {
+                ranges.push((open_start, self.marks.len()));
+            }
+            ranges
+        });
+        let idx = ranges.partition_point(|&(start, _)| start < style_pos);
+        idx > 0 && style_pos < ranges[idx - 1].1
+    }
+
     /// Captures CSS text from tokens `start..end` of a `<style>` element when
-    /// its `type` is absent, empty, or `text/css`.
+    /// it is outside `<template>`, its `type` is absent, empty, or `text/css`,
+    /// and its `media` query is not skipped for print output.
     pub(super) fn capture_style_tokens(&mut self, attr_range: AttrRange, start: usize, end: usize) {
+        use weavon_core::shared::css_media::{
+            PrintMediaEval, evaluate_print_media_query_list, truncate_utf8,
+        };
+
         const MAX_HEAD_STYLE_BYTES: usize = 1 << 20;
+        const MAX_UNSUPPORTED_PREVIEW_BYTES: usize = 192;
+        const MAX_UNSUPPORTED_MEDIA_BLOCKS: usize = 64;
+
+        if self.is_in_template(start.saturating_sub(1)) {
+            return;
+        }
         let clean = self.clean_attrs(attr_range);
         let is_css = attribute(&clean, "type")
             .map(str::trim)
@@ -704,19 +747,45 @@ impl<'a> Parser<'a> {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(text_from);
+        let media_eval = match media.as_deref() {
+            Some(query) => evaluate_print_media_query_list(query),
+            None => PrintMediaEval::Applies,
+        };
+        match media_eval {
+            PrintMediaEval::Skipped => return,
+            PrintMediaEval::Unsupported => {
+                if self.head_style_unsupported >= MAX_UNSUPPORTED_MEDIA_BLOCKS {
+                    return;
+                }
+                let mut css = String::new();
+                for index in start..end {
+                    if let Some(Node::Text(text)) = self.node(index) {
+                        let remaining = MAX_UNSUPPORTED_PREVIEW_BYTES.saturating_sub(css.len());
+                        if remaining == 0 {
+                            break;
+                        }
+                        css.push_str(truncate_utf8(text, remaining));
+                    }
+                }
+                if !css.trim().is_empty() {
+                    self.head_style_unsupported += 1;
+                    self.head_styles.push((media, Text::new(css)));
+                }
+                return;
+            }
+            PrintMediaEval::Applies => {}
+        }
         let mut css = String::new();
         for index in start..end {
-            if let Some(Node::Text(text)) = self.node(index)
-                && self.head_style_bytes < MAX_HEAD_STYLE_BYTES
-            {
-                let remaining = MAX_HEAD_STYLE_BYTES - self.head_style_bytes;
-                let mut take = text.len().min(remaining);
-                while take > 0 && !text.is_char_boundary(take) {
-                    take -= 1;
-                }
-                if let Some(slice) = text.get(..take) {
-                    css.push_str(slice);
-                    self.head_style_bytes += slice.len();
+            if let Some(Node::Text(text)) = self.node(index) {
+                let remaining = MAX_HEAD_STYLE_BYTES.saturating_sub(self.head_style_bytes);
+                let slice = truncate_utf8(text, remaining);
+                css.push_str(slice);
+                self.head_style_bytes += slice.len();
+                if let Some(tail) = text.get(slice.len()..)
+                    && !tail.trim().is_empty()
+                {
+                    self.head_style_truncated = true;
                 }
             }
         }

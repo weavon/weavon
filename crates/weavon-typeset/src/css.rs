@@ -627,6 +627,17 @@ pub fn parse_sheets_with_warnings(blocks: &[StyleBlock<'_>]) -> (Sheet, Vec<CssW
     parser::parse_blocks(blocks, Notes::new())
 }
 
+/// Parses document style sheet blocks followed by an optional explicit caller
+/// override sheet with its own byte and rule budget so inline document CSS
+/// cannot starve caller overrides.
+pub fn parse_sheets_with_override_warnings(
+    document: &[StyleBlock<'_>],
+    document_truncated: bool,
+    explicit: Option<&str>,
+) -> (Sheet, Vec<CssWarning>) {
+    parser::parse_cascade(document, document_truncated, explicit, Notes::new())
+}
+
 /// Splits a declaration block on `;` while keeping strings and parenthesized
 /// expressions intact.
 pub(crate) fn declarations(body: &str) -> Vec<(String, String)> {

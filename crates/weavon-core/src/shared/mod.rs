@@ -40,6 +40,8 @@ mod classes_reference;
 mod abbreviation_table;
 mod bare_uri;
 pub mod chunks;
+#[doc(hidden)]
+pub mod css_media;
 mod date;
 #[doc(hidden)]
 pub mod delimited;

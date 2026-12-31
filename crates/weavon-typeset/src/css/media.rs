@@ -1,11 +1,7 @@
-use super::{is_css_ident, split_top_level_commas, str_from};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MediaEval {
-    Applies,
-    Skipped,
-    Unsupported,
-}
+use super::str_from;
+pub(super) use weavon_core::shared::css_media::{
+    PrintMediaEval as MediaEval, evaluate_print_media_query_list as evaluate_media_query_list,
+};
 
 /// The largest depth of nested `@media` blocks that the parser reads.
 pub(super) const MAX_MEDIA_DEPTH: usize = 16;
@@ -27,51 +23,5 @@ pub(super) fn media_query_list(prelude: &str) -> Option<&str> {
         Some(rest.trim())
     } else {
         None
-    }
-}
-
-/// Evaluates a comma-separated media query list for the print medium.
-pub(super) fn evaluate_media_query_list(list: &str) -> MediaEval {
-    if list.is_empty() {
-        return MediaEval::Applies;
-    }
-    let mut outcome = MediaEval::Skipped;
-    for query in split_top_level_commas(list) {
-        match evaluate_media_query(query.trim()) {
-            MediaEval::Applies => return MediaEval::Applies,
-            MediaEval::Unsupported => outcome = MediaEval::Unsupported,
-            MediaEval::Skipped => {}
-        }
-    }
-    outcome
-}
-
-/// Evaluates one media query. Only a plain media type with an optional
-/// `only` or `not` modifier is supported; `and` with features returns
-/// [`MediaEval::Unsupported`].
-fn evaluate_media_query(query: &str) -> MediaEval {
-    let mut tokens = query.split_ascii_whitespace();
-    let Some(first) = tokens.next() else {
-        return MediaEval::Unsupported;
-    };
-    let negate = first.eq_ignore_ascii_case("not");
-    let media_type = if negate || first.eq_ignore_ascii_case("only") {
-        tokens.next().unwrap_or_default()
-    } else {
-        first
-    };
-    if tokens.next().is_some()
-        || !is_css_ident(media_type)
-        || ["not", "only", "and", "or"]
-            .iter()
-            .any(|word| media_type.eq_ignore_ascii_case(word))
-    {
-        return MediaEval::Unsupported;
-    }
-    let print = media_type.eq_ignore_ascii_case("all") || media_type.eq_ignore_ascii_case("print");
-    if print != negate {
-        MediaEval::Applies
-    } else {
-        MediaEval::Skipped
     }
 }

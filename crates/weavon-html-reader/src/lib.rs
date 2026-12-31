@@ -115,7 +115,7 @@ fn read_tracked(
         page = Page::new(text);
     }
     let mut iframes = iframe::Iframes::new(context);
-    let (doc, logs, spans, head_styles) = read_document(
+    let (doc, logs, spans, head_styles, head_style_truncated) = read_document(
         page,
         source,
         options,
@@ -128,7 +128,7 @@ fn read_tracked(
         context.report(message);
     }
     if capture_styles && native {
-        context.set_html_head_styles(head_styles);
+        context.set_html_head_styles(head_styles, head_style_truncated);
     }
     context.store_spans(spans, &doc.blocks);
     Ok(doc)
@@ -223,6 +223,7 @@ type ReadDocumentOutput = (
     Vec<LogMessage>,
     Option<weavon_core::SpanRecorder>,
     Vec<(Option<Text>, Text)>,
+    bool,
 );
 
 fn read_document(
@@ -254,7 +255,7 @@ fn read_document(
             SOURCE_NAME,
             |input, source, opts, lim, ifr| {
                 read_document(Page::new(input), source, opts, lim, ifr, false, false)
-                    .map(|(doc, msgs, _, _)| (doc, msgs))
+                    .map(|(doc, msgs, _, _, _)| (doc, msgs))
             },
         )
     };
@@ -336,6 +337,7 @@ fn read_document(
         messages.collect(),
         parser.spans.take(),
         parser.head_styles,
+        parser.head_style_truncated,
     ))
 }
 
@@ -1795,14 +1797,28 @@ mod gdocs_integration_tests {
             styles,
             vec![
                 (None, "h1 { color: #0f4c81; }"),
-                (Some("screen"), "body { color: red; }"),
                 (Some("print"), "h1 { font-size: 20pt; }"),
                 (None, "h1 { color: #008000; }"),
             ]
         );
+        assert!(!native_ctx.html_head_styles_truncated());
 
         read_fragment("<em>fragment</em>", &options, &mut native_ctx).expect("fragment read");
-        assert_eq!(native_ctx.html_head_styles().len(), 4);
+        assert_eq!(native_ctx.html_head_styles().len(), 3);
+
+        let template_html = concat!(
+            "<html><head>",
+            "<template><style>@page { size: A5; }</style></template>",
+            "<style>h1 { color: #111111; }</style>",
+            "</head><body>",
+            "<template><style>@page { size: A3; }</style></template>",
+            "<p>Body</p></body></html>",
+        );
+        read_html(template_html, "", &options, &mut native_ctx).expect("template read");
+        assert_eq!(
+            native_ctx.html_head_styles(),
+            &[(None, Text::new("h1 { color: #111111; }"))]
+        );
 
         let unclosed = "<html><head><style>p { color: #123456; }<body><p>Body</p></body></html>";
         let doc = read_html(unclosed, "", &options, &mut native_ctx).expect("unclosed style");

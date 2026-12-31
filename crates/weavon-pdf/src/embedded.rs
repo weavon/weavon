@@ -435,7 +435,7 @@ fn render(
 
     let css_blocks = document_css_blocks(&options, lookup, doc, native, context);
     let mut sheet = render_setup::parse_css_sheet(&css_blocks, flag, context)?;
-    let has_css = !css_blocks.is_empty();
+    let has_css = css_blocks.has_any();
     drop(css_blocks);
     let prepared = if native {
         html::prepare(doc, context)?
