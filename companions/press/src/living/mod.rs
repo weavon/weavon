@@ -250,7 +250,12 @@ impl cs::Readback for Check<'_> {
     }
 }
 
-fn commit(store: &mut dyn Store, mut check: Check<'_>, receipt: &[u8], f: &mut Fuel) -> Result<()> {
+fn commit(
+    store: &mut dyn Store,
+    mut check: Check<'_>,
+    receipt: &[u8],
+    f: &mut Fuel,
+) -> Result<cs::Outcome> {
     let base = check.base;
     let mut rows = Vec::new();
     let mut writes = Vec::new();
@@ -274,7 +279,7 @@ fn commit(store: &mut dyn Store, mut check: Check<'_>, receipt: &[u8], f: &mut F
         }
     }
     if writes.is_empty() {
-        return Ok(());
+        return Ok(cs::Outcome::Unchanged);
     }
     let reads = format!(
         r#"{{"absent":[],"project_id":"{PROJECT}","revisions":[{}]}}"#,
@@ -294,10 +299,12 @@ fn commit(store: &mut dyn Store, mut check: Check<'_>, receipt: &[u8], f: &mut F
             .ok_or(Error::Storage(cs::Error::Indeterminate))?,
         other => other?,
     };
-    if result.outcome != cs::Outcome::Published {
+    if result.outcome != cs::Outcome::Published
+        || Some(result.visible_generation) != base.generation().checked_add(1)
+    {
         return Err(Error::Stale);
     }
-    Ok(())
+    Ok(result.outcome)
 }
 
 /// Values supplied by the trusted parent, outside the job body.
@@ -325,8 +332,6 @@ impl Job<'_> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct JournalEntry {
     generation: u64,
-    kind: String,
-    parent_generation: u64,
     restored_from: Option<u64>,
 }
 
@@ -339,22 +344,34 @@ fn read_journal(base: &cs::Snapshot, f: &mut Fuel) -> Result<Vec<JournalEntry>> 
         return Err(Error::Invalid);
     };
     let mut out = Vec::with_capacity(count);
+    let mut previous = 0;
     for i in 0..count {
         let item = doc.root().element(i).ok_or(Error::Invalid)?;
         let generation = number::<u64>(field(item, "generation")?)?;
-        let kind = string(field(item, "kind")?)?.to_owned();
-        let parent_generation = number::<u64>(field(item, "parent_generation")?)?;
-        let restored_from = match field(item, "restored_from")?.kind() {
-            JsonKind::Null => None,
-            JsonKind::Number(s) => Some(s.parse::<u64>().map_err(|_| Error::Invalid)?),
+        let parent = number::<u64>(field(item, "parent_generation")?)?;
+        if generation <= previous
+            || generation > base.generation()
+            || parent.checked_add(1) != Some(generation)
+        {
+            return Err(Error::Invalid);
+        }
+        let restored = field(item, "restored_from")?;
+        let restored_from = match (string(field(item, "kind")?)?, restored.kind()) {
+            ("update", JsonKind::Null) => None,
+            ("undo", JsonKind::Number(_)) => {
+                let target = number::<u64>(restored)?;
+                if target >= parent {
+                    return Err(Error::Invalid);
+                }
+                Some(target)
+            }
             _ => return Err(Error::Invalid),
         };
         out.push(JournalEntry {
             generation,
-            kind,
-            parent_generation,
             restored_from,
         });
+        previous = generation;
     }
     Ok(out)
 }
@@ -365,13 +382,15 @@ fn encode_journal(entries: &[JournalEntry], f: &mut Fuel) -> Result<Vec<u8>> {
         if i > 0 {
             raw.push(',');
         }
-        let restored = match e.restored_from {
-            Some(g) => g.to_string(),
-            None => String::from("null"),
+        let (kind, restored) = match e.restored_from {
+            Some(g) => ("undo", g.to_string()),
+            None => ("update", String::from("null")),
         };
         raw.push_str(&format!(
             r#"{{"generation":{},"kind":"{}","parent_generation":{},"restored_from":{restored}}}"#,
-            e.generation, e.kind, e.parent_generation
+            e.generation,
+            kind,
+            e.generation - 1
         ));
     }
     raw.push(']');
@@ -379,19 +398,17 @@ fn encode_journal(entries: &[JournalEntry], f: &mut Fuel) -> Result<Vec<u8>> {
     Ok(doc.canonical(f).map_err(|_| Error::Invalid)?.into_bytes())
 }
 
-fn docs_differ(a: &cs::Snapshot, b: &cs::Snapshot) -> Result<bool> {
-    for id in a.present() {
-        if matches!(
-            id.as_str(),
-            LINKS | PROOF | AUTHOR | IDENTITY | UNDO_JOURNAL
-        ) {
+fn undo_target(entries: &[JournalEntry], mut cursor: u64) -> Result<u64> {
+    for entry in entries.iter().rev() {
+        if entry.generation > cursor {
             continue;
         }
-        if a.bytes(id)? != b.bytes(id)? {
-            return Ok(true);
+        match entry.restored_from {
+            Some(target) => cursor = target,
+            None => return Ok(entry.generation - 1),
         }
     }
-    Ok(false)
+    Err(Error::Invalid)
 }
 
 pub fn handle(
@@ -461,6 +478,14 @@ fn summary(store: &mut dyn Store, base: &cs::Snapshot, f: &mut Fuel) -> Result<V
     .into_bytes())
 }
 
+fn valid_reviewer(reviewer: &str) -> bool {
+    (1..=128).contains(&reviewer.len())
+        && reviewer.as_bytes()[0].is_ascii_alphanumeric()
+        && reviewer
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_.:/-".contains(&c))
+}
+
 fn handle_bound(
     store: &mut dyn Store,
     access: &Access<'_>,
@@ -475,13 +500,7 @@ fn handle_bound(
     if job.body.len() > MAX_BODY {
         return Err(Error::Limit);
     }
-    if !(1..=128).contains(&access.reviewer.len())
-        || !access
-            .reviewer
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"_.:/-".contains(&c))
-        || !access.reviewer.as_bytes()[0].is_ascii_alphanumeric()
-    {
+    if !valid_reviewer(access.reviewer) {
         return Err(Error::Review);
     }
     let base = store.pin(PROJECT, &[], f)?;
@@ -540,7 +559,12 @@ fn handle_bound(
             } else if !job.body.is_empty() {
                 return Err(Error::Invalid);
             }
-            job.check(&bytes, f)?;
+            let reply = if binding.summary && job.op == "living.remove" {
+                Some(br#"{"removed":true,"links":{}}"#.as_slice())
+            } else {
+                None
+            };
+            job.check(reply.unwrap_or(&bytes), f)?;
             let author = if job.op == "living.link" {
                 access.reviewer
             } else {
@@ -550,7 +574,7 @@ fn handle_bound(
             check.changes.insert(LINKS, &bytes);
             check.changes.insert(DIRECTIONS, recorded.as_bytes());
             commit(store, check, &bytes, f)?;
-            Ok(bytes)
+            Ok(reply.map_or(bytes, <[u8]>::to_vec))
         }
         "living.update" => {
             if saved == b"{}" {
@@ -625,8 +649,6 @@ fn handle_bound(
                     let next_gen = base.generation().checked_add(1).ok_or(Error::Invalid)?;
                     entries.push(JournalEntry {
                         generation: next_gen,
-                        kind: String::from("update"),
-                        parent_generation: base.generation(),
                         restored_from: None,
                     });
                     journal_bytes = Some(encode_journal(&entries, f)?);
@@ -657,38 +679,21 @@ fn handle_bound(
                 }
             };
             let base_gen = base.generation();
-            if base_gen == 0 {
-                return Err(Error::Invalid);
-            }
-            let target_gen = if let Some(g) = requested {
-                if g >= base_gen {
-                    return Err(Error::Invalid);
-                }
-                g
-            } else {
-                let entries = read_journal(&base, f)?;
-                let mut chosen = None;
-                for entry in entries.iter().rev() {
-                    if entry.kind == "update" && entry.parent_generation < base_gen {
-                        let candidate =
-                            store.pin_generation(PROJECT, entry.parent_generation, &[], f)?;
-                        if docs_differ(&base, &candidate)? {
-                            chosen = Some(entry.parent_generation);
-                            break;
-                        }
-                    }
-                }
-                chosen.unwrap_or(base_gen - 1)
+            let mut entries = read_journal(&base, f)?;
+            let target_gen = match requested {
+                Some(g) if g < base_gen => g,
+                Some(_) => return Err(Error::Invalid),
+                None => undo_target(&entries, base_gen)?,
             };
             let target = store.pin_generation(PROJECT, target_gen, &[], f)?;
+            if base.present() != target.present() {
+                return Err(Error::Invalid);
+            }
             let next_gen = base_gen.checked_add(1).ok_or(Error::Invalid)?;
             let mut journal_bytes = None;
             if base.revision(UNDO_JOURNAL).is_ok() {
-                let mut entries = read_journal(&base, f)?;
                 entries.push(JournalEntry {
                     generation: next_gen,
-                    kind: String::from("undo"),
-                    parent_generation: base_gen,
                     restored_from: Some(target_gen),
                 });
                 journal_bytes = Some(encode_journal(&entries, f)?);
@@ -725,7 +730,9 @@ fn handle_bound(
                 .map_err(|_| Error::Invalid)?
                 .into_bytes();
             job.check(&response, f)?;
-            commit(store, check, receipt.as_bytes(), f)?;
+            if commit(store, check, receipt.as_bytes(), f)? != cs::Outcome::Published {
+                return Err(Error::Invalid);
+            }
             Ok(response)
         }
         _ => Err(Error::Invalid),

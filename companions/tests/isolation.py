@@ -55,11 +55,16 @@ def identities(packages, name):
 def graphs():
     root, _ = metadata(ROOT)
     peers, members = metadata(PEERS)
+    workspace = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]
+    version = workspace["package"]["version"]
+    core_series = version.split(".", 2)[:2]
     excluded = {p["name"] for p in peers if p["id"] in members}
     require(len(excluded) == len(members), "duplicate companion identity")
     for p in peers:
         if p["id"] in members:
             require(p["publish"] == [], p["name"] + " can be published")
+            if p["version"].split(".", 2)[:2] == core_series:
+                require(p["version"] == version, f"{p['name']} is at {p['version']}, expected {version}")
         if p["name"].startswith("weavon-"):
             ids = identities(root + peers, p["name"])
             require(len(ids) == 1, f"multiple identities {ids}")
@@ -74,7 +79,6 @@ def graphs():
             if dep.get("path"):
                 require(not Path(dep["path"]).resolve().is_relative_to(PEERS), dep)
             require(dep["name"] not in excluded, dep)
-    workspace = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]
     require("companions" in workspace["exclude"], "missing workspace exclusion")
     for dep in workspace.get("dependencies", {}).values():
         if isinstance(dep, dict) and "path" in dep:

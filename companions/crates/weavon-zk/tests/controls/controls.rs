@@ -122,7 +122,7 @@ fn induced_digest(v: &[u8], p: &Public, mode: Mode) -> Hash {
     hash::bytes(s)
 }
 #[test]
-#[ignore]
+#[ignore = "The full 1 MiB proof takes 16,385 blocks to generate and verify"]
 fn full_size_controls() {
     let (v, p) = fixture(1 << 20);
     assert_eq!(p.blocks(), 16_385);

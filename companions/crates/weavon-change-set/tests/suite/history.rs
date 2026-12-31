@@ -109,11 +109,16 @@ fn stale_workbook_gate_maps_to_stale_workbook_refusal() {
     }
 }
 
+fn directory(name: &str) -> std::path::PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("change-set-{name}-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    dir
+}
+
 #[test]
 fn fs_store_enforces_readonly_files_and_pin_generation() {
-    let dir = std::env::temp_dir().join(format!("weavon-cs-ea1-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = directory("history");
     let initial = files("base");
     let mut store = FsStore::create(
         FsDisk::new(&dir).unwrap(),
@@ -141,18 +146,63 @@ fn fs_store_enforces_readonly_files_and_pin_generation() {
         old.bytes("paper.tex").unwrap(),
         content("paper.tex", "base")
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_copied_pointer_cannot_replace_the_published_link() {
-    let dir = std::env::temp_dir().join(format!("weavon-pointer-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = directory("pointer");
     let mut store = create(FsDisk::new(&dir).unwrap(), 7).unwrap();
     let mut disk = FsDisk::new(&dir).unwrap();
     assert_eq!(pin(&mut store).generation(), 7);
     disk.rename("heads/first", "saved", &mut fuel()).unwrap();
     std::fs::copy(dir.join("saved"), dir.join("heads/first")).unwrap();
     assert_eq!(store.pin(PROJECT, &[], &mut fuel()), Err(Error::Unmanaged));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn equal_documents_must_have_independent_storage() {
+    let dir = directory("alias");
+    let files = [("a.md", b"same".to_vec()), ("b.md", b"same".to_vec())];
+    let mut store = FsStore::create(
+        FsDisk::new(&dir).unwrap(),
+        PROJECT,
+        "initial",
+        0,
+        &sources(&files),
+        &mut fuel(),
+    )
+    .unwrap();
+    let mut disk = FsDisk::new(&dir).unwrap();
+    assert_eq!(pin(&mut store).generation(), 0);
+    let parent = "generations/00000000000000000000";
+    let candidates = disk.list(parent, 1, &mut fuel()).unwrap();
+    let files = format!("{parent}/{}/files", candidates[0]);
+    let b = format!("{files}/b.md");
+    disk.rename(&b, "saved", &mut fuel()).unwrap();
+    assert!(
+        disk.link(&format!("{files}/a.md"), &b, &mut fuel())
+            .unwrap()
+    );
+    assert_eq!(store.pin(PROJECT, &[], &mut fuel()), Err(Error::Alias));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn a_sharing_conflict_alone_cannot_identify_a_copy() {
+    let dir = directory("sharing");
+    let mut disk = FsDisk::new(&dir).unwrap();
+    let f = &mut fuel();
+    assert!(disk.create("a", b"pointer", f).unwrap());
+    assert!(disk.link("a", "link", f).unwrap());
+    std::fs::copy(dir.join("a"), dir.join("copy")).unwrap();
+    let id = disk.read("a", f).unwrap().unwrap().id;
+    assert!(disk.same_file(("a", id), ("link", id)).unwrap());
+    assert!(!disk.same_file(("a", id), ("copy", id)).unwrap());
+    let reader = std::fs::File::open(dir.join("copy")).unwrap();
+    assert_eq!(disk.same_file(("a", id), ("copy", id)), Err(Error::Io));
+    drop(reader);
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -1,5 +1,5 @@
 use crate::{
-    Bytes, Commit, D, Disk, Error, Gate, Managed, Outcome, R, V,
+    Bytes, Commit, D, Disk, Error, Found, Gate, Managed, Outcome, R, V,
     attempt::binding as bind_attempt,
     manifest::{Manifest, Pointer, revision_of},
     snapshot::Head,
@@ -66,12 +66,14 @@ impl<T: Disk> Managed<T> {
 
     /// The entry in `heads/` and the `pointer.json` of its generation are one
     /// file. A copy with the same bytes did not come from a publication.
-    pub(crate) fn attached(&mut self, head: Head, f: &mut Fuel) -> R<Head> {
+    pub(crate) fn attached(&mut self, name: &str, head: Head, f: &mut Fuel) -> R<Head> {
         let dir = head.pointer.dir(f)?;
         let path = text(f, |w| write!(w, "{dir}/pointer.json"))?;
         let own = self.disk.read(&path, f)?.ok_or(Error::Unmanaged)?;
         let expected = head.pointer.encode(f)?;
-        if own.id != head.id || own.bytes.as_slice() != expected.as_bytes() {
+        if own.bytes.as_slice() != expected.as_bytes()
+            || !self.disk.same_file((name, head.id), (&path, own.id))?
+        {
             return Err(Error::Unmanaged);
         }
         Ok(head)
@@ -86,7 +88,7 @@ impl<T: Disk> Managed<T> {
         if head.pointer.generation != generation {
             return Err(Error::Unmanaged);
         }
-        self.attached(head, f).map(Some)
+        self.attached(&path, head, f).map(Some)
     }
 
     /// The last head.
@@ -167,15 +169,15 @@ impl<T: Disk> Managed<T> {
     }
 
     /// Read one managed file and check its identity and its bytes.
-    pub(crate) fn file(&mut self, path: &str, digest: D, f: &mut Fuel) -> R<Bytes> {
+    pub(crate) fn file(&mut self, path: &str, digest: D, f: &mut Fuel) -> R<Found> {
         let found = self.disk.read(path, f)?.ok_or(Error::Unmanaged)?;
-        if found.links != 1 {
+        if found.links.is_some_and(|count| count != 1) {
             return Err(Error::Alias);
         }
         if hash(&found.bytes, f)? != digest {
             return Err(Error::Unmanaged);
         }
-        Ok(found.bytes)
+        Ok(found)
     }
 
     /// Check every file of a generation. `keep` receives each file in name
@@ -197,10 +199,31 @@ impl<T: Disk> Managed<T> {
                 return Err(Error::Unmanaged);
             }
         }
+        let mut unchecked = V::new();
         for (name, row) in m.names.iter().zip(m.rows.iter()) {
             let path = text(f, |w| write!(w, "{files}/{name}"))?;
-            let bytes = self.file(&path, row.digest, f)?;
-            keep(bytes, f)?;
+            let found = self.file(&path, row.digest, f)?;
+            if found.links.is_none() {
+                unchecked.push((found.id, path), f)?;
+            }
+            keep(found.bytes, f)?;
+        }
+        f.step(
+            unchecked
+                .len()
+                .saturating_mul(unchecked.len().max(1).ilog2() as usize),
+        )?;
+        unchecked.sort_unstable_by_key(|(id, _)| *id);
+        for (i, (id, path)) in unchecked.iter().enumerate() {
+            for (other, name) in &unchecked[i + 1..] {
+                if other != id {
+                    break;
+                }
+                f.step(1)?;
+                if self.disk.same_file((path, *id), (name, *other))? {
+                    return Err(Error::Alias);
+                }
+            }
         }
         Ok(())
     }

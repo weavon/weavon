@@ -115,13 +115,15 @@ A writer builds a private candidate, reads it back, runs `Readback::validate` on
 
 A crashed writer can leave its candidate in `generations/`. No reader sees it. When another candidate wins that generation, `recover` moves the dead one to `quarantine/`. One call does this for all published generations. A `commit` or an `admit` moves at most 64 candidates each from its base and from the generation that it publishes.
 
-Do not edit the managed directory. The files are read-only, and the store refuses a file that changed, has a second name or is a symbolic link. It also refuses a pointer that is a copy. `open` refuses a project with a gap in its pointers. `commit` and `admit` check for a gap again right before they publish, so a store value that was open before the damage cannot extend it. To bring in a change from outside, call `admit` with the complete set of files.
+Do not edit the managed directory. The files are read-only. The store refuses changes to file contents, symbolic links and aliases between documents in the same generation. It also refuses a pointer that is a copy. `open` refuses a project with a gap in its pointers. `commit` and `admit` check for a gap again right before they publish, so a store value that was open before the damage cannot extend it. To bring in a change from outside, call `admit` with the complete set of files.
 
 To copy a project, use a tool that keeps hard links, such as `rsync -aH` or `tar`. The store refuses a copy from `cp -R`.
 
 ## Limits
 
-- `FsStore` needs a local file system with hard links. On Unix the store checks file identities and link counts. On other platforms it checks the paths and contents.
+- `FsStore` needs a local file system with hard links. Unix exposes the device, inode and link count, so the store can reject a document with a second name anywhere on the volume.
+- On Windows the store checks creation and write times, length and contents. It tests whether opening one name for reading prevents an exclusive open through the other name. It retries the exclusive open after closing its reader to rule out a conflict with another reader. A persistent conflict returns an I/O error. Stable Rust does not expose Windows link counts, so the store cannot detect an extra name outside the generation.
+- On Windows the store syncs the write handle before it marks each file read-only. It cannot separately sync directory entries through the standard library. Other non-Unix systems use modification times and contents to compare files.
 - Each commit writes every file of the project again. A generation shares no file with another one.
 - The store never deletes a generation. You can delete the content of `quarantine/` when no writer runs.
 - `open`, and each `commit` or `admit` that publishes, lists the pointers of all generations.

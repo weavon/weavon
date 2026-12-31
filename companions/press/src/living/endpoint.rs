@@ -16,6 +16,8 @@ pub(crate) fn settings(config: JsonRef<'_>) -> wire::Result<(&Path, Access<'_>)>
     check(root.is_absolute())?;
     let reviewer = string(config, "reviewer")?;
     let approval = config.get("approval").map(text).transpose()?;
+    shape(config, 2 + usize::from(approval.is_some()))?;
+    check(super::valid_reviewer(reviewer))?;
     Ok((root, Access { reviewer, approval }))
 }
 

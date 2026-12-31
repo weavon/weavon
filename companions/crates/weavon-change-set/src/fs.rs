@@ -11,6 +11,9 @@ use std::{
 };
 use weavon_base::Fuel;
 
+#[cfg(windows)]
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
 /// Open the same kind of object that the caller inspected. A pipe must not
 /// block a read if another process replaces the file between the two calls.
 pub(crate) fn open_path(at: &Path) -> io::Result<File> {
@@ -50,7 +53,7 @@ pub(crate) fn open_path(at: &Path) -> io::Result<File> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt as _;
-        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
     let file = options.open(at)?;
     let meta = file.metadata()?;
@@ -79,11 +82,11 @@ mod platform {
         _at: &Path,
         named: &Metadata,
         opened: &Metadata,
-    ) -> R<(FileId, u64)> {
+    ) -> R<(FileId, Option<u64>)> {
         if (named.dev(), named.ino()) != (opened.dev(), opened.ino()) {
             return Err(Error::Alias);
         }
-        Ok((FileId(opened.dev(), opened.ino()), opened.nlink()))
+        Ok((FileId(opened.dev(), opened.ino()), Some(opened.nlink())))
     }
 
     pub(super) fn finalize_file_id(id: FileId, _bytes: &[u8]) -> FileId {
@@ -117,21 +120,21 @@ mod sealed {
     };
 
     pub(super) fn create_readonly(at: &Path, bytes: &[u8]) -> io::Result<()> {
-        {
-            let mut file = OpenOptions::new().write(true).create_new(true).open(at)?;
-            file.write_all(bytes)?;
-            file.flush()?;
-        }
-        let mut perms = fs::metadata(at)?.permissions();
+        let mut file = OpenOptions::new().write(true).create_new(true).open(at)?;
+        file.write_all(bytes)?;
+        // Windows requires GENERIC_WRITE for FlushFileBuffers.
+        file.sync_all()?;
+        let mut perms = file.metadata()?.permissions();
         perms.set_readonly(true);
-        fs::set_permissions(at, perms)
+        file.set_permissions(perms)
     }
 
     pub(super) fn flush_path(at: &Path) -> io::Result<()> {
-        if fs::symlink_metadata(at)?.is_dir() {
+        let metadata = fs::symlink_metadata(at)?;
+        if metadata.is_dir() || (metadata.is_file() && metadata.permissions().readonly()) {
             return Ok(());
         }
-        super::open_path(at)?.sync_all()
+        Err(io::ErrorKind::InvalidInput.into())
     }
 
     #[test]
@@ -142,7 +145,7 @@ mod sealed {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(&at, fs::Permissions::from_mode(0))?;
+            fs::set_permissions(&at, fs::Permissions::from_mode(0o000))?;
         }
         let result = flush_path(&at);
         #[cfg(not(unix))]
@@ -164,8 +167,49 @@ mod platform {
     };
     use weavon_base::hash::Sha256;
 
-    fn hash_id(data: &[u8]) -> FileId {
-        let digest = Sha256::digest(data);
+    #[cfg(windows)]
+    fn stamp(m: &Metadata) -> R<FileId> {
+        use std::os::windows::fs::MetadataExt as _;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if !m.is_file() || m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(Error::Alias);
+        }
+        Ok(FileId(m.creation_time(), m.last_write_time()))
+    }
+
+    #[cfg(not(windows))]
+    fn stamp(m: &Metadata) -> R<FileId> {
+        if !m.is_file() {
+            return Err(Error::Alias);
+        }
+        let modified = m.modified().map_err(|_| Error::Io)?;
+        let time = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Error::Io)?;
+        Ok(FileId(time.as_secs(), u64::from(time.subsec_nanos())))
+    }
+
+    pub(super) fn check_same_file(
+        at: &Path,
+        named: &Metadata,
+        opened: &Metadata,
+    ) -> R<(FileId, Option<u64>)> {
+        let after = fs::symlink_metadata(at).map_err(|_| Error::Io)?;
+        let id = stamp(opened)?;
+        for metadata in [named, &after] {
+            if stamp(metadata)? != id || metadata.len() != opened.len() {
+                return Err(Error::Alias);
+            }
+        }
+        Ok((id, None))
+    }
+
+    pub(super) fn finalize_file_id(id: FileId, bytes: &[u8]) -> FileId {
+        let mut hash = Sha256::new();
+        hash.update(&id.0.to_le_bytes());
+        hash.update(&id.1.to_le_bytes());
+        hash.update(bytes);
+        let digest = hash.finalize();
         let raw = digest.as_bytes();
         let lo = u64::from_le_bytes([
             raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
@@ -174,23 +218,6 @@ mod platform {
             raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15],
         ]);
         FileId(lo, hi)
-    }
-
-    pub(super) fn check_same_file(
-        at: &Path,
-        named: &Metadata,
-        opened: &Metadata,
-    ) -> R<(FileId, u64)> {
-        let after = fs::symlink_metadata(at).map_err(|_| Error::Io)?;
-        if after.is_symlink() || !opened.is_file() || named.len() != opened.len() {
-            return Err(Error::Alias);
-        }
-        let canonical = fs::canonicalize(at).map_err(|_| Error::Io)?;
-        Ok((hash_id(canonical.to_string_lossy().as_bytes()), 1))
-    }
-
-    pub(super) fn finalize_file_id(_id: FileId, bytes: &[u8]) -> FileId {
-        hash_id(bytes)
     }
 
     pub(super) fn clear_readonly(at: &Path) -> io::Result<()> {
@@ -304,6 +331,31 @@ impl Disk for FsDisk {
             links,
             id,
         }))
+    }
+    #[cfg(windows)]
+    fn same_file(&mut self, left: (&str, crate::FileId), right: (&str, crate::FileId)) -> R<bool> {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        if left.1 != right.1 {
+            return Ok(false);
+        }
+        let (a, b) = (self.locate(left.0)?, self.locate(right.0)?);
+        // A Windows handle that denies read sharing cannot coexist with a
+        // reader through another link, even when a copy kept both timestamps.
+        const ERROR_SHARING_VIOLATION: i32 = 32;
+        let mut probe = fs::OpenOptions::new();
+        probe
+            .read(true)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        let reader = self.keep(open_path(&a))?;
+        match probe.open(&b) {
+            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) => {
+                drop(reader);
+                // A separate reader of a copy would also block the probe.
+                self.keep(probe.open(b)).map(|_| true)
+            }
+            other => self.keep(other).map(|_| false),
+        }
     }
     fn list(&mut self, path: &str, limit: usize, f: &mut Fuel) -> R<V<String>> {
         let at = self.locate(path)?;

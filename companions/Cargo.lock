@@ -8,7 +8,7 @@ version = "0.1.0"
 
 [[package]]
 name = "weavon-again"
-version = "0.3.2"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-alloc"
@@ -38,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-bst"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "weavon-base",
 ]
@@ -59,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-current-engine"
-version = "0.3.2"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-disclose"
@@ -95,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-ixbrl"
-version = "0.3.2"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-layout-fit"
@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-resolve"
-version = "0.3.2"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-safe-output"
@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-scene-docx"
-version = "0.3.2"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-smt"
@@ -260,7 +260,7 @@ version = "0.1.0"
 
 [[package]]
 name = "weavon-unplot"
-version = "0.3.2"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-vector-raster"
@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "weavon-xlsx-adapter"
-version = "0.3.2"
+version = "0.3.3"
 
 [[package]]
 name = "weavon-xlsx-calc-core"

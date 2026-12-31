@@ -847,6 +847,14 @@ fn negotiated_jobs_bind_the_project_and_check_limits_before_publishing() -> Test
             return Ok(code.to_owned());
         }
         let reply = JsonValue::parse_bytes(done.body(), f).map_err(show)?;
+        assert_eq!(
+            reply.root().get("op").map(|v| v.kind()),
+            Some(JsonKind::String(op))
+        );
+        assert_eq!(
+            reply.root().get("schema").map(|v| v.kind()),
+            Some(JsonKind::Number("1"))
+        );
         let hash = live::Sha256::digest(body.as_bytes()).to_string();
         assert_eq!(
             reply.root().get("input_sha256").map(|v| v.kind()),
@@ -899,6 +907,9 @@ fn negotiated_jobs_bind_the_project_and_check_limits_before_publishing() -> Test
     );
     assert_eq!(store.pin(PROJECT, &[], f).map_err(show)?.generation(), 1);
     assert!(request("living.update", &update, edit, max)?.contains("number_graph"));
+    let linked = store.pin(PROJECT, &[], f).map_err(show)?;
+    assert_eq!(request("living.remove", reviewer, "", 140)?, "limit");
+    assert_eq!(store.pin(PROJECT, &[], f).map_err(show)?, linked);
     let removed = request("living.remove", reviewer, "", max)?;
     check_remove_row(&removed, f)?;
     assert!(
@@ -907,6 +918,10 @@ fn negotiated_jobs_bind_the_project_and_check_limits_before_publishing() -> Test
     );
     assert_eq!(
         run(&mut store, "ed", None, "living.list", "", f).map_err(show)?,
+        "{}"
+    );
+    assert_eq!(
+        run(&mut store, "ed", None, "living.remove", "", f).map_err(show)?,
         "{}"
     );
     let before = store.pin(PROJECT, &[], f).map_err(show)?;

@@ -4,16 +4,16 @@ use weavon_base::Fuel;
 
 pub type Bytes = Arc<Vec<u8>>;
 
-/// The file behind a name. Two names of one file have equal values, and a copy
-/// has another value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Two names of one file have equal values. Use [`Disk::same_file`] to
+/// distinguish copies on systems without stable file indices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FileId(pub u64, pub u64);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
     pub bytes: Bytes,
-    /// How many names the disk has for this file.
-    pub links: u64,
+    /// The link count when the file system exposes it.
+    pub links: Option<u64>,
     pub id: FileId,
 }
 
@@ -32,6 +32,10 @@ pub trait Disk {
     /// `None` when nothing has this path. A directory gives
     /// [`crate::Error::Unmanaged`].
     fn read(&mut self, path: &str, f: &mut Fuel) -> R<Option<Found>>;
+    /// Whether two names and their observed identities refer to the same file.
+    fn same_file(&mut self, left: (&str, FileId), right: (&str, FileId)) -> R<bool> {
+        Ok(left.1 == right.1)
+    }
     /// At most `limit` entry names of a directory, in any order.
     fn list(&mut self, path: &str, limit: usize, f: &mut Fuel) -> R<V<String>>;
     /// Create a file with these bytes. `false` when the path is taken.

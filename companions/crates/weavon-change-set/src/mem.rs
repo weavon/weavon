@@ -99,7 +99,7 @@ impl Disk for MemDisk {
             Some(Node::Dir(_)) => Err(Error::Unmanaged),
             Some(Node::File(bytes)) => Ok(Some(Found {
                 bytes: bytes.clone(),
-                links: 1,
+                links: Some(1),
                 id: FileId(0, Arc::as_ptr(bytes).addr() as u64),
             })),
         }

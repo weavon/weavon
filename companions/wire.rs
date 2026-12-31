@@ -11,6 +11,7 @@ use weavon_companion_ipc::{
     Error as Ipc,
     frame::{MAX_HEADER, PREFIX},
     protocol::{Grant, PROTOCOL},
+    schema::Operation,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,18 +134,18 @@ fn core_compatible(core: &str) -> bool {
     matches!(core, env!("CARGO_PKG_VERSION") | "0.3.3")
 }
 
-fn result_key(op: &str) -> Option<&'static str> {
+fn result_schema(op: &str) -> Option<(&'static str, u64)> {
     match op {
         "pdf.brotli" => None,
-        "pdf.glyphs" => Some("glyphs"),
-        "invoice.xml" => Some("findings"),
-        "current.consolidate" => Some("amendments"),
-        "chart.extract" => Some("panels"),
-        "report.rollover" => Some("edits"),
-        "ixbrl.check" => Some("relationships"),
-        "xlsx.calculate" => Some("cells"),
+        "pdf.glyphs" => Some(("glyphs", Operation::PdfGlyphs.limits().1)),
+        "invoice.xml" => Some(("findings", Operation::InvoiceXml.limits().1)),
+        "current.consolidate" => Some(("amendments", Operation::CurrentConsolidate.limits().1)),
+        "chart.extract" => Some(("panels", Operation::ChartExtract.limits().1)),
+        "report.rollover" => Some(("edits", Operation::ReportRollover.limits().1)),
+        "ixbrl.check" => Some(("relationships", Operation::IxbrlCheck.limits().1)),
+        "xlsx.calculate" => Some(("cells", Operation::XlsxCalculate.limits().1)),
         "living.link" | "living.list" | "living.remove" | "living.update" | "living.undo" => {
-            Some("result")
+            Some(("result", 32 << 20))
         }
         _ => None,
     }
@@ -337,7 +338,8 @@ pub fn serve(mut input: impl Read, output: impl Write, config: Option<&str>) -> 
         for i in 0..n {
             let (name, _) = offered.field(i).ok_or(Invalid)?;
             check(number(offered, name)? == 1)?;
-            if !supported.contains(&name) || (name != "pdf.brotli" && result_key(name).is_none()) {
+            if !supported.contains(&name) || (name != "pdf.brotli" && result_schema(name).is_none())
+            {
                 return Err(Unsupported);
             }
             active_ops.push(name);
@@ -374,7 +376,7 @@ pub fn serve(mut input: impl Read, output: impl Write, config: Option<&str>) -> 
         let bytes = f.bytes_left();
         let steps = f.steps_left();
         let mut unread = next.body;
-        let key = if host_mode { result_key(op) } else { None };
+        let schema = if host_mode { result_schema(op) } else { None };
         let mut input_hash = Sha256::new();
         let result = (|| {
             if !active_ops.contains(&op) {
@@ -383,6 +385,12 @@ pub fn serve(mut input: impl Read, output: impl Write, config: Option<&str>) -> 
             if next.body > crate::MAX_BODY {
                 return Err(Limit);
             }
+            if let Some((_, limit)) = schema
+                && grant.max_out > limit
+            {
+                return Err(Limit);
+            }
+            let key = schema.map(|(key, _)| key);
             let len = next.body as usize;
             f.reserve(len)?;
             // Include the envelope in the output limit before a job can publish changes.

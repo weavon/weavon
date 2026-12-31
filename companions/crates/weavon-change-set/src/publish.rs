@@ -199,7 +199,7 @@ impl<T: Disk> Managed<T> {
                     return Err(Error::Reanalyze);
                 }
                 self.disk.flush("heads").map_err(unresolved)?;
-                let old = self.attached(old, f)?;
+                let old = self.attached(&path, old, f)?;
                 self.verify(&old.pointer, f)?;
                 break;
             }
@@ -268,11 +268,15 @@ impl<T: Disk> Managed<T> {
             Err(Error::Budget(e)) => return Err(Error::Budget(e)),
             Ok(false) | Err(_) => {
                 let f = &mut Fuel::new(1 << 12, 1 << 12, 0);
-                match self.disk.read(head, f) {
-                    Ok(None) => return Ok(Swap::Failed),
-                    Ok(Some(found)) if found.id != durable.id => return Ok(Swap::Lost),
-                    Ok(Some(_)) => {}
-                    Err(_) => return Err(Error::Indeterminate),
+                let Some(found) = self.disk.read(head, f).map_err(|_| Error::Indeterminate)? else {
+                    return Ok(Swap::Failed);
+                };
+                if !self
+                    .disk
+                    .same_file((head, found.id), (&durable.path, durable.id))
+                    .map_err(|_| Error::Indeterminate)?
+                {
+                    return Ok(Swap::Lost);
                 }
             }
         }

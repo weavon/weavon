@@ -180,7 +180,10 @@ Use `living::initialize_with_nonce` to create a managed project in an empty
 directory. Supply the initial files and a project nonce of 32 hex digits.
 Set `extended` to true and add a `living` object to the launcher configuration.
 It contains the absolute `root`, a `reviewer` and, for an approved change, the
-`approval` token returned by the review. A request cannot select another root.
+`approval` token returned by the review. Press rejects unknown fields in this
+object during the handshake. The reviewer must start with an ASCII letter or
+digit. Use up to 128 ASCII letters, digits or characters from `_.:/-`.
+A request cannot select another root.
 
 For negotiated jobs, set `project_dir` in metadata to the configured root.
 Include the same `reviewer` for every operation except `living.list`.
@@ -193,9 +196,14 @@ Include the same `reviewer` for every operation except `living.list`.
 * `living.update` takes `workspace_tree_sha256` and any configured `approval`.
   The body specifies a `cell`, its new `value` and optional `claims`.
   A stale workbook cache blocks publication with `E_STALE_WORKBOOK`.
-* `living.remove` clears the bindings and preserves the documents.
-* `living.undo` restores a prior generation as a new generation. Set
-  `target_generation` to choose one or omit it to undo the last change.
+* `living.remove` clears the bindings and preserves the documents. The host
+  receives `{"removed":true,"links":{}}` in the result array.
+* `living.undo` restores a prior generation as a new generation. Omit
+  `target_generation` to undo the last remaining update in the journal.
+  Each undo follows the history of the restored generation. Press returns
+  `invalid` when no update remains. To select an earlier generation directly,
+  set `target_generation`. Both generations must contain the same file names.
+  A project without a journal requires an explicit target that changes a file.
 
 Leave the body empty for list, remove and negotiated undo. Standalone jobs
 use empty metadata, return the bindings alone for list, and take an optional

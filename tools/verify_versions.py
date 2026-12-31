@@ -26,18 +26,28 @@ def historical_pins(tag: str) -> bool:
     return tuple(map(int, version.split("."))) < (0, 4, 0)
 
 
-def pin_errors(manifest: str, section: str, table: dict, target: str, *, tag: str = "") -> list[str]:
+def pin_errors(
+    manifest: str, section: str, table: dict, target: str, *, tag: str = "",
+    root: Path = ROOT, private: set[Path] | None = None,
+) -> list[str]:
     errors = []
     historical = historical_pins(tag)
     workspace = section == "workspace.dependencies"
     found = False
     for key, spec in table.items():
         package = spec.get("package", key) if isinstance(spec, dict) else key
-        if package != "weavon" and not package.startswith("weavon-"):
+        core_path = False
+        if private is not None and isinstance(spec, dict) and "path" in spec:
+            path = ((root / manifest).parent / spec["path"]).resolve()
+            core_path = path.is_relative_to((root / "crates").resolve())
+            if not core_path and path in private:
+                continue
+        if not core_path and package != "weavon" and not package.startswith("weavon-"):
             continue
         found = True
         version = spec.get("version") if isinstance(spec, dict) else spec
-        if version is None and not workspace:
+        inherited = isinstance(spec, dict) and spec.get("workspace") is True and "path" not in spec
+        if version is None and not workspace and (private is None or inherited):
             continue
         split = package.endswith("-cold") or (package.endswith("-core") and package != "weavon-core")
         expected = target if historical and not split else f"={target}"
@@ -97,7 +107,7 @@ def check_manifests_and_pins(
     dependencies = cargo["workspace"].get("dependencies", {})
     errors.extend(pin_errors("Cargo.toml", "workspace.dependencies", dependencies, target, tag=tag))
 
-    def check_crate_manifest(manifest_rel: str, pin_tag: str = tag) -> None:
+    def check_crate_manifest(manifest_rel: str, private: set[Path] | None = None) -> None:
         manifest_path = root / manifest_rel
         if not manifest_path.is_file():
             return
@@ -105,7 +115,10 @@ def check_manifests_and_pins(
         sections = [("", data), *((f"target.{cfg}.", table) for cfg, table in data.get("target", {}).items())]
         for prefix, section in sections:
             for table in ("dependencies", "dev-dependencies", "build-dependencies"):
-                errors.extend(pin_errors(manifest_rel, prefix + table, section.get(table, {}), target, tag=pin_tag))
+                errors.extend(pin_errors(
+                    manifest_rel, prefix + table, section.get(table, {}), target,
+                    tag=tag if private is None else "", root=root, private=private,
+                ))
 
     # Check member and native binding manifests for hardcoded internal dependency versions.
     for member in cargo.get("workspace", {}).get("members", []):
@@ -118,15 +131,12 @@ def check_manifests_and_pins(
         workspace = tomllib.loads(companions.read_text(encoding="utf-8"))["workspace"]
         members = workspace.get("members", [])
         private = {(companions.parent / member).resolve() for member in members}
-        # Only dependencies between members of the excluded workspace can omit a pin.
-        pins = {
-            name: spec for name, spec in workspace.get("dependencies", {}).items()
-            if not (isinstance(spec, dict) and "path" in spec
-                    and (companions.parent / spec["path"]).resolve() in private)
-        }
-        errors.extend(pin_errors("companions/Cargo.toml", "workspace.dependencies", pins, target))
+        errors.extend(pin_errors(
+            "companions/Cargo.toml", "workspace.dependencies", workspace.get("dependencies", {}),
+            target, root=root, private=private,
+        ))
         for member in members:
-            check_crate_manifest(f"companions/{member}/Cargo.toml", pin_tag="")
+            check_crate_manifest(f"companions/{member}/Cargo.toml", private)
 
     return target, errors
 

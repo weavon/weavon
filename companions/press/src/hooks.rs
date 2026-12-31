@@ -74,32 +74,36 @@ pub(crate) fn current(v: J<'_>) -> Result<String> {
 
 pub(crate) fn chart(j: Job<'_, '_>, f: &mut Fuel) -> Result<Vec<u8>> {
     use weavon_unplot::*;
-    let dimensions = if j.host_mode {
+    enum Selection {
+        Panel(u32),
+        Dimensions(f64, f64),
+    }
+    let selection = if j.host_mode {
         shape(j.meta, 1)?;
-        None
+        Selection::Panel(number(j.meta, "panel")?.try_into().map_err(|_| Invalid)?)
     } else {
         shape(j.meta, 3)?;
         let side = |name| match field(j.meta, name)?.kind() {
             JsonKind::Number(n) => finite(n).and_then(|n| check(n > 0.).map(|()| n)),
             _ => Err(Invalid),
         };
-        Some((side("width")?, side("height")?))
+        Selection::Dimensions(side("width")?, side("height")?)
     };
     let body = j.body.read_capped(16 << 20)?;
     f.step(body.len() * 4)?;
     f.reserve(body.len() * 4)?;
-    let (outcome, width, height) = if let Some((w, h)) = dimensions {
-        (unplot_pdf(&body), w, h)
-    } else {
-        let panel = u32::try_from(number(j.meta, "panel")?).map_err(|_| Invalid)?;
-        let (figure, w, h) = pdf_input::parse_sized_page(&body).map_err(|_| Invalid)?;
-        let outcome = match panels(&figure) {
-            Ok(charts) => UnplotOutcome::Extracted(Box::new(
-                charts.into_iter().nth(panel as usize).ok_or(Invalid)?,
-            )),
-            Err(reason) => UnplotOutcome::Refused(reason),
-        };
-        (outcome, w, h)
+    let (outcome, width, height) = match selection {
+        Selection::Dimensions(w, h) => (unplot_pdf(&body), w, h),
+        Selection::Panel(panel) => {
+            let (figure, w, h) = pdf_input::parse_sized_page(&body).map_err(|_| Invalid)?;
+            let outcome = match panels(&figure) {
+                Ok(charts) => UnplotOutcome::Extracted(Box::new(
+                    charts.into_iter().nth(panel as usize).ok_or(Invalid)?,
+                )),
+                Err(reason) => UnplotOutcome::Refused(reason),
+            };
+            (outcome, w, h)
+        }
     };
     let source = Source {
         id: "chart.pdf",

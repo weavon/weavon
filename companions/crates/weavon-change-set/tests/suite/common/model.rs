@@ -105,7 +105,7 @@ impl Disk for Model {
         match &self.nodes[at] {
             Node::File { now, .. } => Ok(Some(Found {
                 bytes: Bytes::new(now.clone()),
-                links: 1,
+                links: Some(1),
                 id: FileId(0, at as u64),
             })),
             Node::Dir { .. } => Err(Error::Unmanaged),
