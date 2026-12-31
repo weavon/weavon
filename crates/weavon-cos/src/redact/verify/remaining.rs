@@ -4,6 +4,8 @@ use crate::map::CosSet;
 use super::Check;
 use crate::content::{Item, Unused};
 use crate::doc::CosDoc;
+#[cfg(doc)]
+use crate::error::CosError;
 use crate::error::{CosResult, Fault, Result, skip_damage};
 use crate::object::{Dict, Name, ObjRef, Object};
 use crate::overlay::{Data, Node, Overlay, Stream};

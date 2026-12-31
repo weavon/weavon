@@ -21,11 +21,12 @@ pub(crate) fn one<T>(item: T) -> Vec<T> {
     vec![item]
 }
 
-/// Copies a finished list to a block of memory without spare capacity. A
-/// shrink in place of a small list can keep its block.
+/// Copies a finished list with more than eight spare slots to a block of
+/// memory without spare capacity. A shrink in place of a small list can keep
+/// its block.
 #[inline(never)]
 pub(crate) fn exact<T>(mut items: Vec<T>) -> Vec<T> {
-    if items.capacity() == items.len() {
+    if items.capacity() - items.len() <= 8 {
         return items;
     }
     let mut exact = Vec::with_capacity(items.len());

@@ -7,6 +7,8 @@ use crate::gather::Put as _;
 use std::io::Write;
 
 use crate::doc::{CosDoc, resolve_readable};
+#[cfg(doc)]
+use crate::error::CosError;
 use crate::error::{CosResult, Fault, Result};
 use crate::forms::merge::acro_form;
 use crate::layers::optional_content;

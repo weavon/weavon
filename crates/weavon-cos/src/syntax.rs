@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 
+#[cfg(doc)]
+use crate::error::CosError;
 use crate::error::{CosResult, Fault, Result};
 use crate::limits::Limit;
 use crate::object::{Name, PdfString};

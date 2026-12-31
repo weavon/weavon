@@ -36,7 +36,7 @@ fn border(text: &str, marker: char) -> Vec<(usize, usize)> {
 
 fn cuts(text: &str, points: &[usize]) -> Vec<usize> {
     if text.is_ascii() {
-        return points.iter().map(|p| (*p).min(text.len())).gather();
+        return points.iter().map(|p| (*p).min(text.len())).collect();
     }
     let mut chars = text.char_indices().peekable();
     let mut col = 0;
@@ -51,7 +51,7 @@ fn cuts(text: &str, points: &[usize]) -> Vec<usize> {
             }
             chars.peek().map_or(text.len(), |(i, _)| *i)
         })
-        .gather()
+        .collect()
 }
 
 fn make_table(cols: Vec<ColSpec>, mut rows: Vec<Row>, head: usize) -> Table {
@@ -259,7 +259,7 @@ impl Parser<'_> {
             }
             self.reserve_cells(layout.len())?;
             if spans.is_empty() {
-                spans.put_all((0..layout.len()).map(|i| (i, i + 1)));
+                spans.extend((0..layout.len()).map(|i| (i, i + 1)));
             }
             let mut positions: Vec<_> = spans.iter().map(|(i, _)| layout.at(*i).0).collect();
             positions.push(usize::MAX);
@@ -272,9 +272,13 @@ impl Parser<'_> {
                 }
             }
             let mut cells = Vec::with_capacity(contents.len());
-            for (content, (left, right)) in contents.into_iter().zip(spans) {
+            for (mut content, (left, right)) in contents.into_iter().zip(spans) {
                 let margin = super::directives::margin(&content);
-                let content: Vec<_> = content.iter().map(|line| line.cut(margin)).gather();
+                if margin > 0 {
+                    for line in &mut content {
+                        *line = line.cut(margin);
+                    }
+                }
                 let mut cell = self.parse_cell(&content, depth + 1)?;
                 cell.col_span = (right - left) as i64;
                 cells.push(cell);

@@ -46,7 +46,14 @@ pub(super) fn indented<'a>(
 }
 
 pub(super) fn joined(input: &[Line<'_>]) -> String {
-    input.iter().map(|line| line.text).gather().join("\n")
+    let mut out = String::with_capacity(input.iter().map(|line| line.text.len() + 1).sum());
+    for (i, line) in input.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(line.text);
+    }
+    out
 }
 
 fn adornment(text: &str) -> Option<(char, usize)> {
@@ -572,7 +579,8 @@ impl Parser<'_> {
                 }
                 end += 1;
             }
-            let mut body = one(row.cut(m.len));
+            let mut body = Vec::with_capacity(end - i);
+            body.push(row.cut(m.len));
             if let Some(line) = input
                 .get(i + 1)
                 .filter(|l| !l.blank() && l.indent_capped(m.len + 1) == m.len)
@@ -580,7 +588,7 @@ impl Parser<'_> {
             {
                 body.push(line.with(""));
             }
-            body.put_all(
+            body.extend(
                 input
                     .get(i + 1..end)
                     .unwrap_or_default()

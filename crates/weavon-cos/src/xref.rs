@@ -7,6 +7,8 @@ use crate::gather::{Gather as _, Put as _};
 use weavon_core::byte_source::ByteSource;
 
 use crate::cursor::{Cursor, read_range};
+#[cfg(doc)]
+use crate::error::CosError;
 use crate::error::{CosResult, Fault, Result};
 use crate::limits::{CosLimits, Limit};
 use crate::map::{CosMap, CosSet};

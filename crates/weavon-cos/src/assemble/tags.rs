@@ -4,6 +4,8 @@ use std::io::Write;
 use super::structure::{self, Lead};
 use super::{NewPage, write_pages};
 use crate::doc::CosDoc;
+#[cfg(doc)]
+use crate::error::CosError;
 use crate::error::{CosResult, Fault, Result, skip_damage};
 use crate::limits::CosLimits;
 use crate::object::{Dict, Indirect, ObjRef, Object};

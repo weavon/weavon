@@ -479,7 +479,7 @@ impl Parser<'_> {
             smart: self.enabled(Extension::Smart),
             ealb: self.enabled(Extension::EastAsianLineBreaks),
             closers: [0; DELIMITERS.len()],
-            out: Vec::with_capacity((end / 8).min(64)),
+            out: Vec::with_capacity((end / 8).clamp(usize::from(end > 0), 64)),
             word: String::new(),
             cursor: 0,
             prev: None,

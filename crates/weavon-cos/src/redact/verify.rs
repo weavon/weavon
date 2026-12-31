@@ -11,6 +11,8 @@ use crate::content::{self, Item, Unused};
 use crate::cursor::read_range;
 use crate::doc::CosDoc;
 use crate::encoding::BaseEncoding;
+#[cfg(doc)]
+use crate::error::CosError;
 use crate::error::{CosResult, Fault, Result, skip_damage};
 use crate::geometry::{Bounds, Matrix};
 use crate::limits::{CosLimits, FormWork, Limit};
