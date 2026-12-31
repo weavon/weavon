@@ -357,16 +357,18 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     return Ok(());
                 };
                 let recorded = self.recorders.mark();
+                let included_before = self.included_depth();
                 let call = self.take_call_origin();
                 let _token = self.bump();
                 for _ in 0..consumed {
                     self.bump();
                 }
+                let ended_include = self.included_depth() < included_before;
                 if let Some(tok) = carry {
                     self.pending.push(tok);
                 }
                 self.recorders.truncate(recorded);
-                self.push_macro(&name, depth, &definition, &arguments, call)?;
+                self.push_macro(&name, depth, &definition, &arguments, call, ended_include)?;
                 continue;
             }
             let required = definition
@@ -381,6 +383,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 return Ok(());
             }
             let recorded = self.recorders.mark();
+            let included_before = self.included_depth();
             let call = self.take_call_origin();
             let token = self.bump();
             if token.is_some_and(|tok| tok.tag() == KindTag::Word) {
@@ -388,8 +391,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             let arguments =
                 self.macro_arguments(definition.parameters, definition.default.clone(), true)?;
+            let ended_include = self.included_depth() < included_before;
             self.recorders.truncate(recorded);
-            self.push_macro(&name, depth, &definition, &arguments, call)?;
+            self.push_macro(&name, depth, &definition, &arguments, call, ended_include)?;
         }
     }
 
@@ -536,6 +540,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         definition: &Macro,
         arguments: &[Vec<Tok>],
         call: Option<(Tok, Origin, bool)>,
+        ended_include: bool,
     ) -> R<()> {
         if self.native_features
             && definition.from_package
@@ -578,7 +583,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.truncate_pending_tables(0);
         }
         let has_tokens = !replacement.is_empty();
-        self.push_called(name, depth, replacement, call.map(|(_, origin, _)| origin))?;
+        self.push_called(
+            name,
+            depth,
+            replacement,
+            call.map(|(_, origin, _)| origin),
+            self.native_features && ended_include && !missing,
+        )?;
         if has_tokens {
             self.expansion_call = call;
         }
@@ -593,10 +604,14 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         depth: u32,
         tokens: Vec<Tok>,
         origin: Option<Origin>,
+        preserve_included: bool,
     ) -> R<()> {
         let has_tokens = !tokens.is_empty();
         let floor = self.pending.len();
         self.push_tokens(name, depth, tokens)?;
+        if has_tokens && preserve_included {
+            self.pending_origins.push((floor, Origin::Included));
+        }
         if has_tokens && let Some(origin) = origin {
             self.pending_origins.push((floor, origin));
         }
@@ -694,7 +709,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     self.synthetic(Kind::Word, end_macro)?,
                     self.group_word(false)?,
                 ];
-                self.push_called(&name, depth, end, call.map(|(_, origin, _)| origin))?;
+                self.push_called(&name, depth, end, call.map(|(_, origin, _)| origin), false)?;
             } else {
                 self.push_expansion(&name, depth, &definition.end, &[])?;
             }
@@ -743,7 +758,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             }
             if closed {
                 end.push(self.group_word(false)?);
-                self.push_called(&name, depth, end, end_origin)?;
+                self.push_called(&name, depth, end, end_origin, false)?;
             }
             let body_starts_with_space =
                 body.first().is_some_and(|tok| tok.tag() == KindTag::Space);
@@ -752,12 +767,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 .rev()
                 .find(|tok| tok.tag() != KindTag::Space)
                 .is_some_and(|tok| tok.tag() == KindTag::Word);
-            self.push_called(&name, depth, body, Some(body_origin))?;
+            self.push_called(&name, depth, body, Some(body_origin), false)?;
             open.extend(begin);
             if body_starts_with_space && begin_ends_with_word {
                 open.push(self.synthetic(Kind::Comment, "")?);
             }
-            self.push_called(&name, depth, open, begin_origin)?;
+            self.push_called(&name, depth, open, begin_origin, false)?;
             return Ok(true);
         }
         let mut all = begin;

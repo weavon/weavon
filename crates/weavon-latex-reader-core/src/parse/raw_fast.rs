@@ -6,9 +6,14 @@ use weavon_ast::slicing::SliceExt as _;
 use weavon_core::shared::text_from;
 use weavon_core::shared::{is_haskell_alpha, is_haskell_alphanum};
 
+/// Diagnostic code emitted in native mode when an unknown LaTeX command in the
+/// document body skips substantive prose or structural commands.
+pub const CONTENT_SKIPPED_DIAGNOSTIC_CODE: &str = "W_LATEX_CONTENT_SKIPPED";
+
 impl<'a, 'c> Parser<'a, 'c> {
     #[inline(never)]
     pub fn unknown_inline(&mut self, source: &str, out: &mut Inlines) -> R<()> {
+        let start_origin = self.last_word_origin;
         let after_overlay = self.bumps == self.overlay_end;
         // Pandoc drops the overlay but keeps the spaces before it.
         let with_spaces;
@@ -46,7 +51,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             let start_bumps = self.bumps;
             if self.skip_raw_inline_suffix_fast(skip_spaces)? {
                 let end_pos = self.position;
-                if self.field.is_none() && self.context.records_info() {
+                let warn_native = self.native_features && !self.in_preamble && self.field.is_none();
+                if self.field.is_none() && (self.context.records_info() || warn_native) {
                     let raw = if end_pos == start_pos {
                         text_from(source)
                     } else if self.tokens.at(start_pos).span.is_source()
@@ -89,22 +95,30 @@ impl<'a, 'c> Parser<'a, 'c> {
                         s.push_str(&rest);
                         s
                     };
-                    let pos = if let Some(&next) = self.tokens.get(end_pos)
-                        && next.span.is_source()
-                    {
-                        let (line, column) = self.offset_line_column(next.span.byte_start());
-                        SourcePos::new(self.source_name.clone(), line, column)
-                    } else {
-                        self.position_of_next()
-                    };
-                    self.context.report(LogMessage::SkippedContent(raw, pos));
+                    if warn_native {
+                        self.maybe_warn_substantive(&raw, start_origin);
+                    }
+                    if self.context.records_info() {
+                        let pos = if let Some(&next) = self.tokens.get(end_pos)
+                            && next.span.is_source()
+                        {
+                            let (line, column) = self.offset_line_column(next.span.byte_start());
+                            SourcePos::new(self.source_name.clone(), line, column)
+                        } else {
+                            self.position_of_next()
+                        };
+                        self.context.report(LogMessage::SkippedContent(raw, pos));
+                    }
                 }
                 return Ok(());
             }
             self.position = start_pos;
             self.bumps = start_bumps;
         }
-        let need_raw = self.raw_tex() || (self.field.is_none() && self.context.records_info());
+        let warn_native =
+            !self.raw_tex() && self.native_features && !self.in_preamble && self.field.is_none();
+        let need_raw = self.raw_tex()
+            || (self.field.is_none() && (self.context.records_info() || warn_native));
         if need_raw {
             self.start_record_with(source);
         }
@@ -124,12 +138,28 @@ impl<'a, 'c> Parser<'a, 'c> {
         if let Some(raw) = raw {
             if self.raw_tex() {
                 out.push(Inline::raw_inline(Format::new("latex"), raw));
-            } else if self.field.is_none() && self.context.records_info() {
-                let pos = self.position_of_next();
-                self.context.report(LogMessage::SkippedContent(raw, pos));
+            } else if self.field.is_none() && (self.context.records_info() || warn_native) {
+                if warn_native {
+                    self.maybe_warn_substantive(&raw, start_origin);
+                }
+                if self.context.records_info() {
+                    let pos = self.position_of_next();
+                    self.context.report(LogMessage::SkippedContent(raw, pos));
+                }
             }
         }
         Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn maybe_warn_substantive(&mut self, raw: &str, start_origin: Option<Origin>) {
+        if let Some(cmd) = (self.cold.substantive_skipped_latex)(raw) {
+            let warn_pos = start_origin
+                .map(|origin| self.origin_pos(origin))
+                .unwrap_or_else(|| self.position_of_next());
+            (self.cold.emit_substantive_skipped_latex)(cmd, &warn_pos, self.context);
+        }
     }
 
     /// Runs `read`, and keeps the tokens that it reads out of the raw text.
@@ -218,6 +248,9 @@ impl<'a, 'c> Parser<'a, 'c> {
             &mut extra_bumps,
             &mut steps,
         )?;
+        if !closed {
+            return Ok(false);
+        }
         pos = after_groups;
         if pos > start_pos {
             if self.spans.is_some() {
@@ -229,9 +262,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.bumps += (pos - start_pos) + extra_bumps;
             self.position = pos;
             self.expansion_call = None;
-        }
-        if !closed {
-            self.ends_inside("unexpected end of input")?;
         }
         Ok(true)
     }
@@ -258,8 +288,12 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 }
 
-/// Skips zero or more consecutive balanced `{...}` groups starting at `pos`.
-/// Returns `(new_pos, all_closed)`.
+const LOCAL_BRACE_SCAN_LIMIT: usize = 64;
+
+/// Skips zero or more consecutive short balanced `{...}` groups starting at
+/// `pos`. Returns `(new_pos, true)` when every `{` closes within
+/// `LOCAL_BRACE_SCAN_LIMIT` tokens, or `(pos, false)` to let the caller use
+/// the cached stream-wide brace table.
 #[inline(never)]
 pub fn skip_raw_brace_groups(
     tokens: &[Tok],
@@ -272,11 +306,14 @@ pub fn skip_raw_brace_groups(
         if tok.literal_tag() != KindTag::Open {
             break;
         }
-        pos += 1;
+        let limit = tokens.len().min(pos + 1 + LOCAL_BRACE_SCAN_LIMIT);
+        let mut scan = pos + 1;
         let mut nesting = 0usize;
+        let mut group_extra = 0usize;
         let mut closed = false;
-        while let Some(&inner) = tokens.get(pos) {
-            pos += 1;
+        while scan < limit {
+            let inner = tokens[scan];
+            scan += 1;
             *steps += 1;
             if *steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
                 return Err(Stop::Late);
@@ -288,15 +325,15 @@ pub fn skip_raw_brace_groups(
                     break;
                 }
                 KindTag::Close => nesting -= 1,
-                KindTag::TextRun => {
-                    *extra_bumps += inner.raw_payload() as usize * 2 - 2;
-                }
+                KindTag::TextRun => group_extra += inner.raw_payload() as usize * 2 - 2,
                 _ => {}
             }
         }
         if !closed {
             return Ok((pos, false));
         }
+        *extra_bumps += group_extra;
+        pos = scan;
     }
     Ok((pos, true))
 }

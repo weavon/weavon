@@ -19,6 +19,7 @@ mod step_tests;
 mod stress;
 
 pub use weavon_latex_reader_core::FieldOptions;
+pub use weavon_latex_reader_core::parse::CONTENT_SKIPPED_DIAGNOSTIC_CODE;
 use weavon_latex_reader_core::{inlines, tokens};
 
 use std::sync::Arc;

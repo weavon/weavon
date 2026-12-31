@@ -284,6 +284,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         let context = &mut *self.context;
         let records_info = context.records_info();
         let mut run = FastRun {
+            cold: self.cold,
             tokens: &self.tokens,
             input: self.input,
             code_text: self.code_text > 0,
@@ -316,6 +317,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             pool: &self.pool,
             context,
             records_info,
+            warn_substantive: self.native_features && !self.in_preamble && self.field.is_none(),
             pos: self.position,
             extra_bumps: 0,
             last_inline: LastInline::of(out),

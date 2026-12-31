@@ -61,6 +61,45 @@ pub struct Omission {
     pub retry: String,
 }
 
+/// Why a budgeted read did or did not include every part of its source document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadCompleteness {
+    /// The reader extracted the whole document and the token budget kept all of it.
+    Complete,
+    /// The source document is genuinely empty or contains only comments.
+    Empty,
+    /// Optional content (for example presentation speaker notes or hidden slides)
+    /// was excluded by option while all requested content was extracted and kept.
+    IntentionallyOmitted,
+    /// All requested content was extracted, but the token budget omitted parts
+    /// listed in [`BudgetedRead::omissions`].
+    BudgetTruncated,
+    /// One or more pages or sections could not be read or were skipped by the
+    /// reader (for example scanned image-only PDF pages or skipped document sections).
+    MissingContent,
+}
+
+impl ReadCompleteness {
+    /// Returns the stable machine-readable name of this state.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Empty => "empty",
+            Self::IntentionallyOmitted => "intentionally_omitted",
+            Self::BudgetTruncated => "budget_truncated",
+            Self::MissingContent => "missing_content",
+        }
+    }
+
+    /// Returns `true` when no requested content was lost or truncated by budget.
+    pub const fn is_complete(self) -> bool {
+        matches!(
+            self,
+            Self::Complete | Self::Empty | Self::IntentionallyOmitted
+        )
+    }
+}
+
 /// A document that fits a token budget.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BudgetedRead {
@@ -77,6 +116,32 @@ impl BudgetedRead {
     /// Returns `true` when the budget kept all the text supplied by the reader.
     pub fn is_complete(&self) -> bool {
         self.omissions.is_empty()
+    }
+
+    /// Returns `true` when the token budget did not drop any blocks or rows.
+    pub fn is_budget_complete(&self) -> bool {
+        self.omissions.is_empty()
+    }
+
+    /// Classifies the read by separating unreadable/missing source content,
+    /// token-budget truncation, intentional omissions, and genuinely empty inputs.
+    pub fn completeness(
+        &self,
+        empty_source: bool,
+        has_missing: bool,
+        has_intentional_omission: bool,
+    ) -> ReadCompleteness {
+        if has_missing {
+            ReadCompleteness::MissingContent
+        } else if !self.omissions.is_empty() {
+            ReadCompleteness::BudgetTruncated
+        } else if has_intentional_omission {
+            ReadCompleteness::IntentionallyOmitted
+        } else if empty_source {
+            ReadCompleteness::Empty
+        } else {
+            ReadCompleteness::Complete
+        }
     }
 }
 

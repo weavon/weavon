@@ -306,3 +306,63 @@ fn a_long_document_fits_each_budget() {
         assert!(!result.is_complete());
     }
 }
+
+#[test]
+fn completeness_separates_empty_omitted_budget_and_missing_states() {
+    use weavon_index::ReadCompleteness;
+
+    let full = read_within(
+        "doc.md",
+        &extract_text("# Title\n\nParagraph text.\n"),
+        usize::MAX,
+        &ByteCounter,
+        &Interrupt::none(),
+    )
+    .unwrap();
+    let truncated = read_within(
+        "doc.md",
+        &extract_text("# Title\n\nFirst paragraph with several words.\n\nSecond paragraph with several more words.\n"),
+        20,
+        &ByteCounter,
+        &Interrupt::none(),
+    )
+    .unwrap();
+    let empty = read_within(
+        "empty.md",
+        &weavon_index::DocumentText::default(),
+        usize::MAX,
+        &ByteCounter,
+        &Interrupt::none(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        full.completeness(false, false, false),
+        ReadCompleteness::Complete
+    );
+    assert!(full.completeness(false, false, false).is_complete());
+    assert_eq!(
+        empty.completeness(true, false, false),
+        ReadCompleteness::Empty
+    );
+    assert!(empty.completeness(true, false, false).is_complete());
+    assert_eq!(
+        full.completeness(false, false, true),
+        ReadCompleteness::IntentionallyOmitted
+    );
+    assert!(full.completeness(false, false, true).is_complete());
+    assert_eq!(
+        truncated.completeness(false, false, false),
+        ReadCompleteness::BudgetTruncated
+    );
+    assert!(!truncated.completeness(false, false, false).is_complete());
+    assert_eq!(
+        full.completeness(false, true, false),
+        ReadCompleteness::MissingContent
+    );
+    assert!(!full.completeness(false, true, false).is_complete());
+    assert_eq!(
+        truncated.completeness(false, true, true),
+        ReadCompleteness::MissingContent
+    );
+}

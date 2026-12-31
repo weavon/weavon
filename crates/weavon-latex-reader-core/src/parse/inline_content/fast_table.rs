@@ -505,6 +505,8 @@ mod tests {
             block_command: unimpl_block,
             raw_block_command: unimpl_raw_block,
             begin_environment: unimpl_env,
+            substantive_skipped_latex: |_| None,
+            emit_substantive_skipped_latex: |_, _, _| {},
         };
         &HOOKS
     }

@@ -30,7 +30,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn tok_text_cow(&self, tok: &Tok) -> std::borrow::Cow<'a, str> {
         if tok.span.is_source() {
             let start = tok.span.byte_start();
@@ -45,7 +45,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         tok.word(self.input, &self.pool)
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn tok_word_cow(&self, tok: &Tok) -> Option<std::borrow::Cow<'a, str>> {
         if tok.tag() != KindTag::Word {
             return None;
@@ -222,10 +222,35 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.tokens.get(self.raw_position())
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn truncate_pending_tables(&mut self, len: usize) {
         self.fi_profile.sums.truncate(len);
         self.closes.truncate_pending(len);
+        self.pending_next_block.get_mut().1.truncate(len);
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub fn included_depth(&self) -> usize {
+        self.pending_origins
+            .iter()
+            .filter(|&&(_, origin)| matches!(origin, Origin::Included))
+            .count()
+    }
+
+    #[inline(never)]
+    fn pop_pending(&mut self) -> Option<Tok> {
+        let tok = self.pending.pop()?;
+        self.truncate_pending_tables(self.pending.len());
+        self.last_origin = self.pending_origins.last().map(|&(_, pos)| pos);
+        while self
+            .pending_origins
+            .last()
+            .is_some_and(|&(floor, _)| self.pending.len() <= floor)
+        {
+            self.pending_origins.pop();
+        }
+        Some(tok)
     }
 
     #[inline]
@@ -233,29 +258,17 @@ impl<'a, 'c> Parser<'a, 'c> {
         if self.finished {
             return None;
         }
-        let tok = match self.pending.pop() {
-            Some(tok) => {
-                self.truncate_pending_tables(self.pending.len());
-                self.last_origin = self.pending_origins.last().map(|&(_, pos)| pos);
-                while self
-                    .pending_origins
-                    .last()
-                    .is_some_and(|&(floor, _)| self.pending.len() <= floor)
-                {
-                    self.pending_origins.pop();
-                }
+        let tok = if !self.pending.is_empty() {
+            self.pop_pending()?
+        } else {
+            self.last_origin = None;
+            let pos = self.raw_position();
+            let tok = *self.tokens.get(pos)?;
+            self.position = pos + 1;
+            if tok.tag() == KindTag::TextRun {
+                self.expand_text_run_tail(tok)
+            } else {
                 tok
-            }
-            None => {
-                self.last_origin = None;
-                let pos = self.raw_position();
-                let tok = *self.tokens.get(pos)?;
-                self.position = pos + 1;
-                if tok.tag() == KindTag::TextRun {
-                    self.expand_text_run_tail(tok)
-                } else {
-                    tok
-                }
             }
         };
         self.expansion_call = None;
@@ -266,10 +279,16 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
         self.record_source_end(tok);
         if !self.recorders.is_empty() {
-            let text = tok.text(self.input, &self.pool);
-            self.recorders.push_token(text);
+            self.record_bumped_tok(tok);
         }
         Some(tok)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn record_bumped_tok(&mut self, tok: Tok) {
+        let text = tok.text(self.input, &self.pool);
+        self.recorders.push_token(text);
     }
 
     #[inline]
@@ -391,7 +410,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     /// loop consumed no token, or when all rounds together pass the step
     /// budget, so that no loop can run without an end. It also stops the
     /// parser after the deadline or a cancel of the context.
-    #[inline]
+    #[inline(never)]
     pub fn round(&mut self, rounds: &mut Rounds) -> R<()> {
         let consumed = self.bumps - self.unread;
         if rounds.0 == Some(consumed) {
@@ -590,7 +609,11 @@ impl<'a, 'c> Parser<'a, 'c> {
         {
             return;
         }
-        self.environments.end_groups(level);
+        if self.environments.has_saved_above(level) {
+            self.environments.end_groups(level);
+            self.next_block_tokens.take();
+            self.pending_next_block.get_mut().1.clear();
+        }
         let before = self.conditional_state();
         let words = &mut self.changed_words;
         let is_word =
@@ -685,6 +708,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             pending: std::mem::take(&mut self.pending),
             origins: std::mem::take(&mut self.pending_origins),
             last_origin: self.last_origin.take(),
+            last_word_origin: self.last_word_origin.take(),
             expansion_call: self.expansion_call.take(),
             profile: std::mem::take(&mut self.fi_profile),
             finished: std::mem::replace(&mut self.finished, false),
@@ -697,6 +721,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             closes: std::mem::take(&mut self.closes),
             state: self.conditional_state(),
             block_tokens: std::mem::take(&mut self.next_block_tokens),
+            pending_block_tokens: std::mem::take(&mut self.pending_next_block),
             failed: self.failed_arguments.take(),
             failed_unknown_block_end: std::mem::replace(&mut self.failed_unknown_block_end, 0),
             delimiters: std::mem::take(&mut self.failed_delimiters),
@@ -716,6 +741,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.group_depths = saved.depths;
         self.closes = saved.closes;
         self.next_block_tokens = saved.block_tokens;
+        self.pending_next_block = saved.pending_block_tokens;
         self.failed_arguments = saved.failed;
         self.failed_unknown_block_end = saved.failed_unknown_block_end;
         self.failed_delimiters = saved.delimiters;
@@ -725,6 +751,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         self.pending = saved.pending;
         self.pending_origins = saved.origins;
         self.last_origin = saved.last_origin;
+        self.last_word_origin = saved.last_word_origin;
         self.expansion_call = saved.expansion_call;
         self.fi_profile = saved.profile;
         self.finished = saved.finished;
@@ -782,6 +809,7 @@ struct SavedStream {
     pending: Vec<Tok>,
     origins: Vec<(usize, Origin)>,
     last_origin: Option<Origin>,
+    last_word_origin: Option<Origin>,
     expansion_call: Option<(Tok, Origin, bool)>,
     profile: FiProfile,
     finished: bool,
@@ -794,6 +822,7 @@ struct SavedStream {
     closes: ClosesTables,
     state: ConditionalState,
     block_tokens: std::cell::OnceCell<(Vec<u32>, bool)>,
+    pending_block_tokens: std::cell::RefCell<(usize, Vec<u32>)>,
     failed: Option<(usize, usize, usize)>,
     failed_unknown_block_end: usize,
     delimiters: Vec<Option<RangeInclusive<usize>>>,

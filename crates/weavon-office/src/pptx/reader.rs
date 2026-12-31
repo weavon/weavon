@@ -158,6 +158,17 @@ impl SlideReader<'_, '_> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
+    fn emit_omitted(&mut self, number: usize, suffix: &str) {
+        let mut msg = String::with_capacity(12 + suffix.len());
+        msg.push_str("Slide ");
+        weavon_data::push_u64(&mut msg, number as u64);
+        msg.push_str(suffix);
+        self.context
+            .emit_diagnostic(weavon_core::Diagnostic::info("I_OMITTED_BY_OPTION", msg));
+    }
+
     fn slide(
         &mut self,
         path: &str,
@@ -168,6 +179,9 @@ impl SlideReader<'_, '_> {
         let show = xml.root.attr_unqualified("show");
         let hidden = show == Some("0") || (self.native && show == Some("false"));
         if hidden && !self.include_hidden {
+            if self.native && !self.preserve_shadow {
+                self.emit_omitted(number, " was omitted because it is hidden.");
+            }
             return Ok(None);
         }
         let tree = xml
@@ -245,6 +259,15 @@ impl SlideReader<'_, '_> {
             self.shapes(path, &rels, tree, design.as_deref(), output)?;
         }
         let notes_path = related("notesSlide");
+        if !self.include_notes
+            && self.native
+            && !self.preserve_shadow
+            && let Some(path) = &notes_path
+            && let Ok(parsed) = self.package.xml(path)
+            && notes_slide_has_text(&parsed.root)
+        {
+            self.emit_omitted(number, " speaker notes were omitted by default.");
+        }
         if self.include_notes
             && let Some(path) = &notes_path
         {
@@ -895,4 +918,19 @@ fn is_title(shape: &XmlElement) -> bool {
             .and_then(|ph| ph.attr_unqualified("type")),
         Some("title" | "ctrTitle")
     )
+}
+
+#[cold]
+#[inline(never)]
+fn notes_slide_has_text(root: &XmlElement) -> bool {
+    root.child(P, "cSld")
+        .and_then(|slide| slide.child(P, "spTree"))
+        .is_some_and(|tree| {
+            tree.children_ns(P, "sp")
+                .filter(|shape| {
+                    placeholder(shape).and_then(|ph| ph.attr_unqualified("type")) == Some("body")
+                })
+                .filter_map(|shape| shape.child(P, "txBody"))
+                .any(|body| !body.all_text().trim().is_empty())
+        })
 }

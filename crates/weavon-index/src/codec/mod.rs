@@ -21,7 +21,7 @@ use crate::error::{IndexError, Result};
 use crate::limits::IndexLimits;
 
 const MAGIC: [u8; 8] = *b"WVIDX\0\r\n";
-pub(crate) const VERSION: u16 = 3;
+pub(crate) const VERSION: u16 = 4;
 const CHECKSUM_AT: usize = 24;
 const CHECKSUM_END: usize = 28;
 const HEADER_LEN: usize = 32;

@@ -743,15 +743,15 @@ fn markdown(doc: &Pandoc, writer_name: &str, clean: bool, context: &mut Context)
 }
 
 fn extraction_json(doc: &Pandoc, format: &str, markdown: &str, context: &Context) -> String {
+    let coverage = super::document::ExtractionCoverage::from_context(context);
+    let empty_source = doc.blocks.is_empty() && markdown.trim().is_empty();
+    let completeness = coverage.completeness_str(empty_source, false);
     let mut json = JsonWriter::new();
     json.object(|w| {
         w.field_str("schema", "weavon.extract")
             .field_str("schema_version", "1.0")
             .field_str("format", format);
-        w.field_bool(
-            "complete",
-            !super::document::incomplete(context.diagnostics()),
-        );
+        coverage.write_json_fields(w, !coverage.has_missing(), completeness);
         w.field_raw("metadata", &value_to_json(&doc.meta));
         w.field_str("markdown", markdown);
         w.field("headings", |w| {

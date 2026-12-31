@@ -4,6 +4,58 @@ use weavon_core::shared::is_haskell_alpha;
 use weavon_core::shared::{IntoText, text_from};
 
 impl<'a, 'c> Cold<'_, 'a, 'c> {
+    /// True when the literal `{` at the cursor has a matching literal `}` before
+    /// the end of the current stream.
+    #[inline(never)]
+    pub(super) fn literal_group_closes_ahead(&self) -> R<bool> {
+        if self.finished {
+            return Ok(false);
+        }
+        if !plain_scans() {
+            if self.closes.is_empty(Conditionals::Source) {
+                let mut nesting = 0usize;
+                let mut iter = self.ahead().skip(1);
+                for _ in 0..64 {
+                    let Some(tok) = iter.next() else {
+                        return if self.late.get() {
+                            Err(Stop::Late)
+                        } else {
+                            Ok(false)
+                        };
+                    };
+                    match tok.literal_tag() {
+                        KindTag::Open => nesting += 1,
+                        KindTag::Close if nesting == 0 => return Ok(true),
+                        KindTag::Close => nesting -= 1,
+                        _ => {}
+                    }
+                }
+            }
+            let after = self.place_after(self.next_place());
+            let closes = self.closes_at(after, Conditionals::Source);
+            return if self.late.get() {
+                Err(Stop::Late)
+            } else {
+                Ok(closes.brace.is_some())
+            };
+        }
+        let mut nesting = 0usize;
+        let mut steps = 0usize;
+        for tok in self.ahead().skip(1) {
+            steps += 1;
+            if steps & (DEADLINE_STEPS - 1) == 0 && self.is_late() {
+                return Err(Stop::Late);
+            }
+            match tok.literal_tag() {
+                KindTag::Open => nesting += 1,
+                KindTag::Close if nesting == 0 => return Ok(true),
+                KindTag::Close => nesting -= 1,
+                _ => {}
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn verbatim(&mut self, name: &str) -> R<Option<Block>> {
         let body = match self.peek_raw().copied() {
             Some(tok) if tok.tag() == KindTag::Verbatim => {
@@ -119,6 +171,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .peek_raw()
             .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
         {
+            if !self.literal_group_closes_ahead()? {
+                break;
+            }
             let mut nesting = 0usize;
             while let Some(tok) = self.peek_raw() {
                 group_steps += 1;
@@ -263,29 +318,35 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         }
         self.consume_raw_dimension(None);
         let mut group_rounds = Rounds::default();
+        let fragment_eof_errors =
+            !self.native_features && (self.copies > 0 || self.package_end.is_some());
         loop {
             self.round(&mut group_rounds)?;
             if self
                 .peek_raw()
                 .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
             {
+                if !fragment_eof_errors && !self.literal_group_closes_ahead()? {
+                    break;
+                }
                 self.bump();
                 if raw_tex {
                     let recorded = self.recorders.mark();
                     let (body, closed) = self.tokens_until_close_or_end_checked()?;
                     if !closed {
-                        self.ends_inside("unexpected end of input")?;
+                        if fragment_eof_errors {
+                            self.ends_inside("unexpected end of input")?;
+                        }
+                        break;
                     }
                     if self.any_expands_raw(&body)? {
                         let body = self.expand_tokens(body)?;
                         let body = self.tokens_text_checked(&body)?;
                         self.recorders.truncate(recorded);
                         self.recorders.push_str(&body);
-                        if closed {
-                            self.recorders.push_str("}");
-                        }
+                        self.recorders.push_str("}");
                     }
-                } else if !self.skip_until_close_or_end_checked()? {
+                } else if !self.skip_until_close_or_end_checked()? && fragment_eof_errors {
                     self.ends_inside("unexpected end of input")?;
                 }
             } else {
@@ -302,7 +363,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// reports each skipped command, also in an attempt that fails.
     pub(super) fn unknown_block_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         let raw_tex = self.raw_tex();
+        let warn_native =
+            !raw_tex && self.native_features && !self.in_preamble && self.field.is_none();
         let report = !raw_tex && self.field.is_none() && self.context.records_info();
+        let mut skipped_for_warn: Vec<(Text, Option<Origin>)> = Vec::new();
         let cacheable = self.pending.is_empty()
             && self.skips.is_empty()
             && self.flags.is_empty()
@@ -315,7 +379,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         let mut raw_blocks = Vec::new();
         // A rewind keeps the tokens in the input, where the caches of the
         // scans ahead stay valid.
-        let snapshot = self.snapshot();
+        let snapshot = self.pending.is_empty().then(|| self.snapshot()).flatten();
+        let start_bumps = self.bumps;
         let origins = self.pending_origins.clone();
         let flags = self.flags.clone();
         let conditional_state = self.conditional_state();
@@ -344,7 +409,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         })
                 });
             let first = consumed.len();
-            if raw_tex || report {
+            let warn_origin = warn_native.then(|| self.peek_raw().map(|tok| self.tok_origin(tok)));
+            if raw_tex || report || warn_native {
                 self.start_record();
             }
             self.raw_block_tokens(&mut consumed)?;
@@ -414,10 +480,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     raw
                 };
                 raw_blocks.push(Block::raw_block(Format::new("latex"), raw));
-            } else if report {
+            } else if report || warn_native {
                 let raw = self.stop_record();
-                let pos = self.position_of_next();
-                self.context.report(LogMessage::SkippedContent(raw, pos));
+                if warn_native && skipped_prose::substantive_skipped_latex(&raw).is_some() {
+                    skipped_for_warn.push((raw.clone(), warn_origin.flatten()));
+                }
+                if report {
+                    let pos = self.position_of_next();
+                    self.context.report(LogMessage::SkippedContent(raw, pos));
+                }
             }
             if !self.native_features && !self.flags.is_empty() {
                 while let Some(raw) = self.take_raw_flag(&mut consumed) {
@@ -437,6 +508,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         // Pandoc reads a flag command here as raw text, and a rewind drops toggles.
         self.restore_flags(flags, conditional_state);
         if is_block_alone || self.raw_blocks_end_ahead() {
+            if !skipped_for_warn.is_empty() {
+                self.flush_skipped_warnings(&skipped_for_warn);
+            }
             blocks.append(&mut raw_blocks);
             return Ok(true);
         }
@@ -453,6 +527,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.restore(snapshot);
             return Ok(false);
         }
+        if self.position != start_pos {
+            self.forget_conditionals_since(start_bumps);
+        }
         self.unread(consumed);
         // The tokens that come back keep the position of their macro call,
         // when the attempt expanded no macro.
@@ -462,6 +539,17 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             self.pending_origins = origins;
         }
         Ok(false)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn flush_skipped_warnings(&mut self, skipped: &[(Text, Option<Origin>)]) {
+        for (raw, origin) in skipped {
+            let pos = origin
+                .map(|origin| self.origin_pos(origin))
+                .unwrap_or_else(|| self.position_of_next());
+            skipped_prose::warn_substantive_skipped_latex(raw, &pos, self.context);
+        }
     }
 
     /// Takes the next command of an attempt to read raw blocks.

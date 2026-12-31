@@ -64,6 +64,8 @@ impl<'a, 'c> Parser<'a, 'c> {
             return Err(self.error_at(&tok, "unexpected \\begin"));
         }
         let depth = self.next_depth();
+        self.last_word_origin = (self.native_features && !self.in_preamble && self.field.is_none())
+            .then(|| self.tok_origin(&tok));
         if !self.finished
             && self.pending.is_empty()
             && self.skips.is_empty()

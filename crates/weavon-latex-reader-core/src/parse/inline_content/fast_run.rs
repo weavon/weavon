@@ -5,6 +5,7 @@ use super::*;
 const TOKENS_PER_DEADLINE_CHECK: usize = 256;
 
 pub(super) struct FastRun<'r> {
+    pub(super) cold: &'static ColdHooks,
     pub(super) tokens: &'r [Tok],
     pub(super) input: &'r str,
     pub(super) code_text: bool,
@@ -33,6 +34,7 @@ pub(super) struct FastRun<'r> {
     pub(super) pool: &'r TextPool,
     pub(super) context: &'r mut Context,
     pub(super) records_info: bool,
+    pub(super) warn_substantive: bool,
     pub(super) pos: usize,
     pub(super) extra_bumps: usize,
     pub(super) last_inline: LastInline,
@@ -361,23 +363,34 @@ impl FastRun<'_> {
 
     #[cold]
     #[inline(never)]
+    fn source_pos_at(&mut self, offset: usize) -> SourcePos {
+        let (line, column) = stream::advance_line_cursor(
+            self.input,
+            &mut self.lc,
+            self.line_offsets,
+            self.utf8_checkpoints,
+            self.last_line_idx,
+            offset,
+            self.context,
+        );
+        self.lc_dirty = true;
+        SourcePos::new(self.source_name.clone(), line, column)
+    }
+
+    #[cold]
+    #[inline(never)]
     fn report_skipped(&mut self, word_start: usize, suffix_end: usize, next_start: usize) {
+        let raw_slice = &self.input[word_start..suffix_end];
+        if self.warn_substantive
+            && let Some(cmd) = (self.cold.substantive_skipped_latex)(raw_slice)
+        {
+            let pos = self.source_pos_at(word_start);
+            (self.cold.emit_substantive_skipped_latex)(cmd, &pos, self.context);
+        }
         if self.records_info {
-            let raw = Text::new(&self.input[word_start..suffix_end]);
-            let (line, column) = stream::advance_line_cursor(
-                self.input,
-                &mut self.lc,
-                self.line_offsets,
-                self.utf8_checkpoints,
-                self.last_line_idx,
-                next_start,
-                self.context,
-            );
-            self.lc_dirty = true;
-            self.context.report(LogMessage::SkippedContent(
-                raw,
-                SourcePos::new(self.source_name.clone(), line, column),
-            ));
+            let pos = self.source_pos_at(next_start);
+            self.context
+                .report(LogMessage::SkippedContent(Text::new(raw_slice), pos));
         }
     }
 

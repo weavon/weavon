@@ -43,7 +43,21 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             "parbox" => Some(self.parbox_command(blocks)),
             "write" => self.write_stream().then(|| self.write_command(blocks)),
             "endinput" => (!self.raw_tex()).then(|| {
-                self.finished = true;
+                if let Some(index) = self
+                    .pending_origins
+                    .iter()
+                    .rposition(|&(_, origin)| matches!(origin, Origin::Included))
+                {
+                    let floor = self.pending_origins[index].0;
+                    let dropped = self.pending.len().saturating_sub(floor);
+                    self.pending.truncate(floor);
+                    self.pending_origins.truncate(index);
+                    self.truncate_pending_tables(floor);
+                    self.bumps += dropped.max(1);
+                    self.expansion_call = None;
+                } else {
+                    self.finished = true;
+                }
                 Ok(true)
             }),
             "subfile" => Some(self.subfile_command(blocks)),
@@ -81,11 +95,20 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             },
             "emph" | "textit" | "textsl" | "textbf" | "underline" | "textsc" | "textsf"
             | "textrm" | "textup" | "textmd" | "textnormal" | "texttt" | "mbox" | "hbox"
-            | "vbox" => match self.as_ref().probe_inline_cmd_block(name) {
-                block_probe::ArgBlockProbe::Inline => None,
-                block_probe::ArgBlockProbe::Block => Some(self.block_inline_command(name, blocks)),
-                block_probe::ArgBlockProbe::HasInclude => {
-                    Some(self.try_block_inline_with_include(name, blocks))
+            | "vbox" => {
+                let probe = self.as_ref().probe_inline_cmd_block(name);
+                if self.late.get() {
+                    Some(Err(Stop::Late))
+                } else {
+                    match probe {
+                        block_probe::ArgBlockProbe::Inline => None,
+                        block_probe::ArgBlockProbe::Block => {
+                            Some(self.block_inline_command(name, blocks))
+                        }
+                        block_probe::ArgBlockProbe::HasInclude => {
+                            Some(self.try_block_inline_with_include(name, blocks))
+                        }
+                    }
                 }
             },
             _ => None,
@@ -118,6 +141,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 && !is_spacing_block(name)
                 && !self.raw_tex()
                 && !self.context.records_info()
+                && !(self.native_features && !self.in_preamble)
                 && self.flags.is_empty()
                 && self.toggles.is_empty()
                 && self.pending.is_empty()

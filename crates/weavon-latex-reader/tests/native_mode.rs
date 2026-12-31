@@ -137,7 +137,10 @@ mod tests {
                 "a $b\n",
                 "[ Para [ Str \"a\" , Space , Math InlineMath \"b\\n\" ] ]\n",
             ),
-            ("\\foo{abc\n", "[]\n"),
+            (
+                "\\foo{abc\n",
+                "[ Para [ Span ( \"\" , [] , [] ) [ Str \"abc\" , SoftBreak ] ] ]\n",
+            ),
         ];
         for (input, expected) in cases {
             assert_native(input, expected);
@@ -260,5 +263,613 @@ mod tests {
             "\\documentclass{article}\n\\newenvironment{b}{\\setcounter {figure} {0}}{\\addtocounter {figure} {1}}\n\\begin{document}\nBefore.\n\\begin{b}\nText.\n\\end{b}\nAfter.\n\\end{document}\n",
             "[ Para [ Str \"Before.\" ]\n, Para\n    [ Span ( \"\" , [] , [] ) [ Str \"0\" ]\n    , SoftBreak\n    , Str \"Text.\"\n    ]\n, Para [ Str \"After.\" ]\n]\n",
         );
+    }
+
+    #[test]
+    fn unclosed_brace_in_included_file_does_not_swallow_following_body() {
+        use weavon_core::shared::stringify_blocks;
+
+        let Reader::Text(reader) = weavon_latex_reader::reader("latex").expect("latex reader")
+        else {
+            panic!("expected text reader");
+        };
+        let main = "\\documentclass{article}\n\\begin{document}\nBefore.\n\n\\input{part}\n\nAfter.\n\n\\section{Next}\nMore body text.\n\\end{document}\n";
+        let part = "\\abstract{Unclosed abstract text.\n";
+        for mode in [CompatMode::Native, CompatMode::Pandoc] {
+            let mut host = PureHost::default();
+            host.files
+                .insert("part.tex".into(), part.as_bytes().to_vec());
+            let mut context = Context::new(Box::new(host));
+            context.set_compat_mode(mode);
+            let mut opts = ReaderOptions::default();
+            opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+            opts.native_features = mode.is_native();
+            let doc = reader
+                .read(&Sources::from_text(main), &opts, &mut context)
+                .unwrap_or_else(|err| panic!("mode={mode:?} failed: {err}"));
+            let text = stringify_blocks(&doc.blocks);
+            for expected in [
+                "Before.",
+                "Unclosed abstract text.",
+                "After.",
+                "Next",
+                "More body text.",
+            ] {
+                assert!(
+                    text.contains(expected),
+                    "mode={mode:?} missing {expected:?} in: {text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn endinput_in_included_file_keeps_parent_document() {
+        use weavon_core::shared::stringify_blocks;
+
+        let Reader::Text(reader) = weavon_latex_reader::reader("latex").expect("latex reader")
+        else {
+            panic!("expected text reader");
+        };
+        let cases = [
+            "\\begingroup\n\\def\\x{1}\n\\endinput\nignored tail\n",
+            "\\def\\stopinc{\\endinput}\n\\stopinc\nignored tail\n",
+        ];
+        let main = "\\documentclass{article}\n\\input{defs}\n\\begin{document}\n\\section{Intro}\nBody text after include.\n\\end{document}\n";
+        for included in cases {
+            for mode in [CompatMode::Native, CompatMode::Pandoc] {
+                let mut host = PureHost::default();
+                host.files
+                    .insert("defs.tex".into(), included.as_bytes().to_vec());
+                let mut context = Context::new(Box::new(host));
+                context.set_compat_mode(mode);
+                let mut opts = ReaderOptions::default();
+                opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+                opts.native_features = mode.is_native();
+                let doc = reader
+                    .read(&Sources::from_text(main), &opts, &mut context)
+                    .unwrap_or_else(|err| panic!("mode={mode:?} failed: {err}"));
+                let text = stringify_blocks(&doc.blocks);
+                assert!(text.contains("Intro"), "mode={mode:?} text={text:?}");
+                assert!(
+                    text.contains("Body text after include."),
+                    "mode={mode:?} text={text:?}"
+                );
+                assert!(
+                    !text.contains("ignored tail"),
+                    "mode={mode:?} text={text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn substantive_skipped_latex_warns_in_native_mode_only() {
+        use weavon_core::Severity;
+
+        let Reader::Text(reader) = weavon_latex_reader::reader("latex").expect("latex reader")
+        else {
+            panic!("expected text reader");
+        };
+        let substantive = "\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nOpening paragraph.\n\n\\customsection{This entire section carries real substantive prose that must not vanish without a warning.}\n\\end{document}\n";
+        let mut native_ctx = Context::pure();
+        native_ctx.set_compat_mode(CompatMode::Native);
+        let mut native_opts = ReaderOptions::default();
+        native_opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+        native_opts.native_features = true;
+        reader
+            .read(
+                &Sources::from_text(substantive),
+                &native_opts,
+                &mut native_ctx,
+            )
+            .expect("native read");
+        assert!(
+            native_ctx.diagnostics().iter().any(|d| {
+                d.severity == Severity::Warning
+                    && d.code == weavon_latex_reader::CONTENT_SKIPPED_DIAGNOSTIC_CODE
+            }),
+            "expected W_LATEX_CONTENT_SKIPPED warning, got: {:?}",
+            native_ctx.diagnostics()
+        );
+
+        let mut compat_ctx = Context::pure();
+        compat_ctx.set_compat_mode(CompatMode::Pandoc);
+        let mut compat_opts = ReaderOptions::default();
+        compat_opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+        reader
+            .read(
+                &Sources::from_text(substantive),
+                &compat_opts,
+                &mut compat_ctx,
+            )
+            .expect("compat read");
+        assert!(
+            compat_ctx
+                .diagnostics()
+                .iter()
+                .all(|d| d.severity != Severity::Warning),
+            "compat mode must not emit skipped-content warnings: {:?}",
+            compat_ctx.diagnostics()
+        );
+
+        for clean in [
+            "% only a comment\n",
+            "\\documentclass{article}\n% preamble comment\n\\begin{document}\n% empty body\n\\end{document}\n",
+            "\\documentclass{article}\n\\begin{document}\n\\noindent\\tightlist Hello \\customflag{} world.\n\\end{document}\n",
+        ] {
+            let mut ctx = Context::pure();
+            ctx.set_compat_mode(CompatMode::Native);
+            reader
+                .read(&Sources::from_text(clean), &native_opts, &mut ctx)
+                .expect("clean read");
+            assert!(
+                ctx.diagnostics()
+                    .iter()
+                    .all(|d| d.severity != Severity::Warning),
+                "unexpected warning on {clean:?}: {:?}",
+                ctx.diagnostics()
+            );
+        }
+    }
+
+    #[test]
+    fn non_ascii_control_symbol_does_not_panic_in_inline_or_block_paths() {
+        use weavon_core::Severity;
+        use weavon_core::shared::stringify_blocks;
+
+        let Reader::Text(reader) = weavon_latex_reader::reader("latex").expect("latex reader")
+        else {
+            panic!("expected text reader");
+        };
+        let mut opts = ReaderOptions::default();
+        opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+        opts.native_features = true;
+
+        let cases = [
+            (
+                "inline",
+                "\\documentclass{article}\n\\begin{document}\nOpen \\foo{Example \\é character inside this long group.} After.\n\\end{document}\n",
+            ),
+            (
+                "block",
+                "\\documentclass{article}\n\\begin{document}\nOpen.\n\n\\foo{Example \\é character inside this long group.}\n\nAfter.\n\\end{document}\n",
+            ),
+        ];
+        for (label, input) in cases {
+            let mut ctx = Context::pure();
+            ctx.set_compat_mode(CompatMode::Native);
+            let doc = reader
+                .read(&Sources::from_text(input), &opts, &mut ctx)
+                .unwrap_or_else(|err| panic!("{label} failed: {err}"));
+            let text = stringify_blocks(&doc.blocks);
+            assert!(
+                text.contains("Open") && text.contains("After."),
+                "{label}: {text:?}"
+            );
+            assert!(
+                ctx.diagnostics().iter().any(|d| {
+                    d.severity == Severity::Warning
+                        && d.code == weavon_latex_reader::CONTENT_SKIPPED_DIAGNOSTIC_CODE
+                }),
+                "{label} expected warning, got: {:?}",
+                ctx.diagnostics()
+            );
+        }
+    }
+
+    #[test]
+    fn last_macro_without_newline_in_include_keeps_parent_document() {
+        use weavon_core::shared::stringify_blocks;
+
+        let Reader::Text(reader) = weavon_latex_reader::reader("latex").expect("latex reader")
+        else {
+            panic!("expected text reader");
+        };
+        let main = "\\documentclass{article}\n\\begin{document}\nOpen.\n\n\\input{part}\n\nAfter.\n\\section{Next}\nTail.\n\\end{document}\n";
+        type IncludeCase<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str]);
+        let cases: &[IncludeCase<'_>] = &[
+            (
+                "direct-macro-no-newline",
+                &[("part.tex", "\\def\\stopinc{\\endinput}\\stopinc")],
+                &["Open.", "After.", "Next", "Tail."],
+            ),
+            (
+                "chained-macro-no-newline",
+                &[("part.tex", "\\def\\a{\\b}\\def\\b{\\endinput}\\a")],
+                &["Open.", "After.", "Next", "Tail."],
+            ),
+            (
+                "nested-include-macro-no-newline",
+                &[
+                    ("part.tex", "\\input{inner}\nOuter tail.\n"),
+                    ("inner.tex", "\\def\\stopinc{\\endinput}\\stopinc"),
+                ],
+                &["Open.", "Outer tail.", "After.", "Next", "Tail."],
+            ),
+            (
+                "trailing-space-no-newline",
+                &[("part.tex", "\\def\\stopinc{\\endinput}\\stopinc ")],
+                &["Open.", "After.", "Next", "Tail."],
+            ),
+            (
+                "defaulted-optional-arg-no-newline",
+                &[(
+                    "part.tex",
+                    "\\newcommand{\\stopinc}[1][arg]{\\endinput}\\stopinc",
+                )],
+                &["Open.", "After.", "Next", "Tail."],
+            ),
+            (
+                "nested-trailing-space-no-newline",
+                &[
+                    ("part.tex", "\\input{inner} Outer tail.\n"),
+                    ("inner.tex", "\\def\\stopinc{\\endinput}\\stopinc "),
+                ],
+                &["Open.", "Outer tail.", "After.", "Next", "Tail."],
+            ),
+        ];
+        let parent_variants = [
+            ("blank-line", main),
+            (
+                "inline-input",
+                "\\documentclass{article}\n\\begin{document}\nOpen.\n\n\\input{part} After.\n\\section{Next}\nTail.\n\\end{document}\n",
+            ),
+            (
+                "inline-include",
+                "\\documentclass{article}\n\\begin{document}\nOpen.\n\n\\include{part} After.\n\\section{Next}\nTail.\n\\end{document}\n",
+            ),
+        ];
+        for (variant, parent_src) in parent_variants {
+            for (label, files, expected) in cases {
+                let mut host = PureHost::default();
+                for &(name, body) in *files {
+                    host.files.insert(name.into(), body.as_bytes().to_vec());
+                }
+                let mut ctx = Context::new(Box::new(host)).with_compat(CompatMode::Native);
+                let mut opts = ReaderOptions::default();
+                opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+                opts.native_features = true;
+                let doc = reader
+                    .read(&Sources::from_text(parent_src), &opts, &mut ctx)
+                    .unwrap_or_else(|err| panic!("{variant}/{label} failed: {err}"));
+                let text = stringify_blocks(&doc.blocks);
+                for marker in *expected {
+                    assert!(
+                        text.contains(marker),
+                        "{variant}/{label} missing {marker:?} in {text:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compat_final_macro_endinput_matches_pandoc_with_and_without_newline() {
+        use weavon_core::shared::stringify_blocks;
+
+        let Reader::Text(reader) = weavon_latex_reader::reader("latex").expect("latex reader")
+        else {
+            panic!("expected text reader");
+        };
+        let main = "\\documentclass{article}\n\\begin{document}\nOpen.\n\n\\input{part}\n\nAfter.\n\\section{Next}\nTail.\n\\end{document}\n";
+        let mut opts = ReaderOptions::default();
+        opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+        opts.native_features = false;
+
+        let mut no_nl_host = PureHost::default();
+        no_nl_host.files.insert(
+            "part.tex".into(),
+            b"\\def\\stopinc{\\endinput}\\stopinc".to_vec(),
+        );
+        let mut no_nl_ctx = Context::new(Box::new(no_nl_host)).with_compat(CompatMode::Pandoc);
+        let err = reader
+            .read(&Sources::from_text(main), &opts, &mut no_nl_ctx)
+            .expect_err("compat mode without newline must fail like Pandoc 3.15");
+        assert!(
+            err.to_string().contains("\\end{document}"),
+            "expected missing \\end{{document}} error, got: {err}"
+        );
+
+        let mut with_nl_host = PureHost::default();
+        with_nl_host.files.insert(
+            "part.tex".into(),
+            b"\\def\\stopinc{\\endinput}\\stopinc\n".to_vec(),
+        );
+        let mut with_nl_ctx = Context::new(Box::new(with_nl_host)).with_compat(CompatMode::Pandoc);
+        let doc = reader
+            .read(&Sources::from_text(main), &opts, &mut with_nl_ctx)
+            .expect("compat mode with newline must keep parent document");
+        let text = stringify_blocks(&doc.blocks);
+        for marker in ["Open.", "After.", "Next", "Tail."] {
+            assert!(text.contains(marker), "missing {marker:?} in {text:?}");
+        }
+    }
+
+    #[test]
+    fn many_unclosed_unknown_commands_scale_linearly() {
+        use std::time::{Duration, Instant};
+        use weavon_core::shared::stringify_blocks;
+
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                let Reader::Text(reader) =
+                    weavon_latex_reader::reader("latex").expect("latex reader")
+                else {
+                    panic!("expected text reader");
+                };
+                let mut input =
+                    String::from("\\documentclass{article}\n\\begin{document}\nSTART.\n");
+                for _ in 0..2_000 {
+                    input.push_str("\\unknown{");
+                }
+                input.push_str("MIDDLE.\n\\section{Next}\nTAIL.\n\\end{document}\n");
+                let mut ctx = Context::pure().with_compat(CompatMode::Native);
+                ctx.limits.max_nesting_depth = 32_768;
+                ctx.set_deadline(Instant::now().checked_add(Duration::from_millis(500)));
+                let mut opts = ReaderOptions::default();
+                opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+                opts.native_features = true;
+                let doc = reader
+                    .read(&Sources::from_text(&input), &opts, &mut ctx)
+                    .expect("2,000 unclosed unknown commands must finish well under 500ms");
+                let text = stringify_blocks(&doc.blocks);
+                for marker in ["START.", "MIDDLE.", "Next", "TAIL."] {
+                    assert!(text.contains(marker), "missing {marker:?} in {text:?}");
+                }
+            })
+            .expect("spawn test thread")
+            .join()
+            .expect("thread panicked");
+    }
+
+    #[test]
+    fn many_unclosed_unknown_commands_in_include_scale_linearly() {
+        use std::time::{Duration, Instant};
+        use weavon_core::shared::stringify_blocks;
+
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                let Reader::Text(reader) =
+                    weavon_latex_reader::reader("latex").expect("latex reader")
+                else {
+                    panic!("expected text reader");
+                };
+                let main = "\\documentclass{article}\n\n\\begin{document}\nSTART.\n\n\\input{part}\n\n\\section{Next}\nTAIL.\n\\end{document}\n";
+                let mut part = String::with_capacity(2_000 * 9 + 16);
+                for _ in 0..2_000 {
+                    part.push_str("\\unknown{");
+                }
+                part.push_str("MIDDLE.\n");
+                let mut host = PureHost::default();
+                host.files.insert("part.tex".into(), part.into_bytes());
+                let mut ctx = Context::new(Box::new(host)).with_compat(CompatMode::Native);
+                ctx.limits.max_nesting_depth = 32_768;
+                ctx.set_deadline(Instant::now().checked_add(Duration::from_millis(500)));
+                let mut opts = ReaderOptions::default();
+                opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+                opts.native_features = true;
+                let doc = reader
+                    .read(&Sources::from_text(main), &opts, &mut ctx)
+                    .expect("2,000 included unclosed unknown commands must finish well under 500ms");
+                let text = stringify_blocks(&doc.blocks);
+                for marker in ["START.", "MIDDLE.", "Next", "TAIL."] {
+                    assert!(text.contains(marker), "missing {marker:?} in {text:?}");
+                }
+            })
+            .expect("spawn test thread")
+            .join()
+            .expect("thread panicked");
+    }
+
+    #[test]
+    fn preamble_unclosed_group_in_large_include_preserves_body() {
+        use weavon_core::shared::stringify_blocks;
+
+        let Reader::Text(reader) = weavon_latex_reader::reader("latex").expect("latex reader")
+        else {
+            panic!("expected text reader");
+        };
+        let main = "\\documentclass{article}\n\\input{part}\n\\begin{document}\nReal body.\n\\section{Final}\nLast paragraph.\n\\end{document}\n";
+        let mut part = String::from("\\custom{Unclosed.\n");
+        for _ in 0..2050 {
+            part.push_str("word ");
+        }
+        let mut host = PureHost::default();
+        host.files.insert("part.tex".into(), part.into_bytes());
+        let mut ctx = Context::new(Box::new(host)).with_compat(CompatMode::Native);
+        let mut opts = ReaderOptions::default();
+        opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+        opts.native_features = true;
+        let doc = reader
+            .read(&Sources::from_text(main), &opts, &mut ctx)
+            .expect("large preamble include");
+        let text = stringify_blocks(&doc.blocks);
+        for marker in ["Real body.", "Final", "Last paragraph."] {
+            assert!(text.contains(marker), "missing {marker:?} in {text:?}");
+        }
+    }
+
+    #[test]
+    fn substantive_skipped_latex_handles_cjk_makebox_and_non_prose_settings() {
+        use weavon_core::Severity;
+
+        let Reader::Text(reader) = weavon_latex_reader::reader("latex").expect("latex reader")
+        else {
+            panic!("expected text reader");
+        };
+        let mut opts = ReaderOptions::default();
+        opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+        opts.native_features = true;
+
+        let must_warn = [
+            (
+                "cjk",
+                "\\customsection{本研究证明这种方法可以显著改善预测准确率，并且与其他方法相比有明显优势。}",
+            ),
+            (
+                "japanese",
+                "\\customsection{この研究は提案手法が予測精度を大幅に改善することを明確に示している。}",
+            ),
+            (
+                "subfloat-cjk-prose",
+                "\\subfloat[CUMFNS]{本研究证明这种方法可以显著改善预测准确率，并且与其他方法相比有明显优势。}",
+            ),
+            (
+                "kv-with-prose",
+                "\\customsettings{title={This critical conclusion takes many words to express accurately.}, colour=magenta}",
+            ),
+            (
+                "makebox",
+                "\\makebox{This critical conclusion takes many words to express accurately.}",
+            ),
+            (
+                "raisebox",
+                "\\raisebox{2pt}{This critical conclusion takes many words to express accurately.}",
+            ),
+        ];
+        for (label, snippet) in must_warn {
+            let input = format!(
+                "\\documentclass{{article}}\n\\begin{{document}}\nOpen.\n\n{snippet}\n\nAfter.\n\\end{{document}}\n"
+            );
+            let mut ctx = Context::pure().with_compat(CompatMode::Native);
+            reader
+                .read(&Sources::from_text(&input), &opts, &mut ctx)
+                .unwrap_or_else(|err| panic!("{label} failed: {err}"));
+            assert!(
+                ctx.diagnostics().iter().any(|d| {
+                    d.severity == Severity::Warning
+                        && d.code == weavon_latex_reader::CONTENT_SKIPPED_DIAGNOSTIC_CODE
+                }),
+                "{label} must emit W_LATEX_CONTENT_SKIPPED, got: {:?}",
+                ctx.diagnostics()
+            );
+        }
+
+        let must_not_warn = [
+            (
+                "hyphenation",
+                "\\hyphenation{com-pu-ta-tion-al con-ver-sion in-for-ma-tion pro-cess-ing}",
+            ),
+            (
+                "citenum",
+                "See Refs.~\\citenum{alpha2024efficient,beta2024initial,Gamma2024-qe}.",
+            ),
+            (
+                "subfloat-image-path",
+                "\\subfloat[Panel A]{\\includegraphics[width=0.45\\linewidth]{figures_monthly/plot_coefficients_panel_a.png}}",
+            ),
+            (
+                "subfloat-cjk-image-path",
+                "\\subfloat[CUMFNS]{\\includegraphics[width=0.45\\linewidth]{figures_monthly/每月估计回归系数与标准误差.png}}",
+            ),
+            (
+                "direct-cjk-image-path",
+                "\\myfigure{figures_monthly/每月估计回归系数与标准误差.png}",
+            ),
+            (
+                "key-value-settings",
+                "\\customsettings{orientation=portrait,location=bottom,alignment=center,colour=magenta,decoration=underline,direction=vertical}",
+            ),
+            (
+                "key-value-settings-spaced",
+                "\\customsettings{orientation = portrait, location = bottom, alignment = center, colour = magenta, decoration = underline, direction = vertical}",
+            ),
+        ];
+        for (label, snippet) in must_not_warn {
+            let input = format!(
+                "\\documentclass{{article}}\n\\begin{{document}}\nOpen.\n\n{snippet}\n\nAfter.\n\\end{{document}}\n"
+            );
+            let mut ctx = Context::pure().with_compat(CompatMode::Native);
+            reader
+                .read(&Sources::from_text(&input), &opts, &mut ctx)
+                .unwrap_or_else(|err| panic!("{label} failed: {err}"));
+            assert!(
+                ctx.diagnostics()
+                    .iter()
+                    .all(|d| d.code != weavon_latex_reader::CONTENT_SKIPPED_DIAGNOSTIC_CODE),
+                "{label} must NOT emit W_LATEX_CONTENT_SKIPPED, got: {:?}",
+                ctx.diagnostics()
+            );
+        }
+    }
+
+    #[test]
+    fn skipped_latex_warning_reports_command_start_origin_in_include() {
+        let Reader::Text(reader) = weavon_latex_reader::reader("latex").expect("latex reader")
+        else {
+            panic!("expected text reader");
+        };
+        let mut opts = ReaderOptions::default();
+        opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+        opts.native_features = true;
+
+        let part = "\\custom{This important text has a very significant piece of content.}";
+        let cases = [
+            (
+                "block",
+                "\\documentclass{article}\n\\begin{document}\nOpen.\n\n\\input{part}\n\nAfter.\n\\end{document}\n",
+            ),
+            (
+                "inline",
+                "\\documentclass{article}\n\\begin{document}\nOpen \\input{part} After.\n\\end{document}\n",
+            ),
+        ];
+        for (label, main) in cases {
+            let mut host = PureHost::default();
+            host.files
+                .insert("part.tex".into(), part.as_bytes().to_vec());
+            let mut ctx = Context::new(Box::new(host)).with_compat(CompatMode::Native);
+            let sources = Sources(vec![weavon_core::Source {
+                name: "main.tex".into(),
+                text: main.into(),
+            }]);
+            reader
+                .read(&sources, &opts, &mut ctx)
+                .unwrap_or_else(|err| panic!("{label} failed: {err}"));
+            let warning = ctx
+                .diagnostics()
+                .iter()
+                .find(|d| d.code == weavon_latex_reader::CONTENT_SKIPPED_DIAGNOSTIC_CODE)
+                .unwrap_or_else(|| panic!("{label}: missing warning in {:?}", ctx.diagnostics()));
+            assert!(
+                warning.message.contains("part.tex, line 1, column 1"),
+                "{label}: expected part.tex:1:1, got: {:?}",
+                warning.message
+            );
+        }
+    }
+
+    #[test]
+    fn compat_table_cell_unclosed_unknown_command_preserves_table_and_caption() {
+        use weavon_ast::Block;
+        use weavon_core::shared::stringify_blocks;
+
+        let Reader::Text(reader) = weavon_latex_reader::reader("latex").expect("latex reader")
+        else {
+            panic!("expected text reader");
+        };
+        let input = "\\begin{table}\n\\caption{MARKER}\n\\begin{tabular}{ll}\nx & \\cellcolor{red}{$\\substack{a \\\\ b}$} \\\\\n\\end{tabular}\n\\end{table}\n";
+        for mode in [CompatMode::Pandoc, CompatMode::Native] {
+            let mut ctx = Context::pure().with_compat(mode);
+            let mut opts = ReaderOptions::default();
+            opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+            opts.native_features = mode.is_native();
+            let doc = reader
+                .read(&Sources::from_text(input), &opts, &mut ctx)
+                .unwrap_or_else(|err| panic!("mode={mode:?} failed: {err}"));
+            assert!(
+                doc.blocks.iter().any(|b| matches!(b, Block::Table(_))),
+                "mode={mode:?} lost Table block: {:?}",
+                doc.blocks
+            );
+            let text = stringify_blocks(&doc.blocks);
+            assert!(
+                text.contains("MARKER"),
+                "mode={mode:?} lost caption MARKER in {text:?}"
+            );
+        }
     }
 }

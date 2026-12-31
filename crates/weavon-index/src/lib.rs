@@ -31,7 +31,7 @@
 //! through a [`CjkSegmenter`]. [`BigramSegmenter`] needs no data, and
 //! [`DictCjkSegmenter`] uses a word list that the caller loads.
 //!
-//! The index file is version 3 of a format with a magic number, a CRC-32
+//! The index file is version 4 of a format with a magic number, a CRC-32
 //! checksum and a table of sections. [`CorpusIndex::open`] checks each count,
 //! offset and length against the file and [`IndexLimits`] before it
 //! allocates, so a damaged or hostile file gives an [`IndexError`].
@@ -58,7 +58,9 @@ mod segment;
 mod store;
 mod vault;
 
-pub use budget::{BudgetedRead, ByteCounter, Omission, OmissionKind, TokenCounter, read_within};
+pub use budget::{
+    BudgetedRead, ByteCounter, Omission, OmissionKind, ReadCompleteness, TokenCounter, read_within,
+};
 pub use builder::{IndexBuilder, UpdateStats};
 pub use citations::{
     Citation, CitationGraph, CitationMatch, CrossReference, GraphDocument, Place, Unresolved,
