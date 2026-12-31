@@ -439,6 +439,35 @@ See [@sample].
         ("seven", seven, expected.to_owned()),
         ("journal", source.to_owned(), expected.to_owned()),
         (
+            "journal-place",
+            source.replace("  volume:", "  publisher-place: Oxford\n  volume:"),
+            expected.replace("Water 30", "Water (Oxford) 30"),
+        ),
+        (
+            "book-volume",
+            source.replace("article-journal", "book").replace(
+                "  container-title: Journal of Water\n  volume: 30\n  issue: 2\n  page: 113-129\n",
+                "  volume: 2\n  publisher: Press\n",
+            ),
+            expected.replace(
+                "“Ocean Currents.” Journal of Water 30 (2): 113–29.",
+                "Ocean Currents. Vol. 2. Press.",
+            ),
+        ),
+        (
+            "edited-conference",
+            source
+                .replace("article-journal", "paper-conference")
+                .replace(
+                    "  volume:",
+                    "  editor:\n  - {family: King, given: Kim}\n  volume:",
+                ),
+            expected.replace(
+                "Journal of Water 30 (2): 113–29.",
+                "In Journal of Water, edited by Kim King, vol. 30. no. 2.",
+            ),
+        ),
+        (
             "conference",
             source
                 .replace("article-journal", "paper-conference")

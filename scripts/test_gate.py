@@ -1809,6 +1809,8 @@ class SiteAssetsAndSizeLedgerTests(GateTestCase):
     def test_cargo_features_builds_each_cli_feature_alone_and_the_mcp_docx_tests(self) -> None:
         self.assertLessEqual({"lua", "server", "pdf-edit", "office-edit", "index", "next"}, set(CLI_FEATURES))
         commands = [f"cargo check --locked -p weavon-cli --no-default-features --features {f}" for f in CLI_FEATURES]
+        for flags in ("", " --features folio"):
+            commands.append(f"cargo clippy --locked -p weavon-cli --no-default-features{flags} --all-targets -- -D warnings")
         commands.append("cargo test --locked -p weavon-server --features office-edit")
         for command in commands:
             with self.subTest(command=command):

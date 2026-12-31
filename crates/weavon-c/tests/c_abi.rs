@@ -1268,3 +1268,16 @@ fn convert_ex_localizes_abstract_heading_from_lang() {
         }
     }
 }
+
+#[test]
+fn native_pdf_conversion_and_diff_refuse_missing_glyphs() {
+    let input = "中文测试".as_bytes();
+    for result in [
+        convert(input, Some("markdown"), "pdf", WEAVON_MODE_NATIVE),
+        diff(OLD, input, "pdf", None),
+    ] {
+        assert_eq!(result.status, WEAVON_ERR_CONVERT);
+        assert!(result.data.is_empty());
+        assert!(result.error.unwrap().contains("U+4E2D"));
+    }
+}

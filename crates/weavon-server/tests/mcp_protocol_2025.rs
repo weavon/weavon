@@ -1043,3 +1043,16 @@ fn find_and_edit_during_a_swap_above_the_root_touch_nothing_outside_the_root() {
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+#[test]
+fn convert_refuses_missing_glyphs() {
+    let work = Workspace::new("pdf-glyphs");
+    let reply = work.one(
+        LATEST,
+        call("convert", json!({"input": "中文测试", "to": "pdf"})),
+    );
+    let result = &reply["result"];
+    assert_eq!(result["isError"], true);
+    let message = result["content"][0]["text"].as_str().unwrap();
+    assert!(message.contains("U+4E2D"), "{message}");
+}

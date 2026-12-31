@@ -150,3 +150,96 @@ fn missing_glyph_warning_is_never_silent_across_modes_and_audit() {
     assert!(audit_out.contains("W_PDF_GLYPH_MISSING"), "{audit_out}");
     assert!(audit_out.contains("missing font:"), "{audit_out}");
 }
+
+fn pdf_command(dir: &TempDir, args: &[&str]) -> std::process::Output {
+    Command::new(WEAVON)
+        .current_dir(&dir.0)
+        .env("WEAVON_NO_SYSTEM_FONTS", "1")
+        .env("HOME", &dir.0)
+        .env("XDG_DATA_HOME", dir.0.join("data"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn refuses_pdf(dir: &TempDir, args: &[&str], file: &str) {
+    let output = pdf_command(dir, args);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{args:?} succeeded: {error}");
+    assert!(!dir.0.join(file).exists());
+    assert!(!output.stdout.starts_with(b"%PDF"));
+    assert!(error.contains("U+4E2D"), "{error}");
+}
+
+#[test]
+fn book_refuses_missing_glyphs_unless_preview_is_explicit() {
+    let dir = TempDir::new("book");
+    fs::write(dir.0.join("ch1.md"), "# Chapter 1\n\n中文测试\n").unwrap();
+    fs::write(
+        dir.0.join("weavon.yaml"),
+        "output-dir: out\nchapters: [ch1.md]\ntargets: [pdf]\n",
+    )
+    .unwrap();
+    let args = [
+        "build",
+        "--config",
+        "weavon.yaml",
+        "--target",
+        "pdf",
+        "--no-cache",
+    ];
+    refuses_pdf(&dir, &args, "out/ch1.pdf");
+    let preview = pdf_command(&dir, &[&args[..], &["--allow-missing-glyphs"]].concat());
+    let warnings = String::from_utf8_lossy(&preview.stderr);
+    assert!(preview.status.success(), "{warnings}");
+    assert!(warnings.contains("W_PDF_GLYPH_MISSING"), "{warnings}");
+    assert!(
+        fs::read(dir.0.join("out/ch1.pdf"))
+            .unwrap()
+            .starts_with(b"%PDF")
+    );
+}
+
+#[test]
+fn diff_refuses_missing_glyphs() {
+    let dir = TempDir::new("diff");
+    fs::write(dir.0.join("old.md"), "Hello").unwrap();
+    fs::write(dir.0.join("new.md"), "Hello 中文测试").unwrap();
+    refuses_pdf(
+        &dir,
+        &["diff", "old.md", "new.md", "-t", "pdf", "-o", "diff.pdf"],
+        "diff.pdf",
+    );
+}
+
+#[test]
+fn merge_refuses_missing_glyphs() {
+    let dir = TempDir::new("merge");
+    fs::write(dir.0.join("letter.md"), "Hello {{name}}").unwrap();
+    fs::write(dir.0.join("data.csv"), "name\n中文测试\n").unwrap();
+    refuses_pdf(
+        &dir,
+        &[
+            "merge",
+            "letter.md",
+            "--data",
+            "data.csv",
+            "-t",
+            "pdf",
+            "--output-dir",
+            "out",
+        ],
+        "out/row-0.pdf",
+    );
+}
+
+#[test]
+fn redact_refuses_missing_glyphs() {
+    let dir = TempDir::new("redact");
+    fs::write(dir.0.join("in.md"), "Hello 中文测试").unwrap();
+    refuses_pdf(
+        &dir,
+        &["redact", "in.md", "-o", "out.pdf", "--pattern", "Hello"],
+        "out.pdf",
+    );
+}

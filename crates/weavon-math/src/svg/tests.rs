@@ -234,6 +234,22 @@ fn roots_draw_a_radical_sign_and_an_index() {
 }
 
 #[test]
+fn superscripts_keep_the_same_trailing_space_on_italic_and_upright_bases() {
+    let gap = |tex| {
+        let out = svg(InlineMath, tex);
+        glyph(&out, "(").0 - glyph(&out, "2").0
+    };
+    let upright = gap(r"\mathrm{f}^2(x)");
+    for tex in [r"f^2(x)", r"\mathit{f}^2(x)", r"\mathbfit{f}^2(x)"] {
+        let italic = gap(tex);
+        assert!(
+            (italic - upright).abs() < 1.0,
+            "{tex}: {italic} vs {upright}"
+        );
+    }
+}
+
+#[test]
 fn scripts_sit_above_and_below_the_base() {
     let out = svg(InlineMath, "x_i^2");
     let (xx, xy, _) = glyph(&out, "x");
