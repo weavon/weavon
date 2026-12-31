@@ -430,7 +430,12 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
         .map_err(|error| weavon::error::unresolved(input, &error.to_string()))?;
     let bytes = read_bytes(Some(&path), &mut native_context())?;
     let source = Source::read(&path, &bytes)?;
-    let extracted = !source.incomplete;
+    let coverage = match &part {
+        Some(weavon::locator::Part::Page { page } | weavon::locator::Part::Block { page, .. }) => {
+            source.coverage.for_selected_page(page.get())
+        }
+        _ => source.coverage.clone(),
+    };
     let text = match &part {
         Some(part) => source.select(&path, part)?,
         None => {
@@ -442,6 +447,7 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
             text
         }
     };
+    let empty_source = text.blocks.is_empty() && text.title.is_empty();
     let read = read_within(
         &path,
         &text,
@@ -470,7 +476,12 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
             false,
             &mut cx,
         )?;
-        let complete = extracted && read.is_complete();
+        let completeness = read.completeness(
+            empty_source,
+            coverage.has_missing(),
+            coverage.has_intentional_omission(),
+        );
+        let complete = completeness.is_complete();
         let editable = if complete {
             Some(
                 doc.editable_text(part.as_ref(), &cx)
@@ -509,7 +520,8 @@ pub(super) fn read(arguments: &[String]) -> Result<i32> {
             address.as_deref().unwrap_or(input),
             max_tokens,
             &read,
-            complete,
+            completeness,
+            &coverage,
             editable.as_deref(),
             &revision,
         )
@@ -536,7 +548,8 @@ fn read_json(
     input: &str,
     max_tokens: Option<usize>,
     read: &BudgetedRead,
-    complete: bool,
+    completeness: weavon_index::ReadCompleteness,
+    coverage: &super::super::document::ExtractionCoverage,
     editable: Option<&str>,
     revision: &weavon::revision::Revision,
 ) -> String {
@@ -551,18 +564,43 @@ fn read_json(
         if let Some(max_tokens) = max_tokens {
             w.field_usize("max_tokens", max_tokens);
         }
-        w.field_bool("complete", complete).field("omitted", |w| {
-            w.array(|w| {
-                for omission in &read.omissions {
-                    w.item(|w| {
-                        w.object(|w| {
-                            w.field_str("kind", omission_name(omission.kind))
-                                .field_usize("count", omission.count)
-                                .field_str("address", &omission.retry);
+        w.field_bool("complete", completeness.is_complete())
+            .field_str("completeness", completeness.as_str())
+            .field("missing_pages", |w| {
+                w.array(|w| {
+                    for &page in &coverage.missing_pages {
+                        w.item(|w| {
+                            w.u64(u64::from(page));
                         });
-                    });
-                }
+                    }
+                });
+            })
+            .field("missing_sections", |w| {
+                w.array(|w| {
+                    for section in &coverage.missing_sections {
+                        w.item_str(section);
+                    }
+                });
+            })
+            .field("intentional_omissions", |w| {
+                w.array(|w| {
+                    for item in &coverage.intentional_omissions {
+                        w.item_str(item);
+                    }
+                });
+            })
+            .field("omitted", |w| {
+                w.array(|w| {
+                    for omission in &read.omissions {
+                        w.item(|w| {
+                            w.object(|w| {
+                                w.field_str("kind", omission_name(omission.kind))
+                                    .field_usize("count", omission.count)
+                                    .field_str("address", &omission.retry);
+                            });
+                        });
+                    }
+                });
             });
-        });
     })
 }

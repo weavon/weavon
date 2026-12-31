@@ -638,3 +638,179 @@ fn skipped_latex_body_warns_before_publication() {
     assert!(!work.0.join("body.txt").exists());
     assert_eq!(work.json(&["body.tex"])["complete"], false);
 }
+
+#[cfg(feature = "index")]
+#[test]
+fn completeness_states_and_mixed_pdf_missing_pages() {
+    let work = Work::new();
+    work.put("scan.pdf", scanned_pdf(1));
+    work.put("p1.md", "Born digital text on page one.\n");
+    work.put("p3.md", "Born digital text on page three.\n");
+    work.put("empty.tex", "% just a comment\n");
+    work.put("empty.html", "<!-- just a comment -->\n");
+    work.put(
+        "long.md",
+        "# Long Report\n\nFirst paragraph with enough words to exceed a tiny token budget.\n\nSecond paragraph with even more content so budget truncation triggers cleanly.\n",
+    );
+    work.put(
+        "deck.md",
+        "# Slide One\n\nVisible slide text.\n\n::: notes\nSpeaker notes omitted by default.\n:::\n",
+    );
+    work.put(
+        "partial.tex",
+        "\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nKept opening paragraph.\n\n\\customsection{This entire section carries real substantive prose that must not vanish without a warning.}\n\\end{document}\n",
+    );
+
+    let run = |args: &[&str]| {
+        Command::new(WEAVON)
+            .current_dir(&work.0)
+            .env("WEAVON_PACK_PATH", work.0.join("packs"))
+            .args(args)
+            .output()
+            .expect("run weavon")
+    };
+
+    assert!(run(&["p1.md", "-o", "p1.pdf"]).status.success());
+    assert!(run(&["p3.md", "-o", "p3.pdf"]).status.success());
+    assert!(
+        run(&[
+            "pdf",
+            "merge",
+            "p1.pdf",
+            "scan.pdf",
+            "p3.pdf",
+            "-o",
+            "mixed.pdf"
+        ])
+        .status
+        .success()
+    );
+    assert!(run(&["deck.md", "-o", "deck.pptx"]).status.success());
+
+    // (a) Genuinely empty / comment-only documents: complete=true, completeness=empty.
+    for file in ["empty.tex", "empty.html"] {
+        for args in [["extract", file, "--format=json"], ["read", file, "--json"]] {
+            let out = run(&args);
+            assert!(out.status.success(), "{args:?}");
+            let v: Value = serde_json::from_slice(&out.stdout).expect("json");
+            assert_eq!(v["complete"], true, "{args:?} {v}");
+            assert_eq!(v["completeness"], "empty", "{args:?} {v}");
+            assert_eq!(v["missing_pages"], json!([]), "{args:?} {v}");
+            assert_eq!(v["missing_sections"], json!([]), "{args:?} {v}");
+        }
+        let strict = run(&[file, "-t", "plain", "--fail-if-warnings", "-o", "ok.txt"]);
+        assert!(strict.status.success(), "{file}: {strict:?}");
+    }
+
+    // (b) Intentional omission (PPTX speaker notes excluded by default).
+    for args in [
+        ["extract", "deck.pptx", "--format=json"],
+        ["read", "deck.pptx", "--json"],
+    ] {
+        let out = run(&args);
+        assert!(out.status.success(), "{args:?}");
+        let v: Value = serde_json::from_slice(&out.stdout).expect("json");
+        assert_eq!(v["complete"], true, "{args:?} {v}");
+        assert_eq!(v["completeness"], "intentionally_omitted", "{args:?} {v}");
+        assert!(
+            !v["intentional_omissions"]
+                .as_array()
+                .expect("intentional_omissions")
+                .is_empty(),
+            "{args:?} {v}"
+        );
+        assert_eq!(v["missing_pages"], json!([]), "{args:?} {v}");
+    }
+    let pptx_strict = run(&[
+        "deck.pptx",
+        "-t",
+        "plain",
+        "--fail-if-warnings",
+        "-o",
+        "deck.txt",
+    ]);
+    assert!(pptx_strict.status.success(), "{pptx_strict:?}");
+
+    // (c) Token-budget truncation: complete=false, completeness=budget_truncated.
+    let budgeted = run(&["read", "long.md", "--max-tokens", "12", "--json"]);
+    assert!(budgeted.status.success());
+    let bv: Value = serde_json::from_slice(&budgeted.stdout).expect("budget json");
+    assert_eq!(bv["complete"], false, "{bv}");
+    assert_eq!(bv["completeness"], "budget_truncated", "{bv}");
+    assert!(
+        !bv["omitted"].as_array().expect("omitted").is_empty(),
+        "{bv}"
+    );
+    assert_eq!(bv["missing_pages"], json!([]), "{bv}");
+
+    // (d1) Pure scanned PDF (page 1) and mixed PDF (page 2 scanned, pages 1 & 3 text).
+    for (file, expected_pages) in [("scan.pdf", json!([1])), ("mixed.pdf", json!([2]))] {
+        for args in [["extract", file, "--format=json"], ["read", file, "--json"]] {
+            let out = run(&args);
+            assert!(out.status.success(), "{args:?}");
+            let v: Value = serde_json::from_slice(&out.stdout).expect("json");
+            assert_eq!(v["complete"], false, "{args:?} {v}");
+            assert_eq!(v["completeness"], "missing_content", "{args:?} {v}");
+            assert_eq!(v["missing_pages"], expected_pages, "{args:?} {v}");
+        }
+        let strict_out = format!("{file}.strict.md");
+        let strict = run(&[file, "-o", &strict_out, "--fail-if-warnings"]);
+        assert!(!strict.status.success(), "{file}: {strict:?}");
+        assert!(
+            !work.0.join(&strict_out).exists(),
+            "{strict_out} must not exist"
+        );
+    }
+
+    // Selecting a readable page from mixed.pdf stays complete for that page.
+    let p1_read = run(&["read", "mixed.pdf#p1", "--json"]);
+    assert!(p1_read.status.success());
+    let p1v: Value = serde_json::from_slice(&p1_read.stdout).expect("p1 json");
+    assert_eq!(p1v["complete"], true, "{p1v}");
+    assert_eq!(p1v["completeness"], "complete", "{p1v}");
+    assert_eq!(p1v["missing_pages"], json!([]), "{p1v}");
+
+    // Indexing a folder with mixed.pdf reports incomplete and names page 2.
+    let idx_dir = work.0.join("idx");
+    fs::create_dir_all(&idx_dir).unwrap();
+    fs::copy(work.0.join("mixed.pdf"), idx_dir.join("mixed.pdf")).unwrap();
+    let idx = run(&["index", "idx", "--json"]);
+    assert!(idx.status.success());
+    let iv: Value = serde_json::from_slice(&idx.stdout).expect("index json");
+    assert_eq!(iv["complete"], false, "{iv}");
+    assert!(
+        iv["failed"][0]["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("2")),
+        "expected missing page 2 in index failure: {iv}"
+    );
+
+    // (d2) Partial LaTeX loss (non-empty body + substantive skipped section).
+    for args in [
+        ["extract", "partial.tex", "--format=json"],
+        ["read", "partial.tex", "--json"],
+    ] {
+        let out = run(&args);
+        assert!(out.status.success(), "{args:?}");
+        let v: Value = serde_json::from_slice(&out.stdout).expect("json");
+        assert_eq!(v["complete"], false, "{args:?} {v}");
+        assert_eq!(v["completeness"], "missing_content", "{args:?} {v}");
+        assert!(
+            !v["missing_sections"]
+                .as_array()
+                .expect("missing_sections")
+                .is_empty(),
+            "{args:?} {v}"
+        );
+    }
+    let partial_strict = run(&[
+        "partial.tex",
+        "-t",
+        "plain",
+        "--fail-if-warnings",
+        "-o",
+        "partial.txt",
+    ]);
+    assert!(!partial_strict.status.success(), "{partial_strict:?}");
+    assert!(!work.0.join("partial.txt").exists());
+}

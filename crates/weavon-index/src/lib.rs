@@ -58,7 +58,9 @@ mod segment;
 mod store;
 mod vault;
 
-pub use budget::{BudgetedRead, ByteCounter, Omission, OmissionKind, TokenCounter, read_within};
+pub use budget::{
+    BudgetedRead, ByteCounter, Omission, OmissionKind, ReadCompleteness, TokenCounter, read_within,
+};
 pub use builder::{IndexBuilder, UpdateStats};
 pub use citations::{
     Citation, CitationGraph, CitationMatch, CrossReference, GraphDocument, Place, Unresolved,

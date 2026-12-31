@@ -288,6 +288,123 @@ pub(super) fn open_beneath(
 }
 
 const EMPTY_EXTRACTION: &str = "W_EMPTY_EXTRACTION";
+const LATEX_CONTENT_SKIPPED: &str = "W_LATEX_CONTENT_SKIPPED";
+pub(crate) const OMITTED_BY_OPTION: &str = "I_OMITTED_BY_OPTION";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ExtractionCoverage {
+    pub(crate) missing_pages: Vec<u32>,
+    pub(crate) missing_sections: Vec<String>,
+    pub(crate) intentional_omissions: Vec<String>,
+    pub(crate) empty_extraction: bool,
+}
+
+impl ExtractionCoverage {
+    pub(crate) fn from_diagnostics(diagnostics: &[weavon::Diagnostic]) -> Self {
+        let mut coverage = Self::default();
+        for d in diagnostics {
+            match d.code.as_str() {
+                EMPTY_EXTRACTION => coverage.empty_extraction = true,
+                weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE
+                | weavon_pdf::PAGE_TRUNCATED_DIAGNOSTIC_CODE => {
+                    if let Some(page) = parse_diagnostic_page(&d.message) {
+                        if !coverage.missing_pages.contains(&page) {
+                            coverage.missing_pages.push(page);
+                        }
+                    } else if !coverage.missing_sections.contains(&d.message) {
+                        coverage.missing_sections.push(d.message.clone());
+                    }
+                }
+                LATEX_CONTENT_SKIPPED => {
+                    if !coverage.missing_sections.contains(&d.message) {
+                        coverage.missing_sections.push(d.message.clone());
+                    }
+                }
+                OMITTED_BY_OPTION => {
+                    if !coverage.intentional_omissions.contains(&d.message) {
+                        coverage.intentional_omissions.push(d.message.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        coverage.missing_pages.sort_unstable();
+        coverage
+    }
+
+    pub(crate) fn has_missing(&self) -> bool {
+        self.empty_extraction || !self.missing_pages.is_empty() || !self.missing_sections.is_empty()
+    }
+
+    pub(crate) fn has_intentional_omission(&self) -> bool {
+        !self.intentional_omissions.is_empty()
+    }
+
+    pub(crate) fn completeness_str(
+        &self,
+        empty_source: bool,
+        budget_truncated: bool,
+    ) -> &'static str {
+        if self.has_missing() {
+            "missing_content"
+        } else if budget_truncated {
+            "budget_truncated"
+        } else if self.has_intentional_omission() {
+            "intentionally_omitted"
+        } else if empty_source {
+            "empty"
+        } else {
+            "complete"
+        }
+    }
+
+    #[cfg(feature = "index")]
+    pub(crate) fn for_selected_page(&self, page: u32) -> Self {
+        Self {
+            missing_pages: self
+                .missing_pages
+                .iter()
+                .copied()
+                .filter(|&p| p == page)
+                .collect(),
+            missing_sections: self.missing_sections.clone(),
+            intentional_omissions: self.intentional_omissions.clone(),
+            empty_extraction: self.empty_extraction,
+        }
+    }
+
+    #[cfg(feature = "index")]
+    pub(crate) fn summary(&self) -> String {
+        if !self.missing_pages.is_empty() {
+            let pages: Vec<String> = self
+                .missing_pages
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect();
+            return format!("Missing or unreadable pages: {}.", pages.join(", "));
+        }
+        if let Some(first) = self.missing_sections.first() {
+            return first.clone();
+        }
+        "Text extraction was incomplete.".to_owned()
+    }
+}
+
+fn parse_diagnostic_page(message: &str) -> Option<u32> {
+    let mut words = message.split_ascii_whitespace();
+    while let Some(word) = words.next() {
+        if word.eq_ignore_ascii_case("page") {
+            let next = words.next()?;
+            let digits = next.trim_end_matches(|c: char| !c.is_ascii_digit());
+            if let Ok(page) = digits.parse::<u32>()
+                && page > 0
+            {
+                return Some(page);
+            }
+        }
+    }
+    None
+}
 
 pub(crate) fn warn_if_skipped(doc: &Pandoc, context: &mut Context) {
     if context.compat_mode().is_native()
@@ -317,15 +434,9 @@ pub(crate) fn warn_if_empty(doc: &Pandoc, context: &mut Context) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn incomplete(diagnostics: &[weavon::Diagnostic]) -> bool {
-    diagnostics.iter().any(|d| {
-        matches!(
-            d.code.as_str(),
-            EMPTY_EXTRACTION
-                | weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE
-                | weavon_pdf::PAGE_TRUNCATED_DIAGNOSTIC_CODE
-        )
-    })
+    ExtractionCoverage::from_diagnostics(diagnostics).has_missing()
 }
 
 /// Reads a document from bytes. `name` is the file name, or empty for
@@ -571,10 +682,17 @@ pub(super) fn note_diagnostics(context: &Context) {
 
 /// Writes the diagnostics after the first `start` ones.
 pub(super) fn note_diagnostics_from(context: &Context, start: usize) {
-    let diagnostics = context.diagnostics().get(start..).unwrap_or_default();
+    let diagnostics: Vec<_> = context
+        .diagnostics()
+        .get(start..)
+        .unwrap_or_default()
+        .iter()
+        .filter(|d| d.code != OMITTED_BY_OPTION)
+        .cloned()
+        .collect();
     if !diagnostics.is_empty() {
         note(
-            weavon::render_human(diagnostics, context.source_map(), false)
+            weavon::render_human(&diagnostics, context.source_map(), false)
                 .as_str()
                 .trim_end(),
         );
@@ -628,5 +746,34 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn extraction_coverage_tracks_pages_sections_and_omissions() {
+        let diags = vec![
+            weavon::Diagnostic::warning(
+                weavon_pdf::SCANNED_PAGE_DIAGNOSTIC_CODE,
+                "Page 3 has images and no text, so it is possibly a scanned image.",
+            ),
+            weavon::Diagnostic::warning(
+                weavon_pdf::PAGE_TRUNCATED_DIAGNOSTIC_CODE,
+                "page 1: the page has more content than the limit",
+            ),
+            weavon::Diagnostic::warning(
+                LATEX_CONTENT_SKIPPED,
+                "Skipped substantive LaTeX content in \\custom at line 4, column 1.",
+            ),
+            weavon::Diagnostic::info(
+                OMITTED_BY_OPTION,
+                "Slide 2 speaker notes were omitted by default.",
+            ),
+        ];
+        let coverage = ExtractionCoverage::from_diagnostics(&diags);
+        assert_eq!(coverage.missing_pages, vec![1, 3]);
+        assert_eq!(coverage.missing_sections.len(), 1);
+        assert_eq!(coverage.intentional_omissions.len(), 1);
+        assert!(coverage.has_missing());
+        assert!(incomplete(&diags));
+        assert_eq!(coverage.completeness_str(false, false), "missing_content");
     }
 }
