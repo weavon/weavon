@@ -254,6 +254,37 @@ class VerifyVersionsTests(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("workspace.dependencies.weavon-base", errors[0])
 
+    def test_companion_member_must_pin_direct_root_paths(self) -> None:
+        root = make_workspace(self.tmp)
+        companions = root / "companions"
+        (companions / "press").mkdir(parents=True)
+        (companions / "Cargo.toml").write_text(
+            '[workspace]\nmembers = ["press", "private"]\n'
+            '[workspace.dependencies]\n'
+            f'weavon-base = {{ path = "../crates/weavon-base", version = "={FIXTURE_VERSION}" }}\n',
+            encoding="utf-8",
+        )
+        member = companions / "press/Cargo.toml"
+        for dep in (
+            'weavon-base = { path = "../../crates/weavon-base" }',
+            'alias = { package = "weavon-base", path = "../../crates/weavon-base" }',
+            'alias = { path = "../../crates/weavon-base" }',
+        ):
+            with self.subTest(dep=dep):
+                member.write_text(f"[dependencies]\n{dep}\n", encoding="utf-8")
+                _, errors = verify_versions.check_manifests_and_pins(root)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("companions/press/Cargo.toml", errors[0])
+                self.assertIn(f"expected '={FIXTURE_VERSION}', found 'None'", errors[0])
+        member.write_text(
+            '[dependencies]\nweavon-base.workspace = true\n'
+            'weavon-private = { path = "../private" }\n'
+            "[target.'cfg(windows)'.build-dependencies]\n"
+            f'base = {{ package = "weavon-base", path = "../../crates/weavon-base", version = "={FIXTURE_VERSION}" }}\n',
+            encoding="utf-8",
+        )
+        self.assertEqual(verify_versions.check_manifests_and_pins(root)[1], [])
+
     def test_real_repository_passes(self) -> None:
         tag = api_breaks.baseline_tag(verify_versions.ROOT, "0.3.3")
         self.assertEqual(verify_versions.main(["--root", str(verify_versions.ROOT), "--tag", tag]), 0)

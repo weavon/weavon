@@ -89,12 +89,88 @@ fn xlsx_calculate_enforces_text_bytes_budget_for_changed_formula_cells() {
     );
 }
 
+fn host_hello(op: &str) -> Vec<u8> {
+    frame(
+        &format!(
+            r#"{{"t":"hello","core":"0.4.0","protocol":"companion-ipc-v1","ops":{{"{op}":1}}}}"#
+        ),
+        &[],
+    )
+}
+
 #[test]
-fn invoice_xml_over_16_mib_returns_e_xml_unsafe_not_pipe_drop() {
+fn host_checks_the_whole_invoice_grant_before_reserving_the_envelope() {
     let s = sample(Edition::Cen, Syntax::UblInvoice, 1);
     let job = s.job().unwrap();
+    let cfg = invoice_config(&s);
+    let cap = 8 << 20;
+    for max in [cap, cap + 1, cap + 50] {
+        let header = format!(
+            r#"{{"t":"job","id":1,"op":"invoice.xml","schema":1,"max_out":{max},"bytes":134217728,"steps":500000000,"depth":64,"ms":30000,"meta":{{"scenario":"{}","closure_sha256":"{}","closure_bytes":{}}}}}"#,
+            job.meta.scenario, job.meta.closure_sha256, job.meta.closure_bytes
+        );
+        let mut wire = host_hello("invoice.xml");
+        wire.extend(frame(&header, &job.body));
+        let mut out = Vec::new();
+        serve(wire.as_slice(), &mut out, Some(&cfg)).unwrap();
+        let frames = decode_all(&out);
+        let reply = &frames[1].0;
+        if max == cap {
+            assert!(reply.contains(r#""t":"done""#), "{reply}");
+        } else {
+            assert!(reply.contains(r#""code":"limit""#), "{max}: {reply}");
+        }
+    }
+}
+
+#[test]
+fn host_rejects_invalid_panel_before_reading_chart() {
+    let mut wire = host_hello("chart.extract");
+    let header = r#"{"t":"job","id":1,"op":"chart.extract","schema":1,"max_out":4096,"bytes":67108864,"steps":50000000,"depth":32,"ms":5000,"meta":{"panel":4294967296}}"#;
+    let body = vec![0; 2 << 20];
+    wire.extend(frame(header, &body));
+    let count = Arc::new(AtomicUsize::new(0));
+    let reader = CountingReader {
+        inner: wire.as_slice(),
+        read_bytes: Arc::clone(&count),
+    };
+    let mut out = Vec::new();
+    serve(reader, &mut out, Some(r#"{"extended":true}"#)).unwrap();
+    assert!(decode_all(&out)[1].0.contains(r#""code":"invalid""#));
+    assert_eq!(count.load(Ordering::Relaxed) - (wire.len() - body.len()), 0);
+}
+
+#[test]
+fn invalid_living_settings_fail_before_ready() {
+    let hello = host_hello("living.list");
+    let root = std::env::temp_dir()
+        .to_str()
+        .unwrap()
+        .escape_debug()
+        .to_string();
+    for (reviewer, extra) in [
+        ("ed", r#","extra_key":123"#),
+        ("bad reviewer!", ""),
+        ("", ""),
+        ("-ed", ""),
+    ] {
+        let config = format!(
+            r#"{{"extended":true,"living":{{"root":"{root}","reviewer":"{reviewer}"{extra}}}}}"#
+        );
+        let mut out = Vec::new();
+        assert_eq!(
+            serve(hello.as_slice(), &mut out, Some(&config)),
+            Err(weavon_press_service::Error::Invalid),
+            "{config}"
+        );
+        assert!(out.is_empty());
+    }
+}
+
+fn invoice_config(s: &support::Sample) -> String {
+    let job = s.job().unwrap();
     let m = Edition::Cen.metadata();
-    let cfg = format!(
+    format!(
         r#"{{"extended":false,"invoice":{{"scenario":"{}","closure_sha256":"{}","closure_bytes":{},"edition":"{}","profile":"{}","published":"{}","applies_from":"{}","policy_date":"2027-01-04","syntax":"UblInvoice","engine_build":"{}","stages":[{{"member":"schema/main.xsd"}},{{"member":"rules/main.sch","phase":"invoice"}}]}}}}"#,
         job.meta.scenario,
         job.meta.closure_sha256,
@@ -104,7 +180,14 @@ fn invoice_xml_over_16_mib_returns_e_xml_unsafe_not_pipe_drop() {
         m.published_date,
         m.applies_from,
         job.request.engine_build
-    );
+    )
+}
+
+#[test]
+fn invoice_xml_over_16_mib_returns_e_xml_unsafe_not_pipe_drop() {
+    let s = sample(Edition::Cen, Syntax::UblInvoice, 1);
+    let job = s.job().unwrap();
+    let cfg = invoice_config(&s);
     let mut oversized = Vec::with_capacity(MAX_XML as usize + 1 + job.meta.closure_bytes as usize);
     oversized.extend_from_slice(s.xml.as_bytes());
     oversized.resize(MAX_XML as usize + 1, b' ');

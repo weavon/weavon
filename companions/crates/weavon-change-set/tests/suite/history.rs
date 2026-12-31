@@ -143,3 +143,16 @@ fn fs_store_enforces_readonly_files_and_pin_generation() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_copied_pointer_cannot_replace_the_published_link() {
+    let dir = std::env::temp_dir().join(format!("weavon-pointer-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let mut store = create(FsDisk::new(&dir).unwrap(), 7).unwrap();
+    let mut disk = FsDisk::new(&dir).unwrap();
+    assert_eq!(pin(&mut store).generation(), 7);
+    disk.rename("heads/first", "saved", &mut fuel()).unwrap();
+    std::fs::copy(dir.join("saved"), dir.join("heads/first")).unwrap();
+    assert_eq!(store.pin(PROJECT, &[], &mut fuel()), Err(Error::Unmanaged));
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -10,7 +10,7 @@ use weavon_base::{
     Fuel,
     json::{JsonKind, JsonValue},
 };
-use weavon_change_set::{FsStore, Store};
+use weavon_change_set::{FsStore, Snapshot, Source, Store};
 use weavon_companion_ipc::{decode_frame, encode_frame};
 use weavon_living as live;
 use weavon_press_service::living::{
@@ -88,6 +88,142 @@ fn simple_pdf(text: &str) -> Vec<u8> {
         out.len()
     ));
     out.into_bytes()
+}
+
+fn reject_undo(store: &mut FsStore, body: &str, f: &mut Fuel) -> Test {
+    let before = store.pin(PROJECT, &[], f).map_err(show)?;
+    let reply = run(store, "ed", None, "living.undo", body, f);
+    let after = store.pin(PROJECT, &[], f).map_err(show)?;
+    assert!(
+        matches!(reply, Err(Error::Invalid)),
+        "{reply:?}, pinned {after:?}"
+    );
+    assert_eq!(after, before);
+    Ok(())
+}
+
+fn undo_updates(name: &str, values: &[u64]) -> Test {
+    let f = &mut live::budget();
+    let root = folder(name)?;
+    let files = BTreeMap::from([
+        ("ledger.xlsx".to_owned(), LEDGER.to_vec()),
+        (
+            "paper.tex".to_owned(),
+            b"Sales rose. Net change was $0.15.\n".to_vec(),
+        ),
+    ]);
+    initialize(&root, &files, f).map_err(show)?;
+    let mut store = open(&root, f).map_err(show)?;
+    let links = format!(r#"{{{FORMULAS},"note":["claim","paper.tex#b1","USD",-2,["delta"]]}}"#);
+    run(&mut store, "ed", None, "living.link", &links, f).map_err(show)?;
+    let mut history = Vec::new();
+    for value in values {
+        history.push(store.pin(PROJECT, &[], f).map_err(show)?);
+        let edit = format!(r#"{{"cell":"a","value":{value}}}"#);
+        let held = run(&mut store, "ed", None, "living.update", &edit, f).map_err(show)?;
+        let token = review_token(&held, f)?;
+        let result =
+            run(&mut store, "ed", Some(&token), "living.update", &edit, f).map_err(show)?;
+        assert!(result.contains(r#""outcome":"published""#), "{result}");
+    }
+    for target in history.iter().rev() {
+        let reply = run(&mut store, "ed", None, "living.undo", "", f).map_err(show)?;
+        assert!(
+            reply.contains(&format!(
+                r#""restored_from_generation":{}"#,
+                target.generation()
+            )),
+            "{reply}"
+        );
+        let actual = store.pin(PROJECT, &[], f).map_err(show)?;
+        for file in files.keys() {
+            assert_eq!(
+                actual.bytes(file).map_err(show)?,
+                target.bytes(file).map_err(show)?
+            );
+        }
+    }
+    reject_undo(&mut store, "", f)
+}
+
+#[test]
+fn undo_stops_after_two_updates() -> Test {
+    undo_updates("press_undo_two", &[120, 130])
+}
+
+#[test]
+fn undo_stops_after_one_update() -> Test {
+    undo_updates("press_undo_one", &[120])
+}
+
+fn sources(snapshot: &Snapshot) -> Result<Vec<Source<'_>>, String> {
+    snapshot
+        .present()
+        .iter()
+        .map(|id| {
+            let revision = snapshot.revision(id).map_err(show)?;
+            Ok(Source {
+                source_id: id,
+                bytes: snapshot.bytes(id).map_err(show)?,
+                segmentation_version: revision.segmentation_version,
+                fingerprint: revision.fingerprint,
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn undo_rejects_changed_file_membership() -> Test {
+    let f = &mut live::budget();
+    let root = folder("press_undo_membership")?;
+    initialize(
+        &root,
+        &BTreeMap::from([("paper.tex".into(), b"paper".to_vec())]),
+        f,
+    )
+    .map_err(show)?;
+    let mut store = open(&root, f).map_err(show)?;
+    let initial = store.pin(PROJECT, &[], f).map_err(show)?;
+    let mut files = sources(&initial)?;
+    let paper = files
+        .iter_mut()
+        .find(|s| s.source_id == "paper.tex")
+        .ok_or("missing paper")?;
+    paper.source_id = "extra.md";
+    paper.bytes = b"extra";
+    store
+        .admit(&initial, "replacement", &files, f)
+        .map_err(show)?;
+    reject_undo(&mut store, r#"{"generation":0}"#, f)
+}
+
+#[test]
+fn undo_without_a_journal_never_claims_an_empty_publication() -> Test {
+    let f = &mut live::budget();
+    let root = folder("press_undo_legacy")?;
+    initialize(
+        &root,
+        &BTreeMap::from([("paper.tex".into(), b"paper".to_vec())]),
+        f,
+    )
+    .map_err(show)?;
+    let mut store = open(&root, f).map_err(show)?;
+    let initial = store.pin(PROJECT, &[], f).map_err(show)?;
+    let mut files = sources(&initial)?;
+    files.retain(|s| s.source_id != "undo-journal.json");
+    store.admit(&initial, "legacy", &files, f).map_err(show)?;
+    let legacy = store.pin(PROJECT, &[], f).map_err(show)?;
+    files
+        .iter_mut()
+        .find(|s| s.source_id == "paper.tex")
+        .ok_or("missing paper")?
+        .bytes = b"edit";
+    store.admit(&legacy, "edited", &files, f).map_err(show)?;
+    let body = r#"{"generation":1}"#;
+    let reply = run(&mut store, "ed", None, "living.undo", body, f).map_err(show)?;
+    assert!(reply.contains(r#""published_generation":3"#), "{reply}");
+    assert_eq!(store.pin(PROJECT, &[], f).map_err(show)?.generation(), 3);
+    reject_undo(&mut store, body, f)
 }
 
 #[test]
@@ -618,6 +754,55 @@ fn store_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     out
 }
 
+fn check_remove_row(body: &str, f: &mut Fuel) -> Test {
+    use weavon_companion_ipc::protocol::{Identity, Installation, Sender, Session};
+    use weavon_companion_ipc::schema::Operation;
+    // Living operations have no core enum variant. Use the same IPC row validator
+    // with the operation and array key of a registered Press operation.
+    let signed = Identity {
+        peer: Operation::ChartExtract.owner(),
+        version: env!("CARGO_PKG_VERSION"),
+        generation: 1,
+        executable_sha256: live::Sha256::digest(b"test peer"),
+    };
+    let installed = Installation {
+        actual: signed,
+        signature_valid: true,
+        revoked: false,
+        host_version_supported: true,
+    };
+    let mut session = Session::new(
+        env!("CARGO_PKG_VERSION"),
+        signed,
+        &[Operation::ChartExtract],
+        installed,
+    )
+    .map_err(show)?;
+    let ready = format!(
+        r#"{{"t":"ready","protocol":"companion-ipc-v1","name":"press","version":"{}","ops":{{"chart.extract":1}}}}"#,
+        signed.version
+    );
+    let job = r#"{"t":"job","op":"chart.extract","schema":1,"id":1,"max_out":1048576,"bytes":50000000,"steps":50000000,"depth":64,"ms":15000,"meta":{"panel":0}}"#;
+    let done = r#"{"t":"done","id":1,"bytes_used":0,"steps_used":0}"#;
+    let envelope = body
+        .replace(r#""op":"living.remove""#, r#""op":"chart.extract""#)
+        .replace(r#""result":"#, r#""panels":"#);
+    for (sender, header, payload) in [
+        (Sender::Host, session.hello().as_str(), ""),
+        (Sender::Companion, &ready, ""),
+        (Sender::Host, job, ""),
+        (Sender::Companion, done, &envelope),
+    ] {
+        let bytes =
+            encode_frame(header.as_bytes(), payload.as_bytes(), 1 << 20, f).map_err(show)?;
+        let frame = decode_frame(bytes.as_slice(), 1 << 20, f).map_err(show)?;
+        session
+            .accept(sender, &frame)
+            .map_err(|e| format!("{e:?}: {header} {payload}"))?;
+    }
+    session.finish(true).map_err(show)
+}
+
 #[test]
 fn negotiated_jobs_bind_the_project_and_check_limits_before_publishing() -> Test {
     let f = &mut live::budget();
@@ -714,7 +899,16 @@ fn negotiated_jobs_bind_the_project_and_check_limits_before_publishing() -> Test
     );
     assert_eq!(store.pin(PROJECT, &[], f).map_err(show)?.generation(), 1);
     assert!(request("living.update", &update, edit, max)?.contains("number_graph"));
-    assert!(request("living.remove", reviewer, "", max)?.contains(r#""result":[{}]"#));
+    let removed = request("living.remove", reviewer, "", max)?;
+    check_remove_row(&removed, f)?;
+    assert!(
+        removed.contains(r#""result":[{"links":{},"removed":true}]"#),
+        "{removed}"
+    );
+    assert_eq!(
+        run(&mut store, "ed", None, "living.list", "", f).map_err(show)?,
+        "{}"
+    );
     let before = store.pin(PROJECT, &[], f).map_err(show)?;
     let undo = format!(r#"{reviewer},"target_generation":1"#);
     assert_eq!(request("living.undo", &undo, "", 200)?, "limit");

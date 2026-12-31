@@ -61,6 +61,11 @@ pub(crate) fn open_path(at: &Path) -> io::Result<File> {
 }
 
 #[cfg(unix)]
+use platform::{create_readonly, flush_path};
+#[cfg(not(unix))]
+use sealed::{create_readonly, flush_path};
+
+#[cfg(unix)]
 mod platform {
     use crate::{Error, FileId, R};
     use std::{
@@ -103,12 +108,58 @@ mod platform {
     }
 }
 
+#[cfg(any(not(unix), test))]
+mod sealed {
+    use std::{
+        fs::{self, OpenOptions},
+        io::{self, Write as _},
+        path::Path,
+    };
+
+    pub(super) fn create_readonly(at: &Path, bytes: &[u8]) -> io::Result<()> {
+        {
+            let mut file = OpenOptions::new().write(true).create_new(true).open(at)?;
+            file.write_all(bytes)?;
+            file.flush()?;
+        }
+        let mut perms = fs::metadata(at)?.permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(at, perms)
+    }
+
+    pub(super) fn flush_path(at: &Path) -> io::Result<()> {
+        if fs::symlink_metadata(at)?.is_dir() {
+            return Ok(());
+        }
+        super::open_path(at)?.sync_all()
+    }
+
+    #[test]
+    fn flush_does_not_require_read_access_to_a_sealed_file() -> io::Result<()> {
+        let at = std::env::temp_dir().join(std::format!("weavon-sealed-{}", std::process::id()));
+        create_readonly(&at, b"sealed")?;
+        assert!(fs::metadata(&at)?.permissions().readonly());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&at, fs::Permissions::from_mode(0))?;
+        }
+        let result = flush_path(&at);
+        #[cfg(not(unix))]
+        super::platform::clear_readonly(&at)?;
+        fs::remove_file(&at)?;
+        result?;
+        assert_eq!(flush_path(&at).unwrap_err().kind(), io::ErrorKind::NotFound);
+        Ok(())
+    }
+}
+
 #[cfg(not(unix))]
 mod platform {
     use crate::{Error, FileId, R};
     use std::{
-        fs::{self, Metadata, OpenOptions},
-        io::{self, Write as _},
+        fs::{self, Metadata},
+        io,
         path::Path,
     };
     use weavon_base::hash::Sha256;
@@ -140,24 +191,6 @@ mod platform {
 
     pub(super) fn finalize_file_id(_id: FileId, bytes: &[u8]) -> FileId {
         hash_id(bytes)
-    }
-
-    pub(super) fn create_readonly(at: &Path, bytes: &[u8]) -> io::Result<()> {
-        {
-            let mut file = OpenOptions::new().write(true).create_new(true).open(at)?;
-            file.write_all(bytes)?;
-            file.flush()?;
-        }
-        let mut perms = fs::metadata(at)?.permissions();
-        perms.set_readonly(true);
-        fs::set_permissions(at, perms)
-    }
-
-    pub(super) fn flush_path(at: &Path) -> io::Result<()> {
-        if fs::symlink_metadata(at)?.is_dir() {
-            return Ok(());
-        }
-        super::open_path(at)?.sync_all()
     }
 
     pub(super) fn clear_readonly(at: &Path) -> io::Result<()> {
@@ -284,7 +317,7 @@ impl Disk for FsDisk {
     }
     fn create(&mut self, path: &str, bytes: &[u8], _: &mut Fuel) -> R<bool> {
         let at = self.locate(path)?;
-        self.exclusive(platform::create_readonly(&at, bytes))
+        self.exclusive(create_readonly(&at, bytes))
     }
     fn make_dir(&mut self, path: &str, _: &mut Fuel) -> R<bool> {
         let at = self.locate(path)?;
@@ -292,7 +325,7 @@ impl Disk for FsDisk {
     }
     fn flush(&mut self, path: &str) -> R<()> {
         let at = self.locate(path)?;
-        self.keep(platform::flush_path(&at))
+        self.keep(flush_path(&at))
     }
     fn link(&mut self, from: &str, to: &str, _: &mut Fuel) -> R<bool> {
         let (from, to) = (self.locate(from)?, self.locate(to)?);
