@@ -90,6 +90,8 @@ html = weavon.convert(
 )
 ```
 
+For PDF output, `convert_bytes` raises `WeavonConvertError` if the fonts lack a character. The error lists Unicode code points. For a preview, use `convert_with_diagnostics` and check for `W_PDF_GLYPH_MISSING`. A question mark replaces each missing character in the preview.
+
 PPTX input omits speaker notes and hidden slides by default. Use `from_format="pptx+x_notes+x_hidden"` to include both in a PDF.
 
 `convert_with_diagnostics` also returns the warnings of a conversion that succeeds. Each entry of `diagnostics` has `code`, `severity`, `message`, `location`, `secondary`, `help` and `suggestion`. `location` has the lines and the columns, or it is `None` when the place is not known.

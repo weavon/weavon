@@ -410,7 +410,25 @@ fn run_operation(operation: Operation, request: &[u8], mut session: Session) -> 
         Operation::SniffFormat => sniff_request(request, session),
         Operation::Convert => parse(request)
             .and_then(|request| convert_request(request, session))
-            .map(|(output, _)| output.into_bytes()),
+            .and_then(|(output, context)| {
+                if context.compat_mode().is_compat() {
+                    return Ok(output.into_bytes());
+                }
+                let missing: Vec<_> = context
+                    .diagnostics()
+                    .iter()
+                    .filter(|d| d.code == "W_PDF_GLYPH_MISSING")
+                    .cloned()
+                    .collect();
+                if !missing.is_empty() {
+                    return Err(Failure::Convert(weavon_core::render_human(
+                        &missing,
+                        context.source_map(),
+                        false,
+                    )));
+                }
+                Ok(output.into_bytes())
+            }),
         Operation::ConvertWithLog => {
             let result =
                 parse(request).and_then(|request| convert_with_log_request(request, session));

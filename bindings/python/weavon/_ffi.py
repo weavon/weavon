@@ -559,13 +559,20 @@ class WeavonClient:
         as bytes in ``reference_doc``. ``progress`` gets a dict with
         ``stage`` at the start of each stage.
         """
-        if progress is not None:
-            return self.convert_with_diagnostics(
+        if progress is not None or (mode == CompatMode.NATIVE and to_format == "pdf"):
+            result = self.convert_with_diagnostics(
                 source, to_format, from_format,
                 mode=mode, main_content=main_content, clean=clean, base_url=base_url,
                 standalone=standalone, math=math, toc=toc, timeout_ms=timeout_ms,
                 cancel_token=cancel_token, reference_doc=reference_doc, progress=progress,
-            )["output"]
+            )
+            missing = [
+                f"{item['message']} {item['help'] or ''}".strip()
+                for item in result["diagnostics"] if item["code"] == "W_PDF_GLYPH_MISSING"
+            ]
+            if mode == CompatMode.NATIVE and missing:
+                raise WeavonConvertError("\n".join(missing), _ERR_CONVERT)
+            return result["output"]
         data = _source_bytes(source)
         to_c = _c_string(to_format, "to_format")
         if to_c is None:
