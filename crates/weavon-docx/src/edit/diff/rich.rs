@@ -14,7 +14,9 @@ use super::plan::lcs_pairs;
 use super::render::{
     build_ppr_with_change, first_tag_name, remap_comment_ids, rewrite_inline_rels, split_paragraph,
 };
-use super::rich_atoms::{InlineAtom, parse_inline_atoms};
+use super::rich_atoms::{
+    InlineAtom, append_tracked_simple_field, parse_inline_atoms, to_deleted_runs,
+};
 
 #[allow(
     clippy::too_many_arguments,
@@ -248,19 +250,33 @@ pub(super) fn wrap_inline_xml_tracked_with_ns(
                     let (qname, _) = xml_scan::split_name(body);
                     let loc = local(qname);
                     let raw = &inner_xml[start..end];
-                    let carried = carry_missing_namespaces(path, raw, new_bindings, old_bindings)?;
-                    if matches!(loc, "bookmarkStart" | "bookmarkEnd" | "proofErr") {
-                        flush_batch(&mut run_batch, &mut out, ids)?;
-                        out.push_str(&carried);
+                    if loc == "fldSimple" {
+                        append_tracked_simple_field(
+                            path,
+                            raw,
+                            "",
+                            convert_to_del_text,
+                            word,
+                            new_bindings,
+                            old_bindings,
+                            &mut run_batch,
+                        )?;
                     } else {
-                        run_batch.push_str(&carried);
+                        let carried =
+                            carry_missing_namespaces(path, raw, new_bindings, old_bindings)?;
+                        if matches!(loc, "bookmarkStart" | "bookmarkEnd" | "proofErr") {
+                            flush_batch(&mut run_batch, &mut out, ids)?;
+                            out.push_str(&carried);
+                        } else {
+                            run_batch.push_str(&carried);
+                        }
                     }
                 }
             }
             Kind::End => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
-                    if matches!(elem_local, "hyperlink" | "fldSimple") {
+                    if elem_local == "hyperlink" {
                         flush_batch(&mut run_batch, &mut out, ids)?;
                         let open_raw = &inner_xml[elem_start..elem_open_end];
                         let child_raw = &inner_xml[elem_open_end..start];
@@ -288,6 +304,17 @@ pub(super) fn wrap_inline_xml_tracked_with_ns(
                             old_bindings,
                         )?;
                         push_parts(&mut out, &[open_part, &inner_tracked, close_part]);
+                    } else if elem_local == "fldSimple" {
+                        append_tracked_simple_field(
+                            path,
+                            &inner_xml[elem_start..elem_open_end],
+                            &inner_xml[elem_open_end..start],
+                            convert_to_del_text,
+                            word,
+                            new_bindings,
+                            old_bindings,
+                            &mut run_batch,
+                        )?;
                     } else {
                         let raw = &inner_xml[elem_start..end];
                         let carried =
@@ -306,70 +333,6 @@ pub(super) fn wrap_inline_xml_tracked_with_ns(
     }
     flush_batch(&mut run_batch, &mut out, ids)?;
     Ok(out)
-}
-
-fn to_deleted_runs(path: &str, xml: &str) -> EditResult<String> {
-    let mut scanner = Scanner::new(xml.as_bytes());
-    let mut math_depth = 0usize;
-    let mut out = String::with_capacity(xml.len() + 16);
-    let mut cursor = 0usize;
-    loop {
-        let start = scanner.position();
-        let token = scanner
-            .read()
-            .map_err(|e| DocxEditError::malformed(path, start, e.message()))?;
-        let body = xml.get(token.body.clone()).unwrap_or_default();
-        match token.kind {
-            Kind::Eof => break,
-            Kind::Start | Kind::Empty => {
-                let (qname, _) = xml_scan::split_name(body);
-                let loc = local(qname);
-                if matches!(loc, "oMath" | "oMathPara") && token.kind == Kind::Start {
-                    math_depth += 1;
-                    continue;
-                }
-                if math_depth == 0
-                    && let Some(new_local) = deleted_run_local(loc)
-                {
-                    let prefix_len = qname.len() - loc.len();
-                    let name_start = token.body.start;
-                    let local_start = name_start + prefix_len;
-                    out.push_str(&xml[cursor..local_start]);
-                    out.push_str(new_local);
-                    cursor = name_start + qname.len();
-                }
-            }
-            Kind::End => {
-                let qname = xml_scan::end_name(body);
-                let loc = local(qname);
-                if matches!(loc, "oMath" | "oMathPara") {
-                    math_depth = math_depth.saturating_sub(1);
-                    continue;
-                }
-                if math_depth == 0
-                    && let Some(new_local) = deleted_run_local(loc)
-                {
-                    let prefix_len = qname.len() - loc.len();
-                    let name_offset = body.find(qname).unwrap_or(0);
-                    let local_start = token.body.start + name_offset + prefix_len;
-                    out.push_str(&xml[cursor..local_start]);
-                    out.push_str(new_local);
-                    cursor = local_start + loc.len();
-                }
-            }
-            _ => {}
-        }
-    }
-    out.push_str(&xml[cursor..]);
-    Ok(out)
-}
-
-fn deleted_run_local(loc: &str) -> Option<&'static str> {
-    match loc {
-        "t" => Some("delText"),
-        "instrText" => Some("delInstrText"),
-        _ => None,
-    }
 }
 
 #[allow(
@@ -589,20 +552,29 @@ fn emit_atom_hunk(
                 inner_xml,
                 ..
             } => {
-                flush_atom_batch(&mut run_batch, mode, tag, word, attribution, ids, out)?;
-                emit_container_atom(
-                    part_path,
-                    open_tag.clone(),
-                    close_tag,
-                    inner_xml,
-                    mode,
-                    word,
-                    attribution,
-                    ids,
-                    new_bindings,
-                    old_bindings,
-                    out,
-                )?;
+                if mode == AtomMode::Keep {
+                    flush_atom_batch(&mut run_batch, mode, tag, word, attribution, ids, out)?;
+                    push_parts(out, &[open_tag, inner_xml, close_tag]);
+                } else {
+                    append_tracked_simple_field(
+                        part_path,
+                        open_tag,
+                        inner_xml,
+                        mode == AtomMode::Delete,
+                        word,
+                        if mode == AtomMode::Insert {
+                            new_bindings
+                        } else {
+                            &[]
+                        },
+                        if mode == AtomMode::Insert {
+                            old_bindings
+                        } else {
+                            &[]
+                        },
+                        &mut run_batch,
+                    )?;
+                }
                 idx += 1;
             }
             InlineAtom::Bookmark { raw_xml } => {
@@ -733,7 +705,7 @@ fn emit_text_run_group(
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "emits hyperlink or simple-field wrapper with ECMA-376 tracked child markup"
+    reason = "emits hyperlink wrapper with ECMA-376 tracked child markup"
 )]
 fn emit_container_atom(
     part_path: &str,

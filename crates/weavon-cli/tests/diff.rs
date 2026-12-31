@@ -513,6 +513,11 @@ fn docx_diff_reconciles_inserted_and_restarted_lists() {
             "1. First\n2. Second\n",
             "4. First\n5. Second\n",
         ),
+        (
+            "restart-and-insert",
+            "1. First\n2. Second\n",
+            "4. First\n5. Second\n6. Third\n",
+        ),
     ] {
         let a = format!("{label}-a.docx");
         let b = format!("{label}-b.docx");
@@ -536,6 +541,22 @@ fn docx_diff_reconciles_inserted_and_restarted_lists() {
             assert!(
                 id == "0" || defined.contains(id),
                 "{label}: unresolved w:numId={id}; defined={defined:?}"
+            );
+        }
+
+        if label == "restart-and-insert" {
+            let mut active_xml = doc_xml.clone();
+            while let Some(s) = active_xml.find("<w:pPrChange") {
+                let Some(rel_e) = active_xml[s..].find("</w:pPrChange>") else {
+                    break;
+                };
+                active_xml.replace_range(s..s + rel_e + "</w:pPrChange>".len(), "");
+            }
+            let active_nums = attr_values(&active_xml, "w:numId", "w:val");
+            assert_eq!(active_nums.len(), 3, "{active_nums:?}");
+            assert!(
+                active_nums.iter().all(|id| id == &active_nums[0]),
+                "restarted and inserted items must share one w:numId: {active_nums:?}"
             );
         }
 
@@ -666,8 +687,9 @@ fn docx_diff_tracks_math_links_formatting_comments_and_fields() {
     assert_eq!(code, 0, "field add: {stderr}");
     let field_doc =
         String::from_utf8(read_part(&work.read("field-out.docx"), "word/document.xml")).unwrap();
+    assert!(!field_doc.contains("<w:fldSimple"), "{field_doc}");
     assert!(
-        field_doc.contains(r#"<w:fldSimple w:instr="DOCPROPERTY Title">"#),
+        field_doc.contains(r#"<w:instrText xml:space="preserve">DOCPROPERTY Title</w:instrText>"#),
         "{field_doc}"
     );
     assert_eq!(
@@ -678,6 +700,140 @@ fn docx_diff_tracks_math_links_formatting_comments_and_fields() {
         read_md(&work, "field-out.docx", "reject"),
         "Keep the draft."
     );
+}
+
+#[test]
+fn docx_diff_tracks_field_add_remove_and_instruction_change() {
+    let work = Work::new("field-revisions");
+    build_md_docx(&work, "1\n", "literal.docx");
+    let literal = work.read("literal.docx");
+    let make_seq = |name: &str| {
+        replace_doc_xml(&literal, |xml| {
+            xml.replacen(
+                "<w:r>",
+                &format!(r#"<w:fldSimple w:instr="SEQ {name}"><w:r>"#),
+                1,
+            )
+            .replacen("</w:r>", "</w:r></w:fldSimple>", 1)
+        })
+    };
+    work.write("seq-figure.docx", &make_seq("Figure"));
+    work.write("seq-table.docx", &make_seq("Table"));
+
+    let want_literal = read_md(&work, "literal.docx", "accept");
+    let want_figure = read_md(&work, "seq-figure.docx", "accept");
+    let want_table = read_md(&work, "seq-table.docx", "accept");
+    assert_eq!(want_literal, "1");
+    assert!(want_figure.contains("SEQ Figure"), "{want_figure}");
+    assert!(want_table.contains("SEQ Table"), "{want_table}");
+
+    for (label, old_f, new_f, want_accept, want_reject) in [
+        (
+            "add",
+            "literal.docx",
+            "seq-figure.docx",
+            &want_figure,
+            &want_literal,
+        ),
+        (
+            "remove",
+            "seq-figure.docx",
+            "literal.docx",
+            &want_literal,
+            &want_figure,
+        ),
+        (
+            "change",
+            "seq-figure.docx",
+            "seq-table.docx",
+            &want_table,
+            &want_figure,
+        ),
+    ] {
+        let out = format!("{label}-out.docx");
+        let (code, _, stderr) = work.run(&["diff", old_f, new_f, "-t", "docx", "-o", &out]);
+        assert_eq!(code, 0, "{label}: {stderr}");
+        assert_eq!(
+            &read_md(&work, &out, "accept"),
+            want_accept,
+            "{label}: accept"
+        );
+        assert_eq!(
+            &read_md(&work, &out, "reject"),
+            want_reject,
+            "{label}: reject"
+        );
+    }
+
+    build_md_docx(&work, "Intro\n", "intro.docx");
+    let intro = work.read("intro.docx");
+    let with_field_para = replace_doc_xml(&intro, |xml| {
+        xml.replacen(
+            "<w:sectPr>",
+            r#"<w:p><w:fldSimple w:instr="SEQ Figure"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p><w:sectPr>"#,
+            1,
+        )
+    });
+    work.write("intro-with-field.docx", &with_field_para);
+    let want_intro = read_md(&work, "intro.docx", "accept");
+    let want_intro_field = read_md(&work, "intro-with-field.docx", "accept");
+    for (label, old_f, new_f, want_accept, want_reject) in [
+        (
+            "insert-para",
+            "intro.docx",
+            "intro-with-field.docx",
+            &want_intro_field,
+            &want_intro,
+        ),
+        (
+            "delete-para",
+            "intro-with-field.docx",
+            "intro.docx",
+            &want_intro,
+            &want_intro_field,
+        ),
+    ] {
+        let out = format!("{label}-out.docx");
+        let (code, _, stderr) = work.run(&["diff", old_f, new_f, "-t", "docx", "-o", &out]);
+        assert_eq!(code, 0, "{label}: {stderr}");
+        assert_eq!(
+            &read_md(&work, &out, "accept"),
+            want_accept,
+            "{label}: accept"
+        );
+        assert_eq!(
+            &read_md(&work, &out, "reject"),
+            want_reject,
+            "{label}: reject"
+        );
+    }
+
+    let external_ins = replace_doc_xml(&literal, |xml| {
+        xml.replacen(
+            "<w:r>",
+            r#"<w:fldSimple w:instr="SEQ Figure"><w:ins w:id="1" w:author="QA" w:date="2026-01-01T00:00:00Z"><w:r>"#,
+            1,
+        )
+        .replacen("</w:r>", "</w:r></w:ins></w:fldSimple>", 1)
+    });
+    work.write("ext-fld-ins.docx", &external_ins);
+    assert_eq!(read_md(&work, "ext-fld-ins.docx", "accept"), want_figure);
+    assert_eq!(read_md(&work, "ext-fld-ins.docx", "reject"), "");
+
+    let external_del = replace_doc_xml(&literal, |xml| {
+        xml.replacen(
+            "<w:r>",
+            r#"<w:fldSimple w:instr="SEQ Figure"><w:del w:id="1" w:author="QA" w:date="2026-01-01T00:00:00Z"><w:r>"#,
+            1,
+        )
+        .replacen("<w:t", "<w:delText", 1)
+        .replacen("</w:t>", "</w:delText>", 1)
+        .replacen("</w:r>", "</w:r></w:del></w:fldSimple>", 1)
+    });
+    assert_ne!(external_del, literal);
+    work.write("ext-fld-del.docx", &external_del);
+    assert_eq!(read_md(&work, "ext-fld-del.docx", "accept"), "");
+    assert_eq!(read_md(&work, "ext-fld-del.docx", "reject"), want_figure);
 }
 
 #[test]

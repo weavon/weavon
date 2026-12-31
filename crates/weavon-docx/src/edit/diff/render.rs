@@ -127,7 +127,7 @@ pub(super) fn render_inserted_paragraph(
         }
     }
     if let Some(ref num_id) = new_meta.style.num_id {
-        let bound_num = numbering.bind_num(num_id, true, &old_part_path)?;
+        let bound_num = numbering.bind_num(num_id, &old_part_path)?;
         if bound_num != *num_id
             && let Some(ref num_range) = new_meta.style.num_id_val_range
         {
@@ -253,8 +253,7 @@ pub(super) fn build_ppr_with_change(
         None => concat_parts(&["<", &word.prefix, "pPr></", &word.prefix, "pPr>"]),
     };
     if let Some(ref num_id) = new_meta.style.num_id {
-        let same_eff = old_meta.style.effective_num == new_meta.style.effective_num;
-        let bound_num = numbering.bind_num(num_id, same_eff, &old_part.path)?;
+        let bound_num = numbering.bind_num(num_id, &old_part.path)?;
         if bound_num != *num_id
             && let (Some(ppr_range), Some(num_range)) =
                 (&new_meta.ppr_range, &new_meta.style.num_id_val_range)

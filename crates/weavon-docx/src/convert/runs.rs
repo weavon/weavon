@@ -110,14 +110,22 @@ impl<'a, 'b> Converter<'a, 'b> {
                 KnownTag::FldSimple => {
                     let instr = text_from(ns.w_attr(el, "instr").unwrap_or(""));
                     let is_hl = instr.trim().to_ascii_uppercase().starts_with("HYPERLINK ");
-                    out.push(RawInline::FldBegin);
-                    out.push(RawInline::FldInstr(instr));
-                    out.push(RawInline::FldSeparate);
                     let mode = RunMode {
                         link: mode.link || is_hl,
                         ..mode
                     };
-                    self.parse_inline_children(el, scope, mode, out, extra)?;
+                    let mut inner = Vec::new();
+                    self.parse_inline_children(el, scope, mode, &mut inner, extra)?;
+                    if self.context.compat_mode().is_native()
+                        && inner.is_empty()
+                        && fld_simple_only_dropped_revisions(el, ns, self.options.track_changes)
+                    {
+                        return Ok(());
+                    }
+                    out.push(RawInline::FldBegin);
+                    out.push(RawInline::FldInstr(instr));
+                    out.push(RawInline::FldSeparate);
+                    out.extend(inner);
                     out.push(RawInline::FldEnd);
                 }
                 KnownTag::BookmarkStart => {
@@ -897,6 +905,33 @@ pub(super) fn make_change_span(class: &str, info: &ChangeInfo, inner: Vec<Inline
         kvs.push(("date".into_text(), info.date.clone()));
     }
     Inline::span(Attr::new("", vec![class.into_text()], kvs), inner)
+}
+
+fn fld_simple_only_dropped_revisions(
+    el: ElemRef<'_>,
+    ns: &DocxNs,
+    track_changes: TrackChanges,
+) -> bool {
+    let mut saw_child = false;
+    for child in el.elements() {
+        saw_child = true;
+        if !ns.in_w(child) {
+            return false;
+        }
+        let dropped = match track_changes {
+            TrackChanges::RejectChanges => {
+                matches!(child.known_tag(), KnownTag::Ins | KnownTag::MoveTo)
+            }
+            TrackChanges::AcceptChanges => {
+                matches!(child.known_tag(), KnownTag::Del | KnownTag::MoveFrom)
+            }
+            TrackChanges::AllChanges => false,
+        };
+        if !dropped {
+            return false;
+        }
+    }
+    saw_child
 }
 
 fn compat_link_target_matches(

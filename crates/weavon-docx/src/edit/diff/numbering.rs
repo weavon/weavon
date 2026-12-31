@@ -269,8 +269,7 @@ fn normalize_num_fragment(xml: &str, out: &mut String) {
 pub(super) struct NumberingBinder {
     old_index: NumberingIndex,
     new_index: NumberingIndex,
-    bound_reused: BTreeMap<String, String>,
-    bound_fresh: BTreeMap<String, String>,
+    bound: BTreeMap<String, String>,
     added_abstracts: Vec<String>,
     added_nums: Vec<String>,
     next_abstract_id: i64,
@@ -284,8 +283,7 @@ impl NumberingBinder {
         Self {
             old_index,
             new_index,
-            bound_reused: BTreeMap::new(),
-            bound_fresh: BTreeMap::new(),
+            bound: BTreeMap::new(),
             added_abstracts: Vec::new(),
             added_nums: Vec::new(),
             next_abstract_id,
@@ -305,21 +303,11 @@ impl NumberingBinder {
         self.old_index.raw_bytes == self.new_index.raw_bytes
     }
 
-    pub(super) fn bind_num(
-        &mut self,
-        new_num_id: &str,
-        allow_reuse_same_id: bool,
-        part_path: &str,
-    ) -> EditResult<String> {
+    pub(super) fn bind_num(&mut self, new_num_id: &str, part_path: &str) -> EditResult<String> {
         if new_num_id == "0" {
             return Ok("0".to_owned());
         }
-        let cache = if allow_reuse_same_id {
-            &self.bound_reused
-        } else {
-            &self.bound_fresh
-        };
-        if let Some(existing) = cache.get(new_num_id) {
+        if let Some(existing) = self.bound.get(new_num_id) {
             return Ok(existing.clone());
         }
         let new_eff = self.new_index.effective(Some(new_num_id));
@@ -333,10 +321,8 @@ impl NumberingBinder {
                 ]),
             ));
         };
-        if allow_reuse_same_id
-            && self.old_index.effective(Some(new_num_id)) == EffectiveNum::Defined(new_digest)
-        {
-            self.bound_reused
+        if self.old_index.effective(Some(new_num_id)) == EffectiveNum::Defined(new_digest) {
+            self.bound
                 .insert(new_num_id.to_owned(), new_num_id.to_owned());
             return Ok(new_num_id.to_owned());
         }
@@ -373,13 +359,8 @@ impl NumberingBinder {
         self.added_abstracts.push(rewritten_abs);
         self.added_nums.push(rewritten_num);
 
-        if allow_reuse_same_id {
-            self.bound_reused
-                .insert(new_num_id.to_owned(), target_num_str.clone());
-        } else {
-            self.bound_fresh
-                .insert(new_num_id.to_owned(), target_num_str.clone());
-        }
+        self.bound
+            .insert(new_num_id.to_owned(), target_num_str.clone());
         Ok(target_num_str)
     }
 

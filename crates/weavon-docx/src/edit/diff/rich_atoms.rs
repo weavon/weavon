@@ -6,7 +6,9 @@ use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::Package;
-use super::super::output::concat_parts;
+use super::super::output::{concat_parts, push_parts};
+use super::super::scan::WordPrefix;
+use super::comments::carry_missing_namespaces;
 use super::inspect::{HyperlinkTarget, RelLookup, find_attr, local};
 use super::plan::tokenize;
 
@@ -131,6 +133,14 @@ pub(super) fn parse_inline_atoms(
                     if matches!(loc, "bookmarkStart" | "bookmarkEnd" | "proofErr") {
                         atoms.push(InlineAtom::Bookmark {
                             raw_xml: inner_xml[start..end].to_owned(),
+                        });
+                    } else if loc == "fldSimple" {
+                        let raw = &inner_xml[start..end];
+                        atoms.push(InlineAtom::SimpleField {
+                            open_tag: raw.to_owned(),
+                            close_tag: String::new(),
+                            inner_xml: String::new(),
+                            key: canonical_fragment_digest(raw),
                         });
                     } else if loc == "r" {
                         continue;
@@ -487,4 +497,265 @@ fn canonical_fragment_digest(xml: &str) -> Sha256Digest {
         }
     }
     Sha256Digest::of(out.as_bytes())
+}
+
+pub(super) fn to_deleted_runs(path: &str, xml: &str) -> EditResult<String> {
+    let mut scanner = Scanner::new(xml.as_bytes());
+    let mut math_depth = 0usize;
+    let mut out = String::with_capacity(xml.len() + 16);
+    let mut cursor = 0usize;
+    loop {
+        let start = scanner.position();
+        let token = scanner
+            .read()
+            .map_err(|e| DocxEditError::malformed(path, start, e.message()))?;
+        let body = xml.get(token.body.clone()).unwrap_or_default();
+        match token.kind {
+            Kind::Eof => break,
+            Kind::Start | Kind::Empty => {
+                let (qname, _) = xml_scan::split_name(body);
+                let loc = local(qname);
+                if matches!(loc, "oMath" | "oMathPara") && token.kind == Kind::Start {
+                    math_depth += 1;
+                    continue;
+                }
+                if math_depth == 0
+                    && let Some(new_local) = deleted_run_local(loc)
+                {
+                    let prefix_len = qname.len() - loc.len();
+                    let name_start = token.body.start;
+                    let local_start = name_start + prefix_len;
+                    out.push_str(&xml[cursor..local_start]);
+                    out.push_str(new_local);
+                    cursor = name_start + qname.len();
+                }
+            }
+            Kind::End => {
+                let qname = xml_scan::end_name(body);
+                let loc = local(qname);
+                if matches!(loc, "oMath" | "oMathPara") {
+                    math_depth = math_depth.saturating_sub(1);
+                    continue;
+                }
+                if math_depth == 0
+                    && let Some(new_local) = deleted_run_local(loc)
+                {
+                    let prefix_len = qname.len() - loc.len();
+                    let name_offset = body.find(qname).unwrap_or(0);
+                    let local_start = token.body.start + name_offset + prefix_len;
+                    out.push_str(&xml[cursor..local_start]);
+                    out.push_str(new_local);
+                    cursor = local_start + loc.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    out.push_str(&xml[cursor..]);
+    Ok(out)
+}
+
+fn deleted_run_local(loc: &str) -> Option<&'static str> {
+    match loc {
+        "t" => Some("delText"),
+        "instrText" => Some("delInstrText"),
+        _ => None,
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "converts a simple field into complex field runs inside a tracked revision"
+)]
+pub(super) fn append_tracked_simple_field(
+    path: &str,
+    open_tag: &str,
+    inner_xml: &str,
+    convert_to_del_text: bool,
+    word: &WordPrefix,
+    new_bindings: &[(&str, &str)],
+    old_bindings: &[(&str, &str)],
+    run_batch: &mut String,
+) -> EditResult<()> {
+    let mut open_scan = Scanner::new(open_tag.as_bytes());
+    let tok = open_scan
+        .read()
+        .map_err(|e| DocxEditError::malformed(path, 0, e.message()))?;
+    let body = open_tag.get(tok.body.clone()).unwrap_or_default();
+    let (qname, _) = xml_scan::split_name(body);
+    let instr_raw = find_attr(body, tok.body.start, qname.len(), "instr")
+        .map(|(v, _)| v)
+        .unwrap_or_default();
+    let fld_lock = find_attr(body, tok.body.start, qname.len(), "fldLock").map(|(v, _)| v);
+    let dirty = find_attr(body, tok.body.start, qname.len(), "dirty").map(|(v, _)| v);
+    let p = word.prefix.as_str();
+
+    push_parts(
+        run_batch,
+        &["<", p, "r><", p, "fldChar ", p, "fldCharType=\"begin\""],
+    );
+    if let Some(lock) = fld_lock {
+        push_parts(run_batch, &[" ", p, "fldLock=\"", lock, "\""]);
+    }
+    if let Some(d) = dirty {
+        push_parts(run_batch, &[" ", p, "dirty=\"", d, "\""]);
+    }
+    push_parts(run_batch, &["/><", "/", p, "r>"]);
+
+    let instr_elem = if convert_to_del_text {
+        "delInstrText"
+    } else {
+        "instrText"
+    };
+    push_parts(
+        run_batch,
+        &["<", p, "r><", p, instr_elem, " xml:space=\"preserve\">"],
+    );
+    if instr_raw.contains("]]>") {
+        run_batch.push_str(&instr_raw.replace("]]>", "]]&gt;"));
+    } else {
+        run_batch.push_str(instr_raw);
+    }
+    push_parts(run_batch, &["</", p, instr_elem, "></", p, "r>"]);
+
+    if !inner_xml.is_empty() {
+        push_parts(
+            run_batch,
+            &[
+                "<",
+                p,
+                "r><",
+                p,
+                "fldChar ",
+                p,
+                "fldCharType=\"separate\"/></",
+                p,
+                "r>",
+            ],
+        );
+        append_tracked_field_inner(
+            path,
+            inner_xml,
+            convert_to_del_text,
+            word,
+            new_bindings,
+            old_bindings,
+            run_batch,
+        )?;
+    }
+
+    push_parts(
+        run_batch,
+        &[
+            "<",
+            p,
+            "r><",
+            p,
+            "fldChar ",
+            p,
+            "fldCharType=\"end\"/></",
+            p,
+            "r>",
+        ],
+    );
+    Ok(())
+}
+
+fn append_tracked_field_inner(
+    path: &str,
+    inner_xml: &str,
+    convert_to_del_text: bool,
+    word: &WordPrefix,
+    new_bindings: &[(&str, &str)],
+    old_bindings: &[(&str, &str)],
+    run_batch: &mut String,
+) -> EditResult<()> {
+    let mut scanner = Scanner::new(inner_xml.as_bytes());
+    let mut depth = 0usize;
+    let mut elem_start = 0usize;
+    let mut elem_open_end = 0usize;
+    let mut elem_local = "";
+
+    loop {
+        let start = scanner.position();
+        let token = scanner
+            .read()
+            .map_err(|e| DocxEditError::malformed(path, start, e.message()))?;
+        let end = scanner.position();
+        let body = inner_xml.get(token.body).unwrap_or_default();
+        match token.kind {
+            Kind::Eof => break,
+            Kind::Start => {
+                if depth == 0 {
+                    let (qname, _) = xml_scan::split_name(body);
+                    elem_start = start;
+                    elem_open_end = end;
+                    elem_local = local(qname);
+                }
+                depth += 1;
+            }
+            Kind::Empty => {
+                if depth == 0 {
+                    let (qname, _) = xml_scan::split_name(body);
+                    let loc = local(qname);
+                    let raw = &inner_xml[start..end];
+                    if loc == "fldSimple" {
+                        append_tracked_simple_field(
+                            path,
+                            raw,
+                            "",
+                            convert_to_del_text,
+                            word,
+                            new_bindings,
+                            old_bindings,
+                            run_batch,
+                        )?;
+                    } else if loc == "hyperlink" {
+                        return Err(DocxEditError::verify_owned(
+                            Some(path),
+                            "Cannot patch Word comparison: simple field contains a hyperlink inside a tracked revision".to_owned(),
+                        ));
+                    } else {
+                        let carried =
+                            carry_missing_namespaces(path, raw, new_bindings, old_bindings)?;
+                        run_batch.push_str(&carried);
+                    }
+                }
+            }
+            Kind::End => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    if elem_local == "fldSimple" {
+                        append_tracked_simple_field(
+                            path,
+                            &inner_xml[elem_start..elem_open_end],
+                            &inner_xml[elem_open_end..start],
+                            convert_to_del_text,
+                            word,
+                            new_bindings,
+                            old_bindings,
+                            run_batch,
+                        )?;
+                    } else if elem_local == "hyperlink" {
+                        return Err(DocxEditError::verify_owned(
+                            Some(path),
+                            "Cannot patch Word comparison: simple field contains a hyperlink inside a tracked revision".to_owned(),
+                        ));
+                    } else {
+                        let raw = &inner_xml[elem_start..end];
+                        let carried =
+                            carry_missing_namespaces(path, raw, new_bindings, old_bindings)?;
+                        let transformed = if convert_to_del_text {
+                            to_deleted_runs(path, &carried)?
+                        } else {
+                            carried
+                        };
+                        run_batch.push_str(&transformed);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
