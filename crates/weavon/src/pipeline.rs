@@ -682,6 +682,40 @@ mod crlf_tests {
         formats::write_native(&doc_plain, "html", None, &mut context).unwrap();
         assert_eq!(context.term(weavon_core::Term::Abstract), "Abstract");
     }
+
+    #[cfg(feature = "format-html")]
+    #[test]
+    fn convert_bytes_clears_html_head_styles_on_success_and_error() {
+        let mut context = Context::pure().with_compat(CompatMode::Native);
+        for from in ["html", "html+raw_html"] {
+            let mut options = PipelineOptions::new(CompatMode::Native, "plain");
+            options.from = Some(from.into());
+            let styled = b"<head><style>@page{size:A4}</style></head><body><p>Styled</p></body>";
+            convert_bytes(styled, Some("styled.html"), &options, &mut context).unwrap();
+            assert!(
+                context.html_head_styles().is_empty(),
+                "{from}: styles must not remain on context after convert_bytes"
+            );
+            assert!(
+                !context.html_head_styles_truncated(),
+                "{from}: truncation flag must not remain on context after convert_bytes"
+            );
+
+            let over = format!(
+                "<head><style>{}@page{{size:A4}}</style></head><body><p>Over</p></body>",
+                " ".repeat(1 << 20)
+            );
+            convert_bytes(over.as_bytes(), Some("over.html"), &options, &mut context).unwrap();
+            assert!(context.html_head_styles().is_empty());
+            assert!(!context.html_head_styles_truncated());
+
+            let mut failing = options.clone();
+            failing.to = "no-such-writer".into();
+            assert!(convert_bytes(styled, Some("styled.html"), &failing, &mut context).is_err());
+            assert!(context.html_head_styles().is_empty());
+            assert!(!context.html_head_styles_truncated());
+        }
+    }
 }
 
 #[cfg(all(test, feature = "format-markdown"))]

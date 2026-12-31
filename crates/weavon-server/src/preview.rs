@@ -1337,6 +1337,35 @@ mod tests {
     }
 
     #[test]
+    fn pdf_preview_applies_html_head_styles() {
+        let handle = preview(PreviewFormat::Pdf);
+        let addr = handle.local_addr();
+        handle.update(
+            "styled.html",
+            "<html><head><style>@page{size:A4}</style></head><body><p>Styled</p></body></html>",
+        );
+        let styled = request_raw(
+            addr,
+            "GET /document.pdf HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        );
+        assert!(
+            styled.starts_with("HTTP/1.1 200") && styled.contains("/MediaBox [0 0 595."),
+            "{}",
+            &styled[..styled.len().min(300)]
+        );
+        handle.update("plain.html", "<html><body><p>Plain</p></body></html>");
+        let plain = request_raw(
+            addr,
+            "GET /document.pdf HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        );
+        assert!(
+            plain.starts_with("HTTP/1.1 200") && plain.contains("/MediaBox [0 0 612 "),
+            "{}",
+            &plain[..plain.len().min(300)]
+        );
+    }
+
+    #[test]
     fn a_websocket_needs_a_valid_handshake_and_keeps_fragments_across_a_ping() {
         let handle = preview(PreviewFormat::Html);
         let addr = handle.local_addr();

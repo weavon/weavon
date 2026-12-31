@@ -691,6 +691,83 @@ mod tests {
     }
 
     #[test]
+    fn pdf_preserves_html_styles_without_leaking_to_context() {
+        let server = McpServer::new(McpConfig::default()).unwrap();
+        let mut cx = server.context(None, crate::mcp::tools::find("convert").unwrap());
+        for from in ["html", "html+raw_html"] {
+            let mut plain_steps = PipelineOptions::new(CompatMode::Native, "plain");
+            plain_steps.from = Some(from.into());
+            let unrelated = convert_bytes(
+                b"<p>Unrelated</p>",
+                Some("plain.html"),
+                &plain_steps,
+                &mut cx,
+            )
+            .unwrap()
+            .document;
+
+            let mut options = server.options(Args(None), "pdf");
+            options.from = Some(from.into());
+            let (styled_pdf, _) = pdf(
+                b"<html><head><style>@page{size:A4}</style></head><body><p>Styled</p></body></html>",
+                "styled.html",
+                &options,
+                &mut cx,
+            )
+            .unwrap();
+            assert!(
+                String::from_utf8_lossy(&styled_pdf).contains("/MediaBox [0 0 595."),
+                "{from}: mcp pdf must apply HTML head styles"
+            );
+            assert!(
+                cx.html_head_styles().is_empty() && !cx.html_head_styles_truncated(),
+                "{from}: mcp pdf must leave context clean"
+            );
+
+            let unrelated_pdf = weavon_pdf::write_embedded_pdf_from_writer_options(
+                &unrelated,
+                &WriterOptions::default(),
+                &mut cx,
+            )
+            .unwrap();
+            assert!(
+                String::from_utf8_lossy(&unrelated_pdf).contains("/MediaBox [0 0 612 "),
+                "{from}: unrelated PDF after mcp pdf must remain Letter"
+            );
+
+            let over = format!(
+                "<html><head><style>{}@page{{size:A4}}</style></head><body><p>Over</p></body></html>",
+                " ".repeat(1 << 20)
+            );
+            let mut strict = options.clone();
+            strict
+                .writer_options
+                .variables
+                .insert("pdf-css-strict", weavon::templates::Val::text("true"));
+            let err = pdf(over.as_bytes(), "over.html", &strict, &mut cx).unwrap_err();
+            assert!(
+                err.to_string().contains("style sheet byte"),
+                "{from}: expected style sheet byte error, got {err}"
+            );
+            assert!(
+                cx.html_head_styles().is_empty() && !cx.html_head_styles_truncated(),
+                "{from}: failed strict mcp pdf must leave context clean"
+            );
+
+            let strict_unrelated = weavon_pdf::write_embedded_pdf_from_writer_options(
+                &unrelated,
+                &strict.writer_options,
+                &mut cx,
+            )
+            .unwrap();
+            assert!(
+                String::from_utf8_lossy(&strict_unrelated).contains("/MediaBox [0 0 612 "),
+                "{from}: strict unrelated PDF after failed mcp pdf must remain Letter"
+            );
+        }
+    }
+
+    #[test]
     fn resolve_citations_accepts_validated_local_path_and_rejects_invalid_sources() {
         let dir = std::env::temp_dir().join(format!(
             "weavon-mcp-cite-path-{}-{:?}",

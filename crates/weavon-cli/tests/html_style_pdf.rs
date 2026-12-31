@@ -1759,3 +1759,120 @@ fn convert_bytes_and_x_include_preserve_html_head_styles_for_pdf() {
         "expected included snippet and following paragraph in PDF:\n{extracted}"
     );
 }
+
+#[test]
+fn convert_bytes_does_not_leak_html_styles_to_unrelated_pdf_writes() {
+    for from in ["html", "html+raw_html"] {
+        let mut ctx = weavon::Context::pure().with_compat(weavon::CompatMode::Native);
+        let mut steps = weavon::pipeline::PipelineOptions::new(weavon::CompatMode::Native, "plain");
+        steps.from = Some(from.to_owned());
+
+        let unrelated = weavon::pipeline::convert_bytes(
+            b"<p>Unrelated</p>",
+            Some("plain.html"),
+            &steps,
+            &mut ctx,
+        )
+        .expect("convert unrelated HTML")
+        .document;
+        let opts = weavon::WriterOptions::default();
+
+        let clean = weavon_pdf::write_embedded_pdf_from_writer_options(&unrelated, &opts, &mut ctx)
+            .expect("write clean PDF");
+        assert!(
+            String::from_utf8_lossy(&clean).contains("/MediaBox [0 0 612 "),
+            "{from}: clean write must be Letter"
+        );
+
+        let styled = weavon::pipeline::convert_bytes(
+            b"<head><style>@page{size:A4}</style></head><body><p>Styled</p></body>",
+            Some("styled.html"),
+            &steps,
+            &mut ctx,
+        )
+        .expect("convert styled HTML")
+        .document;
+        assert!(
+            ctx.html_head_styles().is_empty() && !ctx.html_head_styles_truncated(),
+            "{from}: convert_bytes must clear HTML head styles on exit"
+        );
+
+        let first = weavon_pdf::write_embedded_pdf_from_writer_options(&unrelated, &opts, &mut ctx)
+            .expect("write unrelated before styled");
+        assert!(
+            String::from_utf8_lossy(&first).contains("/MediaBox [0 0 612 "),
+            "{from}: unrelated PDF before styled must stay Letter"
+        );
+
+        let direct = weavon_pdf::write_embedded_pdf(
+            &unrelated,
+            &weavon_pdf::EmbeddedPdfOptions::default(),
+            &mut ctx,
+        )
+        .expect("write_embedded_pdf unrelated after convert_bytes");
+        assert!(
+            String::from_utf8_lossy(&direct).contains("/MediaBox [0 0 612 "),
+            "{from}: write_embedded_pdf on unrelated doc must stay Letter"
+        );
+
+        let _ = weavon_pdf::write_embedded_pdf_from_writer_options(&styled, &opts, &mut ctx)
+            .expect("write styled doc");
+
+        let after = weavon_pdf::write_embedded_pdf_from_writer_options(&unrelated, &opts, &mut ctx)
+            .expect("write unrelated after styled");
+        assert!(
+            String::from_utf8_lossy(&after).contains("/MediaBox [0 0 612 "),
+            "{from}: unrelated PDF after styled must stay Letter"
+        );
+
+        let over_html = format!(
+            "<head><style>{}@page{{size:A4}}</style></head><body>Over</body>",
+            " ".repeat(1 << 20)
+        );
+        let _ = weavon::pipeline::convert_bytes(
+            over_html.as_bytes(),
+            Some("over.html"),
+            &steps,
+            &mut ctx,
+        )
+        .expect("convert over-limit HTML");
+        assert!(
+            !ctx.html_head_styles_truncated(),
+            "{from}: convert_bytes must clear HTML truncation flag on exit"
+        );
+
+        let mut strict_opts = weavon::WriterOptions::default();
+        strict_opts
+            .variables
+            .insert("pdf-css-strict", weavon_templates::Val::text("true"));
+        let strict_unrelated = weavon_pdf::write_embedded_pdf_from_writer_options(
+            &unrelated,
+            &strict_opts,
+            &mut ctx,
+        )
+        .expect("strict PDF on unrelated doc after over-limit convert_bytes must succeed");
+        assert!(
+            String::from_utf8_lossy(&strict_unrelated).contains("/MediaBox [0 0 612 "),
+            "{from}: strict unrelated PDF must stay Letter"
+        );
+
+        let reset_doc = weavon::pipeline::convert_bytes(
+            b"<p>Unrelated</p>",
+            Some("plain2.html"),
+            &steps,
+            &mut ctx,
+        )
+        .expect("reconvert unrelated HTML")
+        .document;
+        let reset = weavon_pdf::write_embedded_pdf_from_writer_options(
+            &reset_doc,
+            &strict_opts,
+            &mut ctx,
+        )
+        .expect("strict PDF after new conversion");
+        assert!(
+            String::from_utf8_lossy(&reset).contains("/MediaBox [0 0 612 "),
+            "{from}: reset unrelated PDF must stay Letter"
+        );
+    }
+}
