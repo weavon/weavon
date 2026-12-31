@@ -2081,34 +2081,52 @@ def check_dist_conformance(ctx: GateContext) -> Result:
 
 
 def build_base_binary(ctx: GateContext, head: Path, folder: Path, target: str | None) -> tuple[Path, int | None] | Result:
-    saved = folder / "head"
-    shutil.copy2(head, saved)
-    host = dist_build.host_triple()
-    depfile = repo_paths.cargo_target_dir(root=ctx.root) / host / "dist" / "weavon.d" if host else None
-    saved_depfile = folder / "head.d" if depfile is not None and depfile.is_file() else None
-    if saved_depfile is not None:
-        shutil.copy2(depfile, saved_depfile)
     tree = folder / "base-tree"
     code, out = run_cmd(["git", "worktree", "add", "--detach", str(tree), ctx.base], ctx, capture=True)
     if code != 0:
         return failed(f"cannot check out the base {ctx.base}: {out.strip()[-300:]}")
+    host = dist_build.host_triple()
+    dist_program = repo_paths.cargo_binary("weavon", "dist", root=ctx.root)
+    host_dir = repo_paths.cargo_target_dir(root=ctx.root) / host / "dist" if host else None
+    saved: list[tuple[Path, Path | None]] = []
     try:
         budget = size_ledger.recorded_budget(tree, target, ctx.features)
         if cached := os.environ.get("WEAVON_DIST_BASE"):
-            return Path(cached), budget
+            cached_path = Path(cached)
+            if not cached_path.is_file():
+                return failed(f"cached base binary not found: {cached_path}")
+            if cached_path.resolve() == head.resolve():
+                return failed(f"base binary and candidate binary refer to the same file: {head}")
+            return cached_path, budget
+        artifacts = [dist_program]
+        if host_dir is not None:
+            artifacts += [host_dir / dist_program.name, host_dir / "weavon.d"]
+        for index, path in enumerate(artifacts):
+            if path.is_file():
+                backup = folder / f"saved-{index}"
+                shutil.copy2(path, backup)
+                saved.append((path, backup))
+            else:
+                saved.append((path, None))
+        if dist_program.is_file():
+            dist_program.unlink()
         features = ctx.features if size_ledger.declares_feature(tree, ctx.features) else "default"
         code = build_dist(ctx, tree, features)
         if code != 0:
             return failed(f"dist build of the base {ctx.base} failed (exit {code})")
+        if not dist_program.is_file():
+            return failed(f"dist build of the base {ctx.base} wrote no {dist_program}")
         base = folder / "base"
-        shutil.copy2(head, base)
+        shutil.copy2(dist_program, base)
         return base, budget
     finally:
         run_cmd(["git", "worktree", "remove", "--force", str(tree)], ctx)
-        shutil.copy2(saved, head)
-        if saved_depfile is not None and depfile is not None:
-            depfile.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(saved_depfile, depfile)
+        for path, backup in saved:
+            if backup is not None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(backup, path)
+            elif path.is_file():
+                path.unlink()
 
 
 def check_binary_size(ctx: GateContext) -> Result:

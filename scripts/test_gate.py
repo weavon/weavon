@@ -643,7 +643,8 @@ class WorkflowAuditTests(GateTestCase):
                     {"runner": "ubuntu-22.04", "part": "1/1"},
                     {"runner": "macos-15", "part": "1/2"},
                     {"runner": "macos-15", "part": "2/2"},
-                    {"runner": "windows-latest", "part": "1/1"},
+                    {"runner": "windows-latest", "part": "1/2"},
+                    {"runner": "windows-latest", "part": "2/2"},
                 ]
             },
         )
@@ -2417,6 +2418,13 @@ class CargoPlantedFaultTests(GateTestCase):
         self.assertEqual("c-abi-build" in p1, "rust-tests" in p1)
         self.assertEqual("c-abi-rpath" in p1, "rust-tests" in p1)
         self.assertNotEqual("conformance" in p1, "rust-tests" in p1)
+        windows = gate.checks_for_profile("platform", "windows")
+        wp1 = [c.name for c in gate.select_part(windows, "1/2")]
+        wp2 = [c.name for c in gate.select_part(windows, "2/2")]
+        self.assertCountEqual(wp1 + wp2, [c.name for c in windows])
+        self.assertEqual("c-abi-build" in wp1, "rust-tests" in wp1)
+        self.assertNotEqual("conformance" in wp1, "rust-tests" in wp1)
+        self.assertNotEqual("rust-clippy" in wp1, "rust-tests" in wp1)
 
     @planted_fault("c-abi-build")
     def test_planted_fault_c_abi_compile_error_fails(self) -> None:
@@ -2690,6 +2698,53 @@ class MockedCommandPlantedFaultTests(GateTestCase):
         self.assertEqual(len(trees.splitlines()), 1, trees)
         self.assertEqual(len(builds), 2)
         self.assertNotEqual(builds[1][0], builds[0][0])
+
+    @planted_fault("binary-size")
+    def test_binary_with_base_compares_candidate_against_built_base_not_itself(self) -> None:
+        real_run = gate.run_cmd
+
+        def run(argv, ctx, *, cwd=None, env=None, capture=False):
+            if argv[0] == "bash" and Path(argv[1]).name == "sign_arm64.sh":
+                argv = argv[3:]
+            if argv[1:] == ["selftest"]:
+                return 0, ""
+            if argv[:2] != ["cargo", "build"]:
+                return real_run(argv, ctx, cwd=cwd, env=env, capture=capture)
+            triple = argv[argv.index("--target") + 1] if "--target" in argv else ""
+            out = Path(env["CARGO_TARGET_DIR"]) / triple / "dist" / "weavon"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(b"\0" * int((Path(cwd) / "size.txt").read_text()))
+            return 0, ""
+
+        with tempfile.TemporaryDirectory(prefix="weavon-size-explicit-bin-") as tmp:
+            root = Path(tmp) / "repo"
+            target_dir = Path(tmp) / "target"
+            candidate = Path(tmp) / "candidate" / "weavon"
+            root.mkdir()
+            candidate.parent.mkdir()
+            git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+            subprocess.run([*git, "init", "-q"], cwd=root, check=True)
+            self._size_repo(root, 1_000_000, True)
+            subprocess.run([*git, "add", "-A"], cwd=root, check=True)
+            subprocess.run([*git, "commit", "-q", "-m", "base"], cwd=root, check=True)
+            self._size_repo(root, 1_017_000, True)
+            subprocess.run([*git, "commit", "-q", "-am", "head"], cwd=root, check=True)
+            candidate.write_bytes(b"\0" * 1_017_000)
+            ctx = gate.GateContext(root=root, profile="dist", base="HEAD^1", binary=candidate, features="default")
+            with mock.patch.dict(gate.os.environ, {"CARGO_TARGET_DIR": str(target_dir)}), \
+                    mock.patch.object(gate, "run_cmd", side_effect=run), \
+                    mock.patch.object(gate.dist_build, "host_triple", return_value="aarch64-apple-darwin"):
+                gate.os.environ.pop("WEAVON_DIST_BASE", None)
+                result = gate.check_binary_size(ctx)
+            self.assertIn("binary size gate failed", self.assertFails(result))
+            self.assertEqual(candidate.stat().st_size, 1_017_000)
+            self.assertFalse((target_dir / "dist/weavon").exists())
+
+            with mock.patch.dict(gate.os.environ, {"CARGO_TARGET_DIR": str(target_dir), "WEAVON_DIST_BASE": str(candidate)}), \
+                    mock.patch.object(gate, "run_cmd", side_effect=run), \
+                    mock.patch.object(gate.dist_build, "host_triple", return_value="aarch64-apple-darwin"):
+                same_file = gate.check_binary_size(ctx)
+            self.assertIn("same file", self.assertFails(same_file))
 
     def test_cached_base_still_checks_growth_and_the_original_budget(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
