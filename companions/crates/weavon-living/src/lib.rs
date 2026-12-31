@@ -24,6 +24,11 @@ pub enum Error {
     Reanalyze,
     Indeterminate,
     ReadOnly,
+    StaleCachedValue {
+        node_id: String,
+        cached: Option<String>,
+        computed: String,
+    },
 }
 impl From<BudgetError> for Error {
     fn from(e: BudgetError) -> Self {
@@ -148,6 +153,7 @@ pub struct Inventory {
     pub raw_text: BTreeMap<String, String>,
     pub nodes: Nodes,
     pub derivations: Derivations,
+    pub uncached_formulas: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,6 +212,7 @@ pub enum Alert {
     ProseMismatch,
     SignificanceFlip,
     SignificanceMismatch,
+    StaleWorkbookCache,
     TextReview,
     UnsupportedFormula,
     UpstreamBlocked,
@@ -219,6 +226,7 @@ impl Alert {
             Self::ProseMismatch => "prose_mismatch",
             Self::SignificanceFlip => "significance_flip",
             Self::SignificanceMismatch => "significance_mismatch",
+            Self::StaleWorkbookCache => "stale_workbook_cache",
             Self::TextReview => "text_review",
             Self::UnsupportedFormula => "unsupported_formula",
             Self::UpstreamBlocked => "upstream_blocked",
@@ -252,3 +260,5 @@ mod office;
 mod pdf;
 pub use native::{Host, Native, display};
 pub use number::coefficient;
+pub use office::pptx_private_texts;
+pub use wire::CHECKER_VERSION;

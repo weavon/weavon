@@ -50,7 +50,8 @@ and the results of a cancelled process.
 * Set `extended` to `true` to enable `pdf.brotli.decode`, `xlsx.calculate`,
   `current.consolidate`, `chart.extract`, `extract.chart`, `report.rollover`
   and `update.rollover`. The descriptor also enables `invoice.validate` in
-  this mode.
+  this mode. To edit a managed project, configure
+  [living documents](press/README.md#living-documents) separately.
 * Proof requires pinned policy and reference data for `pdf.glyphs`. The host
   supplies any required Press transcript and regenerates it for replay.
 

@@ -21,6 +21,7 @@ pub struct Write<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gate {
     Ready,
+    StaleWorkbook,
     UnevaluatedFormula,
     ReviewRequired,
 }
@@ -28,6 +29,7 @@ impl Gate {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Ready => "ready",
+            Self::StaleWorkbook => "stale_workbook",
             Self::UnevaluatedFormula => "unevaluated_formula",
             Self::ReviewRequired => "review_required",
         }
@@ -55,6 +57,7 @@ pub struct Stage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     StaleRead,
+    StaleWorkbook,
     UnevaluatedFormula,
     ReviewRequired,
     GenerationExhausted,
@@ -158,10 +161,29 @@ pub trait Readback {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenerationSummary {
+    pub generation: u64,
+    pub revision_id: String,
+    pub manifest_digest: D,
+    pub staged_files: usize,
+}
+
 pub trait Store {
     /// Read the pointer one time and keep that generation. `absent` names the
     /// optional inputs that the analysis looked for and did not find.
     fn pin(&mut self, project: &str, absent: &[&str], f: &mut Fuel) -> R<Snapshot>;
+    /// Pin one previously committed generation by number without mutating
+    /// history.
+    fn pin_generation(
+        &mut self,
+        project: &str,
+        generation: u64,
+        absent: &[&str],
+        f: &mut Fuel,
+    ) -> R<Snapshot>;
+    /// Return summaries for every committed generation in ascending order.
+    fn history(&mut self, project: &str, f: &mut Fuel) -> R<V<GenerationSummary>>;
     /// Publish one attempt, or say why it did not publish. A retry of a
     /// published attempt returns the original commit.
     fn commit(&mut self, attempt: Attempt<'_>, check: &mut dyn Readback, f: &mut Fuel)

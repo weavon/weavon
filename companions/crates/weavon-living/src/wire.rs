@@ -1,6 +1,8 @@
 use crate::*;
 use weavon_base::json::{JsonError, JsonValue};
 
+pub const CHECKER_VERSION: &str = "1.0.0";
+
 pub(crate) fn hash(bytes: &[u8], f: &mut Fuel) -> Result<Digest32> {
     f.step(bytes.len())?;
     Ok(Sha256::digest(bytes))
@@ -377,7 +379,7 @@ pub(crate) fn record(plan: &Plan, c: &Commit, f: &mut Fuel) -> Result<Vec<u8>> {
         "output":{{"role":"result","artifact_id":"{claim}","digest_sha256":"{output}","byte_size":{}}},
         "policy":{{"policy_id":"living.atomic","policy_version":"1.0.0","policy_digest_sha256":"{policy}"}},
         "revision":{{"revision_id":"{rev}","generation":{generation},"source_tree_digest_sha256":"{source}"}},
-        "checker_version":"1.0.0","producer":"weavon-living",
+        "checker_version":"{CHECKER_VERSION}","producer":"weavon-living",
         "coverage":{{"applicability":{applicable},"covered":{total},"total":{total},"unit":"dependent","population_source":"independent.dependents","population_digest":"{population}"}},
         "evidence":{{"kind":"digest_binding","artifact_schema":"weavon.living_graph","artifact_digest_sha256":"{digest}",
         "artifact_bytes":{},"proof_profile":"replay.{claim}","bound_digests":[{{"label":"source","digest_sha256":"{source}"}},{{"label":"result","digest_sha256":"{output}"}}]}}
@@ -388,4 +390,29 @@ pub(crate) fn record(plan: &Plan, c: &Commit, f: &mut Fuel) -> Result<Vec<u8>> {
         artifact.len()
     );
     Ok(canon(&format!(r#"{{{fields},"certificate":{cert}}}"#), f)?.into_bytes())
+}
+
+pub(crate) fn restored_files_json(files: &BTreeMap<String, Digest32>) -> String {
+    let mut out = String::from("{");
+    for (i, (id, digest)) in files.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(r#""{id}":"{digest}""#));
+    }
+    out.push('}');
+    out
+}
+
+pub(crate) fn undo_record(plan: &UndoPlan, c: &Commit, f: &mut Fuel) -> Result<Vec<u8>> {
+    let result = commit(c, f)?;
+    let files = restored_files_json(&plan.restored_files);
+    Ok(canon(
+        &format!(
+            r#"{{"schema":"weavon.living_undo","schema_version":"1.0","base_generation":{},"target_generation":{},"restored_from_generation":{},"plan_digest":"{}","restored_files":{files},"commit":{result}}}"#,
+            plan.base_generation, plan.target_generation, plan.target_generation, plan.plan_digest
+        ),
+        f,
+    )?
+    .into_bytes())
 }

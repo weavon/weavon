@@ -143,8 +143,18 @@ fn result_key(op: &str) -> Option<&'static str> {
         "report.rollover" => Some("edits"),
         "ixbrl.check" => Some("relationships"),
         "xlsx.calculate" => Some("cells"),
+        "living.link" | "living.list" | "living.remove" | "living.update" | "living.undo" => {
+            Some("result")
+        }
         _ => None,
     }
+}
+
+fn result_prefix(op: &str, key: &str, hash: &str) -> String {
+    format!(
+        r#"{{"op":{},"schema":1,"input_sha256":"{hash}","{key}":["#,
+        quote(op)
+    )
 }
 
 fn job_grant(h: J<'_>, id: u32, host_mode: bool) -> Result<Grant> {
@@ -280,6 +290,11 @@ pub(crate) struct Job<'a, 'b> {
         reason = "Press accepts different metadata for standalone jobs"
     )]
     pub host_mode: bool,
+    #[allow(
+        dead_code,
+        reason = "Press checks the deadline before publishing a generation"
+    )]
+    pub started: Instant,
     pub op: &'b str,
     pub meta: J<'b>,
     pub body: Body<'b>,
@@ -370,8 +385,15 @@ pub fn serve(mut input: impl Read, output: impl Write, config: Option<&str>) -> 
             }
             let len = next.body as usize;
             f.reserve(len)?;
+            // Include the envelope in the output limit before a job can publish changes.
+            let mut payload = grant;
+            if let Some(name) = key {
+                let overhead = result_prefix(op, name, "").len() + 64 + 2;
+                payload.max_out = grant.max_out.checked_sub(overhead as u64).ok_or(Limit)?;
+            }
             let job = Job {
                 host_mode,
+                started: start,
                 op,
                 meta,
                 body: Body {
@@ -380,20 +402,12 @@ pub fn serve(mut input: impl Read, output: impl Write, config: Option<&str>) -> 
                     input_hash: key.map(|_| &mut input_hash),
                     len,
                 },
-                grant,
+                grant: payload,
                 config: cfg,
                 raw_config: config,
             };
             let out = crate::dispatch(job, &mut f)?;
-            let wrap = if let Some(key) = key {
-                let hash = input_hash.finalize();
-                Some(format!(
-                    r#"{{"op":{},"schema":1,"input_sha256":"{hash}","{key}":["#,
-                    quote(op)
-                ))
-            } else {
-                None
-            };
+            let wrap = key.map(|key| result_prefix(op, key, &input_hash.finalize().to_string()));
             let total_len =
                 out.byte_len() + wrap.as_ref().map_or(0, |prefix| prefix.len() as u64 + 2);
             if total_len > grant.max_out || start.elapsed().as_millis() > u128::from(grant.ms) {

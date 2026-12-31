@@ -121,7 +121,7 @@ To copy a project, use a tool that keeps hard links, such as `rsync -aH` or `tar
 
 ## Limits
 
-- `FsStore` needs Unix and a file system with hard links. Windows builds get `MemStore` only. The stable standard library cannot count the names of a file there, and the store needs that check.
+- `FsStore` needs a local file system with hard links. On Unix the store checks file identities and link counts. On other platforms it checks the paths and contents.
 - Each commit writes every file of the project again. A generation shares no file with another one.
 - The store never deletes a generation. You can delete the content of `quarantine/` when no writer runs.
 - `open`, and each `commit` or `admit` that publishes, lists the pointers of all generations.

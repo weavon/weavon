@@ -220,6 +220,7 @@ pub struct Write<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gate {
     Ready,
+    StaleWorkbook,
     UnevaluatedFormula,
     ReviewRequired,
 }
@@ -227,6 +228,7 @@ impl Gate {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Ready => "ready",
+            Self::StaleWorkbook => "stale_workbook",
             Self::UnevaluatedFormula => "unevaluated_formula",
             Self::ReviewRequired => "review_required",
         }
@@ -248,6 +250,7 @@ pub struct Stage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     StaleRead,
+    StaleWorkbook,
     UnevaluatedFormula,
     ReviewRequired,
     GenerationExhausted,
@@ -264,6 +267,7 @@ impl Outcome {
     pub fn reason(&self) -> &'static str {
         match self {
             Self::Refused(Refusal::StaleRead) => "stale_read",
+            Self::Refused(Refusal::StaleWorkbook) => "stale_workbook",
             Self::Refused(Refusal::UnevaluatedFormula) => "unevaluated_formula",
             Self::Refused(Refusal::ReviewRequired) => "review_required",
             Self::Refused(Refusal::GenerationExhausted) => "generation_exhausted",
@@ -273,8 +277,11 @@ impl Outcome {
         }
     }
     pub fn resolution_code(&self) -> Option<&'static str> {
-        matches!(self, Self::Refused(Refusal::UnevaluatedFormula))
-            .then_some("E_FORMULA_UNEVALUATED")
+        match self {
+            Self::Refused(Refusal::StaleWorkbook) => Some("E_STALE_WORKBOOK"),
+            Self::Refused(Refusal::UnevaluatedFormula) => Some("E_FORMULA_UNEVALUATED"),
+            _ => None,
+        }
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -327,6 +334,13 @@ pub trait Readback {
 }
 pub trait Store {
     fn pin(&mut self, project: &str, absent: &[&str], f: &mut Fuel) -> Result<Snapshot>;
+    fn pin_generation(
+        &mut self,
+        project: &str,
+        generation: u64,
+        absent: &[&str],
+        f: &mut Fuel,
+    ) -> Result<Snapshot>;
     fn commit(
         &mut self,
         attempt: Attempt<'_>,
@@ -346,13 +360,17 @@ pub enum Fault {
 }
 pub struct MemoryStore {
     visible: Snapshot,
+    history: BTreeMap<u64, Snapshot>,
     commits: BTreeMap<Digest32, Commit>,
     fault: Option<Fault>,
 }
 impl MemoryStore {
     pub fn new(base: Snapshot) -> Self {
+        let mut history = BTreeMap::new();
+        history.insert(base.generation(), base.clone());
         Self {
             visible: base,
+            history,
             commits: BTreeMap::new(),
             fault: None,
         }
@@ -371,6 +389,20 @@ impl Store for MemoryStore {
             return Err(Invalid);
         }
         self.visible.with_absent(absent.iter().copied(), f)
+    }
+    fn pin_generation(
+        &mut self,
+        project: &str,
+        generation: u64,
+        absent: &[&str],
+        f: &mut Fuel,
+    ) -> Result<Snapshot> {
+        f.step(absent.len() + 1)?;
+        if project != self.visible.project_id() || absent.len() >= 4096 {
+            return Err(Invalid);
+        }
+        let found = self.history.get(&generation).ok_or(Invalid)?;
+        found.with_absent(absent.iter().copied(), f)
     }
     fn recover(
         &mut self,
@@ -409,6 +441,7 @@ impl Store for MemoryStore {
             return Ok(result);
         }
         let refusal = match a.gate {
+            Gate::StaleWorkbook => Some(Refusal::StaleWorkbook),
             Gate::UnevaluatedFormula => Some(Refusal::UnevaluatedFormula),
             Gate::ReviewRequired => Some(Refusal::ReviewRequired),
             Gate::Ready if stages.is_empty() => return Ok(result),
@@ -453,6 +486,7 @@ impl Store for MemoryStore {
         result.visible_generation = next;
         result.visible = candidate.visible();
         self.commits.insert(key, result.clone());
+        self.history.insert(next, candidate.clone());
         self.visible = candidate;
         if self.fault == Some(Fault::AfterSwap) {
             return Err(Error::Indeterminate);

@@ -192,9 +192,11 @@ dependencies = [
  "weavon-again",
  "weavon-base",
  "weavon-brotli",
+ "weavon-change-set",
  "weavon-companion-ipc",
  "weavon-current-engine",
  "weavon-einvoice-eval",
+ "weavon-living",
  "weavon-unplot",
  "weavon-xlsx-calc-core",
 ]

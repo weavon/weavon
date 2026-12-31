@@ -56,20 +56,64 @@ pub fn display(node: &Node) -> Result<String> {
     })
 }
 
-pub(crate) fn page_block(site: &Site) -> Result<(usize, usize)> {
-    let loc: Locator = site.locator.parse().map_err(|_| Invalid)?;
+pub(crate) fn split_run(locator: &str) -> Result<(&str, Option<usize>)> {
+    let Some((_, part)) = locator.split_once('#') else {
+        return Err(Invalid);
+    };
+    let Some((prefix_part, tail)) = part.rsplit_once("/r") else {
+        return Ok((locator, None));
+    };
+    let looks_like_block = prefix_part.starts_with('b')
+        || (prefix_part.starts_with('p') && prefix_part.contains("/b"));
+    if !looks_like_block {
+        return Ok((locator, None));
+    }
+    if tail.is_empty() || tail.starts_with('0') || !tail.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Invalid);
+    }
+    let index = tail.parse::<u32>().map_err(|_| Invalid)?;
+    if index == 0 {
+        return Err(Invalid);
+    }
+    let base_len = locator.len() - tail.len() - 2;
+    Ok((&locator[..base_len], Some(index as usize - 1)))
+}
+
+pub(crate) fn base_locator(locator: &str) -> Result<&str> {
+    Ok(split_run(locator)?.0)
+}
+
+pub(crate) fn page_block_and_run(site: &Site) -> Result<(usize, usize, Option<usize>)> {
+    let (base, run) = split_run(&site.locator)?;
+    let loc: Locator = base.parse().map_err(|_| Invalid)?;
     match loc.part() {
-        Part::Block(i) => Ok((0, i.get() as usize - 1)),
-        Part::PageBlock(p, i) => Ok((p.get() as usize - 1, i.get() as usize - 1)),
-        Part::Page(p) => Ok((p.get() as usize - 1, 0)),
+        Part::Block(i) => Ok((0, i.get() as usize - 1, run)),
+        Part::PageBlock(p, i) => Ok((p.get() as usize - 1, i.get() as usize - 1, run)),
+        Part::Page(p) if run.is_none() => Ok((p.get() as usize - 1, 0, None)),
         _ => Err(MissingEvidence),
     }
 }
 
-pub(crate) fn block(site: &Site) -> Result<usize> {
-    let (0, i) = page_block(site)? else {
+pub(crate) fn page_block(site: &Site) -> Result<(usize, usize)> {
+    let (p, b, run) = page_block_and_run(site)?;
+    if run.is_some() {
+        return Err(MissingEvidence);
+    }
+    Ok((p, b))
+}
+
+pub(crate) fn block_and_run(site: &Site) -> Result<(usize, Option<usize>)> {
+    let (0, i, run) = page_block_and_run(site)? else {
         return Err(MissingEvidence);
     };
+    Ok((i, run))
+}
+
+pub(crate) fn block(site: &Site) -> Result<usize> {
+    let (i, run) = block_and_run(site)?;
+    if run.is_some() {
+        return Err(MissingEvidence);
+    }
     Ok(i)
 }
 fn filing(
@@ -220,6 +264,7 @@ impl<H: Host> Formats for Native<H> {
             nodes: Nodes::new(),
             raw_text: BTreeMap::new(),
             derivations: self.derivations.clone(),
+            uncached_formulas: BTreeSet::new(),
         };
         for (file, fields) in groups {
             let bytes = s.bytes(file)?;
@@ -233,7 +278,7 @@ impl<H: Host> Formats for Native<H> {
                     f,
                 )?,
                 "xhtml" => filing(s, file, &fields, &mut inv, f)?,
-                "tex" => {
+                "tex" | "md" => {
                     for (id, site) in fields {
                         let span = tex_span(bytes, site, f)?;
                         let raw = std::str::from_utf8(&bytes[span]).map_err(|_| Invalid)?;
@@ -275,7 +320,7 @@ impl<H: Host> Formats for Native<H> {
         match p.file.rsplit_once('.').ok_or(Invalid)?.1 {
             "xlsx" | "docx" | "pptx" => office::write(bytes, &p, f),
             "pdf" => self.host.render_pdf(p, f),
-            "tex" => {
+            "tex" | "md" => {
                 let mut edits = Vec::new();
                 for (id, n) in p.after {
                     if n.site.file() == p.file && n != &p.before[id] {

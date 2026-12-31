@@ -70,7 +70,8 @@ impl<T: Disk> Managed<T> {
         let dir = head.pointer.dir(f)?;
         let path = text(f, |w| write!(w, "{dir}/pointer.json"))?;
         let own = self.disk.read(&path, f)?.ok_or(Error::Unmanaged)?;
-        if own.id != head.id {
+        let expected = head.pointer.encode(f)?;
+        if own.id != head.id || own.bytes.as_slice() != expected.as_bytes() {
             return Err(Error::Unmanaged);
         }
         Ok(head)

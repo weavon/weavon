@@ -10,9 +10,11 @@ publish.workspace = true
 weavon-again.workspace = true
 weavon-base.workspace = true
 weavon-brotli.workspace = true
+weavon-change-set = { workspace = true, features = ["std"] }
 weavon-companion-ipc.workspace = true
 weavon-current-engine.workspace = true
 weavon-einvoice-eval.workspace = true
+weavon-living.workspace = true
 weavon-unplot.workspace = true
 weavon-xlsx-calc-core.workspace = true
 

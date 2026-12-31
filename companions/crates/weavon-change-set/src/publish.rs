@@ -1,9 +1,9 @@
 use crate::{
-    Attempt, Commit, D, Disk, Error, Gate, Outcome, R, Readback, Refusal, Snapshot, Source, Stage,
-    Store, V,
+    Attempt, Commit, D, Disk, Error, Gate, GenerationSummary, Outcome, R, Readback, Refusal,
+    Snapshot, Source, Stage, Store, V,
     manifest::{FILES, Manifest, Origin},
     recover::{CLEANUP, FIRST, unresolved, visible},
-    snapshot::GenerationLease,
+    snapshot::{GenerationLease, Head},
     stage::{Broken, Candidate, Durable, soft},
     text::{fold, managed, own},
 };
@@ -43,6 +43,7 @@ enum End {
 /// order of RFC 11.
 fn blocker(gate: Gate, writes: usize, generation: u64) -> Option<Outcome> {
     Some(match gate {
+        Gate::StaleWorkbook => Outcome::Refused(Refusal::StaleWorkbook),
         Gate::UnevaluatedFormula => Outcome::Refused(Refusal::UnevaluatedFormula),
         Gate::ReviewRequired => Outcome::Refused(Refusal::ReviewRequired),
         Gate::Ready if writes == 0 => Outcome::Unchanged,
@@ -364,18 +365,7 @@ impl<T: Disk> Managed<T> {
         let outcome = Outcome::Refused(Refusal::StaleRead);
         kept(&a.base.snapshot().inner, tree, outcome, V::new(), f)
     }
-}
-
-impl<T: Disk> Store for Managed<T> {
-    fn pin(&mut self, project: &str, absent: &[&str], f: &mut Fuel) -> R<Snapshot> {
-        if project != self.project {
-            return Err(Error::Unmanaged);
-        }
-        // A project has one file or more.
-        if absent.len() >= FILES {
-            return Err(Error::Invalid);
-        }
-        let head = self.current(f)?;
+    fn pin_head(&mut self, head: Head, absent: &[&str], f: &mut Fuel) -> R<Snapshot> {
         let manifest = self.manifest(&head.pointer, f)?;
         if manifest.names.len() + absent.len() > FILES {
             return Err(Error::Invalid);
@@ -395,6 +385,64 @@ impl<T: Disk> Store for Managed<T> {
             }
         }
         self.load(head, manifest, names.iter(), f)
+    }
+}
+
+impl<T: Disk> Store for Managed<T> {
+    fn pin(&mut self, project: &str, absent: &[&str], f: &mut Fuel) -> R<Snapshot> {
+        if project != self.project {
+            return Err(Error::Unmanaged);
+        }
+        if absent.len() >= FILES {
+            return Err(Error::Invalid);
+        }
+        let head = self.current(f)?;
+        self.pin_head(head, absent, f)
+    }
+
+    fn pin_generation(
+        &mut self,
+        project: &str,
+        generation: u64,
+        absent: &[&str],
+        f: &mut Fuel,
+    ) -> R<Snapshot> {
+        if project != self.project {
+            return Err(Error::Unmanaged);
+        }
+        if absent.len() >= FILES {
+            return Err(Error::Invalid);
+        }
+        self.current(f)?;
+        if generation < self.first || generation > self.tip {
+            return Err(Error::Invalid);
+        }
+        let head = self.published(generation, f)?.ok_or(Error::Unmanaged)?;
+        self.pin_head(head, absent, f)
+    }
+
+    fn history(&mut self, project: &str, f: &mut Fuel) -> R<V<GenerationSummary>> {
+        if project != self.project {
+            return Err(Error::Unmanaged);
+        }
+        self.current(f)?;
+        let mut out = V::new();
+        for g in self.first..=self.tip {
+            f.step(64)?;
+            f.reserve(256)?;
+            let head = self.published(g, f)?.ok_or(Error::Unmanaged)?;
+            let m = self.manifest(&head.pointer, f)?;
+            out.push(
+                GenerationSummary {
+                    generation: m.generation,
+                    revision_id: m.revision,
+                    manifest_digest: head.pointer.manifest,
+                    staged_files: m.stages.len(),
+                },
+                f,
+            )?;
+        }
+        Ok(out)
     }
 
     fn commit(&mut self, a: Attempt<'_>, check: &mut dyn Readback, f: &mut Fuel) -> R<Commit> {

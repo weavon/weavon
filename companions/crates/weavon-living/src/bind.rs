@@ -33,7 +33,9 @@ fn revision(s: &Snapshot, file: &str) -> Result<r::Revision> {
 }
 fn selection(s: &Snapshot, site: &Site) -> Result<Selection> {
     Selection::new(
-        site.locator.parse().map_err(|_| Error::Invalid)?,
+        crate::native::base_locator(&site.locator)?
+            .parse()
+            .map_err(|_| Error::Invalid)?,
         revision(s, site.file())?,
     )
     .map_err(|_| Error::Invalid)
@@ -215,8 +217,8 @@ pub(crate) fn printed_table(
         rev.segmentation_version,
     )
     .map_err(|_| Error::Invalid)?;
-    let place =
-        Place::block(1, crate::native::block(site)? as u32 + 1).map_err(|_| Error::Invalid)?;
+    let place = Place::block(1, crate::native::block_and_run(site)?.0 as u32 + 1)
+        .map_err(|_| Error::Invalid)?;
     let table = Table::from_grid(
         place,
         &site.unit_id,

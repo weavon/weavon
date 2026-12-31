@@ -2,8 +2,8 @@
 
 The binary reads companion-ipc-v1 frames on stdin and writes frames on stdout.
 The library exposes `serve`, `transcript`, invoice validation and replay, and `verify_calculation`.
-Each job owns its input and all temporary state. The service opens no documents
-or rule files. It accepts no paths to them.
+Jobs read their input from the request. Only the living document operations
+open a project on disk. The launcher selects that directory.
 
 ## Protocol
 
@@ -55,8 +55,8 @@ Press advertises `pdf.brotli` by default. An authenticated invoice descriptor
 enables `invoice.xml`. The launcher can
 enable the extra names by setting `WEAVON_PRESS_CONFIG` to a JSON object with
 `"extended":true`. Supply the same object to the library as the third argument
-of `serve`. Each extension requires `"version":1` in `meta`.
-The host must understand the extended ready list before enabling it.
+of `serve`. Standalone extensions use `"version":1` in `meta`, except for
+living document jobs. Negotiated jobs use the top-level schema instead.
 
 ## PDF stages
 
@@ -131,7 +131,8 @@ The tests use generated XML, schemas and rules.
 
 ## Workbook calculation
 
-`xlsx.calculate` requires `request_sha256` in metadata. This digest binds the
+Standalone `xlsx.calculate` uses `request_sha256` in metadata. A negotiated
+job uses `changes_sha256` and the matching `date_system`. The digest binds the
 exact JSON body, including the revision, date system, limits and changed
 cells. Sheet indices start at zero. Use canonical A1 coordinates. A cell
 has exactly one of `formula` or `value`. Values can be numbers, text, booleans,
@@ -160,14 +161,45 @@ calculation on the bound body and compares every byte of the reply.
   sequence, supply `text`, `as_of` and an `amendments` array with 1 to 32
   entries. Each entry needs `number`, `clause`, `section`, `find`, `replace`
   and `effective`. Press checks the given order and the date of each change.
-  A blocked chain returns no consolidated text.
+  A blocked chain returns no consolidated text. Negotiated jobs also supply
+  the same `as_of` date in metadata.
 * `chart.extract` and `extract.chart` accept a single-page PDF. Include the
-  page `width` and `height` in points in metadata. Both are positive numbers
-  and can have a fraction, such as 595.28 by 841.89 for A4.
+  page `width` and `height` in points in standalone metadata. Negotiated
+  `chart.extract` uses a zero-based `panel` index and reads the page size
+  from the PDF.
 * `report.rollover` and `update.rollover` accept one dimensionless series.
   Supply a `label`, a chronological `history` of rows with `period`, `value`
   and `reported`, and a `current` row with `period` and `value`. Numbers are
-  strings. Only the host can commit a proposed edit.
+  strings. Negotiated `report.rollover` also requires the current `period`
+  and the SHA-256 digest of the body in `workbook_sha256`. Only the host
+  can commit a proposed edit.
+
+## Living documents
+
+Use `living::initialize_with_nonce` to create a managed project in an empty
+directory. Supply the initial files and a project nonce of 32 hex digits.
+Set `extended` to true and add a `living` object to the launcher configuration.
+It contains the absolute `root`, a `reviewer` and, for an approved change, the
+`approval` token returned by the review. A request cannot select another root.
+
+For negotiated jobs, set `project_dir` in metadata to the configured root.
+Include the same `reviewer` for every operation except `living.list`.
+
+* `living.link` takes the project nonce in `project_nonce` and a JSON object
+  of named bindings in the body.
+* `living.list` returns bindings, file digests, the generation history and
+  `workspace_tree_sha256`. The digest covers the compact JSON object mapping
+  sorted document names to their SHA-256 digests.
+* `living.update` takes `workspace_tree_sha256` and any configured `approval`.
+  The body specifies a `cell`, its new `value` and optional `claims`.
+  A stale workbook cache blocks publication with `E_STALE_WORKBOOK`.
+* `living.remove` clears the bindings and preserves the documents.
+* `living.undo` restores a prior generation as a new generation. Set
+  `target_generation` to choose one or omit it to undo the last change.
+
+Leave the body empty for list, remove and negotiated undo. Standalone jobs
+use empty metadata, return the bindings alone for list, and take an optional
+`generation` in the undo body.
 
 ## Verification
 

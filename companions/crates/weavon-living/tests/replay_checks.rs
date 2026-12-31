@@ -267,13 +267,13 @@ fn r1_a_binary64_cache_is_a_correct_sum() -> Result<()> {
     assert_eq!(cached, "0.30000000000000004");
     let mut bad = rfc::cent_sum("0.31", f)?;
     bad.changes.insert("sum".into(), Value::Number(55));
-    rfc::checked(bad, Outcome::Refused(Refusal::UnevaluatedFormula), f)?;
+    rfc::checked(bad, Outcome::Refused(Refusal::StaleWorkbook), f)?;
     let mut reverse = rfc::cent_sum(&cached, f)?;
     reverse.changes.insert("sum".into(), Value::Number(55));
     rfc::checked(reverse, Outcome::Published, f)?;
     let mut free = rfc::cent_sum("0.31", f)?;
     free.changes = BTreeMap::from([("sum".into(), Value::Number(55))]);
-    rfc::checked(free, Outcome::Refused(Refusal::UnevaluatedFormula), f)?;
+    rfc::checked(free, Outcome::Refused(Refusal::StaleWorkbook), f)?;
     let mut p = rfc::cent_sum(&cached, f)?;
     assert!(
         std::str::from_utf8(p.plan(f)?.number_graph()).is_ok_and(|graph| graph.contains(&cached))
@@ -283,7 +283,7 @@ fn r1_a_binary64_cache_is_a_correct_sum() -> Result<()> {
     for wrong in ["0.31", "0.3001", "0.3000000000000001"] {
         rfc::checked(
             rfc::cent_sum(wrong, f)?,
-            Outcome::Refused(Refusal::UnevaluatedFormula),
+            Outcome::Refused(Refusal::StaleWorkbook),
             f,
         )?;
     }

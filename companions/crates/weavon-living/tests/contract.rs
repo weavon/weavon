@@ -502,7 +502,7 @@ fn stale_cache_is_a_verified_refusal() -> Result<()> {
     let record = publish(&plan, &mut store, &mut p.io, f)?;
     assert_eq!(
         record.commit.outcome,
-        Outcome::Refused(Refusal::UnevaluatedFormula)
+        Outcome::Refused(Refusal::StaleWorkbook)
     );
     assert_eq!(store.visible(), &p.base);
     verify(&record, &plan, &p.base, &mut p.io, f)

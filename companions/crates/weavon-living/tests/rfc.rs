@@ -38,7 +38,7 @@ fn genuine_cent_mismatch_has_a_record() -> Result<()> {
     rfc::checked(rfc::cent_sum("0.30", f)?, Outcome::Published, f)?;
     rfc::checked(
         rfc::cent_sum("0.31", f)?,
-        Outcome::Refused(Refusal::UnevaluatedFormula),
+        Outcome::Refused(Refusal::StaleWorkbook),
         f,
     )?;
     Ok(())

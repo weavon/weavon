@@ -127,6 +127,13 @@ impl Plan {
             .eval
             .alerts
             .iter()
+            .any(|(_, k)| *k == Alert::StaleWorkbookCache)
+        {
+            Gate::StaleWorkbook
+        } else if self
+            .eval
+            .alerts
+            .iter()
             .any(|(_, k)| *k == Alert::UnsupportedFormula)
         {
             Gate::UnevaluatedFormula
@@ -191,6 +198,13 @@ fn citations(s: &Snapshot, nodes: &Nodes, io: &mut dyn Formats, f: &mut Fuel) ->
     }
     Ok(())
 }
+fn is_derivation_source(name: &str) -> bool {
+    matches!(
+        name.rsplit_once('.').map(|(_, ext)| ext),
+        Some("tex" | "docx" | "pptx" | "md")
+    )
+}
+
 pub(crate) fn inventory(io: &mut dyn Formats, s: &Snapshot, f: &mut Fuel) -> Result<Inventory> {
     let mut inv = io.inventory(s, f)?;
     if inv.derivations.len() > 1_000_000 {
@@ -198,18 +212,29 @@ pub(crate) fn inventory(io: &mut dyn Formats, s: &Snapshot, f: &mut Fuel) -> Res
     }
     for (source, derived) in &inv.derivations {
         f.step(128)?;
-        if !source.ends_with(".tex") || !derived.ends_with(".pdf") {
+        if !is_derivation_source(source) || !derived.ends_with(".pdf") {
             return Err(Error::Invalid);
         }
         s.revision(source)?;
         s.revision(derived)?;
     }
     for file in s.present() {
-        if let Some(base) = file.strip_suffix(".tex") {
-            let pdf = format!("{base}.pdf");
-            if s.revision(&pdf).is_ok() {
-                inv.derivations.insert((file.clone(), pdf));
+        let Some(base) = file.strip_suffix(".pdf") else {
+            continue;
+        };
+        if inv.derivations.iter().any(|(_, derived)| derived == file) {
+            continue;
+        }
+        let mut candidates = Vec::new();
+        for ext in ["tex", "docx", "pptx", "md"] {
+            let candidate = format!("{base}.{ext}");
+            if s.revision(&candidate).is_ok() {
+                candidates.push(candidate);
             }
+        }
+        if candidates.len() == 1 {
+            inv.derivations
+                .insert((candidates[0].clone(), file.clone()));
         }
     }
     let mut quoted = 0;
@@ -520,6 +545,8 @@ pub fn verify(
     };
     let expected = if checked != rebuilt.reads.digest() {
         Outcome::Refused(Refusal::StaleRead)
+    } else if attempt.gate == Gate::StaleWorkbook {
+        Outcome::Refused(Refusal::StaleWorkbook)
     } else if attempt.gate == Gate::UnevaluatedFormula {
         Outcome::Refused(Refusal::UnevaluatedFormula)
     } else if attempt.gate == Gate::ReviewRequired {
@@ -565,6 +592,189 @@ pub fn verify(
         || c.visible != base.visible()
         || wire::record(&rebuilt, c, f)? != record.wire
     {
+        return Err(Error::Readback);
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UndoTarget {
+    Previous,
+    Generation(u64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndoPlan {
+    pub base_generation: u64,
+    pub target_generation: u64,
+    pub restored_files: BTreeMap<String, Digest32>,
+    pub plan_digest: Digest32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndoRecord {
+    pub wire: Vec<u8>,
+    pub commit: Commit,
+    pub binding: Digest32,
+    pub restored_from_generation: u64,
+}
+
+pub fn prepare_undo(current: &Snapshot, target: &Snapshot, f: &mut Fuel) -> Result<UndoPlan> {
+    if current.project_id() != target.project_id()
+        || target.generation() >= current.generation()
+        || current.present() != target.present()
+    {
+        return Err(Error::Invalid);
+    }
+    let mut restored_files = BTreeMap::new();
+    for id in target.present() {
+        let cur_bytes = current.bytes(id)?;
+        let tgt_bytes = target.bytes(id)?;
+        f.step(cur_bytes.len().max(tgt_bytes.len()) + 16)?;
+        if cur_bytes != tgt_bytes {
+            f.reserve(id.len() + 64)?;
+            restored_files.insert(id.clone(), target.revision(id)?.digest);
+        }
+    }
+    let files_json = wire::restored_files_json(&restored_files);
+    let plan_digest = wire::hash(
+        format!(
+            r#"["undo","{}",{},{},{}]"#,
+            current.project_id(),
+            current.generation(),
+            target.generation(),
+            files_json
+        )
+        .as_bytes(),
+        f,
+    )?;
+    Ok(UndoPlan {
+        base_generation: current.generation(),
+        target_generation: target.generation(),
+        restored_files,
+        plan_digest,
+    })
+}
+
+struct UndoReadback<'a> {
+    current: &'a Snapshot,
+    target: &'a Snapshot,
+    plan_digest: Digest32,
+}
+
+impl Readback for UndoReadback<'_> {
+    fn reanalyze(&mut self, now: &Snapshot, f: &mut Fuel) -> Result<String> {
+        let metadata = format!(r#""undo_plan_sha256":"{}""#, self.plan_digest);
+        Ok(now.bind(metadata, f)?.canonical)
+    }
+
+    fn validate(&mut self, candidate: &Snapshot, _stages: &[Stage], f: &mut Fuel) -> Result<()> {
+        if candidate.project_id() != self.current.project_id()
+            || self.current.generation().checked_add(1) != Some(candidate.generation())
+            || candidate.present() != self.target.present()
+        {
+            return Err(Error::Readback);
+        }
+        for id in self.target.present() {
+            let expected = self.target.bytes(id)?;
+            f.step(expected.len() + 16)?;
+            if candidate.bytes(id)? != expected {
+                return Err(Error::Readback);
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn publish_undo(
+    plan: &UndoPlan,
+    current: &Snapshot,
+    target: &Snapshot,
+    store: &mut dyn Store,
+    f: &mut Fuel,
+) -> Result<UndoRecord> {
+    if current.project_id() != target.project_id()
+        || plan.base_generation != current.generation()
+        || plan.target_generation != target.generation()
+        || target.generation() >= current.generation()
+        || current.present() != target.present()
+    {
+        return Err(Error::Invalid);
+    }
+    let metadata = format!(r#""undo_plan_sha256":"{}""#, plan.plan_digest);
+    let base_reads = current.bind(metadata, f)?;
+    let mut writes = Vec::with_capacity(plan.restored_files.len());
+    for (id, &expected_digest) in &plan.restored_files {
+        let before = current.revision(id)?.digest;
+        let bytes = target.bytes(id)?;
+        if target.revision(id)?.digest != expected_digest || bytes == current.bytes(id)? {
+            return Err(Error::Invalid);
+        }
+        let receipt = wire::hash(
+            format!(
+                r#"["undo-stage","{}","{}","{}","{}"]"#,
+                base_reads.digest(),
+                id,
+                before,
+                expected_digest
+            )
+            .as_bytes(),
+            f,
+        )?;
+        writes.push(Write {
+            source_id: id,
+            before,
+            bytes,
+            receipt,
+        });
+    }
+    let attempt = Attempt {
+        base: &base_reads,
+        writes: &writes,
+        gate: Gate::Ready,
+        plan_digest: plan.plan_digest,
+    };
+    let binding = attempt.binding(f)?;
+    let mut readback = UndoReadback {
+        current,
+        target,
+        plan_digest: plan.plan_digest,
+    };
+    let commit = store.commit(attempt, &mut readback, f)?;
+    let wire = wire::undo_record(plan, &commit, f)?;
+    Ok(UndoRecord {
+        wire,
+        commit,
+        binding,
+        restored_from_generation: plan.target_generation,
+    })
+}
+
+pub fn verify_undo(
+    record: &UndoRecord,
+    target: &Snapshot,
+    observed: &Snapshot,
+    f: &mut Fuel,
+) -> Result<()> {
+    if record.commit.outcome != Outcome::Published
+        || record.restored_from_generation != target.generation()
+        || observed.project_id() != target.project_id()
+        || observed.generation() != record.commit.visible_generation
+        || observed.present() != target.present()
+    {
+        return Err(Error::Readback);
+    }
+    for id in target.present() {
+        let expected = target.bytes(id)?;
+        f.step(expected.len() + 16)?;
+        if observed.bytes(id)? != expected
+            || observed.revision(id)?.digest != target.revision(id)?.digest
+        {
+            return Err(Error::Readback);
+        }
+    }
+    let wire_text = std::str::from_utf8(&record.wire).map_err(|_| Error::Readback)?;
+    if wire::canon(wire_text, f)?.as_bytes() != record.wire {
         return Err(Error::Readback);
     }
     Ok(())

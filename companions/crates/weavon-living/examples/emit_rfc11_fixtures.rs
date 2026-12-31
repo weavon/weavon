@@ -41,7 +41,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         (
             "CacheMismatch",
             rfc::cent_sum("0.31", f)?,
-            Outcome::Refused(Refusal::UnevaluatedFormula),
+            Outcome::Refused(Refusal::StaleWorkbook),
         ),
     ] {
         let record = rfc::checked(p, expected, f)?;

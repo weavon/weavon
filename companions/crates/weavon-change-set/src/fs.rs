@@ -1,8 +1,7 @@
-use crate::{Buf, Bytes, Disk, Error, FileId, Found, Managed, R, V, lock, text};
+use crate::{Buf, Bytes, Disk, Error, Found, Managed, R, V, lock, text};
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{self, ErrorKind, Read as _, Write as _},
-    os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
+    fs::{self, File},
+    io::{self, ErrorKind, Read as _},
     path::{Path, PathBuf},
     process,
     string::String,
@@ -12,7 +11,168 @@ use std::{
 };
 use weavon_base::Fuel;
 
-/// A managed directory on a Unix file system with hard links.
+/// Open the same kind of object that the caller inspected. A pipe must not
+/// block a read if another process replaces the file between the two calls.
+pub(crate) fn open_path(at: &Path) -> io::Result<File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        // O_NOFOLLOW | O_NONBLOCK on targets with these flag values.
+        let flags = if cfg!(any(
+            target_vendor = "apple",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd",
+            target_os = "dragonfly"
+        )) {
+            0x100 | 0x4
+        } else if cfg!(all(
+            target_os = "linux",
+            any(target_arch = "aarch64", target_arch = "arm")
+        )) {
+            0o100_000 | 0o4_000
+        } else if cfg!(all(
+            target_os = "linux",
+            any(
+                target_arch = "x86_64",
+                target_arch = "x86",
+                target_arch = "riscv64"
+            )
+        )) {
+            0o400_000 | 0o4_000
+        } else {
+            0
+        };
+        options.custom_flags(flags);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
+    }
+    let file = options.open(at)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() && !meta.is_dir() {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+mod platform {
+    use crate::{Error, FileId, R};
+    use std::{
+        fs::{Metadata, OpenOptions},
+        io::{self, Write as _},
+        os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
+        path::Path,
+    };
+
+    pub(super) fn check_same_file(
+        _at: &Path,
+        named: &Metadata,
+        opened: &Metadata,
+    ) -> R<(FileId, u64)> {
+        if (named.dev(), named.ino()) != (opened.dev(), opened.ino()) {
+            return Err(Error::Alias);
+        }
+        Ok((FileId(opened.dev(), opened.ino()), opened.nlink()))
+    }
+
+    pub(super) fn finalize_file_id(id: FileId, _bytes: &[u8]) -> FileId {
+        id
+    }
+
+    pub(super) fn create_readonly(at: &Path, bytes: &[u8]) -> io::Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o444)
+            .open(at)?;
+        file.write_all(bytes)
+    }
+
+    pub(super) fn flush_path(at: &Path) -> io::Result<()> {
+        super::open_path(at)?.sync_all()
+    }
+
+    pub(super) fn clear_readonly(_at: &Path) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(not(unix))]
+mod platform {
+    use crate::{Error, FileId, R};
+    use std::{
+        fs::{self, Metadata, OpenOptions},
+        io::{self, Write as _},
+        path::Path,
+    };
+    use weavon_base::hash::Sha256;
+
+    fn hash_id(data: &[u8]) -> FileId {
+        let digest = Sha256::digest(data);
+        let raw = digest.as_bytes();
+        let lo = u64::from_le_bytes([
+            raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+        ]);
+        let hi = u64::from_le_bytes([
+            raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15],
+        ]);
+        FileId(lo, hi)
+    }
+
+    pub(super) fn check_same_file(
+        at: &Path,
+        named: &Metadata,
+        opened: &Metadata,
+    ) -> R<(FileId, u64)> {
+        let after = fs::symlink_metadata(at).map_err(|_| Error::Io)?;
+        if after.is_symlink() || !opened.is_file() || named.len() != opened.len() {
+            return Err(Error::Alias);
+        }
+        let canonical = fs::canonicalize(at).map_err(|_| Error::Io)?;
+        Ok((hash_id(canonical.to_string_lossy().as_bytes()), 1))
+    }
+
+    pub(super) fn finalize_file_id(_id: FileId, bytes: &[u8]) -> FileId {
+        hash_id(bytes)
+    }
+
+    pub(super) fn create_readonly(at: &Path, bytes: &[u8]) -> io::Result<()> {
+        {
+            let mut file = OpenOptions::new().write(true).create_new(true).open(at)?;
+            file.write_all(bytes)?;
+            file.flush()?;
+        }
+        let mut perms = fs::metadata(at)?.permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(at, perms)
+    }
+
+    pub(super) fn flush_path(at: &Path) -> io::Result<()> {
+        if fs::symlink_metadata(at)?.is_dir() {
+            return Ok(());
+        }
+        super::open_path(at)?.sync_all()
+    }
+
+    pub(super) fn clear_readonly(at: &Path) -> io::Result<()> {
+        if let Ok(meta) = fs::symlink_metadata(at) {
+            let mut perms = meta.permissions();
+            if perms.readonly() {
+                perms.set_readonly(false);
+                fs::set_permissions(at, perms)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A managed directory on a local file system with hard links.
 ///
 /// Each file is created read-only. No operation follows a symbolic link below
 /// the root.
@@ -93,13 +253,11 @@ impl Disk for FsDisk {
         if !named.is_file() {
             return Err(Error::Unmanaged);
         }
-        let file = File::open(&at);
+        let file = open_path(&at);
         let mut file = self.keep(file)?;
         let opened = file.metadata();
         let opened = self.keep(opened)?;
-        if (named.dev(), named.ino()) != (opened.dev(), opened.ino()) {
-            return Err(Error::Alias);
-        }
+        let (id, links) = platform::check_same_file(&at, &named, &opened)?;
         let len = usize::try_from(opened.len()).map_err(|_| Error::Invalid)?;
         f.step(len)?;
         f.reserve(size_of::<Vec<u8>>())?;
@@ -107,10 +265,11 @@ impl Disk for FsDisk {
         bytes.extend_zeroed(len, f)?;
         let filled = file.read_exact(&mut bytes);
         self.keep(filled)?;
+        let id = platform::finalize_file_id(id, &bytes);
         Ok(Some(Found {
             bytes: Bytes::new(bytes.into_vec()),
-            links: opened.nlink(),
-            id: FileId(opened.dev(), opened.ino()),
+            links,
+            id,
         }))
     }
     fn list(&mut self, path: &str, limit: usize, f: &mut Fuel) -> R<V<String>> {
@@ -125,10 +284,7 @@ impl Disk for FsDisk {
     }
     fn create(&mut self, path: &str, bytes: &[u8], _: &mut Fuel) -> R<bool> {
         let at = self.locate(path)?;
-        let mut new = OpenOptions::new();
-        let file = new.write(true).create_new(true).mode(0o444).open(at);
-        let written = file.and_then(|mut file| file.write_all(bytes));
-        self.exclusive(written)
+        self.exclusive(platform::create_readonly(&at, bytes))
     }
     fn make_dir(&mut self, path: &str, _: &mut Fuel) -> R<bool> {
         let at = self.locate(path)?;
@@ -136,8 +292,7 @@ impl Disk for FsDisk {
     }
     fn flush(&mut self, path: &str) -> R<()> {
         let at = self.locate(path)?;
-        let flushed = File::open(at).and_then(|file| file.sync_all());
-        self.keep(flushed)
+        self.keep(platform::flush_path(&at))
     }
     fn link(&mut self, from: &str, to: &str, _: &mut Fuel) -> R<bool> {
         let (from, to) = (self.locate(from)?, self.locate(to)?);
@@ -145,6 +300,7 @@ impl Disk for FsDisk {
     }
     fn rename(&mut self, from: &str, to: &str, _: &mut Fuel) -> R<()> {
         let (from, to) = (self.locate(from)?, self.locate(to)?);
+        self.keep(platform::clear_readonly(&from))?;
         self.keep(fs::rename(from, to))
     }
     fn lock(&mut self) -> R<()> {

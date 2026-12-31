@@ -26,11 +26,18 @@ pub(super) fn operations(config: Option<JsonRef<'_>>) -> Result<Vec<&'static str
     }
     if extended {
         ops.extend_from_slice(EXTENDED);
+        if let Some(project) = config.and_then(|c| c.get("living")) {
+            living::settings(project)?;
+            ops.extend_from_slice(living::OPS);
+        }
     }
     Ok(ops)
 }
 
 pub(super) fn run(j: Job<'_, '_>, f: &mut Fuel) -> Result<Vec<u8>> {
+    if living::OPS.contains(&j.op) {
+        return living::dispatch(j, f);
+    }
     if !j.host_mode && !matches!(j.op, "pdf.brotli" | "invoice.xml") {
         check(number(j.meta, "version")? == 1)?;
     }

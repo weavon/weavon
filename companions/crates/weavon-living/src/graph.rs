@@ -13,7 +13,10 @@ pub(crate) fn file_id(s: &str) -> bool {
         base.len() <= 120
             && item(base)
             && !base.contains([':', '/'])
-            && matches!(ext, "docx" | "pptx" | "xlsx" | "tex" | "pdf" | "xhtml")
+            && matches!(
+                ext,
+                "docx" | "pptx" | "xlsx" | "tex" | "pdf" | "xhtml" | "md"
+            )
     })
 }
 
@@ -38,30 +41,35 @@ pub(crate) fn sites(nodes: &Nodes, f: &mut Fuel) -> Result<()> {
             return Err(Invalid);
         }
         f.step(64 + loc.len() * 4)?;
-        let at: Locator = loc.parse().map_err(|_| Invalid)?;
-        let (_, part) = loc.split_once('#').ok_or(Invalid)?;
+        let (base_loc, run) = native::split_run(loc)?;
+        let at: Locator = base_loc.parse().map_err(|_| Invalid)?;
+        let (_, base_part) = base_loc.split_once('#').ok_or(Invalid)?;
         let ext = s.file().rsplit_once('.').ok_or(Invalid)?.1;
         let valid = match &s.kind {
             Kind::XlsxCell | Kind::WorkbookImport | Kind::Formula(_) => ext == "xlsx",
             Kind::IxbrlFact => ext == "xhtml",
             Kind::PptxChartPoint { .. } => ext == "pptx",
             Kind::DocxTableCell => ext == "docx",
-            Kind::TexMacroOrValue => ext == "tex",
+            Kind::TexMacroOrValue => matches!(ext, "tex" | "md"),
             Kind::PdfExtractedValue => ext == "pdf",
-            _ => matches!(ext, "docx" | "tex" | "pptx" | "pdf"),
+            _ => matches!(ext, "docx" | "tex" | "pptx" | "pdf" | "md"),
         };
         if !valid
             || matches!(at.part(), Part::Range(..))
             || (ext == "xlsx") != matches!(at.part(), Part::Cell(..))
+            || (run.is_some()
+                && (!matches!(ext, "docx" | "pptx")
+                    || matches!(s.kind, Kind::PptxChartPoint { .. })
+                    || !matches!(at.part(), Part::Block(_) | Part::PageBlock(_, _))))
         {
             return Err(Invalid);
         }
         if ext != "xlsx" {
-            if at.to_string() != loc {
+            if at.to_string() != base_loc {
                 return Err(Invalid);
             }
-            for (p, _) in part.match_indices(['.', '/']) {
-                ancestors.insert(loc[..loc.len() - part.len() + p].to_owned());
+            for (p, _) in base_part.match_indices(['.', '/']) {
+                ancestors.insert(base_loc[..base_loc.len() - base_part.len() + p].to_owned());
             }
         }
         let index = match s.kind {
@@ -72,9 +80,22 @@ pub(crate) fn sites(nodes: &Nodes, f: &mut Fuel) -> Result<()> {
             Part::Cell(..) => fold::key(&at.to_string()),
             Part::Block(i) => {
                 ancestors.insert(format!("{}#p1", s.file()));
-                format!("{}#p1/b{i}", s.file())
+                if let Some(r) = run {
+                    ancestors.insert(format!("{}#p1/b{i}", s.file()));
+                    format!("{}#p1/b{i}/r{}", s.file(), r + 1)
+                } else {
+                    format!("{}#p1/b{i}", s.file())
+                }
             }
-            _ => loc.to_owned(),
+            Part::PageBlock(p, i) => {
+                if let Some(r) = run {
+                    ancestors.insert(format!("{}#p{p}/b{i}", s.file()));
+                    format!("{}#p{p}/b{i}/r{}", s.file(), r + 1)
+                } else {
+                    base_loc.to_owned()
+                }
+            }
+            _ => base_loc.to_owned(),
         };
         if !keys.insert((key.clone(), index))
             || (index.is_some() && keys.contains(&(key.clone(), None)))
@@ -522,13 +543,18 @@ pub fn evaluate(
                 alert,
             )?;
             continue;
+        } else if matches!(base[k].site.kind, Kind::Formula(_))
+            && base[k].value == Value::Unavailable
+        {
+            alert(Alert::StaleWorkbookCache);
+            (Value::Unavailable, Value::Unavailable)
         } else {
             let a = compute(e, &before, f)?;
             if a != base[k].value {
                 if !matches!(base[k].site.kind, Kind::Formula(_)) {
                     return Err(Error::Reanalyze);
                 }
-                alert(Alert::UnsupportedFormula);
+                alert(Alert::StaleWorkbookCache);
                 before.get_mut(k).ok_or(Invalid)?.value = Value::Unavailable;
                 after.get_mut(k).ok_or(Invalid)?.value = Value::Unavailable;
                 continue;

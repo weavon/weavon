@@ -5,6 +5,7 @@ mod calc;
 mod dispatch;
 mod hooks;
 mod invoice;
+pub mod living;
 mod stages;
 #[path = "../../wire.rs"]
 mod wire;

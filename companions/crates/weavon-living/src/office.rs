@@ -1,4 +1,4 @@
-use crate::native::{block, page_block};
+use crate::native::{block_and_run, page_block_and_run};
 use crate::*;
 use Error::{Ambiguous, Invalid, MissingEvidence};
 use std::ops::Range;
@@ -46,16 +46,17 @@ fn relationship<'a>(pkg: &'a Package, path: &str, id: &str, kind: &str) -> Resul
 
 type Sites<'a> = [(&'a String, &'a Site)];
 type Fields = BTreeMap<String, Field>;
+struct RunSpan {
+    range: Range<usize>,
+    space: Option<Range<usize>>,
+}
 struct Field {
     path: String,
-    range: Range<usize>,
+    spans: Vec<RunSpan>,
     raw: String,
-    space: Option<Range<usize>>,
     embedded: Option<(String, Site)>,
 }
-fn field(path: &str, doc: &XmlDoc<'_>, node: &XmlNode<'_>, f: &mut Fuel) -> Result<Field> {
-    let raw = text(doc, node)?;
-    f.reserve(raw.len() + path.len() + 256)?;
+fn run_span(doc: &XmlDoc<'_>, node: &XmlNode<'_>) -> Result<RunSpan> {
     let range = node.content_span();
     let space = if is(node, W, "t") {
         let end = range.start - 1;
@@ -82,11 +83,56 @@ fn field(path: &str, doc: &XmlDoc<'_>, node: &XmlNode<'_>, f: &mut Fuel) -> Resu
     } else {
         None
     };
+    Ok(RunSpan { range, space })
+}
+fn field(path: &str, doc: &XmlDoc<'_>, node: &XmlNode<'_>, f: &mut Fuel) -> Result<Field> {
+    let raw = text(doc, node)?;
+    f.reserve(raw.len() + path.len() + 256)?;
     Ok(Field {
         path: path.into(),
-        range,
+        spans: vec![run_span(doc, node)?],
         raw: raw.into(),
-        space,
+        embedded: None,
+    })
+}
+fn run_text<'a>(doc: &'a XmlDoc<'_>, n: &XmlNode<'_>) -> Result<&'a str> {
+    let mut children = doc.children(n.id);
+    let Some(first) = children.next() else {
+        return Ok("");
+    };
+    if children.next().is_some() {
+        return Err(Ambiguous);
+    }
+    match &first.kind {
+        XmlKind::Text(v) | XmlKind::Cdata(v) => Ok(v),
+        _ => Err(Ambiguous),
+    }
+}
+fn multi_field(
+    path: &str,
+    doc: &XmlDoc<'_>,
+    nodes: &[&XmlNode<'_>],
+    f: &mut Fuel,
+) -> Result<Field> {
+    if nodes.is_empty() {
+        return Err(MissingEvidence);
+    }
+    let mut raw = String::new();
+    let mut spans = Vec::with_capacity(nodes.len());
+    for &node in nodes {
+        let piece = run_text(doc, node)?;
+        f.reserve(piece.len() + 64)?;
+        raw.push_str(piece);
+        spans.push(run_span(doc, node)?);
+    }
+    if raw.is_empty() {
+        return Err(MissingEvidence);
+    }
+    f.reserve(path.len() + 256)?;
+    Ok(Field {
+        path: path.into(),
+        spans,
+        raw,
         embedded: None,
     })
 }
@@ -242,9 +288,11 @@ fn workbook(pkg: &Package, sites: &Sites<'_>, f: &mut Fuel) -> Result<Fields> {
                 if formula.is_some() && first.is_none_or(|v| doc.children(v.id).next().is_none()) {
                     Field {
                         path: path.into(),
-                        range: n.content_span(),
+                        spans: vec![RunSpan {
+                            range: n.content_span(),
+                            space: None,
+                        }],
                         raw: String::new(),
-                        space: None,
                         embedded: None,
                     }
                 } else {
@@ -290,7 +338,8 @@ fn word(pkg: &Package, sites: &Sites<'_>, f: &mut Fuel) -> Result<Fields> {
     let paragraphs: Vec<_> = doc.nodes().iter().filter(|n| is(n, W, "p")).collect();
     let mut fields = Fields::new();
     for &(id, site) in sites {
-        let p = paragraphs.get(block(site)?).ok_or(MissingEvidence)?;
+        let (block_idx, run_idx) = block_and_run(site)?;
+        let p = paragraphs.get(block_idx).ok_or(MissingEvidence)?;
         if site.kind == Kind::DocxTableCell
             && !p
                 .parent
@@ -299,14 +348,20 @@ fn word(pkg: &Package, sites: &Sites<'_>, f: &mut Fuel) -> Result<Fields> {
         {
             return Err(MissingEvidence);
         }
-        let mut visible = None;
+        let mut runs: Vec<Vec<&XmlNode<'_>>> = Vec::new();
+        let mut total_t = 0usize;
         for n in doc.children(p.id).filter(|n| n.element().is_some()) {
-            if is(n, W, "pPr") {
+            if is(n, W, "pPr")
+                || is(n, W, "proofErr")
+                || is(n, W, "bookmarkStart")
+                || is(n, W, "bookmarkEnd")
+            {
                 continue;
             }
             if !is(n, W, "r") {
                 return Err(Ambiguous);
             }
+            let mut run_ts = Vec::new();
             for child in doc.children(n.id).filter(|n| n.element().is_some()) {
                 if is(child, W, "rPr") {
                     if doc.subtree(child.id).iter().any(|v| {
@@ -316,18 +371,42 @@ fn word(pkg: &Package, sites: &Sites<'_>, f: &mut Fuel) -> Result<Fields> {
                     }) {
                         return Err(MissingEvidence);
                     }
-                } else if !is(child, W, "t") || visible.replace(child).is_some() {
+                } else if is(child, W, "t") {
+                    run_ts.push(child);
+                } else {
                     return Err(Ambiguous);
                 }
             }
+            if !run_ts.is_empty() {
+                total_t += run_ts.len();
+                runs.push(run_ts);
+            }
         }
-        if doc.subtree(p.id).iter().filter(|n| is(n, W, "t")).count() != 1 {
+        if doc.subtree(p.id).iter().filter(|n| is(n, W, "t")).count() != total_t {
             return Err(Ambiguous);
         }
-        fields.insert(
-            id.clone(),
-            field(path, &doc, visible.ok_or(MissingEvidence)?, f)?,
-        );
+        let resolved = if let Some(target_run) = run_idx {
+            let run_ts = runs.get(target_run).ok_or(MissingEvidence)?;
+            if run_ts.len() != 1 {
+                return Err(Ambiguous);
+            }
+            field(path, &doc, run_ts[0], f)?
+        } else {
+            let all_ts: Vec<_> = runs.into_iter().flatten().collect();
+            if all_ts.is_empty() {
+                return Err(MissingEvidence);
+            }
+            if all_ts.len() == 1 {
+                field(path, &doc, all_ts[0], f)?
+            } else {
+                let candidate = multi_field(path, &doc, &all_ts, f)?;
+                if site.kind.numeric() && number::printed(&candidate.raw, site).is_err() {
+                    return Err(Ambiguous);
+                }
+                candidate
+            }
+        };
+        fields.insert(id.clone(), resolved);
     }
     Ok(fields)
 }
@@ -343,11 +422,12 @@ fn presentation(pkg: &Package, sites: &Sites<'_>, f: &mut Fuel) -> Result<Fields
     let doc = content.xml(f)?;
     let mut slides = BTreeMap::<usize, Vec<_>>::new();
     for &(id, site) in sites {
-        let (page, block) = page_block(site)?;
-        slides.entry(page).or_default().push((block, id, site));
+        let (page, block, run) = page_block_and_run(site)?;
+        slides.entry(page).or_default().push((block, run, id, site));
     }
     let mut fields = Fields::new();
     let mut plotted = BTreeMap::<&str, Bound<'_>>::new();
+    let mut unlinked_chart_cells = Vec::<(&str, String, CellPos)>::new();
     let mut labels = Vec::new();
     let mut charts = BTreeMap::<&str, BTreeMap<(u32, u32), _>>::new();
     let mut visited = BTreeSet::new();
@@ -377,10 +457,13 @@ fn presentation(pkg: &Package, sites: &Sites<'_>, f: &mut Fuel) -> Result<Fields
             .iter()
             .filter(|n| is(n, P, "graphicFrame") || is(n, P, "sp") || is(n, P, "pic"))
             .collect();
-        for (i, id, site) in slides.remove(&page).unwrap_or_default() {
+        for (i, run_idx, id, site) in slides.remove(&page).unwrap_or_default() {
             let block = blocks.get(i).ok_or(MissingEvidence)?;
             let contents = doc.subtree(block.id);
             if let Kind::PptxChartPoint { series, point } = site.kind {
+                if run_idx.is_some() {
+                    return Err(Invalid);
+                }
                 let chart = one(contents.iter().filter(|n| is(n, C, "chart")))?;
                 let rel = chart
                     .element()
@@ -396,8 +479,64 @@ fn presentation(pkg: &Package, sites: &Sites<'_>, f: &mut Fuel) -> Result<Fields
                     return Err(Error::Alias);
                 }
             } else {
-                let t = one(contents.iter().filter(|n| is(n, A, "t")))?;
-                fields.insert(id.clone(), field(path, &doc, t, f)?);
+                if contents.iter().any(|n| is(n, A, "fld")) {
+                    return Err(Ambiguous);
+                }
+                let paras: Vec<_> = contents
+                    .iter()
+                    .filter(|n| is(n, A, "p") && doc.subtree(n.id).iter().any(|c| is(c, A, "t")))
+                    .collect();
+                let para = one(paras.into_iter())?;
+                let mut runs: Vec<Vec<&XmlNode<'_>>> = Vec::new();
+                let mut total_t = 0usize;
+                for n in doc.children(para.id).filter(|n| n.element().is_some()) {
+                    if is(n, A, "pPr") || is(n, A, "endParaRPr") {
+                        continue;
+                    }
+                    if !is(n, A, "r") {
+                        return Err(Ambiguous);
+                    }
+                    let mut run_ts = Vec::new();
+                    for child in doc.children(n.id).filter(|n| n.element().is_some()) {
+                        if is(child, A, "rPr") {
+                            continue;
+                        }
+                        if is(child, A, "t") {
+                            run_ts.push(child);
+                        } else {
+                            return Err(Ambiguous);
+                        }
+                    }
+                    if !run_ts.is_empty() {
+                        total_t += run_ts.len();
+                        runs.push(run_ts);
+                    }
+                }
+                if contents.iter().filter(|n| is(n, A, "t")).count() != total_t {
+                    return Err(Ambiguous);
+                }
+                let resolved = if let Some(target_run) = run_idx {
+                    let run_ts = runs.get(target_run).ok_or(MissingEvidence)?;
+                    if run_ts.len() != 1 {
+                        return Err(Ambiguous);
+                    }
+                    field(path, &doc, run_ts[0], f)?
+                } else {
+                    let all_ts: Vec<_> = runs.into_iter().flatten().collect();
+                    if all_ts.is_empty() {
+                        return Err(MissingEvidence);
+                    }
+                    if all_ts.len() == 1 {
+                        field(path, &doc, all_ts[0], f)?
+                    } else {
+                        let candidate = multi_field(path, &doc, &all_ts, f)?;
+                        if site.kind.numeric() && number::printed(&candidate.raw, site).is_err() {
+                            return Err(Ambiguous);
+                        }
+                        candidate
+                    }
+                };
+                fields.insert(id.clone(), resolved);
             }
         }
     }
@@ -456,6 +595,20 @@ fn presentation(pkg: &Package, sites: &Sites<'_>, f: &mut Fuel) -> Result<Fields
                 None
             };
             let mut seen = BTreeSet::new();
+            let mut linked_in_series = 0usize;
+            fn cell_for(r: &Reference, i: u32) -> Result<(&str, CellPos)> {
+                let tab = r.sheet.as_deref().ok_or(MissingEvidence)?;
+                let (row, col) = (r.first.row(), r.first.column());
+                let cell = if col == r.last.column() && i <= r.last.row() - row {
+                    CellPos::new(row + i, col)
+                } else if row == r.last.row() && i <= r.last.column() - col {
+                    CellPos::new(row, col + i)
+                } else {
+                    None
+                }
+                .ok_or(MissingEvidence)?;
+                Ok((tab, cell))
+            }
             for pt in data.iter().filter(|n| is(n, C, "pt")) {
                 let i = pt
                     .element()
@@ -466,25 +619,18 @@ fn presentation(pkg: &Package, sites: &Sites<'_>, f: &mut Fuel) -> Result<Fields
                     return Err(Ambiguous);
                 }
                 let Some((id, site)) = points.remove(&(series, i)) else {
-                    if link.is_some() {
-                        return Err(MissingEvidence);
+                    if let Some((book, r)) = &link {
+                        let (tab, cell) = cell_for(r, i)?;
+                        unlinked_chart_cells.push((book, fold::key(tab), cell));
                     }
                     continue;
                 };
+                linked_in_series += 1;
                 let v = one(doc.children(pt.id).filter(|n| is(n, C, "v")))?;
                 let mut item = field(path, &doc, v, f)?;
                 if let Some((book, r)) = &link {
-                    let tab = r.sheet.as_ref().ok_or(MissingEvidence)?;
+                    let (tab, cell) = cell_for(r, i)?;
                     let sheet = tab.replace('%', "%25").replace('#', "%23");
-                    let (row, col) = (r.first.row(), r.first.column());
-                    let cell = if col == r.last.column() && i <= r.last.row() - row {
-                        CellPos::new(row + i, col)
-                    } else if row == r.last.row() && i <= r.last.column() - col {
-                        CellPos::new(row, col + i)
-                    } else {
-                        None
-                    }
-                    .ok_or(MissingEvidence)?;
                     plotted
                         .entry(book)
                         .or_default()
@@ -500,12 +646,16 @@ fn presentation(pkg: &Package, sites: &Sites<'_>, f: &mut Fuel) -> Result<Fields
                 }
                 fields.insert(id.clone(), item);
             }
-            if let Some((_, r)) = link
-                && seen.len()
+            if let Some((_, r)) = link {
+                if linked_in_series == 0 {
+                    return Err(MissingEvidence);
+                }
+                if seen.len()
                     != 1 + (r.last.row() - r.first.row() + r.last.column() - r.first.column())
                         as usize
-            {
-                return Err(MissingEvidence);
+                {
+                    return Err(MissingEvidence);
+                }
             }
         }
         if !points.is_empty() {
@@ -527,6 +677,15 @@ fn presentation(pkg: &Package, sites: &Sites<'_>, f: &mut Fuel) -> Result<Fields
         }
     }
     let empty = Bound::new();
+    for (book, tab, cell) in unlinked_chart_cells {
+        if plotted
+            .get(book)
+            .and_then(|tabs| tabs.get(&tab))
+            .is_some_and(|cells| cells.contains_key(&cell))
+        {
+            return Err(MissingEvidence);
+        }
+    }
     for (book, raw) in labels {
         let bound = book.and_then(|path| plotted.get(path)).unwrap_or(&empty);
         check_unlisted(&raw, "", bound, f)?;
@@ -569,8 +728,10 @@ pub(crate) fn read(
     let mut caches = Vec::new();
     for &(id, site) in sites {
         let item = fields.get(id).ok_or(MissingEvidence)?;
-        if !seen.insert((&item.path, item.range.start)) {
-            return Err(Error::Alias);
+        for span in &item.spans {
+            if !seen.insert((&item.path, span.range.start)) {
+                return Err(Error::Alias);
+            }
         }
         let raw = &item.raw;
         if matches!(
@@ -583,6 +744,7 @@ pub(crate) fn read(
                     Value::Number(x)
                 }
                 Err(_) if raw.is_empty() && matches!(site.kind, Kind::Formula(_)) => {
+                    inv.uncached_formulas.insert(id.clone());
                     Value::Unavailable
                 }
                 Err(Error::Unrepresentable) if matches!(site.kind, Kind::Formula(_)) => {
@@ -611,11 +773,11 @@ pub(crate) fn read(
         calc::read_caches(sites, &caches, inv, f)?;
     }
     for (path, sites) in nested(&fields) {
-        let contents = pkg
+        let content = pkg
             .part(path)
             .ok_or(MissingEvidence)?
             .read(&mut weavon_office_io::session(f))?;
-        let sub = Package::open(&*contents, &mut weavon_office_io::session(f))?;
+        let sub = Package::open(&content[..], &mut weavon_office_io::session(f))?;
         let cells = workbook(&sub, &sites, f)?;
         for (id, site) in sites {
             if Value::Number(number::stored(&cells[id].raw, site.scale)?) != inv.nodes[id].value {
@@ -685,12 +847,16 @@ pub(crate) fn write(bytes: &[u8], p: &Projection<'_>, f: &mut Fuel) -> Result<Ve
         }
         let new = p.replacement(id)?;
         let spans = edits.entry(item.path.clone()).or_default();
-        if let Some(range) = &item.space
+        let first = item.spans.first().ok_or(MissingEvidence)?;
+        if let Some(range) = &first.space
             && new.trim() != new
         {
             spans.push((range.clone(), r#" xml:space="preserve""#.into()));
         }
-        spans.push((item.range.clone(), escape(&new, f)?));
+        spans.push((first.range.clone(), escape(&new, f)?));
+        for tail in &item.spans[1..] {
+            spans.push((tail.range.clone(), String::new()));
+        }
     }
     let mut books = BTreeMap::new();
     for (path, sites) in nested(&fields) {
@@ -704,10 +870,11 @@ pub(crate) fn write(bytes: &[u8], p: &Projection<'_>, f: &mut Fuel) -> Result<Ve
         let mut patches = Edits::new();
         for (id, item) in cells {
             if p.after[&id] != p.before[&id] {
+                let first = item.spans.first().ok_or(MissingEvidence)?;
                 patches
                     .entry(item.path)
                     .or_default()
-                    .push((item.range, p.replacement(&id)?));
+                    .push((first.range.clone(), p.replacement(&id)?));
             }
         }
         if !patches.is_empty() {
@@ -718,4 +885,45 @@ pub(crate) fn write(bytes: &[u8], p: &Projection<'_>, f: &mut Fuel) -> Result<Ve
         }
     }
     apply(bytes, pkg, edits, books, f)
+}
+
+/// Extract non-empty private strings (longer than 6 non-whitespace chars) from
+/// PPTX speaker notes (`ppt/notesSlides/*.xml`) and hidden slides (`show="0"`).
+pub fn pptx_private_texts(pptx_bytes: &[u8], f: &mut Fuel) -> Result<Vec<String>> {
+    let pkg = Package::open(pptx_bytes, &mut weavon_office_io::session(f))?;
+    let mut found = BTreeSet::new();
+    let collect = |doc: &XmlDoc<'_>, found: &mut BTreeSet<String>, f: &mut Fuel| -> Result<()> {
+        for p in doc.nodes().iter().filter(|n| is(n, A, "p")) {
+            let mut line = String::new();
+            for t in doc.subtree(p.id).iter().filter(|n| is(n, A, "t")) {
+                if let Ok(piece) = text(doc, t) {
+                    line.push_str(piece);
+                }
+            }
+            let trimmed = line.trim();
+            if trimmed.chars().filter(|c| !c.is_whitespace()).count() > 6 {
+                f.reserve(trimmed.len() + 32)?;
+                found.insert(trimmed.to_owned());
+            }
+        }
+        Ok(())
+    };
+    for part in pkg.parts() {
+        let name = part.name();
+        if name.starts_with("ppt/notesSlides/") && name.ends_with(".xml") {
+            let content = part.read(&mut weavon_office_io::session(f))?;
+            let doc = content.xml(f)?;
+            collect(&doc, &mut found, f)?;
+        } else if name.starts_with("ppt/slides/") && name.ends_with(".xml") {
+            let content = part.read(&mut weavon_office_io::session(f))?;
+            let doc = content.xml(f)?;
+            let hidden = doc.nodes().iter().any(|n| {
+                is(n, P, "sld") && n.element().and_then(|e| e.attr("", "show")) == Some("0")
+            });
+            if hidden {
+                collect(&doc, &mut found, f)?;
+            }
+        }
+    }
+    Ok(found.into_iter().collect())
 }

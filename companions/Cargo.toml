@@ -60,6 +60,7 @@ weavon-drawingml = { path = "crates/weavon-drawingml" }
 weavon-einvoice-eval = { path = "crates/weavon-einvoice-eval" }
 weavon-flow = { path = "crates/weavon-flow" }
 weavon-ixbrl = { path = "crates/weavon-ixbrl" }
+weavon-living = { path = "crates/weavon-living" }
 weavon-office-io = { path = "crates/weavon-office-io" }
 weavon-office-layout-rules = { path = "crates/weavon-office-layout-rules" }
 weavon-office-metrics = { path = "crates/weavon-office-metrics" }

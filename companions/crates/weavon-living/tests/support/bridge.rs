@@ -114,6 +114,7 @@ fn commit(c: change_set::Commit) -> living::Commit {
     let outcome = match c.outcome {
         Outcome::Refused(why) => living::Outcome::Refused(match why {
             Refusal::StaleRead => living::Refusal::StaleRead,
+            Refusal::StaleWorkbook => living::Refusal::StaleWorkbook,
             Refusal::UnevaluatedFormula => living::Refusal::UnevaluatedFormula,
             Refusal::ReviewRequired => living::Refusal::ReviewRequired,
             Refusal::GenerationExhausted => living::Refusal::GenerationExhausted,
@@ -202,6 +203,22 @@ impl living::Store for Bridge {
         Ok(files)
     }
 
+    fn pin_generation(
+        &mut self,
+        project: &str,
+        generation: u64,
+        absent: &[&str],
+        f: &mut Fuel,
+    ) -> living::Result<living::Snapshot> {
+        let pin = change_set::Store::pin_generation(&mut self.store, project, generation, absent, f)
+            .map_err(living_error)?;
+        let files = snapshot(&pin, f)?;
+        if self.pins.iter().all(|(_, old)| *old != pin) {
+            self.pins.push((files.clone(), pin), f)?;
+        }
+        Ok(files)
+    }
+
     fn commit(
         &mut self,
         a: living::Attempt<'_>,
@@ -227,6 +244,7 @@ impl living::Store for Bridge {
             writes: &writes,
             gate: match a.gate {
                 living::Gate::Ready => change_set::Gate::Ready,
+                living::Gate::StaleWorkbook => change_set::Gate::StaleWorkbook,
                 living::Gate::UnevaluatedFormula => change_set::Gate::UnevaluatedFormula,
                 living::Gate::ReviewRequired => change_set::Gate::ReviewRequired,
             },

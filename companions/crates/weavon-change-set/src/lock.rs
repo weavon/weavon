@@ -1,5 +1,5 @@
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{self, ErrorKind, Read as _, Write as _},
     path::Path,
     thread,
@@ -28,6 +28,7 @@ pub(crate) fn acquire(path: &Path, token: &str, lease: Duration) -> io::Result<(
         let owner = owner(path)?;
         rival = match (owner, rival) {
             (Some(owner), Some((last, since))) if owner == last && since.elapsed() >= lease => {
+                clear_readonly(path)?;
                 gone(fs::remove_file(path))?;
                 None
             }
@@ -42,19 +43,49 @@ pub(crate) fn acquire(path: &Path, token: &str, lease: Duration) -> io::Result<(
 /// Remove the lock file if this owner still has it.
 pub(crate) fn release(path: &Path, token: &str) -> io::Result<()> {
     if owner(path)?.is_some_and(|owner| owner == token.as_bytes()) {
+        clear_readonly(path)?;
         gone(fs::remove_file(path))?;
     }
     Ok(())
 }
 
+fn clear_readonly(path: &Path) -> io::Result<()> {
+    #[cfg(not(unix))]
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            fs::set_permissions(path, perms)?;
+        }
+    }
+    #[cfg(unix)]
+    let _ = path;
+    Ok(())
+}
+
 /// The start of the lock file. Another program can leave a file of any size.
 fn owner(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    let start = File::open(path).and_then(|file| {
-        let mut start = Vec::new();
-        file.take(TOKEN).read_to_end(&mut start)?;
-        Ok(start)
-    });
-    gone(start)
+    let Some(named) = gone(fs::symlink_metadata(path))? else {
+        return Ok(None);
+    };
+    if !named.is_file() {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    let Some(file) = gone(crate::fs::open_path(path))? else {
+        return Ok(None);
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let opened = file.metadata()?;
+        if (named.dev(), named.ino()) != (opened.dev(), opened.ino()) {
+            return Ok(None);
+        }
+    }
+
+    let mut start = Vec::new();
+    file.take(TOKEN).read_to_end(&mut start)?;
+    Ok(Some(start))
 }
 
 fn gone<T>(result: io::Result<T>) -> io::Result<Option<T>> {

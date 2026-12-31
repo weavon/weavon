@@ -19,9 +19,9 @@ extern crate std;
 
 mod attempt;
 mod disk;
-#[cfg(all(feature = "std", unix))]
+#[cfg(feature = "std")]
 mod fs;
-#[cfg(all(feature = "std", unix))]
+#[cfg(feature = "std")]
 mod lock;
 mod manifest;
 mod mem;
@@ -32,9 +32,11 @@ mod snapshot;
 mod stage;
 mod text;
 
-pub use attempt::{Attempt, Commit, Gate, Outcome, Readback, Refusal, Stage, Store, Write};
+pub use attempt::{
+    Attempt, Commit, Gate, GenerationSummary, Outcome, Readback, Refusal, Stage, Store, Write,
+};
 pub use disk::{Bytes, Disk, FileId, Found};
-#[cfg(all(feature = "std", unix))]
+#[cfg(feature = "std")]
 pub use fs::{FsDisk, FsStore};
 pub use mem::{MemDisk, MemStore};
 pub use publish::Managed;

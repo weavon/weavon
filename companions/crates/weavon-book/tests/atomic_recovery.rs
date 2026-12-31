@@ -352,6 +352,18 @@ impl Store for AlteredAttempt {
     fn pin(&mut self, project: &str, absent: &[&str], f: &mut Fuel) -> g::R<g::Snapshot> {
         self.store.pin(project, absent, f)
     }
+    fn pin_generation(
+        &mut self,
+        project: &str,
+        generation: u64,
+        absent: &[&str],
+        f: &mut Fuel,
+    ) -> g::R<g::Snapshot> {
+        self.store.pin_generation(project, generation, absent, f)
+    }
+    fn history(&mut self, project: &str, f: &mut Fuel) -> g::R<g::V<g::GenerationSummary>> {
+        self.store.history(project, f)
+    }
     fn recover(&mut self, project: &str, binding: g::D, f: &mut Fuel) -> g::R<Option<g::Commit>> {
         self.store.recover(project, binding, f)
     }
