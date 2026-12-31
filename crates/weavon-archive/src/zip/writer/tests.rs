@@ -100,3 +100,36 @@ fn each_entry_has_the_bytes_that_it_has_alone_in_an_archive() {
     }
     assert!(shared.finish().unwrap().starts_with(&expected));
 }
+
+#[test]
+fn central_headers_keep_external_attributes_sizes_and_offsets() {
+    use super::super::directory::parse_central_entry;
+    use super::super::{Fields, le_u32};
+    use super::{DEFLATED, FLAG_UTF8, Record, SENTINEL32};
+
+    for external_attr in [0, 0o100755 << 16, u32::MAX] {
+        for (zip64_sizes, offset) in [(false, 17), (true, SENTINEL32)] {
+            let record = Record {
+                method: DEFLATED,
+                flags: FLAG_UTF8,
+                time: 0,
+                date: 0,
+                crc: 0,
+                compressed: 7,
+                uncompressed: 11,
+                offset,
+                external_attr,
+                zip64_sizes,
+            };
+            let mut header = Vec::new();
+            record.central_header(b"a", 1, &mut header);
+            let mut fields = Fields { rest: &header };
+            let entry = parse_central_entry(&mut fields, 0).unwrap();
+            assert!(fields.rest.is_empty());
+            assert_eq!(le_u32(entry.central_header, 38), Some(external_attr));
+            assert_eq!(entry.compressed, record.compressed);
+            assert_eq!(entry.uncompressed, record.uncompressed);
+            assert_eq!(entry.header_start, offset);
+        }
+    }
+}
