@@ -1,12 +1,17 @@
 use std::cmp::Ordering;
+use weavon_ast::SortCold as _;
 
-use super::calc::{format_a1, shift_shared_formula};
+use super::calc::{
+    DefinedNameDef, cmp_ascii_ci, expand_defined_names, format_a1, shift_shared_formula,
+};
 use super::cells::{CellFormula, CellKind, FormulaKind, SheetCell, read_sheet};
 use super::worksheet::{lookup_shared_string, parse_excel_bool};
 use super::{
-    Book, CellPos, SheetRef, SheetValue, TextForm, is_shortest_decimal, read_double, sort_keep_last,
+    Book, CellPos, SheetRef, SheetValue, TextForm, coordinate, is_shortest_decimal, read_double,
+    sort_keep_last,
 };
 use crate::CrateResult as Result;
+use crate::gather::Gather as _;
 use weavon_core::Context;
 
 /// Structured state of one `.xlsx` cell separating its formula, typed literal
@@ -16,6 +21,10 @@ use weavon_core::Context;
 pub struct XlsxCellState {
     /// Formula expression with a leading `=` (for example `"=SUM(B1:B2)"`), if present.
     pub formula: Option<String>,
+    /// Range extent (`ref="..."`) for an array or data-table formula, if present.
+    pub formula_ref: Option<String>,
+    /// Resolved workbook defined names referenced by the formula, sorted by name.
+    pub defined_names: Vec<(String, String)>,
     /// Typed literal value for a non-formula cell, or [`SheetValue::Empty`] for a formula cell.
     pub value: SheetValue,
     /// Stored cached result (`<v>`) for a formula cell, if present.
@@ -38,6 +47,30 @@ pub struct XlsxCellDiff {
     pub new: Option<XlsxCellState>,
 }
 
+/// One workbook defined-name difference between two `.xlsx` workbooks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct XlsxDefinedNameDiff {
+    /// Defined name identifier.
+    pub name: String,
+    /// Worksheet name when sheet-scoped, or `None` for workbook scope.
+    pub sheet: Option<String>,
+    /// Definition expression in the old workbook, if present.
+    pub old: Option<String>,
+    /// Definition expression in the new workbook, if present.
+    pub new: Option<String>,
+}
+
+/// Full structured workbook diff comparing cell states and defined names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct XlsxWorkbookDiff {
+    /// Cell-level differences across all worksheets.
+    pub cells: Vec<XlsxCellDiff>,
+    /// Workbook and sheet-scoped defined-name definition differences.
+    pub defined_names: Vec<XlsxDefinedNameDiff>,
+}
+
 impl XlsxCellDiff {
     /// Returns the old formula expression, if any.
     pub fn old_formula(&self) -> Option<&str> {
@@ -49,9 +82,36 @@ impl XlsxCellDiff {
         self.new.as_ref().and_then(|s| s.formula.as_deref())
     }
 
-    /// Returns `true` when the formula expression changed, was added, or was removed.
+    /// Returns the old array or data-table formula range extent, if any.
+    pub fn old_formula_ref(&self) -> Option<&str> {
+        self.old.as_ref().and_then(|s| s.formula_ref.as_deref())
+    }
+
+    /// Returns the new array or data-table formula range extent, if any.
+    pub fn new_formula_ref(&self) -> Option<&str> {
+        self.new.as_ref().and_then(|s| s.formula_ref.as_deref())
+    }
+
+    /// Returns the resolved defined-name bindings in the old workbook.
+    pub fn old_defined_names(&self) -> &[(String, String)] {
+        self.old
+            .as_ref()
+            .map_or(&[], |s| s.defined_names.as_slice())
+    }
+
+    /// Returns the resolved defined-name bindings in the new workbook.
+    pub fn new_defined_names(&self) -> &[(String, String)] {
+        self.new
+            .as_ref()
+            .map_or(&[], |s| s.defined_names.as_slice())
+    }
+
+    /// Returns `true` when the formula expression, range extent, or defined-name
+    /// binding changed, was added, or was removed.
     pub fn formula_changed(&self) -> bool {
         self.old_formula() != self.new_formula()
+            || self.old_formula_ref() != self.new_formula_ref()
+            || self.old_defined_names() != self.new_defined_names()
     }
 
     /// Returns `true` when the typed literal value changed.
@@ -107,6 +167,23 @@ pub fn diff_xlsx(
     new_bytes: &[u8],
     context: &Context,
 ) -> weavon_core::Result<Vec<XlsxCellDiff>> {
+    diff_xlsx_workbook(old_bytes, new_bytes, context).map(|diff| diff.cells)
+}
+
+/// Compares two `.xlsx` workbooks across cells, array and data-table scopes,
+/// and workbook defined names.
+///
+/// # Errors
+///
+/// Returns an error if either workbook is not a valid XLSX archive or exceeds
+/// the limits or deadline of `context`.
+#[cold]
+#[inline(never)]
+pub fn diff_xlsx_workbook(
+    old_bytes: &[u8],
+    new_bytes: &[u8],
+    context: &Context,
+) -> weavon_core::Result<XlsxWorkbookDiff> {
     diff_xlsx_inner(old_bytes, new_bytes, context).map_err(Into::into)
 }
 
@@ -116,78 +193,227 @@ fn diff_xlsx_inner(
     old_bytes: &[u8],
     new_bytes: &[u8],
     context: &Context,
-) -> Result<Vec<XlsxCellDiff>> {
-    let old_sheets = inspect_workbook(old_bytes, context)?;
-    let new_sheets = inspect_workbook(new_bytes, context)?;
+) -> Result<XlsxWorkbookDiff> {
+    let mut old_book = inspect_workbook(old_bytes, context)?;
+    let mut new_book = inspect_workbook(new_bytes, context)?;
 
-    let mut sheet_order: Vec<&str> = Vec::new();
-    for (name, _) in old_sheets.iter().chain(&new_sheets) {
-        if !sheet_order.contains(&name.as_str()) {
-            sheet_order.push(name.as_str());
+    let mut sheet_order: Vec<String> = Vec::new();
+    for (name, _) in old_book.sheets.iter().chain(&new_book.sheets) {
+        if !sheet_order.contains(name) {
+            sheet_order.push(name.clone());
         }
     }
 
-    let mut diffs = Vec::new();
+    let mut cells = Vec::new();
     for sheet in sheet_order {
-        let left = old_sheets
-            .iter()
-            .find(|(n, _)| n == sheet)
-            .map_or(&[][..], |(_, c)| c.as_slice());
-        let right = new_sheets
-            .iter()
-            .find(|(n, _)| n == sheet)
-            .map_or(&[][..], |(_, c)| c.as_slice());
-        let (mut i, mut j) = (0usize, 0usize);
-        while i < left.len() || j < right.len() {
-            let (pos, old_state, new_state) = match (left.get(i), right.get(j)) {
-                (Some((lp, ls)), Some((rp, rs))) => match lp.cmp(rp) {
-                    Ordering::Equal => {
-                        i += 1;
-                        j += 1;
-                        (*lp, Some(ls), Some(rs))
-                    }
-                    Ordering::Less => {
-                        i += 1;
-                        (*lp, Some(ls), None)
-                    }
-                    Ordering::Greater => {
-                        j += 1;
-                        (*rp, None, Some(rs))
-                    }
-                },
-                (Some((lp, ls)), None) => {
-                    i += 1;
-                    (*lp, Some(ls), None)
-                }
-                (None, Some((rp, rs))) => {
-                    j += 1;
-                    (*rp, None, Some(rs))
-                }
+        let mut left_it = old_book
+            .sheets
+            .iter_mut()
+            .find(|(n, _)| *n == sheet)
+            .map(|(_, c)| std::mem::take(c))
+            .unwrap_or_default()
+            .into_iter();
+        let mut right_it = new_book
+            .sheets
+            .iter_mut()
+            .find(|(n, _)| *n == sheet)
+            .map(|(_, c)| std::mem::take(c))
+            .unwrap_or_default()
+            .into_iter();
+        let mut left = left_it.next();
+        let mut right = right_it.next();
+        while left.is_some() || right.is_some() {
+            let ord = match (&left, &right) {
+                (Some((lp, _)), Some((rp, _))) => lp.cmp(rp),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
                 (None, None) => break,
             };
-            if old_state != new_state {
-                diffs.push(XlsxCellDiff {
-                    sheet: sheet.to_owned(),
-                    cell: format_a1(pos.0, pos.1),
-                    old: old_state.cloned(),
-                    new: new_state.cloned(),
-                });
-            }
+            let (pos, old_state, new_state) = match ord {
+                Ordering::Equal => {
+                    let Some((lp, ls)) = left.take() else { break };
+                    let Some((_, rs)) = right.take() else { break };
+                    left = left_it.next();
+                    right = right_it.next();
+                    if ls == rs {
+                        continue;
+                    }
+                    (lp, Some(ls), Some(rs))
+                }
+                Ordering::Less => {
+                    let Some((lp, ls)) = left.take() else { break };
+                    left = left_it.next();
+                    (lp, Some(ls), None)
+                }
+                Ordering::Greater => {
+                    let Some((rp, rs)) = right.take() else { break };
+                    right = right_it.next();
+                    (rp, None, Some(rs))
+                }
+            };
+            cells.push(XlsxCellDiff {
+                sheet: sheet.clone(),
+                cell: format_a1(pos.0, pos.1),
+                old: old_state,
+                new: new_state,
+            });
         }
     }
-    Ok(diffs)
+
+    let defined_names = diff_defined_names(&old_book.defined_names, &new_book.defined_names);
+    Ok(XlsxWorkbookDiff {
+        cells,
+        defined_names,
+    })
+}
+
+fn cmp_named(a: &NamedEntry, b: &NamedEntry) -> Ordering {
+    a.sheet
+        .cmp(&b.sheet)
+        .then_with(|| cmp_ascii_ci(&a.name, &b.name))
+}
+
+#[cold]
+#[inline(never)]
+fn diff_defined_names(old: &[NamedEntry], new: &[NamedEntry]) -> Vec<XlsxDefinedNameDiff> {
+    let mut diffs = Vec::new();
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < old.len() || j < new.len() {
+        let (entry, old_v, new_v) = match (old.get(i), new.get(j)) {
+            (Some(l), Some(r)) => match cmp_named(l, r) {
+                Ordering::Equal => {
+                    i += 1;
+                    j += 1;
+                    if l.target == r.target {
+                        continue;
+                    }
+                    (r, Some(l.target.clone()), Some(r.target.clone()))
+                }
+                Ordering::Less => {
+                    i += 1;
+                    (l, Some(l.target.clone()), None)
+                }
+                Ordering::Greater => {
+                    j += 1;
+                    (r, None, Some(r.target.clone()))
+                }
+            },
+            (Some(l), None) => {
+                i += 1;
+                (l, Some(l.target.clone()), None)
+            }
+            (None, Some(r)) => {
+                j += 1;
+                (r, None, Some(r.target.clone()))
+            }
+            (None, None) => break,
+        };
+        diffs.push(XlsxDefinedNameDiff {
+            name: entry.name.clone(),
+            sheet: entry.sheet.clone(),
+            old: old_v,
+            new: new_v,
+        });
+    }
+    diffs
 }
 
 type SheetSnapshot = (String, Vec<(CellPos, XlsxCellState)>);
 pub(super) type SharedMasters = Vec<(u32, CellPos, String)>;
 
+struct NamedEntry {
+    sheet: Option<String>,
+    name: String,
+    target: String,
+}
+
+struct BookSnapshot {
+    sheets: Vec<SheetSnapshot>,
+    defined_names: Vec<NamedEntry>,
+}
+
+struct RangeFormula {
+    r1: usize,
+    c1: usize,
+    r2: usize,
+    c2: usize,
+    range_ref: String,
+    formula: String,
+    defined_names: Vec<(String, String)>,
+}
+
+fn parse_range_coords(text: &str) -> Option<(usize, usize, usize, usize)> {
+    let text = text.trim();
+    let (a, b) = text.split_once(':').unwrap_or((text, text));
+    let (r1, c1) = coordinate(a.trim())?;
+    let (r2, c2) = coordinate(b.trim())?;
+    Some((r1.min(r2), c1.min(c2), r1.max(r2), c1.max(c2)))
+}
+
 #[cold]
 #[inline(never)]
-fn inspect_workbook(bytes: &[u8], context: &Context) -> Result<Vec<SheetSnapshot>> {
+fn read_defined_names(book: &Book<'_>) -> Vec<DefinedNameDef> {
+    let mut defs = Vec::new();
+    if let Some(list) = book.document.root.child(&book.ns, "definedNames") {
+        for node in list.children_ns(&book.ns, "definedName") {
+            let Some(name) = node.attr_unqualified("name").filter(|n| !n.is_empty()) else {
+                continue;
+            };
+            let local_sheet_id = node
+                .attr_unqualified("localSheetId")
+                .and_then(|s| weavon_data::parse_usize(s.trim()));
+            defs.push(DefinedNameDef {
+                name: name.to_owned(),
+                local_sheet_id,
+                target: node.text().trim().to_owned(),
+            });
+        }
+    }
+    defs
+}
+
+fn resolve_defined_names(
+    formula: &str,
+    sheet_idx: usize,
+    sheet_names: &[String],
+    defs: &[DefinedNameDef],
+) -> Vec<(String, String)> {
+    expand_defined_names(formula, sheet_idx, sheet_names, defs, true).2
+}
+
+fn normalize_formula_text(raw: &str) -> String {
+    let trimmed = raw.strip_prefix('=').unwrap_or(raw);
+    if trimmed.is_empty() {
+        "=".to_owned()
+    } else {
+        weavon_data::concat2("=", trimmed)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn inspect_workbook(bytes: &[u8], context: &Context) -> Result<BookSnapshot> {
     let mut book = Book::open(bytes, context)?;
+    book.native = true;
     book.load(false, TextForm::default())?;
+    let sheet_names: Vec<String> = book.sheets.iter().map(|s| s.name.clone()).gather();
+    let defs = read_defined_names(&book);
+    let mut named_entries = Vec::with_capacity(defs.len());
+    for d in &defs {
+        named_entries.push(NamedEntry {
+            sheet: d
+                .local_sheet_id
+                .and_then(|idx| sheet_names.get(idx).cloned()),
+            name: d.name.clone(),
+            target: d.target.clone(),
+        });
+    }
+    named_entries.sort_cold_by(cmp_named);
+
     let mut snapshots = Vec::new();
-    for SheetRef { name, rel_id, .. } in std::mem::take(&mut book.sheets) {
+    for (sheet_idx, SheetRef { name, rel_id, .. }) in
+        std::mem::take(&mut book.sheets).into_iter().enumerate()
+    {
         context.check_deadline()?;
         let path = book.sheet_path(rel_id.as_deref())?;
         let part = book.package.read(&path)?;
@@ -196,8 +422,41 @@ fn inspect_workbook(bytes: &[u8], context: &Context) -> Result<Vec<SheetSnapshot
         if let Some(mut cells) = found {
             sort_keep_last(&mut cells, |cell| cell.place);
             let shared_masters = collect_shared_masters(&cells);
+            let mut range_formulas = Vec::new();
             for cell in &cells {
-                let state = cell_state(&book, cell, &shared_masters);
+                let Some(f) = cell.formula.as_deref() else {
+                    continue;
+                };
+                if !matches!(f.kind, FormulaKind::Array | FormulaKind::DataTable) {
+                    continue;
+                }
+                let Some(range_ref) = f.range_ref.as_deref().map(str::trim) else {
+                    continue;
+                };
+                let Some((r1, c1, r2, c2)) = parse_range_coords(range_ref) else {
+                    continue;
+                };
+                let raw = f.text.as_ref();
+                range_formulas.push(RangeFormula {
+                    r1,
+                    c1,
+                    r2,
+                    c2,
+                    range_ref: range_ref.to_owned(),
+                    formula: normalize_formula_text(raw),
+                    defined_names: resolve_defined_names(raw, sheet_idx, &sheet_names, &defs),
+                });
+            }
+            for cell in &cells {
+                let state = cell_state(
+                    &book,
+                    cell,
+                    sheet_idx,
+                    &sheet_names,
+                    &shared_masters,
+                    &range_formulas,
+                    &defs,
+                );
                 if state.formula.is_some()
                     || state.value != SheetValue::Empty
                     || state.cached.is_some()
@@ -208,7 +467,10 @@ fn inspect_workbook(bytes: &[u8], context: &Context) -> Result<Vec<SheetSnapshot
         }
         snapshots.push((name, entries));
     }
-    Ok(snapshots)
+    Ok(BookSnapshot {
+        sheets: snapshots,
+        defined_names: named_entries,
+    })
 }
 
 pub(super) fn collect_shared_masters(cells: &[SheetCell<'_>]) -> SharedMasters {
@@ -248,25 +510,51 @@ pub(super) fn resolve_formula_text(
 fn cell_state(
     book: &Book<'_>,
     cell: &SheetCell<'_>,
+    sheet_idx: usize,
+    sheet_names: &[String],
     shared_masters: &SharedMasters,
+    range_formulas: &[RangeFormula],
+    defs: &[DefinedNameDef],
 ) -> XlsxCellState {
     let decoded = decode_typed_value(book, cell);
+    let cached_of = || {
+        if cell.has_value && (decoded != SheetValue::Empty || cell.kind == CellKind::Formula) {
+            Some(decoded.clone())
+        } else {
+            None
+        }
+    };
     if let Some(formula) = &cell.formula {
         let raw = resolve_formula_text(cell, formula, shared_masters).unwrap_or_default();
-        let trimmed = raw.strip_prefix('=').unwrap_or(&raw);
-        let normalized = if trimmed.is_empty() {
-            "=".to_owned()
-        } else {
-            weavon_data::concat2("=", trimmed)
-        };
-        let cached =
-            if cell.has_value && (decoded != SheetValue::Empty || cell.kind == CellKind::Formula) {
-                Some(decoded)
-            } else {
-                None
-            };
+        let formula_ref = matches!(formula.kind, FormulaKind::Array | FormulaKind::DataTable)
+            .then(|| {
+                formula
+                    .range_ref
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
+            .flatten();
+        let defined_names = resolve_defined_names(&raw, sheet_idx, sheet_names, defs);
+        let cached = cached_of();
         return XlsxCellState {
-            formula: Some(normalized),
+            formula: Some(normalize_formula_text(&raw)),
+            formula_ref,
+            defined_names,
+            value: SheetValue::Empty,
+            uncached: cached.is_none(),
+            cached,
+        };
+    }
+    if let Some(rf) = range_formulas.iter().find(|rf| {
+        (rf.r1..=rf.r2).contains(&cell.place.0) && (rf.c1..=rf.c2).contains(&cell.place.1)
+    }) {
+        let cached = cached_of();
+        return XlsxCellState {
+            formula: Some(rf.formula.clone()),
+            formula_ref: Some(rf.range_ref.clone()),
+            defined_names: rf.defined_names.clone(),
             value: SheetValue::Empty,
             uncached: cached.is_none(),
             cached,
@@ -274,6 +562,8 @@ fn cell_state(
     }
     XlsxCellState {
         formula: None,
+        formula_ref: None,
+        defined_names: Vec::new(),
         value: decoded,
         cached: None,
         uncached: false,
@@ -303,7 +593,14 @@ pub(super) fn decode_typed_value(book: &Book<'_>, cell: &SheetCell<'_>) -> Sheet
             Some(shared) if !shared.text.is_empty() => SheetValue::String(shared.text.clone()),
             _ => SheetValue::Empty,
         },
-        CellKind::Formula | CellKind::Error => {
+        CellKind::Error => {
+            if value.is_empty() {
+                SheetValue::Empty
+            } else {
+                SheetValue::Error(value.to_owned())
+            }
+        }
+        CellKind::Formula => {
             if value.is_empty() {
                 SheetValue::Empty
             } else {
@@ -354,5 +651,105 @@ mod tests {
             diffs[0].new.as_ref().unwrap().value,
             SheetValue::Number("10".into())
         );
+    }
+
+    fn workbook_with_names(rows: &str, defined_names: &str) -> Vec<u8> {
+        let mut zip = weavon_archive::zip::ArchiveWriter::new();
+        let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let pkg = "http://schemas.openxmlformats.org/package/2006/relationships";
+        let types_ns = "http://schemas.openxmlformats.org/package/2006/content-types";
+        let sml = "application/vnd.openxmlformats-officedocument.spreadsheetml";
+        let _ = zip.write_deflated(
+            "[Content_Types].xml",
+            format!(
+                r#"<Types xmlns="{types_ns}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="{sml}.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="{sml}.worksheet+xml"/></Types>"#
+            )
+            .as_bytes(),
+        );
+        let _ = zip.write_deflated(
+            "_rels/.rels",
+            format!(
+                r#"<Relationships xmlns="{pkg}"><Relationship Id="rId1" Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>"#
+            )
+            .as_bytes(),
+        );
+        let _ = zip.write_deflated(
+            "xl/_rels/workbook.xml.rels",
+            format!(
+                r#"<Relationships xmlns="{pkg}"><Relationship Id="rId1" Type="{rel}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#
+            )
+            .as_bytes(),
+        );
+        let _ = zip.write_deflated(
+            "xl/workbook.xml",
+            format!(
+                r#"<workbook xmlns="{S}" xmlns:r="{rel}"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets><definedNames>{defined_names}</definedNames></workbook>"#
+            )
+            .as_bytes(),
+        );
+        let _ = zip.write_deflated(
+            "xl/worksheets/sheet1.xml",
+            format!(r#"<worksheet xmlns="{S}"><sheetData>{rows}</sheetData></worksheet>"#)
+                .as_bytes(),
+        );
+        zip.finish().unwrap()
+    }
+
+    #[test]
+    fn diff_xlsx_distinguishes_error_values_from_matching_text() {
+        let old_lit =
+            sheet(r#"<row r="1"><c r="A1" t="inlineStr"><is><t>#DIV/0!</t></is></c></row>"#);
+        let new_lit = sheet(r#"<row r="1"><c r="A1" t="e"><v>#DIV/0!</v></c></row>"#);
+        let lit_diffs = diff_xlsx(&old_lit, &new_lit, &Context::pure()).unwrap();
+        assert_eq!(lit_diffs.len(), 1, "{lit_diffs:?}");
+        assert!(lit_diffs[0].value_changed());
+        assert!(lit_diffs[0].has_formula_or_type_change());
+
+        let old_cached =
+            sheet(r#"<row r="1"><c r="A1" t="str"><f>1/0</f><v>#DIV/0!</v></c></row>"#);
+        let new_cached = sheet(r#"<row r="1"><c r="A1" t="e"><f>1/0</f><v>#DIV/0!</v></c></row>"#);
+        let cached_diffs = diff_xlsx(&old_cached, &new_cached, &Context::pure()).unwrap();
+        assert_eq!(cached_diffs.len(), 1, "{cached_diffs:?}");
+        assert!(cached_diffs[0].cached_changed());
+    }
+
+    #[test]
+    fn diff_xlsx_detects_array_range_shrink_and_defined_name_retarget() {
+        let wide_array = sheet(concat!(
+            r#"<row r="1"><c r="A1"><f t="array" ref="A1:A2">B1:B2*2</f><v>2</v></c><c r="B1"><v>1</v></c></row>"#,
+            r#"<row r="2"><c r="A2"><v>4</v></c><c r="B2"><v>2</v></c></row>"#,
+        ));
+        let narrow_array = sheet(concat!(
+            r#"<row r="1"><c r="A1"><f t="array" ref="A1">B1:B2*2</f><v>2</v></c><c r="B1"><v>1</v></c></row>"#,
+            r#"<row r="2"><c r="A2"><v>4</v></c><c r="B2"><v>2</v></c></row>"#,
+        ));
+        let array_diffs = diff_xlsx(&wide_array, &narrow_array, &Context::pure()).unwrap();
+        assert_eq!(array_diffs.len(), 2, "{array_diffs:?}");
+        assert_eq!(array_diffs[0].cell, "A1");
+        assert!(array_diffs[0].formula_changed());
+        assert_eq!(array_diffs[1].cell, "A2");
+        assert!(array_diffs[1].formula_changed());
+        assert!(array_diffs[1].value_changed());
+        assert!(array_diffs[1].cached_changed());
+
+        let rows = concat!(
+            r#"<row r="1"><c r="A1"><v>3</v></c><c r="B1"><f>Rate</f><v>3</v></c></row>"#,
+            r#"<row r="2"><c r="A2"><v>3</v></c></row>"#,
+        );
+        let old_name =
+            workbook_with_names(rows, r#"<definedName name="Rate">Data!$A$1</definedName>"#);
+        let new_name =
+            workbook_with_names(rows, r#"<definedName name="Rate">Data!$A$2</definedName>"#);
+        let name_diffs = diff_xlsx(&old_name, &new_name, &Context::pure()).unwrap();
+        assert_eq!(name_diffs.len(), 1, "{name_diffs:?}");
+        assert_eq!(name_diffs[0].cell, "B1");
+        assert!(name_diffs[0].formula_changed());
+
+        let imp_a = sheet(r#"<row r="1"><c r="A1"><v>2</v></c><c><f>A1*2</f><v>4</v></c></row>"#);
+        let imp_b = sheet(r#"<row r="1"><c r="A1"><v>2</v></c><c><f>A1*3</f><v>4</v></c></row>"#);
+        let imp_diffs = diff_xlsx(&imp_a, &imp_b, &Context::pure()).unwrap();
+        assert_eq!(imp_diffs.len(), 1, "{imp_diffs:?}");
+        assert_eq!(imp_diffs[0].cell, "B1");
+        assert!(imp_diffs[0].formula_changed());
     }
 }

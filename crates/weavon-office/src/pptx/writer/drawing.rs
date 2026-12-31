@@ -10,7 +10,7 @@ use weavon_core::{Diagnostic, LogMessage};
 use weavon_vector::SvgLimits;
 
 use super::super::reference::{
-    Bounds, COLOR_OVERRIDE, Layout, NAMESPACES, Reference, relationship, relative_target,
+    Bounds, Layout, Reference, color_override, namespaces, relationship, relative_target,
 };
 use super::{DocumentState, Heading, Slide, attr, check_depth};
 
@@ -58,10 +58,9 @@ pub(super) fn draw_slide<'d>(
     let mut shapes = String::new();
     let background = if let Some(url) = slide.attr.and_then(|attr| attr.get("background-image")) {
         let id = builder.image_rel(url)?;
-        weavon_data::concat3(
-            "<p:bg><p:bgPr><a:blipFill><a:blip r:embed=\"",
-            &id,
-            "\" /><a:stretch><a:fillRect /></a:stretch></a:blipFill><a:effectLst /></p:bgPr></p:bg>",
+        filled!(
+            r#"<p:bg><p:bgPr><a:blipFill><a:blip r:embed="{}" /><a:stretch><a:fillRect /></a:stretch></a:blipFill><a:effectLst /></p:bgPr></p:bg>"#,
+            id
         )
     } else {
         String::new()
@@ -196,7 +195,9 @@ fn metadata_paragraph(xml: &mut String, text: &str, authors: &str) {
         compact: true,
         ..Style::default()
     };
-    xml.push_str("<a:p><a:pPr lvl=\"0\" indent=\"0\" marL=\"0\"><a:buNone /></a:pPr>");
+    xml.push_str(xml!(
+        r#"<a:p><a:pPr lvl="0" indent="0" marL="0"><a:buNone /></a:pPr>"#
+    ));
     if !text.is_empty() {
         push_run(xml, text, style);
     }
@@ -449,26 +450,23 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         let (namespaces, color) = if self.reference.imported {
             (self.reference.slide_namespaces(self.layout, shapes), "")
         } else {
-            (NAMESPACES.to_owned(), COLOR_OVERRIDE)
+            (namespaces().to_owned(), color_override())
         };
         let open = if self.hidden {
             "<p:sld show=\"0\" "
         } else {
             "<p:sld "
         };
-        let xml = weavon_data::concat_slices(&[
+        let xml = filled!(
+            "{}{}><p:cSld>{}<p:spTree>{}{}</p:spTree></p:cSld>{}{}</p:sld>",
             open,
-            &namespaces,
-            "><p:cSld>",
+            namespaces,
             background,
-            "<p:spTree>",
             group,
             shapes,
-            "</p:spTree></p:cSld>",
             color,
-            &timing,
-            "</p:sld>",
-        ]);
+            timing
+        );
         self.state
             .charge(xml.len() + notes.as_ref().map_or(0, String::len))?;
         Ok(SlideOutput {
@@ -592,9 +590,10 @@ fn timing(animations: &[(usize, usize)]) -> String {
     if animations.is_empty() {
         return String::new();
     }
-    let mut xml = String::from(
-        r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>"#,
-    );
+    let mut xml = xml!(
+        r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>"#
+    )
+    .to_owned();
     let tpl = weavon_data::cold::get(weavon_data::cold::PPTX_TIMING);
     for (index, (shape, paragraph)) in animations.iter().copied().enumerate() {
         let event = (3 + index * 4) as u64;
@@ -623,34 +622,22 @@ fn timing(animations: &[(usize, usize)]) -> String {
         }
         xml.push_str(rest);
     }
-    xml.push_str("</p:childTnLst></p:cTn>");
-    for (condition, event) in [("prevCondLst", "onPrev"), ("nextCondLst", "onNext")] {
-        weavon_data::push_slices(
-            &mut xml,
-            &[
-                "<p:",
-                condition,
-                "><p:cond evt=\"",
-                event,
-                "\" delay=\"0\"><p:tgtEl><p:sldTgt /></p:tgtEl></p:cond></p:",
-                condition,
-                ">",
-            ],
-        );
-    }
-    xml.push_str("</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst><p:bldLst>");
+    xml.push_str(xml!("</p:childTnLst></p:cTn>"));
+    fill!(
+        &mut xml,
+        r#"<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt /></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt /></p:tgtEl></p:cond></p:nextCondLst></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst><p:bldLst>"#
+    );
     let mut previous = None;
     for (shape, _) in animations {
         if previous != Some(*shape) {
-            weavon_data::push_wrap_u64(
+            fill!(
                 &mut xml,
-                "<p:bldP spid=\"",
-                (*shape) as u64,
-                "\" grpId=\"0\" uiExpand=\"1\" build=\"p\" />",
+                r#"<p:bldP spid="{}" grpId="0" uiExpand="1" build="p" />"#,
+                *shape
             );
             previous = Some(*shape);
         }
     }
-    xml.push_str("</p:bldLst></p:timing>");
+    xml.push_str(xml!("</p:bldLst></p:timing>"));
     xml
 }

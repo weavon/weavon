@@ -779,7 +779,7 @@ fn sheet_value_to_header(cell: &SheetValue) -> String {
         SheetValue::Empty => String::new(),
         SheetValue::Bool(true) => "true".to_owned(),
         SheetValue::Bool(false) => "false".to_owned(),
-        SheetValue::Number(s) | SheetValue::String(s) => s.clone(),
+        SheetValue::Number(s) | SheetValue::String(s) | SheetValue::Error(s) => s.clone(),
     }
 }
 
@@ -788,7 +788,7 @@ fn sheet_value_to_merge(cell: &SheetValue) -> MergeValue {
         SheetValue::Empty => MergeValue::String(String::new()),
         SheetValue::Bool(b) => MergeValue::Bool(*b),
         SheetValue::Number(n) => MergeValue::Number(n.clone()),
-        SheetValue::String(s) => cell_to_value(s),
+        SheetValue::String(s) | SheetValue::Error(s) => cell_to_value(s),
     }
 }
 

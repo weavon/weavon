@@ -315,11 +315,11 @@ fn table_dyn(columns: usize, rows: &mut dyn Iterator<Item = Row>) -> Block {
     Block::Table(Box::new(Table {
         col_specs: vec![ColSpec::default(); columns],
         head: TableHead {
-            rows: rows.next().into_iter().collect(),
+            rows: rows.next().into_iter().gather(),
             ..TableHead::default()
         },
         bodies: vec![TableBody {
-            body: rows.collect(),
+            body: rows.gather(),
             ..TableBody::default()
         }],
         ..Table::default()

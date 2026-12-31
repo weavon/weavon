@@ -14,10 +14,6 @@ pub(super) const MAX_TEXT_CHARS: usize = 32_767;
 /// Excel accepts a formula of at most 8,192 characters.
 const MAX_FORMULA_CHARS: usize = 8_192;
 
-/// The attributes of a cell that describe its value: the type, and the
-/// cell and value metadata.
-const VALUE_ATTRS: [&str; 3] = ["t", "cm", "vm"];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Area {
     from: Cell,
@@ -245,7 +241,7 @@ impl Shown {
             Shown::Text(text) | Shown::Number(text) | Shown::Error(text) => text.clone(),
             Shown::Bool(true) => "TRUE".to_owned(),
             Shown::Bool(false) => "FALSE".to_owned(),
-            Shown::Formula(formula) => format!("={formula}"),
+            Shown::Formula(formula) => weavon_data::concat2("=", formula),
         }
     }
 
@@ -383,24 +379,32 @@ fn content(
             let (item, t) = (name("is"), name("t"));
             (
                 Some("inlineStr"),
-                format!("<{item}><{t}{space}>{}</{t}></{item}>", markup::text(text)),
+                filled!(
+                    "<{}><{}{}>{}</{}></{0}>",
+                    item,
+                    t,
+                    space,
+                    markup::text(text),
+                    t
+                ),
             )
         }
-        CellValue::Number(number) => {
-            let v = name("v");
-            (None, format!("<{v}>{}</{v}>", number_text(*number)?))
-        }
-        CellValue::Bool(value) => {
-            let v = name("v");
-            (Some("b"), format!("<{v}>{}</{v}>", u8::from(*value)))
-        }
-        CellValue::Formula(formula) => {
-            let f = name("f");
-            (
-                None,
-                format!("<{f}>{}</{f}>", markup::text(formula_text(formula)?)),
-            )
-        }
+        CellValue::Number(number) => (
+            None,
+            filled!("<{}>{}</{0}>", name("v"), number_text(*number)?),
+        ),
+        CellValue::Bool(value) => (
+            Some("b"),
+            filled!("<{}>{}</{0}>", name("v"), if *value { "1" } else { "0" }),
+        ),
+        CellValue::Formula(formula) => (
+            None,
+            filled!(
+                "<{}>{}</{0}>",
+                name("f"),
+                markup::text(formula_text(formula)?)
+            ),
+        ),
     })
 }
 
@@ -413,18 +417,22 @@ fn cell_bytes(
     value: &CellValue,
 ) -> EditResult<Vec<u8>> {
     let mut out = match old {
-        Some(old) => markup::open_tag_without(tree, old, &VALUE_ATTRS),
+        Some(old) => markup::open_tag_without(tree, old, "t|cm|vm"),
         None => {
-            let mut tag = format!(r#"<{} r="{cell}""#, tree.sibling_name(like, "c"));
+            let coord =
+                crate::xlsx::calc::format_a1(cell.row.get() as usize, cell.col.get() as usize);
+            let mut tag = filled!("<{} r=\"{}\"", tree.sibling_name(like, "c"), coord);
             if let Some(style) = style {
-                tag.push_str(&format!(r#" s="{}""#, markup::attr(style)));
+                fill!(&mut tag, " s=\"{}\"", markup::attr(style));
             }
             tag.into_bytes()
         }
     };
     let (kind, content) = content(tree, old.unwrap_or(like), value)?;
     if let Some(kind) = kind {
-        out.extend_from_slice(format!(r#" t="{kind}""#).as_bytes());
+        out.extend_from_slice(b" t=\"");
+        out.extend_from_slice(kind.as_bytes());
+        out.push(b'"');
     }
     if content.is_empty() {
         out.extend_from_slice(b"/>");
@@ -435,7 +443,9 @@ fn cell_bytes(
         );
         out.push(b'>');
         out.extend_from_slice(content.as_bytes());
-        out.extend_from_slice(format!("</{name}>").as_bytes());
+        out.extend_from_slice(b"</");
+        out.extend_from_slice(name.as_bytes());
+        out.push(b'>');
     }
     Ok(out)
 }
@@ -520,9 +530,11 @@ pub(super) fn plan(
                     ));
                 }
                 let name = tree.sibling_name(grid.data, "row");
-                let mut bytes = format!(r#"<{name} r="{number}">"#).into_bytes();
+                let mut bytes = filled!("<{} r=\"{}\">", name, number).into_bytes();
                 bytes.extend(content);
-                bytes.extend(format!("</{name}>").into_bytes());
+                bytes.extend_from_slice(b"</");
+                bytes.extend_from_slice(name.as_bytes());
+                bytes.push(b'>');
                 match later.first() {
                     Some(next) => {
                         let at = tree.outer(next.node).start;
@@ -591,7 +603,16 @@ fn plan_row(
         let (min, max) = (bound(min)?, bound(max)?);
         let low = new_cols.iter().copied().chain([min]).min()?;
         let high = new_cols.iter().copied().chain([max]).max()?;
-        ((low, high) != (min, max)).then(|| ("spans", format!("{low}:{high}")))
+        ((low, high) != (min, max)).then(|| {
+            (
+                "spans",
+                weavon_data::concat3(
+                    &weavon_data::usize_str(low as usize),
+                    ":",
+                    &weavon_data::usize_str(high as usize),
+                ),
+            )
+        })
     });
     if let Some(ext) = tree.child(row.node, Vocab::Spreadsheet, "extLst")
         && !appended.is_empty()

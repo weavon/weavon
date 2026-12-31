@@ -193,9 +193,9 @@ fn moved_end(word: &str, end: End, edit: RowEdit) -> EditResult<Option<String>> 
     if moved == row {
         return Ok(None);
     }
-    Ok(Some(format!(
-        "{}{moved}",
-        word.get(..digits).unwrap_or_default()
+    Ok(Some(weavon_data::concat2(
+        word.get(..digits).unwrap_or_default(),
+        &weavon_data::usize_str(moved as usize),
     )))
 }
 

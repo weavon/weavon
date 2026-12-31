@@ -9,32 +9,27 @@ impl Reference {
         let main_path = "ppt/presentation.xml".to_owned();
         let width = 9_144_000;
         let height = 6_858_000;
-        let main = weavon_data::concat_slices(&[
-            "<p:presentation ",
-            NAMESPACES,
-            "><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\" /></p:sldMasterIdLst><p:sldSz cx=\"",
-            &weavon_data::i64_str(width),
-            "\" cy=\"",
-            &weavon_data::i64_str(height),
-            "\" type=\"screen4x3\" /><p:notesSz cx=\"",
-            &weavon_data::i64_str(height),
-            "\" cy=\"",
-            &weavon_data::i64_str(width),
-            "\" />",
-            weavon_data::cold::get(weavon_data::cold::PPTX_PRESENTATION_END),
-        ]);
+        let main = filled!(
+            r#"<p:presentation {}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1" /></p:sldMasterIdLst><p:sldSz cx="{}" cy="{}" type="screen4x3" /><p:notesSz cx="{}" cy="{}" />{}"#,
+            namespaces(),
+            width,
+            height,
+            height,
+            width,
+            weavon_data::cold::get(weavon_data::cold::PPTX_PRESENTATION_END)
+        );
         let main = PartXml::parse(&main, &XmlBudget::for_document(context))
             .map_err(|error| Error::App(error.format_pandoc()))?;
         let mut reference = Self {
             parts: BTreeMap::new(),
             overrides: HashMap::from([(
                 main_path.clone(),
-                weavon_data::concat2(MIME, "presentationml.presentation.main+xml"),
+                weavon_data::concat2(mime_prefix(), "presentationml.presentation.main+xml"),
             )]),
             defaults: HashMap::from([
                 (
                     "rels".into(),
-                    "application/vnd.openxmlformats-package.relationships+xml".into(),
+                    xml!("application/vnd.openxmlformats-package.relationships+xml").into(),
                 ),
                 ("xml".into(), "application/xml".into()),
             ]),
@@ -86,21 +81,7 @@ impl Reference {
             &Layout::ALL,
             "slideLayout",
         );
-        for (kind, name, root, rest) in [
-            (
-                "presProps",
-                "presentationml.presProps",
-                "p:presentationPr",
-                " />",
-            ),
-            ("viewProps", "presentationml.viewProps", "p:viewPr", " />"),
-            (
-                "tableStyles",
-                "presentationml.tableStyles",
-                "a:tblStyleLst",
-                weavon_data::cold::get(weavon_data::cold::PPTX_TABLE_STYLES),
-            ),
-        ] {
+        let mut add_part = |kind: &str, name: &str, root: &str, rest: &str| {
             let file = weavon_data::concat2(kind, ".xml");
             reference.main_rels.push(relationship(
                 reference.main_rels.len() + 1,
@@ -111,9 +92,22 @@ impl Reference {
             reference.add_xml(
                 weavon_data::concat2("ppt/", &file),
                 name,
-                weavon_data::concat_slices(&["<", root, " ", NAMESPACES, rest]),
+                filled!("<{} {}{}", root, namespaces(), rest),
             );
-        }
+        };
+        add_part(
+            "presProps",
+            "presentationml.presProps",
+            "p:presentationPr",
+            " />",
+        );
+        add_part("viewProps", "presentationml.viewProps", "p:viewPr", " />");
+        add_part(
+            "tableStyles",
+            "presentationml.tableStyles",
+            "a:tblStyleLst",
+            weavon_data::cold::get(weavon_data::cold::PPTX_TABLE_STYLES),
+        );
         Ok(reference)
     }
 }

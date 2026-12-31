@@ -211,7 +211,6 @@ fn a_formula_edit_removes_the_calculation_chain() {
             "xl/calcChain.xml",
             "xl/workbook.xml",
             SALES,
-            DATA,
         ]
     );
     let text_only = edit(&input, &one("Sales/B1:B1", text("Total")));
@@ -225,46 +224,63 @@ fn a_formula_edit_removes_the_calculation_chain() {
 #[test]
 fn a_value_edit_recalculates_supported_formulas_and_clears_unsupported_results() {
     let input = workbook(TRANSITIONAL, true);
+    let sales_edit = edit(&input, &one("Sales/B2:B2", CellValue::Number(7.0)));
+    assert!(
+        part(sales_edit.bytes(), SALES).contains(r#"<c r="C2"><f>B2*2</f><v>14</v></c>"#),
+        "{}",
+        part(sales_edit.bytes(), SALES)
+    );
+    assert_eq!(
+        changed_entries(&input, sales_edit.bytes()),
+        ["xl/workbook.xml", SALES]
+    );
+    assert!(
+        sales_edit.warnings().is_empty(),
+        "{:?}",
+        sales_edit.warnings()
+    );
+
     let replace = XlsxEdit::ReplaceText {
-        target: CellTarget::Part(range("Data Sheet/A2:A2")),
-        find: "x".to_owned(),
-        replace: "y".to_owned(),
+        target: CellTarget::Part(range("Sales/B2:B2")),
+        find: "amount".to_owned(),
+        replace: "value".to_owned(),
         all: false,
     };
-    for (edit_of, expected_sales_c2) in [
-        (
-            one("Sales/B2:B2", CellValue::Number(7.0)),
-            r#"<c r="C2"><f>B2*2</f><v>14</v></c>"#,
-        ),
-        (replace, r#"<c r="C2" t="e"><f>B2*2</f><v>#VALUE!</v></c>"#),
+    let text_edit = edit(&input, &replace);
+    assert!(
+        part(text_edit.bytes(), SALES).contains(r#"<c r="C2" t="e"><f>B2*2</f><v>#VALUE!</v></c>"#),
+        "{}",
+        part(text_edit.bytes(), SALES)
+    );
+    assert_eq!(
+        changed_entries(&input, text_edit.bytes()),
+        ["xl/sharedStrings.xml", "xl/workbook.xml", SALES]
+    );
+
+    let data_edit = edit(&input, &one("Data Sheet/B2:B2", CellValue::Number(12.0)));
+    let data = part(data_edit.bytes(), DATA);
+    for cell in [
+        r#"<c r="B2"><v>12</v></c>"#,
+        r#"<c r="C2"><f t="shared" ref="C2:C3" si="0">B2*2</f><v>24</v></c>"#,
+        r#"<c r="C3"><f t="shared" si="0"/><v>10</v></c>"#,
+        r#"<c r="D4"><f t="array" ref="D4:D5">B2:B3*2</f></c>"#,
+        r#"<c r="D5"></c>"#,
     ] {
-        let outcome = edit(&input, &edit_of);
-        let output = outcome.bytes();
-        assert!(
-            part(output, SALES).contains(expected_sales_c2),
-            "{expected_sales_c2} not in {}",
-            part(output, SALES)
-        );
-        let data = part(output, DATA);
-        for cell in [
-            r#"<c r="B2"><v>10</v></c>"#,
-            r#"<c r="C2"><f t="shared" ref="C2:C3" si="0">B2*2</f><v>20</v></c>"#,
-            r#"<c r="C3"><f t="shared" si="0"/><v>10</v></c>"#,
-            r#"<c r="D4"><f t="array" ref="D4:D5">B2:B3*2</f></c>"#,
-            r#"<c r="D5"></c>"#,
-        ] {
-            assert!(data.contains(cell), "{cell} in {data}");
-        }
-        assert!(part(output, "xl/workbook.xml").contains(r#"fullCalcOnLoad="1""#));
-        assert!(
-            outcome
-                .warnings()
-                .iter()
-                .any(|w| w.code == crate::XLSX_FORMULA_UNCACHED_CODE && w.message.contains("D4")),
-            "expected uncached warning for array formula D4: {:?}",
-            outcome.warnings()
-        );
+        assert!(data.contains(cell), "{cell} in {data}");
     }
+    assert_eq!(
+        changed_entries(&input, data_edit.bytes()),
+        ["xl/workbook.xml", DATA]
+    );
+    assert!(part(data_edit.bytes(), "xl/workbook.xml").contains(r#"fullCalcOnLoad="1""#));
+    assert!(
+        data_edit
+            .warnings()
+            .iter()
+            .any(|w| w.code == crate::XLSX_FORMULA_UNCACHED_CODE && w.message.contains("D4")),
+        "expected uncached warning for array formula D4: {:?}",
+        data_edit.warnings()
+    );
 }
 
 #[test]
@@ -608,4 +624,116 @@ fn fill_reports_missing_keys_and_refuses_partial_formulas() {
     let outcome = fill_xlsx(&whole, &formula, FillMode::Strict, &options()).unwrap();
     assert!(part(outcome.bytes(), SALES).contains(r#"<c r="A5"><f>1+1</f><v>2</v></c>"#));
     assert!(part(outcome.bytes(), "xl/workbook.xml").contains(r#"fullCalcOnLoad="1""#));
+}
+
+fn custom_three_sheet_book(data_rows: &str, totals_rows: &str) -> Vec<u8> {
+    let base = workbook(TRANSITIONAL, false);
+    let s1 = format!(
+        r#"<worksheet xmlns="{s}"><sheetData>{data_rows}</sheetData></worksheet>"#,
+        s = TRANSITIONAL.s
+    );
+    let s2 = format!(
+        r#"<worksheet xmlns="{s}"><sheetData>{totals_rows}</sheetData></worksheet>"#,
+        s = TRANSITIONAL.s
+    );
+    let s3 = format!(
+        r#"<worksheet xmlns="{s}"><sheetData><row r="1"><c r="A1"><v>11</v></c></row></sheetData></worksheet>"#,
+        s = TRANSITIONAL.s
+    );
+    patched(
+        &base,
+        &[(SALES, Some(&s1)), (DATA, Some(&s2)), (REPORT, Some(&s3))],
+    )
+}
+
+#[test]
+fn edit_leaves_unrelated_worksheets_byte_identical_with_no_warnings() {
+    let sibling = custom_three_sheet_book(
+        r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>A1*2</f><v>4</v></c></row>"#,
+        r#"<row r="1"><c r="A1"><f>SIN(1.5707963267948966)</f><v>1</v></c></row>"#,
+    );
+    let out_sib = edit(&sibling, &one("Sales/A1:A1", CellValue::Number(10.0)));
+    assert_eq!(
+        changed_entries(&sibling, out_sib.bytes()),
+        ["xl/workbook.xml", SALES]
+    );
+    assert!(out_sib.warnings().is_empty(), "{:?}", out_sib.warnings());
+    assert!(part(out_sib.bytes(), DATA).contains("<v>1</v>"));
+
+    let constant = custom_three_sheet_book(
+        r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>A1*2</f><v>4</v></c></row>"#,
+        r#"<row r="1"><c r="A1" t="n"><f>Report!A1</f><v>11</v></c></row>"#,
+    );
+    let out_const = edit(&constant, &one("Sales/A1:A1", CellValue::Number(10.0)));
+    assert_eq!(
+        changed_entries(&constant, out_const.bytes()),
+        ["xl/workbook.xml", SALES]
+    );
+    assert!(
+        out_const.warnings().is_empty(),
+        "{:?}",
+        out_const.warnings()
+    );
+}
+
+#[test]
+fn edit_resolves_implicit_cell_and_row_coordinates_for_recalculation() {
+    let implicit = custom_three_sheet_book(
+        r#"<row r="1"><c r="A1"><v>2</v></c><c><f>A1*2</f><v>4</v></c><c r="C1"><f>B1+1</f><v>5</v></c></row><row><c><f>C1+10</f><v>15</v></c></row>"#,
+        "",
+    );
+    let out_imp = edit(&implicit, &one("Sales/A1:A1", CellValue::Number(10.0)));
+    let imp_xml = part(out_imp.bytes(), SALES);
+    assert!(imp_xml.contains("<c><f>A1*2</f><v>20</v></c>"), "{imp_xml}");
+    assert!(
+        imp_xml.contains(r#"<c r="C1"><f>B1+1</f><v>21</v></c>"#),
+        "{imp_xml}"
+    );
+    assert!(
+        imp_xml.contains("<c><f>C1+10</f><v>31</v></c>"),
+        "{imp_xml}"
+    );
+}
+
+#[test]
+fn edit_clears_data_table_followers_and_warns_dependents() {
+    let data_table = custom_three_sheet_book(
+        concat!(
+            r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>A1*2</f><v>4</v></c></row>"#,
+            r#"<row r="2"><c r="A2"><v>3</v></c><c r="B2"><f t="dataTable" ref="B2:B3" r1="A1"/><v>6</v></c><c r="C2"><f>B3+1</f><v>9</v></c></row>"#,
+            r#"<row r="3"><c r="A3"><v>4</v></c><c r="B3"><v>8</v></c></row>"#,
+        ),
+        "",
+    );
+    let out_dt = edit(&data_table, &one("Sales/A1:A1", CellValue::Number(10.0)));
+    let dt_xml = part(out_dt.bytes(), SALES);
+    assert!(
+        dt_xml.contains(r#"<c r="B1"><f>A1*2</f><v>20</v></c>"#),
+        "{dt_xml}"
+    );
+    assert!(!dt_xml.contains("<v>6</v>"), "B2 still stale: {dt_xml}");
+    assert!(
+        !dt_xml.contains("<v>8</v>"),
+        "B3 follower still stale: {dt_xml}"
+    );
+    assert!(
+        !dt_xml.contains("<v>9</v>"),
+        "C2 dependent still stale: {dt_xml}"
+    );
+    assert!(
+        out_dt
+            .warnings()
+            .iter()
+            .any(|w| w.code == crate::XLSX_FORMULA_UNCACHED_CODE && w.message.contains("B2")),
+        "expected B2 warning: {:?}",
+        out_dt.warnings()
+    );
+    assert!(
+        out_dt
+            .warnings()
+            .iter()
+            .any(|w| w.code == crate::XLSX_FORMULA_UNCACHED_CODE && w.message.contains("C2")),
+        "expected C2 warning: {:?}",
+        out_dt.warnings()
+    );
 }

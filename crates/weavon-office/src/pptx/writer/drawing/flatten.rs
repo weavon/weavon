@@ -148,7 +148,7 @@ pub(super) fn flatten_from<'a>(
         incremental,
         quote: false,
     };
-    let work: Vec<_> = blocks.rev().map(|block| Work::Block(block, base)).collect();
+    let work: Vec<_> = blocks.rev().map(|block| Work::Block(block, base)).gather();
     flatten_work(work, max_depth, notes)
 }
 

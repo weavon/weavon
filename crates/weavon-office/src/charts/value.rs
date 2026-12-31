@@ -28,8 +28,8 @@ impl Val {
         }
     }
 
-    pub(crate) fn get_any(&self, keys: &[&str]) -> Option<&Val> {
-        keys.iter().find_map(|key| self.get(key))
+    pub(crate) fn get_any(&self, keys: &str) -> Option<&Val> {
+        keys.split('|').find_map(|key| self.get(key))
     }
 
     pub(crate) fn as_text(&self) -> Option<&str> {

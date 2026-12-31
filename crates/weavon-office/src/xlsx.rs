@@ -30,7 +30,10 @@ mod worksheet;
 
 pub use book::sheet_cells;
 pub use calc::XLSX_FORMULA_UNCACHED_CODE;
-pub use inspect::{XlsxCellDiff, XlsxCellState, diff_xlsx};
+pub use inspect::{
+    XlsxCellDiff, XlsxCellState, XlsxDefinedNameDiff, XlsxWorkbookDiff, diff_xlsx,
+    diff_xlsx_workbook,
+};
 
 use book::{Book, SheetRef};
 use cells::{CellKind, SheetCell, StringItem, read_sheet, read_strings};
@@ -57,8 +60,10 @@ pub enum SheetValue {
     Bool(bool),
     /// Numeric cell lexeme (`t="n"` or default numeric cell).
     Number(String),
-    /// Text cell (`t="s"`, `t="inlineStr"`, `t="str"`, `t="e"`, or non-numeric fallback).
+    /// Text cell (`t="s"`, `t="inlineStr"`, `t="str"`, or non-numeric fallback).
     String(String),
+    /// Excel error cell (`t="e"`, for example `"#DIV/0!"`).
+    Error(String),
 }
 
 /// Extracted typed rows from a single `.xlsx` worksheet window.

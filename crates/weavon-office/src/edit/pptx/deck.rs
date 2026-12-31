@@ -153,7 +153,7 @@ impl SlideText {
                     .ok_or_else(|| edit_err!(Parse, "A paragraph has no part"))?;
                 paragraph_text(&part.tree, para.node)
             })
-            .collect()
+            .try_gather()
     }
 
     pub(super) fn shape_paragraph(
@@ -244,7 +244,7 @@ fn paragraph_text(tree: &Tree, node: usize) -> EditResult<String> {
     .map_err(|error| edit_err!(Parse, "A paragraph is not valid: {}", error))
 }
 
-const SHAPES: [&str; 4] = ["sp", "graphicFrame", "cxnSp", "pic"];
+use crate::texts::list_has;
 
 /// `mc:Fallback` holds a second form of the content of `mc:Choice` for a
 /// reader that does not support the choice, so the edit skips its elements.
@@ -263,7 +263,7 @@ fn visible(tree: &Tree) -> Vec<usize> {
 }
 
 fn is_shape(tree: &Tree, idx: usize) -> bool {
-    tree.vocab(idx) == Vocab::Presentation && SHAPES.contains(&tree.local(idx))
+    tree.vocab(idx) == Vocab::Presentation && list_has("sp|graphicFrame|cxnSp|pic", tree.local(idx))
 }
 
 fn paragraphs(tree: &Tree, holder: Holder) -> Vec<Para> {

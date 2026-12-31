@@ -75,14 +75,23 @@ fn embed(
     let frame = frame.unwrap_or_else(|| default_frame(deck.slide_size()));
     let parts = &mut session.parts;
     let types = ContentTypes::load(parts)?;
-    let number = free_number(parts, &types, &|n| {
-        vec![
-            format!("ppt/charts/chart{n}.xml"),
-            format!("ppt/embeddings/Microsoft_Excel_Worksheet{n}.xlsx"),
-        ]
-    })?;
-    let chart = format!("ppt/charts/chart{number}.xml");
-    let embedding = format!("ppt/embeddings/Microsoft_Excel_Worksheet{number}.xlsx");
+    let chart_path = |n: u32| {
+        weavon_data::concat3(
+            "ppt/charts/chart",
+            &weavon_data::usize_str(n as usize),
+            ".xml",
+        )
+    };
+    let embed_path = |n: u32| {
+        weavon_data::concat3(
+            "ppt/embeddings/Microsoft_Excel_Worksheet",
+            &weavon_data::usize_str(n as usize),
+            ".xlsx",
+        )
+    };
+    let number = free_number(parts, &types, &|n| vec![chart_path(n), embed_path(n)])?;
+    let chart = chart_path(number);
+    let embedding = embed_path(number);
     let at = xml::top_left().ok_or_else(|| edit_err!(Parse, "The sheet has no cell A1"))?;
     let placed = xml::place(spec, DATA_SHEET, at)?;
     let workbook = xml::workbook(DATA_SHEET, &xml::table(spec))

@@ -83,7 +83,7 @@ impl<'c> Builder<'_, '_, 'c> {
             .iter()
             .rev()
             .map(|inline| Run::Inline(inline, depth, base))
-            .collect();
+            .gather();
         let mut out = RunWriter::new(xml, base);
         out.text(prefix, base);
         let limit = super::super::output_limit(self.state.context);

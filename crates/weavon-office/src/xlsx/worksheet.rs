@@ -55,7 +55,7 @@ fn open_sheet<'a>(
             {
                 found
             } else {
-                let available: Vec<&str> = sheets.iter().map(|sheet| sheet.name.as_str()).collect();
+                let available: Vec<&str> = sheets.iter().map(|sheet| sheet.name.as_str()).gather();
                 return Err(crate::BoxError::from(Error::App(
                     weavon_core::shared::text_owned(weavon_data::concat5(
                         "sheet `",
@@ -237,7 +237,7 @@ where
         cells: selected
             .iter()
             .map(|&idx| first_row_cells.get(idx).cloned().unwrap_or_default())
-            .collect(),
+            .gather(),
         ..Row::default()
     });
     for row_idx in (window.start_row + 1)..=window.end_row {
@@ -347,46 +347,23 @@ pub(super) fn parse_excel_bool(value: &str) -> Option<bool> {
 }
 
 fn decode_sheet_value(book: &mut Book<'_>, cell: &SheetCell<'_>) -> Result<SheetValue> {
-    let text = |text: String| {
-        if text.is_empty() {
-            SheetValue::Empty
-        } else {
-            SheetValue::String(text)
+    let decoded = super::inspect::decode_typed_value(book, cell);
+    let bytes = match (&decoded, cell.kind) {
+        (SheetValue::String(s), CellKind::Shared) => Some((s.len() as u64, true)),
+        (SheetValue::String(s) | SheetValue::Number(s) | SheetValue::Error(s), _) => {
+            Some((s.len() as u64, false))
         }
+        _ => None,
     };
-    let value = &*cell.value;
-    Ok(match cell.kind {
-        CellKind::Inline => match &cell.item {
-            Some(item) => {
-                let item = SharedText::from_item(item, TextForm::default());
-                book.charge(item.bytes, "Cell text exceeds the output limit")?;
-                text(item.text)
-            }
-            None => SheetValue::Empty,
-        },
-        CellKind::Bool => match parse_excel_bool(value) {
-            Some(value) => SheetValue::Bool(value),
-            None => text(value.to_owned()),
-        },
-        CellKind::Shared => match lookup_shared_string(value, &book.strings) {
-            Some(shared) => {
-                let (shown, bytes) = (shared.text.clone(), shared.bytes);
-                book.charge(bytes, "Shared strings exceed the output limit")?;
-                text(shown)
-            }
-            None => SheetValue::Empty,
-        },
-        CellKind::Number | CellKind::Formula | CellKind::Error | CellKind::Other => {
-            book.charge(value.len() as u64, "Cell text exceeds the output limit")?;
-            if !matches!(cell.kind, CellKind::Formula | CellKind::Error)
-                && (is_shortest_decimal(value) || read_double(value).is_some())
-            {
-                SheetValue::Number(value.trim().to_owned())
-            } else {
-                text(value.to_owned())
-            }
-        }
-    })
+    if let Some((n, shared)) = bytes {
+        let msg = if shared {
+            "Shared strings exceed the output limit"
+        } else {
+            "Cell text exceeds the output limit"
+        };
+        book.charge(n, msg)?;
+    }
+    Ok(decoded)
 }
 
 fn decode_cell(book: &mut Book<'_>, cell: Option<&SheetCell<'_>>) -> Result<Cell> {

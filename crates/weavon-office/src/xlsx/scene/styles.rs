@@ -122,7 +122,7 @@ impl Colors {
             .chain(&PALETTE)
             .copied()
             .map(rgb)
-            .collect();
+            .gather();
         let custom = root
             .and_then(|root| root.child(ns, "colors"))
             .and_then(|colors| colors.child(ns, "indexedColors"));
@@ -131,7 +131,7 @@ impl Colors {
                 *slot = color.attr_unqualified("rgb").and_then(hex).unwrap_or(*slot);
             }
         }
-        let mut colors: Vec<Color> = THEME.into_iter().map(rgb).collect();
+        let mut colors: Vec<Color> = THEME.into_iter().map(rgb).gather();
         let scheme = theme
             .and_then(|theme| theme.child_local("themeElements"))
             .and_then(|elements| elements.child_local("clrScheme"));

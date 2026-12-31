@@ -90,7 +90,7 @@ fn read_pptx_inner(bytes: &[u8], options: &ReaderOptions, context: &mut Context)
         .iter()
         .enumerate()
         .map(|(index, path)| (path.clone(), index + 1))
-        .collect();
+        .gather();
     let mut reader = SlideReader {
         package,
         context,
@@ -251,7 +251,7 @@ impl SlideReader<'_, '_> {
                             weavon_core::shared::text_from(name),
                         )
                     })
-                    .collect(),
+                    .gather(),
             ),
             title,
         ));
@@ -491,7 +491,7 @@ impl SlideReader<'_, '_> {
                                 blocks,
                             )
                         })
-                        .collect(),
+                        .gather(),
                 ),
             );
         }

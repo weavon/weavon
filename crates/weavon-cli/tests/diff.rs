@@ -7,10 +7,14 @@
 )]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(feature = "office-edit")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
-use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
+use weavon_archive::zip::ArchiveWriter;
+#[cfg(feature = "office-edit")]
+use weavon_archive::zip::{Archive, ArchiveLimits};
 
 const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
 const MAIN_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -24,7 +28,7 @@ struct TestDir(PathBuf);
 impl TestDir {
     fn new(label: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
-            "weavon-ec7-{label}-{}-{:?}",
+            "weavon-xlsx-diff-{label}-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -104,6 +108,7 @@ fn build_xlsx(sheets: &[(&str, &str)], calc_pr: &str) -> Vec<u8> {
     zip.finish().unwrap()
 }
 
+#[cfg(feature = "office-edit")]
 fn read_part(path: &Path, entry: &str) -> String {
     let bytes = fs::read(path).unwrap();
     let mut archive = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
@@ -409,5 +414,283 @@ fn xlsx_edit_recalculates_dependent_chain_and_warns_on_unsupported_formula() {
     assert!(
         read_unsup_err.contains("W_XLSX_FORMULA_UNCACHED") && read_unsup_err.contains("C1"),
         "expected W_XLSX_FORMULA_UNCACHED on read after edit: {read_unsup_err}"
+    );
+}
+
+fn build_xlsx_with_names(sheets: &[(&str, &str)], defined_names: &str) -> Vec<u8> {
+    let extra = if defined_names.is_empty() {
+        String::new()
+    } else {
+        format!("<definedNames>{defined_names}</definedNames>")
+    };
+    build_xlsx(sheets, &extra)
+}
+
+#[test]
+fn xlsx_diff_distinguishes_error_cells_from_text_in_json_and_criticmarkup() {
+    let dir = TestDir::new("diff-error-type");
+    let text_err = r#"<row r="1"><c r="A1" t="inlineStr"><is><t>#DIV/0!</t></is></c></row>"#;
+    let real_err = r#"<row r="1"><c r="A1" t="e"><v>#DIV/0!</v></c></row>"#;
+    dir.write("text_err.xlsx", &build_xlsx(&[("Data", text_err)], ""));
+    dir.write("real_err.xlsx", &build_xlsx(&[("Data", real_err)], ""));
+
+    let err_json = dir.run(&[
+        "diff",
+        "text_err.xlsx",
+        "real_err.xlsx",
+        "--exit-code",
+        "--json",
+    ]);
+    assert_eq!(err_json.status.code(), Some(1), "error diff JSON exit code");
+    let parsed: serde_json::Value = serde_json::from_slice(&err_json.stdout).unwrap();
+    let cells = parsed["xlsx_cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 1, "{cells:?}");
+    assert_eq!(cells[0]["old_value"]["type"], "string");
+    assert_eq!(cells[0]["new_value"]["type"], "error");
+    assert_eq!(cells[0]["value_changed"], true);
+
+    let err_cm = dir.run(&[
+        "diff",
+        "text_err.xlsx",
+        "real_err.xlsx",
+        "--exit-code",
+        "--stats",
+        "-t",
+        "criticmarkup",
+    ]);
+    assert_eq!(
+        err_cm.status.code(),
+        Some(1),
+        "error diff criticmarkup exit code"
+    );
+    let err_cm_stderr = String::from_utf8_lossy(&err_cm.stderr);
+    assert!(
+        err_cm_stderr.contains("Changed Data!A1") && !err_cm_stderr.contains("0 modified"),
+        "expected modified block and Data!A1 in stats: {err_cm_stderr}"
+    );
+
+    let cached_str = r#"<row r="1"><c r="A1" t="str"><f>1/0</f><v>#DIV/0!</v></c></row>"#;
+    let cached_err = r#"<row r="1"><c r="A1" t="e"><f>1/0</f><v>#DIV/0!</v></c></row>"#;
+    dir.write("cached_str.xlsx", &build_xlsx(&[("Data", cached_str)], ""));
+    dir.write("cached_err.xlsx", &build_xlsx(&[("Data", cached_err)], ""));
+    let cached_json = dir.run(&[
+        "diff",
+        "cached_str.xlsx",
+        "cached_err.xlsx",
+        "--exit-code",
+        "--json",
+    ]);
+    assert_eq!(cached_json.status.code(), Some(1), "cachedError exit code");
+    let parsed: serde_json::Value = serde_json::from_slice(&cached_json.stdout).unwrap();
+    let cells = parsed["xlsx_cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 1, "{cells:?}");
+    assert_eq!(cells[0]["old_cached"]["type"], "string");
+    assert_eq!(cells[0]["new_cached"]["type"], "error");
+    assert_eq!(cells[0]["cached_changed"], true);
+}
+
+#[test]
+fn xlsx_diff_detects_array_range_and_defined_name_retarget() {
+    let dir = TestDir::new("diff-scope");
+    let wide_arr = concat!(
+        r#"<row r="1"><c r="A1"><f t="array" ref="A1:A2">B1:B2*2</f><v>2</v></c><c r="B1"><v>1</v></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>4</v></c><c r="B2"><v>2</v></c></row>"#,
+    );
+    let narrow_arr = concat!(
+        r#"<row r="1"><c r="A1"><f t="array" ref="A1">B1:B2*2</f><v>2</v></c><c r="B1"><v>1</v></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>4</v></c><c r="B2"><v>2</v></c></row>"#,
+    );
+    dir.write("arr_wide.xlsx", &build_xlsx(&[("Data", wide_arr)], ""));
+    dir.write("arr_narrow.xlsx", &build_xlsx(&[("Data", narrow_arr)], ""));
+    let arr_json = dir.run(&[
+        "diff",
+        "arr_wide.xlsx",
+        "arr_narrow.xlsx",
+        "--exit-code",
+        "--json",
+    ]);
+    assert_eq!(arr_json.status.code(), Some(1), "arrayref exit code");
+    let parsed: serde_json::Value = serde_json::from_slice(&arr_json.stdout).unwrap();
+    let cells = parsed["xlsx_cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 2, "{cells:?}");
+    assert_eq!(cells[0]["cell"], "A1");
+    assert_eq!(cells[0]["formula_changed"], true);
+    assert_eq!(cells[1]["cell"], "A2");
+    assert_eq!(cells[1]["formula_changed"], true);
+
+    let named_rows = concat!(
+        r#"<row r="1"><c r="A1"><v>3</v></c><c r="B1"><f>Rate</f><v>3</v></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>3</v></c></row>"#,
+    );
+    dir.write(
+        "rate_a1.xlsx",
+        &build_xlsx_with_names(
+            &[("Data", named_rows)],
+            r#"<definedName name="Rate">Data!$A$1</definedName>"#,
+        ),
+    );
+    dir.write(
+        "rate_a2.xlsx",
+        &build_xlsx_with_names(
+            &[("Data", named_rows)],
+            r#"<definedName name="Rate">Data!$A$2</definedName>"#,
+        ),
+    );
+    let retarget_json = dir.run(&[
+        "diff",
+        "rate_a1.xlsx",
+        "rate_a2.xlsx",
+        "--exit-code",
+        "--json",
+    ]);
+    assert_eq!(retarget_json.status.code(), Some(1), "retarget exit code");
+    let parsed: serde_json::Value = serde_json::from_slice(&retarget_json.stdout).unwrap();
+    let cells = parsed["xlsx_cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 1, "{cells:?}");
+    assert_eq!(cells[0]["cell"], "B1");
+    assert_eq!(cells[0]["formula_changed"], true);
+}
+
+#[test]
+fn xlsx_diff_emits_structured_diagnostics_for_uncached_formulas() {
+    let dir = TestDir::new("diff-uncached-diags");
+    let cached_sin = r#"<row r="1"><c r="A1"><f>SIN(1.5707963267948966)</f><v>1</v></c></row>"#;
+    let uncached_sin = r#"<row r="1"><c r="A1"><f>SIN(1.5707963267948966)</f></c></row>"#;
+    dir.write("sin_cached.xlsx", &build_xlsx(&[("Data", cached_sin)], ""));
+    dir.write(
+        "sin_uncached.xlsx",
+        &build_xlsx(&[("Data", uncached_sin)], ""),
+    );
+
+    let one_uncached = dir.run(&[
+        "diff",
+        "sin_cached.xlsx",
+        "sin_uncached.xlsx",
+        "--exit-code",
+        "--json",
+    ]);
+    assert_eq!(one_uncached.status.code(), Some(1));
+    let parsed: serde_json::Value = serde_json::from_slice(&one_uncached.stdout).unwrap();
+    let diags = parsed["diagnostics"]
+        .as_array()
+        .expect("diagnostics array missing in diff --json");
+    assert!(
+        diags.iter().any(|d| d["code"] == "W_XLSX_FORMULA_UNCACHED"),
+        "expected W_XLSX_FORMULA_UNCACHED in diff --json diagnostics: {diags:?}"
+    );
+
+    let both_uncached = dir.run(&[
+        "diff",
+        "sin_uncached.xlsx",
+        "sin_uncached.xlsx",
+        "--exit-code",
+        "--json",
+    ]);
+    assert_eq!(both_uncached.status.code(), Some(0));
+    let parsed: serde_json::Value = serde_json::from_slice(&both_uncached.stdout).unwrap();
+    assert_eq!(parsed["xlsx_cells"].as_array().unwrap().len(), 0);
+    let diags = parsed["diagnostics"]
+        .as_array()
+        .expect("diagnostics array missing when both sides lack cache");
+    assert!(
+        diags.iter().any(|d| d["code"] == "W_XLSX_FORMULA_UNCACHED"),
+        "expected W_XLSX_FORMULA_UNCACHED when both sides lack cache: {diags:?}"
+    );
+
+    let plain_conv = dir.run(&["sin_uncached.xlsx", "-t", "json"]);
+    assert_eq!(plain_conv.status.code(), Some(0));
+    let conv_json: serde_json::Value = serde_json::from_slice(&plain_conv.stdout).unwrap();
+    assert!(conv_json.get("pandoc-api-version").is_some());
+    assert!(conv_json.get("diagnostics").is_none());
+    assert!(conv_json.get("xlsx_cells").is_none());
+}
+
+#[cfg(feature = "office-edit")]
+#[test]
+fn xlsx_edit_handles_blank_aggregates_and_signed_zero() {
+    let dir = TestDir::new("edit-blank-zero");
+
+    let blank_rows = concat!(
+        r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>Z1</f><v>0</v></c>"#,
+        r#"<c r="C1"><f>COUNT(A1:B1)</f><v>2</v></c>"#,
+        r#"<c r="D1"><f>AVERAGE(A1:B1)</f><v>1</v></c>"#,
+        r#"<c r="E1"><f>COUNTA(A1:B1)</f><v>2</v></c></row>"#,
+    );
+    dir.write("blank.xlsx", &build_xlsx(&[("Data", blank_rows)], ""));
+    let out = dir.run(&[
+        "edit",
+        "set-cell",
+        "blank.xlsx",
+        "--at",
+        "Data/A1",
+        "--value",
+        "10",
+        "-o",
+        "blank_out.xlsx",
+        "--json",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let xml = read_part(&dir.0.join("blank_out.xlsx"), "xl/worksheets/sheet1.xml");
+    assert!(xml.contains(r#"<c r="B1"><f>Z1</f><v>0</v></c>"#), "{xml}");
+    assert!(
+        xml.contains(r#"<c r="C1"><f>COUNT(A1:B1)</f><v>2</v></c>"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<c r="D1"><f>AVERAGE(A1:B1)</f><v>5</v></c>"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<c r="E1"><f>COUNTA(A1:B1)</f><v>2</v></c>"#),
+        "{xml}"
+    );
+
+    let precision_rows = concat!(
+        r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>A1/2</f><v>1</v></c>"#,
+        r#"<c r="C1"><f>IF(A1*0=0,1,0)</f><v>1</v></c>"#,
+        r#"<c r="D1"><f>IF(-A1*0=0,1,0)</f><v>1</v></c></row>"#,
+    );
+    dir.write(
+        "precision.xlsx",
+        &build_xlsx(&[("Data", precision_rows)], ""),
+    );
+    let out = dir.run(&[
+        "edit",
+        "set-cell",
+        "precision.xlsx",
+        "--at",
+        "Data/A1",
+        "--value",
+        "10",
+        "-o",
+        "precision_out.xlsx",
+        "--json",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let xml = read_part(
+        &dir.0.join("precision_out.xlsx"),
+        "xl/worksheets/sheet1.xml",
+    );
+    assert!(
+        xml.contains(r#"<c r="B1"><f>A1/2</f><v>5</v></c>"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<c r="C1"><f>IF(A1*0=0,1,0)</f><v>1</v></c>"#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r#"<c r="D1"><f>IF(-A1*0=0,1,0)</f><v>1</v></c>"#),
+        "{xml}"
     );
 }

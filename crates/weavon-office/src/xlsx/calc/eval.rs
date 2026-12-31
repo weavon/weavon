@@ -1,5 +1,96 @@
-use super::super::coordinate;
-use super::{CalcBook, CalcValue, MAX_COL, MAX_ROW, MAX_STEPS, cell_key, parse_error_code};
+use std::cmp::Ordering;
+
+use super::{
+    CalcBook, CalcValue, MAX_COL, MAX_STEPS, cell_key, cmp_ascii_ci_fold, find_sheet_idx,
+    norm_zero, parse_a1_bytes, parse_error_code, scan_error_end, scan_ident_end, scan_number_end,
+    scan_quoted, scan_quoted_end, scan_sheet_prefix,
+};
+use crate::texts::list_pos_ci;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+enum FnId {
+    If,
+    Sum,
+    Average,
+    Min,
+    Max,
+    Product,
+    Count,
+    CountA,
+    And,
+    Or,
+    Concat,
+    Concatenate,
+    Not,
+    IfError,
+    Abs,
+    Int,
+    Sqrt,
+    Round,
+    RoundUp,
+    RoundDown,
+    Mod,
+    Power,
+    Len,
+    Lower,
+    Upper,
+    Trim,
+    IsBlank,
+    IsNumber,
+    IsText,
+    IsError,
+    IsNa,
+}
+
+impl FnId {
+    const ALL: [Self; 31] = [
+        Self::If,
+        Self::Sum,
+        Self::Average,
+        Self::Min,
+        Self::Max,
+        Self::Product,
+        Self::Count,
+        Self::CountA,
+        Self::And,
+        Self::Or,
+        Self::Concat,
+        Self::Concatenate,
+        Self::Not,
+        Self::IfError,
+        Self::Abs,
+        Self::Int,
+        Self::Sqrt,
+        Self::Round,
+        Self::RoundUp,
+        Self::RoundDown,
+        Self::Mod,
+        Self::Power,
+        Self::Len,
+        Self::Lower,
+        Self::Upper,
+        Self::Trim,
+        Self::IsBlank,
+        Self::IsNumber,
+        Self::IsText,
+        Self::IsError,
+        Self::IsNa,
+    ];
+
+    fn parse(raw_name: &str) -> Option<Self> {
+        let stripped =
+            if raw_name.len() > 6 && raw_name.as_bytes()[..6].eq_ignore_ascii_case(b"_XLFN.") {
+                &raw_name[6..]
+            } else {
+                raw_name
+            };
+        let names = xml!(
+            "IF|SUM|AVERAGE|MIN|MAX|PRODUCT|COUNT|COUNTA|AND|OR|CONCAT|CONCATENATE|NOT|IFERROR|ABS|INT|SQRT|ROUND|ROUNDUP|ROUNDDOWN|MOD|POWER|LEN|LOWER|UPPER|TRIM|ISBLANK|ISNUMBER|ISTEXT|ISERROR|ISNA"
+        );
+        list_pos_ci(names, stripped).and_then(|idx| Self::ALL.get(idx).copied())
+    }
+}
 
 enum Arg {
     Value(CalcValue),
@@ -12,6 +103,8 @@ enum Arg {
     },
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn evaluate_formula(
     book: &mut CalcBook,
     sheet: usize,
@@ -25,7 +118,13 @@ pub(super) fn evaluate_formula(
         pos: 0,
         depth,
     };
-    eval.evaluate_root()
+    eval.skip_ws();
+    if eval.peek() == Some(b'=') {
+        eval.pos += 1;
+    }
+    let val = eval.parse_expr(1)?;
+    eval.skip_ws();
+    (eval.pos == eval.src.len()).then_some(val)
 }
 
 struct Evaluator<'a> {
@@ -37,18 +136,6 @@ struct Evaluator<'a> {
 }
 
 impl Evaluator<'_> {
-    #[cold]
-    #[inline(never)]
-    fn evaluate_root(&mut self) -> Option<CalcValue> {
-        self.skip_ws();
-        if self.peek() == Some(b'=') {
-            self.pos += 1;
-        }
-        let val = self.parse_cmp()?;
-        self.skip_ws();
-        (self.pos == self.src.len()).then_some(val)
-    }
-
     fn skip_ws(&mut self) {
         while self.pos < self.src.len() && self.src[self.pos].is_ascii_whitespace() {
             self.pos += 1;
@@ -61,122 +148,52 @@ impl Evaluator<'_> {
 
     #[cold]
     #[inline(never)]
-    fn parse_cmp(&mut self) -> Option<CalcValue> {
-        let mut left = self.parse_concat()?;
-        loop {
-            self.skip_ws();
-            let op = match self.src.get(self.pos..) {
-                Some([b'<', b'>', ..]) => {
-                    self.pos += 2;
-                    0u8
-                }
-                Some([b'<', b'=', ..]) => {
-                    self.pos += 2;
-                    1u8
-                }
-                Some([b'>', b'=', ..]) => {
-                    self.pos += 2;
-                    2u8
-                }
-                Some([b'=', ..]) => {
-                    self.pos += 1;
-                    3u8
-                }
-                Some([b'<', ..]) => {
-                    self.pos += 1;
-                    4u8
-                }
-                Some([b'>', ..]) => {
-                    self.pos += 1;
-                    5u8
-                }
-                _ => break,
-            };
-            let right = self.parse_concat()?;
-            left = eval_cmp(left, right, op);
-        }
-        Some(left)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn parse_concat(&mut self) -> Option<CalcValue> {
-        let mut left = self.parse_add()?;
-        loop {
-            self.skip_ws();
-            if self.peek() != Some(b'&') {
-                break;
-            }
-            self.pos += 1;
-            let right = self.parse_add()?;
-            left = match (left.as_text(), right.as_text()) {
-                (Ok(mut a), Ok(b)) => {
-                    a.push_str(&b);
-                    CalcValue::Text(a)
-                }
-                (Err(e), _) | (_, Err(e)) => CalcValue::Error(e),
-            };
-        }
-        Some(left)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn parse_add(&mut self) -> Option<CalcValue> {
-        let mut left = self.parse_mul()?;
-        loop {
-            self.skip_ws();
-            let Some(op @ (b'+' | b'-')) = self.peek() else {
-                break;
-            };
-            self.pos += 1;
-            let right = self.parse_mul()?;
-            left = eval_arith(left, right, op)?;
-        }
-        Some(left)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn parse_mul(&mut self) -> Option<CalcValue> {
-        let mut left = self.parse_pow()?;
-        loop {
-            self.skip_ws();
-            let Some(op @ (b'*' | b'/')) = self.peek() else {
-                break;
-            };
-            self.pos += 1;
-            let right = self.parse_pow()?;
-            left = eval_arith(left, right, op)?;
-        }
-        Some(left)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn parse_pow(&mut self) -> Option<CalcValue> {
+    fn parse_expr(&mut self, min_prec: u8) -> Option<CalcValue> {
         let mut left = self.parse_unary()?;
         loop {
             self.skip_ws();
-            if self.peek() != Some(b'^') {
+            let (prec, op, len) = match self.src.get(self.pos..) {
+                Some([b'<', b'>', ..]) => (1u8, 0u8, 2usize),
+                Some([b'<', b'=', ..]) => (1, 1, 2),
+                Some([b'>', b'=', ..]) => (1, 2, 2),
+                Some([b'=', ..]) => (1, 3, 1),
+                Some([b'<', ..]) => (1, 4, 1),
+                Some([b'>', ..]) => (1, 5, 1),
+                Some([b'&', ..]) => (2, b'&', 1),
+                Some([b'+', ..]) => (3, b'+', 1),
+                Some([b'-', ..]) => (3, b'-', 1),
+                Some([b'*', ..]) => (4, b'*', 1),
+                Some([b'/', ..]) => (4, b'/', 1),
+                Some([b'^', ..]) => (5, b'^', 1),
+                _ => break,
+            };
+            if prec < min_prec {
                 break;
             }
-            self.pos += 1;
-            let right = self.parse_unary()?;
-            left = eval_arith(left, right, b'^')?;
+            self.pos += len;
+            let right = self.parse_expr(prec + 1)?;
+            left = match prec {
+                1 => eval_cmp(left, right, op),
+                2 => match (left.as_text(), right.as_text()) {
+                    (Ok(mut a), Ok(b)) => {
+                        a.push_str(&b);
+                        CalcValue::Text(a)
+                    }
+                    (Err(e), _) | (_, Err(e)) => CalcValue::Error(e),
+                },
+                _ => eval_arith(left, right, op)?,
+            };
         }
         Some(left)
     }
 
-    #[cold]
-    #[inline(never)]
     fn parse_unary(&mut self) -> Option<CalcValue> {
         self.skip_ws();
         let mut out = match self.peek() {
             Some(op @ (b'+' | b'-')) => {
                 self.pos += 1;
                 match self.parse_unary()?.as_number() {
-                    Ok(n) => CalcValue::Number(if op == b'-' { -n } else { n }),
+                    Ok(n) => CalcValue::Number(norm_zero(if op == b'-' { -n } else { n })),
                     Err(e) => CalcValue::Error(e),
                 }
             }
@@ -189,21 +206,19 @@ impl Evaluator<'_> {
             }
             self.pos += 1;
             out = match out.as_number() {
-                Ok(n) => CalcValue::Number(n / 100.0),
+                Ok(n) => CalcValue::Number(norm_zero(n / 100.0)),
                 Err(e) => CalcValue::Error(e),
             };
         }
         Some(out)
     }
 
-    #[cold]
-    #[inline(never)]
     fn parse_primary(&mut self) -> Option<CalcValue> {
         self.skip_ws();
         let b = self.peek()?;
         if b == b'(' {
             self.pos += 1;
-            let val = self.parse_cmp()?;
+            let val = self.parse_expr(1)?;
             self.skip_ws();
             if self.peek() != Some(b')') {
                 return None;
@@ -212,13 +227,25 @@ impl Evaluator<'_> {
             return Some(val);
         }
         if b == b'"' {
-            return self.parse_quoted(b'"').map(CalcValue::Text);
+            let (text, end) = scan_quoted(self.src, self.pos, b'"')?;
+            self.pos = end;
+            return Some(CalcValue::Text(text));
         }
         if b == b'#' {
-            return self.parse_error_literal();
+            let end = scan_error_end(self.src, self.pos);
+            let lit = std::str::from_utf8(self.src.get(self.pos..end)?).ok()?;
+            self.pos = end;
+            return parse_error_code(lit).map(CalcValue::Error);
         }
         if b.is_ascii_digit() || b == b'.' {
-            return self.parse_number().map(CalcValue::Number);
+            let end = scan_number_end(self.src, self.pos);
+            let n = std::str::from_utf8(self.src.get(self.pos..end)?)
+                .ok()?
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite())?;
+            self.pos = end;
+            return Some(CalcValue::Number(n));
         }
         if b == b'\'' {
             let arg = self.parse_ref_or_range()?;
@@ -230,22 +257,15 @@ impl Evaluator<'_> {
                 return self.arg_to_scalar(&arg);
             }
             self.pos = saved;
-            let start = self.pos;
-            while self.pos < self.src.len()
-                && (self.src[self.pos].is_ascii_alphanumeric()
-                    || matches!(self.src[self.pos], b'_' | b'.'))
-            {
-                self.pos += 1;
-            }
-            if self.pos == start {
+            let end = scan_ident_end(self.src, self.pos);
+            if end == saved {
                 return None;
             }
-            let ident = std::str::from_utf8(self.src.get(start..self.pos)?)
-                .ok()?
-                .to_owned();
+            self.pos = end;
             self.skip_ws();
+            let ident = std::str::from_utf8(self.src.get(saved..end)?).ok()?;
             if self.peek() == Some(b'(') {
-                return self.parse_call(&ident);
+                return self.parse_call(ident);
             }
             if ident.eq_ignore_ascii_case("TRUE") {
                 return Some(CalcValue::Bool(true));
@@ -257,6 +277,8 @@ impl Evaluator<'_> {
         None
     }
 
+    #[cold]
+    #[inline(never)]
     fn arg_to_scalar(&mut self, arg: &Arg) -> Option<CalcValue> {
         match *arg {
             Arg::Value(ref v) => Some(v.clone()),
@@ -276,131 +298,39 @@ impl Evaluator<'_> {
 
     #[cold]
     #[inline(never)]
-    fn parse_quoted(&mut self, quote: u8) -> Option<String> {
-        self.pos += 1;
-        let mut out = String::new();
-        while self.pos < self.src.len() {
-            if self.src[self.pos] == quote {
-                self.pos += 1;
-                if self.peek() == Some(quote) {
-                    out.push(quote as char);
-                    self.pos += 1;
-                    continue;
-                }
-                return Some(out);
-            }
-            let ch = std::str::from_utf8(self.src.get(self.pos..)?)
-                .ok()?
-                .chars()
-                .next()?;
-            out.push(ch);
-            self.pos += ch.len_utf8();
-        }
-        None
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn parse_error_literal(&mut self) -> Option<CalcValue> {
-        let start = self.pos;
-        self.pos += 1;
-        while self.pos < self.src.len()
-            && (self.src[self.pos].is_ascii_alphanumeric()
-                || matches!(self.src[self.pos], b'/' | b'_'))
-        {
-            self.pos += 1;
-        }
-        if matches!(self.peek(), Some(b'!' | b'?')) {
-            self.pos += 1;
-        }
-        parse_error_code(std::str::from_utf8(self.src.get(start..self.pos)?).ok()?)
-            .map(CalcValue::Error)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn parse_number(&mut self) -> Option<f64> {
-        let start = self.pos;
-        while self.pos < self.src.len() && self.src[self.pos].is_ascii_digit() {
-            self.pos += 1;
-        }
-        if self.peek() == Some(b'.') {
-            self.pos += 1;
-            while self.pos < self.src.len() && self.src[self.pos].is_ascii_digit() {
-                self.pos += 1;
-            }
-        }
-        if matches!(self.peek(), Some(b'e' | b'E')) {
-            let exp_pos = self.pos;
-            self.pos += 1;
-            if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.pos += 1;
-            }
-            let digits = self.pos;
-            while self.pos < self.src.len() && self.src[self.pos].is_ascii_digit() {
-                self.pos += 1;
-            }
-            if self.pos == digits {
-                self.pos = exp_pos;
-            }
-        }
-        std::str::from_utf8(self.src.get(start..self.pos)?)
-            .ok()?
-            .parse::<f64>()
-            .ok()
-            .filter(|n| n.is_finite())
-    }
-
-    #[cold]
-    #[inline(never)]
     fn parse_ref_or_range(&mut self) -> Option<Arg> {
         self.skip_ws();
         let saved = self.pos;
-        let sheet_name = if self.peek() == Some(b'\'') {
-            let name = self.parse_quoted(b'\'')?;
-            if self.peek() != Some(b'!') || name.contains(['[', ':']) {
-                self.pos = saved;
-                return None;
-            }
-            self.pos += 1;
-            Some(name)
-        } else {
-            let mut end = self.pos;
-            while end < self.src.len()
-                && (self.src[end].is_ascii_alphanumeric() || matches!(self.src[end], b'_' | b'.'))
-            {
-                end += 1;
-            }
-            if self.src.get(end) == Some(&b'!') && end > self.pos {
-                let name = std::str::from_utf8(self.src.get(self.pos..end)?)
-                    .ok()?
-                    .to_owned();
-                self.pos = end + 1;
+        let sheet_name = match scan_sheet_prefix(self.src, self.pos, false) {
+            Some((name, next)) => {
+                self.pos = next;
                 Some(name)
-            } else {
-                None
             }
+            None if self.peek() == Some(b'\'') => return None,
+            None => None,
         };
-        let Some((r1, c1)) = self.parse_cell_coord() else {
+        let Some((r1, c1, _, _, l1)) = parse_a1_bytes(&self.src[self.pos..]) else {
             self.pos = saved;
             return None;
         };
+        self.pos += l1;
         if self.peek() == Some(b'(') {
             self.pos = saved;
             return None;
         }
         let (r2, c2) = if self.peek() == Some(b':') {
             self.pos += 1;
-            let Some((r2, c2)) = self.parse_cell_coord() else {
+            let Some((r2, c2, _, _, l2)) = parse_a1_bytes(&self.src[self.pos..]) else {
                 self.pos = saved;
                 return None;
             };
+            self.pos += l2;
             (r2, c2)
         } else {
             (r1, c1)
         };
         let sheet = match sheet_name {
-            Some(name) => match self.book.find_sheet(&name) {
+            Some(name) => match find_sheet_idx(&self.book.sheets, &name) {
                 Some(idx) => idx,
                 None => return Some(Arg::Value(CalcValue::Error("#REF!"))),
             },
@@ -415,54 +345,11 @@ impl Evaluator<'_> {
         })
     }
 
-    #[cold]
-    #[inline(never)]
-    fn parse_cell_coord(&mut self) -> Option<(usize, usize)> {
-        let saved = self.pos;
-        if self.peek() == Some(b'$') {
-            self.pos += 1;
-        }
-        let col_start = self.pos;
-        while self.pos < self.src.len() && self.src[self.pos].is_ascii_alphabetic() {
-            self.pos += 1;
-        }
-        let col_len = self.pos - col_start;
-        if col_len == 0 || col_len > 3 {
-            self.pos = saved;
-            return None;
-        }
-        if self.peek() == Some(b'$') {
-            self.pos += 1;
-        }
-        let row_start = self.pos;
-        while self.pos < self.src.len() && self.src[self.pos].is_ascii_digit() {
-            self.pos += 1;
-        }
-        if self.pos == row_start
-            || self
-                .peek()
-                .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'))
-        {
-            self.pos = saved;
-            return None;
-        }
-        let col_str = std::str::from_utf8(self.src.get(col_start..col_start + col_len)?).ok()?;
-        let row_str = std::str::from_utf8(self.src.get(row_start..self.pos)?).ok()?;
-        let (row, col) = coordinate(&weavon_data::concat2(col_str, row_str))?;
-        if row > MAX_ROW || col > MAX_COL {
-            self.pos = saved;
-            return None;
-        }
-        Some((row, col))
-    }
-
     fn skip_arg_expr(&mut self) -> Option<()> {
         let mut depth = 0usize;
         while self.pos < self.src.len() {
             match self.src[self.pos] {
-                q @ (b'"' | b'\'') => {
-                    let _ = self.parse_quoted(q)?;
-                }
+                q @ (b'"' | b'\'') => self.pos = scan_quoted_end(self.src, self.pos, q)?,
                 b'(' => {
                     depth += 1;
                     self.pos += 1;
@@ -481,13 +368,10 @@ impl Evaluator<'_> {
         None
     }
 
-    #[cold]
-    #[inline(never)]
     fn parse_call(&mut self, raw_name: &str) -> Option<CalcValue> {
         self.pos += 1;
-        let upper = raw_name.to_ascii_uppercase();
-        let name = upper.strip_prefix("_XLFN.").unwrap_or(&upper);
-        if name == "IF" {
+        let id = FnId::parse(raw_name)?;
+        if id == FnId::If {
             return self.eval_if();
         }
         let mut args = Vec::new();
@@ -502,10 +386,10 @@ impl Evaluator<'_> {
                         r
                     } else {
                         self.pos = saved;
-                        Arg::Value(self.parse_cmp()?)
+                        Arg::Value(self.parse_expr(1)?)
                     }
                 } else {
-                    Arg::Value(self.parse_cmp()?)
+                    Arg::Value(self.parse_expr(1)?)
                 };
                 args.push(arg);
                 self.skip_ws();
@@ -517,13 +401,11 @@ impl Evaluator<'_> {
             }
         }
         self.pos += 1;
-        self.eval_function(name, &args)
+        self.eval_function(id, &args)
     }
 
-    #[cold]
-    #[inline(never)]
     fn eval_if(&mut self) -> Option<CalcValue> {
-        let cond = self.parse_cmp()?;
+        let cond = self.parse_expr(1)?;
         self.skip_ws();
         if self.peek() != Some(b',') {
             return None;
@@ -539,7 +421,7 @@ impl Evaluator<'_> {
                 CalcValue::Error(e)
             }
             Ok(true) => {
-                let v = self.parse_cmp()?;
+                let v = self.parse_expr(1)?;
                 self.skip_ws();
                 if self.peek() == Some(b',') {
                     self.pos += 1;
@@ -551,7 +433,7 @@ impl Evaluator<'_> {
                 self.skip_arg_expr()?;
                 if self.peek() == Some(b',') {
                     self.pos += 1;
-                    self.parse_cmp()?
+                    self.parse_expr(1)?
                 } else {
                     CalcValue::Bool(false)
                 }
@@ -567,18 +449,11 @@ impl Evaluator<'_> {
 
     #[cold]
     #[inline(never)]
-    fn visit_args(
-        &mut self,
-        args: &[Arg],
-        visit: &mut dyn FnMut(CalcValue, bool) -> Result<(), &'static str>,
-    ) -> Option<Result<(), &'static str>> {
+    fn collect_arg_values(&mut self, args: &[Arg]) -> Option<Vec<(CalcValue, bool)>> {
+        let mut out = Vec::new();
         for arg in args {
             match *arg {
-                Arg::Value(ref v) => {
-                    if let Err(e) = visit(v.clone(), false) {
-                        return Some(Err(e));
-                    }
-                }
+                Arg::Value(ref v) => out.push((v.clone(), false)),
                 Arg::Range {
                     sheet,
                     r1,
@@ -598,187 +473,220 @@ impl Evaluator<'_> {
                         if k > hi {
                             break;
                         }
-                        let col = (k & 0xFFFF) as usize;
-                        if (c1..=c2).contains(&col) {
+                        if (c1..=c2).contains(&((k & 0xFFFF) as usize)) {
                             keys.push(k);
                         }
                     }
                     for k in keys {
-                        let val = self.book.eval_key(k, sheet, self.depth)?;
-                        if let Err(e) = visit(val, true) {
-                            return Some(Err(e));
-                        }
+                        out.push((self.book.eval_key(k, sheet, self.depth)?, true));
                     }
                 }
             }
         }
-        Some(Ok(()))
+        Some(out)
     }
 
     #[cold]
     #[inline(never)]
-    fn eval_function(&mut self, name: &str, args: &[Arg]) -> Option<CalcValue> {
-        match name {
-            "SUM" | "AVERAGE" | "MIN" | "MAX" | "PRODUCT" => {
-                let mut sum = 0.0;
-                let mut prod = 1.0;
-                let mut min = f64::INFINITY;
-                let mut max = f64::NEG_INFINITY;
-                let mut count = 0usize;
-                let res = self.visit_args(args, &mut |v, in_range| {
-                    let num = if in_range {
-                        match v {
-                            CalcValue::Number(n) => Some(n),
-                            CalcValue::Error(e) => return Err(e),
-                            _ => None,
-                        }
-                    } else {
-                        Some(v.as_number()?)
-                    };
-                    if let Some(n) = num {
-                        sum += n;
-                        prod *= n;
-                        min = min.min(n);
-                        max = max.max(n);
-                        count += 1;
-                    }
-                    Ok(())
-                })?;
-                if let Err(e) = res {
-                    return Some(CalcValue::Error(e));
-                }
-                Some(match name {
-                    "SUM" => CalcValue::Number(sum),
-                    "AVERAGE" if count == 0 => CalcValue::Error("#DIV/0!"),
-                    "AVERAGE" => CalcValue::Number(sum / count as f64),
-                    "MIN" => CalcValue::Number(if count == 0 { 0.0 } else { min }),
-                    "MAX" => CalcValue::Number(if count == 0 { 0.0 } else { max }),
-                    _ => CalcValue::Number(if count == 0 { 0.0 } else { prod }),
-                })
-            }
-            "COUNT" | "COUNTA" => {
-                let is_count = name == "COUNT";
-                let mut count = 0usize;
-                let _ = self.visit_args(args, &mut |v, _| {
-                    if if is_count {
-                        matches!(v, CalcValue::Number(_))
-                    } else {
-                        !matches!(v, CalcValue::Empty)
-                    } {
-                        count += 1;
-                    }
-                    Ok(())
-                })?;
-                Some(CalcValue::Number(count as f64))
-            }
-            "AND" | "OR" => {
-                let is_and = name == "AND";
-                let mut found = false;
-                let mut acc = is_and;
-                let res = self.visit_args(args, &mut |v, _| {
-                    match v {
-                        CalcValue::Bool(b) => {
-                            found = true;
-                            acc = if is_and { acc && b } else { acc || b };
-                        }
-                        CalcValue::Number(n) => {
-                            found = true;
-                            acc = if is_and {
-                                acc && n != 0.0
-                            } else {
-                                acc || n != 0.0
-                            };
-                        }
-                        CalcValue::Error(e) => return Err(e),
-                        CalcValue::Empty | CalcValue::Text(_) => {}
-                    }
-                    Ok(())
-                })?;
-                Some(match res {
-                    Err(e) => CalcValue::Error(e),
-                    Ok(()) if found => CalcValue::Bool(acc),
-                    Ok(()) => CalcValue::Error("#VALUE!"),
-                })
-            }
-            "CONCAT" | "CONCATENATE" => {
-                let mut out = String::new();
-                let res = self.visit_args(args, &mut |v, _| {
-                    out.push_str(&v.as_text()?);
-                    Ok(())
-                })?;
-                Some(match res {
-                    Ok(()) => CalcValue::Text(out),
-                    Err(e) => CalcValue::Error(e),
-                })
-            }
-            "NOT" if args.len() == 1 => Some(match self.arg_to_scalar(&args[0])?.as_bool() {
-                Ok(b) => CalcValue::Bool(!b),
-                Err(e) => CalcValue::Error(e),
-            }),
-            "IFERROR" if args.len() == 2 => {
-                let first = self.arg_to_scalar(&args[0])?;
-                if matches!(first, CalcValue::Error(_)) {
-                    self.arg_to_scalar(&args[1])
-                } else {
-                    Some(first)
-                }
-            }
-            "ABS" | "INT" | "SQRT" if args.len() == 1 => {
-                Some(match self.arg_to_scalar(&args[0])?.as_number() {
-                    Ok(n) => match name {
-                        "ABS" => CalcValue::Number(n.abs()),
-                        "INT" => CalcValue::Number(n.floor()),
-                        _ if n < 0.0 => CalcValue::Error("#NUM!"),
-                        _ => CalcValue::Number(n.sqrt()),
+    fn eval_function(&mut self, id: FnId, args: &[Arg]) -> Option<CalcValue> {
+        match id {
+            FnId::Sum
+            | FnId::Average
+            | FnId::Min
+            | FnId::Max
+            | FnId::Product
+            | FnId::Count
+            | FnId::CountA
+            | FnId::And
+            | FnId::Or
+            | FnId::Concat
+            | FnId::Concatenate => Some(eval_variadic(id, self.collect_arg_values(args)?)),
+            FnId::Not
+            | FnId::Abs
+            | FnId::Int
+            | FnId::Sqrt
+            | FnId::Len
+            | FnId::Lower
+            | FnId::Upper
+            | FnId::Trim
+            | FnId::IsBlank
+            | FnId::IsNumber
+            | FnId::IsText
+            | FnId::IsError
+            | FnId::IsNa
+                if args.len() == 1 =>
+            {
+                let v = self.arg_to_scalar(&args[0])?;
+                Some(match id {
+                    FnId::Not => match v.as_bool() {
+                        Ok(b) => CalcValue::Bool(!b),
+                        Err(e) => CalcValue::Error(e),
                     },
-                    Err(e) => CalcValue::Error(e),
+                    FnId::Abs | FnId::Int | FnId::Sqrt => match v.as_number() {
+                        Ok(n) => match id {
+                            FnId::Abs => CalcValue::Number(norm_zero(n.abs())),
+                            FnId::Int => CalcValue::Number(norm_zero(n.floor())),
+                            _ if n < 0.0 => CalcValue::Error("#NUM!"),
+                            _ => CalcValue::Number(norm_zero(n.sqrt())),
+                        },
+                        Err(e) => CalcValue::Error(e),
+                    },
+                    FnId::Len | FnId::Lower | FnId::Upper | FnId::Trim => match v.as_text() {
+                        Ok(s) => match id {
+                            FnId::Len => CalcValue::Number(s.chars().count() as f64),
+                            FnId::Lower => CalcValue::Text(s.to_lowercase()),
+                            FnId::Upper => CalcValue::Text(s.to_uppercase()),
+                            _ => {
+                                let mut out = String::with_capacity(s.len());
+                                for word in s.split_whitespace() {
+                                    if !out.is_empty() {
+                                        out.push(' ');
+                                    }
+                                    out.push_str(word);
+                                }
+                                CalcValue::Text(out)
+                            }
+                        },
+                        Err(e) => CalcValue::Error(e),
+                    },
+                    _ => CalcValue::Bool(match id {
+                        FnId::IsBlank => matches!(v, CalcValue::Empty),
+                        FnId::IsNumber => matches!(v, CalcValue::Number(_)),
+                        FnId::IsText => matches!(v, CalcValue::Text(_)),
+                        FnId::IsError => matches!(v, CalcValue::Error(_)),
+                        _ => matches!(v, CalcValue::Error("#N/A")),
+                    }),
                 })
             }
-            "ROUND" | "ROUNDUP" | "ROUNDDOWN" | "MOD" | "POWER" if args.len() == 2 => {
+            FnId::IfError
+            | FnId::Round
+            | FnId::RoundUp
+            | FnId::RoundDown
+            | FnId::Mod
+            | FnId::Power
+                if args.len() == 2 =>
+            {
                 let a = self.arg_to_scalar(&args[0])?;
+                if id == FnId::IfError {
+                    return if matches!(a, CalcValue::Error(_)) {
+                        self.arg_to_scalar(&args[1])
+                    } else {
+                        Some(a)
+                    };
+                }
                 let b = self.arg_to_scalar(&args[1])?;
                 match (a.as_number(), b.as_number()) {
-                    (Ok(x), Ok(y)) => match name {
-                        "MOD" if y == 0.0 => Some(CalcValue::Error("#DIV/0!")),
-                        "MOD" => Some(CalcValue::Number(x - y * (x / y).floor())),
-                        "POWER" => eval_pow_int(x, y),
+                    (Ok(x), Ok(y)) => match id {
+                        FnId::Mod if y == 0.0 => Some(CalcValue::Error("#DIV/0!")),
+                        FnId::Mod => Some(CalcValue::Number(norm_zero(x - y * (x / y).floor()))),
+                        FnId::Power => eval_pow_int(x, y),
                         _ => {
                             let factor = pow_int(10.0, y.trunc() as i32);
                             let scaled = x * factor;
-                            let rounded = match name {
-                                "ROUNDUP" if scaled >= 0.0 => scaled.ceil(),
-                                "ROUNDUP" => scaled.floor(),
-                                "ROUNDDOWN" => scaled.trunc(),
+                            let rounded = match id {
+                                FnId::RoundUp if scaled >= 0.0 => scaled.ceil(),
+                                FnId::RoundUp => scaled.floor(),
+                                FnId::RoundDown => scaled.trunc(),
                                 _ => scaled.round(),
                             };
-                            Some(CalcValue::Number(rounded / factor))
+                            let out = rounded / factor;
+                            Some(if out.is_finite() {
+                                CalcValue::Number(norm_zero(out))
+                            } else {
+                                CalcValue::Error("#NUM!")
+                            })
                         }
                     },
                     (Err(e), _) | (_, Err(e)) => Some(CalcValue::Error(e)),
                 }
             }
-            "LEN" | "LOWER" | "UPPER" | "TRIM" if args.len() == 1 => {
-                Some(match self.arg_to_scalar(&args[0])?.as_text() {
-                    Ok(s) => match name {
-                        "LEN" => CalcValue::Number(s.chars().count() as f64),
-                        "LOWER" => CalcValue::Text(s.to_lowercase()),
-                        "UPPER" => CalcValue::Text(s.to_uppercase()),
-                        _ => CalcValue::Text(s.split_whitespace().collect::<Vec<_>>().join(" ")),
-                    },
-                    Err(e) => CalcValue::Error(e),
-                })
-            }
-            "ISBLANK" | "ISNUMBER" | "ISTEXT" | "ISERROR" | "ISNA" if args.len() == 1 => {
-                let v = self.arg_to_scalar(&args[0])?;
-                Some(CalcValue::Bool(match name {
-                    "ISBLANK" => matches!(v, CalcValue::Empty),
-                    "ISNUMBER" => matches!(v, CalcValue::Number(_)),
-                    "ISTEXT" => matches!(v, CalcValue::Text(_)),
-                    "ISERROR" => matches!(v, CalcValue::Error(_)),
-                    _ => matches!(v, CalcValue::Error("#N/A")),
-                }))
-            }
             _ => None,
+        }
+    }
+}
+
+fn eval_variadic(id: FnId, vals: Vec<(CalcValue, bool)>) -> CalcValue {
+    match id {
+        FnId::Count | FnId::CountA => {
+            let count = vals
+                .into_iter()
+                .filter(|(v, _)| {
+                    if id == FnId::Count {
+                        matches!(v, CalcValue::Number(_))
+                    } else {
+                        !matches!(v, CalcValue::Empty)
+                    }
+                })
+                .count();
+            CalcValue::Number(count as f64)
+        }
+        FnId::And | FnId::Or => {
+            let is_and = id == FnId::And;
+            let mut found = false;
+            let mut acc = is_and;
+            for (v, _) in vals {
+                let flag = match v {
+                    CalcValue::Bool(b) => b,
+                    CalcValue::Number(n) => n != 0.0,
+                    CalcValue::Error(e) => return CalcValue::Error(e),
+                    CalcValue::Empty | CalcValue::Text(_) => continue,
+                };
+                found = true;
+                acc = if is_and { acc && flag } else { acc || flag };
+            }
+            if found {
+                CalcValue::Bool(acc)
+            } else {
+                CalcValue::Error("#VALUE!")
+            }
+        }
+        FnId::Concat | FnId::Concatenate => {
+            let mut out = String::new();
+            for (v, _) in vals {
+                match v.as_text() {
+                    Ok(s) => out.push_str(&s),
+                    Err(e) => return CalcValue::Error(e),
+                }
+            }
+            CalcValue::Text(out)
+        }
+        _ => {
+            let mut sum = 0.0;
+            let mut prod = 1.0;
+            let mut min = f64::INFINITY;
+            let mut max = f64::NEG_INFINITY;
+            let mut count = 0usize;
+            for (v, in_range) in vals {
+                let num = if in_range {
+                    match v {
+                        CalcValue::Number(n) => Some(n),
+                        CalcValue::Error(e) => return CalcValue::Error(e),
+                        _ => None,
+                    }
+                } else {
+                    match v.as_number() {
+                        Ok(n) => Some(n),
+                        Err(e) => return CalcValue::Error(e),
+                    }
+                };
+                if let Some(n) = num {
+                    sum += n;
+                    prod *= n;
+                    min = min.min(n);
+                    max = max.max(n);
+                    count += 1;
+                }
+            }
+            let res = match id {
+                FnId::Sum => sum,
+                FnId::Average if count == 0 => return CalcValue::Error("#DIV/0!"),
+                FnId::Average => sum / count as f64,
+                _ if count == 0 => 0.0,
+                FnId::Min => min,
+                FnId::Max => max,
+                _ => prod,
+            };
+            CalcValue::Number(norm_zero(res))
         }
     }
 }
@@ -807,14 +715,12 @@ fn eval_pow_int(base: f64, exp: f64) -> Option<CalcValue> {
     }
     let res = pow_int(base, trunc as i32);
     Some(if res.is_finite() {
-        CalcValue::Number(res)
+        CalcValue::Number(norm_zero(res))
     } else {
         CalcValue::Error("#NUM!")
     })
 }
 
-#[cold]
-#[inline(never)]
 fn eval_arith(left: CalcValue, right: CalcValue, op: u8) -> Option<CalcValue> {
     match (left.as_number(), right.as_number()) {
         (Ok(a), Ok(b)) => {
@@ -829,7 +735,7 @@ fn eval_arith(left: CalcValue, right: CalcValue, op: u8) -> Option<CalcValue> {
                 _ => a / b,
             };
             Some(if res.is_finite() {
-                CalcValue::Number(res)
+                CalcValue::Number(norm_zero(res))
             } else {
                 CalcValue::Error("#NUM!")
             })
@@ -838,8 +744,19 @@ fn eval_arith(left: CalcValue, right: CalcValue, op: u8) -> Option<CalcValue> {
     }
 }
 
-#[cold]
-#[inline(never)]
+fn cmp_f64(a: f64, b: f64) -> Ordering {
+    norm_zero(a).total_cmp(&norm_zero(b))
+}
+
+fn type_rank(v: &CalcValue) -> u8 {
+    match v {
+        CalcValue::Number(_) => 0,
+        CalcValue::Text(_) => 1,
+        CalcValue::Bool(_) => 2,
+        _ => 3,
+    }
+}
+
 fn eval_cmp(left: CalcValue, right: CalcValue, op: u8) -> CalcValue {
     if let CalcValue::Error(e) = left {
         return CalcValue::Error(e);
@@ -848,30 +765,24 @@ fn eval_cmp(left: CalcValue, right: CalcValue, op: u8) -> CalcValue {
         return CalcValue::Error(e);
     }
     let ord = match (&left, &right) {
-        (CalcValue::Empty, CalcValue::Empty) => std::cmp::Ordering::Equal,
-        (CalcValue::Empty, CalcValue::Number(b)) => 0.0_f64.total_cmp(b),
-        (CalcValue::Number(a), CalcValue::Empty) => a.total_cmp(&0.0),
+        (CalcValue::Empty, CalcValue::Empty) => Ordering::Equal,
+        (CalcValue::Empty, CalcValue::Number(b)) => cmp_f64(0.0, *b),
+        (CalcValue::Number(a), CalcValue::Empty) => cmp_f64(*a, 0.0),
         (CalcValue::Empty, CalcValue::Text(b)) => "".cmp(b.as_str()),
         (CalcValue::Text(a), CalcValue::Empty) => a.as_str().cmp(""),
         (CalcValue::Empty, CalcValue::Bool(b)) => false.cmp(b),
         (CalcValue::Bool(a), CalcValue::Empty) => a.cmp(&false),
-        (CalcValue::Number(a), CalcValue::Number(b)) => a.total_cmp(b),
+        (CalcValue::Number(a), CalcValue::Number(b)) => cmp_f64(*a, *b),
         (CalcValue::Bool(a), CalcValue::Bool(b)) => a.cmp(b),
-        (CalcValue::Text(a), CalcValue::Text(b)) => {
-            a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase())
-        }
-        (CalcValue::Number(_), CalcValue::Text(_)) => std::cmp::Ordering::Less,
-        (CalcValue::Text(_), CalcValue::Number(_)) => std::cmp::Ordering::Greater,
-        (CalcValue::Bool(_), _) => std::cmp::Ordering::Greater,
-        (_, CalcValue::Bool(_)) => std::cmp::Ordering::Less,
-        _ => std::cmp::Ordering::Equal,
+        (CalcValue::Text(a), CalcValue::Text(b)) => cmp_ascii_ci_fold(a, b),
+        _ => type_rank(&left).cmp(&type_rank(&right)),
     };
     CalcValue::Bool(match op {
-        0 => ord != std::cmp::Ordering::Equal,
-        1 => ord != std::cmp::Ordering::Greater,
-        2 => ord != std::cmp::Ordering::Less,
-        3 => ord == std::cmp::Ordering::Equal,
-        4 => ord == std::cmp::Ordering::Less,
-        _ => ord == std::cmp::Ordering::Greater,
+        0 => ord != Ordering::Equal,
+        1 => ord != Ordering::Greater,
+        2 => ord != Ordering::Less,
+        3 => ord == Ordering::Equal,
+        4 => ord == Ordering::Less,
+        _ => ord == Ordering::Greater,
     })
 }

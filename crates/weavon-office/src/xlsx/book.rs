@@ -1,6 +1,6 @@
 use super::calc::{
     CalcBook, CalcCell, CalcValue, XLSX_FORMULA_UNCACHED_CODE, format_a1, format_calc_number,
-    parse_error_code,
+    parse_error_code, uncached_warning,
 };
 use super::cells::FormulaKind;
 use super::inspect::{
@@ -73,7 +73,7 @@ pub(super) struct SheetRef {
 pub(super) struct Book<'a> {
     pub(super) package: Package<'a>,
     workbook: String,
-    document: PartXml,
+    pub(super) document: PartXml,
     pub(super) ns: String,
     date1904: bool,
     pub(super) full_calc_on_load: bool,
@@ -329,7 +329,7 @@ impl<'a> Book<'a> {
                     .is_some_and(|text| text.contains('!'))
             })
         });
-        let sheet_names: Vec<String> = self.sheets.iter().map(|s| s.name.clone()).collect();
+        let sheet_names: Vec<String> = self.sheets.iter().map(|s| s.name.clone()).gather();
         let mut calc = CalcBook::new(sheet_names);
         self.populate_calc_sheet(&mut calc, sheet_idx, cells, &shared_masters);
         if has_cross_sheet {
@@ -369,7 +369,10 @@ impl<'a> Book<'a> {
                             sheet_name,
                             &coord,
                             display_formula,
-                            &weavon_data::concat2("with no cached result; evaluated to ", &summary),
+                            &weavon_data::concat2(
+                                xml!("with no cached result; evaluated to "),
+                                &summary,
+                            ),
                         );
                     }
                     None => {
@@ -387,7 +390,7 @@ impl<'a> Book<'a> {
                             sheet_name,
                             &coord,
                             display_formula,
-                            "with no cached result and could not be recalculated",
+                            xml!("with no cached result and could not be recalculated"),
                         );
                     }
                 }
@@ -404,7 +407,10 @@ impl<'a> Book<'a> {
                         sheet_name,
                         &coord,
                         display_formula,
-                        &weavon_data::concat2("has stale cached result; evaluated to ", &summary),
+                        &weavon_data::concat2(
+                            xml!("has stale cached result; evaluated to "),
+                            &summary,
+                        ),
                     );
                 }
             }
@@ -412,13 +418,11 @@ impl<'a> Book<'a> {
         if extra_warnings > 0 {
             warnings.push(Diagnostic::warning(
                 XLSX_FORMULA_UNCACHED_CODE,
-                weavon_data::concat_slices(&[
-                    "Worksheet '",
+                say!(
+                    "Worksheet '{}' has {} additional uncached or stale formula cells",
                     sheet_name,
-                    "' has ",
-                    &weavon_data::usize_str(extra_warnings),
-                    " additional uncached or stale formula cells",
-                ]),
+                    extra_warnings
+                ),
             ));
         }
         Ok(())
@@ -464,19 +468,7 @@ fn push_uncached_warning(
     detail: &str,
 ) {
     if warnings.len() < MAX_UNCACHED_WARNINGS {
-        warnings.push(Diagnostic::warning(
-            XLSX_FORMULA_UNCACHED_CODE,
-            weavon_data::concat_slices(&[
-                "Worksheet '",
-                sheet,
-                "' cell ",
-                coord,
-                " formula '=",
-                formula,
-                "' ",
-                detail,
-            ]),
-        ));
+        warnings.push(uncached_warning(sheet, coord, formula, detail));
     } else {
         *extra += 1;
     }
@@ -488,14 +480,12 @@ fn sheet_cell_to_calc_value(book: &Book<'_>, cell: &SheetCell<'_>) -> CalcValue 
     if !cell.has_value && cell.kind != CellKind::Inline {
         return CalcValue::Empty;
     }
-    if cell.kind == CellKind::Error {
-        return CalcValue::Error(parse_error_code(cell.value.trim()).unwrap_or("#VALUE!"));
-    }
     match decode_typed_value(book, cell) {
         SheetValue::Empty => CalcValue::Empty,
         SheetValue::Bool(b) => CalcValue::Bool(b),
         SheetValue::Number(n) => read_double(&n).map_or(CalcValue::Text(n), CalcValue::Number),
         SheetValue::String(s) => CalcValue::Text(s),
+        SheetValue::Error(e) => CalcValue::Error(parse_error_code(e.trim()).unwrap_or("#VALUE!")),
     }
 }
 

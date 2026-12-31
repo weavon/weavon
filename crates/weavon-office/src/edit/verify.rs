@@ -77,8 +77,12 @@ pub(super) fn package(
             .read(name)
             .map_err(|error| failed("part does not read", &error))?
             .unwrap_or_default();
-        PartXml::from_bytes(&bytes, &budget)
-            .map_err(|error| failed(&format!("part {name} is not valid XML"), &error))?;
+        PartXml::from_bytes(&bytes, &budget).map_err(|error| {
+            failed(
+                &weavon_data::concat3("part ", name, " is not valid XML"),
+                &error,
+            )
+        })?;
     }
     if let Err(error) = read_with(read, &written.bytes, &output_limits)
         && read_with(read, input, limits).is_ok()

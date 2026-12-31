@@ -4,8 +4,6 @@ use weavon_core::Error;
 use super::runs::escape_content;
 use super::*;
 
-const TABLE_URI: &str = "http://schemas.openxmlformats.org/drawingml/2006/table";
-
 impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
     pub(super) fn table(
         &mut self,
@@ -58,7 +56,9 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         for (row_index, &(row, section_end)) in rows.iter().enumerate() {
             self.table_row(&mut grid, xml, row_index, section_end, row)?;
         }
-        xml.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
+        xml.push_str(xml!(
+            "</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"
+        ));
         self.wrap_math(xml, start);
         xml.push_str(&caption_xml);
         Ok(())
@@ -106,35 +106,26 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         let first = usize::from(!table.head.rows.is_empty());
         let frame_properties = if imported {
             // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses ID 6 for each table frame.
-            r#"<p:cNvPr id="6" name="Content Placeholder 5" /><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1" /></p:cNvGraphicFramePr>"#.to_owned()
+            xml!(
+                r#"<p:cNvPr id="6" name="Content Placeholder 5" /><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1" /></p:cNvGraphicFramePr>"#
+            )
+            .to_owned()
         } else {
-            weavon_data::concat5(
-                "<p:cNvPr id=\"",
-                &weavon_data::usize_str(id),
-                "\" name=\"Table ",
-                &weavon_data::usize_str(id),
-                "\" /><p:cNvGraphicFramePr />",
+            filled!(
+                r#"<p:cNvPr id="{}" name="Table {0}" /><p:cNvGraphicFramePr />"#,
+                id
             )
         };
-        weavon_data::push_slices(
+        fill!(
             xml,
-            &[
-                "<p:graphicFrame><p:nvGraphicFramePr>",
-                &frame_properties,
-                "<p:nvPr><p:ph idx=\"",
-                &weavon_data::usize_str(slot),
-                "\" /></p:nvPr></p:nvGraphicFramePr>",
-                &position,
-                "<a:graphic><a:graphicData uri=\"",
-                TABLE_URI,
-                "\"><a:tbl>",
-                "<a:tblPr firstRow=\"",
-                &weavon_data::usize_str(first),
-                "\" bandRow=\"1\"><a:tableStyleId>",
-            ],
+            r#"<p:graphicFrame><p:nvGraphicFramePr>{}<p:nvPr><p:ph idx="{}" /></p:nvPr></p:nvGraphicFramePr>{}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="{}" bandRow="1"><a:tableStyleId>"#,
+            frame_properties,
+            slot,
+            position,
+            first
         );
         escape_content(&self.reference.table_style, xml);
-        xml.push_str("</a:tableStyleId></a:tblPr><a:tblGrid>");
+        xml.push_str(xml!("</a:tableStyleId></a:tblPr><a:tblGrid>"));
         let equal = (area.w / width as i64).max(1);
         let custom = table.col_specs.len() == width && table.col_specs.iter().all(|spec| matches!(spec.width, ColWidth::ColWidth(frac) if frac.is_finite() && frac > 0.0 && frac <= 1.0));
         for col in 0..width {
@@ -236,7 +227,7 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         if grid.native {
             grid.covering.at(col).attributes(xml, false);
         }
-        xml.push_str("><a:txBody><a:bodyPr /><a:lstStyle />");
+        xml.push_str(xml!("><a:txBody><a:bodyPr /><a:lstStyle />"));
         let mut notes = Vec::new();
         let paragraphs = flatten_from(
             cell.content.iter(),
@@ -298,21 +289,16 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         if imported {
             // <!-- fact:pandoc_version -->Pandoc 3.15<!-- /fact --> uses the group ID 1 for each table caption.
             let position = bounds.transform("a");
-            weavon_data::push_wrap_u64(
+            fill!(
                 xml,
-                "<p:sp><p:nvSpPr><p:cNvPr id=\"1\" name=\"TextBox 3\" /><p:cNvSpPr txBox=\"1\" /><p:nvPr><p:ph idx=\"",
-                slot as u64,
-                "\" /></p:nvPr></p:nvSpPr><p:spPr>",
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="1" name="TextBox 3" /><p:cNvSpPr txBox="1" /><p:nvPr><p:ph idx="{}" /></p:nvPr></p:nvSpPr><p:spPr>{}<a:prstGeom prst="rect"><a:avLst /></a:prstGeom><a:noFill /></p:spPr><p:txBody><a:bodyPr /><a:lstStyle /><a:p><a:pPr lvl="0" indent="0" marL="0" algn="ctr"><a:buNone /></a:pPr>"#,
+                slot,
+                position
             );
-            xml.push_str(&position);
-            xml.push_str("<a:prstGeom prst=\"rect\"><a:avLst /></a:prstGeom><a:noFill /></p:spPr><p:txBody><a:bodyPr /><a:lstStyle />");
             let style = Style {
                 compact: true,
                 ..Style::default()
             };
-            xml.push_str(
-                "<a:p><a:pPr lvl=\"0\" indent=\"0\" marL=\"0\" algn=\"ctr\"><a:buNone /></a:pPr>",
-            );
             for (index, para) in paragraphs.into_iter().enumerate() {
                 if index != 0 {
                     xml.push_str("<a:br />");
@@ -353,7 +339,9 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
         self.charge_cells(1)?;
         xml.push_str("<a:tc");
         merge.attributes(xml, below);
-        xml.push_str("><a:txBody><a:bodyPr /><a:lstStyle /><a:p /></a:txBody><a:tcPr /></a:tc>");
+        xml.push_str(xml!(
+            "><a:txBody><a:bodyPr /><a:lstStyle /><a:p /></a:txBody><a:tcPr /></a:tc>"
+        ));
         Ok(())
     }
 
@@ -370,9 +358,9 @@ impl<'a, 'b, 'c> Builder<'a, 'b, 'c> {
     fn padding(&mut self, xml: &mut String, count: usize) -> Result<()> {
         self.charge_cells(count)?;
         for _ in 0..count {
-            xml.push_str(
-                "<a:tc><a:txBody><a:bodyPr /><a:lstStyle /><a:p /></a:txBody><a:tcPr /></a:tc>",
-            );
+            xml.push_str(xml!(
+                "<a:tc><a:txBody><a:bodyPr /><a:lstStyle /><a:p /></a:txBody><a:tcPr /></a:tc>"
+            ));
         }
         Ok(())
     }
@@ -533,7 +521,7 @@ fn span_fits(
     remaining_cells: &[Cell],
     covering: &[Merge],
 ) -> bool {
-    let mut ends: Vec<usize> = covering.iter().map(|m| m.end).collect();
+    let mut ends: Vec<usize> = covering.iter().map(|m| m.end).gather();
     ends[pos.col..pos.col + col_span].fill(candidate_end);
     let mut max_end = candidate_end;
     let row_section_end = rows[pos.row_index].1;

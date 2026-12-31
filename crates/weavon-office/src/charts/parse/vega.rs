@@ -7,16 +7,6 @@ use crate::charts::model::{
 use crate::charts::value::Val;
 use crate::gather::Gather as _;
 
-const VEGA_UNSUPPORTED: &[&str] = &[
-    "transform",
-    "layer",
-    "facet",
-    "repeat",
-    "concat",
-    "hconcat",
-    "vconcat",
-];
-
 struct Channel<'v> {
     value: &'v Val,
 }
@@ -57,7 +47,7 @@ impl<'v> Channel<'v> {
 }
 
 pub(super) fn vega_lite(root: &Val) -> Result<ChartSpec, ChartError> {
-    for feature in VEGA_UNSUPPORTED {
+    for feature in xml!("transform|layer|facet|repeat|concat|hconcat|vconcat").split('|') {
         if root.get(feature).is_some() {
             return Err(chart_err!(
                 InvalidValue,

@@ -1,14 +1,12 @@
 //! The packed texts of the messages and of the XML parts.
 
 use std::fmt::{self, Display, Write as _};
-use std::ops::Range;
 use std::sync::OnceLock;
 
 use crate::gather::Gather as _;
 use weavon_ast::slicing::SliceExt as _;
 
-pub(crate) const MESSAGES: &[&str] = include!(concat!(env!("OUT_DIR"), "/messages.rs"));
-pub(crate) const XML: &[&str] = include!(concat!(env!("OUT_DIR"), "/xml.rs"));
+pub(crate) const TEXTS: &[&str] = include!(concat!(env!("OUT_DIR"), "/texts.rs"));
 
 /// The place of the next value, which is `{}` in the source.
 const NEXT: char = '\u{1}';
@@ -41,46 +39,80 @@ const fn same(a: &[u8], b: &[u8]) -> bool {
     at == a.len() && at == b.len()
 }
 
-/// Unpacks the texts of a table. A pack has the number of literal codes, the
-/// byte of each literal code, the two parts of each other code, then the codes
-/// of the texts with a zero at the end of each text.
+/// Unpacks the LZSS-compressed text table written by `build.rs`.
 #[cold]
 #[inline(never)]
 fn unpack(pack: &[u8]) -> Vec<&'static str> {
-    let literals = usize::from(*pack.at(0));
-    let pairs = 1 + literals;
-    let codes = pairs + 2 * (256 - literals);
-    let mut words: Vec<Range<usize>> = Vec::with_capacity(256);
-    let mut out = pack.at(1..pairs).to_vec();
-    for at in 0..literals {
-        words.push(at..at + 1);
-    }
-    for pair in pack.at(pairs..codes).as_chunks::<2>().0 {
-        let start = out.len();
-        for &code in pair {
-            out.extend_from_within(words.at(usize::from(code)).clone());
+    let mut out = Vec::with_capacity(pack.len() * 3);
+    let mut i = 0usize;
+    while let Some(&flags) = pack.get(i) {
+        i += 1;
+        for bit in 0..8 {
+            if i >= pack.len() {
+                break;
+            }
+            if flags & (1 << bit) != 0 {
+                let Some(&lo) = pack.get(i) else { break };
+                let Some(&hi) = pack.get(i + 1) else { break };
+                i += 2;
+                let code = u16::from_le_bytes([lo, hi]);
+                let dist = usize::from(code >> 4) + 1;
+                let mut len = usize::from(code & 0xF) + 3;
+                if len == 18 {
+                    let Some(&extra) = pack.get(i) else { break };
+                    i += 1;
+                    len += usize::from(extra);
+                }
+                let start = out.len().saturating_sub(dist);
+                for k in 0..len {
+                    let b = *out.at(start + k);
+                    out.push(b);
+                }
+            } else {
+                out.push(*pack.at(i));
+                i += 1;
+            }
         }
-        words.push(start..out.len());
     }
-    let start = out.len();
-    for &code in pack.at(codes..) {
-        out.extend_from_within(words.at(usize::from(code)).clone());
-    }
-    let texts = String::from_utf8(out.split_off(start)).unwrap_or_default();
-    texts.leak().split('\0').gather()
+    String::from_utf8(out)
+        .unwrap_or_default()
+        .leak()
+        .split('\0')
+        .gather()
 }
 
-fn message(id: u16) -> &'static str {
-    static TEXTS: OnceLock<Vec<&str>> = OnceLock::new();
-    let pack = include_bytes!(concat!(env!("OUT_DIR"), "/messages.bin"));
-    TEXTS.get_or_init(|| unpack(pack)).at(usize::from(id))
-}
-
-/// The XML text `id`. The macro [`xml!`] calls it.
+/// Returns the unpacked static text for `id`.
+#[inline(never)]
 pub(crate) fn xml(id: u16) -> &'static str {
-    static TEXTS: OnceLock<Vec<&str>> = OnceLock::new();
-    let pack = include_bytes!(concat!(env!("OUT_DIR"), "/xml.bin"));
-    TEXTS.get_or_init(|| unpack(pack)).at(usize::from(id))
+    static ALL: OnceLock<Vec<&str>> = OnceLock::new();
+    let pack = include_bytes!(concat!(env!("OUT_DIR"), "/texts.bin"));
+    ALL.get_or_init(|| unpack(pack)).at(usize::from(id))
+}
+
+#[inline(never)]
+pub(crate) fn list_pos(list: &str, needle: &str) -> Option<usize> {
+    list.split('|').position(|item| item == needle)
+}
+
+#[inline(never)]
+pub(crate) fn list_has(list: &str, needle: &str) -> bool {
+    list_pos(list, needle).is_some()
+}
+
+#[inline(never)]
+pub(crate) fn list_pos_ci(list: &str, needle: &str) -> Option<usize> {
+    list.split('|')
+        .position(|item| item.eq_ignore_ascii_case(needle))
+}
+
+#[inline(never)]
+pub(crate) fn list_find<'a>(list: &'a str, needle: &str) -> Option<&'a str> {
+    list.split('|').find(|&item| item == needle)
+}
+
+#[inline(never)]
+pub(crate) fn list_nth(list: &str, sep: char, idx: usize) -> Option<&str> {
+    list.split(sep).nth(idx)
 }
 
 fn fill(out: &mut String, mut text: &str, values: &[&dyn Display]) {
@@ -106,7 +138,7 @@ fn fill(out: &mut String, mut text: &str, values: &[&dyn Display]) {
 #[inline(never)]
 pub(crate) fn said(id: u16, values: &[&dyn Display]) -> String {
     let mut out = String::new();
-    fill(&mut out, message(id), values);
+    fill(&mut out, xml(id), values);
     out
 }
 
@@ -125,10 +157,10 @@ impl Display for Quoted<'_> {
 }
 
 macro_rules! text_id {
-    ($table:ident, $text:literal $(, $value:expr)*) => {
+    ($text:literal $(, $value:expr)*) => {
         const {
             $crate::texts::id(
-                $crate::texts::$table,
+                $crate::texts::TEXTS,
                 $text,
                 <[&str]>::len(&[$(stringify!($value)),*]),
             )
@@ -139,7 +171,7 @@ macro_rules! text_id {
 /// A constant XML text.
 macro_rules! xml {
     ($text:literal) => {
-        $crate::texts::xml(text_id!(XML, $text))
+        $crate::texts::xml(text_id!($text))
     };
 }
 
@@ -149,7 +181,7 @@ macro_rules! fill {
     ($out:expr, $text:literal $(, $value:expr)* $(,)?) => {
         $crate::texts::push_xml(
             $out,
-            text_id!(XML, $text $(, $value)*),
+            text_id!($text $(, $value)*),
             &[$(&$value),*],
         )
     };
@@ -167,7 +199,7 @@ macro_rules! filled {
 /// The text of a message with a value for each `{}`.
 macro_rules! say {
     ($text:literal $(, $value:expr)* $(,)?) => {
-        $crate::texts::said(text_id!(MESSAGES, $text $(, $value)*), &[$(&$value),*])
+        $crate::texts::said(text_id!($text $(, $value)*), &[$(&$value),*])
     };
 }
 
@@ -176,7 +208,7 @@ macro_rules! edit_err {
     ($kind:ident, $text:literal $(, $value:expr)* $(,)?) => {
         $crate::edit::EditError::said(
             $crate::edit::EditErrorKind::$kind,
-            text_id!(MESSAGES, $text $(, $value)*),
+            text_id!($text $(, $value)*),
             &[$(&$value),*],
         )
     };
@@ -187,7 +219,7 @@ macro_rules! chart_err {
     ($kind:ident, $text:literal $(, $value:expr)* $(,)?) => {
         $crate::charts::ChartError::said(
             $crate::charts::ChartErrorKind::$kind,
-            text_id!(MESSAGES, $text $(, $value)*),
+            text_id!($text $(, $value)*),
             &[$(&$value),*],
         )
     };
@@ -199,12 +231,10 @@ mod tests {
 
     #[test]
     fn the_packs_hold_each_text_of_the_sources() {
-        for (table, text) in [(MESSAGES, message as fn(u16) -> &'static str), (XML, xml)] {
-            for (id, expected) in table.iter().enumerate() {
-                let mut shown = String::new();
-                fill(&mut shown, text(id as u16), &[&"{}" as &dyn Display; 32]);
-                assert_eq!(shown, expected.replace("{0}", "{}"));
-            }
+        for (id, expected) in TEXTS.iter().enumerate() {
+            let mut shown = String::new();
+            fill(&mut shown, xml(id as u16), &[&"{}" as &dyn Display; 32]);
+            assert_eq!(shown, expected.replace("{0}", "{}"));
         }
     }
 

@@ -228,13 +228,31 @@ fn fill_empty(tree: &Tree, node: usize, text: &str) -> EditResult<Splice> {
     let mut runs = Vec::new();
     for (idx, line) in text.split('\n').enumerate() {
         if idx > 0 {
-            runs.extend_from_slice(format!("<{}/>", name("br")).as_bytes());
+            let br = name("br");
+            runs.push(b'<');
+            runs.extend_from_slice(br.as_bytes());
+            runs.extend_from_slice(b"/>");
         }
         if !line.is_empty() {
             let (r, t) = (name("r"), name("t"));
-            runs.extend_from_slice(format!("<{r}>").as_bytes());
+            runs.push(b'<');
+            runs.extend_from_slice(r.as_bytes());
+            runs.push(b'>');
             runs.extend_from_slice(&props);
-            runs.extend_from_slice(format!("<{t}>{}</{t}></{r}>", markup::text(line)).as_bytes());
+            runs.extend_from_slice(
+                weavon_data::concat_slices(&[
+                    "<",
+                    &t,
+                    ">",
+                    &markup::text(line),
+                    "</",
+                    &t,
+                    "></",
+                    &r,
+                    ">",
+                ])
+                .as_bytes(),
+            );
         }
     }
     Ok(match (run, end_props) {
@@ -256,11 +274,13 @@ fn run_properties(tree: &Tree, props: usize) -> Vec<u8> {
     let from = tree.sibling_name(props, "endParaRPr");
     let to = tree.sibling_name(props, "rPr");
     let tag = tree.slice(tree.start_tag(props));
-    let mut out = format!("<{to}").into_bytes();
+    let mut out = weavon_data::concat2("<", &to).into_bytes();
     out.extend_from_slice(tag.get(1 + from.len()..).unwrap_or_default());
     if let Some(inner) = tree.inner(props) {
         out.extend_from_slice(tree.slice(inner));
-        out.extend_from_slice(format!("</{to}>").as_bytes());
+        out.extend_from_slice(b"</");
+        out.extend_from_slice(to.as_bytes());
+        out.push(b'>');
     }
     out
 }

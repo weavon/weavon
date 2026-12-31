@@ -7,7 +7,7 @@ use super::model::{
 };
 use super::value::{Val, from_json, from_yaml};
 use crate::gather::Gather as _;
-use crate::texts::Quoted;
+use crate::texts::{Quoted, list_pos_ci};
 use vega::vega_lite;
 
 mod vega;
@@ -16,25 +16,25 @@ const VALUES_PER_CELL: usize = 4;
 
 const METADATA_VALUES: usize = 4096;
 
-const NAMED_COLORS: &[(&str, [u8; 3])] = &[
-    ("black", [0x00, 0x00, 0x00]),
-    ("silver", [0xC0, 0xC0, 0xC0]),
-    ("gray", [0x80, 0x80, 0x80]),
-    ("grey", [0x80, 0x80, 0x80]),
-    ("white", [0xFF, 0xFF, 0xFF]),
-    ("maroon", [0x80, 0x00, 0x00]),
-    ("red", [0xFF, 0x00, 0x00]),
-    ("purple", [0x80, 0x00, 0x80]),
-    ("fuchsia", [0xFF, 0x00, 0xFF]),
-    ("green", [0x00, 0x80, 0x00]),
-    ("lime", [0x00, 0xFF, 0x00]),
-    ("olive", [0x80, 0x80, 0x00]),
-    ("yellow", [0xFF, 0xFF, 0x00]),
-    ("navy", [0x00, 0x00, 0x80]),
-    ("blue", [0x00, 0x00, 0xFF]),
-    ("teal", [0x00, 0x80, 0x80]),
-    ("aqua", [0x00, 0xFF, 0xFF]),
-    ("orange", [0xFF, 0xA5, 0x00]),
+const NAMED_COLOR_RGB: [[u8; 3]; 18] = [
+    [0x00, 0x00, 0x00],
+    [0xC0, 0xC0, 0xC0],
+    [0x80, 0x80, 0x80],
+    [0x80, 0x80, 0x80],
+    [0xFF, 0xFF, 0xFF],
+    [0x80, 0x00, 0x00],
+    [0xFF, 0x00, 0x00],
+    [0x80, 0x00, 0x80],
+    [0xFF, 0x00, 0xFF],
+    [0x00, 0x80, 0x00],
+    [0x00, 0xFF, 0x00],
+    [0x80, 0x80, 0x00],
+    [0xFF, 0xFF, 0x00],
+    [0x00, 0x00, 0x80],
+    [0x00, 0x00, 0xFF],
+    [0x00, 0x80, 0x80],
+    [0x00, 0xFF, 0xFF],
+    [0xFF, 0xA5, 0x00],
 ];
 
 impl ChartSpec {
@@ -127,7 +127,7 @@ fn numbers(value: &Val, series: &str) -> Result<Vec<f64>, ChartError> {
     .iter()
     .enumerate()
     .map(|(at, item)| number(item, series, at + 1))
-    .collect()
+    .try_gather()
 }
 
 fn seq<'v>(value: &'v Val, what: &str) -> Result<&'v [Val], ChartError> {
@@ -161,16 +161,20 @@ fn color(value: Option<&Val>) -> Result<Option<[u8; 3]>, ChartError> {
             _ => Err(bad()),
         };
     }
-    NAMED_COLORS
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(text))
-        .map(|(_, rgb)| Some(*rgb))
-        .ok_or_else(bad)
+    list_pos_ci(
+        xml!(
+            "black|silver|gray|grey|white|maroon|red|purple|fuchsia|green|lime|olive|yellow|navy|blue|teal|aqua|orange"
+        ),
+        text,
+    )
+    .and_then(|idx| NAMED_COLOR_RGB.get(idx).copied())
+    .map(Some)
+    .ok_or_else(bad)
 }
 
 fn block_kind(root: &Val) -> Result<ChartKind, ChartError> {
     let raw = root
-        .get_any(&["type", "chart", "kind"])
+        .get_any("type|chart|kind")
         .ok_or_else(|| chart_err!(Parse, "The chart block has no type"))?;
     let name = text_of(raw, "chart type")?.trim().to_ascii_lowercase();
     Ok(weavon_ast::match_name! { name.as_str(),
@@ -218,7 +222,7 @@ fn block_grouping(root: &Val, kind: ChartKind) -> Result<ChartGrouping, ChartErr
             unstacked
         });
     }
-    let Some(value) = root.get_any(&["stack", "grouping"]) else {
+    let Some(value) = root.get_any("stack|grouping") else {
         return Ok(unstacked);
     };
     let name = text_of(value, "grouping")?.trim().to_ascii_lowercase();
@@ -237,7 +241,7 @@ fn block_grouping(root: &Val, kind: ChartKind) -> Result<ChartGrouping, ChartErr
 
 fn block(root: &Val) -> Result<ChartSpec, ChartError> {
     let kind = block_kind(root)?;
-    if root.get_any(&["source", "file"]).is_some() {
+    if root.get_any("source|file").is_some() {
         return Err(chart_err!(
             InvalidValue,
             "External chart data is not available here, so put the data in the block"
@@ -246,11 +250,11 @@ fn block(root: &Val) -> Result<ChartSpec, ChartError> {
     let mut spec = ChartSpec::new(kind);
     spec.title = optional_text(root.get("title"), "title")?;
     spec.x_title = optional_text(
-        root.get_any(&["x_label", "x-label", "xlabel", "x_title"]),
+        root.get_any("x_label|x-label|xlabel|x_title"),
         "x axis title",
     )?;
     spec.y_title = optional_text(
-        root.get_any(&["y_label", "y-label", "ylabel", "y_title"]),
+        root.get_any("y_label|y-label|ylabel|y_title"),
         "y axis title",
     )?;
     spec.legend = block_legend(root.get("legend"))?;
@@ -442,7 +446,7 @@ fn block_data(
                             at + 1
                         ));
                     }
-                    let name = optional_text(item.get_any(&["name", "label"]), "series name")?
+                    let name = optional_text(item.get_any("name|label"), "series name")?
                         .unwrap_or(default);
                     let color = color(item.get("color"))?;
                     let mut one = if let (Some(xs), Some(ys)) = (item.get("x"), item.get("y")) {
@@ -450,10 +454,9 @@ fn block_data(
                         join_labels(labels, found, &one.name)?;
                         one
                     } else {
-                        let values =
-                            item.get_any(&["values", "data", "points"]).ok_or_else(|| {
-                                chart_err!(InvalidValue, "The series {} has no values", name)
-                            })?;
+                        let values = item.get_any("values|data|points").ok_or_else(|| {
+                            chart_err!(InvalidValue, "The series {} has no values", name)
+                        })?;
                         let mut points = points(values, kind, &name)?;
                         join_labels(labels, std::mem::take(&mut points.labels), &name)?;
                         series_of(name, points, kind)
@@ -552,14 +555,14 @@ fn row_objects(
         }
         maps.push(entries);
     }
-    let x_column = match root.get_any(&["x", "x_column", "x-column"]) {
+    let x_column = match root.get_any("x|x_column|x-column") {
         Some(value) => text_of(value, "x column")?,
         None => keys
             .first()
             .map(|key| (*key).to_owned())
             .unwrap_or_default(),
     };
-    let y_columns: Vec<String> = match root.get_any(&["y", "y_columns", "y-columns"]) {
+    let y_columns: Vec<String> = match root.get_any("y|y_columns|y-columns") {
         Some(Val::Seq(items)) => items
             .iter()
             .map(|item| text_of(item, "y column"))

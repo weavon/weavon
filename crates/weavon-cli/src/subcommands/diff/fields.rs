@@ -6,7 +6,9 @@ use weavon::ast::json::{JsonWriter, value_to_json};
 use weavon::ast::{Block, Inline, MetaValue, Pandoc, SortCold as _, Text};
 use weavon::shared::{IntoText, stringify_meta};
 use weavon_archive::xml::{XmlBudget, XmlElement, XmlNode};
-use weavon_office::{SheetValue, XlsxCellDiff, XlsxCellState};
+use weavon_office::{
+    SheetValue, XlsxCellDiff, XlsxCellState, XlsxDefinedNameDiff, XlsxWorkbookDiff,
+};
 
 #[cfg(test)]
 thread_local! {
@@ -251,32 +253,55 @@ pub(super) fn append_changes(
     labels
 }
 
-fn format_sheet_value(value: &SheetValue) -> String {
+fn push_sheet_value(out: &mut String, value: &SheetValue) {
     match value {
-        SheetValue::Empty => "none".to_owned(),
-        SheetValue::Bool(true) => "bool TRUE".to_owned(),
-        SheetValue::Bool(false) => "bool FALSE".to_owned(),
-        SheetValue::Number(n) => weavon_data::concat2("number ", n),
-        SheetValue::String(s) => weavon_data::concat2("string ", s),
+        SheetValue::Empty => out.push_str("none"),
+        SheetValue::Bool(true) => out.push_str("bool TRUE"),
+        SheetValue::Bool(false) => out.push_str("bool FALSE"),
+        SheetValue::Number(n) => {
+            out.push_str("number ");
+            out.push_str(n);
+        }
+        SheetValue::String(s) => {
+            out.push_str("string ");
+            out.push_str(s);
+        }
+        SheetValue::Error(e) => {
+            out.push_str("error ");
+            out.push_str(e);
+        }
     }
 }
 
+#[cold]
+#[inline(never)]
 fn format_cell_state(state: &XlsxCellState) -> String {
-    let formula = state.formula.as_deref().unwrap_or("none");
-    let value = format_sheet_value(&state.value);
-    let cached = match &state.cached {
-        Some(v) => format_sheet_value(v),
-        None if state.uncached => "uncached".to_owned(),
-        None => "none".to_owned(),
-    };
-    weavon_data::concat_slices(&[
-        "formula: ",
-        formula,
-        ", value: ",
-        &value,
-        ", cached: ",
-        &cached,
-    ])
+    let mut out = String::from("formula: ");
+    out.push_str(state.formula.as_deref().unwrap_or("none"));
+    out.push_str(", value: ");
+    push_sheet_value(&mut out, &state.value);
+    out.push_str(", cached: ");
+    match &state.cached {
+        Some(v) => push_sheet_value(&mut out, v),
+        None if state.uncached => out.push_str("uncached"),
+        None => out.push_str("none"),
+    }
+    if let Some(range_ref) = &state.formula_ref {
+        out.push_str(", ref: ");
+        out.push_str(range_ref);
+    }
+    if !state.defined_names.is_empty() {
+        out.push_str(", names: ");
+        for (i, (name, target)) in state.defined_names.iter().enumerate() {
+            if i > 0 {
+                out.push_str("; ");
+            }
+            out.push_str(name);
+            out.push('=');
+            out.push_str(target);
+        }
+    }
+    out
 }
 
 fn push_labeled_para(blocks: &mut Vec<Block>, label: &str, text: &str) {
@@ -305,25 +330,40 @@ fn push_labeled_para(blocks: &mut Vec<Block>, label: &str, text: &str) {
 pub(super) fn append_xlsx_changes(
     old: &mut Pandoc,
     new: &mut Pandoc,
-    diffs: &[XlsxCellDiff],
+    diff: &XlsxWorkbookDiff,
 ) -> Vec<String> {
     let mut labels = Vec::new();
-    for diff in diffs {
-        if !diff.has_formula_or_type_change() {
+    for cell in &diff.cells {
+        if !cell.has_formula_or_type_change() {
             continue;
         }
-        let label = weavon_data::concat3(&diff.sheet, "!", &diff.cell);
-        if let Some(state) = &diff.old {
+        let label = weavon_data::concat3(&cell.sheet, "!", &cell.cell);
+        if let Some(state) = &cell.old {
             push_labeled_para(&mut old.blocks, &label, &format_cell_state(state));
         }
-        if let Some(state) = &diff.new {
+        if let Some(state) = &cell.new {
             push_labeled_para(&mut new.blocks, &label, &format_cell_state(state));
+        }
+        labels.push(label);
+    }
+    for name in &diff.defined_names {
+        let label = match &name.sheet {
+            Some(sheet) => weavon_data::concat4("Defined name ", sheet, "!", &name.name),
+            None => weavon_data::concat2("Defined name ", &name.name),
+        };
+        if let Some(before) = &name.old {
+            push_labeled_para(&mut old.blocks, &label, before);
+        }
+        if let Some(after) = &name.new {
+            push_labeled_para(&mut new.blocks, &label, after);
         }
         labels.push(label);
     }
     labels
 }
 
+#[cold]
+#[inline(never)]
 fn write_opt_sheet_value(out: &mut JsonWriter, value: Option<&SheetValue>) {
     match value {
         None | Some(SheetValue::Empty) => {
@@ -334,17 +374,25 @@ fn write_opt_sheet_value(out: &mut JsonWriter, value: Option<&SheetValue>) {
                 out.field_str("type", "bool").field_bool("value", *flag);
             });
         }
-        Some(SheetValue::Number(n)) => {
+        Some(SheetValue::Number(text) | SheetValue::String(text) | SheetValue::Error(text)) => {
+            let kind = match value {
+                Some(SheetValue::Number(_)) => "number",
+                Some(SheetValue::Error(_)) => "error",
+                _ => "string",
+            };
             out.object(|out| {
-                out.field_str("type", "number").field_str("value", n);
-            });
-        }
-        Some(SheetValue::String(s)) => {
-            out.object(|out| {
-                out.field_str("type", "string").field_str("value", s);
+                out.field_str("type", kind).field_str("value", text);
             });
         }
     }
+}
+
+fn write_defined_name_map(out: &mut JsonWriter, names: &[(String, String)]) {
+    out.object(|out| {
+        for (name, target) in names {
+            out.field_str(name, target);
+        }
+    });
 }
 
 #[cold]
@@ -358,36 +406,68 @@ pub(super) fn xlsx_cells_json(diffs: &[XlsxCellDiff]) -> String {
                     out.field_str("sheet", &diff.sheet)
                         .field_str("cell", &diff.cell)
                         .field_opt_str("old_formula", diff.old_formula())
-                        .field_opt_str("new_formula", diff.new_formula())
-                        .field("old_value", |out| {
-                            write_opt_sheet_value(out, diff.old.as_ref().map(|s| &s.value));
+                        .field_opt_str("new_formula", diff.new_formula());
+                    if diff.old_formula_ref().is_some() || diff.new_formula_ref().is_some() {
+                        out.field_opt_str("old_formula_ref", diff.old_formula_ref())
+                            .field_opt_str("new_formula_ref", diff.new_formula_ref());
+                    }
+                    if !diff.old_defined_names().is_empty() || !diff.new_defined_names().is_empty()
+                    {
+                        out.field("old_defined_names", |out| {
+                            write_defined_name_map(out, diff.old_defined_names());
                         })
-                        .field("new_value", |out| {
-                            write_opt_sheet_value(out, diff.new.as_ref().map(|s| &s.value));
-                        })
-                        .field("old_cached", |out| {
-                            write_opt_sheet_value(
-                                out,
-                                diff.old.as_ref().and_then(|s| s.cached.as_ref()),
-                            );
-                        })
-                        .field("new_cached", |out| {
-                            write_opt_sheet_value(
-                                out,
-                                diff.new.as_ref().and_then(|s| s.cached.as_ref()),
-                            );
-                        })
-                        .field_bool(
-                            "old_uncached",
-                            diff.old.as_ref().is_some_and(|s| s.uncached),
-                        )
-                        .field_bool(
-                            "new_uncached",
-                            diff.new.as_ref().is_some_and(|s| s.uncached),
-                        )
-                        .field_bool("formula_changed", diff.formula_changed())
-                        .field_bool("value_changed", diff.value_changed())
-                        .field_bool("cached_changed", diff.cached_changed());
+                        .field("new_defined_names", |out| {
+                            write_defined_name_map(out, diff.new_defined_names());
+                        });
+                    }
+                    out.field("old_value", |out| {
+                        write_opt_sheet_value(out, diff.old.as_ref().map(|s| &s.value));
+                    })
+                    .field("new_value", |out| {
+                        write_opt_sheet_value(out, diff.new.as_ref().map(|s| &s.value));
+                    })
+                    .field("old_cached", |out| {
+                        write_opt_sheet_value(
+                            out,
+                            diff.old.as_ref().and_then(|s| s.cached.as_ref()),
+                        );
+                    })
+                    .field("new_cached", |out| {
+                        write_opt_sheet_value(
+                            out,
+                            diff.new.as_ref().and_then(|s| s.cached.as_ref()),
+                        );
+                    })
+                    .field_bool(
+                        "old_uncached",
+                        diff.old.as_ref().is_some_and(|s| s.uncached),
+                    )
+                    .field_bool(
+                        "new_uncached",
+                        diff.new.as_ref().is_some_and(|s| s.uncached),
+                    )
+                    .field_bool("formula_changed", diff.formula_changed())
+                    .field_bool("value_changed", diff.value_changed())
+                    .field_bool("cached_changed", diff.cached_changed());
+                });
+            });
+        }
+    });
+    json.into_string()
+}
+
+#[cold]
+#[inline(never)]
+pub(super) fn xlsx_defined_names_json(diffs: &[XlsxDefinedNameDiff]) -> String {
+    let mut json = JsonWriter::new();
+    json.array(|out| {
+        for diff in diffs {
+            out.item(|out| {
+                out.object(|out| {
+                    out.field_str("name", &diff.name)
+                        .field_opt_str("sheet", diff.sheet.as_deref())
+                        .field_opt_str("old", diff.old.as_deref())
+                        .field_opt_str("new", diff.new.as_deref());
                 });
             });
         }

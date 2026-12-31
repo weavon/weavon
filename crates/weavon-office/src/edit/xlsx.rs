@@ -172,7 +172,7 @@ fn apply(bytes: &[u8], edit: &XlsxEdit, options: &EditOptions) -> EditResult<Edi
             let located = session.locate(area.part(&sheet.name))?;
             let written = cell_text::apply(&mut session, &book, &sheet, area, find, replace, *all)
                 .map_err(|error| error.at(located))?;
-            book::values_changed(&mut session, &book, false)?;
+            book::values_changed(&mut session, &book, std::slice::from_ref(&written), false)?;
             return session.finish(read_without_tables, bytes, &|output, limits| {
                 check_cells(output, limits, std::slice::from_ref(&written))
             });
@@ -223,7 +223,7 @@ fn fill(
     }
     if !written.is_empty() {
         let formulas = written.iter().any(|cells| cells.formulas);
-        book::values_changed(&mut session, &book, formulas)?;
+        book::values_changed(&mut session, &book, &written, formulas)?;
     }
     session.finish(read_without_tables, bytes, &|output, limits| {
         check_cells(output, limits, &written)
@@ -292,7 +292,12 @@ fn set_cells(
         }
     }
     let written = write_cells(session, book, sheet, &writes)?;
-    book::values_changed(session, book, written.formulas)?;
+    book::values_changed(
+        session,
+        book,
+        std::slice::from_ref(&written),
+        written.formulas,
+    )?;
     let grid_text = |pick: fn(&CellChange) -> &Shown| {
         let lines: Vec<String> = written
             .cells
@@ -315,14 +320,14 @@ fn set_cells(
     Ok(written)
 }
 
-struct Written {
-    path: String,
-    cells: Vec<CellChange>,
+pub(super) struct Written {
+    pub(super) path: String,
+    pub(super) cells: Vec<CellChange>,
     formulas: bool,
 }
 
-struct CellChange {
-    cell: Cell,
+pub(super) struct CellChange {
+    pub(super) cell: Cell,
     before: Shown,
     after: Shown,
 }

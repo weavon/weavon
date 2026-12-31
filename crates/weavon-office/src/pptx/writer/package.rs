@@ -4,7 +4,7 @@ use weavon_archive::zip::ArchiveWriter;
 
 use crate::package::{P, R};
 
-use super::super::reference::{TYPES, append_main_children};
+use super::super::reference::{append_main_children, types_ns};
 use super::*;
 
 pub(super) fn finish(
@@ -31,9 +31,9 @@ pub(super) fn finish(
     let mut used = HashSet::new();
     for (index, rel) in reference.main_rels.iter().enumerate() {
         if reference.imported
-            && (["presProps", "viewProps", "tableStyles"]
-                .iter()
-                .any(|kind| rel_kind(rel, kind))
+            && (rel_kind(rel, "presProps")
+                || rel_kind(rel, "viewProps")
+                || rel_kind(rel, "tableStyles")
                 || rel_kind(rel, "theme"))
             && let Some(number) = rel
                 .id
@@ -143,17 +143,12 @@ fn notes_master_xml(
             id
         };
         let id = attr(&id);
-        weavon_data::push_slices(
+        fill!(
             &mut notes_xml,
-            &[
-                "<p:notesMasterIdLst xmlns:p=\"",
-                P,
-                "\" xmlns:r=\"",
-                R,
-                "\"><p:notesMasterId r:id=\"",
-                &id,
-                "\" /></p:notesMasterIdLst>",
-            ],
+            r#"<p:notesMasterIdLst xmlns:p="{}" xmlns:r="{}"><p:notesMasterId r:id="{}" /></p:notesMasterIdLst>"#,
+            P,
+            R,
+            id
         );
     }
     notes_xml
@@ -226,7 +221,7 @@ fn content_types_xml(reference: &Reference) -> String {
     let mut types = weavon_data::concat4(
         super::super::reference::DECLARATION,
         "<Types xmlns=\"",
-        TYPES,
+        types_ns(),
         "\">",
     );
     let mut defaults: Vec<(&str, &str)> = if reference.imported && !reference.from_shadow {

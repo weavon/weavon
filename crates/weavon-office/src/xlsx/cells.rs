@@ -56,6 +56,7 @@ pub(super) struct CellFormula<'a> {
     pub(super) text: Cow<'a, str>,
     pub(super) kind: FormulaKind,
     pub(super) shared_index: Option<u32>,
+    pub(super) range_ref: Option<Cow<'a, str>>,
 }
 
 pub(super) struct SheetCell<'a> {
@@ -103,11 +104,12 @@ pub(super) fn read_sheet<'a>(
     keep_rows: bool,
 ) -> Result<(PartXml, Option<Vec<SheetCell<'a>>>)> {
     let ns = &book.ns;
-    let place = |reference: &str| coordinate_in(reference, book.native);
+    let native = book.native;
+    let place = |reference: &str| coordinate_in(reference, native);
     if !keep_rows
         && let Some((part, cells)) =
             plain_part(&book.package.xml_budget, bytes, "sheetData", 1, |stream| {
-                plain_rows(stream, place)
+                plain_rows(stream, native, place)
             })
     {
         let has_data = part.root.child(ns, "sheetData").is_some();
@@ -118,10 +120,31 @@ pub(super) fn read_sheet<'a>(
         return Ok((part, None));
     };
     let mut cells = Vec::new();
+    let mut row_num = 0usize;
     for row in data.children_ns(ns, "row") {
+        row_num = row
+            .attr_unqualified("r")
+            .and_then(weavon_data::parse_usize)
+            .unwrap_or_else(|| row_num.saturating_add(1));
+        let mut col_num = 0usize;
         for cell in row.children_ns(ns, "c") {
-            if let Some(place) = cell.attr_unqualified("r").and_then(place) {
-                cells.push(tree_cell(cell, ns, place));
+            match cell.attr_unqualified("r") {
+                Some(raw) => {
+                    if let Some(pos) = place(raw) {
+                        col_num = pos.1;
+                        cells.push(tree_cell(cell, ns, pos));
+                    }
+                }
+                None if native => {
+                    col_num = col_num.saturating_add(1);
+                    if row_num > 0 && row_num <= calc::MAX_ROW && col_num <= calc::MAX_COL {
+                        let parsed = tree_cell(cell, ns, (row_num, col_num));
+                        if parsed.has_value || parsed.formula.is_some() || parsed.item.is_some() {
+                            cells.push(parsed);
+                        }
+                    }
+                }
+                None => {}
             }
         }
     }
@@ -179,18 +202,47 @@ fn plain_part<'a, T>(
 
 fn plain_rows<'a>(
     stream: &mut Stream<'a>,
+    native: bool,
     place: impl Fn(&str) -> Option<CellPos>,
 ) -> std::result::Result<Vec<SheetCell<'a>>, NeedsTree> {
     let mut cells = Vec::new();
+    let mut row_num = 0usize;
     while let Some(name) = stream.next_child()? {
         if name != "row" {
             stream.skip()?;
             continue;
         }
+        row_num = stream
+            .attr("r")
+            .and_then(weavon_data::parse_usize)
+            .unwrap_or_else(|| row_num.saturating_add(1));
+        let mut col_num = 0usize;
         while let Some(name) = stream.next_child()? {
-            match stream.attr("r").and_then(&place) {
-                Some(place) if name == "c" => cells.push(plain_cell(stream, place)?),
-                _ => stream.skip()?,
+            if name != "c" {
+                stream.skip()?;
+                continue;
+            }
+            match stream.attr("r") {
+                Some(raw) => {
+                    if let Some(pos) = place(raw) {
+                        col_num = pos.1;
+                        cells.push(plain_cell(stream, pos)?);
+                    } else {
+                        stream.skip()?;
+                    }
+                }
+                None if native => {
+                    col_num = col_num.saturating_add(1);
+                    if row_num > 0 && row_num <= calc::MAX_ROW && col_num <= calc::MAX_COL {
+                        let parsed = plain_cell(stream, (row_num, col_num))?;
+                        if parsed.has_value || parsed.formula.is_some() || parsed.item.is_some() {
+                            cells.push(parsed);
+                        }
+                    } else {
+                        stream.skip()?;
+                    }
+                }
+                None => stream.skip()?,
             }
         }
     }
@@ -212,11 +264,13 @@ fn plain_cell<'a>(
             "f" if formula.is_none() => {
                 let f_kind = FormulaKind::of(stream.attr("t"));
                 let shared_index = stream.attr("si").and_then(weavon_data::parse_u32);
+                let range_ref = stream.attr("ref").map(Cow::Borrowed);
                 let text = stream.text()?;
                 formula = Some(Box::new(CellFormula {
                     text,
                     kind: f_kind,
                     shared_index,
+                    range_ref,
                 }));
             }
             "is" if kind == CellKind::Inline && item.is_none() => {
@@ -286,6 +340,7 @@ fn tree_cell(cell: &XmlElement, ns: &str, place: CellPos) -> SheetCell<'static> 
             text: Cow::Owned(f.text().into_string()),
             kind: FormulaKind::of(f.attr_unqualified("t")),
             shared_index: f.attr_unqualified("si").and_then(weavon_data::parse_u32),
+            range_ref: f.attr_unqualified("ref").map(|r| Cow::Owned(r.to_owned())),
         })
     });
     SheetCell {
@@ -389,5 +444,19 @@ mod tests {
             assert_eq!(result.is_err(), same.is_err(), "{row}");
         }
         assert!(read(r#"<row><c r="A1"><v>1</c></row>"#, u64::MAX).is_err());
+    }
+
+    #[test]
+    fn native_mode_skips_out_of_bounds_explicit_refs_and_resolves_omitted_refs() {
+        let rows = r#"<row r="1"><c r="A1"><v>2</v></c><c><v>5</v></c></row><row r="4"><c r="XFE4"><v>9</v></c><c r="B4"><v>7</v></c></row>"#;
+        let bytes = workbook(rows);
+        let ctx = Context::pure().with_compat(weavon_core::CompatMode::Native);
+        let sheets = sheet_cells(&bytes, &ctx).unwrap();
+        let shown: Vec<String> = sheets[0]
+            .1
+            .iter()
+            .map(|(cell, text)| format!("{},{} {text}", cell.row.get(), cell.col.get()))
+            .collect();
+        assert_eq!(shown, ["1,1 2", "1,2 5", "4,2 7"]);
     }
 }

@@ -159,7 +159,7 @@ impl RichText<'_> {
         match paragraphs.len() {
             0 => Vec::new(),
             1 => vec![Block::Plain(paragraphs.remove_at(0))],
-            _ => paragraphs.into_iter().map(Block::Para).collect(),
+            _ => paragraphs.into_iter().map(Block::Para).gather(),
         }
     }
 
@@ -184,7 +184,7 @@ impl RichText<'_> {
             Inline::LineBreak => Inline::Space,
             other => other,
         });
-        without_end_space(normalize_spaces(spaced.collect(), false))
+        without_end_space(normalize_spaces(spaced.gather(), false))
     }
 
     /// Returns the inlines of the paragraph `para`.
@@ -432,8 +432,8 @@ fn style(props: &XmlElement, native: bool) -> Style<'_> {
 
 fn is_monospace(typeface: &str) -> bool {
     let name = typeface.to_ascii_lowercase();
-    ["courier", "consolas", "menlo", "monaco", "lucida console"]
-        .iter()
+    "courier|consolas|menlo|monaco|lucida console"
+        .split('|')
         .any(|known| name.starts_with(known))
         || name.contains("mono")
 }

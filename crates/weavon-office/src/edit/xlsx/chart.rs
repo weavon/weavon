@@ -13,21 +13,18 @@ use crate::edit::session::{Parts, Session, archive_error};
 use crate::edit::tree::{Tree, Vocab};
 use crate::edit::types::{EditError, EditOptions, EditOutcome, EditResult};
 use crate::gather::Gather as _;
-use crate::texts::Quoted;
+use crate::texts::{Quoted, list_has};
 use crate::xlsx::read_without_tables;
 
 /// The children of `worksheet` that come after `drawing`, in schema order.
-const AFTER_DRAWING: &[&str] = &[
-    "legacyDrawing",
-    "legacyDrawingHF",
-    "drawingHF",
-    "picture",
-    "oleObjects",
-    "controls",
-    "webPublishItems",
-    "tableParts",
-    "extLst",
-];
+fn is_after_drawing(local: &str) -> bool {
+    list_has(
+        xml!(
+            "legacyDrawing|legacyDrawingHF|drawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst"
+        ),
+        local,
+    )
+}
 
 /// A spreadsheet program refuses a sheet name longer than this.
 const MAX_SHEET_NAME_CHARS: usize = 31;
@@ -268,8 +265,15 @@ fn add_chart(
     placed: &Placed,
 ) -> EditResult<(String, String)> {
     let types = ContentTypes::load(parts)?;
-    let number = free_number(parts, &types, &|n| vec![format!("xl/charts/chart{n}.xml")])?;
-    let chart = format!("xl/charts/chart{number}.xml");
+    let chart_path = |n: u32| {
+        weavon_data::concat3(
+            "xl/charts/chart",
+            &weavon_data::usize_str(n as usize),
+            ".xml",
+        )
+    };
+    let number = free_number(parts, &types, &|n| vec![chart_path(n)])?;
+    let chart = chart_path(number);
     parts.add(&chart, xml::chart_space(spec, placed, None).into_bytes())?;
     let (drawing, new_drawing) = attach(parts, &types, &sheet.path, &chart, placed.anchor())?;
     let mut new_parts = vec![(chart.as_str(), xml::CHART_TYPE)];
@@ -318,10 +322,15 @@ fn attach(
         rels.append(parts, &rel_id, &xml::rel_type("chart"), chart)?;
         return Ok((path, false));
     }
-    let number = free_number(parts, types, &|n| {
-        vec![format!("xl/drawings/drawing{n}.xml")]
-    })?;
-    let path = format!("xl/drawings/drawing{number}.xml");
+    let draw_path = |n: u32| {
+        weavon_data::concat3(
+            "xl/drawings/drawing",
+            &weavon_data::usize_str(n as usize),
+            ".xml",
+        )
+    };
+    let number = free_number(parts, types, &|n| vec![draw_path(n)])?;
+    let path = draw_path(number);
     parts.add(&path, xml::drawing(at, 2, "rId1").into_bytes())?;
     Rels::load(parts, &path)?.append(parts, "rId1", &xml::rel_type("chart"), chart)?;
     let rel_id = sheet_rels.fresh_id()?;
@@ -332,7 +341,7 @@ fn attach(
     );
     let later = tree.children(0).find(|&child| {
         held_elements(tree, child).into_iter().any(|held| {
-            tree.vocab(held) == Vocab::Spreadsheet && AFTER_DRAWING.contains(&tree.local(held))
+            tree.vocab(held) == Vocab::Spreadsheet && is_after_drawing(tree.local(held))
         })
     });
     let splice = match later {

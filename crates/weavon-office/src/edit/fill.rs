@@ -113,5 +113,9 @@ pub(super) fn marker_char<'t>(texts: impl Iterator<Item = &'t str> + Clone) -> E
 }
 
 pub(super) fn marker(ch: char, index: usize) -> String {
-    format!("{ch}{index}{ch}")
+    let mut out = String::new();
+    out.push(ch);
+    out.push_str(&weavon_data::usize_str(index));
+    out.push(ch);
+    out
 }

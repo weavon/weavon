@@ -1,6 +1,7 @@
-use weavon_ast::SortCold as _;
+use std::cmp::Ordering;
 
-use super::coordinate;
+use weavon_ast::SortCold as _;
+use weavon_core::Diagnostic;
 
 mod eval;
 
@@ -12,6 +13,8 @@ pub(super) const MAX_DEPTH: usize = 64;
 pub(super) const MAX_STEPS: usize = 100_000;
 pub(super) const MAX_ROW: usize = 1_048_576;
 pub(super) const MAX_COL: usize = 16_384;
+
+use crate::texts::{list_find, list_pos_ci};
 
 pub(crate) type CellKey = u64;
 
@@ -47,8 +50,6 @@ impl CalcValue {
         }
     }
 
-    #[cold]
-    #[inline(never)]
     pub(crate) fn as_bool(&self) -> Result<bool, &'static str> {
         match self {
             CalcValue::Empty => Ok(false),
@@ -74,8 +75,6 @@ impl CalcValue {
         }
     }
 
-    #[cold]
-    #[inline(never)]
     pub(crate) fn matches_cached(&self, cached: &CalcValue) -> bool {
         match (self, cached) {
             (CalcValue::Number(a), CalcValue::Number(b)) => {
@@ -93,35 +92,69 @@ impl CalcValue {
     }
 }
 
+#[inline]
+pub(super) fn norm_zero(number: f64) -> f64 {
+    if number == 0.0 { 0.0 } else { number }
+}
+
+fn normalize_formula_value(val: CalcValue) -> CalcValue {
+    match val {
+        CalcValue::Empty => CalcValue::Number(0.0),
+        CalcValue::Number(n) => CalcValue::Number(norm_zero(n)),
+        other => other,
+    }
+}
+
 #[cold]
 #[inline(never)]
 pub(crate) fn format_calc_number(number: f64) -> String {
     if !number.is_finite() {
         return "#NUM!".to_owned();
     }
-    crate::edit::markup::number(if number == 0.0 { 0.0 } else { number })
-}
-
-pub(crate) fn parse_error_code(lit: &str) -> Option<&'static str> {
-    const CODES: [&str; 7] = [
-        "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#N/A", "#NUM!", "#NULL!",
-    ];
-    CODES.into_iter().find(|&c| c == lit)
+    crate::edit::markup::number(norm_zero(number))
 }
 
 #[cold]
 #[inline(never)]
+pub(crate) fn uncached_warning(
+    sheet: &str,
+    coord: &str,
+    formula: &str,
+    detail: &str,
+) -> Diagnostic {
+    let message = if formula.is_empty() {
+        weavon_data::concat_slices(&["Worksheet '", sheet, "' cell ", coord, " ", detail])
+    } else {
+        weavon_data::concat_slices(&[
+            "Worksheet '",
+            sheet,
+            "' cell ",
+            coord,
+            " formula '=",
+            formula,
+            "' ",
+            detail,
+        ])
+    };
+    Diagnostic::warning(XLSX_FORMULA_UNCACHED_CODE, message)
+}
+
+pub(crate) fn parse_error_code(lit: &str) -> Option<&'static str> {
+    list_find(xml!("#DIV/0!|#VALUE!|#REF!|#NAME?|#N/A|#NUM!|#NULL!"), lit)
+}
+
 fn push_col_letters(out: &mut String, mut col: usize) {
     let mut letters = [0u8; 4];
     let mut len = 0usize;
-    while col > 0 && len < letters.len() {
-        letters[len] = b'A' + ((col - 1) % 26) as u8;
-        len += 1;
+    while col > 0 {
+        if let Some(slot) = letters.get_mut(len) {
+            *slot = b'A' + ((col - 1) % 26) as u8;
+            len += 1;
+        }
         col = (col - 1) / 26;
     }
-    while len > 0 {
-        len -= 1;
-        out.push(letters[len] as char);
+    for &b in letters.get(..len).unwrap_or_default().iter().rev() {
+        out.push(b as char);
     }
 }
 
@@ -163,15 +196,13 @@ impl CalcCell {
 }
 
 pub(crate) struct CalcBook {
-    sheets: Vec<String>,
+    pub(super) sheets: Vec<String>,
     pub(super) cells: Vec<(CellKey, CalcCell)>,
     sorted: bool,
     steps: usize,
 }
 
 impl CalcBook {
-    #[cold]
-    #[inline(never)]
     pub(crate) fn new(sheets: Vec<String>) -> Self {
         Self {
             sheets,
@@ -191,29 +222,20 @@ impl CalcBook {
 
     #[cold]
     #[inline(never)]
-    fn ensure_sorted(&mut self) {
-        if !self.sorted {
-            self.cells.reverse();
-            self.cells.sort_cold_by_key(|(key, _)| *key);
-            self.cells.dedup_by_key(|(key, _)| *key);
-            self.sorted = true;
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
     pub(crate) fn evaluate_cell(
         &mut self,
         sheet: usize,
         row: usize,
         col: usize,
     ) -> Option<CalcValue> {
-        self.ensure_sorted();
-        let val = self.eval_key(cell_key(sheet, row, col), sheet, 0)?;
-        Some(match val {
-            CalcValue::Empty => CalcValue::Number(0.0),
-            other => other,
-        })
+        if !self.sorted {
+            self.cells.reverse();
+            self.cells.sort_cold_by_key(|(key, _)| *key);
+            self.cells.dedup_by_key(|(key, _)| *key);
+            self.sorted = true;
+        }
+        self.eval_key(cell_key(sheet, row, col), sheet, 0)
+            .map(normalize_formula_value)
     }
 
     #[cold]
@@ -248,18 +270,122 @@ impl CalcBook {
             return Some(cell.value.clone());
         };
         cell.state = EvalState::Visiting;
-        let result = eval::evaluate_formula(self, sheet, &formula, depth + 1);
+        let result =
+            eval::evaluate_formula(self, sheet, &formula, depth + 1).map(normalize_formula_value);
         self.cells[idx].1.state = EvalState::Done(result.clone());
         result
     }
+}
 
-    pub(super) fn find_sheet(&self, name: &str) -> Option<usize> {
-        self.sheets.iter().position(|s| s == name).or_else(|| {
-            self.sheets
-                .iter()
-                .position(|s| s.eq_ignore_ascii_case(name))
-        })
+pub(super) fn is_ident_cont(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.')
+}
+
+pub(super) fn scan_ident_end(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && is_ident_cont(bytes[i]) {
+        i += 1;
     }
+    i
+}
+
+pub(super) fn scan_quoted(src: &[u8], start: usize, quote: u8) -> Option<(String, usize)> {
+    let mut i = start + 1;
+    let mut out = String::new();
+    while i < src.len() {
+        if src[i] == quote {
+            i += 1;
+            if src.get(i) == Some(&quote) {
+                out.push(quote as char);
+                i += 1;
+                continue;
+            }
+            return Some((out, i));
+        }
+        let ch = std::str::from_utf8(src.get(i..)?).ok()?.chars().next()?;
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    None
+}
+
+pub(super) fn scan_quoted_end(bytes: &[u8], start: usize, quote: u8) -> Option<usize> {
+    let mut i = start + 1;
+    while i < bytes.len() {
+        if bytes[i] == quote {
+            i += 1;
+            if bytes.get(i) == Some(&quote) {
+                i += 1;
+                continue;
+            }
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+pub(super) fn scan_error_end(bytes: &[u8], start: usize) -> usize {
+    let mut i = start + 1;
+    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'/' | b'_')) {
+        i += 1;
+    }
+    i + usize::from(matches!(bytes.get(i), Some(b'!' | b'?')))
+}
+
+pub(super) fn scan_number_end(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+    }
+    if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        let saved = i;
+        i += 1;
+        if matches!(bytes.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        let digits = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == digits {
+            i = saved;
+        }
+    }
+    i
+}
+
+pub(super) fn scan_sheet_prefix(
+    src: &[u8],
+    start: usize,
+    allow_3d: bool,
+) -> Option<(String, usize)> {
+    if src.get(start) == Some(&b'\'') {
+        let (name, end) = scan_quoted(src, start, b'\'')?;
+        if src.get(end) != Some(&b'!') || (!allow_3d && name.contains(['[', ':'])) {
+            return None;
+        }
+        return Some((name, end + 1));
+    }
+    if src.get(start) == Some(&b'$') {
+        return None;
+    }
+    let mut bang = scan_ident_end(src, start);
+    if allow_3d && src.get(bang) == Some(&b':') {
+        let end2 = scan_ident_end(src, bang + 1);
+        if end2 > bang + 1 && src.get(end2) == Some(&b'!') {
+            bang = end2;
+        }
+    }
+    if bang > start && src.get(bang) == Some(&b'!') {
+        let name = std::str::from_utf8(src.get(start..bang)?).ok()?.to_owned();
+        return Some((name, bang + 1));
+    }
+    None
 }
 
 #[cold]
@@ -278,37 +404,36 @@ pub(crate) fn shift_shared_formula(
     while i < bytes.len() {
         let b = bytes[i];
         if b == b'"' || b == b'\'' {
-            let start = i;
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b {
-                    i += 1;
-                    if i < bytes.len() && bytes[i] == b {
-                        i += 1;
-                        continue;
-                    }
-                    break;
-                }
-                i += 1;
-            }
-            out.push_str(formula.get(start..i)?);
+            let end = scan_quoted_end(bytes, i, b).unwrap_or(bytes.len());
+            out.push_str(formula.get(i..end)?);
+            i = end;
             continue;
         }
         if (b == b'$' || b.is_ascii_alphabetic())
-            && (i == 0
-                || !(bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b'_' | b'.')))
+            && (i == 0 || !is_ident_cont(bytes[i - 1]))
+            && let Some((row, col, col_abs, row_abs, len)) = parse_a1_bytes(&bytes[i..])
+            && !matches!(bytes.get(i + len), Some(b'(' | b'!'))
         {
-            match try_shift_ref(formula, i, row_delta, col_delta) {
-                ShiftRef::Shifted(shifted, end) if !matches!(bytes.get(end), Some(b'(' | b'!')) => {
-                    out.push_str(&shifted);
-                    i = end;
-                    continue;
+            let shift = |val: usize, abs: bool, delta: isize, max: usize| {
+                if abs {
+                    Some(val)
+                } else {
+                    let s = val as isize + delta;
+                    (1..=max as isize).contains(&s).then_some(s as usize)
                 }
-                ShiftRef::OutOfBounds(end) if !matches!(bytes.get(end), Some(b'(' | b'!')) => {
-                    return None;
-                }
-                _ => {}
+            };
+            let new_col = shift(col, col_abs, col_delta, MAX_COL)?;
+            let new_row = shift(row, row_abs, row_delta, MAX_ROW)?;
+            if col_abs {
+                out.push('$');
             }
+            push_col_letters(&mut out, new_col);
+            if row_abs {
+                out.push('$');
+            }
+            out.push_str(&weavon_data::usize_str(new_row));
+            i += len;
+            continue;
         }
         let ch = formula.get(i..)?.chars().next()?;
         out.push(ch);
@@ -317,77 +442,328 @@ pub(crate) fn shift_shared_formula(
     Some(out)
 }
 
-enum ShiftRef {
-    NotRef,
-    OutOfBounds(usize),
-    Shifted(String, usize),
+fn parse_col_part(src: &[u8]) -> Option<(usize, bool, usize)> {
+    let col_abs = src.first() == Some(&b'$');
+    let mut i = usize::from(col_abs);
+    let start = i;
+    let mut col = 0usize;
+    while i < src.len() && src[i].is_ascii_alphabetic() {
+        col = col * 26 + usize::from(src[i].to_ascii_uppercase() - b'A' + 1);
+        i += 1;
+    }
+    let len = i - start;
+    (len > 0 && len <= 3 && col <= MAX_COL).then_some((col, col_abs, i))
+}
+
+fn parse_row_part(src: &[u8]) -> Option<(usize, bool, usize)> {
+    let row_abs = src.first() == Some(&b'$');
+    let mut i = usize::from(row_abs);
+    let start = i;
+    let mut row = 0usize;
+    while i < src.len() && src[i].is_ascii_digit() {
+        row = row
+            .checked_mul(10)?
+            .checked_add(usize::from(src[i] - b'0'))?;
+        i += 1;
+    }
+    (i > start && row > 0 && row <= MAX_ROW && !src.get(i).copied().is_some_and(is_ident_cont))
+        .then_some((row, row_abs, i))
+}
+
+pub(super) fn parse_a1_bytes(src: &[u8]) -> Option<(usize, usize, bool, bool, usize)> {
+    let (col, col_abs, col_end) = parse_col_part(src)?;
+    let (row, row_abs, row_len) = parse_row_part(&src[col_end..])?;
+    Some((row, col, col_abs, row_abs, col_end + row_len))
+}
+
+fn parse_col_only(src: &[u8]) -> Option<(usize, usize)> {
+    let (col, _, end) = parse_col_part(src)?;
+    (!src.get(end).copied().is_some_and(is_ident_cont)).then_some((col, end))
+}
+
+fn parse_range_tail(src: &[u8]) -> Option<(usize, usize, usize, usize, usize)> {
+    let bad_after = |idx: usize| matches!(src.get(idx), Some(b'(' | b'!' | b'['));
+    if let Some((r1, c1, _, _, end1)) = parse_a1_bytes(src) {
+        if bad_after(end1) {
+            return None;
+        }
+        if src.get(end1) == Some(&b':')
+            && let Some((r2, c2, _, _, end2)) = parse_a1_bytes(&src[end1 + 1..])
+            && !bad_after(end1 + 1 + end2)
+        {
+            return Some((
+                r1.min(r2),
+                c1.min(c2),
+                r1.max(r2),
+                c1.max(c2),
+                end1 + 1 + end2,
+            ));
+        }
+        return Some((r1, c1, r1, c1, end1));
+    }
+    if let Some((c1, end1)) = parse_col_only(src)
+        && src.get(end1) == Some(&b':')
+        && let Some((c2, end2)) = parse_col_only(&src[end1 + 1..])
+        && !bad_after(end1 + 1 + end2)
+    {
+        return Some((1, c1.min(c2), MAX_ROW, c1.max(c2), end1 + 1 + end2));
+    }
+    if let Some((r1, _, end1)) = parse_row_part(src)
+        && src.get(end1) == Some(&b':')
+        && let Some((r2, _, end2)) = parse_row_part(&src[end1 + 1..])
+        && !bad_after(end1 + 1 + end2)
+    {
+        return Some((r1.min(r2), 1, r1.max(r2), MAX_COL, end1 + 1 + end2));
+    }
+    None
+}
+
+pub(crate) struct DefinedNameDef {
+    pub(crate) name: String,
+    pub(crate) local_sheet_id: Option<usize>,
+    pub(crate) target: String,
 }
 
 #[cold]
 #[inline(never)]
-fn try_shift_ref(formula: &str, start: usize, row_delta: isize, col_delta: isize) -> ShiftRef {
-    let bytes = formula.as_bytes();
-    let mut i = start;
-    let col_abs = bytes.get(i) == Some(&b'$');
-    i += usize::from(col_abs);
-    let col_start = i;
-    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
-        i += 1;
+pub(crate) fn expand_defined_names(
+    formula: &str,
+    sheet_idx: usize,
+    sheet_names: &[String],
+    defs: &[DefinedNameDef],
+    collect_bindings: bool,
+) -> (Vec<DepRect>, bool, Vec<(String, String)>) {
+    let scanned = scan_formula_refs(formula, sheet_idx, sheet_names);
+    let mut rects = scanned.rects;
+    let mut opaque = scanned.opaque;
+    let mut bindings: Vec<(String, String)> = Vec::new();
+    if defs.is_empty() || scanned.names.is_empty() {
+        return (rects, opaque, bindings);
     }
-    let col_len = i - col_start;
-    if col_len == 0 || col_len > 3 {
-        return ShiftRef::NotRef;
-    }
-    let row_abs = bytes.get(i) == Some(&b'$');
-    i += usize::from(row_abs);
-    let row_start = i;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        i += 1;
-    }
-    if i == row_start
-        || bytes
-            .get(i)
-            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-    {
-        return ShiftRef::NotRef;
-    }
-    let (Some(col_str), Some(row_str)) = (
-        formula.get(col_start..col_start + col_len),
-        formula.get(row_start..i),
-    ) else {
-        return ShiftRef::NotRef;
-    };
-    let Some((row, col)) = coordinate(&weavon_data::concat2(col_str, row_str)) else {
-        return ShiftRef::NotRef;
-    };
-    if col > MAX_COL || row > MAX_ROW {
-        return ShiftRef::NotRef;
-    }
-    let shift_axis = |val: usize, abs: bool, delta: isize, max: usize| {
-        if abs {
-            return Some(val);
+    let mut seen: Vec<String> = Vec::new();
+    let mut queue = scanned.names;
+    let mut depth = 0usize;
+    while !queue.is_empty() && depth < 8 {
+        depth += 1;
+        for ident in std::mem::take(&mut queue) {
+            if seen.iter().any(|s| s.eq_ignore_ascii_case(&ident)) {
+                continue;
+            }
+            seen.push(ident.clone());
+            let found = defs
+                .iter()
+                .find(|d| {
+                    d.local_sheet_id == Some(sheet_idx) && d.name.eq_ignore_ascii_case(&ident)
+                })
+                .or_else(|| {
+                    defs.iter()
+                        .find(|d| d.local_sheet_id.is_none() && d.name.eq_ignore_ascii_case(&ident))
+                });
+            if let Some(def) = found {
+                if collect_bindings {
+                    bindings.push((def.name.clone(), def.target.clone()));
+                }
+                let sub = scan_formula_refs(&def.target, sheet_idx, sheet_names);
+                if !collect_bindings {
+                    rects.extend(sub.rects);
+                    opaque |= sub.opaque;
+                }
+                for nested in sub.names {
+                    if !seen.iter().any(|s| s.eq_ignore_ascii_case(&nested)) {
+                        queue.push(nested);
+                    }
+                }
+            }
         }
-        let shifted = val as isize + delta;
-        (1..=max as isize)
-            .contains(&shifted)
-            .then_some(shifted as usize)
-    };
-    let (Some(new_col), Some(new_row)) = (
-        shift_axis(col, col_abs, col_delta, MAX_COL),
-        shift_axis(row, row_abs, row_delta, MAX_ROW),
-    ) else {
-        return ShiftRef::OutOfBounds(i);
-    };
-    let mut out = String::new();
-    if col_abs {
-        out.push('$');
     }
-    push_col_letters(&mut out, new_col);
-    if row_abs {
-        out.push('$');
+    if collect_bindings {
+        bindings.sort_cold_by(|a, b| cmp_ascii_ci(&a.0, &b.0));
     }
-    out.push_str(&weavon_data::usize_str(new_row));
-    ShiftRef::Shifted(out, i)
+    (rects, opaque, bindings)
+}
+
+pub(super) fn cmp_ascii_ci_fold(a: &str, b: &str) -> Ordering {
+    for (x, y) in a.bytes().zip(b.bytes()) {
+        let ord = x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase());
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+pub(crate) fn cmp_ascii_ci(a: &str, b: &str) -> Ordering {
+    cmp_ascii_ci_fold(a, b).then_with(|| a.cmp(b))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DepRect {
+    pub(crate) sheet: usize,
+    pub(crate) r1: usize,
+    pub(crate) c1: usize,
+    pub(crate) r2: usize,
+    pub(crate) c2: usize,
+}
+
+impl DepRect {
+    pub(crate) fn new(sheet: usize, r1: usize, c1: usize, r2: usize, c2: usize) -> Self {
+        Self {
+            sheet,
+            r1,
+            c1,
+            r2,
+            c2,
+        }
+    }
+
+    pub(crate) fn cell(sheet: usize, row: usize, col: usize) -> Self {
+        Self::new(sheet, row, col, row, col)
+    }
+
+    pub(crate) fn contains_key(self, key: CellKey) -> bool {
+        let sheet = (key >> 40) as usize;
+        let row = ((key >> 16) & 0xFF_FFFF) as usize;
+        let col = (key & 0xFFFF) as usize;
+        self.sheet == sheet
+            && (self.r1..=self.r2).contains(&row)
+            && (self.c1..=self.c2).contains(&col)
+    }
+
+    pub(crate) fn overlaps(self, other: DepRect) -> bool {
+        self.sheet == other.sheet
+            && self.r1 <= other.r2
+            && other.r1 <= self.r2
+            && self.c1 <= other.c2
+            && other.c1 <= self.c2
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct FormulaRefs {
+    pub(crate) rects: Vec<DepRect>,
+    pub(crate) names: Vec<String>,
+    pub(crate) opaque: bool,
+}
+
+pub(super) fn find_sheet_idx(sheets: &[String], name: &str) -> Option<usize> {
+    sheets
+        .iter()
+        .position(|s| s == name)
+        .or_else(|| sheets.iter().position(|s| s.eq_ignore_ascii_case(name)))
+}
+
+fn is_volatile_or_dynamic_fn(name: &str) -> bool {
+    let base = if name.len() > 6 && name.as_bytes()[..6].eq_ignore_ascii_case(b"_XLFN.") {
+        &name[6..]
+    } else {
+        name
+    };
+    list_pos_ci(
+        xml!("INDIRECT|OFFSET|NOW|TODAY|RAND|RANDBETWEEN|RANDARRAY|INFO|CELL"),
+        base,
+    )
+    .is_some()
+}
+
+fn push_sheet_rects(spec: &str, tail: &[u8], sheets: &[String], out: &mut Vec<DepRect>) -> usize {
+    let Some((r1, c1, r2, c2, len)) = parse_range_tail(tail) else {
+        return 0;
+    };
+    if !spec.contains('[') {
+        let span = match spec.split_once(':') {
+            Some((a, b)) => find_sheet_idx(sheets, a)
+                .zip(find_sheet_idx(sheets, b))
+                .map(|(ia, ib)| (ia.min(ib), ia.max(ib))),
+            None => find_sheet_idx(sheets, spec).map(|idx| (idx, idx)),
+        };
+        if let Some((s1, s2)) = span {
+            for sheet in s1..=s2 {
+                out.push(DepRect::new(sheet, r1, c1, r2, c2));
+            }
+        }
+    }
+    len
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn scan_formula_refs(
+    formula: &str,
+    current_sheet: usize,
+    sheets: &[String],
+) -> FormulaRefs {
+    let bytes = formula.as_bytes();
+    let mut out = FormulaRefs::default();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            i = scan_quoted_end(bytes, i, b'"').unwrap_or(bytes.len());
+            continue;
+        }
+        if b == b'#' {
+            i = scan_error_end(bytes, i);
+            continue;
+        }
+        if b == b'\'' || b.is_ascii_alphabetic() || b == b'_' {
+            if let Some((spec, next)) = scan_sheet_prefix(bytes, i, true) {
+                i = next + push_sheet_rects(&spec, &bytes[next..], sheets, &mut out.rects);
+                continue;
+            }
+            if b == b'\'' {
+                i = scan_quoted_end(bytes, i, b'\'').unwrap_or(bytes.len());
+                continue;
+            }
+        }
+        if b.is_ascii_digit() || (b == b'.' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)) {
+            if b.is_ascii_digit()
+                && (i == 0 || !is_ident_cont(bytes[i - 1]))
+                && let Some((r1, c1, r2, c2, len)) = parse_range_tail(&bytes[i..])
+            {
+                out.rects.push(DepRect::new(current_sheet, r1, c1, r2, c2));
+                i += len;
+                continue;
+            }
+            i = scan_number_end(bytes, i);
+            continue;
+        }
+        if b == b'$' || b.is_ascii_alphabetic() || b == b'_' {
+            if let Some((r1, c1, r2, c2, len)) = parse_range_tail(&bytes[i..]) {
+                out.rects.push(DepRect::new(current_sheet, r1, c1, r2, c2));
+                i += len;
+                continue;
+            }
+            if b == b'$' {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            i = scan_ident_end(bytes, i);
+            let ident = formula.get(start..i).unwrap_or_default();
+            let mut look = i;
+            while look < bytes.len() && bytes[look].is_ascii_whitespace() {
+                look += 1;
+            }
+            match bytes.get(look) {
+                Some(b'(') => out.opaque |= is_volatile_or_dynamic_fn(ident),
+                Some(b'[') => out.opaque = true,
+                _ if !ident.eq_ignore_ascii_case("TRUE")
+                    && !ident.eq_ignore_ascii_case("FALSE")
+                    && !out.names.iter().any(|n| n.eq_ignore_ascii_case(ident)) =>
+                {
+                    out.names.push(ident.to_owned());
+                }
+                _ => {}
+            }
+            continue;
+        }
+        i += 1;
+    }
+    out
 }
 
 #[cfg(test)]
@@ -455,5 +831,45 @@ mod tests {
             Some("C4*$C$1+\"B2\"+SUM(B3:B4)".to_owned())
         );
         assert_eq!(shift_shared_formula("A1+1", -1, 0), None);
+    }
+
+    #[test]
+    fn formula_returning_empty_cell_normalizes_to_zero_for_aggregates() {
+        let mut book = book_with(&[
+            (0, 1, 1, None, CalcValue::Number(10.0)),
+            (0, 1, 2, Some("Z1"), CalcValue::Empty),
+            (0, 1, 3, Some("COUNT(A1:B1)"), CalcValue::Empty),
+            (0, 1, 4, Some("AVERAGE(A1:B1)"), CalcValue::Empty),
+            (0, 1, 5, Some("COUNTA(A1:B1)"), CalcValue::Empty),
+            (0, 1, 6, Some("ISBLANK(Z1)"), CalcValue::Empty),
+            (0, 1, 7, Some("ISBLANK(B1)"), CalcValue::Empty),
+            (0, 1, 8, Some("COUNT(A1,Z1)"), CalcValue::Empty),
+        ]);
+        assert_eq!(book.evaluate_cell(0, 1, 2), Some(CalcValue::Number(0.0)));
+        assert_eq!(book.evaluate_cell(0, 1, 3), Some(CalcValue::Number(2.0)));
+        assert_eq!(book.evaluate_cell(0, 1, 4), Some(CalcValue::Number(5.0)));
+        assert_eq!(book.evaluate_cell(0, 1, 5), Some(CalcValue::Number(2.0)));
+        assert_eq!(book.evaluate_cell(0, 1, 6), Some(CalcValue::Bool(true)));
+        assert_eq!(book.evaluate_cell(0, 1, 7), Some(CalcValue::Bool(false)));
+        assert_eq!(book.evaluate_cell(0, 1, 8), Some(CalcValue::Number(1.0)));
+    }
+
+    #[test]
+    fn signed_zero_compares_equal_to_positive_zero() {
+        let mut book = book_with(&[
+            (0, 1, 1, None, CalcValue::Number(10.0)),
+            (0, 1, 2, Some("IF(A1*0=0,1,0)"), CalcValue::Empty),
+            (0, 1, 3, Some("IF(-A1*0=0,1,0)"), CalcValue::Empty),
+            (0, 1, 4, Some("IF(-A1*0=Z1,1,0)"), CalcValue::Empty),
+            (0, 1, 5, Some("-A1*0"), CalcValue::Empty),
+        ]);
+        assert_eq!(book.evaluate_cell(0, 1, 2), Some(CalcValue::Number(1.0)));
+        assert_eq!(book.evaluate_cell(0, 1, 3), Some(CalcValue::Number(1.0)));
+        assert_eq!(book.evaluate_cell(0, 1, 4), Some(CalcValue::Number(1.0)));
+        let neg_zero = book.evaluate_cell(0, 1, 5).unwrap();
+        assert_eq!(neg_zero, CalcValue::Number(0.0));
+        if let CalcValue::Number(n) = neg_zero {
+            assert!(!n.is_sign_negative(), "expected normalized +0.0, got {n:?}");
+        }
     }
 }
