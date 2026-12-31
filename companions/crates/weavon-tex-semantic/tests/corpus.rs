@@ -258,7 +258,7 @@ fn delimiter_controls() {
 }
 
 #[test]
-#[ignore = "requires the pinned development manifest and its local corpus"]
+#[ignore = "I-COMP-03 Needs the pinned manifest at WEAVON_CORPUS_MANIFEST and its local corpus"]
 fn cleared_gc03() {
     let output =
         Command::new(env::var_os("WEAVON_CORPUS_PYTHON").unwrap_or_else(|| "python3".into()))

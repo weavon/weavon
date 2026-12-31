@@ -110,7 +110,7 @@ fn print_row(family: &str, style: &str, font: &FontMetrics<'_>) -> Result<()> {
 }
 
 #[test]
-#[ignore = "needs the Compatifont files in WEAVON_COMPATIFONT_DIR"]
+#[ignore = "I-COMP-02 Needs the Compatifont files in WEAVON_COMPATIFONT_DIR"]
 fn compatifont_files_have_the_line_metrics_of_the_office_fonts() -> Result<()> {
     let faces = faces()?;
     println!(
@@ -154,7 +154,7 @@ fn compatifont_files_have_the_line_metrics_of_the_office_fonts() -> Result<()> {
 }
 
 #[test]
-#[ignore = "needs the Compatifont files in WEAVON_COMPATIFONT_DIR"]
+#[ignore = "I-COMP-02 Needs the Compatifont files in WEAVON_COMPATIFONT_DIR"]
 fn each_compatifont_family_has_the_line_of_its_office_family() -> Result<()> {
     let faces = faces()?;
     for office in OFFICE_FAMILIES {

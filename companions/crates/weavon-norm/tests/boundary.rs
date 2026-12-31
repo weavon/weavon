@@ -193,7 +193,7 @@ fn f07_one_tab_does_not_abort_the_document() {
 }
 
 #[test]
-#[ignore = "open RFC 10 decision: the locked checker defeats the whole target clause"]
+#[ignore = "I-COMP-01 The checker disables the whole target clause even without a conflict"]
 fn f08_an_override_without_a_conflict_keeps_its_target() {
     assert!(clashes(&report(&room("cl_b: x <= 50\ncl_c: x >= 60"))));
     let r = report(&room(
@@ -250,7 +250,7 @@ fn f11_override_of_a_heading_is_diagnosed() {
 }
 
 #[test]
-#[ignore = "open RFC 10 decision: the locked checker applies overrides in one pass"]
+#[ignore = "I-COMP-01 A disabled clause can still override another clause in the same pass"]
 fn f12_a_defeated_override_has_no_effect() {
     let tail = "cl_c: x <= 50\ncl_d: x >= 60";
     assert!(clashes(&report(&room(tail))));
