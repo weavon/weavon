@@ -86,7 +86,7 @@ pub(super) fn verify_rich_modifiable_pair(
             let old_span = old_text.get(oc.start_text..oc.end_text).unwrap_or_default();
             new_meta.comments.iter().any(|nc| {
                 nc.start_text == oc.start_text
-                    && nc.digest == oc.digest
+                    && nc.id == oc.id
                     && new_text.get(nc.start_text..nc.end_text) != Some(old_span)
             })
         });

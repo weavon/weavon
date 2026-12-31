@@ -7,10 +7,9 @@ use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::Package;
-use super::comments::CommentBinder;
 use super::inspect::{
     CommentRangeMeta, HyperlinkSpan, HyperlinkTarget, ParaImage, ParaMeta, RelLookup, StyleSig,
-    find_attr, local,
+    find_attr, local, push_xml_ref,
 };
 use super::numbering::{EffectiveNum, NumberingIndex};
 
@@ -134,8 +133,6 @@ impl ParaScanState {
         &mut self,
         part_path: &str,
         rels: &RelLookup,
-        comment_binder: &CommentBinder,
-        is_old: bool,
         body: &str,
         body_start: usize,
         start: usize,
@@ -196,16 +193,12 @@ impl ParaScanState {
                 end,
                 this_depth,
                 is_start,
-                comment_binder,
-                is_old,
             );
             return;
         }
         self.handle_inline_element(
             part_path,
             rels,
-            comment_binder,
-            is_old,
             loc,
             qname.len(),
             body,
@@ -297,8 +290,6 @@ impl ParaScanState {
         end: usize,
         this_depth: usize,
         is_start: bool,
-        comment_binder: &CommentBinder,
-        is_old: bool,
     ) {
         let Some(run) = &mut self.current_run else {
             return;
@@ -372,8 +363,8 @@ impl ParaScanState {
                 let id = find_attr(body, body_start, name_len, "id")
                     .map(|(v, _)| v)
                     .unwrap_or_default();
-                run.body_buf.push_str("<commentReference ");
-                push_comment_digest(&mut run.body_buf, comment_binder, is_old, id);
+                run.body_buf.push_str("<commentReference id:");
+                run.body_buf.push_str(id);
                 run.body_buf.push('>');
             }
             _ => {
@@ -393,8 +384,6 @@ impl ParaScanState {
         &mut self,
         part_path: &str,
         rels: &RelLookup,
-        comment_binder: &CommentBinder,
-        is_old: bool,
         loc: &str,
         name_len: usize,
         body: &str,
@@ -457,8 +446,8 @@ impl ParaScanState {
                     .map(|(v, _)| v)
                     .unwrap_or_default();
                 self.open_comments.push((id.to_owned(), self.text_offset));
-                let mut tag = String::from("<commentRangeStart ");
-                push_comment_digest(&mut tag, comment_binder, is_old, id);
+                let mut tag = String::from("<commentRangeStart id:");
+                tag.push_str(id);
                 tag.push('>');
                 self.push_both(&tag);
             }
@@ -468,20 +457,14 @@ impl ParaScanState {
                     .unwrap_or_default();
                 if let Some(pos) = self.open_comments.iter().rposition(|(cid, _)| cid == id) {
                     let (cid, start_text) = self.open_comments.remove(pos);
-                    let digest = if is_old {
-                        comment_binder.old_digest(&cid)
-                    } else {
-                        comment_binder.new_digest(&cid)
-                    };
                     self.comments.push(CommentRangeMeta {
                         id: cid,
                         start_text,
                         end_text: self.text_offset,
-                        digest,
                     });
                 }
-                let mut tag = String::from("<commentRangeEnd ");
-                push_comment_digest(&mut tag, comment_binder, is_old, id);
+                let mut tag = String::from("<commentRangeEnd id:");
+                tag.push_str(id);
                 tag.push('>');
                 self.push_both(&tag);
             }
@@ -537,7 +520,10 @@ impl ParaScanState {
             if self.t_depth > 0 {
                 run.body_buf.push_str(text);
                 self.text_offset += text.len();
-            } else if !run.is_plain_text_run && !run.has_drawing && !text.trim().is_empty() {
+            } else if !run.is_plain_text_run
+                && !run.has_drawing
+                && (self.depth > run.depth + 1 || !text.trim().is_empty())
+            {
                 run.body_buf.push_str(text);
             }
             return;
@@ -705,20 +691,6 @@ impl ParaScanState {
     }
 }
 
-fn push_comment_digest(out: &mut String, binder: &CommentBinder, is_old: bool, id: &str) {
-    let digest = if is_old {
-        binder.old_digest(id)
-    } else {
-        binder.new_digest(id)
-    };
-    if let Some(d) = digest {
-        out.push_str(&d.to_string());
-    } else {
-        out.push_str("missing:");
-        out.push_str(id);
-    }
-}
-
 fn append_canonical_tag(
     out: &mut String,
     loc: &str,
@@ -766,8 +738,6 @@ pub(super) fn scan_paragraph(
     nested_in_para: Option<usize>,
     rels: &RelLookup,
     numbering: &NumberingIndex,
-    comment_binder: &CommentBinder,
-    is_old: bool,
     package: &mut Package<'_>,
     media_digests: &mut HashMap<String, Sha256Digest>,
 ) -> EditResult<ParaMeta> {
@@ -788,8 +758,6 @@ pub(super) fn scan_paragraph(
             Kind::Start | Kind::Empty => state.on_start_or_empty(
                 part_path,
                 rels,
-                comment_binder,
-                is_old,
                 body,
                 body_start,
                 start,
@@ -797,7 +765,17 @@ pub(super) fn scan_paragraph(
                 token.kind == Kind::Start,
             ),
             Kind::End => state.on_end(part_path, body, end, rels, package, media_digests)?,
-            Kind::Text | Kind::Reference | Kind::CData => state.on_text(body),
+            Kind::Text | Kind::CData => state.on_text(body),
+            Kind::Reference => {
+                let mut buf = [0u8; 4];
+                if let Some(Ok(ch)) = xml_scan::predefined_or_char_reference(body) {
+                    state.on_text(ch.encode_utf8(&mut buf));
+                } else {
+                    let mut fallback = String::with_capacity(body.len() + 2);
+                    push_xml_ref(&mut fallback, body);
+                    state.on_text(&fallback);
+                }
+            }
             _ => {}
         }
     }

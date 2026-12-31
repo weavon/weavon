@@ -9,7 +9,7 @@ use super::super::index::Package;
 use super::super::output::{concat_parts, push_parts};
 use super::super::scan::WordPrefix;
 use super::comments::carry_missing_namespaces;
-use super::inspect::{HyperlinkTarget, RelLookup, find_attr, local};
+use super::inspect::{HyperlinkTarget, RelLookup, find_attr, local, push_xml_ref};
 use super::plan::tokenize;
 
 #[derive(Debug, Clone)]
@@ -394,11 +394,7 @@ fn parse_run_atoms(
                 }
             }
             Kind::Text | Kind::CData if in_t => t_buf.push_str(body),
-            Kind::Reference if in_t => {
-                if let Some(ch) = decode_xml_ref(body) {
-                    t_buf.push(ch);
-                }
-            }
+            Kind::Reference if in_t => push_xml_ref(&mut t_buf, body),
             _ => {}
         }
     }
@@ -434,26 +430,6 @@ fn parse_run_atoms(
         });
     }
     Ok(())
-}
-
-fn decode_xml_ref(name: &str) -> Option<char> {
-    match name {
-        "amp" => Some('&'),
-        "lt" => Some('<'),
-        "gt" => Some('>'),
-        "apos" => Some('\''),
-        "quot" => Some('"'),
-        _ => {
-            let num = name.strip_prefix('#')?;
-            let (digits, radix) = match num.strip_prefix('x') {
-                Some(hex) => (hex, 16),
-                None => (num, 10),
-            };
-            u32::from_str_radix(digits, radix)
-                .ok()
-                .and_then(char::from_u32)
-        }
-    }
 }
 
 fn canonical_fragment_digest(xml: &str) -> Sha256Digest {
@@ -492,7 +468,8 @@ fn canonical_fragment_digest(xml: &str) -> Sha256Digest {
                 out.push('>');
             }
             Kind::End => out.push_str("</>"),
-            Kind::Text | Kind::Reference | Kind::CData => out.push_str(body),
+            Kind::Text | Kind::CData => out.push_str(body),
+            Kind::Reference => push_xml_ref(&mut out, body),
             _ => {}
         }
     }

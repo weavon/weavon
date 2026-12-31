@@ -11,7 +11,7 @@ use super::super::index::{Package, PartKind};
 use super::super::output::{Budget, Sink, concat_parts, push_u64};
 use super::super::publish::PartEdit;
 use super::super::scan::{STRICT_WORD_URI, WORD_URI};
-use super::inspect::{find_attr, local};
+use super::inspect::{find_attr, local, push_xml_ref};
 use super::media::MediaBinder;
 
 const NUMBERING_PART: &str = "word/numbering.xml";
@@ -205,11 +205,26 @@ fn normalize_num_fragment(xml: &str, out: &mut String) {
     let mut scanner = Scanner::new(xml.as_bytes());
     let mut skip_depth: Option<usize> = None;
     let mut depth = 0usize;
+    let mut text_buf = String::new();
+    let flush_text = |buf: &mut String, dst: &mut String| {
+        if buf.is_empty() {
+            return;
+        }
+        let trimmed = buf.trim();
+        if !trimmed.is_empty() {
+            dst.push_str(trimmed);
+        }
+        buf.clear();
+    };
     while let Ok(token) = scanner.read() {
         let body = xml.get(token.body).unwrap_or_default();
         match token.kind {
-            Kind::Eof => break,
+            Kind::Eof => {
+                flush_text(&mut text_buf, out);
+                break;
+            }
             Kind::Start | Kind::Empty => {
+                flush_text(&mut text_buf, out);
                 let is_start = token.kind == Kind::Start;
                 let (qname, _) = xml_scan::split_name(body);
                 let loc = local(qname);
@@ -248,6 +263,7 @@ fn normalize_num_fragment(xml: &str, out: &mut String) {
                 }
             }
             Kind::End => {
+                flush_text(&mut text_buf, out);
                 depth = depth.saturating_sub(1);
                 if skip_depth == Some(depth) {
                     skip_depth = None;
@@ -255,12 +271,8 @@ fn normalize_num_fragment(xml: &str, out: &mut String) {
                     out.push_str("</>");
                 }
             }
-            Kind::Text | Kind::Reference | Kind::CData if skip_depth.is_none() => {
-                let trimmed = body.trim();
-                if !trimmed.is_empty() {
-                    out.push_str(trimmed);
-                }
-            }
+            Kind::Text | Kind::CData if skip_depth.is_none() => text_buf.push_str(body),
+            Kind::Reference if skip_depth.is_none() => push_xml_ref(&mut text_buf, body),
             _ => {}
         }
     }
@@ -331,9 +343,10 @@ impl NumberingBinder {
             candidates.push((new_id, old_id, retained_count, modify_count));
         }
         candidates.sort_cold_by(|a, b| {
-            b.2.cmp(&a.2)
+            (b.0 == b.1)
+                .cmp(&(a.0 == a.1))
+                .then_with(|| b.2.cmp(&a.2))
                 .then_with(|| b.3.cmp(&a.3))
-                .then_with(|| (b.0 == b.1).cmp(&(a.0 == a.1)))
                 .then_with(|| a.0.cmp(b.0))
                 .then_with(|| a.1.cmp(b.1))
         });

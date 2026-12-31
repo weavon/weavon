@@ -178,14 +178,8 @@ fn diff_docx_inner(
                 continue;
             }
         }
-        let old_insp = inspect_part(&mut old_pkg, old_idx, numbering.old(), &comments, true)?;
-        let new_insp = inspect_part(
-            &mut new_pkg,
-            new_idx,
-            numbering.new_idx(),
-            &comments,
-            unchanged,
-        )?;
+        let old_insp = inspect_part(&mut old_pkg, old_idx, numbering.old())?;
+        let new_insp = inspect_part(&mut new_pkg, new_idx, numbering.new_idx())?;
         if old_insp.skeleton != new_insp.skeleton
             || old_insp.containers.len() != new_insp.containers.len()
         {

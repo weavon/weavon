@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
 use weavon_archive::xml::escape_xml_attr;
-use weavon_core::revision::Sha256Digest;
 use weavon_core::shared::xml_scan::{self, Attributes, Kind, Scanner};
 
 use super::super::error::{DocxEditError, EditResult};
@@ -18,8 +17,6 @@ const COMMENTS_PART: &str = "word/comments.xml";
 pub(super) struct CommentBinder {
     part_path: String,
     new_comments: BTreeMap<String, String>,
-    new_digests: BTreeMap<String, Sha256Digest>,
-    old_digests: BTreeMap<String, Sha256Digest>,
     added_xml: Vec<String>,
     new_bindings: Vec<(String, String)>,
 }
@@ -32,34 +29,13 @@ impl CommentBinder {
             .find(|p| p.kind == PartKind::Comments)
             .map(|p| p.path.clone())
             .unwrap_or_else(|| COMMENTS_PART.to_owned());
-        let old_entries = parse_comments_part_with_bindings(old_pkg, &part_path)?.entries;
         let parsed_new = parse_comments_part_with_bindings(new_pkg, &part_path)?;
-        let new_entries = parsed_new.entries;
-        let new_bindings = parsed_new.bindings;
-        let old_digests = old_entries
-            .into_iter()
-            .map(|(id, xml)| (id, comment_content_digest(&xml)))
-            .collect();
-        let new_digests = new_entries
-            .iter()
-            .map(|(id, xml)| (id.clone(), comment_content_digest(xml)))
-            .collect();
         Ok(Self {
             part_path,
-            new_comments: new_entries,
-            new_digests,
-            old_digests,
+            new_comments: parsed_new.entries,
             added_xml: Vec::new(),
-            new_bindings,
+            new_bindings: parsed_new.bindings,
         })
-    }
-
-    pub(super) fn old_digest(&self, id: &str) -> Option<Sha256Digest> {
-        self.old_digests.get(id).copied()
-    }
-
-    pub(super) fn new_digest(&self, id: &str) -> Option<Sha256Digest> {
-        self.new_digests.get(id).copied()
     }
 
     pub(super) fn bind_comment(
@@ -323,44 +299,6 @@ fn parse_comments_part_with_bindings(
         entries: map,
         bindings,
     })
-}
-
-fn comment_content_digest(xml: &str) -> Sha256Digest {
-    let mut out = String::with_capacity(xml.len());
-    let mut scanner = Scanner::new(xml.as_bytes());
-    while let Ok(token) = scanner.read() {
-        let body = xml.get(token.body).unwrap_or_default();
-        match token.kind {
-            Kind::Eof => break,
-            Kind::Start | Kind::Empty => {
-                let (qname, _) = xml_scan::split_name(body);
-                out.push('<');
-                out.push_str(local(qname));
-                let mut attrs = Attributes::new(body, qname.len());
-                while let Ok(Some(attr)) = attrs.read() {
-                    let al = local(attr.name);
-                    if al == "id"
-                        || al.starts_with("rsid")
-                        || al == "paraId"
-                        || al == "textId"
-                        || attr.name == "xmlns"
-                        || attr.name.starts_with("xmlns:")
-                    {
-                        continue;
-                    }
-                    out.push(' ');
-                    out.push_str(al);
-                    out.push('=');
-                    out.push_str(attr.value);
-                }
-                out.push('>');
-            }
-            Kind::End => out.push_str("</>"),
-            Kind::Text | Kind::Reference | Kind::CData => out.push_str(body),
-            _ => {}
-        }
-    }
-    Sha256Digest::of(out.as_bytes())
 }
 
 pub(super) fn carry_missing_namespaces(

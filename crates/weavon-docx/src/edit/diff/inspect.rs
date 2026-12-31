@@ -3,12 +3,11 @@ use std::ops::Range;
 
 use weavon_archive::opc::{Relationship, rels_part_for, resolve_target};
 use weavon_core::revision::Sha256Digest;
-use weavon_core::shared::xml_scan::Attributes;
+use weavon_core::shared::xml_scan::{self, Attributes};
 
 use super::super::error::{DocxEditError, EditResult};
 use super::super::index::Package;
 use super::super::scan::NodeKind;
-use super::comments::CommentBinder;
 use super::containers::build_containers;
 use super::numbering::{EffectiveNum, NumberingIndex};
 use super::scan_para::scan_paragraph;
@@ -67,7 +66,6 @@ pub(super) struct CommentRangeMeta {
     pub(super) id: String,
     pub(super) start_text: usize,
     pub(super) end_text: usize,
-    pub(super) digest: Option<Sha256Digest>,
 }
 
 #[derive(Debug, Clone)]
@@ -155,8 +153,6 @@ pub(super) fn inspect_part(
     package: &mut Package<'_>,
     part_idx: usize,
     numbering: &NumberingIndex,
-    comments: &CommentBinder,
-    is_old: bool,
 ) -> EditResult<PartInspection> {
     let (path, kind, bytes, tree) = {
         let part = package
@@ -201,8 +197,6 @@ pub(super) fn inspect_part(
             nested_in_para,
             &rels,
             numbering,
-            comments,
-            is_old,
             package,
             &mut media_digests,
         )?;
@@ -242,4 +236,14 @@ pub(super) fn find_attr<'s>(
 
 pub(super) fn local(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
+}
+
+pub(super) fn push_xml_ref(out: &mut String, name: &str) {
+    if let Some(Ok(ch)) = xml_scan::predefined_or_char_reference(name) {
+        out.push(ch);
+    } else {
+        out.push('&');
+        out.push_str(name);
+        out.push(';');
+    }
 }
