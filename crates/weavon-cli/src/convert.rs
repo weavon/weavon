@@ -36,7 +36,7 @@ pub(crate) use input::{
 };
 pub use input::{decode, expand_tabs};
 pub use join::JoinInputs;
-pub(crate) use join::image_document;
+pub(crate) use join::{HtmlStyleAccumulator, image_document};
 pub(crate) use metadata::{citation_keys, yaml_references};
 #[cfg(feature = "lua")]
 pub(crate) use metadata::{run_lua_citeproc, with_lua_citation_hooks};

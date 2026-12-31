@@ -342,6 +342,7 @@ impl State<'_> {
             text: weavon_core::shared::text_owned(selected),
         }]);
         let parent = std::mem::take(context.span_table_mut());
+        let (parent_styles, parent_styles_truncated) = context.take_html_head_styles();
         let result = reader
             .read(&sources, &options, context)
             .map_err(crate::BoxError::from)
@@ -367,6 +368,7 @@ impl State<'_> {
                 });
                 Ok((included.blocks, included.meta, spans))
             });
+        context.set_html_head_styles(parent_styles, parent_styles_truncated);
         *context.span_table_mut() = parent;
         result
     }

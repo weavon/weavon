@@ -84,7 +84,7 @@ pub(in crate::convert) struct JoinedRead {
 }
 
 #[derive(Default)]
-pub(super) struct HtmlStyleAccumulator {
+pub(crate) struct HtmlStyleAccumulator {
     styles: Vec<HtmlStyleEntry>,
     bytes: usize,
     unsupported: usize,
@@ -92,7 +92,7 @@ pub(super) struct HtmlStyleAccumulator {
 }
 
 impl HtmlStyleAccumulator {
-    pub(super) fn push(
+    pub(crate) fn push(
         &mut self,
         styles: Vec<HtmlStyleEntry>,
         truncated: bool,
@@ -153,7 +153,7 @@ impl HtmlStyleAccumulator {
         }
     }
 
-    pub(super) fn finish(self) -> (Vec<HtmlStyleEntry>, bool) {
+    pub(crate) fn finish(self) -> (Vec<HtmlStyleEntry>, bool) {
         (self.styles, self.truncated)
     }
 }

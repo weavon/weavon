@@ -163,7 +163,9 @@ pub fn convert_bytes(
     }
     let result = convert_with_formats(bytes, source_name, options, context, from_spec, to_spec);
     context.set_office_shadow(None);
-    context.clear_html_head_styles();
+    if result.is_err() {
+        context.clear_html_head_styles();
+    }
     if mode.is_native() {
         context.set_preserve_office_shadow(previous);
     }

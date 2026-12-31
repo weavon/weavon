@@ -65,7 +65,9 @@ use super::output_record::{
     Existing, Journal, MARKER_FILE, MARKER_TEXT, OutputRecord, Prune, recover_interrupted_build,
 };
 use crate::settings::Settings;
-use assemble::{BookAccess, ChapterAnchor, assemble_book, book_context, strip_speaker_notes};
+use assemble::{
+    AssembledBook, BookAccess, ChapterAnchor, assemble_book, book_context, strip_speaker_notes,
+};
 use book_args::{
     BookCli, apply_book_cli_overrides, apply_book_trust_policy, check_book_settings,
     load_raw_book_config, resolve_book_pdf_css_paths, resolve_targets, scan_build_args,
@@ -445,7 +447,14 @@ fn run_multi_target_book(
     };
     let cache = BatchCache::new();
     let access = BookAccess::new(cli.sandbox, cli.offline, trusted);
-    let (mut assembled, book_extensions, mut book_media, chapter_anchors) = assemble_book(
+    let AssembledBook {
+        doc: mut assembled,
+        extensions: book_extensions,
+        media: mut book_media,
+        anchors: chapter_anchors,
+        html_head_styles: book_html_styles,
+        html_head_styles_truncated: book_html_styles_truncated,
+    } = assemble_book(
         config,
         &project_dir,
         &canonical_project_root,
@@ -536,6 +545,7 @@ fn run_multi_target_book(
                 cli.allow_missing_glyphs,
                 &cache,
                 &book_media,
+                (&book_html_styles, book_html_styles_truncated),
                 &emitted_asset_urls,
                 persistent_cache.as_deref(),
                 &journal,
@@ -833,6 +843,7 @@ fn emit_book_target(
     allow_missing_glyphs: bool,
     cache: &Arc<BatchCache>,
     book_media: &weavon::MediaBag,
+    book_html_styles: (&[weavon::HtmlStyleEntry], bool),
     emitted_asset_urls: &HashSet<String>,
     persistent_cache: Option<&PersistentCache>,
     journal: &Journal,
@@ -846,6 +857,9 @@ fn emit_book_target(
     }
     let mut doc = assembled.clone();
     let format = target.format.as_str();
+    if FormatId::from_name(format) == Some(FormatId::Pdf) {
+        ctx.set_html_head_styles(book_html_styles.0.to_vec(), book_html_styles.1);
+    }
 
     if !is_self_contained_binary_target(format)
         && let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty())
