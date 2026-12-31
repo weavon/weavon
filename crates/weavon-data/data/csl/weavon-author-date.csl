@@ -393,6 +393,9 @@
           <text macro="rd-imprint"/>
         </group>
       </if>
+      <else-if variable="volume issue" match="any">
+        <text macro="rd-journal"/>
+      </else-if>
       <else-if variable="container-title">
         <group delimiter=", ">
           <text variable="container-title" font-style="italic" text-case="title"/>
@@ -710,7 +713,7 @@
       </group>
     </layout>
   </citation>
-  <bibliography hanging-indent="true" et-al-min="11" et-al-use-first="3">
+  <bibliography hanging-indent="true" et-al-min="7" et-al-use-first="3">
     <sort>
       <key macro="rd-sort-heading"/>
       <key macro="rd-sort-dated"/>
