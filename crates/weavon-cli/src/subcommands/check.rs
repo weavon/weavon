@@ -193,10 +193,8 @@ fn write_with_details(
         DiagnosticFormat::Json if structured || !details.is_empty() => {
             let mut json = JsonWriter::new();
             json.object(|out| {
-                if structured {
-                    out.field_str("schema", "weavon.check")
-                        .field_str("schema_version", "1.0");
-                }
+                out.field_str("schema", "weavon.check")
+                    .field_str("schema_version", "1.0");
                 for (name, text) in [
                     ("findings", report.findings(format)),
                     ("audit", report.audit(format)),
@@ -238,7 +236,7 @@ fn both(format: DiagnosticFormat, findings: &str, audit: &str) -> String {
         DiagnosticFormat::Human if findings.is_empty() => ("", "", "", audit, ""),
         DiagnosticFormat::Human => ("", findings, "\n", audit, ""),
         DiagnosticFormat::Json => (
-            "{\"findings\":",
+            "{\"schema\":\"weavon.check\",\"schema_version\":\"1.0\",\"findings\":",
             findings.trim_ascii_end(),
             ",\"audit\":",
             audit.trim_ascii_end(),

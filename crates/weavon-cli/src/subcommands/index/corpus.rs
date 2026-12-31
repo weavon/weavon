@@ -305,7 +305,7 @@ impl Source {
         let texts = match &self.body {
             Body::Pieces(pieces) => pieces.texts(),
             Body::Sheets { sheets, max_empty } => {
-                sheets::table_texts(sheets, *max_empty).map_err(read_error)?
+                sheets::table_texts(sheets, *max_empty).map_err(|error| read_error("", error))?
             }
         };
         text_of(self.about, texts).map(with_fallback_title)
@@ -313,21 +313,36 @@ impl Source {
 
     pub(super) fn select(self, path: &str, part: &Part) -> Result<DocumentText> {
         let format = self.about.format;
-        parts::check_family(path, &format, part).map_err(read_error)?;
+        let locator = weavon::locator::Locator::new(path, part.clone())
+            .map_or_else(|_| format!("{path}#{part}"), |loc| loc.to_string());
+        parts::check_family(path, &format, part).map_err(|error| read_error(&locator, error))?;
         let texts = match (&self.body, part) {
             (Body::Sheets { sheets, max_empty }, Part::Range { range }) => {
-                vec![sheets::select(path, sheets, range, *max_empty).map_err(read_error)?]
+                vec![
+                    sheets::select(path, sheets, range, *max_empty)
+                        .map_err(|error| read_error(&locator, error))?,
+                ]
             }
-            (Body::Pieces(pieces), part) => pieces.select(path, part).map_err(read_error)?.texts,
+            (Body::Pieces(pieces), part) => {
+                pieces
+                    .select(path, part)
+                    .map_err(|error| read_error(&locator, error))?
+                    .texts
+            }
             (Body::Sheets { .. }, _) => Vec::new(),
         };
         text_of(about(&format), texts)
     }
 }
 
-fn read_error(error: PartError) -> BoxError {
+fn read_error(address: &str, error: PartError) -> BoxError {
+    if error.is_ambiguous()
+        && let PartError::Address(text) = error
+    {
+        return weavon::error::ambiguous(address, &text).into();
+    }
     match error {
-        PartError::Address(text) => weavon::error::unresolved("", &text).into(),
+        PartError::Address(text) => weavon::error::unresolved(address, &text).into(),
         PartError::TooLarge(text) => app_err!("weavon read: {}", text),
     }
 }

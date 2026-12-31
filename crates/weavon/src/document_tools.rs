@@ -60,6 +60,18 @@ pub enum ExtractError {
     Write(Error),
 }
 
+impl ExtractError {
+    /// Returns `true` when the address matched more than one part.
+    pub fn is_ambiguous(&self) -> bool {
+        matches!(
+            self,
+            Self::Address(msg)
+                if msg.contains(" headings or clauses with the number ")
+                    || msg.contains(" names more than one ")
+        )
+    }
+}
+
 impl From<Error> for ExtractError {
     fn from(error: Error) -> Self {
         ExtractError::Write(error)

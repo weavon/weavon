@@ -707,7 +707,9 @@ fn report_text(
     let mut text = if json {
         let mut out = JsonWriter::new();
         out.object(|w| {
-            w.field_str("job_id", job);
+            w.field_str("schema", "weavon.redact")
+                .field_str("schema_version", "1.0")
+                .field_str("job_id", job);
             w.field("counts", |w| {
                 w.object(|w| {
                     for (key, count) in &report.counts {

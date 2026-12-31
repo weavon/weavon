@@ -293,6 +293,8 @@ fn report_json(report: &Report) -> String {
     let pandoc_path = report.pandoc.path().map(|path| path.display().to_string());
     let mut writer = JsonWriter::pretty(2);
     writer.object(|w| {
+        w.field_str("schema", "weavon.doctor")
+            .field_str("schema_version", "1.0");
         #[cfg(any(feature = "office-edit", feature = "pdf-edit"))]
         w.field("orphan_undo", |w| {
             w.array(|w| {

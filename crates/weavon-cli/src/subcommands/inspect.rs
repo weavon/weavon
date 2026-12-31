@@ -129,12 +129,20 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         let locator = Locator::new(path, part.clone())
             .map_err(|_| weavon::Error::address(raw, None))?
             .to_string();
-        let failed = |e| match e {
-            ExtractError::Address(_) if matches!(part, Part::DocBlock { .. }) && addressable => {
-                weavon::Error::address(&locator, doc.last_address(&context).as_deref())
+        let failed = |e: ExtractError| {
+            let is_ambiguous = e.is_ambiguous();
+            match e {
+                ExtractError::Address(reason) if is_ambiguous => {
+                    weavon::error::ambiguous(&locator, &reason)
+                }
+                ExtractError::Address(_)
+                    if matches!(part, Part::DocBlock { .. }) && addressable =>
+                {
+                    weavon::Error::address(&locator, doc.last_address(&context).as_deref())
+                }
+                ExtractError::Address(reason) => weavon::error::unresolved(&locator, &reason),
+                ExtractError::Write(error) => error,
             }
-            ExtractError::Address(reason) => weavon::error::unresolved(&locator, &reason),
-            ExtractError::Write(error) => error,
         };
         match doc.selection(&part, &context).map_err(failed)? {
             Selected::Blocks(range) => {
@@ -261,6 +269,8 @@ fn report_json(
 ) -> String {
     let mut writer = JsonWriter::pretty(2);
     writer.object(|w| {
+        w.field_str("schema", "weavon.inspect")
+            .field_str("schema_version", "1.0");
         if sections.ast {
             w.field("ast", |w| {
                 w.array(|w| {

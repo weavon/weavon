@@ -204,7 +204,11 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
         .expected
         .is_some_and(|hash| !before.eq_ignore_ascii_case(hash))
     {
-        return Err(app(cold!("The SHA-256 digest does not match the file.")));
+        return Err(error::stale_address_with(
+            &job.file,
+            cold!("The SHA-256 digest does not match the file."),
+        )
+        .into());
     }
     if job.analysis.is_some_and(|id| id != analysis_id(&original)) {
         return Err(error::stale_address().into());
@@ -230,7 +234,11 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     let changed = WORDING.publish(path, &source, edited.bytes.into(), &job.dest, &|saved| {
         package::check(&source, &saved).map_err(app)?;
         if read(path, source.len())? != source {
-            return Err(app(cold!("The input file changed during the edit.")));
+            return Err(error::stale_address_with(
+                &job.file,
+                cold!("The input file changed during the edit."),
+            )
+            .into());
         }
         if analysis(target).bind(revision(&job.file, &source)).analysis != original.analysis {
             return Err(error::stale_address().into());

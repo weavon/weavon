@@ -89,6 +89,8 @@ fn fields_text(fields: &[FormField]) -> String {
 fn fields_json(fields: &[FormField]) -> String {
     let mut out = JsonWriter::pretty(2);
     out.object(|out| {
+        out.field_str("schema", "weavon.pdf.forms")
+            .field_str("schema_version", "1.0");
         out.field("fields", |out| {
             out.array(|out| {
                 for field in fields {

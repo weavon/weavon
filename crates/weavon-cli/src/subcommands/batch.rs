@@ -755,7 +755,17 @@ fn report_cache_and_summary(
     }
     let mut writer = JsonWriter::new();
     writer.object(|w| {
-        w.field_str("mode", mode)
+        w.field_str("schema", "weavon.batch")
+            .field_str("schema_version", "1.0")
+            .field_str(
+                "status",
+                if failed == 0 {
+                    "complete"
+                } else {
+                    "incomplete"
+                },
+            )
+            .field_str("mode", mode)
             .field_u64("succeeded", succeeded as u64)
             .field_u64("total", total as u64)
             .field_u64("failed", failed as u64)

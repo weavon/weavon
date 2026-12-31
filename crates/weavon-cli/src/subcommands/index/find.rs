@@ -142,9 +142,11 @@ fn index_text(dir: &str, stats: &UpdateStats, failed: usize) -> String {
 #[inline(never)]
 fn index_json(dir: &str, stats: &UpdateStats, failed: &[(String, String)]) -> String {
     json_line(|w| {
+        let complete = failed.is_empty();
         w.field_str("schema", "weavon.index")
             .field_str("schema_version", "1.0")
-            .field_bool("complete", failed.is_empty())
+            .field_bool("complete", complete)
+            .field_str("status", if complete { "complete" } else { "incomplete" })
             .field_str("folder", dir)
             .field_str("index", &in_folder(dir, ".weavon/index"))
             .field_u64("documents", u64::from(documents(stats)))
@@ -570,19 +572,21 @@ fn read_json(
         if let Some(max_tokens) = max_tokens {
             w.field_usize("max_tokens", max_tokens);
         }
-        coverage.write_json_fields(w, completeness.is_complete(), completeness.as_str());
-        w.field("omitted", |w| {
-            w.array(|w| {
-                for omission in &read.omissions {
-                    w.item(|w| {
-                        w.object(|w| {
-                            w.field_str("kind", omission_name(omission.kind))
-                                .field_usize("count", omission.count)
-                                .field_str("address", &omission.retry);
+        let complete = completeness.is_complete();
+        coverage.write_json_fields(w, complete, completeness.as_str());
+        w.field_str("status", if complete { "complete" } else { "incomplete" })
+            .field("omitted", |w| {
+                w.array(|w| {
+                    for omission in &read.omissions {
+                        w.item(|w| {
+                            w.object(|w| {
+                                w.field_str("kind", omission_name(omission.kind))
+                                    .field_usize("count", omission.count)
+                                    .field_str("address", &omission.retry);
+                            });
                         });
-                    });
-                }
+                    }
+                });
             });
-        });
     })
 }

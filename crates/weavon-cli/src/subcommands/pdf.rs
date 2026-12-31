@@ -79,7 +79,8 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     let text = if json {
         let mut w = JsonWriter::new();
         w.object(|w| {
-            w.field_usize("schema_version", 1)
+            w.field_str("schema", "weavon.pdf.info")
+                .field_usize("schema_version", 1)
                 .field_str("pdf_version", &version.to_string())
                 .field_usize("pages", pages)
                 .field_usize("bytes", len)

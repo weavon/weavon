@@ -33,7 +33,8 @@ impl<'a> ErrorRecord<'a> {
 
     /// Writes the versioned fields into an open JSON object.
     pub fn write_fields(&self, w: &mut JsonWriter) {
-        w.field_usize("schema_version", 1)
+        w.field_str("schema", "weavon.error")
+            .field_usize("schema_version", 1)
             .field_str("code", self.code)
             .field_str("message", self.message)
             .field_opt_str("address", self.address)
@@ -72,9 +73,27 @@ pub fn no_match() -> Error {
     Error::App("\0no-match\0\0\0A required term did not match. Nothing was written.".into())
 }
 
+/// A required target or search text did not match at `address`.
+pub fn no_match_with(address: &str, message: &str) -> Error {
+    Error::App(format!("\0no-match\0{address}\0\0{message}").into())
+}
+
 /// The document or its layout changed after the selection.
 pub fn stale_address() -> Error {
     Error::App("\0stale\0\0\0The selection changed. Read the document again.".into())
+}
+
+/// The document at `address` changed or no longer matches the expected state.
+pub fn stale_address_with(address: &str, message: &str) -> Error {
+    Error::App(format!("\0stale\0{address}\0\0{message}").into())
+}
+
+/// The locator or target matched more than one candidate and requires disambiguation.
+pub fn ambiguous(address: &str, message: &str) -> Error {
+    Error::Option(
+        format!("\0ambiguous\0{address}\0\0{message} Run weavon inspect to list nearby addresses.")
+            .into(),
+    )
 }
 
 /// The address failed to resolve. No alternative is safe to apply.
@@ -97,6 +116,7 @@ impl Error {
             (Self::Io(_), "output") => "E_OUTPUT",
             (Self::Io(_), "permission") => "E_PERMISSION",
             (Self::Option(_), "address") => "E_ADDRESS",
+            (Self::Option(_), "ambiguous") => "E_AMBIGUOUS",
             (Self::App(_), "conflict") => "E_CONFLICT",
             (Self::App(_), "exists") => "E_EXISTS",
             (Self::App(_), "no-match") => "E_NO_MATCH",
@@ -112,7 +132,8 @@ impl Error {
         Some(Details {
             code,
             message,
-            address: matches!(self, Self::Io(_) | Self::Option(_)).then_some(address),
+            address: (matches!(self, Self::Io(_) | Self::Option(_)) || !address.is_empty())
+                .then_some(address),
             fix: (!fix.is_empty()).then_some(fix),
         })
     }

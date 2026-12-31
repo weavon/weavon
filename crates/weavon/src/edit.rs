@@ -14,7 +14,8 @@ use weavon_docx::edit::{
 };
 use weavon_office::charts::{ChartSpec, embed_pptx_chart, embed_xlsx_range_chart};
 use weavon_office::edit::{
-    CellTarget, EditError, EditOptions, EditOutcome, PptxEdit, XlsxEdit, edit_pptx, edit_xlsx,
+    CellTarget, EditError, EditErrorKind, EditOptions, EditOutcome, PptxEdit, XlsxEdit, edit_pptx,
+    edit_xlsx,
 };
 
 /// A paragraph address in the original DOCX.
@@ -141,7 +142,7 @@ fn app(error: impl std::fmt::Display) -> Error {
     Error::App(error.to_string().into())
 }
 
-fn docx(result: Result<DocxEditOutput, DocxEditError>) -> Result<Edited, Error> {
+fn docx(source: &str, result: Result<DocxEditOutput, DocxEditError>) -> Result<Edited, Error> {
     result
         .map(|out| Edited {
             bytes: out.bytes,
@@ -149,13 +150,29 @@ fn docx(result: Result<DocxEditOutput, DocxEditError>) -> Result<Edited, Error> 
         })
         .map_err(|error| match error {
             DocxEditError::Stale(_) => crate::error::stale_address(),
-            DocxEditError::NoMatch => crate::error::no_match(),
+            DocxEditError::NoMatch => crate::error::no_match_with(source, &error.to_string()),
+            DocxEditError::ManyMatches { .. } => {
+                crate::error::ambiguous(source, &error.to_string())
+            }
             other => app(other),
         })
 }
 
-fn office(result: Result<EditOutcome, EditError>) -> Result<Edited, Error> {
-    let (bytes, receipt) = result.map_err(app)?.into_bytes_and_receipt();
+fn office(source: &str, result: Result<EditOutcome, EditError>) -> Result<Edited, Error> {
+    let (bytes, receipt) = result
+        .map_err(|error| {
+            let loc = error.loc().map(ToString::to_string);
+            let address = loc.as_deref().unwrap_or(source);
+            let text = error.to_string();
+            match error.kind() {
+                EditErrorKind::Stale => crate::error::stale_address_with(address, &text),
+                EditErrorKind::AmbiguousLocator => crate::error::ambiguous(address, &text),
+                EditErrorKind::NotFound => crate::error::no_match_with(address, &text),
+                EditErrorKind::InvalidLocator => crate::error::unresolved(address, &text),
+                _ => app(error),
+            }
+        })?
+        .into_bytes_and_receipt();
     Ok(Edited { bytes, receipt })
 }
 
@@ -236,7 +253,10 @@ fn candidates(op: &Op, bytes: &[u8], source: &str) -> Result<Option<(Vec<TextSpa
         found.retain(|s| s.text.contains(find.as_str()));
     }
     if found.is_empty() {
-        return Err(app(DocxEditError::NoMatch));
+        return Err(crate::error::no_match_with(
+            source,
+            &DocxEditError::NoMatch.to_string(),
+        ));
     }
     Ok(Some((found, all)))
 }
@@ -286,7 +306,7 @@ fn apply(
         } => {
             let mut edit = TextEdit::new(place(target)?, find, replace).with_replace_all(*all);
             edit.track.clone_from(track);
-            docx(edit_docx_text(bytes, source, &edit, limits))
+            docx(source, edit_docx_text(bytes, source, &edit, limits))
         }
         Op::DocxComment { on, text, by } => {
             let mark = match on {
@@ -296,33 +316,40 @@ fn apply(
                     find: find.clone(),
                 },
             };
-            docx(comment_docx(
-                bytes,
+            docx(
                 source,
-                &DocxComment::new(mark, text.as_str(), by.clone()),
-                limits,
-            ))
+                comment_docx(
+                    bytes,
+                    source,
+                    &DocxComment::new(mark, text.as_str(), by.clone()),
+                    limits,
+                ),
+            )
         }
         Op::DocxParagraph { after: p, text } => {
             let insert = DocxInsert::Paragraph {
                 after: after(p)?,
                 text: text.clone(),
             };
-            docx(insert_docx(bytes, source, &insert, limits))
+            docx(source, insert_docx(bytes, source, &insert, limits))
         }
-        Op::DocxRow(insert) => docx(insert_docx(bytes, source, insert, limits)),
+        Op::DocxRow(insert) => docx(source, insert_docx(bytes, source, insert, limits)),
         Op::DocxFill { data, missing } => {
             let fill = FillOptions::default().with_missing(*missing);
-            docx(fill_docx_template(bytes, source, data, &fill, limits))
+            docx(
+                source,
+                fill_docx_template(bytes, source, data, &fill, limits),
+            )
         }
-        Op::Xlsx(edit) => office(edit_xlsx(bytes, edit, &options)),
+        Op::Xlsx(edit) => office(source, edit_xlsx(bytes, edit, &options)),
         Op::XlsxChart { range, spec } => {
-            office(embed_xlsx_range_chart(bytes, range, spec, &options))
+            office(source, embed_xlsx_range_chart(bytes, range, spec, &options))
         }
-        Op::Pptx(edit) => office(edit_pptx(bytes, edit, &options)),
-        Op::PptxChart { slide, spec } => {
-            office(embed_pptx_chart(bytes, *slide, None, spec, &options))
-        }
+        Op::Pptx(edit) => office(source, edit_pptx(bytes, edit, &options)),
+        Op::PptxChart { slide, spec } => office(
+            source,
+            embed_pptx_chart(bytes, *slide, None, spec, &options),
+        ),
     }
 }
 

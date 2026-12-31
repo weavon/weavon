@@ -39,6 +39,13 @@ pub enum PartError {
     TooLarge(String),
 }
 
+impl PartError {
+    /// Returns `true` when the address matched more than one part.
+    pub fn is_ambiguous(&self) -> bool {
+        matches!(self, Self::Address(msg) if msg.contains(" headings or clauses with the number "))
+    }
+}
+
 fn shown(path: &str) -> &str {
     if path == crate::document_tools::UNNAMED_SOURCE {
         "the document"
