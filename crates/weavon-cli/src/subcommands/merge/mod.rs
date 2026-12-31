@@ -281,7 +281,7 @@ fn filename_pattern(cli: &MergeCli<'_>, explicit_to: Option<&str>) -> Result<Str
                 }
                 None => "html".to_owned(),
             };
-            format!("row-{{{{@index}}}}.{ext}")
+            weavon_data::concat2("row-{{@index}}.", &ext)
         }
     })
 }

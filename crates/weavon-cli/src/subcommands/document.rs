@@ -550,7 +550,7 @@ pub(crate) fn warn_if_skipped(doc: &Pandoc, context: &mut Context) {
     {
         context.emit_diagnostic(weavon::Diagnostic::warning(
             EMPTY_EXTRACTION,
-            "The reader skipped content and recovered no document body.",
+            cold!("The reader skipped content and recovered no document body."),
         ));
     }
 }
@@ -563,7 +563,7 @@ pub(crate) fn warn_if_empty(doc: &Pandoc, context: &mut Context) {
     {
         context.emit_diagnostic(weavon::Diagnostic::warning(
             EMPTY_EXTRACTION,
-            "The document contains text but the writer produced no output.",
+            cold!("The document contains text but the writer produced no output."),
         ));
     }
 }

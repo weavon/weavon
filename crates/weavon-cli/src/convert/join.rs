@@ -435,7 +435,7 @@ fn meta_items(value: MetaValue) -> Vec<MetaValue> {
 fn unique_name(stem: &str, end: &str, is_used: impl Fn(&str) -> bool) -> Text {
     let mut number = 1usize;
     loop {
-        let new = format!("{stem}-{number}{end}");
+        let new = weavon_data::concat4(stem, "-", &weavon_data::usize_str(number), end);
         if !is_used(&new) {
             return new.into_text();
         }
@@ -532,7 +532,7 @@ impl VisitorMut for Renames {
             Inline::Cite(b) => {
                 for citation in &mut b.0 {
                     if let Some((prefix, name)) = citation.id.split_once(':') {
-                        let id = format!("{}:{name}", prefix.to_ascii_lowercase());
+                        let id = weavon_data::concat3(&prefix.to_ascii_lowercase(), ":", name);
                         if let Some((_, new)) = self
                             .ids
                             .get(id.as_str())

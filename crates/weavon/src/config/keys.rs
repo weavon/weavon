@@ -8,7 +8,15 @@ use crate::lint::RuleLevel;
 use crate::{BoxError, WeavonResult as Result};
 
 use super::trust::PdfFallback;
-use super::{ConfigOrigin, ExtendedConfig, KNOWN_KEYS, ResolvedConfig, TargetConfig};
+use super::{ConfigOrigin, ExtendedConfig, ResolvedConfig, TargetConfig, known_keys};
+
+fn cfg_row(row: usize) -> &'static str {
+    crate::util::cold_row(weavon_data::cold::CONFIG_MSGS, row)
+}
+
+fn cfg_msg(row: usize, values: &[&str]) -> String {
+    crate::util::cold_msg(weavon_data::cold::CONFIG_MSGS, row, values)
+}
 
 #[cold]
 #[inline(never)]
@@ -39,7 +47,7 @@ pub(super) fn control_character(node: &Node, is_key: bool) -> Option<(usize, cha
 #[cold]
 #[inline(never)]
 fn at_line(path: &str, node: &Node, text: &str) -> String {
-    format!("{path}: line {}: {text}", node.mark.line)
+    [path, ": line ", &node.mark.line.to_string(), ": ", text].concat()
 }
 
 fn line_error(path: &str, node: &Node, text: &str) -> BoxError {
@@ -47,21 +55,13 @@ fn line_error(path: &str, node: &Node, text: &str) -> BoxError {
 }
 
 pub(super) fn type_error(path: &str, key: &str, node: &Node, expected: &str) -> BoxError {
-    line_error(
-        path,
-        node,
-        &weavon_ast::join_text!("`", key, "` must be ", expected),
-    )
+    line_error(path, node, &cfg_msg(6, &[key, expected]))
 }
 
 fn unknown_key(path: &str, name: &str, key: &str, node: &Node, known: &str) -> String {
-    let mut warning = at_line(
-        path,
-        node,
-        &weavon_ast::join_text!("unknown key `", name, "`"),
-    );
+    let mut warning = at_line(path, node, &cfg_msg(7, &[name]));
     if let Some(near) = did_you_mean(key, known.split(' ')) {
-        warning.push_str(&weavon_ast::join_text!(". Did you mean `", near, "`?"));
+        warning.push_str(&cfg_msg(8, &[near]));
     }
     warning
 }
@@ -136,9 +136,9 @@ fn filter_paths(path: &str, node: &Node) -> Result<(Vec<String>, Vec<String>)> {
     for item in items {
         let (file, kind) = match &item.kind {
             Kind::Mapping(_) => {
-                let file = item.get("path").ok_or_else(|| {
-                    type_error(path, "filters", item, "a path or a map with `path`")
-                })?;
+                let file = item
+                    .get("path")
+                    .ok_or_else(|| type_error(path, "filters", item, cfg_row(11)))?;
                 let file = text(path, "filters", file)?;
                 let kind = item
                     .get("type")
@@ -162,9 +162,6 @@ fn filter_paths(path: &str, node: &Node) -> Result<(Vec<String>, Vec<String>)> {
     Ok((json, lua))
 }
 
-/// Known keys inside a `targets.<format>` mapping.
-const TARGET_KEYS: &str = "output-file preset standard css search template reference-doc toc number-sections syntax-definitions";
-
 /// Parses `targets` as either a list (`[pdf, epub, docx, html]`) or a map
 /// (`pdf: { preset: book, standard: "a-2u,ua-1" }`).
 fn parse_targets(path: &str, node: &Node, warnings: &mut Vec<String>) -> Result<Vec<TargetConfig>> {
@@ -181,14 +178,9 @@ fn parse_targets(path: &str, node: &Node, warnings: &mut Vec<String>) -> Result<
                     Kind::Mapping(entries) => match entries.as_slice() {
                         [(name, body)] => add("targets", name, Some(body))?,
                         _ => {
-                            let format = item.get("format").ok_or_else(|| {
-                                type_error(
-                                    path,
-                                    "targets",
-                                    item,
-                                    "a target format name or a map with `format`",
-                                )
-                            })?;
+                            let format = item
+                                .get("format")
+                                .ok_or_else(|| type_error(path, "targets", item, cfg_row(9)))?;
                             add("targets.format", format, Some(item))?;
                         }
                     },
@@ -203,12 +195,7 @@ fn parse_targets(path: &str, node: &Node, warnings: &mut Vec<String>) -> Result<
         }
         Kind::Scalar { text: value, .. } if value.trim().is_empty() => {}
         _ => {
-            return Err(type_error(
-                path,
-                "targets",
-                node,
-                "a list of target names or a mapping",
-            ));
+            return Err(type_error(path, "targets", node, cfg_row(10)));
         }
     }
     Ok(targets)
@@ -253,7 +240,7 @@ fn parse_target_body(
                 Slot::Texts(&mut cfg.syntax_definitions)
             },
             _ => {
-                warnings.push(unknown_key(path, &full_key, key, value, TARGET_KEYS));
+                warnings.push(unknown_key(path, &full_key, key, value, cfg_row(1)));
                 Slot::Stored
             }
         };
@@ -318,11 +305,7 @@ pub(super) fn apply(
             base.filter_api = Some(filter_api(path, key, node)?);
             (key, Slot::Stored)
         },
-        "compat" => return Err(line_error(
-            path,
-            node,
-            "`compat` is not permitted in a project file. The program selects the mode before it reads the file, so use --compat or WEAVON_COMPAT.",
-        )),
+        "compat" => return Err(line_error(path, node, cfg_row(2))),
         "jobs" => (key, Slot::Count(&mut base.jobs)),
         "keep-going" => (key, Slot::Flag(&mut base.keep_going)),
         "emit-llms-txt" => (key, Slot::Flag(&mut base.emit_llms_txt)),
@@ -358,12 +341,13 @@ pub(super) fn apply(
         },
         "metadata" | "variables" => return apply_text_map(base, key, node, origin, path),
         _ => {
+            let known = known_keys();
             let warning = if key == "profiles" {
-                at_line(path, node, "`profiles` has no effect inside a profile. Put it at the top level of weavon.yaml.")
-            } else if KNOWN_KEYS.split(' ').any(|known| known == key) {
-                at_line(path, node, &format!("`{key}` has no effect in weavon.yaml. Use a defaults file with -d instead."))
+                at_line(path, node, cfg_row(3))
+            } else if known.split(' ').any(|k| k == key) {
+                at_line(path, node, &cfg_msg(4, &[key]))
             } else {
-                unknown_key(path, key, key, node, KNOWN_KEYS)
+                unknown_key(path, key, key, node, known)
             };
             base.unknown_key_warnings.push(warning);
             return Ok(());
@@ -385,12 +369,7 @@ fn lint_rules(path: &str, key: &str, node: &Node) -> Result<Vec<(String, RuleLev
     let mut levels = Vec::new();
     for (name, value) in entries {
         if name.scalar_text() != Some("rules") {
-            return Err(type_error(
-                path,
-                key,
-                name,
-                "a mapping with the key `rules`",
-            ));
+            return Err(type_error(path, key, name, cfg_row(12)));
         }
         let Kind::Mapping(rules) = &value.kind else {
             return Err(type_error(path, "lint.rules", value, "a mapping"));
@@ -399,18 +378,13 @@ fn lint_rules(path: &str, key: &str, node: &Node) -> Result<Vec<(String, RuleLev
             let code = rule.scalar_text().unwrap_or_default().to_ascii_uppercase();
             let rule_key = weavon_ast::join_text!("lint.rules.", code);
             if !crate::lint::is_known_rule(&code) {
-                return Err(type_error(
-                    path,
-                    &rule_key,
-                    rule,
-                    "a rule from W001 to W010",
-                ));
+                return Err(type_error(path, &rule_key, rule, cfg_row(13)));
             }
             let level = match level.scalar_text() {
                 Some("off") => RuleLevel::Off,
                 Some("warning") => RuleLevel::Warning,
                 Some("error") => RuleLevel::Error,
-                _ => return Err(type_error(path, &rule_key, level, "off, warning or error")),
+                _ => return Err(type_error(path, &rule_key, level, cfg_row(14))),
             };
             match levels.iter_mut().find(|(known, _)| *known == code) {
                 Some(entry) => entry.1 = level,
@@ -422,24 +396,19 @@ fn lint_rules(path: &str, key: &str, node: &Node) -> Result<Vec<(String, RuleLev
 }
 
 fn value_error(path: &str, key: &str, node: &Node, value: &str, values: &str) -> BoxError {
-    line_error(
-        path,
-        node,
-        &format!("unknown `{key}` value '{value}'. The values are {values}."),
-    )
+    line_error(path, node, &cfg_msg(5, &[key, value, values]))
 }
 
 fn pdf_fallback(path: &str, key: &str, node: &Node) -> Result<PdfFallback> {
     let value = text(path, key, node)?;
-    PdfFallback::parse(&value)
-        .ok_or_else(|| value_error(path, key, node, &value, "off, fragment and document"))
+    PdfFallback::parse(&value).ok_or_else(|| value_error(path, key, node, &value, cfg_row(16)))
 }
 
 fn filter_api(path: &str, key: &str, node: &Node) -> Result<String> {
     let value = text(path, key, node)?;
     match value.trim() {
         version @ ("1.22" | "1.23" | "1.24") => Ok(version.to_owned()),
-        _ => Err(value_error(path, key, node, &value, "1.22, 1.23 and 1.24")),
+        _ => Err(value_error(path, key, node, &value, cfg_row(17))),
     }
 }
 
@@ -448,7 +417,7 @@ fn max_image_width(path: &str, key: &str, node: &Node) -> Result<u32> {
     u32::try_from(px)
         .ok()
         .filter(|&w| (1..=16_384).contains(&w))
-        .ok_or_else(|| type_error(path, key, node, "a whole number between 1 and 16384"))
+        .ok_or_else(|| type_error(path, key, node, cfg_row(15)))
 }
 
 fn apply_text_map(

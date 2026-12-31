@@ -124,10 +124,12 @@ fn show_records(store: &Store, cwd: &str, host: &mut dyn Host) -> Result<i32> {
             RecordState::Changed => "  (changed)",
             RecordState::Same => "",
         };
-        text.push_str(&format!(
-            "{}{state}\n",
-            shown(&record.config.path, cwd, host)
-        ));
+        weavon_data::push3(
+            &mut text,
+            &shown(&record.config.path, cwd, host),
+            state,
+            "\n",
+        );
     }
     if text.is_empty() {
         text.push_str(cold!("No file is trusted.\n"));

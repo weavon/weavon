@@ -100,7 +100,7 @@ pub(super) fn tokenize(source: &str, name: &str) -> Result<Vec<Token>> {
             TokenKind::Var(expr, _) => TokenKind::Var(expr, triple),
             kind => kind,
         };
-        let raw_display = format!("{{{{{inner}}}}}");
+        let raw_display = weavon_data::concat3("{{", inner, "}}");
 
         if trim_left {
             trim_trailing_whitespace(&mut tokens);

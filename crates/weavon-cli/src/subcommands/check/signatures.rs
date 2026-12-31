@@ -122,7 +122,9 @@ fn problems(report: &SignatureReport, time: i64) -> Vec<Diagnostic> {
         ));
     }
     for finding in &report.findings {
-        let place = finding.page.map(|page| say!(" (page {})", display: page));
+        let place = finding
+            .page
+            .map(|page| weavon_data::wrap_u64(" (page ", page as u64, ")"));
         let class = match finding.kind.class() {
             AttackClass::Hide | AttackClass::Replace | AttackClass::HideAndReplace => say!(
                 " This is the shadow attack \"{}\".",

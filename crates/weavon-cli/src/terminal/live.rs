@@ -206,10 +206,21 @@ impl Progress {
     /// output and the time.
     pub(crate) fn finish(self, succeeded: bool) {
         let summary = board().as_ref().and_then(|board| match &board.kind {
-            Kind::Convert { output, .. } if succeeded && board.shown => Some(format!(
-                "{BOLD}✓{NORMAL} Wrote {output} {FAINT}in {}{NORMAL}\n",
-                elapsed(board.seconds())
-            )),
+            Kind::Convert { output, .. } if succeeded && board.shown => {
+                Some(weavon_data::concat_slices(&[
+                    BOLD,
+                    "✓",
+                    NORMAL,
+                    " Wrote ",
+                    output,
+                    " ",
+                    FAINT,
+                    "in ",
+                    &elapsed(board.seconds()),
+                    NORMAL,
+                    "\n",
+                ]))
+            }
             _ => None,
         });
         drop(self);
@@ -270,16 +281,16 @@ pub(crate) fn relay_stage(stage: &str, message: Option<&str>) {
         return;
     };
     let label = weavon::ast::match_name! { stage,
-        "read" => format!("Reading {input}"),
+        "read" => weavon_data::concat2("Reading ", input),
         "include" => say!("Including the files of {}", input),
-        "filter" => format!(
-            "Running {}",
-            message.map_or("a filter".into(), super::file_name)
+        "filter" => weavon_data::concat2(
+            "Running ",
+            &message.map_or("a filter".into(), super::file_name),
         ),
         "crossref" => "Numbering the cross-references".to_owned(),
         "citeproc" => "Formatting the citations".to_owned(),
-        "layout" => format!("Typesetting {output}"),
-        "write" => format!("Writing {output}"),
+        "layout" => weavon_data::concat2("Typesetting ", output),
+        "write" => weavon_data::concat2("Writing ", output),
         _ => return,
     };
     board.status.label = weavon::terminal_text(&label).into_owned();

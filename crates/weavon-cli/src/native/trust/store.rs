@@ -77,7 +77,12 @@ impl Record {
             .chain(self.scripts.iter().map(|entry| ("script", entry)))
             .chain(self.lua.iter().map(|entry| ("lua", entry)));
         for (word, entry) in lines {
-            text.push_str(&format!("{word} {} {}\n", entry.sha256.0, entry.path));
+            text.push_str(word);
+            text.push(' ');
+            text.push_str(&entry.sha256.0);
+            text.push(' ');
+            text.push_str(&entry.path);
+            text.push('\n');
         }
         text
     }
@@ -184,8 +189,8 @@ impl Store {
     }
 
     fn file(&self, config: &str) -> String {
-        let separator = if cfg!(windows) { '\\' } else { '/' };
-        format!("{}{separator}{}", self.dir, record_name(config))
+        let separator = if cfg!(windows) { "\\" } else { "/" };
+        [self.dir.as_str(), separator, &record_name(config)].concat()
     }
 
     /// Returns the record of the project file with the canonical path
@@ -202,8 +207,8 @@ impl Store {
 
     fn read(&self, name: &str) -> Result<Record, Unread> {
         use std::io::Read;
-        let separator = if cfg!(windows) { '\\' } else { '/' };
-        let file = format!("{}{separator}{name}", self.dir);
+        let separator = if cfg!(windows) { "\\" } else { "/" };
+        let file = [self.dir.as_str(), separator, name].concat();
         let opened = weavon::open_regular_nofollow(std::path::Path::new(&file))
             .map_err(|_| Unread::Missing)?;
         rule::check(&file, weavon::NativeHost.as_dyn()).map_err(|refusal| {
@@ -230,11 +235,10 @@ impl Store {
         owner_only::create_folder(&self.dir, host).map_err(failed)?;
         rule::check(&self.dir, host)
             .map_err(|refusal| say!("cannot write {}, because {}", file, refusal.fact()))?;
-        let suffix: String = host
-            .random_bytes(8)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let mut suffix = String::with_capacity(16);
+        for byte in host.random_bytes(8) {
+            weavon_data::push_hex(&mut suffix, u64::from(byte), 2, false);
+        }
         let temporary = weavon::ast::join_text!(file, ".", suffix, ".tmp");
         owner_only::write_file(&temporary, record.to_text().as_bytes(), host).map_err(failed)?;
         if let Err(refusal) = rule::check(&temporary, host) {
@@ -280,14 +284,14 @@ impl Store {
     /// Returns each record, by the path of the project file. A record file
     /// that Weavon ignores gives the reason and no record.
     pub fn all(&self, host: &mut dyn Host) -> Vec<Result<Record, String>> {
-        let separator = if cfg!(windows) { '\\' } else { '/' };
+        let separator = if cfg!(windows) { "\\" } else { "/" };
         let mut names = host.list_directory(&self.dir).unwrap_or_default();
         names.sort_cold_by(|a, b| a.as_str().cmp(b.as_str()));
         let mut records: Vec<Result<Record, String>> = names
             .iter()
             .filter(|name| name.as_str().ends_with(EXTENSION))
             .map(|name| {
-                let file = format!("{}{separator}{}", self.dir, name.as_str());
+                let file = [self.dir.as_str(), separator, name.as_str()].concat();
                 self.read(name.as_str()).map_err(|unread| match unread {
                     Unread::Missing => damaged(&file),
                     Unread::Ignored(message) => message,
@@ -305,7 +309,7 @@ impl Store {
 }
 
 fn record_name(config: &str) -> String {
-    format!("{}{EXTENSION}", sha256_hex(config.as_bytes()))
+    weavon_data::concat2(&sha256_hex(config.as_bytes()), EXTENSION)
 }
 
 fn same_entry(a: &str, b: &str) -> bool {

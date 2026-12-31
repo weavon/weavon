@@ -94,7 +94,9 @@ impl InstalledHost {
         let signature = read("index.json.sig", SIGNATURE_LEN as u64)?;
         let index = store.check_index(&self.roots, &bytes, &signature, &limits)?;
         let name = PackName::new(peer.name())?;
-        let mut download = weavon::open_regular_nofollow(&from.join(format!("{name}.wvpk")))?;
+        let mut download = weavon::open_regular_nofollow(
+            &from.join(weavon_data::concat2(name.as_str(), ".wvpk")),
+        )?;
         let mut staged = pack_loader::StagedInstall::new(&store);
         let mut accept = |pack: &VerifiedPack, source: &dyn ByteSource| {
             check_pack(peer, pack, source).map_err(|_| bad_pack())?;

@@ -377,7 +377,7 @@ impl LuaGuard {
             _ => host
                 .canonical_path(folder)
                 .ok()
-                .map(|folder| format!("{}{}{name}", folder.as_str(), style.separator())),
+                .map(|folder| weavon_data::concat3(folder.as_str(), style.sep_str(), name)),
         };
         let target = host
             .canonical_path(&opened)
@@ -463,7 +463,7 @@ pub fn config_identity(path: &str, host: &mut dyn Host) -> std::io::Result<Strin
     let folder = folder
         .as_str()
         .trim_end_matches(|c: char| style.is_separator(c));
-    Ok(format!("{folder}{}{name}", style.separator()))
+    Ok(weavon_data::concat3(folder, style.sep_str(), name))
 }
 
 /// Why a found project file does not get trust from its record.
@@ -720,7 +720,7 @@ fn lua_files(roots: &[String], host: &mut dyn Host) -> LuaFiles {
             if name == ".git" {
                 continue;
             }
-            let path = format!("{folder}{}{name}", style.separator());
+            let path = weavon_data::concat3(&folder, style.sep_str(), name);
             let Ok(canonical) = host.canonical_path(&path) else {
                 continue;
             };

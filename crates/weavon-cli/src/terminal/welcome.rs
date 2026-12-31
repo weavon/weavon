@@ -285,7 +285,7 @@ fn typed(text: Text, at: f32) -> String {
         return typed.to_owned();
     }
     let (name, version) = typed.split_at(typed.find(' ').unwrap_or(typed.len()));
-    format!("{BOLD}{name}{NORMAL}{FAINT}{version}{NORMAL}")
+    weavon_data::concat_slices(&[BOLD, name, NORMAL, FAINT, version, NORMAL])
 }
 
 #[cfg(test)]

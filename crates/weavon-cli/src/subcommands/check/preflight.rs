@@ -126,9 +126,12 @@ pub(crate) fn png(mut settings: Settings, mut inputs: Vec<String>) -> Result<i32
     let findings = run(settings, input, None, Some(path), false)?;
     for f in findings {
         if f.diagnostic.code == UNSUPPORTED {
-            super::super::document::note(&format!(
-                "{} {} {}",
-                UNSUPPORTED, f.address, f.diagnostic.message
+            super::super::document::note(&weavon_data::concat5(
+                UNSUPPORTED,
+                " ",
+                &f.address,
+                " ",
+                &f.diagnostic.message,
             ));
         }
     }

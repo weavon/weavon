@@ -33,8 +33,9 @@ pub(crate) fn check() -> weavon::Result<()> {
 
 pub(crate) fn install_or_report() -> bool {
     if let Err(error) = install() {
-        let _ = crate::stderr::text(&format!(
-            "weavon: cannot install the interrupt handler. {error}\n"
+        let _ = crate::stderr::text(&say!(
+            "weavon: cannot install the interrupt handler. {}\n",
+            display: error
         ));
         return false;
     }
@@ -154,8 +155,9 @@ pub(crate) fn run_on_thread(process: bool, work: Box<dyn FnOnce() -> i32 + Send>
             }
         }
         Err(error) => {
-            let _ = crate::stderr::text(&format!(
-                "weavon: cannot start the conversion thread. {error}\n"
+            let _ = crate::stderr::text(&say!(
+                "weavon: cannot start the conversion thread. {}\n",
+                display: error
             ));
             62
         }

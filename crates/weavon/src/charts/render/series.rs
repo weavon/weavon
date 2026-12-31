@@ -13,19 +13,14 @@ const DARK_INK: &str = "#1e293b";
 
 const MAX_POINT_LABELS: usize = 60;
 
-/// The CSS color names with a luma below the limit in [`ink_on`].
-const DARK_COLOR_NAMES: &str = "black blue blueviolet brown cadetblue chocolate \
-cornflowerblue crimson darkblue darkcyan darkgoldenrod darkgreen darkmagenta \
-darkolivegreen darkorchid darkred darkslateblue darkslategray darkslategrey \
-darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick \
-forestgreen fuchsia gray green grey indianred indigo lightseagreen lightslategray \
-lightslategrey lime limegreen magenta maroon mediumblue mediumorchid mediumpurple \
-mediumseagreen mediumslateblue mediumvioletred midnightblue navy olive olivedrab \
-orangered palevioletred peru purple rebeccapurple red royalblue saddlebrown seagreen \
-sienna slateblue slategray slategrey steelblue teal tomato";
-
 fn ink_on(fill: &str) -> &'static str {
-    if DARK_COLOR_NAMES.split(' ').any(|name| name == fill) {
+    if weavon_data::cold::get(weavon_data::cold::DIAGRAM_COLORS)
+        .lines()
+        .nth(1)
+        .unwrap_or_default()
+        .split(' ')
+        .any(|name| name == fill)
+    {
         return "#ffffff";
     }
     let hex = fill.strip_prefix('#').unwrap_or_default();

@@ -62,6 +62,10 @@ impl PathStyle {
         if self.windows { '\\' } else { '/' }
     }
 
+    pub(super) fn sep_str(self) -> &'static str {
+        if self.windows { "\\" } else { "/" }
+    }
+
     /// Returns the path without the Windows prefix `\\?\`, for a message:
     /// `\\?\C:\p` gives `C:\p`, and `\\?\UNC\server\share` gives
     /// `\\server\share`.
@@ -70,7 +74,7 @@ impl PathStyle {
             return path.to_owned();
         }
         if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
-            return format!(r"\\{rest}");
+            return weavon_data::concat2(r"\\", rest);
         }
         path.strip_prefix(r"\\?\").unwrap_or(path).to_owned()
     }
@@ -84,7 +88,7 @@ impl PathStyle {
                 let server = parts.next().unwrap_or_default();
                 let share = parts.next().unwrap_or_default();
                 (
-                    Root::Absolute(format!(r"\\{server}\{share}")),
+                    Root::Absolute([r"\\", server, r"\", share].concat()),
                     parts.next().unwrap_or_default().to_owned(),
                 )
             } else if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
@@ -153,18 +157,19 @@ impl PathStyle {
     /// after the link before it, so `link/..` is the parent of the target of
     /// `link`.
     pub(super) fn joined(self, path: &str, cwd: &str) -> String {
+        let sep = if self.windows { "\\" } else { "/" };
         match self.split(path).0 {
             Root::Absolute(_) => path.to_owned(),
             Root::Relative => {
                 let cwd = cwd.trim_end_matches(|c: char| self.is_separator(c));
-                format!("{cwd}{}{path}", self.separator())
+                [cwd, sep, path].concat()
             }
-            Root::CurrentDrive => format!("{}{path}", self.split(cwd).0.text()),
+            Root::CurrentDrive => weavon_data::concat2(self.split(cwd).0.text(), path),
             Root::DriveRelative(drive) => {
                 let cwd_root = self.split(cwd).0;
                 if cwd_root.text().eq_ignore_ascii_case(&drive) {
                     let cwd = cwd.trim_end_matches(|c: char| self.is_separator(c));
-                    format!("{cwd}{}{}", self.separator(), &path[drive.len()..])
+                    [cwd, sep, &path[drive.len()..]].concat()
                 } else {
                     path.to_owned()
                 }
@@ -231,7 +236,8 @@ impl PathStyle {
             "" | "." | ".." => host.canonical_path(&absolute).ok().map(String::from),
             _ => host.canonical_path(folder).ok().map(|p| {
                 let dir = p.as_str().trim_end_matches(|c| self.is_separator(c));
-                format!("{dir}{}{name}", self.separator())
+                let sep = if self.windows { "\\" } else { "/" };
+                [dir, sep, name].concat()
             }),
         };
         let target = resolved.as_deref().unwrap_or(&absolute);

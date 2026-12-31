@@ -53,10 +53,11 @@ impl Request {
             let handle = nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusive)
                 .map_err(|(_, e)| app(e))?;
             let m = handle.metadata().map_err(app)?;
-            (
-                format!("{}-{}-{}", nix::unistd::Uid::effective(), m.dev(), m.ino()),
-                handle,
-            )
+            let mut principal =
+                weavon_data::u64_str(u64::from(nix::unistd::Uid::effective().as_raw()));
+            weavon_data::push_prefix_u64(&mut principal, "-", m.dev());
+            weavon_data::push_prefix_u64(&mut principal, "-", m.ino());
+            (principal, handle)
         };
         #[cfg(windows)]
         let handle = lock_root(&root)?;
@@ -65,7 +66,9 @@ impl Request {
             .into_iter()
             .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
             .ok_or_else(|| app("Set USERPROFILE or LOCALAPPDATA to use an edit request ID."))?;
-        let key = sha256_hex(format!("{principal}\0{}\0{id}", root.display()).as_bytes());
+        let key = sha256_hex(
+            weavon_data::concat5(&principal, "\0", &root.to_string_lossy(), "\0", id).as_bytes(),
+        );
         Ok(Self {
             path: root.join(weavon_data::concat2(".weavon-request-", &key)),
             intent,
@@ -122,11 +125,7 @@ impl Request {
 
     #[inline(never)]
     pub(super) fn reserve(&self, before: &str, after: &str) -> Result<()> {
-        let mut data = String::with_capacity(self.intent.len() + before.len() + after.len() + 3);
-        for line in [self.intent.as_str(), before, after] {
-            data.push_str(line);
-            data.push('\n');
-        }
+        let data = weavon_data::concat_slices(&[&self.intent, "\n", before, "\n", after, "\n"]);
         let temp = WORDING.stage(&self.path, data.as_bytes())?;
         if let Err(error) = fs::hard_link(&temp.0, &self.path)
             && (error.kind() != std::io::ErrorKind::AlreadyExists

@@ -132,12 +132,21 @@ impl<'a> Overlay<'a> {
     pub(super) fn file(&self, number: PageNumber) -> PathBuf {
         let path = Path::new(self.path);
         if self.folder {
-            path.join(format!("page-{}.svg", number.get()))
+            path.join(weavon_data::wrap_u64(
+                "page-",
+                u64::from(number.get()),
+                ".svg",
+            ))
         } else if self.first == Some(number) {
             path.to_path_buf()
         } else {
             let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-            path.with_file_name(format!("{stem}-{}.svg", number.get()))
+            path.with_file_name(weavon_data::concat4(
+                &stem,
+                "-",
+                &weavon_data::u64_str(u64::from(number.get())),
+                ".svg",
+            ))
         }
     }
 
@@ -168,8 +177,10 @@ impl<'a> Overlay<'a> {
         rollback: &mut Rollback,
     ) -> Result<()> {
         let boxes = found.overlay_boxes(input)?;
-        let svg = render_overlay_svg(page, &boxes, &OverlayOptions::default())
-            .map_err(|error| crate::parse_err(&format!("page {}: {error}", page.number.get())))?;
+        let svg =
+            render_overlay_svg(page, &boxes, &OverlayOptions::default()).map_err(|error| {
+                crate::parse_err(&say!("page {}: {}", display: page.number.get(), error))
+            })?;
         let file = self.file(page.number);
         rollback.parent_folder(&file)?;
         rollback

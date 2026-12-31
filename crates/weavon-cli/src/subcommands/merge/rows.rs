@@ -347,9 +347,9 @@ pub(super) fn emit_summary(
     } else if !json.enabled() {
         for item in results {
             if let Some(err) = &item.error {
-                note(&format!(
+                note(&say!(
                     "row {} ({}): {}",
-                    item.index + 1,
+                    display: item.index + 1,
                     item.relative,
                     err.to_string().trim_end()
                 ));

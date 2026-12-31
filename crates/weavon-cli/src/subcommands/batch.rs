@@ -342,7 +342,9 @@ fn note_summary(
         0 => weavon::ast::join_text!(failed, " failed"),
         _ => say!("{} failed, {} not started", display: failed, not_started),
     };
-    note(&line(&format!("{done}/{total} {items} ({groups})")));
+    note(&line(
+        &say!("{}/{} {} ({})", display: done, total, items, groups),
+    ));
     if not_started > 0 {
         note(&say!(
             "hint: add --keep-going to build the other {} after a failure",
@@ -567,9 +569,11 @@ fn run_multi_target_book(
             note(&summary);
         }
         note_summary(built, failed, plans.len(), "targets", |counts| {
-            format!(
-                "Built {counts} into {} in {elapsed_ms} ms",
-                crate::display_path(&output_dir)
+            say!(
+                "Built {} into {} in {} ms",
+                display: counts,
+                crate::display_path(&output_dir),
+                elapsed_ms
             )
         });
     }
@@ -724,7 +728,7 @@ fn tally_book_targets(
 /// the count of steps with `noun`, and no step is done yet.
 fn steps_status(verb: &str, total: usize, noun: &str) -> crate::terminal::Status {
     crate::terminal::Status {
-        label: format!("{verb} {}", crate::terminal::count_of(total, noun)),
+        label: weavon_data::concat3(verb, " ", &crate::terminal::count_of(total, noun)),
         #[cfg(any(feature = "folio", test))]
         count: Some((0, total)),
         ..crate::terminal::Status::default()

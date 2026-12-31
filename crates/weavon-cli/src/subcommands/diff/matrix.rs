@@ -142,12 +142,17 @@ fn page_text(page: &PagePair) -> String {
     let mut parts: Vec<String> = counts
         .iter()
         .filter(|(count, _)| *count > 0)
-        .map(|(count, what)| format!("{count} {what}"))
+        .map(|(count, what)| weavon_data::concat3(&weavon_data::usize_str(*count), " ", what))
         .collect_vec();
     if old.size != new.size {
-        parts.push("a new page size".to_owned());
+        parts.push(cold!("a new page size").to_owned());
     }
-    format!("Page {}: {}", new.number.get(), parts.join(", "))
+    weavon_data::concat4(
+        "Page ",
+        &weavon_data::u64_str(u64::from(new.number.get())),
+        ": ",
+        &parts.join(", "),
+    )
 }
 
 #[cold]

@@ -1,0 +1,71 @@
+bar, stacked-bar, line, scatter, area, pie, donut, histogram, or box
+the chart specification is empty
+the chart specification must be a mapping
+the chart specification is missing `type` ($)
+unsupported chart type '$' (expected $)
+`bins` must be a whole number from 1 to $
+the chart has no data points
+`y2` names the unknown series '$'
+`source` must be a non-empty file path
+`limit` must be a non-negative integer
+a chart label exceeds $ characters (the label limit)
+$ has more than $ $
+series (the series limit)
+labels (the row limit)
+`series` must be a list or mapping
+data points (the row limit)
+scatter chart `x` values must be numeric
+non-numeric y value at index $
+the chart specification has no `series`, `data`, or `source`
+series entry $ must be a mapping or list
+$ has non-numeric $ at index $
+series '$' is missing `values` or `points`
+series '$' has the unknown axis '$' (expected left or right)
+series values must be a list
+points (the row limit)
+scatter point $ must be an [x, y] pair or {x, y} object
+non-numeric value at index $
+non-numeric $ value at point $
+point $ is missing numeric `$`
+point $ is missing `x`
+entries (the row limit)
+non-numeric value for '$'
+scatter chart key '$' must be numeric
+the chart `data` list is empty
+rows (the row limit)
+`data` must be a list or mapping
+each entry in `data` must be an object
+columns (the column limit)
+tabular `data` needs at least two columns
+row $ is missing numeric `$`
+invalid YAML in chart spec: $
+invalid JSON in chart spec: $
+cannot parse chart line '$'
+external chart data source '$' is blocked in sandbox mode
+cannot read chart data source '$': $
+unsupported chart data format for '$'
+cannot resolve chart data source '$' within allowed root '$': $
+cannot resolve allowed root '$' for chart data source '$': $
+chart data source '$' is outside the allowed root '$'
+cannot inspect chart data source '$': $
+cannot resolve chart data source '$': $
+is a directory, not a regular file
+is not a regular file (special files such as FIFOs, sockets, and devices are not allowed)
+chart data source '$' $
+cannot parse '$': $
+cannot parse Excel file '$': $
+invalid JSON in '$': $
+'$': expected a JSON array
+'$': JSON array items must all be objects
+'$': JSON array items must all be arrays
+'$': JSON array items must be objects or arrays
+chart data source '$' has more than $ columns (the column limit)
+chart data source '$' selects more than $ series (the series limit)
+unknown x column '$' in '$'
+unknown y column '$' in '$'
+row $ in '$' has non-numeric scatter x value '$'
+a label in '$' exceeds $ characters
+row $ column '$' in '$' has non-numeric value '$'
+invalid Excel range '$'
+CSV/TSV chart sources require the `format-office` feature
+XLSX chart sources require the `format-office` feature

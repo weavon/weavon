@@ -1,0 +1,18 @@
+from reader to writer standalone output-file output-dir title author chapters targets search pdf-preset pdf-standard pdf-fallback docx-live-fields columns wrap clean main-content base-url diagnostics filter-api jobs keep-going emit-llms-txt optimize-assets optimize_assets max-image-width max_image_width csl reference-doc bibliography filters lua-filters metadata variables profiles input-file input-files template toc table-of-contents toc-depth number-sections number-offset citeproc cite-method data-dir metadata-file metadata-files file-scope sandbox shift-heading-level-by indented-code-classes default-image-extension preserve-tabs tab-stop track-changes extract-media resource-path abbreviations include-in-header include-before-body include-after-body highlight-style syntax-highlighting syntax-definition syntax-definitions syntax_definitions html-math-method top-level-division eol dpi ascii self-contained embed-resources pdf-engine pdf-engine-opts verbosity log-file fail-if-warnings reference-links reference-location markdown-headings list-tables epub-cover-image epub-metadata epub-fonts epub-embed-font epub-chapter-level epub-subdirectory ipynb-output request-headers no-check-certificate strip-comments split-level chunk-template email-obfuscation identifier-prefix title-prefix section-divs html-q-tags css incremental slide-level lint
+output-file preset standard css search template reference-doc toc number-sections syntax-definitions
+`compat` is not permitted in a project file. The program selects the mode before it reads the file, so use --compat or WEAVON_COMPAT.
+`profiles` has no effect inside a profile. Put it at the top level of weavon.yaml.
+`$` has no effect in weavon.yaml. Use a defaults file with -d instead.
+unknown `$` value '$'. The values are $.
+`$` must be $
+unknown key `$`
+. Did you mean `$`?
+a target format name or a map with `format`
+a list of target names or a mapping
+a path or a map with `path`
+a mapping with the key `rules`
+a rule from W001 to W010
+off, warning or error
+a whole number between 1 and 16384
+off, fragment and document
+1.22, 1.23 and 1.24

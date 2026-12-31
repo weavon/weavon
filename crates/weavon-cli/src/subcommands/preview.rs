@@ -108,7 +108,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     let local_addr = listener
         .local_addr()
         .map_err(|error| app_err!("weavon preview: {}", display: error))?;
-    let url = format!("http://{local_addr}/");
+    let url = weavon_data::concat3("http://", &local_addr.to_string(), "/");
     super::document::note(&say!("weavon preview: {} at {}", input, url));
     if open {
         let opener = if cfg!(target_os = "macos") {

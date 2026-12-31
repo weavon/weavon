@@ -147,7 +147,8 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
         checks.push(say!("Compare {} with the file of theirs.", part));
     }
     for check in &checks {
-        message.push_str(&format!("\n  {check}"));
+        message.push_str("\n  ");
+        message.push_str(check);
     }
     if !checks.is_empty() {
         message.push_str(cold!("\n  Then use git add."));
@@ -157,21 +158,22 @@ fn merge_files(base: &str, ours: &str, theirs: &str, path: &str) -> Result<i32> 
         let texts = written_again.iter();
         let line = |text: &Text| match text.trim() {
             "" => cold!("A part with no text.").to_owned(),
-            text => format!("\"{}\"", excerpt(text)),
+            text => weavon::ast::join_text!("\"", excerpt(text), "\""),
         };
         push_lines(&mut message, texts.map(line));
     }
-    note(&format!("{path}: {message}"));
+    note(&weavon::ast::join_text!(path, ": ", message));
     Ok(i32::from(!merged.is_clean() || !checks.is_empty()))
 }
 
 fn push_lines(text: &mut String, lines: impl ExactSizeIterator<Item = String>) {
     let more = lines.len().checked_sub(LISTED);
     for line in lines.take(LISTED) {
-        text.push_str(&format!("\n  {line}"));
+        text.push_str("\n  ");
+        text.push_str(&line);
     }
     if let Some(more @ 1..) = more {
-        text.push_str(&format!("\n  {more} more."));
+        text.push_str(&say!("\n  {} more.", display: more));
     }
 }
 
@@ -225,8 +227,8 @@ fn docx_extensions() -> Extensions {
 #[inline(never)]
 fn conflict_text(conflicts: &[Conflict]) -> String {
     let count = match conflicts.len() {
-        1 => "1 conflict".to_owned(),
-        count => format!("{count} conflicts"),
+        1 => cold!("1 conflict").to_owned(),
+        count => say!("{} conflicts", display: count),
     };
     let mut text = say!(
         "{}. In Word, reject the changes of a conflict to keep ours, or accept them to take theirs.",
@@ -237,8 +239,8 @@ fn conflict_text(conflicts: &[Conflict]) -> String {
             return say!("Both moved \"{}\".", excerpt(&conflict.base));
         }
         let [ours, theirs] = [&conflict.ours, &conflict.theirs].map(|text| match text.as_str() {
-            "" => "has no text".to_owned(),
-            text => format!("\"{}\"", excerpt(text)),
+            "" => cold!("has no text").to_owned(),
+            text => weavon::ast::join_text!("\"", excerpt(text), "\""),
         });
         say!("Ours {}, theirs {}.", ours, theirs)
     });

@@ -1,0 +1,25 @@
+$ (did you mean $?)
+heading level skips from H$ to H$: "$"
+use H$ here, or add the missing heading levels
+add an alt attribute: <img src="chart.png" alt="A chart of sales">
+describe the image in the brackets: ![A chart of sales](chart.png)
+the image $ has no alternative text
+write link text inside the anchor: <a href="guide.md">Read the guide</a>
+write the link text in the brackets: [Read the guide](guide.md)
+the link to $ has no text
+the link to $ uses generic non-descriptive text "$"
+replace generic link text with a description of the link destination
+the identifier "$" of a $ is already used by a $
+give each element a unique identifier
+the link target #$ is not an identifier of the document
+link to an existing heading or element identifier
+the $ target $ is not a file ($)
+fix the path; a relative path starts at the folder of the document
+table $ has no header row
+add a header row, so that screen readers can name the columns
+the cross-reference @$ has no target
+add the label {#$} to the element
+the citation @$ is not in the bibliography
+add the entry to the bibliography, or fix the key
+YAML reads the value $ as a float, so its text can change to $
+put the value in quotes to keep the text: "$"

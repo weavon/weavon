@@ -14,12 +14,7 @@ fn record(backup: &Path) -> PathBuf {
 fn association(input: &Path, hash: &str, result: &str) -> Result<String> {
     let path = at(input, input.canonicalize())?;
     let digest = sha256_hex(path.as_os_str().as_encoded_bytes());
-    let mut out = String::with_capacity(digest.len() + hash.len() + result.len() + 3);
-    for line in [digest.as_str(), hash, result] {
-        out.push_str(line);
-        out.push('\n');
-    }
-    Ok(out)
+    Ok([digest.as_str(), "\n", hash, "\n", result, "\n"].concat())
 }
 
 #[inline(never)]
@@ -147,7 +142,10 @@ pub(in crate::subcommands) fn run(wording: &Wording, args: &[String], json: bool
         };
         if hash.parse::<weavon::revision::Sha256Digest>().is_err()
             || selector.is_some_and(|id| id != hash)
-            || backup.file_name() != path.with_extension(join_text!(hash, ".undo")).file_name()
+            || backup.file_name()
+                != path
+                    .with_extension(weavon_data::concat2(hash, ".undo"))
+                    .file_name()
         {
             continue;
         }
@@ -221,10 +219,10 @@ pub(in crate::subcommands) fn run(wording: &Wording, args: &[String], json: bool
         crate::write_output(w.into_string().as_bytes())?;
     } else if list {
         for (hash, _) in found {
-            crate::write_output(join_text!(hash, "\n").as_bytes())?;
+            crate::write_output(weavon_data::concat2(&hash, "\n").as_bytes())?;
         }
     } else {
-        super::super::document::note(&join_text!(status, " ", file));
+        super::super::document::note(&weavon_data::concat3(status, " ", file));
     }
     Ok(0)
 }

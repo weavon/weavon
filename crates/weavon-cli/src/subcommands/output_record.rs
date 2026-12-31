@@ -87,12 +87,14 @@ struct Entry {
 
 impl Entry {
     fn line(&self) -> String {
-        format!(
-            "{}\t{}\t{}\n",
-            self.hash,
-            escape(&self.path),
-            escape(self.source.as_deref().unwrap_or_default())
-        )
+        weavon_data::concat_slices(&[
+            &self.hash,
+            "\t",
+            &escape(&self.path),
+            "\t",
+            &escape(self.source.as_deref().unwrap_or_default()),
+            "\n",
+        ])
     }
 }
 
@@ -238,9 +240,10 @@ impl OutputRecord {
             ));
         }
         if adopted {
-            note(&format!(
-                "adopting existing weavon output folder '{}' and recording generated files in {RECORD_FILE}",
-                self.root.display()
+            note(&say!(
+                "adopting existing weavon output folder '{}' and recording generated files in {}",
+                display: self.root.display(),
+                RECORD_FILE
             ));
         }
         Ok(())

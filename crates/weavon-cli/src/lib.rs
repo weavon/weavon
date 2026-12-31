@@ -470,7 +470,7 @@ pub(crate) fn strip_verbatim_prefix(path: &std::path::Path) -> String {
     let text = weavon::os_path::encode(path.as_os_str());
     if cfg!(windows) {
         if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-            return format!(r"\\{rest}");
+            return weavon_data::concat2(r"\\", rest);
         }
         if let Some(rest) = text.strip_prefix(r"\\?\") {
             let bytes = rest.as_bytes();
@@ -526,7 +526,7 @@ impl defaults::Loader for NativeEnvironment {
             path.to_owned()
         } else {
             let cwd = std::env::current_dir().unwrap_or_default();
-            format!("{}/{path}", strip_verbatim_prefix(&cwd))
+            weavon_data::concat3(&strip_verbatim_prefix(&cwd), "/", path)
         };
         defaults::collapse_separators(&path)
     }

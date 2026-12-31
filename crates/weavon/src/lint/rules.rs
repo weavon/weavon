@@ -10,6 +10,14 @@ use crate::util::{crossref_target, has_scheme, join_path, percent_decode};
 use super::markup::{Markup, front_matter_end};
 use super::{Facts, LintOptions, crossref_key};
 
+fn lint_row(row: usize) -> &'static str {
+    crate::util::cold_row(weavon_data::cold::LINT_RULES, row)
+}
+
+fn lint_msg(row: usize, values: &[&str]) -> String {
+    crate::util::cold_msg(weavon_data::cold::LINT_RULES, row, values)
+}
+
 pub(super) struct Linter<'a> {
     options: &'a LintOptions,
     source: Option<&'a str>,
@@ -128,7 +136,7 @@ impl Linter<'_> {
             return diagnostic.with_suggestion(replacement);
         }
         let help = diagnostic.help.clone().unwrap_or_default();
-        diagnostic.with_help(format!("{help} (did you mean {replacement}?)"))
+        diagnostic.with_help(lint_msg(0, &[&help, &replacement]))
     }
 
     fn emit(&mut self, diagnostic: Diagnostic, span: Option<ByteSpan>) {
@@ -147,14 +155,13 @@ impl Linter<'_> {
             if let Some(before) = previous
                 && *level > before + 1
             {
-                let diagnostic = Diagnostic::warning(
-                    "W001",
-                    format!("heading level skips from H{before} to H{level}: \"{text}\""),
-                )
-                .with_help(format!(
-                    "use H{} here, or add the missing heading levels",
-                    before + 1
-                ));
+                let (b, l, next) = (
+                    before.to_string(),
+                    level.to_string(),
+                    (before + 1).to_string(),
+                );
+                let diagnostic = Diagnostic::warning("W001", lint_msg(1, &[&b, &l, text]))
+                    .with_help(lint_msg(2, &[&next]));
                 let span = exact.or_else(|| self.find(text));
                 self.emit(diagnostic, span);
             }
@@ -169,14 +176,8 @@ impl Linter<'_> {
         for (alt, url, exact) in &facts.images {
             if alt.trim().is_empty() {
                 let span = exact.or_else(|| self.find(url));
-                let help = if self.is_html_context(span) {
-                    "add an alt attribute: <img src=\"chart.png\" alt=\"A chart of sales\">"
-                } else {
-                    "describe the image in the brackets: ![A chart of sales](chart.png)"
-                };
-                let diagnostic =
-                    Diagnostic::warning("W002", format!("the image {url} has no alternative text"))
-                        .with_help(help);
+                let help = lint_row(if self.is_html_context(span) { 3 } else { 4 });
+                let diagnostic = Diagnostic::warning("W002", lint_msg(5, &[url])).with_help(help);
                 self.emit(diagnostic, span);
             }
         }
@@ -189,25 +190,16 @@ impl Linter<'_> {
         for (text, has_image, url, exact) in &facts.links {
             let trimmed = text.trim();
             if trimmed.is_empty() && !has_image {
-                let span = exact.or_else(|| self.find(&format!("]({url}")));
-                let help = if self.is_html_context(span) {
-                    "write link text inside the anchor: <a href=\"guide.md\">Read the guide</a>"
-                } else {
-                    "write the link text in the brackets: [Read the guide](guide.md)"
-                };
-                let diagnostic =
-                    Diagnostic::warning("W003", format!("the link to {url} has no text"))
-                        .with_help(help);
+                let span = exact.or_else(|| self.find(&weavon_ast::join_text!("](", url)));
+                let help = lint_row(if self.is_html_context(span) { 6 } else { 7 });
+                let diagnostic = Diagnostic::warning("W003", lint_msg(8, &[url])).with_help(help);
                 self.emit(diagnostic, span);
             } else if !has_image && is_generic_link_text(trimmed) {
                 let span = exact
-                    .or_else(|| self.find(&format!("[{trimmed}]({url}")))
+                    .or_else(|| self.find(&weavon_ast::join_text!("[", trimmed, "](", url)))
                     .or_else(|| self.find(trimmed));
-                let diagnostic = Diagnostic::warning(
-                    "W003",
-                    format!("the link to {url} uses generic non-descriptive text \"{trimmed}\""),
-                )
-                .with_help("replace generic link text with a description of the link destination");
+                let diagnostic = Diagnostic::warning("W003", lint_msg(9, &[url, trimmed]))
+                    .with_help(lint_row(10));
                 self.emit(diagnostic, span);
             }
         }
@@ -224,12 +216,9 @@ impl Linter<'_> {
             }
             match seen.get(id.as_str()) {
                 Some(&first) => {
-                    let diagnostic = Diagnostic::warning(
-                        "W004",
-                        format!("the identifier \"{id}\" of a {kind} is already used by a {first}"),
-                    )
-                    .with_help("give each element a unique identifier");
-                    let span = exact.or_else(|| self.find(&format!("#{id}")));
+                    let diagnostic = Diagnostic::warning("W004", lint_msg(11, &[id, kind, first]))
+                        .with_help(lint_row(12));
+                    let span = exact.or_else(|| self.find(&weavon_ast::join_text!("#", id)));
                     self.emit(diagnostic, span);
                 }
                 None => {
@@ -257,17 +246,14 @@ impl Linter<'_> {
             if fragment.is_empty() || ids.contains(target.as_str()) {
                 continue;
             }
-            let mut diagnostic = Diagnostic::warning(
-                "W005",
-                format!("the link target #{fragment} is not an identifier of the document"),
-            )
-            .with_help("link to an existing heading or element identifier");
+            let mut diagnostic =
+                Diagnostic::warning("W005", lint_msg(13, &[fragment])).with_help(lint_row(14));
             // The finding has the span of the destination, so that the
             // suggestion replaces only the destination of the link. In
             // `[text](dest "title")` and `<a href="dest">`, the destination
             // is the first match after `(`, `<`, `{`, a quote or `=`. A match
             // in the text comes after `[` or a space, and the title is later.
-            let link = exact.or_else(|| self.find(&format!("]({url}")));
+            let link = exact.or_else(|| self.find(&weavon_ast::join_text!("](", url)));
             let target_span = link.map(|span| {
                 if let Some(text) = sources
                     .file_content(span.file)
@@ -283,7 +269,8 @@ impl Linter<'_> {
             let destination =
                 target_span.and_then(|link| self.part(sources, link, url, "(<{\"'=", " )>}\"'"));
             if let Some(near) = weavon_core::did_you_mean(&target, candidates.clone()) {
-                diagnostic = self.suggest(diagnostic, destination, format!("#{near}"));
+                diagnostic =
+                    self.suggest(diagnostic, destination, weavon_ast::join_text!("#", near));
             }
             self.emit(diagnostic, destination.or(link));
         }
@@ -326,11 +313,8 @@ impl Linter<'_> {
             let full = join_path(&base, &decoded);
             // A host without file access gives an error, so the rule skips the path.
             if let Ok(PathKind::Missing) = context.host().path_kind(&full, true) {
-                let diagnostic = Diagnostic::warning(
-                    "W006",
-                    format!("the {kind} target {path} is not a file ({full})"),
-                )
-                .with_help("fix the path; a relative path starts at the folder of the document");
+                let diagnostic = Diagnostic::warning("W006", lint_msg(15, &[kind, path, &full]))
+                    .with_help(lint_row(16));
                 let span = exact.or_else(|| self.find(path));
                 self.emit(diagnostic, span);
             }
@@ -342,9 +326,9 @@ impl Linter<'_> {
             return;
         }
         for (number, exact) in &facts.headless_tables {
+            let n = number.to_string();
             self.emit(
-                Diagnostic::warning("W007", format!("table {number} has no header row"))
-                    .with_help("add a header row, so that screen readers can name the columns"),
+                Diagnostic::warning("W007", lint_msg(17, &[&n])).with_help(lint_row(18)),
                 *exact,
             );
         }
@@ -375,13 +359,8 @@ impl Linter<'_> {
                 None if in_prose && self.source.is_some() => continue,
                 None => None,
             };
-            let diagnostic =
-                Diagnostic::warning("W008", format!("the cross-reference @{id} has no target"))
-                    .with_help(crate::util::cat3(
-                        "add the label {#",
-                        &target,
-                        "} to the element",
-                    ));
+            let diagnostic = Diagnostic::warning("W008", lint_msg(19, &[id]))
+                .with_help(lint_msg(20, &[&target]));
             self.emit(diagnostic, exact.or(span));
         }
     }
@@ -434,18 +413,15 @@ impl Linter<'_> {
             if crossref_target(id).is_some() || known.contains(id) || !reported.insert(id.clone()) {
                 continue;
             }
-            let mut diagnostic = Diagnostic::warning(
-                "W009",
-                format!("the citation @{id} is not in the bibliography"),
-            )
-            .with_help("add the entry to the bibliography, or fix the key");
+            let mut diagnostic =
+                Diagnostic::warning("W009", lint_msg(21, &[id])).with_help(lint_row(22));
             // A citation can be one of several in brackets, so the finding
             // has the span of its key.
-            let key = format!("@{id}");
+            let key = weavon_ast::join_text!("@", id);
             let cite = exact.or_else(|| self.find(&key));
             let key_span = cite.and_then(|cite| self.part(sources, cite, &key, " [;-", " ];,"));
             if let Some(near) = weavon_core::did_you_mean(id, known.iter().map(String::as_str)) {
-                diagnostic = self.suggest(diagnostic, key_span, format!("@{near}"));
+                diagnostic = self.suggest(diagnostic, key_span, weavon_ast::join_text!("@", near));
             }
             self.emit(diagnostic, key_span.or(cite));
         }
@@ -459,18 +435,10 @@ impl Linter<'_> {
             return;
         };
         for (start, end, value) in float_hazards(source) {
-            let diagnostic = Diagnostic::warning(
-                "W010",
-                format!(
-                    "YAML reads the value {} as a float, so its text can change to {}",
-                    value,
-                    trim_float(&value)
-                ),
-            )
-            .with_help(format!(
-                "put the value in quotes to keep the text: \"{value}\""
-            ))
-            .with_suggestion(format!("\"{value}\""));
+            let diagnostic =
+                Diagnostic::warning("W010", lint_msg(23, &[&value, trim_float(&value)]))
+                    .with_help(lint_msg(24, &[&value]))
+                    .with_suggestion(weavon_ast::join_text!("\"", value, "\""));
             let span = self.span(start, end);
             self.emit(diagnostic, span);
         }

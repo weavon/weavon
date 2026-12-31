@@ -8,6 +8,27 @@ use weavon_core::shared::json::{Escapes, push_string};
 use weavon_core::{Host, PathKind};
 pub(crate) use weavon_data::push_u64;
 
+#[cold]
+#[inline(never)]
+pub(crate) fn cold_row(table: usize, row: usize) -> &'static str {
+    weavon_data::cold::get(table)
+        .lines()
+        .nth(row)
+        .unwrap_or_default()
+}
+
+#[cold]
+#[inline(never)]
+pub(crate) fn cold_msg(table: usize, row: usize, values: &[&str]) -> String {
+    let mut parts = cold_row(table, row).split('$');
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for (part, value) in parts.zip(values) {
+        out.push_str(value);
+        out.push_str(part);
+    }
+    out
+}
+
 /// Returns the plain text of inlines. A space, a soft break and a line
 /// break give one space. Notes give no text.
 pub(crate) fn stringify(inlines: &[Inline]) -> String {

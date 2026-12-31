@@ -132,7 +132,10 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         hook_installed = true;
     }
     if !dry {
-        let mut details = vec![format!("attributes: {}", attributes.display())];
+        let mut details = vec![weavon_data::concat2(
+            "attributes: ",
+            &attributes.to_string_lossy(),
+        )];
         if config_changed {
             details.push(say!(
                 "git config {} ({}={}, {}={})",
@@ -151,7 +154,12 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         } else {
             cold!("Git diffs and merges are already configured")
         };
-        report(&format!("{status} ({}).\n", details.join(", ")))?;
+        report(&weavon_data::concat4(
+            status,
+            " (",
+            &details.join(", "),
+            ").\n",
+        ))?;
     }
     Ok(0)
 }

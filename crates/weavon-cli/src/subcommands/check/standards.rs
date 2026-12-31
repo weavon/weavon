@@ -176,24 +176,16 @@ fn diagnostic(name: &str, row: &Row<'_>) -> Diagnostic {
     };
     let mut at = String::new();
     if let Some(page) = row.page {
-        at.push_str(", page ");
-        at.push_str(&page.to_string());
+        weavon_data::push2(&mut at, ", page ", &page.to_string());
     }
     if let Some(object) = row.object {
-        at.push_str(", object ");
-        at.push_str(&object.num.to_string());
+        weavon_data::push2(&mut at, ", object ", &object.num.to_string());
     }
     let msg = line_text(row.message);
     Diagnostic::new(
         weavon_data::concat2("W_", &rule.to_ascii_uppercase().replace('.', "_")),
         severity,
-        say!(
-            "{} ({}{}): {}",
-            name,
-            rule.as_str(),
-            at.as_str(),
-            msg.as_str()
-        ),
+        [name, " (", rule, &at, "): ", &msg].concat(),
     )
 }
 
