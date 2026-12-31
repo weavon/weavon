@@ -140,8 +140,13 @@ impl ShownText {
                 }
             }
         };
-        for item in scene
-            .story_ids()
+        let stories: Vec<StoryId> = if scene.family() == weavon_scene::Family::Pptx {
+            shown_slide_stories(scene)
+        } else {
+            scene.story_ids().collect()
+        };
+        for item in stories
+            .into_iter()
             .flat_map(|story| scene.story(story).items())
         {
             let Content::Para { para } = item else {
@@ -199,6 +204,34 @@ fn shown_sheet(scene: &SceneDoc, id: SectionId) -> Option<&SheetSection> {
 
 fn is_shown(scene: &SceneDoc, id: SectionId) -> bool {
     shown_sheet(scene, id).is_some() || scene.slide(id).is_some_and(|slide| !slide.hidden)
+}
+
+fn shown_slide_stories(scene: &SceneDoc) -> Vec<StoryId> {
+    fn collect_drawing(scene: &SceneDoc, id: DrawingId, depth: usize, out: &mut Vec<StoryId>) {
+        if let Some(story) = scene.text_box_story(id) {
+            out.push(story);
+        }
+        if matches!(scene.drawing(id).content, DrawingContent::Group) && depth < MAX_GROUP_DEPTH {
+            for &child in scene.group_children(id) {
+                collect_drawing(scene, child, depth + 1, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for slide in section_ids(scene)
+        .filter_map(|id| scene.slide(id))
+        .filter(|slide| !slide.hidden)
+    {
+        let mut own = slide.shapes.clone();
+        own.sort_cold();
+        for id in scene.slide_shapes(slide) {
+            if own.binary_search(&id).is_err() && scene.drawing(id).placeholder.is_some() {
+                continue;
+            }
+            collect_drawing(scene, id, 0, &mut out);
+        }
+    }
+    out
 }
 
 fn draw_slide(stage: &mut Stage, slide: &SlideSection) -> Result<()> {

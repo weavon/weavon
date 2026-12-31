@@ -117,17 +117,18 @@ fn read_pptx_inner(bytes: &[u8], options: &ReaderOptions, context: &mut Context)
     } else {
         weavon_pptx_scene::Limits::DEFAULT_MAX_GUIDES
     };
-    let mut capture = if reader.context.capture_scene() {
-        Some(from_xml::begin(
-            &mut reader,
-            &part,
-            &presentation.root,
-            &paths,
-            max_guides,
-        )?)
-    } else {
-        None
-    };
+    let mut capture =
+        if reader.context.capture_scene() && !options.extensions.contains(Extension::XNotes) {
+            Some(from_xml::begin(
+                &mut reader,
+                &part,
+                &presentation.root,
+                &paths,
+                max_guides,
+            )?)
+        } else {
+            None
+        };
     for (number, path) in paths.iter().enumerate() {
         reader.context.check_deadline()?;
         let slide = reader.slide(path, number + 1, &mut blocks, capture.as_mut())?;
@@ -265,6 +266,9 @@ impl SlideReader<'_, '_> {
         capture: Option<&mut from_xml::Reader<'_>>,
     ) -> Result<Option<SlideShadow>> {
         let xml = self.package.xml(path)?;
+        if let Some(capture) = capture {
+            capture.slide(self, path, &xml.root)?;
+        }
         let show = xml.root.attr_unqualified("show");
         let hidden = show == Some("0") || (self.native && show == Some("false"));
         if hidden && !self.include_hidden {
@@ -272,9 +276,6 @@ impl SlideReader<'_, '_> {
                 self.emit_omitted(number, " was omitted because it is hidden.");
             }
             return Ok(None);
-        }
-        if let Some(capture) = capture {
-            capture.slide(self, path, &xml.root)?;
         }
         let tree = xml
             .root

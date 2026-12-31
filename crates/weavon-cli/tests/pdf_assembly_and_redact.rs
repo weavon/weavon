@@ -1313,6 +1313,135 @@ fn pptx_pdf_includes_only_requested_slide_content() {
 }
 
 #[test]
+fn pptx_excludes_speaker_notes_and_both_hidden_forms_across_all_outputs() {
+    let w = Work::new("pptx-visibility-all-outputs");
+    w.write(
+        "deck.md",
+        b"# Public One\n\nPUBLIC_SLIDE_ONE\n\n::: notes\nSECRET_NOTE_DO_NOT_CIRCULATE\n:::\n\n# Hidden Zero {.hidden}\n\nSECRET_HIDDEN_ZERO\n\n# Hidden False {.hidden}\n\nSECRET_HIDDEN_FALSE\n\n# Public Four\n\nPUBLIC_SLIDE_FOUR\n",
+    );
+    let built = w.run(&["deck.md", "-o", "raw.pptx"]);
+    assert_eq!(built.code, 0, "{}", built.stderr);
+
+    let raw = std::fs::read(w.path("raw.pptx")).unwrap();
+    let mut archive = Archive::open(&raw, ArchiveLimits::default()).unwrap();
+    let names: Vec<String> = archive
+        .entry_names()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let mut rewritten = ArchiveWriter::new();
+    let mut rewrote_false = false;
+    for name in names {
+        let mut data = archive.read(&name).unwrap().unwrap();
+        if name.starts_with("ppt/slides/slide") && name.ends_with(".xml") {
+            let xml = String::from_utf8(data.clone()).unwrap();
+            if xml.contains("SECRET_HIDDEN_FALSE") {
+                assert!(xml.contains(r#"show="0""#), "{xml}");
+                data = xml
+                    .replacen(r#"show="0""#, r#"show="false""#, 1)
+                    .into_bytes();
+                rewrote_false = true;
+            }
+        }
+        rewritten.write_deflated(&name, &data).unwrap();
+    }
+    assert!(
+        rewrote_false,
+        "expected hidden slide to rewrite to show=false"
+    );
+    w.write("deck.pptx", &rewritten.finish().unwrap());
+    w.write(
+        "strip_notes_div.lua",
+        b"function Div(el) return el.content end\n",
+    );
+
+    let secrets = [
+        "SECRET_NOTE_DO_NOT_CIRCULATE",
+        "SECRET_HIDDEN_ZERO",
+        "SECRET_HIDDEN_FALSE",
+    ];
+    let check_text = |label: &str, text: &str, expect_secrets: bool| {
+        assert!(text.contains("PUBLIC_SLIDE_ONE"), "{label}: {text}");
+        assert!(text.contains("PUBLIC_SLIDE_FOUR"), "{label}: {text}");
+        for secret in secrets {
+            assert_eq!(
+                text.contains(secret),
+                expect_secrets,
+                "{label} ({secret}): {text}"
+            );
+        }
+    };
+
+    for (format, expect_secrets) in [("pptx", false), ("pptx+x_notes+x_hidden", true)] {
+        let direct = w.run(&["deck.pptx", "-f", format, "-o", "direct.pdf"]);
+        assert_eq!(direct.code, 0, "{format} direct pdf: {}", direct.stderr);
+        let direct_text = w.run(&["direct.pdf", "-t", "plain"]);
+        assert_eq!(direct_text.code, 0, "{}", direct_text.stderr);
+        check_text(
+            &format!("{format} direct-pdf"),
+            &direct_text.stdout,
+            expect_secrets,
+        );
+
+        let fallback = w.run(&[
+            "deck.pptx",
+            "-f",
+            format,
+            "--shift-heading-level-by=1",
+            "-o",
+            "fallback.pdf",
+        ]);
+        assert_eq!(
+            fallback.code, 0,
+            "{format} fallback pdf: {}",
+            fallback.stderr
+        );
+        let fallback_text = w.run(&["fallback.pdf", "-t", "plain"]);
+        assert_eq!(fallback_text.code, 0, "{}", fallback_text.stderr);
+        check_text(
+            &format!("{format} fallback-pdf"),
+            &fallback_text.stdout,
+            expect_secrets,
+        );
+
+        if cfg!(feature = "lua") {
+            let filtered = w.run(&[
+                "deck.pptx",
+                "-f",
+                format,
+                "--lua-filter=strip_notes_div.lua",
+                "-o",
+                "filtered.pdf",
+            ]);
+            assert_eq!(
+                filtered.code, 0,
+                "{format} lua-filter pdf: {}",
+                filtered.stderr
+            );
+            let filtered_text = w.run(&["filtered.pdf", "-t", "plain"]);
+            assert_eq!(filtered_text.code, 0, "{}", filtered_text.stderr);
+            check_text(
+                &format!("{format} lua-filter-pdf"),
+                &filtered_text.stdout,
+                expect_secrets,
+            );
+        }
+
+        for target in ["html", "markdown", "plain", "json"] {
+            let out = w.run(&["deck.pptx", "-f", format, "-t", target]);
+            assert_eq!(out.code, 0, "{format} {target}: {}", out.stderr);
+            check_text(&format!("{format} {target}"), &out.stdout, expect_secrets);
+        }
+
+        let docx = w.run(&["deck.pptx", "-f", format, "-o", "out.docx"]);
+        assert_eq!(docx.code, 0, "{format} docx: {}", docx.stderr);
+        let docx_text = w.run(&["out.docx", "-t", "plain"]);
+        assert_eq!(docx_text.code, 0, "{}", docx_text.stderr);
+        check_text(&format!("{format} docx"), &docx_text.stdout, expect_secrets);
+    }
+}
+
+#[test]
 fn verification_names_only_unmatched_command_line_terms() {
     let w = Work::new("unmatched");
     w.write("in.md", b"Alice has a book.");

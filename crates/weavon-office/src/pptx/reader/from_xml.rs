@@ -329,11 +329,15 @@ impl<'a> Reader<'a> {
         } else {
             own_color_map(root)
         };
-        let notes = notes_path
-            .as_deref()
-            .map(|path| self.notes(parts, path))
-            .transpose()?
-            .flatten();
+        let notes = if parts.include_notes {
+            notes_path
+                .as_deref()
+                .map(|path| self.notes(parts, path))
+                .transpose()?
+                .flatten()
+        } else {
+            None
+        };
         let (notes, notes_style) = match notes {
             Some(body) => (Some(body.paragraphs), body.list_style),
             None => (None, TextStyle::default()),
@@ -344,7 +348,7 @@ impl<'a> Reader<'a> {
             background: bg,
             elements: elems,
             hide_base_shapes: flag(root, "showMasterSp") == Some(false),
-            hidden: flag(root, "show") == Some(false),
+            hidden: !parts.include_hidden && flag(root, "show") == Some(false),
             notes,
             notes_style,
         };
