@@ -190,7 +190,9 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     });
     refuse_binary_terminal(format, output)?;
     let mut media = MediaNames::new(format.binary_name().is_some());
-    let mut read = |path: &str, format: Option<&str>| -> Result<(Pandoc, Option<fields::Parts>)> {
+    let mut read = |path: &str,
+                    format: Option<&str>|
+     -> Result<(Pandoc, Option<fields::Parts>, Option<Vec<u8>>)> {
         let options = LoadOptions {
             from: format,
             ..LoadOptions::default()
@@ -205,6 +207,7 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         let parts = (loaded.format == FormatId::Docx.as_str())
             .then(|| fields::docx_parts(&bytes, &context))
             .transpose()?;
+        let xlsx = (loaded.format == FormatId::Xlsx.as_str()).then_some(bytes);
         let mut doc = loaded.doc;
         note_diagnostics(&context);
         walk_mut(
@@ -214,11 +217,19 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 names: &mut media,
             },
         );
-        Ok((doc, parts))
+        Ok((doc, parts, xlsx))
     };
-    let (mut old, old_parts) = read(old_path, from_old.or(from))?;
-    let (mut new, new_parts) = read(new_path, from_new.or(from))?;
-    let fields = fields::append_changes(&mut old, &mut new, old_parts, new_parts);
+    let (mut old, old_parts, old_xlsx) = read(old_path, from_old.or(from))?;
+    let (mut new, new_parts, new_xlsx) = read(new_path, from_new.or(from))?;
+    let mut fields = fields::append_changes(&mut old, &mut new, old_parts, new_parts);
+    let xlsx_diffs = match (old_xlsx, new_xlsx) {
+        (Some(old_bytes), Some(new_bytes)) => {
+            let diffs = weavon_office::diff_xlsx(&old_bytes, &new_bytes, &run_context(sandbox))?;
+            fields.extend(fields::append_xlsx_changes(&mut old, &mut new, &diffs));
+            Some(diffs)
+        }
+        _ => None,
+    };
     let result = diff_documents(&old, &new, &options);
     if stats {
         note(&stats_line(&result.stats));
@@ -228,12 +239,21 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     }
     let mut context = run_context(sandbox);
     context.media = media.bag;
-    let bytes = render(&result.document, format, standalone, context)?;
+    let mut bytes = render(&result.document, format, standalone, context)?;
+    if format == DiffFormat::Json
+        && let Some(diffs) = &xlsx_diffs
+        && let Ok(text) = std::str::from_utf8(&bytes)
+        && let Some(open) = text.trim_end().strip_suffix('}')
+    {
+        let cells = fields::xlsx_cells_json(diffs);
+        bytes = weavon_data::concat4(open, ",\"xlsx_cells\":", &cells, "}\n").into_bytes();
+    }
     write_regular_output(output, &bytes, "-o takes")?;
     if output.is_some() && json == crate::JsonMode::Output {
         crate::write_output(super::topic("receipt diff").as_bytes())?;
     }
     let differs = !fields.is_empty()
+        || xlsx_diffs.as_ref().is_some_and(|diffs| !diffs.is_empty())
         || result.stats.blocks_added > 0
         || result.stats.blocks_removed > 0
         || result.stats.blocks_modified > 0

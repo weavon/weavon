@@ -1060,10 +1060,12 @@ fn set_cell_writes_a_number_and_no_stale_formula_result() {
     let sheet = set("99", &[], "number.xlsx");
     assert!(sheet.contains(r#"<c r="B2"><v>99</v></c>"#), "{sheet}");
     assert!(
-        sheet.contains(r#"<c r="B4"><f>SUM(B2:B3)</f></c>"#),
+        sheet.contains(r#"<c r="B4"><f>SUM(B2:B3)</f><v>118</v></c>"#),
         "{sheet}"
     );
-    assert!(!work.plain("number.xlsx").contains("31"));
+    let plain = work.plain("number.xlsx");
+    assert!(!plain.contains("31"), "{plain}");
+    assert!(plain.contains("118"), "{plain}");
     let sheet = set("99", &["--type", "text"], "text.xlsx");
     assert!(
         sheet.contains(r#"<c r="B2" t="inlineStr"><is><t>99</t></is></c>"#),

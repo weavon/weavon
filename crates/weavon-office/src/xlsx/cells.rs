@@ -31,11 +31,40 @@ impl CellKind {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FormulaKind {
+    Normal,
+    Shared,
+    Array,
+    DataTable,
+    Other,
+}
+
+impl FormulaKind {
+    fn of(name: Option<&str>) -> Self {
+        match name {
+            None | Some("normal") => Self::Normal,
+            Some("shared") => Self::Shared,
+            Some("array") => Self::Array,
+            Some("dataTable") => Self::DataTable,
+            Some(_) => Self::Other,
+        }
+    }
+}
+
+pub(super) struct CellFormula<'a> {
+    pub(super) text: Cow<'a, str>,
+    pub(super) kind: FormulaKind,
+    pub(super) shared_index: Option<u32>,
+}
+
 pub(super) struct SheetCell<'a> {
     pub(super) place: CellPos,
     pub(super) kind: CellKind,
     pub(super) style: Option<usize>,
     pub(super) value: Cow<'a, str>,
+    pub(super) has_value: bool,
+    pub(super) formula: Option<Box<CellFormula<'a>>>,
     pub(super) item: Option<Box<StringItem<'a>>>,
 }
 
@@ -175,21 +204,35 @@ fn plain_cell<'a>(
     let kind = CellKind::of(stream.attr("t"));
     let style = stream.attr("s").and_then(weavon_data::parse_usize);
     let mut value = None;
+    let mut formula = None;
     let mut item = None;
     while let Some(name) = stream.next_child()? {
         match name {
             "v" if value.is_none() => value = Some(stream.text()?),
+            "f" if formula.is_none() => {
+                let f_kind = FormulaKind::of(stream.attr("t"));
+                let shared_index = stream.attr("si").and_then(weavon_data::parse_u32);
+                let text = stream.text()?;
+                formula = Some(Box::new(CellFormula {
+                    text,
+                    kind: f_kind,
+                    shared_index,
+                }));
+            }
             "is" if kind == CellKind::Inline && item.is_none() => {
                 item = Some(Box::new(plain_item(stream)?));
             }
             _ => stream.skip()?,
         }
     }
+    let has_value = value.is_some();
     Ok(SheetCell {
         place,
         kind,
         style,
         value: value.unwrap_or_default(),
+        has_value,
+        formula,
         item,
     })
 }
@@ -237,11 +280,21 @@ fn is_struck(value: Option<&str>) -> bool {
 
 fn tree_cell(cell: &XmlElement, ns: &str, place: CellPos) -> SheetCell<'static> {
     let kind = CellKind::of(cell.attr_unqualified("t"));
+    let value = child_text(cell, ns, "v");
+    let formula = cell.child(ns, "f").map(|f| {
+        Box::new(CellFormula {
+            text: Cow::Owned(f.text().into_string()),
+            kind: FormulaKind::of(f.attr_unqualified("t")),
+            shared_index: f.attr_unqualified("si").and_then(weavon_data::parse_u32),
+        })
+    });
     SheetCell {
         place,
         kind,
         style: index(cell, "s"),
-        value: child_text(cell, ns, "v").unwrap_or_default(),
+        has_value: value.is_some(),
+        value: value.unwrap_or_default(),
+        formula,
         item: cell
             .child(ns, "is")
             .filter(|_| kind == CellKind::Inline)

@@ -75,6 +75,7 @@ pub struct EditOutcome {
     pub(super) touched_parts: Vec<String>,
     pub(super) untouched_entries: usize,
     pub(super) fill: Option<FillReport>,
+    pub(super) warnings: Vec<Diagnostic>,
 }
 
 impl EditOutcome {
@@ -114,6 +115,17 @@ impl EditOutcome {
     /// Returns the report of a template fill, or `None` for another edit.
     pub fn fill_report(&self) -> Option<&FillReport> {
         self.fill.as_ref()
+    }
+
+    /// Returns structured warnings emitted during the edit, for example when a
+    /// formula could not be recalculated and was left uncached.
+    pub fn warnings(&self) -> &[Diagnostic] {
+        &self.warnings
+    }
+
+    /// Takes the verified package, its receipt, and any structured warnings.
+    pub fn into_bytes_receipt_and_warnings(self) -> (Vec<u8>, Receipt, Vec<Diagnostic>) {
+        (self.bytes, self.receipt, self.warnings)
     }
 }
 
@@ -165,8 +177,9 @@ pub enum CellValue {
     Number(f64),
     /// A boolean.
     Bool(bool),
-    /// A formula, with or without a leading `=`. The cell has no cached
-    /// value, so a spreadsheet program computes it when it opens the file.
+    /// A formula, with or without a leading `=`. Supported formulas are
+    /// evaluated into cached `<v>` values on save, and unsupported formulas
+    /// emit a `W_XLSX_FORMULA_UNCACHED` warning and rely on `fullCalcOnLoad`.
     Formula(String),
 }
 

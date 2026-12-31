@@ -19,14 +19,18 @@ use crate::package::{
 };
 
 mod book;
+pub(crate) mod calc;
 mod cells;
 mod format;
+mod inspect;
 mod rich_text;
 mod scene;
 mod stream;
 mod worksheet;
 
 pub use book::sheet_cells;
+pub use calc::XLSX_FORMULA_UNCACHED_CODE;
+pub use inspect::{XlsxCellDiff, XlsxCellState, diff_xlsx};
 
 use book::{Book, SheetRef};
 use cells::{CellKind, SheetCell, StringItem, read_sheet, read_strings};
@@ -171,16 +175,22 @@ fn read_book(mut book: Book<'_>, context: &mut Context, tables: Tables) -> Resul
     };
     let mut remaining_cells = context.limits.max_table_cells;
     let mut blocks = Vec::new();
-    for (index, sheet) in std::mem::take(&mut book.sheets).into_iter().enumerate() {
+    let mut warnings = Vec::new();
+    for index in 0..book.sheets.len() {
         context.check_deadline()?;
-        let SheetRef {
-            name,
-            rel_id,
-            hidden,
-        } = sheet;
+        let name = book.sheets[index].name.clone();
+        let rel_id = book.sheets[index].rel_id.clone();
+        let hidden = book.sheets[index].hidden;
         let path = book.sheet_path(rel_id.as_deref())?;
         let part = book.package.read(&path)?;
-        let (xml, cells) = read_sheet(&book, &part, scene.is_some())?;
+        let (xml, mut cells) = read_sheet(&book, &part, scene.is_some())?;
+        if tables == Tables::Dense
+            && book.native
+            && let Some(ref mut occupied) = cells
+        {
+            sort_keep_last(occupied, |cell| cell.place);
+            book.resolve_sheet_formulas(index, &name, occupied, &mut warnings)?;
+        }
         blocks.push(Block::header(
             2,
             Attr::new(
@@ -274,6 +284,9 @@ fn read_book(mut book: Book<'_>, context: &mut Context, tables: Tables) -> Resul
                 scene = None;
             }
         }
+    }
+    for warning in warnings {
+        context.emit_diagnostic(warning);
     }
     let doc = Pandoc {
         blocks,

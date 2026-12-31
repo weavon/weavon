@@ -1,5 +1,16 @@
+use super::calc::{
+    CalcBook, CalcCell, CalcValue, XLSX_FORMULA_UNCACHED_CODE, format_a1, format_calc_number,
+    parse_error_code,
+};
+use super::cells::FormulaKind;
+use super::inspect::{
+    SharedMasters, collect_shared_masters, decode_typed_value, resolve_formula_text,
+};
 use super::*;
 use crate::gather::Gather as _;
+use weavon_core::Diagnostic;
+
+const MAX_UNCACHED_WARNINGS: usize = 32;
 
 type Cells = Vec<(locator::Cell, String)>;
 
@@ -21,14 +32,20 @@ fn sheet_cells_inner(bytes: &[u8], context: &Context) -> Result<Vec<(String, Cel
     let mut book = Book::open(bytes, context)?;
     book.load(true, TextForm::native(book.native))?;
     let mut sheets = Vec::new();
-    for SheetRef { name, rel_id, .. } in std::mem::take(&mut book.sheets) {
+    for sheet_idx in 0..book.sheets.len() {
         context.check_deadline()?;
+        let name = book.sheets[sheet_idx].name.clone();
+        let rel_id = book.sheets[sheet_idx].rel_id.clone();
         let path = book.sheet_path(rel_id.as_deref())?;
         let part = book.package.read(&path)?;
         let (_, found) = read_sheet(&book, &part, false)?;
         let mut cells = Vec::new();
         if let Some(mut found) = found {
             sort_keep_last(&mut found, |cell| cell.place);
+            if book.native {
+                let mut sink = Vec::new();
+                book.resolve_sheet_formulas(sheet_idx, &name, &mut found, &mut sink)?;
+            }
             for cell in &found {
                 let (row, col) = cell.place;
                 let place = u32::try_from(row)
@@ -59,6 +76,7 @@ pub(super) struct Book<'a> {
     document: PartXml,
     pub(super) ns: String,
     date1904: bool,
+    pub(super) full_calc_on_load: bool,
     pub(super) native: bool,
     pub(super) strings: Vec<SharedText>,
     styles: Vec<Font>,
@@ -94,6 +112,11 @@ impl<'a> Book<'a> {
             .child(ns, "workbookPr")
             .and_then(|pr| pr.attr_unqualified("date1904"))
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        let full_calc_on_load = doc
+            .root
+            .child(ns, "calcPr")
+            .and_then(|pr| pr.attr_unqualified("fullCalcOnLoad"))
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
         let parts = package.relationships(&workbook)?;
         let sheets = doc
             .root
@@ -120,6 +143,7 @@ impl<'a> Book<'a> {
         Ok(Book {
             ns: ns.to_owned(),
             date1904,
+            full_calc_on_load,
             native: context.compat_mode().is_native(),
             strings: Vec::new(),
             styles: Vec::new(),
@@ -281,6 +305,224 @@ impl<'a> Book<'a> {
             .checked_sub(bytes)
             .ok_or_else(|| self.package.error(message))?;
         Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn resolve_sheet_formulas(
+        &mut self,
+        sheet_idx: usize,
+        sheet_name: &str,
+        cells: &mut [SheetCell<'_>],
+        warnings: &mut Vec<Diagnostic>,
+    ) -> Result<()> {
+        let needs_eval = cells
+            .iter()
+            .any(|cell| cell.formula.is_some() && (!cell.has_value || self.full_calc_on_load));
+        if !needs_eval {
+            return Ok(());
+        }
+        let shared_masters = collect_shared_masters(cells);
+        let has_cross_sheet = cells.iter().any(|cell| {
+            cell.formula.as_ref().is_some_and(|f| {
+                resolve_formula_text(cell, f, &shared_masters)
+                    .is_some_and(|text| text.contains('!'))
+            })
+        });
+        let sheet_names: Vec<String> = self.sheets.iter().map(|s| s.name.clone()).collect();
+        let mut calc = CalcBook::new(sheet_names);
+        self.populate_calc_sheet(&mut calc, sheet_idx, cells, &shared_masters);
+        if has_cross_sheet {
+            for other_idx in 0..self.sheets.len() {
+                if other_idx == sheet_idx {
+                    continue;
+                }
+                let rel_id = self.sheets[other_idx].rel_id.clone();
+                if let Ok(path) = self.sheet_path(rel_id.as_deref())
+                    && let Ok(part) = self.package.read(&path)
+                    && let Ok((_, Some(mut other_cells))) = read_sheet(self, &part, false)
+                {
+                    sort_keep_last(&mut other_cells, |cell| cell.place);
+                    let other_masters = collect_shared_masters(&other_cells);
+                    self.populate_calc_sheet(&mut calc, other_idx, &other_cells, &other_masters);
+                }
+            }
+        }
+        let mut extra_warnings = 0usize;
+        for cell in cells.iter_mut() {
+            let Some(formula) = &cell.formula else {
+                continue;
+            };
+            let resolved_formula = resolve_formula_text(cell, formula, &shared_masters);
+            let display_formula = resolved_formula
+                .as_deref()
+                .map_or("", |f| f.strip_prefix('=').unwrap_or(f));
+            let coord = format_a1(cell.place.0, cell.place.1);
+            if !cell.has_value {
+                match calc.evaluate_cell(sheet_idx, cell.place.0, cell.place.1) {
+                    Some(evaluated) => {
+                        let summary = evaluated.as_text().unwrap_or_else(|e| e.to_owned());
+                        apply_calc_value(cell, evaluated);
+                        push_uncached_warning(
+                            warnings,
+                            &mut extra_warnings,
+                            sheet_name,
+                            &coord,
+                            display_formula,
+                            &weavon_data::concat2("with no cached result; evaluated to ", &summary),
+                        );
+                    }
+                    None => {
+                        let marker = if display_formula.is_empty() {
+                            "[uncached formula]".to_owned()
+                        } else {
+                            weavon_data::concat3("[uncached: =", display_formula, "]")
+                        };
+                        cell.kind = CellKind::Formula;
+                        cell.value = std::borrow::Cow::Owned(marker);
+                        cell.has_value = true;
+                        push_uncached_warning(
+                            warnings,
+                            &mut extra_warnings,
+                            sheet_name,
+                            &coord,
+                            display_formula,
+                            "with no cached result and could not be recalculated",
+                        );
+                    }
+                }
+            } else if self.full_calc_on_load
+                && let Some(evaluated) = calc.evaluate_cell(sheet_idx, cell.place.0, cell.place.1)
+            {
+                let cached = sheet_cell_to_calc_value(self, cell);
+                if !evaluated.matches_cached(&cached) {
+                    let summary = evaluated.as_text().unwrap_or_else(|e| e.to_owned());
+                    apply_calc_value(cell, evaluated);
+                    push_uncached_warning(
+                        warnings,
+                        &mut extra_warnings,
+                        sheet_name,
+                        &coord,
+                        display_formula,
+                        &weavon_data::concat2("has stale cached result; evaluated to ", &summary),
+                    );
+                }
+            }
+        }
+        if extra_warnings > 0 {
+            warnings.push(Diagnostic::warning(
+                XLSX_FORMULA_UNCACHED_CODE,
+                weavon_data::concat_slices(&[
+                    "Worksheet '",
+                    sheet_name,
+                    "' has ",
+                    &weavon_data::usize_str(extra_warnings),
+                    " additional uncached or stale formula cells",
+                ]),
+            ));
+        }
+        Ok(())
+    }
+
+    fn populate_calc_sheet(
+        &self,
+        calc: &mut CalcBook,
+        sheet_idx: usize,
+        cells: &[SheetCell<'_>],
+        shared_masters: &SharedMasters,
+    ) {
+        for cell in cells {
+            let value = sheet_cell_to_calc_value(self, cell);
+            let (formula, unsupported_formula) = match &cell.formula {
+                Some(f) if matches!(f.kind, FormulaKind::Array | FormulaKind::DataTable) => {
+                    (None, true)
+                }
+                Some(f) => match resolve_formula_text(cell, f, shared_masters) {
+                    Some(text) if !text.is_empty() => (Some(text), false),
+                    _ => (None, true),
+                },
+                None => (None, false),
+            };
+            calc.insert(
+                sheet_idx,
+                cell.place.0,
+                cell.place.1,
+                CalcCell::new(formula, unsupported_formula, value),
+            );
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn push_uncached_warning(
+    warnings: &mut Vec<Diagnostic>,
+    extra: &mut usize,
+    sheet: &str,
+    coord: &str,
+    formula: &str,
+    detail: &str,
+) {
+    if warnings.len() < MAX_UNCACHED_WARNINGS {
+        warnings.push(Diagnostic::warning(
+            XLSX_FORMULA_UNCACHED_CODE,
+            weavon_data::concat_slices(&[
+                "Worksheet '",
+                sheet,
+                "' cell ",
+                coord,
+                " formula '=",
+                formula,
+                "' ",
+                detail,
+            ]),
+        ));
+    } else {
+        *extra += 1;
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn sheet_cell_to_calc_value(book: &Book<'_>, cell: &SheetCell<'_>) -> CalcValue {
+    if !cell.has_value && cell.kind != CellKind::Inline {
+        return CalcValue::Empty;
+    }
+    if cell.kind == CellKind::Error {
+        return CalcValue::Error(parse_error_code(cell.value.trim()).unwrap_or("#VALUE!"));
+    }
+    match decode_typed_value(book, cell) {
+        SheetValue::Empty => CalcValue::Empty,
+        SheetValue::Bool(b) => CalcValue::Bool(b),
+        SheetValue::Number(n) => read_double(&n).map_or(CalcValue::Text(n), CalcValue::Number),
+        SheetValue::String(s) => CalcValue::Text(s),
+    }
+}
+
+fn apply_calc_value(cell: &mut SheetCell<'_>, value: CalcValue) {
+    cell.has_value = true;
+    cell.item = None;
+    match value {
+        CalcValue::Empty => {
+            cell.kind = CellKind::Number;
+            cell.value = std::borrow::Cow::Borrowed("0");
+        }
+        CalcValue::Number(n) => {
+            cell.kind = CellKind::Number;
+            cell.value = std::borrow::Cow::Owned(format_calc_number(n));
+        }
+        CalcValue::Bool(b) => {
+            cell.kind = CellKind::Bool;
+            cell.value = std::borrow::Cow::Borrowed(if b { "1" } else { "0" });
+        }
+        CalcValue::Text(s) => {
+            cell.kind = CellKind::Formula;
+            cell.value = std::borrow::Cow::Owned(s);
+        }
+        CalcValue::Error(e) => {
+            cell.kind = CellKind::Error;
+            cell.value = std::borrow::Cow::Borrowed(e);
+        }
     }
 }
 

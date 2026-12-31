@@ -34,19 +34,25 @@ fn open_sheet<'a>(
     bytes: &'a [u8],
     sheet: Option<&str>,
     context: &Context,
-) -> Result<Option<(Book<'a>, String)>> {
+) -> Result<Option<(Book<'a>, usize, String, String)>> {
     let book = Book::open(bytes, context)?;
     let sheets = &book.sheets;
     let Some(first) = sheets.first() else {
         return Ok(None);
     };
-    let chosen = match sheet.map(str::trim) {
-        None => first,
+    let (sheet_idx, chosen) = match sheet.map(str::trim) {
+        None => (0, first),
         Some(name) => {
-            if let Some(found) = sheets.iter().find(|sheet| sheet.name == name).or_else(|| {
-                let number = weavon_data::parse_usize(name)?;
-                sheets.get(number.checked_sub(1)?)
-            }) {
+            if let Some(found) = sheets
+                .iter()
+                .enumerate()
+                .find(|(_, sheet)| sheet.name == name)
+                .or_else(|| {
+                    let number = weavon_data::parse_usize(name)?;
+                    let idx = number.checked_sub(1)?;
+                    sheets.get(idx).map(|s| (idx, s))
+                })
+            {
                 found
             } else {
                 let available: Vec<&str> = sheets.iter().map(|sheet| sheet.name.as_str()).collect();
@@ -62,8 +68,9 @@ fn open_sheet<'a>(
             }
         }
     };
+    let sheet_name = chosen.name.clone();
     let path = book.sheet_path(Some(chosen.rel_id.as_deref().unwrap_or_default()))?;
-    Ok(Some((book, path)))
+    Ok(Some((book, sheet_idx, sheet_name, path)))
 }
 
 pub(super) fn lookup_shared_string<'a, T>(value: &str, strings: &'a [T]) -> Option<&'a T> {
@@ -182,7 +189,7 @@ pub(super) fn extract_sheet_rows_inner<F>(
 where
     F: FnOnce(&[Cell]) -> weavon_core::Result<Vec<usize>>,
 {
-    let Some((mut book, path)) = open_sheet(bytes, sheet, context)? else {
+    let Some((mut book, sheet_idx, sheet_name, path)) = open_sheet(bytes, sheet, context)? else {
         return Ok(Vec::new());
     };
     let form = TextForm {
@@ -191,7 +198,17 @@ where
     };
     book.load(true, form)?;
     let part = book.package.read(&path)?;
-    let (_, cells) = read_sheet(&book, &part, false)?;
+    let (_, mut cells) = read_sheet(&book, &part, false)?;
+    if book.native
+        && let Some(ref mut occupied) = cells
+    {
+        sort_keep_last(occupied, |cell| cell.place);
+        let mut warnings = Vec::new();
+        book.resolve_sheet_formulas(sheet_idx, &sheet_name, occupied, &mut warnings)?;
+        for warning in warnings {
+            context.emit_diagnostic(warning);
+        }
+    }
     let window = sheet_window(cells, &book.strings, range, max_rows);
     if window.is_empty() {
         return Ok(Vec::new());
@@ -258,12 +275,22 @@ pub(super) fn extract_sheet_values_inner(
         rows: Vec::new(),
         truncated: false,
     };
-    let Some((mut book, path)) = open_sheet(bytes, sheet, context)? else {
+    let Some((mut book, sheet_idx, sheet_name, path)) = open_sheet(bytes, sheet, context)? else {
         return Ok(table);
     };
     book.load(false, TextForm::default())?;
     let part = book.package.read(&path)?;
-    let (_, cells) = read_sheet(&book, &part, false)?;
+    let (_, mut cells) = read_sheet(&book, &part, false)?;
+    if book.native
+        && let Some(ref mut occupied) = cells
+    {
+        sort_keep_last(occupied, |cell| cell.place);
+        let mut warnings = Vec::new();
+        book.resolve_sheet_formulas(sheet_idx, &sheet_name, occupied, &mut warnings)?;
+        for warning in warnings {
+            context.emit_diagnostic(warning);
+        }
+    }
     let window = sheet_window(cells, &book.strings, range, max_rows);
     table.truncated = window.truncated;
     if window.is_empty() {

@@ -997,7 +997,7 @@ The command also redacts the text and the attributes of each SVG image that the 
 
 ### `weavon diff`
 
-`weavon diff OLD NEW` compares two documents block by block and word by word across any supported input formats. The comparison shows changes to metadata fields, such as the title. For two DOCX files, it also compares the text in headers, footers, comments, and text boxes. The output shows these changes after the body. Use `--stats` to list the changed fields and parts.
+`weavon diff OLD NEW` compares two documents block by block and word by word across any supported input formats. The comparison shows changes to metadata fields, such as the title. For two DOCX files, it also compares the text in headers, footers, comments, and text boxes. For two XLSX workbooks, it compares each cell's formula, typed value, and cached result separately, reports formula and type changes in human output, and emits a structured `xlsx_cells` array in `-t json` output. The output shows these changes after the body. Use `--stats` to list the changed fields and parts.
 
 ```sh
 # Write Word tracked changes between two DOCX versions

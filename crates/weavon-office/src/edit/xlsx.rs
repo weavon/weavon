@@ -87,8 +87,10 @@ pub enum XlsxEdit {
 ///
 /// The edit changes only the parts that it must change, and copies each
 /// other archive entry byte for byte. A cell edit in a workbook with
-/// formulas makes a spreadsheet program compute the formulas when it opens
-/// the file, and removes the stored result of each formula. A formula that
+/// formulas recalculates supported formulas into their cached `<v>` results,
+/// clears the stale cached result of unsupported formulas with a
+/// `W_XLSX_FORMULA_UNCACHED` warning, and sets `fullCalcOnLoad="1"` so a
+/// spreadsheet program recomputes when it opens the file. A formula that
 /// the edit writes or removes also removes the calculation chain. A row
 /// insert moves each reference of a cell formula to a moved row, and makes a
 /// spreadsheet program compute the formulas when it opens the file. A row

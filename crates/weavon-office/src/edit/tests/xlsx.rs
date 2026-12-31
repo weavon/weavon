@@ -183,7 +183,7 @@ fn empty_bool_and_formula_values_keep_the_style() {
     );
     let sales = part(outcome.bytes(), SALES);
     assert!(sales.contains(
-        r#"<c r="A2" s="1"/><c r="B2" s="2" t="b"><v>0</v></c><c r="C2"><f>SUM(C1:C1)</f></c>"#
+        r#"<c r="A2" s="1"/><c r="B2" s="2" t="b"><v>0</v></c><c r="C2"><f>SUM(C1:C1)</f><v>45000</v></c>"#
     ));
     let book = part(outcome.bytes(), "xl/workbook.xml");
     assert!(book.contains(r#"<calcPr calcId="191029" fullCalcOnLoad="1"/>"#));
@@ -223,7 +223,7 @@ fn a_formula_edit_removes_the_calculation_chain() {
 }
 
 #[test]
-fn a_value_edit_removes_each_stored_formula_result() {
+fn a_value_edit_recalculates_supported_formulas_and_clears_unsupported_results() {
     let input = workbook(TRANSITIONAL, true);
     let replace = XlsxEdit::ReplaceText {
         target: CellTarget::Part(range("Data Sheet/A2:A2")),
@@ -231,21 +231,39 @@ fn a_value_edit_removes_each_stored_formula_result() {
         replace: "y".to_owned(),
         all: false,
     };
-    for edit_of in [one("Sales/B2:B2", CellValue::Number(7.0)), replace] {
-        let output = edit(&input, &edit_of);
-        let output = output.bytes();
-        assert!(part(output, SALES).contains(r#"<c r="C2"><f>B2*2</f></c>"#));
+    for (edit_of, expected_sales_c2) in [
+        (
+            one("Sales/B2:B2", CellValue::Number(7.0)),
+            r#"<c r="C2"><f>B2*2</f><v>14</v></c>"#,
+        ),
+        (replace, r#"<c r="C2" t="e"><f>B2*2</f><v>#VALUE!</v></c>"#),
+    ] {
+        let outcome = edit(&input, &edit_of);
+        let output = outcome.bytes();
+        assert!(
+            part(output, SALES).contains(expected_sales_c2),
+            "{expected_sales_c2} not in {}",
+            part(output, SALES)
+        );
         let data = part(output, DATA);
         for cell in [
             r#"<c r="B2"><v>10</v></c>"#,
-            r#"<c r="C2"><f t="shared" ref="C2:C3" si="0">B2*2</f></c>"#,
-            r#"<c r="C3"><f t="shared" si="0"/></c>"#,
+            r#"<c r="C2"><f t="shared" ref="C2:C3" si="0">B2*2</f><v>20</v></c>"#,
+            r#"<c r="C3"><f t="shared" si="0"/><v>10</v></c>"#,
             r#"<c r="D4"><f t="array" ref="D4:D5">B2:B3*2</f></c>"#,
             r#"<c r="D5"></c>"#,
         ] {
             assert!(data.contains(cell), "{cell} in {data}");
         }
         assert!(part(output, "xl/workbook.xml").contains(r#"fullCalcOnLoad="1""#));
+        assert!(
+            outcome
+                .warnings()
+                .iter()
+                .any(|w| w.code == crate::XLSX_FORMULA_UNCACHED_CODE && w.message.contains("D4")),
+            "expected uncached warning for array formula D4: {:?}",
+            outcome.warnings()
+        );
     }
 }
 
@@ -588,6 +606,6 @@ fn fill_reports_missing_keys_and_refuses_partial_formulas() {
     let whole = part(&input, SALES).replace("Note: {{ name }} owes {{amount}}", "{{amount}}");
     let whole = patched(&input, &[(SALES, Some(&whole))]);
     let outcome = fill_xlsx(&whole, &formula, FillMode::Strict, &options()).unwrap();
-    assert!(part(outcome.bytes(), SALES).contains(r#"<c r="A5"><f>1+1</f></c>"#));
+    assert!(part(outcome.bytes(), SALES).contains(r#"<c r="A5"><f>1+1</f><v>2</v></c>"#));
     assert!(part(outcome.bytes(), "xl/workbook.xml").contains(r#"fullCalcOnLoad="1""#));
 }

@@ -154,8 +154,13 @@ fn docx(result: Result<DocxEditOutput, DocxEditError>) -> Result<Edited, Error> 
         })
 }
 
-fn office(result: Result<EditOutcome, EditError>) -> Result<Edited, Error> {
-    let (bytes, receipt) = result.map_err(app)?.into_bytes_and_receipt();
+fn office(
+    result: Result<EditOutcome, EditError>,
+    warnings: &mut Vec<crate::Diagnostic>,
+) -> Result<Edited, Error> {
+    let (bytes, receipt, mut edit_warnings) =
+        result.map_err(app)?.into_bytes_receipt_and_warnings();
+    warnings.append(&mut edit_warnings);
     Ok(Edited { bytes, receipt })
 }
 
@@ -247,6 +252,7 @@ fn apply(
     bytes: &[u8],
     source: &str,
     selected: Option<&TextSpan>,
+    warnings: &mut Vec<crate::Diagnostic>,
 ) -> Result<Edited, Error> {
     let limits = ArchiveLimits::default();
     let options = EditOptions::new(source);
@@ -315,14 +321,16 @@ fn apply(
             let fill = FillOptions::default().with_missing(*missing);
             docx(fill_docx_template(bytes, source, data, &fill, limits))
         }
-        Op::Xlsx(edit) => office(edit_xlsx(bytes, edit, &options)),
-        Op::XlsxChart { range, spec } => {
-            office(embed_xlsx_range_chart(bytes, range, spec, &options))
-        }
-        Op::Pptx(edit) => office(edit_pptx(bytes, edit, &options)),
-        Op::PptxChart { slide, spec } => {
-            office(embed_pptx_chart(bytes, *slide, None, spec, &options))
-        }
+        Op::Xlsx(edit) => office(edit_xlsx(bytes, edit, &options), warnings),
+        Op::XlsxChart { range, spec } => office(
+            embed_xlsx_range_chart(bytes, range, spec, &options),
+            warnings,
+        ),
+        Op::Pptx(edit) => office(edit_pptx(bytes, edit, &options), warnings),
+        Op::PptxChart { slide, spec } => office(
+            embed_pptx_chart(bytes, *slide, None, spec, &options),
+            warnings,
+        ),
     }
 }
 
@@ -333,6 +341,19 @@ pub fn execute(
     ops: &[Op],
     answers: &BTreeMap<String, String>,
     intent: &str,
+) -> Result<Decision, Error> {
+    execute_with_warnings(bytes, source, ops, answers, intent, &mut Vec::new())
+}
+
+/// Resolves all questions against the same revision, applies each edit, and
+/// appends structured warnings emitted during recalculation or editing.
+pub fn execute_with_warnings(
+    bytes: &[u8],
+    source: &str,
+    ops: &[Op],
+    answers: &BTreeMap<String, String>,
+    intent: &str,
+    warnings: &mut Vec<crate::Diagnostic>,
 ) -> Result<Decision, Error> {
     let numbered = |index: usize, error: Error| {
         if ops.len() == 1 {
@@ -391,8 +412,8 @@ pub fn execute(
     for (index, (op, targets)) in ops.iter().zip(&choices).enumerate() {
         for at in 0..targets.len().max(1) {
             let current = edited.as_ref().map_or(bytes, |out| &out.bytes);
-            let mut next =
-                apply(op, current, source, targets.get(at)).map_err(|e| numbered(index, e))?;
+            let mut next = apply(op, current, source, targets.get(at), warnings)
+                .map_err(|e| numbered(index, e))?;
             if let Some(mut previous) = edited {
                 previous.receipt.changes.append(&mut next.receipt.changes);
                 previous.receipt.moves.append(&mut next.receipt.moves);

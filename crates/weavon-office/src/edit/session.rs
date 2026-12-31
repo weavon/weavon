@@ -1,8 +1,8 @@
 use weavon_archive::xml::{Splice, XmlBudget, XmlLimits};
 use weavon_archive::zip::{Archive, ArchiveError, ArchiveLimits, ArchiveOverlay};
-use weavon_core::Limits;
 use weavon_core::locator::{Locator, PageNo, Part};
 use weavon_core::revision::{AddressMove, AnalysisId, EditChange, Receipt, Revision, Sha256Digest};
+use weavon_core::{Diagnostic, Limits};
 
 use super::markup;
 use super::tree::XmlPart;
@@ -104,6 +104,7 @@ pub(super) struct Session<'a> {
     pub(super) changes: Vec<EditChange>,
     pub(super) moves: Vec<AddressMove>,
     pub(super) fill: Option<FillReport>,
+    pub(super) warnings: Vec<Diagnostic>,
 }
 
 impl<'a> Session<'a> {
@@ -147,6 +148,7 @@ impl<'a> Session<'a> {
             changes: Vec::new(),
             moves: Vec::new(),
             fill: None,
+            warnings: Vec::new(),
         })
     }
 
@@ -180,6 +182,7 @@ impl<'a> Session<'a> {
             changes,
             moves,
             fill,
+            warnings,
         } = self;
         let written = parts.overlay.write().map_err(archive_error)?;
         let limits = options.limits();
@@ -212,6 +215,7 @@ impl<'a> Session<'a> {
             touched_parts,
             untouched_entries,
             fill,
+            warnings,
         })
     }
 }
