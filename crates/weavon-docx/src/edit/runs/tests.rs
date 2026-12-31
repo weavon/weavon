@@ -282,3 +282,69 @@ fn write_marked_marks_runs_around_and_inside_text_box_in_xml_order() {
     assert_eq!(xml.matches("w:commentRangeStart").count(), 1, "{xml}");
     assert_eq!(xml.matches("w:commentRangeEnd").count(), 1, "{xml}");
 }
+
+#[test]
+fn write_marked_handles_pure_insertions_at_start_middle_and_end_of_run() {
+    use super::super::Attribution;
+    use super::super::index::{FreshIds, Package};
+    use weavon_archive::zip::{ArchiveLimits, ArchiveWriter};
+
+    let doc = format!(
+        r#"<?xml version="1.0"?><w:document xmlns:w="{W}"><w:body><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Pay 30 days</w:t></w:r></w:p></w:body></w:document>"#
+    );
+    let types = concat!(
+        r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+        r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+        r#"<Default Extension="xml" ContentType="application/xml"/>"#,
+        r#"<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>"#,
+        r#"</Types>"#,
+    );
+    let rels = r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+    let mut zip = ArchiveWriter::new();
+    zip.write_deflated("[Content_Types].xml", types.as_bytes())
+        .unwrap();
+    zip.write_deflated("_rels/.rels", rels.as_bytes()).unwrap();
+    zip.write_deflated("word/document.xml", doc.as_bytes())
+        .unwrap();
+    let bytes = zip.finish().unwrap();
+
+    let pkg = Package::open(&bytes, "test", ArchiveLimits::default()).unwrap();
+    let part = &pkg.parts[0];
+    let ranges: Vec<_> = pkg
+        .paragraphs(part)
+        .iter()
+        .map(|p| p.xml_range.clone())
+        .collect();
+    let group = groups(&ranges).into_iter().next().unwrap();
+    let runs = Runs::read(&part.bytes, &part.path, &part.tree, &group).unwrap();
+    let by = Attribution::new("QA", "2026-12-31T00:00:00Z").unwrap();
+
+    for (pos, inserted, expected_text) in [
+        (0usize, "Please ", "Please Pay 30 days"),
+        (7usize, "business ", "Pay 30 business days"),
+        (11usize, " net.", "Pay 30 days net."),
+    ] {
+        let cut = runs.cut(0, pos..pos, inserted).unwrap();
+        let cuts = Cuts::from(vec![cut]);
+        let mut ids: FreshIds = pkg.fresh_ids();
+        let mut output = Output {
+            part: &part.bytes,
+            bytes: Vec::new(),
+        };
+        runs.write_marked(part, &cuts, Markup::Track(&by), &mut ids, &mut output)
+            .unwrap();
+        let written = String::from_utf8(output.bytes).unwrap();
+        assert!(
+            !written.contains("<w:del"),
+            "pure insertion must not emit w:del: {written}"
+        );
+        assert!(written.contains("<w:ins "), "{written}");
+        assert!(
+            written.contains("<w:b/>"),
+            "must keep run formatting: {written}"
+        );
+        let wrapped = format!(r#"<w:body xmlns:w="{W}">{written}</w:body>"#);
+        let reread = read(&wrapped);
+        assert_eq!(reread.text(0), expected_text, "{written}");
+    }
+}

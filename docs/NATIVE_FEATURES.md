@@ -1004,7 +1004,7 @@ The command also redacts the text and the attributes of each SVG image that the 
 
 ### `weavon diff`
 
-`weavon diff OLD NEW` compares two documents block by block and word by word across any supported input formats. The comparison shows changes to metadata fields, such as the title. For two DOCX files, it also compares the text in headers, footers, comments, and text boxes. The output shows these changes after the body. Use `--stats` to list the changed fields and parts.
+`weavon diff OLD NEW` compares two documents block by block and word by word across any supported input formats. The comparison shows changes to metadata fields, such as the title. When both inputs are DOCX files and the output is DOCX, Weavon patches the original package in place with tracked changes so headers, footers, hyperlinks, Word fields, numbering, images, styles, comments, and existing tracked changes stay intact, and stops with an error when a structural change cannot be patched safely. For text, HTML, JSON, and PDF outputs from two DOCX files, changes in headers, footers, comments, and text boxes appear after the body. Use `--stats` to list the changed fields and parts.
 
 ```sh
 # Write Word tracked changes between two DOCX versions

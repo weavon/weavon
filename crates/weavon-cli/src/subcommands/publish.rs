@@ -15,7 +15,13 @@ use crate::staged::{TEMPORARY, temp_path};
 pub(super) enum Destination<'a> {
     Copy(PathBuf),
     Replace(&'a str),
-    #[cfg_attr(not(feature = "pdf-edit"), allow(dead_code))]
+    #[cfg_attr(
+        not(feature = "pdf-edit"),
+        allow(
+            dead_code,
+            reason = "constructed only when the pdf-edit feature is enabled"
+        )
+    )]
     Private(PathBuf),
 }
 

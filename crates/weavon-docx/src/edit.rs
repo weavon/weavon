@@ -13,6 +13,7 @@
 
 mod attribution;
 mod comment;
+mod diff;
 mod error;
 mod fill;
 mod index;
@@ -25,6 +26,7 @@ mod scan;
 
 pub use attribution::{Attribution, AttributionError};
 pub use comment::{CommentAnchor, DocxComment, comment_docx};
+pub use diff::{DocxDiffOptions, diff_docx};
 pub use error::{DocxEditError, StaleAddress};
 pub use fill::{
     DataProblem, FillOptions, MissingKeyPolicy, TemplateIssue, TemplateIssueKind, TemplateLint,

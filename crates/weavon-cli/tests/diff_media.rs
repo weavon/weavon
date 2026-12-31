@@ -406,9 +406,12 @@ fn diff_marks_only_the_changed_word_in_a_multiline_header() {
     );
     assert!(stats.contains("Words: 1 added, 1 removed."), "{stats}");
     let mut archive = Archive::open(&bytes, ArchiveLimits::default()).unwrap();
-    let xml = String::from_utf8(archive.read("word/document.xml").unwrap().unwrap()).unwrap();
-    assert_eq!(xml.matches("<w:delText").count(), 1, "{xml}");
-    assert!(xml.contains(">Earlier</w:delText>"), "{xml}");
+    let header_xml = String::from_utf8(archive.read("word/header1.xml").unwrap().unwrap()).unwrap();
+    assert_eq!(header_xml.matches("<w:delText").count(), 1, "{header_xml}");
+    assert!(header_xml.contains(">Earlier</w:delText>"), "{header_xml}");
+    assert!(header_xml.contains(">Later</w:t>"), "{header_xml}");
+    let doc_xml = String::from_utf8(archive.read("word/document.xml").unwrap().unwrap()).unwrap();
+    assert!(!doc_xml.contains("<w:delText"), "{doc_xml}");
 }
 
 #[test]

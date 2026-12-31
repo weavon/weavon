@@ -71,12 +71,12 @@ impl Runs {
             splices: Vec::new(),
         };
         for (run, own) in touched_runs(pieces, cuts) {
-            let own: Vec<&RunPiece> = own
+            let own: Vec<(usize, &RunPiece)> = own
                 .iter()
-                .filter_map(|&at| pieces.get(at))
-                .filter(|piece| !piece.text.is_empty())
+                .filter_map(|&at| Some((at, pieces.get(at)?)))
+                .filter(|(_, piece)| !piece.text.is_empty())
                 .collect();
-            writer.run(run, &own, self.run_text.text(), sink)?;
+            writer.run(run, &own, pieces, self.run_text.text(), sink)?;
         }
         let mut splices = writer.splices;
         splices.sort_cold_by_key(|splice| splice.at.start);
@@ -93,6 +93,21 @@ impl Runs {
 fn touched_runs(pieces: &[RunPiece], cuts: &[Cut<'_>]) -> Vec<(Range<usize>, Vec<usize>)> {
     let mut starts = Vec::new();
     for cut in cuts {
+        if cut.range.is_empty() {
+            let pos = cut.range.start;
+            let first = pieces.partition_point(|piece| piece.text.end <= pos);
+            if let Some(piece) = pieces.get(first)
+                && piece.text.start <= pos
+                && pos < piece.text.end
+            {
+                starts.push(piece.run_bytes.start);
+            } else if let Some(prev) = first.checked_sub(1).and_then(|i| pieces.get(i))
+                && prev.text.end == pos
+            {
+                starts.push(prev.run_bytes.start);
+            }
+            continue;
+        }
         let first = pieces.partition_point(|piece| piece.text.end <= cut.range.start);
         for piece in pieces.get(first..).unwrap_or_default() {
             if piece.text.start >= cut.range.end {
@@ -138,11 +153,12 @@ impl Writer<'_, '_> {
     fn run(
         &mut self,
         run: Range<usize>,
-        own: &[&RunPiece],
+        own: &[(usize, &RunPiece)],
+        all_pieces: &[RunPiece],
         text: &str,
         sink: &dyn Sink,
     ) -> EditResult<()> {
-        let (Some(first), Some(last)) = (own.first(), own.last()) else {
+        let (Some((_, first)), Some((_, last))) = (own.first(), own.last()) else {
             return Ok(());
         };
         let head = head(self.part, self.tree, run.clone()).ok_or_else(|| {
@@ -152,19 +168,32 @@ impl Writer<'_, '_> {
         let trailing_blank = self.blank(element(self.part, last).end..head.end_tag_start);
         let pieces: Vec<Vec<(Range<usize>, Option<usize>)>> = own
             .iter()
-            .map(|piece| self.subs(piece.text.clone()))
+            .map(|(idx, piece)| {
+                let next_start = all_pieces.get(idx + 1).map(|next| next.text.start);
+                self.subs(piece.text.clone(), next_start)
+            })
             .collect();
-        let first_sub = pieces.first().and_then(|subs| subs.first());
+        let first_non_empty = pieces
+            .first()
+            .and_then(|subs| subs.iter().find(|sub| !sub.0.is_empty()));
         let mut state = RunState {
             head: &head,
             open: None,
             out: String::new(),
         };
-        let early_mark = leading_blank && first_sub.is_some_and(|sub| self.starts_comment(sub));
+        if leading_blank && let Some(subs) = pieces.first() {
+            for sub in subs.iter().take_while(|sub| sub.0.is_empty()) {
+                if let Some(cut) = sub.1 {
+                    self.push_insert(&mut state, cut)?;
+                }
+            }
+        }
+        let early_mark =
+            leading_blank && first_non_empty.is_some_and(|sub| self.starts_comment(sub));
         if early_mark {
             self.push_comment_start(&mut state);
         }
-        let initial = match first_sub {
+        let initial = match first_non_empty {
             Some(sub) if leading_blank => self.class(sub.1),
             _ => Class::Keep,
         };
@@ -173,11 +202,38 @@ impl Writer<'_, '_> {
         }
         state.open = Some(initial);
         self.splice(run.start..run.start, &mut state, sink)?;
-        for (at, (piece, subs)) in own.iter().zip(&pieces).enumerate() {
+        let mut trailing_inserts = Vec::new();
+        for (at, ((_, piece), subs)) in own.iter().zip(&pieces).enumerate() {
             let place = element(self.part, piece);
             let is_last = at + 1 == own.len();
+            let first_non_empty_idx = subs
+                .iter()
+                .position(|sub| !sub.0.is_empty())
+                .unwrap_or(subs.len());
+            let last_non_empty_idx = subs.iter().rposition(|sub| !sub.0.is_empty());
             for (number, sub) in subs.iter().enumerate() {
-                if self.starts_comment(sub) && !(early_mark && at == 0 && number == 0) {
+                if sub.0.is_empty() {
+                    let Some(cut) = sub.1 else {
+                        continue;
+                    };
+                    if at == 0 && leading_blank && number < first_non_empty_idx {
+                        continue;
+                    }
+                    if is_last
+                        && trailing_blank
+                        && last_non_empty_idx.is_some_and(|last_idx| number > last_idx)
+                    {
+                        trailing_inserts.push(cut);
+                        continue;
+                    }
+                    self.close(&mut state, sink)?;
+                    self.push_insert(&mut state, cut)?;
+                    self.check(&state, sink)?;
+                    continue;
+                }
+                if self.starts_comment(sub)
+                    && !(early_mark && at == 0 && number == first_non_empty_idx)
+                {
                     self.close(&mut state, sink)?;
                     self.push_comment_start(&mut state);
                 }
@@ -188,7 +244,7 @@ impl Writer<'_, '_> {
                 }
                 self.push_sub(&mut state, piece, &place, &sub.0, text);
                 if self.ends_comment(sub)
-                    && !(is_last && number + 1 == subs.len() && trailing_blank)
+                    && !(is_last && last_non_empty_idx == Some(number) && trailing_blank)
                 {
                     self.close(&mut state, sink)?;
                     self.push_comment_end(&mut state);
@@ -196,7 +252,7 @@ impl Writer<'_, '_> {
                 self.check(&state, sink)?;
             }
             let gap_end = match own.get(at + 1) {
-                Some(next) => element(self.part, next).start,
+                Some((_, next)) => element(self.part, next).start,
                 None => head.end_tag_start,
             };
             self.keep_non_text(&mut state, place.end..gap_end, sink)?;
@@ -210,9 +266,12 @@ impl Writer<'_, '_> {
             push_parts(&mut state.out, &["</", &head.word.prefix, "del>"]);
             self.push_insert(&mut state, cut)?;
         }
+        for cut in trailing_inserts {
+            self.push_insert(&mut state, cut)?;
+        }
         let ends_at_run_end = pieces
             .last()
-            .and_then(|subs| subs.last())
+            .and_then(|subs| subs.iter().rev().find(|sub| !sub.0.is_empty()))
             .is_some_and(|sub| self.ends_comment(sub));
         if ends_at_run_end && trailing_blank {
             self.push_comment_end(&mut state);
@@ -263,11 +322,36 @@ impl Writer<'_, '_> {
         }
     }
 
-    fn subs(&self, text: Range<usize>) -> Vec<(Range<usize>, Option<usize>)> {
+    fn subs(
+        &self,
+        text: Range<usize>,
+        next_piece_start: Option<usize>,
+    ) -> Vec<(Range<usize>, Option<usize>)> {
         let mut subs = Vec::new();
         let mut at = text.start;
-        let first = self.cuts.partition_point(|cut| cut.range.end <= text.start);
+        let first = self.cuts.partition_point(|cut| cut.range.end < text.start);
         for (number, cut) in self.cuts.iter().enumerate().skip(first) {
+            if cut.range.is_empty() {
+                let pos = cut.range.start;
+                if pos > text.end {
+                    break;
+                }
+                if pos < text.start {
+                    continue;
+                }
+                if pos == text.end && next_piece_start == Some(pos) {
+                    break;
+                }
+                if pos > at {
+                    subs.push((at..pos, None));
+                    at = pos;
+                }
+                subs.push((pos..pos, Some(number)));
+                continue;
+            }
+            if cut.range.end <= text.start {
+                continue;
+            }
             if cut.range.start >= text.end {
                 break;
             }

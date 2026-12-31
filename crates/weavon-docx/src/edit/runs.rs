@@ -181,6 +181,18 @@ impl Runs {
 
     pub(super) fn xml_range(&self, cut: &Cut<'_>) -> Option<Range<usize>> {
         let pieces = self.run_text.pieces();
+        if cut.range.is_empty() {
+            let pos = cut.range.start;
+            let first = pieces.partition_point(|p| p.text.end <= pos);
+            if let Some(piece) = pieces.get(first)
+                && piece.text.start <= pos
+                && pos < piece.text.end
+            {
+                return Some(piece.xml_bytes.clone());
+            }
+            let prev = first.checked_sub(1).and_then(|i| pieces.get(i))?;
+            return (prev.text.end == pos).then(|| prev.xml_bytes.clone());
+        }
         let first = pieces.partition_point(|p| p.text.end <= cut.range.start);
         let end = pieces.partition_point(|p| p.text.start < cut.range.end);
         let touched = pieces.get(first..end)?;

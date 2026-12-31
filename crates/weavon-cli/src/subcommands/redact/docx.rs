@@ -57,6 +57,24 @@ fn is_body_part(name: &str) -> bool {
         )
 }
 
+fn is_allowed_unmodified_part(name: &str) -> bool {
+    weavon::ast::is_name!(
+        name,
+        "[content_types].xml"
+            | "_rels/.rels"
+            | "docprops/core.xml"
+            | "docprops/app.xml"
+            | "docprops/custom.xml"
+            | "word/styles.xml"
+            | "word/styleswitheffects.xml"
+            | "word/numbering.xml"
+            | "word/settings.xml"
+            | "word/websettings.xml"
+            | "word/fonttable.xml"
+    ) || (name.starts_with("word/_rels/") && name.ends_with(".rels"))
+        || (name.starts_with("word/theme/") && name.ends_with(".xml"))
+}
+
 pub(super) fn open_package<'a>(bytes: &'a [u8], failure: &str) -> Result<Archive<'a>> {
     Archive::open(bytes, ArchiveLimits::default())
         .map_err(|err| crate::app_err_fmt(format_args!("{failure}: {err}")))
@@ -307,8 +325,14 @@ pub fn deep_scrub_docx(bytes: &[u8], scrubs_metadata: bool) -> weavon::Result<Ve
                 }
                 None => data,
             }
-        } else {
+        } else if is_allowed_unmodified_part(&part) {
             data
+        } else {
+            return Err(app_err!(
+                "Cannot redact DOCX output safely because it contains unchecked part {}.",
+                name
+            )
+            .into());
         };
         writer
             .write_deflated(&name, &out_bytes)
@@ -405,11 +429,8 @@ mod tests {
     }
 
     #[test]
-    fn deep_scrub_only_parses_xml_headers_and_footers() {
+    fn deep_scrub_only_parses_xml_headers_and_footers_and_refuses_unchecked_parts() {
         let mut zip = ArchiveWriter::new();
-        let image = b"\x89PNG\r\n\x1a\n";
-        zip.write_stored("word/header_logo.png", image).unwrap();
-        zip.write_stored("word/header/", b"").unwrap();
         zip.write_stored(
             "word/Footer1.XML",
             br#"<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:del><w:delText>Earlier</w:delText></w:del></w:ftr>"#,
@@ -417,12 +438,15 @@ mod tests {
         .unwrap();
         let clean = deep_scrub_docx(&zip.finish().unwrap(), true).unwrap();
         let mut archive = Archive::open(&clean, ArchiveLimits::default()).unwrap();
-        assert_eq!(
-            archive.read("word/header_logo.png").unwrap().unwrap(),
-            image
-        );
         let footer = archive.read("word/Footer1.XML").unwrap().unwrap();
         assert!(!String::from_utf8(footer).unwrap().contains("Earlier"));
+
+        let mut unchecked = ArchiveWriter::new();
+        unchecked
+            .write_stored("word/header_logo.png", b"\x89PNG\r\n\x1a\n")
+            .unwrap();
+        let err = deep_scrub_docx(&unchecked.finish().unwrap(), true).unwrap_err();
+        assert!(err.to_string().contains("word/header_logo.png"), "{err}");
     }
 
     #[test]

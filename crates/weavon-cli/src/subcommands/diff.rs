@@ -6,7 +6,9 @@ mod matrix;
 use crate::Result;
 use std::collections::HashMap;
 use std::io::IsTerminal;
-use weavon::shared::IntoText;
+use weavon::shared::{IntoText, archive_timestamp};
+use weavon_archive::zip::ArchiveLimits;
+use weavon_docx::edit::{Attribution, DocxDiffOptions, diff_docx};
 
 use weavon::ast::Text;
 use weavon::ast::diff::{DiffOptions, DiffStats, diff_documents, render_criticmarkup_diff};
@@ -190,9 +192,11 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     });
     refuse_binary_terminal(format, output)?;
     let mut media = MediaNames::new(format.binary_name().is_some());
-    let mut read = |path: &str, format: Option<&str>| -> Result<(Pandoc, Option<fields::Parts>)> {
+    let mut read = |path: &str,
+                    input_format: Option<&str>|
+     -> Result<(Pandoc, Option<fields::Parts>, Option<Vec<u8>>)> {
         let options = LoadOptions {
-            from: format,
+            from: input_format,
             ..LoadOptions::default()
         };
         let bytes = read_input(path, sandbox)?;
@@ -202,7 +206,8 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
         let mut context = run_context(sandbox);
         let name = if path == "-" { "" } else { path };
         let loaded = load_bytes(&bytes, name, &options, &mut context)?;
-        let parts = (loaded.format == FormatId::Docx.as_str())
+        let is_docx = loaded.format == FormatId::Docx.as_str();
+        let parts = is_docx
             .then(|| fields::docx_parts(&bytes, &context))
             .transpose()?;
         let mut doc = loaded.doc;
@@ -214,10 +219,11 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
                 names: &mut media,
             },
         );
-        Ok((doc, parts))
+        let raw_docx = (is_docx && format == DiffFormat::Docx).then_some(bytes);
+        Ok((doc, parts, raw_docx))
     };
-    let (mut old, old_parts) = read(old_path, from_old.or(from))?;
-    let (mut new, new_parts) = read(new_path, from_new.or(from))?;
+    let (mut old, old_parts, old_docx) = read(old_path, from_old.or(from))?;
+    let (mut new, new_parts, new_docx) = read(new_path, from_new.or(from))?;
     let fields = fields::append_changes(&mut old, &mut new, old_parts, new_parts);
     let result = diff_documents(&old, &new, &options);
     if stats {
@@ -228,12 +234,44 @@ pub(super) fn run(arguments: &[String], json: crate::JsonMode) -> Result<i32> {
     }
     let mut context = run_context(sandbox);
     context.media = media.bag;
-    let bytes = render(&result.document, format, standalone, context)?;
+    let (bytes, docx_differs) = match (format, old_docx.as_deref(), new_docx.as_deref()) {
+        (DiffFormat::Docx, Some(old_bytes), Some(new_bytes)) => {
+            let author = options.author.as_deref().unwrap_or("unknown");
+            let attribution = match options.date.as_deref() {
+                Some(date) => Attribution::new(author, date)
+                    .map_err(|e| opt_err!("weavon diff: {}", display: e))?,
+                None => Attribution::at_unix_time(author, archive_timestamp(&mut context))
+                    .map_err(|e| opt_err!("weavon diff: {}", display: e))?,
+            };
+            let diff_options =
+                DocxDiffOptions::new(attribution).with_word_level(options.word_level);
+            let source_id = if *old_path == "-" {
+                "old.docx"
+            } else {
+                old_path
+            };
+            let patched = diff_docx(
+                old_bytes,
+                new_bytes,
+                source_id,
+                &diff_options,
+                ArchiveLimits::default(),
+            )
+            .map_err(|e| app_err!("{}", display: e))?;
+            let changed = !patched.modified_parts.is_empty() || !patched.added_parts.is_empty();
+            (patched.bytes, changed)
+        }
+        _ => (
+            render(&result.document, format, standalone, context)?,
+            false,
+        ),
+    };
     write_regular_output(output, &bytes, "-o takes")?;
     if output.is_some() && json == crate::JsonMode::Output {
         crate::write_output(super::topic("receipt diff").as_bytes())?;
     }
-    let differs = !fields.is_empty()
+    let differs = docx_differs
+        || !fields.is_empty()
         || result.stats.blocks_added > 0
         || result.stats.blocks_removed > 0
         || result.stats.blocks_modified > 0

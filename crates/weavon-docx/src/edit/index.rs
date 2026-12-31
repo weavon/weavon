@@ -223,6 +223,7 @@ pub(super) enum PartKind {
     Endnotes,
     Comments,
     Other,
+    Binary,
 }
 
 impl PartKind {
@@ -332,7 +333,7 @@ impl<'a> Package<'a> {
         Ok(parts)
     }
 
-    fn relationships(&mut self, path: &str) -> EditResult<Option<Vec<Relationship>>> {
+    pub(super) fn relationships(&mut self, path: &str) -> EditResult<Option<Vec<Relationship>>> {
         let Some(bytes) = self.archive.read(path)? else {
             return Ok(None);
         };
@@ -381,6 +382,43 @@ impl<'a> Package<'a> {
 
     pub(super) fn has_entry(&self, path: &str) -> bool {
         self.archive.contains(path)
+    }
+
+    pub(super) fn entry_names(&self) -> Vec<String> {
+        self.archive
+            .entry_names()
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    pub(super) fn load_unlinked_text_parts(&mut self) -> EditResult<()> {
+        let names = self.entry_names();
+        for name in names {
+            let lower = name.to_ascii_lowercase();
+            let kind = if lower.ends_with(".xml") && lower.starts_with("word/header") {
+                Some(PartKind::Header)
+            } else if lower.ends_with(".xml") && lower.starts_with("word/footer") {
+                Some(PartKind::Footer)
+            } else if lower == "word/footnotes.xml" {
+                Some(PartKind::Footnotes)
+            } else if lower == "word/endnotes.xml" {
+                Some(PartKind::Endnotes)
+            } else if lower == "word/comments.xml" {
+                Some(PartKind::Comments)
+            } else {
+                None
+            };
+            if let Some(kind) = kind
+                && !self
+                    .parts
+                    .iter()
+                    .any(|part| part.path.eq_ignore_ascii_case(&name))
+            {
+                self.read_part(kind, name)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn paragraphs(&self, part: &PackagePart) -> &[DocxParagraph] {

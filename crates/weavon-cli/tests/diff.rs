@@ -1,0 +1,473 @@
+//! Integration tests for surgical Word comparison and DOCX redaction allowlist checks.
+
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "integration tests assert directly on command outputs and fixtures"
+)]
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use weavon_archive::zip::{Archive, ArchiveLimits, ArchiveWriter};
+
+const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
+
+const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const WP_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+const A_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const PIC_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+
+struct Work(PathBuf);
+
+impl Work {
+    fn new(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("weavon-diff-word-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn write(&self, rel: &str, bytes: &[u8]) {
+        fs::write(self.0.join(rel), bytes).unwrap();
+    }
+
+    fn read(&self, rel: &str) -> Vec<u8> {
+        fs::read(self.0.join(rel)).unwrap()
+    }
+
+    fn exists(&self, rel: &str) -> bool {
+        self.0.join(rel).exists()
+    }
+
+    fn run(&self, args: &[&str]) -> (i32, String, String) {
+        let out = Command::new(WEAVON)
+            .args(args)
+            .current_dir(&self.0)
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", self.0.join("home"))
+            .stdin(Stdio::null())
+            .output()
+            .expect("run weavon");
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn one_pixel_gif(rgb: [u8; 3]) -> Vec<u8> {
+    let mut bytes = b"GIF89a\x01\x00\x01\x00\x80\x00\x00".to_vec();
+    bytes.extend_from_slice(&rgb);
+    bytes.extend_from_slice(b"\x00\x00\x00");
+    bytes.extend_from_slice(b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b");
+    bytes
+}
+
+struct RichDocxSpec<'a> {
+    header_word: &'a str,
+    footer_date: &'a str,
+    footnote_text: &'a str,
+    payment_text: &'a str,
+    table_amount: &'a str,
+    include_obsolete: bool,
+    extra_para: Option<&'a str>,
+    extra_table_row: bool,
+    extra_header2: bool,
+    link_url: &'a str,
+    num_id: &'a str,
+    edit_inside_comment: bool,
+    edit_inside_revision: bool,
+    edit_inside_field: bool,
+}
+
+impl Default for RichDocxSpec<'_> {
+    fn default() -> Self {
+        Self {
+            header_word: "Draft",
+            footer_date: "2026-12-31",
+            footnote_text: "Footnote text.",
+            payment_text: "Pay within 30 days.",
+            table_amount: "USD 100",
+            include_obsolete: true,
+            extra_para: None,
+            extra_table_row: false,
+            extra_header2: false,
+            link_url: "https://example.org/spec",
+            num_id: "1",
+            edit_inside_comment: false,
+            edit_inside_revision: false,
+            edit_inside_field: false,
+        }
+    }
+}
+
+fn build_rich_docx(spec: &RichDocxSpec<'_>) -> Vec<u8> {
+    let comment_text = if spec.edit_inside_comment {
+        "changed comment span"
+    } else {
+        "reviewed clause"
+    };
+    let rev_text = if spec.edit_inside_revision {
+        "mutated"
+    } else {
+        "kept"
+    };
+    let field_result = if spec.edit_inside_field {
+        "Section 9"
+    } else {
+        "Section 1"
+    };
+    let obsolete = if spec.include_obsolete {
+        "<w:p><w:r><w:t>Obsolete clause.</w:t></w:r></w:p>"
+    } else {
+        ""
+    };
+    let extra = spec
+        .extra_para
+        .map(|text| format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"))
+        .unwrap_or_default();
+    let extra_row = if spec.extra_table_row {
+        "<w:tr><w:tc><w:p><w:r><w:t>Bonus</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>USD 50</w:t></w:r></w:p></w:tc></w:tr>"
+    } else {
+        ""
+    };
+
+    let body = format!(
+        concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">Intro </w:t></w:r>"#,
+            r#"<w:commentRangeStart w:id="1"/><w:r><w:t>{comment_text}</w:t></w:r><w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t xml:space="preserve">Prior </w:t></w:r>"#,
+            r#"<w:del w:id="2" w:author="Alice" w:date="2026-01-01T00:00:00Z"><w:r><w:delText>old</w:delText></w:r></w:del>"#,
+            r#"<w:ins w:id="3" w:author="Alice" w:date="2026-01-01T00:00:00Z"><w:r><w:t>{rev_text}</w:t></w:r></w:ins></w:p>"#,
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="{num_id}"/></w:numPr></w:pPr><w:r><w:t>First numbered item.</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t xml:space="preserve">Read </w:t></w:r><w:hyperlink r:id="rIdLink"><w:r><w:t>the spec</w:t></w:r></w:hyperlink><w:r><w:t>.</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> REF sec1 </w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>{field_result}</w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t xml:space="preserve"> for details.</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="914400"/><wp:docPr id="1" name="Logo"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="logo.gif"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg"/></pic:blipFill><pic:spPr/></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>{payment_text}</w:t></w:r></w:p>"#,
+            r#"{obsolete}{extra}"#,
+            r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Amount</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>{table_amount}</w:t></w:r></w:p></w:tc></w:tr>{extra_row}</w:tbl>"#,
+            r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdHdr"/><w:footerReference w:type="default" r:id="rIdFtr"/></w:sectPr>"#
+        ),
+        comment_text = comment_text,
+        rev_text = rev_text,
+        num_id = spec.num_id,
+        field_result = field_result,
+        payment_text = spec.payment_text,
+        obsolete = obsolete,
+        extra = extra,
+        table_amount = spec.table_amount,
+        extra_row = extra_row,
+    );
+
+    let document = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="{W_NS}" xmlns:r="{R_NS}" xmlns:wp="{WP_NS}" xmlns:a="{A_NS}" xmlns:pic="{PIC_NS}"><w:body>{body}</w:body></w:document>"#
+    );
+    let header1 = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="{W_NS}"><w:p><w:r><w:t xml:space="preserve">Confidential {word} page </w:t></w:r><w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p></w:hdr>"#,
+        word = spec.header_word
+    );
+    let footer1 = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="{W_NS}"><w:p><w:r><w:t xml:space="preserve">Updated </w:t></w:r><w:fldSimple w:instr="DATE"><w:r><w:t>{date}</w:t></w:r></w:fldSimple></w:p></w:ftr>"#,
+        date = spec.footer_date
+    );
+    let footnotes = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p><w:r><w:t>{note}</w:t></w:r></w:p></w:footnote></w:footnotes>"#,
+        note = spec.footnote_text
+    );
+    let comments = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:comments xmlns:w="{W_NS}"><w:comment w:id="1" w:author="QA" w:date="2026-01-01T00:00:00Z"><w:p><w:r><w:t>Looks good.</w:t></w:r></w:p></w:comment></w:comments>"#
+    );
+    let styles = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="{W_NS}"><w:style w:type="paragraph" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>"#
+    );
+    let numbering = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="{W_NS}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
+    );
+    let custom_xml =
+        br#"<?xml version="1.0" encoding="UTF-8"?><customMeta><tag>preserve-me</tag></customMeta>"#;
+    let hdr2_rel = if spec.extra_header2 {
+        r#"<Relationship Id="rIdHdr2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header2.xml"/>"#
+    } else {
+        ""
+    };
+    let doc_rels = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdHdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>"#,
+            r#"{hdr2_rel}"#,
+            r#"<Relationship Id="rIdFtr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>"#,
+            r#"<Relationship Id="rIdFn" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>"#,
+            r#"<Relationship Id="rIdCmt" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>"#,
+            r#"<Relationship Id="rIdSty" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#,
+            r#"<Relationship Id="rIdNum" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>"#,
+            r#"<Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.gif"/>"#,
+            r#"<Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="{link_url}" TargetMode="External"/>"#,
+            r#"</Relationships>"#
+        ),
+        hdr2_rel = hdr2_rel,
+        link_url = spec.link_url,
+    );
+    let content_types = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+        r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+        r#"<Default Extension="xml" ContentType="application/xml"/>"#,
+        r#"<Default Extension="gif" ContentType="image/gif"/>"#,
+        r#"<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>"#,
+        r#"<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>"#,
+        r#"<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>"#,
+        r#"<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>"#,
+        r#"<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>"#,
+        r#"<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>"#,
+        r#"<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>"#,
+        r#"</Types>"#,
+    );
+    let root_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>"#,
+        r#"</Relationships>"#,
+    );
+
+    let mut zip = ArchiveWriter::new();
+    zip.write_deflated("[Content_Types].xml", content_types.as_bytes())
+        .unwrap();
+    zip.write_deflated("_rels/.rels", root_rels.as_bytes())
+        .unwrap();
+    zip.write_deflated("word/document.xml", document.as_bytes())
+        .unwrap();
+    zip.write_deflated("word/_rels/document.xml.rels", doc_rels.as_bytes())
+        .unwrap();
+    zip.write_deflated("word/header1.xml", header1.as_bytes())
+        .unwrap();
+    if spec.extra_header2 {
+        let header2 = format!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="{W_NS}"><w:p><w:r><w:t>Extra header</w:t></w:r></w:p></w:hdr>"#
+        );
+        zip.write_deflated("word/header2.xml", header2.as_bytes())
+            .unwrap();
+    }
+    zip.write_deflated("word/footer1.xml", footer1.as_bytes())
+        .unwrap();
+    zip.write_deflated("word/footnotes.xml", footnotes.as_bytes())
+        .unwrap();
+    zip.write_deflated("word/comments.xml", comments.as_bytes())
+        .unwrap();
+    zip.write_deflated("word/styles.xml", styles.as_bytes())
+        .unwrap();
+    zip.write_deflated("word/numbering.xml", numbering.as_bytes())
+        .unwrap();
+    zip.write_deflated("customXml/item1.xml", custom_xml)
+        .unwrap();
+    zip.write_stored("word/media/logo.gif", &one_pixel_gif([12, 34, 56]))
+        .unwrap();
+    zip.finish().unwrap()
+}
+
+fn read_part(bytes: &[u8], name: &str) -> Vec<u8> {
+    let mut arc = Archive::open(bytes, ArchiveLimits::default()).unwrap();
+    arc.read(name).unwrap().expect(name)
+}
+
+#[test]
+fn docx_diff_with_itself_preserves_every_part_byte_for_byte() {
+    let work = Work::new("same");
+    let orig = build_rich_docx(&RichDocxSpec::default());
+    work.write("old.docx", &orig);
+    work.write("new.docx", &orig);
+    let (code, _, stderr) = work.run(&[
+        "diff",
+        "old.docx",
+        "new.docx",
+        "--exit-code",
+        "-o",
+        "same.docx",
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(work.read("same.docx"), orig);
+}
+
+#[test]
+fn docx_diff_preserves_opc_parts_and_roundtrips_accept_and_reject() {
+    let work = Work::new("surgical");
+    let old_bytes = build_rich_docx(&RichDocxSpec::default());
+    let new_bytes = build_rich_docx(&RichDocxSpec {
+        header_word: "Final",
+        payment_text: "Pay within 45 business days.",
+        table_amount: "USD 250",
+        include_obsolete: false,
+        extra_para: Some("Late fee applies."),
+        ..RichDocxSpec::default()
+    });
+    work.write("old.docx", &old_bytes);
+    work.write("new.docx", &new_bytes);
+
+    let (code, _, stderr) = work.run(&[
+        "diff",
+        "old.docx",
+        "new.docx",
+        "--author",
+        "Reviewer",
+        "--date",
+        "2026-12-31T00:00:00Z",
+        "-o",
+        "diff.docx",
+    ]);
+    assert_eq!(code, 0, "{stderr}");
+    let diff_bytes = work.read("diff.docx");
+
+    for untouched in [
+        "word/footer1.xml",
+        "word/footnotes.xml",
+        "word/comments.xml",
+        "word/styles.xml",
+        "word/numbering.xml",
+        "word/media/logo.gif",
+        "word/_rels/document.xml.rels",
+        "customXml/item1.xml",
+    ] {
+        assert_eq!(
+            read_part(&diff_bytes, untouched),
+            read_part(&old_bytes, untouched),
+            "untouched part {untouched} must survive byte-for-byte"
+        );
+    }
+
+    let hdr = String::from_utf8(read_part(&diff_bytes, "word/header1.xml")).unwrap();
+    assert!(hdr.contains(r#"<w:fldSimple w:instr="PAGE">"#), "{hdr}");
+    assert!(hdr.contains("Draft</w:delText>"), "{hdr}");
+    assert!(hdr.contains(">Final<"), "{hdr}");
+
+    let doc_xml = String::from_utf8(read_part(&diff_bytes, "word/document.xml")).unwrap();
+    assert!(
+        doc_xml.contains(r#"<w:hyperlink r:id="rIdLink">"#),
+        "{doc_xml}"
+    );
+    assert!(doc_xml.contains(r#"REF sec1"#), "{doc_xml}");
+    assert!(doc_xml.contains(r#"<w:numId w:val="1"/>"#), "{doc_xml}");
+    assert!(doc_xml.contains(r#"r:embed="rIdImg""#), "{doc_xml}");
+    assert!(
+        doc_xml.contains(r#"<w:commentRangeStart w:id="1"/>"#),
+        "{doc_xml}"
+    );
+    assert!(doc_xml.contains(r#"w:author="Alice""#), "{doc_xml}");
+    assert!(doc_xml.contains(r#"w:author="Reviewer""#), "{doc_xml}");
+
+    let (_, old_plain, err) = work.run(&["old.docx", "--track-changes=reject", "-t", "plain"]);
+    assert!(err.is_empty(), "{err}");
+    let (_, new_plain, err) = work.run(&["new.docx", "--track-changes=accept", "-t", "plain"]);
+    assert!(err.is_empty(), "{err}");
+    let (c_acc, diff_accepted, err) =
+        work.run(&["diff.docx", "--track-changes=accept", "-t", "plain"]);
+    assert_eq!(c_acc, 0, "{err}");
+    let (c_rej, diff_rejected, err) =
+        work.run(&["diff.docx", "--track-changes=reject", "-t", "plain"]);
+    assert_eq!(c_rej, 0, "{err}");
+
+    assert_eq!(diff_accepted, new_plain, "accept-all must match new.docx");
+    assert_eq!(diff_rejected, old_plain, "reject-all must match old.docx");
+}
+
+#[test]
+fn docx_diff_fails_closed_on_unsupported_structural_mutations() {
+    let old_bytes = build_rich_docx(&RichDocxSpec::default());
+    let cases = [
+        (
+            "table-row",
+            RichDocxSpec {
+                extra_table_row: true,
+                ..RichDocxSpec::default()
+            },
+        ),
+        (
+            "added-header",
+            RichDocxSpec {
+                extra_header2: true,
+                ..RichDocxSpec::default()
+            },
+        ),
+        (
+            "hyperlink-target",
+            RichDocxSpec {
+                link_url: "https://example.org/changed",
+                ..RichDocxSpec::default()
+            },
+        ),
+        (
+            "inside-comment",
+            RichDocxSpec {
+                edit_inside_comment: true,
+                ..RichDocxSpec::default()
+            },
+        ),
+        (
+            "inside-revision",
+            RichDocxSpec {
+                edit_inside_revision: true,
+                ..RichDocxSpec::default()
+            },
+        ),
+        (
+            "numbering-changed",
+            RichDocxSpec {
+                num_id: "2",
+                ..RichDocxSpec::default()
+            },
+        ),
+        (
+            "inside-field",
+            RichDocxSpec {
+                edit_inside_field: true,
+                ..RichDocxSpec::default()
+            },
+        ),
+    ];
+    for (name, spec) in cases {
+        let work = Work::new(name);
+        work.write("old.docx", &old_bytes);
+        work.write("new.docx", &build_rich_docx(&spec));
+        let (code, _, stderr) = work.run(&["diff", "old.docx", "new.docx", "-o", "diff.docx"]);
+        assert_ne!(code, 0, "{name}: expected fail-closed error, got exit 0");
+        assert!(
+            !stderr.trim().is_empty(),
+            "{name}: expected diagnostic on stderr"
+        );
+        assert!(
+            !work.exists("diff.docx"),
+            "{name}: must not write partial output"
+        );
+    }
+}
+
+#[test]
+fn redact_deep_scrub_refuses_unchecked_custom_xml_parts() {
+    let mut zip = ArchiveWriter::new();
+    zip.write_deflated(
+        "word/document.xml",
+        format!(r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{W_NS}"><w:body><w:p><w:r><w:t>Clean</w:t></w:r></w:p></w:body></w:document>"#).as_bytes(),
+    )
+    .unwrap();
+    zip.write_deflated("customXml/item1.xml", b"<secret>LEAK</secret>")
+        .unwrap();
+    let raw = zip.finish().unwrap();
+    let err = weavon_cli::subcommands::redact::deep_scrub_docx(&raw, true)
+        .expect_err("deep_scrub_docx must refuse unchecked customXml parts");
+    let msg = err.to_string();
+    assert!(msg.contains("customXml/item1.xml"), "{msg}");
+}

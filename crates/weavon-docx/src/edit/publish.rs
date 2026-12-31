@@ -219,6 +219,9 @@ fn check_part(
             crate::cold::VER_NOT_EDITED,
         ));
     }
+    if part.kind == PartKind::Binary {
+        return Ok(Vec::new());
+    }
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| DocxEditError::verify_cold(Some(path), crate::cold::VER_NOT_UTF8))?;
     parse(text, &xml_limits(limits), XmlOptions::default()).map_err(|error| {

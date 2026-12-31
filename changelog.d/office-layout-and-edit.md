@@ -14,3 +14,7 @@
 
 - Preserve carriage returns in cached XLSX formula string results during recalculation.
 - Strip paragraph mark revision tags from the generated run properties when filling an empty tracked Word paragraph.
+- Match Word `w:commentRangeStart` and `w:commentRangeEnd` markers by `w:id` across tracked deletions so nested comment starts never close an enclosing comment early.
+- Patch original DOCX packages in place during `weavon diff old.docx new.docx -o diff.docx` so headers, footers, hyperlinks, Word fields, numbering, images, styles, comments, and existing tracked changes stay intact, and stop on unsupported structural changes.
+- Refuse unchecked OPC parts in DOCX redaction deep scrub instead of copying them through.
+- Respect `x_notes` and `x_hidden` in PPTX slide scene capture and exclude hidden slide stories from shown text.
