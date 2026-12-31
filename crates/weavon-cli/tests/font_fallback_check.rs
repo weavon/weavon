@@ -5,30 +5,8 @@
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 
 use std::fs;
-use std::path::PathBuf;
-use std::process::Command;
-
-const WEAVON: &str = env!("CARGO_BIN_EXE_weavon");
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "weavon-check-fallback-{name}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("data")).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+mod fontless;
+use fontless::TempDir;
 
 #[test]
 fn weavon_check_reports_missing_glyph_with_char_script_and_font_in_sandbox_and_env() {
@@ -37,11 +15,9 @@ fn weavon_check_reports_missing_glyph_with_char_script_and_font_in_sandbox_and_e
     fs::write(&doc, "---\nlang: ar\n---\n\nمرحبا بالعالم\n").unwrap();
 
     // 1. `--sandbox`: no system font read, reports W_PDF_GLYPH_MISSING with char, script, font.
-    let sb = Command::new(WEAVON)
-        .args(["check", "--fail-on", "warning", "--sandbox", "--data-dir"])
-        .arg(dir.0.join("data"))
+    let sb = dir
+        .command(&["check", "--fail-on", "warning", "--sandbox"])
         .arg(&doc)
-        .current_dir(&dir.0)
         .output()
         .unwrap();
     let sb_out = String::from_utf8_lossy(&sb.stdout);
@@ -54,22 +30,18 @@ fn weavon_check_reports_missing_glyph_with_char_script_and_font_in_sandbox_and_e
     assert!(sb_out.contains("Arabic"), "{sb_out}");
     assert!(sb_out.contains("U+0627"), "{sb_out}");
     assert!(sb_out.contains("missing font:"), "{sb_out}");
-    let default = Command::new(WEAVON)
-        .args(["check", "--sandbox", "--data-dir"])
-        .arg(dir.0.join("data"))
+    let default = dir
+        .command(&["check", "--sandbox"])
         .arg(&doc)
-        .current_dir(&dir.0)
         .output()
         .unwrap();
     assert_eq!(default.status.code(), Some(0), "{sb_out}");
     assert_eq!(default.stdout, sb.stdout);
 
     // 2. `WEAVON_NO_SYSTEM_FONTS=1`: reports the exact same warning.
-    let env_run = Command::new(WEAVON)
-        .args(["check", "--fail-on", "warning", "--data-dir"])
-        .arg(dir.0.join("data"))
+    let env_run = dir
+        .command(&["check", "--fail-on", "warning"])
         .arg(&doc)
-        .env("WEAVON_NO_SYSTEM_FONTS", "1")
         .output()
         .unwrap();
     let env_out = String::from_utf8_lossy(&env_run.stdout);
@@ -85,11 +57,9 @@ fn weavon_check_reports_missing_glyph_with_char_script_and_font_in_sandbox_and_e
     // 3. Clean ASCII document exits 0 with no output.
     let ascii = dir.0.join("ascii.md");
     fs::write(&ascii, "# Hello\n\nPlain Latin text.\n").unwrap();
-    let ok_run = Command::new(WEAVON)
-        .args(["check", "--fail-on", "warning", "--sandbox", "--data-dir"])
-        .arg(dir.0.join("data"))
+    let ok_run = dir
+        .command(&["check", "--fail-on", "warning", "--sandbox"])
         .arg(&ascii)
-        .current_dir(&dir.0)
         .output()
         .unwrap();
     assert!(
@@ -107,9 +77,8 @@ fn missing_glyph_warning_is_never_silent_across_modes_and_audit() {
     fs::write(&doc, "---\nlang: ar\n---\n\nمرحبا بالعالم\n").unwrap();
 
     // 1. Direct PDF conversion under `--sandbox`: warns on stderr with char, script, font.
-    let sb = Command::new(WEAVON)
-        .args(["--sandbox", "--data-dir"])
-        .arg(dir.0.join("data"))
+    let sb = dir
+        .command(&["--sandbox"])
         .arg("-o")
         .arg(&out_pdf)
         .arg(&doc)
@@ -124,13 +93,11 @@ fn missing_glyph_warning_is_never_silent_across_modes_and_audit() {
     assert!(sb_err.contains("missing font:"), "{sb_err}");
 
     // 2. `--diagnostics=json` with `WEAVON_NO_SYSTEM_FONTS=1`: emits structured warning.
-    let json_run = Command::new(WEAVON)
-        .args(["--diagnostics=json", "--data-dir"])
-        .arg(dir.0.join("data"))
+    let json_run = dir
+        .command(&["--diagnostics=json"])
         .arg("-o")
         .arg(&out_pdf)
         .arg(&doc)
-        .env("WEAVON_NO_SYSTEM_FONTS", "1")
         .output()
         .unwrap();
     let json_err = String::from_utf8_lossy(&json_run.stderr);
@@ -140,8 +107,8 @@ fn missing_glyph_warning_is_never_silent_across_modes_and_audit() {
     assert!(json_err.contains("missing font:"), "{json_err}");
 
     // 3. `weavon audit --to pdf --sandbox`: includes missing glyph warning.
-    let audit = Command::new(WEAVON)
-        .args(["audit", "--to", "pdf", "--sandbox", "--fail-on", "never"])
+    let audit = dir
+        .command(&["audit", "--to", "pdf", "--sandbox", "--fail-on", "never"])
         .arg(&doc)
         .output()
         .unwrap();
@@ -152,14 +119,7 @@ fn missing_glyph_warning_is_never_silent_across_modes_and_audit() {
 }
 
 fn pdf_command(dir: &TempDir, args: &[&str]) -> std::process::Output {
-    Command::new(WEAVON)
-        .current_dir(&dir.0)
-        .env("WEAVON_NO_SYSTEM_FONTS", "1")
-        .env("HOME", &dir.0)
-        .env("XDG_DATA_HOME", dir.0.join("data"))
-        .args(args)
-        .output()
-        .unwrap()
+    dir.command(args).output().unwrap()
 }
 
 fn refuses_pdf(dir: &TempDir, args: &[&str], file: &str) {

@@ -343,6 +343,10 @@ fn queue_pending(pending: &mut VecDeque<(TcpStream, Instant)>, stream: TcpStream
 #[derive(Debug)]
 pub struct ServeHandle {
     addr: SocketAddr,
+    #[cfg(test)]
+    active: Arc<AtomicUsize>,
+    #[cfg(test)]
+    idle: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     #[cfg(unix)]
     wake: Option<io::PipeWriter>,
@@ -463,6 +467,12 @@ fn serve_with_waiter(
     listener.set_nonblocking(true)?;
     let flag = Arc::clone(&stop);
     let active = Arc::new(AtomicUsize::new(0));
+    #[cfg(test)]
+    let observed = Arc::clone(&active);
+    #[cfg(test)]
+    let idle = Arc::new(AtomicBool::new(false));
+    #[cfg(test)]
+    let waiting = Arc::clone(&idle);
     let thread = crate::spawn_boxed(
         None,
         None,
@@ -535,13 +545,21 @@ fn serve_with_waiter(
                     if flag.load(Ordering::Acquire) {
                         break;
                     }
+                    #[cfg(test)]
+                    waiting.store(true, Ordering::Release);
                     waiter.wait(&listener, pending.is_empty());
+                    #[cfg(test)]
+                    waiting.store(false, Ordering::Release);
                 }
             }
         }),
     )?;
     Ok(ServeHandle {
         addr,
+        #[cfg(test)]
+        active: observed,
+        #[cfg(test)]
+        idle,
         stop,
         #[cfg(unix)]
         wake,
@@ -554,6 +572,21 @@ mod tests {
 
     use super::*;
     use std::thread;
+
+    const WAIT_LIMIT: Duration = Duration::from_secs(10);
+
+    fn wait_for(handle: &ServeHandle, expected: usize) {
+        for _ in 0..WAIT_LIMIT.as_millis() {
+            if handle.idle.load(Ordering::Acquire)
+                && handle.active.load(Ordering::Acquire) == expected
+            {
+                return;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        let active = handle.active.load(Ordering::Acquire);
+        panic!("expected an idle listener with {expected} active connections, got {active}");
+    }
 
     #[test]
     fn formats_events() {
@@ -645,7 +678,7 @@ mod tests {
             client.write_all(b"GET /content HTTP/1.1\r\n").unwrap();
             slow.push(client);
         }
-        thread::sleep(Duration::from_millis(50));
+        wait_for(&handle, DIRECT_DISPATCH_LIMIT);
         let mut client = TcpStream::connect(addr).unwrap();
         client
             .set_read_timeout(Some(Duration::from_secs(2)))
@@ -692,7 +725,7 @@ mod tests {
             client.write_all(bomb.as_bytes()).unwrap();
             slow.push(client);
         }
-        thread::sleep(Duration::from_millis(80));
+        wait_for(&handle, DIRECT_DISPATCH_LIMIT);
         let mut client = TcpStream::connect(addr).unwrap();
         client
             .set_read_timeout(Some(Duration::from_secs(2)))
@@ -744,7 +777,7 @@ mod tests {
                 .unwrap();
             hold.push(client);
         }
-        thread::sleep(Duration::from_millis(50));
+        wait_for(&handle, DIRECT_DISPATCH_LIMIT);
 
         let big = format!(
             "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pad: {}\r\n",
@@ -910,14 +943,14 @@ mod tests {
         assert!(reply.ends_with("\r\n\r\nok"), "{reply:?}");
         drop(client);
 
-        thread::sleep(Duration::from_millis(20));
+        wait_for(&handle, 0);
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let stopper = thread::spawn(move || {
             handle.shutdown();
             let _ = done_tx.send(());
         });
         assert!(
-            done_rx.recv_timeout(Duration::from_secs(1)).is_ok(),
+            done_rx.recv_timeout(WAIT_LIMIT).is_ok(),
             "timed park fallback hung during ServeHandle::drop"
         );
         stopper.join().unwrap();
@@ -939,7 +972,7 @@ mod tests {
         )
         .unwrap();
 
-        thread::sleep(Duration::from_millis(20));
+        wait_for(&handle, 0);
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let waiter = thread::spawn(move || {
             handle.wait();
@@ -947,7 +980,7 @@ mod tests {
         });
         stop.store(true, Ordering::Release);
         assert!(
-            done_rx.recv_timeout(Duration::from_secs(1)).is_ok(),
+            done_rx.recv_timeout(WAIT_LIMIT).is_ok(),
             "timed park fallback hung waiting for stop without wake"
         );
         waiter.join().unwrap();
@@ -992,22 +1025,20 @@ mod tests {
         let addr = handle.local_addr();
         for _ in 0..MAX_CONNECTIONS + 2 {
             let mut s = TcpStream::connect(addr).unwrap();
+            s.set_read_timeout(Some(WAIT_LIMIT)).unwrap();
             let mut buf = Vec::new();
             let _ = s.read_to_end(&mut buf);
         }
-        // Wait briefly for the final panicking thread's Drop guard to release.
-        let mut ok = false;
-        for _ in 0..20 {
-            let mut s = TcpStream::connect(addr).unwrap();
-            let mut resp = String::new();
-            let _ = s.read_to_string(&mut resp);
-            if resp.starts_with("HTTP/1.1 200 ") && resp.ends_with("ok") {
-                ok = true;
-                break;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        assert!(ok, "panics leaked active slots and starved later requests");
+        wait_for(&handle, 0);
+        assert_eq!(count.load(Ordering::Acquire), MAX_CONNECTIONS + 2);
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(WAIT_LIMIT)).unwrap();
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).unwrap();
+        assert!(
+            resp.starts_with("HTTP/1.1 200 ") && resp.ends_with("ok"),
+            "{resp}"
+        );
         handle.shutdown();
     }
 }

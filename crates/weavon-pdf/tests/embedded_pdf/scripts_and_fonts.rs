@@ -364,12 +364,23 @@ fn system_font_name_table_resolves_cjk_and_complex_families() {
     // (Kohinoor.ttc) resolve through the OpenType `name` table.
     #[cfg(target_os = "macos")]
     {
-        for family in [
-            "Hiragino Sans",
-            "Kohinoor Devanagari",
-            "Apple SD Gothic Neo",
-            "Geeza Pro",
+        if std::env::var_os("WEAVON_NO_SYSTEM_FONTS")
+            .is_some_and(|value| !value.is_empty() && value != "0")
+        {
+            return;
+        }
+        for (family, file) in [
+            ("Hiragino Sans", "ヒラギノ角ゴシック W3.ttc"),
+            ("Kohinoor Devanagari", "Kohinoor.ttc"),
+            ("Apple SD Gothic Neo", "AppleSDGothicNeo.ttc"),
+            ("Geeza Pro", "GeezaPro.ttc"),
         ] {
+            if !std::path::Path::new("/System/Library/Fonts")
+                .join(file)
+                .is_file()
+            {
+                continue;
+            }
             let mut meta = weavon_ast::Meta::default();
             meta.0
                 .insert("CJKmainfont".into(), MetaValue::MetaString(family.into()));

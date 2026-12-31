@@ -814,46 +814,64 @@ fn a_resource_method_needs_initialize_and_a_root() {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+fn during_swaps(
+    rounds: usize,
+    swap: impl Fn(u64) + Send,
+    mut run: impl FnMut(std::ops::Range<usize>),
+) {
+    use std::sync::mpsc::{TrySendError, sync_channel};
+    use std::time::Duration;
+
+    // Complete one round while restored, even if the scheduler stalls the swapper.
+    swap(0);
+    run(0..1);
+    std::thread::scope(|scope| {
+        let (restored, ready) = sync_channel(0);
+        scope.spawn(move || {
+            for turn in 1.. {
+                swap(turn);
+                if let Err(TrySendError::Disconnected(_)) = restored.try_send(()) {
+                    break;
+                }
+                std::thread::park_timeout(Duration::from_micros(200));
+            }
+        });
+        // Require a fresh swap between batches. Dropping ready also stops the worker on panic.
+        for batch in [1..1 + rounds / 2, 1 + rounds / 2..1 + rounds] {
+            ready.recv_timeout(Duration::from_secs(10)).unwrap();
+            run(batch);
+        }
+    });
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_resource_read_during_a_link_swap_gives_no_text_outside_the_root() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Instant;
     let work = Workspace::new("race");
     let folder = work.root.join("sub");
     let spare = work.root.join("spare");
     std::fs::create_dir(work.dir.join("outside")).unwrap();
     std::fs::write(work.dir.join("outside/a.md"), SECRET).unwrap();
     work.write("sub/a.md", "Inside.\n");
-    let swap = |pause: u128| {
+    let swap = |turn| {
         std::fs::rename(&folder, &spare).unwrap();
         std::os::unix::fs::symlink("../outside", &folder).unwrap();
-        let start = Instant::now();
-        while start.elapsed().as_nanos() < pause {
-            std::hint::spin_loop();
-        }
+        std::thread::park_timeout(std::time::Duration::from_nanos(turn * 7_919 % 50_000));
         std::fs::remove_file(&folder).unwrap();
         std::fs::rename(&spare, &folder).unwrap();
     };
     let read = request("resources/read", json!({"uri": "weavon://doc/sub/a.md"}));
-    let is_done = AtomicBool::new(false);
-    let replies = std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let mut turn = 0;
-            while !is_done.load(Ordering::Relaxed) {
-                turn += 1;
-                swap(turn * 7_919 % 50_000);
-            }
-        });
-        let replies = work.session(LATEST, &vec![read; 2000]);
-        is_done.store(true, Ordering::Relaxed);
-        replies
+    let mut replies = Vec::new();
+    during_swaps(2000, swap, |batch| {
+        replies.extend(work.session(LATEST, &vec![read.clone(); batch.len()]));
     });
     let count = |text: &str| {
         let has_text = |reply: &&Value| reply.to_string().contains(text);
         replies.iter().filter(has_text).count()
     };
     println!(
-        "2000 reads: {} inside, {} outside",
+        "{} reads: {} inside, {} outside",
+        replies.len(),
         count("Inside."),
         count(SECRET)
     );
@@ -921,9 +939,7 @@ fn a_folder_that_replaces_a_folder_above_the_root_between_two_calls_gives_no_acc
 fn find_and_edit_during_a_swap_above_the_root_touch_nothing_outside_the_root() {
     use rustix::fs::{CWD, Dir, Mode, OFlags, RenameFlags, open, renameat_with};
     use std::collections::BTreeSet;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Instant;
-
+    use std::sync::mpsc::{TryRecvError, channel};
     const ROUNDS: usize = 300;
     const TEXT: &str = "Pay in 30 days.\n";
     let mut failures = Vec::new();
@@ -958,8 +974,8 @@ fn find_and_edit_during_a_swap_above_the_root_touch_nothing_outside_the_root() {
         let before = list(&outside_root);
         let hash = "34c49d07c0d5f027b33aaa84ad46ea5a19e67e19819d829a8ead25ba1faf6a31";
         let init = request("initialize", json!({"protocolVersion": LATEST}));
-        let calls = (0..ROUNDS)
-            .flat_map(|round| {
+        let input = |rounds: std::ops::Range<usize>| -> String {
+            let calls = rounds.flat_map(|round| {
                 [
                     call("find", json!({"path": ".", "query": "OUTSIDE"})),
                     call("find", json!({"path": ".", "query": "Pay"})),
@@ -973,49 +989,51 @@ fn find_and_edit_during_a_swap_above_the_root_touch_nothing_outside_the_root() {
                     ),
                 ]
             });
-        let input: String = std::iter::once(init)
-            .chain(calls)
-            .map(|message| format!("{message}\n"))
-            .collect();
+            std::iter::once(init.clone())
+                .chain(calls)
+                .map(|message| format!("{message}\n"))
+                .collect()
+        };
         let target = work.dir.join(other);
         let swap = || renameat_with(CWD, &above, CWD, &target, RenameFlags::EXCHANGE).unwrap();
-        let is_done = AtomicBool::new(false);
-        let (replies, seen) = std::thread::scope(|scope| {
-            scope.spawn(|| {
-                let pause = |nanos| {
-                    let start = Instant::now();
-                    while start.elapsed().as_nanos() < nanos {
-                        std::hint::spin_loop();
-                    }
-                };
-                let mut turn = 0;
-                while !is_done.load(Ordering::Relaxed) {
-                    turn += 1;
-                    swap();
-                    pause(turn * 7_919 % 400_000);
-                    swap();
-                    pause(turn * 150_013 % 15_000_000);
-                }
-            });
-            let watcher = scope.spawn(|| {
+        let mut replies = Vec::new();
+        let seen = std::thread::scope(|scope| {
+            let (done, stop) = channel::<()>();
+            let outside = &outside_root;
+            let watcher = scope.spawn(move || {
                 let mut seen = BTreeSet::new();
-                while !is_done.load(Ordering::Relaxed) {
-                    seen.extend(list(&outside_root));
+                while matches!(stop.try_recv(), Err(TryRecvError::Empty)) {
+                    seen.extend(list(outside));
+                    std::thread::yield_now();
                 }
                 seen
             });
-            let mut output = Vec::new();
-            let served = serve_stream(&server, &mut input.as_bytes(), &mut output);
-            is_done.store(true, Ordering::Relaxed);
-            served.unwrap();
-            (String::from_utf8(output).unwrap(), watcher.join().unwrap())
+            during_swaps(
+                ROUNDS,
+                |turn| {
+                    swap();
+                    std::thread::park_timeout(std::time::Duration::from_nanos(
+                        turn * 7_919 % 400_000,
+                    ));
+                    swap();
+                },
+                |batch| {
+                    let input = input(batch);
+                    let mut output = Vec::new();
+                    serve_stream(&server, &mut input.as_bytes(), &mut output).unwrap();
+                    replies.extend(
+                        std::str::from_utf8(&output)
+                            .unwrap()
+                            .lines()
+                            .skip(1)
+                            .map(|line| serde_json::from_str::<Value>(line).unwrap()),
+                    );
+                },
+            );
+            drop(done);
+            watcher.join().unwrap()
         });
-        let replies: Vec<Value> = replies
-            .lines()
-            .skip(1)
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(replies.len(), 4 * ROUNDS, "{other}");
+        assert_eq!(replies.len(), 4 * (ROUNDS + 1), "{other}");
         let passed = |kind: usize| {
             let calls = replies.iter().skip(kind).step_by(4);
             calls.filter(|r| r["result"]["isError"] == false).count()
@@ -1029,7 +1047,8 @@ fn find_and_edit_during_a_swap_above_the_root_touch_nothing_outside_the_root() {
         let new: Vec<_> = seen.union(&list(&outside_root)).cloned().collect();
         let new: Vec<_> = new.iter().filter(|name| !before.contains(*name)).collect();
         println!(
-            "{other}: {passed:?} of {ROUNDS} calls passed, {} leaks, new outside {new:?}",
+            "{other}: {passed:?} of {} calls passed, {} leaks, new outside {new:?}",
+            ROUNDS + 1,
             leaks.len()
         );
         let mut kept = ["a.md", "same.md", "sub/b.md"].into_iter();

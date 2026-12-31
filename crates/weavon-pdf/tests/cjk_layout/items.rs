@@ -1361,6 +1361,9 @@ fn item11_cjk_emphasis_is_upright_and_bold_uses_real_bold_face() {
     // 2. When the system has a real bold companion (macOS Hiragino Sans W3/W6
     //    or Songti Regular/Bold), CJK strong uses the real bold face with zero
     //    synthetic `2 Tr` stroke.
+    if !super::system_page::has_japanese_font() {
+        return;
+    }
     let mut ja_meta = Meta::default();
     ja_meta
         .0
@@ -1655,10 +1658,23 @@ fn item6_mutation_killers_prove_indivisible_pairs_emphasis_coords_and_kanjiskip_
 fn item9_default_no_option_font_selection_for_all_four_cjk_languages() {
     // Test exactly what a CLI user gets with NO font options (`CJKmainfont` /
     // `mainfont` omitted) for `ja`, `zh-CN`, `zh-TW`, and `ko`.
-    let has_macos_hiragino = Path::new("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc").exists()
-        || Path::new("/System/Library/Fonts/ヒラギノ明朝 ProN.ttc").exists();
-    let has_linux_noto = Path::new("/usr/share/fonts/opentype/noto").exists()
-        || Path::new("/usr/share/fonts/truetype/noto").exists();
+    if !super::system_page::system_fonts_enabled() {
+        return;
+    }
+    let has_macos_hiragino = Path::new("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc").is_file()
+        || Path::new("/System/Library/Fonts/ヒラギノ明朝 ProN.ttc").is_file();
+    let has_linux_noto = [
+        "/usr/share/fonts/opentype/noto",
+        "/usr/share/fonts/truetype/noto",
+        "/usr/share/fonts/noto-cjk",
+        "/usr/share/fonts/google-noto-cjk",
+    ]
+    .iter()
+    .any(|dir| {
+        ["NotoSansCJK-Regular.ttc", "NotoSerifCJK-Regular.ttc"]
+            .iter()
+            .any(|file| Path::new(dir).join(file).is_file())
+    });
 
     for (lang, sample) in [
         ("ja", "日本語の組版と改行処理を確認します。"),
@@ -1695,7 +1711,12 @@ fn item9_default_no_option_font_selection_for_all_four_cjk_languages() {
                 "`ja` default must not fall back to ArialUnicodeMS when Hiragino is installed"
             );
         }
-        if has_macos_hiragino || has_linux_noto {
+        let mac_font = match lang {
+            "ko" => "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+            "ja" => "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
+            _ => "/System/Library/Fonts/STHeiti Medium.ttc",
+        };
+        if Path::new(mac_font).is_file() || has_linux_noto {
             assert_eq!(
                 missing,
                 0,

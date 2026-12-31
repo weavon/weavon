@@ -391,7 +391,20 @@ fn a_table_can_use_the_whole_output_limit() {
 
 #[test]
 fn a_tall_cell_stops_at_a_cancel() {
-    let lines = vec![vec![string("a")]; 40_000];
+    struct CancelOnRaw(CancelToken);
+    impl weavon_core::Host for CancelOnRaw {
+        fn show_log_message(&mut self, message: &weavon_core::LogMessage) {
+            if matches!(message, weavon_core::LogMessage::InlineNotRendered(_)) {
+                self.0.cancel();
+            }
+        }
+    }
+
+    let mut lines = vec![vec![string("a")]; 40_000];
+    lines[1].push(Inline::raw_inline(
+        weavon_ast::Format::new("html"),
+        "<br>".into(),
+    ));
     let mut cells = vec![para("b"); 100];
     cells.push(Block::LineBlock(lines));
     let doc = doc(vec![table(
@@ -404,14 +417,11 @@ fn a_tall_cell_stops_at_a_cancel() {
     render(&doc, &options, &mut Context::pure()).expect("RST output");
     let whole = start.elapsed();
 
-    let mut context = Context::pure();
     let token = CancelToken::default();
-    context.set_cancel_token(Some(token.clone()));
+    let mut context = Context::new(Box::new(CancelOnRaw(token.clone())));
+    context.state.verbosity = weavon_core::Verbosity::Info;
+    context.set_cancel_token(Some(token));
     let start = std::time::Instant::now();
-    let cancel = std::thread::spawn(move || {
-        std::thread::sleep(whole / 4);
-        token.cancel();
-    });
     assert!(matches!(
         render(&doc, &options, &mut context),
         Err(Error::Cancelled)
@@ -419,7 +429,6 @@ fn a_tall_cell_stops_at_a_cancel() {
     if std::env::var_os("WEAVON_TIMING").is_some() {
         assert!(start.elapsed() < whole * 3 / 4);
     }
-    cancel.join().expect("cancel thread");
 }
 
 #[test]

@@ -18,6 +18,7 @@ const SYSTEM_FACES: (&[&str], &[&str]) = (
 const SYSTEM_FACES: (&[&str], &[&str]) = (
     &[
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
     ],
@@ -25,6 +26,15 @@ const SYSTEM_FACES: (&[&str], &[&str]) = (
 );
 #[cfg(not(any(unix, target_os = "windows")))]
 const SYSTEM_FACES: (&[&str], &[&str]) = (&[], &[]);
+
+pub(super) fn system_fonts_enabled() -> bool {
+    !std::env::var_os("WEAVON_NO_SYSTEM_FONTS")
+        .is_some_and(|value| !value.is_empty() && value != "0")
+}
+
+pub(super) fn has_japanese_font() -> bool {
+    system_fonts_enabled() && SYSTEM_FACES.0.iter().any(|file| Path::new(file).is_file())
+}
 
 const MAX_BYTES: usize = 200_000;
 
@@ -71,7 +81,7 @@ fn compact(text: &str) -> String {
 #[test]
 fn a_japanese_page_with_the_system_font_is_one_small_subset_page() {
     let (files, faces) = SYSTEM_FACES;
-    if !files.iter().any(|file| Path::new(file).is_file()) {
+    if !has_japanese_font() {
         eprintln!("skipped: no Japanese system font of {files:?}");
         return;
     }

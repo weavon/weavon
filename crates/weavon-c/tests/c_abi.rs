@@ -764,30 +764,48 @@ fn convert_ex_stops_when_pre_cancelled_or_with_active_token() {
 
 #[test]
 #[allow(unsafe_code, reason = "calls the C ABI of `weavon-c`")]
-fn convert_ex_observes_timeout_and_cross_thread_cancel() {
-    // A multi-page Markdown input takes long enough to render to embedded PDF
+fn progress_observes_timeout_and_cross_thread_cancel() {
+    // Keep the conversion worker waiting at the first progress callback so
     // that a 1 ms timeout and a cross-thread cancel trigger reliably.
-    let mut big = String::with_capacity(500_000);
-    for i in 0..2_000 {
-        big.push_str(&format!(
-            "## Section {i}\n\nParagraph {i} with *emphasis*, **strong**, and `code` text.\n\n"
-        ));
+    unsafe extern "C" fn stop(
+        _: *const weavon_c::WeavonProgressEvent,
+        data: *mut std::ffi::c_void,
+    ) {
+        if data.is_null() {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1);
+            while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
+                std::thread::park_timeout(left);
+            }
+        } else {
+            // SAFETY: the caller passes a live token and releases it after this call.
+            unsafe { weavon_cancel_token_cancel(data.cast()) };
+        }
     }
-    let input = big.as_bytes();
+
+    let input = b"# Chapter\n";
     let (from, to_pdf) = (c("markdown"), c("pdf"));
 
-    let mut timeout_opts = weavon_convert_options_default();
-    timeout_opts.timeout_ms = 1;
-    // SAFETY: pointers come from live buffers and C strings.
-    let timed_out = take(unsafe {
-        weavon_convert_ex(
-            input.as_ptr(),
-            input.len(),
-            from.as_ptr(),
-            to_pdf.as_ptr(),
-            &timeout_opts,
-        )
-    });
+    let convert = |timeout_ms, token: *mut weavon_c::WeavonCancelToken| {
+        let mut opts = weavon_convert_options_default();
+        opts.timeout_ms = timeout_ms;
+        opts.cancel_token = token;
+        // SAFETY: the buffers and optional token stay live through the callback.
+        take(unsafe {
+            weavon_c::weavon_convert_with_diagnostics(
+                input.as_ptr(),
+                input.len(),
+                from.as_ptr(),
+                to_pdf.as_ptr(),
+                &opts,
+                ptr::null(),
+                0,
+                Some(stop),
+                token.cast(),
+                ptr::null_mut(),
+            )
+        })
+    };
+    let timed_out = convert(1, ptr::null_mut());
     assert_eq!(
         timed_out.status, WEAVON_ERR_TIMEOUT,
         "{:?}",
@@ -797,26 +815,8 @@ fn convert_ex_observes_timeout_and_cross_thread_cancel() {
 
     let token = weavon_cancel_token_new();
     assert!(!token.is_null());
-    let token_addr = token as usize;
-    let canceller = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-        // SAFETY: `token` remains alive until after `canceller.join()` below.
-        unsafe { weavon_cancel_token_cancel(token_addr as *mut weavon_c::WeavonCancelToken) };
-    });
-    let mut cancel_opts = weavon_convert_options_default();
-    cancel_opts.cancel_token = token;
-    // SAFETY: pointers come from live buffers, C strings, and a live token.
-    let cancelled = take(unsafe {
-        weavon_convert_ex(
-            input.as_ptr(),
-            input.len(),
-            from.as_ptr(),
-            to_pdf.as_ptr(),
-            &cancel_opts,
-        )
-    });
-    canceller.join().unwrap();
-    // SAFETY: both threads are done with `token`.
+    let cancelled = convert(0, token);
+    // SAFETY: the worker and callback have both returned.
     unsafe { weavon_cancel_token_free(token) };
     assert_eq!(
         cancelled.status, WEAVON_ERR_CANCELLED,

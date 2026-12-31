@@ -968,29 +968,33 @@ mod tests {
     }
 
     #[test]
-    fn convert_ex_observes_cancellation_from_another_thread() {
-        let token = WeavonCancelToken {
+    fn the_caller_can_cancel_a_csv_conversion_at_the_first_stage() {
+        unsafe extern "C" fn cancel(_: *const WeavonProgressEvent, data: *mut c_void) {
+            // SAFETY: the caller keeps the token alive until the conversion returns.
+            unsafe { weavon_cancel_token_cancel(data.cast()) };
+        }
+        let mut token = WeavonCancelToken {
             inner: CancelToken::new(),
         };
         let mut opts = weavon_convert_options_default();
-        opts.cancel_token = &token;
-        let input = "name,value\n".repeat(65_536);
-        let signal = token.inner.clone();
-        let worker = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(1));
-            signal.cancel();
-        });
+        let data = ptr::from_mut(&mut token);
+        opts.cancel_token = data;
+        let input = b"name,value\n";
         // SAFETY: The input, options and token outlive the conversion.
         let mut result = unsafe {
-            weavon_convert_ex(
+            weavon_convert_with_diagnostics(
                 input.as_ptr(),
                 input.len(),
                 c"csv".as_ptr(),
                 c"html".as_ptr(),
                 &opts,
+                ptr::null(),
+                0,
+                Some(cancel),
+                data.cast(),
+                ptr::null_mut(),
             )
         };
-        worker.join().unwrap();
         assert_eq!(result.status, WEAVON_ERR_CANCELLED);
         assert!(result.data.is_null());
         // SAFETY: The conversion returned this result and the test frees it once.
