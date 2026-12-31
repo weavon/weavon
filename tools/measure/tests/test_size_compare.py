@@ -135,10 +135,10 @@ class Checkout:
 
 
 class Compare(unittest.TestCase):
-    def test_each_commit_builds_with_its_own_feature_sets_and_the_checkout_goes_back(self):
+    def test_both_commits_build_with_the_requested_feature_set_and_the_checkout_goes_back(self):
         with Checkout() as c:
             base_bytes, candidate_bytes = 1_000, 1_500
-            base = c.commit(base_bytes, "")
+            base = c.commit(base_bytes, "next = []\n")
             candidate = c.commit(candidate_bytes, "next = []\n")
             result = c.run("--base", base, "--candidate", "work", "--features", "next")
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -148,10 +148,20 @@ class Compare(unittest.TestCase):
                 result.stdout,
             )
             record = json.loads((c.root / "out" / f"{TARGET}.json").read_text(encoding="utf-8"))
-            self.assertEqual(record["base"], {"ref": base, "commit": base, "features": "default", "bytes": base_bytes})
+            self.assertEqual(record["base"], {"ref": base, "commit": base, "features": "next", "bytes": base_bytes})
             self.assertEqual(record["candidate"], {"ref": "work", "commit": candidate, "features": "next", "bytes": candidate_bytes})
             builds = c.log.read_text(encoding="utf-8").splitlines()
-            self.assertEqual([b.endswith("--features next") for b in builds], [False, True])
+            self.assertEqual([b.endswith("--features next") for b in builds], [True, True])
+            self.assertEqual(c.git("rev-parse", "--abbrev-ref", "HEAD"), "work")
+
+    def test_a_commit_without_the_requested_feature_fails_loudly_and_the_checkout_goes_back(self):
+        with Checkout() as c:
+            base = c.commit(1_000, "")
+            c.commit(1_500, "next = []\n")
+            result = c.run("--base", base, "--candidate", "work", "--features", "next")
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("does not declare feature 'next'", result.stderr)
+            self.assertFalse((c.root / "out").exists())
             self.assertEqual(c.git("rev-parse", "--abbrev-ref", "HEAD"), "work")
 
     def test_a_failed_build_is_an_error_and_the_checkout_goes_back(self):
