@@ -1,6 +1,6 @@
 //! Typed Office operations over document bytes.
 
-use crate::document_tools::{AddressedDocument, ExtractError, TextSpan};
+use crate::document_tools::{AddressedDocument, SelectionError, TextSpan};
 use crate::locator::{PageNo, Part};
 use crate::revision::{Receipt, Sha256Digest};
 use crate::{Context, Error};
@@ -211,12 +211,11 @@ fn target(t: &DocxTarget, bytes: &[u8], source: &str) -> Result<EditTarget, Erro
 fn spans(bytes: &[u8], source: &str, part: Option<&Part>) -> Result<Vec<TextSpan>, Error> {
     let mut cx = Context::native();
     let doc = AddressedDocument::read(bytes, Some(source), Some("docx"), false, false, &mut cx)?;
+    let addr = || part.map_or_else(|| source.to_owned(), |p| format!("{source}#{p}"));
     doc.word_spans(part, &cx).map_err(|e| match e {
-        ExtractError::Address(reason) => crate::error::unresolved(
-            &part.map_or_else(|| source.to_owned(), |p| format!("{source}#{p}")),
-            &reason,
-        ),
-        ExtractError::Write(error) => error,
+        SelectionError::Ambiguous(reason) => crate::error::ambiguous(&addr(), &reason),
+        SelectionError::Address(reason) => crate::error::unresolved(&addr(), &reason),
+        SelectionError::Write(error) => error,
     })
 }
 
@@ -365,7 +364,7 @@ pub fn execute(
         if ops.len() == 1 {
             error
         } else {
-            app(format_args!("Operation {}: {error}", index + 1))
+            crate::error::with_prefix(error, &format!("Operation {}: ", index + 1))
         }
     };
     let mut choices = Vec::new();

@@ -82,6 +82,18 @@ fn runs_match_pandoc() {
         "\\text{\\textasciitilde{}x}"
     );
     assert_eq!(
+        tex("<m:r><m:rPr><m:nor/></m:rPr><m:t>a\u{2009}b</m:t></m:r>"),
+        "\\text{a\\,b}"
+    );
+    assert_eq!(
+        tex("<m:r><m:rPr><m:nor/></m:rPr><m:t>a\u{2007}b</m:t></m:r>"),
+        "\\text{a\\enspace{}b}"
+    );
+    assert_eq!(
+        tex("<m:r><m:rPr><m:nor/></m:rPr><m:t>a\u{202F}b</m:t></m:r>"),
+        "\\text{a\\,b}"
+    );
+    assert_eq!(
         tex("<m:r><m:rPr><m:nor m:val=\"0\"/></m:rPr><m:t>x</m:t></m:r>"),
         "\\text{x}"
     );

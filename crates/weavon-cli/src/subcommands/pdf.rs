@@ -30,7 +30,7 @@ pub(super) fn run(args: &[String], mode: crate::JsonMode) -> Result<i32> {
     match args.first().map(String::as_str) {
         None | Some("info") => {}
         Some("forms") => return forms::list(&args[1..], json),
-        Some("verify-redaction") => return redact::check(&args[1..]),
+        Some("verify-redaction") => return redact::check(&args[1..], json),
         Some("redact") => {
             let job = super::redact::job_id()?;
             edit::run(args).map_err(|e| super::redact::private_error(e, mode.enabled()))?;

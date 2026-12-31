@@ -264,10 +264,10 @@ fn text_tokens(text: &str) -> Vec<Tok> {
             '\\' => Some(lit("\\textbackslash{}")),
             '~' => Some(lit("\\textasciitilde{}")),
             '^' => Some(lit("\\textasciicircum{}")),
-            '\u{2009}' => Some(cs("\\,")),
+            '\u{2009}' | '\u{202F}' => Some(lit("\\,")),
             '\u{00A0}' => Some(lit("~")),
             '\u{2003}' => Some(lit("\\quad{}")),
-            '\u{2002}' => Some(lit("\\enspace{}")),
+            '\u{2002}' | '\u{2007}' => Some(lit("\\enspace{}")),
             '{' | '}' | '#' | '$' | '%' | '&' | '_' => {
                 plain.push('\\');
                 plain.push(ch);

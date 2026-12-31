@@ -203,6 +203,9 @@ fn omml_equations_match_pandoc_315_structures_and_styles() {
         r#"<w:p><m:oMath><m:r><m:rPr><m:sty m:val="i"/><m:scr m:val="script"/></m:rPr><m:t>x</m:t></m:r></m:oMath></w:p>"#,
         r#"<w:p><m:oMath><m:r><m:rPr><m:sty m:val="b"/><m:scr m:val="double-struck"/></m:rPr><m:t>x</m:t></m:r></m:oMath></w:p>"#,
         r#"<w:p><m:oMath><m:r><m:rPr><m:nor/></m:rPr><m:t>~x</m:t></m:r></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:r><m:rPr><m:nor/></m:rPr><m:t>a&#x2009;b</m:t></m:r></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:r><m:rPr><m:nor/></m:rPr><m:t>a&#x2007;b</m:t></m:r></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:r><m:rPr><m:nor/></m:rPr><m:t>a&#x202F;b</m:t></m:r></m:oMath></w:p>"#,
         r#"<w:p><m:oMath><m:sSup><m:e><m:r><m:t>&#x2061;</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:oMath></w:p>"#,
         r#"<w:p><m:oMath><m:eqArr><m:e><m:r><m:t>a</m:t></m:r><m:r><m:rPr><m:sty m:val="b"/></m:rPr><m:t>&amp;</m:t></m:r><m:r><m:t>b</m:t></m:r></m:e></m:eqArr></m:oMath></w:p>"#,
     );
@@ -222,6 +225,9 @@ fn omml_equations_match_pandoc_315_structures_and_styles() {
             "\\mathcal{x}",
             "\\mathbb{x}",
             "\\text{\\textasciitilde{}x}",
+            "\\text{a\\,b}",
+            "\\text{a\\enspace{}b}",
+            "\\text{a\\,b}",
             "{}^{2}",
             "\\begin{aligned}\na & b\n\\end{aligned}",
         ]

@@ -31,7 +31,7 @@ use weavon_scene::SceneDoc;
 
 use crate::WEAVON_VERSION;
 use crate::formats;
-use crate::parts::{self, PartError, Pieces, sheets};
+use crate::parts::{self, PartError, PartErrorKind, Pieces, sheets};
 use crate::pipeline::read_bytes;
 pub use crate::rag::upper_token_estimate;
 use crate::rag::upper_token_estimate_with_check;
@@ -60,15 +60,55 @@ pub enum ExtractError {
     Write(Error),
 }
 
-impl ExtractError {
-    /// Returns `true` when the address matched more than one part.
-    pub fn is_ambiguous(&self) -> bool {
-        matches!(
-            self,
-            Self::Address(msg)
-                if msg.contains(" headings or clauses with the number ")
-                    || msg.contains(" names more than one ")
-        )
+/// Structured reason an addressed document operation failed.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum SelectionError {
+    /// The address is not valid, names another source, or names no part.
+    Address(String),
+    /// The address matched more than one part or block.
+    Ambiguous(String),
+    /// Weavon could not read or write the document.
+    Write(Error),
+}
+
+impl From<Error> for SelectionError {
+    fn from(error: Error) -> Self {
+        Self::Write(error)
+    }
+}
+
+impl From<PartError> for SelectionError {
+    fn from(error: PartError) -> Self {
+        let (PartError::Address(text) | PartError::TooLarge(text)) = error;
+        Self::Address(text)
+    }
+}
+
+impl From<PartErrorKind> for SelectionError {
+    fn from(error: PartErrorKind) -> Self {
+        match error {
+            PartErrorKind::Ambiguous(text) => Self::Ambiguous(text),
+            PartErrorKind::Address(text) | PartErrorKind::TooLarge(text) => Self::Address(text),
+        }
+    }
+}
+
+impl From<SelectionError> for ExtractError {
+    fn from(error: SelectionError) -> Self {
+        match error {
+            SelectionError::Address(text) | SelectionError::Ambiguous(text) => Self::Address(text),
+            SelectionError::Write(error) => Self::Write(error),
+        }
+    }
+}
+
+impl From<ExtractError> for SelectionError {
+    fn from(error: ExtractError) -> Self {
+        match error {
+            ExtractError::Address(text) => Self::Address(text),
+            ExtractError::Write(error) => Self::Write(error),
+        }
     }
 }
 
@@ -254,9 +294,21 @@ impl AddressedDocument {
     /// The address is invalid, names another file, or does not name one block
     /// of this document.
     pub fn resolve_block(&self, address: &str) -> Result<usize, ExtractError> {
+        self.resolve_block_checked(address).map_err(Into::into)
+    }
+
+    /// Resolves `address` to one block index while keeping missing and
+    /// ambiguous errors distinct.
+    ///
+    /// # Errors
+    ///
+    /// [`SelectionError::Ambiguous`] when `address` matches more than one block,
+    /// [`SelectionError::Address`] when invalid or unmatched, or
+    /// [`SelectionError::Write`] on a reader failure.
+    pub fn resolve_block_checked(&self, address: &str) -> Result<usize, SelectionError> {
         let part = self.part(address)?;
         let cx = self.again.context();
-        let found = self.find(&part, &cx)?;
+        let found = self.find_checked(&part, &cx)?;
         let layout = self.layout(&cx)?;
         let blocks = match layout {
             Layout::Sheets(book) => {
@@ -268,19 +320,24 @@ impl AddressedDocument {
             }
             _ => layout.blocks(&part, &found),
         };
-        let reason = match *blocks {
+        let (ambiguous, reason) = match *blocks {
             [block] if !matches!(found, Found::Clauses(..)) => return Ok(block),
-            [_] => "a part of one block",
-            [] => "no whole block of the document",
-            _ => "more than one block",
+            [_] => (false, "a part of one block"),
+            [] => (false, "no whole block of the document"),
+            _ => (true, "more than one block"),
         };
-        Err(ExtractError::Address(weavon_ast::join_text!(
+        let message = weavon_ast::join_text!(
             "the address `",
             address,
             "` names ",
             reason,
             "; give the address of one block that `inspect` lists"
-        )))
+        );
+        Err(if ambiguous {
+            SelectionError::Ambiguous(message)
+        } else {
+            SelectionError::Address(message)
+        })
     }
 
     fn part(&self, address: &str) -> Result<Part, ExtractError> {
@@ -345,6 +402,10 @@ impl AddressedDocument {
     }
 
     fn find(&self, part: &Part, cx: &Context) -> Result<Found, ExtractError> {
+        self.find_checked(part, cx).map_err(Into::into)
+    }
+
+    fn find_checked(&self, part: &Part, cx: &Context) -> Result<Found, SelectionError> {
         let path = self.revision.source_id.as_str();
         parts::check_family(path, &self.family, part)?;
         let own = match (self.layout(cx)?, part) {
@@ -365,7 +426,7 @@ impl AddressedDocument {
                 .ok_or_else(|| parts::no_part(path, part, None))
         };
         if let Part::Heading { .. } = part {
-            let section = self.pieces(cx)?.select(path, part)?;
+            let section = self.pieces(cx)?.select_checked(path, part)?;
             let (Some(first), Some(last)) = (section.texts.first(), section.texts.last()) else {
                 return Err(parts::no_part(path, part, None).into());
             };
@@ -465,10 +526,27 @@ impl AddressedDocument {
         address: Option<&str>,
         cx: &Context,
     ) -> Result<String, ExtractError> {
+        self.inspect_part_checked(sources, address, cx)
+            .map_err(Into::into)
+    }
+
+    /// Lists the blocks that `address` names, keeping missing and ambiguous
+    /// errors distinct.
+    ///
+    /// # Errors
+    ///
+    /// [`SelectionError::Ambiguous`], [`SelectionError::Address`], or
+    /// [`SelectionError::Write`].
+    pub fn inspect_part_checked(
+        &self,
+        sources: &SourceMap,
+        address: Option<&str>,
+        cx: &Context,
+    ) -> Result<String, SelectionError> {
         let blocks = match address {
             Some(address) => {
                 let part = self.part(address)?;
-                let found = self.find(&part, cx)?;
+                let found = self.find_checked(&part, cx)?;
                 self.layout(cx)?.blocks(&part, &found)
             }
             None => (0..self.doc.blocks.len()).collect(),

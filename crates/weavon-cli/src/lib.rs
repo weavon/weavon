@@ -743,6 +743,7 @@ fn run_native_with_origin(
         compat_explicit,
         native::config::ProjectConfig::Find,
         weavon::Host::as_dyn(&mut weavon::NativeHost),
+        json,
     )?;
     match run {
         NativeRun::Exit(code) => Ok(code),
@@ -781,7 +782,7 @@ pub(crate) fn native_settings(
     project: native::config::ProjectConfig,
     host: &mut dyn weavon::Host,
 ) -> Result<NativeRun> {
-    Ok(native_settings_with_origin(program, rest, false, project, host)?.0)
+    Ok(native_settings_with_origin(program, rest, false, project, host, JsonMode::Off)?.0)
 }
 
 fn native_settings_with_origin(
@@ -790,6 +791,7 @@ fn native_settings_with_origin(
     compat_explicit: bool,
     project: native::config::ProjectConfig,
     host: &mut dyn weavon::Host,
+    json: JsonMode,
 ) -> Result<(NativeRun, bool)> {
     let parsed = opts::parse_with_native(rest, native::native_options());
     check_parsed(&parsed, CompatMode::Native)?;
@@ -914,7 +916,12 @@ fn native_settings_with_origin(
         }
     }
     if settings.native.print_config {
-        write_output(native::config::print(config, &parsed, &settings).as_bytes())?;
+        let out = if json == JsonMode::Output {
+            native::config::print_json(config, &parsed, &settings)
+        } else {
+            native::config::print(config, &parsed, &settings)
+        };
+        write_output(out.as_bytes())?;
         return Ok((NativeRun::Exit(0), false));
     }
     let after_separator = parsed.first_positional_after_separator;

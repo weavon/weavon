@@ -530,6 +530,161 @@ fn parse_wrap(value: &str) -> Option<WrapOption> {
 /// Returns the text of `--print-config`: the project settings with the
 /// values of the command line and the origin of each value.
 pub fn print(config: Option<ExtendedConfig>, parsed: &Parsed, settings: &Settings) -> String {
+    format_extended_config(&resolve_for_print(config, parsed, settings))
+}
+
+/// Returns the JSON report for `inspect config --json` / `--print-config --json`.
+#[cold]
+#[inline(never)]
+pub fn print_json(config: Option<ExtendedConfig>, parsed: &Parsed, settings: &Settings) -> String {
+    let extended = resolve_for_print(config, parsed, settings);
+    let cfg = &extended.base;
+    let origin = |key: &str| {
+        cfg.origins
+            .get(key)
+            .or_else(|| {
+                (key == "lua-filters")
+                    .then(|| cfg.origins.get("filters"))
+                    .flatten()
+            })
+            .map_or_else(|| ConfigOrigin::BuiltIn.to_string(), ToString::to_string)
+    };
+    let mut active_keys: Vec<String> = Vec::new();
+    let mut w = weavon::ast::json::JsonWriter::new();
+    w.object(|w| {
+        w.field_str("schema", "weavon.inspect.config")
+            .field_str("schema_version", "1.0")
+            .field_opt_str("config_path", cfg.config_path.as_deref())
+            .field("profiles", |w| {
+                w.array(|w| {
+                    for profile in &cfg.available_profiles {
+                        w.item_str(profile);
+                    }
+                });
+            })
+            .field("settings", |w| {
+                w.object(|w| {
+                    for (key, value) in [
+                        ("from", cfg.from.as_deref()),
+                        ("to", cfg.to.as_deref()),
+                        ("output-file", cfg.output_file.as_deref()),
+                        ("output-dir", cfg.output_dir.as_deref()),
+                        ("title", cfg.title.as_deref()),
+                        ("pdf-engine", cfg.pdf_engine.as_deref()),
+                        ("pdf-preset", extended.pdf_preset.as_deref()),
+                        ("pdf-standard", extended.pdf_standard.as_deref()),
+                        (
+                            "pdf-fallback",
+                            extended.pdf_fallback.map(PdfFallback::as_str),
+                        ),
+                        ("wrap", cfg.wrap.as_deref()),
+                        ("base-url", cfg.base_url.as_deref()),
+                        ("diagnostics", cfg.diagnostics.as_deref()),
+                        ("filter-api", cfg.filter_api.as_deref()),
+                        ("compat", cfg.compat.as_deref()),
+                        ("csl", cfg.csl.as_deref()),
+                        ("reference-doc", cfg.reference_doc.as_deref()),
+                        ("epub-cover-image", extended.epub_cover_image.as_deref()),
+                    ] {
+                        if let Some(value) = value {
+                            w.field_str(key, value);
+                            active_keys.push(key.to_owned());
+                        }
+                    }
+                    for (key, value) in [
+                        ("standalone", cfg.standalone),
+                        ("search", cfg.search),
+                        ("toc", cfg.toc),
+                        ("number-sections", cfg.number_sections),
+                        ("docx-live-fields", extended.docx_live_fields),
+                        ("clean", cfg.clean),
+                        ("main-content", cfg.main_content),
+                        ("keep-going", cfg.keep_going),
+                        ("emit-llms-txt", cfg.emit_llms_txt),
+                        ("optimize-assets", cfg.optimize_assets),
+                    ] {
+                        if let Some(value) = value {
+                            w.field_bool(key, value);
+                            active_keys.push(key.to_owned());
+                        }
+                    }
+                    for (key, value) in [
+                        ("columns", cfg.columns),
+                        ("jobs", cfg.jobs),
+                        (
+                            "max-image-width",
+                            cfg.max_image_width.map(|width| width as usize),
+                        ),
+                    ] {
+                        if let Some(value) = value {
+                            w.field_usize(key, value);
+                            active_keys.push(key.to_owned());
+                        }
+                    }
+                    for (key, items) in [
+                        ("author", &cfg.author),
+                        ("chapters", &cfg.chapters),
+                        ("input-files", &extended.input_files),
+                        ("epub-fonts", &extended.epub_fonts),
+                        ("bibliography", &cfg.bibliography),
+                        ("include-in-header", &cfg.include_in_header),
+                        ("syntax-definitions", &cfg.syntax_definitions),
+                        ("filters", &cfg.filters),
+                        ("lua-filters", &cfg.lua_filters),
+                    ] {
+                        if !items.is_empty() {
+                            w.field(key, |w| {
+                                w.array(|w| {
+                                    for item in items {
+                                        w.item_str(item);
+                                    }
+                                });
+                            });
+                            active_keys.push(key.to_owned());
+                        }
+                    }
+                    if !cfg.targets.is_empty() {
+                        w.field("targets", |w| {
+                            w.array(|w| {
+                                for target in &cfg.targets {
+                                    w.item_str(&target.format);
+                                }
+                            });
+                        });
+                        active_keys.push("targets".to_owned());
+                    }
+                    for (key, map) in [("metadata", &cfg.metadata), ("variables", &cfg.variables)] {
+                        if !map.is_empty() {
+                            w.field(key, |w| {
+                                w.object(|w| {
+                                    for (name, value) in map {
+                                        w.field_str(name, value);
+                                        active_keys.push(weavon::ast::join_text!(key, ".", name));
+                                    }
+                                });
+                            });
+                        }
+                    }
+                });
+            })
+            .field("origins", |w| {
+                w.object(|w| {
+                    for key in &active_keys {
+                        w.field_str(key, &origin(key));
+                    }
+                });
+            });
+    });
+    let mut out = w.into_string();
+    out.push('\n');
+    out
+}
+
+fn resolve_for_print(
+    config: Option<ExtendedConfig>,
+    parsed: &Parsed,
+    settings: &Settings,
+) -> ExtendedConfig {
     let mut extended = config.unwrap_or_default();
     let config = &mut extended.base;
     let typed: Vec<Opt> = parsed.actions.iter().map(|action| action.opt).collect_vec();
@@ -681,7 +836,7 @@ pub fn print(config: Option<ExtendedConfig>, parsed: &Parsed, settings: &Setting
         },
     );
     shorten_config_paths(config);
-    format_extended_config(&extended)
+    extended
 }
 
 /// Shortens config file paths in `config` relative to the current working

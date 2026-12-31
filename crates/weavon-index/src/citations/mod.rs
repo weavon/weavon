@@ -376,74 +376,80 @@ impl CitationGraph {
         out.object(|out| {
             out.field_str("schema", "weavon.citations")
                 .field_str("schema_version", "1.0");
-            out.field("documents", |out| {
-                out.array(|out| {
-                    for document in &self.documents {
-                        out.item(|out| {
-                            out.object(|out| {
-                                out.field_str("path", &document.path);
-                                out.field_str("title", &document.title);
-                                if let Some(doi) = &document.doi {
-                                    out.field_str("doi", doi);
-                                }
-                                if let Some(arxiv) = &document.arxiv {
-                                    out.field_str("arxiv", arxiv);
-                                }
-                            });
+            self.write_body_fields(out);
+        });
+        out.into_string()
+    }
+
+    /// Writes `documents`, `citations`, `cross_references`, and `unresolved`
+    /// into an open JSON object.
+    pub fn write_body_fields(&self, out: &mut JsonWriter) {
+        out.field("documents", |out| {
+            out.array(|out| {
+                for document in &self.documents {
+                    out.item(|out| {
+                        out.object(|out| {
+                            out.field_str("path", &document.path);
+                            out.field_str("title", &document.title);
+                            if let Some(doi) = &document.doi {
+                                out.field_str("doi", doi);
+                            }
+                            if let Some(arxiv) = &document.arxiv {
+                                out.field_str("arxiv", arxiv);
+                            }
                         });
-                    }
-                });
+                    });
+                }
             });
-            out.field("citations", |out| {
-                out.array(|out| {
-                    for citation in &self.citations {
-                        out.item(|out| {
-                            out.object(|out| {
-                                out.field_str("from", &citation.from);
-                                out.field_str("to", &citation.to);
-                                out.field_str("by", citation.by.name());
-                                out.field("place", |out| write_place(out, &citation.place));
-                                out.field("mentions", |out| {
-                                    out.array(|out| {
-                                        for mention in &citation.mentions {
-                                            out.item(|out| write_place(out, mention));
-                                        }
-                                    });
+        });
+        out.field("citations", |out| {
+            out.array(|out| {
+                for citation in &self.citations {
+                    out.item(|out| {
+                        out.object(|out| {
+                            out.field_str("from", &citation.from);
+                            out.field_str("to", &citation.to);
+                            out.field_str("by", citation.by.name());
+                            out.field("place", |out| write_place(out, &citation.place));
+                            out.field("mentions", |out| {
+                                out.array(|out| {
+                                    for mention in &citation.mentions {
+                                        out.item(|out| write_place(out, mention));
+                                    }
                                 });
                             });
                         });
-                    }
-                });
-            });
-            out.field("cross_references", |out| {
-                out.array(|out| {
-                    for reference in &self.cross_references {
-                        out.item(|out| {
-                            out.object(|out| {
-                                out.field_str("path", &reference.path);
-                                out.field_str("key", &reference.key);
-                                out.field("from", |out| write_place(out, &reference.from));
-                                out.field_str("to", &reference.to);
-                            });
-                        });
-                    }
-                });
-            });
-            out.field("unresolved", |out| {
-                out.array(|out| {
-                    for unresolved in &self.unresolved {
-                        out.item(|out| {
-                            out.object(|out| {
-                                out.field_str("kind", unresolved.kind.name());
-                                out.field_str("path", &unresolved.path);
-                                out.field("place", |out| write_place(out, &unresolved.place));
-                            });
-                        });
-                    }
-                });
+                    });
+                }
             });
         });
-        out.into_string()
+        out.field("cross_references", |out| {
+            out.array(|out| {
+                for reference in &self.cross_references {
+                    out.item(|out| {
+                        out.object(|out| {
+                            out.field_str("path", &reference.path);
+                            out.field_str("key", &reference.key);
+                            out.field("from", |out| write_place(out, &reference.from));
+                            out.field_str("to", &reference.to);
+                        });
+                    });
+                }
+            });
+        });
+        out.field("unresolved", |out| {
+            out.array(|out| {
+                for unresolved in &self.unresolved {
+                    out.item(|out| {
+                        out.object(|out| {
+                            out.field_str("kind", unresolved.kind.name());
+                            out.field_str("path", &unresolved.path);
+                            out.field("place", |out| write_place(out, &unresolved.place));
+                        });
+                    });
+                }
+            });
+        });
     }
 
     /// Writes the graph in the Graphviz DOT language. Each document is a

@@ -95,7 +95,8 @@ pub(crate) fn json(topic: Option<&str>) -> Result<i32> {
         matches!(name, "agent" | "exit-codes" | "exits" | "codes") || page(name).is_some()
     });
     w.object(|w| {
-        w.field_usize("schema_version", 1)
+        w.field_str("schema", "weavon.help")
+            .field_usize("schema_version", 1)
             .field_str("version", weavon::WEAVON_VERSION);
         w.field("commands", |w| {
             w.array(|w| {

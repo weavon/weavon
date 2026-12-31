@@ -622,3 +622,363 @@ fn native_features_guide_names_match_live_json_schemas() -> Result {
     assert!(guide.contains("`weavon.error`"));
     Ok(())
 }
+
+#[test]
+fn multi_operation_edit_apply_preserves_structured_error_codes() -> Result {
+    let work = Work::new("batch-edit-codes")?;
+    work.make_docx("body.docx", "Hello world.\n\nRepeat dup and dup here.\n")?;
+    for (word, expected_code, expected_exit) in
+        [("absent", "E_NO_MATCH", 4), ("dup", "E_AMBIGUOUS", 6)]
+    {
+        let ops = format!(
+            r#"[{{"op":"replace-text","at":"b1","find":"Hello","replace":"Hi"}},{{"op":"replace-text","at":"b2","find":"{word}","replace":"x"}}]"#
+        );
+        std::fs::write(work.0.join("ops.json"), ops)?;
+        let out_path = work.0.join("op.docx");
+        let _ = std::fs::remove_file(&out_path);
+        let (out, err) = work.stderr_json(&[
+            "edit",
+            "apply",
+            "body.docx",
+            "--ops",
+            "ops.json",
+            "-o",
+            "op.docx",
+            "--json",
+        ])?;
+        assert_eq!(out.status.code(), Some(expected_exit), "{word}: {err}");
+        assert_eq!(err["schema"], "weavon.error");
+        assert_eq!(err["schema_version"], 1);
+        assert_eq!(err["code"], expected_code, "{word}: {err}");
+        assert!(
+            err["message"]
+                .as_str()
+                .is_some_and(|m| m.starts_with("Operation 2: ")),
+            "{word}: {err}"
+        );
+        assert_eq!(err["address"].as_str(), Some("body.docx"), "{word}: {err}");
+        assert!(
+            err["fix"].as_str().is_some_and(|s| !s.is_empty()),
+            "{word}: {err}"
+        );
+        assert!(
+            !out_path.exists(),
+            "{word}: output file must not be created"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn filename_substrings_do_not_misclassify_missing_addresses_as_ambiguous() -> Result {
+    let work = Work::new("filename-address-code")?;
+    let tricky_files = [
+        "two headings or clauses with the number 9.md",
+        "names more than one block.md",
+    ];
+    for name in tricky_files {
+        std::fs::copy(work.0.join("notes.md"), work.0.join(name))?;
+        let target = format!("{name}#h8");
+        for cmd in ["read", "inspect"] {
+            let (out, err) = work.stderr_json(&[cmd, &target, "--error-format=json"])?;
+            assert_eq!(out.status.code(), Some(6), "{cmd} {target}: {err}");
+            assert_eq!(err["code"], "E_ADDRESS", "{cmd} {target}: {err}");
+        }
+    }
+    for cmd in ["read", "inspect"] {
+        let (out, err) = work.stderr_json(&[cmd, "dup.md#h1.1", "--error-format=json"])?;
+        assert_eq!(out.status.code(), Some(6), "{cmd} dup: {err}");
+        assert_eq!(err["code"], "E_AMBIGUOUS", "{cmd} dup: {err}");
+    }
+    Ok(())
+}
+
+#[test]
+fn json_responses_cover_config_verify_redaction_compliance_help_and_selftest() -> Result {
+    let work = Work::new("json-coverage")?;
+    let (out, cfg) = work.stdout_json(&["inspect", "config", "notes.md", "--json"])?;
+    assert!(out.status.success());
+    assert_eq!(cfg["schema"], "weavon.inspect.config");
+    assert_eq!(cfg["schema_version"], "1.0");
+    assert_eq!(cfg["settings"]["compat"], "native");
+    assert_eq!(
+        cfg["settings"]["input-files"],
+        serde_json::json!(["notes.md"])
+    );
+    assert!(cfg["origins"].is_object());
+
+    let (out, clean) = work.stdout_json(&[
+        "verify",
+        "redaction",
+        "report.pdf",
+        "--term",
+        "absent",
+        "--json",
+    ])?;
+    assert!(out.status.success(), "{clean}");
+    assert_eq!(clean["schema"], "weavon.verify.redaction");
+    assert_eq!(clean["schema_version"], "1.0");
+    assert_eq!(clean["passed"], true);
+    assert_eq!(clean["leaks"], serde_json::json!([]));
+
+    let make_pdf = work.run(&["notes.md", "-o", "secret.pdf"])?;
+    assert!(make_pdf.status.success());
+    let (out, leaked) = work.stdout_json(&[
+        "verify",
+        "redaction",
+        "secret.pdf",
+        "--term",
+        "ann@example.org",
+        "--json",
+    ])?;
+    assert_eq!(out.status.code(), Some(1), "{leaked}");
+    assert_eq!(leaked["schema"], "weavon.verify.redaction");
+    assert_eq!(leaked["schema_version"], "1.0");
+    assert_eq!(leaked["passed"], false);
+    assert!(
+        leaked["leaks"].as_array().is_some_and(|a| !a.is_empty()),
+        "{leaked}"
+    );
+
+    for (args, expected_schema) in [
+        (
+            &["check", "access", "report.pdf", "--json"][..],
+            "weavon.check.access",
+        ),
+        (
+            &["check", "archive", "report.pdf", "--json"][..],
+            "weavon.check.archive",
+        ),
+    ] {
+        let (_, compliance) = work.stdout_json(args)?;
+        assert_eq!(
+            compliance["schema"], expected_schema,
+            "{args:?}: {compliance}"
+        );
+        assert_eq!(
+            compliance["schema_version"], "1.0",
+            "{args:?}: {compliance}"
+        );
+        assert!(compliance["standard"].is_string());
+        assert!(compliance["passed"].is_boolean());
+        assert!(compliance["checks"].is_array());
+    }
+
+    let (out, licenses) = work.stdout_json(&["help", "licenses", "--json"])?;
+    assert!(out.status.success());
+    assert_eq!(licenses["schema"], "weavon.help.licenses");
+    assert_eq!(licenses["schema_version"], "1.0");
+    assert_eq!(licenses["name"], "weavon");
+    assert!(licenses["crates"].is_array());
+
+    for args in [
+        &["--help", "--json"][..],
+        &["help", "all", "--json"],
+        &["help", "agent", "--json"],
+        &["help", "codes", "--json"],
+        &["help", "exits", "--json"],
+        &["help", "old", "--json"],
+    ] {
+        let (out, help) = work.stdout_json(args)?;
+        assert!(out.status.success(), "{args:?}");
+        assert_eq!(help["schema"], "weavon.help", "{args:?}: {help}");
+        assert_eq!(help["schema_version"], 1, "{args:?}: {help}");
+    }
+
+    for args in [
+        &["selftest", "--json"][..],
+        &["doctor", "selftest", "--json"],
+    ] {
+        let (out, selftest) = work.stdout_json(args)?;
+        assert!(out.status.success(), "{args:?}");
+        assert_eq!(
+            selftest["schema"], "weavon.doctor.selftest",
+            "{args:?}: {selftest}"
+        );
+        assert_eq!(selftest["schema_version"], 1, "{args:?}: {selftest}");
+    }
+    Ok(())
+}
+
+#[test]
+fn help_json_advertised_schemas_match_live_command_output() -> Result {
+    let work = Work::new("help-schema-parity")?;
+    work.make_docx("body.docx", "Hello world.\n")?;
+    std::fs::write(
+        work.0.join("fields.json"),
+        r#"{"type":"object","properties":{"amount":{"type":"string"}},"required":["amount"]}"#,
+    )?;
+    let (_, help) = work.stdout_json(&["--help", "--json"])?;
+    let mut advertised = BTreeMap::new();
+    for item in help["tree"].as_array().ok_or("tree array")? {
+        let path = item["path"].as_str().ok_or("path")?.to_owned();
+        let schema = item["json_schema"]
+            .as_str()
+            .ok_or("json_schema")?
+            .to_owned();
+        advertised.insert(path, schema);
+    }
+
+    let cases = [
+        ("inspect", "inspect notes.md --json"),
+        ("inspect meta", "inspect meta notes.md --json"),
+        ("inspect tree", "inspect tree notes.md --json"),
+        ("inspect extensions", "inspect extensions notes.md --json"),
+        ("inspect forms", "inspect forms report.pdf --json"),
+        ("inspect citations", "inspect citations docs --json"),
+        ("inspect config", "inspect config notes.md --json"),
+        ("read", "read notes.md --json"),
+        ("grep", "grep Valid docs --json"),
+        ("extract", "extract notes.md --json"),
+        ("extract tables", "extract tables notes.md --json"),
+        (
+            "extract fields",
+            "extract fields notes.md fields.json --json",
+        ),
+        (
+            "extract pages",
+            "extract pages report.pdf 1 -o p1.pdf --json",
+        ),
+        ("index", "index docs --json"),
+        (
+            "edit text",
+            "edit text body.docx Hello Hi -o e1.docx --json",
+        ),
+        ("edit format", "edit format notes.md --check --json"),
+        (
+            "redact",
+            "redact notes.md --profile pii --dry-run --report json",
+        ),
+        ("pdf info", "pdf info report.pdf --json"),
+        ("pdf forms", "pdf forms report.pdf --json"),
+        ("pdf rotate", "pdf rotate report.pdf 90 -o rot.pdf --json"),
+        (
+            "pdf crop",
+            "pdf crop report.pdf 0 0 100 100 -o crop.pdf --json",
+        ),
+        ("pdf extract", "pdf extract report.pdf 1 -o ext.pdf --json"),
+        (
+            "pdf reorder",
+            "pdf reorder report.pdf 2,1 -o ord.pdf --json",
+        ),
+        (
+            "pdf merge",
+            "pdf merge report.pdf report.pdf -o mrg.pdf --json",
+        ),
+        ("pdf set", "pdf set report.pdf title Test -o set.pdf --json"),
+        ("pdf repair", "pdf repair report.pdf -o rep.pdf --json"),
+        (
+            "pdf stamp",
+            "pdf stamp report.pdf --text test -o stp.pdf --json",
+        ),
+        ("pdf optimize", "pdf optimize report.pdf -o opt.pdf --json"),
+        (
+            "pdf redact",
+            "pdf redact report.pdf --term Money -o red.pdf --json",
+        ),
+        (
+            "merge",
+            "merge letter.md --data rows.csv --output-dir m-out --json",
+        ),
+        ("check", "check notes.md --to html --json"),
+        ("check lint", "check lint notes.md --json"),
+        ("check audit", "check audit notes.md --to html --json"),
+        ("check fonts", "check fonts notes.md --json"),
+        ("check injection", "check injection notes.md --json"),
+        ("check citations", "check citations notes.md --json"),
+        ("check access", "check access report.pdf --json"),
+        ("check print", "check print report.pdf --json"),
+        ("check archive", "check archive report.pdf --json"),
+        ("check invoice", "check invoice report.pdf --json"),
+        ("check pdf", "check pdf report.pdf --json"),
+        ("verify signature", "verify signature report.pdf --json"),
+        (
+            "verify redaction",
+            "verify redaction report.pdf --term absent --json",
+        ),
+        ("diff", "diff notes.md docs/a.md -o written.md --json"),
+        ("diff matrix", "diff matrix notes.md docs/a.md --json"),
+        ("build", "build docs --output-dir b-out --json"),
+        ("doctor", "doctor --json"),
+        ("doctor selftest", "doctor selftest --json"),
+        ("help", "--help --json"),
+        ("help all", "help all --json"),
+        ("help agent", "help agent --json"),
+        ("help codes", "help codes --json"),
+        ("help exits", "help exits --json"),
+        ("help licenses", "help licenses --json"),
+        ("help old", "help old --json"),
+    ];
+
+    for (path, cmdline) in cases {
+        let expected = advertised
+            .get(path)
+            .ok_or_else(|| format!("missing tree entry for {path}"))?;
+        let args: Vec<&str> = cmdline.split_whitespace().collect();
+        let (_, json) = work.stdout_json(&args)?;
+        assert_eq!(
+            json["schema"].as_str(),
+            Some(expected.as_str()),
+            "tree entry `{path}` advertises `{expected}`, but `{args:?}` emitted {:?}",
+            json["schema"]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn partial_folder_reads_report_incomplete_diagnostics_for_grep_and_citations() -> Result {
+    let work = Work::new("partial-folder")?;
+    std::fs::create_dir_all(work.0.join("bad"))?;
+    std::fs::write(work.0.join("bad/a.md"), "Valid text\n")?;
+    std::fs::write(work.0.join("bad/b.pdf"), "not pdf")?;
+
+    let (grep_ok_out, grep_ok) = work.stdout_json(&["grep", "Valid", "docs", "--json"])?;
+    assert_eq!(grep_ok_out.status.code(), Some(0));
+    assert_eq!(grep_ok["complete"], true);
+    assert_eq!(grep_ok["status"], "complete");
+    assert_eq!(grep_ok["failed"], serde_json::json!([]));
+    assert!(grep_ok.get("error").is_none());
+
+    let (cite_ok_out, cite_ok) = work.stdout_json(&["inspect", "--citations", "docs", "--json"])?;
+    assert_eq!(cite_ok_out.status.code(), Some(0));
+    assert_eq!(cite_ok["complete"], true);
+    assert_eq!(cite_ok["status"], "complete");
+    assert_eq!(cite_ok["failed"], serde_json::json!([]));
+    assert!(cite_ok.get("error").is_none());
+
+    for round in ["fresh", "indexed"] {
+        if round == "indexed" {
+            let (idx_out, idx) = work.stdout_json(&["index", "bad", "--json"])?;
+            assert_eq!(idx_out.status.code(), Some(0));
+            assert_eq!(idx["complete"], false);
+            assert_eq!(idx["status"], "incomplete");
+        }
+        let (grep_out, grep) = work.stdout_json(&["grep", "Valid", "bad", "--json"])?;
+        assert_eq!(grep_out.status.code(), Some(2), "{round}: {grep}");
+        assert_eq!(grep["complete"], false, "{round}: {grep}");
+        assert_eq!(grep["status"], "incomplete", "{round}: {grep}");
+        assert_eq!(grep["error"]["code"], "E_PARTIAL", "{round}: {grep}");
+        assert_eq!(grep["failed"][0]["path"], "bad/b.pdf", "{round}: {grep}");
+        assert!(
+            grep["failed"][0]["error"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty()),
+            "{round}: {grep}"
+        );
+
+        let (cite_out, cite) = work.stdout_json(&["inspect", "--citations", "bad", "--json"])?;
+        assert_eq!(cite_out.status.code(), Some(0), "{round}: {cite}");
+        assert_eq!(cite["complete"], false, "{round}: {cite}");
+        assert_eq!(cite["status"], "incomplete", "{round}: {cite}");
+        assert_eq!(cite["error"]["code"], "E_PARTIAL", "{round}: {cite}");
+        assert_eq!(cite["failed"][0]["path"], "bad/b.pdf", "{round}: {cite}");
+        assert!(
+            cite["failed"][0]["error"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty()),
+            "{round}: {cite}"
+        );
+    }
+    Ok(())
+}

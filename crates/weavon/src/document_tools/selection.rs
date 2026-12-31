@@ -106,11 +106,17 @@ impl AddressedDocument {
     /// Resolves a normalized selector without expanding a partial block.
     #[inline(never)]
     pub fn selection(&self, part: &Part, cx: &Context) -> Result<Selected, ExtractError> {
+        self.selection_checked(part, cx).map_err(Into::into)
+    }
+
+    /// Resolves a normalized selector while keeping missing and ambiguous errors distinct.
+    #[inline(never)]
+    pub fn selection_checked(&self, part: &Part, cx: &Context) -> Result<Selected, SelectionError> {
         #[cfg(feature = "format-office")]
         if self.family == FormatId::Docx.as_str() {
             return self.word_spans(Some(part), cx).map(Selected::Spans);
         }
-        Ok(match self.find(part, cx)? {
+        Ok(match self.find_checked(part, cx)? {
             Found::Cells(text) => {
                 let Part::Range { range } = part else {
                     return Err(parts::no_part("", part, None).into());
@@ -158,14 +164,14 @@ impl AddressedDocument {
         &self,
         part: Option<&Part>,
         cx: &Context,
-    ) -> Result<Vec<TextSpan>, ExtractError> {
+    ) -> Result<Vec<TextSpan>, SelectionError> {
         let path = &self.revision.source_id;
         let index = weavon_docx::edit::index_docx(
             &self.again.bytes,
             path,
             weavon_archive::zip::ArchiveLimits::default(),
         )
-        .map_err(|e| ExtractError::Address(e.to_string()))?;
+        .map_err(|e| SelectionError::Address(e.to_string()))?;
         let count = index
             .paragraphs
             .iter()
@@ -195,6 +201,16 @@ impl AddressedDocument {
     /// Returns source text or native runs, without Markdown escaping.
     #[inline(never)]
     pub fn editable_text(&self, part: Option<&Part>, cx: &Context) -> Result<String, ExtractError> {
+        self.editable_text_checked(part, cx).map_err(Into::into)
+    }
+
+    /// Returns source text or native runs while keeping missing and ambiguous errors distinct.
+    #[inline(never)]
+    pub fn editable_text_checked(
+        &self,
+        part: Option<&Part>,
+        cx: &Context,
+    ) -> Result<String, SelectionError> {
         #[cfg(feature = "format-office")]
         if self.family == FormatId::Docx.as_str() {
             return Ok(span_text(&self.word_spans(part, cx)?, "\n\n"));
@@ -206,7 +222,7 @@ impl AddressedDocument {
                 }
                 0..self.doc.blocks.len()
             }
-            Some(part) => match self.selection(part, cx)? {
+            Some(part) => match self.selection_checked(part, cx)? {
                 Selected::Cells(_, text) => return Ok(text),
                 Selected::Spans(spans) => return Ok(span_text(&spans, "\n")),
                 Selected::Page(_, blocks) => {

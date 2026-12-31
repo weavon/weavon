@@ -169,7 +169,7 @@ fn manuals_and_completions_cover_the_enabled_tree() -> Result {
         assert!(
             item["json_schema"]
                 .as_str()
-                .is_some_and(|s| s.starts_with("weavon."))
+                .is_some_and(|s| s.starts_with("weavon.") || s == "weavon-clause-matrix/1")
         );
         let mut path = item["path"].as_str().ok_or("path")?;
         loop {

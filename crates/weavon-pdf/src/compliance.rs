@@ -167,8 +167,15 @@ impl ComplianceReport {
 
     /// Formats the report as a JSON object string.
     pub fn format_json(&self) -> String {
+        let schema = match self.standard {
+            ComplianceStandard::PdfUa1 => "weavon.check.access",
+            ComplianceStandard::PdfA2b | ComplianceStandard::PdfA2u => "weavon.check.archive",
+            ComplianceStandard::All => "weavon.check",
+        };
         let mut out = JsonWriter::pretty(2);
         out.object(|w| {
+            w.field_str("schema", schema);
+            w.field_str("schema_version", "1.0");
             w.field_str("standard", self.standard.as_str());
             w.field_bool("passed", self.passed);
             w.field("checks", |w| {

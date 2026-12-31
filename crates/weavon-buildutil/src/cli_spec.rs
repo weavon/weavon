@@ -116,7 +116,7 @@ impl<'a> Row<'a> {
                     )
                     || (mcp == "E_LOCAL_ONLY") != (policy == "local")
                     || !matches!(policy, "local" | "document")
-                    || !schema.starts_with("weavon.")
+                    || !(schema.starts_with("weavon.") || schema == "weavon-clause-matrix/1")
                 {
                     return Err(invalid("invalid path, handler or operation"));
                 }
@@ -352,8 +352,8 @@ mod tests {
             ),
             ("\tfind\tgrep\t", "\tfind\tfind\t"),
             ("\tfind\tgrep\t", "\tfind\tghost\t"),
-            ("weavon.inspect.meta\tinspect", "-\tinspect"),
-            ("weavon.inspect.meta\tinspect", "weavon.inspect.meta\t-"),
+            ("weavon.inspect.config\tinspect", "-\tinspect"),
+            ("weavon.inspect.config\tinspect", "weavon.inspect.config\t-"),
             ("\tinspect meta\tinspect --meta", "\tinspect meta\tinvalid"),
             (
                 "\tinspect meta\tinspect --meta\t-\t1",

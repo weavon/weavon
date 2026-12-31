@@ -10,7 +10,7 @@ use weavon::parts::SceneContext as _;
 use weavon::ast::Pandoc;
 use weavon::locator::Part;
 use weavon::parts::sheets::{self, MAX_PART_BYTES, Sheet};
-use weavon::parts::{self, PartError, PartText, Pieces, block_parts, is_ods_file};
+use weavon::parts::{self, PartErrorKind, PartText, Pieces, block_parts, is_ods_file};
 use weavon::shared::stringify_meta;
 use weavon::{FormatId, formats};
 use weavon_index::{
@@ -304,9 +304,8 @@ impl Source {
     pub(super) fn for_reader(self) -> Result<DocumentText> {
         let texts = match &self.body {
             Body::Pieces(pieces) => pieces.texts(),
-            Body::Sheets { sheets, max_empty } => {
-                sheets::table_texts(sheets, *max_empty).map_err(|error| read_error("", error))?
-            }
+            Body::Sheets { sheets, max_empty } => sheets::table_texts(sheets, *max_empty)
+                .map_err(|error| read_error("", error.into()))?,
         };
         text_of(self.about, texts).map(with_fallback_title)
     }
@@ -315,17 +314,18 @@ impl Source {
         let format = self.about.format;
         let locator = weavon::locator::Locator::new(path, part.clone())
             .map_or_else(|_| format!("{path}#{part}"), |loc| loc.to_string());
-        parts::check_family(path, &format, part).map_err(|error| read_error(&locator, error))?;
+        parts::check_family(path, &format, part)
+            .map_err(|error| read_error(&locator, error.into()))?;
         let texts = match (&self.body, part) {
             (Body::Sheets { sheets, max_empty }, Part::Range { range }) => {
                 vec![
                     sheets::select(path, sheets, range, *max_empty)
-                        .map_err(|error| read_error(&locator, error))?,
+                        .map_err(|error| read_error(&locator, error.into()))?,
                 ]
             }
             (Body::Pieces(pieces), part) => {
                 pieces
-                    .select(path, part)
+                    .select_checked(path, part)
                     .map_err(|error| read_error(&locator, error))?
                     .texts
             }
@@ -335,15 +335,12 @@ impl Source {
     }
 }
 
-fn read_error(address: &str, error: PartError) -> BoxError {
-    if error.is_ambiguous()
-        && let PartError::Address(text) = error
-    {
-        return weavon::error::ambiguous(address, &text).into();
-    }
+fn read_error(address: &str, error: PartErrorKind) -> BoxError {
     match error {
-        PartError::Address(text) => weavon::error::unresolved(address, &text).into(),
-        PartError::TooLarge(text) => app_err!("weavon read: {}", text),
+        PartErrorKind::Ambiguous(text) => weavon::error::ambiguous(address, &text).into(),
+        PartErrorKind::Address(text) => weavon::error::unresolved(address, &text).into(),
+        PartErrorKind::TooLarge(text) => app_err!("weavon read: {}", text),
+        _ => weavon::error::unresolved(address, "The address did not match one part.").into(),
     }
 }
 

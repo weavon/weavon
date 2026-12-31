@@ -117,7 +117,7 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
     ) && !weavon::parts::is_ods_format(&loaded.format);
     let mut first = 1;
     if let Some(part) = part {
-        use weavon::document_tools::{AddressedDocument, ExtractError, Selected};
+        use weavon::document_tools::{AddressedDocument, Selected, SelectionError};
         let doc = AddressedDocument::read(
             &bytes,
             Some(path),
@@ -129,32 +129,27 @@ pub(super) fn run(arguments: &[String]) -> Result<i32> {
         let locator = Locator::new(path, part.clone())
             .map_err(|_| weavon::Error::address(raw, None))?
             .to_string();
-        let failed = |e: ExtractError| {
-            let is_ambiguous = e.is_ambiguous();
-            match e {
-                ExtractError::Address(reason) if is_ambiguous => {
-                    weavon::error::ambiguous(&locator, &reason)
-                }
-                ExtractError::Address(_)
-                    if matches!(part, Part::DocBlock { .. }) && addressable =>
-                {
-                    weavon::Error::address(&locator, doc.last_address(&context).as_deref())
-                }
-                ExtractError::Address(reason) => weavon::error::unresolved(&locator, &reason),
-                ExtractError::Write(error) => error,
+        let failed = |e: SelectionError| match e {
+            SelectionError::Ambiguous(reason) => weavon::error::ambiguous(&locator, &reason),
+            SelectionError::Address(_) if matches!(part, Part::DocBlock { .. }) && addressable => {
+                weavon::Error::address(&locator, doc.last_address(&context).as_deref())
             }
+            SelectionError::Address(reason) => weavon::error::unresolved(&locator, &reason),
+            SelectionError::Write(error) => error,
+            _ => weavon::error::unresolved(&locator, "The address did not match one part."),
         };
-        match doc.selection(&part, &context).map_err(failed)? {
+        match doc.selection_checked(&part, &context).map_err(failed)? {
             Selected::Blocks(range) => {
                 first = range.start + 1;
                 loaded.doc.blocks = loaded.doc.blocks.drain(range).collect();
             }
             _ => {
                 let text = if json {
-                    doc.inspect_part(context.source_map(), Some(&locator), &context)
+                    doc.inspect_part_checked(context.source_map(), Some(&locator), &context)
                         .map_err(failed)?
                 } else {
-                    doc.editable_text(Some(&part), &context).map_err(failed)?
+                    doc.editable_text_checked(Some(&part), &context)
+                        .map_err(failed)?
                 };
                 crate::write_output(text.as_bytes())?;
                 return Ok(0);

@@ -104,6 +104,29 @@ pub fn unresolved(address: &str, reason: &str) -> Error {
     )
 }
 
+/// Prepends `prefix` to the human message while keeping the error variant,
+/// machine code, exit status, address, and fix intact.
+#[cold]
+pub fn with_prefix(error: Error, prefix: &str) -> Error {
+    let prepend = |text: Text| -> Text {
+        if let Some((tag, rest)) = text.strip_prefix('\0').and_then(|s| s.split_once('\0'))
+            && let Some((address, rest)) = rest.split_once('\0')
+            && let Some((fix, message)) = rest.split_once('\0')
+        {
+            return format!("\0{tag}\0{address}\0{fix}\0{prefix}{message}").into();
+        }
+        format!("{prefix}{text}").into()
+    };
+    match error {
+        Error::Io(text) => Error::Io(prepend(text)),
+        Error::App(text) => Error::App(prepend(text)),
+        Error::Option(text) => Error::Option(prepend(text)),
+        Error::Parse(text) => Error::Parse(prepend(text)),
+        Error::Cancelled | Error::Timeout => error,
+        other => Error::App(format!("{prefix}{other}").into()),
+    }
+}
+
 impl Error {
     pub(super) fn details(&self) -> Option<Details<'_>> {
         let text = match self {

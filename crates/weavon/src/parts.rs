@@ -39,10 +39,33 @@ pub enum PartError {
     TooLarge(String),
 }
 
-impl PartError {
-    /// Returns `true` when the address matched more than one part.
-    pub fn is_ambiguous(&self) -> bool {
-        matches!(self, Self::Address(msg) if msg.contains(" headings or clauses with the number "))
+/// Structured reason an address failed to resolve to one part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PartErrorKind {
+    /// The address is invalid or names no matching part.
+    Address(String),
+    /// The address matched more than one heading or clause.
+    Ambiguous(String),
+    /// The cells of the part need more space than the limit.
+    TooLarge(String),
+}
+
+impl From<PartError> for PartErrorKind {
+    fn from(error: PartError) -> Self {
+        match error {
+            PartError::Address(text) => Self::Address(text),
+            PartError::TooLarge(text) => Self::TooLarge(text),
+        }
+    }
+}
+
+impl From<PartErrorKind> for PartError {
+    fn from(error: PartErrorKind) -> Self {
+        match error {
+            PartErrorKind::Address(text) | PartErrorKind::Ambiguous(text) => Self::Address(text),
+            PartErrorKind::TooLarge(text) => Self::TooLarge(text),
+        }
     }
 }
 
@@ -284,13 +307,24 @@ impl Pieces {
     /// [`PartError::Address`] for a part with no text, and for a number that
     /// no heading or more than one heading has.
     pub fn select(&self, path: &str, part: &Part) -> Result<Selection, PartError> {
+        self.select_checked(path, part).map_err(Into::into)
+    }
+
+    /// Returns the text of the part `part` of the document `path`, keeping
+    /// missing and ambiguous heading errors distinct.
+    ///
+    /// # Errors
+    ///
+    /// [`PartErrorKind::Address`] when no part matches, or
+    /// [`PartErrorKind::Ambiguous`] when more than one heading or clause matches.
+    pub fn select_checked(&self, path: &str, part: &Part) -> Result<Selection, PartErrorKind> {
         if let Part::Heading { clause } = part {
-            return self.section(path, clause);
+            return self.section_checked(path, clause);
         }
         let found = |piece: &Piece| holds(part, &piece.part);
         let Some(start) = self.0.iter().position(found) else {
             let ends = self.0.first().zip(self.0.last());
-            return Err(no_part(path, part, ends.map(|(a, b)| (&a.part, &b.part))));
+            return Err(no_part(path, part, ends.map(|(a, b)| (&a.part, &b.part))).into());
         };
         let (_, rest) = self.0.split_at(start);
         let len = rest.iter().take_while(|piece| found(piece)).count();
@@ -300,16 +334,16 @@ impl Pieces {
         })
     }
 
-    fn section_range(
+    fn section_range_checked(
         &self,
         path: &str,
         number: &Clause,
-    ) -> Result<std::ops::Range<usize>, PartError> {
+    ) -> Result<std::ops::Range<usize>, PartErrorKind> {
         let found = clause::headings_or_else_paragraphs(&self.0, number);
         let &[start] = found.as_slice() else {
             let name = shown(path);
             if found.is_empty() {
-                return Err(PartError::Address(format!(
+                return Err(PartErrorKind::Address(format!(
                     "{name} has no heading or clause with the number {number}."
                 )));
             }
@@ -317,7 +351,7 @@ impl Pieces {
                 .iter()
                 .map(|&at| address(path, &self.0[at].part))
                 .collect();
-            return Err(PartError::Address(format!(
+            return Err(PartErrorKind::Ambiguous(format!(
                 "{name} has {} headings or clauses with the number {number}. Read {}.",
                 candidates.len(),
                 candidates.join(" or ")
@@ -332,10 +366,10 @@ impl Pieces {
         path: &str,
         number: &Clause,
         paragraphs: &[weavon_docx::edit::DocxParagraph],
-    ) -> Result<std::ops::Range<usize>, PartError> {
-        let range = self.section_range(path, number)?;
+    ) -> Result<std::ops::Range<usize>, PartErrorKind> {
+        let range = self.section_range_checked(path, number)?;
         let stale = || {
-            PartError::Address(format!(
+            PartErrorKind::Address(format!(
                 "Cannot align h{number} with the document paragraphs."
             ))
         };
@@ -373,8 +407,8 @@ impl Pieces {
         (start < end).then_some(start..end).ok_or_else(stale)
     }
 
-    fn section(&self, path: &str, number: &Clause) -> Result<Selection, PartError> {
-        let start = self.section_range(path, number)?.start;
+    fn section_checked(&self, path: &str, number: &Clause) -> Result<Selection, PartErrorKind> {
+        let start = self.section_range_checked(path, number)?.start;
         let (before, rest) = self.0.split_at(start);
         let (section, after) = rest.split_at(clause::section_len(rest));
         let cuts = |left: Option<&Piece>, right: Option<&Piece>| {
