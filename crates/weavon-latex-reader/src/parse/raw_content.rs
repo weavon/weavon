@@ -119,6 +119,9 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             .peek_raw()
             .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
         {
+            let group_start = consumed.len();
+            let rec_mark = self.recorders.mark();
+            let origins_before = self.pending_origins.clone();
             let mut nesting = 0usize;
             while let Some(tok) = self.peek_raw() {
                 group_steps += 1;
@@ -137,6 +140,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 if tag == KindTag::Close && nesting == 0 {
                     break;
                 }
+            }
+            if nesting != 0 {
+                let unclosed: Vec<Tok> = consumed.drain(group_start..).collect();
+                self.unread(unclosed);
+                self.pending_origins = origins_before;
+                self.recorders.truncate(rec_mark);
+                break;
             }
         }
         Ok(())
@@ -269,24 +279,65 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 .peek_raw()
                 .is_some_and(|tok| tok.literal_tag() == KindTag::Open)
             {
-                self.bump();
+                let group_snap = self.snapshot();
+                let rec_mark = self.recorders.mark();
+                let origins_before = group_snap.is_none().then(|| self.pending_origins.clone());
+                let open = self.bump();
                 if raw_tex {
                     let recorded = self.recorders.mark();
                     let (body, closed) = self.tokens_until_close_or_end_checked()?;
                     if !closed {
-                        self.ends_inside("unexpected end of input")?;
+                        if !self.native_features && self.package_end.is_some() {
+                            self.ends_inside("unexpected end of input")?;
+                        } else if let Some(snap) = group_snap {
+                            self.restore(snap);
+                        } else {
+                            let mut unclosed = Vec::with_capacity(body.len() + 1);
+                            if let Some(tok) = open {
+                                unclosed.push(tok);
+                            }
+                            unclosed.extend(body);
+                            self.unread(unclosed);
+                            if let Some(origins) = origins_before {
+                                self.pending_origins = origins;
+                            }
+                            self.recorders.truncate(rec_mark);
+                        }
+                        break;
                     }
                     if self.any_expands_raw(&body)? {
                         let body = self.expand_tokens(body)?;
                         let body = self.tokens_text_checked(&body)?;
                         self.recorders.truncate(recorded);
                         self.recorders.push_str(&body);
-                        if closed {
-                            self.recorders.push_str("}");
-                        }
+                        self.recorders.push_str("}");
                     }
-                } else if !self.skip_until_close_or_end_checked()? {
-                    self.ends_inside("unexpected end of input")?;
+                } else if !self.native_features && self.package_end.is_some() {
+                    if !self.skip_until_close_or_end_checked()? {
+                        self.ends_inside("unexpected end of input")?;
+                    }
+                } else if group_snap.is_some() {
+                    if !self.skip_until_close_or_end_checked()? {
+                        if let Some(snap) = group_snap {
+                            self.restore(snap);
+                        }
+                        break;
+                    }
+                } else {
+                    let (body, closed) = self.tokens_until_close_or_end_checked()?;
+                    if !closed {
+                        let mut unclosed = Vec::with_capacity(body.len() + 1);
+                        if let Some(tok) = open {
+                            unclosed.push(tok);
+                        }
+                        unclosed.extend(body);
+                        self.unread(unclosed);
+                        if let Some(origins) = origins_before {
+                            self.pending_origins = origins;
+                        }
+                        self.recorders.truncate(rec_mark);
+                        break;
+                    }
                 }
             } else {
                 break;
@@ -302,7 +353,10 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
     /// reports each skipped command, also in an attempt that fails.
     pub(super) fn unknown_block_command(&mut self, blocks: &mut Vec<Block>) -> R<bool> {
         let raw_tex = self.raw_tex();
+        let warn_native =
+            !raw_tex && self.native_features && !self.in_preamble && self.field.is_none();
         let report = !raw_tex && self.field.is_none() && self.context.records_info();
+        let mut skipped_for_warn: Vec<(Text, SourcePos)> = Vec::new();
         let cacheable = self.pending.is_empty()
             && self.skips.is_empty()
             && self.flags.is_empty()
@@ -344,7 +398,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         })
                 });
             let first = consumed.len();
-            if raw_tex || report {
+            if raw_tex || report || warn_native {
                 self.start_record();
             }
             self.raw_block_tokens(&mut consumed)?;
@@ -414,10 +468,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     raw
                 };
                 raw_blocks.push(Block::raw_block(Format::new("latex"), raw));
-            } else if report {
+            } else if report || warn_native {
                 let raw = self.stop_record();
                 let pos = self.position_of_next();
-                self.context.report(LogMessage::SkippedContent(raw, pos));
+                if warn_native {
+                    skipped_for_warn.push((raw.clone(), pos.clone()));
+                }
+                if report {
+                    self.context.report(LogMessage::SkippedContent(raw, pos));
+                }
             }
             if !self.native_features && !self.flags.is_empty() {
                 while let Some(raw) = self.take_raw_flag(&mut consumed) {
@@ -437,6 +496,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         // Pandoc reads a flag command here as raw text, and a rewind drops toggles.
         self.restore_flags(flags, conditional_state);
         if is_block_alone || self.raw_blocks_end_ahead() {
+            for (raw, pos) in &skipped_for_warn {
+                weavon_latex_reader_core::parse::warn_substantive_skipped_latex(
+                    raw,
+                    pos,
+                    self.context,
+                );
+            }
             blocks.append(&mut raw_blocks);
             return Ok(true);
         }

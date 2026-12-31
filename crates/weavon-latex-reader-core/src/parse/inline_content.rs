@@ -316,6 +316,7 @@ impl<'a, 'c> Parser<'a, 'c> {
             pool: &self.pool,
             context,
             records_info,
+            warn_substantive: self.native_features && !self.in_preamble && self.field.is_none(),
             pos: self.position,
             extra_bumps: 0,
             last_inline: LastInline::of(out),

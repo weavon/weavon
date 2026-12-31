@@ -33,6 +33,7 @@ pub(super) struct FastRun<'r> {
     pub(super) pool: &'r TextPool,
     pub(super) context: &'r mut Context,
     pub(super) records_info: bool,
+    pub(super) warn_substantive: bool,
     pub(super) pos: usize,
     pub(super) extra_bumps: usize,
     pub(super) last_inline: LastInline,
@@ -362,8 +363,10 @@ impl FastRun<'_> {
     #[cold]
     #[inline(never)]
     fn report_skipped(&mut self, word_start: usize, suffix_end: usize, next_start: usize) {
-        if self.records_info {
-            let raw = Text::new(&self.input[word_start..suffix_end]);
+        let raw_slice = &self.input[word_start..suffix_end];
+        let check_substantive =
+            self.warn_substantive && suffix_end.saturating_sub(word_start) >= 12;
+        if self.records_info || check_substantive {
             let (line, column) = stream::advance_line_cursor(
                 self.input,
                 &mut self.lc,
@@ -374,10 +377,14 @@ impl FastRun<'_> {
                 self.context,
             );
             self.lc_dirty = true;
-            self.context.report(LogMessage::SkippedContent(
-                raw,
-                SourcePos::new(self.source_name.clone(), line, column),
-            ));
+            let pos = SourcePos::new(self.source_name.clone(), line, column);
+            if check_substantive {
+                raw_fast::warn_substantive_skipped_latex(raw_slice, &pos, self.context);
+            }
+            if self.records_info {
+                self.context
+                    .report(LogMessage::SkippedContent(Text::new(raw_slice), pos));
+            }
         }
     }
 

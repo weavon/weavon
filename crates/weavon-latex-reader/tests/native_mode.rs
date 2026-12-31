@@ -137,7 +137,10 @@ mod tests {
                 "a $b\n",
                 "[ Para [ Str \"a\" , Space , Math InlineMath \"b\\n\" ] ]\n",
             ),
-            ("\\foo{abc\n", "[]\n"),
+            (
+                "\\foo{abc\n",
+                "[ Para [ Span ( \"\" , [] , [] ) [ Str \"abc\" , SoftBreak ] ] ]\n",
+            ),
         ];
         for (input, expected) in cases {
             assert_native(input, expected);

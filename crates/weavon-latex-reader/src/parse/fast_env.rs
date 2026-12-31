@@ -893,14 +893,21 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     return Ok(FastStep::Fallback);
                 }
             };
-            if self.context.records_info() {
+            let warn_native = self.native_features && !self.in_preamble && self.field.is_none();
+            if self.context.records_info() || warn_native {
                 let raw = text_from(self.input.at(start..suffix_end));
                 let (line, column) = self.offset_line_column(next.span.byte_start());
-                let source_name = self.source_name.clone();
-                self.context.report(LogMessage::SkippedContent(
-                    raw,
-                    SourcePos::new(source_name, line, column),
-                ));
+                let pos = SourcePos::new(self.source_name.clone(), line, column);
+                if warn_native {
+                    weavon_latex_reader_core::parse::warn_substantive_skipped_latex(
+                        &raw,
+                        &pos,
+                        self.context,
+                    );
+                }
+                if self.context.records_info() {
+                    self.context.report(LogMessage::SkippedContent(raw, pos));
+                }
             }
             self.bumps += scan - self.position;
             self.position = scan;

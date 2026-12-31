@@ -31,7 +31,10 @@ pub use options::{flag_word, is_tex_conditional};
 pub use places::{
     Ahead, ByIndex, Closes, ClosesTables, ConditionalState, Conditionals, DivRule, NO_LIST, Skips,
 };
-pub use raw_fast::is_option_space;
+pub use raw_fast::{
+    CONTENT_SKIPPED_DIAGNOSTIC_CODE, is_option_space, substantive_skipped_latex,
+    warn_substantive_skipped_latex,
+};
 pub use recorders::{RecordMark, Recorders};
 pub use sections::{
     Identifiers, NumberMark, SectionCounter, SectionUnit, Sectioning, Series, SeriesCounts,
