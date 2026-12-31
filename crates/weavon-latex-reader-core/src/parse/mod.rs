@@ -490,7 +490,6 @@ pub struct Parser<'a, 'c> {
     pub pending: Vec<Tok>,
     pub pending_origins: Vec<(usize, Origin)>,
     pub last_origin: Option<Origin>,
-    pub last_popped_included: bool,
     pub last_word_origin: Option<Origin>,
     pub expansion_call: Option<(Tok, Origin, bool)>,
     /// The expansion depth of the last consumed token.
@@ -561,13 +560,13 @@ pub struct Parser<'a, 'c> {
     pub div_rule: DivRule,
     pub environment_marks: std::cell::OnceCell<EnvironmentMarks>,
     pub group_ends: std::cell::OnceCell<GroupEnds>,
-    pub literal_group_ends: std::cell::OnceCell<GroupEnds>,
     /// The [`GroupDepths`] of the input tokens.
     pub group_depths: std::cell::OnceCell<GroupDepths>,
     pub closes: ClosesTables,
     /// For each input token, `index + 1` of the next token that starts a block,
     /// plus whether any conditional or include command appears in the input.
     pub next_block_tokens: std::cell::OnceCell<(Vec<u32>, bool)>,
+    pub pending_next_block: std::cell::RefCell<(usize, Vec<u32>)>,
     /// Budget for bounded local block-group scans before building `next_block_tokens`.
     pub group_block_scans: std::cell::Cell<usize>,
     pub failed_arguments: Option<(usize, usize, usize)>,
@@ -659,7 +658,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             pending: Vec::new(),
             pending_origins: Vec::new(),
             last_origin: None,
-            last_popped_included: false,
             last_word_origin: None,
             expansion_call: None,
             last_depth: 0,
@@ -720,10 +718,10 @@ impl<'a, 'c> Parser<'a, 'c> {
             div_rule: DivRule::default(),
             environment_marks: std::cell::OnceCell::new(),
             group_ends: std::cell::OnceCell::new(),
-            literal_group_ends: std::cell::OnceCell::new(),
             group_depths: std::cell::OnceCell::new(),
             closes: ClosesTables::default(),
             next_block_tokens: std::cell::OnceCell::new(),
+            pending_next_block: std::cell::RefCell::new((0, Vec::new())),
             group_block_scans: std::cell::Cell::new(0),
             failed_arguments: None,
             failed_unknown_block_end: 0,
@@ -773,7 +771,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         )
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn recycle_inlines(&mut self, mut inlines: Inlines) {
         inlines.0.clear();
         if inlines.0.capacity() >= 16 && self.inline_bufs.len() < 32 {
@@ -781,7 +779,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn finish_inlines(&mut self, inlines: Inlines) -> Vec<Inline> {
         if inlines.0.is_empty() {
             self.recycle_inlines(inlines);
@@ -796,7 +794,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         exact
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn finish_inlines_trimmed(&mut self, mut inlines: Inlines) -> Vec<Inline> {
         let is_space = |inline: &Inline| matches!(inline, Inline::Space | Inline::SoftBreak);
         while inlines.0.last().is_some_and(is_space) {
@@ -899,7 +897,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn is_env_name_ahead(&self, expected: &str) -> bool {
         if !self.finished
             && self.pending.is_empty()

@@ -186,7 +186,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         Ok(self.peek_raw().map(Tok::tag))
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn skip_spaces(&mut self) {
         while matches!(
             self.peek_raw().map(Tok::tag),
@@ -196,7 +196,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn skip_blank(&mut self) {
         while matches!(
             self.peek_raw().map(Tok::tag),
@@ -207,7 +207,7 @@ impl<'a, 'c> Parser<'a, 'c> {
     }
 
     /// Skips the spaces after a control word, as TeX does.
-    #[inline]
+    #[inline(never)]
     pub fn skip_word_spaces(&mut self) {
         if self.bumps == self.overlay_end {
             return;
@@ -240,7 +240,7 @@ impl<'a, 'c> Parser<'a, 'c> {
         }
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn star(&mut self) -> bool {
         if self.peek_raw().is_some_and(|tok| tok.is_other('*')) {
             self.bump();

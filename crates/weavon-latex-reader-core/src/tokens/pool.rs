@@ -107,6 +107,7 @@ struct IncludedText {
     name: Text,
     line: u32,
     column: u32,
+    cursor: std::cell::Cell<(usize, u32, u32)>,
 }
 
 /// The line and the column of the end of `text` after a start at `line`
@@ -264,6 +265,7 @@ impl TextPool {
             name: name.into_text(),
             line,
             column,
+            cursor: std::cell::Cell::new((arena_base, line, column)),
         });
         for tok in tokens.iter_mut() {
             let rel_start = tok.span.byte_start() - min_start;
@@ -302,8 +304,15 @@ impl TextPool {
     pub fn included_position(&self, span: TextSpan) -> Option<(&str, u32, u32)> {
         let text = self.included_text(span)?;
         let offset = span.byte_start();
-        let before = self.arena.get(text.arena_start..offset)?;
-        let (line, column) = advance_position(before, text.line, text.column);
+        let (cur_off, cur_line, cur_col) = text.cursor.get();
+        let (from, line, col) = if offset >= cur_off {
+            (cur_off, cur_line, cur_col)
+        } else {
+            (text.arena_start, text.line, text.column)
+        };
+        let slice = self.arena.get(from..offset)?;
+        let (line, column) = advance_position(slice, line, col);
+        text.cursor.set((offset, line, column));
         Some((&text.name, line, column))
     }
 
@@ -334,11 +343,14 @@ impl TextPool {
         let arena_base = self.arena.len();
         self.arena.push_str(&other.arena);
         self.inline_codes.extend(remapped);
-        self.included
-            .extend(other.included.into_iter().map(|text| IncludedText {
+        self.included.extend(other.included.into_iter().map(|text| {
+            let (cur_off, cur_line, cur_col) = text.cursor.get();
+            IncludedText {
                 arena_start: arena_base + text.arena_start,
+                cursor: std::cell::Cell::new((arena_base + cur_off, cur_line, cur_col)),
                 ..text
-            }));
+            }
+        }));
         Ok((arena_delta, code_delta))
     }
 

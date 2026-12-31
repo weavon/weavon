@@ -7,7 +7,6 @@ const TOKENS_PER_DEADLINE_CHECK: usize = 256;
 pub(super) struct FastRun<'r> {
     pub(super) cold: &'static ColdHooks,
     pub(super) tokens: &'r [Tok],
-    pub(super) literal_group_ends: &'r std::cell::OnceCell<GroupEnds>,
     pub(super) input: &'r str,
     pub(super) code_text: bool,
     pub(super) fast_symbols: bool,
@@ -331,7 +330,6 @@ impl FastRun<'_> {
         let (after_groups, closed_ok) = raw_fast::skip_raw_brace_groups(
             tokens,
             scan,
-            self.literal_group_ends,
             self.context,
             &mut suffix_extra,
             &mut steps,
@@ -365,36 +363,32 @@ impl FastRun<'_> {
 
     #[cold]
     #[inline(never)]
+    fn source_pos_at(&mut self, offset: usize) -> SourcePos {
+        let (line, column) = stream::advance_line_cursor(
+            self.input,
+            &mut self.lc,
+            self.line_offsets,
+            self.utf8_checkpoints,
+            self.last_line_idx,
+            offset,
+            self.context,
+        );
+        self.lc_dirty = true;
+        SourcePos::new(self.source_name.clone(), line, column)
+    }
+
+    #[cold]
+    #[inline(never)]
     fn report_skipped(&mut self, word_start: usize, suffix_end: usize, next_start: usize) {
         let raw_slice = &self.input[word_start..suffix_end];
         if self.warn_substantive
             && let Some(cmd) = (self.cold.substantive_skipped_latex)(raw_slice)
         {
-            let (line, column) = stream::advance_line_cursor(
-                self.input,
-                &mut self.lc,
-                self.line_offsets,
-                self.utf8_checkpoints,
-                self.last_line_idx,
-                word_start,
-                self.context,
-            );
-            self.lc_dirty = true;
-            let pos = SourcePos::new(self.source_name.clone(), line, column);
+            let pos = self.source_pos_at(word_start);
             (self.cold.emit_substantive_skipped_latex)(cmd, &pos, self.context);
         }
         if self.records_info {
-            let (line, column) = stream::advance_line_cursor(
-                self.input,
-                &mut self.lc,
-                self.line_offsets,
-                self.utf8_checkpoints,
-                self.last_line_idx,
-                next_start,
-                self.context,
-            );
-            self.lc_dirty = true;
-            let pos = SourcePos::new(self.source_name.clone(), line, column);
+            let pos = self.source_pos_at(next_start);
             self.context
                 .report(LogMessage::SkippedContent(Text::new(raw_slice), pos));
         }

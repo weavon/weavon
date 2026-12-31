@@ -1,32 +1,94 @@
 use weavon_core::shared::is_haskell_alpha;
 use weavon_core::{Context, SourcePos};
 
+const CONTENT_COMMANDS: &[u8] =
+    b"|abstract|keywords|acknowledgments|acknowledgements|summary|epigraph|dedication|";
+const STRUCTURAL_INNER: &[u8] =
+    b"|section|subsection|subsubsection|chapter|part|paragraph|subparagraph|input|include|";
+const NON_PROSE_INNER_ARGS: &[u8] = b"|includegraphics|label|ref|eqref|pageref|autoref|cref|Cref|cite|citep|citet|citenum|citen|onlinecite|nocite|bibcite|url|setlength|addtolength|setcounter|addtocounter|hspace|vspace|";
+const NON_PROSE_SKIPPED: &[u8] = b"|bibliographystyle|bibliography|addbibresource|typeout|message|ClassWarning|PackageWarning|hypersetup|geometry|captionsetup|lstset|tikzset|pgfplotsset|usetikzlibrary|index|addcontentsline|markboth|markright|fancyhead|fancyfoot|hyphenation|citenum|citen|onlinecite|pdfbookmark|DeclareMathOperator|newtheorem|newcommand|renewcommand|providecommand|def|edef|gdef|xdef|graphicspath|tikz|draw|node|path|fill|shade|clip|coordinate|pgfdeclarelayer|pgfsetlayers|";
+const FILE_EXTS: &[u8] = b"|png|jpg|jpeg|pdf|eps|svg|tex|bib|sty|cls|bst|csv|tsv|dat|gif|webp|bmp|tif|tiff|tikz|pgf|mp4|mov|webm|";
+
+#[cold]
+#[inline(never)]
+fn in_pipe_list(list: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || needle.contains(&b'|') {
+        return false;
+    }
+    let mut pos = 1usize;
+    while pos < list.len() {
+        let mut end = pos;
+        while end < list.len() && list[end] != b'|' {
+            end += 1;
+        }
+        if &list[pos..end] == needle {
+            return true;
+        }
+        pos = end + 1;
+    }
+    false
+}
+
+#[cold]
+#[inline(never)]
+fn push_u32(out: &mut String, mut value: u32) {
+    let mut buf = [0u8; 10];
+    let mut idx = buf.len();
+    loop {
+        idx -= 1;
+        buf[idx] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    if let Ok(digits) = std::str::from_utf8(&buf[idx..]) {
+        out.push_str(digits);
+    }
+}
+
+#[cold]
+#[inline(never)]
 pub(super) fn warn_substantive_skipped_latex(raw: &str, pos: &SourcePos, context: &mut Context) {
     if let Some(command) = substantive_skipped_latex(raw) {
         emit_substantive_skipped_latex(command, pos, context);
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn emit_substantive_skipped_latex(
     command: &str,
     pos: &SourcePos,
     context: &mut Context,
 ) {
-    let sep = if pos.source.is_empty() { "" } else { ", " };
+    let mut msg = String::with_capacity(64 + command.len() + pos.source.len());
+    msg.push_str("Skipped substantive LaTeX content in \\");
+    msg.push_str(command);
+    msg.push_str(" at ");
+    if !pos.source.is_empty() {
+        msg.push_str(&pos.source);
+        msg.push_str(", ");
+    }
+    msg.push_str("line ");
+    push_u32(&mut msg, pos.line);
+    msg.push_str(", column ");
+    push_u32(&mut msg, pos.column);
+    msg.push('.');
     context.emit_diagnostic(weavon_core::Diagnostic::warning(
         weavon_latex_reader_core::parse::CONTENT_SKIPPED_DIAGNOSTIC_CODE,
-        format!(
-            "Skipped substantive LaTeX content in \\{command} at {}{sep}line {}, column {}.",
-            pos.source, pos.line, pos.column
-        ),
+        msg,
     ));
 }
 
+#[cold]
 #[inline(never)]
 fn next_char(s: &str) -> Option<char> {
     s.chars().next()
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn substantive_skipped_latex(raw: &str) -> Option<&str> {
     let rest = raw.strip_prefix('\\')?;
     let name_len = rest
@@ -34,23 +96,14 @@ pub(super) fn substantive_skipped_latex(raw: &str) -> Option<&str> {
         .take_while(|b| b.is_ascii_alphabetic() || *b == b'@')
         .count();
     let command = rest.get(..name_len)?;
-    if command.is_empty() || is_non_prose_skipped_command(command) {
+    if command.is_empty() || in_pipe_list(NON_PROSE_SKIPPED, command.as_bytes()) {
         return None;
     }
     let after_name = &rest[name_len..];
     if !after_name.as_bytes().contains(&b'{') {
         return None;
     }
-    let content_command = weavon_ast::is_name!(
-        command,
-        "abstract"
-            | "keywords"
-            | "acknowledgments"
-            | "acknowledgements"
-            | "summary"
-            | "epigraph"
-            | "dedication"
-    );
+    let content_command = in_pipe_list(CONTENT_COMMANDS, command.as_bytes());
     let mut brace_depth = 0usize;
     let mut bracket_depth = 0usize;
     let mut in_comment = false;
@@ -85,24 +138,16 @@ pub(super) fn substantive_skipped_latex(raw: &str) -> Option<&str> {
                     }
                     if brace_depth > 0 {
                         let inner = &after_name[start..i];
-                        if weavon_ast::is_name!(
-                            inner,
-                            "section"
-                                | "subsection"
-                                | "subsubsection"
-                                | "chapter"
-                                | "part"
-                                | "paragraph"
-                                | "subparagraph"
-                                | "input"
-                                | "include"
-                        ) {
+                        if in_pipe_list(STRUCTURAL_INNER, inner.as_bytes()) {
                             return Some(command);
                         }
                         if matches!(inner, "begin" | "end")
                             && after_name[i..].starts_with("{document}")
                         {
                             return Some(command);
+                        }
+                        if in_pipe_list(NON_PROSE_INNER_ARGS, inner.as_bytes()) {
+                            i = skip_non_prose_inner_args(after_name, i);
                         }
                     }
                 } else if let Some(ch) = next_char(&after_name[i..]) {
@@ -152,6 +197,12 @@ pub(super) fn substantive_skipped_latex(raw: &str) -> Option<&str> {
                 }
                 seen_non_ws_in_group = true;
                 let ch_start = i;
+                if let Some(next_i) = try_skip_file_path_token(after_name, ch_start)
+                    .or_else(|| try_skip_kv_setting(after_name, ch_start))
+                {
+                    i = next_i;
+                    continue;
+                }
                 let Some(ch) = next_char(&after_name[ch_start..]) else {
                     break;
                 };
@@ -180,12 +231,13 @@ pub(super) fn substantive_skipped_latex(raw: &str) -> Option<&str> {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn scan_prose_word(text: &str, ch_start: usize, first: char) -> (usize, usize) {
     let mut end = ch_start + first.len_utf8();
     if !is_haskell_alpha(first) {
         return (end, 0);
     }
-    let bytes = text.as_bytes();
     let mut letter_count = 1usize;
     let mut hyphens = 0usize;
     let mut non_prose_token = false;
@@ -216,12 +268,7 @@ fn scan_prose_word(text: &str, ch_start: usize, first: char) -> (usize, usize) {
             break;
         }
     }
-    let mut after_word = end;
-    while after_word < bytes.len() && matches!(bytes[after_word], b' ' | b'\t') {
-        after_word += 1;
-    }
-    let is_kv_key = after_word < bytes.len() && bytes[after_word] == b'=';
-    let count = if !non_prose_token && hyphens <= 1 && !is_kv_key {
+    let count = if !non_prose_token && hyphens <= 1 {
         letter_count
     } else {
         0
@@ -229,6 +276,145 @@ fn scan_prose_word(text: &str, ch_start: usize, first: char) -> (usize, usize) {
     (end, count)
 }
 
+#[cold]
+#[inline(never)]
+fn skip_non_prose_inner_args(text: &str, mut i: usize) -> usize {
+    let bytes = text.as_bytes();
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\r' | b'\n') {
+        i += 1;
+    }
+    if i < bytes.len() && bytes[i] == b'*' {
+        i += 1;
+    }
+    loop {
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\r' | b'\n') {
+            i += 1;
+        }
+        if i < bytes.len() && bytes[i] == b'[' {
+            i = skip_balanced_delim(text, i, b'[', b']');
+        } else {
+            break;
+        }
+    }
+    if i < bytes.len() && bytes[i] == b'{' {
+        i = skip_balanced_delim(text, i, b'{', b'}');
+    }
+    i
+}
+
+#[cold]
+#[inline(never)]
+fn skip_balanced_delim(text: &str, mut i: usize, open: u8, close: u8) -> usize {
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\\' {
+            i += 1;
+            if let Some(ch) = next_char(&text[i..]) {
+                i += ch.len_utf8();
+            }
+            continue;
+        }
+        if b == open {
+            depth += 1;
+        } else if b == close {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return i + 1;
+            }
+        }
+        i += 1;
+    }
+    i
+}
+
+#[cold]
+#[inline(never)]
+fn try_skip_file_path_token(text: &str, start: usize) -> Option<usize> {
+    let mut end = start;
+    while let Some(ch) = next_char(&text[end..]) {
+        if ch.is_ascii_whitespace()
+            || matches!(
+                ch,
+                '{' | '}' | '[' | ']' | ',' | ';' | '%' | '\\' | '“' | '”'
+            )
+            || ('\u{3000}'..='\u{303F}').contains(&ch)
+            || ('\u{FF00}'..='\u{FFEF}').contains(&ch)
+        {
+            break;
+        }
+        end += ch.len_utf8();
+    }
+    let token = text.get(start..end)?;
+    let (stem, ext) = token.rsplit_once('.')?;
+    if stem.is_empty() || ext.len() < 2 || ext.len() > 5 || !ext.is_ascii() {
+        return None;
+    }
+    let mut lower = [0u8; 5];
+    for (dst, &src) in lower.iter_mut().zip(ext.as_bytes()) {
+        *dst = src.to_ascii_lowercase();
+    }
+    in_pipe_list(FILE_EXTS, &lower[..ext.len()]).then_some(end)
+}
+
+#[cold]
+#[inline(never)]
+fn try_skip_kv_setting(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if !bytes.get(start).is_some_and(u8::is_ascii_alphabetic) {
+        return None;
+    }
+    let mut i = start + 1;
+    while i < bytes.len()
+        && (bytes[i].is_ascii_alphanumeric()
+            || matches!(bytes[i], b'_' | b'-' | b'.' | b'/' | b':'))
+    {
+        i += 1;
+    }
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'=') {
+        return None;
+    }
+    i += 1;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    let val_start = i;
+    if val_start >= bytes.len()
+        || matches!(
+            bytes[val_start],
+            b'{' | b'}' | b']' | b',' | b';' | b'\n' | b'\r' | b'%'
+        )
+    {
+        return Some(val_start);
+    }
+    let mut val_end = val_start;
+    while let Some(ch) = next_char(&text[val_end..]) {
+        if ch.is_ascii_whitespace() || matches!(ch, '{' | '}' | ']' | ',' | ';' | '%') {
+            break;
+        }
+        val_end += ch.len_utf8();
+    }
+    let mut after = val_end;
+    while after < bytes.len() && matches!(bytes[after], b' ' | b'\t') {
+        after += 1;
+    }
+    if after == bytes.len()
+        || matches!(
+            bytes[after],
+            b',' | b'}' | b']' | b';' | b'\n' | b'\r' | b'%'
+        )
+    {
+        Some(val_end)
+    } else {
+        Some(val_start)
+    }
+}
+
+#[cold]
 #[inline(never)]
 fn is_non_space_script(ch: char) -> bool {
     matches!(
@@ -240,56 +426,5 @@ fn is_non_space_script(ch: char) -> bool {
             | '\u{AC00}'..='\u{D7AF}'
             | '\u{F900}'..='\u{FAFF}'
             | '\u{20000}'..='\u{3FFFF}'
-    )
-}
-
-fn is_non_prose_skipped_command(name: &str) -> bool {
-    weavon_ast::is_name!(
-        name,
-        "bibliographystyle"
-            | "bibliography"
-            | "addbibresource"
-            | "typeout"
-            | "message"
-            | "ClassWarning"
-            | "PackageWarning"
-            | "hypersetup"
-            | "geometry"
-            | "captionsetup"
-            | "lstset"
-            | "tikzset"
-            | "pgfplotsset"
-            | "usetikzlibrary"
-            | "index"
-            | "addcontentsline"
-            | "markboth"
-            | "markright"
-            | "fancyhead"
-            | "fancyfoot"
-            | "hyphenation"
-            | "citenum"
-            | "citen"
-            | "onlinecite"
-            | "pdfbookmark"
-            | "DeclareMathOperator"
-            | "newtheorem"
-            | "newcommand"
-            | "renewcommand"
-            | "providecommand"
-            | "def"
-            | "edef"
-            | "gdef"
-            | "xdef"
-            | "graphicspath"
-            | "tikz"
-            | "draw"
-            | "node"
-            | "path"
-            | "fill"
-            | "shade"
-            | "clip"
-            | "coordinate"
-            | "pgfdeclarelayer"
-            | "pgfsetlayers"
     )
 }

@@ -244,11 +244,13 @@ impl<'a, 'c> Parser<'a, 'c> {
         let (after_groups, closed) = skip_raw_brace_groups(
             &self.tokens,
             pos,
-            &self.literal_group_ends,
             self.context,
             &mut extra_bumps,
             &mut steps,
         )?;
+        if !closed {
+            return Ok(false);
+        }
         pos = after_groups;
         if pos > start_pos {
             if self.spans.is_some() {
@@ -260,9 +262,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             self.bumps += (pos - start_pos) + extra_bumps;
             self.position = pos;
             self.expansion_call = None;
-        }
-        if !closed && !self.native_features && self.package_end.is_some() {
-            self.ends_inside("unexpected end of input")?;
         }
         Ok(true)
     }
@@ -291,43 +290,14 @@ impl<'a, 'c> Parser<'a, 'c> {
 
 const LOCAL_BRACE_SCAN_LIMIT: usize = 64;
 
-#[inline(never)]
-pub fn literal_group_close_in(
-    tokens: &[Tok],
-    pos: usize,
-    cache: &std::cell::OnceCell<GroupEnds>,
-    context: &Context,
-) -> R<Option<usize>> {
-    if let Some(ends) = cache.get() {
-        return Ok(ends.of(pos));
-    }
-    let limit = tokens.len().min(pos + 1 + LOCAL_BRACE_SCAN_LIMIT);
-    let mut nesting = 0usize;
-    let mut scan = pos + 1;
-    while scan < limit {
-        match tokens[scan].literal_tag() {
-            KindTag::Open => nesting += 1,
-            KindTag::Close if nesting == 0 => return Ok(Some(scan)),
-            KindTag::Close => nesting -= 1,
-            _ => {}
-        }
-        scan += 1;
-    }
-    if scan == tokens.len() {
-        return Ok(None);
-    }
-    let built = super::groups::match_literal_groups(tokens, context)?;
-    let ends = cache.get_or_init(|| built);
-    Ok(ends.of(pos))
-}
-
-/// Skips zero or more consecutive balanced `{...}` groups starting at `pos`.
-/// Returns `(new_pos, all_closed)`.
+/// Skips zero or more consecutive short balanced `{...}` groups starting at
+/// `pos`. Returns `(new_pos, true)` when every `{` closes within
+/// `LOCAL_BRACE_SCAN_LIMIT` tokens, or `(pos, false)` to let the caller use
+/// the cached stream-wide brace table.
 #[inline(never)]
 pub fn skip_raw_brace_groups(
     tokens: &[Tok],
     mut pos: usize,
-    literal_group_ends: &std::cell::OnceCell<GroupEnds>,
     context: &Context,
     extra_bumps: &mut usize,
     steps: &mut usize,
@@ -336,19 +306,34 @@ pub fn skip_raw_brace_groups(
         if tok.literal_tag() != KindTag::Open {
             break;
         }
-        let Some(close) = literal_group_close_in(tokens, pos, literal_group_ends, context)? else {
-            return Ok((pos, false));
-        };
-        for inner in &tokens[pos + 1..close] {
+        let limit = tokens.len().min(pos + 1 + LOCAL_BRACE_SCAN_LIMIT);
+        let mut scan = pos + 1;
+        let mut nesting = 0usize;
+        let mut group_extra = 0usize;
+        let mut closed = false;
+        while scan < limit {
+            let inner = tokens[scan];
+            scan += 1;
             *steps += 1;
             if *steps & (DEADLINE_STEPS - 1) == 0 && context.check_deadline().is_err() {
                 return Err(Stop::Late);
             }
-            if inner.literal_tag() == KindTag::TextRun {
-                *extra_bumps += inner.raw_payload() as usize * 2 - 2;
+            match inner.literal_tag() {
+                KindTag::Open => nesting += 1,
+                KindTag::Close if nesting == 0 => {
+                    closed = true;
+                    break;
+                }
+                KindTag::Close => nesting -= 1,
+                KindTag::TextRun => group_extra += inner.raw_payload() as usize * 2 - 2,
+                _ => {}
             }
         }
-        pos = close + 1;
+        if !closed {
+            return Ok((pos, false));
+        }
+        *extra_bumps += group_extra;
+        pos = scan;
     }
     Ok((pos, true))
 }

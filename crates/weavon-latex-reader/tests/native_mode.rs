@@ -487,26 +487,102 @@ mod tests {
                 ],
                 &["Open.", "Outer tail.", "After.", "Next", "Tail."],
             ),
+            (
+                "trailing-space-no-newline",
+                &[("part.tex", "\\def\\stopinc{\\endinput}\\stopinc ")],
+                &["Open.", "After.", "Next", "Tail."],
+            ),
+            (
+                "defaulted-optional-arg-no-newline",
+                &[(
+                    "part.tex",
+                    "\\newcommand{\\stopinc}[1][arg]{\\endinput}\\stopinc",
+                )],
+                &["Open.", "After.", "Next", "Tail."],
+            ),
+            (
+                "nested-trailing-space-no-newline",
+                &[
+                    ("part.tex", "\\input{inner} Outer tail.\n"),
+                    ("inner.tex", "\\def\\stopinc{\\endinput}\\stopinc "),
+                ],
+                &["Open.", "Outer tail.", "After.", "Next", "Tail."],
+            ),
         ];
-        for (label, files, expected) in cases {
-            let mut host = PureHost::default();
-            for &(name, body) in *files {
-                host.files.insert(name.into(), body.as_bytes().to_vec());
+        let parent_variants = [
+            ("blank-line", main),
+            (
+                "inline-input",
+                "\\documentclass{article}\n\\begin{document}\nOpen.\n\n\\input{part} After.\n\\section{Next}\nTail.\n\\end{document}\n",
+            ),
+            (
+                "inline-include",
+                "\\documentclass{article}\n\\begin{document}\nOpen.\n\n\\include{part} After.\n\\section{Next}\nTail.\n\\end{document}\n",
+            ),
+        ];
+        for (variant, parent_src) in parent_variants {
+            for (label, files, expected) in cases {
+                let mut host = PureHost::default();
+                for &(name, body) in *files {
+                    host.files.insert(name.into(), body.as_bytes().to_vec());
+                }
+                let mut ctx = Context::new(Box::new(host)).with_compat(CompatMode::Native);
+                let mut opts = ReaderOptions::default();
+                opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+                opts.native_features = true;
+                let doc = reader
+                    .read(&Sources::from_text(parent_src), &opts, &mut ctx)
+                    .unwrap_or_else(|err| panic!("{variant}/{label} failed: {err}"));
+                let text = stringify_blocks(&doc.blocks);
+                for marker in *expected {
+                    assert!(
+                        text.contains(marker),
+                        "{variant}/{label} missing {marker:?} in {text:?}"
+                    );
+                }
             }
-            let mut ctx = Context::new(Box::new(host)).with_compat(CompatMode::Native);
-            let mut opts = ReaderOptions::default();
-            opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
-            opts.native_features = true;
-            let doc = reader
-                .read(&Sources::from_text(main), &opts, &mut ctx)
-                .unwrap_or_else(|err| panic!("{label} failed: {err}"));
-            let text = stringify_blocks(&doc.blocks);
-            for marker in *expected {
-                assert!(
-                    text.contains(marker),
-                    "{label} missing {marker:?} in {text:?}"
-                );
-            }
+        }
+    }
+
+    #[test]
+    fn compat_final_macro_endinput_matches_pandoc_with_and_without_newline() {
+        use weavon_core::shared::stringify_blocks;
+
+        let Reader::Text(reader) = weavon_latex_reader::reader("latex").expect("latex reader")
+        else {
+            panic!("expected text reader");
+        };
+        let main = "\\documentclass{article}\n\\begin{document}\nOpen.\n\n\\input{part}\n\nAfter.\n\\section{Next}\nTail.\n\\end{document}\n";
+        let mut opts = ReaderOptions::default();
+        opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+        opts.native_features = false;
+
+        let mut no_nl_host = PureHost::default();
+        no_nl_host.files.insert(
+            "part.tex".into(),
+            b"\\def\\stopinc{\\endinput}\\stopinc".to_vec(),
+        );
+        let mut no_nl_ctx = Context::new(Box::new(no_nl_host)).with_compat(CompatMode::Pandoc);
+        let err = reader
+            .read(&Sources::from_text(main), &opts, &mut no_nl_ctx)
+            .expect_err("compat mode without newline must fail like Pandoc 3.15");
+        assert!(
+            err.to_string().contains("\\end{document}"),
+            "expected missing \\end{{document}} error, got: {err}"
+        );
+
+        let mut with_nl_host = PureHost::default();
+        with_nl_host.files.insert(
+            "part.tex".into(),
+            b"\\def\\stopinc{\\endinput}\\stopinc\n".to_vec(),
+        );
+        let mut with_nl_ctx = Context::new(Box::new(with_nl_host)).with_compat(CompatMode::Pandoc);
+        let doc = reader
+            .read(&Sources::from_text(main), &opts, &mut with_nl_ctx)
+            .expect("compat mode with newline must keep parent document");
+        let text = stringify_blocks(&doc.blocks);
+        for marker in ["Open.", "After.", "Next", "Tail."] {
+            assert!(text.contains(marker), "missing {marker:?} in {text:?}");
         }
     }
 
@@ -538,6 +614,46 @@ mod tests {
                 let doc = reader
                     .read(&Sources::from_text(&input), &opts, &mut ctx)
                     .expect("2,000 unclosed unknown commands must finish well under 500ms");
+                let text = stringify_blocks(&doc.blocks);
+                for marker in ["START.", "MIDDLE.", "Next", "TAIL."] {
+                    assert!(text.contains(marker), "missing {marker:?} in {text:?}");
+                }
+            })
+            .expect("spawn test thread")
+            .join()
+            .expect("thread panicked");
+    }
+
+    #[test]
+    fn many_unclosed_unknown_commands_in_include_scale_linearly() {
+        use std::time::{Duration, Instant};
+        use weavon_core::shared::stringify_blocks;
+
+        std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn(|| {
+                let Reader::Text(reader) =
+                    weavon_latex_reader::reader("latex").expect("latex reader")
+                else {
+                    panic!("expected text reader");
+                };
+                let main = "\\documentclass{article}\n\n\\begin{document}\nSTART.\n\n\\input{part}\n\n\\section{Next}\nTAIL.\n\\end{document}\n";
+                let mut part = String::with_capacity(2_000 * 9 + 16);
+                for _ in 0..2_000 {
+                    part.push_str("\\unknown{");
+                }
+                part.push_str("MIDDLE.\n");
+                let mut host = PureHost::default();
+                host.files.insert("part.tex".into(), part.into_bytes());
+                let mut ctx = Context::new(Box::new(host)).with_compat(CompatMode::Native);
+                ctx.limits.max_nesting_depth = 32_768;
+                ctx.set_deadline(Instant::now().checked_add(Duration::from_millis(500)));
+                let mut opts = ReaderOptions::default();
+                opts.extensions = FormatSpec::parse("latex").extensions().expect("extensions");
+                opts.native_features = true;
+                let doc = reader
+                    .read(&Sources::from_text(main), &opts, &mut ctx)
+                    .expect("2,000 included unclosed unknown commands must finish well under 500ms");
                 let text = stringify_blocks(&doc.blocks);
                 for marker in ["START.", "MIDDLE.", "Next", "TAIL."] {
                     assert!(text.contains(marker), "missing {marker:?} in {text:?}");
@@ -594,6 +710,18 @@ mod tests {
                 "\\customsection{本研究证明这种方法可以显著改善预测准确率，并且与其他方法相比有明显优势。}",
             ),
             (
+                "japanese",
+                "\\customsection{この研究は提案手法が予測精度を大幅に改善することを明確に示している。}",
+            ),
+            (
+                "subfloat-cjk-prose",
+                "\\subfloat[CUMFNS]{本研究证明这种方法可以显著改善预测准确率，并且与其他方法相比有明显优势。}",
+            ),
+            (
+                "kv-with-prose",
+                "\\customsettings{title={This critical conclusion takes many words to express accurately.}, colour=magenta}",
+            ),
+            (
                 "makebox",
                 "\\makebox{This critical conclusion takes many words to express accurately.}",
             ),
@@ -632,6 +760,22 @@ mod tests {
             (
                 "subfloat-image-path",
                 "\\subfloat[Panel A]{\\includegraphics[width=0.45\\linewidth]{figures_monthly/plot_coefficients_panel_a.png}}",
+            ),
+            (
+                "subfloat-cjk-image-path",
+                "\\subfloat[CUMFNS]{\\includegraphics[width=0.45\\linewidth]{figures_monthly/每月估计回归系数与标准误差.png}}",
+            ),
+            (
+                "direct-cjk-image-path",
+                "\\myfigure{figures_monthly/每月估计回归系数与标准误差.png}",
+            ),
+            (
+                "key-value-settings",
+                "\\customsettings{orientation=portrait,location=bottom,alignment=center,colour=magenta,decoration=underline,direction=vertical}",
+            ),
+            (
+                "key-value-settings-spaced",
+                "\\customsettings{orientation = portrait, location = bottom, alignment = center, colour = magenta, decoration = underline, direction = vertical}",
             ),
         ];
         for (label, snippet) in must_not_warn {

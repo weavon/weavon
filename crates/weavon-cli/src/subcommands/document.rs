@@ -304,10 +304,12 @@ impl ExtractionCoverage {
         Self::from_diagnostics_and_log(context.diagnostics(), context.log())
     }
 
+    #[cfg(any(test, feature = "index"))]
     pub(crate) fn from_diagnostics(diagnostics: &[weavon::Diagnostic]) -> Self {
         Self::from_diagnostics_and_log(diagnostics, &[])
     }
 
+    #[cold]
     #[inline(never)]
     pub(crate) fn from_diagnostics_and_log(
         diagnostics: &[weavon::Diagnostic],
@@ -383,21 +385,22 @@ impl ExtractionCoverage {
     }
 
     #[cfg(feature = "index")]
+    #[cold]
     #[inline(never)]
     pub(crate) fn for_selected_page(&self, page: u32) -> Self {
+        let mut missing_pages = Vec::new();
+        if self.missing_pages.contains(&page) {
+            missing_pages.push(page);
+        }
         Self {
-            missing_pages: self
-                .missing_pages
-                .iter()
-                .copied()
-                .filter(|&p| p == page)
-                .collect(),
+            missing_pages,
             missing_sections: filter_page_messages(&self.missing_sections, page),
             intentional_omissions: filter_page_messages(&self.intentional_omissions, page),
             empty_extraction: self.empty_extraction,
         }
     }
 
+    #[cold]
     #[inline(never)]
     pub(crate) fn write_json_fields(
         &self,
@@ -421,6 +424,7 @@ impl ExtractionCoverage {
     }
 
     #[cfg(feature = "index")]
+    #[cold]
     #[inline(never)]
     pub(crate) fn summary(&self) -> String {
         if !self.missing_pages.is_empty() {
@@ -441,12 +445,15 @@ impl ExtractionCoverage {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn push_unique(items: &mut Vec<String>, item: String) {
     if !items.contains(&item) {
         items.push(item);
     }
 }
 
+#[cold]
 #[inline(never)]
 fn write_str_array(w: &mut weavon::ast::json::JsonWriter, field: &str, items: &[String]) {
     w.field(field, |w| {
@@ -459,12 +466,16 @@ fn write_str_array(w: &mut weavon::ast::json::JsonWriter, field: &str, items: &[
 }
 
 #[cfg(feature = "index")]
+#[cold]
+#[inline(never)]
 fn filter_page_messages(items: &[String], page: u32) -> Vec<String> {
-    items
-        .iter()
-        .filter(|msg| parse_diagnostic_page(msg).is_none_or(|p| p == page))
-        .cloned()
-        .collect()
+    let mut out = Vec::new();
+    for msg in items {
+        if parse_diagnostic_page(msg).is_none_or(|p| p == page) {
+            out.push(msg.clone());
+        }
+    }
+    out
 }
 
 #[cold]
@@ -490,16 +501,39 @@ fn include_failure_message(action: &str, path: &str, pos: &weavon::SourcePos) ->
     msg
 }
 
+#[cold]
+#[inline(never)]
 fn parse_diagnostic_page(message: &str) -> Option<u32> {
-    let mut words = message.split_ascii_whitespace();
-    while let Some(word) = words.next() {
-        if word.eq_ignore_ascii_case("page") || word.eq_ignore_ascii_case("slide") {
-            let next = words.next()?;
-            let digits = next.trim_end_matches(|c: char| !c.is_ascii_digit());
-            if let Ok(page) = digits.parse::<u32>()
-                && page > 0
-            {
-                return Some(page);
+    let bytes = message.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let word = &bytes[start..i];
+        if word.eq_ignore_ascii_case(b"page") || word.eq_ignore_ascii_case(b"slide") {
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            let num_start = i;
+            let mut val = 0u32;
+            let mut overflow = false;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                match val
+                    .checked_mul(10)
+                    .and_then(|v| v.checked_add(u32::from(bytes[i] - b'0')))
+                {
+                    Some(v) => val = v,
+                    None => overflow = true,
+                }
+                i += 1;
+            }
+            if i > num_start && !overflow && val > 0 {
+                return Some(val);
             }
         }
     }

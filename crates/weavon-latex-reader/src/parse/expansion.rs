@@ -357,15 +357,13 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     return Ok(());
                 };
                 let recorded = self.recorders.mark();
+                let included_before = self.included_depth();
                 let call = self.take_call_origin();
                 let _token = self.bump();
-                let mut ended_include = self.last_popped_included;
                 for _ in 0..consumed {
                     self.bump();
                 }
-                if consumed > 0 {
-                    ended_include = self.last_popped_included;
-                }
+                let ended_include = self.included_depth() < included_before;
                 if let Some(tok) = carry {
                     self.pending.push(tok);
                 }
@@ -385,18 +383,15 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                 return Ok(());
             }
             let recorded = self.recorders.mark();
+            let included_before = self.included_depth();
             let call = self.take_call_origin();
             let token = self.bump();
-            let mut ended_include = self.last_popped_included;
             if token.is_some_and(|tok| tok.tag() == KindTag::Word) {
                 self.skip_word_spaces();
-                ended_include |= self.last_popped_included;
             }
             let arguments =
                 self.macro_arguments(definition.parameters, definition.default.clone(), true)?;
-            if definition.parameters > 0 {
-                ended_include = self.last_popped_included;
-            }
+            let ended_include = self.included_depth() < included_before;
             self.recorders.truncate(recorded);
             self.push_macro(&name, depth, &definition, &arguments, call, ended_include)?;
         }
@@ -593,7 +588,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             depth,
             replacement,
             call.map(|(_, origin, _)| origin),
-            ended_include && !missing,
+            self.native_features && ended_include && !missing,
         )?;
         if has_tokens {
             self.expansion_call = call;

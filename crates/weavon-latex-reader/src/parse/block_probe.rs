@@ -72,7 +72,15 @@ fn next_block_at(next_blocks: &[u32], base: usize) -> usize {
         .map_or(usize::MAX, |value| value as usize)
 }
 
+const PENDING_BLOCK_SPECIAL: u32 = 1 << 31;
+
 impl<'a, 'c> ColdRef<'_, 'a, 'c> {
+    #[inline(never)]
+    fn cached_next_block_tokens(&self) -> &(Vec<u32>, bool) {
+        self.next_block_tokens
+            .get_or_init(|| self.next_block_tokens())
+    }
+
     pub(super) fn group_mode(&self) -> GroupMode {
         let is_group_word = self.peek_raw().is_some_and(Tok::is_group_word);
         if is_group_word
@@ -81,66 +89,168 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         {
             return GroupMode::Inline;
         }
-        if !self.finished && self.pending.is_empty() && self.skips.is_empty() && !plain_scans() {
-            let base = self.position;
-            if self
-                .tokens
-                .get(base)
-                .is_some_and(|tok| tok.tag() == KindTag::Open)
-            {
-                if !is_group_word
-                    && self.next_block_tokens.get().is_none()
-                    && self.group_ends.get().is_none()
-                    && let Some(answer) = self.fast_group_mode(base)
+        if !self.finished && self.skips.is_empty() && !plain_scans() {
+            if self.pending.is_empty() {
+                let base = self.position;
+                if self
+                    .tokens
+                    .get(base)
+                    .is_some_and(|tok| tok.tag() == KindTag::Open)
                 {
-                    return answer;
+                    if !is_group_word
+                        && self.next_block_tokens.get().is_none()
+                        && self.group_ends.get().is_none()
+                        && let Some(answer) = self.fast_group_mode(base)
+                    {
+                        return answer;
+                    }
+                    let (next_blocks, _) = self.cached_next_block_tokens();
+                    if self.late.get() {
+                        return GroupMode::Inline;
+                    }
+                    let next_block = next_block_at(next_blocks, base);
+                    let ends = self.group_ends();
+                    if self.late.get() {
+                        return GroupMode::Inline;
+                    }
+                    return match ends.entry(base) {
+                        Some((end, unmatched_end)) => {
+                            if next_block < end || (!self.native_features && unmatched_end) {
+                                GroupMode::Block
+                            } else {
+                                GroupMode::Inline
+                            }
+                        }
+                        None if self.native_features => {
+                            if next_block != usize::MAX {
+                                GroupMode::Block
+                            } else {
+                                GroupMode::Inline
+                            }
+                        }
+                        None if !is_group_word => {
+                            if self.group_close_in_expansion().is_some() {
+                                GroupMode::Inline
+                            } else if next_block != usize::MAX {
+                                GroupMode::Block
+                            } else {
+                                GroupMode::UnclosedNoBlock
+                            }
+                        }
+                        None => {
+                            if next_block != usize::MAX {
+                                GroupMode::Block
+                            } else {
+                                GroupMode::Inline
+                            }
+                        }
+                    };
                 }
-                let (next_blocks, _) = self
-                    .next_block_tokens
-                    .get_or_init(|| self.next_block_tokens());
-                if self.late.get() {
-                    return GroupMode::Inline;
-                }
-                let next_block = next_block_at(next_blocks, base);
-                let ends = self.group_ends();
-                if self.late.get() {
-                    return GroupMode::Inline;
-                }
-                return match ends.entry(base) {
-                    Some((end, unmatched_end)) => {
-                        if next_block < end || (!self.native_features && unmatched_end) {
-                            GroupMode::Block
-                        } else {
-                            GroupMode::Inline
-                        }
-                    }
-                    None if self.native_features => {
-                        if next_block != usize::MAX {
-                            GroupMode::Block
-                        } else {
-                            GroupMode::Inline
-                        }
-                    }
-                    None if !is_group_word => {
-                        if self.group_close_in_expansion().is_some() {
-                            GroupMode::Inline
-                        } else if next_block != usize::MAX {
-                            GroupMode::Block
-                        } else {
-                            GroupMode::UnclosedNoBlock
-                        }
-                    }
-                    None => {
-                        if next_block != usize::MAX {
-                            GroupMode::Block
-                        } else {
-                            GroupMode::Inline
-                        }
-                    }
-                };
+            } else if !is_group_word
+                && self
+                    .peek_raw()
+                    .is_some_and(|tok| tok.tag() == KindTag::Open)
+                && let Some(mode) = self.pending_group_mode()
+            {
+                return mode;
             }
         }
         self.tokens_group_mode(self.ahead(), is_group_word)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn pending_group_mode(&self) -> Option<GroupMode> {
+        if self.pending_next_block.borrow().1.is_empty()
+            && let Some(mode) = self.tokens_group_mode_bounded(self.ahead(), false, 64)
+        {
+            return Some(mode);
+        }
+        let pos = self.raw_position();
+        let inputs = self.tokens.len();
+        let (next_blocks, _) = self.cached_next_block_tokens();
+        if self.late.get() {
+            return Some(GroupMode::Inline);
+        }
+        let base_idx = next_block_at(next_blocks, pos);
+        let base = if base_idx == usize::MAX {
+            0u32
+        } else {
+            u32::try_from(inputs - base_idx).unwrap_or(0)
+        };
+        if !self.native_features
+            && (base == 0
+                || self.tokens.at(pos..base_idx.min(inputs)).iter().any(|tok| {
+                    tok.is_group_word()
+                        || (tok.tag() == KindTag::Word && self.is_word(tok, "egroup"))
+                }))
+        {
+            return None;
+        }
+        let entry = {
+            let mut cache = self.pending_next_block.borrow_mut();
+            if cache.0 != pos {
+                cache.0 = pos;
+                cache.1.clear();
+            }
+            let target_len = self.pending.len();
+            let cur_len = cache.1.len();
+            cache.1.reserve(target_len.saturating_sub(cur_len));
+            for idx in cur_len..target_len {
+                if idx & (DEADLINE_STEPS - 1) == DEADLINE_STEPS - 1 && self.is_late() {
+                    return Some(GroupMode::Inline);
+                }
+                let prev = if idx == 0 { base } else { cache.1[idx - 1] };
+                let tok = self.pending.at(idx);
+                let at = inputs + idx + 1;
+                let mut special = prev & PENDING_BLOCK_SPECIAL;
+                if tok.is_group_word()
+                    || (!self.native_features
+                        && tok.tag() == KindTag::Word
+                        && self.tok_word(tok).is_some_and(|w| {
+                            matches!(w, "bgroup" | "egroup" | "begin" | "end")
+                                || box_groups(w).is_some()
+                        }))
+                {
+                    special = PENDING_BLOCK_SPECIAL;
+                }
+                let mut next_block = prev & !PENDING_BLOCK_SPECIAL;
+                if special == 0 {
+                    if self.native_features
+                        && tok.tag() == KindTag::Word
+                        && self.is_word(tok, "end")
+                    {
+                        next_block = 0;
+                    } else {
+                        let mut rest = self.ahead();
+                        rest.place = self.place_after(at);
+                        if self.is_block_token(tok, rest) {
+                            next_block = u32::try_from(at).unwrap_or(0);
+                        }
+                    }
+                }
+                cache.1.push(next_block | special);
+            }
+            *cache.1.last()?
+        };
+        if entry & PENDING_BLOCK_SPECIAL != 0 {
+            return None;
+        }
+        let close_place = self
+            .closes_at(self.place_after(self.next_place()), Conditionals::Source)
+            .brace
+            .map_or(0, std::num::NonZeroU32::get);
+        if self.late.get() {
+            return Some(GroupMode::Inline);
+        }
+        if !self.native_features && close_place > 0 && close_place <= inputs as u32 {
+            return None;
+        }
+        Some(if entry > close_place {
+            GroupMode::Block
+        } else {
+            GroupMode::Inline
+        })
     }
 
     pub(super) fn inline_cmd_holds_block(&self, name: &str) -> bool {
@@ -238,9 +348,7 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                 {
                     return answer;
                 }
-                let (next_blocks, has_dynamic) = self
-                    .next_block_tokens
-                    .get_or_init(|| self.next_block_tokens());
+                let (next_blocks, has_dynamic) = self.cached_next_block_tokens();
                 if self.late.get() {
                     return ArgBlockProbe::Inline;
                 }
@@ -693,14 +801,26 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
         }
     }
 
-    fn tokens_group_mode<'t>(
+    fn tokens_group_mode(&self, tokens: Ahead<'_, 'a, 'c>, is_group_word: bool) -> GroupMode {
+        self.tokens_group_mode_bounded(tokens, is_group_word, usize::MAX)
+            .unwrap_or(GroupMode::Inline)
+    }
+
+    #[inline(never)]
+    fn tokens_group_mode_bounded(
         &self,
-        mut tokens: impl Iterator<Item = &'t Tok> + Clone,
+        mut tokens: Ahead<'_, 'a, 'c>,
         is_group_word: bool,
-    ) -> GroupMode {
+        limit: usize,
+    ) -> Option<GroupMode> {
         let mut nesting = 0usize;
         let mut env_depth = 0usize;
+        let mut seen = 0usize;
         while let Some(tok) = tokens.next() {
+            if seen >= limit {
+                return None;
+            }
+            seen += 1;
             if let Some(len) = self.box_len(tok, tokens.clone()) {
                 tokens.nth(len - 1);
                 continue;
@@ -710,25 +830,28 @@ impl<'a, 'c> ColdRef<'_, 'a, 'c> {
                 Kind::Close => {
                     nesting = nesting.saturating_sub(1);
                     if nesting == 0 {
-                        return GroupMode::Inline;
+                        return Some(GroupMode::Inline);
                     }
                 }
-                _ if self.is_block_token(tok, tokens.clone()) => return GroupMode::Block,
+                _ if self.is_block_token(tok, tokens.clone()) => return Some(GroupMode::Block),
                 Kind::Word => match self.tok_word(tok) {
                     Some("begin") => env_depth += 1,
-                    Some("end") if self.native_features => return GroupMode::Inline,
-                    Some("end") if env_depth == 0 => return GroupMode::Block,
+                    Some("end") if self.native_features => return Some(GroupMode::Inline),
+                    Some("end") if env_depth == 0 => return Some(GroupMode::Block),
                     Some("end") => env_depth -= 1,
                     _ => {}
                 },
                 _ => {}
             }
         }
-        if !is_group_word && !self.native_features && self.group_close_in_expansion().is_none() {
-            GroupMode::UnclosedNoBlock
-        } else {
-            GroupMode::Inline
-        }
+        Some(
+            if !is_group_word && !self.native_features && self.group_close_in_expansion().is_none()
+            {
+                GroupMode::UnclosedNoBlock
+            } else {
+                GroupMode::Inline
+            },
+        )
     }
 
     /// True for a blank line, and false for a `\par`.

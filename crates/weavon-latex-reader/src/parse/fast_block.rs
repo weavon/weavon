@@ -285,14 +285,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                     return Ok(None);
                 }
             }
-            let (after_groups, closed) = skip_raw_brace_groups(
-                tokens,
-                pos,
-                &self.literal_group_ends,
-                self.context,
-                &mut extra_bumps,
-                &mut steps,
-            )?;
+            let (after_groups, closed) =
+                skip_raw_brace_groups(tokens, pos, self.context, &mut extra_bumps, &mut steps)?;
             if !closed {
                 return Ok(None);
             }

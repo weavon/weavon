@@ -441,6 +441,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         level,
                         false,
                     );
+                    self.next_block_tokens.take();
+                    self.pending_next_block.get_mut().1.clear();
                 }
             }
             Definition::CopyCommand => {
@@ -487,6 +489,8 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
                         }
                     };
                     self.environments.define(name, definition, level, false);
+                    self.next_block_tokens.take();
+                    self.pending_next_block.get_mut().1.clear();
                 }
             }
         }
@@ -501,15 +505,12 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
         signature: &Signature,
     ) -> R<()> {
         let recorded = self.recorders.mark();
+        let included_before = self.included_depth();
         let call = self.take_call_origin();
         self.bump();
-        let mut ended_include = self.last_popped_included;
         self.skip_word_spaces();
-        ended_include |= self.last_popped_included;
         let arguments = self.document_arguments(signature, None)?;
-        if !signature.0.is_empty() {
-            ended_include = self.last_popped_included;
-        }
+        let ended_include = self.included_depth() < included_before;
         self.recorders.truncate(recorded);
         if let Some(arguments) = arguments {
             self.push_macro(name, depth, definition, &arguments, call, ended_include)?;

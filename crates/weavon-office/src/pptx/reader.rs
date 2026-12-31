@@ -920,6 +920,8 @@ fn is_title(shape: &XmlElement) -> bool {
     )
 }
 
+#[cold]
+#[inline(never)]
 fn notes_slide_has_text(root: &XmlElement) -> bool {
     root.child(P, "cSld")
         .and_then(|slide| slide.child(P, "spTree"))

@@ -73,7 +73,6 @@ impl<'a, 'c> Parser<'a, 'c> {
             && self.spans.is_none()
         {
             self.last_origin = None;
-            self.last_popped_included = false;
             self.last_depth = 0;
             self.position += 1;
             self.expansion_call = None;

@@ -289,6 +289,7 @@ impl<'a, 'c> Cold<'_, 'a, 'c> {
             global,
         );
         self.next_block_tokens.take();
+        self.pending_next_block.get_mut().1.clear();
         Ok(())
     }
 
